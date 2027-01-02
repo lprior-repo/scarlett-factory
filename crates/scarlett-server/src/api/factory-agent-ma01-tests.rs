@@ -11,6 +11,7 @@ use tokio::time::timeout;
 use tower::ServiceExt as _;
 
 use crate::units::parity::mastra::stored_scope::{PROJECT_REQUIRED, StoredScope, test_support};
+use uuid::Uuid;
 
 #[path = "factory-agent-ma01-operation-tests.rs"]
 mod operations;
@@ -319,6 +320,72 @@ async fn light_list_uses_exact_fields_latest_versions_and_visible_rows() -> Test
         assert_eq!(status, StatusCode::OK, "{detail}");
         assert_eq!(detail["name"], full[opened]["name"]);
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn generate_and_stream_refuse_a_thread_owned_by_another_project() -> TestResult {
+    let fx = fixture().await?;
+    let other_project = Uuid::from_u128(0x0340_0000_0000_4000_8000_0000_0000_0002);
+    let foreign = StoredScope::new(
+        test_support::ORG,
+        other_project,
+        crate::units::factory_request_auth::LOCAL_USER_ID,
+    );
+    let thread = "ma01-foreign-thread";
+    let resource = "ma01-shared-resource";
+    let foreign_scope =
+        scarlett_runtime::pg::memory_api::MemoryScope::new(foreign.org_id(), foreign.project_id());
+    assert!(
+        scarlett_runtime::pg::memory_api::ensure_thread(
+            &fx.pool,
+            &foreign_scope,
+            thread,
+            resource,
+        )
+        .await?
+    );
+    let own = router(&fx);
+    let other = router_as(&fx, foreign);
+    for route in ["generate", "stream"] {
+        let body = json!({
+            "messages":[{"role":"user","content":"must not run"}],
+            "model":"openai/gpt-4o-mini",
+            "activeTools":[],
+            "runId":format!("ma01-foreign-{route}"),
+            "memory":{"thread":thread,"resource":resource}
+        });
+        let (status, answer) = send(
+            &other,
+            Method::POST,
+            &format!("/api/agents/code-agent/{route}"),
+            Some(body.clone()),
+        )
+        .await?;
+        assert_eq!(
+            (status, answer),
+            (StatusCode::NOT_FOUND, json!({"error":"Session not found"})),
+            "{route}"
+        );
+        let (status, answer) = send(
+            &own,
+            Method::POST,
+            &format!("/api/agents/code-agent/{route}"),
+            Some(body),
+        )
+        .await?;
+        assert_eq!(
+            (status, answer),
+            (StatusCode::NOT_FOUND, json!({"error":"Session not found"})),
+            "{route} must not claim the foreign thread id"
+        );
+    }
+    let messages: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM scarlett_messages WHERE thread_id = $1")
+            .bind(thread)
+            .fetch_one(&fx.pool)
+            .await?;
+    assert_eq!(messages, 0, "a refused run must not save a turn");
     Ok(())
 }
 

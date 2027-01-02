@@ -625,11 +625,11 @@ async fn read_workspace(
 }
 
 pub(super) async fn workspaces(pool: &PgPool, request: Request, headers: &HeaderMap) -> Response {
-    let scope = match StoredScope::require(request.extensions(), headers) {
+    let scope = match StoredScope::require(pool, &request, headers).await {
         Ok(scope) => scope,
         Err(refused) => return *refused,
     };
-    let path = request.uri().path().to_owned();
+    let path = crate::units::raw_uri(&request).path().to_owned();
     let method = request.method().clone();
     let action = match method {
         Method::GET => "read",

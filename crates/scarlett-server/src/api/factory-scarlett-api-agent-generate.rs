@@ -283,25 +283,62 @@ pub(super) struct ProviderEndpointOverride {
 pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     judge: Option<Extension<super::factory_stored_judge_runtime::StoredJudgeConfig>>,
-    #[cfg(test)] endpoint_override: Option<Extension<ProviderEndpointOverride>>,
     request: Request,
 ) -> Response {
-    dispatch(
-        storage,
-        judge,
-        #[cfg(test)]
-        endpoint_override,
-        request,
-        None,
-        None,
-    )
-    .await
+    dispatch(storage, judge, request, None, None).await
+}
+
+#[derive(Clone)]
+struct ScopedGeneration {
+    scope: super::parity::mastra::stored_scope::StoredScope,
+    auth: super::factory_request_auth::RequestAuth,
+}
+
+pub(in crate::units) async fn generate_scoped(
+    storage: ProjectReads,
+    judge: Option<Extension<super::factory_stored_judge_runtime::StoredJudgeConfig>>,
+    scope: super::parity::mastra::stored_scope::StoredScope,
+    user_id: &str,
+    agent_id: &str,
+    input: Value,
+) -> Response {
+    let headers = HeaderMap::new();
+    let path = format!("/api/agents/{agent_id}/generate");
+    if user_id.is_empty() || parse_path(&path).map(|(_, action)| action) != Some("generate") {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid scoped generation request"}),
+            &headers,
+        );
+    }
+    let auth = super::factory_request_auth::RequestAuth {
+        user_id: user_id.to_owned(),
+        org_id: scope.org_id().to_owned(),
+    };
+    let mut request = match Request::post(path)
+        .header(header::HOST, "localhost")
+        .header(header::ORIGIN, "http://localhost")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(axum::body::Body::from(input.to_string()))
+    {
+        Ok(request) => request,
+        Err(_) => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid scoped generation request"}),
+                &headers,
+            );
+        }
+    };
+    request
+        .extensions_mut()
+        .insert(ScopedGeneration { scope, auth });
+    dispatch(storage, judge, request, None, None).await
 }
 
 pub(super) async fn dispatch(
     storage: ProjectReads,
     judge: Option<Extension<super::factory_stored_judge_runtime::StoredJudgeConfig>>,
-    #[cfg(test)] endpoint_override: Option<Extension<ProviderEndpointOverride>>,
     request: Request,
     mut resume: Option<approval::Cursor>,
     reservation: Option<approval::Reservation>,
@@ -309,7 +346,12 @@ pub(super) async fn dispatch(
     let path = request.uri().path().to_owned();
     let judge = judge.map_or_else(Default::default, |Extension(config)| config);
     let headers = request.headers().clone();
-    let Ok(auth) = resolve_request_auth(&request) else {
+    let scoped = request.extensions().get::<ScopedGeneration>().cloned();
+    let auth = scoped.as_ref().map_or_else(
+        || resolve_request_auth(&request),
+        |scoped| Ok(scoped.auth.clone()),
+    );
+    let Ok(auth) = auth else {
         return native_json(
             StatusCode::UNAUTHORIZED,
             json!({"error":"unauthorized"}),
@@ -339,20 +381,34 @@ pub(super) async fn dispatch(
     }
     let (parts, body) = request.into_parts();
     let recovery = parts.extensions.get::<queue::Recovery>().cloned();
-    let Some(scope) = parts
+    let scope = parts
         .extensions
         .get::<super::ProjectScope>()
         .cloned()
         .map(|scope| {
             scarlett_runtime::pg::memory_api::MemoryScope::new(scope.org_id(), scope.project_id())
         })
-    else {
+        .or_else(|| {
+            let stored_scope = scoped
+                .map(|scoped| scoped.scope)
+                .or_else(|| {
+                    super::parity::mastra::stored_scope::StoredScope::from_verified(&parts.extensions)
+                })
+                .or_else(|| {
+                    super::parity::mastra::stored_scope::StoredScope::of(&parts.extensions).cloned()
+                });
+            stored_scope.map(|stored_scope| {
+                scarlett_runtime::pg::memory_api::MemoryScope::new(
+                    stored_scope.org_id(),
+                    stored_scope.project_id(),
+                )
+            })
+        });
+    let Some(scope) = scope else {
         return native_json(
             StatusCode::NOT_FOUND,
             json!({"error":"Session not found"}),
-            &headers,
-        );
-    };
+    );
     let invalid_body = || {
         native_json(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -461,19 +517,25 @@ pub(super) async fn dispatch(
                 .extensions
                 .get::<std::sync::Arc<Selections>>()
                 .map(AsRef::as_ref);
-            let scope = super::parity::mastra::stored_scope::StoredScope::of(&parts.extensions);
-            let model =
-                match Selections::generation(selections, scope, agent_id, &agent, false).await {
-                    Ok(model) => model,
-                    Err(error) => return selection_unavailable(&error, &headers),
-                };
+            let model = match Selections::generation(
+                selections,
+                Some(&stored_scope),
+                agent_id,
+                &agent,
+                false,
+            )
+            .await
+            {
+                Ok(model) => model,
+                Err(error) => return selection_unavailable(&error, &headers),
+            };
             (agent, model, ToolPolicy::Unspecified)
         }
         None => match stored::resolve(
             &storage.pool,
             agent_id,
             &auth.user_id,
-            stored::Options::new(&input, &parts, action),
+            stored::Options::new(&input, &parts, action, &stored_scope),
         )
         .await
         {
@@ -501,13 +563,12 @@ pub(super) async fn dispatch(
     let job = queue::Generation {
         storage,
         browser: browser::runtime(&parts.extensions, agent_id).cloned(),
-        browser_scope: super::parity::mastra::stored_scope::StoredScope::of(&parts.extensions)
-            .cloned(),
+        browser_scope: Some(stored_scope),
         auth,
         scope,
         judge,
         #[cfg(test)]
-        endpoint_override,
+        endpoint_override: parts.extensions.get().cloned().map(Extension),
         headers,
         agent_id: agent_id.to_owned(),
         agent,
@@ -1081,7 +1142,7 @@ async fn execute(
         let scoring = scoring::Selection::new(
             &input,
             &judge,
-            super::factory_scarlett_api_stored_resources::requested_project(&headers),
+            Some(scope.project_id().to_string()),
             thread_scope,
         );
         let (provider_headers, provider_response) = if let Some(state) = resume.as_mut() {

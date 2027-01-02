@@ -1618,6 +1618,7 @@ async fn prompt_composition_and_validation_are_project_scoped() -> TestResult {
         &pool,
         blocks.as_array().ok_or("prompt references missing")?,
         "local",
+        Some("local"),
         Some(project),
     )
     .await?;
@@ -1627,7 +1628,8 @@ async fn prompt_composition_and_validation_are_project_scoped() -> TestResult {
         &mut instructions,
         super::factory_scarlett_api_responses::compose::Inputs {
             scope: "local",
-            project: Some(project.to_owned()),
+            organization: "local",
+            project: project.as_str(),
             body: Some(&json!({"city":"Montréal"})),
             query: None,
         },
@@ -1640,6 +1642,7 @@ async fn prompt_composition_and_validation_are_project_scoped() -> TestResult {
             .as_array()
             .ok_or("prompt references missing")?,
         "local",
+        Some("local"),
         Some(other),
     )
     .await
@@ -1655,7 +1658,8 @@ async fn prompt_composition_and_validation_are_project_scoped() -> TestResult {
         &mut instructions,
         super::factory_scarlett_api_responses::compose::Inputs {
             scope: "local",
-            project: Some(other.to_owned()),
+            organization: "local",
+            project: other.as_str(),
             body: Some(&json!({"city":"Montréal"})),
             query: None,
         },

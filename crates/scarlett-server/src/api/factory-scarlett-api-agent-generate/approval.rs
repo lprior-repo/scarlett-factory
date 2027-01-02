@@ -493,7 +493,6 @@ pub(in crate::units) async fn decide_native(
     Extension(storage): Extension<super::ProjectReads>,
     Path(agent): Path<String>,
     judge: Option<Extension<super::super::factory_stored_judge_runtime::StoredJudgeConfig>>,
-    #[cfg(test)] endpoint: Option<Extension<super::ProviderEndpointOverride>>,
     request: Request,
 ) -> Response {
     let Ok(auth) = super::resolve_request_auth(&request) else {
@@ -611,8 +610,6 @@ pub(in crate::units) async fn decide_native(
                 let response = super::dispatch(
                     storage,
                     judge,
-                    #[cfg(test)]
-                    endpoint,
                     Request::from_parts(parts, Body::empty()),
                     Some(state),
                     Some(Reservation {

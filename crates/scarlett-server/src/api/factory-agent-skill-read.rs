@@ -14,7 +14,7 @@ pub(in crate::units) async fn get_agent_skill(
     if let Some(response) = super::route_gate_failure(&request) {
         return response;
     }
-    let scope = match StoredScope::require(request.extensions(), request.headers()) {
+    let scope = match StoredScope::require(&storage.pool, &request, request.headers()).await {
         Ok(scope) => scope,
         Err(refused) => return *refused,
     };

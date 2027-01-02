@@ -14,7 +14,6 @@ use super::{
 };
 use crate::units::{
     factory_scarlett_api_agents::agent_is_registered,
-    factory_scarlett_api_stored_resources::requested_project,
     parity::mastra::stored_scope::{StoredAction, StoredScope},
 };
 
@@ -408,8 +407,13 @@ impl<'a> AgentWrite<'a> {
     }
 }
 
-async fn provider_refusal(pool: &PgPool, body: &Value, headers: &HeaderMap) -> Option<Response> {
-    match super::model_provider_issues(pool, body).await {
+async fn provider_refusal(
+    pool: &PgPool,
+    scope: &StoredScope,
+    body: &Value,
+    headers: &HeaderMap,
+) -> Option<Response> {
+    match super::model_provider_issues(pool, scope, body).await {
         Ok(issues) if issues.is_empty() => None,
         Ok(issues) => Some(super::invalid_issues(issues, headers)),
         Err(_) => Some(response(
@@ -450,7 +454,7 @@ pub(super) async fn create_from_body(
     if !issues.is_empty() {
         return super::invalid_issues(issues, headers);
     }
-    if let Some(refused) = provider_refusal(pool, body, headers).await {
+    if let Some(refused) = provider_refusal(pool, scope, body, headers).await {
         return refused;
     }
     let id = match body.get("id").and_then(Value::as_str) {
@@ -464,15 +468,7 @@ pub(super) async fn create_from_body(
             headers,
         );
     }
-    let created = create_agent(
-        pool,
-        scope,
-        prompt_scope,
-        requested_project(headers).as_deref(),
-        &id,
-        body,
-    )
-    .await;
+    let created = create_agent(pool, scope, prompt_scope, &id, body).await;
     Target::Agent.reply(created, &id, headers)
 }
 
@@ -480,7 +476,6 @@ async fn create_agent(
     pool: &PgPool,
     scope: &StoredScope,
     prompt_scope: &str,
-    project: Option<&str>,
     id: &str,
     body: &Value,
 ) -> Result<Value, WriteError> {
@@ -493,8 +488,8 @@ async fn create_agent(
     let mut writer = AgentWrite::insert(pool, scope, id, body).await?;
     validation::check_prompt_references(
         &mut *writer.tx,
+        scope,
         prompt_scope,
-        project,
         config.get("instructions"),
     )
     .await?;
@@ -541,19 +536,11 @@ pub(super) async fn update(
     if !issues.is_empty() {
         return super::invalid_issues(issues, headers);
     }
-    if let Some(refused) = provider_refusal(pool, &body, headers).await {
+    if let Some(refused) = provider_refusal(pool, scope, &body, headers).await {
         return refused;
     }
     super::normalize_patch_change_message(&mut body);
-    let updated = update_agent(
-        pool,
-        scope,
-        &prompts,
-        requested_project(headers).as_deref(),
-        id,
-        body,
-    )
-    .await;
+    let updated = update_agent(pool, scope, &prompts, id, body).await;
     Target::Agent.reply(updated, id, headers)
 }
 
@@ -561,7 +548,6 @@ async fn update_agent(
     pool: &PgPool,
     scope: &StoredScope,
     prompt_scope: &str,
-    project: Option<&str>,
     id: &str,
     mut body: Value,
 ) -> Result<Value, WriteError> {
@@ -570,12 +556,12 @@ async fn update_agent(
     let config = writer.resolved("draft").await?;
     let changes_configuration = CONFIG.iter().any(|field| body.get(*field).is_some());
     if agent_is_registered(id) {
-        if changes_configuration && let Some(body) = body.as_object_mut() {
-            if !body.contains_key("instructions")
-                && let Some(saved) = config.get("instructions")
-            {
-                body.insert("instructions".to_owned(), saved.clone());
-            }
+        if changes_configuration
+            && let Some(body) = body.as_object_mut()
+            && !body.contains_key("instructions")
+            && let Some(saved) = config.get("instructions")
+        {
+            body.insert("instructions".to_owned(), saved.clone());
         }
         if changes_configuration {
             let owned = validation::owned_configuration(id, &body)?.into_owned();
@@ -598,7 +584,7 @@ async fn update_agent(
         let instructions = body
             .get("instructions")
             .or_else(|| config.get("instructions"));
-        validation::check_prompt_references(&mut *writer.tx, prompt_scope, project, instructions)
+        validation::check_prompt_references(&mut *writer.tx, scope, prompt_scope, instructions)
             .await?;
     }
     patch_locked(writer, config, &body).await
@@ -836,13 +822,8 @@ pub(super) async fn activate(
             .await?
             .ok_or(sqlx::Error::RowNotFound)?;
         let instructions = version.get("instructions");
-        validation::check_prompt_references(
-            &mut *writer.tx,
-            prompt_scope,
-            requested_project(headers).as_deref(),
-            instructions,
-        )
-        .await?;
+        validation::check_prompt_references(&mut *writer.tx, scope, prompt_scope, instructions)
+            .await?;
         writer.publish(version_id).await?;
         writer
             .finish(json!({

@@ -1,3 +1,4 @@
+use super::super::parity::mastra::stored_scope::StoredScope;
 use super::{ProjectReads, ToolPolicy, memory, queue, stored, stream};
 use crate::units::{
     factory_health,
@@ -234,20 +235,17 @@ async fn run(
             return $response;
         }};
     }
-    let Some(scope) = parts
-        .extensions
-        .get::<super::super::ProjectScope>()
-        .cloned()
-        .map(|scope| {
-            scarlett_runtime::pg::memory_api::MemoryScope::new(scope.org_id(), scope.project_id())
-        })
-    else {
+    let Some(stored_scope) = StoredScope::from_verified(&parts.extensions) else {
         return_after_recovery!(native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error":"Session not found"}),
-            headers
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Internal Server Error"}),
+            headers,
         ));
     };
+    let scope = scarlett_runtime::pg::memory_api::MemoryScope::new(
+        stored_scope.org_id(),
+        stored_scope.project_id(),
+    );
     if input.get("memory").is_some()
         && input["memory"]["resource"]
             .as_str()
@@ -302,9 +300,10 @@ async fn run(
             .extensions
             .get::<std::sync::Arc<Selections>>()
             .map(AsRef::as_ref);
-        let scope = super::super::parity::mastra::stored_scope::StoredScope::of(&parts.extensions);
         let configured =
-            match Selections::generation(selected, scope, &agent_id, &root, false).await {
+            match Selections::generation(selected, Some(&stored_scope), &agent_id, &root, false)
+                .await
+            {
                 Ok(configured) => configured,
                 Err(error) => return_after_recovery!(super::selection_unavailable(&error, headers)),
             };
@@ -345,7 +344,7 @@ async fn run(
             &storage.pool,
             &agent_id,
             &auth.user_id,
-            stored::Options::new(&input, &parts, "network"),
+            stored::Options::new(&input, &parts, "network", &stored_scope),
         )
         .await
         {

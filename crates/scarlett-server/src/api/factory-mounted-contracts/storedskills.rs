@@ -127,23 +127,25 @@ async fn stored_skill_crud_filters_visibility_and_survives_router_reload() -> Te
     assert_eq!(published["total"], 0, "{published}");
     assert_eq!(published["skills"], json!([]));
 
-    for (visibility, expected_id) in [("private", "private-owned"), ("public", "public-peer")] {
-        let path = format!("/api/stored/skills?visibility={visibility}");
-        let (status, body) = send(&router, Method::GET, &path, None).await?;
-        assert_eq!(status, StatusCode::OK, "{body}");
-        assert_eq!(body["total"], 1, "{visibility}: {body}");
-        assert_eq!(body["skills"][0]["id"], expected_id);
-    }
-    let (scoped_status, scoped) = send(
+    let (status, body) = send(
         &router,
         Method::GET,
-        "/api/stored/skills?authorId=forged-owner&visibility=private&status=draft",
+        "/api/stored/skills?visibility=public",
         None,
     )
     .await?;
-    assert_eq!(scoped_status, StatusCode::OK, "{scoped}");
-    assert_eq!(scoped["total"], 0);
-    assert_eq!(scoped["skills"], json!([]));
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 1, "{body}");
+    assert_eq!(body["skills"][0]["id"], "public-peer");
+    let (status, refused) = send(
+        &router,
+        Method::GET,
+        "/api/stored/skills?visibility=private",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert_eq!(refused["error"], "Invalid query parameters");
     let (foreign_owner_status, foreign_owner) = send(
         &router,
         Method::GET,
@@ -350,19 +352,14 @@ async fn stored_skill_patch_author_and_visibility_transitions_are_authorized_and
         .execute(&fx.pool)
         .await?;
 
-    for (body, expected_status) in [
-        (json!({"authorId":"forged-owner"}), StatusCode::BAD_REQUEST),
-        (json!({"visibility":"unlisted"}), StatusCode::BAD_REQUEST),
-    ] {
-        let (status, _) = send(
-            &router,
-            Method::PATCH,
-            "/api/stored/skills/skill-transition",
-            Some(body),
-        )
-        .await?;
-        assert_eq!(status, expected_status);
-    }
+    let (status, _) = send(
+        &router,
+        Method::PATCH,
+        "/api/stored/skills/skill-transition",
+        Some(json!({"visibility":"unlisted"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, unchanged) = send(
         &router,
         Method::GET,
@@ -468,7 +465,7 @@ async fn stored_skill_delete_removes_versions_and_all_favorites_together() -> Te
         return run_with_skills_base(name).await;
     }
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = catalog_router(&fx);
     let (created_status, created) = send(
         &router,
         Method::POST,
@@ -554,6 +551,7 @@ async fn stored_skill_delete_removes_versions_and_all_favorites_together() -> Te
     .await?;
     assert_eq!(favorite_status, StatusCode::OK, "{favorite}");
     assert_eq!(favorite["favoriteCount"], 1);
+    crate::units::parity::mastra::stored_scope::test_support::scope_raw_inserts(&fx.pool).await?;
     sqlx::query(
         r#"INSERT INTO scarlett_favorites ("userId","entityType","entityId","createdAt") VALUES ('other-user','skill','skill-delete',now())"#,
     )
@@ -768,7 +766,7 @@ async fn stored_skill_publish_snapshots_files_and_favorite_toggles_are_idempoten
         return run_with_skills_base(name).await;
     }
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = catalog_router(&fx);
     let (created_status, created) = send(
         &router,
         Method::POST,
