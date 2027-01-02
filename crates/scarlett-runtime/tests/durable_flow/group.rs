@@ -96,7 +96,7 @@ async fn stale_and_invalid_projects_reject_without_cross_dimension_visibility()
     let pool = &db.pool;
     let (project_a, project_b) = distinct_projects(pool).await?;
     sqlx::query(
-        "INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 10, 0), ($2, 10, 0)",
+        "INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 10, 0), ($2, 10, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling",
     )
     .bind(&project_a)
     .bind(&project_b)
@@ -154,7 +154,7 @@ async fn mixed_projects_commit_exactly_once_across_all_dimensions() -> Result<()
     let pool = &db.pool;
     let (project_a, project_b) = distinct_projects(pool).await?;
     sqlx::query(
-        "INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 10, 0), ($2, 10, 0)",
+        "INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 10, 0), ($2, 10, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling",
     )
     .bind(&project_a)
     .bind(&project_b)
@@ -214,7 +214,7 @@ async fn five_hundred_twelve_runs_commit_once_across_two_live_shards() -> Result
     let db = super::fixture().await?;
     let pool = &db.pool;
     let (project_a, project_b) = distinct_projects(pool).await?;
-    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 10000, 0), ($2, 10000, 0)").bind(&project_a).bind(&project_b).execute(pool).await?;
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 10000, 0), ($2, 10000, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling").bind(&project_a).bind(&project_b).execute(pool).await?;
     let seed_a = start(pool, &project_a, "bulk-0").await?;
     let seed_b = start(pool, &project_b, "bulk-0").await?;
     let lease_a = leased(pool, seed_a, "bulk-owner-a").await?;
@@ -303,7 +303,7 @@ async fn sparse_writer_submit_commits_while_sender_stays_open_and_shutdown_drain
     let db = super::fixture().await?;
     let pool = &db.pool;
     let project = "sparse-writer";
-    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 10, 0)")
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 10, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .bind(project)
         .execute(pool)
         .await?;

@@ -494,6 +494,22 @@ pub async fn save(pool: &PgPool, lease: &Lease, save: &Save) -> Result<bool, sql
 }
 
 pub async fn save_batch(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool, sqlx::Error> {
+    let mut attempt = 0;
+    loop {
+        match save_batch_once(pool, batch).await {
+            Ok(done) => return Ok(done),
+            Err(error) if is_retryable_deadlock(&error) && attempt < 3 => attempt += 1,
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn is_retryable_deadlock(error: &sqlx::Error) -> bool {
+    matches!(error, sqlx::Error::Database(db)
+        if matches!(db.code().as_deref(), Some("40P01") | Some("40001")))
+}
+
+async fn save_batch_once(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool, sqlx::Error> {
     if batch.is_empty() || batch.len() > MAX_BATCH {
         return Err(invalid("invalid batch size".into()));
     }
@@ -524,6 +540,13 @@ pub async fn save_batch(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool
         tx.rollback().await?;
         return Ok(false);
     }
+    super::budget::restore_running_fenced(
+        &mut tx,
+        &vectors.run_ids,
+        &vectors.executions,
+        &vectors.seqs,
+    )
+    .await?;
     let payloads = build_payloads(batch, &rows)?;
     if !super::effects::write_batch(&mut tx, batch).await? {
         tx.rollback().await?;
@@ -566,26 +589,38 @@ pub async fn save_batch(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool
         .await?
     {
         tx.rollback().await?;
-        let mut waiting = Vec::new();
-        for run_id in &vectors.run_ids {
-            if !terminal.contains(run_id) {
-                waiting.push(*run_id);
+        let mut waiting: Vec<(Uuid, i32, i64, i64)> = Vec::new();
+        for (idx, run_id) in vectors.run_ids.iter().enumerate() {
+            if payloads.charges[idx] > 0 && !terminal.contains(run_id) {
+                waiting.push((
+                    *run_id,
+                    vectors.executions[idx],
+                    vectors.seqs[idx],
+                    payloads.charges[idx],
+                ));
             }
         }
         if !waiting.is_empty() {
             let mut mark_tx = pool.begin().await?;
+            let waiting_ids: Vec<Uuid> = waiting.iter().map(|(run, _, _, _)| *run).collect();
             sqlx::query("SELECT run_id FROM flow.run WHERE run_id = ANY($1::uuid[]) ORDER BY run_id FOR UPDATE")
-                .bind(&waiting)
+                .bind(&waiting_ids)
                 .execute(&mut *mark_tx)
                 .await?;
-            for run_id in &waiting {
-                super::budget::mark_waiting_for_budget(&mut mark_tx, *run_id).await?;
+            for (run_id, execution, next_seq, needed) in &waiting {
+                super::budget::mark_waiting_for_budget_fenced(
+                    &mut mark_tx,
+                    *run_id,
+                    *execution,
+                    *next_seq,
+                    *needed,
+                )
+                .await?;
             }
             mark_tx.commit().await?;
         }
         return Err(invalid("budget_conflict".to_owned()));
     }
-    super::budget::restore_running(&mut tx, &vectors.run_ids).await?;
     if !fence_rows_ok(&mut tx, &expected_fences).await? {
         tx.rollback().await?;
         return Ok(false);

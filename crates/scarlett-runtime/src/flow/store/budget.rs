@@ -22,40 +22,86 @@ pub async fn provision_project(
     Ok(())
 }
 
-pub async fn mark_waiting_for_budget(
+pub async fn mark_waiting_for_budget_fenced(
     tx: &mut Transaction<'_, Postgres>,
     run: Uuid,
+    execution: i32,
+    next_seq: i64,
+    needed: i64,
 ) -> Result<bool, sqlx::Error> {
     let rows = sqlx::query(
-        "UPDATE flow.run SET status = $1 WHERE run_id = $2 AND status IN ('running','waiting-budget')",
+        "UPDATE flow.run SET status = $1, budget_needed_microusd = $5
+         WHERE run_id = $2 AND status IN ('running', $1) AND execution = $3 AND next_seq = $4",
     )
     .bind(WAITING_FOR_BUDGET)
     .bind(run)
+    .bind(execution)
+    .bind(next_seq)
+    .bind(needed)
     .execute(&mut **tx)
     .await?
     .rows_affected();
-    Ok(rows == 1 || sqlx::query_scalar::<_, bool>(
-        "SELECT status = $1 FROM flow.run WHERE run_id = $2",
-    )
-    .bind(WAITING_FOR_BUDGET)
-    .bind(run)
-    .fetch_optional(&mut **tx)
-    .await?
-    .unwrap_or(false))
+    Ok(rows == 1)
 }
 
-pub async fn restore_running(
+pub async fn restore_running_fenced(
     tx: &mut Transaction<'_, Postgres>,
     run_ids: &[Uuid],
+    executions: &[i32],
+    seqs: &[i64],
 ) -> Result<(), sqlx::Error> {
+    if run_ids.len() != executions.len() || run_ids.len() != seqs.len() {
+        return Err(sqlx::Error::Protocol(
+            "restore_running_fenced vector length mismatch".into(),
+        ));
+    }
     sqlx::query(
-        "UPDATE flow.run SET status = 'running' WHERE run_id = ANY($1::uuid[]) AND status = $2",
+        "UPDATE flow.run r SET status = 'running', budget_needed_microusd = 0
+         FROM unnest($1::uuid[], $2::integer[], $3::bigint[]) AS held(run_id, execution, next_seq)
+         WHERE r.run_id = held.run_id AND r.execution = held.execution AND r.next_seq = held.next_seq
+           AND r.status = $4",
     )
     .bind(run_ids)
+    .bind(executions)
+    .bind(seqs)
     .bind(WAITING_FOR_BUDGET)
     .execute(&mut **tx)
     .await?;
     Ok(())
+}
+
+pub async fn requeue_waiting_budget(pool: &PgPool) -> Result<usize, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let rows = sqlx::query_as::<_, (Uuid, i32, i64)>(
+        "WITH affordable AS (
+             SELECT r.run_id, b.ceiling - b.reserved - b.spent AS headroom,
+                    sum(r.budget_needed_microusd)
+                        OVER (PARTITION BY r.project_id ORDER BY r.run_id) AS needed
+             FROM flow.run r
+             JOIN flow.budget b ON b.project_id = r.project_id
+             WHERE r.status = 'waiting-budget'
+               AND b.ceiling - b.reserved - b.spent >= r.budget_needed_microusd
+         )
+         SELECT r.run_id, r.execution, r.next_seq
+         FROM flow.run r
+         JOIN affordable a USING (run_id)
+         WHERE a.needed <= a.headroom AND r.status = 'waiting-budget'
+         ORDER BY r.run_id
+         LIMIT 100
+         FOR UPDATE OF r SKIP LOCKED",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    if rows.is_empty() {
+        tx.rollback().await?;
+        return Ok(0);
+    }
+    let run_ids: Vec<Uuid> = rows.iter().map(|(run, _, _)| *run).collect();
+    let executions: Vec<i32> = rows.iter().map(|(_, execution, _)| *execution).collect();
+    let seqs: Vec<i64> = rows.iter().map(|(_, _, seq)| *seq).collect();
+    restore_running_fenced(&mut tx, &run_ids, &executions, &seqs).await?;
+    tx.commit().await?;
+    Ok(run_ids.len())
 }
 
 pub(super) async fn reserve_batch(

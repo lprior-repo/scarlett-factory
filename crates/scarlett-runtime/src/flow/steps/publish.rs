@@ -107,7 +107,7 @@ impl Publish {
                 WHERE s.run_id=$1 AND s.execution=$2 AND s.firing=$3 AND s.attempt=$4
                   AND s.queue='publish' AND s.repeat='never' AND s.state='running'
                   AND s.claim_no=1 AND s.claimed_by=$5 AND s.signal IS NULL
-                  AND s.claim_until > clock_timestamp() AND r.status='running'
+                  AND s.claim_until > clock_timestamp() AND r.status IN ('running','waiting-budget')
                   AND r.project_id=$6 AND r.engine_version=$7
                   AND NOT EXISTS (
                       SELECT 1 FROM flow.timer t

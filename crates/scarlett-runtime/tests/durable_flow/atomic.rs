@@ -27,7 +27,7 @@ async fn failed_turn_leaves_records_and_effects_invisible() -> Result<(), sqlx::
             .await?
     );
     let lease = super::lease(pool, run_id, "atomic-failure").await?;
-    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 0, 0)")
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 0, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .bind("atomic")
         .execute(pool)
         .await?;
@@ -421,7 +421,7 @@ async fn restart_retires_work_and_preserves_the_sealed_execution() -> Result<(),
     }));
     restart.snapshot = Some(vec![3, 1, 4]);
     restart.reserve = 1;
-    sqlx::query("INSERT INTO flow.budget (project_id, ceiling) VALUES ('atomic', 0)")
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling) VALUES ('atomic', 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .execute(pool)
         .await?;
     assert!(matches!(

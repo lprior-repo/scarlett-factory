@@ -76,10 +76,13 @@ CREATE TABLE IF NOT EXISTS flow.run (
     created_at timestamptz NOT NULL DEFAULT now(),
     finished_at timestamptz,
     UNIQUE (project_id, start_key),
-    CHECK ((status = 'running') = (finished_at IS NULL))
+    CHECK ((status IN ('running', 'waiting-budget')) = (finished_at IS NULL))
 ) WITH (fillfactor = 70);
 
-CREATE INDEX IF NOT EXISTS run_live ON flow.run (shard) WHERE status = 'running';
+ALTER TABLE flow.run
+    ADD COLUMN IF NOT EXISTS budget_needed_microusd bigint NOT NULL DEFAULT 0 CHECK (budget_needed_microusd >= 0);
+
+CREATE INDEX IF NOT EXISTS run_live ON flow.run (shard) WHERE status IN ('running', 'waiting-budget');
 CREATE UNIQUE INDEX IF NOT EXISTS run_id_shard ON flow.run (run_id, shard);
 CREATE INDEX IF NOT EXISTS run_project_created ON flow.run
     (project_id, created_at DESC, run_id DESC);

@@ -88,7 +88,7 @@ async fn run_batch(
     costs: [i64; 3],
 ) -> Result<([Uuid; 3], Result<bool, sqlx::Error>), sqlx::Error> {
     for (project, ceiling) in budgets {
-        sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, $2, 0)")
+        sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, $2, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
             .bind(project)
             .bind(ceiling)
             .execute(pool)
@@ -158,7 +158,7 @@ async fn mixed_project_budget_batch_is_atomic_at_exact_fit_and_on_rejection()
         assert_eq!(counts(pool, run_id).await?, (0, 0, 0, 1));
         assert_eq!(
             rollback_state(pool, run_id).await?,
-            (0, 0, 0, 0, "running".to_owned())
+            (0, 0, 0, 0, "waiting-budget".to_owned())
         );
     }
     assert_eq!(
@@ -180,13 +180,17 @@ async fn mixed_project_budget_batch_is_atomic_at_exact_fit_and_on_rejection()
 
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let (runs, error) = run_batch(pool, &[("mixed-budget-a", 5)], [2, 3, 4]).await?;
+    let (runs, error) = run_batch(
+        pool,
+        &[("mixed-budget-a", 5), ("mixed-budget-b", 3)],
+        [2, 3, 4],
+    ).await?;
     assert!(matches!(error, Err(sqlx::Error::Protocol(message)) if message == "budget_conflict"));
     for run_id in runs {
         assert_eq!(counts(pool, run_id).await?, (0, 0, 0, 1));
         assert_eq!(
             rollback_state(pool, run_id).await?,
-            (0, 0, 0, 0, "running".to_owned())
+            (0, 0, 0, 0, "waiting-budget".to_owned())
         );
     }
     assert_eq!(
@@ -199,7 +203,7 @@ async fn mixed_project_budget_batch_is_atomic_at_exact_fit_and_on_rejection()
     );
     assert_eq!(
         sqlx::query_scalar::<_, i64>(
-            "SELECT count(*) FROM flow.budget WHERE project_id = 'mixed-budget-b'"
+            "SELECT reserved FROM flow.budget WHERE project_id = 'mixed-budget-b'"
         )
         .fetch_one(pool)
         .await?,
@@ -216,7 +220,7 @@ async fn mixed_project_remaining_budget_rejects_aggregate_then_commits_exact_fit
     let pool = &db.pool;
     sqlx::query(
         "INSERT INTO flow.budget(project_id, ceiling, reserved) VALUES
-            ('mixed-remaining-a', 10, 5), ('mixed-remaining-b', 4, 0)",
+            ('mixed-remaining-a', 10, 5), ('mixed-remaining-b', 4, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling",
     )
     .execute(pool)
     .await?;
@@ -240,7 +244,7 @@ async fn mixed_project_remaining_budget_rejects_aggregate_then_commits_exact_fit
         assert_eq!(counts(pool, run_id).await?, (0, 0, 0, 1));
         assert_eq!(
             rollback_state(pool, run_id).await?,
-            (0, 0, 0, 0, "running".to_owned())
+            (0, 0, 0, 0, "waiting-budget".to_owned())
         );
     }
     assert_eq!(
@@ -264,7 +268,7 @@ async fn mixed_project_remaining_budget_rejects_aggregate_then_commits_exact_fit
     let pool = &db.pool;
     sqlx::query(
         "INSERT INTO flow.budget(project_id, ceiling, reserved) VALUES
-            ('mixed-remaining-a', 10, 5), ('mixed-remaining-b', 4, 0)",
+            ('mixed-remaining-a', 10, 5), ('mixed-remaining-b', 4, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling",
     )
     .execute(pool)
     .await?;

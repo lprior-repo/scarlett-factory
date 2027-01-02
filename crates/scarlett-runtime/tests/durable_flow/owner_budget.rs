@@ -45,6 +45,10 @@ async fn rechecking_a_wait_does_not_grant_funds_or_dispatch_an_attempt_twice() -
         json!({}),
     )
     .await?;
+    sqlx::query("UPDATE flow.budget SET ceiling = 0 WHERE project_id = $1")
+        .bind(project)
+        .execute(pool)
+        .await?;
     let (mut first, shard) = driver(pool, run, "before").await?;
     first.tick().await?;
     let key = StepKey {
@@ -73,7 +77,7 @@ async fn rechecking_a_wait_does_not_grant_funds_or_dispatch_an_attempt_twice() -
         owner::inspect(pool, project, run).await?["active"][0]["phase"],
         "admission"
     );
-    sqlx::query("INSERT INTO flow.budget(project_id,ceiling) VALUES ($1,$2)")
+    sqlx::query("INSERT INTO flow.budget(project_id,ceiling) VALUES ($1,$2) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .bind(project)
         .bind(2 * MODEL_COST)
         .execute(pool)
@@ -109,6 +113,10 @@ async fn stopped_admissions_cannot_be_revived_by_a_queued_review() -> Test {
         json!({}),
     )
     .await?;
+    sqlx::query("UPDATE flow.budget SET ceiling = 0 WHERE project_id = $1")
+        .bind(project)
+        .execute(pool)
+        .await?;
     let (mut owner, _) = driver(pool, run, "stop").await?;
     owner.tick().await?;
     let key = StepKey {
@@ -118,7 +126,7 @@ async fn stopped_admissions_cannot_be_revived_by_a_queued_review() -> Test {
         attempt: 1,
     };
     assert!(owner::recheck(pool, project, key, "funded").await?);
-    sqlx::query("INSERT INTO flow.budget(project_id,ceiling) VALUES ($1,$2)")
+    sqlx::query("INSERT INTO flow.budget(project_id,ceiling) VALUES ($1,$2) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .bind(project)
         .bind(MODEL_COST)
         .execute(pool)
@@ -144,7 +152,7 @@ async fn concurrent_model_admissions_share_one_project_budget_across_takeover() 
     let pool = &db.pool;
     owner::install(pool).await?;
     let project = format!("owner-budget-{}", Uuid::new_v4());
-    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, $2, 0)")
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, $2, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .bind(&project)
         .bind(MODEL_COST)
         .execute(pool)

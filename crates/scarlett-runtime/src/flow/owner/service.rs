@@ -6,7 +6,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{BATCH, ENGINE_VERSION, Owner, Partition, Policy, TTL, TTL_MS};
 use crate::flow::steps::published;
-use crate::flow::store::{expiry, inbox, machines, observability, retention, shard};
+use crate::flow::store::{budget, expiry, inbox, machines, observability, retention, shard};
 
 const RENEW: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_secs(1);
@@ -157,6 +157,7 @@ impl<P: Policy> Owner<P> {
         .bind(ENGINE_VERSION)
         .fetch_all(&self.pool)
         .await?;
+        budget::requeue_waiting_budget(&self.pool).await?;
         for id in ids {
             self.claim(id).await?;
         }

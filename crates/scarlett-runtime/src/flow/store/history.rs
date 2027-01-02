@@ -303,7 +303,7 @@ fn fence(row: &sqlx::postgres::PgRow, lease: &Lease, run: &RunFields) -> Result<
         || owner.as_deref() != Some(lease.owner.as_str())
         || !live
         || version != lease.version
-        || !matches!(status, "running" | "waiting-budget")
+        || !matches!(status.as_str(), "running" | "waiting-budget")
     {
         return Err(corrupt("stale lease"));
     }
