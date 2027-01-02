@@ -225,6 +225,11 @@ mod factory_integration_readiness;
 use scarlett_core::domain::js_text as factory_js_text;
 #[path = "factory-browser.rs"]
 pub(crate) mod browser;
+#[path = "factory-agent-knowledge-context.rs"]
+mod factory_agent_knowledge_context;
+#[cfg(test)]
+#[path = "factory-agent-knowledge-context-tests.rs"]
+mod factory_agent_knowledge_context_tests;
 #[path = "factory-agent-lifecycle-routes.rs"]
 mod factory_agent_lifecycle_routes;
 #[path = "factory-agent-lifecycle-runtime.rs"]

@@ -14,11 +14,13 @@ use std::pin::Pin;
 use scarlett_core::contracts::v8_json_diagnostic::json_parse_error;
 
 use super::browser;
+use super::factory_agent_knowledge_context;
 use super::factory_agent_lifecycle_runtime::{Claim, Journal};
 use super::factory_request_auth::resolve_request_auth;
 use super::factory_scarlett_api_agents::{BuilderResolver, BuilderStore};
 use super::factory_scarlett_api_stored_agents::tool_policy::ToolPolicy;
 use super::{ProjectReads, native_json, native_raw_json};
+use scarlett_runtime::knowledge_context::KnowledgeExecutionContext;
 
 #[path = "factory-scarlett-api-agent-generate/approval.rs"]
 pub(super) mod approval;
@@ -1094,6 +1096,12 @@ async fn execute(
                 .iter()
                 .filter_map(|tool| tool.get("name").and_then(Value::as_str))
                 .collect();
+            let knowledge = factory_agent_knowledge_context::verified_run(
+                &scope,
+                agent_id,
+                &run_id,
+                stored.as_ref().map(memory::Run::thread_scope),
+            );
             tool_run_result(
                 &http,
                 &wire,
@@ -1110,6 +1118,7 @@ async fn execute(
                 approval.as_ref(),
                 code_agent_generate,
                 stored.map(|run| (&storage.pool, run)),
+                &knowledge,
                 &headers,
                 &run_id,
             )
@@ -1255,6 +1264,7 @@ async fn tool_run_result(
     approval: Option<&approval::Gate>,
     code_agent_generate: bool,
     memory: Option<(&sqlx::PgPool, memory::Run)>,
+    knowledge: &KnowledgeExecutionContext,
     headers: &HeaderMap,
     run_id: &str,
 ) -> Result<Value, Response> {
@@ -1281,6 +1291,7 @@ async fn tool_run_result(
             task_tools: code_agent_generate,
             task_thread: memory.as_ref().and_then(|(_, run)| run.task_thread()),
             task_read_only: memory.as_ref().is_some_and(|(_, run)| run.read_only()),
+            knowledge,
         },
         active,
     )

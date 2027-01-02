@@ -39,6 +39,7 @@ pub mod integration_core;
 pub mod js_date;
 pub mod knowledge;
 pub mod knowledge_access;
+pub mod knowledge_context;
 pub mod linear;
 pub mod live_sessions;
 pub mod mcp;
