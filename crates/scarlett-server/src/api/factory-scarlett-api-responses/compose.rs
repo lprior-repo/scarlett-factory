@@ -139,8 +139,9 @@ pub(in super::super) async fn check_references(
     db: impl Executor<'_, Database = Postgres>,
     blocks: &[Value],
     scope: &str,
+    project: Option<&str>,
 ) -> Result<(), Error> {
-    load_published(db, &references(blocks)?, scope)
+    load_published(db, &references(blocks)?, scope, project)
         .await
         .map(drop)
 }
@@ -174,6 +175,8 @@ async fn load_published(
     .bind(SCOPE_KEY)
     .bind(scope)
     .bind(MAX_SNAPSHOT_BYTES)
+    .bind(LOCAL_ORG_ID)
+    .bind(project)
     .fetch_all(db)
     .await?;
     let unresolved = absent_ids(&rows, |row| row.status.is_none());
