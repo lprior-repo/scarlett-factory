@@ -94,7 +94,10 @@ pub fn nested_run_parent_of(snapshot: &Value) -> Option<NestedRunParent<'_>> {
 
 #[must_use]
 pub fn nested_run_parent_of_json(snapshot: &str) -> Option<NestedRunParent<'static>> {
-    let parsed = serde_json::from_str::<Value>(snapshot).ok()?;
+    let parsed = match serde_json::from_str::<Value>(snapshot) {
+        Ok(parsed) => parsed,
+        Err(_) => return None,
+    };
     nested_run_parent(&parsed, |value| Cow::Owned(value.to_owned()))
 }
 
@@ -121,10 +124,11 @@ pub fn nested_run_status_of(snapshot: &Value) -> Option<&Value> {
 
 #[must_use]
 pub fn nested_run_status_of_json(snapshot: &str) -> Option<Value> {
-    serde_json::from_str::<Value>(snapshot)
-        .ok()?
-        .get("status")
-        .cloned()
+    let parsed = match serde_json::from_str::<Value>(snapshot) {
+        Ok(parsed) => parsed,
+        Err(_) => return None,
+    };
+    parsed.get("status").cloned()
 }
 
 #[must_use]
