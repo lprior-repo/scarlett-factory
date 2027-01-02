@@ -1,15 +1,16 @@
 use super::{
     common::*,
-    reads::{all_pages, contains_word, labelled_page, page_by_id},
+    reads::{labelled_page, page_by_id},
 };
 use axum::{http::StatusCode, response::Response};
+use jiff::Timestamp;
 use scarlett_runtime::knowledge::{
-    HitKind, SearchRank, SequenceCursor, compare_positions, compare_search_hits,
-    decode_sequence_cursor, encode_sequence_cursor, field_points, search_term_weights,
-    search_words, sequence_item_search_text, sequence_type_filter, sequence_type_matches,
+    HitKind, SearchRank, SequenceCursor, SequenceTypeFilter, canonical_name, compare_search_hits,
+    decode_sequence_cursor, encode_sequence_cursor, field_points, search_term_weights, search_words,
+    sequence_type_filter,
 };
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, QueryBuilder, Row, postgres::PgRow};
 use std::collections::{HashMap, HashSet};
 
 pub(super) async fn search(pool: &PgPool, tenant: &Tenant, params: &Params) -> Response {
@@ -17,6 +18,54 @@ pub(super) async fn search(pool: &PgPool, tenant: &Tenant, params: &Params) -> R
         Ok(body) => json_response(StatusCode::OK, body),
         Err(response) => response,
     }
+}
+
+const PAGE_WORD_MATCH: &str = "strpos(lower(p.name),w.word)>0 OR strpos(lower(coalesce(p.description,'')),w.word)>0 OR strpos(lower(coalesce(p.body,'')),w.word)>0";
+const NOTE_WORD_MATCH: &str = "strpos(lower(n.text),w.word)>0";
+
+fn push_live_knowledge<'a>(
+    sql: &mut QueryBuilder<'a, Postgres>,
+    tenant: &'a Tenant,
+    scopes: &'a [String],
+) {
+    sql.push("WITH live_pages AS (SELECT *,lower(btrim(regexp_replace(name,'\\s+',' ','g'))) AS search_name FROM scarlett_knowledge_pages WHERE org_id=");
+    sql.push_bind(tenant.org.as_str());
+    sql.push(" AND project_id=");
+    sql.push_bind(tenant.project.as_str());
+    sql.push(" AND instance_key=");
+    sql.push_bind(tenant.key.as_str());
+    sql.push(" AND deleted_at IS NULL AND merged_into IS NULL AND NOT is_scope");
+    if !scopes.is_empty() {
+        sql.push(" AND scope_id=ANY(");
+        sql.push_bind(scopes);
+        sql.push(")");
+    }
+    sql.push("), live_notes AS (SELECT n.* FROM scarlett_knowledge_notes n JOIN live_pages p ON p.org_id=n.org_id AND p.project_id=n.project_id AND p.instance_key=n.instance_key AND p.id=n.page_id WHERE n.deleted_at IS NULL)");
+}
+
+fn push_words<'a>(sql: &mut QueryBuilder<'a, Postgres>, words: &'a [String]) {
+    sql.push(", words AS (SELECT ord,word FROM unnest(");
+    sql.push_bind(words);
+    sql.push("::text[]) WITH ORDINALITY AS u(word,ord))");
+}
+
+fn push_weighted_words<'a>(
+    sql: &mut QueryBuilder<'a, Postgres>,
+    words: &'a [String],
+    weights: &'a [i64],
+) {
+    sql.push(", words AS (SELECT ord,word,weight FROM unnest(");
+    sql.push_bind(words);
+    sql.push("::text[],");
+    sql.push_bind(weights);
+    sql.push("::bigint[]) WITH ORDINALITY AS u(word,weight,ord))");
+}
+
+fn search_number(row: &PgRow, column: &str) -> DbResult<u64> {
+    Ok(row
+        .try_get::<i64, _>(column)
+        .map_err(|cause| decode_error("Knowledge row could not be decoded", cause))?
+        .max(0) as u64)
 }
 
 pub(super) async fn search_result(
@@ -37,122 +86,155 @@ pub(super) async fn search_result(
     if words.is_empty() {
         return Ok(json!({"results":[]}));
     }
-    let phrase = scarlett_runtime::knowledge::canonical_name(query);
-    let pages = all_pages(pool, tenant)
-        .await?
-        .into_iter()
-        .filter(|page| !page.is_scope && (scopes.is_empty() || scopes.contains(&page.scope_id)))
-        .collect::<Vec<_>>();
-    let page_ids: HashSet<String> = pages.iter().map(|page| page.id.clone()).collect();
-    let notes=fetch_notes(pool,tenant,"SELECT * FROM scarlett_knowledge_notes WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND deleted_at IS NULL").await?
-        .into_iter().filter(|note|page_ids.contains(&note.page_id)).collect::<Vec<_>>();
-    let page_by_id: HashMap<String, &Page> =
-        pages.iter().map(|page| (page.id.clone(), page)).collect();
-    let df = words
-        .iter()
-        .map(|word| {
-            pages
-                .iter()
-                .filter(|page| {
-                    let name = page.json["name"].as_str().unwrap_or_default();
-                    let description = page.json["description"].as_str().unwrap_or_default();
-                    let body = page.json["body"].as_str().unwrap_or_default();
-                    contains_word(name, word)
-                        || contains_word(description, word)
-                        || contains_word(body, word)
-                })
-                .count() as u64
-                + notes
-                    .iter()
-                    .filter(|note| contains_word(&note.text, word))
-                    .count() as u64
-        })
-        .collect::<Vec<_>>();
-    let weights = search_term_weights(&df, (pages.len() + notes.len()) as u64);
-    let mut ranked = Vec::new();
-    for page in &pages {
-        let name = page.json["name"].as_str().unwrap_or_default();
-        let description = page.json["description"].as_str().unwrap_or_default();
-        let body = page.json["body"].as_str().unwrap_or_default();
-        let mut matched = 0;
-        let mut score = 0;
-        let mut points = 0;
-        for (index, word) in words.iter().enumerate() {
-            let field = field_points(
-                contains_word(name, word),
-                contains_word(description, word) && !contains_word(name, word),
-                contains_word(body, word)
-                    && !contains_word(name, word)
-                    && !contains_word(description, word),
-            );
-            if field > 0 {
-                matched += 1;
-                score += weights[index];
-                points += field;
-            }
-        }
-        if matched == 0 {
+    let phrase = canonical_name(query);
+    let mut df_sql = QueryBuilder::<Postgres>::new("");
+    push_live_knowledge(&mut df_sql, tenant, &scopes);
+    df_sql.push(", corpus AS (SELECT lower(name) AS first_text,lower(coalesce(description,'')) AS second_text,lower(coalesce(body,'')) AS third_text FROM live_pages UNION ALL SELECT lower(text),'','' FROM live_notes)");
+    push_words(&mut df_sql, &words);
+    df_sql.push(" SELECT w.ord,(SELECT count(*) FROM corpus c WHERE strpos(c.first_text,w.word)>0 OR strpos(c.second_text,w.word)>0 OR strpos(c.third_text,w.word)>0) AS n,(SELECT count(*) FROM corpus) AS total FROM words w ORDER BY w.ord");
+    let df_rows = df_sql
+        .build()
+        .fetch_all(pool)
+        .await
+        .map_err(|cause| internal("Error searching Knowledge", cause))?;
+    let mut df = vec![0_u64; words.len()];
+    let mut total = 0_u64;
+    for row in &df_rows {
+        let ord = row
+            .try_get::<i64, _>("ord")
+            .map_err(|cause| decode_error("Knowledge row could not be decoded", cause))?;
+        let Some(index) = usize::try_from(ord)
+            .ok()
+            .and_then(|ord| ord.checked_sub(1))
+        else {
             continue;
-        }
-        let tier = if scarlett_runtime::knowledge::canonical_name(name).contains(&phrase) {
-            0
-        } else {
-            1
         };
-        ranked.push((
-            SearchRank {
-                tier,
-                score,
-                matched,
-                points,
-                updated_at: page.updated_at,
-                kind: HitKind::Page,
-                id: page.id.clone(),
-            },
-            0usize,
-        ));
-    }
-    for (index, note) in notes.iter().enumerate() {
-        let mut matched = 0;
-        let mut score = 0;
-        for (word_index, word) in words.iter().enumerate() {
-            if contains_word(&note.text, word) {
-                matched += 1;
-                score += weights[word_index];
-            }
-        }
-        if matched == 0 {
+        if index >= df.len() {
             continue;
         }
-        ranked.push((
-            SearchRank {
-                tier: 1,
-                score,
-                matched,
-                points: matched,
-                updated_at: note.updated_at,
-                kind: HitKind::Note,
-                id: note.id.clone(),
-            },
-            index + 1,
-        ));
+        df[index] = search_number(row, "n")?;
+        total = search_number(row, "total")?;
     }
-    ranked.sort_by(|left, right| compare_search_hits(&left.0, &right.0));
-    let mut results = Vec::new();
-    for (rank, note_index) in ranked.into_iter().take(size) {
-        if rank.kind == HitKind::Page {
-            let Some(page) = pages.iter().find(|page| page.id == rank.id) else {
-                continue;
-            };
-            results.push(json!({"type":"page","page":labelled_page(pool,tenant,page).await?}));
+    let weights = search_term_weights(&df, total);
+    let sql_weights = weights
+        .iter()
+        .map(|weight| *weight as i64)
+        .collect::<Vec<_>>();
+    let mut page_sql = QueryBuilder::<Postgres>::new("");
+    push_live_knowledge(&mut page_sql, tenant, &scopes);
+    push_weighted_words(&mut page_sql, &words, &sql_weights);
+    page_sql.push(" SELECT p.*,(CASE WHEN strpos(p.search_name,");
+    page_sql.push_bind(phrase.as_str());
+    page_sql.push(")>0 THEN 0 ELSE 1 END)::bigint AS search_tier,(SELECT coalesce(sum(w.weight),0)::bigint FROM words w WHERE ");
+    page_sql.push(PAGE_WORD_MATCH);
+    page_sql.push(") AS search_score,(SELECT count(*) FROM words w WHERE ");
+    page_sql.push(PAGE_WORD_MATCH);
+    page_sql.push(") AS search_matched,(SELECT coalesce(sum(CASE WHEN strpos(lower(p.name),w.word)>0 THEN 3 WHEN strpos(lower(coalesce(p.description,'')),w.word)>0 THEN 2 ELSE 1 END),0)::bigint FROM words w WHERE ");
+    page_sql.push(PAGE_WORD_MATCH);
+    page_sql.push(") AS search_points FROM live_pages p WHERE EXISTS (SELECT 1 FROM words w WHERE ");
+    page_sql.push(PAGE_WORD_MATCH);
+    page_sql.push(") ORDER BY search_tier,search_score DESC,search_matched DESC,search_points DESC,updated_at DESC,id ASC LIMIT ");
+    page_sql.push_bind(sql_index(size)?);
+    let page_rows = page_sql
+        .build()
+        .fetch_all(pool)
+        .await
+        .map_err(|cause| internal("Error searching Knowledge", cause))?;
+    let mut note_sql = QueryBuilder::<Postgres>::new("");
+    push_live_knowledge(&mut note_sql, tenant, &scopes);
+    push_weighted_words(&mut note_sql, &words, &sql_weights);
+    note_sql.push(" SELECT n.*,1::bigint AS search_tier,(SELECT coalesce(sum(w.weight),0)::bigint FROM words w WHERE ");
+    note_sql.push(NOTE_WORD_MATCH);
+    note_sql.push(") AS search_score,(SELECT count(*) FROM words w WHERE ");
+    note_sql.push(NOTE_WORD_MATCH);
+    note_sql.push(") AS search_matched,(SELECT count(*) FROM words w WHERE ");
+    note_sql.push(NOTE_WORD_MATCH);
+    note_sql.push(") AS search_points FROM live_notes n WHERE EXISTS (SELECT 1 FROM words w WHERE ");
+    note_sql.push(NOTE_WORD_MATCH);
+    note_sql.push(") ORDER BY search_score DESC,search_matched DESC,search_points DESC,updated_at DESC,id ASC LIMIT ");
+    note_sql.push_bind(sql_index(size)?);
+    let note_rows = note_sql
+        .build()
+        .fetch_all(pool)
+        .await
+        .map_err(|cause| internal("Error searching Knowledge", cause))?;
+    let mut hits: Vec<(SearchRank, String)> = Vec::new();
+    let mut pages: HashMap<String, Page> = HashMap::new();
+    let mut notes: HashMap<String, Note> = HashMap::new();
+    for row in &page_rows {
+        let page = page(row)?;
+        let rank = SearchRank {
+            tier: search_number(row, "search_tier")? as u8,
+            score: search_number(row, "search_score")?,
+            matched: search_number(row, "search_matched")?,
+            points: search_number(row, "search_points")?,
+            updated_at: page.updated_at,
+            kind: HitKind::Page,
+            id: page.id.clone(),
+        };
+        let id = page.id.clone();
+        hits.push((rank, id.clone()));
+        pages.insert(id, page);
+    }
+    for row in &note_rows {
+        let note = note(row)?;
+        let matched = search_number(row, "search_matched")?;
+        let rank = SearchRank {
+            tier: 1,
+            score: search_number(row, "search_score")?,
+            matched,
+            points: matched,
+            updated_at: note.updated_at,
+            kind: HitKind::Note,
+            id: note.id.clone(),
+        };
+        let page_id = note.page_id.clone();
+        notes.insert(note.id.clone(), note);
+        hits.push((rank, page_id));
+    }
+    hits.sort_by(|left, right| compare_search_hits(&left.0, &right.0));
+    hits.truncate(size);
+    let mut missing = HashSet::new();
+    for (rank, page_id) in &hits {
+        let id = if rank.kind == HitKind::Page {
+            &rank.id
         } else {
-            let Some(note) = note_index.checked_sub(1).and_then(|index| notes.get(index)) else {
-                continue;
-            };
-            let Some(page) = page_by_id.get(&note.page_id) else {
-                continue;
-            };
-            results.push(json!({"type":"note","note":note.json,"page":labelled_page(pool,tenant,page).await?}));
+            page_id
+        };
+        if !pages.contains_key(id) {
+            missing.insert(id.clone());
+        }
+    }
+    if !missing.is_empty() {
+        let ids = missing.into_iter().collect::<Vec<_>>();
+        let rows = sqlx::query("SELECT * FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND id=ANY($4) AND deleted_at IS NULL AND merged_into IS NULL")
+            .bind(&tenant.org)
+            .bind(&tenant.project)
+            .bind(&tenant.key)
+            .bind(ids)
+            .fetch_all(pool)
+            .await
+            .map_err(|cause| internal("Error searching Knowledge", cause))?;
+        for row in &rows {
+            let page = page(row)?;
+            pages.insert(page.id.clone(), page);
+        }
+    }
+    let mut results = Vec::new();
+    for (rank, page_id) in hits {
+        match rank.kind {
+            HitKind::Page => {
+                let Some(page) = pages.get(&rank.id) else {
+                    continue;
+                };
+                results.push(json!({"type":"page","page":labelled_page(pool,tenant,page).await?}));
+            }
+            HitKind::Note => {
+                let (Some(note), Some(page)) = (notes.get(&rank.id), pages.get(&page_id)) else {
+                    continue;
+                };
+                results.push(json!({"type":"note","note":note.json,"page":labelled_page(pool,tenant,page).await?}));
+            }
         }
     }
     Ok(json!({"results":results}))
@@ -194,47 +276,6 @@ pub(super) async fn activity_result(
     Ok(body)
 }
 
-pub(super) fn item_key_cmp(
-    left_time: i64,
-    left_position: Option<&str>,
-    left_id: &str,
-    right_time: i64,
-    right_position: Option<&str>,
-    right_id: &str,
-) -> std::cmp::Ordering {
-    let ordering = match (left_position, right_position) {
-        (Some(left), Some(right)) => left.cmp(right),
-        _ => left_time.cmp(&right_time),
-    };
-    ordering.then_with(|| left_id.cmp(right_id))
-}
-
-pub(super) fn item_cmp(
-    left: &Item,
-    right: &Item,
-    _position: bool,
-    ascending: bool,
-) -> std::cmp::Ordering {
-    let ordering = item_key_cmp(
-        left.occurred_at
-            .map(|date| date.as_millisecond())
-            .unwrap_or(0),
-        left.position.as_deref(),
-        &left.id,
-        right
-            .occurred_at
-            .map(|date| date.as_millisecond())
-            .unwrap_or(0),
-        right.position.as_deref(),
-        &right.id,
-    );
-    if ascending {
-        ordering
-    } else {
-        ordering.reverse()
-    }
-}
-
 pub(super) async fn sequence(
     pool: &PgPool,
     tenant: &Tenant,
@@ -245,6 +286,109 @@ pub(super) async fn sequence(
         Ok(body) => json_response(StatusCode::OK, body),
         Err(response) => response,
     }
+}
+
+fn push_type_filter<'a>(
+    sql: &mut QueryBuilder<'a, Postgres>,
+    filter: &'a SequenceTypeFilter,
+) {
+    sql.push(" AND (");
+    if !filter.types.is_empty() {
+        sql.push("type = ANY(");
+        sql.push_bind(&filter.types);
+        sql.push(")");
+        if filter.untyped {
+            sql.push(" OR ");
+        }
+    }
+    if filter.untyped {
+        sql.push("type IS NULL");
+    }
+    sql.push(")");
+}
+
+fn push_range(
+    sql: &mut QueryBuilder<'_, Postgres>,
+    since: Option<Timestamp>,
+    until: Option<Timestamp>,
+) {
+    if let Some(since) = since {
+        sql.push(" AND occurred_at >= ");
+        sql.push_bind(DbTimestamp(since));
+    }
+    if let Some(until) = until {
+        sql.push(" AND occurred_at < ");
+        sql.push_bind(DbTimestamp(until));
+    }
+}
+
+fn sequence_search_text() -> &'static str {
+    "lower(concat_ws(E'\\n',NULLIF(title,''),NULLIF(body,''),COALESCE((SELECT string_agg(link.value->>'title',E'\\n') FROM jsonb_array_elements(CASE WHEN jsonb_typeof(links)='array' THEN links ELSE '[]'::jsonb END) AS link(value) WHERE jsonb_typeof(link.value->'title')='string' AND link.value->>'title'<>''),''),COALESCE((SELECT string_agg(element.value#>>'{}',E'\\n') FROM jsonb_each(CASE WHEN jsonb_typeof(properties)='object' THEN properties ELSE '{}'::jsonb END) AS property CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(property.value)='array' THEN property.value ELSE jsonb_build_array(property.value) END) AS element(value) WHERE jsonb_typeof(element.value)='string'),'')))"
+}
+
+async fn search_sequence<'a>(
+    pool: &PgPool,
+    tenant: &'a Tenant,
+    id: &'a str,
+    position: bool,
+    since: Option<Timestamp>,
+    until: Option<Timestamp>,
+    filter: Option<&'a SequenceTypeFilter>,
+    words: &'a [String],
+    size: usize,
+) -> DbResult<Value> {
+    if words.is_empty() {
+        return Ok(json!({"items":[],"nextCursor":null}));
+    }
+    let text = sequence_search_text();
+    let mut sql = QueryBuilder::<Postgres>::new("SELECT * FROM scarlett_knowledge_sequence_items WHERE org_id=");
+    sql.push_bind(&tenant.org);
+    sql.push(" AND project_id=");
+    sql.push_bind(&tenant.project);
+    sql.push(" AND instance_key=");
+    sql.push_bind(&tenant.key);
+    sql.push(" AND sequence_id=");
+    sql.push_bind(id);
+    sql.push(" AND deleted_at IS NULL");
+    push_range(&mut sql, since, until);
+    if let Some(filter) = filter {
+        push_type_filter(&mut sql, filter);
+    }
+    sql.push(" AND (");
+    for (index, word) in words.iter().enumerate() {
+        if index > 0 {
+            sql.push(" OR ");
+        }
+        sql.push("strpos(");
+        sql.push(text);
+        sql.push(",");
+        sql.push_bind(word);
+        sql.push(")>0");
+    }
+    sql.push(") ORDER BY (");
+    for (index, word) in words.iter().enumerate() {
+        if index > 0 {
+            sql.push("+");
+        }
+        sql.push("CASE WHEN strpos(");
+        sql.push(text);
+        sql.push(",");
+        sql.push_bind(word);
+        sql.push(")>0 THEN 1 ELSE 0 END");
+    }
+    sql.push(") DESC,");
+    if !position {
+        sql.push("occurred_at DESC NULLS LAST,");
+    }
+    sql.push("position ASC NULLS LAST,id ASC LIMIT ");
+    sql.push_bind(sql_index(size)?);
+    let rows = sql
+        .build()
+        .fetch_all(pool)
+        .await
+        .map_err(|cause| internal("Error reading Knowledge sequence", cause))?;
+    let items = rows.iter().map(item_json).collect::<DbResult<Vec<_>>>()?;
+    Ok(json!({"items":items,"nextCursor":null}))
 }
 
 pub(super) async fn sequence_result(
@@ -262,7 +406,7 @@ pub(super) async fn sequence_result(
     if page_by_id(pool, tenant, id).await?.is_none() {
         return Err(error(StatusCode::NOT_FOUND, "Knowledge sequence not found"));
     }
-    let sequence=sqlx::query("SELECT * FROM scarlett_knowledge_sequences WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND page_id=$4")
+    let sequence = sqlx::query("SELECT * FROM scarlett_knowledge_sequences WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND page_id=$4")
         .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(id).fetch_optional(pool).await
         .map_err(|cause|internal("Error reading Knowledge sequence",cause))?;
     let Some(sequence) = sequence else {
@@ -299,16 +443,10 @@ pub(super) async fn sequence_result(
                 .map_err(|_| error(StatusCode::BAD_REQUEST, "Invalid sequence cursor"))
         })
         .transpose()?;
-    let order = match first(params, "order") {
-        None => {
-            if position {
-                "asc"
-            } else {
-                "desc"
-            }
-        }
-        Some("asc") => "asc",
-        Some("desc") => "desc",
+    let ascending = match first(params, "order") {
+        None => position,
+        Some("asc") => true,
+        Some("desc") => false,
         Some(_) => return Err(bad_query("order", "Invalid enum value")),
     };
     let include_deleted = match first(params, "includeDeleted") {
@@ -329,124 +467,85 @@ pub(super) async fn sequence_result(
         "limit",
         if first(params, "q").is_some() { 20 } else { 50 },
     )?;
-    let rows=sqlx::query("SELECT * FROM scarlett_knowledge_sequence_items WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND sequence_id=$4 ORDER BY id LIMIT 5000")
-        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(id).fetch_all(pool).await
-        .map_err(|cause|internal("Error reading Knowledge sequence",cause))?;
-    let mut items = rows.iter().map(item).collect::<DbResult<Vec<_>>>()?;
-    items.retain(|item| {
-        (include_deleted || item.deleted_at.is_none())
-            && since.is_none_or(|since| item.occurred_at.is_some_and(|date| date >= since))
-            && until.is_none_or(|until| item.occurred_at.is_some_and(|date| date < until))
-            && sequence_type_matches(filter.as_ref(), item.item_type.as_deref())
-    });
     if let Some(query) = first(params, "q") {
         if query.is_empty() || query.chars().count() > 200 {
             return Err(bad_query("q", "Expected 1 to 200 characters"));
         }
         let words = search_words(query).map_err(|cause| error(StatusCode::BAD_REQUEST, cause.0))?;
-        let mut matched = Vec::new();
-        for item in items {
-            if item.deleted_at.is_some() {
-                continue;
-            }
-            let text = sequence_item_search_text(
-                item.title.as_deref(),
-                item.body.as_deref(),
-                &item.links,
-                item.properties.as_ref(),
-            );
-            let terms = words
-                .iter()
-                .filter(|word| text.contains(word.as_str()))
-                .count();
-            if terms > 0 {
-                matched.push((terms, item));
-            }
-        }
-        matched.sort_by(|left, right| {
-            let left_time = if position {
-                i64::MIN
-            } else {
-                left.1
-                    .occurred_at
-                    .map(|date| date.as_millisecond())
-                    .unwrap_or(i64::MIN)
-            };
-            let right_time = if position {
-                i64::MIN
-            } else {
-                right
-                    .1
-                    .occurred_at
-                    .map(|date| date.as_millisecond())
-                    .unwrap_or(i64::MIN)
-            };
-            right
-                .0
-                .cmp(&left.0)
-                .then_with(|| right_time.cmp(&left_time))
-                .then_with(|| {
-                    compare_positions(left.1.position.as_deref(), right.1.position.as_deref())
-                })
-                .then_with(|| left.1.id.cmp(&right.1.id))
-        });
-        let items = matched
-            .into_iter()
-            .take(size)
-            .map(|entry| entry.1.json)
-            .collect::<Vec<_>>();
-        return Ok(json!({"items":items,"nextCursor":null}));
+        return search_sequence(pool, tenant, id, position, since, until, filter.as_ref(), &words, size).await;
     }
-    let ascending = order == "asc";
-    items.sort_by(|left, right| item_cmp(left, right, position, ascending));
+    let mut sql = QueryBuilder::<Postgres>::new("SELECT * FROM scarlett_knowledge_sequence_items WHERE org_id=");
+    sql.push_bind(&tenant.org);
+    sql.push(" AND project_id=");
+    sql.push_bind(&tenant.project);
+    sql.push(" AND instance_key=");
+    sql.push_bind(&tenant.key);
+    sql.push(" AND sequence_id=");
+    sql.push_bind(id);
+    if !include_deleted {
+        sql.push(" AND deleted_at IS NULL");
+    }
+    push_range(&mut sql, since, until);
+    if let Some(filter) = filter.as_ref() {
+        push_type_filter(&mut sql, filter);
+    }
     if let Some(cursor) = cursor {
-        items.retain(|item| {
-            let ordering = match &cursor {
-                SequenceCursor::Timeline {
-                    occurred_at,
-                    id: cursor_id,
-                } => item_key_cmp(
-                    item.occurred_at
-                        .map(|date| date.as_millisecond())
-                        .unwrap_or(0),
-                    item.position.as_deref(),
-                    &item.id,
-                    *occurred_at,
-                    None,
-                    cursor_id,
-                ),
-                SequenceCursor::Position {
-                    position: cursor_position,
-                    id: cursor_id,
-                } => item_key_cmp(
-                    item.occurred_at
-                        .map(|date| date.as_millisecond())
-                        .unwrap_or(0),
-                    item.position.as_deref(),
-                    &item.id,
-                    0,
-                    Some(cursor_position),
-                    cursor_id,
-                ),
-            };
-            if ascending {
-                ordering == std::cmp::Ordering::Greater
-            } else {
-                ordering == std::cmp::Ordering::Less
+        let operator = if ascending { ">" } else { "<" };
+        match cursor {
+            SequenceCursor::Timeline { occurred_at, id: cursor_id } if !position => {
+                let occurred_at = Timestamp::from_millisecond(occurred_at)
+                    .map_err(|_| error(StatusCode::BAD_REQUEST, "Invalid sequence cursor"))?;
+                sql.push(" AND (occurred_at,id)");
+                sql.push(operator);
+                sql.push("(");
+                sql.push_bind(DbTimestamp(occurred_at));
+                sql.push(",");
+                sql.push_bind(cursor_id);
+                sql.push(")");
             }
-        });
+            SequenceCursor::Position { position: cursor_position, id: cursor_id } if position => {
+                sql.push(" AND (position,id)");
+                sql.push(operator);
+                sql.push("(");
+                sql.push_bind(cursor_position);
+                sql.push(",");
+                sql.push_bind(cursor_id);
+                sql.push(")");
+            }
+            _ => return Err(error(StatusCode::BAD_REQUEST, "Invalid sequence cursor")),
+        }
     }
-    let next = if items.len() > size {
-        items.get(size - 1).map(|item| {
-            encode_sequence_cursor(item.occurred_at, item.position.as_deref(), &item.id)
-        })
+    sql.push(" ORDER BY ");
+    sql.push(if position { "position" } else { "occurred_at" });
+    sql.push(if ascending { " ASC," } else { " DESC," });
+    sql.push("id ");
+    sql.push(if ascending { "ASC" } else { "DESC" });
+    sql.push(" LIMIT ");
+    sql.push_bind(sql_index(size.saturating_add(1))?);
+    let rows = sql
+        .build()
+        .fetch_all(pool)
+        .await
+        .map_err(|cause| internal("Error reading Knowledge sequence", cause))?;
+    let next = if rows.len() > size {
+        let row = &rows[size - 1];
+        let cursor_position = if position {
+            optional_string(row, "position")?
+        } else {
+            None
+        };
+        Some(encode_sequence_cursor(
+            optional_date(row, "occurred_at")?,
+            cursor_position.as_deref(),
+            &string(row, "id")?,
+        ))
     } else {
         None
     };
-    let items = items
-        .into_iter()
+    let items = rows
+        .iter()
         .take(size)
-        .map(|item| item.json)
-        .collect::<Vec<_>>();
+        .map(item_json)
+        .collect::<DbResult<Vec<_>>>()?;
     Ok(json!({"items":items,"nextCursor":next}))
 }

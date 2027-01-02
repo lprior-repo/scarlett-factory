@@ -21,7 +21,7 @@ pub(super) type Params = HashMap<String, Vec<String>>;
 const MAX_KNOWLEDGE_SCAN: usize = 5_000;
 
 #[derive(Clone, Copy)]
-struct DbTimestamp(Timestamp);
+pub(super) struct DbTimestamp(pub(super) Timestamp);
 
 impl sqlx::Type<sqlx::Postgres> for DbTimestamp {
     pub(super) fn type_info() -> sqlx::postgres::PgTypeInfo {
@@ -30,6 +30,24 @@ impl sqlx::Type<sqlx::Postgres> for DbTimestamp {
 
     pub(super) fn compatible(ty: &sqlx::postgres::PgTypeInfo) -> bool {
         *ty == sqlx::postgres::PgTypeInfo::TIMESTAMPTZ
+    }
+}
+
+impl<'q> sqlx::Encode<'q, sqlx::Postgres> for DbTimestamp {
+    fn encode_by_ref(
+        &self,
+        buffer: &mut sqlx::postgres::PgArgumentBuffer,
+    ) -> Result<sqlx::encode::IsNull, sqlx::error::BoxDynError> {
+        let micros = self
+            .0
+            .as_microsecond()
+            .checked_sub(946_684_800_000_000)
+            .ok_or("Knowledge timestamp is out of range")?;
+        <i64 as sqlx::Encode<'q, sqlx::Postgres>>::encode(micros, buffer)
+    }
+
+    fn size_hint(&self) -> usize {
+        std::mem::size_of::<i64>()
     }
 }
 
