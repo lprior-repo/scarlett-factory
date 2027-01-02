@@ -56,6 +56,101 @@ async fn expire(pool: &PgPool, key: &StepKey) -> Result<(), sqlx::Error> {
 }
 
 #[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn claim_sets_started_at_and_terminal_paths_set_finished_at() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let (run_id, key) = queued_step(pool, "cpu-times", 77).await?;
+    assert_eq!(step_times(pool, &key).await?, (None, None));
+
+    let claim = steps::claim(pool, "cpu-times", "machine-a", "owner-times", 30_000)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
+    assert_eq!(claim.key, key);
+    let (started, finished) = step_times(pool, &key).await?;
+    assert!(started.is_some());
+    assert_eq!(finished, None);
+
+    sqlx::query(
+        "UPDATE flow.step SET claim_until = clock_timestamp() - interval '1 second'
+         WHERE run_id = $1 AND execution = $2 AND firing = $3 AND attempt = $4",
+    )
+    .bind(key.run_id)
+    .bind(key.execution)
+    .bind(key.firing)
+    .bind(key.attempt)
+    .execute(pool)
+    .await?;
+    expiry::sweep(pool, 100).await?;
+    let reclaimed = steps::claim(pool, "cpu-times", "machine-a", "owner-times-2", 30_000)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
+    let (restarted, cleared) = step_times(pool, &key).await?;
+    assert!(restarted.is_some());
+    assert!(restarted != started.as_deref());
+    assert_eq!(cleared, None);
+
+    let lease = super::lease(pool, run_id, "owner-times-2").await?;
+    assert!(
+        scarlett_runtime::flow::store::turn::save(
+            pool,
+            &lease,
+            &scarlett_runtime::flow::store::types::Save {
+                completed: vec![(reclaimed.key, 0)],
+                ..Default::default()
+            },
+        )
+        .await?
+    );
+    let (after_done, done) = step_times(pool, &key).await?;
+    assert_eq!(after_done, restarted);
+    assert!(done.is_some());
+
+    let (other_id, other_key) = queued_step(pool, "cpu-times", 78).await?;
+    let other = steps::claim(pool, "cpu-times", "machine-a", "owner-times-3", 30_000)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
+    assert_eq!(other.key, other_key);
+    let (other_started, _) = step_times(pool, &other_key).await?;
+    assert!(other_started.is_some());
+    sqlx::query(
+        "UPDATE flow.step SET signal = 'cancel'
+         WHERE run_id = $1 AND execution = $2 AND firing = $3 AND attempt = $4",
+    )
+    .bind(other_key.run_id)
+    .bind(other_key.execution)
+    .bind(other_key.firing)
+    .bind(other_key.attempt)
+    .execute(pool)
+    .await?;
+    assert!(steps::acknowledge_cancel(pool, &other).await?);
+    let (other_after, other_finished) = step_times(pool, &other_key).await?;
+    assert_eq!(other_after, other_started);
+    assert!(other_finished.is_some());
+    assert_ne!(other_id, run_id);
+    Ok(())
+}
+
+async fn step_times(
+    pool: &PgPool,
+    key: &StepKey,
+) -> Result<(Option<String>, Option<String>), sqlx::Error> {
+    use sqlx::Row;
+    let row = sqlx::query(
+        "SELECT started_at::text AS started, finished_at::text AS finished
+         FROM flow.step
+         WHERE run_id = $1 AND execution = $2 AND firing = $3 AND attempt = $4",
+    )
+    .bind(key.run_id)
+    .bind(key.execution)
+    .bind(key.firing)
+    .bind(key.attempt)
+    .fetch_one(pool)
+    .await?;
+    Ok((row.try_get("started")?, row.try_get("finished")?))
+}
+
+#[tokio::test]
 #[ignore]
 async fn machine_preference_skips_pinned_work_then_falls_back_without_stealing()
 -> Result<(), sqlx::Error> {
