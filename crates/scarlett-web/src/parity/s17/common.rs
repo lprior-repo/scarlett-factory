@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::rc::Rc;
 
 use dioxus::html::ModifiersInteraction;
 use dioxus::prelude::*;
@@ -7,26 +7,38 @@ use serde_json::Value;
 use super::api::{ClientError, StudioClient, display_name, text};
 
 #[derive(Clone)]
-pub struct Navigation(Arc<dyn Fn(&str, bool) + Send + Sync>);
+pub struct Navigation(Rc<dyn Fn(&str, bool)>);
 
 impl Navigation {
-    pub fn new(callback: impl Fn(&str, bool) + Send + Sync + 'static) -> Self {
-        Self(Arc::new(callback))
+    pub fn new(callback: impl Fn(&str, bool) + 'static) -> Self {
+        Self(Rc::new(callback))
     }
 
     pub fn push(&self, url: &str) {
         (self.0)(url, false);
     }
 
-    pub fn replace(&self, url: &str) {
-        (self.0)(url, true);
-    }
 }
 
 impl PartialEq for Navigation {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        Rc::ptr_eq(&self.0, &other.0)
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Capabilities {
+    pub can_execute_tools: bool,
+    pub can_edit_mcp: bool,
+    pub tool_provider_admin: bool,
+}
+
+impl Capabilities {
+    pub const LOOPBACK_LOCAL: Self = Self {
+        can_execute_tools: true,
+        can_edit_mcp: true,
+        tool_provider_admin: false,
+    };
 }
 
 #[derive(Clone)]
@@ -34,30 +46,38 @@ pub struct ScreenContext {
     pub client: StudioClient,
     pub navigation: Navigation,
     pub origin: String,
-    pub can_execute_tools: bool,
-    pub can_edit_mcp: bool,
-    pub tool_provider_admin: bool,
+    pub capabilities: Capabilities,
 }
 
 impl ScreenContext {
-    pub fn new(client: StudioClient, navigation: Navigation) -> Self {
+    pub fn new(client: StudioClient, navigation: Navigation, base_path: String, capabilities: Capabilities) -> Self {
+        let origin = web_sys::window().and_then(|window| window.location().origin().ok()).unwrap_or_default();
+        let navigate = navigation.clone();
+        let navigation = Navigation::new(move |path, replace| {
+            let path = if path.starts_with('/') { format!("{}{}", base_path.trim_end_matches('/'), path) } else { path.to_owned() };
+            (navigate.0)(path.as_str(), replace);
+        });
         Self {
             client,
             navigation,
-            origin: String::new(),
-            can_execute_tools: true,
-            can_edit_mcp: true,
-            tool_provider_admin: false,
+            origin,
+            capabilities,
         }
+    }
+
+    pub fn can_execute_tools(&self) -> bool { self.capabilities.can_execute_tools }
+    pub fn can_edit_mcp(&self) -> bool { self.capabilities.can_edit_mcp }
+    pub fn tool_provider_admin(&self) -> bool { self.capabilities.tool_provider_admin }
+
+    pub fn path(&self, path: &str) -> String {
+        format!("{}{}", self.client.project_id().map(|id| format!("/factories/{}", super::api::encode(id))).unwrap_or_default(), path)
     }
 }
 
 impl PartialEq for ScreenContext {
     fn eq(&self, other: &Self) -> bool {
         self.origin == other.origin
-            && self.can_execute_tools == other.can_execute_tools
-            && self.can_edit_mcp == other.can_edit_mcp
-            && self.tool_provider_admin == other.tool_provider_admin
+            && self.capabilities == other.capabilities
             && self.navigation == other.navigation
     }
 }
@@ -278,6 +298,9 @@ pub fn focus(id: &str) {
     let _ = id;
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn install_search_shortcut() {}
+
 pub async fn copy(value: &str) -> Result<(), String> {
     #[cfg(target_arch = "wasm32")]
     {
@@ -320,15 +343,6 @@ pub async fn sleep(milliseconds: i32) -> bool {
     { let _ = milliseconds; false }
 }
 
-pub fn query_param(key: &str) -> Option<String> {
-    let search = web_sys::window()?.location().search().ok()?;
-    let query = search.strip_prefix('?').unwrap_or(&search);
-    query.split('&').find_map(|pair| {
-        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
-        (name == key).then(|| percent_encoding::percent_decode_str(value).decode_utf8_lossy().into_owned())
-    })
-}
-
 pub fn query_url(path: &str, updates: &[(&str, Option<&str>)], current: &[(String, String)]) -> String {
     let mut values = current.to_vec();
     for (key, value) in updates {
@@ -340,11 +354,43 @@ pub fn query_url(path: &str, updates: &[(&str, Option<&str>)], current: &[(Strin
 }
 
 #[component]
-pub fn SearchInput(id: &'static str, label: &'static str, value: String, oninput: EventHandler<FormEvent>) -> Element {
+pub fn SearchInput(id: &'static str, label: &'static str, value: String, onsearch: EventHandler<String>) -> Element {
+    let mut draft = use_signal(|| value.clone());
+    let mut generation = use_signal(|| 0u64);
+    use_effect(use_reactive!(|value| draft.set(value)));
+    use_effect(|| install_search_shortcut());
     rsx! { div { class: "parity-search",
         label { r#for: id, "{label}" }
-        input { id, r#type: "search", placeholder: "Search by name", value, oninput: move |event| oninput.call(event) }
+        input { id, r#type: "search", placeholder: "Search by name", value: "{draft()}", oninput: move |event| {
+            let next = event.value();
+            draft.set(next.clone());
+            generation += 1;
+            let current = generation();
+            spawn(async move {
+                if sleep(300).await && generation() == current { onsearch.call(next); }
+            });
+        } }
     } }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn install_search_shortcut() {
+    let script = r#"(()=>{
+        if(window.__scarlettS17Shortcuts)return true;
+        window.__scarlettS17Shortcuts=true;
+        let prefix=false;
+        window.addEventListener('keydown',event=>{
+            const target=event.target;
+            const editing=target&&(target.tagName==='INPUT'||target.tagName==='TEXTAREA'||target.tagName==='SELECT'||target.isContentEditable);
+            if(event.key.toLowerCase()==='f'&&event.shiftKey&&(event.ctrlKey||event.metaKey)){event.preventDefault();const field=document.querySelector('.parity-screen .parity-search input[type="search"]');if(field){field.focus();if(field.select)field.select();}return;}
+            if(editing||event.ctrlKey||event.metaKey||event.altKey){prefix=false;return;}
+            if(event.key.toLowerCase()==='g'){prefix=true;return;}
+            if(prefix&&['c','m','o'].includes(event.key.toLowerCase())){event.preventDefault();const parts=location.pathname.split('/');const index=parts.indexOf('factories');if(index>=0&&parts[index+1]){const base='/factories/'+parts[index+1];const page={c:'processors',m:'mcps',o:'tools'}[event.key.toLowerCase()];location.href=base+'/'+page;}}
+            prefix=false;
+        });
+        return true;
+    }})()"#;
+    spawn(async move { let _ = document::eval(script).join::<bool>().await; });
 }
 
 #[component]
@@ -415,7 +461,14 @@ pub fn CopyButton(value: String, label: &'static str, success: &'static str) -> 
 pub fn RowKeyboard(selected: usize, count: usize, onchange: EventHandler<usize>, children: Element) -> Element {
     rsx! { div { class: "parity-table-scroll", tabindex: "0",
         onkeydown: move |event: Event<KeyboardData>| {
-            if event.modifiers().ctrl() || event.modifiers().meta() || event.modifiers().alt() || event.modifiers().shift() { return; }
+            let modifiers = event.modifiers();
+            if modifiers.ctrl() || modifiers.meta() || modifiers.alt() || modifiers.shift() {
+                if (modifiers.ctrl() || modifiers.meta()) && !modifiers.alt() && !modifiers.shift() {
+                    let next = match event.key() { Key::Home => Some(0), Key::End => Some(count.saturating_sub(1)), _ => None };
+                    if let Some(next) = next { event.prevent_default(); onchange.call(next); focus(&format!("parity-row-{next}")); }
+                }
+                return;
+            }
             if let Some(next) = next_row(event.key(), selected, count) { event.prevent_default(); onchange.call(next); focus(&format!("parity-row-{next}")); }
         }, {children}
     } }

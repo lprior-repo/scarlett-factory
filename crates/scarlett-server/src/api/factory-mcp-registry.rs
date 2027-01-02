@@ -50,7 +50,7 @@ impl Hosted {
     }
 
     pub(in crate::units) fn info(&self) -> Value {
-        json!({"id":ID,"name":"Scarlett","version_detail":{"version":VERSION,"release_date":self.0.release_date,"is_latest":true},"transports":["streamable-http"]})
+        json!({"id":ID,"name":"Scarlett","version_detail":{"version":VERSION,"release_date":self.0.release_date,"is_latest":true},"transports":["streamable-http"],"tasks_capability":false,"events_capability":false})
     }
 
     pub(in crate::units) fn detail(&self, request: &Request) -> Response {

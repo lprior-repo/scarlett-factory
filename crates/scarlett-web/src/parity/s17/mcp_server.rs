@@ -2,8 +2,38 @@ use dioxus::prelude::*;
 use serde_json::Value;
 
 use super::api::{McpToolExecution, display_name, text};
-use super::common::{CopyButton, ErrorNotice, JsonView, Loading, ResourceError, ScreenContext, SearchInput, Tabs, parse_object, schema};
+use super::common::{CopyButton, ErrorNotice, JsonView, Loading, ResourceError, ScreenContext, SearchInput, Tabs, parse_object, query_url, schema};
 use super::mcp_extras::{McpEvents, McpTasks};
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct McpQuery {
+    pub tool: Option<String>,
+    pub task: Option<String>,
+    pub event: Option<String>,
+    pub status: Option<String>,
+    pub surface: Option<String>,
+    pub client: Option<String>,
+}
+
+impl McpQuery {
+    pub fn pairs(&self) -> Vec<(String, String)> {
+        [
+            ("tool", &self.tool),
+            ("task", &self.task),
+            ("event", &self.event),
+            ("status", &self.status),
+            ("surface", &self.surface),
+            ("client", &self.client),
+        ]
+        .into_iter()
+        .filter_map(|(key, value)| value.as_ref().filter(|value| !value.is_empty()).map(|value| (key.to_owned(), value.clone())))
+        .collect()
+    }
+
+    pub fn url(&self, server_id: &str, updates: &[(&str, Option<&str>)]) -> String {
+        query_url(&format!("/mcps/{}", super::api::encode(server_id)), updates, &self.pairs())
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 enum Run {
@@ -13,41 +43,89 @@ enum Run {
 }
 
 #[component]
-pub fn McpServerScreen(context: ScreenContext, server_id: String) -> Element {
-    let client = context.client.clone();
-    let mut tool_param = use_signal(|| super::common::query_param("tool").unwrap_or_default());
-    let mut event_param = use_signal(|| super::common::query_param("event").unwrap_or_default());
-    let mut task_param = use_signal(|| super::common::query_param("task").unwrap_or_default());
+pub fn McpServerScreen(
+    context: ScreenContext,
+    server_id: String,
+    tool: Option<String>,
+    task: Option<String>,
+    event: Option<String>,
+    status: Option<String>,
+    surface: Option<String>,
+    client: Option<String>,
+) -> Element {
+    let query = McpQuery { tool, task, event, status, surface, client };
+    let resource_client = context.client.clone();
+    let resource_id = server_id.clone();
     let mut retry = use_signal(|| 0usize);
     let server = use_resource(move || {
-        let client = client.clone();
-        let id = server_id.clone();
+        let client = resource_client.clone();
+        let id = resource_id.clone();
         let _ = retry();
         async move { client.mcp_server(&id).await }
     });
+    let list_href = context.path("/mcps");
+    let list_navigation = context.navigation.clone();
     let content = match server.read().as_ref() {
         None => rsx! { Loading { label: "MCP server" } },
         Some(Err(error)) => rsx! { ResourceError { error: error.clone(), resource: "MCP server", onretry: move |_| retry += 1 } },
         Some(Ok(None)) => rsx! { p { role: "alert", "Server not found" } },
         Some(Ok(Some(server))) => {
             let id = text(server, "id").to_owned();
+            let tasks_capability = server.get("tasks_capability").and_then(Value::as_bool) == Some(true);
+            let events_capability = server.get("events_capability").and_then(Value::as_bool) == Some(true);
+            let tool_navigation = context.navigation.clone();
+            let tool_query = query.clone();
+            let tool_server = id.clone();
+            let event_navigation = context.navigation.clone();
+            let event_query = query.clone();
+            let event_server = id.clone();
+            let task_navigation = context.navigation.clone();
+            let task_query = query.clone();
+            let task_server = id.clone();
+            let filter_navigation = context.navigation.clone();
+            let filter_query = query.clone();
+            let filter_server = id.clone();
             rsx! {
                 h1 { "{display_name(server)}" }
                 span { class: "parity-badge", "v{super::api::server_version(server)}" }
                 p { if super::common::has_sse(server) { "This MCP server can be accessed through multiple transport methods. Choose the one that best fits your use case." } else { "This MCP server speaks Streamable HTTP only (protocol 2026-07-28)." } }
                 ConnectCard { context: context.clone(), server: server.clone() }
-                McpTools { context: context.clone(), server_id: id.clone(), selected: tool_param(), tasks_capability: server.get("tasks_capability").and_then(Value::as_bool) == Some(true), onselected: move |name| { tool_param.set(name); } }
-                if server.get("events_capability").and_then(Value::as_bool) == Some(true) {
-                    McpEvents { context: context.clone(), server_id: id.clone(), selected: event_param(), onselected: move |name| { event_param.set(name); } }
+                McpTools {
+                    context: context.clone(), server_id: id.clone(), selected: query.tool.clone().unwrap_or_default(), tasks_capability,
+                    onselected: move |name: String| tool_navigation.push(&tool_query.url(&tool_server, &[("tool", Some(&name))])),
                 }
-                if server.get("tasks_capability").and_then(Value::as_bool) == Some(true) {
-                    McpTasks { context: context.clone(), server_id: id, selected: task_param(), onselected: move |key| { task_param.set(key); } }
+                if events_capability {
+                    McpEvents {
+                        context: context.clone(), server_id: id.clone(), selected: query.event.clone().unwrap_or_default(),
+                        onselected: move |name: String| event_navigation.push(&event_query.url(&event_server, &[("event", Some(&name)), ("task", None)])),
+                    }
+                } else {
+                    section { h2 { "Events" } p { class: "muted", "This Scarlett server does not advertise event capability metadata, so the event feed is unavailable." } }
+                }
+                if tasks_capability {
+                    McpTasks {
+                        key: "{id}:{query.status:?}:{query.surface:?}:{query.client:?}",
+                        context: context.clone(), server_id: id.clone(), selected: query.task.clone().unwrap_or_default(),
+                        status: query.status.clone(), surface: query.surface.clone(), client: query.client.clone(),
+                        onselected: move |key: String| task_navigation.push(&task_query.url(&task_server, &[("task", Some(&key)), ("event", None)])),
+                        onfilters: move |(status, surface, client): (Option<String>, Option<String>, Option<String>)| {
+                            filter_navigation.push(&filter_query.url(&filter_server, &[
+                                ("status", status.as_deref()), ("surface", surface.as_deref()), ("client", client.as_deref()), ("task", None),
+                            ]));
+                        },
+                    }
+                } else {
+                    section { h2 { "Tasks" } p { class: "muted", "This Scarlett server does not advertise task capability metadata, so task management is unavailable." } }
                 }
             }
         }
     };
     rsx! { section { class: "parity-screen parity-mcp-server",
-        nav { class: "breadcrumb", aria_label: "breadcrumb", ol { li { a { href: "/mcps", "MCP Servers" } } } }
+        nav { class: "breadcrumb", aria_label: "breadcrumb", ol { li { a {
+            href: list_href,
+            onclick: move |event| { event.prevent_default(); list_navigation.push("/mcps"); },
+            "MCP Servers"
+        } } } }
         {content}
     } }
 }
@@ -77,41 +155,65 @@ fn ConnectCard(context: ScreenContext, server: Value) -> Element {
 #[component]
 fn McpTools(context: ScreenContext, server_id: String, selected: String, tasks_capability: bool, onselected: EventHandler<String>) -> Element {
     let mut retry = use_signal(|| 0usize);
+    let mut surfaces_retry = use_signal(|| 0usize);
     let mut query = use_signal(String::new);
     let tools_client = context.client.clone();
     let tools_id = server_id.clone();
     let tools = use_resource(move || {
-        let client = tools_client.clone(); let id = tools_id.clone(); let _ = retry();
+        let client = tools_client.clone();
+        let id = tools_id.clone();
+        let _ = retry();
         async move { client.mcp_tools(&id).await }
     });
     let surfaces_client = context.client.clone();
     let surfaces_id = server_id.clone();
     let surfaces = use_resource(move || {
-        let client = surfaces_client.clone(); let id = surfaces_id.clone();
+        let client = surfaces_client.clone();
+        let id = surfaces_id.clone();
+        let _ = surfaces_retry();
         async move {
             if tasks_capability { client.mcp_task_surfaces(&id).await } else { Ok(Vec::new()) }
         }
     });
     let surface_items = surfaces.read().as_ref().and_then(|result| result.as_ref().ok()).cloned().unwrap_or_default();
+    let close_selected = onselected.clone();
+    let page_selected = onselected.clone();
     rsx! { section { h2 { "Available tools" }
-        SearchInput { id: "mcp-tools-search", label: "Search tools", value: query(), oninput: move |event: Event<FormData>| query.set(event.value()) }
+        SearchInput { id: "mcp-tools-search", label: "Search tools", value: query(), onsearch: move |next: String| query.set(next) }
         match tools.read().as_ref() {
             None => rsx! { Loading { label: "tools" } },
             Some(Err(error)) => rsx! { ResourceError { error: error.clone(), resource: "tools", onretry: move |_| retry += 1 } },
             Some(Ok(items)) => {
                 let filtered = items.iter().filter(|tool| super::common::matches_name_or_description(tool, &query())).cloned().collect::<Vec<_>>();
+                let position = filtered.iter().position(|tool| text(tool, "name") == selected || text(tool, "id") == selected).unwrap_or(0);
+                let page_items = filtered.clone();
                 rsx! {
                     if filtered.is_empty() && !query().is_empty() { p { "No tools match your search" } }
                     else if filtered.is_empty() { p { "This server has no tools." } }
                     else { table { thead { tr { th { "Name" } th { "Description" } th { "Type" } if tasks_capability { th { "Task" } } } }
-                        tbody { for tool in filtered {
-                            McpToolRow { tool: tool.clone(), surfaces: surface_items.clone(), tasks_capability, onselected }
+                        tbody { for tool in filtered.iter() {
+                            McpToolRow { tool: tool.clone(), surfaces: surface_items.clone(), tasks_capability, onselected: onselected.clone() }
                         } }
                     } }
+                    if !selected.is_empty() {
+                        McpToolDrawer {
+                            key: "{selected}", context: context.clone(), server_id: server_id.clone(), id: selected.clone(),
+                            onclose: move |_| close_selected.call(String::new()),
+                            onpage: move |direction: i32| {
+                                if page_items.is_empty() { return; }
+                                let next = (position as i32 + direction * 10).clamp(0, page_items.len() as i32 - 1) as usize;
+                                page_selected.call(text(&page_items[next], "name").to_owned());
+                            },
+                        }
+                    }
+                    if tasks_capability {
+                        if let Some(Err(error)) = surfaces.read().as_ref() {
+                            ResourceError { error: error.clone(), resource: "task surfaces", onretry: move |_| surfaces_retry += 1 }
+                        }
+                    }
                 }
             },
         }
-        if !selected.is_empty() { McpToolDrawer { context, server_id, id: selected } }
     } }
 }
 
@@ -126,49 +228,63 @@ fn McpToolRow(tool: Value, surfaces: Vec<Value>, tasks_capability: bool, onselec
             span { class: "parity-badge", "{text(surface, \"mode\")}" }
             if surface.get("required").and_then(Value::as_bool) == Some(true) { span { class: "parity-badge", "required" } }
             if surface.get("recover").and_then(Value::as_bool) == Some(true) { span { class: "parity-badge", "recover" } }
-        } } }
+        } else { span { class: "muted", "No task surface advertised" } } } }
     } }
 }
 
 #[component]
-fn McpToolDrawer(context: ScreenContext, server_id: String, id: String) -> Element {
+fn McpToolDrawer(context: ScreenContext, server_id: String, id: String, onclose: EventHandler<()>, onpage: EventHandler<i32>) -> Element {
     let mut tab = use_signal(|| 0usize);
     let mut input = use_signal(|| "{}".to_string());
     let mut result = use_signal(|| Run::Idle);
     let mut retry = use_signal(|| 0usize);
-    let resource_context = context.clone();
+    let mut generation = use_signal(|| 0u64);
+    let resource_client = context.client.clone();
     let resource_server = server_id.clone();
     let resource_id = id.clone();
     let tool = use_resource(move || {
-        let client = resource_context.client.clone();
+        let client = resource_client.clone();
         let server = resource_server.clone();
         let id = resource_id.clone();
         let _ = retry();
         async move { client.mcp_tool(&server, &id).await }
     });
     let loaded = tool.read().clone();
-    let close_server = server_id.clone();
+    let close = onclose.clone();
     let missing_id = id.clone();
-    let action_context = context.clone();
+    let action_client = context.client.clone();
     let action_server = server_id.clone();
-    rsx! { aside { class: "parity-drawer", aria_label: "Tool details",
-        header { h2 { "Tool" } button { r#type: "button", aria_label: "Close tool", onclick: move |_| context.navigation.push(&format!("/mcps/{}", super::api::encode(&close_server))), "×" } }
+    rsx! { aside { class: "parity-drawer", role: "dialog", aria_label: "Tool details", tabindex: "0",
+        onkeydown: move |event: Event<KeyboardData>| match event.key() {
+            Key::Escape => { event.prevent_default(); close.call(()); }
+            Key::PageDown => { event.prevent_default(); onpage.call(1); }
+            Key::PageUp => { event.prevent_default(); onpage.call(-1); }
+            _ => {}
+        },
+        header { h2 { "Tool" } button { r#type: "button", aria_label: "Close tool", onclick: move |_| onclose.call(()), "×" } }
         match loaded {
             None => rsx! { Loading { label: "tool" } },
             Some(Err(error)) => rsx! { ResourceError { error, resource: "tool", onretry: move |_| retry += 1 } },
             Some(Ok(None)) => rsx! { p { "This server has no tool \"{missing_id}\"." } },
             Some(Ok(Some(tool))) => rsx! {
                 h3 { "{display_name(&tool)}" } p { "{text(&tool, \"description\")}" }
-                Tabs { tabs: vec!["Overview", "Playground"], selected: tab(), disabled: vec![false, !context.can_execute_tools], onselect: move |index| tab.set(index) }
+                Tabs { tabs: vec!["Overview", "Playground"], selected: tab(), disabled: vec![false, !context.can_execute_tools()], onselect: move |index| tab.set(index) }
                 if tab() == 0 { Schema { title: "Input", schema: schema(&tool, "inputSchema"), empty: "This tool takes no input." } }
-                else if context.can_execute_tools {
+                else if context.can_execute_tools() {
                     label { r#for: "mcp-tool-input", "Input (JSON object)" }
                     textarea { id: "mcp-tool-input", value: "{input()}", oninput: move |event| input.set(event.value()) }
                     button { r#type: "button", disabled: matches!(result(), Run::Running), onclick: move |_| {
                         let data = match parse_object(&input()) { Ok(value) => value, Err(error) => { result.set(Run::Done(Err(error))); return; } };
                         result.set(Run::Running);
-                        let client = action_context.client.clone(); let server = action_server.clone(); let name = text(&tool, "name").to_owned();
-                        spawn(async move { result.set(Run::Done(client.execute_mcp_tool(&server, &name, McpToolExecution { data: Some(data), ..Default::default() }).await.map_err(|error| error.to_string()))); });
+                        generation += 1;
+                        let current = generation();
+                        let client = action_client.clone();
+                        let server = action_server.clone();
+                        let name = text(&tool, "name").to_owned();
+                        spawn(async move {
+                            let response = client.execute_mcp_tool(&server, &name, McpToolExecution { data: Some(data), ..Default::default() }).await.map_err(|error| error.to_string());
+                            if generation() == current { result.set(Run::Done(response)); }
+                        });
                     }, if matches!(result(), Run::Running) { "Running…" } else { "Run tool" } }
                     if let Run::Done(Err(error)) = result() { ErrorNotice { message: error, onretry: move |_| result.set(Run::Idle) } }
                     if let Run::Done(Ok(value)) = result() {
@@ -184,4 +300,19 @@ fn McpToolDrawer(context: ScreenContext, server_id: String, id: String) -> Eleme
 #[component]
 pub fn Schema(title: &'static str, schema: Option<Value>, empty: &'static str) -> Element {
     rsx! { section { h3 { "{title}" } match schema { Some(value) => rsx! { JsonView { value } }, None => rsx! { p { "{empty}" } } } } }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn query_updates_preserve_other_mcp_params() {
+        let query = McpQuery {
+            tool: Some("weather".into()),
+            status: Some("failed".into()),
+            ..Default::default()
+        };
+        assert_eq!(query.url("server/a", &[("tool", None), ("task", Some("key/1"))]), "/mcps/server%2Fa?status=failed&task=key%2F1");
+    }
 }

@@ -9,16 +9,21 @@ fn BuiltinCard(context: ScreenContext) -> Element {
     let client = context.client.clone();
     let mut tab = use_signal(|| 0usize);
     let descriptor_client = client.clone();
-    let mut descriptor = use_resource(move || { let client = descriptor_client.clone(); async move { client.builtin_mcp().await } });
+    let mut descriptor_retry = use_signal(|| 0usize);
+    let descriptor = use_resource(move || {
+        let client = descriptor_client.clone();
+        let _ = descriptor_retry();
+        async move { client.builtin_mcp().await }
+    });
     let loaded = descriptor.read();
     let value = match loaded.as_ref() {
         None => return rsx! { Loading { label: "built-in MCP server" } },
-        Some(Err(error)) if matches!(error.status, Some(401 | 403 | 404)) => return rsx! {},
-        Some(Err(error)) => return rsx! { section { role: "alert", h2 { "Scarlett (built-in)" } p { "Couldn't load the built-in MCP server: {error}" } button { r#type: "button", onclick: move |_| descriptor.restart(), "Retry" } } },
+        Some(Err(error)) if error.status == Some(404) => return rsx! {},
+        Some(Err(error)) => return rsx! { ResourceError { error: error.clone(), resource: "built-in MCP server", onretry: move |_| descriptor_retry += 1 } },
         Some(Ok(value)) => value,
     };
     let enabled = value.get("enabled").and_then(Value::as_bool).unwrap_or(false);
-    let installed = value.get("mcpPackageInstalled").and_then(Value::as_bool).unwrap_or(true);
+    let installed = value.get("mcpPackageInstalled").and_then(Value::as_bool).unwrap_or(false);
     let auth = value.get("auth").cloned().unwrap_or(Value::Null);
     let protected = text(&auth, "type") == "protected";
     let url = format!("{}{}", context.origin.trim_end_matches('/'), text(value, "path"));
@@ -56,13 +61,13 @@ pub fn McpsScreen(context: ScreenContext) -> Element {
         Some(Ok(servers)) => {
             let filtered = servers.iter().filter(|server| matches(server, &query())).cloned().collect::<Vec<_>>();
             rsx! {
-                SearchInput { id: "mcp-server-search", label: "Search MCP servers", value: query(), oninput: move |event: Event<FormData>| { query.set(event.value()); selected.set(0); } }
+                SearchInput { id: "mcp-server-search", label: "Search MCP servers", value: query(), onsearch: move |next: String| { query.set(next); selected.set(0); } }
                 if servers.is_empty() { p { "No MCP Servers yet" } }
                 else if filtered.is_empty() { p { "No MCP Servers match your search" } }
                 else { RowKeyboard { selected: selected(), count: filtered.len(), onchange: move |index| selected.set(index),
                     table { thead { tr { th { "Name" } th { "URL" } th { "Agents" } th { "Tools" } th { "Workflows" } } }
                         tbody { for (index, server) in filtered.iter().enumerate() {
-                            ServerRow { server: server.clone(), index, selected, origin: context.origin.clone(), navigation: context.navigation.clone() }
+                            ServerRow { server: server.clone(), index, selected, origin: context.origin.clone(), project_id: context.client.project_id().unwrap_or_default().to_owned() }
                         } }
                     }
                 } }
@@ -73,14 +78,21 @@ pub fn McpsScreen(context: ScreenContext) -> Element {
 }
 
 #[component]
-fn ServerRow(server: Value, index: usize, selected: Signal<usize>, origin: String, navigation: super::common::Navigation) -> Element {
+fn ServerRow(server: Value, index: usize, selected: Signal<usize>, origin: String, project_id: String) -> Element {
     let id = text(&server, "id").to_owned();
     let transport = if has_sse(&server) { "sse" } else { "mcp" };
     let url = endpoint(&origin, &id, transport);
     let (agents, default_total, workflows) = tool_counts(&server);
     let total = server.get("toolCount").and_then(Value::as_u64).map_or(default_total, |count| count as usize);
+    let path = format!("/mcps/{}", super::api::encode(&id));
+    let href = if project_id.is_empty() { path.clone() } else { format!("/factories/{}{}", super::api::encode(&project_id), path) };
+    let navigator = use_navigator();
+    let key_href = href.clone();
+    let click_href = href.clone();
+    let click_navigator = navigator.clone();
     rsx! { tr { key: "{id}", id: "parity-row-{index}", "data-row-index": "{index}", tabindex: "0", class: if selected() == index { "selected" } else { "" }, onfocus: move |_| selected.set(index),
-        td { a { href: "/mcps/{super::api::encode(&id)}", onclick: move |event| { event.prevent_default(); navigation.push(&format!("/mcps/{}", super::api::encode(&id))); }, "{truncated(display_name(&server), 50)}" } }
+        onkeydown: move |event: Event<KeyboardData>| if event.key() == Key::Enter { event.prevent_default(); let _ = navigator.push(key_href.clone()); },
+        td { a { href, onclick: move |event| { event.prevent_default(); event.stop_propagation(); let _ = click_navigator.push(click_href.clone()); }, onkeydown: move |event: Event<KeyboardData>| event.stop_propagation(), "{truncated(display_name(&server), 50)}" } }
         td { code { "{url}" } } td { "{agents}" } td { "{total}" } td { "{workflows}" }
     } }
 }

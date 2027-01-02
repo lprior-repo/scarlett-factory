@@ -1,6 +1,6 @@
 use std::{fmt, future::Future, pin::Pin, sync::Arc};
 
-use serde::{Serialize, de::DeserializeOwned};
+use serde::Serialize;
 use serde_json::{Value, json};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -95,10 +95,6 @@ impl StudioClient {
 
     pub async fn get(&self, url: String) -> Result<Value, ClientError> {
         self.execute(RequestSpec::get(url)).await
-    }
-
-    pub async fn send<T: DeserializeOwned>(&self, request: RequestSpec) -> Result<T, ClientError> {
-        decode(self.execute(request).await?)
     }
 
     pub async fn list_tools(&self) -> Result<Vec<Value>, ClientError> {
@@ -208,6 +204,33 @@ impl StudioClient {
         json!({"arguments": arguments, "cursor": cursor})
     }
 
+    pub async fn tool_providers(&self) -> Result<Vec<Value>, ClientError> {
+        Ok(array(&self.get("/api/tool-providers".into()).await?, "providers"))
+    }
+
+    pub async fn toolkits(&self, provider: &str) -> Result<Vec<Value>, ClientError> {
+        let value = self.get(format!("/api/tool-providers/{}/toolkits", encode(provider))).await?;
+        Ok(collection(&value, "data"))
+    }
+
+    pub async fn connections(&self, provider: &str, toolkit: &str) -> Result<Vec<Value>, ClientError> {
+        let value = self.get(format!("/api/tool-providers/{}/connections?toolkit={}", encode(provider), encode(toolkit))).await?;
+        let entries = value.get("items").or_else(|| value.get("data")).unwrap_or(&value);
+        Ok(entries.as_array().cloned().unwrap_or_default())
+    }
+
+    pub async fn authorize(&self, provider: &str, input: AuthorizeInput) -> Result<Value, ClientError> {
+        let body = serde_json::to_value(input).map_err(json_error)?;
+        self.execute(RequestSpec::json("POST", format!("/api/tool-providers/{}/authorize", encode(provider)), body)).await
+    }
+
+    pub async fn auth_status(&self, provider: &str, auth_id: &str) -> Result<Value, ClientError> {
+        self.get(format!("/api/tool-providers/{}/auth-status/{}", encode(provider), encode(auth_id))).await
+    }
+
+    pub async fn disconnect(&self, provider: &str, connection_id: &str) -> Result<Value, ClientError> {
+        self.execute(RequestSpec::delete(format!("/api/tool-providers/{}/connections/{}", encode(provider), encode(connection_id)))).await
+    }
 }
 
 pub const TOOLS: &str = "/api/tools";
@@ -225,6 +248,14 @@ pub struct ProcessorExecution {
     pub agent_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_context: Option<Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthorizeInput {
+    pub toolkit: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -273,9 +304,19 @@ pub fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 }
 
 pub fn display_name(value: &Value) -> &str {
-    ["name", "title", "displayName", "id"].into_iter()
+    ["name", "title", "displayName", "label", "id"].into_iter()
         .find_map(|key| value.get(key).and_then(Value::as_str))
         .unwrap_or("Unnamed")
+}
+
+pub fn toolkit_slug(value: &Value) -> &str {
+    let slug = text(value, "slug");
+    if slug.is_empty() { text(value, "id") } else { slug }
+}
+
+pub fn connection_id(value: &Value) -> &str {
+    let id = text(value, "connectionId");
+    if id.is_empty() { text(value, "id") } else { id }
 }
 
 const ENCODE_SET: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
@@ -316,10 +357,6 @@ fn optional(result: Result<Value, ClientError>) -> Result<Option<Value>, ClientE
         Err(error) if error.status == Some(404) => Ok(None),
         Err(error) => Err(error),
     }
-}
-
-fn decode<T: DeserializeOwned>(value: Value) -> Result<T, ClientError> {
-    serde_json::from_value(value).map_err(|error| ClientError::new(None, format!("The server returned an invalid response: {error}")))
 }
 
 fn json_error(error: serde_json::Error) -> ClientError {
@@ -413,6 +450,24 @@ mod tests {
         }
     }
 
+    #[derive(Default)]
+    struct SequenceTransport {
+        requests: std::sync::Mutex<Vec<RequestSpec>>,
+    }
+
+    impl Transport for SequenceTransport {
+        fn execute(&self, request: RequestSpec) -> TransportFuture {
+            let mut requests = self.requests.lock().unwrap();
+            requests.push(request);
+            let response = if requests.len() == 1 {
+                json!({"data": [{"slug": "gmail", "name": "Gmail"}]})
+            } else {
+                json!({"items": [{"connectionId": "connection-1", "label": "Personal Gmail", "status": "ACTIVE"}]})
+            };
+            Box::pin(async move { Ok(response) })
+        }
+    }
+
     fn block_on<F: Future>(future: F) -> F::Output {
         use std::task::{Context, Poll, Waker};
         let mut context = Context::from_waker(Waker::noop());
@@ -442,6 +497,21 @@ mod tests {
         block_on(client.list_tools()).unwrap();
         let request = transport.request.lock().unwrap().take().unwrap();
         assert_eq!(request.project_id.as_deref(), Some("project/one"));
+    }
+
+    #[test]
+    fn integration_dtos_keep_slug_and_connection_ids() {
+        let transport = Arc::new(SequenceTransport::default());
+        let client = StudioClient::new(transport.clone()).with_project_id("project");
+        let toolkits = block_on(client.toolkits("composio")).unwrap();
+        assert_eq!(toolkit_slug(&toolkits[0]), "gmail");
+        assert_eq!(display_name(&toolkits[0]), "Gmail");
+        let connections = block_on(client.connections("composio", "gmail")).unwrap();
+        assert_eq!(connection_id(&connections[0]), "connection-1");
+        assert_eq!(display_name(&connections[0]), "Personal Gmail");
+        let requests = transport.requests.lock().unwrap();
+        assert!(requests.iter().all(|request| request.project_id.as_deref() == Some("project")));
+        assert_eq!(requests[1].url, "/api/tool-providers/composio/connections?toolkit=gmail");
     }
 
     #[test]

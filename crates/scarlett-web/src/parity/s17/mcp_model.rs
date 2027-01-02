@@ -56,26 +56,6 @@ pub fn task_terminal(task: &Value) -> bool {
     matches!(text(task, "status"), "completed" | "failed" | "cancelled")
 }
 
-pub fn current_query() -> Vec<(String, String)> {
-    let search = web_sys::window().and_then(|window| window.location().search().ok()).unwrap_or_default();
-    search.strip_prefix('?').unwrap_or(&search).split('&').filter(|pair| !pair.is_empty()).filter_map(|pair| {
-        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        Some((percent_encoding::percent_decode_str(key).decode_utf8_lossy().into_owned(), percent_encoding::percent_decode_str(value).decode_utf8_lossy().into_owned()))
-    }).collect()
-}
-
-pub fn query_url(path: &str, updates: &[(&str, Option<&str>)]) -> String {
-    let mut values = current_query();
-    for (key, value) in updates {
-        values.retain(|(candidate, _)| candidate != *key);
-        if let Some(value) = value.filter(|value| !value.is_empty()) {
-            values.push(((*key).to_owned(), value.to_owned()));
-        }
-    }
-    let query = values.iter().map(|(key, value)| format!("{}={}", super::api::encode(key), super::api::encode(value))).collect::<Vec<_>>().join("&");
-    if query.is_empty() { path.to_owned() } else { format!("{path}?{query}") }
-}
-
 pub fn event_deliveries(event: &Value) -> String {
     let deliveries = event.get("delivery").or_else(|| event.get("deliveries"));
     match deliveries {

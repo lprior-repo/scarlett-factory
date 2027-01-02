@@ -15,6 +15,71 @@ pub(crate) fn StoredAgents() -> Element {
     rsx! { stored_agents::StoredAgents {} }
 }
 
+fn s17_context(project_id: &str) -> crate::parity::s17::ScreenContext {
+    use crate::parity::s17::{Capabilities, Navigation, StudioClient, ScreenContext};
+    let navigator = use_navigator();
+    let base = format!("/factories/{}", crate::parity::s17::encode_segment(project_id));
+    let navigation = Navigation::new(move |path: &str, replace: bool| {
+        if replace {
+            let _ = navigator.replace(path.to_owned());
+        } else {
+            let _ = navigator.push(path.to_owned());
+        }
+    });
+    ScreenContext::new(StudioClient::http().with_project_id(project_id.to_owned()), navigation, base, Capabilities::LOOPBACK_LOCAL)
+}
+
+#[component]
+pub(crate) fn Tools(project_id: String, tool: Option<String>) -> Element {
+    let context = s17_context(&project_id);
+    let child = rsx! { crate::parity::s17::ToolsScreen { key: "{project_id}", context, tool } };
+    rsx! { FactoryShell { project_id, active: "tools".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn Processors(project_id: String) -> Element {
+    let context = s17_context(&project_id);
+    let child = rsx! { crate::parity::s17::ProcessorsScreen { key: "{project_id}", context } };
+    rsx! { FactoryShell { project_id, active: "processors".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn Processor(project_id: String, processor_id: String) -> Element {
+    let context = s17_context(&project_id);
+    let child = rsx! { crate::parity::s17::ProcessorScreen { key: "{project_id}:{processor_id}", context, processor_id } };
+    rsx! { FactoryShell { project_id, active: "processors".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn McpServers(project_id: String) -> Element {
+    let context = s17_context(&project_id);
+    let child = rsx! { crate::parity::s17::McpsScreen { key: "{project_id}", context } };
+    rsx! { FactoryShell { project_id, active: "mcps".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn McpServer(
+    project_id: String,
+    server_id: String,
+    tool: Option<String>,
+    task: Option<String>,
+    event: Option<String>,
+    status: Option<String>,
+    surface: Option<String>,
+    client: Option<String>,
+) -> Element {
+    let context = s17_context(&project_id);
+    let child = rsx! { crate::parity::s17::McpServerScreen { key: "{project_id}:{server_id}", context, server_id, tool, task, event, status, surface, client } };
+    rsx! { FactoryShell { project_id, active: "mcps".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn Integrations(project_id: String) -> Element {
+    let context = s17_context(&project_id);
+    let child = rsx! { crate::parity::s17::IntegrationsScreen { key: "{project_id}", context } };
+    rsx! { FactoryShell { project_id, active: "integrations".to_string(), child } }
+}
+
 #[component]
 pub(crate) fn Home() -> Element {
     let projects = use_resource(api::projects);

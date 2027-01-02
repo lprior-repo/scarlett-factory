@@ -2,7 +2,16 @@ use dioxus::prelude::*;
 use serde_json::{Value, json};
 
 use super::api::{ProcessorExecution, display_name, text};
-use super::common::{CopyButton, ErrorNotice, JsonView, Loading, ResourceError, RowKeyboard, SearchInput, ScreenContext, duration, matches, message_role, phase_description, phase_label, phase_warning, processor_phases, request_id, truncated, PHASES};
+use super::common::{CopyButton, ErrorNotice, JsonView, Loading, ResourceError, RowKeyboard, ScreenContext, SearchInput, duration, matches, message_role, phase_description, phase_label, phase_warning, processor_phases, request_id, truncated, PHASES};
+
+pub fn processor_href(project_id: Option<&str>, processor_id: &str, workflow: bool) -> String {
+    if workflow {
+        format!("/workflows/{}", super::api::encode(processor_id))
+    } else {
+        let prefix = project_id.map(|id| format!("/factories/{}", super::api::encode(id))).unwrap_or_default();
+        format!("{prefix}/processors/{}", super::api::encode(processor_id))
+    }
+}
 
 #[component]
 pub fn ProcessorsScreen(context: ScreenContext) -> Element {
@@ -20,13 +29,13 @@ pub fn ProcessorsScreen(context: ScreenContext) -> Element {
             let filtered = all.iter().filter(|processor| matches(processor, &query())).cloned().collect::<Vec<_>>();
             rsx! {
                 h1 { "Processors" }
-                SearchInput { id: "processors-search", label: "Search processors", value: query(), oninput: move |event: Event<FormData>| { query.set(event.value()); selected.set(0); } }
+                SearchInput { id: "processors-search", label: "Search processors", value: query(), onsearch: move |next: String| { query.set(next); selected.set(0); } }
                 if all.is_empty() { section { h2 { "No Processors yet" } p { "Configure processors. Add input or output processors to your agents to transform messages." } a { href: "https://mastra.ai/docs/processors", "Processors documentation" } } }
                 else if filtered.is_empty() { p { "No Processors match your search" } }
                 else { RowKeyboard { selected: selected(), count: filtered.len(), onchange: move |index| selected.set(index),
                     table { thead { tr { th { "Name" } th { "Description" } th { "Input" } th { "Input Step" } th { "Output Step" } th { "Output Stream" } th { "Output Result" } th { "Used by" } } }
                         tbody { for (index, processor) in filtered.iter().enumerate() {
-                            ProcessorRow { processor: processor.clone(), index, selected }
+                            ProcessorRow { processor: processor.clone(), index, selected, project_id: context.client.project_id().map(str::to_owned) }
                         } }
                     }
                 } }
@@ -37,15 +46,20 @@ pub fn ProcessorsScreen(context: ScreenContext) -> Element {
 }
 
 #[component]
-fn ProcessorRow(processor: Value, index: usize, selected: Signal<usize>) -> Element {
+fn ProcessorRow(processor: Value, index: usize, selected: Signal<usize>, project_id: Option<String>) -> Element {
     let id = text(&processor, "id").to_owned();
     let phases = processor_phases(&processor);
     let workflow = processor.get("isWorkflow").and_then(Value::as_bool).unwrap_or(false);
-    let href = if workflow { format!("/workflows/{}/graph", super::api::encode(&id)) } else { format!("/processors/{}", super::api::encode(&id)) };
+    let href = processor_href(project_id.as_deref(), &id, workflow);
     let agents = processor.get("agentIds").and_then(Value::as_array).map_or(0, Vec::len);
     let configurations = processor.get("configurations").and_then(Value::as_array).map_or(agents, Vec::len);
+    let navigator = use_navigator();
+    let key_href = href.clone();
+    let click_href = href.clone();
+    let click_navigator = navigator.clone();
     rsx! { tr { key: "{id}", id: "parity-row-{index}", "data-row-index": "{index}", tabindex: "0", class: if selected() == index { "selected" } else { "" }, onfocus: move |_| selected.set(index),
-        td { a { href, "{truncated(display_name(&processor), 50)}" } }
+        onkeydown: move |event: Event<KeyboardData>| if event.key() == Key::Enter { event.prevent_default(); let _ = navigator.push(key_href.clone()); },
+        td { a { href, onclick: move |event| { event.prevent_default(); event.stop_propagation(); let _ = click_navigator.push(click_href.clone()); }, onkeydown: move |event: Event<KeyboardData>| event.stop_propagation(), "{truncated(display_name(&processor), 50)}" } }
         td { "{truncated(text(&processor, \"description\"), 200)}" }
         td { if phases.iter().any(|phase| phase == "input") { "✓" } }
         td { if phases.iter().any(|phase| phase == "inputStep") { "✓" } }
@@ -64,6 +78,7 @@ pub fn ProcessorScreen(context: ScreenContext, processor_id: String) -> Element 
     let mut request_context = use_signal(String::new);
     let mut result = use_signal(|| None::<Result<Value, String>>);
     let mut running = use_signal(|| false);
+    let mut execution_generation = use_signal(|| 0u64);
     let mut retry = use_signal(|| 0usize);
     let resource_client = context.client.clone();
     let resource_id = processor_id.clone();
@@ -76,10 +91,8 @@ pub fn ProcessorScreen(context: ScreenContext, processor_id: String) -> Element 
         Some(Ok(None)) => rsx! { p { role: "alert", "Processor not found" } },
         Some(Ok(Some(processor))) => {
             if processor.get("isWorkflow").and_then(Value::as_bool) == Some(true) {
-                let navigation = context.navigation.clone();
                 let id = text(&processor, "id").to_owned();
-                spawn(async move { navigation.replace(&format!("/workflows/{}/graph", super::api::encode(&id))); });
-                return rsx! { p { role: "status", "Opening workflow graph…" } };
+                return rsx! { WorkflowRedirect { workflow_id: id } };
             }
             let phases = processor_phases(&processor);
             let selected_phase = if phases.contains(&phase()) { phase() } else { phases.first().cloned().unwrap_or_else(|| "inputStep".into()) };
@@ -93,12 +106,12 @@ pub fn ProcessorScreen(context: ScreenContext, processor_id: String) -> Element 
                 p { "{text(&processor, \"description\")}" }
                 p { class: "parity-phase-description", "{phase_description(&selected_phase)}" }
                 label { r#for: "processor-phase", "Phase" }
-                select { id: "processor-phase", value: "{selected_phase}", onchange: move |event| { phase.set(event.value()); result.set(None); },
+                select { id: "processor-phase", value: "{selected_phase}", onchange: move |event| { phase.set(event.value()); result.set(None); running.set(false); execution_generation += 1; },
                     for item in PHASES { option { key: "{item}", value: "{item}", disabled: !phases.iter().any(|phase| phase == item), "{phase_label(item)}" } }
                 }
                 if configurations.len() > 1 {
                     label { r#for: "processor-agent", "Agent Configuration" }
-                    select { id: "processor-agent", value: "{selected_configuration}", onchange: move |event| configuration.set(event.value()),
+                    select { id: "processor-agent", value: "{selected_configuration}", onchange: move |event| { configuration.set(event.value()); result.set(None); running.set(false); execution_generation += 1; },
                         for item in &configurations { option { key: "{text(item, \"agentId\")}", value: "{text(item, \"agentId\")}", "{text(item, \"agentName\")}" } }
                     }
                 }
@@ -113,7 +126,13 @@ pub fn ProcessorScreen(context: ScreenContext, processor_id: String) -> Element 
                     running.set(true); result.set(None);
                     let client = action_client.clone(); let id = text(&processor, "id").to_owned(); let started = js_sys::Date::now();
                     let execution = ProcessorExecution { phase: selected_phase.clone(), messages: vec![json!({"id": request_id(), "role": message_role(&selected_phase), "content": message()})], agent_id: (!selected_configuration.is_empty()).then_some(selected_configuration.clone()), request_context: (!context_value.is_null()).then_some(context_value) };
-                    spawn(async move { let response = client.execute_processor(&id, execution).await.map_err(|error| error.to_string()); let _ = duration(js_sys::Date::now() - started); running.set(false); result.set(Some(response)); });
+                    execution_generation += 1;
+                    let current = execution_generation();
+                    spawn(async move {
+                        let response = client.execute_processor(&id, execution).await.map_err(|error| error.to_string());
+                        let _ = duration(js_sys::Date::now() - started);
+                        if execution_generation() == current { running.set(false); result.set(Some(response)); }
+                    });
                 }, if running() { "Running…" } else { "Run processor" } }
                 if let Some(response) = result() {
                     match response {
@@ -139,9 +158,25 @@ pub fn ProcessorScreen(context: ScreenContext, processor_id: String) -> Element 
     rsx! { section { class: "parity-screen parity-processor", {content} } }
 }
 
+#[component]
+fn WorkflowRedirect(workflow_id: String) -> Element {
+    let navigator = use_navigator();
+    use_effect(use_reactive!(|workflow_id| {
+        let _ = navigator.replace(format!("/workflows/{}", super::api::encode(&workflow_id)));
+    }));
+    rsx! { p { role: "status", "Opening workflow…" } }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn processor_links_stay_in_the_factory_and_workflows_use_the_real_route() {
+        assert_eq!(processor_href(Some("factory one"), "agents-md-injector", false), "/factories/factory%20one/processors/agents-md-injector");
+        assert_eq!(processor_href(Some("f1"), "workflow", true), "/workflows/workflow");
+    }
+
     #[test]
     fn execution_uses_the_selected_phase_and_role() {
         let phase = "outputResult";

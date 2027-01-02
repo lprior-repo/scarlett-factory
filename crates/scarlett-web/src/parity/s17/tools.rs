@@ -1,14 +1,22 @@
 use dioxus::prelude::*;
 use serde_json::{Value, json};
+
 use super::api::{display_name, text};
-use super::common::{CopyButton, ErrorNotice, JsonView, Loading, ResourceError, RowKeyboard, SchemaSection, SearchInput, ScreenContext, Tabs, duration, matches, parse_object, query_url, request_id, schema, tool_agents, truncated};
+use super::common::{CopyButton, ErrorNotice, JsonView, Loading, ResourceError, RowKeyboard, SchemaSection, ScreenContext, SearchInput, Tabs, duration, matches, parse_object, query_url, request_id, schema, tool_agents, truncated};
 
 #[derive(Clone, Debug, PartialEq)]
-enum RunState { Idle, Running, Success(Value, String), Failed(String) }
+enum RunState {
+    Idle,
+    Running,
+    Success(Value, String),
+    Failed(String),
+}
 
 #[component]
 fn ToolRow(tool: Value, agents: Vec<Value>, index: usize, selected: Signal<usize>, onopen: EventHandler<String>) -> Element {
     let id = text(&tool, "id").to_owned();
+    let description = text(&tool, "description").to_owned();
+    let name = truncated(display_name(&tool), 50);
     let click_id = id.clone();
     let key_id = id.clone();
     let click_open = onopen.clone();
@@ -18,27 +26,33 @@ fn ToolRow(tool: Value, agents: Vec<Value>, index: usize, selected: Signal<usize
         "data-row-index": "{index}", tabindex: "0",
         onfocus: move |_| selected.set(index),
         onclick: move |_| click_open.call(click_id.clone()),
-        onkeydown: move |event: Event<KeyboardData>| if event.key() == Key::Enter { key_open.call(key_id.clone()); },
-        td { "{truncated(display_name(&tool), 50)}" }
-        td { "{truncated(text(&tool, \"description\"), 200)}" }
+        onkeydown: move |event: Event<KeyboardData>| if event.key() == Key::Enter { event.prevent_default(); key_open.call(key_id.clone()); },
+        td { "{name}" }
+        td { "{truncated(&description, 200)}" }
         td { "{agents.len()}" }
     } }
 }
 
 #[component]
 fn ToolDrawer(context: ScreenContext, id: String, onclose: EventHandler<()>) -> Element {
-    let can_run = context.can_execute_tools;
+    let can_run = context.can_execute_tools();
     let mut tab = use_signal(|| 0usize);
     let mut input = use_signal(|| "{}".to_string());
     let mut request_context = use_signal(|| "{}".to_string());
     let mut input_tab = use_signal(|| 0usize);
     let mut run = use_signal(|| RunState::Idle);
     let mut expanded = use_signal(|| false);
+    let mut retry = use_signal(|| 0usize);
+    let mut run_generation = use_signal(|| 0u64);
     let agents_client = context.client.clone();
-    let agents = use_resource(move || { let client = agents_client.clone(); async move { client.agents().await } });
+    let mut agents_retry = use_signal(|| 0usize);
+    let agents = use_resource(move || {
+        let client = agents_client.clone();
+        let _ = agents_retry();
+        async move { client.agents().await }
+    });
     let resource_client = context.client.clone();
     let resource_id = id.clone();
-    let mut retry = use_signal(|| 0usize);
     let tool = use_resource(move || {
         let client = resource_client.clone();
         let id = resource_id.clone();
@@ -55,7 +69,6 @@ fn ToolDrawer(context: ScreenContext, id: String, onclose: EventHandler<()>) -> 
         Some(Ok(Some(tool))) => {
             let description = text(&tool, "description").to_owned();
             let has_input = schema(&tool, "inputSchema").is_some();
-            let run_id = request_id();
             rsx! {
                 Tabs { tabs: vec!["Overview", "Playground"], selected: tab(), disabled: vec![false, !can_run], onselect: move |index| tab.set(index) }
                 if tab() == 0 {
@@ -65,10 +78,10 @@ fn ToolDrawer(context: ScreenContext, id: String, onclose: EventHandler<()>) -> 
                         section { h3 { "Used by" }
                             match agents.read().as_ref() {
                                 None => rsx! { p { "Loading agents…" } },
-                                Some(Err(_)) => rsx! { p { role: "alert", "Couldn't load the agents that use this tool." } },
+                                Some(Err(_)) => rsx! { p { role: "alert", "Couldn't load the agents that use this tool." button { r#type: "button", onclick: move |_| agents_retry += 1, "Retry" } } },
                                 Some(Ok(agents)) => {
                                     let used = tool_agents(std::slice::from_ref(&tool), agents).remove(0).1;
-                                    if used.is_empty() { rsx! { p { "No agents use this tool yet." } } } else { rsx! { ul {                             for agent in used { li { key: "{text(&agent, \"id\")}", "{display_name(&agent)}" } } } } }
+                                    if used.is_empty() { rsx! { p { "No agents use this tool yet." } } } else { rsx! { ul { for agent in used { li { key: "{text(&agent, \"id\")}", "{display_name(&agent)}" } } } } }
                                 }
                             }
                         }
@@ -96,12 +109,16 @@ fn ToolDrawer(context: ScreenContext, id: String, onclose: EventHandler<()>) -> 
                             let data = match parse_object(&input()) { Ok(value) => value, Err(error) => { run.set(RunState::Failed(error)); return; } };
                             let context = match parse_object(&request_context()) { Ok(value) => value, Err(error) => { run.set(RunState::Failed(error)); return; } };
                             run.set(RunState::Running);
-                                let client = action_client.clone();
+                            run_generation += 1;
+                            let current = run_generation();
+                            let client = action_client.clone();
                             let tool_id = text(&tool, "id").to_owned();
+                            let run_id = request_id();
                             let started = js_sys::Date::now();
-                            let run_id = run_id.clone();
                             spawn(async move {
-                                match client.execute_tool(&tool_id, &run_id, data, context).await {
+                                let response = client.execute_tool(&tool_id, &run_id, data, context).await;
+                                if run_generation() != current { return; }
+                                match response {
                                     Ok(value) => run.set(RunState::Success(value, duration(js_sys::Date::now() - started))),
                                     Err(error) => run.set(RunState::Failed(error.to_string())),
                                 }
@@ -127,11 +144,12 @@ fn ToolDrawer(context: ScreenContext, id: String, onclose: EventHandler<()>) -> 
         }
     };
     rsx! { aside { class: "parity-drawer", role: "dialog", aria_label: "Tool details",
-        onkeydown: move |event: Event<KeyboardData>| if event.key() == Key::Escape { onclose.call(()); },
+        onkeydown: move |event: Event<KeyboardData>| if event.key() == Key::Escape { event.prevent_default(); onclose.call(()); },
         button { r#type: "button", onclick: move |_| onclose.call(()), "Close" }
         {content}
     } }
 }
+
 #[component]
 pub fn ToolsScreen(context: ScreenContext, tool: Option<String>) -> Element {
     let selected_tool = tool;
@@ -163,9 +181,9 @@ pub fn ToolsScreen(context: ScreenContext, tool: Option<String>) -> Element {
             rsx! {
                 h1 { "Tools" }
                 p { "{tools.len()} tools available" }
-                SearchInput { id: "tools-search", label: "Search tools", value: query(), oninput: move |event: Event<FormData>| { query.set(event.value()); selected.set(0); } }
+                SearchInput { id: "tools-search", label: "Search tools", value: query(), onsearch: move |next: String| { query.set(next); selected.set(0); } }
                 if tools.is_empty() { section { h2 { "No Tools yet" } p { "Create a tool to make it available in the studio." } } }
-        else if filtered.is_empty() { p { "No Tools match your search" } } else {
+                else if filtered.is_empty() { p { "No Tools match your search" } } else {
                     RowKeyboard { selected: selected(), count: filtered.len(), onchange: move |index| selected.set(index),
                         table { thead { tr { th { "Name" } th { "Description" } th { "Used by agents" } } } tbody { {rows} } }
                     }
@@ -175,6 +193,6 @@ pub fn ToolsScreen(context: ScreenContext, tool: Option<String>) -> Element {
     };
     rsx! {
         section { class: "parity-screen parity-tools", {content} }
-        if let Some(id) = selected_tool { ToolDrawer { context: context.clone(), id, onclose: move |_| close_navigation.push("/tools") } }
+        if let Some(id) = selected_tool { ToolDrawer { key: "{id}", context: context.clone(), id, onclose: move |_| close_navigation.push("/tools") } }
     }
 }
