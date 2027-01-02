@@ -470,6 +470,12 @@ async fn mounted_memory_thread_transfer_moves_history_and_leaves_other_threads_u
     )
     .await?;
 
+    sqlx::query(
+        r#"INSERT INTO controller_thread_category_grants (thread_id, resource_id, category, tool_name)
+           VALUES ('mounted-memoryclone-transfer', 'local', 'edit', 'factory_apply_patch')"#,
+    )
+    .execute(&fx.pool)
+    .await?;
     let (status, transferred) = send(
         &router,
         Method::POST,
@@ -480,6 +486,12 @@ async fn mounted_memory_thread_transfer_moves_history_and_leaves_other_threads_u
     assert_eq!(status, StatusCode::OK, "{transferred}");
     assert_eq!(transferred["id"], "mounted-memoryclone-transfer");
     assert_eq!(transferred["resourceId"], "remote");
+    let surviving: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM controller_thread_category_grants WHERE thread_id='mounted-memoryclone-transfer'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(surviving, 0);
 
     let moved = sqlx::query_scalar::<_, Value>(
         r#"SELECT jsonb_build_object(
