@@ -55,9 +55,13 @@ pub struct SystemClock;
 
 impl Clock for SystemClock {
     fn now_ms(&self) -> u64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_millis() as u64)
+        match SystemTime::now().duration_since(UNIX_EPOCH) {
+            Ok(elapsed) => match u64::try_from(elapsed.as_millis()) {
+                Ok(milliseconds) => milliseconds,
+                Err(_) => u64::MAX,
+            },
+            Err(_) => 0,
+        }
     }
 }
 
@@ -84,10 +88,10 @@ struct CachedSnapshot {
 type SharedSnapshot = Arc<CachedSnapshot>;
 
 fn lock(snapshot: &CachedSnapshot) -> MutexGuard<'_, Snapshot> {
-    snapshot
-        .state
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
+    match snapshot.state.lock() {
+        Ok(state) => state,
+        Err(poisoned) => poisoned.into_inner(),
+    }
 }
 
 type StoreKey = (String, String, CredentialScope);
@@ -315,7 +319,10 @@ impl<L: CredentialLister, C: Clock> TenantCredentialCache<L, C> {
 }
 
 fn lock_stores(stores: &Mutex<Stores>) -> MutexGuard<'_, Stores> {
-    stores.lock().unwrap_or_else(PoisonError::into_inner)
+    match stores.lock() {
+        Ok(stores) => stores,
+        Err(poisoned) => poisoned.into_inner(),
+    }
 }
 
 #[cfg(test)]

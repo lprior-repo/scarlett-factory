@@ -3,11 +3,13 @@ pub struct SttModel {
     pub model: &'static str,
 }
 
+const DEFAULT_STT_MODEL_VALUE: SttModel = SttModel {
+    provider: "openai",
+    model: "whisper-1",
+};
+
 pub const STT_MODELS: [SttModel; 15] = [
-    SttModel {
-        provider: "openai",
-        model: "whisper-1",
-    },
+    DEFAULT_STT_MODEL_VALUE,
     SttModel {
         provider: "openai",
         model: "gpt-4o-transcribe",
@@ -66,7 +68,7 @@ pub const STT_MODELS: [SttModel; 15] = [
     },
 ];
 
-pub const DEFAULT_STT_MODEL: &SttModel = &STT_MODELS[0];
+pub const DEFAULT_STT_MODEL: &SttModel = &DEFAULT_STT_MODEL_VALUE;
 pub const DEFAULT_STT_PROVIDER: &str = DEFAULT_STT_MODEL.provider;
 
 fn find_stt_model(provider: &str, model: &str) -> Option<&'static SttModel> {
@@ -83,9 +85,12 @@ pub fn resolve_stt_model(provider: &str, model: Option<&str>) -> &'static SttMod
     if provider.is_empty() {
         return DEFAULT_STT_MODEL;
     }
-    model
+    let resolved = model
         .filter(|m| !m.is_empty())
         .and_then(|m| find_stt_model(provider, m))
-        .or_else(|| default_model_for_provider(provider))
-        .unwrap_or(DEFAULT_STT_MODEL)
+        .or_else(|| default_model_for_provider(provider));
+    match resolved {
+        Some(model) => model,
+        None => DEFAULT_STT_MODEL,
+    }
 }

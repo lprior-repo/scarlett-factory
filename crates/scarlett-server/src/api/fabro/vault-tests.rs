@@ -94,6 +94,7 @@ impl Fixture {
                 default_project_id: None,
                 run_id: None,
                 sandbox_inventory: false,
+                run_tools: false,
                 expires_at: Timestamp::now() + 1.hour(),
                 created_at: Timestamp::now(),
             })
@@ -736,6 +737,15 @@ async fn database_errors_are_visible_and_do_not_report_success() -> Result<(), B
     fixture.finish().await
 }
 
+async fn ensure_schema_twice(pool: PgPool) -> Result<(), sqlx::Error> {
+    for _ in 0..2 {
+        let mut transaction = pool.begin().await?;
+        VaultStore::ensure_schema_in(&mut transaction).await?;
+        transaction.commit().await?;
+    }
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes"]
 async fn concurrent_and_repeated_schema_setup_is_idempotent() -> Result<(), Box<dyn Error>> {
@@ -746,22 +756,12 @@ async fn concurrent_and_repeated_schema_setup_is_idempotent() -> Result<(), Box<
         .max_connections(8)
         .connect_with(lab.pool.connect_options().as_ref().clone())
         .await?;
-    let mut tasks = Vec::new();
-    for _ in 0..4 {
-        let pool = pool.clone();
-        tasks.push(tokio::spawn(async move {
-            let mut connection = pool.acquire().await?;
-            let mut first = connection.begin().await?;
-            VaultStore::ensure_schema_in(&mut first).await?;
-            first.commit().await?;
-            let mut second = connection.begin().await?;
-            VaultStore::ensure_schema_in(&mut second).await?;
-            second.commit().await?;
-            Ok::<(), sqlx::Error>(())
-        }));
-    }
-    for task in tasks {
-        task.await??;
+    let results = futures_util::future::join_all(
+        (0..4).map(|_| ensure_schema_twice(pool.clone())),
+    )
+    .await;
+    for result in results {
+        result?;
     }
     let tables: Vec<String> = sqlx::query_scalar(
         "SELECT tablename FROM pg_tables WHERE schemaname = 'public' \

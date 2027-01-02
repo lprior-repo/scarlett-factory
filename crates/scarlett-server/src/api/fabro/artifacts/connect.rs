@@ -137,11 +137,7 @@ impl ArtifactStorePort for StoredBlobs {
             .map_err(|error| storage(run_id, &error))
     }
 
-    async fn read_blob(
-        &self,
-        run_id: RunId,
-        hash: &str,
-    ) -> Result<Option<Vec<u8>>, ArtifactError> {
+    async fn read_blob(&self, run_id: RunId, hash: &str) -> Result<Option<Vec<u8>>, ArtifactError> {
         self.0
             .read(run_id.uuid(), &digest(hash)?)
             .await

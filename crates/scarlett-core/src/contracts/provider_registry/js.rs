@@ -14,13 +14,19 @@ pub fn to_number(value: &Value) -> f64 {
     match value {
         Value::Null => 0.0,
         Value::Bool(flag) => f64::from(u8::from(*flag)),
-        Value::Number(number) => number.as_f64().unwrap_or(f64::NAN),
+        Value::Number(number) => match number.as_f64() {
+            Some(number) => number,
+            None => f64::NAN,
+        },
         Value::String(text) => {
             let trimmed = text.trim();
             if trimmed.is_empty() {
                 0.0
             } else {
-                trimmed.parse::<f64>().unwrap_or(f64::NAN)
+                match trimmed.parse::<f64>() {
+                    Ok(number) => number,
+                    Err(_) => f64::NAN,
+                }
             }
         }
         Value::Array(_) | Value::Object(_) => f64::NAN,
@@ -39,9 +45,13 @@ pub fn js_length(value: &Value) -> Option<f64> {
 pub fn js_string(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
-        Value::Number(number) => ryu_js::Buffer::new()
-            .format(number.as_f64().unwrap_or(f64::NAN))
-            .to_owned(),
+        Value::Number(number) => {
+            let number = match number.as_f64() {
+                Some(number) => number,
+                None => f64::NAN,
+            };
+            ryu_js::Buffer::new().format(number).to_owned()
+        }
         Value::Bool(flag) => flag.to_string(),
         Value::Null => "null".to_owned(),
         Value::Array(items) => items

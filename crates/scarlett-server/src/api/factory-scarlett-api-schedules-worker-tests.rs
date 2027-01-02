@@ -15,15 +15,28 @@ async fn fixture() -> Result<(ReplayDb, PgPool), Box<dyn Error>> {
         .await?;
     super::super::ensure_schedule_storage(&pool).await?;
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name) VALUES ($1::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(super::super::tests::PROJECT)
+    .execute(&pool)
+    .await?;
     Ok((db, pool))
 }
 
 async fn schedule(
     pool: &PgPool,
     id: &str,
-    target: serde_json::Value,
+    mut target: serde_json::Value,
     one_shot: bool,
 ) -> sqlx::Result<()> {
+    if target.get("type").and_then(serde_json::Value::as_str) == Some("workflow")
+        && let Some(object) = target.as_object_mut()
+    {
+        object
+            .entry("projectId")
+            .or_insert_with(|| serde_json::Value::String(super::super::tests::PROJECT.to_owned()));
+    }
     sqlx::query(
         r#"INSERT INTO public.scarlett_schedules
         (id, target, cron, timezone, status, next_fire_at, created_at, updated_at, run_at)

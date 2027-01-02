@@ -19,10 +19,10 @@ fn key_of(id: Option<&Value>, node: Option<usize>) -> Key {
         None => Key::Undefined,
         Some(Value::Null) => Key::Null,
         Some(Value::Bool(flag)) => Key::Bool(*flag),
-        Some(Value::Number(number)) => {
-            let float = number.as_f64().unwrap_or(f64::NAN);
-            Key::Number(if float == 0.0 { 0 } else { float.to_bits() })
-        }
+        Some(Value::Number(number)) => match number.as_f64() {
+            Some(float) => Key::Number(if float == 0.0 { 0 } else { float.to_bits() }),
+            None => Key::Number(f64::NAN.to_bits()),
+        },
         Some(Value::String(text)) => Key::Text(text.clone()),
         Some(Value::Array(_) | Value::Object(_)) => node.map_or(Key::Fresh, Key::Node),
     }
@@ -33,9 +33,9 @@ pub fn diff_tasks(
     current: &[Value],
     shared: bool,
 ) -> Result<Vec<DeltaOp>, TypeError> {
-    let mut prior_by_id: HashMap<Key, usize> = HashMap::new();
+    let mut prior_by_id: HashMap<Key, &Value> = HashMap::new();
     for (index, task) in prior.iter().enumerate() {
-        prior_by_id.insert(key_of(prop(Some(task), "id")?, Some(index)), index);
+        prior_by_id.insert(key_of(prop(Some(task), "id")?, Some(index)), task);
     }
     let mut current_keys = Vec::with_capacity(current.len());
     for (index, task) in current.iter().enumerate() {
@@ -48,8 +48,8 @@ pub fn diff_tasks(
     for (task, key) in current.iter().zip(&current_keys) {
         match prior_by_id.get(key) {
             None => ops.push(DeltaOp::Add { task: task.clone() }),
-            Some(&before) => {
-                if fingerprint(&prior[before])? != fingerprint(task)? {
+            Some(previous) => {
+                if fingerprint(previous)? != fingerprint(task)? {
                     ops.push(DeltaOp::Update { task: task.clone() });
                 }
             }

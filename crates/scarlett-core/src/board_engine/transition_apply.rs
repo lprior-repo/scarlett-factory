@@ -43,7 +43,14 @@ impl Actor {
 }
 
 pub fn deferred_actor(record_actor: Option<&Value>) -> Actor {
-    match record_actor.and_then(|actor| Actor::deserialize(actor).ok()) {
+    let deserialized = match record_actor {
+        Some(actor) => match Actor::deserialize(actor) {
+            Ok(actor) => Some(actor),
+            Err(_) => None,
+        },
+        None => None,
+    };
+    match deserialized {
         Some(actor @ (Actor::Github { .. } | Actor::Gitlab { .. })) => actor,
         _ => Actor::System {
             id: DISPATCHER_ACTOR_ID.to_owned(),

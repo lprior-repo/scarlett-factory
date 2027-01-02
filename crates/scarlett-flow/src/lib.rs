@@ -20,6 +20,7 @@ pub mod yaml_guard;
 
 pub use check::{CheckedGraph, Issue, check};
 pub use engine::{
-    Command, Event, Out, Record, Rules, RulesVersion, State, apply, start,
+    Command, Event, FiringSnapshot, Out, Record, Rules, RulesVersion, StageSnapshot, State, apply,
+    start,
 };
 pub use replay::{ReplayMismatch, catch_up, owed, replay};

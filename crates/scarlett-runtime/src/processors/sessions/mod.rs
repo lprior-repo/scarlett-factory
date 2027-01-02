@@ -3,6 +3,8 @@ pub mod scope;
 pub mod side;
 pub mod store;
 
+use std::borrow::Cow;
+
 use serde_json::{Map, Value, json};
 
 use crate::processors::js::{self, Thrown};
@@ -114,8 +116,8 @@ fn worker_line<S: SessionsStore + ?Sized>(
         &scope.factory_project_id,
         &binding.work_item_id,
     )? {
-        Some(item) => item_label(&item),
-        None => binding.work_item_id.clone(),
+        Some(item) => Cow::Owned(item_label(&item)),
+        None => Cow::Borrowed(binding.work_item_id.as_str()),
     };
     let plural = if following == 1 { "" } else { "s" };
     Ok(Some(format!(

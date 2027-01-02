@@ -105,10 +105,10 @@ pub fn DeleteDialog(props: DeleteDialogProps) -> Element {
                 description: target.kind.delete_description(&target.name),
                 pending: props.state.pending,
                 pending_label: "Deleting…",
+                error: props.state.error.clone(),
                 on_cancel: move |_| props.on_cancel.call(()),
                 on_confirm: move |_| props.on_confirm.call(target.clone()),
             }
-            super::common::InlineError { message: props.state.error.clone() }
         }
     }
 }
@@ -196,7 +196,7 @@ pub fn RowActions(props: RowActionsProps) -> Element {
             if *open.read() {
                 div { class: "absolute right-0 z-20 mt-1 flex min-w-28 flex-col rounded-md border border-line bg-panel p-1 shadow-lg", role: "menu",
                     if let Some(path) = props.edit_path.clone() {
-                        a { role: "menuitem", href: path, class: "rounded px-2 py-1 text-sm hover:bg-accent", onclick: move |_| open.set(false), "Edit" }
+                        Link { role: "menuitem", to: path, class: "rounded px-2 py-1 text-sm hover:bg-accent", onclick: move |_| open.set(false), "Edit" }
                     }
                     button {
                         r#type: "button",

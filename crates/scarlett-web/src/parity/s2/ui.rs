@@ -173,11 +173,8 @@ pub fn CopyButton(value: String, #[props(default = "Copy token".into())] label: 
                 spawn(async move {
                     if copy_text(&value).await {
                         copied.set(true);
-                        #[cfg(target_arch = "wasm32")]
-                        {
-                            let mut copied = copied;
-                            gloo_timers::callback::Timeout::new(1500, move || copied.set(false)).forget();
-                        }
+                        gloo_timers::future::TimeoutFuture::new(1500).await;
+                        copied.set(false);
                     }
                 });
             },
@@ -192,17 +189,49 @@ async fn copy_text(value: &str) -> bool {
         let Some(window) = web_sys::window() else {
             return false;
         };
-        return wasm_bindgen_futures::JsFuture::from(
-            window.navigator().clipboard().write_text(value),
-        )
-        .await
-        .is_ok();
+        if window.is_secure_context() {
+            return wasm_bindgen_futures::JsFuture::from(
+                window.navigator().clipboard().write_text(value),
+            )
+            .await
+            .is_ok();
+        }
+        return legacy_copy(&window, value);
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
         let _ = value;
         false
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn legacy_copy(window: &web_sys::Window, value: &str) -> bool {
+    use wasm_bindgen::JsCast;
+
+    let Some(document) = window.document() else {
+        return false;
+    };
+    let Ok(textarea) = document.create_element("textarea") else {
+        return false;
+    };
+    let Some(textarea) = textarea.dyn_ref::<web_sys::HtmlTextAreaElement>() else {
+        return false;
+    };
+    textarea.set_value(value);
+    textarea
+        .set_attribute("style", "position:fixed;opacity:0")
+        .ok();
+    let Some(body) = document.body() else {
+        return false;
+    };
+    if body.append_child(textarea).is_err() {
+        return false;
+    }
+    textarea.select();
+    let copied = document.exec_command("copy").unwrap_or(false);
+    textarea.remove();
+    copied
 }
 
 #[cfg(test)]

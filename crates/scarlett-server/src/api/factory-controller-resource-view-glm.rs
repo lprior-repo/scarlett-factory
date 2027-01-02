@@ -12,15 +12,25 @@ use super::{
     session_not_started,
 };
 use crate::units::{
-    factory_session_reads::{bound_thread, guarded_session_resource_with_live},
+    factory_session_reads::{
+        ProjectScope, bound_thread_for_request, guarded_session_resource_for_request,
+        reaches_resource_for_create_for_request,
+    },
     hono_decode_component,
 };
 
-const THREADS_SQL: &str = r#"
-    SELECT DISTINCT "resourceId"
-    FROM scarlett_threads
-    WHERE "resourceId" IS NOT NULL
-      AND metadata->'forkedSubagent' IS DISTINCT FROM 'true'::jsonb
+const THREADS_SCOPED_SQL: &str = r#"
+    SELECT DISTINCT t."resourceId"
+    FROM scarlett_threads t
+    WHERE t."resourceId" IS NOT NULL
+      AND t.metadata->'forkedSubagent' IS DISTINCT FROM 'true'::jsonb
+      AND ((t.org_id = $1 AND t.project_id = $2) OR (t.org_id IS NULL AND EXISTS (
+        SELECT 1 FROM source_control_sessions s
+        LEFT JOIN factory_project_repositories pr ON pr.id = s.project_repository_id::uuid
+        LEFT JOIN factory_project_source_control_connections c
+            ON c.id = pr.connection_id::uuid
+        WHERE s.session_id = t.id AND s.org_id = $1
+            AND COALESCE(s.factory_project_id, c.factory_project_id)::uuid = $2)))
 "#;
 
 #[derive(Debug, thiserror::Error)]
@@ -36,6 +46,7 @@ pub(super) async fn handle(
     controller_id: &str,
     session_id: &str,
     request: Request,
+    scope: Option<&ProjectScope>,
 ) -> Response {
     let headers = request.headers().clone();
     if !plain_loopback_request(&request) {
@@ -56,11 +67,12 @@ pub(super) async fn handle(
     let session_id = hono_decode_component(session_id);
     let live_resource = registry.resource_for(&session_id).await;
     let integrations = storage.integrations;
-    let resource = match guarded_session_resource_with_live(
+    let resource = match guarded_session_resource_for_request(
         &storage.pool,
         &session_id,
         integrations,
         live_resource.as_deref(),
+        scope,
     )
     .await
     {
@@ -77,7 +89,8 @@ pub(super) async fn handle(
         }
         Err(error) => return failed(error.into(), &headers),
     };
-    match bound_thread(&storage.pool, &session_id, &resource, live_thread).await {
+    match bound_thread_for_request(&storage.pool, &session_id, &resource, live_thread, scope).await
+    {
         Ok(Some(_)) => {}
         Ok(None) => {
             return native_json(
@@ -88,7 +101,7 @@ pub(super) async fn handle(
         }
         Err(error) => return failed(error.into(), &headers),
     }
-    match list_reachable_resource_ids(&storage.pool, integrations, &resource).await {
+    match list_reachable_resource_ids(&storage.pool, integrations, &resource, scope).await {
         Ok(resource_ids) => native_json(
             StatusCode::OK,
             json!({"resourceIds": resource_ids}),
@@ -102,18 +115,31 @@ async fn list_reachable_resource_ids(
     pool: &PgPool,
     integrations: &[&str],
     session_resource: &str,
+    scope: Option<&ProjectScope>,
 ) -> Result<Vec<String>, ReadError> {
     let mut connection = pool.acquire().await?;
-    let candidates = sqlx::query_scalar::<_, String>(THREADS_SQL)
-        .fetch_all(&mut *connection)
-        .await?;
+    let candidates = match scope {
+        Some(scope) => {
+            sqlx::query_scalar::<_, String>(THREADS_SCOPED_SQL)
+                .bind(scope.org_id())
+                .bind(scope.project_id())
+                .fetch_all(&mut *connection)
+                .await?
+        }
+        None => {
+            sqlx::query_scalar::<_, String>(THREADS_SQL)
+                .fetch_all(&mut *connection)
+                .await?
+        }
+    };
     let mut reachable = BTreeSet::new();
     reachable.insert(session_resource.to_owned());
     for resource_id in candidates {
-        if crate::units::factory_session_reads::reaches_resource_on(
+        if reaches_resource_for_create_for_request(
             &mut connection,
             &resource_id,
             integrations,
+            scope,
         )
         .await?
         {

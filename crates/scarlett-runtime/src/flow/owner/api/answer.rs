@@ -89,10 +89,25 @@ pub async fn answer_execution(
     key: StepKey,
     value: Value,
 ) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let accepted = answer_execution_in(&mut tx, project, key, value).await?;
+    if accepted {
+        tx.commit().await?;
+    } else {
+        tx.rollback().await?;
+    }
+    Ok(accepted)
+}
+
+pub async fn answer_execution_in(
+    tx: &mut Transaction<'_, Postgres>,
+    project: &str,
+    key: StepKey,
+    value: Value,
+) -> Result<bool, sqlx::Error> {
     if !valid_text(&value) {
         return Err(invalid("invalid flow answer"));
     }
-    let mut tx = pool.begin().await?;
     let (execution, status, drivable) = sqlx::query_as::<_, (i32, String, bool)>(
         "SELECT r.execution, r.status,
                 r.engine_version IS NOT DISTINCT FROM $3 AND EXISTS (
@@ -105,7 +120,7 @@ pub async fn answer_execution(
     .bind(project)
     .bind(key.run_id)
     .bind(ENGINE_VERSION)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?;
     if !drivable
         || key.execution < 0
@@ -114,17 +129,14 @@ pub async fn answer_execution(
         || !super::fence::permits(true, key.execution, execution)
         || !matches!(status.as_str(), "running" | "success" | "failed")
     {
-        tx.rollback().await?;
         return Ok(false);
     }
     let body = encode_answer(project, key, value)?;
-    let accepted = match question(&mut tx, key).await? {
-        Some(Question::Answered) => store::waits::matches_answer(&mut tx, key, &body).await?,
+    match question(tx, key).await? {
+        Some(Question::Answered) => store::waits::matches_answer(tx, key, &body).await,
         Some(Question::Pending) if status == "running" => {
-            return store::waits::answer_locked(tx, project, key, &body).await;
+            store::waits::answer_locked(tx, project, key, &body).await
         }
-        _ => false,
-    };
-    tx.rollback().await?;
-    Ok(accepted)
+        _ => Ok(false),
+    }
 }

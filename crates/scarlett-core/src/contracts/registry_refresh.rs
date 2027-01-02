@@ -65,14 +65,17 @@ pub fn parse_stamp(text: &str) -> StampRead {
             None => (1_i64, trimmed),
         },
     };
-    let end = digits
-        .bytes()
-        .position(|byte| !byte.is_ascii_digit())
-        .unwrap_or(digits.len());
+    let end = match digits.bytes().position(|byte| !byte.is_ascii_digit()) {
+        Some(end) => end,
+        None => digits.len(),
+    };
     if end == 0 {
         return StampRead::Unparseable;
     }
-    let Ok(magnitude) = digits[..end].parse::<i64>() else {
+    let Some(span) = digits.get(..end) else {
+        return StampRead::Unparseable;
+    };
+    let Ok(magnitude) = span.parse::<i64>() else {
         return StampRead::Unparseable;
     };
     let value = sign.saturating_mul(magnitude);
@@ -174,16 +177,25 @@ pub struct CacheSyncPlan {
 }
 
 fn has_readonly_numeric(text: &str) -> bool {
-    text.match_indices("readonly").any(|(index, keyword)| {
-        let after = &text[index + keyword.len()..];
-        after.starts_with(char::is_whitespace)
-            && after.trim_start().starts_with(|c: char| c.is_ascii_digit())
-    })
+    text.match_indices("readonly")
+        .any(|(index, keyword)| match text.get(index + keyword.len()..) {
+            Some(after) => {
+                after.starts_with(char::is_whitespace)
+                    && after.trim_start().starts_with(|c: char| c.is_ascii_digit())
+            }
+            None => false,
+        })
 }
 
 #[must_use]
 pub fn plan_cache_sync(inputs: CacheSyncInputs<'_>) -> CacheSyncPlan {
-    let mut plan = CacheSyncPlan::default();
+    let mut plan = CacheSyncPlan {
+        ensure_dirs: false,
+        write_dist_json: None,
+        remove_cache_json: false,
+        write_dist_types: None,
+        remove_cache_types: false,
+    };
     if inputs.cache_json.is_none() && inputs.cache_types.is_none() {
         return plan;
     }

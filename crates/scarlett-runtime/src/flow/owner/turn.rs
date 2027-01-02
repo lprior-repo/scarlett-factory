@@ -29,6 +29,7 @@ struct Turn<'a, P> {
     pending: Vec<Command>,
     acquiring: BTreeSet<ScopeId>,
     running: BTreeSet<FiringId>,
+    held: bool,
 }
 
 const MAX_TURN_ITERATIONS: usize = limits::MAX_LOG_RECORDS;
@@ -89,7 +90,8 @@ impl<'a, P: Policy> Drive<'a, P> {
                 capacity: view.capacity,
             },
             capacity_known: false,
-            released: active.readmit,
+            released: active.readmit || ready.released,
+            held: ready.held,
             reservations: BTreeMap::new(),
             save: Save {
                 applied: ready.applied,
@@ -315,6 +317,9 @@ impl<P: Policy> Turn<'_, P> {
             return Ok(());
         }
         self.released = false;
+        if self.held {
+            return Ok(());
+        }
         self.capacity_known = true;
         let mut waiting = Vec::new();
         let mut started = 0usize;
@@ -347,6 +352,9 @@ impl<P: Policy> Turn<'_, P> {
 
     fn command(&mut self, active: &mut Active, command: Command) -> Result<(), Error> {
         match command {
+            Command::Admit {
+                firing: Some(_), ..
+            } if self.held => {}
             Command::Admit { firing, attempt } => {
                 let node = firing
                     .map(|id| {

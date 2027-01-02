@@ -50,9 +50,12 @@ async fn review(project_id: &str) -> Result<State, ApiError> {
 
 #[component]
 pub(super) fn Verification(project_id: String) -> Element {
-    let mut state = use_resource(move || {
+    let mut state = use_resource({
         let project_id = project_id.clone();
-        async move { summary(&project_id).await }
+        move || {
+            let project_id = project_id.clone();
+            async move { load(&project_id).await }
+        }
     });
     let mut busy = use_signal(|| false);
     let mut failure = use_signal(|| None::<String>);

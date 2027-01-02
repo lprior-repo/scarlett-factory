@@ -112,6 +112,13 @@ pub fn stable_tasks_cache_key(tasks: &[Task]) -> String {
     format!("tasks:{}", fingerprints.join("|"))
 }
 
+fn same_fingerprint(before: &Task, task: &Task) -> bool {
+    before.id == task.id
+        && before.status == task.status
+        && before.content == task.content
+        && before.active_form == task.active_form
+}
+
 pub fn diff_tasks(prior: &[Task], current: &[Task]) -> Vec<TaskOp> {
     let mut ops = Vec::new();
     let prior_by_id: HashMap<&str, &Task> =
@@ -120,7 +127,7 @@ pub fn diff_tasks(prior: &[Task], current: &[Task]) -> Vec<TaskOp> {
     for task in current {
         match prior_by_id.get(task.id.as_str()) {
             None => ops.push(TaskOp::Add(task.clone())),
-            Some(before) if fingerprint(before) != fingerprint(task) => {
+            Some(before) if !same_fingerprint(before, task) => {
                 ops.push(TaskOp::Update(task.clone()));
             }
             Some(_) => {}
@@ -145,7 +152,11 @@ pub fn apply_ops(tasks: &[Task], ops: &[TaskOp]) -> Vec<Task> {
             }
             TaskOp::Add(task) | TaskOp::Update(task) => {
                 match next.iter().position(|existing| existing.id == task.id) {
-                    Some(index) => next[index] = task.clone(),
+                    Some(index) => {
+                        if let Some(existing) = next.get_mut(index) {
+                            *existing = task.clone();
+                        }
+                    }
                     None => next.push(task.clone()),
                 }
             }
@@ -155,7 +166,10 @@ pub fn apply_ops(tasks: &[Task], ops: &[TaskOp]) -> Vec<Task> {
 }
 
 pub fn effective_prior_tasks(last_snapshot: Option<&[Task]>, deltas: &[Vec<TaskOp>]) -> Vec<Task> {
-    let mut tasks = last_snapshot.map(<[Task]>::to_vec).unwrap_or_default();
+    let mut tasks = match last_snapshot {
+        Some(snapshot) => snapshot.to_vec(),
+        None => Vec::new(),
+    };
     for ops in deltas {
         tasks = apply_ops(&tasks, ops);
     }

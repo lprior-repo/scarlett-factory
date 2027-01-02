@@ -194,10 +194,14 @@ pub fn combine_changes<'a>(changes: impl IntoIterator<Item = &'a Change>) -> Cha
     let mut fold = |name: &str, side: Side| {
         let key = name.to_lowercase();
         match net.iter().position(|entry| entry.key == key) {
-            Some(pos) if net[pos].side != side => {
+            Some(pos) if net.get(pos).is_some_and(|entry| entry.side != side) => {
                 net.remove(pos);
             }
-            Some(pos) => net[pos].name = name.to_string(),
+            Some(pos) => {
+                if let Some(entry) = net.get_mut(pos) {
+                    entry.name = name.to_string();
+                }
+            }
             None => net.push(Folded {
                 key,
                 name: name.to_string(),

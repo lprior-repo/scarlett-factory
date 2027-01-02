@@ -7,7 +7,8 @@ use axum::{
 use scarlett_runtime::js_date::{instant_from_local_wall_time, to_iso_string};
 use scarlett_runtime::pg::workflow_snapshot_compat::{
     WorkflowRunDetailError, WorkflowRunDetailRow, WorkflowRunDetailTime,
-    read_v2_workflow_run_detail, read_v2_workflow_run_detail_with_header_owner,
+    read_v2_workflow_run_detail_project,
+    read_v2_workflow_run_detail_with_header_owner_and_resource,
 };
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
@@ -85,14 +86,18 @@ pub(in super::super) async fn read_template(
     workflow: &str,
     run: &str,
     owner: &str,
+    project_id: &str,
+    resource_id: Option<&str>,
     fields: Fields,
     error: &str,
     headers: &HeaderMap,
 ) -> Response {
-    match read_v2_workflow_run_detail_with_header_owner(
+    match read_v2_workflow_run_detail_with_header_owner_and_resource(
         pool,
         workflow,
         run,
+        project_id,
+        resource_id,
         super::super::factory_scarlett_api_builder::TEMPLATE_OWNER,
         owner,
     )
@@ -114,9 +119,13 @@ pub(in super::super) async fn read(
     run: &str,
     fields: Fields,
     error: &str,
+    project_id: &str,
+    resource_id: Option<&str>,
     headers: &HeaderMap,
 ) -> Response {
-    match read_v2_workflow_run_detail(pool, workflow, run).await {
+    let result =
+        read_v2_workflow_run_detail_project(pool, workflow, run, project_id, resource_id).await;
+    match result {
         Ok(Some(row)) => native_json(StatusCode::OK, project(workflow, run, row, fields), headers),
         Ok(None) => super::error(StatusCode::NOT_FOUND, "Workflow run not found", headers),
         Err(WorkflowRunDetailError::Budget) => super::error(

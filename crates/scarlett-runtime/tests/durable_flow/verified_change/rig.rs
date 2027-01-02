@@ -147,6 +147,7 @@ impl Rig {
             model: None,
             judge: Some(judge),
             publish: None,
+            remote: None,
         };
         Ok(Self {
             pool: pool.to_owned(),

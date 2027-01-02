@@ -834,3 +834,56 @@ async fn scorer_delete_removes_its_versions_and_leaves_other_scorer_intact() -> 
     assert_eq!(status, StatusCode::OK, "{survivor}");
     Ok(())
 }
+
+#[tokio::test]
+async fn encoded_scorer_and_version_segments_round_trip_exactly_once() -> TestResult {
+    let fixture = fixture().await?;
+    let router = router_for(&fixture).await?;
+    let id = "my-scorer space % ✓";
+    let encoded_id = "my-scorer%20space%20%25%20%E2%9C%93";
+    let item = format!("{SCORERS}/{encoded_id}");
+    create(
+        &router,
+        SCORERS,
+        json!({"id":id,"name":"Encoded","type":"llm-judge","instructions":"old"}),
+    )
+    .await?;
+
+    let (status, loaded) =
+        send(&router, Method::GET, &format!("{item}?status=draft"), None).await?;
+    assert_eq!(status, StatusCode::OK, "{loaded}");
+    assert_eq!(loaded["id"], id);
+    let (status, patched) = send(
+        &router,
+        Method::PATCH,
+        &item,
+        Some(json!({"instructions":"new"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{patched}");
+    let versions = version_ids(&router, &format!("{item}/versions")).await?;
+    assert_eq!(versions.len(), 2);
+    let version_id = patched["resolvedVersionId"]
+        .as_str()
+        .ok_or("resolved version id missing")?;
+    let encoded_version = version_id.replace('%', "%25").replace(' ', "%20");
+    let version_path = format!("{item}/versions/{encoded_version}");
+    let (status, version) = send(&router, Method::GET, &version_path, None).await?;
+    assert_eq!(status, StatusCode::OK, "{version}");
+    assert_eq!(version["id"], version_id);
+    let (status, activated) = send(
+        &router,
+        Method::POST,
+        &format!("{version_path}/activate"),
+        Some(json!({})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{activated}");
+    assert_eq!(activated["activeVersionId"], version_id);
+
+    let (status, malformed) = send(&router, Method::GET, &format!("{SCORERS}/bad%2"), None).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{malformed}");
+    let (status, deleted) = send(&router, Method::DELETE, &item, None).await?;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    Ok(())
+}

@@ -7,11 +7,24 @@ const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct LoopbackUrl {
     host: String,
     port: u16,
     origin: String,
+    bearer_token: Option<String>,
+}
+
+impl std::fmt::Debug for LoopbackUrl {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("LoopbackUrl")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("origin", &self.origin)
+            .field("bearer_token", &self.bearer_token.as_ref().map(|_| "[redacted]"))
+            .finish()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,11 +64,54 @@ impl LoopbackUrl {
             host: ip.to_string(),
             port,
             origin: format!("http://{authority}"),
+            bearer_token: None,
         })
     }
 
+    pub fn with_bearer_token(mut self, token: Option<String>) -> Result<Self, String> {
+        self.bearer_token = token
+            .map(|token| {
+                let token = token.trim();
+                if token.is_empty()
+                    || token.len() > 4096
+                    || !token.bytes().all(|byte| {
+                        byte.is_ascii() && !byte.is_ascii_control() && byte != b' '
+                    })
+                {
+                    Err("SCARLETT_NATIVE_BEARER_TOKEN must be nonempty printable ASCII without spaces")
+                } else {
+                    Ok(token.to_owned())
+                }
+            })
+            .transpose()?;
+        Ok(self)
+    }
+
     pub fn get(&self, path: &str, native_flow: bool) -> Result<HttpResponse, String> {
+        let request = self.request(path, native_flow)?;
+        self.send(request)
+    }
+
+    fn request(&self, path: &str, native_flow: bool) -> Result<String, String> {
         validate_path(path)?;
+        let mut request = format!(
+            "GET {path} HTTP/1.1\r\nHost: {}\r\nOrigin: {}\r\nAccept: application/json\r\nConnection: close\r\n",
+            self.origin.trim_start_matches("http://"),
+            self.origin
+        );
+        if let Some(token) = &self.bearer_token {
+            request.push_str("Authorization: Bearer ");
+            request.push_str(token);
+            request.push_str("\r\n");
+        }
+        if native_flow {
+            request.push_str("Sec-Fetch-Site: same-origin\r\n");
+        }
+        request.push_str("\r\n");
+        Ok(request)
+    }
+
+    fn send(&self, request: String) -> Result<HttpResponse, String> {
         let address = SocketAddr::new(self.host.parse().map_err(|_| "Invalid host")?, self.port);
         let addresses = (self.host.as_str(), self.port)
             .to_socket_addrs()
@@ -66,15 +122,6 @@ impl LoopbackUrl {
         let mut stream = TcpStream::connect_timeout(&address, IO_TIMEOUT).map_err(|error| error.to_string())?;
         stream.set_read_timeout(Some(IO_TIMEOUT)).map_err(|error| error.to_string())?;
         stream.set_write_timeout(Some(IO_TIMEOUT)).map_err(|error| error.to_string())?;
-        let mut request = format!(
-            "GET {path} HTTP/1.1\r\nHost: {}\r\nOrigin: {}\r\nAccept: application/json\r\nConnection: close\r\n",
-            self.origin.trim_start_matches("http://"),
-            self.origin
-        );
-        if native_flow {
-            request.push_str("Sec-Fetch-Site: same-origin\r\n");
-        }
-        request.push_str("\r\n");
         stream.write_all(request.as_bytes()).map_err(|error| error.to_string())?;
         read_response(&mut stream)
     }
@@ -252,5 +299,24 @@ mod tests {
     fn accepts_ipv4_and_ipv6_loopback() {
         assert!(LoopbackUrl::parse("http://127.0.0.1:4111").is_ok());
         assert!(LoopbackUrl::parse("http://[::1]:4111").is_ok());
+    }
+
+    #[test]
+    fn bearer_token_is_sent_only_when_configured_and_never_debugged() {
+        let url = LoopbackUrl::parse("http://127.0.0.1:4111").unwrap();
+        let anonymous = url.request("/web/factory/projects", false).unwrap();
+        assert!(!anonymous.contains("Authorization"));
+        let authenticated = url
+            .with_bearer_token(Some("fixture-token".into()))
+            .unwrap();
+        let request = authenticated.request("/web/factory/projects", false).unwrap();
+        assert!(request.contains("Authorization: Bearer fixture-token\r\n"));
+        let debug = format!("{authenticated:?}");
+        assert!(!debug.contains("fixture-token"));
+        assert!(debug.contains("[redacted]"));
+        assert!(LoopbackUrl::parse("http://127.0.0.1:4111")
+            .unwrap()
+            .with_bearer_token(Some("bad\r\nX-Test: value".into()))
+            .is_err());
     }
 }

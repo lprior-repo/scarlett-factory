@@ -65,6 +65,11 @@ pub async fn due(
            AND r.shard = $1
            AND r.status = 'running'
            AND t.due_at <= statement_timestamp()
+           AND NOT (t.kind = 'timeout' AND EXISTS (
+               SELECT 1 FROM flow.hold h JOIN flow.step s ON s.run_id = h.run_id
+               WHERE h.run_id = t.run_id AND h.since < t.due_at
+                 AND s.execution = t.execution AND s.firing = t.firing AND s.attempt = t.attempt
+                 AND s.state = 'queued' AND s.queue <> 'wait'))
          ORDER BY t.due_at, t.run_id, t.execution, t.firing, t.attempt, t.kind
          LIMIT $2",
     )

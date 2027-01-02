@@ -93,6 +93,13 @@ INSERT INTO mastra_dataset_items
         "user": {"id":"local","name":"Local user","organizationId":"local","organizationMembershipIds":[]},
         "mastra__messageAuthor": {"id":"local","name":"Local user"}, "factoryInteractive": true}', now(), now());
 
+INSERT INTO factory_run_bindings
+        (id, org_id, factory_project_id, work_item_id, role, thread_id, resource_id, session_id,
+         branch, status, created_at)
+    VALUES ('00000000-0000-4000-8000-000000000094', 'local', '00000000-0000-4000-8000-000000000093',
+            'legacy-work', 'work', 'legacy-thread', '00000000-0000-4000-8000-000000000093',
+            'legacy-session', 'main', 'active', now());
+
 -- factory-stored-workflow-write.rs, factory-workflow-dynamic-run.rs
 INSERT INTO mastra_workflow_definitions
         (id, "inputSchema", "outputSchema", graph, status, source, "createdAt", "updatedAt")
@@ -100,9 +107,9 @@ INSERT INTO mastra_workflow_definitions
         '[{"type":"mapping","id":"owner","mapConfig":"{\"owner\":{\"requestContextPath\":\"mastra__resourceId\"}}"}]',
         'active', 'stored', now(), now());
 INSERT INTO mastra_workflow_runs
-        (workflow_name, run_id, status, header, "lastSeq", "startStateSeq", "stateShared", "stateSeq",
+        (workflow_name, run_id, "resourceId", "threadId", status, header, "lastSeq", "startStateSeq", "stateShared", "stateSeq",
          "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt")
-    SELECT id, 'waiting', 'pending', jsonb_build_object('runId', 'waiting', 'status', 'pending',
+    SELECT id, 'waiting', '00000000-0000-4000-8000-000000000093', 'legacy-thread', 'pending', jsonb_build_object('runId', 'waiting', 'status', 'pending',
         'requestContext', '{}'::jsonb, 'serializedStepGraph', graph), 0, 0, false, 0, 0, 0, 'token', now(), now()
     FROM mastra_workflow_definitions;
 
@@ -114,9 +121,9 @@ WITH step AS (
         'processor:mastracode-account-start-notice']) WITH ORDINALITY AS s(id, ordinal)
 ), run AS (
     INSERT INTO mastra_workflow_runs
-        (workflow_name, run_id, status, header, "lastSeq", "startStateSeq", "stateShared", "stateSeq",
+        (workflow_name, run_id, "resourceId", "threadId", status, header, "lastSeq", "startStateSeq", "stateShared", "stateSeq",
          "statePatchCount", "statePatchBytes", "stateBytes", "runToken", "createdAt", "updatedAt")
-    SELECT 'code-agent-input-processor', 'processed', 'success', jsonb_build_object(
+    SELECT 'code-agent-input-processor', 'processed', '00000000-0000-4000-8000-000000000093', 'legacy-thread', 'success', jsonb_build_object(
         'runId', 'processed', 'status', 'success', 'timestamp', 1797674196000, 'requestContext', '{}'::jsonb,
         'stepExecutionPath', jsonb_agg(id ORDER BY ordinal), 'activePaths', '[8]'::jsonb,
         'activeStepsPath', '{}'::jsonb, 'suspendedPaths', '{}'::jsonb, 'resumeLabels', '{}'::jsonb,

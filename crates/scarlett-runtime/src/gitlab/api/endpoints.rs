@@ -117,7 +117,16 @@ impl GitLabApiClient<'_> {
             ("min_access_level", some(MIN_ACCESS_LEVEL.to_string())),
             ("order_by", some("last_activity_at")),
             ("sort", some("desc")),
-            ("page", some(page.unwrap_or(1).to_string())),
+            (
+                "page",
+                some(
+                    match page {
+                        Some(page) => page,
+                        None => 1,
+                    }
+                    .to_string(),
+                ),
+            ),
             ("per_page", some(PROJECTS_PAGE_SIZE.to_string())),
         ];
         self.request("GET", "/api/v4/projects", &query, None)
@@ -135,7 +144,16 @@ impl GitLabApiClient<'_> {
             ("scope", some("all")),
             ("order_by", some("updated_at")),
             ("sort", some("desc")),
-            ("page", some(page.unwrap_or(1).to_string())),
+            (
+                "page",
+                some(
+                    match page {
+                        Some(page) => page,
+                        None => 1,
+                    }
+                    .to_string(),
+                ),
+            ),
             ("per_page", some(ISSUES_PAGE_SIZE.to_string())),
             ("labels", labels_query),
             ("with_labels_details", some("true")),
@@ -229,10 +247,25 @@ impl GitLabApiClient<'_> {
     ) -> Result<Option<Value>, GitLabClientError> {
         let path = format!("{}/merge_requests", project_path(project_id));
         let query = [
-            ("state", some(state.unwrap_or("opened"))),
+            (
+                "state",
+                some(match state {
+                    Some(state) => state,
+                    None => "opened",
+                }),
+            ),
             ("order_by", some("updated_at")),
             ("sort", some("desc")),
-            ("page", some(page.unwrap_or(1).to_string())),
+            (
+                "page",
+                some(
+                    match page {
+                        Some(page) => page,
+                        None => 1,
+                    }
+                    .to_string(),
+                ),
+            ),
             ("per_page", some(MERGE_REQUESTS_PAGE_SIZE.to_string())),
         ];
         self.request("GET", &path, &query, None)

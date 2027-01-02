@@ -7,9 +7,9 @@ pub mod logs;
 pub mod model;
 pub mod questions;
 pub mod screens;
-pub mod usage;
 #[cfg(test)]
 mod tests;
+pub mod usage;
 
 use std::collections::BTreeMap;
 
@@ -138,7 +138,9 @@ pub fn registration() -> Registration {
             ScreenDescriptor {
                 kind: ScreenKind::PreviewRun,
                 path: "/factories/:project_id/fabro/preview/runs/:run_id/:tab",
-                child_path: Some("/factories/:project_id/fabro/preview/runs/:run_id/steps/:step_id"),
+                child_path: Some(
+                    "/factories/:project_id/fabro/preview/runs/:run_id/steps/:step_id",
+                ),
                 render: screens::preview_run,
             },
             ScreenDescriptor {

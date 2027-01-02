@@ -400,7 +400,14 @@ async fn fire_agent(
             serde_json::json!({"messages": prompt, "runId": fire.claim_id}).to_string(),
         ))
         .map_err(|error| PortError::Internal(error.to_string()))?;
-    let response = generate::handle(Extension(projects.clone()), None, request).await;
+    let response = generate::handle(
+        Extension(projects.clone()),
+        None,
+        #[cfg(test)]
+        None,
+        request,
+    )
+    .await;
     if !response.status().is_success() {
         return Ok(FireOutcome {
             run_id: None,
