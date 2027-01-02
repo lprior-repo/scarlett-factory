@@ -123,35 +123,49 @@ async fn response_schema_state(
     .await
 }
 
+type ResponseRow = (
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    i64,
+    Option<i64>,
+    i32,
+);
+
+fn from_row(row: ResponseRow) -> StoredResponse {
+    let (
+        response_id,
+        conversation_id,
+        resource_id,
+        agent_id,
+        previous_response_id,
+        incarnation,
+        previous_incarnation,
+        member_count,
+    ) = row;
+    StoredResponse {
+        response_id,
+        conversation_id,
+        resource_id,
+        agent_id,
+        previous_response_id,
+        incarnation,
+        previous_incarnation,
+        member_count,
+    }
+}
+
 pub async fn get_in(
     tx: &mut Transaction<'_, Postgres>,
     response_id: &str,
 ) -> Result<Option<StoredResponse>, sqlx::Error> {
-    let row = sqlx::query_as(READ)
+    let row = sqlx::query_as::<_, ResponseRow>(READ)
         .bind(response_id)
         .fetch_optional(&mut **tx)
         .await?;
-    Ok(row.map(
-        |(
-            response_id,
-            conversation_id,
-            resource_id,
-            agent_id,
-            previous_response_id,
-            incarnation,
-            previous_incarnation,
-            member_count,
-        )| StoredResponse {
-            response_id,
-            conversation_id,
-            resource_id,
-            agent_id,
-            previous_response_id,
-            incarnation,
-            previous_incarnation,
-            member_count,
-        },
-    ))
+    Ok(row.map(from_row))
 }
 
 pub async fn lock_in(
@@ -292,6 +306,24 @@ pub async fn append_in(
     new: NewResponse<'_>,
     messages: &[NewMessage<'_>],
 ) -> Result<(), LineageError> {
+    append_validated(tx, new, messages, None).await
+}
+
+pub async fn append_for_project(
+    tx: &mut Transaction<'_, Postgres>,
+    new: NewResponse<'_>,
+    messages: &[NewMessage<'_>],
+    project_id: uuid::Uuid,
+) -> Result<(), LineageError> {
+    append_validated(tx, new, messages, Some(project_id)).await
+}
+
+async fn append_validated(
+    tx: &mut Transaction<'_, Postgres>,
+    new: NewResponse<'_>,
+    messages: &[NewMessage<'_>],
+    project_id: Option<uuid::Uuid>,
+) -> Result<(), LineageError> {
     let assistant = messages.last().ok_or(LineageError::InvalidTurn)?;
     let member_count = i32::try_from(messages.len()).map_err(|_| LineageError::InvalidTurn)?;
     if assistant.role != "assistant"
@@ -308,7 +340,12 @@ pub async fn append_in(
         return Err(LineageError::InvalidTurn);
     }
     let mut tx = tx.begin().await?;
-    validate_scope(&mut tx, new, assistant).await?;
+    match project_id {
+        Some(project_id) => {
+            validate_scope_for_project(&mut tx, new, assistant, project_id).await?;
+        }
+        None => validate_scope(&mut tx, new, assistant).await?,
+    }
     append_turn_in(&mut tx, messages, None).await?;
     sqlx::query(
         "INSERT INTO public.scarlett_responses
@@ -423,11 +460,221 @@ pub async fn delete_in(
     response: &StoredResponse,
 ) -> Result<(), LineageError> {
     lock_expected(tx, response).await?;
+    delete_messages(tx, response).await
+}
+
+const READ_FOR_PROJECT: &str = r#"SELECT r.response_id, r.conversation_id, t."resourceId", r.agent_id,
+    r.previous_response_id, r.incarnation, r.previous_incarnation, r.member_count
+    FROM public.scarlett_responses r
+    JOIN public.scarlett_threads t ON t.id = r.conversation_id
+    JOIN public.scarlett_response_members m ON m.message_id = r.response_id AND m.response_id = r.response_id
+    WHERE r.response_id = $1 AND t.project_id = $2"#;
+
+pub async fn get_for_project(
+    tx: &mut Transaction<'_, Postgres>,
+    response_id: &str,
+    project_id: uuid::Uuid,
+) -> Result<Option<StoredResponse>, sqlx::Error> {
+    let row = sqlx::query_as::<_, ResponseRow>(READ_FOR_PROJECT)
+        .bind(response_id)
+        .bind(project_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    Ok(row.map(from_row))
+}
+
+pub async fn previous_for_project(
+    tx: &mut Transaction<'_, Postgres>,
+    response: &StoredResponse,
+    project_id: uuid::Uuid,
+) -> Result<Option<StoredResponse>, LineageError> {
+    let (id, incarnation) = match (
+        &response.previous_response_id,
+        response.previous_incarnation,
+    ) {
+        (Some(id), Some(incarnation)) => (id, incarnation),
+        (None, None) => return Ok(None),
+        _ => return Err(LineageError::Changed),
+    };
+    let parent = get_for_project(tx, id, project_id).await?.filter(|parent| {
+        parent.incarnation == incarnation
+            && parent.conversation_id == response.conversation_id
+            && parent.resource_id == response.resource_id
+            && parent.agent_id == response.agent_id
+    });
+    Ok(Some(parent.ok_or(LineageError::Changed)?))
+}
+
+pub async fn content_for_project(
+    tx: &mut Transaction<'_, Postgres>,
+    response: &StoredResponse,
+    byte_limit: i64,
+    project_id: uuid::Uuid,
+) -> Result<String, LineageError> {
+    let content: Option<Option<String>> = sqlx::query_scalar(
+        r#"SELECT CASE WHEN octet_length(m.content) <= $4::bigint THEN m.content END
+           FROM public.scarlett_response_members m
+           JOIN public.scarlett_responses r USING (response_id)
+           JOIN public.scarlett_threads t ON t.id = r.conversation_id
+           WHERE m.message_id = $1 AND r.response_id = $1
+             AND r.incarnation = $2 AND t."resourceId" = $3 AND t.project_id = $5"#,
+    )
+    .bind(&response.response_id)
+    .bind(response.incarnation)
+    .bind(&response.resource_id)
+    .bind(byte_limit)
+    .bind(project_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    content
+        .ok_or(LineageError::Changed)?
+        .ok_or(LineageError::HistoryLimit)
+}
+
+pub async fn turn_for_project(
+    tx: &mut Transaction<'_, Postgres>,
+    response: &StoredResponse,
+    limit: usize,
+    byte_limit: i64,
+    project_id: uuid::Uuid,
+) -> Result<Vec<(String, String)>, LineageError> {
+    let count = usize::try_from(response.member_count).map_err(|_| LineageError::Changed)?;
+    if count > limit {
+        return Err(LineageError::HistoryLimit);
+    }
+    let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+        r#"WITH turn AS (
+               SELECT m.ordinal, m.role, m.content FROM public.scarlett_response_members m
+               JOIN public.scarlett_responses r USING (response_id)
+               JOIN public.scarlett_threads t ON t.id = r.conversation_id
+               WHERE r.response_id = $1 AND r.incarnation = $2 AND t."resourceId" = $3
+                 AND t.project_id = $6
+               ORDER BY m.ordinal LIMIT $4
+           )
+           SELECT role, CASE WHEN sum(octet_length(content)) OVER () <= $5 THEN content END
+           FROM turn ORDER BY ordinal"#,
+    )
+    .bind(&response.response_id)
+    .bind(response.incarnation)
+    .bind(&response.resource_id)
+    .bind(i64::from(response.member_count) + 1)
+    .bind(byte_limit)
+    .bind(project_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    if rows.len() != count {
+        return Err(LineageError::Changed);
+    }
+    rows.into_iter()
+        .map(|(role, content)| Ok((role, content.ok_or(LineageError::HistoryLimit)?)))
+        .collect()
+}
+
+pub async fn check_turn_for_project(
+    tx: &mut Transaction<'_, Postgres>,
+    response: &StoredResponse,
+    project_id: uuid::Uuid,
+) -> Result<(), LineageError> {
+    lock_expected_for_project(tx, response, project_id).await?;
+    let complete = sqlx::query_scalar::<_, bool>(
+        "SELECT count(*) = $2::bigint FROM public.scarlett_response_members WHERE response_id = $1",
+    )
+    .bind(&response.response_id)
+    .bind(i64::from(response.member_count))
+    .fetch_one(&mut **tx)
+    .await?;
+    if !complete {
+        return Err(LineageError::Changed);
+    }
+    Ok(())
+}
+
+pub async fn delete_for_project(
+    tx: &mut Transaction<'_, Postgres>,
+    response: &StoredResponse,
+    project_id: uuid::Uuid,
+) -> Result<(), LineageError> {
+    lock_expected_for_project(tx, response, project_id).await?;
+    delete_messages(tx, response).await
+}
+
+async fn delete_messages(
+    tx: &mut Transaction<'_, Postgres>,
+    response: &StoredResponse,
+) -> Result<(), LineageError> {
     sqlx::query("DELETE FROM public.scarlett_messages WHERE id = $1 AND thread_id = $2")
         .bind(&response.response_id)
         .bind(&response.conversation_id)
         .execute(&mut **tx)
         .await?;
+    Ok(())
+}
+
+async fn lock_conversation_for_project(
+    tx: &mut Transaction<'_, Postgres>,
+    conversation: &str,
+    project_id: uuid::Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        r#"SELECT "resourceId" FROM public.scarlett_threads WHERE id = $1 AND project_id = $2 FOR UPDATE"#,
+    )
+    .bind(conversation)
+    .bind(project_id)
+    .fetch_optional(&mut **tx)
+    .await
+}
+
+async fn validate_scope_for_project(
+    tx: &mut Transaction<'_, Postgres>,
+    new: NewResponse<'_>,
+    assistant: &NewMessage<'_>,
+    project_id: uuid::Uuid,
+) -> Result<(), LineageError> {
+    if let Some(previous) = new.previous {
+        if previous.conversation_id != assistant.thread_id
+            || previous.resource_id != assistant.resource_id
+            || previous.agent_id != new.agent_id
+            || previous.response_id == assistant.id
+        {
+            return Err(LineageError::InvalidTurn);
+        }
+        check_turn_for_project(tx, previous, project_id).await?;
+    } else if lock_conversation_for_project(tx, assistant.thread_id, project_id)
+        .await?
+        .as_deref()
+        != Some(assistant.resource_id)
+    {
+        return Err(LineageError::Changed);
+    }
+    Ok(())
+}
+
+async fn lock_expected_for_project(
+    tx: &mut Transaction<'_, Postgres>,
+    response: &StoredResponse,
+    project_id: uuid::Uuid,
+) -> Result<(), LineageError> {
+    let owner = lock_conversation_for_project(tx, &response.conversation_id, project_id).await?;
+    if owner.as_deref() != Some(response.resource_id.as_str()) {
+        return Err(LineageError::Changed);
+    }
+    lock_members(tx, &response.response_id, response.incarnation).await?;
+    let current: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM public.scarlett_responses r
+         JOIN public.scarlett_threads t ON t.id = r.conversation_id
+         WHERE r.response_id = $1 AND r.incarnation = $2 AND r.conversation_id = $3
+           AND r.agent_id = $4 AND t.project_id = $5)",
+    )
+    .bind(&response.response_id)
+    .bind(response.incarnation)
+    .bind(&response.conversation_id)
+    .bind(&response.agent_id)
+    .bind(project_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    if !current {
+        return Err(LineageError::Changed);
+    }
     Ok(())
 }
 pub const ANCHOR_SCHEMA: &str = r#"

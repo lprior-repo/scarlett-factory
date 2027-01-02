@@ -58,7 +58,7 @@ pub(super) async fn execute(
         };
         id.into_owned()
     };
-    let (data, headers) = match super::read_tool_call(request).await {
+    let (data, headers) = match super::tool_calls::read_tool_call(request).await {
         Ok(call) => call,
         Err(response) => return response,
     };

@@ -21,6 +21,7 @@ use super::observability_feedback_percentiles::{
     FEEDBACK_MEASURE, FeedbackFilters, feedback_conditions, validate_feedback_filters,
 };
 use super::observability_numeric_aggregate::{AggregateError, finite_or_null};
+use super::observability_scope::ObservabilityScope;
 use super::observability_score_filters::{Bind, EXECUTION_SOURCE_PROJECTION};
 const STORAGE_UNAVAILABLE: &str = "Feedback time series storage unavailable";
 const BUSY_MESSAGE: &str = "Feedback time series is busy";
@@ -70,7 +71,7 @@ pub(super) async fn handle(
     pool: &PgPool,
     query: Option<&str>,
     body: Option<Value>,
-    local: bool,
+    scope: Option<&ObservabilityScope>,
     process_time_zone: Option<&str>,
 ) -> Result<(StatusCode, String), AggregateError> {
     let Some(Value::Object(root)) = body else {
@@ -85,11 +86,11 @@ pub(super) async fn handle(
     LIMITS
         .execute(
             pool,
-            local,
+            scope,
             validated.group_by_string,
             || resolve_group_by(&validated.group_by),
-            async |transaction, resolved| {
-                fetch(transaction, &validated, resolved, process_time_zone).await
+            async |transaction, scope, resolved| {
+                fetch(transaction, scope, &validated, resolved, process_time_zone).await
             },
         )
         .await
@@ -269,6 +270,7 @@ fn resolve_group_by(keys: &[String]) -> Result<Vec<ResolvedDim>, AggregateError>
 
 async fn fetch(
     transaction: &mut sqlx::PgConnection,
+    scope: &ObservabilityScope,
     validated: &Validated,
     resolved: &[ResolvedDim],
     process_time_zone: Option<&str>,
@@ -288,6 +290,7 @@ async fn fetch(
     feedback_conditions(
         &mut conditions,
         &mut binds,
+        scope,
         &validated.feedback_type,
         validated.feedback_source.as_deref(),
         validated.filters.as_ref(),

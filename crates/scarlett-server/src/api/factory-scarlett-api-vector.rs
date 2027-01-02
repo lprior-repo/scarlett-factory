@@ -6,50 +6,141 @@ use axum::{
 };
 use serde_json::{Value, json};
 
-use super::{Original, ProjectReads, native_json, native_raw_json};
+use super::{
+    Original, ProjectReads,
+    factory_scarlett_api_vector_pg::{VectorPgError, VectorPgStore},
+    native_json, native_raw_json,
+};
+
+struct ProjectResolution {
+    status: StatusCode,
+    message: &'static str,
+    code: Option<&'static str>,
+}
+
+impl ProjectResolution {
+    fn required() -> Self {
+        Self {
+            status: StatusCode::BAD_REQUEST,
+            message: "Project is required: send the X-Scarlett-Project header.",
+            code: Some("project_required"),
+        }
+    }
+
+    fn not_found() -> Self {
+        Self {
+            status: StatusCode::NOT_FOUND,
+            message: "Project not found",
+            code: None,
+        }
+    }
+
+    fn lookup_failed() -> Self {
+        Self {
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            message: "Project lookup failed",
+            code: Some("project_lookup_failed"),
+        }
+    }
+}
+
+async fn resolve_project(
+    projects: &ProjectReads,
+    headers: &HeaderMap,
+) -> Result<uuid::Uuid, ProjectResolution> {
+    let mut values = headers.get_all("x-scarlett-project").iter();
+    let requested = values.next();
+    if values.next().is_some() {
+        return Err(ProjectResolution {
+            status: StatusCode::BAD_REQUEST,
+            message: "X-Scarlett-Project must be sent at most once",
+            code: Some("project_required"),
+        });
+    }
+    let id = match requested {
+        Some(value) => value
+            .to_str()
+            .ok()
+            .and_then(|value| uuid::Uuid::parse_str(value).ok())
+            .ok_or_else(ProjectResolution::not_found)?,
+        None => return Err(ProjectResolution::required()),
+    };
+    let exists = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = 'local' AND id = $1)",
+    )
+    .bind(id)
+    .fetch_one(&projects.pool)
+    .await
+    .map_err(|_| ProjectResolution::lookup_failed())?;
+    if !exists {
+        return Err(ProjectResolution::not_found());
+    }
+    Ok(id)
+}
+
+fn project_error(error: ProjectResolution, headers: &HeaderMap) -> Response {
+    let mut body = json!({"error":error.message});
+    if let Some(code) = error.code {
+        body["code"] = json!(code);
+    }
+    cors_json(error.status, body, headers)
+}
+
+async fn project_store(
+    projects: &ProjectReads,
+    vector_name: &str,
+    headers: &HeaderMap,
+) -> Result<VectorPgStore, Response> {
+    let Some(store) = projects
+        .vector_store
+        .as_ref()
+        .filter(|store| store.config().store_name == vector_name)
+    else {
+        return Err(vector_missing(vector_name, headers));
+    };
+    let project = resolve_project(projects, headers)
+        .await
+        .map_err(|error| project_error(error, headers))?;
+    store
+        .project(project)
+        .map_err(|error| store_error(error, headers))
+}
 
 fn native_error(status: u16, message: String, headers: &HeaderMap) -> Response {
     let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     cors_json(status, json!({"error": message}), headers)
 }
 
+fn store_error(error: VectorPgError, headers: &HeaderMap) -> Response {
+    native_error(error.status, error.message, headers)
+}
+
 async fn dispatch_store(
-    projects: &ProjectReads,
-    vector_name: &str,
+    store: &VectorPgStore,
     route: BodyRoute,
     body: &Value,
     headers: &HeaderMap,
 ) -> Response {
-    let Some(store) = projects
-        .vector_store
-        .as_ref()
-        .filter(|store| store.config().store_name == vector_name)
-    else {
-        return vector_missing(vector_name, headers);
-    };
     let result = match route {
         BodyRoute::CreateIndex => store.create_index(body).await,
         BodyRoute::Upsert => store.upsert(body).await,
         BodyRoute::Query => {
             return match store.query(body).await {
                 Ok(body) => expose_vector_headers(native_raw_json(StatusCode::OK, body, headers)),
-                Err(error) => native_error(error.status, error.message, headers),
+                Err(error) => store_error(error, headers),
             };
         }
     };
     match result {
         Ok(value) => cors_json(StatusCode::OK, value, headers),
-        Err(error) => native_error(error.status, error.message, headers),
+        Err(error) => store_error(error, headers),
     }
 }
 
-async fn store_list(
-    store: &super::factory_scarlett_api_vector_pg::VectorPgStore,
-    headers: &HeaderMap,
-) -> Response {
+async fn store_list(store: &VectorPgStore, headers: &HeaderMap) -> Response {
     match store.list_indexes().await {
         Ok(value) => cors_json(StatusCode::OK, value, headers),
-        Err(error) => native_error(error.status, error.message, headers),
+        Err(error) => store_error(error, headers),
     }
 }
 
@@ -59,14 +150,10 @@ pub(super) async fn indexes(
     Path(vector_name): Path<String>,
     request: Request,
 ) -> Response {
-    if let Some(store) = projects
-        .vector_store
-        .as_ref()
-        .filter(|store| store.config().store_name == vector_name)
-    {
-        return store_list(store, request.headers()).await;
+    match project_store(&projects, &vector_name, request.headers()).await {
+        Ok(store) => store_list(&store, request.headers()).await,
+        Err(response) => response,
     }
-    vector_missing(&vector_name, request.headers())
 }
 
 pub(super) async fn describe(
@@ -75,19 +162,15 @@ pub(super) async fn describe(
     Path((vector_name, index_name)): Path<(String, String)>,
     request: Request,
 ) -> Response {
-    if let Some(store) = projects
-        .vector_store
-        .as_ref()
-        .filter(|store| store.config().store_name == vector_name)
-    {
-        let headers = request.headers();
-        let result = store.describe_index(&index_name).await;
-        return match result {
-            Ok(value) => cors_json(StatusCode::OK, value, headers),
-            Err(error) => native_error(error.status, error.message, headers),
-        };
+    let headers = request.headers();
+    let store = match project_store(&projects, &vector_name, headers).await {
+        Ok(store) => store,
+        Err(response) => return response,
+    };
+    match store.describe_index(&index_name).await {
+        Ok(value) => cors_json(StatusCode::OK, value, headers),
+        Err(error) => store_error(error, headers),
     }
-    vector_missing(&vector_name, request.headers())
 }
 
 pub(super) async fn delete_index(
@@ -103,16 +186,13 @@ pub(super) async fn delete_index(
             headers,
         );
     }
-    let Some(store) = projects
-        .vector_store
-        .as_ref()
-        .filter(|store| store.config().store_name == vector_name)
-    else {
-        return vector_missing(&vector_name, headers);
+    let store = match project_store(&projects, &vector_name, headers).await {
+        Ok(store) => store,
+        Err(response) => return response,
     };
     match store.delete_index(&index_name).await {
         Ok(value) => cors_json(StatusCode::OK, value, headers),
-        Err(error) => native_error(error.status, error.message, headers),
+        Err(error) => store_error(error, headers),
     }
 }
 
@@ -290,14 +370,6 @@ fn body_issues(route: BodyRoute, body: Option<&Value>) -> Vec<Issue> {
         });
         return issues;
     };
-    for field in object.keys() {
-        if !route.fields().iter().any(|(known, _, _)| known == field) {
-            issues.push(Issue {
-                field: field.clone(),
-                message: "Unrecognized field".to_owned(),
-            });
-        }
-    }
     for &(field, want, optional) in route.fields() {
         match object.get(field) {
             Some(value) => check_value(field, value, want, &mut issues),
@@ -353,7 +425,11 @@ pub(super) async fn vector_post(
             &parts.headers,
         );
     }
-    dispatch_store(&projects, &vector_name, route, &body, &parts.headers).await
+    let store = match project_store(&projects, &vector_name, &parts.headers).await {
+        Ok(store) => store,
+        Err(response) => return response,
+    };
+    dispatch_store(&store, route, &body, &parts.headers).await
 }
 
 fn invalid_json_body(headers: &HeaderMap) -> Response {

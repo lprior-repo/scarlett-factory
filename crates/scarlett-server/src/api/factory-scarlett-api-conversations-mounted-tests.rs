@@ -1,6 +1,5 @@
 use std::error::Error;
 
-use super::factory_scarlett_api_conversations::ConversationScope;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderValue, Method, Request, StatusCode, header};
@@ -9,6 +8,10 @@ use serde_json::{Value, json};
 use tokio::time::{Duration, timeout};
 use tower::ServiceExt as _;
 
+use super::factory_scarlett_api_conversations::ConversationScope;
+
+const PROJECT: &str = "00000000-0000-4000-8000-000000000001";
+const PROJECT_B: &str = "00000000-0000-4000-8000-000000000002";
 const REQUEST_LIMIT: Duration = Duration::from_secs(10);
 const AGENT: &str = "code-agent";
 const RESOURCE_A: &str = "res-mounted-a";
@@ -31,6 +34,14 @@ impl Fixture {
         );
         let pool = storage.pool.clone();
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+        for project in [PROJECT, PROJECT_B] {
+            sqlx::query(
+                "INSERT INTO public.factory_projects (id,org_id,created_by,name,created_at,updated_at) VALUES ($1::uuid,'local','local','Fixture',now(),now()) ON CONFLICT (id) DO NOTHING",
+            )
+            .bind(project)
+            .execute(&pool)
+            .await?;
+        }
         let router = crate::units::test_app(storage);
         Ok(Self {
             _db: db,
@@ -46,11 +57,26 @@ impl Fixture {
         resource: Option<&str>,
         body: Option<Value>,
     ) -> Result<(StatusCode, Value), Box<dyn Error>> {
+        self.send_as(method, path, Some(PROJECT), resource, body)
+            .await
+    }
+
+    async fn send_as(
+        &self,
+        method: Method,
+        path: &str,
+        project: Option<&str>,
+        resource: Option<&str>,
+        body: Option<Value>,
+    ) -> Result<(StatusCode, Value), Box<dyn Error>> {
         let mut builder = Request::builder()
             .method(method)
             .uri(path)
             .header("origin", "http://localhost")
             .header(header::HOST, HeaderValue::from_static("localhost"));
+        if let Some(project) = project {
+            builder = builder.header("x-scarlett-project", project);
+        }
         if let Some(resource) = resource {
             builder = builder.extension(ConversationScope(resource.to_owned()));
         }
@@ -63,7 +89,16 @@ impl Fixture {
         self.execute(request).await
     }
 
-    async fn execute(&self, request: Request<Body>) -> Result<(StatusCode, Value), Box<dyn Error>> {
+    async fn execute(
+        &self,
+        mut request: Request<Body>,
+    ) -> Result<(StatusCode, Value), Box<dyn Error>> {
+        request
+            .extensions_mut()
+            .insert(crate::connection_metadata::ConnectionMetadata::new(
+                std::net::SocketAddr::from(([127, 0, 0, 1], 12345)),
+                std::net::SocketAddr::from(([127, 0, 0, 1], 4111)),
+            ));
         let response = timeout(REQUEST_LIMIT, self.router.clone().oneshot(request)).await??;
         let status = response.status();
         let bytes = timeout(REQUEST_LIMIT, to_bytes(response.into_body(), 64 * 1024)).await??;
@@ -515,6 +550,7 @@ async fn mounted_conversations_honors_media_and_ignores_client_scope_header()
         .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .header("x-resource-id", RESOURCE_B)
+        .header("x-scarlett-project", PROJECT)
         .header(header::CONTENT_TYPE, "multipart/form-data; boundary=scoped")
         .body(Body::from(format!("--scoped\r\nContent-Disposition: form-data; name=\"agent_id\"\r\n\r\n{AGENT}\r\n--scoped\r\nContent-Disposition: form-data; name=\"resource_id\"\r\n\r\n{RESOURCE_A}\r\n--scoped--\r\n")))?;
     let (status, created) = fixture.execute(request).await?;
@@ -529,6 +565,7 @@ async fn mounted_conversations_honors_media_and_ignores_client_scope_header()
         .uri(format!("/api/v1/conversations/{id}"))
         .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
+        .header("x-scarlett-project", PROJECT)
         .header(header::CONTENT_TYPE, "multipart/form-data; boundary=scoped")
         .body(Body::from("not a multipart body"))?;
     let (status, body) = fixture.execute(request).await?;
@@ -699,5 +736,158 @@ async fn conversation_items_serialize_tool_numbers_like_the_original_client()
         r#"{"n":9007199254740992,"large":1e+21,"small":1e-7}"#
     );
     assert_eq!(items["data"][1]["output"], r#"{"two":2}"#);
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_v1_gate_authenticates_loopback_and_remote_callers() -> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::start().await?;
+    let path = "/api/v1/conversations/conversation-auth-gate";
+    let created = fixture
+        .create_conversation(
+            json!({"agent_id": AGENT, "conversation_id": "conversation-auth-gate"}),
+            None,
+        )
+        .await?;
+    assert_eq!(created["id"], json!("conversation-auth-gate"));
+
+    let mut remote = Request::builder()
+        .method(Method::GET)
+        .uri(path)
+        .header("origin", "http://localhost")
+        .header(header::HOST, "localhost")
+        .header("x-scarlett-project", PROJECT)
+        .body(Body::empty())?;
+    remote
+        .extensions_mut()
+        .insert(crate::connection_metadata::ConnectionMetadata::new(
+            std::net::SocketAddr::from(([192, 0, 2, 1], 12345)),
+            std::net::SocketAddr::from(([127, 0, 0, 1], 4111)),
+        ));
+    let response = timeout(REQUEST_LIMIT, fixture.router.clone().oneshot(remote)).await??;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    let mut foreign = Request::builder()
+        .method(Method::GET)
+        .uri(path)
+        .header("origin", "http://localhost")
+        .header(header::HOST, "localhost")
+        .header("x-scarlett-project", PROJECT_B)
+        .body(Body::empty())?;
+    foreign
+        .extensions_mut()
+        .insert(crate::connection_metadata::ConnectionMetadata::new(
+            std::net::SocketAddr::from(([127, 0, 0, 1], 12345)),
+            std::net::SocketAddr::from(([127, 0, 0, 1], 4111)),
+        ));
+    let response = timeout(REQUEST_LIMIT, fixture.router.clone().oneshot(foreign)).await??;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_conversations_are_isolated_by_project() -> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::start().await?;
+    let (status, missing) = fixture
+        .send_as(
+            Method::POST,
+            "/api/v1/conversations",
+            None,
+            None,
+            Some(json!({"agent_id": AGENT, "resource_id": RESOURCE_A})),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{missing}");
+    for project in ["not-a-uuid", "00000000-0000-4000-8000-000000000099"] {
+        let (status, unknown) = fixture
+            .send_as(
+                Method::POST,
+                "/api/v1/conversations",
+                Some(project),
+                None,
+                Some(json!({"agent_id": AGENT, "resource_id": RESOURCE_A})),
+            )
+            .await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{unknown}");
+    }
+    let created = fixture
+        .create_conversation(json!({"agent_id": AGENT, "resource_id": RESOURCE_A}), None)
+        .await?;
+    let id = created["id"].as_str().ok_or("missing conversation id")?;
+    for path in [
+        format!("/api/v1/conversations/{id}"),
+        format!("/api/v1/conversations/{id}/items"),
+    ] {
+        let (status, foreign) = fixture
+            .send_as(Method::GET, &path, Some(PROJECT_B), None, None)
+            .await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{foreign}");
+    }
+    let (status, foreign) = fixture
+        .send_as(
+            Method::DELETE,
+            &format!("/api/v1/conversations/{id}"),
+            Some(PROJECT_B),
+            None,
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{foreign}");
+    let (status, stored) = fixture
+        .send(
+            Method::GET,
+            &format!("/api/v1/conversations/{id}"),
+            None,
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{stored}");
+    assert_eq!(stored["id"], json!(id));
+    let (status, collision) = fixture
+        .send_as(
+            Method::POST,
+            "/api/v1/conversations",
+            Some(PROJECT_B),
+            None,
+            Some(json!({
+                "agent_id": AGENT,
+                "resource_id": RESOURCE_B,
+                "conversation_id": id
+            })),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{collision}");
+    assert_eq!(collision["error"]["code"], "BRANCH_MUTATION_CONFLICT");
+    let distinct = uuid::Uuid::new_v4().to_string();
+    let (status, other) = fixture
+        .send_as(
+            Method::POST,
+            "/api/v1/conversations",
+            Some(PROJECT_B),
+            None,
+            Some(json!({
+                "agent_id": AGENT,
+                "resource_id": RESOURCE_B,
+                "conversation_id": distinct
+            })),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{other}");
+    assert_eq!(other["id"], json!(distinct));
+    let owner: Option<String> =
+        sqlx::query_scalar("SELECT project_id::text FROM public.scarlett_threads WHERE id = $1")
+            .bind(&distinct)
+            .fetch_one(&fixture.pool)
+            .await?;
+    assert_eq!(owner.as_deref(), Some(PROJECT_B));
+    let (status, hidden) = fixture
+        .send(
+            Method::GET,
+            &format!("/api/v1/conversations/{distinct}"),
+            None,
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{hidden}");
     Ok(())
 }

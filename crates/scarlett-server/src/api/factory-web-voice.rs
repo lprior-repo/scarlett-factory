@@ -1,10 +1,5 @@
 #![forbid(unsafe_code)]
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{LazyLock, Mutex, PoisonError};
-use std::time::{Duration, Instant};
-
 use axum::extract::Request;
 use axum::extract::State as AxumState;
 use axum::http::{HeaderValue, Method, StatusCode, header};
@@ -14,6 +9,7 @@ use axum::{Extension, Router};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
+use super::factory_request_auth::{RequestAuth, resolve_request_auth};
 use super::factory_sandbox_env_input::{SecretKey, factory_secret_read::read_secret};
 use super::{ProjectReads, factory_projects, native_json};
 
@@ -21,11 +17,14 @@ use super::{ProjectReads, factory_projects, native_json};
 pub(super) mod agent;
 #[path = "factory-web-voice-provider.rs"]
 mod provider;
+#[path = "factory-web-voice-quota.rs"]
+mod quota;
 
-const MAX_TRANSCRIBE_AUDIO_BYTES: usize = 8_388_608;
+pub(super) use quota::{PersistentReserveError, reserve_persistent_rate_limit};
+
+pub(super) const MAX_TRANSCRIBE_AUDIO_BYTES: usize = 8_388_608;
 const MAX_SETTINGS_BODY_BYTES: usize = 65_536;
 pub(super) const VOICE_REQUESTS_PER_MINUTE: usize = 20;
-const RATE_WINDOW: Duration = Duration::from_secs(60);
 const LOCAL: &str = "local";
 const NO_KEY_PREFIX: &str = "Voice input needs a ";
 const NO_KEY_SUFFIX: &str =
@@ -224,13 +223,27 @@ pub(super) struct Scope {
 }
 
 impl Scope {
-    pub(super) fn user() -> Self {
+    pub(super) fn user(auth: &RequestAuth) -> Self {
         Self {
             name: "user",
             user_keys: true,
-            org_id: LOCAL.to_owned(),
-            user_id: LOCAL.to_owned(),
+            org_id: auth.org_id.clone(),
+            user_id: auth.user_id.clone(),
         }
+    }
+
+    pub(super) fn for_project(record: &Value, auth: &RequestAuth) -> Option<Self> {
+        if record["modelScope"].as_str() != Some("factory")
+            || record["orgId"].as_str() != Some(auth.org_id.as_str())
+        {
+            return None;
+        }
+        Some(Self {
+            name: "factory",
+            user_keys: false,
+            org_id: record["orgId"].as_str()?.to_owned(),
+            user_id: format!("factory-project:{}", record["id"].as_str()?),
+        })
     }
 }
 
@@ -312,35 +325,25 @@ fn query_factory_id(request: &Request) -> Option<String> {
 
 async fn resolve_scope(
     storage: &ProjectReads,
+    auth: &RequestAuth,
     headers: &axum::http::HeaderMap,
     factory_id: Option<&str>,
 ) -> Result<Scope, Response> {
-    let Some(id) = factory_id else {
-        return Ok(Scope::user());
-    };
-    let project = factory_projects::get(&storage.pool, LOCAL, id)
-        .await
-        .map_err(|_| internal_error(headers))?;
-    let Some(project) = project else {
-        return Err(native_json(
+    let not_found = || {
+        native_json(
             StatusCode::NOT_FOUND,
             json!({"error":"factory_project_not_found"}),
             headers,
-        ));
+        )
     };
-    let record = &project["project"];
-    if record["modelScope"].as_str() != Some("factory") {
-        return Ok(Scope::user());
-    }
-    match (record["orgId"].as_str(), record["id"].as_str()) {
-        (Some(org_id), Some(project_id)) => Ok(Scope {
-            name: "factory",
-            user_keys: false,
-            org_id: org_id.to_owned(),
-            user_id: format!("factory-project:{project_id}"),
-        }),
-        _ => Err(internal_error(headers)),
-    }
+    let Some(id) = factory_id else {
+        return Ok(Scope::user(auth));
+    };
+    let project = factory_projects::get(&storage.pool, &auth.org_id, id)
+        .await
+        .map_err(|_| internal_error(headers))?
+        .ok_or_else(not_found)?;
+    Scope::for_project(&project["project"], auth).ok_or_else(not_found)
 }
 
 pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
@@ -477,7 +480,7 @@ fn unavailable(headers: &axum::http::HeaderMap) -> Response {
     )
 }
 
-fn internal_error(headers: &axum::http::HeaderMap) -> Response {
+pub(super) fn internal_error(headers: &axum::http::HeaderMap) -> Response {
     native_json(
         StatusCode::INTERNAL_SERVER_ERROR,
         json!({"error":"Internal Server Error"}),
@@ -487,6 +490,16 @@ fn internal_error(headers: &axum::http::HeaderMap) -> Response {
 
 pub(super) async fn settings(storage: &ProjectReads, method: Method, request: Request) -> Response {
     let headers = request.headers().clone();
+    let auth = match resolve_request_auth(&request) {
+        Ok(auth) => auth,
+        Err(_) => {
+            return native_json(
+                StatusCode::UNAUTHORIZED,
+                json!({"error":"unauthorized"}),
+                &headers,
+            );
+        }
+    };
     let (factory_id, body) = if method == Method::GET {
         (query_factory_id(&request), None)
     } else {
@@ -511,7 +524,7 @@ pub(super) async fn settings(storage: &ProjectReads, method: Method, request: Re
         Some(Ok(update)) => update,
         None => None,
     };
-    let scope = match resolve_scope(storage, &headers, factory_id.as_deref()).await {
+    let scope = match resolve_scope(storage, &auth, &headers, factory_id.as_deref()).await {
         Ok(scope) => scope,
         Err(response) => return response,
     };
@@ -563,10 +576,19 @@ struct Selection {
 
 async fn selection(
     storage: &ProjectReads,
+    auth: &RequestAuth,
     headers: &axum::http::HeaderMap,
     factory_id: Option<&str>,
 ) -> Result<Selection, Response> {
-    let scope = resolve_scope(storage, headers, factory_id).await?;
+    let scope = resolve_scope(storage, auth, headers, factory_id).await?;
+    selection_in(storage, headers, scope).await
+}
+
+async fn selection_in(
+    storage: &ProjectReads,
+    headers: &axum::http::HeaderMap,
+    scope: Scope,
+) -> Result<Selection, Response> {
     let saved = saved_model(&storage.pool, &scope, headers).await?;
     let keys = api_keys(&storage.pool, &storage.sandbox_env_key, &scope, headers).await?;
     let missing = |provider: Option<&str>| {
@@ -610,298 +632,6 @@ fn selection_error(headers: &axum::http::HeaderMap, message: String) -> Response
     user_error(headers, &message)
 }
 
-struct RateHit {
-    at: Instant,
-    reservation: Option<u64>,
-}
-
-type Hits = HashMap<String, Vec<RateHit>>;
-
-struct RateReservation {
-    key: String,
-    id: u64,
-    committed: bool,
-}
-
-pub(super) struct PersistentRateReservation {
-    pool: PgPool,
-    pending: Option<PendingVoiceSlot>,
-}
-
-struct PendingVoiceSlot {
-    org_id: String,
-    user_id: String,
-    slot: i16,
-    id: String,
-}
-
-const VOICE_RESERVATION_LEASE: Duration = Duration::from_secs(60);
-
-#[derive(Debug)]
-pub(super) enum PersistentReserveError {
-    Limited(u64),
-    Storage,
-}
-
-impl PendingVoiceSlot {
-    async fn finish(&self, pool: &PgPool, commit: bool) -> Result<(), sqlx::Error> {
-        let updated = sqlx::query(
-            "UPDATE voice_live_mint_quota_slots
-             SET committed_at = CASE WHEN $5 THEN clock_timestamp() ELSE committed_at END,
-                 reservation_id = NULL, reserved_until = NULL
-             WHERE org_id = $1 AND user_id = $2 AND slot = $3 AND reservation_id = $4::text::uuid
-               AND (NOT $5 OR reserved_until > clock_timestamp())",
-        )
-        .bind(&self.org_id)
-        .bind(&self.user_id)
-        .bind(self.slot)
-        .bind(&self.id)
-        .bind(commit)
-        .execute(pool)
-        .await?;
-        if commit && updated.rows_affected() != 1 {
-            return Err(sqlx::Error::RowNotFound);
-        }
-        Ok(())
-    }
-}
-
-impl PersistentRateReservation {
-    async fn finish(&mut self, commit: bool) -> Result<(), sqlx::Error> {
-        let pending = self.pending.as_ref().ok_or(sqlx::Error::RowNotFound)?;
-        pending.finish(&self.pool, commit).await?;
-        self.pending = None;
-        Ok(())
-    }
-
-    pub(super) async fn commit(&mut self) -> Result<(), sqlx::Error> {
-        self.finish(true).await
-    }
-
-    pub(super) async fn release(&mut self) -> Result<(), sqlx::Error> {
-        self.finish(false).await
-    }
-}
-
-impl Drop for PersistentRateReservation {
-    fn drop(&mut self) {
-        if let Some(pending) = self.pending.take() {
-            let pool = self.pool.clone();
-            tokio::spawn(async move {
-                if let Err(error) = pending.finish(&pool, false).await {
-                    tracing::warn!(%error, "voice quota reservation cleanup failed");
-                }
-            });
-        }
-    }
-}
-
-pub(super) async fn reserve_persistent_rate_limit(
-    pool: &PgPool,
-    scope: &Scope,
-) -> Result<PersistentRateReservation, PersistentReserveError> {
-    let lock_key = rate_key(scope);
-    let mut transaction = pool
-        .begin()
-        .await
-        .map_err(|_| PersistentReserveError::Storage)?;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-        .bind(&lock_key)
-        .execute(&mut *transaction)
-        .await
-        .map_err(|_| PersistentReserveError::Storage)?;
-    let slot_count = sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(*) FROM voice_live_mint_quota_slots WHERE org_id = $1 AND user_id = $2",
-    )
-    .bind(&scope.org_id)
-    .bind(&scope.user_id)
-    .fetch_one(&mut *transaction)
-    .await
-    .map_err(|_| PersistentReserveError::Storage)?;
-    if slot_count == 0 {
-        sqlx::query(
-            "WITH recent AS (
-                SELECT (ROW_NUMBER() OVER (ORDER BY committed_at DESC) - 1)::smallint AS slot, committed_at
-                FROM voice_live_mint_quota
-                WHERE org_id = $1 AND user_id = $2 AND committed_at > clock_timestamp() - INTERVAL '60 seconds'
-                ORDER BY committed_at DESC LIMIT $3::integer
-             ), slots AS (SELECT generate_series(0, $3::integer - 1)::smallint AS slot)
-             INSERT INTO voice_live_mint_quota_slots (org_id, user_id, slot, committed_at)
-             SELECT $1, $2, slots.slot, recent.committed_at FROM slots LEFT JOIN recent USING (slot)",
-        )
-        .bind(&scope.org_id)
-        .bind(&scope.user_id)
-        .bind(i32::try_from(VOICE_REQUESTS_PER_MINUTE).map_err(|_| PersistentReserveError::Storage)?)
-        .execute(&mut *transaction)
-        .await
-        .map_err(|_| PersistentReserveError::Storage)?;
-    }
-    let reservation = claim_voice_slot(&mut transaction, pool, scope).await?;
-    transaction
-        .commit()
-        .await
-        .map_err(|_| PersistentReserveError::Storage)?;
-    Ok(reservation)
-}
-
-async fn claim_voice_slot(
-    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    pool: &PgPool,
-    scope: &Scope,
-) -> Result<PersistentRateReservation, PersistentReserveError> {
-    let id = uuid::Uuid::new_v4().to_string();
-    let slot = sqlx::query_scalar::<_, i16>(
-        "WITH available AS (
-            SELECT slot FROM voice_live_mint_quota_slots
-            WHERE org_id = $1 AND user_id = $2
-              AND (committed_at IS NULL OR committed_at <= clock_timestamp() - INTERVAL '60 seconds')
-              AND (reserved_until IS NULL OR reserved_until <= clock_timestamp())
-            ORDER BY slot LIMIT 1 FOR UPDATE
-         )
-         UPDATE voice_live_mint_quota_slots AS quota
-         SET reservation_id = $3::text::uuid, reserved_until = clock_timestamp() + make_interval(secs => $4)
-         FROM available
-         WHERE quota.org_id = $1 AND quota.user_id = $2 AND quota.slot = available.slot
-         RETURNING quota.slot",
-    )
-    .bind(&scope.org_id)
-    .bind(&scope.user_id)
-    .bind(&id)
-    .bind(VOICE_RESERVATION_LEASE.as_secs_f64())
-    .fetch_optional(&mut **transaction)
-    .await
-    .map_err(|_| PersistentReserveError::Storage)?;
-    let Some(slot) = slot else {
-        let retry_after = voice_slot_retry_after(transaction, scope).await?;
-        return Err(PersistentReserveError::Limited(retry_after));
-    };
-    Ok(PersistentRateReservation {
-        pool: pool.clone(),
-        pending: Some(PendingVoiceSlot {
-            org_id: scope.org_id.clone(),
-            user_id: scope.user_id.clone(),
-            slot,
-            id,
-        }),
-    })
-}
-
-async fn voice_slot_retry_after(
-    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    scope: &Scope,
-) -> Result<u64, PersistentReserveError> {
-    let seconds = sqlx::query_scalar::<_, i64>(
-        "SELECT GREATEST(1, CEIL(EXTRACT(EPOCH FROM
-             MIN(GREATEST(committed_at + INTERVAL '60 seconds', reserved_until)) - clock_timestamp()
-         )))::bigint
-         FROM voice_live_mint_quota_slots WHERE org_id = $1 AND user_id = $2",
-    )
-    .bind(&scope.org_id)
-    .bind(&scope.user_id)
-    .fetch_one(&mut **transaction)
-    .await
-    .map_err(|_| PersistentReserveError::Storage)?;
-    u64::try_from(seconds).map_err(|_| PersistentReserveError::Storage)
-}
-
-impl RateReservation {
-    fn commit(mut self) {
-        let mut hits = rate_hits().lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(entries) = hits.get_mut(&self.key)
-            && let Some(hit) = entries
-                .iter_mut()
-                .find(|hit| hit.reservation == Some(self.id))
-        {
-            hit.at = Instant::now();
-            hit.reservation = None;
-        }
-        self.committed = true;
-    }
-}
-
-impl Drop for RateReservation {
-    fn drop(&mut self) {
-        if self.committed {
-            return;
-        }
-        let mut hits = rate_hits().lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(entries) = hits.get_mut(&self.key) {
-            entries.retain(|hit| hit.reservation != Some(self.id));
-            if entries.is_empty() {
-                hits.remove(&self.key);
-            }
-        }
-    }
-}
-
-fn rate_hits() -> &'static Mutex<Hits> {
-    static HITS: LazyLock<Mutex<Hits>> = LazyLock::new(|| Mutex::new(Hits::new()));
-    &HITS
-}
-
-fn rate_reservation_id() -> u64 {
-    static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-    NEXT_ID.fetch_add(1, Ordering::Relaxed)
-}
-
-fn prune_rate_hits(hits: &mut Hits, key: &str, now: Instant) -> Option<u64> {
-    let (empty, retry_after) = match hits.get_mut(key) {
-        Some(entries) => {
-            entries.retain(|hit| {
-                hit.reservation.is_some() || now.duration_since(hit.at) < RATE_WINDOW
-            });
-            let retry_after = (entries.len() >= VOICE_REQUESTS_PER_MINUTE)
-                .then(|| entries.iter().map(|hit| hit.at).min())
-                .flatten()
-                .map(|at| {
-                    (RATE_WINDOW
-                        .saturating_sub(now.duration_since(at))
-                        .as_millis() as u64)
-                        .div_ceil(1000)
-                        .max(1)
-                });
-            (entries.is_empty(), retry_after)
-        }
-        None => (false, None),
-    };
-    if empty {
-        hits.remove(key);
-    }
-    retry_after
-}
-
-fn rate_available(key: &str) -> Option<u64> {
-    let mut hits = rate_hits().lock().unwrap_or_else(PoisonError::into_inner);
-    prune_rate_hits(&mut hits, key, Instant::now())
-}
-
-fn reserve_rate_limit(key: &str) -> Result<RateReservation, u64> {
-    let mut hits = rate_hits().lock().unwrap_or_else(PoisonError::into_inner);
-    let now = Instant::now();
-    if let Some(retry_after) = prune_rate_hits(&mut hits, key, now) {
-        return Err(retry_after);
-    }
-    let id = rate_reservation_id();
-    hits.entry(key.to_owned()).or_default().push(RateHit {
-        at: now,
-        reservation: Some(id),
-    });
-    Ok(RateReservation {
-        key: key.to_owned(),
-        id,
-        committed: false,
-    })
-}
-
-fn rate_limit(key: &str, take: bool) -> Option<u64> {
-    if take {
-        return reserve_rate_limit(key)
-            .map(|reservation| reservation.commit())
-            .err();
-    }
-    rate_available(key)
-}
-
 fn rate_limited_response(retry_after: u64) -> Response {
     let retry_after = retry_after.to_string();
     let mut response = native_json(
@@ -915,16 +645,22 @@ fn rate_limited_response(retry_after: u64) -> Response {
     response
 }
 
-fn rate_limited(key: &str, take: bool) -> Option<Response> {
-    rate_limit(key, take).map(rate_limited_response)
-}
-
 async fn transcribe(
     AxumState(_original): AxumState<super::Original>,
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
     let headers = request.headers().clone();
+    let auth = match resolve_request_auth(&request) {
+        Ok(auth) => auth,
+        Err(_) => {
+            return native_json(
+                StatusCode::UNAUTHORIZED,
+                json!({"error":"unauthorized"}),
+                &headers,
+            );
+        }
+    };
     let mime_type = request
         .headers()
         .get(header::CONTENT_TYPE)
@@ -938,14 +674,25 @@ async fn transcribe(
             &headers,
         );
     }
-    let selection = match selection(&storage, &headers, query_factory_id(&request).as_deref()).await
+    let selection = match selection(
+        &storage,
+        &auth,
+        &headers,
+        query_factory_id(&request).as_deref(),
+    )
+    .await
     {
         Ok(selection) => selection,
         Err(response) => return response,
     };
-    if let Some(response) = rate_limited(&selection.rate_key, true) {
-        return cors(response, &headers);
-    }
+    let mut reservation = match reserve_persistent_rate_limit(&storage.pool, &selection.scope).await
+    {
+        Ok(reservation) => reservation,
+        Err(PersistentReserveError::Limited(retry_after)) => {
+            return cors(rate_limited_response(retry_after), &headers);
+        }
+        Err(PersistentReserveError::Storage) => return unavailable(&headers),
+    };
     let body = match axum::body::to_bytes(request.into_body(), MAX_TRANSCRIBE_AUDIO_BYTES).await {
         Ok(bytes) => bytes,
         Err(_) => return too_long(&headers),
@@ -965,11 +712,16 @@ async fn transcribe(
     )
     .await;
     match text {
-        Ok(text) => native_json(
-            StatusCode::OK,
-            json!({"text":text,"provider":entry.provider,"model":entry.model}),
-            &headers,
-        ),
+        Ok(text) => {
+            if reservation.commit().await.is_err() {
+                return unavailable(&headers);
+            }
+            native_json(
+                StatusCode::OK,
+                json!({"text":text,"provider":entry.provider,"model":entry.model}),
+                &headers,
+            )
+        }
         Err(failure) => native_json(
             StatusCode::BAD_GATEWAY,
             json!({"error":format!("Transcription failed: {}.", failure.reason())}),
@@ -984,7 +736,23 @@ async fn live_session(
     request: Request,
 ) -> Response {
     let headers = request.headers().clone();
-    let selection = match selection(&storage, &headers, query_factory_id(&request).as_deref()).await
+    let auth = match resolve_request_auth(&request) {
+        Ok(auth) => auth,
+        Err(_) => {
+            return native_json(
+                StatusCode::UNAUTHORIZED,
+                json!({"error":"unauthorized"}),
+                &headers,
+            );
+        }
+    };
+    let selection = match selection(
+        &storage,
+        &auth,
+        &headers,
+        query_factory_id(&request).as_deref(),
+    )
+    .await
     {
         Ok(selection) => selection,
         Err(response) => return response,
@@ -1040,7 +808,7 @@ async fn live_session(
     }
 }
 
-fn too_long(headers: &axum::http::HeaderMap) -> Response {
+pub(super) fn too_long(headers: &axum::http::HeaderMap) -> Response {
     native_json(
         StatusCode::PAYLOAD_TOO_LARGE,
         json!({"error":"Recording is too long to transcribe."}),

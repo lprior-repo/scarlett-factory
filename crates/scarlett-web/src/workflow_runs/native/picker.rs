@@ -20,7 +20,7 @@ struct RunRow {
 }
 
 #[component]
-pub(super) fn ProjectPicker(project: Signal<String>, onproject: EventHandler<String>) -> Element {
+pub(crate) fn ProjectPicker(project: Signal<String>, onproject: EventHandler<String>) -> Element {
     let projects = use_resource(api::projects);
     rsx! {
         label { r#for: "native-project-picker", "Browse Factory project" }
@@ -100,8 +100,10 @@ fn page_path(project: &str, status: &str, before: Option<&str>) -> String {
 }
 
 fn run_table(project: &str, runs: &[RunRow], onselect: EventHandler<RunTarget>) -> Element {
+    if runs.is_empty() {
+        return rsx! { p { "No native runs match this filter." } };
+    }
     rsx! {
-        if runs.is_empty() { p { "No native runs match this filter." } }
         table { id: "native-run-table", tabindex: "0", aria_label: "Native workflow runs, scroll horizontally for all columns",
             caption { "Native workflow runs" }
             thead { tr {
@@ -130,6 +132,90 @@ fn run_table(project: &str, runs: &[RunRow], onselect: EventHandler<RunTarget>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use dioxus::core::{DynamicNode, NoOpMutations, TemplateNode};
+
+    fn observe(component: fn() -> Element) -> (usize, String) {
+        let mut dom = VirtualDom::new(component);
+        dom.rebuild(&mut NoOpMutations);
+        let root = dom.base_scope().root_node();
+        let mut nodes = root
+            .template
+            .roots
+            .iter()
+            .rev()
+            .map(|node| (root, node))
+            .collect::<Vec<_>>();
+        let mut table_count = 0;
+        let mut text = String::new();
+        while let Some((vnode, template)) = nodes.pop() {
+            match template {
+                TemplateNode::Text { text: value } => text.push_str(value),
+                TemplateNode::Element { tag, children, .. } => {
+                    if *tag == "table" {
+                        table_count += 1;
+                    }
+                    nodes.extend(children.iter().rev().map(|child| (vnode, child)));
+                }
+                TemplateNode::Dynamic { id } => match &vnode.dynamic_nodes[*id] {
+                    DynamicNode::Text(value) => text.push_str(&value.value),
+                    DynamicNode::Placeholder(_) => {}
+                    DynamicNode::Fragment(fragment) => {
+                        nodes.extend(fragment.iter().rev().flat_map(|child| {
+                            child
+                                .template
+                                .roots
+                                .iter()
+                                .rev()
+                                .map(move |node| (child, node))
+                        }));
+                    }
+                    DynamicNode::Component(component) => {
+                        if let Some(child) = component.mounted_scope(*id, vnode, &dom) {
+                            let child = child.root_node();
+                            nodes.extend(
+                                child.template.roots.iter().rev().map(|node| (child, node)),
+                            );
+                        }
+                    }
+                },
+            }
+        }
+        (table_count, text)
+    }
+
+    const PROJECT: &str = "01234567-89ab-cdef-0123-456789abcdef";
+
+    fn empty_run_table() -> Element {
+        run_table(PROJECT, &[], EventHandler::new(|_| {}))
+    }
+
+    fn populated_run_table() -> Element {
+        let runs = [RunRow {
+            run_id: PROJECT.to_owned(),
+            status: "complete".to_owned(),
+            execution: 1,
+            next_seq: 0,
+            created_at: "2026-01-01".to_owned(),
+        }];
+        run_table(PROJECT, &runs, EventHandler::new(|_| {}))
+    }
+
+    #[test]
+    fn empty_runs_render_message_without_focusable_table() {
+        let (tables, text) = observe(empty_run_table);
+        assert_eq!(tables, 0);
+        assert!(text.contains("No native runs match this filter."));
+    }
+
+    #[test]
+    fn populated_runs_keep_table_and_visible_row() {
+        let (tables, text) = observe(populated_run_table);
+        assert_eq!(tables, 1);
+        assert!(text.contains("Native workflow runs"));
+        assert!(text.contains("complete"));
+        assert!(!text.contains("No native runs match this filter."));
+    }
 
     #[test]
     fn native_run_page_path_preserves_filter_and_cursor() {

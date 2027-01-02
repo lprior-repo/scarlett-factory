@@ -79,6 +79,11 @@ impl ApiPrincipal {
         }
     }
 
+    pub fn with_sandbox_inventory(mut self, enabled: bool) -> Self {
+        self.sandbox_inventory = enabled;
+        self
+    }
+
     pub fn local(projects: Vec<Uuid>, default_project_id: Option<Uuid>) -> Self {
         Self::new(
             "local",

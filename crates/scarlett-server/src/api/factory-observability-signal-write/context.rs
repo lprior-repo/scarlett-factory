@@ -1,17 +1,19 @@
 use super::*;
 
 const MAX_CONTEXT_DEPTH: i64 = 4_096;
-const CONTEXT_SQL: &str = "WITH RECURSIVE root AS MATERIALIZED (
+fn context_sql(scope: &ObservabilityScope) -> String {
+    let root_owner = scope.span_predicate("s.");
+    let parent_owner = scope.span_predicate("parent.");
+    format!(
+        "WITH RECURSIVE root AS MATERIALIZED (
     SELECT s.* FROM scarlett_ai_spans s
     WHERE s.\"traceId\"=$1 AND s.\"parentSpanId\" IS NULL
-      AND (s.\"organizationId\" IS NULL OR s.\"organizationId\"='local')
-      AND (s.\"userId\" IS NULL OR s.\"userId\"='local')
+      AND {root_owner}
     ORDER BY s.\"endedAt\" DESC NULLS LAST, s.\"spanId\" DESC LIMIT 1
 ), target AS MATERIALIZED (
     SELECT s.* FROM scarlett_ai_spans s
     WHERE s.\"traceId\"=$1 AND (($2::text IS NOT NULL AND s.\"spanId\"=$2) OR ($2::text IS NULL AND s.\"spanId\"=(SELECT \"spanId\" FROM root)))
-      AND (s.\"organizationId\" IS NULL OR s.\"organizationId\"='local')
-      AND (s.\"userId\" IS NULL OR s.\"userId\"='local')
+      AND {root_owner}
     LIMIT 1
 ), lineage AS (
     SELECT target.*, 0::bigint AS depth FROM target
@@ -19,18 +21,20 @@ const CONTEXT_SQL: &str = "WITH RECURSIVE root AS MATERIALIZED (
     SELECT parent.*, lineage.depth + 1 FROM lineage
     JOIN scarlett_ai_spans parent ON parent.\"traceId\"=lineage.\"traceId\" AND parent.\"spanId\"=lineage.\"parentSpanId\"
     WHERE lineage.depth < $3
-      AND (parent.\"organizationId\" IS NULL OR parent.\"organizationId\"='local')
-      AND (parent.\"userId\" IS NULL OR parent.\"userId\"='local')
+      AND {parent_owner}
 )
 SELECT 'root'::text AS role, to_jsonb(root) AS span FROM root
 UNION ALL SELECT 'target', to_jsonb(target) FROM target
-UNION ALL SELECT 'lineage', to_jsonb(lineage) FROM lineage";
+UNION ALL SELECT 'lineage', to_jsonb(lineage) FROM lineage"
+    )
+}
 
 pub(super) async fn resolve(
     pool: &PgPool,
+    scope: &ObservabilityScope,
     mut signal: Signal,
 ) -> Result<Result<Signal, (StatusCode, Value)>, String> {
-    let rows = sqlx::query_as::<_, (String, Value)>(CONTEXT_SQL)
+    let rows = sqlx::query_as::<_, (String, Value)>(&context_sql(scope))
         .bind(&signal.trace_id)
         .bind(signal.span_id.as_deref())
         .bind(MAX_CONTEXT_DEPTH)
@@ -97,22 +101,8 @@ pub(super) async fn resolve(
             value.cloned().unwrap_or(Value::Null),
         );
     }
-    payload.insert(
-        "organizationId".to_owned(),
-        target
-            .get("organizationId")
-            .filter(|value| !value.is_null())
-            .cloned()
-            .unwrap_or_else(|| json!("local")),
-    );
-    payload.insert(
-        "userId".to_owned(),
-        target
-            .get("userId")
-            .filter(|value| !value.is_null())
-            .cloned()
-            .unwrap_or_else(|| json!("local")),
-    );
+    payload.insert("organizationId".to_owned(), json!(scope.organization_id()));
+    payload.insert("userId".to_owned(), json!(scope.user_id()));
     payload.insert(
         "resourceId".to_owned(),
         target.get("resourceId").cloned().unwrap_or(Value::Null),
