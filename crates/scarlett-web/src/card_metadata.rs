@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::card_timeline::{CardTimeline, StageHistory};
 use crate::{
-    ErrorNotice,
     api::{ApiError, PROJECTS, decode, encode},
+    shell::ErrorNotice,
 };
 
 const WORK_ITEMS: &str = "/web/factory/work-items";

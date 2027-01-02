@@ -2,7 +2,7 @@ mod reads;
 
 use dioxus::prelude::*;
 
-use crate::{ErrorNotice, Route, dates};
+use crate::{dates, routes::Route, shell::ErrorNotice};
 use reads::{
     Schedule, ScheduleError, ScheduleInput, Trigger, Workflow, action, create, delete, schedules,
     triggers, update, workflows,
@@ -45,7 +45,7 @@ impl Draft {
     }
 
     fn submission(&self) -> Result<ScheduleInput, String> {
-        let input_data = crate::parse_workflow_input(&self.input)?;
+        let input_data = crate::ui::parse_workflow_input(&self.input)?;
         Ok(ScheduleInput {
             workflow_id: self.id.is_none().then(|| self.workflow_id.clone()),
             cron: self.cron.clone(),

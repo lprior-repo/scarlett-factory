@@ -136,6 +136,41 @@ mod tests {
     }
 
     #[test]
+    fn relative_update_time_exact_boundaries_and_non_finite() {
+        let cases: &[(f64, Option<&str>)] = &[
+            (0.0, Some("just now")),
+            (-0.0, Some("just now")),
+            (4_999.0, Some("just now")),
+            (5_000.0, Some("5s ago")),
+            (59_999.0, Some("59s ago")),
+            (-59_999.0, Some("in 59s")),
+            (60_000.0, Some("1m ago")),
+            (-60_000.0, Some("in 1m")),
+            (3_599_999.0, Some("59m ago")),
+            (-3_599_999.0, Some("in 59m")),
+            (3_600_000.0, Some("1h ago")),
+            (-3_600_000.0, Some("in 1h")),
+            (86_399_999.0, Some("23h ago")),
+            (-86_399_999.0, Some("in 23h")),
+            (86_400_000.0, Some("1d ago")),
+            (-86_400_000.0, Some("in 1d")),
+            (604_799_999.0, Some("6d ago")),
+            (-604_799_999.0, Some("in 6d")),
+            (604_800_000.0, None),
+            (f64::NAN, None),
+            (f64::INFINITY, None),
+            (f64::NEG_INFINITY, None),
+        ];
+        for &(elapsed, expected) in cases {
+            assert_eq!(
+                relative_update_time(elapsed).as_deref(),
+                expected,
+                "elapsed={elapsed:?}"
+            );
+        }
+    }
+
+    #[test]
     fn queue_age_after_a_day_never_shows_zero_days() {
         let day = 86_400_000.0;
         let hour = 3_600_000.0;

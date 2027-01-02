@@ -4,11 +4,11 @@ use dioxus::prelude::*;
 use serde::Serialize;
 
 use crate::{
-    ErrorNotice,
     api::{self, ApiError},
-    form_text,
     intake::STATUS_EVENTS,
     intake_test_result::{TestResponse, TestResult},
+    shell::ErrorNotice,
+    ui::form_text,
 };
 
 #[derive(Serialize)]

@@ -75,7 +75,9 @@ impl Builder<'_> {
     }
 
     fn single(&mut self, value: &Value, fallthrough_error: bool) -> Result<Group, String> {
-        assert!(self.edges.len() <= MAX_GRAPH_EDGES);
+        if self.edges.len() >= MAX_GRAPH_EDGES {
+            return Err("edge limit exceeded".into());
+        }
         let edge = match value {
             Value::String(name) => self.edge(name)?,
             _ => self.arm(value)?,
@@ -97,7 +99,9 @@ impl Builder<'_> {
 
     fn choice(&mut self, fields: &Map<String, Value>, error: bool) -> Result<Group, String> {
         reject_unknown(fields, &["policy", "arms", "tiers", "fallthrough"])?;
-        assert!(!fields.is_empty());
+        if fields.is_empty() {
+            return Err("select requires arms or tiers".into());
+        }
         let resolved_error = fallthrough(fields, error)?;
         let policy = match fields.get("policy") {
             None => None,
@@ -127,7 +131,9 @@ impl Builder<'_> {
             let fields = item
                 .as_object()
                 .ok_or_else(|| "tier must be a mapping".to_owned())?;
-            assert!(!fields.is_empty());
+            if fields.is_empty() {
+                return Err("tier requires arms".to_owned());
+            }
             reject_unknown(fields, &["rule", "arms"])?;
             let rule = match fields.get("rule").and_then(Value::as_str) {
                 Some("first") => Rule::First,
@@ -138,7 +144,7 @@ impl Builder<'_> {
             };
             let arms = fields
                 .get("arms")
-                .ok_or_else(|| "tier requires arms".to_owned())?;
+                .ok_or("tier requires arms")?;
             tiers.push(self.tier(arms, rule, index + 1 == items.len())?);
         }
         Ok(Group {
@@ -185,8 +191,9 @@ impl Builder<'_> {
             fields,
             &["to", "when", "map", "back", "restart", "weight", "rank"],
         )?;
-        assert!(fields.contains_key("to"));
-        assert!(self.edges.len() <= MAX_GRAPH_EDGES);
+        if self.edges.len() >= MAX_GRAPH_EDGES {
+            return Err("edge limit exceeded".into());
+        }
         let name = fields
             .get("to")
             .and_then(Value::as_str)

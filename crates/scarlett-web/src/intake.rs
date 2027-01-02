@@ -9,9 +9,11 @@ use serde::{
 };
 
 use crate::{
-    ErrorNotice,
     api::{self, ApiError},
-    form_text, intake_focus, intake_history, intake_test,
+    intake_history, intake_test,
+    routes::intake_focus,
+    shell::ErrorNotice,
+    ui::form_text,
 };
 
 #[path = "intake_retest.rs"]
@@ -224,7 +226,7 @@ fn route_url(project: &str, id: &str) -> String {
 mod conditions;
 #[path = "intake/rule_editor.rs"]
 mod rule_editor;
-use rule_editor::{RouteEditor, RuleForm};
+use rule_editor::{RouteEditor, form::RuleForm};
 
 #[derive(Deserialize)]
 struct Failure {
