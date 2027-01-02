@@ -1082,6 +1082,16 @@ mod tests {
     use super::{Route, config_route, return_to_route};
     use crate::parity;
 
+    #[test]
+    fn review_trace_links_reach_the_project_observability_page() {
+        let href = crate::parity::s16::views_review::trace_href("project one", "trace/a&b");
+        assert!(matches!(
+            Route::from_str(&href),
+            Ok(Route::FactoryObservabilityTrace { project_id, trace_id, .. })
+                if project_id == "project one" && trace_id.as_str() == "trace/a&b"
+        ));
+    }
+
     fn route(path: &str) -> Route {
         Route::from_str(path).unwrap_or_else(|error| panic!("{path} should parse: {error}"))
     }

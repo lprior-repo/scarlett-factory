@@ -680,18 +680,10 @@ fn ReviewQueue(context: ScreenContext) -> Element {
                                 "See experiment"
                             }
                             if let Some(trace_id) = item.result.trace_id.as_deref().filter(|id| !id.is_empty()) {
-                                button {
-                                    r#type: "button",
+                                Link {
+                                    to: trace_href(&context.project_id, trace_id),
                                     aria_label: "See trace",
                                     title: "See trace",
-                                    onclick: {
-                                        let trace_id = trace_id.to_owned();
-                                        move |_| {
-                                            if let Some(window) = web_sys::window() {
-                                                let _ = window.open_with_url(&format!("/traces?traceId={}", encode(&trace_id)));
-                                            }
-                                        }
-                                    },
                                     "See trace"
                                 }
                             }
