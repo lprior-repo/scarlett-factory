@@ -186,6 +186,11 @@ async fn initialize(
     .execute(&mut *transaction)
     .await?;
     sqlx::raw_sql(include_str!(
+        "../../../../migrations/0461-cost-approval-consumption.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::raw_sql(include_str!(
         "../../../../migrations/gitlab-notification-deliveries.sql"
     ))
     .execute(&mut *transaction)

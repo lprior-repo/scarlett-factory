@@ -120,6 +120,94 @@ struct MatchingBudget {
     limit: i64,
 }
 
+#[derive(Clone, Copy)]
+struct ConsumedApproval {
+    budget_id: Uuid,
+    current_limit: i64,
+    requested_limit: i64,
+}
+
+async fn consume_approval(
+    tx: &mut Transaction<'_, Postgres>,
+    identity: &AttemptIdentity,
+    context: DispatchCostContext<'_>,
+) -> Result<Option<ConsumedApproval>, CostError> {
+    if context.approval_id.is_nil() {
+        return Ok(None);
+    }
+    let pending_start = Uuid::parse_str(&identity.pending_start_id).map_err(|_| CostError::InvalidInput)?;
+    let row = sqlx::query_as::<_, (Uuid, i64, i64, String, Option<DateTime<Utc>>, DateTime<Utc>)>(
+        "SELECT budget_id,current_limit,requested_limit,tier,consumed_at,expires_at \
+         FROM factory_cost_approvals WHERE id=$1 AND org_id=$2 AND project_id=$3 \
+           AND pending_start_id=$4 AND status='approved' AND decided_by IS NOT NULL \
+         FOR UPDATE",
+    )
+    .bind(context.approval_id)
+    .bind(&identity.org_id)
+    .bind(context.project_id)
+    .bind(pending_start)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or(CostError::NotFound)?;
+    if row.4.is_some() {
+        return Err(CostError::AlreadyDecided);
+    }
+    if row.5 <= to_db(context.at)? {
+        return Err(CostError::Expired);
+    }
+    if row.3 != context.tier {
+        return Err(CostError::AlreadyDecided);
+    }
+    let budget = sqlx::query_as::<_, (String, String, i64)>(
+        "SELECT org_id,project_id::text,limit_amount FROM factory_cost_budgets WHERE id=$1 FOR UPDATE",
+    )
+    .bind(row.0)
+    .fetch_one(&mut **tx)
+    .await?;
+    if budget.0 != identity.org_id || budget.1 != context.project_id.to_string() {
+        return Err(CostError::NotFound);
+    }
+    if budget.2 != row.1 {
+        return Err(CostError::RevisionConflict);
+    }
+    let inserted = sqlx::query(
+        "INSERT INTO factory_cost_approval_consumptions \
+         (approval_id,pending_start_id,budget_id,work_item_generation,attempt_ordinal,consumed_at) \
+         VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING",
+    )
+    .bind(context.approval_id)
+    .bind(pending_start)
+    .bind(row.0)
+    .bind(identity.work_item_generation)
+    .bind(identity.attempt_ordinal)
+    .bind(to_db(context.at)?)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    if inserted != 1 {
+        return Err(CostError::AlreadyDecided);
+    }
+    let changed = sqlx::query(
+        "UPDATE factory_cost_approvals SET consumed_at=$4,revision=revision+1 \
+         WHERE id=$1 AND org_id=$2 AND project_id=$3 AND consumed_at IS NULL",
+    )
+    .bind(context.approval_id)
+    .bind(&identity.org_id)
+    .bind(context.project_id)
+    .bind(to_db(context.at)?)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    if changed != 1 {
+        return Err(CostError::AlreadyDecided);
+    }
+    Ok(Some(ConsumedApproval {
+        budget_id: row.0,
+        current_limit: row.1,
+        requested_limit: row.2,
+    }))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Unit {
     Money,
@@ -611,7 +699,29 @@ pub async fn authorize_dispatch_in(
     if existing {
         return Ok(());
     }
-    let budgets = matching_budgets(tx, identity, context).await?;
+    if !context.approval_id.is_nil() {
+        let controlled: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM factory_cost_budgets \
+             WHERE org_id=$1 AND project_id=$2 AND tier=$3)",
+        )
+        .bind(&identity.org_id)
+        .bind(context.project_id)
+        .bind(context.tier)
+        .fetch_one(&mut **tx)
+        .await?;
+        if !controlled {
+            return Err(CostError::NotFound);
+        }
+    }
+    let approval = consume_approval(tx, identity, context).await?;
+    let mut budgets = matching_budgets(tx, identity, context).await?;
+    if let Some(approval) = approval {
+        let budget = budgets.iter_mut().find(|budget| budget.id == approval.budget_id).ok_or(CostError::NotFound)?;
+        if budget.limit != approval.current_limit {
+            return Err(CostError::RevisionConflict);
+        }
+        budget.limit = approval.requested_limit;
+    }
     if budgets.is_empty() {
         return Ok(());
     }
