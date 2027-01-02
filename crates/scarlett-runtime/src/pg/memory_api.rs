@@ -229,7 +229,8 @@ struct BranchPoint {
 }
 
 fn at_or_before(id: &str, created_at: chrono::DateTime<chrono::Utc>, point: &BranchPoint) -> bool {
-    created_at < point.created_at || (created_at == point.created_at && id <= point.message_id)
+    created_at < point.created_at
+        || (created_at == point.created_at && id <= point.message_id.as_str())
 }
 
 async fn branch_points(

@@ -1,5 +1,12 @@
 use super::*;
 use crate::api_runs::versions::WorkflowVersion;
+use uuid::Uuid;
+
+fn principal() -> Principal {
+    Principal::System {
+        system_kind: SystemActorKind::Engine,
+    }
+}
 
 // `set` lowers to a noop node whose config is the wrapped expression
 // `${{ <value> }}`. A bare `hello` would be parsed as an identifier, which
@@ -68,6 +75,7 @@ async fn freezes_exact_source_and_isolates_projects() {
         &intent(stored.id),
         &stored,
         "Explicit server title".to_owned(),
+        principal(),
     )
     .await
     .unwrap();
@@ -123,6 +131,7 @@ async fn freezes_exact_source_and_isolates_projects() {
             &intent(stored.id),
             &stored,
             "Explicit server title".to_owned(),
+            principal(),
         )
         .await,
         Err(DefinitionError::AlreadyExists(_))
@@ -149,6 +158,7 @@ async fn duplicate_definition_is_rejected_before_native_replay() {
         &intent(stored.id),
         &stored,
         "Explicit server title".to_owned(),
+        principal(),
     )
     .await
     .unwrap();
@@ -162,6 +172,7 @@ async fn duplicate_definition_is_rejected_before_native_replay() {
             &changed,
             &stored,
             "Explicit server title".to_owned(),
+            principal(),
         )
         .await,
         Err(DefinitionError::AlreadyExists(_))
@@ -201,6 +212,7 @@ async fn invalid_native_workflow_does_not_persist_a_definition() {
             &intent(stored.id),
             &stored,
             "Explicit server title".to_owned(),
+            principal(),
         )
         .await,
         Err(DefinitionError::UnusableVersion(_, _))
@@ -292,6 +304,7 @@ fn prepares_graph_counts_and_default_environment() {
         &intent(version.id),
         &version,
         "Explicit server title".to_owned(),
+        principal(),
     )
     .unwrap();
     assert_eq!(prepared.graph_name, "Test Workflow");

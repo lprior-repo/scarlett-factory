@@ -161,6 +161,7 @@ fn request(method: &str, uri: &str, project: Option<&str>, body: Option<Value>) 
 async fn malformed_run_id_is_a_bad_request_before_run_lookup() {
     let app = app("project").await;
     let response = app
+        .clone()
         .oneshot(request(
             "GET",
             "/api/v1/runs/not-a-ulid/pull_request",
