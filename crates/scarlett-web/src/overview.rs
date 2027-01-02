@@ -2,8 +2,9 @@ use dioxus::prelude::*;
 use serde::Deserialize;
 
 use crate::{
-    ErrorNotice,
     api::{self, ApiError, PROJECTS, encode},
+    shell::ErrorNotice,
+    view::{Chart, ChartKind, ChartSeries},
 };
 use scarlett_core::operations::OutcomeCounts;
 
@@ -134,14 +135,20 @@ fn duration_ms(ms: f64) -> String {
         "<1 ms".to_owned()
     } else if ms < 1000.0 {
         format!("{:.0} ms", ms.floor())
-    } else if ms < 60_000.0 {
-        format!("{:.1} s", ms / 1000.0)
-    } else if hours < 1.0 {
-        format!("{:.0} min", ms / 60_000.0)
-    } else if hours < 48.0 {
-        format!("{hours:.1} h")
     } else {
-        format!("{:.1} d", hours / 24.0)
+        // Choose the unit from its displayed precision, not the raw duration.
+        let tenths_seconds = (ms / 100.0).round_ties_even();
+        let minutes = (ms / 60_000.0).round_ties_even();
+        let tenths_hours = (hours * 10.0).round_ties_even();
+        if tenths_seconds < 600.0 {
+            format!("{:.1} s", tenths_seconds / 10.0)
+        } else if minutes < 60.0 {
+            format!("{minutes:.0} min")
+        } else if tenths_hours < 480.0 {
+            format!("{:.1} h", tenths_hours / 10.0)
+        } else {
+            format!("{:.1} d", hours / 24.0)
+        }
     }
 }
 
@@ -301,13 +308,12 @@ fn MetricsBody(metrics: Metrics) -> Element {
             }
         };
     }
-    let day_max = metrics
+    let throughput_dates: Vec<String> = metrics
         .throughput
         .iter()
-        .map(|day| day.count)
-        .max()
-        .unwrap_or(1)
-        .max(1);
+        .map(|day| String::from(day.date.as_str()))
+        .collect();
+    let throughput_counts: Vec<u64> = metrics.throughput.iter().map(|day| day.count).collect();
     rsx! {
         if metrics.throughput.is_empty() && metrics.lead_time.samples == 0 && metrics.agent_coverage.is_empty() {
             p { class: "muted", role: "status", "No completions, lead-time samples, or stage passes are reported for this period. Current work in progress is shown separately." }
@@ -370,24 +376,12 @@ fn MetricsBody(metrics: Metrics) -> Element {
             if completed == 0 {
                 p { class: "muted", "No completions in this period." }
             } else {
-                div { class: "operations-table-wrap",
-                    table { class: "overview-table",
-                        caption { "Completed work items per UTC day" }
-                        thead { tr {
-                            th { scope: "col", "Day (UTC)" }
-                            th { scope: "col", "Completed" }
-                            th { scope: "col", class: "visually-hidden", "Relative volume" }
-                        } }
-                        tbody {
-                            for day in &metrics.throughput {
-                                tr { key: "{day.date}",
-                                    th { scope: "row", "{day.date}" }
-                                    td { "{day.count}" }
-                                    td { class: "metrics-volume", meter { min: "0", max: "{day_max}", value: "{day.count}", aria_label: "Completed on {day.date}" } }
-                                }
-                            }
-                        }
-                    }
+                Chart {
+                    label: "Completed work items per UTC day",
+                    kind: ChartKind::Bar,
+                    categories: throughput_dates,
+                    series: vec![ChartSeries::from_u64(String::from("Completed"), throughput_counts)],
+                    category_header: String::from("Day (UTC)"),
                 }
             }
         }
@@ -488,5 +482,15 @@ mod duration_tests {
         assert_eq!(duration_ms(999.9), "999 ms");
         assert_eq!(duration_ms(1000.0), "1.0 s");
         assert_eq!(duration_ms(60_000.0), "1 min");
+    }
+
+    #[test]
+    fn promotes_rounded_unit_boundaries() {
+        assert_eq!(duration_ms(59_949.0), "59.9 s");
+        assert_eq!(duration_ms(59_950.0), "1 min");
+        assert_eq!(duration_ms(3_569_999.0), "59 min");
+        assert_eq!(duration_ms(3_570_000.0), "1.0 h");
+        assert_eq!(duration_ms(172_619_999.0), "47.9 h");
+        assert_eq!(duration_ms(172_620_000.0), "2.0 d");
     }
 }

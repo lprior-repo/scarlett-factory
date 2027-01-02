@@ -562,27 +562,3 @@ fn callback(request: Request) -> Response {
     super::add_cors(request.headers(), response.headers_mut());
     response
 }
-
-pub(super) async fn responses_routes(request: Request) -> Response {
-    if !local_mutation_request(&request) {
-        return native_json(
-            StatusCode::UNAUTHORIZED,
-            json!({"error": "unauthorized"}),
-            request.headers(),
-        );
-    }
-    let path = request.uri().path().to_owned();
-    super::factory_scarlett_api_responses::dispatch(request, &path).await
-}
-
-pub(super) async fn conversations_routes(request: Request) -> Response {
-    if !local_mutation_request(&request) {
-        return native_json(
-            StatusCode::UNAUTHORIZED,
-            json!({"error": "unauthorized"}),
-            request.headers(),
-        );
-    }
-    let path = request.uri().path().to_owned();
-    super::factory_scarlett_api_conversations::dispatch(request, &path).await
-}

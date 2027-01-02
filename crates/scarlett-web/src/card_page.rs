@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 
 use crate::card_metadata::{CardMetadataEditor, Item};
-use crate::{ErrorNotice, api, board::board_start::StartWork};
+use crate::{api, board::board_start::StartWork, shell::ErrorNotice};
 
 #[component]
 pub(super) fn CardPage(project_id: String, work_item_id: String) -> Element {
@@ -31,10 +31,7 @@ pub(super) fn CardPage(project_id: String, work_item_id: String) -> Element {
         main { class: "card-page", "data-testid": "card-page",
             header { class: "card-page-header",
                 Link { to: "/".to_string(), "← Back to projects" }
-                if let Some((title, id)) = heading {
-                    h1 { "{title}" }
-                    p { class: "muted", "Card {id}" }
-                }
+                CardPageHeading { heading }
             }
             match &*current_item {
                 Some(Ok((card, definition))) => rsx! {
@@ -62,5 +59,90 @@ pub(super) fn CardPage(project_id: String, work_item_id: String) -> Element {
                 }
             }
         }
+    }
+}
+
+#[component]
+fn CardPageHeading(heading: Option<(String, String)>) -> Element {
+    match heading {
+        Some((title, id)) => rsx! {
+            h1 { "{title}" }
+            p { class: "muted", "Card {id}" }
+        },
+        None => rsx! {
+            h1 { "Work item" }
+        },
+    }
+}
+
+#[cfg(test)]
+mod heading_tests {
+    use super::{CardPageHeading, CardPageHeadingProps};
+    use dioxus::{
+        core::{DynamicNode, NoOpMutations, TemplateNode},
+        prelude::*,
+    };
+
+    fn observe_heading(heading: Option<(String, String)>) -> (usize, String) {
+        let mut dom = VirtualDom::new_with_props(CardPageHeading, CardPageHeadingProps { heading });
+        dom.rebuild(&mut NoOpMutations);
+        let root = dom.base_scope().root_node();
+        let mut nodes = root
+            .template
+            .roots
+            .iter()
+            .rev()
+            .map(|node| (root, node))
+            .collect::<Vec<_>>();
+        let mut h1_count = 0;
+        let mut text = String::new();
+        while let Some((vnode, template)) = nodes.pop() {
+            match template {
+                TemplateNode::Text { text: value } => text.push_str(value),
+                TemplateNode::Element { tag, children, .. } => {
+                    if *tag == "h1" {
+                        h1_count += 1;
+                    }
+                    nodes.extend(children.iter().rev().map(|child| (vnode, child)));
+                }
+                TemplateNode::Dynamic { id } => match &vnode.dynamic_nodes[*id] {
+                    DynamicNode::Text(value) => text.push_str(&value.value),
+                    DynamicNode::Placeholder(_) => {}
+                    DynamicNode::Fragment(fragment) => {
+                        nodes.extend(fragment.iter().rev().flat_map(|child| {
+                            child
+                                .template
+                                .roots
+                                .iter()
+                                .rev()
+                                .map(move |node| (child, node))
+                        }));
+                    }
+                    DynamicNode::Component(component) => {
+                        if let Some(child) = component.mounted_scope(*id, vnode, &dom) {
+                            let child = child.root_node();
+                            nodes.extend(
+                                child.template.roots.iter().rev().map(|node| (child, node)),
+                            );
+                        }
+                    }
+                },
+            }
+        }
+        (h1_count, text)
+    }
+
+    #[test]
+    fn unloaded_header_has_one_meaningful_heading() {
+        let (h1_count, text) = observe_heading(None);
+        assert_eq!(h1_count, 1);
+        assert_eq!(text, "Work item");
+    }
+
+    #[test]
+    fn loaded_header_keeps_title_and_card_id() {
+        let (h1_count, text) = observe_heading(Some(("Fix contrast".into(), "card-42".into())));
+        assert_eq!(h1_count, 1);
+        assert_eq!(text, "Fix contrastCard card-42");
     }
 }

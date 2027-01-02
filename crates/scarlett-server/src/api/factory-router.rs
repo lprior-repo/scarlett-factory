@@ -957,7 +957,6 @@ pub fn router(
     original: Original,
     runtime: super::DispatchRuntime,
 ) -> Router {
-    super::parity::warmup();
     router_with_provider_registry(
         projects,
         feed,
@@ -989,6 +988,7 @@ pub(super) fn router_with_provider_registry(
     let integration_readiness = Arc::clone(&projects.integrations_readiness);
     let routes = Router::new()
         .merge(verification::routes())
+        .merge(super::fabro::terminal::router())
         .merge(api_root_routes::router())
         .merge(api_discovery_routes::router())
         .merge(agent_api_routes::router())
@@ -1021,11 +1021,6 @@ pub(super) fn router_with_provider_registry(
         .merge(factory_api_agent_builder_routes::router())
         .merge(factory_api_provider_routes::router(provider_registry))
         .merge(factory_web_source_control_routes::router())
-        .layer(middleware::from_fn_with_state(
-            original.clone(),
-            native_route_registry_guard,
-        ))
-        .fallback(factory_route_registry::fallback)
         .layer(Extension(Arc::new(
             factory_scarlett_api_stored_agents::models::Selections::new(projects.pool.clone()),
         )))
@@ -1035,8 +1030,15 @@ pub(super) fn router_with_provider_registry(
         .layer(Extension(runtime.live_runs))
         .layer(Extension(feed))
         .layer(Extension(stage_wake))
+        .layer(middleware::from_fn_with_state(
+            original.clone(),
+            native_route_registry_guard,
+        ))
+        .layer(from_fn(super::parity::dispatch))
+        .fallback(factory_route_registry::fallback)
         .layer(Extension(projects))
         .layer(from_fn(request_gate))
+        .layer(from_fn(super::parity::outside_api_dispatch))
         .with_state::<()>(original);
     let routes = if let Some(base) = skills_base {
         routes.layer(Extension(

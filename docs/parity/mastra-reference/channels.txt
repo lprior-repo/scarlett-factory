@@ -1,5 +1,5 @@
-mastra-reference:https://mastra.ai/reference/channels/channel-provider | pending | channels | parity/source/mastra-reference.md:68 | ChannelProvider | - | -
-mastra-reference:https://mastra.ai/reference/channels/slack-provider | pending | channels | parity/source/mastra-reference.md:69 | SlackProvider | - | -
-mastra-reference:https://mastra.ai/reference/channels/teams-provider | pending | channels | parity/source/mastra-reference.md:70 | TeamsProvider | - | -
-mastra-reference:https://mastra.ai/reference/channels/telegram-provider | pending | channels | parity/source/mastra-reference.md:71 | TelegramProvider | - | -
-mastra-reference:https://mastra.ai/reference/channels/thread-link | pending | channels | parity/source/mastra-reference.md:72 | threadLink | - | -
+mastra-reference:https://mastra.ai/reference/channels/channel-provider | pending | channels | docs/src/content/en/reference/sidebars.js:137 | ChannelProvider | - | -
+mastra-reference:https://mastra.ai/reference/channels/slack-provider | pending | channels | docs/src/content/en/reference/sidebars.js:138 | SlackProvider | - | -
+mastra-reference:https://mastra.ai/reference/channels/teams-provider | pending | channels | docs/src/content/en/reference/sidebars.js:139 | TeamsProvider | - | -
+mastra-reference:https://mastra.ai/reference/channels/telegram-provider | pending | channels | docs/src/content/en/reference/sidebars.js:140 | TelegramProvider | - | -
+mastra-reference:https://mastra.ai/reference/channels/thread-link | pending | channels | docs/src/content/en/reference/sidebars.js:141 | threadLink | - | -

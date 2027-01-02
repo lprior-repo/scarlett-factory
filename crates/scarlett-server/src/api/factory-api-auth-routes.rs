@@ -40,25 +40,8 @@ pub(super) fn router() -> Router<Original> {
 }
 
 pub(super) fn fallback_routes() -> Router<Original> {
-    Router::new()
-        .route(
-            "/api/auth/{*path}",
-            any(factory_scarlett_api_auth::unconfigured_auth),
-        )
-        .route(
-            "/api/v1/responses/{*path}",
-            any(factory_scarlett_api_auth::responses_routes),
-        )
-        .route(
-            "/api/v1/responses",
-            any(factory_scarlett_api_auth::responses_routes),
-        )
-        .route(
-            "/api/v1/conversations/{*path}",
-            any(factory_scarlett_api_auth::conversations_routes),
-        )
-        .route(
-            "/api/v1/conversations",
-            any(factory_scarlett_api_auth::conversations_routes),
-        )
+    Router::new().route(
+        "/api/auth/{*path}",
+        any(factory_scarlett_api_auth::unconfigured_auth),
+    )
 }

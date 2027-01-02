@@ -1,9 +1,9 @@
-mastra-routes:DELETE /schedules/:scheduleId | pending | schedules | packages/server/src/server/handlers/schedules.ts:302 | - | - | -
-mastra-routes:GET /schedules | pending | schedules | packages/server/src/server/handlers/schedules.ts:141 | - | - | -
-mastra-routes:GET /schedules/:scheduleId | pending | schedules | packages/server/src/server/handlers/schedules.ts:168 | - | - | -
-mastra-routes:GET /schedules/:scheduleId/triggers | pending | schedules | packages/server/src/server/handlers/schedules.ts:372 | - | - | -
-mastra-routes:PATCH /schedules/:scheduleId | pending | schedules | packages/server/src/server/handlers/schedules.ts:264 | - | - | -
-mastra-routes:POST /schedules | pending | schedules | packages/server/src/server/handlers/schedules.ts:184 | - | - | -
-mastra-routes:POST /schedules/:scheduleId/pause | pending | schedules | packages/server/src/server/handlers/schedules.ts:319 | - | - | -
-mastra-routes:POST /schedules/:scheduleId/resume | pending | schedules | packages/server/src/server/handlers/schedules.ts:337 | - | - | -
-mastra-routes:POST /schedules/:scheduleId/run | pending | schedules | packages/server/src/server/handlers/schedules.ts:355 | - | - | -
+mastra-routes:DELETE /schedules/:scheduleId | pending | schedules | packages/server/src/server/handlers/schedules.ts:302 | MA18 DELETE_SCHEDULE_ROUTE | - | -
+mastra-routes:GET /schedules | pending | schedules | packages/server/src/server/handlers/schedules.ts:141 | MA18 LIST_SCHEDULES_ROUTE | - | -
+mastra-routes:GET /schedules/:scheduleId | pending | schedules | packages/server/src/server/handlers/schedules.ts:168 | MA18 GET_SCHEDULE_ROUTE | - | -
+mastra-routes:GET /schedules/:scheduleId/triggers | pending | schedules | packages/server/src/server/handlers/schedules.ts:372 | MA18 LIST_SCHEDULE_TRIGGERS_ROUTE | - | -
+mastra-routes:PATCH /schedules/:scheduleId | pending | schedules | packages/server/src/server/handlers/schedules.ts:264 | MA18 UPDATE_SCHEDULE_ROUTE | - | -
+mastra-routes:POST /schedules | pending | schedules | packages/server/src/server/handlers/schedules.ts:184 | MA18 CREATE_SCHEDULE_ROUTE | - | -
+mastra-routes:POST /schedules/:scheduleId/pause | pending | schedules | packages/server/src/server/handlers/schedules.ts:319 | MA18 PAUSE_SCHEDULE_ROUTE | - | -
+mastra-routes:POST /schedules/:scheduleId/resume | pending | schedules | packages/server/src/server/handlers/schedules.ts:337 | MA18 RESUME_SCHEDULE_ROUTE | - | -
+mastra-routes:POST /schedules/:scheduleId/run | pending | schedules | packages/server/src/server/handlers/schedules.ts:355 | MA18 RUN_SCHEDULE_ROUTE | - | -

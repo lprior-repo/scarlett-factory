@@ -1,112 +1,795 @@
-use axum::extract::Request;
-use axum::http::{HeaderMap, Method, StatusCode};
-use axum::response::{IntoResponse, Response};
+use std::cmp::Ordering;
+
+use axum::{
+    Router,
+    extract::Request,
+    http::{HeaderMap, Method, StatusCode},
+    middleware::Next,
+    response::{IntoResponse, Response},
+    routing::any,
+};
 use serde_json::json;
 
-#[path = "credentials.rs"]
-pub(crate) mod credentials;
-#[path = "error.rs"]
-pub(crate) mod error;
-#[cfg(test)]
-#[path = "mounted_tests.rs"]
-mod mounted_tests;
-#[path = "operations.rs"]
-pub(crate) mod operations;
-#[path = "page.rs"]
-pub(crate) mod page;
-#[path = "principal.rs"]
-pub(crate) mod principal;
-#[path = "project.rs"]
-pub(crate) mod project;
-#[path = "request_id.rs"]
-pub(crate) mod request_id;
-#[path = "slices/mod.rs"]
-mod slices;
-pub(super) fn warmup() {
-    slices::warmup();
-}
-#[cfg(test)]
-#[path = "table_tests.rs"]
-mod table_tests;
+use super::{factory_request_gate, native_json};
 
-pub(super) fn mounted(method: &Method, path: &str) -> bool {
-    operations::Operation::find(method, path).is_some()
+#[cfg_attr(not(test), allow(dead_code))]
+pub mod mastra;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Family {
+    Fabro,
+    Mastra,
 }
 
-pub(super) async fn serve(request: Request) -> Result<Response, Request> {
-    if request.method() == Method::OPTIONS {
-        return Err(request);
-    }
-    let routed = super::factory_scarlett_api_stored_agents::hono_routed_path(request.uri().path());
-    let Some(operation) = operations::Operation::find(request.method(), &routed) else {
-        return Err(request);
-    };
-    let api = routed == "/api" || routed.starts_with("/api/");
-    if !api && !super::factory_request_gate::local_request(&request) {
-        return Ok(unauthorized(request.headers()));
-    }
-    let request = if !api {
-        match tokio::time::timeout(std::time::Duration::from_secs(180), async {
-            let (parts, body) = request.into_parts();
-            let bytes =
-                axum::body::to_bytes(body, super::factory_scarlett_api_gate::DEFAULT_BODY_LIMIT)
-                    .await;
-            match bytes {
-                Ok(bytes) => Ok(axum::extract::Request::from_parts(
-                    parts,
-                    axum::body::Body::from(bytes),
-                )),
-                Err(_) => Err(parts),
-            }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum State {
+    Legacy,
+    ExplicitDispatch,
+    Typed501,
+    ExistingSurface,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Operation {
+    pub family: Family,
+    pub operation: &'static str,
+    pub method: &'static str,
+    pub path: &'static str,
+    pub slice: &'static str,
+    pub state: State,
+    pub public: bool,
+    pub body_limit: usize,
+}
+
+mod operations;
+pub(crate) use operations::OPERATIONS;
+
+pub(crate) fn find(method: &Method, path: &str) -> Option<&'static Operation> {
+    find_in(method, path, OPERATIONS)
+}
+
+fn matching<'a>(method: &Method, path: &str, operations: &'a [Operation]) -> Option<&'a Operation> {
+    operations
+        .iter()
+        .filter(|operation| {
+            (operation.method == "ALL" || operation.method == method.as_str())
+                && path_matches(operation.path, path)
         })
-        .await
-        {
-            Ok(Ok(request)) => request,
-            Ok(Err(parts)) => {
-                return Ok((
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    axum::Json(serde_json::json!({"error":"Request body too large"})),
-                )
-                    .into_response());
+        .max_by(|left, right| compare_specificity(left, right))
+}
+
+fn compare_specificity(left: &Operation, right: &Operation) -> Ordering {
+    let mut left_segments = left.path.split('/');
+    let mut right_segments = right.path.split('/');
+    loop {
+        match (left_segments.next(), right_segments.next()) {
+            (Some(left), Some(right)) => {
+                let ordering = segment_specificity(left).cmp(&segment_specificity(right));
+                if ordering != Ordering::Equal {
+                    return ordering;
+                }
             }
-            Err(_) => {
-                return Ok((
-                    StatusCode::GATEWAY_TIMEOUT,
-                    axum::Json(serde_json::json!({"error":"Gateway Timeout"})),
-                )
-                    .into_response());
+            (Some(_), None) => return Ordering::Greater,
+            (None, Some(_)) => return Ordering::Less,
+            (None, None) => {
+                return left
+                    .path
+                    .len()
+                    .cmp(&right.path.len())
+                    .then_with(|| left.path.cmp(right.path))
+                    .then_with(|| {
+                        usize::from(left.state != State::Typed501)
+                            .cmp(&usize::from(right.state != State::Typed501))
+                    });
             }
         }
-    } else {
-        request
-    };
-    let Ok(future) = slices::dispatch(request) else {
-        return Ok(internal_error());
-    };
-    match future.await {
-        Ok(mut response) => {
-            response.headers_mut().insert(
-                axum::http::header::HeaderName::from_static(slices::SLICE_HEADER),
-                axum::http::header::HeaderValue::from_static(operation.slice.id()),
-            );
-            Ok(response)
-        }
-        Err(never) => match never {},
     }
 }
 
-fn unauthorized(headers: &HeaderMap) -> Response {
-    crate::units::native_json(
-        StatusCode::UNAUTHORIZED,
-        json!({"error": "unauthorized"}),
+fn segment_specificity(segment: &str) -> u8 {
+    if wildcard(segment) {
+        0
+    } else if parameter(segment) {
+        1
+    } else {
+        2
+    }
+}
+
+pub(crate) fn path_matches(template: &str, path: &str) -> bool {
+    let Some(decoded) = decoded_segments(path) else {
+        return false;
+    };
+    segments_match(template, decoded.iter().map(|segment| segment.as_ref()))
+}
+
+fn wildcard(segment: &str) -> bool {
+    segment == "*" || (segment.starts_with("{*") && segment.ends_with('}'))
+}
+
+fn optional(segment: &str) -> bool {
+    (segment.starts_with('{') && segment.ends_with("?}"))
+        || (segment.starts_with(':') && segment.ends_with('?'))
+}
+
+fn parameter(segment: &str) -> bool {
+    !wildcard(segment)
+        && (segment.starts_with(':')
+            || segment.starts_with('{') && segment.ends_with('}') && segment.len() > 2)
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn sample_path(path: &str) -> String {
+    path.split('/')
+        .map(|segment| if parameter(segment) { "value" } else { segment })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+#[cfg(test)]
+pub(crate) fn typed501_router_for(operations: &[Operation]) -> Router {
+    let operations = operations.to_vec();
+    Router::new().fallback(any(move |request: Request| {
+        let operations = operations.clone();
+        async move {
+            let operation = find_in(request.method(), request.uri().path(), &operations);
+            match operation {
+                Some(operation) if operation.state == State::Typed501 => {
+                    typed_not_implemented(operation, request.headers())
+                }
+                _ => StatusCode::NOT_FOUND.into_response(),
+            }
+        }
+    }))
+}
+
+fn find_in<'a>(method: &Method, path: &str, operations: &'a [Operation]) -> Option<&'a Operation> {
+    let method = if method == Method::HEAD {
+        &Method::GET
+    } else {
+        method
+    };
+    matching(method, path, operations)
+}
+
+fn decoded_segments(path: &str) -> Option<Vec<std::borrow::Cow<'_, str>>> {
+    path.split('/')
+        .map(crate::factory_spa::percent_decode)
+        .collect()
+}
+
+fn segments_match<'a>(template: &str, actual: impl Iterator<Item = &'a str>) -> bool {
+    let mut actual = actual.peekable();
+    let mut expected = template.split('/');
+    loop {
+        let Some(segment) = expected.next() else {
+            return actual.next().is_none();
+        };
+        if wildcard(segment) {
+            return expected.next().is_none()
+                && actual.peek().is_some()
+                && actual.all(|value| !value.is_empty());
+        }
+        let Some(value) = actual.next() else {
+            return optional(segment) && expected.all(optional);
+        };
+        if parameter(segment) {
+            if value.is_empty() {
+                return false;
+            }
+        } else if segment != value {
+            return false;
+        }
+    }
+}
+
+pub(crate) fn typed_not_implemented(operation: &Operation, headers: &HeaderMap) -> Response {
+    let body = match operation.family {
+        Family::Mastra => json!({
+            "error": "Not implemented",
+            "operation": operation.operation,
+            "slice": operation.slice
+        }),
+        Family::Fabro => json!({
+            "errors": [{
+                "status": StatusCode::NOT_IMPLEMENTED.as_u16(),
+                "title": "Not Implemented",
+                "detail": format!("{} is not implemented", operation.operation),
+                "code": "not_implemented",
+                "meta": {"operation": operation.operation, "slice": operation.slice}
+            }]
+        }),
+    };
+    native_json(StatusCode::NOT_IMPLEMENTED, body, headers)
+}
+
+pub(crate) async fn dispatch(request: Request, next: Next) -> Response {
+    let path = super::factory_scarlett_api_stored_agents::hono_routed_path(request.uri().path());
+    let Some(operation) = find(request.method(), &path) else {
+        return next.run(request).await;
+    };
+    match operation.state {
+        State::Typed501 => typed_not_implemented(operation, request.headers()),
+        State::ExplicitDispatch => dispatch_explicit(request, operation, &path).await,
+        State::Legacy | State::ExistingSurface => next.run(request).await,
+    }
+}
+
+async fn dispatch_explicit(request: Request, operation: &Operation, path: &str) -> Response {
+    if !super::local_mutation_request(&request) {
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error": "unauthorized"}),
+            request.headers(),
+        );
+    }
+    match (operation.slice, operation.operation) {
+        ("MA20", "CREATE_RESPONSE_ROUTE" | "GET_RESPONSE_ROUTE" | "DELETE_RESPONSE_ROUTE") => {
+            super::factory_scarlett_api_responses::dispatch(request, path).await
+        }
+        (
+            "MA20",
+            "CREATE_CONVERSATION_ROUTE"
+            | "GET_CONVERSATION_ROUTE"
+            | "GET_CONVERSATION_ITEMS_ROUTE"
+            | "DELETE_CONVERSATION_ROUTE",
+        ) => super::factory_scarlett_api_conversations::dispatch(request, path).await,
+        _ => next_not_found(request.headers()),
+    }
+}
+
+fn next_not_found(headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::NOT_FOUND,
+        json!({"error": "Not found"}),
         headers,
     )
 }
 
-fn internal_error() -> Response {
-    (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        axum::Json(json!({"error": "Internal Server Error"})),
-    )
-        .into_response()
+pub(crate) async fn outside_api_dispatch(request: Request, next: Next) -> Response {
+    let path = request.uri().path();
+    let Some(operation) = find(request.method(), path).filter(|operation| {
+        operation.family == Family::Fabro
+            && operation.state == State::Typed501
+            && !path.starts_with("/api/")
+    }) else {
+        return next.run(request).await;
+    };
+    if !factory_request_gate::local_request(&request) {
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error": "unauthorized"}),
+            request.headers(),
+        );
+    }
+    typed_not_implemented(operation, request.headers())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use axum::{
+        Router,
+        body::Body,
+        http::{Method, Request, StatusCode},
+        response::{IntoResponse, Response},
+    };
+    use tower::ServiceExt;
+
+    use super::{
+        Family, OPERATIONS, Operation, State, dispatch, find, find_in, matching,
+        outside_api_dispatch, path_matches, sample_path, typed501_router_for,
+    };
+
+    #[test]
+    fn registry_has_every_operation_once_and_expected_cutover_states() {
+        assert_eq!(OPERATIONS.len(), 630);
+        assert_eq!(
+            OPERATIONS
+                .iter()
+                .filter(|operation| operation.family == Family::Fabro)
+                .count(),
+            165
+        );
+        assert_eq!(
+            OPERATIONS
+                .iter()
+                .filter(|operation| operation.family == Family::Mastra)
+                .count(),
+            465
+        );
+        assert_eq!(
+            OPERATIONS
+                .iter()
+                .filter(|operation| operation.state == State::Legacy)
+                .count(),
+            378
+        );
+        assert_eq!(
+            OPERATIONS
+                .iter()
+                .filter(|operation| operation.state == State::ExplicitDispatch)
+                .count(),
+            7
+        );
+        assert_eq!(
+            OPERATIONS
+                .iter()
+                .filter(|operation| matches!(
+                    operation.state,
+                    State::Legacy | State::ExplicitDispatch
+                ))
+                .count(),
+            385
+        );
+        assert_eq!(
+            OPERATIONS
+                .iter()
+                .filter(|operation| operation.state == State::Typed501
+                    && operation.family == Family::Mastra)
+                .count(),
+            80
+        );
+        assert_eq!(
+            OPERATIONS
+                .iter()
+                .filter(|operation| operation.state == State::Typed501
+                    && operation.family == Family::Fabro)
+                .count(),
+            163
+        );
+        assert_eq!(
+            OPERATIONS
+                .iter()
+                .filter(|operation| operation.state == State::ExistingSurface)
+                .count(),
+            2
+        );
+        let keys = OPERATIONS
+            .iter()
+            .map(|operation| (operation.method, operation.path))
+            .collect::<HashSet<_>>();
+        assert_eq!(keys.len(), OPERATIONS.len());
+    }
+
+    #[tokio::test]
+    async fn all_typed_rows_reach_their_isolated_slice_router()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let app = typed501_router_for(OPERATIONS);
+        for operation in OPERATIONS
+            .iter()
+            .filter(|operation| operation.state == State::Typed501)
+        {
+            let request = Request::builder()
+                .method(operation.method)
+                .uri(sample_path(operation.path))
+                .body(Body::empty())?;
+            let response = app.clone().oneshot(request).await?;
+            assert_eq!(
+                response.status(),
+                StatusCode::NOT_IMPLEMENTED,
+                "{} {}",
+                operation.method,
+                operation.path
+            );
+        }
+        Ok(())
+    }
+
+    async fn unreachable_fallback() -> Response {
+        StatusCode::IM_A_TEAPOT.into_response()
+    }
+
+    fn fallback_router() -> Router {
+        Router::new().fallback(axum::routing::any(unreachable_fallback))
+    }
+
+    fn local_request(method: Method, path: &str) -> Request<Body> {
+        Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", "127.0.0.1:4111")
+            .header("origin", "http://127.0.0.1:4111")
+            .body(Body::empty())
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn production_dispatch_preserves_legacy_and_intercepts_only_typed_rows()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let app = fallback_router().layer(axum::middleware::from_fn(dispatch));
+        let legacy = app
+            .clone()
+            .oneshot(local_request(Method::GET, "/api/agents"))
+            .await?;
+        assert_eq!(legacy.status(), StatusCode::IM_A_TEAPOT);
+        let existing = app
+            .clone()
+            .oneshot(local_request(Method::GET, "/health"))
+            .await?;
+        assert_eq!(existing.status(), StatusCode::IM_A_TEAPOT);
+        let mastra = app
+            .clone()
+            .oneshot(local_request(Method::GET, "/api/agents/list/light"))
+            .await?;
+        assert_eq!(mastra.status(), StatusCode::NOT_IMPLEMENTED);
+        let body = axum::body::to_bytes(mastra.into_body(), 4096).await?;
+        let body: serde_json::Value = serde_json::from_slice(&body)?;
+        assert_eq!(body["error"], "Not implemented");
+        assert_eq!(body["operation"], "LIST_AGENTS_LIGHT_ROUTE");
+        assert_eq!(body["slice"], "MA01");
+        let fabro = app
+            .oneshot(local_request(Method::GET, "/api/v1/runs"))
+            .await?;
+        assert_eq!(fabro.status(), StatusCode::NOT_IMPLEMENTED);
+        let body = axum::body::to_bytes(fabro.into_body(), 4096).await?;
+        let body: serde_json::Value = serde_json::from_slice(&body)?;
+        assert_eq!(body["errors"][0]["status"], 501);
+        assert_eq!(body["errors"][0]["code"], "not_implemented");
+        assert_eq!(body["errors"][0]["meta"]["slice"], "FB04");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn explicit_v1_rows_keep_their_existing_handlers()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let app = fallback_router().layer(axum::middleware::from_fn(dispatch));
+        let remote = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/responses")
+            .header("host", "example.com")
+            .header("origin", "https://example.com")
+            .body(Body::from("{}"))?;
+        let response = app.clone().oneshot(remote).await?;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        let local = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/responses")
+            .header("host", "127.0.0.1:4111")
+            .header("origin", "http://127.0.0.1:4111")
+            .body(Body::from("{}"))?;
+        let response = app.oneshot(local).await?;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(response.into_body(), 4096).await?;
+        let body: serde_json::Value = serde_json::from_slice(&body)?;
+        assert!(body.get("error").is_some());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn outside_api_dispatch_keeps_loopback_guard() -> Result<(), Box<dyn std::error::Error>> {
+        let app = fallback_router().layer(axum::middleware::from_fn(outside_api_dispatch));
+        let remote = Request::builder()
+            .method(Method::POST)
+            .uri("/auth/login/dev-token")
+            .header("host", "example.com")
+            .header("origin", "https://example.com")
+            .body(Body::empty())?;
+        assert_eq!(
+            app.clone().oneshot(remote).await?.status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let local = app
+            .clone()
+            .oneshot(local_request(Method::POST, "/auth/login/dev-token"))
+            .await?;
+        assert_eq!(local.status(), StatusCode::NOT_IMPLEMENTED);
+        let unrelated = app.oneshot(local_request(Method::GET, "/")).await?;
+        assert_eq!(unrelated.status(), StatusCode::IM_A_TEAPOT);
+        Ok(())
+    }
+
+    fn operation(method: &'static str, path: &'static str, state: State) -> Operation {
+        Operation {
+            family: Family::Mastra,
+            operation: "test",
+            method,
+            path,
+            slice: "test",
+            state,
+            public: false,
+            body_limit: 4_718_592,
+        }
+    }
+
+    #[test]
+    fn matching_prefers_literal_then_parameter_then_wildcard() {
+        let operations = [
+            operation("GET", "/api/items/*", State::ExplicitDispatch),
+            operation("GET", "/api/items/:id/detail", State::Legacy),
+            operation("GET", "/api/items/special/detail", State::Typed501),
+        ];
+        assert_eq!(
+            matching(&Method::GET, "/api/items/special/detail", &operations)
+                .map(|operation| operation.path),
+            Some("/api/items/special/detail")
+        );
+        let operations = [
+            operation("GET", "/api/items/*", State::Typed501),
+            operation("GET", "/api/items/:id", State::Legacy),
+        ];
+        assert_eq!(
+            matching(&Method::GET, "/api/items/special", &operations)
+                .map(|operation| operation.path),
+            Some("/api/items/:id")
+        );
+        let operations = [
+            operation("GET", "/api/items/{identifier}", State::Legacy),
+            operation("GET", "/api/items/special", State::Typed501),
+        ];
+        assert_eq!(
+            matching(&Method::GET, "/api/items/special", &operations)
+                .map(|operation| operation.path),
+            Some("/api/items/special")
+        );
+        let operations = [
+            operation("GET", "/api/items/*", State::Legacy),
+            operation("GET", "/api/items/special", State::Typed501),
+        ];
+        assert_eq!(
+            matching(&Method::GET, "/api/items/special", &operations)
+                .map(|operation| operation.state),
+            Some(State::Typed501)
+        );
+    }
+
+    #[test]
+    fn matching_prefers_real_dispatch_only_at_equal_specificity() {
+        let operations = [
+            operation("GET", "/api/items/special", State::Typed501),
+            operation("GET", "/api/items/special", State::Legacy),
+        ];
+        assert_eq!(
+            matching(&Method::GET, "/api/items/special", &operations)
+                .map(|operation| operation.state),
+            Some(State::Legacy)
+        );
+        let operations = [
+            operation("GET", "/api/items/:id", State::Typed501),
+            operation("GET", "/api/items/:id", State::ExplicitDispatch),
+        ];
+        assert_eq!(
+            matching(&Method::GET, "/api/items/special", &operations)
+                .map(|operation| operation.state),
+            Some(State::ExplicitDispatch)
+        );
+    }
+
+    #[test]
+    fn wildcard_consumes_a_nonempty_remainder_and_must_be_terminal() {
+        assert!(path_matches("/api/items/*", "/api/items/value"));
+        assert!(path_matches("/api/items/*", "/api/items/value/more"));
+        assert!(path_matches("/api/items/{*rest}", "/api/items/value"));
+        assert!(!path_matches("/api/items/*", "/api/items/value/"));
+        assert!(!path_matches("/api/items/{*rest}", "/api/items/value/"));
+        assert!(!path_matches("/api/items/*", "/api/items/value//more"));
+        assert!(!path_matches("/api/items/*", "/api/items/"));
+        assert!(!path_matches("/api/items/*", "/api/items"));
+        assert!(!path_matches("/api/items/*", "/api/items//"));
+        assert!(!path_matches(
+            "/api/items/{*rest}/tail",
+            "/api/items/value/tail"
+        ));
+        assert!(!path_matches("/api/items/*/tail", "/api/items/value/tail"));
+    }
+
+    #[test]
+    fn optional_segments_only_allow_the_trailing_path_to_be_absent() {
+        assert!(path_matches("/api/items/:id?", "/api/items/value"));
+        assert!(path_matches("/api/items/:id?", "/api/items"));
+        assert!(path_matches("/api/items/{id?}", "/api/items"));
+        assert!(!path_matches("/api/items/:id?", "/api/items/"));
+        assert!(!path_matches("/api/items/{id?}", "/api/items/"));
+        assert!(!path_matches("/api/items/:id?/detail", "/api/items/"));
+        assert!(path_matches(
+            "/api/items/:id?/detail",
+            "/api/items/value/detail"
+        ));
+        assert!(!path_matches("/api/items/:id", "/api/items/"));
+        assert!(path_matches("/api/items/:id?/:section?", "/api/items"));
+        assert!(!path_matches("/api/items/:id?/:section?", "/api/items/"));
+        assert!(!path_matches(
+            "/api/items/:id?/:section?",
+            "/api/items/value/detail/extra"
+        ));
+    }
+
+    #[test]
+    fn find_decodes_each_segment_without_splitting_encoded_separators() {
+        let operations = [
+            Operation {
+                operation: "retrieve_run",
+                ..operation("GET", "/api/v1/runs/{id}", State::Typed501)
+            },
+            Operation {
+                operation: "retrieve_run_graph",
+                ..operation("GET", "/api/v1/runs/{id}/graph", State::Typed501)
+            },
+            Operation {
+                operation: "retrieve_item",
+                ..operation("GET", "/api/items/{id}", State::Typed501)
+            },
+        ];
+        for method in [Method::GET, Method::HEAD] {
+            for path in [
+                "/api/v1/runs/run%2Fgraph",
+                "/api/v1/runs/run%2fgraph",
+                "/api/v1/runs/run%5Cgraph",
+            ] {
+                assert_eq!(
+                    find_in(&method, path, &operations).map(|operation| operation.path),
+                    Some("/api/v1/runs/{id}"),
+                    "{method} {path}"
+                );
+                assert_eq!(
+                    find_in(&method, path, &operations).map(|operation| operation.operation),
+                    Some("retrieve_run"),
+                    "{method} {path}"
+                );
+            }
+            for (path, expected_path, expected_operation) in [
+                (
+                    "/api/v1/runs/run%20name/graph",
+                    "/api/v1/runs/{id}/graph",
+                    "retrieve_run_graph",
+                ),
+                ("/api/items/a%20b", "/api/items/{id}", "retrieve_item"),
+                ("/api/items/a%2Fb", "/api/items/{id}", "retrieve_item"),
+            ] {
+                assert_eq!(
+                    find_in(&method, path, &operations).map(|operation| operation.path),
+                    Some(expected_path),
+                    "{method} {path}"
+                );
+                assert_eq!(
+                    find_in(&method, path, &operations).map(|operation| operation.operation),
+                    Some(expected_operation),
+                    "{method} {path}"
+                );
+            }
+        }
+        assert!(find_in(&Method::GET, "/api/v1/runs/run%zz/graph", &operations).is_none());
+        assert!(find_in(&Method::GET, "/api/v1/runs/run%", &operations).is_none());
+        assert!(find_in(&Method::GET, "/api/v1/runs/run%0", &operations).is_none());
+        assert!(!path_matches(
+            "/api/v1/runs/{id}/graph",
+            "/api/v1/runs/run%2Fgraph"
+        ));
+        assert!(path_matches(
+            "/api/v1/runs/{id}",
+            "/api/v1/runs/run%2Fgraph"
+        ));
+        assert!(path_matches("/api/items/{id}", "/api/items/a%2Fb"));
+        assert!(!path_matches("/api/items/{id}", "/api/items/a%zz"));
+    }
+
+    #[tokio::test]
+    async fn test_router_never_fabricates_a_status_for_non_typed_rows()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let app = typed501_router_for(OPERATIONS);
+        for operation in OPERATIONS
+            .iter()
+            .filter(|operation| operation.state != State::Typed501)
+        {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(operation.method)
+                        .uri(sample_path(operation.path))
+                        .body(Body::empty())?,
+                )
+                .await?;
+            assert_eq!(
+                response.status(),
+                StatusCode::NOT_FOUND,
+                "{} {} ({:?})",
+                operation.method,
+                operation.path,
+                operation.state
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn production_dispatch_falls_through_for_every_legacy_and_existing_row()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let app = fallback_router().layer(axum::middleware::from_fn(dispatch));
+        let mut checked = 0usize;
+        for operation in OPERATIONS
+            .iter()
+            .filter(|operation| matches!(operation.state, State::Legacy | State::ExistingSurface))
+        {
+            let response = app
+                .clone()
+                .oneshot(local_request(
+                    Method::from_bytes(operation.method.as_bytes())?,
+                    &sample_path(operation.path),
+                ))
+                .await?;
+            assert_eq!(
+                response.status(),
+                StatusCode::IM_A_TEAPOT,
+                "{} {} ({:?}) must fall through to the existing router",
+                operation.method,
+                operation.path,
+                operation.state
+            );
+            checked += 1;
+        }
+        assert!(
+            checked > 0,
+            "registry must contain Legacy/ExistingSurface rows"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn every_explicit_dispatch_row_has_a_real_handler()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let app = fallback_router().layer(axum::middleware::from_fn(dispatch));
+        for operation in OPERATIONS
+            .iter()
+            .filter(|operation| operation.state == State::ExplicitDispatch)
+        {
+            assert_eq!(operation.slice, "MA20");
+            let response = app
+                .clone()
+                .oneshot(local_request(
+                    Method::from_bytes(operation.method.as_bytes())?,
+                    &sample_path(operation.path),
+                ))
+                .await?;
+            let expected = if operation.operation == "CREATE_RESPONSE_ROUTE" {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::INTERNAL_SERVER_ERROR
+            };
+            assert_eq!(
+                response.status(),
+                expected,
+                "{} {}",
+                operation.method,
+                operation.path
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn lookup_distinguishes_parameters_and_methods() {
+        assert_eq!(
+            find(&axum::http::Method::GET, "/api/v1/responses/response")
+                .map(|operation| operation.operation),
+            Some("GET_RESPONSE_ROUTE")
+        );
+        assert!(find(&axum::http::Method::PATCH, "/api/v1/responses/response").is_none());
+        assert_eq!(
+            find(&axum::http::Method::GET, "/api/v1/runs/run/graph")
+                .map(|operation| operation.slice),
+            Some("FB03")
+        );
+        assert_eq!(
+            find(&Method::HEAD, "/api/v1/runs/run%2Fgraph").map(|operation| operation.slice),
+            Some("FB04")
+        );
+        assert_eq!(
+            find(&Method::GET, "/api/v1/runs/run%2Fgraph").map(|operation| operation.path),
+            Some("/api/v1/runs/{id}")
+        );
+        assert_eq!(
+            find(&Method::GET, "/api/v1/runs/run%5Cgraph").map(|operation| operation.path),
+            Some("/api/v1/runs/{id}")
+        );
+        assert_eq!(
+            find(&Method::GET, "/api/v1/runs/run%2Fgraph%2Fsource").map(|operation| operation.path),
+            Some("/api/v1/runs/{id}")
+        );
+        assert_eq!(
+            find(&Method::GET, "/api/v1/runs/run%20name/graph").map(|operation| operation.slice),
+            Some("FB03")
+        );
+    }
 }

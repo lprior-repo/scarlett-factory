@@ -4,15 +4,14 @@ use super::awakeable::{FLOW_AWAKEABLES_DDL, FLOW_PROMISES_DDL};
 
 const SCHEMA_LOCK_KEY: i64 = 7_383_917_204_611;
 const SCHEMA_SQL: &str = include_str!("schema.sql");
-const API_RUN_STREAM_SQL: &str =
-    include_str!("../../../../../migrations/0101-api-run-stream.sql");
+const EFFECT_RECEIPT_SQL: &str = include_str!("../../../../../migrations/0380-effect-receipt.sql");
 
 fn migrations() -> [&'static str; 4] {
     let migrations = [
         SCHEMA_SQL,
         FLOW_AWAKEABLES_DDL,
         FLOW_PROMISES_DDL,
-        API_RUN_STREAM_SQL,
+        EFFECT_RECEIPT_SQL,
     ];
     assert!(migrations.len() == 4);
     assert!(migrations.iter().all(|migration| !migration.is_empty()));
