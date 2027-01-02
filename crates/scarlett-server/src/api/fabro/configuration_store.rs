@@ -895,6 +895,24 @@ impl EnvironmentStore for PgConfigurationStore {
             let actual_revision =
                 lock_environment_for_automation_reference_check(&mut transaction, &scope, &id)
                     .await?;
+            if actual_revision.is_some() {
+                let in_use: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM scarlett_api_automations WHERE org = $1 AND project = $2 AND environment_id = $3)",
+                )
+                .bind(scope.org_id())
+                .bind(scope.project_id().to_string())
+                .bind(id.as_str())
+                .fetch_one(&mut *transaction)
+                .await
+                .map_err(|_| ConfigurationError::store(ConfigurationKind::Environment))?;
+                if in_use {
+                    transaction
+                        .rollback()
+                        .await
+                        .map_err(|_| ConfigurationError::store(ConfigurationKind::Environment))?;
+                    return Err(ConfigurationError::EnvironmentInUse(id));
+                }
+            }
             let row = sqlx::query(
                 "DELETE FROM scarlett_api_environments WHERE org_id = $1 AND project_id = $2 AND id = $3 AND revision = $4 RETURNING revision",
             )
