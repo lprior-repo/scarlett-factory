@@ -2,9 +2,7 @@ use dioxus::prelude::*;
 use serde_json::{Value, json};
 
 use super::api::{ClientError, StudioClient, TaskFilters, text};
-use super::common::{
-    ErrorNotice, JsonView, Loading, ResourceError, ScreenContext, parse_object, schema,
-};
+use super::common::{JsonView, Loading, ResourceError, ScreenContext, parse_object, schema};
 use super::mcp_model::{
     EventFeed, MAX_PENDING_SSE_BYTES, apply_stream_frame, event_deliveries, next_cursor, sse_data,
     take_sse_frame, task_input_requests, task_rows, task_terminal,
@@ -14,9 +12,7 @@ use super::mcp_model::{
 enum FeedState {
     #[default]
     Idle,
-    Busy,
     Ready(EventFeed),
-    Failed(String),
 }
 
 #[component]
@@ -102,6 +98,13 @@ fn McpEventDrawer(
     let mut payload = use_signal(|| "{}".to_string());
     let mut emitting = use_signal(|| false);
     let mut emit_result = use_signal(|| None::<Result<(), String>>);
+    use_drop(move || {
+        generation += 1;
+        emit_generation += 1;
+        if let Some(controller) = stream_abort.take() {
+            controller.abort();
+        }
+    });
     let poll_client = context.client.clone();
     let poll_server = server_id.clone();
     let poll_name = name.clone();
@@ -123,11 +126,16 @@ fn McpEventDrawer(
     };
     let feed_status = match &current_feed {
         FeedState::Ready(feed) => feed.status(),
-        _ => "Stopped",
+        FeedState::Idle if can_stream => "Not listening",
+        FeedState::Idle => "Not polled yet",
     };
     let gap = matches!(&current_feed, FeedState::Ready(feed) if feed.gap);
-    let busy = matches!(current_feed, FeedState::Busy)
-        || matches!(&current_feed, FeedState::Ready(feed) if feed.listening);
+    let feed_error = match &current_feed {
+        FeedState::Ready(feed) => feed.error.clone(),
+        _ => None,
+    };
+    let connecting = matches!(&current_feed, FeedState::Ready(feed) if feed.connecting);
+    let busy = matches!(&current_feed, FeedState::Ready(feed) if feed.listening || feed.connecting || feed.polling);
     rsx! { aside { class: "parity-drawer", role: "dialog", aria_label: "Event details", tabindex: "0",
         onkeydown: move |event: Event<KeyboardData>| if event.key() == Key::Escape {
             event.prevent_default();
@@ -147,7 +155,16 @@ fn McpEventDrawer(
         textarea { id: "event-arguments", value: "{arguments()}", oninput: move |event| arguments.set(event.value()) }
         if can_stream {
             button { r#type: "button", disabled: busy, onclick: move |_| {
-                let arguments = match parse_object(&arguments()) { Ok(value) => value, Err(error) => { feed.set(FeedState::Failed(error)); return; } };
+                let arguments = match parse_object(&arguments()) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        let mut current = match feed() { FeedState::Ready(feed) => feed, FeedState::Idle => EventFeed::default() };
+                        current.error = Some(error);
+                        feed.set(FeedState::Ready(current));
+                        return;
+                    }
+                };
+                warning.set(None);
                 let client = stream_client.clone();
                 let server = stream_server.clone();
                 let name = stream_name.clone();
@@ -157,7 +174,10 @@ fn McpEventDrawer(
                 let controller = web_sys::AbortController::new().ok();
                 stream_abort.set(controller.clone());
                 let mut initial = prior;
-                initial.listening = true;
+                initial.connecting = true;
+                initial.listening = false;
+                initial.polled = false;
+                initial.error = None;
                 feed.set(FeedState::Ready(initial.clone()));
                 spawn(async move {
                     let body = StudioClient::event_request_body(arguments, initial.cursor.clone().as_deref());
@@ -173,36 +193,57 @@ fn McpEventDrawer(
                     stream_abort.set(None);
                     let mut next = next.borrow_mut();
                     apply_stream_frame(&mut next, &json!({"type": "terminated"}));
-                    if let Err(error) = result { warning.set(Some(error)); }
+                    if let Err(error) = result { next.error = Some(error); }
                     feed.set(FeedState::Ready((*next).clone()));
                 });
-            }, if busy { "Connecting…" } else { "Start" } }
+            }, if connecting { "Connecting…" } else { "Start" } }
             button { r#type: "button", disabled: !busy, onclick: move |_| {
                 generation += 1;
+                warning.set(None);
                 if let Some(controller) = stream_abort.take() { controller.abort(); }
-                feed.set(FeedState::Idle);
+                let mut prior = match feed() { FeedState::Ready(feed) => feed, _ => EventFeed::default() };
+                prior.connecting = false;
+                prior.listening = false;
+                prior.error = None;
+                feed.set(FeedState::Ready(prior));
             }, "Stop" }
         } else {
             button { r#type: "button", disabled: busy, onclick: move |_| {
-                let arguments = match parse_object(&arguments()) { Ok(value) => value, Err(error) => { feed.set(FeedState::Failed(error)); return; } };
+                let arguments = match parse_object(&arguments()) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        let mut current = match feed() { FeedState::Ready(feed) => feed, FeedState::Idle => EventFeed::default() };
+                        current.error = Some(error);
+                        feed.set(FeedState::Ready(current));
+                        return;
+                    }
+                };
                 let client = poll_client.clone();
                 let server = poll_server.clone();
                 let name = poll_name.clone();
                 let prior = match feed() { FeedState::Ready(feed) => feed, _ => EventFeed::default() };
                 generation += 1;
                 let current = generation();
-                feed.set(FeedState::Busy);
+                warning.set(None);
+                let mut pending = prior.clone();
+                pending.polling = true;
+                pending.polled = false;
+                pending.error = None;
+                feed.set(FeedState::Ready(pending));
                 spawn(async move {
                     let result = client.poll_mcp_event(&server, &name, arguments, prior.cursor.as_deref()).await;
                     if generation() != current { return; }
+                    let mut next = prior;
+                    next.polling = false;
                     match result {
-                        Ok(page) => { let mut next = prior; next.apply_page(&page); feed.set(FeedState::Ready(next)); }
-                        Err(error) => feed.set(FeedState::Failed(event_error(error))),
+                        Ok(page) => { next.apply_page(&page); next.polled = true; next.error = None; }
+                        Err(error) => next.error = Some(event_error(error)),
                     }
+                    feed.set(FeedState::Ready(next));
                 });
             }, if busy { "Polling…" } else { "Poll once" } }
         }
-        if let FeedState::Failed(error) = feed() { ErrorNotice { message: error, onretry: move |_| feed.set(FeedState::Idle) } }
+        if let Some(message) = feed_error { p { role: "alert", "{message}" } }
         if let Some(message) = warning() { p { role: "alert", "{message}" } }
         if context.can_edit_mcp() && test_emit && event.get("emittable").and_then(Value::as_bool) == Some(true) {
             section { aria_label: "Send test event", h3 { "Send test event" }
@@ -267,11 +308,12 @@ async fn stream_event(
         .await
         .map_err(|error| error.to_string())?;
     if !response.ok() {
-        return Err(match response.status() {
-            401 => "Session Expired. Please log in again before reading events.".to_owned(),
-            403 => "Permission Denied. You do not have permission to read these events.".to_owned(),
-            status => format!("Event stream failed with status {status}"),
-        });
+        let status = response.status();
+        let body = response.text().await.map_err(|error| error.to_string())?;
+        return match super::api::decode_body(status, &body) {
+            Ok(_) => Err(format!("Event stream failed with status {status}")),
+            Err(error) => Err(event_error(error)),
+        };
     }
     let body = response
         .body()
@@ -321,6 +363,14 @@ async fn read_event_stream(
         if pending.len() > MAX_PENDING_SSE_BYTES {
             return Err("Event stream exceeded the pending frame size limit".to_owned());
         }
+    }
+    pending.push_str(
+        &decoder
+            .decode()
+            .map_err(|_| "Invalid event stream encoding".to_owned())?,
+    );
+    while let Some(frame) = take_sse_frame(&mut pending) {
+        accept_event_frame(&frame, on_frame)?;
     }
     if !pending.trim().is_empty() {
         accept_event_frame(&pending, on_frame)?;

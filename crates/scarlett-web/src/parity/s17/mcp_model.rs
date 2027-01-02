@@ -10,11 +10,20 @@ pub struct EventFeed {
     pub cursor: Option<String>,
     pub gap: bool,
     pub listening: bool,
+    pub connecting: bool,
+    pub polling: bool,
+    pub polled: bool,
+    pub error: Option<String>,
 }
 
 impl EventFeed {
     pub fn apply_page(&mut self, page: &Value) {
-        if page.get("gap").and_then(Value::as_bool) == Some(true) {
+        if page
+            .get("truncated")
+            .or_else(|| page.get("gap"))
+            .and_then(Value::as_bool)
+            == Some(true)
+        {
             self.gap = true;
         }
         if let Some(cursor) = page
@@ -35,20 +44,26 @@ impl EventFeed {
         self.push_all(occurrences);
     }
 
-    pub fn push_all(&mut self, occurrences: Vec<Value>) {
-        self.items.extend(occurrences);
+    pub fn push_all(&mut self, mut occurrences: Vec<Value>) {
+        occurrences.reverse();
+        self.items.splice(..0, occurrences);
         if self.items.len() > MAX_FEED_ITEMS {
             self.gap = true;
-            let dropped = self.items.len() - MAX_FEED_ITEMS;
-            self.items.drain(..dropped);
+            self.items.truncate(MAX_FEED_ITEMS);
         }
     }
 
     pub fn status(&self) -> &'static str {
-        if self.listening {
+        if self.connecting {
+            "Connecting…"
+        } else if self.listening {
             "Listening"
-        } else if self.gap {
-            "Gap"
+        } else if self.polling {
+            "Polling…"
+        } else if self.error.is_some() {
+            "Failed"
+        } else if self.polled {
+            "Polled"
         } else {
             "Stopped"
         }
@@ -105,6 +120,7 @@ pub fn event_deliveries(event: &Value) -> String {
 pub fn apply_stream_frame(feed: &mut EventFeed, frame: &Value) -> Option<String> {
     match text(frame, "type") {
         "active" => {
+            feed.connecting = false;
             feed.listening = true;
             if let Some(cursor) = frame
                 .get("cursor")
@@ -123,6 +139,7 @@ pub fn apply_stream_frame(feed: &mut EventFeed, frame: &Value) -> Option<String>
                 feed.cursor = occurrence
                     .get("cursor")
                     .and_then(Value::as_str)
+                    .filter(|cursor| !cursor.is_empty())
                     .map(str::to_owned)
                     .or_else(|| feed.cursor.clone());
                 feed.push_all(vec![occurrence.clone()]);
@@ -141,6 +158,7 @@ pub fn apply_stream_frame(feed: &mut EventFeed, frame: &Value) -> Option<String>
         }
         "error" => Some(text(frame, "message").to_owned()),
         "terminated" => {
+            feed.connecting = false;
             feed.listening = false;
             None
         }
@@ -156,28 +174,54 @@ pub fn sse_data(frame: &str) -> Option<String> {
     if frame.len() > MAX_PENDING_SSE_BYTES {
         return None;
     }
+    let mut found = false;
     let data = frame
         .lines()
-        .filter_map(|line| line.strip_prefix("data:"))
-        .map(|line| line.strip_prefix(' ').unwrap_or(line))
+        .filter_map(|line| {
+            line.strip_prefix("data:").map(|line| {
+                found = true;
+                line.strip_prefix(' ').unwrap_or(line)
+            })
+        })
         .collect::<Vec<_>>()
         .join("\n");
-    (!data.is_empty()).then_some(data)
+    found.then_some(data)
 }
 
 pub fn take_sse_frame(pending: &mut String) -> Option<String> {
-    let lf = pending.find("\n\n");
-    let crlf = pending.find("\r\n\r\n");
-    let (index, delimiter_len) = match (lf, crlf) {
-        (Some(left), Some(right)) if left <= right => (left, 2),
-        (Some(_), Some(right)) => (right, 4),
-        (Some(left), None) => (left, 2),
-        (None, Some(right)) => (right, 4),
-        (None, None) => return None,
-    };
-    let frame = pending[..index].to_owned();
-    pending.drain(..index.saturating_add(delimiter_len));
-    Some(frame)
+    let bytes = pending.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] != b'\n' && bytes[index] != b'\r' {
+            index += 1;
+            continue;
+        }
+        let first_len = if bytes[index] == b'\r' && bytes.get(index + 1) == Some(&b'\n') {
+            2
+        } else {
+            1
+        };
+        let second = index + first_len;
+        let Some(&byte) = bytes.get(second) else {
+            return None;
+        };
+        if byte != b'\n' && byte != b'\r' {
+            index = second;
+            continue;
+        }
+        if byte == b'\r' && second + 1 == bytes.len() {
+            return None;
+        }
+        let second_len = if byte == b'\r' && bytes.get(second + 1) == Some(&b'\n') {
+            2
+        } else {
+            1
+        };
+        let frame = pending[..index].to_owned();
+        pending.drain(..second + second_len);
+        return Some(frame);
+    }
+    None
 }
 
 #[cfg(test)]
@@ -190,11 +234,11 @@ mod tests {
         let mut feed = EventFeed::default();
         feed.push_all((0..205).map(|id| json!({"id": id})).collect());
         assert_eq!(feed.items.len(), MAX_FEED_ITEMS);
-        assert_eq!(feed.items[0]["id"], 5);
+        assert_eq!(feed.items[0]["id"], 204);
         assert!(feed.gap);
         feed.apply_page(&json!({"cursor": "next", "events": [{"id": 206}]}));
         assert_eq!(feed.cursor.as_deref(), Some("next"));
-        assert_eq!(feed.items.last().unwrap()["id"], 206);
+        assert_eq!(feed.items[0]["id"], 206);
     }
 
     #[test]
@@ -264,5 +308,40 @@ mod tests {
             Some("[DONE]")
         );
         assert_eq!(sse_data(&"x".repeat(MAX_PENDING_SSE_BYTES + 1)), None);
+    }
+
+    #[test]
+    fn sse_frames_accept_mixed_line_endings() {
+        let mut pending = String::from("data: one\r\rdata: two\n\r\ndata: three\r\n\r\n");
+        assert_eq!(take_sse_frame(&mut pending).as_deref(), Some("data: one"));
+        assert_eq!(take_sse_frame(&mut pending).as_deref(), Some("data: two"));
+        assert_eq!(take_sse_frame(&mut pending).as_deref(), Some("data: three"));
+        assert!(pending.is_empty());
+    }
+
+    #[test]
+    fn sse_frame_waits_for_a_split_crlf_delimiter() {
+        let mut pending = String::from("data: one\r\n\r");
+        assert_eq!(take_sse_frame(&mut pending), None);
+        pending.push('\n');
+        assert_eq!(take_sse_frame(&mut pending).as_deref(), Some("data: one"));
+    }
+
+    #[test]
+    fn empty_data_is_not_a_missing_data_field() {
+        assert_eq!(sse_data("event: message"), None);
+        assert_eq!(sse_data("data:"), Some(String::new()));
+    }
+
+    #[test]
+    fn failures_take_precedence_over_an_earlier_poll() {
+        let mut feed = EventFeed {
+            polled: true,
+            error: Some("failed".into()),
+            ..Default::default()
+        };
+        assert_eq!(feed.status(), "Failed");
+        feed.error = None;
+        assert_eq!(feed.status(), "Polled");
     }
 }
