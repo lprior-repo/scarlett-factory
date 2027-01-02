@@ -387,3 +387,375 @@ async fn the_builtin_mcp_server_accepts_its_configured_token() -> anyhow::Result
     anyhow::ensure!(matches!(without.status, 401 | 403), "{}", without.status);
     Ok(())
 }
+
+async fn suspended_run(
+    stack: &Stack,
+    who: &Caller,
+    agent: &str,
+) -> anyhow::Result<(String, String)> {
+    let body = json!({"id":agent,"name":agent,"instructions":"Use the tool.","model":{"provider":PROVIDER,"name":"scripted"},"autoPublish":true,
+        "tools":{"list-available-workflows":{"description":"Lists workflows","requireApproval":true}}});
+    let saved = stack.post(who, "/api/stored/agents", &body).await?;
+    anyhow::ensure!(saved.status == 200, "{}", saved.text);
+    stack
+        .provider()
+        .script([Reply::tool("list-available-workflows", json!({}))]);
+    let path = format!("/api/agents/{agent}/stream");
+    let streamed = stack
+        .post(
+            who,
+            &path,
+            &json!({"messages":[{"role":"user","content":"go"}]}),
+        )
+        .await?;
+    anyhow::ensure!(streamed.status == 200, "{}", streamed.text);
+    let waiting = stack
+        .get(who, &format!("/api/agents/{agent}/suspended-runs"))
+        .await?;
+    let pick = |key: &str| {
+        waiting
+            .text
+            .split(&format!("\"{key}\":\""))
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let (run, call) = (pick("runId"), pick("toolCallId"));
+    anyhow::ensure!(
+        !run.is_empty() && !call.is_empty(),
+        "no suspended run: {}",
+        waiting.text
+    );
+    Ok((run, call))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+async fn another_project_cannot_abort_approve_or_resume_a_foreign_run() -> anyhow::Result<()> {
+    let stack = Stack::start().await?;
+    let a = stack.project("abort-a").await?;
+    let b = stack.project("abort-b").await?;
+    let owner = Caller::token(&stack.token(&[a, b]).await?, a);
+    let other = Caller::token(&stack.token(&[a, b]).await?, b);
+    register_provider(&stack, &Caller::local()).await?;
+    let (run, call) = suspended_run(&stack, &owner, "iso-runner").await?;
+    let mut failures = Vec::new();
+    let approval = json!({"runId":run,"toolCallId":call});
+    let listed = stack
+        .get(&other, "/api/agents/iso-runner/suspended-runs")
+        .await?;
+    if listed.text.contains(&run) {
+        failures.push(format!(
+            "a user in both projects sees A's suspended run from B: {}",
+            listed.text
+        ));
+    }
+    for (method, path, body) in [
+        (
+            "POST",
+            format!("/api/agents/iso-runner/runs/{run}/abort"),
+            json!({}),
+        ),
+        (
+            "POST",
+            "/api/agents/iso-runner/approve-tool-call".to_owned(),
+            approval.clone(),
+        ),
+        (
+            "POST",
+            "/api/agents/iso-runner/decline-tool-call".to_owned(),
+            approval.clone(),
+        ),
+    ] {
+        let foreign = stack.call(&other, method, &path, Some(&body)).await?;
+        if foreign.status != 404 {
+            failures.push(format!(
+                "B {method} {path} answered {} {}",
+                foreign.status, foreign.text
+            ));
+        }
+    }
+    let still = stack
+        .get(&owner, "/api/agents/iso-runner/suspended-runs")
+        .await?;
+    if !still.text.contains(&run) {
+        failures.push(format!(
+            "A's run disappeared after B's attempts: {}",
+            still.text
+        ));
+    }
+    anyhow::ensure!(failures.is_empty(), "{}", failures.join("\n"));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+async fn agent_controller_sessions_and_threads_belong_to_their_project() -> anyhow::Result<()> {
+    let stack = Stack::start().await?;
+    let a = stack.project("ctl-a").await?;
+    let b = stack.project("ctl-b").await?;
+    let owner = Caller::token(&stack.token(&[a]).await?, a);
+    let other = Caller::token(&stack.token(&[b]).await?, b);
+    let base = "/api/agent-controller/code/sessions";
+    let created = stack
+        .post(
+            &owner,
+            base,
+            &json!({"sessionId":"iso-session","threadId":"iso-ctl-thread","resourceId":"local"}),
+        )
+        .await?;
+    anyhow::ensure!(created.status == 200, "{} {}", created.status, created.text);
+    let mut failures = Vec::new();
+    for (method, path) in [
+        (
+            "GET",
+            "/api/agent-controller/code/sessions/iso-session/threads".to_owned(),
+        ),
+        (
+            "DELETE",
+            "/api/agent-controller/code/sessions/iso-session/threads/iso-ctl-thread".to_owned(),
+        ),
+        (
+            "POST",
+            "/api/agent-controller/code/sessions/iso-session/abort".to_owned(),
+        ),
+        (
+            "POST",
+            "/api/agent-controller/code/sessions/iso-session/goal".to_owned(),
+        ),
+    ] {
+        let foreign = stack.call(&other, method, &path, Some(&json!({}))).await?;
+        let absent = stack
+            .call(
+                &other,
+                method,
+                &path.replace("iso-session", "no-session"),
+                Some(&json!({})),
+            )
+            .await?;
+        if foreign.status != absent.status || foreign.status != 404 {
+            failures.push(format!(
+                "B {method} {path}: {} vs missing session {}",
+                foreign.status, absent.status
+            ));
+        }
+    }
+    let active = stack
+        .get(&other, "/api/agent-controller/code/active-runs")
+        .await?;
+    if active.text.contains("iso-session") {
+        failures.push(format!("B's active runs show A's session: {}", active.text));
+    }
+    let thread = stack
+        .get(&owner, "/api/memory/threads/iso-ctl-thread")
+        .await?;
+    if thread.status != 200 {
+        failures.push(format!(
+            "a session's thread is not visible to its own project: {}",
+            thread.status
+        ));
+    }
+    let kept = stack
+        .get(
+            &owner,
+            "/api/agent-controller/code/sessions/iso-session/threads",
+        )
+        .await?;
+    if !kept.text.contains("iso-ctl-thread") {
+        failures.push(format!("A's thread was changed by B: {}", kept.text));
+    }
+    anyhow::ensure!(failures.is_empty(), "{}", failures.join("\n"));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+async fn a_schedule_cannot_target_another_projects_agent_or_workflow() -> anyhow::Result<()> {
+    let stack = Stack::start().await?;
+    let a = Caller::project(stack.project("sched-a").await?);
+    let b = Caller::project(stack.project("sched-b").await?);
+    register_provider(&stack, &a).await?;
+    let agent = families().remove(0).body;
+    anyhow::ensure!(stack.post(&a, "/api/stored/agents", &agent).await?.status == 200);
+    let workflow = families().remove(1).body;
+    anyhow::ensure!(
+        stack
+            .post(&a, "/api/stored/workflows", &workflow)
+            .await?
+            .status
+            == 200
+    );
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis() as i64
+        + 3_600_000;
+    let mut failures = Vec::new();
+    for (what, body, missing) in [
+        (
+            "agent",
+            json!({"agentId":"iso-agent","prompt":"x","runAt":at}),
+            json!({"agentId":"no-such-agent","prompt":"x","runAt":at}),
+        ),
+        (
+            "workflow",
+            json!({"workflowId":"iso-workflow","runAt":at,"inputData":{"name":"x"}}),
+            json!({"workflowId":"no-such-workflow","runAt":at,"inputData":{"name":"x"}}),
+        ),
+    ] {
+        let foreign = stack.post(&b, "/api/schedules", &body).await?;
+        let absent = stack.post(&b, "/api/schedules", &missing).await?;
+        if foreign.status != absent.status || !(400..500).contains(&foreign.status) {
+            failures.push(format!(
+                "B scheduling A's {what}: {} {} vs missing {}",
+                foreign.status, foreign.text, absent.status
+            ));
+        }
+    }
+    anyhow::ensure!(failures.is_empty(), "{}", failures.join("\n"));
+    Ok(())
+}
+
+const UPGRADE: [(&str, &str); 4] = [
+    ("connection", "Upgrade"),
+    ("upgrade", "websocket"),
+    ("sec-websocket-version", "13"),
+    ("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ=="),
+];
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+async fn browser_and_terminal_sockets_work_without_a_project_header_and_refuse_strangers()
+-> anyhow::Result<()> {
+    let stack = Stack::start().await?;
+    let a = stack.project("ws-a").await?;
+    let owner = Caller::token(&stack.token(&[a]).await?, a);
+    let run = {
+        let made = stack
+            .post(&owner, "/api/v1/runs", &json!({"version":1,"cwd":"/work","target":{"path":"e2e.fabro"},"workflows":{"e2e.fabro":{"source":"digraph e2e { start [shape=Mdiamond]; exit [shape=Msquare]; start -> exit }","files":{}}}}))
+            .await?;
+        made.json["id"].as_str().unwrap_or_default().to_owned()
+    };
+    let mut failures = Vec::new();
+    let browser = Caller::local();
+    let terminal = format!("/api/v1/runs/{run}/terminal");
+    let socket = stack
+        .send(
+            &browser,
+            "GET",
+            &terminal,
+            None,
+            "application/json",
+            &UPGRADE,
+        )
+        .await?;
+    if matches!(socket.status, 400 | 401 | 501) {
+        failures.push(format!(
+            "terminal upgrade from a browser-style request answered {} {}",
+            socket.status, socket.text
+        ));
+    }
+    let stranger = Caller::Anonymous;
+    let refused = stack
+        .send(
+            &stranger,
+            "GET",
+            &terminal,
+            None,
+            "application/json",
+            &UPGRADE,
+        )
+        .await?;
+    if refused.status == 101 {
+        failures.push("terminal upgrade succeeded for a foreign origin".to_owned());
+    }
+    let ticket = stack
+        .post(&owner, "/api/agents/any/browser/stream-ticket", &json!({}))
+        .await?;
+    if let Some(value) = ticket.json["ticket"].as_str() {
+        let path = format!("/browser/any/stream?threadId=t&ticket={value}");
+        let plain = stack
+            .send(&browser, "GET", &path, None, "application/json", &UPGRADE)
+            .await?;
+        if matches!(plain.status, 400 | 401) {
+            failures.push(format!(
+                "a ticketed browser stream answered {} {} without a project header",
+                plain.status, plain.text
+            ));
+        }
+        let replay = stack
+            .send(&browser, "GET", &path, None, "application/json", &UPGRADE)
+            .await?;
+        if replay.status == 101 {
+            failures.push("a one-use ticket opened a second stream".to_owned());
+        }
+    } else {
+        failures.push(format!(
+            "no stream ticket: {} {}",
+            ticket.status, ticket.text
+        ));
+    }
+    anyhow::ensure!(failures.is_empty(), "{}", failures.join("\n"));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+async fn proxied_requests_with_spoofed_local_headers_are_not_treated_as_the_local_operator()
+-> anyhow::Result<()> {
+    let stack = Stack::start().await?;
+    let mut failures = Vec::new();
+    let spoofs: [(&str, &[(&str, &str)]); 3] = [
+        (
+            "localhost host and origin behind a proxy",
+            &[
+                ("host", "localhost"),
+                ("origin", "http://localhost"),
+                ("x-forwarded-for", "203.0.113.9"),
+                ("x-forwarded-host", "scarlett.example.com"),
+            ],
+        ),
+        (
+            "foreign host behind a proxy",
+            &[
+                ("host", "scarlett.example.com"),
+                ("x-forwarded-for", "203.0.113.9"),
+                ("x-forwarded-proto", "https"),
+            ],
+        ),
+        (
+            "forwarded header alone",
+            &[(
+                "forwarded",
+                "for=203.0.113.9;host=scarlett.example.com;proto=https",
+            )],
+        ),
+    ];
+    for path in [
+        "/api/v1/user",
+        "/api/v1/auth/me",
+        "/api/v1/auth/sessions",
+        "/api/stored/agents",
+    ] {
+        for (label, headers) in spoofs {
+            let call = stack
+                .send(
+                    &Caller::bare(),
+                    "GET",
+                    path,
+                    None,
+                    "application/json",
+                    headers,
+                )
+                .await?;
+            if !matches!(call.status, 401 | 403) {
+                failures.push(format!(
+                    "{label}: GET {path} answered {} {}",
+                    call.status, call.text
+                ));
+            }
+        }
+    }
+    anyhow::ensure!(failures.is_empty(), "{}", failures.join("\n"));
+    Ok(())
+}

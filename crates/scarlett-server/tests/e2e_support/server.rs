@@ -20,6 +20,7 @@ pub enum Caller {
         project: Option<Uuid>,
     },
     Anonymous,
+    Bare,
     Token {
         token: String,
         project: Option<Uuid>,
@@ -27,6 +28,10 @@ pub enum Caller {
 }
 
 impl Caller {
+    pub fn bare() -> Self {
+        Self::Bare
+    }
+
     pub fn local() -> Self {
         Self::Local { project: None }
     }
@@ -303,6 +308,7 @@ impl Stack {
                     None => request,
                 }
             }
+            Caller::Bare => request,
             Caller::Anonymous => request
                 .header("origin", FOREIGN_ORIGIN)
                 .header("sec-fetch-site", "cross-site"),
