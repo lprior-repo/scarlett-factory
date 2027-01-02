@@ -182,7 +182,10 @@ async fn matching_pin_records_base_and_verified_lineage_together() -> TestResult
         .await?
         .ok_or("missing repository HEAD")?;
     let pin = record_pin(&pool, &project, run, &sha).await?;
-    capture::capture_base(&pool, run, root.path()).await?;
+    assert_eq!(
+        capture::capture_base(&pool, run, root.path()).await?,
+        capture::BaseCaptureOutcome::Accepted
+    );
     let change = state(&pool, &project, run).await?;
     assert_eq!(change.base_state, ChangeState::Captured);
     assert_eq!(change.base_commit.as_deref(), Some(sha.as_str()));
@@ -217,7 +220,10 @@ async fn mismatched_pin_marks_base_unavailable_without_lineage() -> TestResult {
     let pinned = "0000000000000000000000000000000000000001";
     assert_ne!(sha, pinned);
     record_pin(&pool, &project, run, pinned).await?;
-    capture::capture_base(&pool, run, root.path()).await?;
+    assert_eq!(
+        capture::capture_base(&pool, run, root.path()).await?,
+        capture::BaseCaptureOutcome::PinnedCheckoutRejected
+    );
     let change = state(&pool, &project, run).await?;
     assert_eq!(change.base_state, ChangeState::Unavailable);
     assert_eq!(change.base_commit, None);
@@ -228,6 +234,10 @@ async fn mismatched_pin_marks_base_unavailable_without_lineage() -> TestResult {
             .is_some_and(|detail| detail.contains("does not match pinned base commit"))
     );
     assert_eq!(lineage(&pool, &project, run).await?, None);
+    assert_eq!(
+        capture::capture_base(&pool, run, root.path()).await?,
+        capture::BaseCaptureOutcome::PinnedCheckoutRejected
+    );
     fs::write(root.path().join("first.txt"), b"changed\n")?;
     assert!(capture::capture_final(&pool, run, root.path()).await?);
     let change = state(&pool, &project, run).await?;
@@ -253,7 +263,10 @@ async fn pinned_repository_without_commits_is_unavailable() -> TestResult {
         "0000000000000000000000000000000000000001",
     )
     .await?;
-    capture::capture_base(&pool, run, root.path()).await?;
+    assert_eq!(
+        capture::capture_base(&pool, run, root.path()).await?,
+        capture::BaseCaptureOutcome::PinnedCheckoutRejected
+    );
     let change = state(&pool, &project, run).await?;
     assert_eq!(change.base_state, ChangeState::Unavailable);
     assert!(

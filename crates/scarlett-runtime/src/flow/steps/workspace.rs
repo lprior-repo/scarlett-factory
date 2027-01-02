@@ -156,7 +156,11 @@ impl Workspaces {
         if result.is_err() {
             return self.yield_claim(&claim).await;
         }
-        capture::capture_base(&self.pool, claim.run_id, &path).await?;
+        if capture::capture_base(&self.pool, claim.run_id, &path).await?
+            == capture::BaseCaptureOutcome::PinnedCheckoutRejected
+        {
+            return self.reject_pinned_checkout(&claim, &path).await;
+        }
         workspaces::complete(&self.pool, &claim, path.to_str()).await
     }
 
@@ -183,6 +187,15 @@ impl Workspaces {
         if !capture::capture_final(&self.pool, claim.run_id, path).await? {
             return Ok(false);
         }
+        if !remove(path)? {
+            return self.yield_claim(claim).await;
+        }
+        workspaces::complete(&self.pool, claim, None).await
+    }
+
+    async fn reject_pinned_checkout(&self, claim: &ScopeClaim, path: &Path) -> Result<bool, Error> {
+        assert!(path.is_absolute());
+        assert!(claim.state == "acquiring");
         if !remove(path)? {
             return self.yield_claim(claim).await;
         }

@@ -69,6 +69,12 @@ fn pinned_unavailable(pin: &PinnedProvenance, reason: &str) -> BaseCapture {
     BaseCapture::Unavailable(format!("{prefix}{}", reason[..end].trim_end()))
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BaseCaptureOutcome {
+    Accepted,
+    PinnedCheckoutRejected,
+}
+
 fn detail(error: &CaptureError) -> String {
     match error {
         CaptureError::Gone => "The workspace directory is gone.".to_owned(),
@@ -77,15 +83,23 @@ fn detail(error: &CaptureError) -> String {
     }
 }
 
-pub async fn capture_base(pool: &PgPool, run_id: Uuid, workspace: &Path) -> Result<(), Error> {
+pub async fn capture_base(
+    pool: &PgPool,
+    run_id: Uuid,
+    workspace: &Path,
+) -> Result<BaseCaptureOutcome, Error> {
     let Some((org, project)) = run_changes::scope_for(pool, run_id).await? else {
-        return Ok(());
+        return Ok(BaseCaptureOutcome::Accepted);
     };
-    if run_changes::get(pool, &org, &project, run_id)
-        .await?
-        .is_some_and(|change| change.base_state != ChangeState::Pending)
+    if let Some(change) = run_changes::get(pool, &org, &project, run_id).await?
+        && change.base_state != ChangeState::Pending
     {
-        return Ok(());
+        if change.base_state == ChangeState::Unavailable
+            && pinned_base(pool, &org, &project, run_id).await?.is_some()
+        {
+            return Ok(BaseCaptureOutcome::PinnedCheckoutRejected);
+        }
+        return Ok(BaseCaptureOutcome::Accepted);
     }
     let capture = match safe_git::head(workspace).await {
         Ok(Some(sha)) => BaseCapture::Captured(sha),
@@ -93,13 +107,15 @@ pub async fn capture_base(pool: &PgPool, run_id: Uuid, workspace: &Path) -> Resu
         Err(error) => BaseCapture::Unavailable(detail(&error)),
     };
     let Some(pin) = pinned_base(pool, &org, &project, run_id).await? else {
-        return run_changes::record_base(pool, run_id, &capture).await;
+        run_changes::record_base(pool, run_id, &capture).await?;
+        return Ok(BaseCaptureOutcome::Accepted);
     };
     let sha = match &capture {
         BaseCapture::Captured(sha) => sha,
         BaseCapture::Unavailable(reason) => {
             let unavailable = pinned_unavailable(&pin, reason);
-            return run_changes::record_base(pool, run_id, &unavailable).await;
+            run_changes::record_base(pool, run_id, &unavailable).await?;
+            return Ok(BaseCaptureOutcome::PinnedCheckoutRejected);
         }
     };
     if !sha.eq_ignore_ascii_case(&pin.base_commit) {
@@ -107,7 +123,8 @@ pub async fn capture_base(pool: &PgPool, run_id: Uuid, workspace: &Path) -> Resu
             "Checked out commit {sha} does not match pinned base commit {}.",
             pin.base_commit
         ));
-        return run_changes::record_base(pool, run_id, &mismatch).await;
+        run_changes::record_base(pool, run_id, &mismatch).await?;
+        return Ok(BaseCaptureOutcome::PinnedCheckoutRejected);
     }
     let lineage = VerifiedLineage {
         repository: pin.repository,
@@ -124,13 +141,17 @@ pub async fn capture_base(pool: &PgPool, run_id: Uuid, workspace: &Path) -> Resu
         || recorded.base_commit.as_deref() != Some(sha.as_str())
     {
         transaction.commit().await?;
-        return Ok(());
+        return Ok(if recorded.base_state == ChangeState::Unavailable {
+            BaseCaptureOutcome::PinnedCheckoutRejected
+        } else {
+            BaseCaptureOutcome::Accepted
+        });
     }
     run_lineage::record_base(&mut transaction, &org, &project, run_id, &lineage)
         .await
         .map_err(lineage_error)?;
     transaction.commit().await?;
-    Ok(())
+    Ok(BaseCaptureOutcome::Accepted)
 }
 
 async fn unavailable_final(
