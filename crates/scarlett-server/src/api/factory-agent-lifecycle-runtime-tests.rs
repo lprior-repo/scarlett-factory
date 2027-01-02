@@ -1,6 +1,6 @@
 use super::{Cursor, IDLE_LIMIT, Journal, MAX_EVENTS, WORKFLOW, status};
 use axum::http::{HeaderMap, StatusCode};
-use crate::units::factory_scarlett_api_agent_subscribe::lease;
+use super::super::factory_scarlett_api_agent_subscribe::lease;
 use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
 use sqlx::PgPool;
