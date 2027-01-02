@@ -65,6 +65,11 @@ impl Fixture {
         ))
         .execute(&pool)
         .await?;
+        sqlx::raw_sql(include_str!(
+            "../../../../../migrations/0479-remote-sandbox-provisioning.sql"
+        ))
+        .execute(&pool)
+        .await?;
         sqlx::query(
             "CREATE TABLE factory_projects (\
              id uuid PRIMARY KEY, org_id text NOT NULL, created_by text NOT NULL, \
