@@ -1,5 +1,6 @@
 use super::{StatusCode, UpstreamError, encode_uri_component, registry_bytes, skills_sh_bytes};
 use scarlett_core::domain::js_text::js_units;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::Duration;
 

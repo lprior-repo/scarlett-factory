@@ -27,7 +27,6 @@ mod workflow_management;
 #[cfg(target_os = "linux")]
 #[path = "factory-agent-workspace-reads.rs"]
 mod workspace_reads;
-use super::browser;
 use super::factory_request_gate;
 use super::factory_scarlett_task_tools;
 use super::{ProjectReads, native_json};
@@ -37,7 +36,7 @@ use super::parity::mastra::stored_scope::StoredScope;
 use detail::agent_detail;
 pub(super) use detail::{get_agent, get_agent_plan};
 pub(super) use listing::{list_agents, list_agents_light};
-pub(super) use provider_listing::list_agent_providers;
+pub(super) use provider_listing::{list_agent_providers, provider_listing};
 pub(super) use tool_calls::{
     BuilderResolver, BuilderStore, builder_name, execute_agent_tool, execute_tool, get_agent_tool,
     get_tool, list_tools, listing_name,
@@ -785,169 +784,6 @@ fn snapshot_unavailable(request: &Request) -> Response {
         json!({"error": "Internal server error."}),
         request.headers(),
     )
-}
-
-pub(super) async fn list_agents(
-    Extension(storage): Extension<ProjectReads>,
-    Extension(models): Extension<
-        std::sync::Arc<super::factory_scarlett_api_stored_agents::models::Selections>,
-    >,
-    request: Request,
-) -> Response {
-    if let Some(response) = route_gate_failure(&request) {
-        return response;
-    }
-    let query = normalized_query(&request);
-    let issues = optional_string_schema_issue("partial", query.get("partial"))
-        .into_iter()
-        .collect();
-    if let Some(response) = invalid_query(issues, &request) {
-        return response;
-    }
-    let key = if query.get("partial").and_then(Value::as_str) == Some("true") {
-        "partialAgents"
-    } else {
-        "agents"
-    };
-    let mut agents = rendered_agents(key);
-    let stored = match super::factory_scarlett_api_stored_agents::editor_agents(&storage.pool).await
-    {
-        Ok(agents) => agents,
-        Err(_) => return snapshot_unavailable(&request),
-    };
-    if let Some(agents) = agents.as_object_mut() {
-        for mut agent in stored {
-            let Some(id) = agent.get("id").and_then(Value::as_str).map(str::to_owned) else {
-                continue;
-            };
-            super::factory_scarlett_api_stored_agents::mark_editor_capabilities(&mut agent);
-            agents.entry(id).or_insert(agent);
-        }
-        if key == "agents"
-            && let Some(agent) = agents.get_mut("code-agent")
-        {
-            browser::add_tools(request.extensions(), "code-agent", agent);
-        }
-        if let Err(error) = models.project_all(agents).await {
-            tracing::error!(%error, "agent model selection read failed");
-            return snapshot_unavailable(&request);
-        }
-        let auth = resolve_request_auth(&request).ok();
-        let stored = agents
-            .iter()
-            .filter(|(_, agent)| agent["source"] == "stored")
-            .map(|(id, _)| id.clone())
-            .collect::<Vec<_>>();
-        for id in stored {
-            let Some(agent) = agents.get_mut(&id).map(Value::take) else {
-                continue;
-            };
-            match serialized_read::project(
-                &storage,
-                &id,
-                agent,
-                request.extensions(),
-                request.uri(),
-                auth.as_ref(),
-                super::factory_scarlett_api_stored_resources::requested_project(request.headers()),
-            )
-            .await
-            {
-                Ok(mut agent) => {
-                    if let Some(workflows) = agent["workflows"].as_object_mut() {
-                        workflows
-                            .values_mut()
-                            .filter_map(Value::as_object_mut)
-                            .for_each(|workflow| {
-                                workflow.remove("steps");
-                            });
-                    }
-                    agent["id"] = json!(id);
-                    agents.insert(id, agent);
-                }
-                Err(error) => {
-                    tracing::warn!(%error, agent = %id, "stored agent could not be listed");
-                    agents.remove(&id);
-                }
-            }
-        }
-    }
-    native_json(StatusCode::OK, agents, request.headers())
-}
-pub(super) async fn list_agent_providers(request: Request) -> Response {
-    if let Some(response) = route_gate_failure(&request) {
-        return response;
-    }
-    let Some(providers_response) = provider_listing() else {
-        return snapshot_unavailable(&request);
-    };
-    native_json(StatusCode::OK, providers_response, request.headers())
-}
-
-pub(super) fn provider_listing() -> Option<Value> {
-    let providers = scarlett_core::catalog::providers()?;
-    if matches!(
-        std::env::var("AUTO_BLOCK_EXTERNAL_PROVIDERS").as_deref(),
-        Ok("true" | "1")
-    ) {
-        return Some(json!({"providers": []}));
-    }
-    let providers = providers
-        .iter()
-        .map(|(id, provider)| provider_listing_entry(id, provider))
-        .collect::<Vec<_>>();
-    Some(json!({"providers": providers}))
-}
-
-fn provider_listing_entry(id: &str, provider: &Value) -> Value {
-    let mut entry = serde_json::Map::new();
-    entry.insert("id".to_owned(), json!(id));
-    if let Some(name) = provider.get("name") {
-        entry.insert("name".to_owned(), name.clone());
-    }
-    let name = provider
-        .get("name")
-        .and_then(Value::as_str)
-        .map_or("", |name| name);
-    let label = provider
-        .get("label")
-        .and_then(Value::as_str)
-        .filter(|label| !label.is_empty())
-        .map_or(name, |label| label);
-    entry.insert("label".to_owned(), json!(label));
-    let description = provider
-        .get("description")
-        .and_then(Value::as_str)
-        .filter(|description| !description.is_empty())
-        .map_or("", |description| description);
-    entry.insert("description".to_owned(), json!(description));
-    if let Some(env_var) = provider.get("apiKeyEnvVar") {
-        entry.insert("envVar".to_owned(), env_var.clone());
-    }
-    entry.insert(
-        "connected".to_owned(),
-        json!(provider_env_is_configured(provider.get("apiKeyEnvVar"))),
-    );
-    for field in ["docUrl", "models", "modelReleaseDates"] {
-        if let Some(value) = provider.get(field) {
-            entry.insert(field.to_owned(), value.clone());
-        }
-    }
-    Value::Object(entry)
-}
-
-fn provider_env_is_configured(env_vars: Option<&Value>) -> bool {
-    let Some(env_vars) = env_vars else {
-        return false;
-    };
-    let names = env_vars
-        .as_array()
-        .map_or_else(|| vec![env_vars], |values| values.iter().collect());
-    names.into_iter().all(|name| {
-        name.as_str()
-            .and_then(std::env::var_os)
-            .is_some_and(|value| !value.is_empty())
-    })
 }
 
 pub(super) fn malformed_json(
