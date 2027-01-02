@@ -386,10 +386,12 @@ pub fn chat_completion(
 
 fn reply_content(message: &Value) -> Vec<Value> {
     let mut content = Vec::new();
-    if let Some(text) = message.get("content").and_then(Value::as_str) {
-        if !text.is_empty() {
-            content.push(json!({"type": "text", "text": text}));
-        }
+    if let Some(text) = message
+        .get("content")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+    {
+        content.push(json!({"type": "text", "text": text}));
     }
     for call in message
         .get("tool_calls")
@@ -579,10 +581,12 @@ fn sse_events(provider: &str, model: &str, value: &Value) -> Vec<Result<Value, L
         .cloned()
         .unwrap_or(Value::Null);
     let mut events = Vec::new();
-    if let Some(text) = delta.get("content").and_then(Value::as_str) {
-        if !text.is_empty() {
-            events.push(Ok(json!({"type": "text_delta", "text": text})));
-        }
+    if let Some(text) = delta
+        .get("content")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+    {
+        events.push(Ok(json!({"type": "text_delta", "text": text})));
     }
     if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
         for call in calls {
@@ -704,6 +708,48 @@ mod tests {
         assert_eq!(body["messages"][1]["role"], "tool");
         assert_eq!(body["messages"][1]["tool_call_id"], "call-1");
         assert_eq!(body["messages"][1]["content"], "found");
+    }
+
+    #[test]
+    fn empty_tool_result_still_emits_separate_tool_message() {
+        // Empty text part + tool_result: converted tool message (content "")
+        // is kept AND the tool_result becomes its own separate tool message.
+        let (_, empty) = chat_request(
+            &request(json!({"messages": [
+                {"role": "tool", "tool_call_id": "call-empty", "content": [
+                    {"type": "text", "text": ""},
+                    {"type": "tool_result", "tool_call_id": "call-empty", "content": [{"type": "text", "text": ""}], "is_error": false}
+                ]},
+            ]})),
+            false,
+        )
+        .expect("empty tool result maps");
+        assert_eq!(empty["messages"].as_array().map(Vec::len), Some(2));
+        assert_eq!(empty["messages"][0]["role"], "tool");
+        assert_eq!(empty["messages"][0]["tool_call_id"], "call-empty");
+        assert_eq!(empty["messages"][0]["content"], "");
+        assert_eq!(empty["messages"][1]["role"], "tool");
+        assert_eq!(empty["messages"][1]["tool_call_id"], "call-empty");
+        assert_eq!(empty["messages"][1]["content"], "");
+
+        // Non-empty text + tool_result: same two-message shape, both messages
+        // carry their respective text.
+        let (_, non_empty) = chat_request(
+            &request(json!({"messages": [
+                {"role": "tool", "tool_call_id": "call-1", "content": [
+                    {"type": "text", "text": "prefix"},
+                    {"type": "tool_result", "tool_call_id": "call-1", "content": [{"type": "text", "text": "found"}], "is_error": false}
+                ]},
+            ]})),
+            false,
+        )
+        .expect("non-empty tool result maps");
+        assert_eq!(non_empty["messages"].as_array().map(Vec::len), Some(2));
+        assert_eq!(non_empty["messages"][0]["role"], "tool");
+        assert_eq!(non_empty["messages"][0]["content"], "prefix");
+        assert_eq!(non_empty["messages"][1]["role"], "tool");
+        assert_eq!(non_empty["messages"][1]["tool_call_id"], "call-1");
+        assert_eq!(non_empty["messages"][1]["content"], "found");
     }
 
     #[test]

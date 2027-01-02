@@ -6,8 +6,9 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use rig_core::catalog::ModelSpec;
 use scarlett_core::catalog;
-use scarlett_runtime::agents::model_catalog::{model_context_window, model_output_limit};
+use scarlett_runtime::agents::model_catalog::resolve_rig_model_spec;
 use serde_json::Value;
 
 use super::super::factory_model_reasoning::{ReasoningOption, ReasoningRegistry};
@@ -98,14 +99,29 @@ fn adapter_id(provider: &str) -> String {
     .to_owned()
 }
 
+fn model_limits(
+    qualified: Option<&ModelSpec>,
+    unqualified: Option<&ModelSpec>,
+) -> (Option<u64>, Option<u64>) {
+    let context_window = qualified
+        .and_then(|spec| spec.context_window)
+        .or_else(|| unqualified.and_then(|spec| spec.context_window))
+        .map(u64::from);
+    let max_output = qualified
+        .and_then(ModelSpec::output_limit)
+        .or_else(|| unqualified.and_then(ModelSpec::output_limit))
+        .map(u64::from);
+    (context_window, max_output)
+}
+
 fn model_entry(provider: &str, model: &str, reasoning: Option<&ReasoningRegistry>) -> ModelEntry {
     let qualified = format!("{provider}/{model}");
-    let context_window = model_context_window(&qualified)
-        .or_else(|| model_context_window(model))
-        .map(u64::from);
-    let max_output = model_output_limit(&qualified)
-        .or_else(|| model_output_limit(model))
-        .map(u64::from);
+    let spec = resolve_rig_model_spec(&qualified);
+    let fallback = spec
+        .is_none_or(|spec| spec.context_window.is_none() || spec.output_limit().is_none())
+        .then(|| resolve_rig_model_spec(model))
+        .flatten();
+    let (context_window, max_output) = model_limits(spec, fallback);
     let reasoning_effort = reasoning_effort(&qualified, reasoning);
     ModelEntry {
         id: model.to_owned(),
@@ -166,6 +182,33 @@ pub fn stored_provider_for_catalog(provider: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_limits_fall_back_independently() {
+        let provider = rig_core::providers::registry::ProviderId::catalog("openai")
+            .expect("openai catalog provider");
+        let context_only = ModelSpec::new(provider, "context").with_context_window(100_000);
+        let output_only = ModelSpec::new(provider, "output").with_max_output_tokens(20_000);
+
+        assert_eq!(
+            model_limits(Some(&context_only), Some(&output_only)),
+            (Some(100_000), Some(20_000))
+        );
+        assert_eq!(
+            model_limits(Some(&output_only), Some(&context_only)),
+            (Some(100_000), Some(20_000))
+        );
+        assert_eq!(model_limits(Some(&context_only), None), (Some(100_000), None));
+        assert_eq!(model_limits(Some(&output_only), None), (None, Some(20_000)));
+        assert_eq!(model_limits(None, None), (None, None));
+    }
+
+    #[test]
+    fn model_entry_falls_back_to_unqualified_model_limits() {
+        let entry = model_entry("unknown", "grok-3", None);
+        assert_eq!(entry.context_window, Some(131_072));
+        assert_eq!(entry.max_output, None);
+    }
 
     #[test]
     fn credential_provider_ids_map_back_to_catalog_ids() {
