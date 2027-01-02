@@ -313,6 +313,7 @@ async fn thread_create_waiting_on_deleted_project_is_refused() {
         session_id,
         Some(br#"{"title":"Must not follow deleted project"}"#),
         &headers,
+        None,
     );
     let delete = async {
         tokio::time::timeout(Duration::from_secs(5), async {
@@ -402,6 +403,7 @@ async fn thread_create_persists_metadata_atomically_without_orphans() {
         session_id,
         Some(br#"{"title":"Atomic metadata"}"#),
         &headers,
+        None,
     )
     .await;
     assert_eq!(success.status(), StatusCode::OK, "create thread");
@@ -457,6 +459,7 @@ async fn thread_create_persists_metadata_atomically_without_orphans() {
         session_id,
         Some(br#"{"title":"Must roll back"}"#),
         &headers,
+        None,
     )
     .await;
     let failure_status = failed.status();

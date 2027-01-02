@@ -59,6 +59,15 @@ const SESSION_CREATE_SQL: &str = "SELECT s.org_id, s.user_id, s.visibility \
     JOIN factory_project_source_control_connections c ON c.id = pr.connection_id::uuid \
     WHERE s.session_id = $1 AND c.integration_id = ANY($2) FOR KEY SHARE OF s";
 
+const SESSION_CREATE_SCOPED_SQL: &str = "SELECT s.org_id, s.user_id, s.visibility \
+    FROM source_control_sessions s \
+    JOIN factory_project_repositories pr ON pr.id = s.project_repository_id::uuid \
+    JOIN factory_project_source_control_connections c ON c.id = pr.connection_id::uuid \
+    WHERE s.session_id = $1 AND c.integration_id = ANY($2) \
+        AND s.org_id = $3 \
+        AND COALESCE(s.factory_project_id, c.factory_project_id)::uuid = $4 \
+    FOR KEY SHARE OF s";
+
 const THREAD_SQL: &str = "SELECT \"resourceId\" AS resource_id FROM scarlett_threads WHERE id = $1";
 
 const THREAD_SCOPED_SQL: &str = "SELECT t.\"resourceId\" AS resource_id FROM scarlett_threads t \
@@ -75,6 +84,9 @@ const PROJECT_SQL: &str =
 
 const PROJECT_CREATE_SQL: &str =
     "SELECT id::text FROM factory_projects WHERE id = $1::uuid AND org_id = $2 FOR KEY SHARE";
+const PROJECT_SCOPED_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE id = $3::uuid AND org_id = $1 AND id = $2::uuid)";
+
+const PROJECT_CREATE_SCOPED_SQL: &str = "SELECT id::text FROM factory_projects WHERE id = $1::uuid AND org_id = $2 AND id = $3::uuid FOR KEY SHARE";
 
 pub(super) async fn thread_row(pool: &PgPool, id: &str) -> Result<Option<Thread>, sqlx::Error> {
     let mut connection = pool.acquire().await?;
@@ -353,7 +365,7 @@ async fn guarded_session_resource_with_policy_on(
         return Ok(None);
     }
     if !resource.is_empty()
-        && resource != session_id
+        && (resource != session_id || scope.is_some())
         && !reaches_resource_on_in(connection, &resource, integrations, scope).await?
     {
         return Ok(None);
@@ -431,9 +443,17 @@ async fn reaches_resource_on_in(
     if !is_uuid(resource) {
         return Ok(false);
     }
-    let org_id = scope.map_or(LOCAL, ProjectScope::org_id);
-    sqlx::query_scalar::<_, bool>(PROJECT_SQL)
-        .bind(org_id)
+    let Some(scope) = scope else {
+        let org_id = LOCAL;
+        return sqlx::query_scalar::<_, bool>(PROJECT_SQL)
+            .bind(org_id)
+            .bind(resource)
+            .fetch_one(&mut *connection)
+            .await;
+    };
+    sqlx::query_scalar::<_, bool>(PROJECT_SCOPED_SQL)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
         .bind(resource)
         .fetch_one(&mut *connection)
         .await
@@ -449,21 +469,43 @@ async fn reaches_resource_for_create_on_in(
         return Ok(true);
     }
     if is_uuid(resource) {
-        let org_id = scope.map_or(LOCAL, ProjectScope::org_id);
-        if sqlx::query_scalar::<_, String>(PROJECT_CREATE_SQL)
-            .bind(resource)
-            .bind(org_id)
-            .fetch_optional(&mut *connection)
-            .await?
-            .is_some()
-        {
-            return Ok(true);
-        }
-        let session = sqlx::query_as::<_, Session>(SESSION_CREATE_SQL)
-            .bind(resource)
-            .bind(integrations)
-            .fetch_optional(&mut *connection)
-            .await?;
+        let session = match scope {
+            Some(scope) => {
+                if sqlx::query_scalar::<_, String>(PROJECT_CREATE_SCOPED_SQL)
+                    .bind(resource)
+                    .bind(scope.org_id())
+                    .bind(scope.project_id())
+                    .fetch_optional(&mut *connection)
+                    .await?
+                    .is_some()
+                {
+                    return Ok(true);
+                }
+                sqlx::query_as::<_, Session>(SESSION_CREATE_SCOPED_SQL)
+                    .bind(resource)
+                    .bind(integrations)
+                    .bind(scope.org_id())
+                    .bind(scope.project_id())
+                    .fetch_optional(&mut *connection)
+                    .await?
+            }
+            None => {
+                if sqlx::query_scalar::<_, String>(PROJECT_CREATE_SQL)
+                    .bind(resource)
+                    .bind(LOCAL)
+                    .fetch_optional(&mut *connection)
+                    .await?
+                    .is_some()
+                {
+                    return Ok(true);
+                }
+                sqlx::query_as::<_, Session>(SESSION_CREATE_SQL)
+                    .bind(resource)
+                    .bind(integrations)
+                    .fetch_optional(&mut *connection)
+                    .await?
+            }
+        };
         if let Some(session) = session {
             return Ok(can_view_in(&session, scope));
         }

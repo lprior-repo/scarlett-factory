@@ -1336,6 +1336,10 @@ mod active_runs_response_tests {
 mod state_write_replay_tests {}
 
 #[cfg(test)]
+#[path = "factory-controller-scoped-handler-tests.rs"]
+mod scoped_handler_tests;
+
+#[cfg(test)]
 pub(crate) mod test_support {
     use super::{ProjectReads, Registry};
     use scarlett_runtime::stream::session_sse::{SessionSseSubscription, SseView};
