@@ -44,7 +44,10 @@ pub(in super::super) mod project_scope;
 
 #[path = "factory-scarlett-api-workflows-execution.rs"]
 mod execution;
-use execution::{MountedRun, handle_replay, handle_start, handle_stream, persist_prepared_run};
+use execution::{
+    MountedRun, handle_replay, handle_start, handle_start_async, handle_stream,
+    persist_prepared_run,
+};
 pub(super) use execution::{NATIVE_ORIGIN, StartError, dynamic, persist_scheduled_processor};
 
 #[path = "factory-scarlett-api-workflow-follow.rs"]
@@ -883,7 +886,7 @@ pub(super) async fn handle(
                     Err(response) => return response,
                 };
                 match (request.method(), segments.as_slice()) {
-                    (&Method::POST, [_, route @ ("start" | "stream")]) => {
+                    (&Method::POST, [_, route @ ("start" | "start-async" | "stream")]) => {
                         return dynamic::handle(
                             &storage,
                             &scope,
@@ -929,13 +932,25 @@ pub(super) async fn handle(
                 .await;
             }
             if request.method() == Method::POST
-                && let [_, "start"] = segments.as_slice()
+                && let [_, route @ ("start" | "start-async")] = segments.as_slice()
             {
                 let project = match project_scope::resolve(&storage.pool, headers).await {
                     Ok(project) => project,
                     Err(response) => return response,
                 };
                 let project_id = project.project_id.to_string();
+                if *route == "start-async" {
+                    return handle_start_async(
+                        &storage.pool,
+                        workflow_id,
+                        workflow,
+                        params.run_id.as_deref(),
+                        &project_id,
+                        request,
+                        headers,
+                    )
+                    .await;
+                }
                 return handle_start(
                     &storage.pool,
                     workflow_id,
@@ -1002,7 +1017,8 @@ pub(super) async fn handle(
                 && let [
                     _,
                     route @ ("stream" | "resume" | "observe" | "restart" | "time-travel"
-                    | "time-travel-stream"),
+                    | "time-travel-stream" | "restart-async" | "resume-async"
+                    | "resume-no-wait" | "resume-stream" | "time-travel-async"),
                 ] = segments.as_slice()
             {
                 let run_id = match params.run_id.as_deref() {
@@ -1223,6 +1239,9 @@ pub(super) async fn handle(
     }
 }
 
+#[cfg(test)]
+#[path = "factory-scarlett-api-workflows-async-tests.rs"]
+mod async_tests;
 #[cfg(test)]
 #[path = "factory-scarlett-api-workflows-bulk-restart-tests.rs"]
 mod bulk_restart_tests;

@@ -401,12 +401,21 @@ pub(in crate::units::factory_scarlett_api_workflows) async fn handle(
 ) -> Response {
     let existing = route == "start";
     let streaming = route == "stream";
-    let Some(run_id) = requested.filter(|id| !id.is_empty()) else {
-        return invalid_query(
-            "runId",
-            "Invalid input: expected string, received undefined",
-            headers,
-        );
+    let async_reply = route == "start-async";
+    let generated;
+    let run_id = match requested.filter(|id| !id.is_empty()) {
+        Some(run_id) => run_id,
+        None if async_reply => {
+            generated = uuid::Uuid::new_v4().to_string();
+            &generated
+        }
+        None => {
+            return invalid_query(
+                "runId",
+                "Invalid input: expected string, received undefined",
+                headers,
+            );
+        }
     };
     let project_id = scope.project_key().to_owned();
     let run = MountedRun {
@@ -435,6 +444,7 @@ pub(in crate::units::factory_scarlett_api_workflows) async fn handle(
             false,
             headers,
         ),
+        Ok(result) if async_reply => native_json(StatusCode::OK, result, headers),
         Ok(_) => native_json(
             StatusCode::OK,
             json!({"message":"Workflow run started"}),

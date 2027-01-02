@@ -60,6 +60,36 @@ pub(in super::super) enum StartError {
     Replay(factory_scarlett_api_workflow_resume::ReplayError),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReplyMode {
+    Message,
+    Outcome,
+    RunId,
+    Stream,
+}
+
+#[derive(Clone, Copy)]
+struct ReplayAction {
+    route: &'static str,
+    mode: ReplyMode,
+}
+
+fn replay_action(route: &str) -> Option<ReplayAction> {
+    let (route, mode) = match route {
+        "restart" => ("restart", ReplyMode::Message),
+        "restart-async" => ("restart", ReplyMode::Outcome),
+        "resume" => ("resume", ReplyMode::Message),
+        "resume-async" => ("resume", ReplyMode::Outcome),
+        "resume-no-wait" => ("resume", ReplyMode::RunId),
+        "resume-stream" => ("resume", ReplyMode::Stream),
+        "time-travel" => ("time-travel", ReplyMode::Message),
+        "time-travel-async" => ("time-travel", ReplyMode::Outcome),
+        "time-travel-stream" => ("time-travel", ReplyMode::Stream),
+        _ => return None,
+    };
+    Some(ReplayAction { route, mode })
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct MountedRun<'a> {
     pub(super) pool: &'a PgPool,
@@ -531,6 +561,58 @@ pub(super) async fn handle_stream(
     }
 }
 
+async fn replay_conflict(
+    action: ReplayAction,
+    run: MountedRun<'_>,
+    tx: &mut Transaction<'_, Postgres>,
+    response: Response,
+    headers: &HeaderMap,
+) -> Result<Response, StartError> {
+    if !response.status().is_success() {
+        return Ok(response);
+    }
+    Ok(match action.mode {
+        ReplyMode::Outcome => {
+            let snapshot = checked_detail(tx, run.workflow_id, run.run_id, run.project_id)
+                .await?
+                .snapshot;
+            native_json(StatusCode::OK, snapshot, headers)
+        }
+        ReplyMode::RunId => native_json(StatusCode::OK, json!({"runId":run.run_id}), headers),
+        _ => response,
+    })
+}
+
+fn replay_reply(
+    action: ReplayAction,
+    run: &MountedRun<'_>,
+    start: usize,
+    prepared: factory_scarlett_api_workflow_resume::PreparedReplay,
+    headers: &HeaderMap,
+) -> Response {
+    match action.mode {
+        ReplyMode::Message => prepared.wire,
+        ReplyMode::Outcome => native_json(StatusCode::OK, prepared.outcome, headers),
+        ReplyMode::RunId => native_json(StatusCode::OK, json!({"runId":run.run_id}), headers),
+        ReplyMode::Stream => match action.route {
+            "time-travel" => factory_scarlett_api_workflow_stream::respond_suffix(
+                run.workflow_id,
+                run.run_id,
+                &prepared.outcome,
+                start,
+                headers,
+            ),
+            _ => factory_scarlett_api_workflow_stream::respond_run(
+                run.workflow_id,
+                run.run_id,
+                &prepared.outcome,
+                true,
+                headers,
+            ),
+        },
+    }
+}
+
 async fn replay_execution(
     run: MountedRun<'_>,
     route: &str,
@@ -538,6 +620,8 @@ async fn replay_execution(
     headers: &HeaderMap,
 ) -> Result<Response, StartError> {
     use factory_scarlett_api_workflow_resume::{ReplayError, prepare_replay};
+    let action = replay_action(route).ok_or(StartError::Replay(ReplayError::UnknownRoute))?;
+    let route = action.route;
     let mut tx = begin_execution(run.pool).await?;
     let Some((status, native)) =
         run_admission(&mut *tx, run.workflow_id, run.run_id, run.project_id, false).await?
@@ -549,7 +633,7 @@ async fn replay_execution(
         ));
     };
     if let Some(response) = run_state_conflict(route, Some(&status), headers) {
-        return Ok(response);
+        return Ok(replay_conflict(action, run, &mut tx, response, headers).await?);
     }
     let first = checked_detail(&mut tx, run.workflow_id, run.run_id, run.project_id)
         .await?
@@ -563,7 +647,7 @@ async fn replay_execution(
     }
     prepare_replay(route, run.workflow_id, run.run_id, native, &first, body)
         .map_err(StartError::Replay)?;
-    let prior = matches!(route, "time-travel" | "time-travel-stream").then_some(first);
+    let prior = (route == "time-travel").then_some(first);
     let owner_id = uuid::Uuid::new_v4().to_string();
     let fence = claim_execution(&mut tx, run.workflow_id, run.run_id, &owner_id).await?;
     let Some((status, native)) =
@@ -576,7 +660,7 @@ async fn replay_execution(
         ));
     };
     if let Some(response) = run_state_conflict(route, Some(&status), headers) {
-        return Ok(response);
+        return Ok(replay_conflict(action, run, &mut tx, response, headers).await?);
     }
     let snapshot = checked_detail(&mut tx, run.workflow_id, run.run_id, run.project_id)
         .await?
@@ -606,16 +690,7 @@ async fn replay_execution(
     persist_replay(&mut tx, run, fence, &snapshot, &prepared.outcome, now).await?;
     release_workflow_checkpoint_in_tx(&mut tx, fence).await?;
     tx.commit().await?;
-    if route == "time-travel-stream" {
-        return Ok(factory_scarlett_api_workflow_stream::respond_suffix(
-            run.workflow_id,
-            run.run_id,
-            &prepared.outcome,
-            start,
-            headers,
-        ));
-    }
-    Ok(prepared.wire)
+    Ok(replay_reply(action, &run, start, prepared, headers))
 }
 
 #[cfg(test)]
@@ -745,12 +820,12 @@ pub(super) async fn handle_replay(
         Ok(bytes) => bytes,
         Err(_) => return invalid_body("root", "Invalid input", headers),
     };
-    let body = match route {
-        "time-travel" | "time-travel-stream" => match time_travel_body(&bytes, is_json, headers) {
+    let body = match replay_action(route).map(|action| action.route) {
+        Some("time-travel") => match time_travel_body(&bytes, is_json, headers) {
             Ok(body) => Some(body),
             Err(response) => return response,
         },
-        "resume" | "restart" if !bytes.is_empty() => {
+        Some("resume" | "restart") if !bytes.is_empty() => {
             match serde_json::from_slice::<Value>(&bytes) {
                 Ok(body) if body.is_object() => Some(body),
                 _ => return invalid_body("root", "Invalid input", headers),
@@ -782,6 +857,45 @@ async fn workflow_execution_body(
     }
 }
 
+pub(super) async fn handle_start_async(
+    pool: &PgPool,
+    workflow_id: &str,
+    workflow: &Value,
+    run_id: Option<&str>,
+    project_id: &str,
+    request: Request,
+    headers: &HeaderMap,
+) -> Response {
+    let generated;
+    let run_id = match run_id.filter(|run_id| !run_id.is_empty()) {
+        Some(run_id) => run_id,
+        None => {
+            generated = uuid::Uuid::new_v4().to_string();
+            &generated
+        }
+    };
+    let body = match workflow_execution_body(request, headers, true).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let run = MountedRun {
+        pool,
+        workflow_id,
+        workflow,
+        run_id,
+        project_id: Some(project_id),
+    };
+    if let Err(cause) =
+        persist_prepared_run(run, body.get("resourceId").and_then(Value::as_str)).await
+    {
+        return checkpoint_failure(cause, "Error starting async workflow", headers);
+    }
+    match start_workflow_run(run, &body, Admission::Existing).await {
+        Ok(Some(result)) => native_json(StatusCode::OK, result, headers),
+        Ok(None) => error(StatusCode::NOT_FOUND, "Workflow run not found", headers),
+        Err(cause) => checkpoint_failure(cause, "Error starting async workflow", headers),
+    }
+}
 pub(super) async fn handle_start(
     pool: &PgPool,
     workflow_id: &str,
