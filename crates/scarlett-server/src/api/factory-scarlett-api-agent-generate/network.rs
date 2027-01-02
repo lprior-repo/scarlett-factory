@@ -113,6 +113,19 @@ async fn decide_inner(
         );
     };
     let (parts, body) = request.into_parts();
+    let Some(tenant) = parts
+        .extensions
+        .get::<super::super::ProjectScope>()
+        .map(|scope| {
+            scarlett_runtime::pg::memory_api::MemoryScope::new(scope.org_id(), scope.project_id())
+        })
+    else {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"No suspended run"}),
+            &parts.headers,
+        );
+    };
     let invalid = || {
         native_json(
             StatusCode::BAD_REQUEST,
@@ -180,7 +193,16 @@ async fn decide_inner(
     {
         return invalid();
     }
-    match claim(&storage.pool, &auth.user_id, &agent, &input, approved).await {
+    match claim(
+        &storage.pool,
+        &auth.user_id,
+        &agent,
+        &input,
+        approved,
+        &tenant,
+    )
+    .await
+    {
         Ok(state) => resume(storage, auth, parts, state).await,
         Err(ClaimError::Database(error)) => super::approval::storage_error(error, &parts.headers),
         Err(ClaimError::Conflict) => native_json(
@@ -223,17 +245,6 @@ async fn run(
 ) -> Response {
     let headers = &parts.headers;
     let mut resume_cursor = resume;
-    macro_rules! return_after_recovery {
-        ($response:expr) => {{
-            if let Some(state) = resume_cursor.as_ref()
-                && let Err(error) = restore_claimed_cursor(&storage.pool, state).await
-            {
-                tracing::error!(%error, run_id = %state.run_id, "Could not restore claimed network approval");
-                return memory_error(headers);
-            }
-            return $response;
-        }};
-    }
     let Some(scope) = parts
         .extensions
         .get::<super::super::ProjectScope>()
@@ -242,12 +253,23 @@ async fn run(
             scarlett_runtime::pg::memory_api::MemoryScope::new(scope.org_id(), scope.project_id())
         })
     else {
-        return_after_recovery!(native_json(
+        return native_json(
             StatusCode::NOT_FOUND,
             json!({"error":"Session not found"}),
-            headers
-        ));
+            headers,
+        );
     };
+    macro_rules! return_after_recovery {
+        ($response:expr) => {{
+            if let Some(state) = resume_cursor.as_ref()
+                && let Err(error) = restore_claimed_cursor(&storage.pool, state, &scope).await
+            {
+                tracing::error!(%error, run_id = %state.run_id, "Could not restore claimed network approval");
+                return memory_error(headers);
+            }
+            return $response;
+        }};
+    }
     if input.get("memory").is_some()
         && input["memory"]["resource"]
             .as_str()
@@ -485,7 +507,7 @@ async fn run(
         &run_id,
         &auth.user_id,
         Some((resource.as_str(), thread.as_str())),
-        Some(&scope),
+        &scope,
         headers,
     )
     .await;
@@ -563,7 +585,8 @@ async fn run(
         .await
     {
         if let Some(state) = resume_cursor.as_ref()
-            && let Err(recovery_error) = restore_claimed_cursor(&network.storage.pool, state).await
+            && let Err(recovery_error) =
+                restore_claimed_cursor(&network.storage.pool, state, &network.scope).await
         {
             tracing::error!(%recovery_error, "Could not restore network approval after memory failure");
             return memory_error(&network.parts.headers);
@@ -670,6 +693,7 @@ async fn run(
 async fn restore_claimed_cursor(
     pool: &sqlx::PgPool,
     state: &super::approval::Cursor,
+    tenant: &scarlett_runtime::pg::memory_api::MemoryScope,
 ) -> Result<(), sqlx::Error> {
     let Some(claim) = state.claim.as_deref() else {
         return Ok(());
@@ -700,6 +724,8 @@ async fn restore_claimed_cursor(
     }
     snapshot["status"] = Value::String("suspended".into());
     snapshot["claim"] = Value::Null;
+    snapshot["orgId"] = json!(tenant.org_id());
+    snapshot["projectId"] = json!(tenant.project_id().to_string());
     let snapshot_object = snapshot
         .as_object_mut()
         .ok_or_else(|| sqlx::Error::Protocol("Claimed network approval is not an object".into()))?;
@@ -716,12 +742,15 @@ async fn restore_claimed_cursor(
     let changed = sqlx::query(
         r#"UPDATE public.scarlett_workflow_snapshot SET snapshot=$4,"updatedAt"=now(),"updatedAtZ"=now()
            WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'claim'=$3
-             AND snapshot->>'status'='resuming' AND NOT snapshot ? 'executionStarted'"#,
+             AND snapshot->>'status'='resuming' AND NOT snapshot ? 'executionStarted'
+             AND snapshot->>'orgId'=$5 AND snapshot->>'projectId'=$6"#,
     )
     .bind(super::approval::WORKFLOW)
     .bind(&state.run_id)
     .bind(claim)
     .bind(sqlx::types::Json(snapshot))
+    .bind(tenant.org_id())
+    .bind(tenant.project_id().to_string())
     .execute(&mut *tx)
     .await?;
     if changed.rows_affected() != 1 {
@@ -733,8 +762,10 @@ async fn restore_claimed_cursor(
         r#"UPDATE public.scarlett_workflow_snapshot SET snapshot=jsonb_set(jsonb_set(snapshot,'{status}','"suspended"'::jsonb),'{epoch}',to_jsonb(COALESCE((snapshot->>'epoch')::int,0)+1)),"updatedAt"=now(),"updatedAtZ"=now()
            WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3
              AND snapshot->>'agentId'=$4 AND snapshot->>'status' IN ('running','suspended','aborted')
+             AND snapshot->>'orgId'=$6 AND snapshot->>'projectId'=$7
              AND NOT EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot AS approval
                WHERE approval.workflow_name=$5 AND approval.run_id=$1
+                 AND approval.snapshot->>'orgId'=$6 AND approval.snapshot->>'projectId'=$7
                  AND approval.snapshot->>'status'='resuming'
                  AND approval.snapshot ? 'executionStarted')"#,
     )
@@ -743,6 +774,8 @@ async fn restore_claimed_cursor(
     .bind(&state.owner)
     .bind(&state.agent_id)
     .bind(super::approval::WORKFLOW)
+    .bind(tenant.org_id())
+    .bind(tenant.project_id().to_string())
     .execute(&mut *tx)
     .await?;
     if journal_changed.rows_affected() != 1 {
@@ -752,21 +785,25 @@ async fn restore_claimed_cursor(
     }
     if let Err(error) = tx.commit().await {
         let cursor_status = sqlx::query_scalar::<_, String>(
-            "SELECT snapshot->>'status' FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 AND snapshot->>'agentId'=$4",
+            "SELECT snapshot->>'status' FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 AND snapshot->>'agentId'=$4 AND snapshot->>'orgId'=$5 AND snapshot->>'projectId'=$6",
         )
         .bind(super::approval::WORKFLOW)
         .bind(&state.run_id)
         .bind(&state.owner)
         .bind(&state.agent_id)
+        .bind(tenant.org_id())
+        .bind(tenant.project_id().to_string())
         .fetch_optional(pool)
         .await?;
         let journal_status = sqlx::query_scalar::<_, String>(
-            "SELECT snapshot->>'status' FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 AND snapshot->>'agentId'=$4",
+            "SELECT snapshot->>'status' FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 AND snapshot->>'agentId'=$4 AND snapshot->>'orgId'=$5 AND snapshot->>'projectId'=$6",
         )
         .bind("native-agent-stream")
         .bind(&state.run_id)
         .bind(&state.owner)
         .bind(&state.agent_id)
+        .bind(tenant.org_id())
+        .bind(tenant.project_id().to_string())
         .fetch_optional(pool)
         .await?;
         if cursor_status.as_deref() != Some("suspended")
@@ -807,6 +844,7 @@ async fn persist_frame(
                     .execution_claim
                     .as_deref()
                     .or(network.approval_claim.as_deref()),
+                &network.scope,
             )
             .await?;
     }
@@ -833,16 +871,18 @@ async fn persist_frame(
         && (status != "suspended" || truncated)
         && !network.execution_unresolved
     {
-        super::approval::release(&mut *tx, &network.run_id, claim).await?;
+        super::approval::release(&mut *tx, &network.run_id, claim, &network.scope).await?;
     }
     if let Err(error) = tx.commit().await {
         let committed = sqlx::query_as::<_, (String, i32)>(
-            "SELECT snapshot->>'status', (snapshot->>'count')::int FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 AND snapshot->>'agentId'=$4",
+            "SELECT snapshot->>'status', (snapshot->>'count')::int FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 AND snapshot->>'agentId'=$4 AND snapshot->>'orgId'=$5 AND snapshot->>'projectId'=$6",
         )
         .bind("native-agent-stream")
         .bind(&network.run_id)
         .bind(&network.auth.user_id)
         .bind(&network.agent_id)
+        .bind(network.scope.org_id())
+        .bind(network.scope.project_id().to_string())
         .fetch_optional(&network.storage.pool)
         .await?;
         let journal_committed = committed.as_ref().is_some_and(|(saved_status, count)| {
@@ -855,21 +895,25 @@ async fn persist_frame(
                 .or(network.approval_claim.as_deref())
         {
             sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'claim'=$3 AND snapshot->>'executionStarted'='true' AND snapshot->>'status'='resuming')",
+                "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'claim'=$3 AND snapshot->>'executionStarted'='true' AND snapshot->>'status'='resuming' AND snapshot->>'orgId'=$4 AND snapshot->>'projectId'=$5)",
             )
             .bind(super::approval::WORKFLOW)
             .bind(&network.run_id)
             .bind(claim)
+            .bind(network.scope.org_id())
+            .bind(network.scope.project_id().to_string())
             .fetch_one(&network.storage.pool)
             .await?
         } else if status == "suspended" && !truncated {
             sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 AND snapshot->>'agentId'=$4 AND snapshot->>'status'='suspended' AND snapshot->'network' IS NOT NULL)",
+                "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 AND snapshot->>'agentId'=$4 AND snapshot->>'status'='suspended' AND snapshot->'network' IS NOT NULL AND snapshot->>'orgId'=$5 AND snapshot->>'projectId'=$6)",
             )
             .bind(super::approval::WORKFLOW)
             .bind(&network.run_id)
             .bind(&network.auth.user_id)
             .bind(&network.agent_id)
+            .bind(network.scope.org_id())
+            .bind(network.scope.project_id().to_string())
             .fetch_one(&network.storage.pool)
                 .await?
         } else if status != "running"
@@ -879,11 +923,13 @@ async fn persist_frame(
                 .or(network.approval_claim.as_deref())
         {
             !sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'claim'=$3 AND snapshot->>'status'='resuming')",
+                "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'claim'=$3 AND snapshot->>'status'='resuming' AND snapshot->>'orgId'=$4 AND snapshot->>'projectId'=$5)",
             )
             .bind(super::approval::WORKFLOW)
             .bind(&network.run_id)
             .bind(claim)
+            .bind(network.scope.org_id())
+            .bind(network.scope.project_id().to_string())
             .fetch_one(&network.storage.pool)
             .await?
         } else {
@@ -1114,9 +1160,14 @@ impl Network {
             && let Some(claim) = self.approval_claim.as_deref()
         {
             self.execution_claim = Some(
-                super::approval::mark_execution_started(&self.storage.pool, &self.run_id, claim)
-                    .await
-                    .map_err(|error| failure(error.to_string()))?,
+                super::approval::mark_execution_started(
+                    &self.storage.pool,
+                    &self.run_id,
+                    claim,
+                    &self.scope,
+                )
+                .await
+                .map_err(|error| failure(error.to_string()))?,
             );
         }
         self.execution_unresolved = self.execution_claim.is_some() && call_id.is_some();
@@ -1136,6 +1187,7 @@ impl Network {
                 call_id,
                 primitive["id"].as_str().unwrap_or_default(),
                 &saved,
+                &self.scope,
             )
             .await
             .map_err(|_| failure(super::approval::RESUME_UNCERTAIN))?;

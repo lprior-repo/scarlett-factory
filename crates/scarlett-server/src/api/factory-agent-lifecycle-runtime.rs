@@ -20,6 +20,7 @@ const IDLE_LIMIT: Duration = Duration::from_secs(300);
 
 pub(crate) struct Journal {
     pool: PgPool,
+    tenant: MemoryScope,
     run_id: String,
     owner: String,
     agent_id: String,
@@ -40,7 +41,7 @@ pub(super) struct Claim<'a> {
     pub(super) run_id: &'a str,
     pub(super) owner: &'a str,
     pub(super) scope: Option<(&'a str, &'a str)>,
-    pub(super) tenant: Option<&'a MemoryScope>,
+    pub(super) tenant: &'a MemoryScope,
     pub(super) headers: &'a HeaderMap,
     pub(super) journal: Option<Journal>,
 }
@@ -116,7 +117,7 @@ impl Journal {
         run_id: &str,
         owner: &str,
         scope: Option<(&str, &str)>,
-        tenant: Option<&MemoryScope>,
+        tenant: &MemoryScope,
         headers: &HeaderMap,
     ) -> Result<Self, Response> {
         let (resource, thread) = scope.unzip();
@@ -127,8 +128,10 @@ impl Journal {
                 AND (snapshot->>'count')::int BETWEEN 0 AND 65536
                 AND COALESCE((snapshot->>'bytes')::bigint,0) BETWEEN 0 AND 16777216
                 AND "resourceId" IS NOT DISTINCT FROM $5 AND snapshot->>'threadId' IS NOT DISTINCT FROM $6
+                AND snapshot->>'orgId'=$7 AND snapshot->>'projectId'=$8
                 RETURNING (snapshot->>'count')::int, (snapshot->>'bytes')::bigint, COALESCE(snapshot->>'replayTruncated'='true',false), (snapshot->>'epoch')::int"#)
-                .bind(WORKFLOW).bind(run_id).bind(owner).bind(agent_id).bind(resource).bind(thread).fetch_optional(pool).await;
+                .bind(WORKFLOW).bind(run_id).bind(owner).bind(agent_id).bind(resource).bind(thread)
+                .bind(tenant.org_id()).bind(tenant.project_id().to_string()).fetch_optional(pool).await;
             return match row {
                 Ok(Some((index, bytes, truncated, epoch)))
                     if (0..=MAX_EVENTS).contains(&index)
@@ -136,6 +139,7 @@ impl Journal {
                 {
                     Ok(Self {
                         pool: pool.clone(),
+                        tenant: tenant.clone(),
                         run_id: run_id.to_owned(),
                         owner: owner.to_owned(),
                         agent_id: agent_id.to_owned(),
@@ -152,8 +156,8 @@ impl Journal {
                     headers,
                 )),
                 Ok(None) => Err(native_json(
-                    StatusCode::CONFLICT,
-                    json!({"error":"Stream is not suspended"}),
+                    StatusCode::NOT_FOUND,
+                    json!({"error":"Run not found"}),
                     headers,
                 )),
                 Err(error) => {
@@ -166,11 +170,7 @@ impl Journal {
                 }
             };
         }
-        let mut snapshot = json!({"agentId":agent_id,"owner":owner,"status":"running","threadId":thread,"resourceId":resource,"count":0});
-        if let Some(tenant) = tenant {
-            snapshot["orgId"] = Value::String(tenant.org_id().to_owned());
-            snapshot["projectId"] = Value::String(tenant.project_id().to_string());
-        }
+        let snapshot = json!({"agentId":agent_id,"owner":owner,"status":"running","threadId":thread,"resourceId":resource,"count":0,"orgId":tenant.org_id(),"projectId":tenant.project_id().to_string()});
         let result = sqlx::query(
             r#"INSERT INTO public.scarlett_workflow_snapshot
             (workflow_name,run_id,"resourceId",snapshot,"createdAt","updatedAt")
@@ -185,6 +185,7 @@ impl Journal {
         match result {
             Ok(result) if result.rows_affected() == 1 => Ok(Self {
                 pool: pool.clone(),
+                tenant: tenant.clone(),
                 run_id: run_id.to_owned(),
                 owner: owner.to_owned(),
                 agent_id: agent_id.to_owned(),
@@ -194,7 +195,9 @@ impl Journal {
                 closed: false,
                 truncated: false,
             }),
-            Ok(_) => Err(already_exists(headers)),
+            Ok(_) => Err(Self::refuse_used(pool, run_id, tenant, headers)
+                .await
+                .unwrap_or_else(|| already_exists(headers))),
             Err(error) => {
                 tracing::error!(%error,"Could not start agent stream journal");
                 Err(native_json(
@@ -211,19 +214,24 @@ impl Journal {
     pub(super) async fn refuse_used(
         pool: &PgPool,
         run_id: &str,
+        tenant: &MemoryScope,
         headers: &HeaderMap,
     ) -> Option<Response> {
-        let used = sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot \
-             WHERE workflow_name=$1 AND run_id=$2)",
+        let project = tenant.project_id().to_string();
+        let used = sqlx::query_as::<_, (Option<String>, Option<String>)>(
+            "SELECT (snapshot::jsonb)->>'orgId', (snapshot::jsonb)->>'projectId' \
+             FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2",
         )
         .bind(WORKFLOW)
         .bind(run_id)
-        .fetch_one(pool)
+        .fetch_optional(pool)
         .await;
         match used {
-            Ok(false) => None,
-            Ok(true) => Some(already_exists(headers)),
+            Ok(None) => None,
+            Ok(Some((Some(org), Some(saved)))) if org == tenant.org_id() && saved == project => {
+                Some(already_exists(headers))
+            }
+            Ok(Some(_)) => Some(foreign_run_id(headers)),
             Err(error) => {
                 tracing::error!(%error, "Could not check the agent run id");
                 Some(native_json(
@@ -242,12 +250,15 @@ impl Journal {
             "DELETE FROM public.scarlett_workflow_snapshot \
              WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 \
                AND snapshot->>'agentId'=$4 AND snapshot->>'status'='running' \
-               AND (snapshot->>'count')::int=0",
+               AND (snapshot->>'count')::int=0
+               AND snapshot->>'orgId'=$5 AND snapshot->>'projectId'=$6",
         )
         .bind(WORKFLOW)
         .bind(&self.run_id)
         .bind(&self.owner)
         .bind(&self.agent_id)
+        .bind(self.tenant.org_id())
+        .bind(self.tenant.project_id().to_string())
         .execute(&self.pool)
         .await;
         match released {
@@ -429,7 +440,8 @@ impl Journal {
                 "updatedAt"=now(),"updatedAtZ"=now()
             WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$4 AND snapshot->>'agentId'=$5
               AND snapshot->>'status'='running' AND (snapshot->>'count')::int=$3
-              AND COALESCE((snapshot->>'epoch')::int,0)=$11 RETURNING run_id
+              AND COALESCE((snapshot->>'epoch')::int,0)=$11
+              AND snapshot->>'orgId'=$12 AND snapshot->>'projectId'=$13 RETURNING run_id
         ), appended AS (
             INSERT INTO public.scarlett_workflow_run_entries (workflow_name,run_id,seq,kind,payload)
             SELECT $1,advanced.run_id,$3 + part.ord::int - 1,'agent-event',part.event
@@ -446,6 +458,8 @@ impl Journal {
             .bind(plan.next_bytes as i64)
             .bind(plan.truncated)
             .bind(self.epoch)
+            .bind(self.tenant.org_id())
+            .bind(self.tenant.project_id().to_string())
             .fetch_optional(&mut **tx)
             .await?;
         if inserted.is_none() {
@@ -508,6 +522,14 @@ impl Journal {
     }
 }
 
+fn foreign_run_id(headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::CONFLICT,
+        json!({"error":"Run id can't be used"}),
+        headers,
+    )
+}
+
 fn already_exists(headers: &HeaderMap) -> Response {
     native_json(
         StatusCode::CONFLICT,
@@ -518,6 +540,7 @@ fn already_exists(headers: &HeaderMap) -> Response {
 
 async fn close_run(
     pool: &PgPool,
+    tenant: &MemoryScope,
     run_id: &str,
     owner: &str,
     agent_id: &str,
@@ -526,8 +549,10 @@ async fn close_run(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(r#"UPDATE public.scarlett_workflow_snapshot SET snapshot=jsonb_set(snapshot,'{status}',to_jsonb($5::text)),
         "updatedAt"=now(),"updatedAtZ"=now() WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 AND snapshot->>'agentId'=$4 AND snapshot->>'status'='running'
-        AND COALESCE((snapshot->>'epoch')::int,0)=$6"#)
-        .bind(WORKFLOW).bind(run_id).bind(owner).bind(agent_id).bind(status).bind(epoch).execute(pool).await?;
+        AND COALESCE((snapshot->>'epoch')::int,0)=$6
+        AND snapshot->>'orgId'=$7 AND snapshot->>'projectId'=$8"#)
+        .bind(WORKFLOW).bind(run_id).bind(owner).bind(agent_id).bind(status).bind(epoch)
+        .bind(tenant.org_id()).bind(tenant.project_id().to_string()).execute(pool).await?;
     Ok(())
 }
 
@@ -537,6 +562,7 @@ impl Drop for Journal {
             return;
         }
         let pool = self.pool.clone();
+        let tenant = self.tenant.clone();
         let run_id = std::mem::take(&mut self.run_id);
         let owner = self.owner.clone();
         let agent_id = self.agent_id.clone();
@@ -544,7 +570,7 @@ impl Drop for Journal {
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             runtime.spawn(async move {
                 if let Err(error) =
-                    close_run(&pool, &run_id, &owner, &agent_id, epoch, "aborted").await
+                    close_run(&pool, &tenant, &run_id, &owner, &agent_id, epoch, "aborted").await
                 {
                     tracing::warn!(%error,"Could not close dropped stream journal");
                 }
@@ -564,13 +590,16 @@ pub(super) async fn status(
     agent_id: &str,
     run_id: &str,
     owner: &str,
+    tenant: &MemoryScope,
 ) -> Result<Option<bool>, sqlx::Error> {
-    sqlx::query_scalar("SELECT (snapshot::jsonb)->>'status' = 'running' FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2 AND (snapshot::jsonb)->>'agentId'=$3 AND (snapshot::jsonb)->>'owner'=$4")
-        .bind(WORKFLOW).bind(run_id).bind(agent_id).bind(owner).fetch_optional(pool).await
+    sqlx::query_scalar("SELECT (snapshot::jsonb)->>'status' = 'running' FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2 AND (snapshot::jsonb)->>'agentId'=$3 AND (snapshot::jsonb)->>'owner'=$4 AND (snapshot::jsonb)->>'orgId'=$5 AND (snapshot::jsonb)->>'projectId'=$6")
+        .bind(WORKFLOW).bind(run_id).bind(agent_id).bind(owner)
+        .bind(tenant.org_id()).bind(tenant.project_id().to_string()).fetch_optional(pool).await
 }
 
 struct Cursor {
     pool: PgPool,
+    tenant: MemoryScope,
     run_id: String,
     owner: String,
     agent_id: String,
@@ -595,13 +624,20 @@ impl Cursor {
                     FROM public.scarlett_workflow_run_entries
                     WHERE workflow_name=$1 AND run_id=$2 AND kind='agent-event'
                       AND payload->>'index' IS NOT NULL AND (payload->>'index')::float8 >= $5::float8
+                      AND EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot parent
+                        WHERE parent.workflow_name=$1 AND parent.run_id=$2
+                          AND parent.snapshot->>'orgId'=$7 AND parent.snapshot->>'projectId'=$8)
                     UNION ALL
                     SELECT seq,payload,1,NULL::float8,seq FROM public.scarlett_workflow_run_entries
                     WHERE workflow_name=$1 AND run_id=$2 AND kind='agent-event'
                       AND payload->>'index' IS NULL AND ($6::int IS NULL OR seq > $6::int)
+                      AND EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot parent
+                        WHERE parent.workflow_name=$1 AND parent.run_id=$2
+                          AND parent.snapshot->>'orgId'=$7 AND parent.snapshot->>'projectId'=$8)
                     ORDER BY ordering,position,unnumbered_position LIMIT 64) page),'[]'::jsonb)
                 FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2
-                    AND (snapshot::jsonb)->>'owner'=$3 AND (snapshot::jsonb)->>'agentId'=$4"#,
+                    AND (snapshot::jsonb)->>'owner'=$3 AND (snapshot::jsonb)->>'agentId'=$4
+                    AND (snapshot::jsonb)->>'orgId'=$7 AND (snapshot::jsonb)->>'projectId'=$8"#,
             )
             .bind(WORKFLOW)
             .bind(&self.run_id)
@@ -609,6 +645,8 @@ impl Cursor {
             .bind(&self.agent_id)
             .bind(self.offset)
             .bind(self.unnumbered_seq)
+            .bind(self.tenant.org_id())
+            .bind(self.tenant.project_id().to_string())
             .fetch_optional(&self.pool)
             .await?;
             let Some((status, count, truncated, events)) = row else {
@@ -662,6 +700,7 @@ impl Cursor {
 
 pub(super) fn observe(
     pool: &PgPool,
+    tenant: &MemoryScope,
     run_id: String,
     owner: &str,
     agent_id: &str,
@@ -670,6 +709,7 @@ pub(super) fn observe(
 ) -> Response {
     let cursor = Cursor {
         pool: pool.clone(),
+        tenant: tenant.clone(),
         run_id,
         owner: owner.to_owned(),
         agent_id: agent_id.to_owned(),
