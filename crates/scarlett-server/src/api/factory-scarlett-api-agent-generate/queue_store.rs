@@ -108,9 +108,9 @@ pub(crate) async fn journal_present(
         r#"SELECT count(*)::bigint, bool_and(settled) FROM (
              SELECT COALESCE(snapshot->>'status'='success',false) AS settled
              FROM public.scarlett_workflow_snapshot
-             WHERE run_id=$1 AND (
-               (workflow_name='native-agent-stream'
-                AND snapshot->>'orgId'=$2 AND snapshot->>'projectId'=$3)
+             WHERE run_id=$1
+               AND snapshot->>'orgId'=$2 AND snapshot->>'projectId'=$3 AND (
+               workflow_name='native-agent-stream'
                OR (workflow_name='native-agent-generate-approval'
                 AND snapshot->>'owner'=$4 AND "resourceId"=$5)
              )

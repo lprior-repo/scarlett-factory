@@ -748,6 +748,8 @@ async fn mounted_queue_recovery_rotates_run_id_with_a_suspended_approval() -> Te
         "owner":ORG,
         "agentId":"code-agent",
         "runId":durable_run,
+        "orgId":ORG,
+        "projectId":PROJECT.to_string(),
         "status":"suspended"
     }))
     .execute(&fixture.pool)
