@@ -149,7 +149,7 @@ pub(crate) async fn open(
     sqlx::query_as(
         "SELECT e.run_id, e.execution, e.firing, e.attempt, e.claim_no,
                 e.org_id, e.project_id, e.repository_id, e.remote, e.target, e.revision,
-                COALESCE(e.parent, ''), COALESCE(e.objects, ''::bytea)
+                COALESCE(e.parent, '') AS parent, COALESCE(e.objects, ''::bytea) AS objects
          FROM flow.step s
          JOIN flow.run r USING (run_id, execution, shard)
          JOIN flow.effect_receipt e USING (run_id, execution, firing, attempt, claim_no)

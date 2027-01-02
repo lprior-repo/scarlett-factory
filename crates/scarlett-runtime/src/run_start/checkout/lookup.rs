@@ -62,7 +62,8 @@ async fn probe(remote: &Remote, effect: &Effect) -> Result<String, ()> {
 
 fn target_oid(refs: &str, target: &str) -> Result<Option<String>, ()> {
     let mut observed = None;
-    for (oid, name) in refs.lines().filter_map(|line| line.split_once('\t')) {
+    for line in refs.lines().filter(|line| !line.is_empty()) {
+        let (oid, name) = line.split_once('\t').ok_or(())?;
         if name == target {
             super::validate_revision(oid).map_err(|_| ())?;
             if observed.replace(oid.to_owned()).is_some() {

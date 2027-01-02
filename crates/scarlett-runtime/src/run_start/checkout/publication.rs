@@ -505,62 +505,100 @@ where
     F: FnMut() -> Fut,
     Fut: Future<Output = bool>,
 {
-    use tokio::io::AsyncWriteExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     command.process_group(0);
     let mut child = command
         .spawn()
         .map_err(|error| PublishError::GitStart(error.to_string()))?;
     let mut group = ProcessGroupGuard::new(&child);
-    let result = tokio::time::timeout(PACK_LIMIT, async {
+    let deadline = tokio::time::sleep(PACK_LIMIT);
+    tokio::pin!(deadline);
+    macro_rules! stop {
+        ($error:expr) => {{
+            group.stop();
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            return Err($error);
+        }};
+    }
+    {
         let mut stdin = child
             .stdin
             .take()
             .ok_or_else(|| PublishError::GitStart("stdin".into()))?;
-        stdin
-            .write_all(input)
-            .await
-            .map_err(|_| PublishError::PushFailed)?;
-        drop(stdin);
-        let mut bytes = Vec::new();
-        if limit > 0 {
-            let stdout = child.stdout.take().ok_or(PublishError::PushFailed)?;
-            let mut limited = stdout.take((limit + 1) as u64);
-            limited
-                .read_to_end(&mut bytes)
-                .await
-                .map_err(|_| PublishError::PushFailed)?;
-            if bytes.len() > limit {
-                return Err(PublishError::OutputLimitExceeded);
+        let mut write = Box::pin(stdin.write_all(input));
+        loop {
+            tokio::select! {
+                result = &mut write => {
+                    result.map_err(|_| PublishError::PushFailed)?;
+                    break;
+                }
+                _ = tokio::time::sleep(Duration::from_millis(100)) => {
+                    if !active().await {
+                        stop!(PublishError::Interrupted);
+                    }
+                }
+                _ = &mut deadline => {
+                    stop!(PublishError::Interrupted);
+                }
             }
-        }
-        let status = child.wait().await.map_err(|_| PublishError::PushFailed)?;
-        Ok::<_, PublishError>((status, bytes))
-    })
-    .await;
-    match result {
-        Ok(Ok((status, bytes))) => {
-            group.disarm();
-            if !active().await {
-                return Err(PublishError::Interrupted);
-            }
-            if !status.success() {
-                return Err(PublishError::PushFailed);
-            }
-            Ok(bytes)
-        }
-        Ok(Err(error)) => {
-            group.stop();
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-            Err(error)
-        }
-        Err(_) => {
-            group.stop();
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-            Err(PublishError::Interrupted)
         }
     }
+    let mut bytes = Vec::new();
+    if limit > 0 {
+        let stdout = child.stdout.take().ok_or(PublishError::PushFailed)?;
+        let mut limited = stdout.take((limit + 1) as u64);
+        let mut read = Box::pin(limited.read_to_end(&mut bytes));
+        loop {
+            tokio::select! {
+                result = &mut read => {
+                    result.map_err(|_| PublishError::PushFailed)?;
+                    break;
+                }
+                _ = tokio::time::sleep(Duration::from_millis(100)) => {
+                    if !active().await {
+                        stop!(PublishError::Interrupted);
+                    }
+                }
+                _ = &mut deadline => {
+                    stop!(PublishError::Interrupted);
+                }
+            }
+        }
+        if bytes.len() > limit {
+            stop!(PublishError::OutputLimitExceeded);
+        }
+    }
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => {
+                group.disarm();
+                break;
+            }
+            Ok(Some(_)) => {
+                group.stop();
+                return Err(PublishError::PushFailed);
+            }
+            Ok(None) => {}
+            Err(_) => {
+                group.stop();
+                return Err(PublishError::PushFailed);
+            }
+        }
+        if !active().await {
+            stop!(PublishError::Interrupted);
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+            _ = &mut deadline => {
+                stop!(PublishError::Interrupted);
+            }
+        }
+    }
+    if !active().await {
+        return Err(PublishError::Interrupted);
+    }
+    Ok(bytes)
 }
 
 pub(super) async fn run_bounded<F, Fut>(

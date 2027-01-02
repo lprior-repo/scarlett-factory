@@ -50,6 +50,7 @@ struct Remote {
     root: PathBuf,
     kill: Kill,
     held: AtomicBool,
+    dropped: AtomicBool,
     release: AtomicBool,
     offline: AtomicBool,
     stop: AtomicBool,
@@ -64,6 +65,7 @@ impl Remote {
             root: root.to_owned(),
             kill,
             held: AtomicBool::new(false),
+            dropped: AtomicBool::new(false),
             release: AtomicBool::new(false),
             offline: AtomicBool::new(false),
             stop: AtomicBool::new(false),
@@ -124,7 +126,10 @@ impl Remote {
             return Ok(());
         }
         let push = method == "POST" && path.ends_with("/git-receive-pack");
-        if push && self.kill == Kill::BeforeCommit {
+        if push
+            && self.kill == Kill::BeforeCommit
+            && !self.dropped.swap(true, Ordering::SeqCst)
+        {
             self.hold();
             return Ok(());
         }
@@ -584,16 +589,16 @@ async fn published_once(kill: Kill) -> TestResult {
 
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL"]
-async fn killed_before_the_external_commit_stays_uncertain_without_a_publish() -> TestResult {
+async fn killed_before_the_external_commit_finishes_the_sealed_push() -> TestResult {
     for route in [Route::Restart, Route::Sweep] {
         let (fixture, verdict) = killed(Kill::BeforeCommit, route).await?;
         let report = fixture.report().await?;
-        assert_eq!(report["status"], "failed", "{report}");
-        assert_eq!(report["outcomes"][0]["class"], "uncertain");
-        assert_eq!(fixture.published()?, None);
-        assert_eq!(fixture.remote.pushes.load(Ordering::SeqCst), 0);
+        assert_eq!(report["status"], "success", "{report}");
+        let commit = fixture.published()?.ok_or("nothing was published")?;
+        assert_eq!(report["outcomes"][0]["output"]["commit"], json!(commit));
+        assert_eq!(fixture.remote.pushes.load(Ordering::SeqCst), 1);
         if route == Route::Restart {
-            assert!(verdict.starts_with("Interrupted"), "{verdict}");
+            assert!(verdict.starts_with("Recovered"), "{verdict}");
         }
     }
     Ok(())
@@ -626,14 +631,20 @@ impl Fixture {
         Ok(claim.key)
     }
 
-    fn effect(&self, revision: &str) -> Effect {
-        Effect {
-            org_id: "org".into(),
-            project_id: "project".into(),
-            repository_id: Some("repo".into()),
-            remote: self.remote.url(),
-            target: TARGET.into(),
-            revision: revision.into(),
+    fn effect(&self, revision: &str) -> SealedPublication {
+        SealedPublication {
+            effect: Effect {
+                org_id: "org".into(),
+                project_id: "project".into(),
+                repository_id: Some("repo".into()),
+                remote: self.remote.url(),
+                target: TARGET.into(),
+                revision: revision.into(),
+            },
+            tree: "b".repeat(40),
+            parent: "c".repeat(40),
+            protected_effect_id: None,
+            objects: vec![0; 8],
         }
     }
 
