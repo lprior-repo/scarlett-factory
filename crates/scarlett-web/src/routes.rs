@@ -8,6 +8,7 @@ use crate::parity::s14::prompts::{CreatePrompt, EditPrompt, Prompts, PromptsWith
 use crate::parity::{RunSandbox, RunTerminal, RunTerminalFull, RunWorkspace, RunWorkspaces};
 use crate::shell::AppShell;
 use crate::workflow_runs::{
+    FactoryWorkflowDefinition, FactoryWorkflowRun, FactoryWorkflowRuns, FactoryWorkflows,
     WorkflowDefinition, WorkflowRun, WorkflowRuns, WorkflowSegment, Workflows,
 };
 
@@ -574,6 +575,27 @@ pub(crate) enum Route {
     },
     #[route("/workflows/:workflow_id/runs/:run_id")]
     WorkflowRun {
+        workflow_id: WorkflowSegment,
+        run_id: WorkflowSegment,
+    },
+    #[route("/factories/:project_id/workflows")]
+    FactoryWorkflows {
+        project_id: String,
+    },
+    #[route("/factories/:project_id/workflows/:workflow_id")]
+    FactoryWorkflowDefinition {
+        project_id: String,
+        workflow_id: WorkflowSegment,
+    },
+    #[route("/factories/:project_id/workflows/:workflow_id/runs?:page")]
+    FactoryWorkflowRuns {
+        project_id: String,
+        workflow_id: WorkflowSegment,
+        page: Option<u32>,
+    },
+    #[route("/factories/:project_id/workflows/:workflow_id/runs/:run_id")]
+    FactoryWorkflowRun {
+        project_id: String,
         workflow_id: WorkflowSegment,
         run_id: WorkflowSegment,
     },
@@ -1181,6 +1203,43 @@ mod tests {
             Route::WorkspaceNewSession { project_id, workspace_id, draft_session_id }
                 if project_id == "f1" && workspace_id == "ws1" && draft_session_id == "draft1"
         ));
+    }
+
+    #[test]
+    fn factory_workflow_routes_keep_the_selected_project() {
+        assert_eq!(
+            route("/factories/f1/workflows"),
+            Route::FactoryWorkflows { project_id: "f1".into() }
+        );
+        assert_eq!(
+            route("/factories/f1/workflows/team%2Fworkflow"),
+            Route::FactoryWorkflowDefinition {
+                project_id: "f1".into(),
+                workflow_id: "team/workflow".parse().unwrap(),
+            }
+        );
+        assert_eq!(
+            route("/factories/f1/workflows/wf/runs?page=2"),
+            Route::FactoryWorkflowRuns {
+                project_id: "f1".into(),
+                workflow_id: "wf".parse().unwrap(),
+                page: Some(2),
+            }
+        );
+        assert_eq!(
+            route("/factories/f1/workflows/wf/runs/run1"),
+            Route::FactoryWorkflowRun {
+                project_id: "f1".into(),
+                workflow_id: "wf".parse().unwrap(),
+                run_id: "run1".parse().unwrap(),
+            }
+        );
+        let scoped = Route::FactoryWorkflowRun {
+            project_id: "f1".into(),
+            workflow_id: "wf".parse().unwrap(),
+            run_id: "run1".parse().unwrap(),
+        };
+        assert_eq!(route(&scoped.to_string()), scoped);
     }
 
     #[test]

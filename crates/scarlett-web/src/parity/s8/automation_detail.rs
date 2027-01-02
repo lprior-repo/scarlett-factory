@@ -199,7 +199,7 @@ pub fn filtered_runs<'a>(
         .collect()
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct RunRouteSnapshot {
     params: QueryParams,
     page: u32,
@@ -357,21 +357,24 @@ fn use_run_results(
         }
     });
     let mut state = use_signal(RunResultsState::default);
-    let _resource = use_resource(move || async move {
-        refresh();
-        let request = request();
-        let key = request.key.clone();
-        let snapshot = request.snapshot;
-        let (generation, sequence) = state.write().begin_request(key.clone());
-        let offset = snapshot
-            .page
-            .saturating_sub(1)
-            .saturating_mul(snapshot.page_size);
-        let result =
-            api::automation_runs(&project_id, &key.automation_id, snapshot.page_size, offset).await;
-        state
-            .write()
-            .finish_request(key, generation, sequence, result);
+    let _resource = use_resource(move || {
+        let project_id = project_id.clone();
+        async move {
+            refresh();
+            let request = request();
+            let key = request.key.clone();
+            let snapshot = request.snapshot;
+            let (generation, sequence) = state.write().begin_request(key.clone());
+            let offset = snapshot
+                .page
+                .saturating_sub(1)
+                .saturating_mul(snapshot.page_size);
+            let result =
+                api::automation_runs(&project_id, &key.automation_id, snapshot.page_size, offset).await;
+            state
+                .write()
+                .finish_request(key, generation, sequence, result);
+        }
     });
     RunResults {
         refresh,
@@ -397,6 +400,7 @@ pub fn AutomationDetailScreen(project_id: String, id: String) -> Element {
     let run_project_id = project_id.clone();
     let automation = use_resource(move || {
         let id = automation_id.clone();
+        let automation_project_id = automation_project_id.clone();
         async move {
             refresh();
             api::automation(&automation_project_id, &id).await
@@ -406,9 +410,9 @@ pub fn AutomationDetailScreen(project_id: String, id: String) -> Element {
     let mut run_refresh = run_results.refresh;
     let current = automation.read().as_ref().cloned();
     let run_key = RunRequestKey::new(&id, &snapshot);
-    let run_state = run_results.state();
-    let run_page = run_state.data(&run_key).cloned();
-    let run_error = run_state.error(&run_key).cloned();
+    let run_state = run_results.state;
+    let run_page = run_state.peek().data(&run_key).cloned();
+    let run_error = run_state.peek().error(&run_key).cloned();
     let path = automations_path(&project_id);
     let detail_path = current
         .as_ref()
@@ -442,6 +446,7 @@ pub fn AutomationDetailScreen(project_id: String, id: String) -> Element {
                     on_run: move |automation: Automation| {
                         running.set(true);
                         let name = automation.name.clone();
+                        let run_project_id = run_project_id.clone();
                         spawn(async move {
                             match api::create_automation_run(&run_project_id, &automation.id).await {
                                 Ok(run_id) => {
@@ -520,6 +525,7 @@ fn AutomationHeader(
     let detail = format!("{path}/{}", api::encode(&automation.id));
     let target = automation.target.git();
     let disabled = super::common_ui::automation_run_disabled(&automation);
+    let run_automation = automation.clone();
     rsx! {
         header {
             nav { aria_label: "Breadcrumb", a { href: "{path}", "Automations" } " › {automation.name}" }
@@ -528,7 +534,7 @@ fn AutomationHeader(
                 code { "{automation.id}" }
                 a { href: "{detail}/edit", "Edit" }
                 if automation.schedules().next().is_none() {
-                    button { r#type: "button", disabled: running || disabled.is_some(), title: disabled.unwrap_or("Run automation"), onclick: move |_| on_run.call(automation.clone()),
+                    button { r#type: "button", disabled: running || disabled.is_some(), title: disabled.unwrap_or("Run automation"), onclick: move |_| on_run.call(run_automation.clone()),
                         if running { "Starting…" } else { "Run" } }
                 }
             }

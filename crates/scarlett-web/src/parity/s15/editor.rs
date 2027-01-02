@@ -287,6 +287,9 @@ fn EditForm(
     let save_project_id = project_id.clone();
     let publish_reload = onreload;
     let publish_selected = data.selected.clone();
+    let publish_selected_for_spawn = publish_selected.clone();
+    let mut publish_pending = pending.clone();
+    let mut publish_message = message.clone();
     let save_reload = onreload;
     rsx! {
         div { class: "s15-header",
@@ -334,11 +337,12 @@ fn EditForm(
                         if pending() { return; }
                         pending.set(true);
                         message.set(None);
-                        let navigator = navigator.clone();
                         let project_id = publish_project_id.clone();
+                        let publish_scorer_id = scorer_id.clone();
+                        let publish_selected = publish_selected_for_spawn.clone();
                         spawn(async move {
-                            let result = api::activate_version(&project_id, &scorer_id, &version_id).await;
-                            pending.set(false);
+                            let result = api::activate_version(&project_id, &publish_scorer_id, &version_id).await;
+                            publish_pending.set(false);
                             match result {
                                 Ok(_) => {
                                     let exact = publish_selected
@@ -348,10 +352,10 @@ fn EditForm(
                                         set_flash(TOAST_VERSION_PUBLISHED);
                                         publish_reload.call(());
                                     } else {
-                                        message.set(Some(("The selected version changed before publish; reload and retry.".to_owned(), true)));
+                                        publish_message.set(Some(("The selected version changed before publish; reload and retry.".to_owned(), true)));
                                     }
                                 }
-                                Err(error) => message.set(Some((format!("Failed to publish version: {error}. Retry Publish this version."), true))),
+                                Err(error) => publish_message.set(Some((format!("Failed to publish version: {error}. Retry Publish this version."), true))),
                             }
                         });
                     },

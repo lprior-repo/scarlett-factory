@@ -171,11 +171,14 @@ pub fn AutomationsScreen(project_id: String) -> Element {
     let toggle_project_id = project_id.clone();
     let run_project_id = project_id.clone();
     let delete_project_id = project_id.clone();
-    let mut automations = use_resource(move || async move {
-        refresh();
-        let (generation, request) = list_state.write().begin_fetch();
-        let result = api::automations(&request_project_id).await;
-        list_state.write().finish_fetch(generation, request, result);
+    let mut automations = use_resource(move || {
+        let request_project_id = request_project_id.clone();
+        async move {
+            refresh();
+            let (generation, request) = list_state.write().begin_fetch();
+            let result = api::automations(&request_project_id).await;
+            list_state.write().finish_fetch(generation, request, result);
+        }
     });
     let current_path = automations_path(&project_id);
     let list = list_state();
@@ -208,6 +211,7 @@ pub fn AutomationsScreen(project_id: String) -> Element {
                     toggling: toggling(),
                     on_action: move |action| pending.set(Some(action)),
                     on_toggle: move |(automation, schedule_id): (Automation, String)| {
+                        let toggle_project_id = toggle_project_id.clone();
                         if toggling().is_some() {
                             return;
                         }
@@ -249,6 +253,7 @@ pub fn AutomationsScreen(project_id: String) -> Element {
                     },
                     on_clear_error: move |_| action_error.set(None),
                     on_run: move |automation: Automation| {
+                        let run_project_id = run_project_id.clone();
                         let id = automation.id.clone();
                         running.set(Some(id.clone()));
                         action_error.set(None);
@@ -262,6 +267,7 @@ pub fn AutomationsScreen(project_id: String) -> Element {
                         });
                     },
                     on_delete: move |automation: Automation| {
+                        let delete_project_id = delete_project_id.clone();
                         let id = automation.id.clone();
                         let revision = automation.revision.clone();
                         spawn(async move {

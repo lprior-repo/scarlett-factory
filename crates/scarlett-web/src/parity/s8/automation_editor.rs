@@ -14,11 +14,14 @@ pub fn AutomationNewScreen(project_id: String) -> Element {
     let mut error = use_signal(|| None::<String>);
     let environment_project_id = project_id.clone();
     let source_project_id = project_id.clone();
-    let environments =
-        use_resource(move || async move { api::environments(&environment_project_id).await });
+    let environments = use_resource(move || {
+        let environment_project_id = environment_project_id.clone();
+        async move { api::environments(&environment_project_id).await }
+    });
     let requested_source_id = source_id.clone();
     let source = use_resource(move || {
         let source_id = requested_source_id.clone();
+        let source_project_id = source_project_id.clone();
         async move {
             let Some(id) = source_id else {
                 return Ok(None);
@@ -117,13 +120,16 @@ pub fn AutomationEditScreen(project_id: String, id: String) -> Element {
     let environment_project_id = project_id.clone();
     let automation_resource = use_resource(move || {
         let id = id.clone();
+        let automation_project_id = automation_project_id.clone();
         async move {
             refresh();
             api::automation(&automation_project_id, &id).await
         }
     });
-    let mut environments =
-        use_resource(move || async move { api::environments(&environment_project_id).await });
+    let mut environments = use_resource(move || {
+        let environment_project_id = environment_project_id.clone();
+        async move { api::environments(&environment_project_id).await }
+    });
     let current = automation_resource.read();
     let envs = environments.read();
 

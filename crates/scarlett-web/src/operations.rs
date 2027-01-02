@@ -284,14 +284,18 @@ pub(super) fn OperationsPanel(project_id: String, range: super::overview::Range)
         let _revision = revision();
         async move { load_runs().await }
     });
-    let verification = use_resource(move || {
-        let _refresh = refresh();
+    let verification = use_resource({
         let project_id = project_id.clone();
-        async move { verification::summary(&project_id).await }
+        move || {
+            let _refresh = refresh();
+            let project_id = project_id.clone();
+            async move { verification::summary(&project_id).await }
+        }
     });
+    let usage_project_id = project_id.clone();
     let usage = use_resource(use_reactive!(|range| {
         let _refresh = refresh();
-        let project_id = project_id.clone();
+        let project_id = usage_project_id.clone();
         let (from, to) = range.observability_bounds();
         async move { load_model_usage_state(&project_id, from, to).await }
     }));

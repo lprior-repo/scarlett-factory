@@ -33,7 +33,7 @@ pub fn ProjectPicker(projects: Vec<crate::api::Project>) -> Element {
                         }
                     },
                     option { value: "", "Choose a project" }
-                    for project in projects {
+                    for project in &projects {
                         option { key: "{project.id}", value: "{project.id}", "{project.name}" }
                     }
                 }

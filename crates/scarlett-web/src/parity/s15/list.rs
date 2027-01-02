@@ -316,7 +316,7 @@ fn SortButton(
                     &routes,
                     &query,
                     &source,
-                    next_column,
+                    Some(next_column),
                     next_direction,
                 ));
             },

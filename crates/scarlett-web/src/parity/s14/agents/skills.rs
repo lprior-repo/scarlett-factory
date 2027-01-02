@@ -150,6 +150,7 @@ fn AddSkill(on_close: EventHandler<()>, on_created: EventHandler<()>) -> Element
         _ => None,
     });
     let workspace = workspace.filter(|id| !id.is_empty());
+    let submit_workspace = workspace.clone();
     let submit = move |event: FormEvent| {
         event.prevent_default();
         if busy() {
@@ -175,7 +176,7 @@ fn AddSkill(on_close: EventHandler<()>, on_created: EventHandler<()>) -> Element
         }
         problem.set(None);
         busy.set(true);
-        let workspace = workspace.clone();
+        let workspace = submit_workspace.clone();
         spawn(async move {
             let files = skill_files(&title, &text);
             let created = editor

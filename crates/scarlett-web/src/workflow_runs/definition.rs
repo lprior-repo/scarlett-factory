@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use super::actions::{self, Action};
 use super::reads::{WORKFLOWS, WorkflowSegment};
-use super::{RunMonitor, runs_route};
+use super::{RunMonitor, run_route, runs_route, workflows_route};
 use crate::api::{ApiError, get};
 use crate::view::{CodeView, JsonEditor};
 use crate::{routes::Route, shell::ErrorNotice};
@@ -48,15 +48,32 @@ async fn load_definition(id: &WorkflowSegment) -> Result<Definition, String> {
 
 #[component]
 pub(crate) fn WorkflowDefinition(workflow_id: WorkflowSegment) -> Element {
+    rsx! { DefinitionScreen { workflow_id, project: None } }
+}
+
+#[component]
+pub(crate) fn FactoryWorkflowDefinition(
+    project_id: String,
+    workflow_id: WorkflowSegment,
+) -> Element {
+    let child = rsx! {
+        DefinitionScreen {
+            workflow_id,
+            project: Some(project_id.clone()),
+        }
+    };
     rsx! {
-        for workflow_id in [workflow_id] {
-            DefinitionScreen { key: "{workflow_id}", workflow_id }
+        crate::shell::FactoryShell {
+            project_id,
+            active: "workflows".to_owned(),
+            board_context: false,
+            child,
         }
     }
 }
 
 #[component]
-fn DefinitionScreen(workflow_id: WorkflowSegment) -> Element {
+fn DefinitionScreen(workflow_id: WorkflowSegment, project: Option<String>) -> Element {
     let definition = use_resource({
         let workflow_id = workflow_id.clone();
         move || {
@@ -67,8 +84,8 @@ fn DefinitionScreen(workflow_id: WorkflowSegment) -> Element {
     rsx! {
         main { class: "workflow-history",
             nav { aria_label: "Workflow navigation",
-                Link { to: Route::Workflows {}, "All workflows" }
-                Link { to: runs_route(workflow_id.clone(), 0), "Workflow runs" }
+                Link { to: workflows_route(&project), "All workflows" }
+                Link { to: runs_route(&project, workflow_id.clone(), 0), "Workflow runs" }
             }
             match &*definition.read() {
                 None => rsx! { p { role: "status", "Loading workflow…" } },
@@ -76,7 +93,7 @@ fn DefinitionScreen(workflow_id: WorkflowSegment) -> Element {
                 Some(Ok(definition)) => rsx! {
                     {definition_contents(definition)}
                     if definition.origin == "dynamic" || definition.is_processor_workflow == Some(true) {
-                        StartRun { workflow_id }
+                        StartRun { workflow_id, project }
                     }
                 },
             }
@@ -118,7 +135,7 @@ fn definition_contents(definition: &Definition) -> Element {
 }
 
 #[component]
-fn StartRun(workflow_id: WorkflowSegment) -> Element {
+fn StartRun(workflow_id: WorkflowSegment, project: Option<String>) -> Element {
     let input = use_signal(|| "{}".to_owned());
     let mut action = use_signal(Action::default);
     let mut prepared = use_signal(|| None::<WorkflowSegment>);
@@ -134,11 +151,13 @@ fn StartRun(workflow_id: WorkflowSegment) -> Element {
                 form { class: "factory-details-form",
                     onsubmit: {
                         let workflow_id = workflow_id.clone();
+                        let project = project.clone();
                         move |event: FormEvent| {
                             event.prevent_default();
                             let Some((ticket, data)) = action.write().begin_start(&input.peek()) else { return; };
                             prepared.set(None);
                             let workflow_id = workflow_id.clone();
+                            let project = project.clone();
                             spawn(async move {
                                 let run_id = match actions::prepare(&workflow_id).await {
                                     Ok(run_id) => run_id,
@@ -150,7 +169,7 @@ fn StartRun(workflow_id: WorkflowSegment) -> Element {
                                 prepared.set(Some(run_id.clone()));
                                 let result = actions::start(&workflow_id, &run_id, data).await;
                                 if action.write().finish(&ticket, result).is_some() {
-                                    navigator.push(Route::WorkflowRun { workflow_id, run_id });
+                                    navigator.push(run_route(&project, workflow_id, run_id));
                                 }
                             });
                         }
@@ -169,7 +188,7 @@ fn StartRun(workflow_id: WorkflowSegment) -> Element {
                         RunMonitor { workflow_id: workflow_id.clone(), run_id: run_id.clone() }
                     }
                 } else {
-                    Link { to: Route::WorkflowRun { workflow_id: workflow_id.clone(), run_id: run_id.clone() }, "View prepared run" }
+                    Link { to: run_route(&project, workflow_id.clone(), run_id.clone()), "View prepared run" }
                 }
             }
         }

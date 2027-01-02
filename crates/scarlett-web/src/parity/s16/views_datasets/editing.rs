@@ -1,6 +1,7 @@
 use super::*;
 
-pub(super) fn CsvImport(
+#[component]
+pub fn CsvImport(
     project_id: String,
     dataset_id: String,
     mut table: Signal<Option<CsvTable>>,
@@ -90,7 +91,7 @@ pub fn dataset_edit(ctx: ScreenContext) -> Element {
     let mut refresh = use_signal(|| 0_u64);
     let mut edits = use_signal(|| DatasetEdits::default());
     let mut initialized_for = use_signal(|| None::<String>);
-    let scorers = use_resource({
+    let mut scorers = use_resource({
         let project_id = ctx.project_id.clone();
         move || {
             let project_id = project_id.clone();
@@ -127,14 +128,15 @@ pub fn dataset_edit(ctx: ScreenContext) -> Element {
         main { class: "parity-page", "data-testid": "dataset-edit-page",
             h1 { "Edit dataset" }
             Link { to: destination.clone(), "Cancel" }
-            match &dataset_snapshot {
+            match dataset_snapshot {
                 Some(Ok(dataset)) => rsx! {
                     form { onsubmit: {
                         let dataset_id = dataset.id.clone();
                         let project_id = ctx.project_id.clone();
+                        let dataset = dataset.clone();
                         move |event| {
                         event.prevent_default();
-                        let body = edits.read().patch(dataset);
+                        let body = edits.read().patch(&dataset);
                         let body = match body {
                             Ok(body) => body,
                             Err(message) => {

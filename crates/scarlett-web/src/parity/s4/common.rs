@@ -457,6 +457,8 @@ pub fn Steering(
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     let send = std::rc::Rc::new(move || {
+        let mut busy = busy;
+        let mut error = error;
         if !enabled || busy() {
             return;
         }

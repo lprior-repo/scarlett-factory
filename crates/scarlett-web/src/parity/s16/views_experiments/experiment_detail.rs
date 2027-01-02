@@ -1,7 +1,8 @@
 use super::*;
+use super::experiment_compare::result_duration;
 
 #[component]
-fn RenameExperimentDialog(
+pub(super) fn RenameExperimentDialog(
     project_id: String,
     dataset: String,
     experiment: Experiment,

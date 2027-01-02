@@ -226,6 +226,7 @@ pub fn SchedulesListScreen(project_id: String, workflow_id: Option<String>) -> E
     let request_project_id = project_id.clone();
     let schedules = use_resource(move || {
         let scoped_id = scoped_id.clone();
+        let request_project_id = request_project_id.clone();
         async move {
             refresh();
             api::schedules(&request_project_id, scoped_id.as_deref()).await
@@ -357,6 +358,7 @@ pub fn ScheduleDetailScreen(project_id: String, schedule_id: String) -> Element 
     let schedule_project_id = project_id.clone();
     let schedule = use_resource(move || {
         let id = id.clone();
+        let schedule_project_id = schedule_project_id.clone();
         async move {
             refresh();
             api::schedule(&schedule_project_id, &id).await
@@ -366,6 +368,7 @@ pub fn ScheduleDetailScreen(project_id: String, schedule_id: String) -> Element 
     let history_schedule_id = schedule_id.clone();
     let _triggers = use_resource(move || {
         let id = history_schedule_id.clone();
+        let history_project_id = history_project_id.clone();
         async move {
             trigger_refresh();
             let (generation, request) = history.write().begin_reload();
@@ -456,6 +459,7 @@ fn ScheduleDetail(
                                 local_pending.set(true);
                                 let action = if action_status == "active" { "pause" } else { "resume" };
                                 let action_id = action_id.clone();
+                                let action_project_id = action_project_id.clone();
                                 spawn(async move {
                                     match api::schedule_action(&action_project_id, &action_id, action).await {
                                         Ok(_) => {
@@ -494,7 +498,7 @@ fn ScheduleDetail(
                     }
                     section { "data-testid": "schedule-triggers-panel",
                         h2 { "Trigger history" }
-                        if let Some(cause) = history_error {
+                        if let Some(cause) = &history_error {
                             ErrorState { title: "Failed to load trigger history".to_owned(), message: cause.message.clone(), on_retry: move |_| on_retry_history.call(()) }
                         }
                         if history_pending {

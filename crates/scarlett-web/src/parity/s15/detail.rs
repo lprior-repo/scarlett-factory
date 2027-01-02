@@ -91,6 +91,9 @@ fn ScorerDetailContent(
     #[props(default)] score_id: Option<String>,
 ) -> Element {
     let routes = ScorersRoutes::new(project_id.clone());
+    let reactive_project_id = project_id.clone();
+    let reactive_scorer_id = scorer_id.clone();
+    let reactive_entity = entity.clone();
     let sort = ScoreSort::parse(sort.as_deref());
     let direction = if dir.as_deref() == Some("desc") {
         Direction::Desc
@@ -117,75 +120,95 @@ fn ScorerDetailContent(
         .as_ref()
         .and_then(|result| result.as_ref().ok())
         .is_some_and(|packages| packages.cms_enabled);
-    use_future(use_reactive!(|(project_id, scorer_id, entity)| {
-        let _ = reload();
-        async move {
-            initial.set(None);
-            let scorer = api::get_scorer(&project_id, &scorer_id).await;
-            let scores = match &scorer {
-                Err(error) => Err(error.clone()),
-                Ok(None) => Ok(ScorePage::default()),
-                Ok(Some(entry)) => {
+    use_future(use_reactive(
+        (&reactive_project_id, &reactive_scorer_id, &reactive_entity),
+        move |(project_id, scorer_id, entity)| {
+            let _ = reload();
+            let mut initial = initial.clone();
+            let mut generation = generation.clone();
+            let mut loading_more = loading_more.clone();
+            let mut load_error = load_error.clone();
+            let mut stale = stale.clone();
+            let mut rows = rows.clone();
+            let mut has_more = has_more.clone();
+            let mut page = page.clone();
+            async move {
+                initial.set(None);
+                let scorer = api::get_scorer(&project_id, &scorer_id).await;
+                let scores = match &scorer {
+                    Err(error) => Err(error.clone()),
+                    Ok(None) => Ok(ScorePage::default()),
+                    Ok(Some(entry)) => {
+                        let kind = entity_kind_for(entry, &entity);
+                        let requested = (entity != "all").then_some(entity.as_str());
+                        api::list_scores(&project_id, &scorer_id, 0, requested, kind.into()).await
+                    }
+                };
+                let next_generation = generation.peek().wrapping_add(1);
+                generation.set(next_generation);
+                loading_more.set(false);
+                load_error.set(None);
+                stale.set(false);
+                match &scores {
+                    Ok(result) => {
+                        rows.set(result.scores.clone());
+                        has_more.set(result.pagination.has_more);
+                        page.set(1);
+                    }
+                    Err(error) => {
+                        rows.set(Vec::new());
+                        has_more.set(false);
+                        page.set(1);
+                        load_error.set(Some(error.clone()));
+                        stale.set(true);
+                    }
+                }
+                initial.set(Some(InitialResult { scorer, scores }));
+            }
+        },
+    ));
+    use_future(use_reactive(
+        (&reactive_project_id, &reactive_scorer_id, &reactive_entity),
+        move |(project_id, scorer_id, entity)| {
+            let poll_initial = initial.clone();
+            let poll_loading_more = loading_more.clone();
+            let mut poll_generation = generation.clone();
+            let mut poll_rows = rows.clone();
+            let mut poll_stale = stale.clone();
+            async move {
+                loop {
+                    sleep(POLL_INTERVAL_MS).await;
+                    let snapshot = poll_initial.peek().clone();
+                    let Some(snapshot) = snapshot else { continue };
+                    let Ok(Some(entry)) = &snapshot.scorer else {
+                        continue;
+                    };
+                    if !poll_should_run(*poll_loading_more.peek(), true) {
+                        continue;
+                    }
+                    let request_generation = poll_generation.peek().wrapping_add(1);
+                    poll_generation.set(request_generation);
                     let kind = entity_kind_for(entry, &entity);
                     let requested = (entity != "all").then_some(entity.as_str());
-                    api::list_scores(&project_id, &scorer_id, 0, requested, kind.into()).await
-                }
-            };
-            generation.set(generation.peek().wrapping_add(1));
-            loading_more.set(false);
-            load_error.set(None);
-            stale.set(false);
-            match &scores {
-                Ok(result) => {
-                    rows.set(result.scores.clone());
-                    has_more.set(result.pagination.has_more);
-                    page.set(1);
-                }
-                Err(error) => {
-                    rows.set(Vec::new());
-                    has_more.set(false);
-                    page.set(1);
-                    load_error.set(Some(error.clone()));
-                    stale.set(true);
-                }
-            }
-            initial.set(Some(InitialResult { scorer, scores }));
-        }
-    }));
-    use_future(use_reactive!(
-        |(project_id, scorer_id, entity)| async move {
-            loop {
-                sleep(POLL_INTERVAL_MS).await;
-                let snapshot = initial.peek().clone();
-                let Some(snapshot) = snapshot else { continue };
-                let Ok(Some(entry)) = &snapshot.scorer else {
-                    continue;
-                };
-                if !poll_should_run(*loading_more.peek(), true) {
-                    continue;
-                }
-                let request_generation = generation.peek().wrapping_add(1);
-                generation.set(request_generation);
-                let kind = entity_kind_for(entry, &entity);
-                let requested = (entity != "all").then_some(entity.as_str());
-                let result =
-                    api::list_scores(&project_id, &scorer_id, 0, requested, kind.into()).await;
-                if *loading_more.peek()
-                    || !response_is_current(request_generation, *generation.peek())
-                {
-                    continue;
-                }
-                match result {
-                    Ok(result) => {
-                        let mut current = rows.peek().clone();
-                        merge_score_page(&mut current, result.scores);
-                        rows.set(current);
-                        stale.set(false);
+                    let result =
+                        api::list_scores(&project_id, &scorer_id, 0, requested, kind.into()).await;
+                    if *poll_loading_more.peek()
+                        || !response_is_current(request_generation, *poll_generation.peek())
+                    {
+                        continue;
                     }
-                    Err(_) => stale.set(true),
+                    match result {
+                        Ok(result) => {
+                            let mut current = poll_rows.peek().clone();
+                            merge_score_page(&mut current, result.scores);
+                            poll_rows.set(current);
+                            poll_stale.set(false);
+                        }
+                        Err(_) => poll_stale.set(true),
+                    }
                 }
             }
-        }
+        },
     ));
     let initial_snapshot = initial();
     let entry = initial_snapshot
@@ -211,6 +234,7 @@ fn ScorerDetailContent(
         Vec::new()
     };
     sorted_scores(&mut visible_rows, sort, direction);
+    let drawer_rows = visible_rows.clone();
     let selected_index = selected_score
         .as_ref()
         .and_then(|selected| visible_rows.iter().position(|row| &row.id == selected));
@@ -273,11 +297,11 @@ fn ScorerDetailContent(
     let drawer_previous_routes = routes.clone();
     let drawer_previous_scorer_id = scorer_id.clone();
     let drawer_previous_entity = entity.clone();
-    let drawer_previous_rows = visible_rows.clone();
+    let drawer_previous_rows = drawer_rows.clone();
     let drawer_next_routes = routes.clone();
     let drawer_next_scorer_id = scorer_id.clone();
     let drawer_next_entity = entity.clone();
-    let drawer_next_rows = visible_rows.clone();
+    let drawer_next_rows = drawer_rows.clone();
     let drawer_previous_navigator = navigator.clone();
     let drawer_next_navigator = navigator.clone();
     let drawer_close_navigator = navigator.clone();
@@ -435,7 +459,7 @@ fn ScorerDetailContent(
                             row,
                             scorer_id: scorer_id.clone(),
                             has_previous: selected_index.is_some_and(|index| index > 0),
-                            has_next: selected_index.is_some_and(|index| index + 1 < visible_rows.len()),
+                            has_next: selected_index.is_some_and(|index| index + 1 < drawer_rows.len()),
                             onprevious: move |_| select_relative(&drawer_previous_navigator, &drawer_previous_routes, &drawer_previous_scorer_id, &drawer_previous_entity, sort, direction, &drawer_previous_rows, selected_index.unwrap_or(0), true),
                             onnext: move |_| select_relative(&drawer_next_navigator, &drawer_next_routes, &drawer_next_scorer_id, &drawer_next_entity, sort, direction, &drawer_next_rows, selected_index.unwrap_or(0), false),
                             onclose: move |_| {

@@ -249,6 +249,11 @@ fn JsonBlock(value: Value) -> Element {
     rsx! { pre { class: "parity-json", "{serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string())}" } }
 }
 
+#[component]
+pub(super) fn JsonValue(label: String, value: Value) -> Element {
+    rsx! { section { h3 { "{label}" }, pre { "{serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string())}" } } }
+}
+
 fn search_matches(value: &str, query: &str) -> bool {
     let value = value.to_lowercase();
     query

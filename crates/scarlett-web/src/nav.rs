@@ -180,7 +180,7 @@ pub(crate) static NAV: &[NavEntry] = &[
         Group::Build,
         "Workflows",
         Some(Icon::Workflow),
-        |_| Route::Workflows {},
+        |project_id| Route::FactoryWorkflows { project_id },
         |route| {
             matches!(
                 route,
@@ -188,6 +188,10 @@ pub(crate) static NAV: &[NavEntry] = &[
                     | Route::WorkflowDefinition { .. }
                     | Route::WorkflowRuns { .. }
                     | Route::WorkflowRun { .. }
+                    | Route::FactoryWorkflows { .. }
+                    | Route::FactoryWorkflowDefinition { .. }
+                    | Route::FactoryWorkflowRuns { .. }
+                    | Route::FactoryWorkflowRun { .. }
             )
         },
     ),
