@@ -1,4 +1,5 @@
 use std::num::NonZeroU8;
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures::{TryStreamExt, stream};
@@ -9,6 +10,7 @@ use tokio::time::{Instant, MissedTickBehavior, interval_at};
 
 use super::model::Model;
 use super::publish::Publish;
+use super::remote::RemoteLauncher;
 use super::sandbox::{Judge, Process};
 use super::{Job, Noop, Repeat, Signals, StepInput, StepKind, failure, queue, repeat, results};
 use crate::flow::owner::ENGINE_VERSION;
@@ -32,6 +34,7 @@ pub struct Worker {
     pub model: Option<Model>,
     pub judge: Option<Judge>,
     pub publish: Option<Publish>,
+    pub remote: Option<Arc<dyn RemoteLauncher>>,
 }
 
 impl Worker {
@@ -204,7 +207,7 @@ impl Worker {
         assert!(RENEW > Duration::ZERO);
         match input.job.kind.as_str() {
             Noop::NAME => Noop.run(input, signals).await,
-            Process::NAME => Process.run(input, signals).await,
+            Process::NAME => Process::new(self.remote.clone()).run(input, signals).await,
             Judge::NAME => match &self.judge {
                 Some(step) => step.run(input, signals).await,
                 None => failure("missing_capability"),

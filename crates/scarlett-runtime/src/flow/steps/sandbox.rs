@@ -1,6 +1,7 @@
 use std::fs::File;
 use std::path::{Component, Path, PathBuf};
 use std::process::Output;
+use std::sync::Arc;
 use std::time::Duration;
 
 use rustix::fs::{self, CWD, FlockOperation, Mode, OFlags, ResolveFlags};
@@ -11,7 +12,8 @@ use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
 
-use super::{Job, Repeat, Signals, StepInput, StepKind, failure, results};
+use super::remote::{RemoteFailure, RemoteLauncher, RemoteOutcome};
+use super::{Job, Repeat, Signals, StepInput, StepKind, failure, remote, results};
 use crate::sandbox::bwrap;
 
 mod verdict;
@@ -25,7 +27,15 @@ type StepResult<T> = Result<T, &'static str>;
 
 const MAX_FLOCK_RETRIES: u32 = 120_000;
 
-pub struct Process;
+pub struct Process {
+    launcher: Option<Arc<dyn RemoteLauncher>>,
+}
+
+impl Process {
+    pub fn new(launcher: Option<Arc<dyn RemoteLauncher>>) -> Self {
+        Self { launcher }
+    }
+}
 
 pub struct Judge {
     base: String,
@@ -65,6 +75,26 @@ impl StepKind for Process {
     const REPEAT: Repeat = Repeat::Safe;
 
     async fn run(&self, input: StepInput, signals: Signals) -> Outcome {
+        if let Some(launcher) = &self.launcher {
+            let mut command = match remote::command(input.key.run_id, &input.job.config) {
+                Ok(command) => command,
+                Err(class) => return failure(class),
+            };
+            command.cancel = signals.cancel.clone();
+            command.kill = signals.kill.clone();
+            let mut work = launcher.launch(command);
+            let result = tokio::select! {
+                biased;
+                () = signals.kill.cancelled() => Err(RemoteFailure::Killed),
+                () = signals.cancel.cancelled() => Err(RemoteFailure::Cancelled),
+                result = &mut work => result,
+            };
+            match result {
+                Ok(output) => return remote_outcome(output),
+                Err(RemoteFailure::LocalSelected) => {}
+                Err(error) => return failure(error.class()),
+            }
+        }
         outcome(process(&input.job, &signals).await)
     }
 }
@@ -154,7 +184,7 @@ fn command(
     Ok(built)
 }
 
-fn text(value: &Value) -> StepResult<&str> {
+pub(super) fn text(value: &Value) -> StepResult<&str> {
     let result = value
         .as_str()
         .filter(|s| !s.contains('\0'))
@@ -354,6 +384,27 @@ async fn capture(child: &mut Child, limit: usize) -> StepResult<Output> {
         stdout,
         stderr,
     })
+}
+
+fn remote_outcome(output: RemoteOutcome) -> Outcome {
+    let succeeded = output.exit_code == Some(0);
+    let status = if succeeded {
+        Status::Success
+    } else {
+        Status::Failure
+    };
+    let mut outcome = Outcome::new(
+        status,
+        json!({
+            "stdout": String::from_utf8_lossy(&output.stdout),
+            "stderr": String::from_utf8_lossy(&output.stderr),
+            "code": output.exit_code,
+        }),
+    );
+    if !succeeded {
+        outcome.class = Some(Process::NAME.to_owned());
+    }
+    outcome
 }
 
 fn outcome(result: StepResult<Output>) -> Outcome {

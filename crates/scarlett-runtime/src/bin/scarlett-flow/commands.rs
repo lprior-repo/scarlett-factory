@@ -488,6 +488,7 @@ pub(crate) async fn execute(command: Command) -> Result<Value> {
                 model,
                 judge,
                 publish: None,
+                remote: None,
             };
             run_worker(worker, spaces, jobs).await
         }
