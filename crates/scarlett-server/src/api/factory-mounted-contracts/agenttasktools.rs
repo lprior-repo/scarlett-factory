@@ -529,7 +529,12 @@ async fn concurrent_approvals_execute_the_tool_exactly_once() -> TestResult {
         Some(body),
     )
     .await?;
-    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&bytes));
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
     assert!(String::from_utf8_lossy(&bytes).contains("call-task"));
     let decision = json!({"runId":"concurrent-review-task-write","toolCallId":"call-task"});
     let route = "/api/agents/code-agent/approve-tool-call";

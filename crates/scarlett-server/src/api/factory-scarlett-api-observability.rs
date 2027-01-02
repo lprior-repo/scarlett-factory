@@ -326,11 +326,9 @@ pub(super) async fn handle(
         if let Some(validation_error) = validate_pagination_and_filters(query, headers) {
             return validation_error;
         }
-        let trace_read = path.starts_with("/api/observability/traces")
-            || path == "/api/observability/branches";
-        let scope = if !trace_read
-            && matches!(*request.method(), Method::GET | Method::HEAD)
-        {
+        let trace_read =
+            path.starts_with("/api/observability/traces") || path == "/api/observability/branches";
+        let scope = if !trace_read && matches!(*request.method(), Method::GET | Method::HEAD) {
             match observability_scope::resolve(&storage.pool, &request).await {
                 Ok(scope) => Some(scope),
                 Err((status, error)) => return native_json(status, error, headers),

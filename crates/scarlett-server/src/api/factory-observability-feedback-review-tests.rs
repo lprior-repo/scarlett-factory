@@ -10,8 +10,7 @@ use tokio::time::timeout;
 use tower::ServiceExt;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
-const BLOCKED_FEEDBACK_LOCK_QUERY: &str =
-    "SELECT payload FROM scarlett_observability_events%";
+const BLOCKED_FEEDBACK_LOCK_QUERY: &str = "SELECT payload FROM scarlett_observability_events%";
 
 struct Fixture {
     pool: sqlx::PgPool,

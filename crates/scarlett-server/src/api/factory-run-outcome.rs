@@ -587,9 +587,9 @@ impl OutcomeTool {
         if pull.is_some_and(|pull| {
             card.metadata["openPullRequestNumber"].as_u64() != Some(pull.number)
         }) {
-            let metadata = stamp.as_object_mut().ok_or_else(|| {
-                "Factory outcome metadata is not an object".to_owned()
-            })?;
+            let metadata = stamp
+                .as_object_mut()
+                .ok_or_else(|| "Factory outcome metadata is not an object".to_owned())?;
             for key in [
                 "reviewVerdict",
                 "reviewedHeadSha",

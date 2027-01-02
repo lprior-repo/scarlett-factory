@@ -38,10 +38,7 @@ pub(in crate::units) enum ScopeError {
 impl ScopeError {
     pub(in crate::units) fn rest(self, request: &Request) -> Response {
         let (status, body) = match self {
-            Self::AuthRequired => (
-                StatusCode::UNAUTHORIZED,
-                json!({"error":UNAUTHORIZED}),
-            ),
+            Self::AuthRequired => (StatusCode::UNAUTHORIZED, json!({"error":UNAUTHORIZED})),
             Self::NoProject => (
                 StatusCode::BAD_REQUEST,
                 json!({"error":PROJECT_REQUIRED,"code":"project_required"}),
@@ -64,8 +61,9 @@ impl ScopeError {
             Self::NoProject => {
                 RpcError::new(-32602, PROJECT_REQUIRED).data(json!({"code":"project_required"}))
             }
-            Self::UnknownProject => RpcError::new(-32602, PROJECT_NOT_FOUND)
-                .data(json!({"code":"project_not_found"})),
+            Self::UnknownProject => {
+                RpcError::new(-32602, PROJECT_NOT_FOUND).data(json!({"code":"project_not_found"}))
+            }
             Self::NoDatabase => RpcError::new(-32603, NO_DATABASE),
         }
     }
@@ -90,10 +88,7 @@ impl Scope {
         if values.next().is_some() {
             return Err(ScopeError::NoProject);
         }
-        let project_id = value
-            .to_str()
-            .map_err(|_| ScopeError::NoProject)?
-            .trim();
+        let project_id = value.to_str().map_err(|_| ScopeError::NoProject)?.trim();
         if project_id.is_empty() || project_id.len() > 128 || project_id.contains('\0') {
             return Err(ScopeError::NoProject);
         }

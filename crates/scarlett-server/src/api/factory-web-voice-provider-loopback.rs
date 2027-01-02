@@ -219,7 +219,10 @@ async fn dropping_transcription_closes_the_pending_provider_body() {
 async fn deepgram_failures_use_the_shared_classifier_status() {
     let client = client();
     for (status, reason) in [
-        (StatusCode::UNAUTHORIZED, "the speech-to-text provider rejected the API key"),
+        (
+            StatusCode::UNAUTHORIZED,
+            "the speech-to-text provider rejected the API key",
+        ),
         (
             StatusCode::TOO_MANY_REQUESTS,
             "the speech-to-text provider is rate limiting requests, try again shortly",

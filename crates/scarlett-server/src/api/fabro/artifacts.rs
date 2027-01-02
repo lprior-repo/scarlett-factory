@@ -150,7 +150,9 @@ async fn read_body(body: Body, limit: usize) -> Result<Vec<u8>, ArtifactError> {
             StatusCode::PAYLOAD_TOO_LARGE,
             "Request body too large",
         )),
-        Err(_) => Err(ArtifactError::bad_request("Request body could not be read.")),
+        Err(_) => Err(ArtifactError::bad_request(
+            "Request body could not be read.",
+        )),
     }
 }
 
@@ -159,7 +161,8 @@ fn archived_error(run_id: RunId) -> ArtifactError {
         StatusCode::CONFLICT,
         format!(
             "run {run_id} is archived; run `fabro unarchive {run_id}` to restore it and try again"
-        ))
+        ),
+    )
 }
 
 fn valid_hash(value: &str) -> bool {
@@ -217,7 +220,11 @@ async fn read_blob(
     }
     let caller = authenticated(state, headers, run_id, Access::WorkerOrUser).await?;
     state.runs.projection(caller, run_id).await?;
-    match state.store.read_blob(run_id, &hash.to_ascii_lowercase()).await? {
+    match state
+        .store
+        .read_blob(run_id, &hash.to_ascii_lowercase())
+        .await?
+    {
         Some(bytes) => Ok(octet_stream(bytes)),
         None => Err(ArtifactError::not_found("Blob not found.")),
     }

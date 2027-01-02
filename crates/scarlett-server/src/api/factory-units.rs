@@ -762,8 +762,6 @@ pub(crate) use factory_sandbox_env_input::SecretKey as SandboxEnvKey;
 
 #[path = "factory-builtin-mcp.rs"]
 pub(crate) mod builtin_mcp;
-#[path = "factory-mcp-metadata.rs"]
-pub(crate) mod mcp_metadata;
 #[path = "fabro/sandboxes.rs"]
 pub(crate) mod fabro_sandboxes;
 #[path = "fabro/sandboxes-production.rs"]
@@ -771,6 +769,8 @@ pub(crate) mod fabro_sandboxes_production;
 #[cfg(test)]
 #[path = "fabro/sandboxes-tests.rs"]
 mod fabro_sandboxes_tests;
+#[path = "factory-mcp-metadata.rs"]
+pub(crate) mod mcp_metadata;
 
 #[derive(Clone)]
 pub struct ProjectReads {

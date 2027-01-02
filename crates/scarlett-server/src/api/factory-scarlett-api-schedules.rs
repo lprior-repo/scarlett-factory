@@ -15,6 +15,8 @@ use sqlx::{PgConnection, PgPool};
 use scarlett_runtime::pg::collection::{CollectionSchema, ensure_collection};
 #[cfg(test)]
 use scarlett_runtime::pg::scarlett_schemas::{SCARLETT_SCHEDULE_TRIGGERS, SCARLETT_SCHEDULES};
+#[path = "factory-scarlett-api-schedules-ma18.rs"]
+pub(crate) mod ma18;
 #[path = "factory-scarlett-api-schedule-actions.rs"]
 mod schedule_actions;
 #[path = "factory-scarlett-api-schedules-agent.rs"]
@@ -29,8 +31,6 @@ mod schedule_cron_errors;
 mod schedule_pattern;
 #[path = "factory-scarlett-api-schedules-run.rs"]
 mod schedule_run;
-#[path = "factory-scarlett-api-schedules-ma18.rs"]
-pub(crate) mod ma18;
 #[path = "factory-scarlett-api-schedules-worker.rs"]
 mod schedule_worker;
 use super::factory_request_auth::{RequestAuth, resolve_request_auth};

@@ -7,9 +7,7 @@ use serde_json::{Value, json};
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use super::factory_js_text::{
-    self, JsValue, js_number_string, js_units, json_stringify,
-};
+use super::factory_js_text::{self, JsValue, js_number_string, js_units, json_stringify};
 use super::factory_request_auth::{RequestAuth, RequestAuthError, resolve_request_auth};
 use super::{ProjectReads, native_json, native_raw_json};
 use indexmap::IndexMap;
@@ -118,7 +116,10 @@ fn integer_issues(name: &str, value: &str, minimum: f64, maximum: Option<f64>) -
     }
     if number.fract() == 0.0 && number.abs() > 9_007_199_254_740_991.0 {
         let message = if number.is_sign_negative() {
-            format!("Too small: expected int to be >=-{}", 9_007_199_254_740_991u64)
+            format!(
+                "Too small: expected int to be >=-{}",
+                9_007_199_254_740_991u64
+            )
         } else {
             format!("Too big: expected int to be <={}", 9_007_199_254_740_991u64)
         };
@@ -512,12 +513,13 @@ pub(super) struct SkillsRegistryGitHub {
 }
 
 pub(super) fn skills_registry_github(request: &Request) -> (&str, &str) {
-    request
-        .extensions()
-        .get::<SkillsRegistryGitHub>()
-        .map_or(("https://api.github.com", "https://raw.githubusercontent.com"), |base| {
-            (base.api.as_str(), base.raw.as_str())
-        })
+    request.extensions().get::<SkillsRegistryGitHub>().map_or(
+        (
+            "https://api.github.com",
+            "https://raw.githubusercontent.com",
+        ),
+        |base| (base.api.as_str(), base.raw.as_str()),
+    )
 }
 
 pub(in crate::units) async fn skills_sh_search(request: Request) -> Response {
@@ -729,7 +731,10 @@ pub(in crate::units) fn upstream_message(failure: &UpstreamError, timeout: Durat
         ),
         UpstreamError::Missing => "Skills API error: 404 Not Found".to_owned(),
         UpstreamError::Failed(message) => {
-            format!("Skills API request failed: {}", String::from_utf16_lossy(message))
+            format!(
+                "Skills API request failed: {}",
+                String::from_utf16_lossy(message)
+            )
         }
     }
 }
