@@ -5,9 +5,11 @@ use sqlx::PgPool;
 use super::super::factory_scarlett_api_responses::compose;
 use super::super::factory_scarlett_api_stored_agents::{
     models::Selections,
-    resolve as resolve_version,
+    resolve_in,
     tool_policy::{ToolPolicy, ToolSupport},
 };
+use super::super::factory_scarlett_api_stored_resources::requested_project;
+use super::super::parity::mastra::stored_scope::StoredScope;
 use super::{empty_container, plain_memory, valid_model_id};
 
 const UNSUPPORTED_FIELDS: [&str; 13] = [
@@ -71,6 +73,7 @@ pub(super) fn error_response(
 }
 
 pub(super) struct Options<'a> {
+    scope: Option<&'a StoredScope>,
     network: bool,
     model: Option<&'a str>,
     versions: Option<&'a Value>,
@@ -81,6 +84,7 @@ pub(super) struct Options<'a> {
 impl<'a> Options<'a> {
     pub(super) fn new(input: &'a Value, parts: &'a Parts, action: &str) -> Self {
         Self {
+            scope: StoredScope::of(&parts.extensions),
             network: action == "network",
             model: input.get("model").and_then(Value::as_str),
             versions: input.get("versions"),
@@ -90,6 +94,7 @@ impl<'a> Options<'a> {
                 .map(AsRef::as_ref),
             prompt: matches!(action, "generate" | "network").then(|| compose::Inputs {
                 scope: compose::scope(&parts.extensions),
+                project: requested_project(&parts.headers),
                 body: input.get("requestContext"),
                 query: parts.uri.query(),
             }),
@@ -109,25 +114,32 @@ pub(super) async fn resolve(
         .and_then(|s| s["status"].as_str())
         .or_else(|| options.versions.and_then(|v| v["defaultStatus"].as_str()));
     let pinned = version.is_some() || status.is_some();
-    let mut config = resolve_version(pool, agent_id, status.unwrap_or("published"), version)
-        .await
-        .map_err(|source| {
-            tracing::warn!(%source, "native stored agent generation resolution failed");
-            StoredAgentError::Internal
-        })?
-        .filter(|config| {
-            config["status"] == "published"
-                && (!pinned
-                    || config["authorId"].as_str() == Some(caller)
-                    || (status != Some("draft")
-                        && config["activeVersionId"] == config["resolvedVersionId"]))
-                && visible(
-                    config["authorId"].as_str(),
-                    config["visibility"].as_str(),
-                    caller,
-                )
-        })
-        .ok_or(StoredAgentError::NotFound)?;
+    let scope = options.scope.ok_or(StoredAgentError::NotFound)?;
+    let mut config = resolve_in(
+        pool,
+        scope,
+        agent_id,
+        status.unwrap_or("published"),
+        version,
+    )
+    .await
+    .map_err(|source| {
+        tracing::warn!(%source, "native stored agent generation resolution failed");
+        StoredAgentError::Internal
+    })?
+    .filter(|config| {
+        config["status"] == "published"
+            && (!pinned
+                || config["authorId"].as_str() == Some(caller)
+                || (status != Some("draft")
+                    && config["activeVersionId"] == config["resolvedVersionId"]))
+            && visible(
+                config["authorId"].as_str(),
+                config["visibility"].as_str(),
+                caller,
+            )
+    })
+    .ok_or(StoredAgentError::NotFound)?;
     config["resolvedVersionId"]
         .as_str()
         .filter(|version| !version.is_empty())
@@ -153,7 +165,7 @@ pub(super) async fn resolve(
     let tool_policy = ToolPolicy::resolve(&config, ToolSupport::NativeListings)
         .map_err(StoredAgentError::Unsupported)?;
     check_config(&config, options.prompt.is_some(), options.network)?;
-    let model = Selections::generation(options.selections, agent_id, &config, pinned)
+    let model = Selections::generation(options.selections, Some(scope), agent_id, &config, pinned)
         .await
         .map_err(|error| {
             tracing::error!(%error, "stored agent model selection read failed");

@@ -29,20 +29,27 @@ mod schedule_cron_errors;
 mod schedule_pattern;
 #[path = "factory-scarlett-api-schedules-run.rs"]
 mod schedule_run;
+#[path = "factory-scarlett-api-schedules-ma18.rs"]
+pub(crate) mod ma18;
 #[path = "factory-scarlett-api-schedules-worker.rs"]
 mod schedule_worker;
 use super::factory_request_auth::{RequestAuth, resolve_request_auth};
 use super::factory_scarlett_api_background_tasks::{BackgroundTaskReads, get_task, list_tasks};
-use super::{ProjectReads, add_cors, local_mutation_request, native_json, native_raw_json};
+use super::{ProjectReads, add_cors, local_mutation_request, native_json};
 pub(crate) use schedule_worker::{SCHEDULE_DRAIN_BUDGET, ScheduleWake, run as run_schedules};
+
+/// Production dispatch loop for project-scoped (MA18) schedules. Scoped rows are
+/// invisible to the legacy worker, so this is their only firing path.
+pub(crate) async fn run_schedules_ma18(
+    projects: super::ProjectReads,
+    shutdown: tokio::sync::watch::Receiver<bool>,
+    wake: std::sync::Arc<tokio::sync::Notify>,
+) -> u64 {
+    ma18::run_due(projects, shutdown, wake).await
+}
 #[cfg(test)]
 #[path = "factory-scarlett-api-schedules-tests.rs"]
 mod tests;
-
-const API_SCHEMA: &str = include_str!(concat!(
-    env!("OUT_DIR"),
-    "/factory-scarlett-api-schema.json"
-));
 
 pub(super) async fn handle(
     Extension(projects): Extension<ProjectReads>,
@@ -54,6 +61,12 @@ pub(super) async fn handle(
     let query = request.uri().query().unwrap_or_default().to_owned();
     let method = request.method().clone();
     let headers = request.headers().clone();
+    if request.headers().contains_key("x-scarlett-project") {
+        return ma18::handle(projects.clone(), request).await;
+    }
+    if path == "/api/background-tasks/stream" {
+        return super::factory_scarlett_api_background_tasks::handle(request).await;
+    }
     if !local_mutation_request(&request) {
         return native_json(
             StatusCode::UNAUTHORIZED,
@@ -67,12 +80,6 @@ pub(super) async fn handle(
     let caller = resolve_request_auth(&request).ok();
     let caller = caller.as_ref();
     let response = match (method, path.as_str()) {
-        (Method::GET, "/api/system/api-schema") => {
-            native_raw_json(StatusCode::OK, API_SCHEMA, &headers)
-        }
-        (Method::GET, "/api/system/packages") => {
-            native_json(StatusCode::OK, packages_response(), &headers)
-        }
         (Method::GET, "/api/background-tasks") => {
             list_tasks(&projects.pool, task_reads, &query, &headers).await
         }
@@ -114,33 +121,6 @@ pub(super) async fn handle(
         wake.notify();
     }
     response
-}
-
-fn packages_response() -> Value {
-    let version = env!("CARGO_PKG_VERSION");
-    json!({
-        "isDev": launch_flag("SCARLETT_DEV"),
-        "cmsEnabled": false,
-        "liveKitConnectionRouteEnabled": false,
-        "observabilityEnabled": super::observability_store::enabled(),
-        "runtime": {
-            "name": env!("CARGO_PKG_NAME"),
-            "language": "Rust",
-            "version": version,
-        },
-        "packages": [
-            {"name": "scarlett-core", "version": version},
-            {"name": "scarlett-runtime", "version": version},
-            {"name": "scarlett-server", "version": version},
-            {"name": "scarlett-web", "version": version},
-        ],
-        "storageType": "PostgreSQL",
-    })
-}
-
-fn launch_flag(name: &str) -> bool {
-    crate::launch_environment::var(name)
-        .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"))
 }
 
 fn query_values(query: &str) -> HashMap<String, String> {
@@ -580,6 +560,7 @@ async fn create_schedule(
     request: axum::extract::Request,
     caller: Option<&RequestAuth>,
 ) -> Response {
+    let scope = super::parity::mastra::stored_scope::StoredScope::of(request.extensions()).cloned();
     let (body, headers) = match request_json_body(request).await {
         Ok(value) => value,
         Err(response) => return response,
@@ -623,7 +604,7 @@ async fn create_schedule(
             &headers,
         );
     };
-    schedule_agent::create(pool, body, agent_id, caller, &headers).await
+    schedule_agent::create(pool, scope.as_ref(), body, agent_id, caller, &headers).await
 }
 
 fn schedule_id_from_path<'a>(path: &'a str, suffix: &str) -> Option<&'a str> {

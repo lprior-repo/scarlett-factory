@@ -1,6 +1,6 @@
 use super::{Cursor, IDLE_LIMIT, Journal, MAX_EVENTS, WORKFLOW, status};
 use replay_db_rs::{ReplayDb, ToolPaths};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::{error::Error, time::Duration};
 use tokio::time::Instant;
@@ -88,15 +88,63 @@ async fn seed_run(pool: &PgPool, snapshot_type: &str, run_id: &str, state: &str)
 }
 
 async fn seed_event(pool: &PgPool, run_id: &str) -> TestResult {
-    sqlx::query(
-        r#"INSERT INTO public.scarlett_workflow_run_entries
-        (workflow_name,run_id,seq,kind,payload) VALUES ($1,$2,0,'agent-event',$3)"#,
-    )
-    .bind(WORKFLOW)
-    .bind(run_id)
-    .bind(sqlx::types::Json(json!({"type":"test-event"})))
-    .execute(pool)
-    .await?;
+    for (seq, event) in [
+        (4, json!({"type":"first","index":0})),
+        (8, json!({"type":"abort"})),
+        (12, json!({"type":"second","index":1})),
+    ] {
+        sqlx::query(
+            r#"INSERT INTO public.scarlett_workflow_run_entries
+            (workflow_name,run_id,seq,kind,payload) VALUES ($1,$2,$3,'agent-event',$4)"#,
+        )
+        .bind(WORKFLOW)
+        .bind(run_id)
+        .bind(seq)
+        .bind(sqlx::types::Json(event))
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn replay_accepts_negative_and_fractional_event_indices() -> TestResult {
+    let (_db, pool) = fixture().await?;
+    create_schema(&pool, "jsonb").await?;
+    seed_run(&pool, "jsonb", "offsets", "finished").await?;
+    seed_event(&pool, "offsets").await?;
+    for (offset, expected) in [
+        (-1.0, vec!["first", "second", "abort"]),
+        (0.25, vec!["second", "abort"]),
+        (1.5, vec!["abort"]),
+    ] {
+        let mut cursor = Cursor {
+            pool: pool.clone(),
+            run_id: "offsets".to_owned(),
+            owner: OWNER.to_owned(),
+            agent_id: AGENT.to_owned(),
+            offset,
+            unnumbered_seq: None,
+            idle: Instant::now() + Duration::from_secs(1),
+            truncation_reported: false,
+            closed: false,
+        };
+        let chunk = cursor.next().await?;
+        let actual = chunk.map_or_else(Vec::new, |chunk| {
+            chunk
+                .split("\n\n")
+                .filter(|frame| !frame.is_empty())
+                .map(|frame| {
+                    serde_json::from_str::<Value>(frame.trim_start_matches("data: "))
+                        .expect("valid replay event")["type"]
+                        .as_str()
+                        .expect("event type")
+                        .to_owned()
+                })
+                .collect()
+        });
+        assert_eq!(actual, expected, "offset {offset}");
+    }
     Ok(())
 }
 
@@ -143,9 +191,11 @@ async fn overflow_persists_prefix_and_replay_reports_failure() -> TestResult {
         run_id: "overflow".to_owned(),
         owner: OWNER.to_owned(),
         agent_id: AGENT.to_owned(),
-        offset: MAX_EVENTS - 1,
+        offset: f64::from(MAX_EVENTS - 1),
+        unnumbered_seq: None,
         idle: Instant::now() + Duration::from_secs(1),
         truncation_reported: false,
+        closed: false,
     };
     let first = cursor.next().await?.ok_or("missing accepted event")?;
     assert!(first.contains("\"type\":\"first\""));
@@ -167,6 +217,7 @@ async fn status_and_replay_support_text_and_jsonb_snapshots() -> TestResult {
         seed_run(&pool, snapshot_type, "running", "running").await?;
         seed_event(&pool, "running").await?;
         seed_run(&pool, snapshot_type, "finished", "finished").await?;
+        seed_event(&pool, "finished").await?;
 
         assert_eq!(status(&pool, AGENT, "running", OWNER).await?, Some(true));
         assert_eq!(status(&pool, AGENT, "finished", OWNER).await?, Some(false));
@@ -184,9 +235,11 @@ async fn status_and_replay_support_text_and_jsonb_snapshots() -> TestResult {
             run_id: "running".to_owned(),
             owner: "another-owner".to_owned(),
             agent_id: AGENT.to_owned(),
-            offset: 0,
+            offset: 0.0,
+            unnumbered_seq: None,
             idle: Instant::now() + Duration::from_secs(1),
             truncation_reported: false,
+            closed: false,
         };
         assert!(matches!(
             foreign_owner.next().await,
@@ -197,9 +250,11 @@ async fn status_and_replay_support_text_and_jsonb_snapshots() -> TestResult {
             run_id: "running".to_owned(),
             owner: OWNER.to_owned(),
             agent_id: "another-agent".to_owned(),
-            offset: 0,
+            offset: 0.0,
+            unnumbered_seq: None,
             idle: Instant::now() + Duration::from_secs(1),
             truncation_reported: false,
+            closed: false,
         };
         assert!(matches!(
             foreign_agent.next().await,
@@ -211,13 +266,15 @@ async fn status_and_replay_support_text_and_jsonb_snapshots() -> TestResult {
             run_id: "running".to_owned(),
             owner: OWNER.to_owned(),
             agent_id: AGENT.to_owned(),
-            offset: 0,
+            offset: 0.0,
+            unnumbered_seq: None,
             idle: Instant::now() + IDLE_LIMIT,
             truncation_reported: false,
+            closed: false,
         };
         assert_eq!(
             running.next().await?,
-            Some("data: {\"type\":\"test-event\"}\n\n".to_owned())
+            Some("data: {\"type\":\"first\",\"index\":0}\n\ndata: {\"type\":\"second\",\"index\":1}\n\ndata: {\"type\":\"abort\"}\n\n".to_owned())
         );
 
         let mut finished = Cursor {
@@ -225,10 +282,16 @@ async fn status_and_replay_support_text_and_jsonb_snapshots() -> TestResult {
             run_id: "finished".to_owned(),
             owner: OWNER.to_owned(),
             agent_id: AGENT.to_owned(),
-            offset: 0,
+            offset: 0.0,
+            unnumbered_seq: None,
             idle: Instant::now() + Duration::from_secs(1),
             truncation_reported: false,
+            closed: false,
         };
+        assert_eq!(
+            finished.next().await?,
+            Some("data: {\"type\":\"first\",\"index\":0}\n\ndata: {\"type\":\"second\",\"index\":1}\n\ndata: {\"type\":\"abort\"}\n\n".to_owned())
+        );
         assert_eq!(finished.next().await?, None);
     }
     Ok(())

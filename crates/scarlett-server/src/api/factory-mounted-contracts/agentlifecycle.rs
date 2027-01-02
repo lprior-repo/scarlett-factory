@@ -1,5 +1,52 @@
 use super::*;
 
+async fn raw_bytes(router: &Router, path: &str, body: Vec<u8>) -> TestResult<(StatusCode, Bytes)> {
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri(path)
+        .header(header::HOST, "localhost")
+        .header(header::ORIGIN, "http://localhost")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body))?;
+    let response = timeout(Duration::from_secs(30), router.clone().oneshot(request)).await??;
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1024).await?;
+    Ok((status, bytes))
+}
+
+#[tokio::test]
+async fn mounted_agent_writes_enforce_the_upstream_body_limit() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    for path in [
+        "/api/agents/code-agent/generate",
+        "/api/agents/code-agent/stream",
+        "/api/agents/code-agent/observe",
+        "/api/agents/code-agent/recover",
+        "/api/agents/code-agent/approve-tool-call",
+        "/api/agents/code-agent/decline-tool-call",
+        "/api/agents/code-agent/approve-tool-call-generate",
+        "/api/agents/code-agent/decline-tool-call-generate",
+        "/api/agents/code-agent/network",
+    ] {
+        let (status, body) = raw_bytes(&router, path, vec![b' '; 4_718_592]).await?;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "{path}: {}",
+            String::from_utf8_lossy(&body)
+        );
+        let (status, body) = raw_bytes(&router, path, vec![b' '; 4_718_593]).await?;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{path}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body)?,
+            json!({"error":"Request body too large"}),
+            "{path}"
+        );
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn observe_rejects_unknown_agent_and_unknown_run() -> TestResult {
     let fx = fixture().await?;
@@ -28,7 +75,7 @@ async fn observe_rejects_unknown_agent_and_unknown_run() -> TestResult {
 }
 
 #[tokio::test]
-async fn observe_rejects_fractional_offsets_before_run_lookup() -> TestResult {
+async fn observe_rejects_non_numeric_offsets_before_run_lookup() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
 
@@ -36,7 +83,7 @@ async fn observe_rejects_fractional_offsets_before_run_lookup() -> TestResult {
         &router,
         Method::POST,
         "/api/agents/code-agent/observe",
-        Some(json!({"runId":"replay","offset":0.25})),
+        Some(json!({"runId":"replay","offset":"0.25"})),
     )
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
@@ -188,6 +235,41 @@ async fn disconnected_generation_can_be_observed_live_and_replayed_by_offset() -
     .await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(events(&bytes)?, tail);
+    let (_, _, full_bytes) = raw(
+        &fresh,
+        Method::POST,
+        observe,
+        Some(json!({"runId":"replay"})),
+    )
+    .await?;
+    let full = events(&full_bytes)?;
+    for (offset, index) in [(json!(-1), 0), (json!(0.25), 1)] {
+        let (status, _, bytes) = raw(
+            &fresh,
+            Method::POST,
+            observe,
+            Some(json!({"runId":"replay","offset":offset})),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK);
+        let replayed = events(&bytes)?;
+        assert_eq!(
+            replayed.first().ok_or("Missing numeric replay")?["index"],
+            index
+        );
+    }
+    let (_, _, bytes) = raw(
+        &fresh,
+        Method::POST,
+        observe,
+        Some(json!({"runId":"replay","offset":1.5})),
+    )
+    .await?;
+    assert_eq!(
+        events(&bytes)?,
+        full[2..],
+        "fractional offset resumes after the lower numbered index"
+    );
     let (_, _, bytes) = raw(
         &fresh,
         Method::POST,

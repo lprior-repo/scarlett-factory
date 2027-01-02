@@ -147,7 +147,20 @@ impl Fixture {
                 .is_err()
         );
         fs::create_dir_all(checkout.join(".git"))?;
-        let router = crate::units::test_app(storage);
+        let runtime = crate::units::DispatchRuntime::new(
+            storage.pool.clone(),
+            tokio::sync::watch::channel(false).1,
+        );
+        let router = crate::units::router(
+            storage,
+            Default::default(),
+            Default::default(),
+            crate::units::Original::Disabled,
+            runtime,
+        )
+        .layer(axum::middleware::from_fn(
+            crate::units::parity::mastra::stored_scope::StoredScope::resolve,
+        ));
         Ok(Self {
             router,
             pool,
@@ -188,7 +201,17 @@ impl Fixture {
         path: &str,
         body: Option<Value>,
     ) -> TestResult<(StatusCode, Value)> {
-        request(&self.router, method, path, body).await
+        self.request_project(method, path, body, PROJECT).await
+    }
+
+    async fn request_project(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+        project: &str,
+    ) -> TestResult<(StatusCode, Value)> {
+        request_project(&self.router, method, path, body, project).await
     }
 
     async fn unconfigured(&self, key: &str) -> TestResult {
@@ -206,11 +229,22 @@ async fn request(
     path: &str,
     body: Option<Value>,
 ) -> TestResult<(StatusCode, Value)> {
+    request_project(router, method, path, body, PROJECT).await
+}
+
+async fn request_project(
+    router: &Router,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+    project: &str,
+) -> TestResult<(StatusCode, Value)> {
     let mut builder = Request::builder()
         .method(method)
         .uri(path)
         .header("host", "localhost")
-        .header("origin", "http://localhost");
+        .header("origin", "http://localhost")
+        .header("x-scarlett-project", project);
     if body.is_some() {
         builder = builder.header("content-type", "application/json");
     }

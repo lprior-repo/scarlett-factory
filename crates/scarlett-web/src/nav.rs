@@ -102,6 +102,45 @@ const fn gated(mut entry: NavEntry, gate: Gate) -> NavEntry {
 }
 
 pub(crate) static NAV: &[NavEntry] = &[
+    entry(
+        Group::Work,
+        "Home",
+        Some(Icon::Factory),
+        |project_id| Route::FactoryHomePage { project_id },
+        |route| {
+            matches!(
+                route,
+                Route::FactoryHome { .. } | Route::FactoryHomePage { .. } | Route::RunDetail { .. }
+            )
+        },
+    ),
+    entry(
+        Group::Work,
+        "Start",
+        Some(Icon::Build),
+        |project_id| Route::Start {
+            project_id,
+            workflow_id: None,
+        },
+        |route| matches!(route, Route::Start { .. } | Route::StartPrototype { .. }),
+    ),
+    entry(
+        Group::Work,
+        "Chats",
+        Some(Icon::Sessions),
+        |project_id| Route::ChatsNew { project_id },
+        |route| matches!(route, Route::ChatsNew { .. } | Route::ChatsDetail { .. }),
+    ),
+    entry(
+        Group::Work,
+        "Ask Fabro",
+        Some(Icon::Agent),
+        |project_id| Route::AskFabro {
+            project_id,
+            run_id: None,
+        },
+        |route| matches!(route, Route::AskFabro { .. } | Route::RunAskFabro { .. }),
+    ),
     palette(
         gated(
             entry(
@@ -153,6 +192,30 @@ pub(crate) static NAV: &[NavEntry] = &[
         },
     ),
     entry(
+        Group::Run,
+        "Runs",
+        Some(Icon::List),
+        |project_id| Route::ParityRuns {
+            project_id,
+            query: "status=all".to_owned(),
+        },
+        |route| {
+            matches!(
+                route,
+                Route::ParityRuns { .. }
+                    | Route::ParityRun { .. }
+                    | Route::ParityRunStages { .. }
+                    | Route::ParityRunStage { .. }
+                    | Route::ParityRunChildren { .. }
+                    | Route::ParityRunUsage { .. }
+                    | Route::ParityPreviewRuns { .. }
+                    | Route::ParityPreviewRun { .. }
+                    | Route::ParityPreviewStep { .. }
+                    | Route::ParityRunPair { .. }
+            )
+        },
+    ),
+    entry(
         Group::Build,
         "Stored agents",
         Some(Icon::Agent),
@@ -178,7 +241,14 @@ pub(crate) static NAV: &[NavEntry] = &[
         "Schedules",
         Some(Icon::Calendar),
         |project_id| Route::Schedules { project_id },
-        |route| matches!(route, Route::Schedules { .. }),
+        |route| matches!(route, Route::Schedules { .. } | Route::ScheduleDetail { .. } | Route::WorkflowSchedules { .. }),
+    ),
+    entry(
+        Group::Run,
+        "Automations",
+        Some(Icon::Workflow),
+        |project_id| Route::Automations { project_id },
+        |route| matches!(route, Route::Automations { .. } | Route::AutomationNew { .. } | Route::AutomationEdit { .. } | Route::AutomationDetail { .. }),
     ),
     entry(
         Group::Evaluate,
@@ -208,6 +278,38 @@ pub(crate) static NAV: &[NavEntry] = &[
         |project_id| Route::Metrics { project_id },
         |route| matches!(route, Route::Metrics { .. } | Route::Overview { .. }),
     ),
+    palette(
+        entry(
+            Group::Observe,
+            "Insights",
+            Some(Icon::Operations),
+            |project_id| Route::Insights {
+                project_id,
+                sql: None,
+                name: None,
+                query: None,
+            },
+            |route| matches!(route, Route::Insights { .. } | Route::InsightsNew { .. }),
+        ),
+        "Go to Insights",
+        |project_id| Route::Insights {
+            project_id,
+            sql: None,
+            name: None,
+            query: None,
+        },
+    ),
+    palette(
+        entry(
+            Group::Observe,
+            "Metrics",
+            Some(Icon::Operations),
+            |project_id| Route::ObserveMetrics { project_id, query: String::new() },
+            |route| matches!(route, Route::ObserveMetrics { .. }),
+        ),
+        "Go to Metrics",
+        |project_id| Route::ObserveMetrics { project_id, query: String::new() },
+    ),
     entry(
         Group::Observe,
         "Fleet",
@@ -231,7 +333,12 @@ pub(crate) static NAV: &[NavEntry] = &[
                 project_id,
                 section: "preferences".into(),
             },
-            |route| matches!(route, Route::Settings { .. }),
+            |route| matches!(
+                route,
+                Route::Settings { .. }
+                    | Route::PlatformSettings { .. }
+                    | Route::PlatformSettingsSection { .. }
+            ),
         ),
         "Go to Settings",
         |project_id| Route::SettingsIndex { project_id },

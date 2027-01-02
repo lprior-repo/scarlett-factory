@@ -5,7 +5,9 @@ use sqlx::{Connection, PgConnection, PgPool};
 use std::str::FromStr;
 
 use super::{FRESH_SCHEMA_STATEMENT_COUNT, StartupSchemaOutcome, ensure_public_schema, sources};
+use scarlett_runtime::api_runs::{Deletion, Scope, delete};
 use scarlett_runtime::pg::collection::{CollectionSchema, Column, ColumnType, ensure_collection};
+use uuid::Uuid;
 
 #[path = "workspace-timeout-tests.rs"]
 mod workspace_timeout_tests;
@@ -54,6 +56,23 @@ impl Lab {
     }
 }
 
+async fn assert_agent_run_tools_column(
+    connection: &mut PgConnection,
+) -> Result<(), Box<dyn Error>> {
+    let column: Option<(String, String, String)> = sqlx::query_as(
+        "SELECT data_type, is_nullable, column_default FROM information_schema.columns \
+         WHERE table_schema = 'public' AND table_name = 'scarlett_api_credentials' \
+         AND column_name = 'sandbox_inventory'",
+    )
+    .fetch_optional(&mut *connection)
+    .await?;
+    assert_eq!(
+        column,
+        Some(("boolean".to_owned(), "NO".to_owned(), "false".to_owned()))
+    );
+    Ok(())
+}
+
 pub(crate) async fn scratch_database(
     database_url: &str,
     tag: &str,
@@ -84,7 +103,7 @@ fn statement_count_and_tables_match_the_pinned_manifest() {
     actual.sort();
     expected.sort();
 
-    assert_eq!(expected.len(), 91);
+    assert_eq!(expected.len(), 92);
     assert_eq!(actual.len(), expected.len());
     assert_eq!(actual, expected);
 }
@@ -104,9 +123,17 @@ fn installed_tables(mut base: Vec<String>) -> Vec<String> {
         "scarlett_responses".to_owned(),
         "scarlett_response_members".to_owned(),
         "scarlett_controller_turn_budgets".to_owned(),
+        "scarlett_api_runs".to_owned(),
+        "scarlett_api_run_alias".to_owned(),
+        "scarlett_api_run_records".to_owned(),
         "scarlett_provider_accounts".to_owned(),
         "scarlett_agent_model_selections".to_owned(),
         "factory_manual_run_consents".to_owned(),
+        "scarlett_api_run_pull_requests".to_owned(),
+        "scarlett_mcp_tasks".to_owned(),
+        "scarlett_api_credentials".to_owned(),
+        "scarlett_api_secrets".to_owned(),
+        "scarlett_api_variables".to_owned(),
     ]);
     base.sort_unstable();
     base
@@ -161,6 +188,18 @@ async fn applies_schema_to_an_opted_in_empty_disposable_database() -> Result<(),
         .map(str::to_owned)
         .collect();
     assert_eq!(actual, installed_tables(expected));
+    let api_run_flow_fk: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM pg_constraint
+             WHERE conrelid = 'public.scarlett_api_runs'::regclass
+               AND conname = 'scarlett_api_runs_flow_run_fk'
+               AND confrelid = 'flow.run'::regclass
+               AND contype = 'f'
+         )",
+    )
+    .fetch_one(&mut connection)
+    .await?;
+    assert!(api_run_flow_fk);
     let lineage_columns_are_nullable: bool = sqlx::query_scalar(
         "SELECT count(*) = 3 AND bool_and(is_nullable = 'YES')
          FROM information_schema.columns
@@ -170,11 +209,65 @@ async fn applies_schema_to_an_opted_in_empty_disposable_database() -> Result<(),
     .fetch_one(&mut connection)
     .await?;
     assert!(lineage_columns_are_nullable);
+    assert_agent_run_tools_column(&mut connection).await?;
     connection.close().await?;
     sqlx::query(&format!("DROP DATABASE {scratch}"))
         .execute(&mut admin)
         .await?;
     Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
+async fn production_schema_supports_api_run_delete() -> Result<(), Box<dyn Error>> {
+    let Some(lab) = Lab::open("api_run_delete").await? else {
+        return Ok(());
+    };
+    let result = async {
+        let run = Uuid::new_v4();
+        let scope = Scope::new("acme", "demo")?;
+        sqlx::query("INSERT INTO flow.graph (digest, source, body) VALUES ($1, $2, $3)")
+            .bind(vec![7_u8; 32])
+            .bind("finish: done\nnodes:\n  done:\n    step: noop\n")
+            .bind(vec![1_u8])
+            .execute(&lab.pool)
+            .await?;
+        sqlx::query(
+            "INSERT INTO flow.run
+                 (run_id, shard, project_id, start_key, graph_digest, engine_version)
+             VALUES ($1, 0, 'demo', 'production-delete', $2, 1)",
+        )
+        .bind(run)
+        .bind(vec![7_u8; 32])
+        .execute(&lab.pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO public.scarlett_api_runs
+                 (org, project_id, run_id, request_digest, title)
+             VALUES ('acme', 'demo', $1, $2, 'production delete')",
+        )
+        .bind(run)
+        .bind(vec![8_u8; 32])
+        .execute(&lab.pool)
+        .await?;
+
+        assert_eq!(
+            delete(&lab.pool, &scope, run, true).await?,
+            Deletion::Deleted
+        );
+        let remaining: i64 = sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM flow.run WHERE run_id = $1)
+                   + (SELECT count(*) FROM public.scarlett_api_runs WHERE run_id = $1)",
+        )
+        .bind(run)
+        .fetch_one(&lab.pool)
+        .await?;
+        assert_eq!(remaining, 0);
+        Ok::<_, Box<dyn Error>>(())
+    }
+    .await;
+    let cleanup = lab.finish().await;
+    result.and(cleanup)
 }
 
 #[tokio::test]

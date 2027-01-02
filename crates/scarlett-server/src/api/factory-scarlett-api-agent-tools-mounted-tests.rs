@@ -123,18 +123,23 @@ async fn request_context_must_be_a_record() {
 }
 
 #[tokio::test]
-async fn unknown_agent_is_rejected() {
-    let response = send(
-        Method::POST,
-        "/api/agents/no-such-agent/tools/list-available-workflows/execute",
-        Some(json!({"data": {}})),
-    )
-    .await;
+async fn unknown_agent_is_rejected() -> Result<(), Box<dyn std::error::Error>> {
+    use crate::units::observability_traces::delta_tests::{fixture, router_for};
+    let fx = fixture().await?;
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/api/agents/no-such-agent/tools/list-available-workflows/execute")
+        .header(header::HOST, "localhost")
+        .header(header::ORIGIN, "http://localhost")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({"data": {}}).to_string()))?;
+    let response = timeout(REQUEST_LIMIT, router_for(&fx).await?.oneshot(request)).await??;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     assert_eq!(
         body_json(response).await,
         json!({"error": "Agent with id no-such-agent not found"})
     );
+    Ok(())
 }
 
 #[tokio::test]

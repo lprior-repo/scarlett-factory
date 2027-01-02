@@ -11,8 +11,9 @@ use sqlx::{PgPool, Row};
 use super::factory_hono_query;
 use super::factory_request_auth::{RequestAuth, RequestAuthError, resolve_request_auth};
 use super::factory_scarlett_api_agents;
-use super::factory_scarlett_api_stored_agents::get_resolved;
+use super::factory_scarlett_api_stored_agents::get_resolved_in;
 use super::factory_scarlett_api_workflows::workflow_is_registered;
+use super::parity::mastra::stored_scope::StoredScope;
 use super::{Original, ProjectReads, hono_decode_component, native_json};
 
 #[path = "factory-scarlett-api-scores-save.rs"]
@@ -85,6 +86,7 @@ pub(super) async fn handle(
     let query = request.uri().query().map(str::to_owned);
     let method = request.method().clone();
     let headers = request.headers().clone();
+    let scope = StoredScope::of(request.extensions()).cloned();
     if path == "/api/scores/scorers" {
         return registry(&headers, None);
     }
@@ -143,6 +145,7 @@ pub(super) async fn handle(
         }
         return list_entity(
             &storage.pool,
+            scope.as_ref(),
             &auth,
             &headers,
             pagination,
@@ -423,6 +426,39 @@ pub(super) async fn list_span(
     .await
 }
 
+pub(super) async fn list_trace(pool: &PgPool, request: Request, trace: &str) -> Response {
+    let auth = match resolve_request_auth(&request) {
+        Ok(auth) => auth,
+        Err(error) => return auth_failure(request.headers(), error),
+    };
+    list_scoped(
+        pool,
+        &auth,
+        request.headers(),
+        parse_pagination(request.uri().query(), PagePolicy::Observability),
+        None,
+        Filter::Trace(hono_decode_component(trace).into_owned()),
+    )
+    .await
+}
+
+pub(super) async fn get_trace_score(pool: &PgPool, request: Request, trace: &str, score_id: &str) -> Response {
+    let auth = match resolve_request_auth(&request) {
+        Ok(auth) => auth,
+        Err(error) => return auth_failure(request.headers(), error),
+    };
+    let headers = request.headers().clone();
+    let trace_id = hono_decode_component(trace).into_owned();
+    let score_id = hono_decode_component(score_id).into_owned();
+    let mut tx = match pool.begin().await { Ok(tx) => tx, Err(_) => return internal_error(&headers) };
+    let sql = format!("SELECT {PROJ_COLS} FROM public.scarlett_scorers WHERE \"userId\" IS NOT DISTINCT FROM $1 AND \"organizationId\" IS NOT DISTINCT FROM $2 AND \"id\" = $3 AND \"traceId\" = $4", PROJ_COLS = PROJ_COLS);
+    let row = sqlx::query_as::<_, ScoreRow>(&sql).bind(&auth.user_id).bind(&auth.org_id).bind(&score_id).bind(&trace_id).fetch_optional(&mut *tx).await;
+    let row = match row { Ok(row) => row, Err(_) => return internal_error(&headers) };
+    let _ = tx.rollback().await;
+    let score = row.map(|row| Value::Object(project_row(&row, &auth.org_id))).unwrap_or(Value::Null);
+    native_json(StatusCode::OK, json!({"score": score}), &headers)
+}
+
 enum Filter {
     Span {
         trace_id: String,
@@ -434,6 +470,7 @@ enum Filter {
         entity_type: String,
         entity_id: String,
     },
+    Trace(String),
 }
 
 async fn list_scoped(
@@ -462,6 +499,7 @@ async fn list_scoped(
     let mut bound_filters: Vec<String> = Vec::new();
     let mut param = 3;
     let by_span = matches!(filter, Filter::Span { .. });
+    let by_trace = matches!(filter, Filter::Trace(_));
     let by_scorer = matches!(filter, Filter::Scorer(_));
     match filter {
         Filter::Span { trace_id, span_id } => {
@@ -488,6 +526,11 @@ async fn list_scoped(
             param += 1;
             where_parts.push(format!("\"entityType\" = ${param}"));
             bound_filters.push(entity_type);
+            param += 1;
+        }
+        Filter::Trace(trace_id) => {
+            where_parts.push(format!("\"traceId\" = ${param}"));
+            bound_filters.push(trace_id);
             param += 1;
         }
     }
@@ -560,7 +603,7 @@ async fn list_scoped(
         .iter()
         .map(|row| {
             let mut projected = project_row(row, &auth.org_id);
-            if !by_span {
+            if !by_span && !by_trace {
                 apply_trace_overlay(row, &mut projected);
             }
             Value::Object(projected)
@@ -580,6 +623,7 @@ async fn list_scoped(
 
 async fn list_entity(
     pool: &PgPool,
+    scope: Option<&StoredScope>,
     auth: &RequestAuth,
     headers: &HeaderMap,
     pagination: Result<(i64, i64), Vec<Value>>,
@@ -607,7 +651,7 @@ async fn list_entity(
             headers,
         );
     }
-    match entity_error(pool, entity_type, entity_id).await {
+    match entity_error(pool, scope, entity_type, entity_id).await {
         Ok(None) => {}
         Ok(Some((status, message))) => {
             return native_json(status, json!({"error": message}), headers);
@@ -633,6 +677,7 @@ async fn list_entity(
 
 async fn entity_error(
     pool: &PgPool,
+    scope: Option<&StoredScope>,
     entity_type: &str,
     entity_id: &str,
 ) -> Result<Option<(StatusCode, String)>, String> {
@@ -641,7 +686,7 @@ async fn entity_error(
             if code_agent_exists(entity_id) {
                 return Ok(None);
             }
-            match get_resolved(pool, entity_id, "published")
+            match get_resolved_in(pool, scope, entity_id, "published")
                 .await
                 .map_err(|error| error.to_string())?
             {
