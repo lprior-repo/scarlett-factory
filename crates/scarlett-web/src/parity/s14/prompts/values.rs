@@ -175,7 +175,10 @@ pub(super) fn ValueField(
         select {
             aria_label: "Value",
             onchange: move |event| {
-                let choice = event.value().parse::<usize>().ok().and_then(|index| picked.get(index));
+                let choice = match event.value().parse::<usize>() {
+                    Ok(index) => picked.get(index),
+                    Err(_) => None,
+                };
                 onchange.call(choice.map(|choice| choice.value.clone()));
             },
             option { value: "", disabled: true, selected: !shown.iter().any(|choice| choice.selected), "Select value" }

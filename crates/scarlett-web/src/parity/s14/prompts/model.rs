@@ -73,10 +73,10 @@ pub(super) struct Agent {
 
 impl Agent {
     pub(super) fn label(&self) -> &str {
-        self.name
-            .as_deref()
-            .filter(|name| !name.is_empty())
-            .unwrap_or(&self.id)
+        match self.name.as_deref().filter(|name| !name.is_empty()) {
+            Some(name) => name,
+            None => &self.id,
+        }
     }
 
     pub(super) fn uses(&self, block_id: &str) -> bool {
@@ -173,7 +173,10 @@ impl Form {
             .map(|_| schema::editable_schema(&variables));
         Self {
             name: source.name.clone(),
-            description: source.description.clone().unwrap_or_default(),
+            description: match &source.description {
+                Some(description) => description.clone(),
+                None => String::new(),
+            },
             content: source.content.clone(),
             rules: source.rules.clone(),
             variables: Some(variables),
