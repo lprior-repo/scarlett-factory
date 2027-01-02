@@ -81,7 +81,7 @@ impl From<ConfigurationError> for RouteError {
             | ConfigurationError::Reserved(_) => Self::new(StatusCode::CONFLICT, error.to_string()),
             ConfigurationError::RunEnvironment(_) => Self::with_code(
                 StatusCode::UNPROCESSABLE_ENTITY,
-                error.to_string(),
+                "run intent could not be compiled: failed to resolve manifest settings",
                 "run_compile_invalid",
             ),
             ConfigurationError::EnvironmentInUse(_) => Self::with_code(

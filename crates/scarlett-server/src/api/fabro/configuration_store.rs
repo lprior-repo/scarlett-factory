@@ -79,6 +79,7 @@ impl PgConfigurationStore {
         &self,
         environments: &mut Vec<Environment>,
     ) -> Result<(), ConfigurationError> {
+        environments.retain(|environment| environment.id.as_str() != "local");
         if self.local_enabled {
             environments.push(local_environment()?);
             environments.sort_by(|left, right| left.id.cmp(&right.id));
@@ -752,8 +753,14 @@ impl EnvironmentStore for PgConfigurationStore {
     ) -> BoxFuture<Result<Environment, ConfigurationError>> {
         let store = self.clone();
         Box::pin(async move {
-            if id.as_str() == "local" && store.local_enabled {
-                return local_environment();
+            if id.as_str() == "local" {
+                if store.local_enabled {
+                    return local_environment();
+                }
+                return Err(ConfigurationError::NotFound {
+                    kind: ConfigurationKind::Environment,
+                    id,
+                });
             }
             let row = sqlx::query(&format!(
                 "SELECT {} FROM scarlett_api_environments WHERE org_id = $1 AND project_id = $2 AND id = $3",
