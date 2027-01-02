@@ -8,12 +8,6 @@ ALTER TABLE public.scarlett_schedule_triggers ADD COLUMN IF NOT EXISTS claim_id 
 ALTER TABLE public.scarlett_background_tasks ADD COLUMN IF NOT EXISTS org_id TEXT;
 ALTER TABLE public.scarlett_background_tasks ADD COLUMN IF NOT EXISTS project_id UUID;
 ALTER TABLE public.scarlett_background_tasks ADD COLUMN IF NOT EXISTS resume_data JSONB;
-ALTER TABLE public.scarlett_schedules DROP CONSTRAINT IF EXISTS scarlett_schedules_pkey;
-ALTER TABLE public.scarlett_schedule_triggers DROP CONSTRAINT IF EXISTS scarlett_schedule_triggers_pkey;
-ALTER TABLE public.scarlett_background_tasks DROP CONSTRAINT IF EXISTS scarlett_background_tasks_pkey;
-CREATE UNIQUE INDEX IF NOT EXISTS scarlett_schedules_legacy_id_key ON public.scarlett_schedules (id) WHERE org_id IS NULL OR project_id IS NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS scarlett_schedule_triggers_legacy_id_key ON public.scarlett_schedule_triggers (id) WHERE org_id IS NULL OR project_id IS NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS scarlett_background_tasks_legacy_id_key ON public.scarlett_background_tasks (id) WHERE org_id IS NULL OR project_id IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS scarlett_schedules_org_project_id_key ON public.scarlett_schedules (org_id, project_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS scarlett_schedule_triggers_org_project_id_key ON public.scarlett_schedule_triggers (org_id, project_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS scarlett_background_tasks_org_project_id_key ON public.scarlett_background_tasks (org_id, project_id, id);

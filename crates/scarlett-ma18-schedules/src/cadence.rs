@@ -99,6 +99,7 @@ pub fn following_fire(
     now_ms: i64,
 ) -> Result<(Option<i64>, bool), CadenceError> {
     match &schedule.timing {
+        Timing::RunAt(run_at) if *run_at <= now_ms => Ok((None, true)),
         Timing::RunAt(run_at) => Ok((Some(*run_at), false)),
         Timing::Cron(_) => {
             let Some(next) = next_fire_at(&schedule.timing, schedule.timezone.as_deref(), now_ms)?

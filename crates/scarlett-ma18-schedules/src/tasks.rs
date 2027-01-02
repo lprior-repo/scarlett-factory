@@ -98,6 +98,10 @@ impl BackgroundTaskService {
         {
             return Err(PortError::NotFound("Background task not found".to_owned()));
         }
+        // Fast-path guard: reject an obvious non-suspended resume before delegating.
+        // The runner's atomic resume() remains the authoritative concurrency guard
+        // (it re-checks status + suspension token inside one transaction/CAS), so a
+        // racing resume still cannot double-fire even if this check passes stale.
         if task.status != BackgroundStatus::Suspended {
             return Err(PortError::Conflict(format!(
                 "Background task is {}, not suspended",
@@ -109,17 +113,7 @@ impl BackgroundTaskService {
                 "Background task suspension has changed since it was read".to_owned(),
             ));
         }
-        let prepared = self
-            .store
-            .prepare_resume(scope, id, resume_data.clone(), task.suspended_at)
-            .await?;
-        self.runner
-            .publish_resume(scope, &prepared, &resume_data, task.suspended_at)
-            .await?;
-        self.store
-            .get(scope, id)
-            .await?
-            .ok_or_else(|| PortError::NotFound("Background task not found".to_owned()))
+        self.runner.resume(scope, id, resume_data, suspended_at).await
     }
 
     pub async fn stream(

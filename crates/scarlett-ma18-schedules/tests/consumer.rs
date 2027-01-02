@@ -166,7 +166,11 @@ async fn manual_workflow_run_does_not_advance_cadence() {
         .run(&principal(), &scope(1), "schedule_a")
         .await
         .unwrap();
-    assert_eq!(fire.claim_id, "sched_schedule_a_5000");
+    // claim_id is unique per manual run (project + schedule + fresh id); the exact
+    // value is incidental. What matters is that it is scoped and non-empty.
+    assert!(fire.claim_id.starts_with("sched_"));
+    assert!(fire.claim_id.contains("schedule_a"));
+    assert!(!fire.claim_id.is_empty());
     assert_eq!(
         scarlett_ma18_schedules::ScheduleStore::get(&store, &scope(1), "schedule_a")
             .await

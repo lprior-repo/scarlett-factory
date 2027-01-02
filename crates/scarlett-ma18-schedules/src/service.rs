@@ -189,29 +189,27 @@ impl ScheduleService {
         };
         let fire = Fire {
             schedule_id: schedule.id.clone(),
-            claim_id: format!("{prefix}_{}_{}", schedule.id, now),
+            // Unique per manual run: a deterministic claim_id would collide for two
+            // distinct runs in the same millisecond and the settle idempotency guard
+            // would wrongly reject the second. The claim id doubles as the durable
+            // run id, so uniqueness is what makes retries idempotent without
+            // conflating independent runs.
+            claim_id: format!("{prefix}_{}_{}_{}", scope.project, schedule.id, self.ids.new_id("claim")),
             scheduled_fire_at: now,
             trigger_kind: TriggerKind::Manual,
         };
-        let outcome = self.scheduler.fire(scope, &schedule, &fire).await?;
-        if matches!(schedule.target, Target::Workflow(_)) && outcome.outcome == TriggerOutcome::Published {
-            self.store.record_trigger(scope, Trigger {
-                id: self.ids.new_id("trigger_"),
-                claim_id: fire.claim_id.clone(),
-                schedule_id: schedule.id.clone(),
-                org: scope.org.clone(),
-                project: scope.project,
-                run_id: Some(fire.claim_id.clone()),
-                scheduled_fire_at: now,
-                actual_fire_at: now,
-                outcome: outcome.outcome,
-                error: outcome.error,
-                trigger_kind: Some(TriggerKind::Manual),
-                parent_trigger_id: None,
-                metadata: None,
-            }).await?;
+        let claimed = self.store.claim_manual(scope, &schedule, &fire, now, CLAIM_LEASE_MS).await?;
+        let outcome = self.scheduler.fire(scope, &claimed, &fire).await?;
+        let mut settled = claimed.clone();
+        settled.claim_id = None;
+        settled.claimed_at = None;
+        settled.updated_at = now;
+        let trigger = self.trigger(&claimed, &fire, outcome, now);
+        if self.store.settle(scope, &claimed, &settled, &trigger).await? {
+            Ok(fire)
+        } else {
+            Err(PortError::Conflict("Schedule claim was already settled or changed".to_owned()))
         }
-        Ok(fire)
     }
 
     pub async fn runs_enabled(
@@ -265,7 +263,7 @@ impl ScheduleService {
             return self.hydrate(scope, current).await;
         }
         ensure_not_completed(&current, "resume")?;
-        let mut next = current;
+        let mut next = current.clone();
         let now = self.clock.now_ms();
         let (fire, completed) = following_fire(&next, now)
             .map_err(|error| PortError::Internal(error.to_string()))?;
@@ -274,7 +272,7 @@ impl ScheduleService {
         }
         next.status = if completed { Status::Completed } else { Status::Active };
         next.updated_at = now;
-        let updated = self.store.update(scope, next).await?;
+        let updated = self.store.resume(scope, &current, &next).await?;
         self.hydrate(scope, updated).await
     }
 
@@ -284,8 +282,9 @@ impl ScheduleService {
         let mut dispatched = 0;
         for (schedule, fire) in due {
             let outcome = self.scheduler.fire(scope, &schedule, &fire).await?;
-            self.settle(scope, schedule, fire, outcome, now).await?;
-            dispatched += 1;
+            if self.settle(scope, schedule, fire, outcome, now).await? {
+                dispatched += 1;
+            }
         }
         Ok(dispatched)
     }
@@ -297,7 +296,7 @@ impl ScheduleService {
         fire: Fire,
         outcome: FireOutcome,
         now: i64,
-    ) -> Result<(), PortError> {
+    ) -> Result<bool, PortError> {
         let (next_fire_at, completed) = following_fire(&schedule, now)
             .map_err(|error| PortError::Internal(error.to_string()))?;
         let mut settled = schedule.clone();
@@ -312,12 +311,17 @@ impl ScheduleService {
         if completed || matches!(schedule.timing, Timing::RunAt(_)) {
             settled.status = Status::Completed;
         }
-        let trigger = Trigger {
+        let trigger = self.trigger(&schedule, &fire, outcome, now);
+        self.store.settle(scope, &schedule, &settled, &trigger).await
+    }
+
+    fn trigger(&self, schedule: &Schedule, fire: &Fire, outcome: FireOutcome, now: i64) -> Trigger {
+        Trigger {
             id: self.ids.new_id("trigger_"),
             claim_id: fire.claim_id.clone(),
             schedule_id: schedule.id.clone(),
-            org: scope.org.clone(),
-            project: scope.project,
+            org: schedule.org.clone(),
+            project: schedule.project,
             run_id: Some(outcome.run_id.unwrap_or_else(|| fire.claim_id.clone())),
             scheduled_fire_at: fire.scheduled_fire_at,
             actual_fire_at: now,
@@ -326,8 +330,7 @@ impl ScheduleService {
             trigger_kind: Some(fire.trigger_kind),
             parent_trigger_id: None,
             metadata: None,
-        };
-        self.store.settle(scope, &schedule, &settled, &trigger).await.map(|_| ())
+        }
     }
 
     async fn load(

@@ -363,7 +363,7 @@ mod observability_trace_score;
 #[path = "factory-observability-traces.rs"]
 mod observability_traces;
 pub(crate) use factory_scarlett_api_schedules::{
-    SCHEDULE_DRAIN_BUDGET, ScheduleWake, run_schedules,
+    SCHEDULE_DRAIN_BUDGET, ScheduleWake, run_schedules, run_schedules_ma18,
 };
 
 pub(crate) async fn run_workflow_recovery(

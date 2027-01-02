@@ -12,6 +12,7 @@ members = [
     "crates/scarlett-flow",
     "crates/scarlett-durable",
     "crates/scarlett-parity",
+    "crates/scarlett-ma18-schedules",
 ]
 exclude = ["tools", "verification", "crates/scarlett-web/proofs"]
 

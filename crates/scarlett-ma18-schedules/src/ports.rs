@@ -193,11 +193,20 @@ pub trait ScheduleStore: Send + Sync {
     async fn update(&self, scope: &ProjectScope, schedule: Schedule) -> Result<Schedule, PortError>;
     async fn delete(&self, scope: &ProjectScope, id: &str) -> Result<bool, PortError>;
     async fn list_triggers(&self, scope: &ProjectScope, schedule_id: &str, filter: &TriggerFilter) -> Result<Vec<Trigger>, PortError>;
-    async fn record_trigger(&self, scope: &ProjectScope, trigger: Trigger) -> Result<(), PortError>;
     async fn claim_due(&self, scope: &ProjectScope, now: i64, limit: u32, lease_ms: i64) -> Result<Vec<(Schedule, Fire)>, PortError>;
+    async fn claim_manual(&self, scope: &ProjectScope, expected: &Schedule, fire: &Fire, now: i64, lease_ms: i64) -> Result<Schedule, PortError>;
+    async fn resume(&self, scope: &ProjectScope, expected: &Schedule, resumed: &Schedule) -> Result<Schedule, PortError>;
+    /// Inserts the trigger as the durable per-claim settled marker and updates the
+    /// schedule only while the expected claim is still owned. Returns false when
+    /// the claim was already settled or its ownership/guard changed.
     async fn settle(&self, scope: &ProjectScope, claimed: &Schedule, settled: &Schedule, trigger: &Trigger) -> Result<bool, PortError>;
 }
 
+/// External effects must be idempotent keyed by `Fire::claim_id`. Claim and workflow
+/// execution IDs include project scope so equal caller IDs in different projects cannot
+/// collide in global workflow-run tables. Trigger markers prevent a reclaimed,
+/// already-settled claim from being fired again, but cannot make a non-idempotent
+/// external side effect exactly once after an uncertain crash.
 #[async_trait]
 pub trait Scheduler: Send + Sync {
     async fn fire(&self, scope: &ProjectScope, schedule: &Schedule, fire: &Fire) -> Result<FireOutcome, PortError>;
@@ -207,16 +216,20 @@ pub trait Scheduler: Send + Sync {
 }
 
 #[async_trait]
-pub trait BackgroundTaskStore: Send + Sync {
-    async fn list(&self, scope: &ProjectScope, filter: &TaskFilter) -> Result<TaskPage, PortError>;
-    async fn get(&self, scope: &ProjectScope, id: &str) -> Result<Option<BackgroundTask>, PortError>;
-    async fn snapshot(&self, scope: &ProjectScope, filter: &TaskStreamFilter) -> Result<Vec<Value>, PortError>;
-    async fn prepare_resume(&self, scope: &ProjectScope, id: &str, resume_data: Value, suspended_at: Option<i64>) -> Result<BackgroundTask, PortError>;
+ pub trait BackgroundTaskStore: Send + Sync {
+     async fn list(&self, scope: &ProjectScope, filter: &TaskFilter) -> Result<TaskPage, PortError>;
+     async fn get(&self, scope: &ProjectScope, id: &str) -> Result<Option<BackgroundTask>, PortError>;
+     async fn snapshot(&self, scope: &ProjectScope, filter: &TaskStreamFilter) -> Result<Vec<Value>, PortError>;
 }
 
+ /// Atomically transitions a suspended task and publishes its resume notification.
+ /// A retry carrying the same suspension token returns the current task without
+ /// publishing again, including when the previous attempt committed but its response was lost.
+ /// None means no caller token: use the current suspension token, or recognize a
+ /// prior resume as a retry when the task is no longer suspended.
 #[async_trait]
 pub trait BackgroundTaskRunner: Send + Sync {
-    async fn publish_resume(&self, scope: &ProjectScope, task: &BackgroundTask, resume_data: &Value, suspended_at: Option<i64>) -> Result<(), PortError>;
+    async fn resume(&self, scope: &ProjectScope, id: &str, resume_data: Value, suspended_at: Option<i64>) -> Result<BackgroundTask, PortError>;
 }
 
 #[async_trait]

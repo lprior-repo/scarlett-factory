@@ -408,6 +408,9 @@ pub struct BackgroundTask {
     pub suspend_payload: Option<Value>,
     pub suspended_at: Option<i64>,
     pub resume_data: Option<Value>,
+    /// Internal idempotency receipt: outer None means never resumed; the inner
+    /// value is the suspension token accepted by that transition (including None).
+    pub resume_token: Option<Option<i64>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
