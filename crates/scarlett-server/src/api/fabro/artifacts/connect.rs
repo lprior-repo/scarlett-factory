@@ -8,7 +8,6 @@ use scarlett_runtime::api_runs::blobs::{
     ArtifactKey, BlobError, BlobHash, BlobStore, CaptureSource as StoredCaptureSource, RunScope,
 };
 use scarlett_runtime::api_runs::run_changes::{self, ChangeState};
-use scarlett_runtime::api_runs::stages::StageReader;
 use scarlett_runtime::api_runs::{self, ApiRunError, Scope};
 use sqlx::PgPool;
 
@@ -279,14 +278,14 @@ impl PgRuns {
 
     async fn load(&self, caller: &Caller, run_id: RunId) -> Result<RunProjection, ArtifactError> {
         let scope = scope(caller)?;
-        let reader = StageReader::new(self.pool.clone(), scope.clone());
-        let projection = reader
-            .projection(run_id.uuid())
+        let loaded = api_runs::stages::load(&self.pool, &scope, run_id.uuid())
+            .await
+            .map_err(database_error)?
+            .ok_or_else(ArtifactError::run_not_found)?;
+        let run = api_runs::get(&self.pool, &scope, run_id.uuid())
             .await
             .map_err(|error| match error {
-                scarlett_runtime::api_runs::stages::StageError::NotFound => {
-                    ArtifactError::run_not_found()
-                }
+                ApiRunError::NotFound => ArtifactError::run_not_found(),
                 other => database_error(other),
             })?;
         let captures = BlobStore::new(self.pool.clone())
@@ -306,20 +305,24 @@ impl PgRuns {
                 })
             })
             .collect::<Result<Vec<_>, ArtifactError>>()?;
-        let stages = projection
+        let stages = loaded
+            .projection
             .stages
             .iter()
             .map(|stage| stage_id(&stage.id))
             .collect::<Result<Vec<_>, _>>()?;
+        let boundary_nodes = loaded
+            .graph
+            .nodes
+            .iter()
+            .filter(|node| matches!(node.kind.as_str(), "noop" | "publish"))
+            .map(|node| node.name.clone())
+            .collect();
         Ok(RunProjection {
             stages,
-            boundary_nodes: projection
-                .boundary_nodes
-                .iter()
-                .map(|node| node.node_id.clone())
-                .collect(),
+            boundary_nodes,
             captures,
-            archived: projection.run.archived_at.is_some(),
+            archived: run.archived_at.is_some(),
         })
     }
 }

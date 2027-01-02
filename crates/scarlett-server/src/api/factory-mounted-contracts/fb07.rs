@@ -1,6 +1,7 @@
 use super::*;
 use crate::units::parity::principal::{CredentialKind, CredentialStore, NewCredential};
 use jiff::Timestamp;
+use sha2::{Digest, Sha256};
 use ulid::Ulid;
 use uuid::Uuid;
 
@@ -34,10 +35,17 @@ async fn mounted() -> TestResult<Mounted> {
         .execute(&fixture.pool)
         .await?;
     }
-    let mut digest = [0_u8; 32];
-    digest[..16].copy_from_slice(run_id.as_bytes());
-    sqlx::query("INSERT INTO flow.graph (digest, source, body) VALUES ($1, '', $1)")
+    let graph = scarlett_flow::graph::Graph {
+        nodes: vec![scarlett_flow::graph::Node::new("verify")],
+        entries: vec![scarlett_flow::graph::NodeId::new(0)],
+        ..scarlett_flow::graph::Graph::default()
+    };
+    let graph = scarlett_flow::check(graph).map_err(|issues| format!("{issues:?}"))?;
+    let graph_body = serde_json::to_vec(graph.graph())?;
+    let digest = Sha256::digest(&graph_body);
+    sqlx::query("INSERT INTO flow.graph (digest, source, body) VALUES ($1, '', $2)")
         .bind(digest.as_slice())
+        .bind(graph_body)
         .execute(&fixture.pool)
         .await?;
     let shard = sqlx::query_scalar::<_, i16>(
@@ -194,6 +202,28 @@ async fn every_fb07_operation_reaches_its_scoped_production_handler() -> TestRes
     .fetch_one(&mounted.pool)
     .await?;
     assert_eq!(captures, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn empty_stage_history_lists_no_artifacts() -> TestResult {
+    let mounted = mounted().await?;
+    let run = Ulid(mounted.run_id.as_u128()).to_string();
+    let response = mounted
+        .router
+        .clone()
+        .oneshot(request(
+            Method::GET,
+            format!("/api/v1/runs/{run}/artifacts"),
+            None,
+            mounted.project,
+            TOKEN,
+        )?)
+        .await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = to_bytes(response.into_body(), 64 * 1024).await?;
+    let body: Value = serde_json::from_slice(&bytes)?;
+    assert_eq!(body["data"], Value::Array(Vec::new()));
     Ok(())
 }
 
