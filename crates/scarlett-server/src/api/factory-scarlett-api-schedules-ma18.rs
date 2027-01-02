@@ -37,7 +37,7 @@ use super::super::factory_scarlett_api_agent_generate as generate;
 use super::super::factory_scarlett_api_agents::agent_is_registered;
 use super::super::factory_scarlett_api_workflows::workflow_is_registered;
 use super::super::factory_scarlett_api_workflows::{
-    WorkflowRunStart, is_processor_workflow, persist_scheduled_processor,
+    StartError, WorkflowRunStart, is_processor_workflow, persist_scheduled_processor,
 };
 use super::super::parity::mastra::stored_scope::StoredScope;
 use super::super::parity::{ApiPrincipal, PrincipalKind, ProjectScope as VerifiedProjectScope};
@@ -361,6 +361,10 @@ async fn fire_workflow(
                 error,
             })
         }
+        Err(StartError::ScheduleCollision) => {
+            let _ = tx.rollback().await;
+            existing_workflow_outcome(projects, &target.workflow_id, &fire.claim_id).await
+        }
         Err(error) => {
             let _ = tx.rollback().await;
             Ok(FireOutcome {
@@ -370,6 +374,36 @@ async fn fire_workflow(
             })
         }
     }
+}
+
+async fn existing_workflow_outcome(
+    projects: &ProjectReads,
+    workflow_id: &str,
+    run_id: &str,
+) -> Result<FireOutcome, PortError> {
+    let status = sqlx::query_scalar::<_, String>(
+        "SELECT status FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2",
+    )
+    .bind(workflow_id)
+    .bind(run_id)
+    .fetch_optional(&projects.pool)
+    .await
+    .map_err(|error| PortError::Internal(error.to_string()))?;
+    let Some(status) = status else {
+        return Err(PortError::Internal(
+            "Scheduled workflow collision had no persisted run".to_owned(),
+        ));
+    };
+    let failed = !matches!(status.as_str(), "success" | "running" | "suspended");
+    Ok(FireOutcome {
+        run_id: Some(run_id.to_owned()),
+        outcome: if failed {
+            TriggerOutcome::Failed
+        } else {
+            TriggerOutcome::Published
+        },
+        error: failed.then(|| format!("Scheduled workflow run finished as {status}")),
+    })
 }
 
 async fn fire_agent(
@@ -486,12 +520,24 @@ pub(super) async fn run_due(
 ) -> u64 {
     let service = service(&projects);
     let pool = projects.pool.clone();
-    factory_route_dispatch_supervisor::run_owned(wake, shutdown, move || {
-        let service = Arc::clone(&service);
-        let pool = pool.clone();
-        async move { attempt(&service, &pool).await }
+    let fires = Arc::new(tokio::sync::Mutex::new(tokio::task::JoinSet::new()));
+    let settled = factory_route_dispatch_supervisor::run_owned(wake, shutdown, {
+        let fires = Arc::clone(&fires);
+        move || {
+            let service = Arc::clone(&service);
+            let pool = pool.clone();
+            let fires = Arc::clone(&fires);
+            async move { attempt(&service, &pool, &fires).await }
+        }
     })
-    .await
+    .await;
+    let mut fires = fires.lock().await;
+    while let Some(result) = fires.join_next().await {
+        if let Err(error) = result {
+            tracing::error!(%error, "Supervised schedule fire task failed");
+        }
+    }
+    settled
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -507,6 +553,7 @@ enum DispatchError {
 async fn attempt(
     service: &Arc<ScheduleService>,
     pool: &PgPool,
+    fires: &Arc<tokio::sync::Mutex<tokio::task::JoinSet<()>>>,
 ) -> Result<PumpOutcome, DispatchError> {
     let scopes = tokio::time::timeout(DISPATCH_DEADLINE, due_scopes(pool))
         .await
@@ -524,11 +571,20 @@ async fn attempt(
     }
     let mut dispatched = 0usize;
     for scope in scopes {
-        let count = tokio::time::timeout(DISPATCH_DEADLINE, service.dispatch_due(&scope))
+        let pending = tokio::time::timeout(DISPATCH_DEADLINE, service.claim_next(&scope, None))
             .await
             .map_err(|_| DispatchError::Deadline)?
             .map_err(|error| DispatchError::Service(format!("{error:?}")))?;
-        dispatched += count;
+        let Some(pending) = pending else {
+            continue;
+        };
+        dispatched += 1;
+        let service = Arc::clone(service);
+        fires.lock().await.spawn(async move {
+            if let Err(error) = service.execute_pending(&scope, pending).await {
+                tracing::error!(?error, "Supervised schedule fire settlement failed");
+            }
+        });
     }
     Ok(if dispatched > 0 {
         PumpOutcome::Settled
@@ -539,9 +595,13 @@ async fn attempt(
 
 async fn due_scopes(pool: &PgPool) -> Result<Vec<ProjectScope>, sqlx::Error> {
     let rows: Vec<(String, uuid::Uuid)> = sqlx::query_as(
-        "SELECT DISTINCT org_id, project_id FROM public.scarlett_schedules \
+        "SELECT org_id, project_id FROM public.scarlett_schedules \
          WHERE org_id IS NOT NULL AND project_id IS NOT NULL AND status = 'active' \
-         AND next_fire_at <= (extract(epoch FROM transaction_timestamp()) * 1000)::bigint",
+         AND next_fire_at <= (extract(epoch FROM transaction_timestamp()) * 1000)::bigint \
+         UNION SELECT org_id, project_id FROM public.scarlett_schedule_triggers \
+         WHERE org_id IS NOT NULL AND project_id IS NOT NULL AND (outcome = 'pending' \
+         OR (outcome = 'running' AND actual_fire_at + 180000 <= \
+         (extract(epoch FROM transaction_timestamp()) * 1000)::bigint))",
     )
     .fetch_all(pool)
     .await?;
@@ -552,11 +612,14 @@ async fn due_scopes(pool: &PgPool) -> Result<Vec<ProjectScope>, sqlx::Error> {
 }
 
 async fn earliest_due(pool: &PgPool) -> Result<Option<i64>, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT next_fire_at FROM public.scarlett_schedules \
+    sqlx::query_scalar::<_, Option<i64>>(
+        "SELECT MIN(due) FROM (SELECT next_fire_at AS due FROM public.scarlett_schedules \
          WHERE org_id IS NOT NULL AND project_id IS NOT NULL AND status = 'active' \
-         ORDER BY next_fire_at LIMIT 1",
+         UNION ALL SELECT CASE WHEN outcome = 'pending' THEN actual_fire_at \
+         ELSE actual_fire_at + 180000 END FROM public.scarlett_schedule_triggers \
+         WHERE org_id IS NOT NULL AND project_id IS NOT NULL \
+         AND outcome IN ('pending','running')) pending",
     )
-    .fetch_optional(pool)
+    .fetch_one(pool)
     .await
 }
