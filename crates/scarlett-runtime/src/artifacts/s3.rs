@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
+use std::io;
 use std::time::Duration;
 
 use hmac::{Hmac, KeyInit, Mac};
@@ -24,6 +25,66 @@ const MAX_KEYS: usize = 1_000;
 const MAX_PAGES: usize = 8;
 const MAX_RESPONSE: usize = 2 * 1024 * 1024;
 const EMPTY_HASH: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+const BRIDGE_THREADS: usize = 4;
+const BRIDGE_QUEUE: usize = 16;
+const BRIDGE_WAIT: Duration = Duration::from_secs(120);
+
+type Job = Box<dyn FnOnce(&tokio::runtime::Runtime) + Send + 'static>;
+
+struct Bridge {
+    sender: std::sync::mpsc::SyncSender<Job>,
+}
+
+static BRIDGE: std::sync::LazyLock<Result<Bridge, String>> =
+    std::sync::LazyLock::new(Bridge::start);
+
+impl Bridge {
+    fn start() -> Result<Self, String> {
+        let (sender, receiver) = std::sync::mpsc::sync_channel::<Job>(BRIDGE_QUEUE);
+        let receiver = std::sync::Arc::new(std::sync::Mutex::new(receiver));
+        for _ in 0..BRIDGE_THREADS {
+            let receiver = std::sync::Arc::clone(&receiver);
+            std::thread::Builder::new()
+                .name("scarlett-s3-bridge".to_owned())
+                .spawn(move || {
+                    let runtime = match tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                    {
+                        Ok(runtime) => runtime,
+                        Err(_) => return,
+                    };
+                    loop {
+                        let job = {
+                            let guard = match receiver.lock() {
+                                Ok(guard) => guard,
+                                Err(_) => return,
+                            };
+                            guard.recv()
+                        };
+                        match job {
+                            Ok(job) => job(&runtime),
+                            Err(_) => return,
+                        }
+                    }
+                })
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(Self { sender })
+    }
+
+    fn submit(&self, job: Job) -> Result<(), S3ArtifactError> {
+        self.sender
+            .send(job)
+            .map_err(|_| S3ArtifactError::Transport("S3 artifact bridge stopped".to_owned()))
+    }
+}
+
+fn bridge() -> Result<&'static Bridge, S3ArtifactError> {
+    BRIDGE.as_ref().map_err(|error| {
+        S3ArtifactError::Transport(format!("S3 artifact bridge unavailable: {error}"))
+    })
+}
 
 #[derive(Clone)]
 pub struct AwsCredentials {
@@ -36,7 +97,7 @@ impl fmt::Debug for AwsCredentials {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("AwsCredentials")
-            .field("access_key_id", &self.access_key_id)
+            .field("access_key_id", &"**redacted**")
             .field("secret_access_key", &"**redacted**")
             .field(
                 "session_token",
@@ -538,48 +599,46 @@ fn transport(error: impl std::fmt::Display) -> S3ArtifactError {
 
 pub(crate) fn run_bounded<T, F>(future: F) -> std::io::Result<T>
 where
-    T: Send,
-    F: Future<Output = Result<T, S3ArtifactError>> + Send,
+    T: Send + 'static,
+    F: Future<Output = Result<T, S3ArtifactError>> + Send + 'static,
 {
-    let result = match tokio::runtime::Handle::try_current() {
-        Ok(_) => std::thread::scope(|scope| {
-            scope
-                .spawn(move || {
-                    let runtime = tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
-                        .map_err(transport)?;
-                    runtime.block_on(future)
-                })
-                .join()
-                .unwrap_or_else(|_| {
-                    Err(S3ArtifactError::Transport(
-                        "S3 artifact worker stopped unexpectedly".to_owned(),
-                    ))
-                })
-        }),
-        Err(_) => {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_err(transport)?;
-            runtime.block_on(future)
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    let job: Job = Box::new(move |runtime| {
+        let _ = sender.send(runtime.block_on(future));
+    });
+    let wait = move || {
+        bridge()?.submit(job)?;
+        receiver
+            .recv_timeout(BRIDGE_WAIT)
+            .map_err(|_| S3ArtifactError::Transport("S3 artifact request timed out".to_owned()))
+    };
+    let received = match tokio::runtime::Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(wait)
+        }
+        Ok(_) => {
+            return Err(io::Error::other(
+                "synchronous S3 artifact calls require a blocking thread or a multi-thread Tokio runtime",
+            ));
+        }
+        Err(_) => wait(),
+    };
+    received.and_then(|result| result).map_err(io_error)
+}
+
+fn io_error(error: S3ArtifactError) -> std::io::Error {
+    let kind = match &error {
+        S3ArtifactError::NotFound(_) => std::io::ErrorKind::NotFound,
+        S3ArtifactError::Unauthorized => std::io::ErrorKind::PermissionDenied,
+        S3ArtifactError::DigestMismatch | S3ArtifactError::TooLarge => {
+            std::io::ErrorKind::InvalidData
+        }
+        S3ArtifactError::Invalid(_) => std::io::ErrorKind::InvalidInput,
+        S3ArtifactError::Transport(_) | S3ArtifactError::Unreachable(_) => {
+            std::io::ErrorKind::Unavailable
         }
     };
-    result.map_err(|error| {
-        let kind = match &error {
-            S3ArtifactError::NotFound(_) => std::io::ErrorKind::NotFound,
-            S3ArtifactError::Unauthorized => std::io::ErrorKind::PermissionDenied,
-            S3ArtifactError::DigestMismatch | S3ArtifactError::TooLarge => {
-                std::io::ErrorKind::InvalidData
-            }
-            S3ArtifactError::Invalid(_) => std::io::ErrorKind::InvalidInput,
-            S3ArtifactError::Transport(_) | S3ArtifactError::Unreachable(_) => {
-                std::io::ErrorKind::Unavailable
-            }
-        };
-        std::io::Error::new(kind, error.to_string())
-    })
+    std::io::Error::new(kind, error.to_string())
 }
 
 fn nonce() -> Result<String, S3ArtifactError> {
@@ -635,10 +694,47 @@ mod tests {
         assert_eq!(stored.expect("bounded call"), 7);
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn run_bounded_offloads_from_an_active_tokio_runtime() {
         let result = run_bounded(async { Ok::<_, S3ArtifactError>("bytes".to_owned()) });
         assert_eq!(result.expect("bounded call"), "bytes");
+    }
+
+    #[tokio::test]
+    async fn run_bounded_rejects_blocking_a_current_thread_runtime() {
+        let result = run_bounded(async { Ok::<_, S3ArtifactError>("bytes".to_owned()) });
+        let error = result.err().expect("current-thread runtime must not block");
+        assert_eq!(error.kind(), std::io::ErrorKind::Other);
+        assert!(error.to_string().contains("multi-thread Tokio runtime"));
+    }
+
+    #[test]
+    fn run_bounded_uses_the_shared_bridge_workers() {
+        let worker = run_bounded(async {
+            Ok::<_, S3ArtifactError>(std::thread::current().name().map(str::to_owned))
+        })
+        .expect("bridge call");
+        assert_eq!(worker.as_deref(), Some("scarlett-s3-bridge"));
+    }
+
+    #[test]
+    fn run_bounded_handles_concurrent_callers_on_bounded_workers() {
+        let callers: Vec<_> = (0..8)
+            .map(|index| {
+                std::thread::spawn(move || {
+                    (0..4)
+                        .map(|_| {
+                            run_bounded(async move { Ok::<_, S3ArtifactError>(index * 4) })
+                                .expect("bounded call")
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        for caller in callers {
+            let values = caller.join().expect("caller thread");
+            assert_eq!(values.len(), 4);
+        }
     }
 
     #[test]
@@ -736,9 +832,8 @@ mod tests {
         let rendered = format!("{credentials:?}");
         assert!(!rendered.contains("unit-test-material-123"));
         assert!(!rendered.contains("fixture-session-material"));
-        assert!(rendered.contains("AKIA-example"));
-        let marker = "*".repeat(2) + "redacted" + &"*".repeat(2);
-        assert!(rendered.contains(&marker));
+        assert!(!rendered.contains("AKIA-example"));
+        assert_eq!(rendered.matches("**redacted**").count(), 3);
     }
 
     #[test]

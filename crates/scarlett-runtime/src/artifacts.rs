@@ -650,6 +650,13 @@ impl ArtifactStore {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn open_with_remote(root: &Path, remote: s3::S3Artifacts) -> io::Result<Self> {
+        let mut store = Self::open(root)?;
+        store.remote = Some(Arc::new(remote));
+        Ok(store)
+    }
+
     /// Stores bytes immutably and returns their lowercase BLAKE3 digest.
     fn put(&self, bytes: &[u8]) -> io::Result<String> {
         if bytes.len() > MAX_ARTIFACT_BYTES {

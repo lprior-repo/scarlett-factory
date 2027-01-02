@@ -127,18 +127,7 @@ pub(crate) async fn load(
         "/server/canonical_url",
         "SCARLETT_PUBLIC_URL",
     )?;
-    if state
-        .pointer("/object_store/provider")
-        .and_then(Value::as_str)
-        == Some("local")
-    {
-        copy_state(
-            &mut values,
-            &state,
-            "/object_store/root",
-            "SCARLETT_ARTIFACT_STORE",
-        )?;
-    }
+    export_object_store_environment(&mut values, &state)?;
     for (pointer, name) in [
         ("/github/app_id", "GITHUB_APP_ID"),
         ("/github/client_id", "GITHUB_APP_CLIENT_ID"),
@@ -153,6 +142,66 @@ pub(crate) async fn load(
     let values = operator_precedence(values, crate::launch_environment::operator_var);
     crate::launch_environment::set_overlay(values.clone());
     Ok(values)
+}
+
+fn export_object_store_environment(
+    values: &mut HashMap<String, String>,
+    state: &Value,
+) -> Result<(), InstallRuntimeError> {
+    match state
+        .pointer("/object_store/provider")
+        .and_then(Value::as_str)
+    {
+        Some("local") => copy_state(
+            values,
+            state,
+            "/object_store/root",
+            "SCARLETT_ARTIFACT_STORE",
+        ),
+        Some("s3") => {
+            let root = object_store_metadata_root(state);
+            values.insert("SCARLETT_ARTIFACT_STORE".to_owned(), root);
+            copy_state(
+                values,
+                state,
+                "/object_store/bucket",
+                "SCARLETT_ARTIFACT_S3_BUCKET",
+            )?;
+            copy_state(
+                values,
+                state,
+                "/object_store/region",
+                "SCARLETT_ARTIFACT_S3_REGION",
+            )?;
+            if let Some(endpoint) = state
+                .pointer("/object_store/endpoint")
+                .and_then(Value::as_str)
+                .filter(|value| !value.trim().is_empty())
+            {
+                values.insert(
+                    "SCARLETT_ARTIFACT_S3_ENDPOINT".to_owned(),
+                    endpoint.to_owned(),
+                );
+            }
+            Ok(())
+        }
+        _ => Err(InstallRuntimeError::InvalidState),
+    }
+}
+
+fn object_store_metadata_root(state: &Value) -> String {
+    state
+        .pointer("/object_store/root")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            crate::catalog_environment::app_data_dir()
+                .map(|dir| dir.join("artifacts"))
+                .unwrap_or_else(|| std::path::PathBuf::from("artifacts"))
+                .display()
+                .to_string()
+        })
 }
 
 fn operator_precedence(
@@ -282,6 +331,70 @@ mod tests {
         assert!(decision.install_allowed);
         assert!(!decision.finished);
         assert!(!decision.completed_install);
+    }
+
+    #[test]
+    fn s3_state_exports_bucket_settings_without_secrets() {
+        let state = serde_json::json!({
+            "object_store": {
+                "provider": "s3",
+                "bucket": "fabro-artifacts",
+                "region": "us-east-1",
+                "credential_mode": "access_key",
+            }
+        });
+        let mut values = HashMap::new();
+        export_object_store_environment(&mut values, &state).expect("export");
+        assert_eq!(
+            values
+                .get("SCARLETT_ARTIFACT_S3_BUCKET")
+                .map(String::as_str),
+            Some("fabro-artifacts")
+        );
+        assert_eq!(
+            values
+                .get("SCARLETT_ARTIFACT_S3_REGION")
+                .map(String::as_str),
+            Some("us-east-1")
+        );
+        assert!(values.contains_key("SCARLETT_ARTIFACT_STORE"));
+        assert!(!values.contains_key("AWS_SECRET_ACCESS_KEY"));
+        assert!(!values.contains_key("AWS_ACCESS_KEY_ID"));
+    }
+
+    #[test]
+    fn s3_endpoint_export_covers_custom_buckets() {
+        let state = serde_json::json!({
+            "object_store": {
+                "provider": "s3",
+                "bucket": "b",
+                "region": "r",
+                "endpoint": "http://127.0.0.1:9000",
+            }
+        });
+        let mut values = HashMap::new();
+        export_object_store_environment(&mut values, &state).expect("export");
+        assert_eq!(
+            values
+                .get("SCARLETT_ARTIFACT_S3_ENDPOINT")
+                .map(String::as_str),
+            Some("http://127.0.0.1:9000")
+        );
+        let absent = serde_json::json!({
+            "object_store": {"provider": "s3", "bucket": "b", "region": "r"}
+        });
+        let mut empty = HashMap::new();
+        export_object_store_environment(&mut empty, &absent).expect("export");
+        assert!(!empty.contains_key("SCARLETT_ARTIFACT_S3_ENDPOINT"));
+    }
+
+    #[test]
+    fn missing_object_store_provider_is_rejected() {
+        let mut values = HashMap::new();
+        assert!(matches!(
+            export_object_store_environment(&mut values, &serde_json::json!({})),
+            Err(InstallRuntimeError::InvalidState)
+        ));
     }
 
     #[test]

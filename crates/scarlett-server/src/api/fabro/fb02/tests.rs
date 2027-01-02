@@ -2,19 +2,16 @@ use super::router_with_state;
 use super::store::{InstallState, ORG, PROJECT};
 use crate::units::SandboxEnvKey;
 use crate::units::factory_scarlett_api_agent_controller::test_support::storage_at;
+use axum::Router;
 use axum::body::{Body, to_bytes};
-use axum::extract::Path;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
-use axum::response::IntoResponse;
-use axum::routing::{get, post};
-use axum::{Json, Router};
 use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::error::Error;
-use tokio::net::TcpListener;
-use tokio::task::JoinHandle;
+mod upstream;
 use tower::ServiceExt;
+use upstream::upstream;
 const TOKEN: &str = "install-test-token";
 const LLM_KEY: &str = "llm-secret";
 const GITHUB_KEY: &str = "github-secret";
@@ -26,12 +23,6 @@ struct Fixture {
     pool: PgPool,
     key: SandboxEnvKey,
     _db: ReplayDb,
-}
-struct ServerGuard(JoinHandle<std::io::Result<()>>);
-impl Drop for ServerGuard {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
 }
 async fn fixture() -> TestResult<Fixture> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
@@ -91,97 +82,6 @@ async fn put(app: &Router, path: &str, body: Value) -> TestResult<(StatusCode, V
     )
     .await?;
     Ok((status, body))
-}
-async fn upstream() -> TestResult<(String, ServerGuard)> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let address = listener.local_addr()?;
-    let app = Router::new()
-        .route("/v1/messages", post(anthropic))
-        .route("/v1/chat/completions", post(openai))
-        .route(
-            "/v1beta/models/gemini-2.5-flash:generateContent",
-            post(gemini),
-        )
-        .route("/user", get(github_user))
-        .route("/app-manifests/{code}/conversions", post(github_conversion))
-        .route("/sandbox", get(daytona_sandboxes))
-        .route("/api-keys/current", get(daytona_key))
-        .route("/{bucket}", get(s3_bucket));
-    let server = tokio::spawn(async move { axum::serve(listener, app).await });
-    Ok((format!("http://{address}"), ServerGuard(server)))
-}
-async fn anthropic(headers: HeaderMap, Json(body): Json<Value>) -> impl IntoResponse {
-    assert_eq!(
-        headers
-            .get("x-api-key")
-            .and_then(|value| value.to_str().ok()),
-        Some(LLM_KEY)
-    );
-    assert_eq!(body["max_tokens"], 8);
-    Json(json!({"content": [{"type": "text", "text": "OK"}]}))
-}
-async fn openai(headers: HeaderMap, Json(body): Json<Value>) -> impl IntoResponse {
-    assert_eq!(
-        headers
-            .get(header::AUTHORIZATION)
-            .and_then(|value| value.to_str().ok()),
-        Some("Bearer llm-secret")
-    );
-    assert_eq!(body["stream"], false);
-    Json(json!({"choices": [{"message": {"content": "OK"}}]}))
-}
-async fn gemini(headers: HeaderMap) -> impl IntoResponse {
-    assert_eq!(
-        headers
-            .get("x-goog-api-key")
-            .and_then(|value| value.to_str().ok()),
-        Some(LLM_KEY)
-    );
-    Json(json!({"candidates": [{"content": {"parts": [{"text": "OK"}]}}]}))
-}
-async fn github_user(headers: HeaderMap) -> impl IntoResponse {
-    assert_eq!(
-        headers
-            .get(header::AUTHORIZATION)
-            .and_then(|value| value.to_str().ok()),
-        Some("Bearer github-secret")
-    );
-    Json(json!({"login": "octocat"}))
-}
-async fn github_conversion(Path(code): Path<String>) -> impl IntoResponse {
-    assert_eq!(code, "manifest_code-1");
-    Json(
-        json!({"id": 42, "slug": "scarlett-test", "client_id": "client-id", "client_secret": "client-secret", "webhook_secret": "**redacted**", "pem": "private-key"}),
-    )
-}
-async fn daytona_sandboxes(headers: HeaderMap) -> impl IntoResponse {
-    assert_eq!(
-        headers
-            .get(header::AUTHORIZATION)
-            .and_then(|value| value.to_str().ok()),
-        Some("Bearer daytona-secret")
-    );
-    Json(json!({"items": [], "nextCursor": null}))
-}
-async fn daytona_key() -> impl IntoResponse {
-    Json(json!({"permissions": ["write:snapshots", "write:sandboxes"]}))
-}
-async fn s3_bucket(Path(bucket): Path<String>, headers: HeaderMap) -> impl IntoResponse {
-    assert_eq!(bucket, "artifacts-test");
-    let authorization = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    assert!(authorization.starts_with("AWS4-HMAC-SHA256 Credential=access-key/"));
-    assert!(authorization.contains("/us-east-1/s3/aws4_request"));
-    assert!(headers.contains_key("x-amz-date"));
-    assert_eq!(
-        headers
-            .get("x-amz-content-sha256")
-            .and_then(|value| value.to_str().ok()),
-        Some("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
-    );
-    (StatusCode::OK, "<?xml version=\"1.0\"?><ListBucketResult/>")
 }
 fn configured_state(fixture: &Fixture, base: &str) -> InstallState {
     InstallState::for_test(
@@ -772,7 +672,7 @@ async fn finish_reports_daytona_as_not_implemented_without_completing_install() 
 }
 
 #[tokio::test]
-async fn finish_reports_remote_object_storage_as_not_implemented() -> TestResult {
+async fn finish_persists_s3_configuration_without_plaintext_credentials() -> TestResult {
     let fixture = fixture().await?;
     complete_steps(&fixture.app).await?;
     let (status, _) = put(
@@ -780,8 +680,9 @@ async fn finish_reports_remote_object_storage_as_not_implemented() -> TestResult
         "/install/object-store",
         json!({
             "provider": "s3",
-            "bucket": "install-test",
+            "bucket": "artifacts-test",
             "region": "us-east-1",
+            "endpoint": "http://127.0.0.1:9000",
             "credential_mode": "access_key",
             "access_key_id": "install-access",
             "secret_access_key": AWS_SECRET,
@@ -791,15 +692,46 @@ async fn finish_reports_remote_object_storage_as_not_implemented() -> TestResult
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, _, body) =
         request(&fixture.app, Method::POST, "/install/finish", None, true).await?;
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
-    assert_eq!(body["code"], "NOT_IMPLEMENTED");
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(body["status"], "completing");
+    assert_eq!(body["restart_url"], "https://example.com");
     assert!(!body.to_string().contains(AWS_SECRET));
-    let finished: bool = sqlx::query_scalar("SELECT finished_at IS NOT NULL FROM public.scarlett_install_session WHERE org_id = $1 AND project_id = $2 AND id = 'default'")
-        .bind(ORG)
-        .bind(PROJECT)
-        .fetch_one(&fixture.pool)
-        .await?;
-    assert!(!finished);
+    assert!(!body.to_string().contains("install-access"));
+    let (finished, state, secrets): (bool, Value, Option<String>) = sqlx::query_as(
+        "SELECT finished_at IS NOT NULL, state, secrets FROM public.scarlett_install_session WHERE org_id = $1 AND project_id = $2 AND id = 'default'",
+    )
+    .bind(ORG)
+    .bind(PROJECT)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert!(finished);
+    assert!(secrets.is_none());
+    assert_eq!(state["object_store"]["provider"], "s3");
+    assert_eq!(state["object_store"]["bucket"], "artifacts-test");
+    assert_eq!(state["object_store"]["region"], "us-east-1");
+    assert_eq!(state["object_store"]["endpoint"], "http://127.0.0.1:9000");
+    let persisted = state.to_string();
+    assert!(!persisted.contains(AWS_SECRET));
+    assert!(!persisted.contains("install-access"));
+    let vault = scarlett_runtime::api_vault::VaultStore::from_config_key(
+        fixture.pool.clone(),
+        "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+    )?;
+    let scope = scarlett_runtime::api_vault::VaultScope::new(ORG, PROJECT)?;
+    assert_eq!(
+        vault
+            .secret_value(&scope, "SCARLETT_AWS_ACCESS_KEY_ID")
+            .await?
+            .as_deref(),
+        Some("install-access")
+    );
+    assert_eq!(
+        vault
+            .secret_value(&scope, "SCARLETT_AWS_SECRET_ACCESS_KEY")
+            .await?
+            .as_deref(),
+        Some(AWS_SECRET)
+    );
     Ok(())
 }
 

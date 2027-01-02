@@ -632,8 +632,11 @@ pub(super) async fn finish(
             "docker sandboxes with allow_local=false".to_owned(),
         ));
     }
-    if required_text(&state_value, "/object_store/provider")? != "local" {
-        return Err(StoreError::Unsupported("S3 object storage".to_owned()));
+    let provider = required_text(&state_value, "/object_store/provider")?;
+    if provider != "local" && provider != "s3" {
+        return Err(StoreError::Unsupported(format!(
+            "object store provider {provider}"
+        )));
     }
     let runtime = runtime_state(&state_value, &secrets)?;
     let restart_url = required_text(&runtime, "/server/canonical_url")?.to_owned();
@@ -718,7 +721,14 @@ fn runtime_state(state: &Value, secrets: &Value) -> Result<Value, StoreError> {
     let server = sanitize(state.get("server"), &["canonical_url"]);
     let object_store = sanitize(
         state.get("object_store"),
-        &["provider", "root", "bucket", "region", "credential_mode"],
+        &[
+            "provider",
+            "root",
+            "bucket",
+            "region",
+            "endpoint",
+            "credential_mode",
+        ],
     );
     let sandbox = sanitize(state.get("sandbox"), &["provider", "allow_local"]);
     let mut github = sanitize(

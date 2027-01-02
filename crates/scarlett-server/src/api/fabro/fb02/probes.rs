@@ -1,11 +1,9 @@
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 use rig_reqwest::reqwest::{Client, Response, StatusCode, Url};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::Digest;
 
 use super::model;
 use super::store::Upstreams;
@@ -423,129 +421,32 @@ pub(super) fn runtime_aws_credentials() -> Option<AwsCredentials> {
 
 pub(super) async fn probe_s3(
     client: &Client,
-    upstreams: &Upstreams,
+    endpoint: Option<String>,
     bucket: &str,
     region: &str,
     credentials: &AwsCredentials,
 ) -> Result<(), String> {
-    let (url, host) = match &upstreams.s3_endpoint {
-        Some(base) => {
-            let url = endpoint(base, "/")?;
-            let host = match url.port() {
-                Some(port) => format!("{}:{port}", url.host_str().unwrap_or_default()),
-                None => url.host_str().unwrap_or_default().to_owned(),
-            };
-            let path = format!("/{bucket}");
-            let query = "delimiter=%2F&list-type=2&prefix=artifacts%2F";
-            let url = endpoint(
-                &format!("{}{}", base.trim_end_matches('/'), path),
-                &format!("?{query}"),
-            )?;
-            (url, host)
+    let store = scarlett_runtime::artifacts::s3::S3Artifacts::new(
+        client.clone(),
+        endpoint,
+        bucket.to_owned(),
+        region.to_owned(),
+        scarlett_runtime::artifacts::s3::AwsCredentials {
+            access_key_id: credentials.access_key_id.clone(),
+            secret_access_key: credentials.secret_access_key.clone(),
+            session_token: credentials.session_token.clone(),
+        },
+    )
+    .map_err(|error| error.to_string())?;
+    store.verify().await.map_err(|error| match error {
+        scarlett_runtime::artifacts::s3::S3ArtifactError::NotFound(_) => {
+            format!("Bucket {bucket} was not found.")
         }
-        None => {
-            let host = format!("{bucket}.s3.{region}.amazonaws.com");
-            let query = "delimiter=%2F&list-type=2&prefix=artifacts%2F";
-            let url = endpoint(&format!("https://{host}"), &format!("/?{query}"))?;
-            (url, host)
-        }
-    };
-    let query = "delimiter=%2F&list-type=2&prefix=artifacts%2F";
-    let now = chrono::Utc::now();
-    let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
-    let date = now.format("%Y%m%d").to_string();
-    let payload_hash = hex::encode(sha2::Sha256::digest(b""));
-    let mut headers = BTreeMap::from([
-        ("host".to_owned(), host.clone()),
-        ("x-amz-content-sha256".to_owned(), payload_hash.clone()),
-        ("x-amz-date".to_owned(), amz_date.clone()),
-    ]);
-    if let Some(token) = &credentials.session_token {
-        headers.insert("x-amz-security-token".to_owned(), token.clone());
-    }
-    let canonical_headers = headers
-        .iter()
-        .map(|(name, value)| format!("{name}:{}\n", value.trim()))
-        .collect::<String>();
-    let signed_headers = headers
-        .keys()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join(";");
-    let canonical_path = url.path();
-    let canonical = format!(
-        "GET\n{canonical_path}\n{query}\n{canonical_headers}\n{signed_headers}\n{payload_hash}"
-    );
-    let scope = format!("{date}/{region}/s3/aws4_request");
-    let to_sign = format!(
-        "AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{}",
-        hex::encode(sha2::Sha256::digest(canonical.as_bytes()))
-    );
-    let key = signing_key(&credentials.secret_access_key, &date, region, "s3")?;
-    let signature = hex::encode(hmac_sha256(&key, to_sign.as_bytes())?);
-    let authorization = format!(
-        "AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={signed_headers}, Signature={signature}",
-        credentials.access_key_id
-    );
-    let mut request = client
-        .get(url)
-        .header("x-amz-date", amz_date)
-        .header("x-amz-content-sha256", payload_hash)
-        .header("authorization", authorization)
-        .timeout(TIMEOUT);
-    if let Some(token) = &credentials.session_token {
-        request = request.header("x-amz-security-token", token);
-    }
-    let response = request
-        .send()
-        .await
-        .map_err(|error| format!("Could not reach S3: {error}"))?;
-    let status = response.status();
-    if status.is_success() {
-        return Ok(());
-    }
-    let (_, body) = read_limited(response)
-        .await
-        .unwrap_or((status, String::new()));
-    Err(classify_s3_error(status, bucket, region, &body))
-}
-
-fn classify_s3_error(status: StatusCode, bucket: &str, region: &str, body: &str) -> String {
-    if status == StatusCode::NOT_FOUND || body.contains("NoSuchBucket") {
-        return format!("Bucket {bucket} was not found.");
-    }
-    if body.contains("AuthorizationHeaderMalformed")
-        || body.contains("incorrectly configured region")
-    {
-        return format!(
-            "Bucket {bucket} is not reachable in region {region}. Verify the AWS region and try again."
-        );
-    }
-    if status == StatusCode::FORBIDDEN || status == StatusCode::UNAUTHORIZED {
-        if body.contains("AccessDenied") {
-            return "Fabro reached the bucket but could not verify access to artifacts/. Validation requires bucket list access plus object access under that prefix.".to_owned();
-        }
-        return format!(
+        scarlett_runtime::artifacts::s3::S3ArtifactError::Unauthorized => format!(
             "Could not access bucket {bucket} in region {region} with the selected credentials."
-        );
-    }
-    format!("Could not access bucket {bucket} in region {region} with the selected credentials.")
-}
-
-fn hmac_sha256(key: &[u8], message: &[u8]) -> Result<Vec<u8>, String> {
-    use hmac::{Hmac, Mac};
-    use sha2::Sha256;
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key)
-        .map_err(|_| "invalid HMAC key length".to_owned())?;
-    mac.update(message);
-    Ok(mac.finalize().into_bytes().to_vec())
-}
-
-fn signing_key(secret: &str, date: &str, region: &str, service: &str) -> Result<Vec<u8>, String> {
-    let date_key = hmac_sha256(format!("AWS4{secret}").as_bytes(), date.as_bytes())?;
-    let region_key = hmac_sha256(&date_key, region.as_bytes())?;
-    let service_key = hmac_sha256(&region_key, service.as_bytes())?;
-    hmac_sha256(&service_key, b"aws4_request")
+        ),
+        other => format!("S3 artifact verification failed: {other}"),
+    })
 }
 
 pub(super) fn object_store_credentials(

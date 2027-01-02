@@ -69,6 +69,7 @@ pub(super) struct ObjectStoreInput {
     pub credential_mode: Option<CredentialMode>,
     pub access_key_id: Option<String>,
     pub secret_access_key: Option<String>,
+    pub endpoint: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -341,6 +342,7 @@ pub(super) fn resolve_object_store(
     let region = trimmed(input.region);
     let access_key_id = trimmed(input.access_key_id);
     let secret_access_key = trimmed(input.secret_access_key);
+    let endpoint = trimmed(input.endpoint);
     match input.provider {
         ObjectProvider::Local => {
             if bucket.is_some()
@@ -348,9 +350,10 @@ pub(super) fn resolve_object_store(
                 || input.credential_mode.is_some()
                 || access_key_id.is_some()
                 || secret_access_key.is_some()
+                || endpoint.is_some()
             {
                 return Err(
-                    "Local disk does not accept S3 bucket, region, or AWS credential fields."
+                    "Local disk does not accept S3 bucket, region, endpoint, or AWS credential fields."
                         .to_owned(),
                 );
             }
@@ -363,6 +366,10 @@ pub(super) fn resolve_object_store(
             let bucket = bucket.ok_or_else(|| "Bucket is required.".to_owned())?;
             let region = region
                 .ok_or_else(|| "Region is required. Use a value like us-east-1.".to_owned())?;
+            let endpoint = match endpoint {
+                Some(endpoint) => Some(validate_public_url(&endpoint, "S3 endpoint")?),
+                None => current_endpoint(current_state),
+            };
             let mode = input
                 .credential_mode
                 .ok_or_else(|| "Choose how Fabro should authenticate to AWS.".to_owned())?;
@@ -378,18 +385,27 @@ pub(super) fn resolve_object_store(
                 }
             };
             let saved = !manual.is_null();
-            Ok((
-                json!({
-                    "provider": "s3",
-                    "bucket": bucket,
-                    "region": region,
-                    "credential_mode": mode.wire(),
-                    "manual_credentials_saved": saved,
-                }),
-                manual,
-            ))
+            let mut state = json!({
+                "provider": "s3",
+                "bucket": bucket,
+                "region": region,
+                "credential_mode": mode.wire(),
+                "manual_credentials_saved": saved,
+            });
+            if let Some(endpoint) = endpoint {
+                state["endpoint"] = Value::String(endpoint);
+            }
+            Ok((state, manual))
         }
     }
+}
+
+fn current_endpoint(state: Option<&Value>) -> Option<String> {
+    state
+        .filter(|state| state.get("provider").and_then(Value::as_str) == Some("s3"))
+        .and_then(|state| state.get("endpoint"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
 }
 
 fn current_root(state: Option<&Value>) -> Option<String> {

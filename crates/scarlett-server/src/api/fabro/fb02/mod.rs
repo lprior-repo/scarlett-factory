@@ -392,15 +392,12 @@ async fn test_object_store(
         Ok(None) => return m::invalid("AWS credentials are required for S3 validation."),
         Err(detail) => return m::invalid(detail),
     };
-    match probes::probe_s3(
-        &state.client,
-        &state.upstreams,
-        bucket,
-        region,
-        &credentials,
-    )
-    .await
-    {
+    let endpoint = selection
+        .get("endpoint")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .or_else(|| state.upstreams.s3_endpoint.clone());
+    match probes::probe_s3(&state.client, endpoint, bucket, region, &credentials).await {
         Ok(()) => (StatusCode::OK, Json(json!({"ok": true}))).into_response(),
         Err(detail) => m::invalid(detail),
     }
