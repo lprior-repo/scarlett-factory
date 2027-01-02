@@ -84,22 +84,6 @@ impl SlotPool {
         Ok(Self { directory, limit })
     }
 
-    fn open(path: &Path, limit: usize) -> Result<Self, SandboxError> {
-        if limit == 0 {
-            return Err(SandboxError::Spawn {
-                message: "sandbox slot limit must be positive".into(),
-            });
-        }
-        let directory = rustix_fs::open(
-            path,
-            JOB_SLOT_DIRECTORY_FLAGS | OFlags::NOFOLLOW,
-            Mode::empty(),
-        )
-        .map_err(slot_error)?;
-        let directory = Self::verified_directory(directory)?;
-        Ok(Self { directory, limit })
-    }
-
     fn verified_directory(directory: rustix::fd::OwnedFd) -> Result<fs::File, SandboxError> {
         let stat = rustix_fs::fstat(&directory).map_err(slot_error)?;
         if stat.st_uid != rustix::process::geteuid().as_raw()
