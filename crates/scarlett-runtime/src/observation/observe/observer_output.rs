@@ -51,7 +51,10 @@ fn is_unchanged(value: &str) -> bool {
         return false;
     };
     head.eq_ignore_ascii_case(UNCHANGED_EXTRACTOR_VALUE)
-        && rest[head.len()..].chars().all(is_unchanged_tail)
+        && match rest.get(head.len()..) {
+            Some(tail) => tail.chars().all(is_unchanged_tail),
+            None => false,
+        }
 }
 
 fn tag_string_value(trimmed: &str) -> String {
@@ -112,15 +115,13 @@ fn parse_extracted_values_object(raw: &str) -> Result<Option<Map<String, Value>>
     }
 }
 
-pub fn parse_extracted_values(
+fn collect_json_values(
     output: &str,
-    extractors: &[PromptExtractor<'_>],
-) -> (ExtractedValues, Vec<ExtractionFailure>) {
-    let inline: Vec<&PromptExtractor<'_>> = extractors.iter().filter(|e| e.inline).collect();
-    let mut values = ExtractedValues::new();
-    let mut failures = Vec::new();
-    let mut unchanged: Vec<&str> = Vec::new();
-
+    inline: &[&PromptExtractor<'_>],
+    values: &mut ExtractedValues,
+    failures: &mut Vec<ExtractionFailure>,
+    unchanged: &mut Vec<&str>,
+) {
     for body in tag_bodies(output, EXTRACTED_VALUES_TAG) {
         let object = match parse_extracted_values_object(body) {
             Ok(Some(object)) => object,
@@ -133,7 +134,7 @@ pub fn parse_extracted_values(
                 continue;
             }
         };
-        for extractor in &inline {
+        for extractor in inline {
             let Some(raw) = object.get(extractor.slug) else {
                 continue;
             };
@@ -145,7 +146,7 @@ pub fn parse_extracted_values(
                         unchanged.push(extractor.slug);
                     }
                 }
-                Value::String(text) => set_value(&mut values, extractor.slug, text.clone()),
+                Value::String(text) => set_value(values, extractor.slug, text.clone()),
                 other => failures.push(ExtractionFailure {
                     slug: extractor.slug.to_owned(),
                     error: zod_string_error(other),
@@ -153,8 +154,16 @@ pub fn parse_extracted_values(
             }
         }
     }
+}
 
-    for extractor in &inline {
+fn collect_tag_values(
+    output: &str,
+    inline: &[&PromptExtractor<'_>],
+    values: &mut ExtractedValues,
+    failures: &mut Vec<ExtractionFailure>,
+    unchanged: &[&str],
+) {
+    for extractor in inline {
         if values.iter().any(|(slug, _)| slug == extractor.slug)
             || unchanged.contains(&extractor.slug)
         {
@@ -179,9 +188,20 @@ pub fn parse_extracted_values(
         if extractor.required && is_unchanged(raw) {
             continue;
         }
-        set_value(&mut values, extractor.slug, tag_string_value(raw));
+        set_value(values, extractor.slug, tag_string_value(raw));
     }
+}
 
+pub fn parse_extracted_values(
+    output: &str,
+    extractors: &[PromptExtractor<'_>],
+) -> (ExtractedValues, Vec<ExtractionFailure>) {
+    let inline: Vec<&PromptExtractor<'_>> = extractors.iter().filter(|e| e.inline).collect();
+    let mut values = ExtractedValues::new();
+    let mut failures = Vec::new();
+    let mut unchanged: Vec<&str> = Vec::new();
+    collect_json_values(output, &inline, &mut values, &mut failures, &mut unchanged);
+    collect_tag_values(output, &inline, &mut values, &mut failures, &unchanged);
     (values, failures)
 }
 
@@ -259,7 +279,15 @@ fn thread_blocks(content: &str) -> Vec<(&str, &str)> {
     let lower = content.to_ascii_lowercase();
     let mut blocks = Vec::new();
     let mut cursor = 0usize;
-    while let Some(offset) = lower[cursor..].find(OPEN) {
+    for _ in 0..=lower.len() {
+        let rest = match lower.get(cursor..) {
+            Some(rest) => rest,
+            None => break,
+        };
+        let offset = match rest.find(OPEN) {
+            Some(offset) => offset,
+            None => break,
+        };
         let start = cursor + offset;
         match thread_block_at(content, &lower, start + OPEN.len()) {
             Some((id, body, end)) => {
@@ -277,28 +305,28 @@ fn thread_block_at<'a>(
     lower: &str,
     after_open: usize,
 ) -> Option<(&'a str, &'a str, usize)> {
-    let rest = &content[after_open..];
+    let rest = content.get(after_open..)?;
     let after_space = rest.trim_start_matches(is_js_space);
     if after_space.len() == rest.len() {
         return None;
     }
     let id_start = content.len() - after_space.len();
-    if !lower[id_start..].starts_with("id=\"") {
+    if !lower.get(id_start..)?.starts_with("id=\"") {
         return None;
     }
     let id_text = id_start + "id=\"".len();
-    let id_len = content[id_text..].find('"')?;
+    let id_len = content.get(id_text..)?.find('"')?;
     if id_len == 0 {
         return None;
     }
-    let id = &content[id_text..id_text + id_len];
+    let id = content.get(id_text..id_text + id_len)?;
     let gt = id_text + id_len + 1;
     if content.as_bytes().get(gt) != Some(&b'>') {
         return None;
     }
     let body_start = gt + 1;
-    let close = lower[body_start..].find("</thread>")?;
-    let body = &content[body_start..body_start + close];
+    let close = lower.get(body_start..)?.find("</thread>")?;
+    let body = content.get(body_start..body_start + close)?;
     Some((id, body, body_start + close + "</thread>".len()))
 }
 
@@ -329,7 +357,10 @@ pub fn parse_multi_thread_observer_output(
             degenerate: true,
         };
     }
-    let observations_content = line_start_body(output, "observations").unwrap_or(output);
+    let observations_content = match line_start_body(output, "observations") {
+        Some(body) => body,
+        None => output,
+    };
     let mut threads = Vec::new();
     for (thread_id, thread_content) in thread_blocks(observations_content) {
         if thread_content.is_empty() {
