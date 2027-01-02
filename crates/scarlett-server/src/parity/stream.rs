@@ -247,9 +247,7 @@ fn redaction_failed_frame(encoding: Encoding) -> Bytes {
 
 fn error_frame(error: &FollowEnd, encoding: Encoding, redactor: Option<&Redactor>) -> Bytes {
     let message = match error {
-        FollowEnd::Source(message) if !message.starts_with("event source: ") => {
-            format!("event source: {message}")
-        }
+        FollowEnd::Source(message) => format!("event source: {message}"),
         _ => error.to_string(),
     };
     match encoding {

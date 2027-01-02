@@ -10,11 +10,12 @@ use super::follow::{
     EventSource, EventSubscription, ItemBody, SourceError, StreamItem, StreamPage,
     StreamPageRequest,
 };
-use super::{RunStatus, status};
+use super::{RunStatus, Scope, status};
 use crate::flow::store::codec;
 
 pub struct PgEventSource {
     pool: PgPool,
+    scope: Scope,
 }
 
 fn lifecycle_status(body: &Value) -> Option<RunStatus> {
@@ -36,10 +37,15 @@ fn invalid_json(error: serde_json::Error) -> SourceError {
     SourceError::Failed(error.to_string())
 }
 
-async fn stream_head(pool: &PgPool, run: Uuid) -> Result<i64, SourceError> {
+async fn stream_head(pool: &PgPool, scope: &Scope, run: Uuid) -> Result<i64, SourceError> {
     let row = sqlx::query(
-        "SELECT COALESCE(MAX(first_stream_seq + count - 1), 0) AS head FROM flow.run_stream WHERE run_id = $1",
+        "SELECT COALESCE(MAX(rs.first_stream_seq + rs.count - 1), 0) AS head
+         FROM public.scarlett_api_runs m
+         JOIN flow.run_stream rs ON rs.run_id = m.run_id
+         WHERE m.org = $1 AND m.project_id = $2 AND m.run_id = $3",
     )
+    .bind(scope.org())
+    .bind(scope.project())
     .bind(run)
     .fetch_one(pool)
     .await
@@ -48,17 +54,23 @@ async fn stream_head(pool: &PgPool, run: Uuid) -> Result<i64, SourceError> {
 }
 
 impl PgEventSource {
-    pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub fn new(pool: PgPool, scope: Scope) -> Self {
+        Self { pool, scope }
     }
 
     async fn run_status(&self, run: Uuid) -> Result<RunStatus, SourceError> {
-        let row = sqlx::query("SELECT status FROM flow.run WHERE run_id = $1")
-            .bind(run)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(failed)?
-            .ok_or(SourceError::NotFound)?;
+        let row = sqlx::query(
+            "SELECT f.status FROM public.scarlett_api_runs m
+             JOIN flow.run f ON f.run_id = m.run_id AND f.project_id = m.project_id
+             WHERE m.org = $1 AND m.project_id = $2 AND m.run_id = $3",
+        )
+        .bind(self.scope.org())
+        .bind(self.scope.project())
+        .bind(run)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(failed)?
+        .ok_or(SourceError::NotFound)?;
         let status: String = row.try_get("status").map_err(failed)?;
         parse_run_status(&status)
     }
@@ -70,20 +82,27 @@ impl PgEventSource {
         limit: usize,
     ) -> Result<(Vec<StreamItem>, i64), SourceError> {
         let rows = sqlx::query(
-            "WITH head AS (\
-               SELECT COALESCE(MAX(first_stream_seq + count - 1), 0) AS value \
-               FROM flow.run_stream WHERE run_id = $1\
+            "WITH scoped_run AS (\
+               SELECT m.run_id FROM public.scarlett_api_runs m \
+               JOIN flow.run f ON f.run_id = m.run_id AND f.project_id = m.project_id \
+               WHERE m.org = $1 AND m.project_id = $2 AND m.run_id = $3\
+             ), head AS (\
+               SELECT COALESCE(MAX(rs.first_stream_seq + rs.count - 1), 0) AS value \
+               FROM scoped_run s JOIN flow.run_stream rs ON rs.run_id = s.run_id\
              ), page AS (\
                SELECT rs.first_stream_seq, rs.count, rs.execution, rs.first_record_seq, rs.recorded_at, r.body \
-               FROM flow.run_stream rs \
+               FROM scoped_run s \
+               JOIN flow.run_stream rs ON rs.run_id = s.run_id \
                JOIN flow.record r ON r.run_id = rs.run_id AND r.execution = rs.execution \
                  AND r.first_seq = rs.first_record_seq \
-               WHERE rs.run_id = $1 AND rs.first_stream_seq + rs.count - 1 > $2 \
+               WHERE rs.first_stream_seq + rs.count - 1 > $4 \
                ORDER BY rs.first_stream_seq ASC \
-               LIMIT $3\
+               LIMIT $5\
              ) \
              SELECT head.value AS head, page.* FROM head LEFT JOIN page ON TRUE",
         )
+        .bind(self.scope.org())
+        .bind(self.scope.project())
         .bind(run)
         .bind(after as i64)
         .bind((limit + 1) as i64)
@@ -135,6 +154,7 @@ impl PgEventSource {
 
 pub struct PgSubscription {
     pool: PgPool,
+    scope: Scope,
     run: Uuid,
     last_head: i64,
 }
@@ -142,16 +162,22 @@ pub struct PgSubscription {
 impl EventSubscription for PgSubscription {
     fn changed(&mut self) -> Pin<Box<dyn Future<Output = Result<(), SourceError>> + Send + '_>> {
         Box::pin(async move {
-            let exists = sqlx::query("SELECT 1 FROM flow.run WHERE run_id = $1")
-                .bind(self.run)
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(failed)?
-                .is_some();
+            let exists = sqlx::query(
+                "SELECT 1 FROM public.scarlett_api_runs m
+                 JOIN flow.run f ON f.run_id = m.run_id AND f.project_id = m.project_id
+                 WHERE m.org = $1 AND m.project_id = $2 AND m.run_id = $3",
+            )
+            .bind(self.scope.org())
+            .bind(self.scope.project())
+            .bind(self.run)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(failed)?
+            .is_some();
             if !exists {
                 return Err(SourceError::NotFound);
             }
-            let head = stream_head(&self.pool, self.run).await?;
+            let head = stream_head(&self.pool, &self.scope, self.run).await?;
             if head > self.last_head {
                 self.last_head = head;
             } else {
@@ -168,6 +194,7 @@ impl EventSource for PgEventSource {
     fn subscribe(&self, run: Uuid) -> Result<Self::Subscription, SourceError> {
         Ok(PgSubscription {
             pool: self.pool.clone(),
+            scope: self.scope.clone(),
             run,
             last_head: 0,
         })
