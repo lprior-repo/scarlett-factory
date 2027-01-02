@@ -26,6 +26,8 @@ mod fresh_schema;
 mod http1_front;
 mod http1_serve;
 mod model_router;
+#[allow(dead_code)]
+mod run_identity;
 mod studio_assets;
 #[path = "parity/mastra/vault.rs"]
 pub mod vault;
@@ -817,6 +819,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     );
     let projects = units::ProjectReads {
         pool,
+        run_identity: None,
         fleet_config: fleet_config.clone(),
         integrations,
         session_repository_registered: version_control_configured

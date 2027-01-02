@@ -1334,6 +1334,7 @@ pub(crate) mod test_support {
         ProjectReads {
             split_window: crate::units::SplitWindow::default(),
             pool,
+            run_identity: None,
             fleet_config: None,
             integrations: &[],
             session_repository_registered: false,

@@ -783,6 +783,7 @@ mod fabro_sandboxes_tests;
 #[derive(Clone)]
 pub struct ProjectReads {
     pub pool: PgPool,
+    pub run_identity: Option<Arc<crate::run_identity::RunIdentity>>,
     pub fleet_config: Option<Arc<scarlett_runtime::fleet_config::FleetConfig>>,
     pub sessions: Arc<scarlett_runtime::session_runtime::SessionRegistry>,
     pub integrations: &'static [&'static str],
