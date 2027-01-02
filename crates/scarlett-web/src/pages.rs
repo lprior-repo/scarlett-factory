@@ -2,11 +2,10 @@ use dioxus::prelude::*;
 
 use crate::{
     api, attention, audit,
-    parity,
     board::BoardScreen,
     board_settings, card_page, create_board, datasets,
     features::{self, Availability, Feature},
-    fleet, intake, knowledge, overview,
+    fleet, intake, knowledge, overview, parity,
     parity::s9::{S9Page, ScreenKind},
     routes::{Route, config_route, return_to_route, skills_route},
     rule_decisions, s3, schedules, sessions, settings,
@@ -324,11 +323,15 @@ fn evidence_screen(
         let run = loader_run.clone();
         async move { run.source().await }
     });
-    let mut context = parity::s5::ScreenContext::new(project_id, run_id, api)
-        .with_source_loader(loader);
+    let mut context =
+        parity::s5::ScreenContext::new(project_id, run_id, api).with_source_loader(loader);
     context.query = query
         .iter()
-        .filter_map(|(key, value)| value.as_ref().map(|value| ((*key).to_owned(), value.clone())))
+        .filter_map(|(key, value)| {
+            value
+                .as_ref()
+                .map(|value| ((*key).to_owned(), value.clone()))
+        })
         .collect();
     parity::s5::render(kind, context)
 }
@@ -909,12 +912,12 @@ async fn s19_access() -> Result<parity::s19::AccessContext, String> {
 
 fn select_project<'a>(
     projects: &'a [api::Project],
+    selected: Option<&str>,
     requested: Option<&str>,
 ) -> Option<&'a api::Project> {
-    match requested {
-        Some(id) => projects.iter().find(|project| project.id == id),
-        None => projects.first(),
-    }
+    requested
+        .or(selected)
+        .and_then(|id| projects.iter().find(|project| project.id == id))
 }
 
 fn s19_screen(
@@ -922,6 +925,7 @@ fn s19_screen(
     id: Option<String>,
     template_slug: Option<String>,
 ) -> Element {
+    let selected = parity::SelectedProject::current();
     let projects = use_resource(api::projects);
     let access = use_resource(s19_access);
     let route = try_consume_context::<dioxus::router::RouterContext>()
@@ -938,8 +942,8 @@ fn s19_screen(
                 .get("project")
                 .and_then(|values| values.first())
                 .map(String::as_str);
-            let Some(project) = select_project(projects, requested) else {
-                return rsx! { Redirect { to: Route::Onboarding {} } };
+            let Some(project) = select_project(projects, selected.as_deref(), requested) else {
+                return rsx! { parity::s19::ProjectPicker { projects: projects.clone() } };
             };
             let registration = parity::s19::registration(parity::s19::BuilderClient::new(
                 std::sync::Arc::new(parity::s19::HttpTransport),
@@ -1125,13 +1129,14 @@ mod builder_project_tests {
     }
 
     #[test]
-    fn requested_project_wins_and_unknown_falls_back_to_none() {
+    fn requested_project_wins_and_missing_selection_requires_a_choice() {
         let projects = vec![factory("alpha"), factory("beta")];
-        let picked = select_project(&projects, Some("beta"));
+        let picked = select_project(&projects, Some("alpha"), Some("beta"));
         assert_eq!(picked.map(|project| project.id.as_str()), Some("beta"));
-        let first = select_project(&projects, None);
-        assert_eq!(first.map(|project| project.id.as_str()), Some("alpha"));
-        assert!(select_project(&projects, Some("gamma")).is_none());
-        assert!(select_project(&[], None).is_none());
+        let selected = select_project(&projects, Some("alpha"), None);
+        assert_eq!(selected.map(|project| project.id.as_str()), Some("alpha"));
+        assert!(select_project(&projects, None, None).is_none());
+        assert!(select_project(&projects, None, Some("gamma")).is_none());
+        assert!(select_project(&[], None, None).is_none());
     }
 }

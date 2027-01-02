@@ -2,12 +2,12 @@ pub mod s10;
 pub mod s11;
 pub(crate) mod s14;
 pub mod s18;
+pub mod s19;
 pub mod s2;
 pub mod s5;
 pub mod s6;
 pub mod s8;
 pub mod s9;
-pub mod s19;
 
 use std::sync::Arc;
 
@@ -25,11 +25,15 @@ use s6::{BrowserTerminal, HttpSandboxApi, HttpWorkspaceApi, Registration, regist
 pub(crate) struct SelectedProject(pub Signal<Option<String>>);
 
 impl SelectedProject {
+    pub(crate) fn current() -> Option<String> {
+        try_consume_context::<Self>().and_then(Self::get)
+    }
+
     fn get(self) -> Option<String> {
         self.0.read().clone()
     }
 
-    fn choose(mut self, project_id: Option<String>) {
+    pub(crate) fn choose(mut self, project_id: Option<String>) {
         if self.0.peek().as_ref() != project_id.as_ref() {
             self.0.set(project_id);
         }

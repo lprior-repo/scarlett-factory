@@ -15,6 +15,35 @@ pub use agents::{agents_list, builder_root, create_agent, edit_agent, view_agent
 pub use api::{BuilderClient, ClientError, HttpTransport, RequestSpec, StreamEvent, Transport};
 pub use collections::{favorites, library};
 pub use common::{Load, parse_query};
+
+#[component]
+pub fn ProjectPicker(projects: Vec<crate::api::Project>) -> Element {
+    let selected_project = use_context::<super::SelectedProject>();
+    rsx! {
+        main { class: "builder-root",
+            section { class: "builder-empty", aria_labelledby: "builder-project-heading",
+                h2 { id: "builder-project-heading", "Project required" }
+                p { role: "status", "Choose a Factory project before opening Agent Builder." }
+                label { r#for: "builder-project-picker", "Factory project" }
+                select { id: "builder-project-picker", value: "",
+                    onchange: move |event| {
+                        let value = event.value();
+                        if !value.is_empty() {
+                            selected_project.choose(Some(value));
+                        }
+                    },
+                    option { value: "", "Choose a project" }
+                    for project in projects {
+                        option { key: "{project.id}", value: "{project.id}", "{project.name}" }
+                    }
+                }
+                if projects.is_empty() {
+                    p { "No Factory projects are available." }
+                }
+            }
+        }
+    }
+}
 pub use infrastructure::infrastructure;
 pub use model::*;
 pub use skills::{create_skill, edit_skill, skills_list, view_skill};
