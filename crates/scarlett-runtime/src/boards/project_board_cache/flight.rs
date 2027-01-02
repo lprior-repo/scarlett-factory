@@ -212,15 +212,11 @@ impl Sched {
             }
         }
         self.core.busy.fetch_add(1, Ordering::AcqRel);
-        loop {
-            let next = {
-                let mut queue = recover(self.core.queue.lock());
-                queue.pop_front()
-            };
-            match next {
-                Some(entry) => self.poll_entry(entry),
-                None => break,
-            }
+        while let Some(entry) = {
+            let mut queue = recover(self.core.queue.lock());
+            queue.pop_front()
+        } {
+            self.poll_entry(entry);
         }
         self.core.busy.fetch_sub(1, Ordering::AcqRel);
     }
