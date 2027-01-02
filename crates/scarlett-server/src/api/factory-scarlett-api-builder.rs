@@ -546,8 +546,8 @@ fn response_for(method: &str, path: &str, query: &str) -> Option<(StatusCode, Va
                     | "resume-async"
                     | "resume-no-wait"
                     | "resume-stream"
-            ) && action_segments.get(4) != Some(&"start-async")
-        );
+            )
+        ) && action_segments.get(4) != Some(&"start-async");
         if has_required_run_id && !query_has_run_id {
             return Some((StatusCode::BAD_REQUEST, invalid_query("runId")));
         }

@@ -783,7 +783,7 @@ fn format_recommendations(pages: &RecommendationPages) -> String {
     text
 }
 
-fn apply_result<T>(remote: &mut RemoteData<T>, result: Result<T, crate::model::ApiError>) {
+fn apply_result<T: Clone>(remote: &mut RemoteData<T>, result: Result<T, crate::model::ApiError>) {
     match result {
         Ok(value) => remote.loaded(value),
         Err(error) => remote.failed(format!("{}: {}", error.code, error.message)),

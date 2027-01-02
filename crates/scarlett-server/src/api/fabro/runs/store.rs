@@ -131,13 +131,13 @@ impl PgRunStore {
             })
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let flow_status = row
+        let status = row
             .try_get::<String, _>("status")
             .map_err(|_| StoreError::Database)?;
         let record = RunRecord {
             id: run_id,
             title: row.try_get("title").map_err(|_| StoreError::Database)?,
-            status: flow_status(&flow_status)?,
+            status: flow_status(&status)?,
             parent_id: row
                 .try_get::<Option<Uuid>, _>("parent_run")
                 .map_err(|_| StoreError::Database)?

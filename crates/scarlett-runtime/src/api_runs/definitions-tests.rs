@@ -304,7 +304,6 @@ fn prepares_graph_counts_and_default_environment() {
         &intent(version.id),
         &version,
         "Explicit server title".to_owned(),
-        principal(),
     )
     .unwrap();
     assert_eq!(prepared.graph_name, "Test Workflow");

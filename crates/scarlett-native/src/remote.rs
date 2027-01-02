@@ -16,22 +16,9 @@ impl<T> Default for RemoteData<T> {
     }
 }
 
-impl<T: Clone> RemoteData<T> {
-    pub fn begin_loading(&mut self) {
-        *self = Self::Loading {
-            previous: self.value().cloned(),
-        };
-    }
-
+impl<T> RemoteData<T> {
     pub fn loaded(&mut self, value: T) {
         *self = Self::Ready(value);
-    }
-
-    pub fn failed(&mut self, message: String) {
-        *self = Self::Error {
-            previous: self.value().cloned(),
-            message,
-        };
     }
 
     pub fn value(&self) -> Option<&T> {
@@ -51,6 +38,21 @@ impl<T: Clone> RemoteData<T> {
 
     pub fn is_loading(&self) -> bool {
         matches!(self, Self::Loading { .. })
+    }
+}
+
+impl<T: Clone> RemoteData<T> {
+    pub fn begin_loading(&mut self) {
+        *self = Self::Loading {
+            previous: self.value().cloned(),
+        };
+    }
+
+    pub fn failed(&mut self, message: String) {
+        *self = Self::Error {
+            previous: self.value().cloned(),
+            message,
+        };
     }
 }
 

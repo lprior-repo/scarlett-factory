@@ -11,8 +11,11 @@ use thiserror::Error;
 
 #[path = "configuration_http.rs"]
 pub mod configuration_http;
+#[path = "configuration_service.rs"]
 mod configuration_service;
+#[path = "configuration_store.rs"]
 mod configuration_store;
+#[path = "configuration_validation.rs"]
 mod configuration_validation;
 
 #[cfg(test)]

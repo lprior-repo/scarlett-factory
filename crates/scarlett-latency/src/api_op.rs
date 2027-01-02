@@ -153,7 +153,9 @@ impl ApiRead {
         let mut server = spawn_server(bin, home, url, port, seed)?;
         let stream = connect_when_ready(&mut server, port).await?;
         let (project, run) = seed_run(url, label).await?;
-        cluster::register_pid(server.id());
+        if let Some(pid) = server.id() {
+            cluster::register_pid(pid);
+        }
         let mut api = Self {
             _server: server,
             stream,
@@ -243,7 +245,9 @@ impl ApiRead {
 
 impl Drop for ApiRead {
     fn drop(&mut self) {
-        cluster::unregister_pid(self._server.id());
+        if let Some(pid) = self._server.id() {
+            cluster::unregister_pid(pid);
+        }
     }
 }
 
