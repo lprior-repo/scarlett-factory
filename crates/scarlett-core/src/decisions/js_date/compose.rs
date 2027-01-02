@@ -18,6 +18,7 @@ pub(super) struct Fields {
     pub(super) time: Time,
     pub(super) zone: Zone,
 }
+
 impl Fields {
     pub(super) fn new() -> Self {
         Self {
@@ -42,6 +43,7 @@ impl Day {
             iso: false,
         }
     }
+
     pub(super) fn is_empty(&self) -> bool {
         self.len == 0
     }
@@ -49,12 +51,14 @@ impl Day {
         if self.len == 3 {
             return false;
         }
-        let Some(slot) = self.comp.get_mut(self.len) else {
-            return false;
-        };
-        *slot = n;
-        self.len += 1;
-        true
+        match self.comp.get_mut(self.len) {
+            Some(slot) => {
+                *slot = n;
+                self.len += 1;
+                true
+            }
+            None => false,
+        }
     }
     pub(super) fn set_named_month(&mut self, month: i64) {
         self.named_month = Some(month);
@@ -66,13 +70,12 @@ impl Day {
         if self.len == 0 {
             return None;
         }
-        for index in self.len..3 {
-            match self.comp.get_mut(index) {
-                Some(slot) => *slot = 1,
-                None => return None,
+        for idx in self.len..3 {
+            if let Some(slot) = self.comp.get_mut(idx) {
+                *slot = 1;
             }
-            self.len += 1;
         }
+        self.len = 3;
         let [c0, c1, c2] = self.comp;
         let (year, month, day) = match self.named_month {
             None if self.iso || !is_day(c0) => (c0, c1, c2),
@@ -101,6 +104,7 @@ impl Time {
             hour_offset: None,
         }
     }
+
     pub(super) fn is_empty(&self) -> bool {
         self.len == 0
     }
@@ -116,37 +120,37 @@ impl Time {
         if self.len == 4 {
             return false;
         }
-        let Some(slot) = self.comp.get_mut(self.len) else {
-            return false;
-        };
-        *slot = n;
-        self.len += 1;
-        true
+        match self.comp.get_mut(self.len) {
+            Some(slot) => {
+                *slot = n;
+                self.len += 1;
+                true
+            }
+            None => false,
+        }
     }
     pub(super) fn add_final(&mut self, n: i64) -> bool {
         if !self.add(n) {
             return false;
         }
-        for index in self.len..4 {
-            match self.comp.get_mut(index) {
-                Some(slot) => *slot = 0,
-                None => return false,
+        for idx in self.len..4 {
+            if let Some(slot) = self.comp.get_mut(idx) {
+                *slot = 0;
             }
-            self.len += 1;
         }
+        self.len = 4;
         true
     }
     pub(super) fn set_hour_offset(&mut self, offset: i64) {
         self.hour_offset = Some(offset);
     }
     pub(super) fn write(mut self) -> Option<[i64; 4]> {
-        for index in self.len..4 {
-            match self.comp.get_mut(index) {
-                Some(slot) => *slot = 0,
-                None => return None,
+        for idx in self.len..4 {
+            if let Some(slot) = self.comp.get_mut(idx) {
+                *slot = 0;
             }
-            self.len += 1;
         }
+        self.len = 4;
         let [mut hour, minute, second, milli] = self.comp;
         if let Some(offset) = self.hour_offset {
             if !(0..=12).contains(&hour) {
@@ -173,6 +177,7 @@ impl Zone {
             minute: None,
         }
     }
+
     pub(super) fn is_empty(&self) -> bool {
         self.sign.is_none()
     }
@@ -200,19 +205,24 @@ impl Zone {
         let Some(sign) = self.sign else {
             return Some(None);
         };
-        let hour = match self.hour {
-            Some(hour) => hour,
+        let hours = match self.hour {
+            Some(hour) => match u32::try_from(hour) {
+                Ok(hour) => hour.wrapping_mul(3600),
+                Err(_) => 0,
+            },
             None => 0,
         };
-        let minute = match self.minute {
-            Some(minute) => minute,
+        let minutes = match self.minute {
+            Some(minute) => match u32::try_from(minute) {
+                Ok(minute) => minute.wrapping_mul(60),
+                Err(_) => 0,
+            },
             None => 0,
         };
-        let seconds = hour
-            .wrapping_mul(3600)
-            .wrapping_add(minute.wrapping_mul(60));
-        let [s0, s1, s2, s3, ..] = seconds.to_le_bytes();
-        let total = i32::from_le_bytes([s0, s1, s2, s3]);
+        let total = match i32::try_from(hours.wrapping_add(minutes)) {
+            Ok(total) => total,
+            Err(_) => 0,
+        };
         (total >= 0).then(|| Some(sign * i64::from(total)))
     }
 }

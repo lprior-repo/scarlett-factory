@@ -11,15 +11,22 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use scarlett_runtime::api_runs::definitions::{
-    self, AuthMethod, CreatedRun, DefinitionError, PgRunDefinitions, Principal, RunDefinitions,
-    RunIntent, RunSize, RunStatus, RunUsage, Ulid, WorkflowSummary,
+    self, AuthMethod, CreatedRun, DefinitionError, Principal, RunDefinitions, RunIntent, RunSize,
+    RunStatus, RunUsage, Ulid, WorkflowSummary,
 };
+use scarlett_runtime::api_runs::PgRunDefinitions;
 use scarlett_runtime::api_runs::versions::{
     self, MAX_VERSION_BYTES, ProjectScope, VersionError, WorkflowVersion,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+
+use super::configuration::{
+    ConfigurationError, Environment, McpServer, PgConfigurationStore, RunDefaults, Scope,
+    SettingsHostProcessPolicy,
+};
+use crate::run_engine;
 use uuid::Uuid;
 
 #[path = "definitions-graph.rs"]
@@ -27,7 +34,7 @@ mod graph;
 #[path = "definitions-manifest.rs"]
 mod manifest;
 
-pub use graph::{graph_svg, svg_response};
+pub use graph::{dot_response, graph_dot, graph_svg, svg_response};
 pub use manifest::{
     ManifestGoal, ManifestTarget, ManifestWorkflow, PreflightCheck, PreflightCheckReport,
     PreflightDetail, PreflightResponse, PreflightSection, PreflightWorkflowSummary, RunManifest,
@@ -135,9 +142,11 @@ impl Authority for LocalAuthority {
 
 #[must_use]
 pub fn production_state(pool: PgPool) -> AppState {
+    let local_enabled = SettingsHostProcessPolicy::from_environment().local_provider_enabled();
     AppState {
         runs: Arc::new(PgRunDefinitions::new(pool.clone())),
         authority: Arc::new(LocalAuthority::new(pool.clone())),
+        configuration: Arc::new(PgConfigurationStore::new(pool.clone(), local_enabled)),
         pool,
     }
 }
@@ -147,6 +156,7 @@ pub struct AppState {
     pub pool: PgPool,
     pub runs: Arc<dyn RunDefinitions>,
     pub authority: Arc<dyn Authority>,
+    pub configuration: Arc<PgConfigurationStore>,
 }
 
 #[derive(Debug)]
@@ -423,6 +433,74 @@ fn version_error(error: VersionError) -> ApiError {
     }
 }
 
+fn configuration_error(error: ConfigurationError) -> ApiError {
+    match error {
+        ConfigurationError::RunEnvironment(_) => ApiError::new(
+            StatusCode::NOT_FOUND,
+            "environment_not_found",
+            "Environment not found.",
+        ),
+        ConfigurationError::Store(_) => ApiError::without_code(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "run manifest settings store operation failed",
+        ),
+        other => ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "run_compile_invalid",
+            other.to_string(),
+        ),
+    }
+}
+
+#[derive(Serialize)]
+struct ManifestConfigurationRef<'a> {
+    id: &'a super::configuration::ConfigurationId,
+    revision: &'a super::configuration::ConfigurationRevision,
+}
+
+#[derive(Serialize)]
+struct ManifestSettings<'a> {
+    environment: ManifestConfigurationRef<'a>,
+    mcp_servers: Vec<ManifestConfigurationRef<'a>>,
+}
+
+fn selected_environment<'a>(
+    defaults: &'a RunDefaults,
+    requested_id: Option<&str>,
+) -> Result<&'a Environment, ApiError> {
+    let requested_id = requested_id.unwrap_or("default");
+    defaults
+        .environments
+        .iter()
+        .find(|environment| environment.id.as_str() == requested_id)
+        .ok_or_else(|| {
+            configuration_error(ConfigurationError::RunEnvironment(requested_id.to_owned()))
+        })
+}
+
+fn manifest_snapshot(defaults: &RunDefaults, environment: &Environment) -> Result<Value, ApiError> {
+    let snapshot = ManifestSettings {
+        environment: ManifestConfigurationRef {
+            id: &environment.id,
+            revision: &environment.revision,
+        },
+        mcp_servers: defaults
+            .mcp_servers
+            .iter()
+            .map(|server: &McpServer| ManifestConfigurationRef {
+                id: &server.id,
+                revision: &server.revision,
+            })
+            .collect(),
+    };
+    serde_json::to_value(snapshot).map_err(|error| {
+        ApiError::without_code(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("run manifest settings could not be serialized: {error}"),
+        )
+    })
+}
+
 fn definition_error(error: DefinitionError) -> ApiError {
     match error {
         DefinitionError::Version(version) => match version {
@@ -451,6 +529,12 @@ fn definition_error(error: DefinitionError) -> ApiError {
             "workflow_not_found",
             format!("Workflow `{name}` not found."),
         ),
+        DefinitionError::ParentNotFound(_) => {
+            ApiError::without_code(StatusCode::NOT_FOUND, "Parent run not found.")
+        }
+        DefinitionError::InvalidParent(detail) => {
+            ApiError::without_code(StatusCode::BAD_REQUEST, detail)
+        }
         DefinitionError::InvalidTitle => ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "run_intent_invalid",
@@ -471,9 +555,24 @@ fn definition_error(error: DefinitionError) -> ApiError {
             "run_persistence_failed",
             format!("run `{id}` already has a stored definition"),
         ),
+        DefinitionError::ParentNotFound(id) => ApiError::new(
+            StatusCode::NOT_FOUND,
+            "parent_run_not_found",
+            format!("parent run `{id}` was not found"),
+        ),
+        DefinitionError::InvalidParent(detail) => ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "run_parent_invalid",
+            format!("invalid parent link: {detail}"),
+        ),
         DefinitionError::RunPort(detail) => ApiError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "run_persistence_failed",
+            detail,
+        ),
+        DefinitionError::IntegrationUnavailable(detail) => ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "integration_unavailable",
             detail,
         ),
         DefinitionError::Database(_) => {
@@ -533,6 +632,13 @@ async fn create_run(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
+    if let Some(reason) = run_engine::refusal() {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "run_engine_unavailable",
+            reason,
+        ));
+    }
     let actor = state.authority.authorize(&headers).await?;
     if !actor.can_manage_runs {
         return Err(ApiError::without_code(
@@ -560,12 +666,57 @@ async fn create_run(
     if let Err(error) = intent.target.validate() {
         return Err(definition_error(error));
     }
-    let run = definitions::create_run(
+    let scope = actor.scope();
+    let mut intent = intent;
+    let mut transaction = state.pool.begin().await.map_err(|error| {
+        ApiError::without_code(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("run manifest settings transaction failed: {error}"),
+        )
+    })?;
+    let version = versions::get_on(&mut transaction, &scope, intent.workflow_version_id)
+        .await
+        .map_err(version_error)?;
+    let defaults = state
+        .configuration
+        .resolve_run_defaults_for(
+            Scope::new(scope.org().to_owned(), scope.project()),
+            &mut transaction,
+            intent.environment_id.as_deref(),
+        )
+        .await
+        .map_err(configuration_error)?;
+    let environment = selected_environment(&defaults, intent.environment_id.as_deref())?;
+    intent.manifest_settings = Some(manifest_snapshot(&defaults, environment)?);
+    state
+        .configuration
+        .record_run_revisions(
+            Scope::new(scope.org().to_owned(), scope.project()),
+            &mut transaction,
+            environment,
+            &defaults.mcp_servers,
+        )
+        .await
+        .map_err(configuration_error)?;
+    intent.environment_id = Some(
+        intent
+            .environment_id
+            .clone()
+            .unwrap_or_else(|| "default".to_owned()),
+    );
+    transaction.commit().await.map_err(|error| {
+        ApiError::without_code(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("run manifest settings transaction failed: {error}"),
+        )
+    })?;
+    let run = definitions::create_run_with_version(
         &state.pool,
         state.runs.as_ref(),
-        &actor.scope(),
+        &scope,
         intent,
-        actor.principal.clone(),
+        actor.principal,
+        version,
     )
     .await
     .map_err(definition_error)?;
@@ -577,6 +728,7 @@ pub struct WorkflowListItem {
     pub name: String,
     pub slug: String,
     pub filename: String,
+    pub workflow_version_id: String,
     pub last_run: Option<Value>,
     pub schedule: Option<Value>,
 }
@@ -597,6 +749,7 @@ async fn list_workflows(
             name: item.name.clone(),
             slug: item.slug.clone(),
             filename: item.filename.clone(),
+            workflow_version_id: item.workflow_version_id.to_string(),
             last_run: None,
             schedule: None,
         })
@@ -622,6 +775,7 @@ pub struct WorkflowDetail {
     pub slug: String,
     pub description: String,
     pub filename: String,
+    pub workflow_version_id: String,
     pub settings: WorkflowSettings,
     pub graph: String,
 }
@@ -632,6 +786,7 @@ fn workflow_detail(summary: &WorkflowSummary) -> WorkflowDetail {
         slug: summary.slug.clone(),
         description: String::new(),
         filename: summary.filename.clone(),
+        workflow_version_id: summary.workflow_version_id.to_string(),
         settings: WorkflowSettings {
             project: json!({}),
             workflow: json!({}),
@@ -843,7 +998,7 @@ async fn run_graph_source(
     state: &AppState,
     headers: &HeaderMap,
     id: &str,
-) -> Result<String, ApiError> {
+) -> Result<(String, scarlett_flow::CheckedGraph), ApiError> {
     let actor = state.authority.authorize(headers).await?;
     let run_id = parse_run_id(id)?;
     let definition = definitions::get(&state.pool, &actor.scope(), run_id)
@@ -854,7 +1009,10 @@ async fn run_graph_source(
             }
             other => definition_error(other),
         })?;
-    Ok(definition.source)
+    let graph = scarlett_flow::yaml::load(&definition.source)
+        .map_err(|_| ApiError::without_code(StatusCode::NOT_FOUND, "Graph not found."))?;
+    let name = versions::workflow_name("workflow.yaml", &definition.source);
+    Ok((name, graph))
 }
 
 async fn retrieve_run_graph(
@@ -863,10 +1021,7 @@ async fn retrieve_run_graph(
     Path(id): Path<String>,
     Query(params): Query<GraphParams>,
 ) -> Result<Response, ApiError> {
-    let source = run_graph_source(&state, &headers, &id).await?;
-    let graph = scarlett_flow::yaml::load(&source)
-        .map_err(|_| ApiError::without_code(StatusCode::NOT_FOUND, "Graph not found."))?;
-    let name = versions::workflow_name("workflow.yaml", &source);
+    let (name, graph) = run_graph_source(&state, &headers, &id).await?;
     let direction = params.direction.as_deref().unwrap_or("LR");
     Ok(svg_response(graph_svg(graph.graph(), &name, direction)))
 }
@@ -876,13 +1031,8 @@ async fn retrieve_run_graph_source(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
-    let source = run_graph_source(&state, &headers, &id).await?;
-    Ok((
-        StatusCode::OK,
-        [(header::CONTENT_TYPE, "text/yaml; charset=utf-8")],
-        Body::from(source),
-    )
-        .into_response())
+    let (name, graph) = run_graph_source(&state, &headers, &id).await?;
+    Ok(dot_response(graph_dot(graph.graph(), &name, "LR")))
 }
 
 pub fn router(state: AppState) -> Router {

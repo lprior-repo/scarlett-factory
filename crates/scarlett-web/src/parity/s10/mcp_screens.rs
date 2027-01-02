@@ -3,7 +3,7 @@ use super::common::{
     Breadcrumb, ErrorState, InlineError, LoadingState, Toast, ToastHost, ToastTone,
     edit_load_message, push_toast,
 };
-use super::loader::{client_for, use_loaded};
+use super::loader::{LoadKey, client_for, use_loaded};
 use super::mcp_form::{
     McpServerForm, McpServerFormValues, McpTransportKind, has_write_only_values,
 };
@@ -49,13 +49,21 @@ pub fn McpEditScreen(project_id: String, client: Client, mcp_id: String) -> Elem
         return rsx! { InlineError { message: Some("Project settings are unavailable.".to_owned()) } };
     };
     let id = mcp_id.clone();
-    let (server, retry) = use_loaded(client.clone(), project_id.clone(), move |client| {
-        client.mcp(id.clone())
-    });
-    let mut values = use_signal(|| None::<(String, McpServerFormValues)>);
-    if values.peek().is_none() {
-        if let Some(server) = server.peek().data.as_ref() {
+    let (server_key, server, retry) = use_loaded(
+        client.clone(),
+        project_id.clone(),
+        id.clone(),
+        move |client| client.mcp(id.clone()),
+    );
+    let mut values = use_signal(|| None::<(LoadKey, String, McpServerFormValues)>);
+    if values
+        .peek()
+        .as_ref()
+        .is_none_or(|(key, _, _)| key != &server_key)
+    {
+        if let Some(server) = server.peek().data_for(&server_key) {
             values.set(Some((
+                server_key.clone(),
                 server.revision.clone(),
                 McpServerFormValues::from_server(server),
             )));
@@ -68,7 +76,8 @@ pub fn McpEditScreen(project_id: String, client: Client, mcp_id: String) -> Elem
     let nav = navigator();
     let path = super::mcps::base_path(&project_id);
     let secret_path = super::secrets::base_path(&project_id);
-    let current = server.read().data.clone();
+    let current = server.read().data_for(&server_key).cloned();
+    let form_key = server_key.cache_key();
     rsx! {
         div { class: "flex flex-col gap-4",
             Breadcrumb { section_label: "MCP servers", section_path: path.clone(), current: mcp_id.clone() }
@@ -76,7 +85,7 @@ pub fn McpEditScreen(project_id: String, client: Client, mcp_id: String) -> Elem
                 LoadingState { label: "Loading MCP server…" }
             } else if let Some(load_error) = &server.read().error {
                 ErrorState { title: "MCP server", message: edit_load_message(load_error, "MCP server", "Couldn't load this MCP server. It may have been deleted."), on_retry: move |_| retry.call(()) }
-            } else if let (Some(server), Some((revision, form))) = (current, values.read().clone()) {
+            } else if let (Some(server), Some((_, revision, form))) = (current, values.read().clone()) {
                 if has_write_only_values(&server) {
                     div {
                         class: "rounded-md bg-amber/10 px-3 py-2 text-sm/6 text-fg-2 outline-1 -outline-offset-1 outline-amber/40",
@@ -84,12 +93,12 @@ pub fn McpEditScreen(project_id: String, client: Client, mcp_id: String) -> Elem
                     }
                 }
                 McpServerForm {
-                    key: "{revision}", values: form, lock_id: true, lock_transport: true, is_edit: true,
+                    key: "{form_key}", values: form, lock_id: true, lock_transport: true, is_edit: true,
                     busy: *busy.read(), error: error.read().clone(), submit_label: "Save changes".to_owned(),
                     pending_label: "Saving…", cancel_path: path.clone(),
                     on_change: move |next| {
                         let mut current = values.write();
-                        if let Some((_, form)) = current.as_mut() { *form = next; }
+                        if let Some((_, _, form)) = current.as_mut() { *form = next; }
                     },
                     on_store_secret: move |name: String| {
                         super::common::open_secret_new_tab(&secret_path, &name);
@@ -97,7 +106,7 @@ pub fn McpEditScreen(project_id: String, client: Client, mcp_id: String) -> Elem
                     on_submit: move |next: McpServerFormValues| {
                         if *busy.peek() { return; }
                         busy.set(true); error.set(None);
-                        let client = client.clone(); let id = server.id.clone(); let revision = server.revision.clone();
+                        let client = client.clone(); let id = server.id.clone(); let revision = revision.clone();
                         let nav = nav; let path = path.clone(); let mut busy = busy; let mut error = error;
                         let mut toasts = toasts; let mut toast_id = toast_id;
                         spawn(async move {

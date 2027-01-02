@@ -102,6 +102,8 @@ pub struct NewTask<'a> {
     pub principal_key: &'a str,
     pub client_label: Option<&'a str>,
     pub ttl_ms: i64,
+    pub owner_id: &'a str,
+    pub lease_ms: i64,
 }
 
 #[derive(Debug, Default)]
@@ -257,8 +259,9 @@ pub async fn insert_task(
     sqlx::query(
         "INSERT INTO public.scarlett_mcp_tasks
              (task_key, org_id, project_id, server_id, surface, workflow_name, run_id,
-              principal_key, client_label, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() + $10 * interval '1 millisecond')",
+              principal_key, client_label, expires_at, owner_id, lease_until)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() + $10 * interval '1 millisecond',
+                 $11, now() + $12 * interval '1 millisecond')",
     )
     .bind(task.task_key)
     .bind(project.org_id)
@@ -270,9 +273,82 @@ pub async fn insert_task(
     .bind(task.principal_key)
     .bind(task.client_label)
     .bind(task.ttl_ms)
+    .bind(task.owner_id)
+    .bind(task.lease_ms)
     .execute(pool)
     .await?;
     Ok(())
+}
+
+pub async fn record_started(
+    pool: &PgPool,
+    project: ProjectRef<'_>,
+    task_key: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE public.scarlett_mcp_tasks SET started_at = now(), lease_until = NULL
+         WHERE org_id = $1 AND project_id = $2 AND task_key = $3 AND started_at IS NULL
+           AND start_error IS NULL",
+    )
+    .bind(project.org_id)
+    .bind(project.project_id)
+    .bind(task_key)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn recover_expired(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    let tasks: Vec<(String, String)> = sqlx::query_as(
+        "UPDATE public.scarlett_mcp_tasks task
+         SET start_error = $1, lease_until = NULL
+         WHERE task.started_at IS NULL AND task.start_error IS NULL
+           AND task.cancelled_at IS NULL AND task.lease_until IS NOT NULL
+           AND task.lease_until <= now()
+         RETURNING task.workflow_name, task.run_id",
+    )
+    .bind("The server that accepted this task stopped before the workflow run started; the task was not restarted")
+    .fetch_all(&mut *transaction)
+    .await?;
+    for (workflow_name, run_id) in &tasks {
+        sqlx::query(
+            "UPDATE public.scarlett_workflow_runs SET status = 'failed',
+                \"updatedAtZ\" = now(), \"updatedAt\" = now() AT TIME ZONE 'UTC'
+             WHERE workflow_name = $1 AND run_id = $2 AND status = 'pending'",
+        )
+        .bind(workflow_name)
+        .bind(run_id)
+        .execute(&mut *transaction)
+        .await?;
+    }
+    let failed = tasks.len() as u64;
+    transaction.commit().await?;
+    Ok(failed)
+}
+
+pub async fn renew_lease(
+    pool: &PgPool,
+    project: ProjectRef<'_>,
+    task_key: &str,
+    owner_id: &str,
+    lease_ms: i64,
+) -> Result<bool, sqlx::Error> {
+    let updated = sqlx::query(
+        "UPDATE public.scarlett_mcp_tasks
+         SET lease_until = now() + $4 * interval '1 millisecond'
+         WHERE org_id = $1 AND project_id = $2 AND task_key = $3 AND owner_id = $5
+           AND started_at IS NULL AND start_error IS NULL AND cancelled_at IS NULL",
+    )
+    .bind(project.org_id)
+    .bind(project.project_id)
+    .bind(task_key)
+    .bind(lease_ms)
+    .bind(owner_id)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    Ok(updated == 1)
 }
 
 pub async fn record_start_error(
@@ -282,8 +358,8 @@ pub async fn record_start_error(
     message: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE public.scarlett_mcp_tasks SET start_error = $4
-         WHERE org_id = $1 AND project_id = $2 AND task_key = $3",
+        "UPDATE public.scarlett_mcp_tasks SET start_error = $4, lease_until = NULL
+         WHERE org_id = $1 AND project_id = $2 AND task_key = $3 AND started_at IS NULL",
     )
     .bind(project.org_id)
     .bind(project.project_id)

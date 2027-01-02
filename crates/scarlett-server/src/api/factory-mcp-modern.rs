@@ -331,7 +331,7 @@ async fn call(params: &Params, context: &Context<'_>) -> Result<Value, RpcError>
         && let Some(start) = context.catalogue.workflow_start(params)?
     {
         let tasks = context.tasks(scope);
-        return match tasks.create(start, context.server.principal()).await {
+        return match tasks.create(start).await {
             Ok(Ok(task)) => Ok(task),
             Ok(Err(refused)) => {
                 Ok(json!({"isError":true,"content":[{"type":"text","text":refused}]}))
@@ -350,21 +350,14 @@ async fn task(method: &str, params: &Params, context: &Context<'_>) -> Result<Va
         .ok_or_else(|| RpcError::new(-32602, "Invalid params"))?;
     let scope = context.scope().await?;
     let tasks = context.tasks(&scope);
-    let principal = context.server.principal();
     if method == "tasks/get" {
-        return tasks
-            .get(task_id, principal)
-            .await
-            .map_err(|error| error.rpc());
+        return tasks.get(task_id).await.map_err(|error| error.rpc());
     }
     let responses = params.get("inputResponses");
     if responses.is_some_and(|given| !given.is_object()) {
         return Err(RpcError::new(-32602, "Invalid params"));
     }
-    let key = tasks
-        .owned(task_id, principal)
-        .await
-        .map_err(|error| error.rpc())?;
+    let key = tasks.owned(task_id).await.map_err(|error| error.rpc())?;
     let empty = json!({});
     let responses = match responses {
         Some(responses) => responses,

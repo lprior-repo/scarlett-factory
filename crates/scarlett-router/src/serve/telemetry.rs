@@ -2,7 +2,6 @@ use super::{
     Attempt, Body, Cause, Extension, Gpu, HeaderMap, Hub, RequestId, Response, Shell, State,
     Upstream, now,
 };
-use crate::elog;
 use ai_deals_core::{
     domain::{Millis, ModelId},
     receipt::{self, Receipt},
@@ -18,6 +17,7 @@ use prometheus_client::{
     metrics::{counter::ConstCounter, gauge::ConstGauge, histogram::Histogram},
     registry::Registry,
 };
+use scarlett_scrub::elog;
 use serde::Serialize;
 use std::{collections::VecDeque, sync::atomic::Ordering};
 use tokio::time::Instant;

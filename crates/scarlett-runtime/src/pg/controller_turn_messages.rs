@@ -165,7 +165,7 @@ fn unique_messages<'batch, 'data>(
     Ok(unique)
 }
 
-fn message_type(message: &NewMessage<'_>) -> &str {
+fn message_type<'a>(message: &'a NewMessage<'_>) -> &'a str {
     match message.msg_type {
         Some(msg_type) => msg_type,
         None => "v2",

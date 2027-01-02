@@ -44,7 +44,7 @@ async fn pool() -> Result<PgPool, Box<dyn std::error::Error>> {
     Ok(pool)
 }
 
-fn scope(org: &str, project: Uuid) -> Scope {
+fn make_scope(org: &str, project: Uuid) -> Scope {
     Scope::new(org, project)
 }
 
@@ -96,8 +96,8 @@ async fn postgres_store_enforces_scope_and_run_lifecycle() -> Result<(), Box<dyn
     let store = PgRunStore::new(pool.clone());
     let project = Uuid::new_v4();
     let other_project = Uuid::new_v4();
-    let scope = scope("org", project);
-    let foreign = scope("org", other_project);
+    let scope = make_scope("org", project);
+    let foreign = make_scope("org", other_project);
     let first = start(&pool, &scope, "first", "beta").await;
     let second = start(&pool, &scope, "second", "Alpha").await;
     succeed(&pool, &scope, &second).await;
@@ -108,7 +108,7 @@ async fn postgres_store_enforces_scope_and_run_lifecycle() -> Result<(), Box<dyn
     );
     assert_eq!(
         store
-            .get(&scope("other", project), id(&first))
+            .get(&make_scope("other", project), id(&first))
             .await
             .unwrap_err(),
         StoreError::NotFound

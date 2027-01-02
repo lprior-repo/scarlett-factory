@@ -8,7 +8,7 @@ const MAX_STACK_STEPS: usize = 4_194_304;
 
 macro_rules! invariant {
     ($condition:expr, $message:expr) => {
-        assert!($condition, $message)
+        assert!($condition, "{}", $message)
     };
 }
 

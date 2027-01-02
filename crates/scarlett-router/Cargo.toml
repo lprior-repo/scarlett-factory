@@ -7,24 +7,21 @@ publish.workspace = true
 
 [dependencies]
 ai-deals-core = { path = "../ai-deals-core" }
+scarlett-scrub = { path = "../scarlett-scrub" }
 anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
 backon = { version = "1.7", default-features = false, features = ["std"] }
-base64 = { version = "0.23", default-features = false, features = ["alloc"] }
 bigdecimal = { version = "0.4", features = ["serde"] }
 bytes = "1"
 chrono = "0.4"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 http-body = "1"
 httpdate = "1"
-memchr = "2"
 parking_lot = "0.12"
 prometheus-client = "0.26"
-regex = { version = "1", default-features = false, features = ["std"] }
 # rustls only: enabling native-tls anywhere in the workspace would switch every
 # reqwest client in the server to OpenSSL.
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "charset", "stream"] }
-scrubber = { version = "=1.0.0", features = ["json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision", "raw_value"] }
 sonic-rs = "0.5.12"

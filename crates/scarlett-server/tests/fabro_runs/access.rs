@@ -160,7 +160,7 @@ async fn every_operation_requires_a_known_project() {
 async fn two_project_headers_are_refused() {
     let store = prepared();
     let request = Request::builder()
-        .uri("/runs")
+        .uri("/api/v1/runs")
         .header("x-scarlett-project", PROJECT_A)
         .header("x-scarlett-project", GHOST)
         .body(Body::empty())
@@ -208,7 +208,7 @@ async fn refused_callers_learn_nothing_about_header_or_body() {
     for uri in ["/runs/archive", "/runs/unarchive", "/runs/delete"] {
         let request = Request::builder()
             .method(Method::POST)
-            .uri(uri)
+            .uri(format!("/api/v1{uri}"))
             .body(Body::from("{"))
             .unwrap_or_else(|error| panic!("request: {error}"));
         let (status, _) = send(&app, request).await;

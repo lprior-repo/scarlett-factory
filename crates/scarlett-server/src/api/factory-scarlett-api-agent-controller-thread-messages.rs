@@ -13,8 +13,8 @@ use crate::units::{
     ProjectReads, QueryPairs,
     factory_js_text::js_number,
     factory_session_reads::{
-        MAX_SAFE_INTEGER, MessageRow, PerPage, Query, guarded_session_resource_with_live,
-        message_json_typed, message_time, page_json, thread_row, transcript_content,
+        MAX_SAFE_INTEGER, MessageRow, PerPage, Query, guarded_session_resource_for_request,
+        message_json_typed, message_time, page_json, thread_row_for_request, transcript_content,
     },
     hono_decode_component, hono_query_pairs,
 };
@@ -533,6 +533,7 @@ pub(super) async fn handle(
     session_id: &str,
     thread_id: &str,
     request: Request,
+    scope: Option<&crate::units::parity::ProjectScope>,
 ) -> Response {
     let headers = request.headers().clone();
     if !plain_loopback_request(&request) {
@@ -569,11 +570,12 @@ pub(super) async fn handle(
             &headers,
         );
     }
-    let resource = match guarded_session_resource_with_live(
+    let resource = match guarded_session_resource_for_request(
         &storage.pool,
         &session_id,
         integrations,
         live_resource.as_deref(),
+        scope,
     )
     .await
     {
@@ -581,7 +583,7 @@ pub(super) async fn handle(
         Ok(_) => return super::threads::session_not_found(&headers),
         Err(error) => return storage_error(error, &headers),
     };
-    let thread = match thread_row(&storage.pool, &thread_id).await {
+    let thread = match thread_row_for_request(&storage.pool, &thread_id, scope).await {
         Ok(Some(thread)) => thread,
         Ok(None) => return thread_not_found(&headers),
         Err(error) => return storage_error(error, &headers),

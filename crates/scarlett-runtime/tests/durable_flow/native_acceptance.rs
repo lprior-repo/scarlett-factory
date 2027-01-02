@@ -85,6 +85,7 @@ impl FakeModel {
             model: Some(self.model(pool)?),
             judge: None,
             publish: None,
+            remote: None,
         })
     }
 }

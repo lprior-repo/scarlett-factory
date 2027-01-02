@@ -34,6 +34,123 @@ async fn create_older_tables(pool: &PgPool, schema: &str) -> Result<(), sqlx::Er
 
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL"]
+async fn project_columns_and_index_are_additive_ordered_and_idempotent_in_every_schema()
+-> Result<(), Box<dyn Error>> {
+    support::with_scratch_database("", |pool| async move {
+        for label in ["public", "tenant"] {
+            let schema = if label == "public" {
+                "public".to_owned()
+            } else {
+                unique_schema(label)?
+            };
+            if label != "public" {
+                create_older_tables(&pool, &schema).await?;
+            } else {
+                sqlx::query(
+                    "CREATE TABLE public.scarlett_workflow_snapshot \
+                     (workflow_name TEXT NOT NULL, run_id TEXT NOT NULL, snapshot JSONB NOT NULL, \
+                      \"createdAt\" TIMESTAMP NOT NULL, \"updatedAt\" TIMESTAMP NOT NULL); \
+                     CREATE TABLE public.scarlett_workflow_runs \
+                     (workflow_name TEXT NOT NULL, run_id TEXT NOT NULL, \
+                      \"resourceId\" TEXT, \"threadId\" TEXT, status TEXT NOT NULL, \
+                      header JSONB NOT NULL, \"lastSeq\" INTEGER NOT NULL, \
+                      \"startStateSeq\" INTEGER NOT NULL, \"stateShared\" BOOLEAN NOT NULL, \
+                      \"runToken\" TEXT NOT NULL, \"createdAt\" TIMESTAMP NOT NULL, \
+                      \"updatedAt\" TIMESTAMP NOT NULL, PRIMARY KEY(workflow_name, run_id))",
+                )
+                .execute(&pool)
+                .await?;
+            }
+            if label == "public" {
+                sqlx::query("INSERT INTO public.scarlett_workflow_runs \
+                    (workflow_name, run_id, status, header, \"lastSeq\", \"startStateSeq\", \
+                     \"stateShared\", \"runToken\", \"createdAt\", \"updatedAt\") \
+                    VALUES ('legacy-flow', 'legacy-run', 'suspended', '{}', 7, 3, false, \
+                            'token', NOW(), NOW())")
+                    .execute(&pool)
+                    .await?;
+            }
+            let fresh = unique_schema("project_fresh")?;
+            initialize_workflow_schema_in(&pool, &fresh).await?;
+            initialize_workflow_schema_in(&pool, &schema).await?;
+            let first_oid: i64 = sqlx::query_scalar(
+                "SELECT c.oid::bigint FROM pg_class c JOIN pg_namespace n ON c.relnamespace = n.oid \
+                 WHERE n.nspname = $1 AND c.relname = 'scarlett_workflow_runs_project_idx'",
+            )
+            .bind(&schema)
+            .fetch_one(&pool)
+            .await?;
+            let columns: Vec<(String, String)> = sqlx::query_as(
+                "SELECT table_name, is_nullable FROM information_schema.columns \
+                 WHERE table_schema = $1 AND column_name = 'project_id' \
+                   AND table_name IN ('scarlett_workflow_snapshot', 'scarlett_workflow_runs') \
+                 ORDER BY table_name",
+            )
+            .bind(&schema)
+            .fetch_all(&pool)
+            .await?;
+            assert_eq!(
+                columns,
+                vec![
+                    ("scarlett_workflow_runs".to_owned(), "YES".to_owned()),
+                    ("scarlett_workflow_snapshot".to_owned(), "YES".to_owned()),
+                ]
+            );
+            let index: String = sqlx::query_scalar(
+                "SELECT pg_get_indexdef(c.oid) FROM pg_class c JOIN pg_namespace n \
+                 ON c.relnamespace = n.oid WHERE n.nspname = $1 \
+                   AND c.relname = 'scarlett_workflow_runs_project_idx'",
+            )
+            .bind(&schema)
+            .fetch_one(&pool)
+            .await?;
+            assert!(index.contains("workflow_name, project_id, run_id"), "{index}");
+            let fresh_index: String = sqlx::query_scalar(
+                "SELECT pg_get_indexdef(c.oid) FROM pg_class c JOIN pg_namespace n \
+                 ON c.relnamespace = n.oid WHERE n.nspname = $1 \
+                   AND c.relname = 'scarlett_workflow_runs_project_idx'",
+            )
+            .bind(&fresh)
+            .fetch_one(&pool)
+            .await?;
+            assert_eq!(
+                fresh_index.split_once(" USING ").map(|(_, rest)| rest),
+                index.split_once(" USING ").map(|(_, rest)| rest)
+            );
+
+            initialize_workflow_schema_in(&pool, &schema).await?;
+            let second_oid: i64 = sqlx::query_scalar(
+                "SELECT c.oid::bigint FROM pg_class c JOIN pg_namespace n ON c.relnamespace = n.oid \
+                 WHERE n.nspname = $1 AND c.relname = 'scarlett_workflow_runs_project_idx'",
+            )
+            .bind(&schema)
+            .fetch_one(&pool)
+            .await?;
+            assert_eq!(first_oid, second_oid);
+            let legacy_project: Option<String> = sqlx::query_scalar(&format!(
+                "SELECT project_id FROM \"{schema}\".scarlett_workflow_runs \
+                 WHERE workflow_name = 'legacy-flow' AND run_id = 'legacy-run'"
+            ))
+            .fetch_optional(&pool)
+            .await?
+            .flatten();
+            assert_eq!(legacy_project, None);
+            sqlx::query(&format!("DROP SCHEMA \"{fresh}\" CASCADE"))
+                .execute(&pool)
+                .await?;
+            if label != "public" {
+                sqlx::query(&format!("DROP SCHEMA \"{schema}\" CASCADE"))
+                    .execute(&pool)
+                    .await?;
+            }
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL"]
 async fn initializes_fresh_schema_and_additively_upgrades_older_rows() -> Result<(), Box<dyn Error>>
 {
     let pool = support::pool().await?;

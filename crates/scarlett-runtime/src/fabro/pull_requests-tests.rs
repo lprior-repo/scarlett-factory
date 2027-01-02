@@ -1,11 +1,13 @@
 use std::future::Future;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use jiff::Timestamp;
 use serde_json::Value;
 
 use super::*;
-use crate::fabro::github::{PullRequestAuthor, PullRequestTimestamps, RepositoryDetails};
+use crate::fabro::github::{
+    CreatePullRequest, PullRequest, PullRequestAuthor, PullRequestTimestamps, RepositoryDetails,
+};
 use crate::fabro::store::{
     CreationOutcome, LinkUrlError, PullRequestCreationStatus, PullRequestLink, RunScope,
 };
@@ -107,9 +109,15 @@ fn clone_inputs(
 #[derive(Clone, Default)]
 struct FakeGithub {
     pull_request: Option<Result<PullRequestDetails, GithubError>>,
+    pull_request_sequence: Arc<Mutex<Vec<Result<PullRequestDetails, GithubError>>>>,
     merge: Option<Result<(), GithubError>>,
     close: Option<Result<(), GithubError>>,
     repository: Option<Result<RepositoryDetails, GithubError>>,
+    open_pull_request: Option<Result<Option<PullRequest>, GithubError>>,
+    created: Option<Result<PullRequest, GithubError>>,
+    merge_calls: Arc<Mutex<Vec<String>>>,
+    find_calls: Arc<Mutex<u32>>,
+    create_calls: Arc<Mutex<u32>>,
 }
 
 impl GithubClient for FakeGithub {
@@ -119,10 +127,15 @@ impl GithubClient for FakeGithub {
         _repo: &str,
         _number: u64,
     ) -> impl Future<Output = Result<PullRequestDetails, GithubError>> + Send {
-        let result = self
-            .pull_request
-            .clone()
-            .unwrap_or_else(|| Err(GithubError::Http("unexpected pull request call".to_owned())));
+        let scripted = {
+            let mut sequence = self.pull_request_sequence.lock().unwrap();
+            (!sequence.is_empty()).then(|| sequence.remove(0))
+        };
+        let result = scripted.unwrap_or_else(|| {
+            self.pull_request.clone().unwrap_or_else(|| {
+                Err(GithubError::Http("unexpected pull request call".to_owned()))
+            })
+        });
         async move { result }
     }
 
@@ -133,6 +146,7 @@ impl GithubClient for FakeGithub {
         _number: u64,
         _method: &str,
     ) -> impl Future<Output = Result<(), GithubError>> + Send {
+        self.merge_calls.lock().unwrap().push(_method.to_owned());
         let result = self
             .merge
             .clone()
@@ -163,6 +177,49 @@ impl GithubClient for FakeGithub {
             .clone()
             .unwrap_or_else(|| Err(GithubError::Http("unexpected repository call".to_owned())));
         async move { result }
+    }
+
+    fn create_pull_request(
+        &self,
+        _owner: &str,
+        _repo: &str,
+        _request: CreatePullRequest<'_>,
+    ) -> impl Future<Output = Result<PullRequest, GithubError>> + Send {
+        *self.create_calls.lock().unwrap() += 1;
+        let result = self.created.clone().unwrap_or_else(|| {
+            Err(GithubError::Http(
+                "unexpected create pull request call".to_owned(),
+            ))
+        });
+        async move { result }
+    }
+
+    fn find_open_pull_request(
+        &self,
+        _owner: &str,
+        _repo: &str,
+        _head_branch: &str,
+    ) -> impl Future<Output = Result<Option<PullRequest>, GithubError>> + Send {
+        *self.find_calls.lock().unwrap() += 1;
+        let result = self.open_pull_request.clone().unwrap_or(Ok(None));
+        async move { result }
+    }
+}
+
+fn merged_details() -> PullRequestDetails {
+    PullRequestDetails {
+        merged: true,
+        ..details()
+    }
+}
+
+fn open_pull_request() -> PullRequest {
+    PullRequest {
+        number: 123,
+        html_url: "https://github.com/acme/widgets/pull/123".to_owned(),
+        state: "open".to_owned(),
+        merged: false,
+        head_branch: "fabro/run".to_owned(),
     }
 }
 
@@ -259,7 +316,8 @@ async fn pending_create_replays_and_enqueue_happens_once() {
     invalid_inputs.normalized_origin = "https://github.com:444/acme/widgets".to_owned();
     runs.inputs = Ok(invalid_inputs);
     runs.model = Err(RunFacadeError::Unavailable("missing model".to_owned()));
-    let service = PullRequestService::new(runs, service.store.clone(), None::<FakeGithub>);
+    let service: PullRequestService<FakeRuns, FakeGithub> =
+        PullRequestService::new(runs, service.store.clone(), None);
     let (status, replay) = service
         .create(
             &scope().external_id,
@@ -942,4 +1000,151 @@ async fn link_errors_carry_upstream_codes_and_messages() {
         error.detail,
         "Pull request link must use https://github.com/owner/repo/pull/123."
     );
+}
+
+#[tokio::test]
+async fn repeated_merge_after_success_returns_success_without_a_second_github_merge() {
+    let github = FakeGithub {
+        merge: Some(Ok(())),
+        ..FakeGithub::default()
+    };
+    let merge_calls = github.merge_calls.clone();
+    let service = new_service(FakeRuns::ready(scope()), Some(github)).await;
+    service
+        .link(
+            &scope().external_id,
+            LinkRunPullRequestRequest {
+                html_url: link().html_url(),
+            },
+        )
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        let merged = service
+            .merge(
+                &scope().external_id,
+                MergeRunPullRequestRequest {
+                    method: MergeMethod::Squash,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(merged.number, 123);
+        assert_eq!(merged.method, MergeMethod::Squash);
+    }
+    assert_eq!(
+        merge_calls.lock().unwrap().as_slice(),
+        &["squash".to_owned()]
+    );
+    let intent = service
+        .store
+        .read_merge(&service.runs.scope.as_ref().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(intent.status, MergeStatus::Merged);
+}
+
+#[tokio::test]
+async fn merge_recovers_when_the_answer_was_lost_but_github_merged() {
+    let github = FakeGithub {
+        pull_request_sequence: Arc::new(Mutex::new(vec![
+            Err(GithubError::Http("lookup failed".to_owned())),
+            Ok(merged_details()),
+        ])),
+        merge: Some(Err(GithubError::Http("connection reset".to_owned()))),
+        ..FakeGithub::default()
+    };
+    let merge_calls = github.merge_calls.clone();
+    let service = new_service(FakeRuns::ready(scope()), Some(github)).await;
+    service
+        .link(
+            &scope().external_id,
+            LinkRunPullRequestRequest {
+                html_url: link().html_url(),
+            },
+        )
+        .await
+        .unwrap();
+    let merged = service
+        .merge(
+            &scope().external_id,
+            MergeRunPullRequestRequest {
+                method: MergeMethod::Merge,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(merged.number, 123);
+    assert_eq!(merge_calls.lock().unwrap().len(), 1);
+    let run = service.runs.scope.as_ref().unwrap();
+    assert_eq!(
+        service.store.read_merge(run).await.unwrap().unwrap().status,
+        MergeStatus::Merged
+    );
+    let replay = service
+        .merge(
+            &scope().external_id,
+            MergeRunPullRequestRequest {
+                method: MergeMethod::Merge,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(replay.number, 123);
+    assert_eq!(merge_calls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn failed_merge_keeps_the_error_and_a_later_retry_can_succeed() {
+    let github = FakeGithub {
+        merge: Some(Err(GithubError::Http("still failing".to_owned()))),
+        ..FakeGithub::default()
+    };
+    let service = new_service(FakeRuns::ready(scope()), Some(github)).await;
+    service
+        .link(
+            &scope().external_id,
+            LinkRunPullRequestRequest {
+                html_url: link().html_url(),
+            },
+        )
+        .await
+        .unwrap();
+    let error = service
+        .merge(
+            &scope().external_id,
+            MergeRunPullRequestRequest {
+                method: MergeMethod::Rebase,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.status, ApiErrorKind::BadGateway);
+    let run = service.runs.scope.as_ref().unwrap();
+    let failed = service.store.read_merge(run).await.unwrap().unwrap();
+    assert_eq!(failed.status, MergeStatus::Failed);
+    assert!(failed.error.as_deref().unwrap().contains("still failing"));
+}
+
+#[tokio::test]
+async fn create_returns_pending_without_calling_github() {
+    let github = FakeGithub::default();
+    let find_calls = github.find_calls.clone();
+    let create_calls = github.create_calls.clone();
+    let service = new_service(FakeRuns::ready(scope()), Some(github)).await;
+    let (status, creation) = service
+        .create(
+            &scope().external_id,
+            CreateRunPullRequestRequest {
+                force: false,
+                model: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(status, 202);
+    assert_eq!(creation.status, PullRequestCreationStatus::Pending);
+    assert_eq!(*find_calls.lock().unwrap(), 0);
+    assert_eq!(*create_calls.lock().unwrap(), 0);
 }

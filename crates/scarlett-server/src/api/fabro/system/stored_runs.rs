@@ -19,7 +19,8 @@ impl StoredRuns {
 }
 
 fn store(error: sqlx::Error) -> SystemError {
-    SystemError::Store(error.to_string())
+    tracing::error!(%error, "run store operation failed");
+    SystemError::Store("run store operation failed".to_owned())
 }
 
 impl RunStore for StoredRuns {

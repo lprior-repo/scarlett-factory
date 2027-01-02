@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 use serde_json::Value;
 
-use super::api::{AuthorizeInput, ClientError, StudioClient, connection_id, display_name, text};
+use super::api::{AuthorizeInput, ClientError, StudioClient, connection_id, connection_label, display_name, text};
 use super::common::{
     ConfirmAction, ErrorNotice, Loading, ScreenContext, author_key, author_label,
     group_connections, open_popup, owner_labels, sleep,
@@ -381,7 +381,7 @@ fn ConnectionRows(
             .filter(|disconnect| disconnect.connection_id == disconnect_id)
             .cloned();
         rsx! { li { key: "{id}",
-            span { "{display_name(item)}" }
+            span { "{connection_label(item)}" }
             if admin { span { "{owner}" } }
             span { "{text(item, \"status\")}" }
             button { r#type: "button", disabled: disconnecting().is_some(), onclick: move |_| {

@@ -251,8 +251,11 @@ async fn probe_access(project_id: &str) -> Result<AccessProbe, ClientError> {
             project_readable: false,
         });
     }
-    match get::<serde_json::Value>(&format!("/web/factory/projects/{}", encode(required)), required)
-        .await
+    match get::<serde_json::Value>(
+        &format!("/web/factory/projects/{}", encode(required)),
+        required,
+    )
+    .await
     {
         Ok(_) => Ok(AccessProbe {
             authenticated: true,

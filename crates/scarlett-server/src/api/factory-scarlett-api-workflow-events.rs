@@ -46,6 +46,13 @@ pub(in super::super) async fn receive(
     if DateTime::parse_from_rfc3339(timestamp).is_err() {
         return error(StatusCode::BAD_REQUEST, "Invalid createdAt", headers);
     }
+    if matches!(kind, "workflow.suspend" | "workflow.resume") {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "Unsupported workflow event",
+            headers,
+        );
+    }
     let data = &event["data"];
     if data.get("runId").is_some_and(|id| id != run_id) {
         return error(
@@ -60,11 +67,17 @@ pub(in super::super) async fn receive(
     else {
         return error(StatusCode::NOT_FOUND, "Workflow not found", headers);
     };
+    let project = match super::super::project_scope::resolve(pool, headers).await {
+        Ok(project) => project,
+        Err(response) => return response,
+    };
+    let project_id = project.project_id.to_string();
     let run = MountedRun {
         pool,
         workflow_id,
         workflow,
         run_id,
+        project_id: Some(&project_id),
     };
     match process(run, kind, data, headers).await {
         Ok(()) => native_json(StatusCode::OK, json!({"ok":true}), headers),
@@ -99,11 +112,12 @@ async fn process(
     let row: Option<(String, bool, bool)> = sqlx::query_as(
         r#"SELECT status, COALESCE(header->($3::text) = 'true'::jsonb, false),
             ("resourceId" IS NULL OR "resourceId" = 'local') FROM public.scarlett_workflow_runs
-            WHERE workflow_name = $1 AND run_id = $2 FOR NO KEY UPDATE"#,
+            WHERE workflow_name = $1 AND run_id = $2 AND project_id = $4 FOR NO KEY UPDATE"#,
     )
     .bind(run.workflow_id)
     .bind(run.run_id)
     .bind(super::NATIVE_ORIGIN)
+    .bind(run.project_id)
     .fetch_optional(&mut *tx)
     .await
     .map_err(StartError::from)?;
@@ -126,8 +140,6 @@ async fn process(
             | "workflow.step.run"
             | "workflow.step.end"
             | "workflow.end"
-            | "workflow.suspend"
-            | "workflow.resume"
             | "workflow.cancel"
             | "workflow.fail"
     ) {
@@ -139,7 +151,7 @@ async fn process(
     if final_stream_status(&status) {
         return Ok(());
     }
-    let mut snapshot = checked_detail(&mut tx, run.workflow_id, run.run_id)
+    let mut snapshot = checked_detail(&mut tx, run.workflow_id, run.run_id, run.project_id)
         .await?
         .snapshot;
     let now = Utc::now();
@@ -171,6 +183,36 @@ async fn process(
                 };
                 result["status"] = json!("failed");
                 result["error"] = cause.clone();
+            }
+            result["steps"] = snapshot["context"].take();
+            result["stepExecutionPath"] = snapshot["stepExecutionPath"].take();
+            result
+        }
+        "workflow.end" => {
+            let previous = &data["prevResult"];
+            let Some(end_status) = previous["status"].as_str() else {
+                return Err(Rejected(StatusCode::BAD_REQUEST, "Invalid workflow end"));
+            };
+            if !final_stream_status(end_status) {
+                return Err(Rejected(StatusCode::BAD_REQUEST, "Invalid workflow end"));
+            }
+            let mut result = json!({"runId":run.run_id,"status":end_status});
+            match end_status {
+                "success" => {
+                    if let Some(output) = previous.get("output") {
+                        result["result"] = output.clone();
+                    }
+                }
+                "failed" => {
+                    let Some(cause) = previous.get("error").filter(|value| !value.is_null()) else {
+                        return Err(Rejected(StatusCode::BAD_REQUEST, "Invalid workflow end"));
+                    };
+                    result["error"] = cause.clone();
+                }
+                _ => {}
+            }
+            if let Some(state) = data.get("state").filter(|value| value.is_object()) {
+                snapshot["value"] = state.clone();
             }
             result["steps"] = snapshot["context"].take();
             result["stepExecutionPath"] = snapshot["stepExecutionPath"].take();

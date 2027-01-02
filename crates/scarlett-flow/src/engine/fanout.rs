@@ -168,9 +168,7 @@ impl RetryPolicy {
         if attempt == 0 {
             return 0;
         }
-        let Some(retry_index) = attempt.checked_sub(1) else {
-            panic!("retry attempt underflow");
-        };
+        let retry_index = attempt.saturating_sub(1);
         let delay = bounded_delay(
             self.initial_ms,
             self.factor,
@@ -189,9 +187,7 @@ impl RetryPolicy {
         assert!(self.retryable(status));
         let base = self.base_delay(attempt);
         let half = base / 2;
-        let Some(jitter_bound) = half.checked_add(1) else {
-            panic!("jitter bound overflow");
-        };
+        let jitter_bound = half.saturating_add(1);
         let draw = splitmix64(seed ^ u64::from(attempt).wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let delay = match self.jitter {
             Jitter::None => base,
@@ -261,17 +257,17 @@ fn splitmix64(mut x: u64) -> u64 {
 }
 
 fn child_id_from_index(index: usize) -> ChildId {
-    let Ok(id) = u32::try_from(index) else {
-        panic!("child index exceeds u32");
-    };
-    ChildId::new(id)
+    match u32::try_from(index) {
+        Ok(id) => ChildId::new(id),
+        Err(_) => ChildId::new(u32::MAX),
+    }
 }
 
-fn child_index(child: ChildId) -> usize {
-    let Ok(index) = usize::try_from(child.get()) else {
-        panic!("child id does not fit usize");
-    };
-    index
+fn child_index(child: ChildId) -> Option<usize> {
+    match usize::try_from(child.get()) {
+        Ok(index) => Some(index),
+        Err(_) => None,
+    }
 }
 
 fn id_matches_index(id: ChildId, index: usize) -> bool {
@@ -282,45 +278,25 @@ fn id_matches_index(id: ChildId, index: usize) -> bool {
 }
 
 fn add_time(left: u64, right: u64) -> u64 {
-    let Some(value) = left.checked_add(right) else {
-        panic!("time addition overflow");
-    };
-    assert!(value >= left);
-    assert!(value >= right);
-    value
+    left.saturating_add(right)
 }
 
 fn every_next(now_ms: u64, offset_ms: u64, period_ms: u64, exclusive: bool) -> u64 {
     assert!(period_ms > 0);
     let mut next = offset_ms;
     if next < now_ms {
-        let Some(delta) = now_ms.checked_sub(next) else {
-            panic!("schedule subtraction overflow");
-        };
+        let delta = now_ms.saturating_sub(next);
         let quotient = delta / period_ms;
         let remainder = delta % period_ms;
         let mut steps = quotient;
         if remainder != 0 {
-            let Some(incremented) = steps.checked_add(1) else {
-                panic!("schedule step overflow");
-            };
-            steps = incremented;
+            steps = steps.saturating_add(1);
         }
-        let Some(distance) = steps.checked_mul(period_ms) else {
-            panic!("schedule distance overflow");
-        };
+        let distance = steps.saturating_mul(period_ms);
         next = add_time(offset_ms, distance);
     }
-    if exclusive {
-        if next == now_ms {
-            next = add_time(next, period_ms);
-        }
-    }
-    assert!(next >= offset_ms);
-    if exclusive {
-        assert!(next > now_ms);
-    } else {
-        assert!(next >= now_ms);
+    if exclusive && next == now_ms {
+        next = add_time(next, period_ms);
     }
     next
 }
@@ -448,11 +424,7 @@ impl Fanout {
             records: Vec::new(),
             commands: Vec::new(),
         };
-        for index in 0..events.len() {
-            let event = match events.get(index) {
-                Some(event) => event,
-                None => panic!("event bounds"),
-            };
+        for event in events {
             let (next_state, next_out) = Self::apply(state, event.clone(), out);
             state = next_state;
             out = next_out;
@@ -526,10 +498,7 @@ impl Fanout {
         let mut commands = Vec::new();
         for child in &self.children {
             if child.state == ChildState::Pending && active < self.config.max_parallel {
-                let Some(next_active) = active.checked_add(1) else {
-                    panic!("active child overflow");
-                };
-                active = next_active;
+                active = active.saturating_add(1);
                 commands.push(FanoutCommand::Launch {
                     child: child.id,
                     item: child.item.clone(),
@@ -556,10 +525,7 @@ fn apply_start(state: &mut Fanout, items: &[Value]) {
     if !state.children.is_empty() {
         return;
     }
-    let Some(generation) = state.generation.checked_add(1) else {
-        panic!("generation overflow");
-    };
-    state.generation = generation;
+    state.generation = state.generation.saturating_add(1);
     state.children = items
         .iter()
         .enumerate()
@@ -575,7 +541,9 @@ fn apply_start(state: &mut Fanout, items: &[Value]) {
 }
 
 fn apply_child_started(state: &mut Fanout, child: ChildId) {
-    let index = child_index(child);
+    let Some(index) = child_index(child) else {
+        return;
+    };
     let Some(current) = state.children.get_mut(index) else {
         return;
     };
@@ -589,7 +557,9 @@ fn apply_child_finished(
     outcome: &Outcome,
     out: &mut FanoutOut,
 ) {
-    let index = child_index(child);
+    let Some(index) = child_index(child) else {
+        return;
+    };
     let Some(current) = state.children.get_mut(index) else {
         return;
     };
@@ -608,17 +578,17 @@ fn apply_child_finished(
 }
 
 fn apply_child_retried(state: &mut Fanout, child: ChildId) {
-    let index = child_index(child);
+    let Some(index) = child_index(child) else {
+        return;
+    };
     let Some(current) = state.children.get_mut(index) else {
         return;
     };
     if current.state != ChildState::Failed {
         return;
     }
-    let Some(next) = current.attempt.checked_add(1) else {
-        panic!("attempt overflow");
-    };
-    if !state.config.retry.allows(next) {
+    let next = current.attempt.saturating_add(1);
+    if next == current.attempt || !state.config.retry.allows(next) {
         return;
     }
     current.attempt = next;
@@ -769,7 +739,9 @@ impl Fanin {
 }
 
 fn apply_arrive(state: &mut Fanin, slot: ChildId, outcome: &Outcome) {
-    let index = child_index(slot);
+    let Some(index) = child_index(slot) else {
+        return;
+    };
     let Some(current) = state.slots.get_mut(index) else {
         return;
     };
@@ -785,17 +757,17 @@ fn apply_arrive(state: &mut Fanin, slot: ChildId, outcome: &Outcome) {
 }
 
 fn apply_retry(state: &mut Fanin, slot: ChildId) {
-    let index = child_index(slot);
+    let Some(index) = child_index(slot) else {
+        return;
+    };
     let Some(current) = state.slots.get_mut(index) else {
         return;
     };
     if current.state != SlotState::Failed {
         return;
     }
-    let Some(next) = current.attempt.checked_add(1) else {
-        panic!("attempt overflow");
-    };
-    if !state.config.retry.allows(next) {
+    let next = current.attempt.saturating_add(1);
+    if next == current.attempt || !state.config.retry.allows(next) {
         return;
     }
     current.attempt = next;
@@ -921,10 +893,7 @@ impl Scheduler {
                 if next > *now_ms {
                     break;
                 }
-                let Some(next_generation) = generation.checked_add(1) else {
-                    panic!("generation overflow");
-                };
-                generation = next_generation;
+                generation = generation.saturating_add(1);
                 out.records.push(ScheduleRecord::Fired {
                     generation,
                     at_ms: next,
@@ -983,10 +952,7 @@ impl Scheduler {
             if next > now_ms {
                 break;
             }
-            let Some(next_generation) = generation.checked_add(1) else {
-                panic!("generation overflow");
-            };
-            generation = next_generation;
+            generation = generation.saturating_add(1);
             commands.push(ScheduleCommand {
                 generation,
                 at_ms: next,

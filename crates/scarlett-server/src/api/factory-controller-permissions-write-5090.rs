@@ -11,7 +11,7 @@ use super::{
 };
 use crate::units::{
     factory_session_model_policy as model_context,
-    factory_session_reads::guarded_session_resource_with_live, hono_decode_component,
+    factory_session_reads::guarded_session_resource_for_request, hono_decode_component,
 };
 
 use super::permissions_read::{current_thread, view};
@@ -55,6 +55,7 @@ pub(super) async fn handle(
     query: Option<&str>,
     body: Body,
     headers: &HeaderMap,
+    scope: Option<&crate::units::parity::ProjectScope>,
 ) -> Response {
     let controller_id = hono_decode_component(controller_id);
     let session_id = hono_decode_component(session_id);
@@ -78,11 +79,12 @@ pub(super) async fn handle(
     let integrations = storage.integrations;
     let live_resource = registry.resource_for(&session_id).await;
     let hydrate = live_resource.is_none();
-    let resource = match guarded_session_resource_with_live(
+    let resource = match guarded_session_resource_for_request(
         &storage.pool,
         &session_id,
         integrations,
         live_resource.as_deref(),
+        scope,
     )
     .await
     {
@@ -96,6 +98,7 @@ pub(super) async fn handle(
         &session_id,
         &resource,
         live_thread.as_deref(),
+        scope,
     )
     .await
     {
@@ -127,7 +130,7 @@ pub(super) async fn handle(
                 && let Some(category) = parsed.as_ref().and_then(|body| body["category"].as_str())
             {
                 let hub = registry
-                    .session_hub(storage, &session_id)
+                    .session_hub_in(storage, &session_id, scope)
                     .await
                     .ok()
                     .flatten();
@@ -283,6 +286,7 @@ pub(super) async fn revoke_grant(
     session_id: &str,
     category: &str,
     headers: &HeaderMap,
+    scope: Option<&crate::units::parity::ProjectScope>,
 ) -> Response {
     if !CATEGORIES.contains(&category) {
         return native_json(
@@ -301,11 +305,12 @@ pub(super) async fn revoke_grant(
         );
     }
     let live_resource = registry.resource_for(&session_id).await;
-    let resource = match guarded_session_resource_with_live(
+    let resource = match guarded_session_resource_for_request(
         &storage.pool,
         &session_id,
         storage.integrations,
         live_resource.as_deref(),
+        scope,
     )
     .await
     {
@@ -319,6 +324,7 @@ pub(super) async fn revoke_grant(
         &session_id,
         &resource,
         live_thread.as_deref(),
+        scope,
     )
     .await
     {
@@ -344,7 +350,7 @@ pub(super) async fn revoke_grant(
         Ok(Err(denial)) => return policy_denied(denial, headers),
         Err(error) => return storage_error(error, "revoke", headers),
     }
-    let hub = match registry.session_hub(storage, &session_id).await {
+    let hub = match registry.session_hub_in(storage, &session_id, scope).await {
         Ok(hub) => hub,
         Err(error) => return storage_error(error, "revoke", headers),
     };

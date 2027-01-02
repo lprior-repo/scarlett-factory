@@ -12,11 +12,11 @@ const WORKFLOW_REFERENCE_KEYS: [&str; 4] = ["workflow", "name", "graph_digest", 
 
 pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>, accepts: fn(&Node) -> bool) {
     for (index, node) in graph.nodes.iter().enumerate() {
-        let raw_id = match u32::try_from(index) {
-            Ok(value) => value,
+        let index = match u32::try_from(index) {
+            Ok(index) => index,
             Err(_) => u32::MAX,
         };
-        let id = crate::ids::NodeId::new(raw_id);
+        let id = crate::ids::NodeId::new(index);
         let mut skip_remaining = false;
         if known_kind(&node.kind) {
             if !valid_settings(node) {

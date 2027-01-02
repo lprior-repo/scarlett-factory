@@ -17,36 +17,34 @@ const PROJECT: &str = "a7100000-0000-4000-8000-000000000001";
 const OTHER_PROJECT: &str = "a7100000-0000-4000-8000-000000000002";
 const MODERN: &str = "2026-07-28";
 
-/// Seeds the project the request names, then attaches the same header a real
-/// client sends. No project identity is injected through request extensions:
-/// production parses and verifies this header on every call.
 async fn seed_project(fx: &Fixture, org_id: &str, project: &str) -> TestResult {
-    sqlx::query(
-        "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) \
-         VALUES ($1::uuid, $2, 'local', 'MCP contract project', now(), now()) \
-         ON CONFLICT (id) DO NOTHING",
-    )
-    .bind(project)
-    .bind(org_id)
-    .execute(&fx.pool)
-    .await?;
-    Ok(())
+    seed_mcp_project(fx, org_id, project).await
 }
 
 async fn in_project(fx: &Fixture, router: Router, project: &str) -> TestResult<Router> {
+    in_project_as(fx, router, project, project).await
+}
+
+async fn in_project_as(
+    fx: &Fixture,
+    router: Router,
+    identity: &str,
+    project: &str,
+) -> TestResult<Router> {
     seed_project(fx, "local", project).await?;
-    let project = axum::http::HeaderValue::from_str(project)?;
-    Ok(router.layer(axum::middleware::map_request(
+    seed_mcp_identity_credential(fx, identity, project, None).await?;
+    let header = axum::http::HeaderValue::from_str(project)?;
+    let router = router.layer(axum::middleware::map_request(
         move |mut request: Request<Body>| {
-            let project = project.clone();
+            let header = header.clone();
             async move {
-                request.headers_mut().insert("x-scarlett-project", project);
+                request.headers_mut().insert("x-scarlett-project", header);
                 request
             }
         },
-    )))
+    ));
+    with_mcp_credential(router, identity)
 }
-
 pub(super) async fn base_with_pool(fx: &Fixture) -> TestResult<(Router, sqlx::PgPool)> {
     let storage =
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
@@ -112,6 +110,8 @@ async fn project_scoped_rest_requires_a_known_project_owned_by_the_caller() -> T
     seed_project(&fx, "local", PROJECT).await?;
     seed_project(&fx, "foreign", FOREIGN_PROJECT).await?;
     let router = hosted(router_for(&fx).await?, HostOptions::default());
+    let router = with_mcp_credential(router, PROJECT)?;
+    seed_mcp_credential(&fx, PROJECT, None).await?;
     for (method, path, body) in [
         (Method::GET, "/api/mcp/v0/servers", None),
         (Method::GET, "/api/mcp/v0/servers/scarlett", None),
@@ -194,7 +194,11 @@ async fn discovery_challenges_only_when_protected_and_never_accepts_another_orig
         false,
     );
     let router = mount(base.clone(), settings);
-    let descriptor = send(&router, Method::GET, "/api/mcp/builtin", None)
+    let (status, _, _) = raw(&router, Method::GET, "/api/mcp/builtin", None).await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    seed_mcp_credential(&fx, PROJECT, None).await?;
+    let authenticated = with_mcp_credential(router.clone(), PROJECT)?;
+    let descriptor = send(&authenticated, Method::GET, "/api/mcp/builtin", None)
         .await?
         .1;
     assert_eq!(descriptor["auth"]["type"], "protected");
@@ -264,12 +268,40 @@ async fn discovery_challenges_only_when_protected_and_never_accepts_another_orig
 }
 
 #[tokio::test]
+async fn unconfigured_mcp_unauthorized_responses_still_carry_a_challenge() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    for (method, path) in [
+        (Method::POST, "/api/mcp"),
+        (Method::GET, "/api/mcp/builtin"),
+        (Method::GET, "/api/mcp/tasks"),
+    ] {
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::HOST, "localhost")
+            .header(header::ORIGIN, "http://localhost")
+            .header(header::AUTHORIZATION, "Bearer invalid")
+            .body(Body::empty())?;
+        let response = router.clone().oneshot(request).await?;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
+        assert_eq!(response.headers()[header::WWW_AUTHENTICATE], "Bearer");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn negotiated_catalogue_narrows_both_listing_and_execution() -> TestResult {
     let fx = fixture().await?;
-    let router = mount(
-        router_for(&fx).await?,
-        Settings::new(None, ORIGIN, None, true, false),
-    );
+    let router = in_project(
+        &fx,
+        mount(
+            router_for(&fx).await?,
+            Settings::new(None, ORIGIN, None, true, false),
+        ),
+        PROJECT,
+    )
+    .await?;
     assert_eq!(
         send(&router, Method::GET, META, None).await?.0,
         StatusCode::NOT_FOUND
@@ -342,10 +374,15 @@ async fn negotiated_catalogue_narrows_both_listing_and_execution() -> TestResult
 #[tokio::test]
 async fn executes_native_tool_and_reads_processor_result_through_new_router() -> TestResult {
     let fx = fixture().await?;
-    let router = mount(
-        router_for(&fx).await?,
-        Settings::new(None, ORIGIN, None, false, false),
-    );
+    let router = in_project(
+        &fx,
+        mount(
+            router_for(&fx).await?,
+            Settings::new(None, ORIGIN, None, false, false),
+        ),
+        PROJECT,
+    )
+    .await?;
     let path = "/api/mcp";
     let call = tool(
         "call_tool",
@@ -381,10 +418,15 @@ async fn executes_native_tool_and_reads_processor_result_through_new_router() ->
     assert_eq!(run["status"], "success", "{started}");
     assert_eq!(run["result"]["stepNumber"], 9);
     let id = run["runId"].as_str().ok_or("no generated run id")?;
-    let fresh = mount(
-        router_for(&fx).await?,
-        Settings::new(None, ORIGIN, None, true, false),
-    );
+    let fresh = in_project(
+        &fx,
+        mount(
+            router_for(&fx).await?,
+            Settings::new(None, ORIGIN, None, true, false),
+        ),
+        PROJECT,
+    )
+    .await?;
     let detail = rpc(
         &fresh,
         path,
@@ -397,5 +439,50 @@ async fn executes_native_tool_and_reads_processor_result_through_new_router() ->
     let stored = &detail["result"]["structuredContent"];
     assert_eq!(stored["payload"], input, "{detail}");
     assert_eq!(stored["result"], run["result"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn credential_authenticates_projectless_handshake_ping_and_tool_listing() -> TestResult {
+    let fx = fixture().await?;
+    seed_mcp_credential(&fx, PROJECT, None).await?;
+    let router = with_mcp_credential(
+        mount(
+            router_for(&fx).await?,
+            Settings::new(None, ORIGIN, None, false, false),
+        ),
+        PROJECT,
+    )?;
+    for (id, method, params) in [
+        (
+            1,
+            "initialize",
+            json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"native","version":"1"}}),
+        ),
+        (2, "ping", json!({})),
+        (3, "tools/list", json!({})),
+    ] {
+        let reply = rpc(
+            &router,
+            "/api/mcp",
+            json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}),
+        )
+        .await?;
+        assert!(reply.get("result").is_some(), "{method}: {reply}");
+        assert!(reply.get("error").is_none(), "{method}: {reply}");
+    }
+    let unauthenticated = mount(
+        router_for(&fx).await?,
+        Settings::new(Some(TOKEN), ORIGIN, None, false, false),
+    );
+    let (status, headers, _) = raw(
+        &unauthenticated,
+        Method::POST,
+        "/api/mcp",
+        Some(json!({"jsonrpc":"2.0","id":4,"method":"ping"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(headers.contains_key(header::WWW_AUTHENTICATE));
     Ok(())
 }

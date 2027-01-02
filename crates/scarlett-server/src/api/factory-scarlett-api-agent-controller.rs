@@ -2,7 +2,7 @@
 pub(in crate::units) mod lifecycle;
 
 pub(super) use lifecycle::{
-    ModelSwitch, Registry, build_model, ensure_thread, open_sandbox_thread,
+    ModelSwitch, Registry, bind_fabro_session, build_model, ensure_thread, open_sandbox_thread,
 };
 
 #[path = "factory-scarlett-api-agent-controller-threads.rs"]
@@ -50,7 +50,9 @@ mod thread_delete;
 
 #[path = "factory-controller-goal-view-glm.rs"]
 mod goal_view;
-pub(super) use goal_view::{delete_goal, set_goal, update_goal, validate_goal_body};
+pub(super) use goal_view::{
+    delete_goal, set_agent_goal, set_goal, update_agent_goal, update_goal, validate_goal_body,
+};
 #[path = "factory-controller-notifications.rs"]
 mod notifications;
 
@@ -108,9 +110,11 @@ pub(in crate::units) use turn::tool_grants;
 
 use super::factory_scarlett_api_agent_generate::RESERVED_QUEUE_THREAD_ERROR;
 pub(in crate::units) use turn::TurnReadinessError;
+pub(in crate::units) use turn::TurnRuntime as ControllerTurnRuntime;
 pub(in crate::units) use turn::{
-    FailureLabel, FleetAdmission, FleetAdmissionFailure, FleetKickoff, FleetPreflightError,
-    FleetPrepareError, TurnStartError, UNANSWERED_REQUEST, failure_label,
+    FabroTurnHandle, FabroTurnOutcome, FailureLabel, FleetAdmission, FleetAdmissionFailure,
+    FleetKickoff, FleetPreflightError, FleetPrepareError, TurnStartError, UNANSWERED_REQUEST,
+    abort_fabro_turn, dispatch_fabro_turn, failure_label,
 };
 pub(super) use turn::{
     TurnDisposition, TurnMeter, TurnRuntime, completion_token_usage, submit_message,
@@ -137,9 +141,10 @@ impl Registry {
         &self,
         storage: &ProjectReads,
         session_id: &str,
+        scope: Option<&super::parity::ProjectScope>,
     ) -> Result<Option<String>, sqlx::Error> {
         let mut sessions = self.shard(session_id).lock().await;
-        match lifecycle::resume_session(&mut sessions, storage, session_id).await {
+        match lifecycle::resume_session_in(&mut sessions, storage, session_id, scope).await {
             Ok(session) => Ok(session
                 .filter(|s| !s.thread.is_empty())
                 .map(|s| s.thread.clone())),
@@ -308,6 +313,7 @@ fn thread_conflict(headers: &HeaderMap) -> Response {
 async fn active_runs_body(
     storage: &ProjectReads,
     live_runs: &LiveRunRegistry,
+    scope: Option<&super::parity::ProjectScope>,
 ) -> Result<Value, sqlx::Error> {
     let ActiveRunsSnapshot {
         runs: snapshots,
@@ -320,11 +326,24 @@ async fn active_runs_body(
         .iter()
         .map(|run| run.thread_id.as_str())
         .collect::<Vec<_>>();
+    let org_id = scope.map(super::parity::ProjectScope::org_id);
+    let project_id = scope.map(super::parity::ProjectScope::project_id);
     let rows = sqlx::query_as::<_, (String, Option<String>, Option<String>)>(
-        r#"SELECT id, "resourceId", metadata->>'factorySessionId' FROM scarlett_threads
-           WHERE id = ANY($1) AND metadata->>'ownerId' IN ('local', 'scarlett-code')"#,
+        r#"SELECT t.id, t."resourceId", t.metadata->>'factorySessionId'
+           FROM scarlett_threads t
+           WHERE t.id = ANY($1) AND t.metadata->>'ownerId' IN ('local', 'scarlett-code')
+             AND ($2::text IS NULL OR (t.org_id = $2 AND t.project_id = $3) OR (t.org_id IS NULL AND EXISTS (
+                 SELECT 1 FROM source_control_sessions s
+                 LEFT JOIN factory_project_repositories pr
+                    ON pr.id = s.project_repository_id::uuid
+                 LEFT JOIN factory_project_source_control_connections c
+                    ON c.id = pr.connection_id::uuid
+                 WHERE s.session_id = t.id AND s.org_id = $2
+                   AND COALESCE(s.factory_project_id, c.factory_project_id)::uuid = $3)))"#,
     )
     .bind(thread_ids)
+    .bind(org_id)
+    .bind(project_id)
     .fetch_all(&storage.pool)
     .await?;
     let resources = rows
@@ -337,11 +356,12 @@ async fn active_runs_body(
             continue;
         };
         let session_id = session_id.as_deref().unwrap_or(&thread_id);
-        let visible = super::factory_session_reads::guarded_session_resource_with_live(
+        let visible = super::factory_session_reads::guarded_session_resource_for_request(
             &storage.pool,
             session_id,
             storage.integrations,
             Some(resource_id),
+            scope,
         )
         .await?;
         if visible.as_deref() == Some(resource_id.as_str()) {
@@ -445,6 +465,26 @@ pub(super) async fn handle(
 ) -> Response {
     let path = request.uri().path().to_owned();
     let segments = path.split('/').collect::<Vec<_>>();
+    let scope = request
+        .extensions()
+        .get::<super::parity::ProjectScope>()
+        .cloned();
+    if let Some(scope) = scope.as_ref()
+        && let Some(session_id) = segments.get(5).copied().filter(|_| {
+            segments.get(1) == Some(&"api")
+                && segments.get(2) == Some(&"agent-controller")
+                && segments.get(4) == Some(&"sessions")
+        })
+        && !super::factory_session_reads::session_scope_allows(&storage.pool, session_id, scope)
+            .await
+            .unwrap_or(false)
+    {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Session not found"}),
+            request.headers(),
+        );
+    }
     if request.method() == Method::DELETE
         && let [
             "",
@@ -482,7 +522,15 @@ pub(super) async fn handle(
             "threads",
         ] = segments.as_slice()
     {
-        return threads::handle(storage, &registry, controller_id, session_id, request).await;
+        return threads::handle(
+            storage,
+            &registry,
+            controller_id,
+            session_id,
+            request,
+            scope.as_ref(),
+        )
+        .await;
     }
     if matches!(*request.method(), Method::GET | Method::HEAD)
         && let [
@@ -504,6 +552,7 @@ pub(super) async fn handle(
             session_id,
             thread_id,
             request,
+            scope.as_ref(),
         )
         .await;
     }
@@ -538,6 +587,7 @@ pub(super) async fn handle(
             query.as_deref(),
             body,
             &parts.headers,
+            scope.as_ref(),
         )
         .await;
     }
@@ -569,6 +619,7 @@ pub(super) async fn handle(
             session,
             category,
             request.headers(),
+            scope.as_ref(),
         )
         .await;
     }
@@ -620,6 +671,7 @@ pub(super) async fn handle(
             parsed.as_ref(),
             removed_session_scope,
             &parts.headers,
+            scope.as_ref(),
         )
         .await;
     }
@@ -650,7 +702,7 @@ pub(super) async fn handle(
     }
     if static_route {
         if path == "/api/agent-controller/code/active-runs" {
-            return match active_runs_body(&storage, &live_runs).await {
+            return match active_runs_body(&storage, &live_runs, scope.as_ref()).await {
                 Ok(body) => native_json(StatusCode::OK, body, request.headers()),
                 Err(error) => {
                     tracing::error!(%error, "active controller runs snapshot failed");
@@ -699,7 +751,15 @@ pub(super) async fn handle(
         ] = segments.as_slice()
     {
         if *leaf == "stream" {
-            return stream::handle(&registry, &storage, controller, session, request).await;
+            return stream::handle(
+                &registry,
+                &storage,
+                controller,
+                session,
+                request,
+                scope.as_ref(),
+            )
+            .await;
         }
         if *leaf == "om" {
             let live_thread = registry.thread_for(session).await;
@@ -710,18 +770,34 @@ pub(super) async fn handle(
                 controller,
                 session,
                 request,
+                scope.as_ref(),
             )
             .await;
         }
         if *leaf == "permissions" {
-            return permissions_read::handle(storage, &registry, controller, session, request)
-                .await;
+            return permissions_read::handle(
+                storage,
+                &registry,
+                controller,
+                session,
+                request,
+                scope.as_ref(),
+            )
+            .await;
         }
         if *leaf == "active" {
             return active_run::handle(request).await;
         }
         if *leaf == "goal" {
-            return goal_view::handle(storage, &registry, controller, session, request).await;
+            return goal_view::handle(
+                storage,
+                &registry,
+                controller,
+                session,
+                request,
+                scope.as_ref(),
+            )
+            .await;
         }
         if *leaf == "resources" {
             let live_thread = registry.thread_for(session).await;
@@ -732,6 +808,7 @@ pub(super) async fn handle(
                 controller,
                 session,
                 request,
+                scope.as_ref(),
             )
             .await;
         }
@@ -746,7 +823,15 @@ pub(super) async fn handle(
             session,
         ] = segments.as_slice()
     {
-        return om_read::handle_overview(&storage, &registry, controller, session, request).await;
+        return om_read::handle_overview(
+            &storage,
+            &registry,
+            controller,
+            session,
+            request,
+            scope.as_ref(),
+        )
+        .await;
     }
     if request.method() == Method::POST
         && let [
@@ -775,6 +860,7 @@ pub(super) async fn handle(
                 follow_up: *action == "follow-up",
                 raw_body: raw_body.as_deref(),
                 headers: &parts.headers,
+                scope: scope.as_ref(),
             },
         )
         .await;
@@ -802,6 +888,7 @@ pub(super) async fn handle(
                 .extensions
                 .get::<Arc<turn::TurnRuntime>>()
                 .map(Arc::as_ref),
+            scope.as_ref(),
         )
         .await;
     }
@@ -833,6 +920,7 @@ pub(super) async fn handle(
             session,
             Some(&raw_body),
             &parts.headers,
+            scope.as_ref(),
         )
         .await;
     }
@@ -855,6 +943,7 @@ pub(super) async fn handle(
             session,
             thread,
             &parts.headers,
+            scope.as_ref(),
             (
                 &live_runs,
                 parts
@@ -914,6 +1003,7 @@ pub(super) async fn handle(
             thread,
             raw_body.as_deref(),
             &parts.headers,
+            scope.as_ref(),
         )
         .await;
     }
@@ -936,6 +1026,7 @@ pub(super) async fn handle(
             session,
             raw_body.as_deref(),
             &parts.headers,
+            scope.as_ref(),
         )
         .await;
     }
@@ -958,6 +1049,7 @@ pub(super) async fn handle(
             session,
             raw_body.as_deref(),
             &parts.headers,
+            scope.as_ref(),
         )
         .await;
     }
@@ -985,6 +1077,7 @@ pub(super) async fn handle(
                 .as_deref()
                 .and_then(|bytes| resource_write::multipart_resource_target(&parts.headers, bytes)),
             &parts.headers,
+            scope.as_ref(),
         )
         .await;
     }
@@ -1012,6 +1105,7 @@ pub(super) async fn handle(
             route,
             raw_body.as_deref(),
             &parts.headers,
+            scope.as_ref(),
         )
         .await;
     }
@@ -1048,6 +1142,7 @@ pub(super) async fn handle(
             session,
             parsed_body.as_ref(),
             &parts.headers,
+            scope.as_ref(),
         )
         .await;
     }
@@ -1070,6 +1165,7 @@ pub(super) async fn handle(
             parts.method,
             parsed_body.as_ref(),
             &parts.headers,
+            scope.as_ref(),
         )
         .await;
     }
@@ -1175,6 +1271,7 @@ pub(super) async fn handle(
                 session,
                 parsed_body.as_ref(),
                 &parts.headers,
+                scope.as_ref(),
             )
             .await
         } else {
@@ -1199,6 +1296,7 @@ pub(super) async fn handle(
             session,
             parsed_body.as_ref(),
             &parts.headers,
+            scope.as_ref(),
         )
         .await;
     }
@@ -1227,6 +1325,7 @@ pub(super) async fn handle(
             session,
             parsed_body.as_ref(),
             &parts.headers,
+            scope.as_ref(),
         )
         .await;
     }
@@ -1265,6 +1364,10 @@ mod active_runs_response_tests {
 
 #[cfg(test)]
 mod state_write_replay_tests {}
+
+#[cfg(test)]
+#[path = "factory-controller-scoped-handler-tests.rs"]
+mod scoped_handler_tests;
 
 #[cfg(test)]
 pub(crate) mod test_support {
@@ -1334,6 +1437,7 @@ pub(crate) mod test_support {
         ProjectReads {
             split_window: crate::units::SplitWindow::default(),
             pool,
+            run_identity: None,
             fleet_config: None,
             integrations: &[],
             session_repository_registered: false,

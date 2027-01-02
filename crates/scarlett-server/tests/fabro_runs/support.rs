@@ -76,9 +76,8 @@ impl Caller for TestCaller {
 
 struct TestAccess(Who);
 
-#[async_trait]
 impl Access for TestAccess {
-    async fn authenticate(&self, _request: &Request<Body>) -> Result<Box<dyn Caller>, ApiError> {
+    fn authenticate(&self, _request: &Request<Body>) -> Result<Box<dyn Caller>, ApiError> {
         match self.0 {
             Who::Anonymous => Err(ApiError::new(
                 StatusCode::UNAUTHORIZED,
@@ -451,7 +450,12 @@ pub async fn call_with(
     body: Option<Value>,
     project: Option<&str>,
 ) -> (StatusCode, Value) {
-    let mut builder = Request::builder().method(method).uri(uri);
+    let mounted = if uri.starts_with("/api/v1") {
+        uri.to_owned()
+    } else {
+        format!("/api/v1{uri}")
+    };
+    let mut builder = Request::builder().method(method).uri(mounted);
     if let Some(project) = project {
         builder = builder.header("x-scarlett-project", project);
     }

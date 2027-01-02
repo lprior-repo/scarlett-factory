@@ -1,4 +1,4 @@
-use super::{browser_read, local_read, local_request};
+use super::{browser_api_read, browser_read, local_read, local_request};
 use axum::body::Body;
 use axum::extract::Request;
 
@@ -15,8 +15,8 @@ fn browser_request(method: &str, path: &str, host: &str) -> Request {
 }
 
 #[test]
-fn browser_read_accepts_only_the_three_project_read_paths() {
-    for tail in ["run-queue", "session-rows", "work-items"] {
+fn browser_read_accepts_only_the_allowlisted_project_read_paths() {
+    for tail in ["run-queue", "session-rows", "work-items", "audit"] {
         let path = format!("{PROJECT}/{tail}");
         assert!(
             browser_read(&browser_request("GET", &path, "127.0.0.1:4111")),
@@ -132,6 +132,7 @@ fn browser_read_rejects_forwarded_header_ambiguity() {
         ("x-forwarded-host", "127.0.0.1:4111"),
         ("x-forwarded-proto", "http"),
         ("x-forwarded-proto", "https"),
+        ("x-forwarded-for", "127.0.0.1"),
     ] {
         let request = Request::builder()
             .method("GET")
@@ -200,6 +201,7 @@ fn browser_read_does_not_widen_other_routes_or_methods() {
         format!("{PROJECT}/session-activity"),
         format!("{PROJECT}/decisions"),
         format!("{PROJECT}/skills"),
+        format!("{PROJECT}/audit/extra"),
         "/web/config/default-model".to_owned(),
         "/web/factory/projects".to_owned(),
     ] {
@@ -250,6 +252,149 @@ fn browser_read_requires_the_exact_raw_route_and_host() {
         .body(Body::empty())
         .expect("valid request");
     assert!(!browser_read(&mismatched_authority));
+}
+
+#[test]
+fn browser_api_read_accepts_get_on_api_paths_without_origin() {
+    for path in [
+        "/api/workflows",
+        "/api/workflows?partial=true",
+        "/api/v1/system/info",
+        "/api/v1/runs?page[limit]=25",
+    ] {
+        for host in ["127.0.0.1:4111", "localhost:4111", "[::1]:4111"] {
+            assert!(
+                browser_api_read(&browser_request("GET", path, host)),
+                "GET {path} on {host} must be readable with browser fetch proof"
+            );
+        }
+    }
+    let absolute = Request::builder()
+        .method("GET")
+        .uri("http://127.0.0.1:4111/api/v1/system/info")
+        .header("host", "127.0.0.1:4111")
+        .header("sec-fetch-site", "same-origin")
+        .body(Body::empty())
+        .expect("valid request");
+    assert!(browser_api_read(&absolute));
+}
+
+#[test]
+fn browser_api_read_refuses_mutations_and_non_api_paths() {
+    for method in ["HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "QUERY"] {
+        assert!(
+            !browser_api_read(&browser_request(method, "/api/v1/runs", "127.0.0.1:4111")),
+            "{method} must not be widened"
+        );
+    }
+    for path in [
+        "/api",
+        "/apix/v1/runs",
+        "/web/factory/projects",
+        "/web/factory/projects/a1000000-0000-4000-8000-000000000001/run-queue",
+        "/ready",
+    ] {
+        assert!(
+            !browser_api_read(&browser_request("GET", path, "127.0.0.1:4111")),
+            "GET {path} is outside the API read proof"
+        );
+    }
+}
+
+#[test]
+fn browser_api_read_requires_unique_same_origin_proof_and_loopback_host() {
+    for site in ["cross-site", "same-site", "none"] {
+        let request = Request::builder()
+            .method("GET")
+            .uri("/api/v1/runs")
+            .header("host", "127.0.0.1:4111")
+            .header("sec-fetch-site", site)
+            .body(Body::empty())
+            .expect("valid request");
+        assert!(!browser_api_read(&request), "Sec-Fetch-Site {site}");
+    }
+    let missing = Request::builder()
+        .method("GET")
+        .uri("/api/v1/runs")
+        .header("host", "127.0.0.1:4111")
+        .body(Body::empty())
+        .expect("valid request");
+    assert!(!browser_api_read(&missing));
+
+    let repeated = Request::builder()
+        .method("GET")
+        .uri("/api/v1/runs")
+        .header("host", "127.0.0.1:4111")
+        .header("sec-fetch-site", "same-origin")
+        .header("sec-fetch-site", "same-origin")
+        .body(Body::empty())
+        .expect("valid request");
+    assert!(!browser_api_read(&repeated));
+
+    for host in ["example.com", "192.168.1.20:4111", "[::2]:4111"] {
+        assert!(
+            !browser_api_read(&browser_request("GET", "/api/v1/runs", host)),
+            "non-loopback host {host} must be refused"
+        );
+    }
+}
+
+#[test]
+fn browser_api_read_rejects_forwarding_and_mismatched_origins() {
+    for name in ["forwarded", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-for"] {
+        let request = Request::builder()
+            .method("GET")
+            .uri("/api/v1/runs")
+            .header("host", "127.0.0.1:4111")
+            .header("sec-fetch-site", "same-origin")
+            .header(name, "127.0.0.1")
+            .body(Body::empty())
+            .expect("valid request");
+        assert!(!browser_api_read(&request), "{name} must refuse the read");
+    }
+    for origin in [
+        "https://example.com",
+        "http://127.0.0.1:9999",
+        "https://127.0.0.1:4111",
+        "null",
+    ] {
+        let request = Request::builder()
+            .method("GET")
+            .uri("/api/v1/runs")
+            .header("host", "127.0.0.1:4111")
+            .header("origin", origin)
+            .header("sec-fetch-site", "same-origin")
+            .body(Body::empty())
+            .expect("valid request");
+        assert!(!browser_api_read(&request), "Origin {origin} must be refused");
+    }
+    let matching = Request::builder()
+        .method("GET")
+        .uri("/api/v1/runs")
+        .header("host", "127.0.0.1:4111")
+        .header("origin", "http://127.0.0.1:4111")
+        .header("sec-fetch-site", "same-origin")
+        .body(Body::empty())
+        .expect("valid request");
+    assert!(browser_api_read(&matching));
+
+    let repeated_host = Request::builder()
+        .method("GET")
+        .uri("/api/v1/runs")
+        .header("host", "127.0.0.1:4111")
+        .header("host", "example.com")
+        .header("sec-fetch-site", "same-origin")
+        .body(Body::empty())
+        .expect("valid request");
+    assert!(!browser_api_read(&repeated_host));
+    let https_uri = Request::builder()
+        .method("GET")
+        .uri("https://127.0.0.1:4111/api/v1/runs")
+        .header("host", "127.0.0.1:4111")
+        .header("sec-fetch-site", "same-origin")
+        .body(Body::empty())
+        .expect("valid request");
+    assert!(!browser_api_read(&https_uri));
 }
 
 #[test]

@@ -4,7 +4,7 @@ use crate::{
     api, card_metadata, command_palette, factory_switcher, features, feed, nav, parity,
     routes::{Route, board_route, intake_route},
     sessions,
-    ui::{Icon, NavItem},
+    ui::{self, Icon, NavItem},
 };
 use api::{BoardCatalog, Project};
 
@@ -92,7 +92,7 @@ pub(crate) fn FactoryShell(
             }
             rsx! { FactoryFrame { key: "{project.id}", project_id: project.id.clone(), active, board_context, child } }
         }
-        Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+        Some(Err(error)) => rsx! { ui::problem_notice(error) },
         Some(Ok(_)) | None => rsx! { p { role: "status", "Loading factory..." } },
     }
 }
@@ -147,20 +147,20 @@ fn Sidebar(active: String, board_context: bool) -> Element {
                 nav { aria_label: "Boards",
                     p { class: "nav-caption", "Boards" }
                     if catalog.work_needs_repair() {
-                        NavItem { to: Route::BoardSettings { project_id: project.id.clone(), board_id: "work".into(), phase_key: None }, icon: Icon::Sliders, label: "Repair Work" }
+                        NavItem { to: Route::BoardSettings { project_id: project.id.clone(), board_id: "work".into(), phase_key: None }.to_string(), icon: Icon::Sliders, label: "Repair Work" }
                     }
                     for board in catalog.boards.iter().filter(|board| board.id != "work") {
-                        NavItem { key: "{board.id}", to: board_route(&project.id, &board.id, None), class: "board-link",
+                        NavItem { key: "{board.id}", to: board_route(&project.id, &board.id, None).to_string(), class: "board-link",
                             active: board.id == active && matches!(route, Route::CustomBoard { .. }),
                             icon: Icon::Work, label: board.name.as_ref().unwrap_or(&board.title).clone() }
                     }
-                    NavItem { to: Route::CreateBoard { project_id: project.id.clone() }, active: matches!(route, Route::CreateBoard { .. }), icon: Icon::Add, label: "New board" }
+                    NavItem { to: Route::CreateBoard { project_id: project.id.clone() }.to_string(), active: matches!(route, Route::CreateBoard { .. }), icon: Icon::Add, label: "New board" }
                 }
                 if board_context && !active.is_empty() {
                     nav { aria_label: "Factory",
                         p { class: "nav-caption", "Factory" }
-                        NavItem { to: intake_route(&project.id, &active), active: matches!(route, Route::WorkIntake { .. } | Route::CustomIntake { .. }), icon: Icon::Routing, label: "Routing" }
-                        NavItem { to: Route::BoardSettings { project_id: project.id.clone(), board_id: active.clone(), phase_key: None },
+                        NavItem { to: intake_route(&project.id, &active).to_string(), active: matches!(route, Route::WorkIntake { .. } | Route::CustomIntake { .. }), icon: Icon::Routing, label: "Routing" }
+                        NavItem { to: Route::BoardSettings { project_id: project.id.clone(), board_id: active.clone(), phase_key: None }.to_string(),
                             active: matches!(route, Route::BoardSettings { .. } | Route::WorkConfig { .. } | Route::WorkConfigPhase { .. } | Route::BoardConfig { .. } | Route::BoardConfigPhase { .. }),
                             icon: Icon::Sliders, label: "Board settings" }
                     }
@@ -196,7 +196,7 @@ fn NavGroup(group: nav::Group, project_id: String, work_board: bool) -> Element 
                 if let Some(icon) = entry.sidebar {
                     NavItem {
                         key: "{entry.label}",
-                        to: (entry.to)(project_id.clone()),
+                        to: nav::path(entry.to, entry.project_query, &project_id),
                         active: (entry.selected)(&route),
                         icon,
                         label: entry.label,

@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+use std::sync::LazyLock;
 
 use axum::{
     Router,
@@ -27,17 +28,40 @@ pub mod scope_audit;
 
 pub use error::{ApiError, ErrorIssue, HttpError, ValidationContext};
 pub use page::{Page, PageCursor, PageRequest};
-pub use principal::{ApiPrincipal, CredentialStore, NewCredential, PrincipalKind};
+pub use principal::{
+    ApiPrincipal, CredentialKind, CredentialStore, IssueCredential, IssuedCredential,
+    NewCredential, PrincipalKind,
+};
 pub use project::ProjectScope;
 pub use request_id::RequestId;
 
-pub async fn authorize_request(
+pub fn authorize_request<'a>(
+    pool: &'a sqlx::PgPool,
+    request: &Request,
+) -> impl Future<Output = Result<(ApiPrincipal, ProjectScope), ApiError>> + Send + 'a {
+    let input = principal::ResolveInput::extract(request);
+    let now = jiff::Timestamp::now();
+    let method = request.method().clone();
+    let path = request.uri().path().to_owned();
+    let headers = request.headers().clone();
+    async move {
+        let principal = ApiPrincipal::resolve_input(pool, input, now).await?;
+        let scope = ProjectScope::from_headers(pool, &principal, &headers).await?;
+        principal.confine_worker_dispatch(&method, &path)?;
+        Ok((principal, scope))
+    }
+}
+
+pub async fn authorize_websocket_request(
     pool: &sqlx::PgPool,
     request: &Request,
 ) -> Result<(ApiPrincipal, ProjectScope), ApiError> {
+    let method = request.method().clone();
+    let path = request.uri().path().to_owned();
+    let headers = request.headers().clone();
     let principal = ApiPrincipal::resolve(pool, request, jiff::Timestamp::now()).await?;
-    let scope = ProjectScope::from_headers(pool, &principal, request.headers()).await?;
-    principal.confine_worker_dispatch(request.method(), request.uri().path())?;
+    let scope = ProjectScope::from_websocket_headers(pool, &principal, &headers).await?;
+    principal.confine_worker_dispatch(&method, &path)?;
     Ok((principal, scope))
 }
 
@@ -68,20 +92,90 @@ pub(crate) struct Operation {
 }
 
 mod operations;
+pub(crate) mod route_index;
 pub(crate) use operations::OPERATIONS;
+pub(crate) use route_index::DecodedPath;
 
-pub(crate) fn find(method: &Method, path: &str) -> Option<&'static Operation> {
-    find_in(method, path, OPERATIONS)
+use route_index::{MatchRules, RouteIndex};
+
+static OPERATION_INDEX: LazyLock<RouteIndex<'static, Operation>> =
+    LazyLock::new(|| RouteIndex::new(OPERATIONS, MatchRules::Parity, compare_specificity));
+
+impl route_index::IndexedRoute for Operation {
+    fn method(&self) -> &str {
+        self.method
+    }
+
+    fn path(&self) -> &str {
+        self.path
+    }
 }
 
+pub(crate) fn find(method: &Method, path: &str) -> Option<&'static Operation> {
+    find_decoded(method, &DecodedPath::borrowed(path))
+}
+
+pub(crate) fn find_decoded(
+    method: &Method,
+    path: &DecodedPath,
+) -> Option<&'static Operation> {
+    path.segments()
+        .and_then(|segments| OPERATION_INDEX.find(method, segments))
+}
+
+#[cfg(test)]
 fn matching<'a>(method: &Method, path: &str, operations: &'a [Operation]) -> Option<&'a Operation> {
     operations
         .iter()
         .filter(|operation| {
             (operation.method == "ALL" || operation.method == method.as_str())
-                && path_matches(operation.path, path)
+                && linear_path_matches(operation.path, path)
         })
         .max_by(|left, right| compare_specificity(left, right))
+}
+
+#[cfg(test)]
+fn linear_path_matches(template: &str, path: &str) -> bool {
+    let Some(decoded) = path
+        .split('/')
+        .map(crate::factory_spa::percent_decode)
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    linear_segments_match(template, decoded.iter().map(|segment| segment.as_ref()))
+}
+
+#[cfg(test)]
+fn linear_segments_match<'a>(template: &str, actual: impl Iterator<Item = &'a str>) -> bool {
+    let mut actual = actual.peekable();
+    let mut expected = template.split('/');
+    loop {
+        let Some(segment) = expected.next() else {
+            return actual.next().is_none();
+        };
+        if wildcard(segment) {
+            return expected.next().is_none()
+                && actual.peek().is_some()
+                && actual.all(|value| !value.is_empty());
+        }
+        let Some(value) = actual.next() else {
+            return optional(segment) && expected.all(optional);
+        };
+        if parameter(segment) {
+            if value.is_empty() {
+                return false;
+            }
+        } else if segment != value {
+            return false;
+        }
+    }
+}
+
+#[cfg(test)]
+fn optional(segment: &str) -> bool {
+    (segment.starts_with('{') && segment.ends_with("?}"))
+        || (segment.starts_with(':') && segment.ends_with('?'))
 }
 
 fn compare_specificity(left: &Operation, right: &Operation) -> Ordering {
@@ -123,19 +217,17 @@ fn segment_specificity(segment: &str) -> u8 {
 }
 
 pub(crate) fn path_matches(template: &str, path: &str) -> bool {
-    let Some(decoded) = decoded_segments(path) else {
-        return false;
-    };
-    segments_match(template, decoded.iter().map(|segment| segment.as_ref()))
+    path_matches_decoded(template, &DecodedPath::borrowed(path))
+}
+
+fn path_matches_decoded(template: &str, path: &DecodedPath) -> bool {
+    path.segments().is_some_and(|segments| {
+        route_index::template_matches(template, segments, MatchRules::Parity)
+    })
 }
 
 fn wildcard(segment: &str) -> bool {
     segment == "*" || (segment.starts_with("{*") && segment.ends_with('}'))
-}
-
-fn optional(segment: &str) -> bool {
-    (segment.starts_with('{') && segment.ends_with("?}"))
-        || (segment.starts_with(':') && segment.ends_with('?'))
 }
 
 fn parameter(segment: &str) -> bool {
@@ -169,6 +261,7 @@ pub(crate) fn typed501_router_for(operations: &[Operation]) -> Router {
     }))
 }
 
+#[cfg(test)]
 fn find_in<'a>(method: &Method, path: &str, operations: &'a [Operation]) -> Option<&'a Operation> {
     let method = if method == Method::HEAD {
         &Method::GET
@@ -176,37 +269,6 @@ fn find_in<'a>(method: &Method, path: &str, operations: &'a [Operation]) -> Opti
         method
     };
     matching(method, path, operations)
-}
-
-fn decoded_segments(path: &str) -> Option<Vec<std::borrow::Cow<'_, str>>> {
-    path.split('/')
-        .map(crate::factory_spa::percent_decode)
-        .collect()
-}
-
-fn segments_match<'a>(template: &str, actual: impl Iterator<Item = &'a str>) -> bool {
-    let mut actual = actual.peekable();
-    let mut expected = template.split('/');
-    loop {
-        let Some(segment) = expected.next() else {
-            return actual.next().is_none();
-        };
-        if wildcard(segment) {
-            return expected.next().is_none()
-                && actual.peek().is_some()
-                && actual.all(|value| !value.is_empty());
-        }
-        let Some(value) = actual.next() else {
-            return optional(segment) && expected.all(optional);
-        };
-        if parameter(segment) {
-            if value.is_empty() {
-                return false;
-            }
-        } else if segment != value {
-            return false;
-        }
-    }
 }
 
 pub(crate) fn typed_not_implemented(operation: &Operation, headers: &HeaderMap) -> Response {
@@ -247,13 +309,25 @@ pub(crate) fn typed_not_implemented(operation: &Operation, headers: &HeaderMap) 
 }
 
 pub(crate) async fn dispatch(request: Request, next: Next) -> Response {
-    let path = super::factory_scarlett_api_stored_agents::hono_routed_path(request.uri().path());
-    let Some(operation) = find(request.method(), &path) else {
+    let decoded;
+    let path = match request.extensions().get::<DecodedPath<'static>>() {
+        Some(path) => path,
+        None => {
+            decoded = DecodedPath::new(
+                super::factory_scarlett_api_stored_agents::hono_routed_path(request.uri().path()),
+            );
+            &decoded
+        }
+    };
+    let Some(operation) = find_decoded(request.method(), path) else {
         return next.run(request).await;
     };
     match operation.state {
         State::Typed501 => typed_not_implemented(operation, request.headers()),
-        State::ExplicitDispatch => dispatch_explicit(request, operation, &path).await,
+        State::ExplicitDispatch => {
+            let path = path.raw().to_owned();
+            dispatch_explicit(request, operation, &path).await
+        }
         State::Legacy | State::ExistingSurface => next.run(request).await,
     }
 }
@@ -267,6 +341,7 @@ async fn dispatch_explicit(request: Request, operation: &Operation, path: &str) 
         );
     }
     match (operation.slice, operation.operation) {
+        ("FB06", _) => super::fabro::fb06::dispatch(request, path).await,
         ("MA20", "CREATE_RESPONSE_ROUTE" | "GET_RESPONSE_ROUTE" | "DELETE_RESPONSE_ROUTE") => {
             super::factory_scarlett_api_responses::dispatch(request, path).await
         }
@@ -289,13 +364,19 @@ fn next_not_found(headers: &HeaderMap) -> Response {
     )
 }
 
-pub(crate) async fn outside_api_dispatch(request: Request, next: Next) -> Response {
+pub(crate) async fn outside_api_dispatch(mut request: Request, next: Next) -> Response {
     let path = request.uri().path();
-    let Some(operation) = find(request.method(), path).filter(|operation| {
+    let operation = find_decoded(request.method(), &DecodedPath::borrowed(path)).filter(|operation| {
         operation.family == Family::Fabro
             && operation.state == State::Typed501
             && !path.starts_with("/api/")
-    }) else {
+    });
+    let Some(operation) = operation else {
+        if request.extensions().get::<DecodedPath<'static>>().is_none() {
+            request.extensions_mut().insert(DecodedPath::new(
+                super::factory_scarlett_api_stored_agents::hono_routed_path(path),
+            ));
+        }
         return next.run(request).await;
     };
     if !factory_request_gate::local_request(&request) {
@@ -321,7 +402,8 @@ mod registry_tests {
     use tower::ServiceExt;
 
     use super::{
-        Family, OPERATIONS, Operation, State, dispatch, find, find_in, matching,
+        DecodedPath, Family, MatchRules, OPERATIONS, Operation, RouteIndex, State,
+        compare_specificity, dispatch, find, find_decoded, find_in, matching,
         outside_api_dispatch, path_matches, sample_path, typed501_router_for,
     };
 
@@ -347,14 +429,14 @@ mod registry_tests {
                 .iter()
                 .filter(|operation| operation.state == State::Legacy)
                 .count(),
-            397
+            436
         );
         assert_eq!(
             OPERATIONS
                 .iter()
                 .filter(|operation| operation.state == State::ExplicitDispatch)
                 .count(),
-            7
+            22
         );
         assert_eq!(
             OPERATIONS
@@ -364,7 +446,7 @@ mod registry_tests {
                     State::Legacy | State::ExplicitDispatch
                 ))
                 .count(),
-            404
+            443
         );
         assert_eq!(
             OPERATIONS
@@ -372,7 +454,7 @@ mod registry_tests {
                 .filter(|operation| operation.state == State::Typed501
                     && operation.family == Family::Mastra)
                 .count(),
-            59
+            21
         );
         assert_eq!(
             OPERATIONS
@@ -387,7 +469,7 @@ mod registry_tests {
                 .iter()
                 .filter(|operation| operation.state == State::ExistingSurface)
                 .count(),
-            83
+            95
         );
         let keys = OPERATIONS
             .iter()
@@ -452,20 +534,52 @@ mod registry_tests {
             .oneshot(local_request(Method::GET, "/health"))
             .await?;
         assert_eq!(existing.status(), StatusCode::IM_A_TEAPOT);
-        let mastra = app
+        let knowledge = app
             .clone()
             .oneshot(local_request(Method::GET, "/api/knowledge"))
+            .await?;
+        assert_eq!(knowledge.status(), StatusCode::IM_A_TEAPOT);
+        let mastra = app
+            .clone()
+            .oneshot(local_request(Method::POST, "/api/agents/agent/generate/vnext"))
             .await?;
         assert_eq!(mastra.status(), StatusCode::NOT_IMPLEMENTED);
         let body = axum::body::to_bytes(mastra.into_body(), 4096).await?;
         let body: serde_json::Value = serde_json::from_slice(&body)?;
         assert_eq!(body["error"], "Not implemented");
-        assert_eq!(body["operation"], "LIST_KNOWLEDGE_ROUTE");
-        assert_eq!(body["slice"], "MA08");
+        assert_eq!(body["operation"], "GENERATE_AGENT_VNEXT_ROUTE");
+        assert_eq!(body["slice"], "MA02");
         let fabro = app
             .oneshot(local_request(Method::GET, "/api/v1/runs"))
             .await?;
         assert_eq!(fabro.status(), StatusCode::IM_A_TEAPOT);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn fb06_rows_enter_native_dispatch_instead_of_returning_typed_501()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let app = fallback_router().layer(axum::middleware::from_fn(dispatch));
+        let operations = OPERATIONS
+            .iter()
+            .filter(|operation| operation.slice == "FB06")
+            .collect::<Vec<_>>();
+        assert_eq!(operations.len(), 8);
+        for operation in operations {
+            assert_eq!(operation.state, State::ExplicitDispatch);
+            let mut request = local_request(Method::GET, &sample_path(operation.path));
+            request
+                .extensions_mut()
+                .insert(super::ApiPrincipal::local(Vec::new(), None));
+            let response = app.clone().oneshot(request).await?;
+            assert_eq!(
+                response.status(),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "{} {} did not reach the FB06 storage check",
+                operation.method,
+                operation.path
+            );
+        }
         Ok(())
     }
 
@@ -512,7 +626,7 @@ mod registry_tests {
             .clone()
             .oneshot(local_request(Method::GET, "/install/session"))
             .await?;
-        assert_eq!(local.status(), StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(local.status(), StatusCode::IM_A_TEAPOT);
         let implemented = app
             .clone()
             .oneshot(local_request(Method::POST, "/auth/login/dev-token"))
@@ -615,6 +729,119 @@ mod registry_tests {
             "/api/items/value/tail"
         ));
         assert!(!path_matches("/api/items/*/tail", "/api/items/value/tail"));
+    }
+
+    #[test]
+    fn indexed_lookup_matches_the_linear_registry() {
+        for operation in OPERATIONS {
+            let sample = sample_path(operation.path);
+            let paths = [
+                sample.clone(),
+                format!("{sample}/"),
+                sample.replacen("value", "a%2Fb", 1),
+                sample.replacen("value", "a%zz", 1),
+                "/api/__route_index_absent__".to_owned(),
+            ];
+            for method in [
+                Method::GET,
+                Method::HEAD,
+                Method::POST,
+                Method::PUT,
+                Method::PATCH,
+                Method::DELETE,
+            ] {
+                for path in &paths {
+                    assert_eq!(
+                        find_decoded(&method, &DecodedPath::new(path.clone()))
+                            .map(|operation| operation.operation),
+                        find_in(&method, path, OPERATIONS)
+                            .map(|operation| operation.operation),
+                        "{method} {path}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn indexed_lookup_matches_the_linear_registry_on_conflicts_and_methods() {
+        let operations = [
+            operation("GET", "/api/items/:id", State::Legacy),
+            operation("GET", "/api/items/special", State::Legacy),
+            operation("GET", "/api/items/*", State::Legacy),
+            operation("GET", "/api/items/:id/detail", State::Legacy),
+            operation("GET", "/api/items/{identifier}", State::Typed501),
+            operation("POST", "/api/items/:id", State::Typed501),
+            operation("ALL", "/api/fallback", State::Typed501),
+            operation("ALL", "/api/items/:id", State::ExistingSurface),
+        ];
+        let index = RouteIndex::new(&operations, MatchRules::Parity, compare_specificity);
+        let paths = [
+            "/api/items/special",
+            "/api/items/value",
+            "/api/items/special/detail",
+            "/api/items/value/detail",
+            "/api/items/value/deeper",
+            "/api/items/special/deeper",
+            "/api/items/",
+            "/api/items",
+            "/api/items/value/",
+            "/api/items/a%2Fb",
+            "/api/items/a%20b",
+            "/api/items/special%2Fdetail",
+            "/api/items/a%2Fb/detail",
+            "/api/items/a%zz",
+            "/api/items/a%2",
+            "/api/items/a%",
+            "/api/fallback",
+            "/api/fallback/deeper",
+            "/api/absent",
+        ];
+        for method in [
+            Method::GET,
+            Method::HEAD,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+        ] {
+            for path in paths {
+                let indexed = DecodedPath::new(path.to_owned())
+                    .segments()
+                    .and_then(|segments| index.find(&method, segments))
+                    .map(|operation| (operation.path, operation.state));
+                let linear = find_in(&method, path, &operations)
+                    .map(|operation| (operation.path, operation.state));
+                assert_eq!(indexed, linear, "{method} {path}");
+            }
+        }
+        let find = |method: &Method, path: &str| {
+            DecodedPath::new(path.to_owned())
+                .segments()
+                .and_then(|segments| index.find(method, segments))
+                .map(|operation| (operation.path, operation.state))
+        };
+        assert_eq!(
+            find(&Method::GET, "/api/items/special"),
+            Some(("/api/items/special", State::Legacy))
+        );
+        assert_eq!(
+            find(&Method::GET, "/api/items/value/deeper"),
+            Some(("/api/items/*", State::Legacy))
+        );
+        assert_eq!(find(&Method::GET, "/api/items/a%zz"), None);
+        assert_eq!(
+            find(&Method::HEAD, "/api/items/special"),
+            Some(("/api/items/special", State::Legacy))
+        );
+        assert_eq!(
+            find(&Method::POST, "/api/items/special"),
+            Some(("/api/items/:id", State::ExistingSurface))
+        );
+        assert_eq!(
+            find(&Method::PUT, "/api/items/value"),
+            Some(("/api/items/:id", State::ExistingSurface))
+        );
     }
 
     #[test]
@@ -777,7 +1004,7 @@ mod registry_tests {
             .iter()
             .filter(|operation| operation.state == State::ExplicitDispatch)
         {
-            assert_eq!(operation.slice, "MA20");
+            assert!(matches!(operation.slice, "MA20" | "FB06"));
             let response = app
                 .clone()
                 .oneshot(local_request(
@@ -785,7 +1012,9 @@ mod registry_tests {
                     &sample_path(operation.path),
                 ))
                 .await?;
-            let expected = if operation.operation == "CREATE_RESPONSE_ROUTE" {
+            let expected = if operation.slice == "FB06" {
+                StatusCode::INTERNAL_SERVER_ERROR
+            } else if operation.operation == "CREATE_RESPONSE_ROUTE" {
                 StatusCode::BAD_REQUEST
             } else {
                 StatusCode::INTERNAL_SERVER_ERROR

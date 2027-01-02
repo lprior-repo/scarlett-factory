@@ -390,10 +390,9 @@ fn parse_json_object(text: &str) -> Option<Value> {
     if !trimmed.starts_with('{') {
         return None;
     }
-    match serde_json::from_str(trimmed) {
-        Ok(value) if value.is_object() => Some(value),
-        _ => None,
-    }
+    serde_json::from_str::<Value>(trimmed)
+        .ok()
+        .filter(Value::is_object)
 }
 
 fn integer_number(value: &Value) -> Option<f64> {

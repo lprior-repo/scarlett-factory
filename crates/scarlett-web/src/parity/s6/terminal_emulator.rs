@@ -246,8 +246,22 @@ pub fn dimensions(width_px: f64, height_px: f64) -> (u16, u16) {
     (cells(width_px, CELL_WIDTH), cells(height_px, CELL_HEIGHT))
 }
 
+pub fn is_browser_shortcut(key: &Key, modifiers: Modifiers) -> bool {
+    if !modifiers.ctrl() || modifiers.meta() {
+        return false;
+    }
+    let Key::Character(text) = key else {
+        return false;
+    };
+    match text.to_ascii_lowercase().as_str() {
+        "v" => true,
+        "c" => modifiers.shift(),
+        _ => false,
+    }
+}
+
 pub fn encode_key(key: &Key, modifiers: Modifiers, application_cursor: bool) -> Option<Vec<u8>> {
-    if modifiers.meta() {
+    if modifiers.meta() || is_browser_shortcut(key, modifiers) {
         return None;
     }
     if matches!(
@@ -482,6 +496,41 @@ mod tests {
             Some(vec![3])
         );
         assert_eq!(terminal.paste_bytes("a\nb"), b"\x1b[200~a\nb\x1b[201~");
+    }
+
+    #[test]
+    fn browser_clipboard_shortcuts_are_not_sent_to_the_shell() {
+        let terminal = emulator();
+        assert_eq!(
+            terminal.key_bytes(&Key::Character("v".into()), Modifiers::CONTROL),
+            None
+        );
+        assert_eq!(
+            terminal.key_bytes(
+                &Key::Character("V".into()),
+                Modifiers::CONTROL | Modifiers::SHIFT
+            ),
+            None
+        );
+        assert_eq!(
+            terminal.key_bytes(
+                &Key::Character("C".into()),
+                Modifiers::CONTROL | Modifiers::SHIFT
+            ),
+            None
+        );
+        assert_eq!(
+            terminal.key_bytes(&Key::Character("c".into()), Modifiers::CONTROL),
+            Some(vec![3])
+        );
+        assert_eq!(
+            terminal.key_bytes(&Key::Character("a".into()), Modifiers::CONTROL),
+            Some(vec![1])
+        );
+        assert_eq!(
+            terminal.key_bytes(&Key::Character("v".into()), Modifiers::empty()),
+            Some(b"v".to_vec())
+        );
     }
 
     #[test]

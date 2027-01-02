@@ -82,7 +82,7 @@ pub(super) fn encode(record: &Record) -> Result<Stored, Error> {
     })
 }
 
-pub(super) fn decode(record: &Stored) -> Result<Record, Error> {
+pub(crate) fn decode(record: &Stored) -> Result<Record, Error> {
     match record.origin.as_str() {
         "host" => canonical(&record.body).map(Record::Host),
         "engine" => match canonical(&record.body)? {
@@ -389,6 +389,12 @@ pub(super) fn inbox(
         None
     } else if let Some(value) = key.strip_prefix("external:cancel:") {
         Some(execution_cancel(value, execution, body)?)
+    } else if let Some(value) = key.strip_prefix("external:release:") {
+        if Uuid::try_parse(value).is_err() || body != "{}" {
+            return Err(invalid());
+        }
+        ready.released = true;
+        None
     } else if let Some(value) = key.strip_prefix("external:recheck:") {
         let (version, request) = component(value)?;
         let (firing, attempt): (FiringId, u32) = canonical(body)?;
@@ -641,6 +647,9 @@ pub(super) fn external_rejection(
             .any(|prefix| key.starts_with(prefix));
         return (!owner_written).then_some(Reason::UnknownKey);
     };
+    if subkind.starts_with("release:") {
+        return Some(Reason::Malformed);
+    }
     for prefix in ["control:", "cancel:", "recheck:"] {
         if let Some(rest) = subkind.strip_prefix(prefix) {
             let earlier = rest

@@ -86,6 +86,7 @@ async fn local_noop_owner_loss_is_completed_by_a_different_machine_once() -> Tes
         model: None,
         judge: None,
         publish: None,
+        remote: None,
     };
     assert!(worker.tick("local_lease").await?);
     assert!(!worker.tick("local_lease").await?);

@@ -166,7 +166,10 @@ pub fn parse_merge_request_url(url: &str) -> Option<ParsedMergeRequestUrl> {
     if group.is_empty() || group.chars().any(is_line_terminator) {
         return None;
     }
-    let iid = digits.parse::<u64>().ok()?;
+    let iid = match digits.parse::<u64>() {
+        Ok(iid) => iid,
+        Err(_) => return None,
+    };
     if !(1..=MAX_SAFE_INTEGER).contains(&iid) {
         return None;
     }
@@ -186,7 +189,10 @@ fn strip_scheme(url: &str) -> Option<&str> {
 }
 
 fn split_iid_suffix(path: &str) -> Option<(&str, &str)> {
-    let body = path.strip_suffix('/').unwrap_or(path);
+    let body = match path.strip_suffix('/') {
+        Some(body) => body,
+        None => path,
+    };
     let digit_count = body.bytes().rev().take_while(u8::is_ascii_digit).count();
     if digit_count == 0 {
         return None;

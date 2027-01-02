@@ -6,6 +6,7 @@ use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 
 use super::terminal_emulator::{CELL_HEIGHT, TerminalEmulator, dimensions};
 use super::{ClientError, Registration, error_state, loading_state, status_pill};
+use crate::{routes::Route, workflow_runs::WorkflowSegment};
 use dioxus::html::geometry::WheelDelta;
 
 pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn Future<Output = T> + 'a>>;
@@ -39,8 +40,9 @@ pub struct TerminalSocketBox(pub Rc<RefCell<dyn TerminalSocket>>);
 pub enum TerminalEvent {
     Binary(Vec<u8>),
     Text(String),
-    Closed,
+    Closed { interrupted: bool },
     Error(ClientError),
+    ProtocolRejected,
 }
 
 #[derive(Clone, Default)]
@@ -63,6 +65,7 @@ pub enum TerminalFrame {
 pub enum ServerMessage {
     Ready,
     Error { message: Option<String> },
+    Unauthorized,
     Closed,
     Resize { cols: u16, rows: u16 },
     Close,
@@ -111,6 +114,13 @@ pub fn apply_server_message(
 ) -> (TerminalStatus, Option<TerminalFailure>) {
     match message {
         ServerMessage::Ready => (TerminalStatus::Connected, None),
+        ServerMessage::Unauthorized => (
+            TerminalStatus::Error,
+            Some(TerminalFailure {
+                message: "Terminal authentication expired (401). Sign in again.".to_owned(),
+                recoverable: false,
+            }),
+        ),
         ServerMessage::Closed => (TerminalStatus::Closed, None),
         ServerMessage::Error { message } => (
             TerminalStatus::Error,
@@ -126,28 +136,60 @@ pub fn apply_server_message(
     }
 }
 
-pub fn socket_closed(status: TerminalStatus) -> TerminalStatus {
-    if status == TerminalStatus::Error {
-        TerminalStatus::Error
-    } else {
-        TerminalStatus::Closed
+pub fn socket_closed(
+    status: TerminalStatus,
+    interrupted: bool,
+) -> (TerminalStatus, Option<TerminalFailure>) {
+    match status {
+        TerminalStatus::Error => (TerminalStatus::Error, None),
+        TerminalStatus::Connecting => (TerminalStatus::Error, Some(socket_error())),
+        TerminalStatus::Connected if interrupted => (TerminalStatus::Error, Some(socket_error())),
+        TerminalStatus::Connected | TerminalStatus::Closed => (TerminalStatus::Closed, None),
     }
 }
 
 pub fn socket_error() -> TerminalFailure {
     TerminalFailure {
-        message: "Terminal WebSocket connection failed.".to_owned(),
+        message: "Terminal network connection was interrupted.".to_owned(),
         recoverable: true,
     }
 }
 
-pub fn initialization_error(message: Option<&str>) -> TerminalFailure {
+pub fn protocol_error() -> TerminalFailure {
     TerminalFailure {
-        message: message
-            .filter(|message| !message.is_empty())
-            .map(|message| format!("Terminal initialization failed: {message}"))
-            .unwrap_or_else(|| "Terminal initialization failed.".to_owned()),
+        message: "Terminal protocol negotiation failed.".to_owned(),
         recoverable: false,
+    }
+}
+
+pub fn connection_failure(error: &ClientError) -> TerminalFailure {
+    match error.status {
+        Some(401) => TerminalFailure {
+            message: "Terminal authentication failed (401). Sign in again.".to_owned(),
+            recoverable: false,
+        },
+        Some(403) => TerminalFailure {
+            message: "Terminal access was denied (403).".to_owned(),
+            recoverable: false,
+        },
+        Some(404) => TerminalFailure {
+            message: "Terminal run or project was not found (404).".to_owned(),
+            recoverable: false,
+        },
+        Some(409) => TerminalFailure {
+            message: error.description("No terminal sandbox is available for this run (409)."),
+            recoverable: false,
+        },
+        Some(501) => TerminalFailure {
+            message: error
+                .description("This sandbox provider does not support terminals (501)."),
+            recoverable: false,
+        },
+        Some(status) => TerminalFailure {
+            message: format!("Terminal request failed (HTTP {status})."),
+            recoverable: status == 408 || status == 429 || status >= 500 && status != 501,
+        },
+        None => socket_error(),
     }
 }
 
@@ -329,12 +371,27 @@ impl TerminalApi for BrowserTerminal {
         let run_id = run_id.to_owned();
         let project_id = project_id.map(str::to_owned);
         Box::pin(async move {
-            let protocols =
-                super::api::project_subprotocols(project_id.as_deref().unwrap_or_default())
-                    .map_err(|error| TerminalConnectError {
-                        message: error.description("Choose a project before opening the terminal."),
-                        recoverable: false,
-                    })?;
+            let project_id = super::api::required_project(project_id.as_deref()).map_err(|error| {
+                TerminalConnectError {
+                    message: error.description("Choose a project before opening the terminal."),
+                    recoverable: false,
+                }
+            })?;
+            super::api::preflight_terminal(&run_id, project_id)
+                .await
+                .map_err(|error| {
+                    let failure = connection_failure(&error);
+                    TerminalConnectError {
+                        message: failure.message,
+                        recoverable: failure.recoverable,
+                    }
+                })?;
+            let protocols = super::api::project_subprotocols(project_id).map_err(|error| {
+                TerminalConnectError {
+                    message: error.description("Choose a project before opening the terminal."),
+                    recoverable: false,
+                }
+            })?;
             let window = web_sys::window().ok_or_else(|| TerminalConnectError {
                 message: "Browser window is unavailable.".to_owned(),
                 recoverable: false,
@@ -419,9 +476,7 @@ impl TerminalApi for BrowserTerminal {
                         let _ = close.call0(&socket_for_open);
                     }
                     if let Some(callback) = open_callback.borrow_mut().as_mut() {
-                        callback(TerminalEvent::Error(ClientError::transport(
-                            socket_error().message,
-                        )));
+                        callback(TerminalEvent::ProtocolRejected);
                     }
                     return;
                 }
@@ -449,9 +504,13 @@ impl TerminalApi for BrowserTerminal {
             })?;
 
             let close_callback = event_callback.clone();
-            let onclose: SocketCallback = Rc::new(Closure::<dyn FnMut(JsValue)>::new(move |_| {
+            let onclose: SocketCallback = Rc::new(Closure::<dyn FnMut(JsValue)>::new(move |event| {
+                let interrupted = reflect(&event, "wasClean")
+                    .ok()
+                    .and_then(|value| value.as_bool())
+                    .is_none_or(|clean| !clean);
                 if let Some(callback) = close_callback.borrow_mut().as_mut() {
-                    callback(TerminalEvent::Closed);
+                    callback(TerminalEvent::Closed { interrupted });
                 }
             }));
             set_handler(&socket, "onclose", &onclose, &callbacks).map_err(|message| {
@@ -499,8 +558,7 @@ pub fn TerminalScreen(
     let mut status = use_signal(|| TerminalStatus::Connecting);
     let mut failure = use_signal(|| None::<TerminalFailure>);
     let mut emulator = use_signal(TerminalEmulator::default);
-    let initial_frame = emulator.peek().frame();
-    let mut frame = use_signal(|| initial_frame);
+    let mut frame = use_signal(|| emulator.peek().frame());
     let dirty = use_hook(|| Rc::new(StdCell::new(false)));
     let scheduler = use_hook(|| Rc::new(RefCell::new(None::<gloo_timers::callback::Interval>)));
     let mut connection = use_signal(|| 0_u64);
@@ -599,7 +657,7 @@ pub fn TerminalScreen(
         record_resize(result, &mut failure);
     });
     #[cfg(target_arch = "wasm32")]
-    {
+    use_hook(move || {
         let scheduled_emulator = emulator;
         let mut scheduled_frame = frame;
         let scheduled_dirty = dirty.clone();
@@ -612,7 +670,7 @@ pub fn TerminalScreen(
                 }
             }),
         ));
-    }
+    });
     let mut scheduler_drop = scheduler.clone();
     use_drop(move || {
         scheduler_drop.borrow_mut().take();
@@ -626,6 +684,12 @@ pub fn TerminalScreen(
     let reactive_project = selected_project.clone();
     let reactive_run_id = run_id.clone();
     let event_dirty = dirty.clone();
+    let alive = use_hook(|| Rc::new(StdCell::new(true)));
+    let events_alive = alive.clone();
+    let connect_alive = alive.clone();
+    use_drop(move || {
+        alive.set(false);
+    });
     use_effect(use_reactive!(|reactive_project, reactive_run_id| {
         connection.read();
         let current_generation = {
@@ -653,8 +717,10 @@ pub fn TerminalScreen(
         }
         status.set(TerminalStatus::Connecting);
         let message_dirty = event_dirty.clone();
+        let events_alive = events_alive.clone();
+        let connect_alive = connect_alive.clone();
         let events = TerminalEvents(Rc::new(RefCell::new(Some(Box::new(move |message| {
-            if *generation.peek() != current_generation {
+            if !events_alive.get() || *generation.peek() != current_generation {
                 return;
             }
             match message {
@@ -669,44 +735,55 @@ pub fn TerminalScreen(
                         failure.set(error);
                     }
                 }
-                TerminalEvent::Closed => {
-                    let next = socket_closed(*status.peek());
+                TerminalEvent::Closed { interrupted } => {
+                    let (next, error) = socket_closed(*status.peek(), interrupted);
                     status.set(next);
+                    if error.is_some() {
+                        failure.set(error);
+                    }
                 }
-                TerminalEvent::Error(_) => {
+                TerminalEvent::Error(error) => {
                     status.set(TerminalStatus::Error);
-                    failure.set(Some(socket_error()));
+                    failure.set(Some(connection_failure(&error)));
+                }
+                TerminalEvent::ProtocolRejected => {
+                    status.set(TerminalStatus::Error);
+                    failure.set(Some(protocol_error()));
                 }
             }
         })))));
         spawn(async move {
             match api.connect(&id, project_id.as_deref(), events).await {
                 Ok(socket) => {
-                    if *generation.peek() != current_generation {
+                    if !connect_alive.get() || *generation.peek() != current_generation {
                         let _ = close_socket(&socket);
                         return;
                     }
                     active.set(Some(socket));
                 }
                 Err(error) => {
-                    if *generation.peek() != current_generation {
+                    if !connect_alive.get() || *generation.peek() != current_generation {
                         return;
                     }
                     status.set(TerminalStatus::Error);
-                    failure.set(Some(if error.recoverable {
-                        TerminalFailure {
-                            message: socket_error().message,
-                            recoverable: true,
-                        }
-                    } else {
-                        initialization_error(Some(&error.message))
+                    failure.set(Some(TerminalFailure {
+                        message: error.message,
+                        recoverable: error.recoverable,
                     }));
                 }
             }
         });
     }));
     let terminal_path = workflow_id.as_deref().map(|workflow| {
-        super::routes::terminal_full_path(workflow, &run_id, selected_project.as_deref())
+        let route = Route::RunTerminalFull {
+            workflow_id: WorkflowSegment(workflow.to_owned()),
+            run_id: WorkflowSegment(run_id.clone()),
+            project: None,
+        };
+        match selected_project.as_deref() {
+            Some(project) => route.in_project(project).to_string(),
+            None => route.to_string(),
+        }
     });
     let connected_resize = send_resize.clone();
     use_effect(move || {
@@ -722,7 +799,6 @@ pub fn TerminalScreen(
     let mut wheel_emulator = emulator;
     let mut wheel_frame = frame;
     let wheel_dirty = dirty.clone();
-    let snapshot = frame.read().clone();
     rsx! {
         section { class: if chromeless { "h-screen w-screen overflow-hidden bg-[#05080F]" } else { "flex min-h-0 flex-1 flex-col" }, aria_label: "Terminal",
             h2 { class: "sr-only", "Terminal" }
@@ -825,7 +901,7 @@ pub fn TerminalScreen(
                     wheel_frame.set(snapshot);
                     wheel_dirty.set(false);
                 },
-                {super::terminal_view::terminal_grid(&snapshot)}
+                {super::terminal_view::terminal_grid(&frame.read())}
             }
         }
     }

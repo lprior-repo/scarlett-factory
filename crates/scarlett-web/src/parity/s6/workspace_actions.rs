@@ -165,7 +165,7 @@ pub fn DeleteDialog(
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct SearchOutcome {
     hits: Vec<WorkspaceSearchHit>,
     warning: Option<String>,
@@ -218,6 +218,7 @@ pub fn WorkspaceSearch(
             }
         }
     });
+    let loaded_results = results.read().clone();
     rsx! {
         div { class: "border-b border-line p-3",
             div { class: "flex gap-2",
@@ -236,12 +237,12 @@ pub fn WorkspaceSearch(
             if query.read().trim().is_empty() {
                 {empty_state("Search files and skills", "Type to find matching content.")}
             } else {
-                if let Some(Ok(outcome)) = results.read().as_ref() {
+                if let Some(Ok(outcome)) = loaded_results.as_ref() {
                     if let Some(warning) = &outcome.warning {
                         p { role: "status", class: "p-2 text-sm text-coral", "{warning}" }
                     }
                 }
-                match &*results.read() {
+                match loaded_results.clone() {
                     None => rsx! { {loading_state("Searching…")} },
                     Some(Err(error)) => rsx! { p { role: "alert", class: "p-2 text-sm text-coral", "Search failed. {error}" } },
                     Some(Ok(outcome)) if outcome.hits.is_empty() => rsx! { {empty_state("No results", "Try a different search.")} },
@@ -253,7 +254,10 @@ pub fn WorkspaceSearch(
                                         r#type: "button",
                                         title: hit.path.clone(),
                                         class: "w-full truncate rounded px-2 py-1 text-left text-sm hover:bg-overlay",
-                                        onclick: move |_| onopen.call(hit.path.clone()),
+                                        onclick: {
+                                            let path = hit.path.clone();
+                                            move |_| onopen.call(path.clone())
+                                        },
                                         "{hit.label}"
                                     }
                                 }
@@ -318,6 +322,8 @@ pub fn AddSkillDialog(
         .and_then(|result| result.as_ref().ok())
         .map(|skills| skills.skills.clone())
         .unwrap_or_default();
+    let loaded_registry = registry.read().clone();
+    let loaded_preview = preview.read().clone();
     rsx! {
         div { class: "fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4",
             section { role: "dialog", aria_modal: "true", aria_labelledby: "add-skill-title", class: "flex h-[80vh] w-full max-w-5xl flex-col rounded-md border border-line bg-panel p-5",
@@ -340,7 +346,7 @@ pub fn AddSkillDialog(
                 div { class: "mt-4 grid min-h-0 flex-1 grid-cols-1 gap-4 md:grid-cols-2",
                     div { class: "min-h-0 overflow-auto",
                         h3 { class: "font-medium", if searches_registry(&query.read()) { "Search Results" } else { "Popular Skills" } }
-                        match &*registry.read() {
+                        match loaded_registry.clone() {
                             None => rsx! { {loading_state("Loading skills…")} },
                             Some(Err(error)) => rsx! { p { role: "alert", class: "p-3 text-sm text-coral", "Could not load skills: {error}" } },
                             Some(Ok(registry)) if registry.skills.is_empty() => rsx! { {empty_state("No skills found", "Try another search.")} },
@@ -350,11 +356,11 @@ pub fn AddSkillDialog(
                                         li { key: "{skill.id}", class: "border-b border-line py-2",
                                             div { class: "flex items-center gap-2",
                                                 button { r#type: "button", class: "min-w-0 flex-1 text-left", onclick: {
-                                                    let skill = skill.clone();
-                                                    move |_| selected.set(Some(skill.clone()))
+                                                    let chosen = skill.clone();
+                                                    move |_| selected.set(Some(chosen.clone()))
                                                 }, "{skill.name}" }
                                                 span { class: "text-xs text-fg-3", "{format_installs(skill.installs)} installs" }
-                                                if is_installed(skill, &installed_items) { span { class: "rounded bg-overlay px-2 py-1 text-xs", "Installed" } }
+                                                if is_installed(&skill, &installed_items) { span { class: "rounded bg-overlay px-2 py-1 text-xs", "Installed" } }
                                             }
                                             if let Some(error) = registry_source_error(&skill.top_source, Some(&skill.name)) {
                                                 p { role: "alert", class: "mt-2 text-xs text-coral", "{error}" }
@@ -392,7 +398,7 @@ pub fn AddSkillDialog(
                                                                 }
                                                             }
                                                         });
-                                                    },
+                                                        },
                                                     "Install"
                                                 }
                                             }
@@ -404,7 +410,7 @@ pub fn AddSkillDialog(
                     }
                     div { class: "min-h-0 overflow-auto border-line md:border-l md:pl-4",
                         h3 { class: "font-medium", "Preview" }
-                        match &*preview.read() {
+                        match &loaded_preview {
                             _ if selected.peek().is_none() => rsx! { {empty_state("Select a skill", "Choose a skill to preview its instructions.")} },
                             None => rsx! { {loading_state("Loading preview…")} },
                             Some(Err(error)) => rsx! { p { role: "alert", class: "text-sm text-coral", "{error}" } },

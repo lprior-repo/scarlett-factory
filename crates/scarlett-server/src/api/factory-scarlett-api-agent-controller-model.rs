@@ -57,6 +57,7 @@ pub(super) async fn select(
     session_id: &str,
     raw_body: Option<&[u8]>,
     headers: &HeaderMap,
+    scope: Option<&crate::units::parity::ProjectScope>,
 ) -> Response {
     let (model, thinking) = match parse_body(raw_body, headers) {
         Ok(selection) => selection,
@@ -74,7 +75,7 @@ pub(super) async fn select(
     }
     let session_id = hono_decode_component(session_id);
     let (status, body) = match registry
-        .select_model(storage, &session_id, &model, thinking.as_deref())
+        .select_model_in(storage, &session_id, &model, thinking.as_deref(), scope)
         .await
     {
         Ok(true) => (StatusCode::OK, json!({"ok":true})),

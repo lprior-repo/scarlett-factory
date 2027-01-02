@@ -97,11 +97,8 @@ pub const fn next_monotonic_fence(current: u64) -> Option<u64> {
     current.checked_add(1)
 }
 #[inline]
-pub const fn read_slot(slots: &[u64], idx: usize) -> Option<u64> {
-    match slots.get(idx) {
-        Some(slot) => Some(*slot),
-        None => None,
-    }
+pub fn read_slot(slots: &[u64], idx: usize) -> Option<u64> {
+    slots.get(idx).copied()
 }
 #[cfg(test)]
 mod tests {

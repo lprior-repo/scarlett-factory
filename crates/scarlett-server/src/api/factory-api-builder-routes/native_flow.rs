@@ -46,7 +46,27 @@ fn failure(status: StatusCode, message: &str, headers: &HeaderMap) -> Response {
     native_json(status, json!({"error": message}), headers)
 }
 
+fn require_project_scope(request: &Request, project: &str) -> Result<(), Response> {
+    let Some(scope) = request
+        .extensions()
+        .get::<crate::units::parity::ProjectScope>()
+    else {
+        return Ok(());
+    };
+    let matches = Uuid::parse_str(project).is_ok_and(|id| id == scope.project_id());
+    if matches {
+        Ok(())
+    } else {
+        Err(failure(
+            StatusCode::NOT_FOUND,
+            "Flow run not found",
+            request.headers(),
+        ))
+    }
+}
+
 fn scope(request: &Request, project: String, run: &str) -> Result<Scope, Response> {
+    require_project_scope(request, &project)?;
     let headers = request.headers();
     let auth = factory_request_auth::resolve_native_flow_read_auth(request)
         .map_err(|_| failure(StatusCode::UNAUTHORIZED, "unauthorized", headers))?;
@@ -304,6 +324,32 @@ mod tests {
             );
             assert!(matches!(selected, Ok(scope) if scope.execution == Some(12)));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn scope_rejects_a_project_outside_the_authenticated_scope() -> Result<(), axum::http::Error> {
+        let mut request = request(Some("http://localhost:4111"), "")?;
+        request.extensions_mut().insert(crate::units::parity::ProjectScope::new(
+            "local",
+            Uuid::from_u128(2),
+        ));
+        let response = scope(
+            &request,
+            "00000000-0000-0000-0000-000000000001".into(),
+            "00000000-0000-0000-0000-000000000001",
+        );
+        assert!(matches!(response, Err(response) if response.status() == StatusCode::NOT_FOUND));
+        request.extensions_mut().insert(crate::units::parity::ProjectScope::new(
+            "local",
+            Uuid::from_u128(1),
+        ));
+        assert!(scope(
+            &request,
+            "00000000-0000-0000-0000-000000000001".into(),
+            "00000000-0000-0000-0000-000000000001",
+        )
+        .is_ok());
         Ok(())
     }
 

@@ -140,18 +140,6 @@ fn u64_to_i64_zero(value: i64) -> u64 {
     }
 }
 
-fn u64_to_f64(value: u64) -> f64 {
-    let high = match u32::try_from(value >> 32) {
-        Ok(high) => high,
-        Err(_) => return f64::INFINITY,
-    };
-    let low = match u32::try_from(value & 0xffff_ffff) {
-        Ok(low) => low,
-        Err(_) => return f64::INFINITY,
-    };
-    f64::from(high) * 4_294_967_296.0 + f64::from(low)
-}
-
 async fn wait_for_end(host: &mut impl RunHost, watch: &mut RunWatch, ms: u64) -> bool {
     let until = host.now_ms().saturating_add(u64_to_i64_saturating(ms));
     while watch.end_reason.is_none() {
@@ -185,7 +173,7 @@ pub async fn wait(host: &mut impl RunHost, watch: &mut RunWatch) -> Result<bool,
         format!(
             "{} is still in flight after {} hours and needs a person.",
             watch.config.label,
-            (u64_to_f64(watch.config.timeout_ms) / MS_PER_HOUR).round()
+            (watch.config.timeout_ms as f64 / MS_PER_HOUR).round()
         ),
     ))
 }

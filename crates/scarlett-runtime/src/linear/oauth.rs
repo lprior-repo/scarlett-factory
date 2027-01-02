@@ -171,48 +171,6 @@ pub fn token_form(
     form
 }
 
-fn nonnegative_float_to_i64(value: f64) -> Option<i64> {
-    if !value.is_finite() || value < 0.0 || value > 9_223_372_036_854_775_808.0 {
-        return None;
-    }
-    if value == 9_223_372_036_854_775_808.0 {
-        return Some(i64::MAX);
-    }
-    if value < 1.0 {
-        return Some(0);
-    }
-    let bits = value.to_bits();
-    let exponent = match i32::try_from((bits >> 52) & 0x7ff) {
-        Ok(exponent) => exponent - 1023,
-        Err(_) => return None,
-    };
-    let mantissa = (bits & 0x000f_ffff_ffff_ffff) | 0x0010_0000_0000_0000;
-    let shift = 52 - exponent;
-    let magnitude = if shift >= 0 {
-        let shift = match u32::try_from(shift) {
-            Ok(shift) => shift,
-            Err(_) => return None,
-        };
-        match mantissa.checked_shr(shift) {
-            Some(magnitude) => magnitude,
-            None => return None,
-        }
-    } else {
-        let shift = match u32::try_from(-shift) {
-            Ok(shift) => shift,
-            Err(_) => return None,
-        };
-        match mantissa.checked_shl(shift) {
-            Some(magnitude) => magnitude,
-            None => return None,
-        }
-    };
-    match i64::try_from(magnitude) {
-        Ok(value) => Some(value),
-        Err(_) => None,
-    }
-}
-
 pub fn normalize_token_response(
     response: &HttpResponse,
     label: &'static str,
@@ -242,15 +200,12 @@ pub fn normalize_token_response(
                 ));
             }
             let lifetime_ms = (secs * 1000.0).floor();
-            let lifetime_ms = match nonnegative_float_to_i64(lifetime_ms) {
-                Some(lifetime_ms) => lifetime_ms,
-                None => {
-                    return Err(LinearError::Transport(
-                        "Linear returned an unrepresentable token lifetime".to_owned(),
-                    ));
-                }
-            };
-            Some(now_ms.checked_add(lifetime_ms).ok_or_else(|| {
+            if lifetime_ms > i64::MAX as f64 {
+                return Err(LinearError::Transport(
+                    "Linear returned an unrepresentable token lifetime".to_owned(),
+                ));
+            }
+            Some(now_ms.checked_add(lifetime_ms as i64).ok_or_else(|| {
                 LinearError::Transport("Linear token expiry is out of range".to_owned())
             })?)
         }

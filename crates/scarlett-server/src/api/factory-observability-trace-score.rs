@@ -4,8 +4,11 @@ use sqlx::PgPool;
 
 use super::{
     factory_request_auth::RequestAuth,
-    factory_stored_judge_runtime::{self, StoredJudgeConfig, TraceScoreTarget, TraceScorerError},
+    factory_stored_judge_runtime::{
+        self, StoredJudgeConfig, TraceScoreTarget, TraceScorerError,
+    },
 };
+use scarlett_runtime::pg::trace_score_jobs::{self, NewJob};
 
 pub(super) const BODY_LIMIT: usize = 262_144;
 pub(super) const MAX_TARGETS: usize = 100;
@@ -98,14 +101,37 @@ pub(super) async fn handle(
             Err(response) => return Ok(response),
         };
     let count = parsed.targets.len();
-    let targets = parsed
+    let owner_id = crate::server_process::owner_id().to_owned();
+    let scorer_id = factory_stored_judge_runtime::trace_scorer_id(&scorer).to_owned();
+    let targets: Vec<TraceScoreTarget> = parsed
         .targets
         .into_iter()
         .map(|target| TraceScoreTarget {
+            job_id: uuid::Uuid::new_v4().to_string(),
             trace_id: target.trace_id,
             span_id: target.span_id,
         })
         .collect();
+    let jobs: Vec<NewJob<'_>> = targets
+        .iter()
+        .map(|target| NewJob {
+            id: &target.job_id,
+            org_id: &auth.org_id,
+            user_id: &auth.user_id,
+            project_id: project,
+            scorer_id: &scorer_id,
+            trace_id: &target.trace_id,
+            span_id: target.span_id.as_deref(),
+            owner_id: &owner_id,
+        })
+        .collect();
+    if let Err(error) = trace_score_jobs::insert_jobs(pool, &jobs).await {
+        tracing::warn!(%error, "Trace score jobs could not be recorded");
+        return Ok((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Trace scoring could not be accepted"}),
+        ));
+    }
     let response = json!({
         "status":"success",
         "message":format!("Scoring started for {count} {}", if count == 1 { "trace" } else { "traces" }),
@@ -113,9 +139,15 @@ pub(super) async fn handle(
     });
     let pool = pool.clone();
     let auth = auth.clone();
-    tokio::spawn(async move {
-        factory_stored_judge_runtime::execute_trace_scoring(pool, scorer, auth, targets, permit)
-            .await;
+    crate::units::background_tasks::spawn(async move {
+        factory_stored_judge_runtime::execute_trace_scoring(
+            pool, scorer, auth, targets, permit, owner_id,
+        )
+        .await;
     });
     Ok((StatusCode::OK, response))
+}
+
+pub(crate) async fn recover_interrupted(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    trace_score_jobs::recover_expired(pool).await
 }

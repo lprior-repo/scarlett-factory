@@ -124,11 +124,11 @@ pub(super) fn read_milliseconds(value: i64, len: usize) -> i64 {
         2 => value * 10,
         3 => value,
         _ => {
-            let exponent = match u32::try_from(len.min(9) - 3) {
-                Ok(exponent) => exponent,
-                Err(_) => 0,
-            };
-            value / 10_i64.pow(exponent)
+            value
+                / 10_i64.pow(match u32::try_from(len.min(9).saturating_sub(3)) {
+                    Ok(exp) => exp,
+                    Err(_) => 0,
+                })
         }
     }
 }
@@ -215,7 +215,7 @@ impl Scanner {
 
     fn number(&mut self) -> Token {
         let start = self.at;
-        for _ in 0..self.chars.len() {
+        for _ in self.at..self.chars.len() {
             if self.ch() == Some('0') {
                 self.at += 1;
             } else {
@@ -224,7 +224,7 @@ impl Scanner {
         }
         let mut value = 0_i64;
         let mut significant = 0;
-        for _ in 0..self.chars.len() {
+        for _ in self.at..self.chars.len() {
             let Some(digit) = self.ch().and_then(|c| c.to_digit(10)) else {
                 break;
             };
@@ -243,7 +243,7 @@ impl Scanner {
     fn word(&mut self) -> Token {
         let mut word = String::new();
         let mut len = 0;
-        for _ in 0..self.chars.len() {
+        for _ in self.at..self.chars.len() {
             let Some(c) = self.ch().filter(|c| *c >= 'A' && !is_js_whitespace(*c)) else {
                 break;
             };
@@ -255,7 +255,7 @@ impl Scanner {
     }
 
     fn white_space(&mut self) -> Token {
-        for _ in 0..self.chars.len() {
+        for _ in self.at..self.chars.len() {
             if self.ch().is_some_and(is_js_whitespace) {
                 self.at += 1;
             } else {
@@ -267,7 +267,7 @@ impl Scanner {
 
     fn parentheses(&mut self) -> Token {
         let mut depth = 0_i32;
-        for _ in 0..self.chars.len() {
+        for _ in self.at..self.chars.len() {
             match self.ch() {
                 Some('(') => depth += 1,
                 Some(')') => depth -= 1,

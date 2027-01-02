@@ -258,7 +258,7 @@ fn decode_claim_candidate(row: &sqlx::postgres::PgRow) -> Result<ClaimCandidate<
     })
 }
 
-impl ClaimCandidate {
+impl ClaimCandidate<'_> {
     fn validate(&self) -> Result<(), sqlx::Error> {
         if self.execution < 0
             || self.scope < 0
@@ -295,7 +295,7 @@ async fn claim_exhausted(
 
 async fn update_claim(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    candidate: &ClaimCandidate,
+    candidate: &ClaimCandidate<'_>,
     machine: &str,
     owner: &str,
     ttl_ms: i64,

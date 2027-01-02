@@ -251,17 +251,25 @@ pub(super) fn BoardSettingsPage(
         loaded.restart();
         shell.restart();
     });
+    if loaded.state()() == UseResourceState::Pending {
+        return rsx! { p { role: "status", "Loading board…" } };
+    }
     match &*loaded.read() {
         Some(Ok(response)) => {
-            let version = format!("{:?}", response.board.revision);
+            let version = format!(
+                "{}/{}/{:?}",
+                project_id, board_id, response.board.revision
+            );
             rsx! {
-                BoardForm {
-                    key: "{version}",
-                    project_id: project_id.clone(),
-                    board: response.board.clone(),
-                    can_edit: response.can_edit,
-                    phase_key: phase_key.clone(),
-                    refresh,
+                for key in [version] {
+                    BoardForm {
+                        key: "{key}",
+                        project_id: project_id.clone(),
+                        board: response.board.clone(),
+                        can_edit: response.can_edit,
+                        phase_key: phase_key.clone(),
+                        refresh,
+                    }
                 }
             }
         }

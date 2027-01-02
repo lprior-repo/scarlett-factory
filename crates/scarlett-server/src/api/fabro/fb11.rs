@@ -352,7 +352,7 @@ async fn resolve_environment(
     let environment =
         state
             .environments
-            .get(scope.clone(), id)
+            .get(scope.clone(), id.clone())
             .await
             .map_err(|error| match error {
                 ConfigurationError::NotFound { .. } => ApiError::with_code(

@@ -152,7 +152,7 @@ async fn create_skill(
     about: String,
     text: String,
     workspace: Option<String>,
-    signals: SkillSignals,
+    mut signals: SkillSignals,
     on_created: EventHandler<()>,
 ) {
     let files = skill_files(&title, &text);
@@ -164,7 +164,7 @@ async fn create_skill(
             json!({
                 "name": title,
                 "description": about,
-                "visibility": if signals.public() { "public" } else { "private" },
+                "visibility": if (signals.public)() { "public" } else { "private" },
                 "instructions": text,
                 "files": files,
             }),
@@ -199,13 +199,13 @@ async fn create_skill(
 fn submit_skill(
     editor: super::widgets::Editor,
     workspace: Option<String>,
-    signals: SkillSignals,
+    mut signals: SkillSignals,
     on_created: EventHandler<()>,
 ) {
     let (title, about, text) = (
         signals.name.read().trim().to_owned(),
         signals.description.read().trim().to_owned(),
-        signals.instructions(),
+        (signals.instructions)(),
     );
     let missing = if title.is_empty() {
         Some("Name is required")
@@ -271,6 +271,7 @@ fn AddSkill(on_close: EventHandler<()>, on_created: EventHandler<()>) -> Element
         _ => None,
     });
     let workspace = workspace.filter(|id| !id.is_empty());
+    let submit_workspace = workspace.clone();
     let signals = SkillSignals {
         name,
         description,
@@ -284,7 +285,7 @@ fn AddSkill(on_close: EventHandler<()>, on_created: EventHandler<()>) -> Element
         if busy() {
             return;
         }
-        submit_skill(editor, workspace.clone(), signals, on_created);
+        submit_skill(editor, submit_workspace.clone(), signals, on_created);
     };
     rsx! {
         Dialog { title: "Add Skill", description: "Describe what your skill should do", wide: true, on_close,

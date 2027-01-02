@@ -426,15 +426,12 @@ impl StudioClient {
         connection_id: &str,
         force: bool,
     ) -> Result<Value, ClientError> {
-        let mut url = format!(
-            "/api/tool-providers/{}/connections/{}",
-            encode(provider),
-            encode(connection_id)
-        );
-        if force {
-            url.push_str("?force=true");
-        }
-        self.execute(RequestSpec::delete(url)).await
+        self.execute(RequestSpec::delete(disconnect_url(
+            provider,
+            connection_id,
+            force,
+        )))
+        .await
     }
 }
 
@@ -537,6 +534,28 @@ pub fn toolkit_slug(value: &Value) -> &str {
 pub fn connection_id(value: &Value) -> &str {
     let id = text(value, "connectionId");
     if id.is_empty() { text(value, "id") } else { id }
+}
+
+pub fn connection_label(value: &Value) -> &str {
+    let label = text(value, "label").trim();
+    if label.is_empty() {
+        connection_id(value)
+    } else {
+        label
+    }
+}
+
+fn disconnect_url(provider: &str, connection_id: &str, force: bool) -> String {
+    let url = format!(
+        "/api/tool-providers/{}/connections/{}",
+        encode(provider),
+        encode(connection_id)
+    );
+    if force {
+        format!("{url}?force=true")
+    } else {
+        url
+    }
 }
 
 const ENCODE_SET: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
@@ -826,6 +845,22 @@ mod tests {
         block_on(client.list_tools()).unwrap();
         let request = transport.request.lock().unwrap().take().unwrap();
         assert_eq!(request.project_id.as_deref(), Some("project/one"));
+    }
+
+    #[test]
+    fn connection_labels_fall_back_to_the_connection_id_and_force_disconnect_url() {
+        let labelled = json!({"connectionId": "connection-1", "label": "Personal Gmail"});
+        assert_eq!(connection_label(&labelled), "Personal Gmail");
+        let unlabelled = json!({"connectionId": "connection-2", "label": null});
+        assert_eq!(connection_label(&unlabelled), "connection-2");
+        assert_eq!(
+            disconnect_url("composio", "connection/2", false),
+            "/api/tool-providers/composio/connections/connection%2F2"
+        );
+        assert_eq!(
+            disconnect_url("composio", "connection/2", true),
+            "/api/tool-providers/composio/connections/connection%2F2?force=true"
+        );
     }
 
     #[test]

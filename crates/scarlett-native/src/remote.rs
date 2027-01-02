@@ -16,22 +16,9 @@ impl<T> Default for RemoteData<T> {
     }
 }
 
-impl<T: Clone> RemoteData<T> {
-    pub fn begin_loading(&mut self) {
-        *self = Self::Loading {
-            previous: self.value().cloned(),
-        };
-    }
-
+impl<T> RemoteData<T> {
     pub fn loaded(&mut self, value: T) {
         *self = Self::Ready(value);
-    }
-
-    pub fn failed(&mut self, message: String) {
-        *self = Self::Error {
-            previous: self.value().cloned(),
-            message,
-        };
     }
 
     pub fn value(&self) -> Option<&T> {
@@ -51,6 +38,21 @@ impl<T: Clone> RemoteData<T> {
 
     pub fn is_loading(&self) -> bool {
         matches!(self, Self::Loading { .. })
+    }
+}
+
+impl<T: Clone> RemoteData<T> {
+    pub fn begin_loading(&mut self) {
+        *self = Self::Loading {
+            previous: self.value().cloned(),
+        };
+    }
+
+    pub fn failed(&mut self, message: String) {
+        *self = Self::Error {
+            previous: self.value().cloned(),
+            message,
+        };
     }
 }
 
@@ -98,8 +100,8 @@ impl RunPages {
         if before.is_none() {
             self.rows.clear();
         }
-        let mut ids = self.rows.iter().map(|run| run.id.clone()).collect::<HashSet<_>>();
-        self.rows.extend(runs.into_iter().filter(|run| ids.insert(run.id.clone())));
+        let mut ids = self.rows.iter().map(|run| (run.kind.clone(), run.id.clone())).collect::<HashSet<_>>();
+        self.rows.extend(runs.into_iter().filter(|run| ids.insert((run.kind.clone(), run.id.clone()))));
         self.next_cursor = next_cursor;
         self.loading = false;
         self.error = None;
@@ -139,6 +141,17 @@ impl RecommendationPages {
             && self.in_flight.as_ref().map(Option::as_deref) == Some(before)
     }
 
+    pub fn accepts_response(
+        &self,
+        request: u64,
+        latest_request: u64,
+        project: &str,
+        status: &str,
+        before: Option<&str>,
+    ) -> bool {
+        request == latest_request && self.accepts(project, status, before)
+    }
+
     pub fn begin_page(&mut self, before: Option<&str>) {
         self.loading = true;
         self.error = None;
@@ -155,8 +168,15 @@ impl RecommendationPages {
         if before.is_none() {
             self.rows.clear();
         }
-        let mut ids = self.rows.iter().map(|row| row.recommendation_id.clone()).collect::<HashSet<_>>();
-        self.rows.extend(recommendations.into_iter().filter(|row| ids.insert(row.recommendation_id.clone())));
+        for recommendation in recommendations {
+            if let Some(existing) = self.rows.iter_mut().find(|row| {
+                row.recommendation_id == recommendation.recommendation_id
+            }) {
+                *existing = recommendation;
+            } else {
+                self.rows.push(recommendation);
+            }
+        }
         self.next_cursor = next_cursor;
         self.loading = false;
         self.in_flight = None;
@@ -253,8 +273,16 @@ mod tests {
         assert!(!pages.accepts("p2", "pending", Some(first)));
         assert!(!pages.accepts("p1", "applied", Some(first)));
         assert!(!pages.accepts("p1", "pending", Some(second)));
-        pages.apply_page(Some(first), vec![row(first), row(second)], None);
+        let updated = Recommendation {
+            recommendation_id: first.into(),
+            revision: 9,
+            ..Recommendation::default()
+        };
+        pages.apply_page(Some(first), vec![updated, row(second)], None);
         assert_eq!(pages.rows.len(), 2);
+        assert_eq!(pages.rows[0].recommendation_id, first);
+        assert_eq!(pages.rows[0].revision, 9);
+        assert_eq!(pages.rows[1].recommendation_id, second);
         pages.next_cursor = Some(second.into());
         pages.begin_page(Some(second));
         pages.fail_page("offline".into());
@@ -275,12 +303,36 @@ mod tests {
     }
 
     #[test]
+    fn recommendation_project_change_and_send_failure_reject_late_first_pages() {
+        let mut pages = RecommendationPages::default();
+        pages.reset("p1", "pending");
+        pages.begin_page(None);
+        assert!(pages.accepts_response(1, 1, "p1", "pending", None));
+        pages.reset("p2", "pending");
+        pages.begin_page(None);
+        assert!(!pages.accepts_response(1, 2, "p1", "pending", None));
+        assert!(pages.accepts_response(2, 2, "p2", "pending", None));
+        pages.fail_page("Read queue is full; try again".into());
+        assert!(!pages.accepts_response(2, 3, "p2", "pending", None));
+        assert!(!pages.accepts_response(3, 3, "p2", "pending", None));
+    }
+
+    #[test]
+    fn mixed_run_kinds_with_the_same_id_remain_distinct() {
+        let mut pages = RunPages::default();
+        let factory = FlowRun { id: "shared".into(), kind: "factory".into(), ..FlowRun::default() };
+        let workflow = FlowRun { id: "shared".into(), kind: "workflow".into(), ..FlowRun::default() };
+        pages.apply_page(None, vec![factory, workflow], None);
+        assert_eq!(pages.rows.len(), 2);
+    }
+
+    #[test]
     fn project_filter_and_cursor_changes_reject_late_pages() {
         let mut pages = RunPages::default();
         pages.reset("p1", RunFilter::default());
         pages.apply_page(None, vec![run("r1")], Some("r1".into()));
         assert!(!pages.accepts("p2", &RunFilter::default(), Some("r1")));
-        assert!(!pages.accepts("p1", &RunFilter { status: Some("failed".into()) }, Some("r1")));
+        assert!(!pages.accepts("p1", &RunFilter { status: Some("failed".into()), date: String::new() }, Some("r1")));
         assert!(!pages.accepts("p1", &RunFilter::default(), Some("other")));
     }
 }
