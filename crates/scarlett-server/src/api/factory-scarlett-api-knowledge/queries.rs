@@ -6,8 +6,8 @@ use axum::{http::StatusCode, response::Response};
 use jiff::Timestamp;
 use scarlett_runtime::knowledge::{
     HitKind, SearchRank, SequenceCursor, SequenceTypeFilter, compare_search_hits,
-    decode_sequence_cursor, encode_sequence_cursor, search_phrase, search_term_weights,
-    search_words, sequence_type_filter,
+    decode_sequence_cursor, encode_sequence_cursor, epoch_millis, search_phrase,
+    search_term_weights, search_words, sequence_type_filter,
 };
 use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, QueryBuilder, Row, postgres::PgRow};
@@ -314,11 +314,11 @@ fn push_range(
 ) {
     if let Some(since) = since {
         sql.push(" AND occurred_at_ms >= ");
-        sql.push_bind(since.as_millisecond());
+        sql.push_bind(epoch_millis(since));
     }
     if let Some(until) = until {
         sql.push(" AND occurred_at_ms < ");
-        sql.push_bind(until.as_millisecond());
+        sql.push_bind(epoch_millis(until));
     }
 }
 

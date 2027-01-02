@@ -329,6 +329,13 @@ pub fn decode_sequence_cursor(
     })
 }
 
+pub fn epoch_millis(timestamp: Timestamp) -> i64 {
+    timestamp
+        .as_second()
+        .saturating_mul(1_000)
+        .saturating_add((timestamp.subsec_nanosecond() as i64).div_euclid(1_000_000))
+}
+
 pub fn encode_sequence_cursor(
     occurred_at: Option<Timestamp>,
     position: Option<&str>,
@@ -342,7 +349,7 @@ pub fn encode_sequence_cursor(
         };
     }
     match occurred_at {
-        Some(date) => format!("t{}_{id}", date.as_millisecond()),
+        Some(date) => format!("t{}_{id}", epoch_millis(date)),
         None => format!("n{id}"),
     }
 }
@@ -394,6 +401,22 @@ mod tests {
         assert_eq!(
             search_phrase("  Ｒｅｆｕｎｄ   Pölicy "),
             "ｒｅｆｕｎｄ pölicy"
+        );
+    }
+
+    #[test]
+    fn epoch_millis_floors_toward_negative_infinity() {
+        assert_eq!(epoch_millis(Timestamp::from_millisecond(0).unwrap()), 0);
+        assert_eq!(epoch_millis(Timestamp::from_microsecond(-400).unwrap()), -1);
+        assert_eq!(epoch_millis(Timestamp::from_microsecond(-700).unwrap()), -1);
+        assert_eq!(
+            epoch_millis(Timestamp::from_microsecond(-1_900).unwrap()),
+            -2
+        );
+        assert_eq!(epoch_millis(Timestamp::from_microsecond(200).unwrap()), 0);
+        assert_eq!(
+            epoch_millis(Timestamp::from_millisecond(1_767_225_600_000).unwrap()),
+            1_767_225_600_000
         );
     }
 
