@@ -249,7 +249,7 @@ async fn forward(
     next_seq: u32,
 ) {
     let mut next_seq = next_seq;
-    loop {
+    'replay: loop {
         if !replay(
             &scope,
             &session_id,
@@ -269,18 +269,19 @@ async fn forward(
         };
         match received {
             Ok(live) if live.scope == scope && live.event.session_id == session_id => {
-                if live.event.seq > next_seq {
+                if live.event.seq < next_seq {
                     continue;
                 }
-                if live.event.seq == next_seq {
-                    next_seq = live.event.seq.saturating_add(1);
-                    if send_if_match(&sender, &live.event, turn_id.as_ref()).await {
-                        return;
-                    }
+                if live.event.seq > next_seq {
+                    continue 'replay;
+                }
+                next_seq = live.event.seq.saturating_add(1);
+                if send_if_match(&sender, &live.event, turn_id.as_ref()).await {
+                    return;
                 }
             }
             Ok(_) => {}
-            Err(broadcast::error::RecvError::Lagged(_)) => {}
+            Err(broadcast::error::RecvError::Lagged(_)) => continue 'replay,
             Err(broadcast::error::RecvError::Closed) => return,
         }
     }

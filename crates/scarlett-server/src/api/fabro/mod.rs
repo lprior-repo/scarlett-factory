@@ -185,7 +185,7 @@ fn local_principal() -> AccessPrincipal {
 impl CredentialResolver for ScarlettCredentials {
     fn resolve<'a>(
         &'a self,
-        request: &'a Request,
+        request: &'a AccessRequest,
     ) -> AccessFuture<'a, Result<AccessPrincipal, AuthError>> {
         Box::pin(async move {
             if request.headers().contains_key(header::AUTHORIZATION) {
@@ -284,7 +284,6 @@ pub fn access_router(storage: &ProjectReads) -> Result<Router, access::AccessIni
 }
 
 pub(crate) mod artifacts;
-pub(crate) mod production;
 pub(crate) mod fb02;
 pub(crate) mod fb03;
 pub(crate) mod fb04;
@@ -306,4 +305,5 @@ pub(crate) mod fb15;
 pub(crate) mod fb16;
 pub(crate) mod fb17;
 pub(crate) mod models;
+pub(crate) mod production;
 pub(crate) mod terminal;

@@ -702,6 +702,128 @@ async fn attach_replays_existing_events_and_forwards_live_events_once() {
     );
 }
 
+struct ReplayHandoffStore {
+    inner: Arc<MemorySessionStore>,
+    inject: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl SessionStore for ReplayHandoffStore {
+    async fn append(
+        &self,
+        scope: &Scope,
+        run_id: &Ulid,
+        session_id: &Ulid,
+        event: &str,
+        properties: Value,
+        ts: jiff::Timestamp,
+    ) -> Result<super::sessions::SessionEvent, super::sessions::StoreError> {
+        self.inner
+            .append(scope, run_id, session_id, event, properties, ts)
+            .await
+    }
+
+    async fn list_from(
+        &self,
+        scope: &Scope,
+        session_id: &Ulid,
+        since_seq: u32,
+        limit: usize,
+    ) -> Result<Vec<super::sessions::SessionEvent>, super::sessions::StoreError> {
+        let events = self
+            .inner
+            .list_from(scope, session_id, since_seq, limit)
+            .await?;
+        if self
+            .inject
+            .compare_exchange(
+                true,
+                false,
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+            )
+            .is_ok()
+        {
+            self.inner
+                .append(
+                    scope,
+                    &RUN.parse().unwrap(),
+                    session_id,
+                    "run.session.test.handoff",
+                    json!({}),
+                    jiff::Timestamp::now(),
+                )
+                .await?;
+        }
+        Ok(events)
+    }
+
+    async fn list_for_run(
+        &self,
+        scope: &Scope,
+        run_id: &Ulid,
+    ) -> Result<Vec<super::sessions::SessionEvent>, super::sessions::StoreError> {
+        self.inner.list_for_run(scope, run_id).await
+    }
+
+    async fn last_seq(
+        &self,
+        scope: &Scope,
+        session_id: &Ulid,
+    ) -> Result<Option<u32>, super::sessions::StoreError> {
+        self.inner.last_seq(scope, session_id).await
+    }
+
+    async fn owner(
+        &self,
+        scope: &Scope,
+        session_id: &Ulid,
+    ) -> Result<Option<Ulid>, super::sessions::StoreError> {
+        self.inner.owner(scope, session_id).await
+    }
+
+    fn subscribe(&self) -> tokio::sync::broadcast::Receiver<super::sessions::LiveEvent> {
+        self.inner.subscribe()
+    }
+}
+
+#[tokio::test]
+async fn attach_delivers_an_event_committed_during_replay_exactly_once() {
+    let inner = MemorySessionStore::new();
+    let store = Arc::new(ReplayHandoffStore {
+        inner: inner.clone(),
+        inject: std::sync::atomic::AtomicBool::new(false),
+    });
+    let app = router(
+        service(store.clone(), Arc::new(Immediate)),
+        access("project"),
+    );
+    let id = create(app.clone()).await;
+    store
+        .inject
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let response = request(
+        app,
+        Method::GET,
+        &format!("/api/v1/sessions/{id}/attach?since_seq=1"),
+        None,
+    )
+    .await;
+    let mut body = response.into_body();
+    let mut buffered = Vec::new();
+    let first = next_sse(&mut body, &mut buffered).await;
+    let second = next_sse(&mut body, &mut buffered).await;
+    assert!(first.contains("id: 1"));
+    assert!(first.contains("event: run.session.created"));
+    assert!(second.contains("id: 2"));
+    assert!(second.contains("event: run.session.test.handoff"));
+    let events = inner
+        .list_from(&Scope::new("org", "project"), &id.parse().unwrap(), 1, 10)
+        .await
+        .unwrap();
+    assert_eq!(events.len(), 2);
+}
+
 #[tokio::test]
 async fn disconnecting_turn_stream_does_not_interrupt_the_turn() {
     let release = Arc::new(tokio::sync::Notify::new());
@@ -749,15 +871,35 @@ async fn disconnecting_turn_stream_does_not_interrupt_the_turn() {
 }
 
 #[tokio::test]
+#[ignore = "requires an opted-in disposable loopback PostgreSQL database"]
 async fn postgres_store_allocates_dense_sequences_and_isolates_projects() {
+    assert_eq!(
+        std::env::var("SCARLETT_TEST_DISPOSABLE_DB").as_deref(),
+        Ok("yes")
+    );
     let url = std::env::var("SCARLETT_PG_TEST_URL")
         .expect("SCARLETT_PG_TEST_URL is required for the PostgreSQL session store test");
-    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    let options = url.parse::<sqlx::postgres::PgConnectOptions>().unwrap();
+    assert!(matches!(
+        options.get_host(),
+        "127.0.0.1" | "localhost" | "::1"
+    ));
+    let schema = format!("fb10_{}", uuid::Uuid::new_v4().simple());
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(4)
+        .connect_with(options.options([("search_path", schema.as_str())]))
+        .await
+        .unwrap();
+    sqlx::query(&format!("CREATE SCHEMA {schema}"))
+        .execute(&pool)
+        .await
+        .unwrap();
     let migration = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../migrations/0150-api-sessions.sql"
     ))
-    .unwrap();
+    .unwrap()
+    .replace("public.", &format!("{schema}."));
     sqlx::raw_sql(&migration).execute(&pool).await.unwrap();
     let store = super::sessions::PgSessionStore::new(pool.clone());
     let scope = Scope::new("org", "project");
@@ -812,7 +954,7 @@ async fn postgres_store_allocates_dense_sequences_and_isolates_projects() {
     );
     assert_eq!(store.list_for_run(&scope, &run).await.unwrap().len(), 12);
     assert!(store.list_for_run(&foreign, &run).await.unwrap().is_empty());
-    sqlx::query("DROP TABLE public.scarlett_api_sessions")
+    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
         .execute(&pool)
         .await
         .unwrap();

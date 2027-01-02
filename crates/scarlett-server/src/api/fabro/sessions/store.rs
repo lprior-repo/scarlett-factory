@@ -226,7 +226,7 @@ impl SessionStore for PgSessionStore {
             .execute(&mut *transaction)
             .await
             .map_err(store_error)?;
-        let last = sqlx::query_scalar::<_, Option<i64>>("SELECT MAX(seq) FROM public.scarlett_api_sessions WHERE org_id=$1 AND project_id=$2 AND session_id=$3")
+        let last = sqlx::query_scalar::<_, Option<i64>>("SELECT MAX(seq) FROM scarlett_api_sessions WHERE org_id=$1 AND project_id=$2 AND session_id=$3")
             .bind(scope.org_id.as_ref()).bind(scope.project_id.as_ref()).bind(session_id.as_str())
             .fetch_one(&mut *transaction).await.map_err(store_error)?.unwrap_or(0);
         let seq = u32::try_from(last)
@@ -236,7 +236,7 @@ impl SessionStore for PgSessionStore {
         let turn_id = properties
             .get("turn_id")
             .and_then(serde_json::Value::as_str);
-        sqlx::query("INSERT INTO public.scarlett_api_sessions (org_id,project_id,session_id,seq,run_id,turn_id,event_name,recorded_at_ms,properties_json) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)")
+        sqlx::query("INSERT INTO scarlett_api_sessions (org_id,project_id,session_id,seq,run_id,turn_id,event_name,recorded_at_ms,properties_json) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)")
             .bind(scope.org_id.as_ref()).bind(scope.project_id.as_ref()).bind(session_id.as_str()).bind(i64::from(seq)).bind(run_id.as_str()).bind(turn_id).bind(event).bind(ts.as_millisecond()).bind(&properties)
             .execute(&mut *transaction).await.map_err(store_error)?;
         transaction.commit().await.map_err(store_error)?;
@@ -264,7 +264,7 @@ impl SessionStore for PgSessionStore {
     ) -> Result<Vec<SessionEvent>, StoreError> {
         let limit = i64::try_from(limit)
             .map_err(|_| StoreError::Persistence("session event limit is too large".to_owned()))?;
-        let rows = sqlx::query_as::<_, EventRow>("SELECT session_id,seq,run_id,recorded_at_ms,event_name,properties_json FROM public.scarlett_api_sessions WHERE org_id=$1 AND project_id=$2 AND session_id=$3 AND seq>=$4 ORDER BY seq LIMIT $5")
+        let rows = sqlx::query_as::<_, EventRow>("SELECT session_id,seq,run_id,recorded_at_ms,event_name,properties_json FROM scarlett_api_sessions WHERE org_id=$1 AND project_id=$2 AND session_id=$3 AND seq>=$4 ORDER BY seq LIMIT $5")
             .bind(scope.org_id.as_ref()).bind(scope.project_id.as_ref()).bind(session_id.as_str()).bind(i64::from(since_seq)).bind(limit)
             .fetch_all(&self.pool).await.map_err(store_error)?;
         rows.into_iter().map(|row| row.event()).collect()
@@ -275,14 +275,14 @@ impl SessionStore for PgSessionStore {
         scope: &Scope,
         run_id: &Ulid,
     ) -> Result<Vec<SessionEvent>, StoreError> {
-        let rows = sqlx::query_as::<_, EventRow>("SELECT session_id,seq,run_id,recorded_at_ms,event_name,properties_json FROM public.scarlett_api_sessions WHERE org_id=$1 AND project_id=$2 AND run_id=$3 ORDER BY session_id,seq")
+        let rows = sqlx::query_as::<_, EventRow>("SELECT session_id,seq,run_id,recorded_at_ms,event_name,properties_json FROM scarlett_api_sessions WHERE org_id=$1 AND project_id=$2 AND run_id=$3 ORDER BY session_id,seq")
             .bind(scope.org_id.as_ref()).bind(scope.project_id.as_ref()).bind(run_id.as_str())
             .fetch_all(&self.pool).await.map_err(store_error)?;
         rows.into_iter().map(|row| row.event()).collect()
     }
 
     async fn last_seq(&self, scope: &Scope, session_id: &Ulid) -> Result<Option<u32>, StoreError> {
-        let last = sqlx::query_scalar::<_, Option<i64>>("SELECT MAX(seq) FROM public.scarlett_api_sessions WHERE org_id=$1 AND project_id=$2 AND session_id=$3")
+        let last = sqlx::query_scalar::<_, Option<i64>>("SELECT MAX(seq) FROM scarlett_api_sessions WHERE org_id=$1 AND project_id=$2 AND session_id=$3")
             .bind(scope.org_id.as_ref()).bind(scope.project_id.as_ref()).bind(session_id.as_str())
             .fetch_one(&self.pool).await.map_err(store_error)?;
         last.map(|seq| {
@@ -293,7 +293,7 @@ impl SessionStore for PgSessionStore {
     }
 
     async fn owner(&self, scope: &Scope, session_id: &Ulid) -> Result<Option<Ulid>, StoreError> {
-        let run_id = sqlx::query_scalar::<_, Option<String>>("SELECT run_id FROM public.scarlett_api_sessions WHERE org_id=$1 AND project_id=$2 AND session_id=$3 AND seq=1")
+        let run_id = sqlx::query_scalar::<_, Option<String>>("SELECT run_id FROM scarlett_api_sessions WHERE org_id=$1 AND project_id=$2 AND session_id=$3 AND seq=1")
             .bind(scope.org_id.as_ref()).bind(scope.project_id.as_ref()).bind(session_id.as_str())
             .fetch_optional(&self.pool).await.map_err(store_error)?.flatten();
         run_id
