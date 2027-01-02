@@ -625,35 +625,7 @@ pub(super) async fn handle(
             .await;
     }
     if path == "/api/observability/capabilities" {
-        let mut info = capabilities();
-        if local {
-            info["observabilityStorageType"] = json!("pg");
-            let flags = &mut info["capabilities"];
-            flags["logs"] = json!(true);
-            flags["feedback"] = json!(true);
-            flags["feedbackReplacement"] = json!(true);
-            flags["threadQuery"] = json!(true);
-            flags["threadQueryRows"] = json!(true);
-            flags["spanAggregate"] = json!(true);
-            flags["deltaPolling"] = json!(true);
-            flags["traceAggregate"] = json!(true);
-            flags["aggregateTimeToFirstMeasures"] = json!(true);
-            flags["traceQueryDiscovery"] = json!(true);
-            flags["traceQuery"] = json!(true);
-            flags["spanQuery"] = json!(true);
-            flags["spanQueryContextFields"] = json!(true);
-            flags["spanQueryDurationSort"] = json!(true);
-            flags["spanQueryModelFields"] = json!(true);
-            flags["spanQueryModelProviderSort"] = json!(true);
-            flags["spanQueryOutcomeFields"] = json!(true);
-            flags["spanAggregateModelDimensions"] = json!(true);
-            if let Some(discovery) = flags["discovery"].as_object_mut() {
-                for value in discovery.values_mut() {
-                    *value = json!(true);
-                }
-            }
-        }
-        return native_json(StatusCode::OK, info, headers);
+        return native_json(StatusCode::OK, capabilities_snapshot(&request), headers);
     }
     if matches!(*request.method(), Method::GET | Method::HEAD)
         && super::observability_discovery::is_metric_discovery(&path)
@@ -753,6 +725,30 @@ pub(super) async fn handle(
     }
     not_found()
 }
+pub(crate) fn capabilities_snapshot(request: &Request) -> Value {
+    let mut info = capabilities();
+    if local_enabled(request) {
+        info["observabilityStorageType"] = json!("pg");
+        let flags = &mut info["capabilities"];
+        flags["logs"] = json!(true);
+        flags["feedback"] = json!(true);
+        flags["feedbackReplacement"] = json!(true);
+        flags["threadQuery"] = json!(true);
+        flags["threadQueryRows"] = json!(true);
+        flags["spanAggregate"] = json!(true);
+        flags["deltaPolling"] = json!(true);
+        flags["traceAggregate"] = json!(true);
+        flags["aggregateTimeToFirstMeasures"] = json!(true);
+        flags["traceQueryDiscovery"] = json!(true);
+        if let Some(discovery) = flags["discovery"].as_object_mut() {
+            for value in discovery.values_mut() {
+                *value = json!(true);
+            }
+        }
+    }
+    info
+}
+
 pub(super) fn local_enabled(_request: &Request) -> bool {
     let local = super::observability_store::enabled();
     #[cfg(test)]

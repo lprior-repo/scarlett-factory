@@ -112,8 +112,9 @@ fn install(
     path: &str,
     id: &str,
     needs: Option<Value>,
-    lowered: Lowered,
+    mut lowered: Lowered,
 ) -> Result<(), Rejected> {
+    let rejoin = std::mem::take(&mut dag.rejoin) && needs.is_none();
     let total = dag.nodes.len().saturating_add(lowered.nodes.len());
     if total > MAX_GRAPH_NODES {
         return Err(("", "too many expanded steps"));
@@ -138,6 +139,15 @@ fn install(
         .map_err(|error| ("", error))?;
     dag.bind_output(lowered.output, id)
         .map_err(|error| ("/output", error))?;
+    if rejoin {
+        let entry = lowered
+            .nodes
+            .iter_mut()
+            .find(|(name, _)| *name == lowered.entry)
+            .map(|(_, node)| node)
+            .ok_or(("", "loop entry is missing"))?;
+        entry.insert("join".into(), Value::from("any"));
+    }
     for (node, parent) in lowered.links {
         dag.dependencies.entry(node).or_default().push(parent);
     }

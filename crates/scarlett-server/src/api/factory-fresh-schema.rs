@@ -200,9 +200,18 @@ async fn initialize(
     ))
     .execute(&mut *transaction)
     .await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/0140-fabro-pull-requests.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::query("SELECT set_config('search_path', 'public', true)")
+        .execute(&mut *transaction)
+        .await?;
 
     scarlett_runtime::pg::responses_lineage::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::pg::controller_turn_budget::ensure_schema_in(&mut transaction).await?;
+    api_additive::install(&mut transaction).await?;
     sqlx::query(
         r#"CREATE TABLE IF NOT EXISTS public.scarlett_provider_accounts (
             "authorId" text NOT NULL, "providerId" text NOT NULL, "connectionId" text NOT NULL,
@@ -533,7 +542,8 @@ async fn apply(
     Ok(())
 }
 
-
+#[path = "factory-fresh-schema/api_additive.rs"]
+mod api_additive;
 #[path = "factory-fresh-schema/ledger.rs"]
 mod ledger;
 #[path = "factory-fresh-schema/rename.rs"]

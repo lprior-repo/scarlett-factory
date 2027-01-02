@@ -30,8 +30,7 @@ async fn diagnostic_message(response: reqwest::Response) -> anyhow::Result<Strin
 
 #[tokio::test(flavor = "multi_thread")]
 async fn native_preview_unknown_key_reports_line_two_without_leaking_source_key()
-    -> anyhow::Result<()>
-{
+-> anyhow::Result<()> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let home = tempfile::tempdir()?;
     let (server, client, base) = server(&db, &home, None).await?;
@@ -40,9 +39,21 @@ async fn native_preview_unknown_key_reports_line_two_without_leaking_source_key(
     let before = persisted(&pool).await?;
     let response = preview(&client, &base, runs.project, UNKNOWN_KEY).await?;
     let message = diagnostic_message(response).await?;
-    assert!(message.contains("line 2, column "), "diagnostic must name line 2: {message}");
-    for leak in ["private_field", "private_value", "private_node", "private_", "forbidden"] {
-        assert!(!message.contains(leak), "diagnostic leaked source key {leak}: {message}");
+    assert!(
+        message.contains("line 2, column "),
+        "diagnostic must name line 2: {message}"
+    );
+    for leak in [
+        "private_field",
+        "private_value",
+        "private_node",
+        "private_",
+        "forbidden",
+    ] {
+        assert!(
+            !message.contains(leak),
+            "diagnostic leaked source key {leak}: {message}"
+        );
     }
     assert_eq!(persisted(&pool).await?, before);
     pool.close().await;
