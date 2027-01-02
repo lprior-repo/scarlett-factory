@@ -446,7 +446,17 @@ pub(super) async fn create_experiment(
                         Some(super::analysis::output_processor::TARGET_ID),
                     ) =>
         {
-            match published_experiment_pins(pool, &auth.org_id, &missing).await {
+            let resolved = async {
+                let project = sqlx::query_scalar::<_, Option<String>>(
+                    r#"SELECT "projectId" FROM scarlett_datasets WHERE id=$1"#,
+                )
+                .bind(dataset_id)
+                .fetch_optional(pool)
+                .await?
+                .flatten();
+                published_experiment_pins(pool, &auth.org_id, project.as_deref(), &missing).await
+            };
+            match resolved.await {
                 Ok(pins) => pins,
                 Err(error) => {
                     tracing::error!(%error, "Could not resolve stored scorer versions");

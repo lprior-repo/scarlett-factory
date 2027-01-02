@@ -208,6 +208,9 @@ async fn initialize(
     ))
     .execute(&mut *transaction)
     .await?;
+    sqlx::query("SELECT set_config('search_path', 'public', true)")
+        .execute(&mut *transaction)
+        .await?;
 
     scarlett_runtime::pg::responses_lineage::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::pg::controller_turn_budget::ensure_schema_in(&mut transaction).await?;
@@ -243,6 +246,7 @@ async fn initialize(
     ))
     .execute(&mut *transaction)
     .await?;
+    crate::units::observability_scope::migrate(&mut *transaction).await?;
     // A table that an older server filled after the recorded upgrade also holds old values.
     let rewritten = if renamed > 0 || !applied.iter().any(|step| step == ledger::STORED_VALUES) {
         stored_values::run(&mut transaction).await?
