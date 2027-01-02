@@ -249,6 +249,7 @@ pub(super) async fn suspended_runs(
     let result = read_suspended(
         &storage.pool,
         &auth.user_id,
+        &scope,
         &agent_id,
         thread_id,
         resource_id,
@@ -273,6 +274,7 @@ pub(super) async fn suspended_runs(
 async fn read_suspended(
     pool: &PgPool,
     owner: &str,
+    tenant: &MemoryScope,
     agent_id: &str,
     thread_id: Option<&str>,
     resource_id: Option<&str>,
@@ -310,6 +312,7 @@ async fn read_suspended(
           AND snapshot ? 'rollbackCall' AND NOT snapshot ? 'executionStarted'
           AND (snapshot->>'claimExpiresAt')::bigint <= floor(extract(epoch FROM clock_timestamp())*1000)::bigint))
         AND snapshot->>'owner'=$2 AND snapshot->>'agentId'=$3
+        AND snapshot->>'orgId'=$8 AND snapshot->>'projectId'=$9
         AND ($4::text IS NULL OR "resourceId"=$4)
         AND ($5::text IS NULL OR COALESCE(snapshot#>>'{input,memory,thread,id}',snapshot#>>'{input,memory,thread}')=$5)
         AND ($6::timestamptz IS NULL OR "createdAt" AT TIME ZONE 'UTC'>=$6)
@@ -317,7 +320,7 @@ async fn read_suspended(
       ORDER BY "createdAt" DESC,run_id LIMIT 501)
       SELECT run_id,"resourceId",thread,updated,CASE WHEN sum(octet_length(calls::text)) OVER()<=8388608 THEN calls END
       FROM candidates ORDER BY updated DESC,run_id"#)
-      .bind(super::factory_scarlett_api_agent_generate::approval::WORKFLOW).bind(owner).bind(agent_id).bind(resource_id).bind(thread_id).bind(from_date).bind(to_date).fetch_all(pool).await?;
+      .bind(super::factory_scarlett_api_agent_generate::approval::WORKFLOW).bind(owner).bind(agent_id).bind(resource_id).bind(thread_id).bind(from_date).bind(to_date).bind(tenant.org_id()).bind(tenant.project_id().to_string()).fetch_all(pool).await?;
     if approvals.len() + rows.len() > 500 {
         return Err(SuspendedWorkflowReadError::Budget);
     }
