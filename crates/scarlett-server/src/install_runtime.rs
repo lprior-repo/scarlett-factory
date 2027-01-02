@@ -8,11 +8,34 @@ use tokio::sync::Notify;
 
 use crate::units::fabro::fb02;
 
+static INSTALL_ALLOWED: AtomicBool = AtomicBool::new(true);
 static FINISHED: AtomicBool = AtomicBool::new(true);
 static COMPLETED_INSTALL: AtomicBool = AtomicBool::new(false);
 static RESTART_PENDING: AtomicBool = AtomicBool::new(false);
 static RESTART: AtomicBool = AtomicBool::new(false);
 static RESTART_NOTIFY: Notify = Notify::const_new();
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct ModeDecision {
+    install_allowed: bool,
+    finished: bool,
+    completed_install: bool,
+}
+
+fn mode_decision(session_finished: Option<bool>, existing: bool) -> ModeDecision {
+    match session_finished {
+        Some(finished) => ModeDecision {
+            install_allowed: !finished,
+            finished,
+            completed_install: finished,
+        },
+        None => ModeDecision {
+            install_allowed: !existing,
+            finished: existing,
+            completed_install: false,
+        },
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum InstallRuntimeError {
@@ -24,8 +47,18 @@ pub(crate) enum InstallRuntimeError {
     InvalidState,
 }
 
+fn apply_mode(decision: ModeDecision) {
+    INSTALL_ALLOWED.store(decision.install_allowed, Ordering::Release);
+    FINISHED.store(decision.finished, Ordering::Release);
+    COMPLETED_INSTALL.store(decision.completed_install, Ordering::Release);
+}
+
 pub(crate) fn has_completed_install() -> bool {
     COMPLETED_INSTALL.load(Ordering::Acquire)
+}
+
+pub(crate) fn install_allowed() -> bool {
+    INSTALL_ALLOWED.load(Ordering::Acquire)
 }
 
 pub(crate) fn mode() -> &'static str {
@@ -72,12 +105,11 @@ pub(crate) async fn load(
     .fetch_optional(pool)
     .await?;
     let Some((state, finished)) = row else {
-        FINISHED.store(false, Ordering::Release);
-        COMPLETED_INSTALL.store(false, Ordering::Release);
+        let existing = fb02::store::existing_deployment(pool).await? || configured_credentials();
+        apply_mode(mode_decision(None, existing));
         return Ok(HashMap::new());
     };
-    FINISHED.store(finished, Ordering::Release);
-    COMPLETED_INSTALL.store(finished, Ordering::Release);
+    apply_mode(mode_decision(Some(finished), false));
     if !finished {
         return Ok(HashMap::new());
     }
@@ -120,6 +152,70 @@ pub(crate) async fn load(
     }
     crate::launch_environment::set_overlay(values.clone());
     Ok(values)
+}
+
+fn configured_credentials() -> bool {
+    configured_credentials_with(crate::launch_environment::var)
+}
+
+fn configured_credentials_with(lookup: impl Fn(&str) -> Option<String>) -> bool {
+    fb02::runtime_secret_names().iter().any(|(name, stored)| {
+        [name, stored]
+            .into_iter()
+            .filter_map(|key| lookup(key))
+            .any(|value| !value.is_empty())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn configured_operator_or_install_credential_counts_as_existing() {
+        assert!(!configured_credentials_with(|_| None));
+        assert!(configured_credentials_with(|name| {
+            (name == "GITHUB_ACCESS_TOKEN").then(|| "configured".to_owned())
+        }));
+        assert!(configured_credentials_with(|name| {
+            (name == "SCARLETT_DEV_TOKEN").then(|| "configured".to_owned())
+        }));
+        assert!(!configured_credentials_with(|name| {
+            (name == "OPENAI_API_KEY").then(String::new)
+        }));
+    }
+
+    #[test]
+    fn fresh_database_without_session_row_allows_install() {
+        let decision = mode_decision(None, false);
+        assert!(decision.install_allowed);
+        assert!(!decision.finished);
+        assert!(!decision.completed_install);
+    }
+
+    #[test]
+    fn existing_deployment_without_session_row_never_enters_install() {
+        let decision = mode_decision(None, true);
+        assert!(!decision.install_allowed);
+        assert!(decision.finished);
+        assert!(!decision.completed_install);
+    }
+
+    #[test]
+    fn unfinished_session_row_allows_install() {
+        let decision = mode_decision(Some(false), false);
+        assert!(decision.install_allowed);
+        assert!(!decision.finished);
+        assert!(!decision.completed_install);
+    }
+
+    #[test]
+    fn finished_session_row_closes_install() {
+        let decision = mode_decision(Some(true), false);
+        assert!(!decision.install_allowed);
+        assert!(decision.finished);
+        assert!(decision.completed_install);
+    }
 }
 
 fn copy_state(

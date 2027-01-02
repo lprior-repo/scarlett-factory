@@ -1,6 +1,6 @@
 mod model;
 mod probes;
-mod store;
+pub(crate) mod store;
 
 #[cfg(test)]
 mod tests;
@@ -223,7 +223,7 @@ async fn guard(
     headers: &HeaderMap,
     query: Option<&str>,
 ) -> Result<Session, Response> {
-    if store::closed(&state.pool).await.map_err(store_error)? {
+    if store::closed(state).await.map_err(store_error)? {
         return Err(m::empty_not_found());
     }
     if !store::authorized(state, headers, query) {
@@ -626,7 +626,7 @@ async fn app_redirect(
     State(state): State<InstallState>,
     Query(query): Query<m::RedirectQuery>,
 ) -> Response {
-    match store::closed(&state.pool).await {
+    match store::closed(&state).await {
         Ok(true) => return m::empty_not_found(),
         Ok(false) => {}
         Err(error) => return store_error(error),

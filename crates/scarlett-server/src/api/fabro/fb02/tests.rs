@@ -679,6 +679,8 @@ async fn finish_creates_first_project_and_preserves_existing_environment_edits()
 #[tokio::test]
 async fn finish_does_not_seed_existing_projects_or_recreate_deleted_defaults() -> TestResult {
     let fixture = fixture().await?;
+    let (status, _, _) = request(&fixture.app, Method::GET, "/install/session", None, true).await?;
+    assert_eq!(status, StatusCode::OK);
     for (id, name) in [
         ("a1000000-0000-4000-8000-000000000001", "Existing one"),
         ("a1000000-0000-4000-8000-000000000002", "Existing two"),
@@ -863,6 +865,100 @@ async fn failed_environment_seed_rolls_back_project_and_install_completion() -> 
         .await?;
     let (status, _, _) = request(&fixture.app, Method::POST, "/install/finish", None, true).await?;
     assert_eq!(status, StatusCode::ACCEPTED);
+    Ok(())
+}
+
+#[tokio::test]
+async fn existing_project_without_session_row_never_reopens_install() -> TestResult {
+    let fixture = fixture().await?;
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ('a1000000-0000-4000-8000-000000000001', $1, $1, 'Existing', now(), now())",
+    )
+    .bind(ORG)
+    .execute(&fixture.pool)
+    .await?;
+    for (method, path) in [
+        (Method::GET, "/install/session"),
+        (Method::POST, "/install/finish"),
+        (Method::PUT, "/install/server"),
+    ] {
+        let (status, _, _) = request(&fixture.app, method, path, None, true).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
+    let sessions: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.scarlett_install_session WHERE org_id = $1 AND project_id = $2",
+    )
+    .bind(ORG)
+    .bind(PROJECT)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(sessions, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn existing_user_and_vault_credentials_without_session_row_never_reopen_install() -> TestResult
+{
+    for table in ["user_default_models", "scarlett_api_secrets"] {
+        let fixture = fixture().await?;
+        match table {
+            "user_default_models" => {
+                sqlx::query(
+                    "INSERT INTO user_default_models (id, org_id, user_id, model_id, updated_at) VALUES ('a1000000-0000-4000-8000-000000000001', $1, 'existing-user', 'model', now())",
+                )
+                .bind(ORG)
+                .execute(&fixture.pool)
+                .await?;
+            }
+            "scarlett_api_secrets" => {
+                sqlx::query(
+                    "INSERT INTO scarlett_api_secrets (org_id, project_id, name, secret_type, value_enc) VALUES ($1, $2, 'EXISTING_CREDENTIAL', 'token', 'encrypted')",
+                )
+                .bind(ORG)
+                .bind(PROJECT)
+                .execute(&fixture.pool)
+                .await?;
+            }
+            _ => return Err("unexpected credential table".into()),
+        }
+        let (status, _, _) =
+            request(&fixture.app, Method::GET, "/install/session", None, true).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{table}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn configured_credentials_close_install_routes_without_session_row() -> TestResult {
+    let fixture = fixture().await?;
+    let state = InstallState::for_test(
+        fixture.pool.clone(),
+        fixture.key.clone(),
+        rig_reqwest::reqwest::Client::new(),
+        TOKEN,
+    )
+    .with_install_allowed(false);
+    let app = router_with_state(state);
+    let (status, _, _) = request(&app, Method::GET, "/install/session", None, true).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let sessions: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.scarlett_install_session WHERE org_id = $1 AND project_id = $2",
+    )
+    .bind(ORG)
+    .bind(PROJECT)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(sessions, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn empty_database_without_session_row_still_allows_install() -> TestResult {
+    let fixture = fixture().await?;
+    let (status, _, body) =
+        request(&fixture.app, Method::GET, "/install/session", None, true).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["completed_steps"], json!([]));
     Ok(())
 }
 

@@ -28,6 +28,7 @@ pub(super) struct InstallState {
     pub config_key: Arc<str>,
     pub upstreams: Arc<Upstreams>,
     pub local_root: Arc<str>,
+    pub install_allowed: bool,
 }
 
 fn local_root() -> String {
@@ -99,7 +100,13 @@ impl InstallState {
             ),
             upstreams: Arc::new(Upstreams::from_environment()),
             local_root: Arc::from(local_root()),
+            install_allowed: crate::install_runtime::install_allowed(),
         }
+    }
+
+    pub fn with_install_allowed(mut self, allowed: bool) -> Self {
+        self.install_allowed = allowed;
+        self
     }
 
     pub fn with_local_root(mut self, root: &str) -> Self {
@@ -121,6 +128,7 @@ impl InstallState {
             config_key: Arc::from("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="),
             upstreams: Arc::new(Upstreams::from_environment()),
             local_root: Arc::from(local_root()),
+            install_allowed: true,
         }
     }
 
@@ -166,7 +174,38 @@ pub(super) fn generated_bootstrap_url() -> Option<String> {
     Some(format!("/install?token={}", generated_token()))
 }
 
-pub(super) async fn closed(pool: &PgPool) -> Result<bool, StoreError> {
+pub(crate) async fn existing_deployment(pool: &PgPool) -> Result<bool, StoreError> {
+    for table in [
+        "factory_projects",
+        "user_default_models",
+        "user_custom_providers",
+        "model_provider_credentials",
+        "source_control_installations",
+        "fabro_auth_sessions",
+        "scarlett_api_secrets",
+    ] {
+        let relation: Option<String> = sqlx::query_scalar("SELECT to_regclass($1)")
+            .bind(format!("public.{table}"))
+            .fetch_one(pool)
+            .await?;
+        if relation.is_none() {
+            continue;
+        }
+        let rows: bool =
+            sqlx::query_scalar(&format!("SELECT EXISTS (SELECT 1 FROM public.{table})"))
+                .fetch_one(pool)
+                .await?;
+        if rows {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub(super) async fn closed(state: &InstallState) -> Result<bool, StoreError> {
+    if !state.install_allowed {
+        return Ok(true);
+    }
     let finished: Option<bool> = sqlx::query_scalar(
         "SELECT finished_at IS NOT NULL FROM public.scarlett_install_session
          WHERE org_id = $1 AND project_id = $2 AND id = $3",
@@ -174,13 +213,16 @@ pub(super) async fn closed(pool: &PgPool) -> Result<bool, StoreError> {
     .bind(ORG)
     .bind(PROJECT)
     .bind(SESSION)
-    .fetch_optional(pool)
+    .fetch_optional(&state.pool)
     .await?;
-    Ok(finished.unwrap_or(false))
+    if finished.is_some() {
+        return Ok(finished.unwrap_or(false));
+    }
+    existing_deployment(&state.pool).await
 }
 
 #[derive(Debug, thiserror::Error)]
-pub(super) enum StoreError {
+pub(crate) enum StoreError {
     #[error("database error")]
     Database(#[from] sqlx::Error),
     #[error("secret encryption failed")]
