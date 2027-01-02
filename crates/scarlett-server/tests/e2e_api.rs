@@ -160,14 +160,25 @@ pub fn still_empty() -> Vec<String> {
 }
 
 #[test]
-fn list_writes_that_still_send_an_empty_body() {
-    let rest = still_empty();
-    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
-    let _ = std::fs::write(dir.join("writes-sending-empty-body.txt"), rest.join("\n"));
-    println!(
-        "{} write operations still send {{}}:\n{}",
-        rest.len(),
-        rest.join("\n")
+fn every_write_has_a_real_body_or_a_reason() {
+    let covered = flows::covered();
+    let exempt: BTreeSet<(String, String)> = flows::NO_BODY
+        .iter()
+        .map(|(method, path)| ((*method).to_owned(), normalize(path)))
+        .collect();
+    let open: Vec<String> = still_empty()
+        .into_iter()
+        .filter(|label| {
+            let (method, path) = label.split_once(' ').unwrap_or_default();
+            let key = (method.to_owned(), normalize(path));
+            !covered.contains(&key) && !exempt.contains(&key)
+        })
+        .collect();
+    assert!(
+        open.is_empty(),
+        "{} write operations still send {{}} with no flow and no reason:\n{}",
+        open.len(),
+        open.join("\n")
     );
 }
 

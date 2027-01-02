@@ -72,6 +72,20 @@ pub fn get(path: &str) -> Step {
 
 pub const NO_BODY: &[(&str, &str)] = &[];
 
+fn all_steps() -> Vec<Step> {
+    let mut all = boards::steps();
+    all.extend(fabro_config::steps());
+    all
+}
+
+pub fn covered() -> std::collections::BTreeSet<(String, String)> {
+    all_steps()
+        .iter()
+        .filter_map(|step| step.op.split_once(' '))
+        .map(|(method, path)| (method.to_owned(), crate::normalize(path)))
+        .collect()
+}
+
 fn fill(text: &str, vars: &HashMap<String, String>) -> String {
     vars.iter().fold(text.to_owned(), |text, (name, value)| {
         text.replace(&format!("{{{name}}}"), value)
@@ -150,8 +164,7 @@ async fn write_flows_return_real_bodies_and_read_back() -> anyhow::Result<()> {
     let mine = stack.project("flows-owner").await?;
     let member = Caller::project(mine);
     let mut vars = HashMap::new();
-    let mut failures = run(&stack, &member, &mut vars, boards::steps()).await;
-    failures.extend(run(&stack, &member, &mut vars, fabro_config::steps()).await);
+    let failures = run(&stack, &member, &mut vars, all_steps()).await;
     anyhow::ensure!(failures.is_empty(), "{}", failures.join("\n"));
     Ok(())
 }
