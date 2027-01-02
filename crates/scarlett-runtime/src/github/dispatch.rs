@@ -272,7 +272,10 @@ pub fn plan<'a>(
                         dedupe_key: format!(
                             "{delivery_id}:{}:{}",
                             subscription.session_id,
-                            subscription.thread_id.as_deref().unwrap_or("undefined")
+                            match subscription.thread_id.as_deref() {
+                                Some(thread_id) => thread_id,
+                                None => "undefined",
+                            }
                         ),
                         coalesce_key: format!(
                             "github:{}:pull-request:{}",
