@@ -444,12 +444,11 @@ fn sensitive_part_allowed(part: &str) -> bool {
     ) {
         return false;
     }
-    if lower == ".env"
-        || (lower.starts_with(".env.")
-            && !matches!(
-                lower.as_str(),
-                ".env.example" | ".env.sample" | ".env.template"
-            ))
+    if lower.starts_with(".env")
+        && !matches!(
+            lower.as_str(),
+            ".env.example" | ".env.sample" | ".env.template"
+        )
     {
         return false;
     }
@@ -465,11 +464,15 @@ fn sensitive_part_allowed(part: &str) -> bool {
     let stem = lower
         .split_once('.')
         .map_or(lower.as_str(), |(stem, _)| stem);
+    if stem
+        .split(['-', '_'])
+        .any(|part| matches!(part, "credential" | "credentials"))
+    {
+        return false;
+    }
     if matches!(
         stem,
-        "credential"
-            | "credentials"
-            | "secret"
+        "secret"
             | "secrets"
             | "authorized_keys"
             | "id_rsa"
@@ -480,7 +483,14 @@ fn sensitive_part_allowed(part: &str) -> bool {
             | "identity"
     ) || matches!(
         lower.as_str(),
-        ".netrc" | ".npmrc" | ".pypirc" | ".vault-token"
+        ".netrc" | ".npmrc" | ".pypirc" | ".vault-token" | ".git-credentials" | ".gitconfig"
+    ) || matches!(
+        lower
+            .strip_suffix(".yaml")
+            .or_else(|| lower.strip_suffix(".yml"))
+            .or_else(|| lower.strip_suffix(".json"))
+            .unwrap_or(&lower),
+        "kubeconfig" | ".kubeconfig"
     ) {
         return false;
     }
@@ -565,6 +575,20 @@ mod tests {
             (".env.example", true),
             (".env.sample", true),
             (".env.template", true),
+            (".envrc", false),
+            (".envrc.local", false),
+            ("config/.envrc.prod", false),
+            ("kubeconfig", false),
+            (".kube/config", false),
+            ("config/kubeconfig.yaml", false),
+            ("KUBECONFIG", false),
+            (".kubeconfig", false),
+            (".git-credentials", false),
+            (".gitconfig", false),
+            ("config/.git-credentials", false),
+            (".environment", true),
+            ("environment", true),
+            ("aws_credentials.json", true),
             (".aws/credentials", false),
             ("credentials", false),
             ("credentials.json", false),
@@ -608,7 +632,7 @@ mod tests {
             ("src/credentials_helper.rs", true),
             ("docs/secrets-management.md", true),
             ("src/secretary/notes.txt", true),
-            ("my-credentials.json", true),
+            ("my-credentials.json", false),
             ("notes.txt", true),
             ("src/keynote.rs", true),
             ("my.identity.rs", true),
