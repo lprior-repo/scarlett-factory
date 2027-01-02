@@ -18,7 +18,13 @@ const EVENTS_EXTENSION: &str = "io.modelcontextprotocol/events";
 type Params = Map<String, Value>;
 
 fn text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    headers.get(name).and_then(|value| value.to_str().ok())
+    match headers.get(name) {
+        Some(value) => match value.to_str() {
+            Ok(text) => Some(text),
+            Err(_) => None,
+        },
+        None => None,
+    }
 }
 
 fn modern_header(headers: &HeaderMap) -> Option<&str> {
@@ -27,8 +33,12 @@ fn modern_header(headers: &HeaderMap) -> Option<&str> {
     })
 }
 
+fn field<'a>(message: &'a Value, key: &str) -> Option<&'a Value> {
+    message.get("params")?.get(key)
+}
+
 fn claim(message: &Value) -> Option<&Value> {
-    message["params"]["_meta"].get(VERSION_KEY)
+    field(message, "_meta")?.get(VERSION_KEY)
 }
 
 pub(super) fn batch_is_modern(headers: &HeaderMap, items: &[Value]) -> bool {
@@ -73,61 +83,94 @@ fn name_source<'a>(method: &str, params: &'a Value) -> Option<&'a str> {
         "tasks/get" | "tasks/update" | "tasks/cancel" => "taskId",
         _ => return None,
     };
-    params[key].as_str()
+    params.get(key)?.as_str()
 }
 
 fn decoded(value: &str) -> Option<String> {
-    match value
+    let encoded = value
         .strip_prefix("=?base64?")
-        .and_then(|rest| rest.strip_suffix("?="))
-    {
-        Some(encoded) => String::from_utf8(BASE64_STANDARD.decode(encoded).ok()?).ok(),
+        .and_then(|rest| rest.strip_suffix("?="));
+    match encoded {
+        Some(encoded) => {
+            let bytes = match BASE64_STANDARD.decode(encoded) {
+                Ok(bytes) => bytes,
+                Err(_) => return None,
+            };
+            match String::from_utf8(bytes) {
+                Ok(text) => Some(text),
+                Err(_) => None,
+            }
+        }
         None => Some(value.to_owned()),
     }
 }
 
 fn classify(headers: &HeaderMap, message: &Value) -> Result<bool, RpcError> {
-    let method = message["method"].as_str().unwrap_or_default();
+    let method = match message.get("method").and_then(Value::as_str) {
+        Some(method) => method,
+        None => "",
+    };
     let claimed = claim(message);
     let header = text(headers, "mcp-protocol-version");
     if method == "initialize" && claimed.is_none() {
-        if let Some(version) = modern_header(headers) {
-            return Err(mismatch(format!(
-                "MCP-Protocol-Version header names {version}, which does not support initialize"
-            )));
-        }
-        if let Some(version) = message["params"]["protocolVersion"]
-            .as_str()
-            .filter(|version| *version >= REVISION)
-        {
-            return Err(unsupported(version));
-        }
-        return Ok(false);
+        return classify_initialize(headers, message);
     }
     let Some(claimed) = claimed else {
-        let Some(version) = modern_header(headers) else {
-            return Ok(false);
-        };
-        let missing = match message["params"].get("_meta").and_then(Value::as_object) {
-            None => vec!["_meta"],
-            Some(meta) => [VERSION_KEY, CAPABILITIES_KEY]
-                .into_iter()
-                .filter(|key| !meta.contains_key(*key))
-                .collect(),
-        };
-        return Err(RpcError::new(
-            -32602,
-            format!(
-                "Invalid params: the MCP-Protocol-Version header names protocol revision {version}, but the request is missing the required per-request envelope key(s): {}",
-                missing.join(", ")
-            ),
-        )
-        .data(json!({"envelope":{"missing":missing}})));
+        return classify_missing_claim(headers, message);
     };
+    classify_claimed(headers, message, method, claimed, header)
+}
+
+fn classify_initialize(headers: &HeaderMap, message: &Value) -> Result<bool, RpcError> {
+    if let Some(version) = modern_header(headers) {
+        return Err(mismatch(format!(
+            "MCP-Protocol-Version header names {version}, which does not support initialize"
+        )));
+    }
+    if let Some(version) = field(message, "protocolVersion")
+        .and_then(Value::as_str)
+        .filter(|version| *version >= REVISION)
+    {
+        return Err(unsupported(version));
+    }
+    Ok(false)
+}
+
+fn classify_missing_claim(headers: &HeaderMap, message: &Value) -> Result<bool, RpcError> {
+    let Some(version) = modern_header(headers) else {
+        return Ok(false);
+    };
+    let missing = match field(message, "_meta").and_then(Value::as_object) {
+        None => vec!["_meta"],
+        Some(meta) => [VERSION_KEY, CAPABILITIES_KEY]
+            .into_iter()
+            .filter(|key| !meta.contains_key(*key))
+            .collect(),
+    };
+    Err(RpcError::new(
+        -32602,
+        format!(
+            "Invalid params: the MCP-Protocol-Version header names protocol revision {version}, but the request is missing the required per-request envelope key(s): {}",
+            missing.join(", ")
+        ),
+    )
+    .data(json!({"envelope":{"missing":missing}})))
+}
+
+fn classify_claimed(
+    headers: &HeaderMap,
+    message: &Value,
+    method: &str,
+    claimed: &Value,
+    header: Option<&str>,
+) -> Result<bool, RpcError> {
     let claimed = claimed
         .as_str()
         .ok_or_else(|| envelope_problem(VERSION_KEY, "must be a string"))?;
-    if !message["params"]["_meta"][CAPABILITIES_KEY].is_object() {
+    if !field(message, "_meta")
+        .and_then(|meta| meta.get(CAPABILITIES_KEY))
+        .is_some_and(Value::is_object)
+    {
         return Err(envelope_problem(CAPABILITIES_KEY, "must be an object"));
     }
     if let Some(version) = header
@@ -154,7 +197,9 @@ fn classify(headers: &HeaderMap, message: &Value) -> Result<bool, RpcError> {
     if method_header.is_none() {
         return Err(mismatch("Missing required Mcp-Method header"));
     }
-    if let Some(name) = name_source(method, &message["params"]) {
+    if let Some(params) = message.get("params")
+        && let Some(name) = name_source(method, params)
+    {
         let Some(named) = text(headers, "mcp-name") else {
             return Err(mismatch("Missing required Mcp-Name header"));
         };
@@ -173,10 +218,11 @@ pub(super) async fn respond(
     context: &Context<'_>,
 ) -> Option<Response> {
     let id = message.get("id")?;
-    if message["jsonrpc"] != "2.0" || !(id.is_string() || id.is_number()) {
+    let jsonrpc = message.get("jsonrpc").and_then(Value::as_str);
+    if jsonrpc != Some("2.0") || !(id.is_string() || id.is_number()) {
         return None;
     }
-    let method = message["method"].as_str()?;
+    let method = message.get("method").and_then(Value::as_str)?;
     match classify(headers, message) {
         Ok(false) => return None,
         Ok(true) => {}
@@ -188,7 +234,7 @@ pub(super) async fn respond(
             ));
         }
     }
-    let params = message["params"].as_object()?;
+    let params = message.get("params")?.as_object()?;
     if method == "events/stream" {
         return Some(match stream(id, params, context).await {
             Ok(frames) => events::sse(headers, frames),
@@ -218,8 +264,10 @@ fn reply(headers: &HeaderMap, id: &Value, result: Result<Value, RpcError>) -> Re
 
 fn capabilities(context: &Context<'_>) -> Value {
     let mut extensions = json!({(EVENTS_EXTENSION):{}});
-    if context.catalogue.offers(tasks::SURFACE) {
-        extensions[TASKS_EXTENSION] = json!({});
+    if context.catalogue.offers(tasks::SURFACE)
+        && let Some(map) = extensions.as_object_mut()
+    {
+        map.insert(TASKS_EXTENSION.to_owned(), json!({}));
     }
     json!({
         "tools":{"listChanged":false},
@@ -229,7 +277,7 @@ fn capabilities(context: &Context<'_>) -> Value {
 }
 
 async fn dispatch(method: &str, params: &Params, context: &Context<'_>) -> Result<Value, RpcError> {
-    let (mut result, cacheable) = match method {
+    let (result, cacheable) = match method {
         "server/discover" => (
             json!({"supportedVersions":[REVISION],"capabilities":capabilities(context)}),
             true,
@@ -247,21 +295,36 @@ async fn dispatch(method: &str, params: &Params, context: &Context<'_>) -> Resul
         }
         _ => return Err(RpcError::new(-32601, "Method not found")),
     };
-    if result.get("resultType").is_none() {
-        result["resultType"] = json!("complete");
+    Ok(finish_result(result, cacheable))
+}
+
+fn finish_result(mut result: Value, cacheable: bool) -> Value {
+    let Some(map) = result.as_object_mut() else {
+        return result;
+    };
+    if !map.contains_key("resultType") {
+        map.insert("resultType".to_owned(), json!("complete"));
     }
     if cacheable {
-        result["ttlMs"] = json!(0);
-        result["cacheScope"] = json!("private");
+        map.insert("ttlMs".to_owned(), json!(0));
+        map.insert("cacheScope".to_owned(), json!("private"));
     }
-    result["_meta"] = json!({
-        "io.modelcontextprotocol/serverInfo":{"name":"Scarlett","version":VERSION}
-    });
-    Ok(result)
+    map.insert(
+        "_meta".to_owned(),
+        json!({
+            "io.modelcontextprotocol/serverInfo":{"name":"Scarlett","version":VERSION}
+        }),
+    );
+    result
 }
 
 async fn call(params: &Params, context: &Context<'_>) -> Result<Value, RpcError> {
-    let wants_task = params["_meta"][CAPABILITIES_KEY]["extensions"][TASKS_EXTENSION].is_object();
+    let wants_task = params
+        .get("_meta")
+        .and_then(|meta| meta.get(CAPABILITIES_KEY))
+        .and_then(|capabilities| capabilities.get("extensions"))
+        .and_then(|extensions| extensions.get(TASKS_EXTENSION))
+        .is_some_and(Value::is_object);
     let scope = context.optional_scope().await?;
     if wants_task
         && let Some(scope) = &scope
@@ -302,24 +365,46 @@ async fn task(method: &str, params: &Params, context: &Context<'_>) -> Result<Va
         .owned(task_id, principal)
         .await
         .map_err(|error| error.rpc())?;
+    let empty = json!({});
+    let responses = match responses {
+        Some(responses) => responses,
+        None => &empty,
+    };
     if method == "tasks/cancel" {
         tasks.cancel(&key).await
     } else {
-        tasks.answer(&key, responses.unwrap_or(&json!({}))).await
+        tasks.answer(&key, responses).await
     }
     .map_err(|error| error.rpc())?;
     Ok(json!({}))
 }
 
+fn decode_event_offset(cursor: &Value) -> Option<usize> {
+    let bytes = match cursor.as_str() {
+        Some(cursor) => match BASE64_URL_SAFE_NO_PAD.decode(cursor) {
+            Ok(bytes) => bytes,
+            Err(_) => return None,
+        },
+        None => return None,
+    };
+    let decoded = match serde_json::from_slice::<Value>(&bytes) {
+        Ok(decoded) => decoded,
+        Err(_) => return None,
+    };
+    let offset = decoded.get("o").and_then(Value::as_u64);
+    match offset {
+        Some(offset) => match usize::try_from(offset) {
+            Ok(offset) => Some(offset),
+            Err(_) => None,
+        },
+        None => None,
+    }
+}
+
 fn list_events(params: &Params) -> Result<Value, RpcError> {
     let offset = match params.get("cursor") {
         None | Some(Value::Null) => 0,
-        Some(cursor) => cursor
-            .as_str()
-            .and_then(|cursor| BASE64_URL_SAFE_NO_PAD.decode(cursor).ok())
-            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-            .and_then(|cursor| cursor["o"].as_u64())
-            .and_then(|offset| usize::try_from(offset).ok())
+        Some(cursor) => decode_event_offset(cursor)
             .ok_or_else(|| RpcError::new(-32602, "Invalid events/list cursor"))?,
     };
     let events = events::descriptors(false)
@@ -352,17 +437,22 @@ fn subscription(params: &Params) -> Result<Subscription<'_>, RpcError> {
     })
 }
 
+fn event_limit(limit: &Value) -> Result<usize, RpcError> {
+    let raw = limit.as_u64().filter(|limit| *limit > 0);
+    match raw {
+        Some(raw) => match usize::try_from(raw.min(events::MAX_EVENTS)) {
+            Ok(limit) => Ok(limit),
+            Err(_) => Err(RpcError::new(-32602, "Invalid params")),
+        },
+        None => Err(RpcError::new(-32602, "Invalid params")),
+    }
+}
+
 async fn poll(params: &Params, context: &Context<'_>) -> Result<Value, RpcError> {
     let subscription = subscription(params)?;
     let limit = match params.get("maxEvents") {
         None => None,
-        Some(limit) => Some(
-            limit
-                .as_u64()
-                .filter(|limit| *limit > 0)
-                .and_then(|limit| usize::try_from(limit.min(events::MAX_EVENTS)).ok())
-                .ok_or_else(|| RpcError::new(-32602, "Invalid params"))?,
-        ),
+        Some(limit) => Some(event_limit(limit)?),
     };
     let scope = context.scope().await?;
     events::poll(&context.server.events, &scope, &subscription, limit)

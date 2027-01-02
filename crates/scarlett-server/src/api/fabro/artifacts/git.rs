@@ -119,66 +119,23 @@ impl LocalCheckout {
             }
             Err(error) => return Err(error.into()),
         };
-        let paths = discover(
-            &root,
-            &[
-                "rev-parse",
-                "--path-format=absolute",
-                "--git-path",
-                "objects",
-                "--git-path",
-                "index",
-                "--git-path",
-                "shallow",
-                "--show-toplevel",
-            ],
-        )
-        .await?
-        .ok_or(CheckoutError::NotCheckout)?;
-        let mut paths = paths.lines().map(PathBuf::from);
-        let (Some(objects), Some(index), Some(shallow), Some(top), None) = (
-            paths.next(),
-            paths.next(),
-            paths.next(),
-            paths.next(),
-            paths.next(),
-        ) else {
-            return Err(CheckoutError::NotCheckout);
-        };
-        if top != root {
+        let paths = checkout_paths(&root).await?;
+        if paths.top != root {
             return Err(CheckoutError::NotCheckout);
         }
-        let objects = contained(&objects, &root, trusted).await?;
-        let index = match contained(&index, &root, trusted).await {
+        let objects = contained(&paths.objects, &root, trusted).await?;
+        let index = match contained(&paths.index, &root, trusted).await {
             Err(CheckoutError::Git(GitError::Io(error)))
                 if error.kind() == io::ErrorKind::NotFound =>
             {
-                index
+                paths.index
             }
             resolved => resolved?,
         };
         refuse_links(&objects).await?;
         refuse_links(&objects.join("pack")).await?;
         check_alternates(&objects, trusted).await?;
-        let head = discover(
-            &root,
-            &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
-        )
-        .await?;
-        let shadow = tokio::task::spawn_blocking(tempfile::tempdir)
-            .await
-            .map_err(io::Error::other)??;
-        let head = head.unwrap_or_else(|| "ref: refs/heads/unborn\n".to_owned());
-        tokio::fs::write(shadow.path().join("HEAD"), head).await?;
-        tokio::fs::create_dir(shadow.path().join("refs")).await?;
-        tokio::fs::write(
-            shadow.path().join("config"),
-            "[core]\n\trepositoryformatversion = 0\n\tbare = false\n",
-        )
-        .await?;
-        if let Some(shallow) = read_small(&shallow, MAX_SHALLOW_BYTES).await? {
-            tokio::fs::write(shadow.path().join("shallow"), shallow).await?;
-        }
+        let shadow = create_shadow(&root, &paths.shallow).await?;
         Ok(Self {
             root,
             shadow,
@@ -186,6 +143,70 @@ impl LocalCheckout {
             index,
         })
     }
+}
+
+struct DiscoveredPaths {
+    objects: PathBuf,
+    index: PathBuf,
+    shallow: PathBuf,
+    top: PathBuf,
+}
+
+async fn checkout_paths(root: &Path) -> Result<DiscoveredPaths, CheckoutError> {
+    let paths = discover(
+        root,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "objects",
+            "--git-path",
+            "index",
+            "--git-path",
+            "shallow",
+            "--show-toplevel",
+        ],
+    )
+    .await?
+    .ok_or(CheckoutError::NotCheckout)?;
+    let mut paths = paths.lines().map(PathBuf::from);
+    let (Some(objects), Some(index), Some(shallow), Some(top), None) = (
+        paths.next(),
+        paths.next(),
+        paths.next(),
+        paths.next(),
+        paths.next(),
+    ) else {
+        return Err(CheckoutError::NotCheckout);
+    };
+    Ok(DiscoveredPaths {
+        objects,
+        index,
+        shallow,
+        top,
+    })
+}
+
+async fn create_shadow(root: &Path, shallow: &Path) -> Result<TempDir, CheckoutError> {
+    let head = discover(root, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).await?;
+    let shadow = tokio::task::spawn_blocking(tempfile::tempdir)
+        .await
+        .map_err(io::Error::other)??;
+    let head = match head {
+        Some(head) => head,
+        None => "ref: refs/heads/unborn\n".to_owned(),
+    };
+    tokio::fs::write(shadow.path().join("HEAD"), head).await?;
+    tokio::fs::create_dir(shadow.path().join("refs")).await?;
+    tokio::fs::write(
+        shadow.path().join("config"),
+        "[core]\n\trepositoryformatversion = 0\n\tbare = false\n",
+    )
+    .await?;
+    if let Some(shallow) = read_small(shallow, MAX_SHALLOW_BYTES).await? {
+        tokio::fs::write(shadow.path().join("shallow"), shallow).await?;
+    }
+    Ok(shadow)
 }
 
 #[async_trait]
@@ -217,9 +238,13 @@ async fn discover(root: &Path, arguments: &[&str]) -> Result<Option<String>, Che
         process.env("GIT_CEILING_DIRECTORIES", parent);
     }
     let output = run(process, GitCommand::new(arguments, 64 * 1024)).await?;
-    Ok((output.success && !output.stdout_truncated)
-        .then(|| String::from_utf8(output.stdout).ok())
-        .flatten())
+    if !output.success || output.stdout_truncated {
+        return Ok(None);
+    }
+    match String::from_utf8(output.stdout) {
+        Ok(text) => Ok(Some(text)),
+        Err(_) => Ok(None),
+    }
 }
 
 async fn contained(
@@ -290,7 +315,10 @@ async fn run(mut process: Command, command: GitCommand) -> Result<GitOutput, Git
     let pipe = || io::Error::other("git pipe is missing");
     let mut stdin = child.stdin.take().ok_or_else(pipe)?;
     let mut stdout = child.stdout.take().ok_or_else(pipe)?;
-    let limit = u64::try_from(command.stdout_limit).unwrap_or(u64::MAX);
+    let limit = match u64::try_from(command.stdout_limit) {
+        Ok(limit) => limit,
+        Err(_) => u64::MAX,
+    };
     let exchange = async {
         let write = async {
             match stdin.write_all(&command.stdin).await {

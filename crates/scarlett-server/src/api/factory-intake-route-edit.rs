@@ -106,7 +106,11 @@ pub(super) async fn read_body(body: Body) -> Result<Value, Refusal> {
         message: None,
     })?;
     let text = String::from_utf8_lossy(&bytes);
-    serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text)).map_err(|_| {
+    let text = match text.strip_prefix('\u{feff}') {
+        Some(stripped) => stripped,
+        None => &text,
+    };
+    serde_json::from_str(text).map_err(|_| {
         Refusal::new(
             StatusCode::BAD_REQUEST,
             "invalid_request",
@@ -246,7 +250,10 @@ async fn check_target(
         return Ok(Err(Refusal::missing()));
     };
     let old_target = route.target();
-    let target = patch.target.unwrap_or(old_target);
+    let target = match patch.target {
+        Some(target) => target,
+        None => old_target,
+    };
     if target.join && !old_target.join {
         return Ok(Err(Refusal::join_retired()));
     }
@@ -349,7 +356,11 @@ async fn audit(
 }
 
 async fn delete(pool: &PgPool, project: &str, id: &str, request: Request) -> Response {
-    let revision = form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes())
+    let query = match request.uri().query() {
+        Some(query) => query,
+        None => "",
+    };
+    let revision = form_urlencoded::parse(query.as_bytes())
         .find_map(|(key, value)| (key == "expectedRevision").then_some(value));
     let headers = request.headers();
     let expected_revision = match parse_expected_revision(revision.as_deref()) {
@@ -468,11 +479,14 @@ async fn save(
             return Ok(Err(Refusal::limit()));
         }
     }
-    let when = Some(patch.when.unwrap_or_else(|| route.when()));
-    let event_problem = patch.on.as_ref().map_or_else(
-        || events_problem(route.events(), when),
-        |events| events_problem(events, when),
-    );
+    let when = match patch.when {
+        Some(when) => Some(when),
+        None => Some(route.when()),
+    };
+    let event_problem = match patch.on.as_ref() {
+        Some(events) => events_problem(events, when),
+        None => events_problem(route.events(), when),
+    };
     if let Some(message) = event_problem {
         return Ok(Err(Refusal::invalid(message)));
     }
@@ -523,7 +537,10 @@ async fn add(
     if input.target.join {
         return Ok(Err(Refusal::join_retired()));
     }
-    let events = input.on.as_deref().unwrap_or(DEFAULT_ROUTE_EVENTS);
+    let events = match input.on.as_deref() {
+        Some(events) => events,
+        None => DEFAULT_ROUTE_EVENTS,
+    };
     if let Err(refused) =
         validate_target(pool, project, input.target, events, input.moves_only).await?
     {
@@ -610,10 +627,18 @@ async fn place_added(
     routes: &[IntakeRoute],
     index: usize,
 ) -> Result<(), sqlx::Error> {
-    let position = routes[index].position();
-    let previous = index
-        .checked_sub(1)
-        .map_or(-1, |index| routes[index].position());
+    let route = match routes.get(index) {
+        Some(route) => route,
+        None => return Err(sqlx::Error::RowNotFound),
+    };
+    let position = route.position();
+    let previous = match index.checked_sub(1) {
+        Some(previous) => match routes.get(previous) {
+            Some(route) => route.position(),
+            None => return Err(sqlx::Error::RowNotFound),
+        },
+        None => -1,
+    };
     if i64::from(position) - i64::from(previous) > 1 {
         let result = sqlx::query(
             "UPDATE factory_intake_routes SET position = $4, revision = 2, \
@@ -634,7 +659,11 @@ async fn place_added(
     let mut moves = Moves::default();
     moves.add(id, 1, appended, position);
     let mut slot = position;
-    for route in &routes[index..] {
+    let remaining = match routes.get(index..) {
+        Some(remaining) => remaining,
+        None => return Err(sqlx::Error::RowNotFound),
+    };
+    for route in remaining {
         slot = next_position(slot)?;
         moves.add(route.id(), route.revision(), route.position(), slot);
     }
