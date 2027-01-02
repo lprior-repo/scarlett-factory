@@ -20,6 +20,7 @@ mod run_reads;
 mod safety;
 mod schedules;
 mod sockets;
+mod webfs;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
