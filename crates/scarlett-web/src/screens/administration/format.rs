@@ -110,12 +110,23 @@ pub fn format_duration_ms(ms: u64, fraction_digits: usize) -> String {
         return if ms % 1000 == 0 {
             format!("{}s", ms / 1000)
         } else {
-            format!("{seconds:.fraction_digits$}s")
+            let formatted = format!("{seconds:.fraction_digits$}s");
+            if formatted.starts_with("60") {
+                "1m".to_string()
+            } else {
+                formatted
+            }
         };
     }
+    // Round once at the displayed precision using quotient and remainder.
+    // Each quotient is at most u64::MAX / 1000, so adding one cannot overflow.
     if ms < 3_600_000 {
-        let minutes = ms / 60_000;
-        let seconds = ((ms % 60_000) as f64 / 1000.0).round() as u64;
+        let total_seconds = ms / 1000 + u64::from(ms % 1000 >= 500);
+        if total_seconds == 3600 {
+            return "1h".to_string();
+        }
+        let minutes = total_seconds / 60;
+        let seconds = total_seconds % 60;
         return if seconds > 0 {
             format!("{minutes}m {seconds}s")
         } else {
@@ -123,16 +134,21 @@ pub fn format_duration_ms(ms: u64, fraction_digits: usize) -> String {
         };
     }
     if ms < 86_400_000 {
-        let hours = ms / 3_600_000;
-        let minutes = ((ms % 3_600_000) as f64 / 60_000.0).round() as u64;
+        let total_minutes = ms / 60_000 + u64::from(ms % 60_000 >= 30_000);
+        if total_minutes == 1440 {
+            return "1d".to_string();
+        }
+        let hours = total_minutes / 60;
+        let minutes = total_minutes % 60;
         return if minutes > 0 {
             format!("{hours}h {minutes}m")
         } else {
             format!("{hours}h")
         };
     }
-    let days = ms / 86_400_000;
-    let hours = ((ms % 86_400_000) as f64 / 3_600_000.0).round() as u64;
+    let total_hours = ms / 3_600_000 + u64::from(ms % 3_600_000 >= 1_800_000);
+    let days = total_hours / 24;
+    let hours = total_hours % 24;
     if hours > 0 {
         format!("{days}d {hours}h")
     } else {
@@ -174,5 +190,76 @@ mod tests {
         assert_eq!(format_relative_time_ms(0, 15_000), "15s ago");
         assert_eq!(format_relative_time_ms(0, 240_000), "4m ago");
         assert_eq!(format_relative_time_ms(15_000, 0), "just now");
+    }
+}
+
+#[cfg(test)]
+mod duration_carry_regression {
+    use super::format_duration_ms;
+
+    #[test]
+    fn subminute_display_preserves_precision_and_carries_at_sixty() {
+        for (ms, digits, expected) in [
+            (0, 1, "0ms"),
+            (999, 1, "999ms"),
+            (1000, 1, "1s"),
+            (1500, 1, "1.5s"),
+            (1500, 0, "2s"),
+            (59_499, 0, "59s"),
+            (59_500, 0, "1m"),
+            (59_999, 0, "1m"),
+            (59_949, 1, "59.9s"),
+            (59_950, 1, "1m"),
+            (59_999, 1, "1m"),
+            (59_995, 2, "59.99s"),
+            (59_996, 2, "1m"),
+            (59_999, 3, "59.999s"),
+        ] {
+            assert_eq!(format_duration_ms(ms, digits), expected, "{ms}, {digits}");
+        }
+    }
+
+    #[test]
+    fn rounded_seconds_carry_into_minutes_and_hours() {
+        for (ms, expected) in [
+            (119_499, "1m 59s"),
+            (119_500, "2m"),
+            (119_999, "2m"),
+            (3_599_499, "59m 59s"),
+            (3_599_500, "1h"),
+            (3_599_999, "1h"),
+        ] {
+            assert_eq!(format_duration_ms(ms, 1), expected, "{ms}");
+        }
+    }
+
+    #[test]
+    fn rounded_minutes_and_hours_carry_across_day_boundaries() {
+        for (ms, expected) in [
+            (7_169_999, "1h 59m"),
+            (7_170_000, "2h"),
+            (7_199_000, "2h"),
+            (86_369_999, "23h 59m"),
+            (86_370_000, "1d"),
+            (86_399_999, "1d"),
+            (170_999_999, "1d 23h"),
+            (171_000_000, "2d"),
+        ] {
+            assert_eq!(format_duration_ms(ms, 1), expected, "{ms}");
+        }
+    }
+
+    #[test]
+    fn maximum_duration_preserves_exact_integer_carry() {
+        assert_eq!(format_duration_ms(u64::MAX, 1), "213503982334d 14h");
+        let exact_hour = u64::MAX - (u64::MAX % 3_600_000);
+        assert_eq!(
+            format_duration_ms(exact_hour - 1_800_000, 1),
+            "213503982334d 14h"
+        );
+        assert_eq!(
+            format_duration_ms(exact_hour - 1_800_001, 1),
+            "213503982334d 13h"
+        );
     }
 }
