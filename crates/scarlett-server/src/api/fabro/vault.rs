@@ -1,152 +1,36 @@
 #![forbid(unsafe_code)]
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
-use axum::{
-    Extension, Json, Router,
-    extract::DefaultBodyLimit,
-    http::{HeaderValue, Method, StatusCode},
-    middleware::{self, Next},
-    response::{IntoResponse, Response},
-    routing::get,
-};
-use axum::extract::State;
-use axum::body::Body;
-use axum::http::request::Parts;
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{Path, State};
+use axum::http::{StatusCode, header};
+use rig_reqwest::reqwest;
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Extension, Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use uuid::Uuid;
 
 use scarlett_runtime::api_vault::{
     SecretMetadata, SecretType, VaultError, VaultScope, VaultStore, Variable,
     validate_bootstrap_name, validate_oauth,
 };
 
-pub const BODY_LIMIT: usize = 4_718_592;
-pub const PROJECT_HEADER: &str = "x-scarlett-project";
-pub const REQUEST_ID_HEADER: &str = "x-request-id";
+use super::super::parity::error::ApiError;
+use super::super::parity::project::ProjectScope;
+use super::super::parity::request_id::RequestId;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RouteMethod {
-    Get,
-    Post,
-    Put,
-    Delete,
-}
-
-impl RouteMethod {
-    pub fn as_http(self) -> Method {
-        match self {
-            Self::Get => Method::GET,
-            Self::Post => Method::POST,
-            Self::Put => Method::PUT,
-            Self::Delete => Method::DELETE,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Operation {
-    pub operation_id: &'static str,
-    pub method: RouteMethod,
-    pub path: &'static str,
-    pub public: bool,
-    pub body_limit: usize,
-}
-
-pub const OPERATIONS: [Operation; 8] = [
-    Operation { operation_id: "listSecrets", method: RouteMethod::Get, path: "/api/v1/secrets", public: false, body_limit: BODY_LIMIT },
-    Operation { operation_id: "createSecret", method: RouteMethod::Post, path: "/api/v1/secrets", public: false, body_limit: BODY_LIMIT },
-    Operation { operation_id: "deleteSecretByName", method: RouteMethod::Delete, path: "/api/v1/secrets", public: false, body_limit: BODY_LIMIT },
-    Operation { operation_id: "listVariables", method: RouteMethod::Get, path: "/api/v1/variables", public: false, body_limit: BODY_LIMIT },
-    Operation { operation_id: "createVariable", method: RouteMethod::Post, path: "/api/v1/variables", public: false, body_limit: BODY_LIMIT },
-    Operation { operation_id: "getVariable", method: RouteMethod::Get, path: "/api/v1/variables/{name}", public: false, body_limit: BODY_LIMIT },
-    Operation { operation_id: "updateVariable", method: RouteMethod::Put, path: "/api/v1/variables/{name}", public: false, body_limit: BODY_LIMIT },
-    Operation { operation_id: "deleteVariable", method: RouteMethod::Delete, path: "/api/v1/variables/{name}", public: false, body_limit: BODY_LIMIT },
+const DAYTONA_BASE_URL: &str = "https://app.daytona.io/api";
+const DAYTONA_TIMEOUT: Duration = Duration::from_secs(15);
+const REQUIRED_PERMISSIONS: [&str; 4] = [
+    "write:snapshots",
+    "delete:snapshots",
+    "write:sandboxes",
+    "delete:sandboxes",
 ];
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct VaultPrincipal {
-    org_id: String,
-    user_id: String,
-    projects: Vec<String>,
-    default_project_id: Option<String>,
-}
-
-impl VaultPrincipal {
-    pub fn new(
-        org_id: impl Into<String>,
-        user_id: impl Into<String>,
-        projects: Vec<String>,
-        default_project_id: Option<String>,
-    ) -> Self {
-        Self {
-            org_id: org_id.into(),
-            user_id: user_id.into(),
-            projects,
-            default_project_id,
-        }
-    }
-
-    pub fn org_id(&self) -> &str {
-        &self.org_id
-    }
-
-    pub fn user_id(&self) -> &str {
-        &self.user_id
-    }
-
-    pub fn projects(&self) -> &[String] {
-        &self.projects
-    }
-
-    pub fn default_project_id(&self) -> Option<&str> {
-        self.default_project_id.as_deref()
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct RequestId(Uuid);
-
-impl RequestId {
-    pub fn from_uuid(uuid: Uuid) -> Self {
-        Self(uuid)
-    }
-
-    pub fn render(self) -> String {
-        self.0.to_string()
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct HttpError {
-    pub status: StatusCode,
-    pub detail: String,
-    pub code: Option<String>,
-}
-
-impl HttpError {
-    pub fn new(status: StatusCode, detail: impl Into<String>) -> Self {
-        Self {
-            status,
-            detail: detail.into(),
-            code: None,
-        }
-    }
-
-    pub fn with_code(
-        status: StatusCode,
-        detail: impl Into<String>,
-        code: impl Into<String>,
-    ) -> Self {
-        Self {
-            status,
-            detail: detail.into(),
-            code: Some(code.into()),
-        }
-    }
-}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DaytonaCheck {
@@ -157,28 +41,6 @@ pub enum DaytonaCheck {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DaytonaProbeError {
     pub message: String,
-}
-
-#[async_trait]
-pub trait PrincipalPort: Send + Sync {
-    async fn resolve(&self, parts: &Parts) -> Result<VaultPrincipal, HttpError>;
-}
-
-#[async_trait]
-pub trait ProjectPort: Send + Sync {
-    async fn resolve(
-        &self,
-        principal: &VaultPrincipal,
-        requested: Option<&str>,
-    ) -> Result<VaultScope, HttpError>;
-}
-
-pub trait ErrorPort: Send + Sync {
-    fn encode(&self, error: &HttpError, request_id: RequestId) -> Response;
-}
-
-pub trait RequestIdPort: Send + Sync {
-    fn generate(&self) -> RequestId;
 }
 
 #[async_trait]
@@ -282,70 +144,100 @@ impl VaultStorePort for VaultStore {
 #[derive(Clone)]
 pub struct VaultState {
     store: Arc<dyn VaultStorePort>,
-    principals: Arc<dyn PrincipalPort>,
-    projects: Arc<dyn ProjectPort>,
-    errors: Arc<dyn ErrorPort>,
-    request_ids: Arc<dyn RequestIdPort>,
     daytona: Arc<dyn DaytonaProbe>,
 }
 
 impl VaultState {
+    pub fn new(store: Arc<dyn VaultStorePort>, daytona: Arc<dyn DaytonaProbe>) -> Self {
+        Self { store, daytona }
+    }
+}
+
+#[derive(Clone)]
+pub struct HttpDaytonaProbe {
+    client: reqwest::Client,
+    base_url: String,
+    organization_id: Option<String>,
+}
+
+impl HttpDaytonaProbe {
     pub fn new(
-        store: Arc<dyn VaultStorePort>,
-        principals: Arc<dyn PrincipalPort>,
-        projects: Arc<dyn ProjectPort>,
-        errors: Arc<dyn ErrorPort>,
-        request_ids: Arc<dyn RequestIdPort>,
-        daytona: Arc<dyn DaytonaProbe>,
+        client: reqwest::Client,
+        base_url: impl Into<String>,
+        organization_id: Option<String>,
     ) -> Self {
         Self {
-            store,
-            principals,
-            projects,
-            errors,
-            request_ids,
-            daytona,
+            client,
+            base_url: base_url.into().trim_end_matches('/').to_owned(),
+            organization_id,
         }
     }
 
-    fn error(&self, error: HttpError, request_id: RequestId) -> Response {
-        self.errors.encode(&error, request_id)
+    pub fn from_environment() -> Result<Self, DaytonaProbeError> {
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(DAYTONA_TIMEOUT)
+            .build()
+            .map_err(|error| DaytonaProbeError {
+                message: error.to_string(),
+            })?;
+        let base_url = crate::launch_environment::var("DAYTONA_API_URL")
+            .unwrap_or_else(|| DAYTONA_BASE_URL.to_owned());
+        let organization_id = crate::launch_environment::var("DAYTONA_ORGANIZATION_ID");
+        Ok(Self::new(client, base_url, organization_id))
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct UuidRequestIds;
-
-impl RequestIdPort for UuidRequestIds {
-    fn generate(&self) -> RequestId {
-        RequestId::from_uuid(Uuid::new_v4())
-    }
+#[derive(Deserialize)]
+struct DaytonaKey {
+    #[serde(default)]
+    permissions: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct FabroErrorEncoder;
-
-impl ErrorPort for FabroErrorEncoder {
-    fn encode(&self, error: &HttpError, request_id: RequestId) -> Response {
-        let rendered = request_id.render();
-        let mut entry = json!({
-            "status": error.status.as_u16().to_string(),
-            "title": error.status.canonical_reason().unwrap_or("Unknown"),
-            "detail": error.detail,
-            "request_id": rendered,
-        });
-        if let Some(code) = &error.code {
-            entry["code"] = json!(code);
+#[async_trait]
+impl DaytonaProbe for HttpDaytonaProbe {
+    async fn check(&self, api_key: &str) -> Result<DaytonaCheck, DaytonaProbeError> {
+        let mut request = self
+            .client
+            .get(format!("{}/api-keys/current", self.base_url))
+            .bearer_auth(api_key);
+        if let Some(organization) = &self.organization_id {
+            request = request.header("X-Daytona-Organization-ID", organization);
         }
-        let body = json!({ "errors": [entry], "request_id": rendered });
-        (error.status, Json(body)).into_response()
+        let response = request.send().await.map_err(|error| DaytonaProbeError {
+            message: error.to_string(),
+        })?;
+        if matches!(response.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+            return Ok(DaytonaCheck::Invalid(
+                "Daytona API key was rejected. Regenerate the key with all snapshot and sandbox scopes."
+                    .to_owned(),
+            ));
+        }
+        if !response.status().is_success() {
+            return Err(DaytonaProbeError {
+                message: format!("Daytona returned {}", response.status()),
+            });
+        }
+        let key = response
+            .json::<DaytonaKey>()
+            .await
+            .map_err(|error| DaytonaProbeError {
+                message: error.to_string(),
+            })?;
+        let missing = REQUIRED_PERMISSIONS
+            .iter()
+            .filter(|required| !key.permissions.iter().any(|actual| actual == *required))
+            .copied()
+            .collect::<Vec<_>>();
+        if missing.is_empty() {
+            Ok(DaytonaCheck::Valid)
+        } else {
+            Ok(DaytonaCheck::Invalid(format!(
+                "Daytona API key is missing required scopes: {}. Regenerate the key with all snapshot and sandbox scopes.",
+                missing.join(", ")
+            )))
+        }
     }
-}
-
-#[derive(Clone, Debug)]
-struct RequestContext {
-    scope: VaultScope,
-    request_id: RequestId,
 }
 
 #[derive(Deserialize)]
@@ -383,7 +275,10 @@ enum Resource {
 
 pub fn router(state: VaultState) -> Router {
     Router::new()
-        .route("/api/v1/secrets", get(list_secrets).post(create_secret).delete(delete_secret))
+        .route(
+            "/api/v1/secrets",
+            get(list_secrets).post(create_secret).delete(delete_secret),
+        )
         .route(
             "/api/v1/variables",
             get(list_variables).post(create_variable),
@@ -392,164 +287,132 @@ pub fn router(state: VaultState) -> Router {
             "/api/v1/variables/{name}",
             get(get_variable).put(update_variable).delete(delete_variable),
         )
-        .route_layer(middleware::from_fn_with_state(state.clone(), authenticate))
-        .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .with_state(state)
 }
 
-pub fn register_routes(router: Router, state: VaultState) -> Router {
-    router.merge(router_for_state(state))
-}
-
-fn router_for_state(state: VaultState) -> Router {
-    router(state)
-}
-
-async fn authenticate(
-    State(state): State<VaultState>,
-    request: axum::http::Request<Body>,
-    next: Next,
-) -> Response {
-    let request_id = state.request_ids.generate();
-    let (mut parts, body) = request.into_parts();
-    let result = resolve_scope(&state, &parts).await;
-    let scope = match result {
-        Ok(scope) => scope,
-        Err(error) => return with_request_id(state.error(error, request_id), request_id),
-    };
-    parts.extensions.insert(RequestContext { scope, request_id });
-    let response = next.run(axum::http::Request::from_parts(parts, body)).await;
-    with_request_id(response, request_id)
-}
-
-async fn resolve_scope(state: &VaultState, parts: &Parts) -> Result<VaultScope, HttpError> {
-    let principal = state.principals.resolve(parts).await?;
-    let requested = match parts.headers.get(PROJECT_HEADER) {
-        Some(value) => value
-            .to_str()
-            .map_err(|_| HttpError::new(StatusCode::BAD_REQUEST, "Invalid project header"))?,
-        None => {
-            return Err(HttpError::with_code(
-                StatusCode::BAD_REQUEST,
-                "Select a project with X-Scarlett-Project.",
-                "project_required",
-            ));
-        }
-    };
-    state.projects.resolve(&principal, Some(requested)).await
-}
-
-fn with_request_id(mut response: Response, request_id: RequestId) -> Response {
-    if let Ok(value) = HeaderValue::from_str(&request_id.render()) {
-        response.headers_mut().insert(REQUEST_ID_HEADER, value);
+pub fn production(storage: &super::super::ProjectReads) -> Router {
+    match configured(storage) {
+        Ok(router) => router,
+        Err(_) => Router::new().fallback(|| async {
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Secret and variable storage is unavailable",
+            )
+            .encode_fabro(None)
+        }),
     }
-    response
 }
 
-fn body_error(error: axum::extract::rejection::JsonRejection) -> HttpError {
+fn configured(storage: &super::super::ProjectReads) -> Result<Router, VaultError> {
+    let raw = crate::launch_environment::var("FACTORY_CREDENTIAL_ENCRYPTION_KEY")
+        .ok_or(VaultError::Corrupt("encryption key is not configured"))?;
+    let store = VaultStore::from_config_key(storage.pool.clone(), &raw)?;
+    let daytona = HttpDaytonaProbe::from_environment()
+        .map_err(|_| VaultError::Corrupt("Daytona credential probe could not be configured"))?;
+    Ok(router(VaultState::new(Arc::new(store), Arc::new(daytona))))
+}
+
+fn vault_scope(scope: &ProjectScope) -> Result<VaultScope, ApiError> {
+    VaultScope::new(scope.org_id(), scope.project_id().to_string())
+        .map_err(|_| ApiError::bad_request("Invalid project scope"))
+}
+
+fn body_error(error: JsonRejection) -> ApiError {
     let status = if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
         StatusCode::PAYLOAD_TOO_LARGE
     } else {
         StatusCode::BAD_REQUEST
     };
-    HttpError::new(status, "Invalid request body")
+    ApiError::new(status, "Invalid request body")
 }
 
-fn store_error(error: VaultError, resource: Resource) -> HttpError {
+fn store_error(error: VaultError, resource: Resource) -> ApiError {
     match error {
-        VaultError::InvalidSecretName => {
-            HttpError::new(StatusCode::BAD_REQUEST, "invalid secret name")
+        VaultError::InvalidSecretName => ApiError::bad_request("invalid secret name"),
+        VaultError::InvalidVariableName => ApiError::bad_request("invalid variable name"),
+        VaultError::BootstrapSecret(name) => ApiError::bad_request(format!(
+            "{name} is a bootstrap secret; configure it with process env or server.env"
+        )),
+        VaultError::SecretNotFound(name) => {
+            ApiError::not_found(format!("secret not found: {name}"))
         }
-        VaultError::InvalidVariableName => {
-            HttpError::new(StatusCode::BAD_REQUEST, "invalid variable name")
+        VaultError::VariableNotFound(name) => {
+            ApiError::not_found(format!("variable not found: {name}"))
         }
-        VaultError::BootstrapSecret(name) => HttpError::new(
-            StatusCode::BAD_REQUEST,
-            format!("{name} is a bootstrap secret; configure it with process env or server.env"),
-        ),
-        VaultError::SecretNotFound(name) => HttpError::new(
-            StatusCode::NOT_FOUND,
-            format!("secret not found: {name}"),
-        ),
-        VaultError::VariableNotFound(name) => HttpError::new(
-            StatusCode::NOT_FOUND,
-            format!("variable not found: {name}"),
-        ),
-        VaultError::Nul(field) => HttpError::new(
-            StatusCode::BAD_REQUEST,
-            format!("{field} contains a NUL character"),
-        ),
-        VaultError::InvalidOauth => {
-            HttpError::new(StatusCode::BAD_REQUEST, "invalid oauth credential JSON")
+        VaultError::Nul(field) => {
+            ApiError::bad_request(format!("{field} contains a NUL character"))
         }
+        VaultError::InvalidOauth => ApiError::bad_request("invalid oauth credential JSON"),
         VaultError::InvalidScope(field) => {
-            HttpError::new(StatusCode::BAD_REQUEST, format!("invalid {field}"))
+            ApiError::bad_request(format!("invalid {field}"))
         }
-        VaultError::Corrupt(_)
-        | VaultError::Encryption
-        | VaultError::Database(_) => {
+        VaultError::Corrupt(_) | VaultError::Encryption | VaultError::Database(_) => {
             let detail = match resource {
                 Resource::Secrets => "secret store operation failed",
                 Resource::Variables => "database error",
             };
-            HttpError::new(StatusCode::INTERNAL_SERVER_ERROR, detail)
+            ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, detail)
         }
     }
 }
 
-fn respond<T: Serialize>(
-    state: &VaultState,
-    context: &RequestContext,
-    result: Result<T, HttpError>,
-) -> Response {
+fn error_response(error: ApiError, request_id: RequestId) -> Response {
+    error.encode_fabro(Some(request_id))
+}
+
+fn respond<T: Serialize>(request_id: RequestId, result: Result<T, ApiError>) -> Response {
     match result {
         Ok(value) => (StatusCode::OK, Json(value)).into_response(),
-        Err(error) => state.error(error, context.request_id),
+        Err(error) => error_response(error, request_id),
     }
 }
 
-fn respond_empty(
-    state: &VaultState,
-    context: &RequestContext,
-    result: Result<(), HttpError>,
-) -> Response {
+fn respond_empty(request_id: RequestId, result: Result<(), ApiError>) -> Response {
     match result {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(error) => state.error(error, context.request_id),
+        Err(error) => error_response(error, request_id),
     }
 }
 
 async fn list_secrets(
     State(state): State<VaultState>,
-    Extension(context): Extension<RequestContext>,
+    Extension(scope): Extension<ProjectScope>,
+    Extension(request_id): Extension<RequestId>,
 ) -> Response {
-    let result = state
-        .store
-        .list_secrets(&context.scope)
-        .await
-        .map(|data| json!({ "data": data }))
-        .map_err(|error| store_error(error, Resource::Secrets));
-    respond(&state, &context, result)
+    let result = match vault_scope(&scope) {
+        Ok(scope) => state
+            .store
+            .list_secrets(&scope)
+            .await
+            .map(|data| json!({ "data": data }))
+            .map_err(|error| store_error(error, Resource::Secrets)),
+        Err(error) => Err(error),
+    };
+    respond(request_id, result)
 }
 
 async fn create_secret(
     State(state): State<VaultState>,
-    Extension(context): Extension<RequestContext>,
-    body: Result<Json<CreateSecretRequest>, axum::extract::rejection::JsonRejection>,
+    Extension(scope): Extension<ProjectScope>,
+    Extension(request_id): Extension<RequestId>,
+    body: Result<Json<CreateSecretRequest>, JsonRejection>,
 ) -> Response {
     let Json(input) = match body {
         Ok(body) => body,
-        Err(error) => return state.error(body_error(error), context.request_id),
+        Err(error) => return error_response(body_error(error), request_id),
     };
-    let result = create_secret_value(&state, &context.scope, input).await;
-    respond(&state, &context, result)
+    let result = match vault_scope(&scope) {
+        Ok(scope) => create_secret_value(&state, &scope, input).await,
+        Err(error) => Err(error),
+    };
+    respond(request_id, result)
 }
 
 async fn create_secret_value(
     state: &VaultState,
     scope: &VaultScope,
     input: CreateSecretRequest,
-) -> Result<SecretMetadata, HttpError> {
+) -> Result<SecretMetadata, ApiError> {
     validate_bootstrap_name(&input.name).map_err(|error| store_error(error, Resource::Secrets))?;
     if input.secret_type == SecretType::Oauth {
         validate_oauth(&input.value).map_err(|error| store_error(error, Resource::Secrets))?;
@@ -558,10 +421,10 @@ async fn create_secret_value(
         match state.daytona.check(&input.value).await {
             Ok(DaytonaCheck::Valid) => {}
             Ok(DaytonaCheck::Invalid(message)) => {
-                return Err(HttpError::new(StatusCode::UNPROCESSABLE_ENTITY, message));
+                return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message));
             }
             Err(_) => {
-                return Err(HttpError::new(
+                return Err(ApiError::new(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     "daytona credential validation failed",
                 ));
@@ -583,109 +446,155 @@ async fn create_secret_value(
 
 async fn delete_secret(
     State(state): State<VaultState>,
-    Extension(context): Extension<RequestContext>,
-    body: Result<Json<DeleteSecretRequest>, axum::extract::rejection::JsonRejection>,
+    Extension(scope): Extension<ProjectScope>,
+    Extension(request_id): Extension<RequestId>,
+    body: Result<Json<DeleteSecretRequest>, JsonRejection>,
 ) -> Response {
     let Json(input) = match body {
         Ok(body) => body,
-        Err(error) => return state.error(body_error(error), context.request_id),
+        Err(error) => return error_response(body_error(error), request_id),
     };
-    let result = state
-        .store
-        .remove_secret(&context.scope, &input.name)
-        .await
-        .map_err(|error| store_error(error, Resource::Secrets));
-    respond_empty(&state, &context, result)
+    let result = match vault_scope(&scope) {
+        Ok(scope) => state
+            .store
+            .remove_secret(&scope, &input.name)
+            .await
+            .map_err(|error| store_error(error, Resource::Secrets)),
+        Err(error) => Err(error),
+    };
+    respond_empty(request_id, result)
 }
 
 async fn list_variables(
     State(state): State<VaultState>,
-    Extension(context): Extension<RequestContext>,
+    Extension(scope): Extension<ProjectScope>,
+    Extension(request_id): Extension<RequestId>,
 ) -> Response {
-    let result = state
-        .store
-        .list_variables(&context.scope)
-        .await
-        .map(|data| json!({ "data": data }))
-        .map_err(|error| store_error(error, Resource::Variables));
-    respond(&state, &context, result)
+    let result = match vault_scope(&scope) {
+        Ok(scope) => state
+            .store
+            .list_variables(&scope)
+            .await
+            .map(|data| json!({ "data": data }))
+            .map_err(|error| store_error(error, Resource::Variables)),
+        Err(error) => Err(error),
+    };
+    respond(request_id, result)
 }
 
 async fn create_variable(
     State(state): State<VaultState>,
-    Extension(context): Extension<RequestContext>,
-    body: Result<Json<CreateVariableRequest>, axum::extract::rejection::JsonRejection>,
+    Extension(scope): Extension<ProjectScope>,
+    Extension(request_id): Extension<RequestId>,
+    body: Result<Json<CreateVariableRequest>, JsonRejection>,
 ) -> Response {
     let Json(input) = match body {
         Ok(body) => body,
-        Err(error) => return state.error(body_error(error), context.request_id),
+        Err(error) => return error_response(body_error(error), request_id),
     };
-    let result = state
-        .store
-        .set_variable(
-            &context.scope,
-            &input.name,
-            &input.value,
-            input.description.as_deref(),
-        )
-        .await
-        .map_err(|error| store_error(error, Resource::Variables));
-    respond(&state, &context, result)
+    let result = match vault_scope(&scope) {
+        Ok(scope) => state
+            .store
+            .set_variable(
+                &scope,
+                &input.name,
+                &input.value,
+                input.description.as_deref(),
+            )
+            .await
+            .map_err(|error| store_error(error, Resource::Variables)),
+        Err(error) => Err(error),
+    };
+    respond(request_id, result)
 }
 
 async fn get_variable(
     State(state): State<VaultState>,
-    Extension(context): Extension<RequestContext>,
-    axum::extract::Path(name): axum::extract::Path<String>,
+    Extension(scope): Extension<ProjectScope>,
+    Path(name): Path<String>,
+    Extension(request_id): Extension<RequestId>,
 ) -> Response {
-    let result = state
-        .store
-        .get_variable(&context.scope, &name)
-        .await
-        .map_err(|error| store_error(error, Resource::Variables))
-        .and_then(|variable| {
-            variable.ok_or_else(|| {
-                HttpError::new(
-                    StatusCode::NOT_FOUND,
-                    format!("variable not found: {name}"),
-                )
-            })
-        });
-    respond(&state, &context, result)
+    let result = match vault_scope(&scope) {
+        Ok(scope) => state
+            .store
+            .get_variable(&scope, &name)
+            .await
+            .map_err(|error| store_error(error, Resource::Variables))
+            .and_then(|variable| {
+                variable.ok_or_else(|| {
+                    ApiError::not_found(format!("variable not found: {name}"))
+                })
+            }),
+        Err(error) => Err(error),
+    };
+    respond(request_id, result)
 }
 
 async fn update_variable(
     State(state): State<VaultState>,
-    Extension(context): Extension<RequestContext>,
-    axum::extract::Path(name): axum::extract::Path<String>,
-    body: Result<Json<UpdateVariableRequest>, axum::extract::rejection::JsonRejection>,
+    Extension(scope): Extension<ProjectScope>,
+    Path(name): Path<String>,
+    Extension(request_id): Extension<RequestId>,
+    body: Result<Json<UpdateVariableRequest>, JsonRejection>,
 ) -> Response {
     let Json(input) = match body {
         Ok(body) => body,
-        Err(error) => return state.error(body_error(error), context.request_id),
+        Err(error) => return error_response(body_error(error), request_id),
     };
-    let result = state
-        .store
-        .update_variable(
-            &context.scope,
-            &name,
-            &input.value,
-            input.description.as_deref(),
-        )
-        .await
-        .map_err(|error| store_error(error, Resource::Variables));
-    respond(&state, &context, result)
+    let result = match vault_scope(&scope) {
+        Ok(scope) => state
+            .store
+            .update_variable(
+                &scope,
+                &name,
+                &input.value,
+                input.description.as_deref(),
+            )
+            .await
+            .map_err(|error| store_error(error, Resource::Variables)),
+        Err(error) => Err(error),
+    };
+    respond(request_id, result)
 }
 
 async fn delete_variable(
     State(state): State<VaultState>,
-    Extension(context): Extension<RequestContext>,
-    axum::extract::Path(name): axum::extract::Path<String>,
+    Extension(scope): Extension<ProjectScope>,
+    Path(name): Path<String>,
+    Extension(request_id): Extension<RequestId>,
 ) -> Response {
-    let result = state
-        .store
-        .remove_variable(&context.scope, &name)
-        .await
-        .map_err(|error| store_error(error, Resource::Variables));
-    respond_empty(&state, &context, result)
+    let result = match vault_scope(&scope) {
+        Ok(scope) => state
+            .store
+            .remove_variable(&scope, &name)
+            .await
+            .map_err(|error| store_error(error, Resource::Variables)),
+        Err(error) => Err(error),
+    };
+    respond_empty(request_id, result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn daytona_probe_rejects_invalid_base_urls_without_a_request() {
+        let probe = HttpDaytonaProbe::new(reqwest::Client::new(), "not a url", None);
+        let result = futures_executor::block_on(probe.check("secret"));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn request_id_errors_keep_the_fabro_shape() {
+        let response = error_response(ApiError::bad_request("bad"), RequestId::new());
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok()),
+            Some("application/json")
+        );
+    }
 }

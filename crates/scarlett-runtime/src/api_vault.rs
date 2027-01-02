@@ -7,12 +7,14 @@ use ring::{
     rand::{SecureRandom, SystemRandom},
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 use sqlx::{PgPool, Postgres, Row, Transaction};
 
 const NONCE_BYTES: usize = 12;
 const MAX_SCOPE_BYTES: usize = 256;
 const TAG_BYTES: usize = 16;
 const ENVELOPE_VERSION: u8 = 1;
+const SCHEMA_LOCK_TIMEOUT: &str = "30s";
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -216,9 +218,22 @@ impl VaultStore {
         Self::new(pool, key_bytes)
     }
 
+    pub fn from_config_key(pool: PgPool, raw: &str) -> Result<Self, VaultError> {
+        let digest = Sha256::digest(format!("scarlett-api-vault\0{raw}").as_bytes());
+        let key_bytes: [u8; 32] = digest
+            .as_slice()
+            .try_into()
+            .map_err(|_| VaultError::Corrupt("vault key derivation produced a short digest"))?;
+        Self::new(pool, key_bytes)
+    }
+
     pub async fn ensure_schema_in(
         transaction: &mut Transaction<'_, Postgres>,
     ) -> Result<(), sqlx::Error> {
+        sqlx::query("SELECT set_config('lock_timeout', $1, true)")
+            .bind(SCHEMA_LOCK_TIMEOUT)
+            .execute(&mut **transaction)
+            .await?;
         sqlx::query("SELECT pg_advisory_xact_lock(541732901)")
             .execute(&mut **transaction)
             .await?;
