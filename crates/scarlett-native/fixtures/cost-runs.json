@@ -12,10 +12,7 @@
       "startedAt": "2026-01-01T01:00:00Z",
       "endedAt": "2026-01-01T01:05:00Z",
       "models": [
-        {
-          "provider": "example-provider",
-          "model": "example-model"
-        }
+        "example-model"
       ],
       "spend": {
         "microUsd": "1250"
