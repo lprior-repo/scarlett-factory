@@ -9,6 +9,18 @@ type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
 
 const OWNER: &str = "lifecycle-owner";
 const AGENT: &str = "code-agent";
+const PROJECT: uuid::Uuid = uuid::Uuid::nil();
+
+fn tenant() -> scarlett_runtime::pg::memory_api::MemoryScope {
+    scarlett_runtime::pg::memory_api::MemoryScope::new("local", PROJECT)
+}
+
+fn other_tenant() -> scarlett_runtime::pg::memory_api::MemoryScope {
+    scarlett_runtime::pg::memory_api::MemoryScope::new(
+        "local",
+        uuid::Uuid::from_u128(0x0000_0000_0000_0000_0000_0000_0000_0002),
+    )
+}
 
 async fn fixture() -> TestResult<(ReplayDb, PgPool)> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
@@ -57,11 +69,23 @@ async fn create_schema(pool: &PgPool, snapshot_type: &str) -> TestResult {
 }
 
 async fn seed_run(pool: &PgPool, snapshot_type: &str, run_id: &str, state: &str) -> TestResult {
+    seed_run_for(pool, snapshot_type, run_id, state, &tenant()).await
+}
+
+async fn seed_run_for(
+    pool: &PgPool,
+    snapshot_type: &str,
+    run_id: &str,
+    state: &str,
+    tenant: &scarlett_runtime::pg::memory_api::MemoryScope,
+) -> TestResult {
     let snapshot = json!({
         "agentId": AGENT,
         "owner": OWNER,
         "status": state,
-        "count": i32::from(state == "running")
+        "count": i32::from(state == "running"),
+        "orgId": tenant.org_id(),
+        "projectId": tenant.project_id().to_string()
     });
     if snapshot_type == "text" {
         sqlx::query(
@@ -120,6 +144,7 @@ async fn replay_accepts_negative_and_fractional_event_indices() -> TestResult {
     ] {
         let mut cursor = Cursor {
             pool: pool.clone(),
+            tenant: tenant(),
             run_id: "offsets".to_owned(),
             owner: OWNER.to_owned(),
             agent_id: AGENT.to_owned(),
@@ -254,6 +279,7 @@ async fn overflow_persists_prefix_and_replay_reports_failure() -> TestResult {
         "overflow",
         OWNER,
         None,
+        &tenant(),
         &Default::default(),
     )
     .await
@@ -262,7 +288,10 @@ async fn overflow_persists_prefix_and_replay_reports_failure() -> TestResult {
     assert!(journal.append(&mut chunk, "running").await.is_err());
     assert!(chunk.contains("first"));
     assert!(!chunk.contains("second"));
-    assert_eq!(status(&pool, AGENT, "overflow", OWNER).await?, Some(false));
+    assert_eq!(
+        status(&pool, AGENT, "overflow", OWNER, &tenant()).await?,
+        Some(false)
+    );
     let (count, truncated): (i32, bool) = sqlx::query_as(
         "SELECT (snapshot->>'count')::int, snapshot->>'replayTruncated'='true' FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2",
     )
@@ -274,6 +303,7 @@ async fn overflow_persists_prefix_and_replay_reports_failure() -> TestResult {
     assert!(truncated);
     let mut cursor = Cursor {
         pool: pool.clone(),
+        tenant: tenant(),
         run_id: "overflow".to_owned(),
         owner: OWNER.to_owned(),
         agent_id: AGENT.to_owned(),
@@ -305,19 +335,33 @@ async fn status_and_replay_support_text_and_jsonb_snapshots() -> TestResult {
         seed_run(&pool, snapshot_type, "finished", "finished").await?;
         seed_event(&pool, "finished").await?;
 
-        assert_eq!(status(&pool, AGENT, "running", OWNER).await?, Some(true));
-        assert_eq!(status(&pool, AGENT, "finished", OWNER).await?, Some(false));
-        assert_eq!(status(&pool, AGENT, "missing", OWNER).await?, None);
         assert_eq!(
-            status(&pool, "another-agent", "running", OWNER).await?,
+            status(&pool, AGENT, "running", OWNER, &tenant()).await?,
+            Some(true)
+        );
+        assert_eq!(
+            status(&pool, AGENT, "finished", OWNER, &tenant()).await?,
+            Some(false)
+        );
+        assert_eq!(
+            status(&pool, AGENT, "missing", OWNER, &tenant()).await?,
             None
         );
         assert_eq!(
-            status(&pool, AGENT, "running", "another-owner").await?,
+            status(&pool, "another-agent", "running", OWNER, &tenant()).await?,
+            None
+        );
+        assert_eq!(
+            status(&pool, AGENT, "running", "another-owner", &tenant()).await?,
+            None
+        );
+        assert_eq!(
+            status(&pool, AGENT, "running", OWNER, &other_tenant()).await?,
             None
         );
         let mut foreign_owner = Cursor {
             pool: pool.clone(),
+            tenant: tenant(),
             run_id: "running".to_owned(),
             owner: "another-owner".to_owned(),
             agent_id: AGENT.to_owned(),
@@ -333,6 +377,7 @@ async fn status_and_replay_support_text_and_jsonb_snapshots() -> TestResult {
         ));
         let mut foreign_agent = Cursor {
             pool: pool.clone(),
+            tenant: tenant(),
             run_id: "running".to_owned(),
             owner: OWNER.to_owned(),
             agent_id: "another-agent".to_owned(),
@@ -349,6 +394,7 @@ async fn status_and_replay_support_text_and_jsonb_snapshots() -> TestResult {
 
         let mut running = Cursor {
             pool: pool.clone(),
+            tenant: tenant(),
             run_id: "running".to_owned(),
             owner: OWNER.to_owned(),
             agent_id: AGENT.to_owned(),
@@ -365,6 +411,7 @@ async fn status_and_replay_support_text_and_jsonb_snapshots() -> TestResult {
 
         let mut finished = Cursor {
             pool: pool.clone(),
+            tenant: tenant(),
             run_id: "finished".to_owned(),
             owner: OWNER.to_owned(),
             agent_id: AGENT.to_owned(),
@@ -380,5 +427,101 @@ async fn status_and_replay_support_text_and_jsonb_snapshots() -> TestResult {
         );
         assert_eq!(finished.next().await?, None);
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn foreign_run_ids_conflict_on_create_and_answer_not_found_on_access() -> TestResult {
+    let (_db, pool) = fixture().await?;
+    create_schema(&pool, "jsonb").await?;
+    seed_run(&pool, "jsonb", "shared-id", "suspended").await?;
+    seed_event(&pool, "shared-id").await?;
+
+    let created = Journal::open(
+        false,
+        &pool,
+        AGENT,
+        "shared-id",
+        OWNER,
+        None,
+        &other_tenant(),
+        &Default::default(),
+    )
+    .await;
+    let response = created
+        .err()
+        .ok_or("foreign create unexpectedly succeeded")?;
+    assert_eq!(response.status(), axum::http::StatusCode::CONFLICT);
+    let body = axum::body::to_bytes(response.into_body(), 4096).await?;
+    let body: Value = serde_json::from_slice(&body)?;
+    assert_eq!(body, json!({"error":"Run id can't be used"}));
+
+    let same_project = Journal::open(
+        false,
+        &pool,
+        AGENT,
+        "shared-id",
+        OWNER,
+        None,
+        &tenant(),
+        &Default::default(),
+    )
+    .await;
+    let response = same_project
+        .err()
+        .ok_or("duplicate create unexpectedly succeeded")?;
+    assert_eq!(response.status(), axum::http::StatusCode::CONFLICT);
+    let body = axum::body::to_bytes(response.into_body(), 4096).await?;
+    let body: Value = serde_json::from_slice(&body)?;
+    assert_eq!(body, json!({"error":"Agent run already exists"}));
+
+    let resumed = Journal::open(
+        true,
+        &pool,
+        AGENT,
+        "shared-id",
+        OWNER,
+        None,
+        &other_tenant(),
+        &Default::default(),
+    )
+    .await;
+    let response = resumed
+        .err()
+        .ok_or("foreign resume unexpectedly succeeded")?;
+    assert_eq!(response.status(), axum::http::StatusCode::NOT_FOUND);
+
+    assert_eq!(
+        status(&pool, AGENT, "shared-id", OWNER, &other_tenant()).await?,
+        None
+    );
+    let mut foreign = Cursor {
+        pool: pool.clone(),
+        tenant: other_tenant(),
+        run_id: "shared-id".to_owned(),
+        owner: OWNER.to_owned(),
+        agent_id: AGENT.to_owned(),
+        offset: 0.0,
+        unnumbered_seq: None,
+        idle: Instant::now() + Duration::from_secs(1),
+        truncation_reported: false,
+        closed: false,
+    };
+    assert!(matches!(
+        foreign.next().await,
+        Err(sqlx::Error::RowNotFound)
+    ));
+
+    let saved: String = sqlx::query_scalar(
+        "SELECT snapshot::text FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2",
+    )
+    .bind(WORKFLOW)
+    .bind("shared-id")
+    .fetch_one(&pool)
+    .await?;
+    let saved: Value = serde_json::from_str(&saved)?;
+    assert_eq!(saved["status"], json!("suspended"));
+    assert_eq!(saved["orgId"], json!(tenant().org_id()));
+    assert_eq!(saved["projectId"], json!(tenant().project_id().to_string()));
     Ok(())
 }
