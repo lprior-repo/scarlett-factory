@@ -5,8 +5,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::reads::{RunDetail, RunReadError, WORKFLOWS, WorkflowSegment, detail_path};
-use crate::ErrorNotice;
 use crate::api::{ApiError, post, post_bare};
+use crate::shell::ErrorNotice;
 
 #[derive(Default)]
 pub(super) struct Action {
@@ -38,7 +38,7 @@ impl Action {
         if self.pending() || !self.available() {
             return None;
         }
-        match crate::parse_workflow_input(input) {
+        match crate::ui::parse_workflow_input(input) {
             Ok(input) => self.begin().map(|ticket| (ticket, input)),
             Err(error) => {
                 self.error = Some(error);

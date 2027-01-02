@@ -182,6 +182,7 @@ pub(super) struct Piece {
     pub growth: Growth,
     pub templates: Vec<NodeId>,
     pub members: Vec<Vec<NodeId>>,
+    pub exits: Vec<NodeId>,
 }
 
 struct CopyPlan<'a> {
@@ -227,6 +228,40 @@ fn withdrawn_edges(active: &[&Edge], region_set: &BTreeSet<NodeId>) -> Vec<EdgeI
             .all(|id| active.iter().any(|edge| edge.id == *id))
     );
     ids
+}
+
+fn fed_only_by_region(active: &[&Edge], region_set: &BTreeSet<NodeId>, target: NodeId) -> bool {
+    active
+        .iter()
+        .filter(|edge| edge.to == target)
+        .all(|edge| region_set.contains(&edge.from))
+}
+
+fn empty_piece(
+    active: &[&Edge],
+    region: &[NodeId],
+    region_set: &BTreeSet<NodeId>,
+    region_edges: &[&Edge],
+) -> Piece {
+    let exits: BTreeSet<NodeId> = region_edges
+        .iter()
+        .map(|edge| edge.to)
+        .filter(|to| !region_set.contains(to))
+        .filter(|to| fed_only_by_region(active, region_set, *to))
+        .collect();
+    let growth = Growth {
+        nodes: Vec::new(),
+        edges: Vec::new(),
+        scopes: Vec::new(),
+        withdraw_nodes: region.iter().copied().collect(),
+        withdraw_edges: withdrawn_edges(active, region_set),
+    };
+    Piece {
+        growth,
+        templates: Vec::new(),
+        members: Vec::new(),
+        exits: exits.into_iter().collect(),
+    }
 }
 
 fn clone_node(source: &Node, old: NodeId, start: NodeId, _new_id: NodeId, copy: usize) -> Node {
@@ -483,12 +518,7 @@ pub(super) fn piece(state: &State, start: NodeId, count: usize) -> Result<Piece,
         .ok_or(ErrorKind::Limit)?;
     check_capacity(graph, added_nodes, added_edges)?;
     if count == 0 {
-        let empty = Piece::default();
-        assert!(empty.growth.nodes.is_empty());
-        assert!(empty.growth.edges.is_empty());
-        assert!(empty.templates.is_empty());
-        assert!(empty.members.is_empty());
-        return Ok(empty);
+        return Ok(empty_piece(&active_edges, &region, &region_set, &region_edges));
     }
     let node_base = u32::try_from(graph.nodes.len()).map_err(|_| ErrorKind::Limit)?;
     let edge_base = u32::try_from(graph.edges.len()).map_err(|_| ErrorKind::Limit)?;
@@ -513,5 +543,6 @@ pub(super) fn piece(state: &State, start: NodeId, count: usize) -> Result<Piece,
         growth,
         templates: region,
         members,
+        exits: Vec::new(),
     })
 }
