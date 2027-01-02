@@ -884,6 +884,9 @@ async fn stored_final_patch_serves_all_files_with_lossy_non_utf8_content() {
         final_sha: Some("b".repeat(40)),
         concluded_at: jiff::Timestamp::now(),
         truncated: false,
+        patch_cut: Some(false),
+        content_unavailable: Some(false),
+        ignored_content_present: Some(false),
     }));
     let response = fixture
         .request(
@@ -926,6 +929,9 @@ async fn stored_final_patch_reports_a_truncated_capture() {
         final_sha: Some("b".repeat(40)),
         concluded_at: jiff::Timestamp::now(),
         truncated: true,
+        patch_cut: Some(false),
+        content_unavailable: Some(true),
+        ignored_content_present: None,
     }));
     let response = fixture
         .request(
@@ -962,6 +968,9 @@ async fn a_patch_cut_at_the_capture_budget_marks_the_last_file() {
         final_sha: Some("b".repeat(40)),
         concluded_at: jiff::Timestamp::now(),
         truncated: true,
+        patch_cut: Some(true),
+        content_unavailable: Some(false),
+        ignored_content_present: Some(false),
     }));
     let response = fixture
         .request(

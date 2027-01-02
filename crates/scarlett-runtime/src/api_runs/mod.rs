@@ -10,6 +10,7 @@ mod legacy;
 mod manage;
 mod pg_source;
 pub mod run_changes;
+pub mod run_lineage;
 pub mod stages;
 mod status;
 mod store;

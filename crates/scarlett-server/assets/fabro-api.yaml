@@ -14744,6 +14744,10 @@ components:
             - sandbox_unreachable
             - sandbox_gone
             - provider_unsupported
+        ignored_content_present:
+          type: boolean
+          description: True when capture intentionally omitted ignored content. This boolean-only signal does not identify ignored paths or expose their content and does not by itself mean the patch is incomplete.
+          example: true
 
     PaginatedRunFileList:
       description: |

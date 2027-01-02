@@ -206,6 +206,8 @@ struct RunFilesMeta {
     degraded: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     degraded_reason: Option<DegradedReason>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ignored_content_present: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -221,6 +223,7 @@ struct Origin {
     to_sha_committed_at: Option<Timestamp>,
     degraded_reason: Option<DegradedReason>,
     patch_truncated: bool,
+    ignored_content_present: Option<bool>,
 }
 
 impl Origin {
@@ -232,6 +235,7 @@ impl Origin {
             to_sha_committed_at: head.committed_at,
             degraded_reason: None,
             patch_truncated: false,
+            ignored_content_present: None,
         }
     }
 
@@ -258,6 +262,7 @@ impl Origin {
                 to_sha_committed_at: self.to_sha_committed_at.map(|time| time.to_string()),
                 degraded: self.degraded_reason.is_some(),
                 degraded_reason: self.degraded_reason,
+                ignored_content_present: self.ignored_content_present.filter(|present| *present),
             },
         }
     }
@@ -480,7 +485,7 @@ async fn from_stored(
         .into_iter()
         .map(parse_section)
         .collect();
-    let cut_last = patch_cut_at_capture_budget(stored.truncated, patch.len());
+    let cut_last = stored.patch_cut == Some(true);
     Ok(patch_backed(
         entries,
         Origin {
@@ -490,21 +495,10 @@ async fn from_stored(
             to_sha_committed_at: Some(stored.concluded_at),
             degraded_reason: Some(DegradedReason::SandboxGone),
             patch_truncated: stored.truncated,
+            ignored_content_present: stored.ignored_content_present,
         },
         cut_last,
     ))
-}
-
-fn patch_cut_at_capture_budget(truncated: bool, patch_bytes: usize) -> bool {
-    cut_at_budget(
-        truncated,
-        patch_bytes,
-        scarlett_runtime::safe_git::fabro_limits().patch_bytes,
-    )
-}
-
-fn cut_at_budget(truncated: bool, patch_bytes: usize, budget: usize) -> bool {
-    truncated && patch_bytes >= budget
 }
 
 fn patch_backed(
@@ -574,6 +568,7 @@ mod capture_budget_tests {
             to_sha_committed_at: None,
             degraded_reason: None,
             patch_truncated: truncated,
+            ignored_content_present: None,
         }
     }
 

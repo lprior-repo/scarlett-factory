@@ -118,12 +118,23 @@ impl BlobStore {
     }
 
     pub async fn write(&self, run: RunScope<'_>, bytes: &[u8]) -> Result<BlobHash, BlobError> {
+        let mut transaction = self.begin_write(run).await?;
+        let hash = self.write_within(&mut transaction, run, bytes).await?;
+        transaction.commit().await?;
+        Ok(hash)
+    }
+
+    pub async fn write_within(
+        &self,
+        transaction: &mut Transaction<'_, Postgres>,
+        run: RunScope<'_>,
+        bytes: &[u8],
+    ) -> Result<BlobHash, BlobError> {
         let hash = BlobHash::of(bytes);
         let size = stored_usize(bytes.len())?;
-        let mut transaction = self.begin_write(run).await?;
-        store_blob(&mut transaction, &hash, bytes, size).await?;
-        insert_owner(&mut transaction, run, &hash).await?;
-        transaction.commit().await?;
+        prepare_write(transaction, run).await?;
+        store_blob(transaction, &hash, bytes, size).await?;
+        insert_owner(transaction, run, &hash).await?;
         Ok(hash)
     }
 
@@ -346,6 +357,15 @@ impl BlobStore {
 
     async fn begin_write(&self, run: RunScope<'_>) -> Result<Transaction<'_, Postgres>, BlobError> {
         let mut transaction = self.pool.begin().await?;
+        prepare_write(&mut transaction, run).await?;
+        Ok(transaction)
+    }
+}
+
+async fn prepare_write(
+    transaction: &mut Transaction<'_, Postgres>,
+    run: RunScope<'_>,
+) -> Result<(), BlobError> {
         sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 130))")
             .bind(run.run_id.to_string())
             .execute(&mut *transaction)
@@ -375,8 +395,7 @@ impl BlobStore {
         if deleted {
             return Err(BlobError::RunDeleted);
         }
-        Ok(transaction)
-    }
+        Ok(())
 }
 
 pub async fn delete_for_run(

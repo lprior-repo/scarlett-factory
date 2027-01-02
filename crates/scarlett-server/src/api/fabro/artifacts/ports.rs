@@ -260,6 +260,9 @@ pub struct FinalDiff {
     pub final_sha: Option<String>,
     pub concluded_at: Timestamp,
     pub truncated: bool,
+    pub patch_cut: Option<bool>,
+    pub content_unavailable: Option<bool>,
+    pub ignored_content_present: Option<bool>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

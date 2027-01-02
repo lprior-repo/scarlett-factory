@@ -262,6 +262,9 @@ impl FinalDiffPort for PgStore {
                     final_sha: change.final_sha,
                     concluded_at,
                     truncated: change.final_truncated,
+                    patch_cut: change.final_patch_cut,
+                    content_unavailable: change.final_content_unavailable,
+                    ignored_content_present: change.final_ignored_content_present,
                 })))
             }
         }
