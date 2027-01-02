@@ -176,7 +176,9 @@ async fn capture_marks_an_oversized_workspace_truncated() -> TestResult {
         .id;
     let root = repository()?;
     capture::capture_base(&pool, run, root.path()).await?;
-    fs::write(root.path().join("large.txt"), vec![b'x'; 300 * 1024])?;
+    let file_bytes = scarlett_runtime::safe_git::fabro_limits().file_bytes;
+    let size = usize::try_from(file_bytes.saturating_add(1))?;
+    fs::write(root.path().join("large.txt"), vec![b'x'; size])?;
     assert!(capture::capture_final(&pool, run, root.path()).await?);
     let change = state(&pool, &project, run).await?;
     assert_eq!(change.final_state, ChangeState::Captured);
