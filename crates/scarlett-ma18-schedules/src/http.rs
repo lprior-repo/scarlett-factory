@@ -5,34 +5,39 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::to_bytes;
-use axum::extract::{Path, State};
-type Request = axum::extract::Request;
-use axum::http::{StatusCode, header};
-use axum::response::{IntoResponse, Response, Sse};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use std::str::FromStr;
 
 use jiff::Timestamp;
 use serde_json::{Map, Value, json};
-use tokio::sync::Semaphore;
 
 use crate::domain::{
-    ActiveBehavior, AgentTarget, Attributes, BackgroundStatus, BackgroundTask, HydratedTrigger,
-    IdleBehavior, IfActive, IfIdle, RunSummary, Schedule, SignalType, Status, Target, TargetUpdate,
-    Timing, WorkflowTarget,
+    ActiveBehavior, AgentTarget, Attributes, IdleBehavior, IfActive, IfIdle, SignalType, Status,
+    Target, TargetUpdate, Timing, WorkflowTarget,
 };
 use crate::ports::{
     CreateSchedule, PortError, Principal, PrincipalPort, ProjectResolver, ProjectScope,
-    ScheduleFilter, TaskDateColumn, TaskFilter, TaskStreamFilter, TriggerFilter, UpdateSchedule,
+    TaskDateColumn, UpdateSchedule,
 };
 use crate::service::ScheduleService;
 use crate::tasks::BackgroundTaskService;
+
+mod handlers;
+mod json;
+
+use handlers::{
+    create_schedule, delete_schedule, get_schedule, get_task, list_schedules, list_tasks,
+    list_triggers, pause_schedule, resume_schedule, resume_task, run_schedule, stream_tasks,
+    update_schedule,
+};
 
 pub const BODY_LIMIT: usize = 4_718_592;
 pub const MAX_TASK_ROWS: usize = 1_000;
 pub const MAX_TASK_BYTES: usize = 4 * 1024 * 1024;
 pub const READ_DEADLINE: Duration = Duration::from_secs(5);
-static READ_ADMISSION: Semaphore = Semaphore::const_new(2);
+type Request = axum::extract::Request;
 
 pub trait RequestPrincipal: Send + Sync {
     fn from_request(&self, request: &Request) -> Result<Principal, PortError>;
@@ -373,21 +378,20 @@ fn epoch_field(
     if nullable && value.is_null() {
         return Some(None);
     }
-    match value.as_i64().filter(|number| *number >= 0) {
-        Some(number) if value.as_f64().is_some_and(|float| float.fract() == 0.0) => {
-            Some(Some(number))
-        }
-        Some(_) => None,
-        None if value.as_f64().is_some_and(|float| float.fract() != 0.0) => {
-            issues.push(issue(name, "Invalid input: expected int, received number"));
-            None
-        }
-        None => {
-            if value.as_i64().is_some_and(|number| number < 0) {
+    match value {
+        Value::Number(number) => match number.as_i64() {
+            Some(number) if number >= 0 => Some(Some(number)),
+            Some(_) => {
                 issues.push(issue(name, "Too small: expected number to be >=0"));
-            } else {
-                issues.push(expected(name, "number", Some(value)));
+                None
             }
+            None => {
+                issues.push(issue(name, "Invalid input: expected int, received number"));
+                None
+            }
+        },
+        _ => {
+            issues.push(expected(name, "number", Some(value)));
             None
         }
     }
@@ -560,10 +564,13 @@ fn signal_type(value: Option<&Value>, field: &str, issues: &mut Vec<Value>) -> O
     }
 }
 
-fn timing(fields: &Map<String, Value>, issues: &mut Vec<Value>) -> Option<Timing> {
+fn timing(
+    fields: &Map<String, Value>,
+    end_at: Option<i64>,
+    issues: &mut Vec<Value>,
+) -> Option<Timing> {
     let cron = string_field(fields, "cron", false, issues);
     let run_at = epoch_field(fields, "runAt", false, issues).flatten();
-    let end_at = epoch_field(fields, "endAt", false, issues).flatten();
     let has_cron = cron.as_deref().is_some_and(|cron| !cron.is_empty());
     if has_cron == run_at.is_some() {
         issues.push(issue("cron", "Provide exactly one of `cron` or `runAt`"));
@@ -579,15 +586,6 @@ fn timing(fields: &Map<String, Value>, issues: &mut Vec<Value>) -> Option<Timing
 }
 
 fn create_body(fields: Map<String, Value>) -> Result<CreateSchedule, Response> {
-    const COMMON: &[&str] = &[
-        "id",
-        "cron",
-        "runAt",
-        "endAt",
-        "timezone",
-        "resourceId",
-        "metadata",
-    ];
     const AGENT: &[&str] = &[
         "id",
         "agentId",
@@ -627,10 +625,9 @@ fn create_body(fields: Map<String, Value>) -> Result<CreateSchedule, Response> {
         return Err(body_error(vec![issue("root", "Invalid input")]));
     }
     unknown_fields(&fields, if agent { AGENT } else { WORKFLOW }, &mut issues);
-    let _ = COMMON;
     let id = string_field(&fields, "id", false, &mut issues);
-    let cron_timing = timing(&fields, &mut issues);
     let end_at = epoch_field(&fields, "endAt", false, &mut issues).flatten();
+    let cron_timing = timing(&fields, end_at, &mut issues);
     let timezone = string_field(&fields, "timezone", false, &mut issues);
     let metadata = value_field(&fields, "metadata", &mut issues);
     let resource_id = string_field(&fields, "resourceId", false, &mut issues);
@@ -703,15 +700,7 @@ fn update_body(fields: Map<String, Value>) -> Result<UpdateSchedule, Response> {
     }
     let run_at = epoch_field(&fields, "runAt", false, &mut issues).flatten();
     let end_at = epoch_field(&fields, "endAt", true, &mut issues);
-    let timezone = match fields.get("timezone") {
-        None => None,
-        Some(Value::String(value)) => Some(Some(value.clone())),
-        Some(Value::Null) => Some(None),
-        Some(value) => {
-            issues.push(expected("timezone", "string", Some(value)));
-            None
-        }
-    };
+    let timezone = string_field(&fields, "timezone", false, &mut issues).map(Some);
     let status = match fields.get("status") {
         None => None,
         Some(Value::String(value)) if value != "completed" => match Status::parse(value) {
@@ -770,665 +759,4 @@ fn update_body(fields: Map<String, Value>) -> Result<UpdateSchedule, Response> {
         metadata,
         target: Some(target),
     })
-}
-
-fn iso(milliseconds: i64) -> String {
-    Timestamp::from_millisecond(milliseconds).map_or_else(
-        |_| "1970-01-01T00:00:00.000Z".to_owned(),
-        |date| date.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
-    )
-}
-
-fn insert_optional(fields: &mut Map<String, Value>, name: &str, value: Option<impl Into<Value>>) {
-    if let Some(value) = value {
-        fields.insert(name.to_owned(), value.into());
-    }
-}
-
-fn task_json(task: &BackgroundTask) -> Value {
-    let mut fields = Map::new();
-    fields.insert("id".to_owned(), json!(task.id));
-    fields.insert("status".to_owned(), json!(task.status.as_str()));
-    fields.insert("toolName".to_owned(), json!(task.tool_name));
-    fields.insert("toolCallId".to_owned(), json!(task.tool_call_id));
-    fields.insert("args".to_owned(), task.args.clone());
-    fields.insert("agentId".to_owned(), json!(task.agent_id));
-    fields.insert("runId".to_owned(), json!(task.run_id));
-    fields.insert("createdAt".to_owned(), json!(iso(task.created_at)));
-    fields.insert("retryCount".to_owned(), json!(task.retry_count));
-    fields.insert("maxRetries".to_owned(), json!(task.max_retries));
-    fields.insert("timeoutMs".to_owned(), json!(task.timeout_ms));
-    insert_optional(&mut fields, "threadId", task.thread_id.clone());
-    insert_optional(&mut fields, "resourceId", task.resource_id.clone());
-    insert_optional(&mut fields, "result", task.result.clone());
-    insert_optional(&mut fields, "error", task.error.clone());
-    insert_optional(&mut fields, "startedAt", task.started_at.map(iso));
-    insert_optional(&mut fields, "completedAt", task.completed_at.map(iso));
-    insert_optional(&mut fields, "suspendPayload", task.suspend_payload.clone());
-    insert_optional(&mut fields, "suspendedAt", task.suspended_at.map(iso));
-    Value::Object(fields)
-}
-
-fn run_json(run: &RunSummary) -> Value {
-    let mut fields = Map::new();
-    fields.insert("status".to_owned(), json!(run.status));
-    insert_optional(&mut fields, "startedAt", run.started_at);
-    insert_optional(&mut fields, "completedAt", run.completed_at);
-    insert_optional(&mut fields, "durationMs", run.duration_ms);
-    insert_optional(&mut fields, "error", run.error.clone());
-    Value::Object(fields)
-}
-
-fn schedule_json(schedule: &Schedule, run: Option<&RunSummary>) -> Value {
-    let mut fields = Map::new();
-    fields.insert("id".to_owned(), json!(schedule.id));
-    fields.insert("status".to_owned(), json!(schedule.status.as_str()));
-    fields.insert("nextFireAt".to_owned(), json!(schedule.next_fire_at));
-    fields.insert("createdAt".to_owned(), json!(schedule.created_at));
-    fields.insert("updatedAt".to_owned(), json!(schedule.updated_at));
-    match &schedule.timing {
-        Timing::Cron(cron) => {
-            fields.insert("cron".to_owned(), json!(cron));
-        }
-        Timing::RunAt(run_at) => {
-            fields.insert("runAt".to_owned(), json!(run_at));
-        }
-    }
-    insert_optional(&mut fields, "endAt", schedule.end_at);
-    insert_optional(&mut fields, "timezone", schedule.timezone.clone());
-    insert_optional(&mut fields, "lastFireAt", schedule.last_fire_at);
-    insert_optional(&mut fields, "lastRunId", schedule.last_run_id.clone());
-    insert_optional(&mut fields, "metadata", schedule.metadata.clone());
-    match &schedule.target {
-        Target::Agent(agent) => {
-            fields.insert("agentId".to_owned(), json!(agent.agent_id));
-            fields.insert("prompt".to_owned(), json!(agent.prompt));
-            insert_optional(&mut fields, "name", agent.name.clone());
-            insert_optional(&mut fields, "threadId", agent.thread_id.clone());
-            insert_optional(&mut fields, "resourceId", agent.resource_id.clone());
-            insert_optional(
-                &mut fields,
-                "signalType",
-                agent.signal_type.map(|kind| kind.as_str()),
-            );
-            insert_optional(&mut fields, "tagName", agent.tag_name.clone());
-            insert_optional(
-                &mut fields,
-                "attributes",
-                agent.attributes.as_ref().map(|attributes| {
-                    Value::Object(
-                        attributes
-                            .0
-                            .iter()
-                            .map(|(key, value)| (key.clone(), value.clone()))
-                            .collect(),
-                    )
-                }),
-            );
-            insert_optional(
-                &mut fields,
-                "ifActive",
-                agent.if_active.as_ref().map(if_active_json),
-            );
-            insert_optional(
-                &mut fields,
-                "ifIdle",
-                agent.if_idle.as_ref().map(if_idle_json),
-            );
-            insert_optional(
-                &mut fields,
-                "providerOptions",
-                agent.provider_options.clone(),
-            );
-        }
-        Target::Workflow(workflow) => {
-            fields.insert("workflowId".to_owned(), json!(workflow.workflow_id));
-            insert_optional(&mut fields, "inputData", workflow.input_data.clone());
-            insert_optional(&mut fields, "initialState", workflow.initial_state.clone());
-            insert_optional(
-                &mut fields,
-                "requestContext",
-                workflow.request_context.clone(),
-            );
-            insert_optional(&mut fields, "resourceId", workflow.resource_id.clone());
-            insert_optional(&mut fields, "lastRun", run.map(run_json));
-        }
-    }
-    Value::Object(fields)
-}
-
-fn if_active_json(value: &IfActive) -> Value {
-    let mut fields = Map::new();
-    insert_optional(
-        &mut fields,
-        "behavior",
-        value.behavior.map(|behavior| behavior.as_str()),
-    );
-    insert_optional(
-        &mut fields,
-        "attributes",
-        value.attributes.as_ref().map(|attributes| {
-            Value::Object(
-                attributes
-                    .0
-                    .iter()
-                    .map(|(key, value)| (key.clone(), value.clone()))
-                    .collect(),
-            )
-        }),
-    );
-    Value::Object(fields)
-}
-
-fn if_idle_json(value: &IfIdle) -> Value {
-    let mut fields = Map::new();
-    insert_optional(
-        &mut fields,
-        "behavior",
-        value.behavior.map(|behavior| behavior.as_str()),
-    );
-    insert_optional(
-        &mut fields,
-        "attributes",
-        value.attributes.as_ref().map(|attributes| {
-            Value::Object(
-                attributes
-                    .0
-                    .iter()
-                    .map(|(key, value)| (key.clone(), value.clone()))
-                    .collect(),
-            )
-        }),
-    );
-    insert_optional(&mut fields, "streamOptions", value.stream_options.clone());
-    insert_optional(
-        &mut fields,
-        "requireClaimedOwner",
-        value.require_claimed_owner,
-    );
-    Value::Object(fields)
-}
-
-fn trigger_json(trigger: &HydratedTrigger) -> Value {
-    let trigger = &trigger.trigger;
-    let mut fields = Map::new();
-    fields.insert("id".to_owned(), json!(trigger.id));
-    fields.insert("scheduleId".to_owned(), json!(trigger.schedule_id));
-    fields.insert(
-        "runId".to_owned(),
-        trigger.run_id.as_ref().map_or(Value::Null, |id| json!(id)),
-    );
-    fields.insert(
-        "scheduledFireAt".to_owned(),
-        json!(trigger.scheduled_fire_at),
-    );
-    fields.insert("actualFireAt".to_owned(), json!(trigger.actual_fire_at));
-    fields.insert("outcome".to_owned(), json!(trigger.outcome.as_str()));
-    insert_optional(&mut fields, "error", trigger.error.clone());
-    insert_optional(
-        &mut fields,
-        "triggerKind",
-        trigger.trigger_kind.map(|kind| kind.as_str()),
-    );
-    insert_optional(
-        &mut fields,
-        "parentTriggerId",
-        trigger.parent_trigger_id.clone(),
-    );
-    insert_optional(&mut fields, "metadata", trigger.metadata.clone());
-    Value::Object(fields)
-}
-
-fn hydrated_trigger_json(trigger: &HydratedTrigger) -> Value {
-    let mut value = trigger_json(trigger);
-    if let (Some(fields), Some(run)) = (value.as_object_mut(), trigger.run.as_ref()) {
-        fields.insert("run".to_owned(), run_json(run));
-    }
-    value
-}
-
-fn json_response(value: Value) -> Result<Response, Response> {
-    let bytes = serde_json::to_vec(&value)
-        .map_err(|_| error_response(PortError::Internal("encoding failed".to_owned())))?;
-    if bytes.len() > MAX_TASK_BYTES {
-        return Err((
-            StatusCode::SERVICE_UNAVAILABLE,
-            axum::Json(json!({"error":"Background task response exceeds read budget"})),
-        )
-            .into_response());
-    }
-    Ok((
-        StatusCode::OK,
-        [(header::CONTENT_TYPE, "application/json")],
-        bytes,
-    )
-        .into_response())
-}
-
-async fn admitted<T>(future: impl Future<Output = Result<T, PortError>>) -> Result<T, Response> {
-    let _permit = READ_ADMISSION.try_acquire().map_err(|_| {
-        (
-            StatusCode::SERVICE_UNAVAILABLE,
-            axum::Json(json!({"error":"Background task reads are busy"})),
-        )
-            .into_response()
-    })?;
-    tokio::time::timeout(READ_DEADLINE, future)
-        .await
-        .map_err(|_| {
-            (
-                StatusCode::GATEWAY_TIMEOUT,
-                axum::Json(json!({"error":"Background task read timed out"})),
-            )
-                .into_response()
-        })?
-        .map_err(error_response)
-}
-
-#[axum::debug_handler]
-async fn stream_tasks(State(state): State<HttpState>, request: Request) -> Response {
-    let context = match state.context(&request).await {
-        Ok(context) => context,
-        Err(response) => return response,
-    };
-    let fields = query(&request);
-    let filter = TaskStreamFilter {
-        task_id: optional_string(&fields, "taskId"),
-        agent_id: optional_string(&fields, "agentId"),
-        run_id: optional_string(&fields, "runId"),
-        thread_id: optional_string(&fields, "threadId"),
-        resource_id: optional_string(&fields, "resourceId"),
-        all_resources: false,
-    };
-    let stream = match state
-        .background_tasks
-        .stream(&context.principal, &context.scope, filter)
-        .await
-    {
-        Ok(stream) => stream,
-        Err(error) => return error_response(error),
-    };
-    Sse::new(stream).into_response()
-}
-
-async fn list_tasks(State(state): State<HttpState>, request: Request) -> Response {
-    let context = match state.context(&request).await {
-        Ok(context) => context,
-        Err(response) => return response,
-    };
-    let fields = query(&request);
-    let mut issues = Vec::new();
-    let status = parse_enum(
-        &fields,
-        "status",
-        &BackgroundStatus::ALL.map(|status| status.as_str()),
-        BackgroundStatus::parse,
-        &mut issues,
-    );
-    let filter = TaskFilter {
-        task_id: None,
-        agent_id: optional_string(&fields, "agentId"),
-        status,
-        run_id: optional_string(&fields, "runId"),
-        thread_id: optional_string(&fields, "threadId"),
-        resource_id: optional_string(&fields, "resourceId"),
-        tool_name: optional_string(&fields, "toolName"),
-        tool_call_id: optional_string(&fields, "toolCallId"),
-        from_date: parse_date(&fields, "fromDate", &mut issues),
-        to_date: parse_date(&fields, "toDate", &mut issues),
-        date_filter_by: date_column(&fields, "dateFilterBy", &mut issues).unwrap_or_default(),
-        order_by: date_column(&fields, "orderBy", &mut issues).unwrap_or_default(),
-        descending: match fields.get("orderDirection").map(String::as_str) {
-            None | Some("asc") => false,
-            Some("desc") => true,
-            Some(_) => {
-                issues.push(issue(
-                    "orderDirection",
-                    "Invalid option: expected one of \"asc\"|\"desc\"",
-                ));
-                false
-            }
-        },
-        page: parse_u32(&fields, "page", false, &mut issues),
-        per_page: parse_u32(&fields, "perPage", false, &mut issues),
-    };
-    if !issues.is_empty() {
-        return query_error(issues);
-    }
-    let page = match admitted(state.background_tasks.list(
-        &context.principal,
-        &context.scope,
-        filter,
-    ))
-    .await
-    {
-        Ok(page) => page,
-        Err(response) => return response,
-    };
-    if page.tasks.len() > MAX_TASK_ROWS {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            axum::Json(json!({"error":"Background task response exceeds read budget"})),
-        )
-            .into_response();
-    }
-    match json_response(
-        json!({"tasks": page.tasks.iter().map(task_json).collect::<Vec<_>>(), "total": page.total}),
-    ) {
-        Ok(response) => response,
-        Err(response) => response,
-    }
-}
-
-async fn get_task(
-    State(state): State<HttpState>,
-    Path(id): Path<String>,
-    request: Request,
-) -> Response {
-    let context = match state.context(&request).await {
-        Ok(context) => context,
-        Err(response) => return response,
-    };
-    let id = id;
-    let task = match admitted(
-        state
-            .background_tasks
-            .get(&context.principal, &context.scope, &id),
-    )
-    .await
-    {
-        Ok(task) => task,
-        Err(response) => return response,
-    };
-    match json_response(task_json(&task)) {
-        Ok(response) => response,
-        Err(response) => response,
-    }
-}
-
-async fn resume_task(
-    State(state): State<HttpState>,
-    Path(id): Path<String>,
-    request: Request,
-) -> Response {
-    let context = match state.context(&request).await {
-        Ok(context) => context,
-        Err(response) => return response,
-    };
-    let id = id;
-    let fields = match body(request).await {
-        Ok(fields) => fields,
-        Err(response) => return response,
-    };
-    let mut issues = Vec::new();
-    if !fields.contains_key("resumeData") {
-        issues.push(issue(
-            "resumeData",
-            "Invalid input: expected nonoptional, received undefined",
-        ));
-    }
-    let suspended_at = match fields.get("suspendedAt") {
-        None => None,
-        Some(Value::Number(number)) => match number.as_i64().filter(|value| *value >= 0) {
-            Some(value) => Some(value),
-            None => {
-                issues.push(issue("suspendedAt", "Invalid input"));
-                None
-            }
-        },
-        Some(Value::String(value)) => match Timestamp::from_str(value) {
-            Ok(value) => Some(value.as_millisecond()),
-            Err(_) => {
-                issues.push(issue("suspendedAt", "Invalid ISO datetime"));
-                None
-            }
-        },
-        Some(_) => {
-            issues.push(issue("suspendedAt", "Invalid input"));
-            None
-        }
-    };
-    if !issues.is_empty() {
-        return body_error(issues);
-    }
-    let resume_data = fields.get("resumeData").cloned().unwrap_or(Value::Null);
-    let task = match state
-        .background_tasks
-        .resume(
-            &context.principal,
-            &context.scope,
-            &id,
-            resume_data,
-            suspended_at,
-        )
-        .await
-    {
-        Ok(task) => task,
-        Err(error) => return error_response(error),
-    };
-    match json_response(task_json(&task)) {
-        Ok(response) => response,
-        Err(response) => response,
-    }
-}
-
-async fn list_schedules(State(state): State<HttpState>, request: Request) -> Response {
-    let context = match state.context(&request).await {
-        Ok(context) => context,
-        Err(response) => return response,
-    };
-    let fields = query(&request);
-    let mut issues = Vec::new();
-    let filter = ScheduleFilter {
-        agent_id: optional_string(&fields, "agentId"),
-        workflow_id: optional_string(&fields, "workflowId"),
-        status: parse_enum(
-            &fields,
-            "status",
-            &["active", "paused", "completed"],
-            Status::parse,
-            &mut issues,
-        ),
-        thread_id: optional_string(&fields, "threadId"),
-        resource_id: optional_string(&fields, "resourceId"),
-        name: optional_string(&fields, "name"),
-    };
-    if !issues.is_empty() {
-        return query_error(issues);
-    }
-    match state.schedules.list(&context.principal, &context.scope, &filter).await {
-        Ok(schedules) => axum::Json(json!({"schedules": schedules.iter().map(|(schedule, run)| schedule_json(schedule, run.as_ref())).collect::<Vec<_>>()})).into_response(),
-        Err(error) => error_response(error),
-    }
-}
-
-async fn get_schedule(
-    State(state): State<HttpState>,
-    Path(id): Path<String>,
-    request: Request,
-) -> Response {
-    let context = match state.context(&request).await {
-        Ok(context) => context,
-        Err(response) => return response,
-    };
-    let id = id;
-    match state
-        .schedules
-        .get(&context.principal, &context.scope, &id)
-        .await
-    {
-        Ok((schedule, run)) => axum::Json(schedule_json(&schedule, run.as_ref())).into_response(),
-        Err(error) => error_response(error),
-    }
-}
-
-async fn create_schedule(State(state): State<HttpState>, request: Request) -> Response {
-    let context = match state.context(&request).await {
-        Ok(context) => context,
-        Err(response) => return response,
-    };
-    let fields = match body(request).await {
-        Ok(fields) => fields,
-        Err(response) => return response,
-    };
-    let create = match create_body(fields) {
-        Ok(create) => create,
-        Err(response) => return response,
-    };
-    match state
-        .schedules
-        .create(&context.principal, &context.scope, create)
-        .await
-    {
-        Ok(schedule) => axum::Json(schedule_json(&schedule, None)).into_response(),
-        Err(error) => error_response(error),
-    }
-}
-
-async fn update_schedule(
-    State(state): State<HttpState>,
-    Path(id): Path<String>,
-    request: Request,
-) -> Response {
-    let context = match state.context(&request).await {
-        Ok(context) => context,
-        Err(response) => return response,
-    };
-    let id = id;
-    let fields = match body(request).await {
-        Ok(fields) => fields,
-        Err(response) => return response,
-    };
-    let update = match update_body(fields) {
-        Ok(update) => update,
-        Err(response) => return response,
-    };
-    match state
-        .schedules
-        .update(&context.principal, &context.scope, &id, update)
-        .await
-    {
-        Ok(schedule) => axum::Json(schedule_json(&schedule, None)).into_response(),
-        Err(error) => error_response(error),
-    }
-}
-
-async fn delete_schedule(
-    State(state): State<HttpState>,
-    Path(id): Path<String>,
-    request: Request,
-) -> Response {
-    let context = match state.context(&request).await {
-        Ok(context) => context,
-        Err(response) => return response,
-    };
-    let id = id;
-    match state
-        .schedules
-        .delete(&context.principal, &context.scope, &id)
-        .await
-    {
-        Ok(()) => axum::Json(json!({"message":"Schedule deleted"})).into_response(),
-        Err(error) => error_response(error),
-    }
-}
-
-async fn pause_schedule(
-    State(state): State<HttpState>,
-    Path(id): Path<String>,
-    request: Request,
-) -> Response {
-    schedule_action(state, id, request, ScheduleAction::Pause).await
-}
-
-async fn resume_schedule(
-    State(state): State<HttpState>,
-    Path(id): Path<String>,
-    request: Request,
-) -> Response {
-    schedule_action(state, id, request, ScheduleAction::Resume).await
-}
-
-enum ScheduleAction {
-    Pause,
-    Resume,
-}
-
-async fn schedule_action(
-    state: HttpState,
-    id: String,
-    request: Request,
-    action: ScheduleAction,
-) -> Response {
-    let context = match state.context(&request).await {
-        Ok(context) => context,
-        Err(response) => return response,
-    };
-    let result = match action {
-        ScheduleAction::Pause => {
-            state
-                .schedules
-                .pause(&context.principal, &context.scope, &id)
-                .await
-        }
-        ScheduleAction::Resume => {
-            state
-                .schedules
-                .resume(&context.principal, &context.scope, &id)
-                .await
-        }
-    };
-    match result {
-        Ok((schedule, run)) => axum::Json(schedule_json(&schedule, run.as_ref())).into_response(),
-        Err(error) => error_response(error),
-    }
-}
-
-async fn run_schedule(
-    State(state): State<HttpState>,
-    Path(id): Path<String>,
-    request: Request,
-) -> Response {
-    let context = match state.context(&request).await {
-        Ok(context) => context,
-        Err(response) => return response,
-    };
-    let id = percent_decode(&id);
-    match state.schedules.run(&context.principal, &context.scope, &id).await {
-        Ok(fire) => axum::Json(json!({"scheduleId":fire.schedule_id,"claimId":fire.claim_id,"scheduledFireAt":fire.scheduled_fire_at})).into_response(),
-        Err(error) => error_response(error),
-    }
-}
-
-async fn list_triggers(
-    State(state): State<HttpState>,
-    Path(id): Path<String>,
-    request: Request,
-) -> Response {
-    let context = match state.context(&request).await {
-        Ok(context) => context,
-        Err(response) => return response,
-    };
-    let id = id;
-    let fields = query(&request);
-    let mut issues = Vec::new();
-    let filter = TriggerFilter {
-        limit: parse_u32(&fields, "limit", true, &mut issues),
-        from_actual_fire_at: parse_i64_query(&fields, "fromActualFireAt", &mut issues),
-        to_actual_fire_at: parse_i64_query(&fields, "toActualFireAt", &mut issues),
-    };
-    if !issues.is_empty() {
-        return query_error(issues);
-    }
-    match state
-        .schedules
-        .triggers(&context.principal, &context.scope, &id, &filter)
-        .await
-    {
-        Ok(triggers) => axum::Json(
-            json!({"triggers":triggers.iter().map(hydrated_trigger_json).collect::<Vec<_>>()}),
-        )
-        .into_response(),
-        Err(error) => error_response(error),
-    }
 }

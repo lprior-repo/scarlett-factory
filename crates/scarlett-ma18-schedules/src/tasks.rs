@@ -113,7 +113,9 @@ impl BackgroundTaskService {
                 "Background task suspension has changed since it was read".to_owned(),
             ));
         }
-        self.runner.resume(scope, id, resume_data, suspended_at).await
+        self.runner
+            .resume(scope, id, resume_data, suspended_at)
+            .await
     }
 
     pub async fn stream(
@@ -138,11 +140,12 @@ impl BackgroundTaskService {
             let mut snapshot_pending = true;
             loop {
                 tokio::select! {
+                    biased;
                     event = live.next() => {
                         match event {
                             Some(Ok(event)) => {
                                 if snapshot_pending && event.get("type").and_then(Value::as_str) != Some("background-task-output") {
-                                    if let Some(id) = event.pointer("/payload/taskId").and_then(Value::as_str) {
+                                    if let Some(id) = task_event_id(&event) {
                                         superseded.insert(id.to_owned());
                                     }
                                 }
@@ -155,7 +158,7 @@ impl BackgroundTaskService {
                     next = async { snapshot.next() }, if snapshot_pending => {
                         match next {
                             Some(event) => {
-                                let id = event.pointer("/payload/taskId").and_then(Value::as_str);
+                                let id = task_event_id(&event);
                                 if id.is_none_or(|id| !superseded.contains(id)) {
                                     yield Ok(sse(event));
                                 }
@@ -169,6 +172,10 @@ impl BackgroundTaskService {
         };
         Ok(stream)
     }
+}
+
+fn task_event_id(event: &Value) -> Option<&str> {
+    event.pointer("/payload/taskId").and_then(Value::as_str)
 }
 
 fn sse(value: Value) -> axum::response::sse::Event {

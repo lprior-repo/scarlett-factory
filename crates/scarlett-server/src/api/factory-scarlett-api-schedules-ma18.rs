@@ -20,6 +20,7 @@ use tokio::sync::{Notify, watch};
 
 use scarlett_ma18_schedules::domain::{Schedule, Target, TargetKind, TriggerOutcome};
 use scarlett_ma18_schedules::http::HttpState;
+use scarlett_ma18_schedules::memory::task_event_matches;
 use scarlett_ma18_schedules::ports::{
     Clock, Fire, FireOutcome, Ids, PortError, Principal, PrincipalPort, ProjectResolver,
     ProjectScope, Projects, Scheduler, SystemClock, TargetAccess, TargetCatalog, TaskEvents,
@@ -198,45 +199,85 @@ impl TargetCatalog for ProductionCatalog {
         {
             Ok(())
         } else {
-            Err(PortError::TargetNotFound("Schedule target not found".to_owned()))
+            Err(PortError::TargetNotFound(
+                "Schedule target not found".to_owned(),
+            ))
         }
     }
 
     async fn authorize(
         &self,
         _scope: &ProjectScope,
-        _principal: &Principal,
+        principal: &Principal,
         kind: TargetKind,
         id: &str,
-        _access: TargetAccess,
+        access: TargetAccess,
     ) -> Result<bool, PortError> {
-        Ok(match kind {
-            TargetKind::Workflow => {
-                workflow_is_registered(id) || stored_workflow_exists(&self.pool, id).await?
-            }
-            TargetKind::Agent => {
-                agent_is_registered(id) || stored_agent_exists(&self.pool, id).await?
-            }
-        })
+        if match kind {
+            TargetKind::Workflow => workflow_is_registered(id),
+            TargetKind::Agent => agent_is_registered(id),
+        } {
+            return Ok(true);
+        }
+        let resource = match kind {
+            TargetKind::Workflow => "stored-workflows",
+            TargetKind::Agent => "stored-agents",
+        };
+        let row = match kind {
+            TargetKind::Workflow => sqlx::query(
+                "SELECT \"authorId\" AS author, NULL::text AS visibility FROM public.scarlett_workflow_definitions WHERE id = $1",
+            ),
+            TargetKind::Agent => sqlx::query(
+                "SELECT \"authorId\" AS author, visibility FROM public.scarlett_agents WHERE id = $1",
+            ),
+        }
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|error| PortError::Internal(error.to_string()))?;
+        let Some(row) = row else {
+            return Ok(principal.admin || principal.permits(&format!("{resource}:*")));
+        };
+        use sqlx::Row;
+        let author: Option<String> = row
+            .try_get("author")
+            .map_err(|error| PortError::Internal(error.to_string()))?;
+        let visibility: Option<String> = row
+            .try_get("visibility")
+            .map_err(|error| PortError::Internal(error.to_string()))?;
+        Ok(author.is_none()
+            || visibility.as_deref() == Some("public")
+            || author.as_deref() == Some(principal.user.as_str())
+            || principal.admin
+            || principal.permits(&format!("{resource}:*"))
+            || principal
+                .scopes
+                .iter()
+                .any(|permission| permission == &format!("{resource}:admin"))
+            || match access {
+                TargetAccess::Read => scoped_target_permission(principal, resource, "read", id),
+                TargetAccess::Execute => {
+                    scoped_target_permission(principal, resource, "execute", id)
+                }
+            })
     }
 }
 
-async fn stored_workflow_exists(pool: &PgPool, id: &str) -> Result<bool, PortError> {
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_definitions WHERE id = $1)",
-    )
-    .bind(id)
-    .fetch_one(pool)
-    .await
-    .map_err(|error| PortError::Internal(error.to_string()))
+fn scoped_target_permission(principal: &Principal, resource: &str, action: &str, id: &str) -> bool {
+    let required = format!("{resource}:{action}:{id}");
+    principal.scopes.iter().any(|permission| {
+        permission.split(':').count() >= 3 && wildcard_matches(permission, &required)
+    })
 }
 
-async fn stored_agent_exists(pool: &PgPool, id: &str) -> Result<bool, PortError> {
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM public.scarlett_agents WHERE id = $1)")
-        .bind(id)
-        .fetch_one(pool)
-        .await
-        .map_err(|error| PortError::Internal(error.to_string()))
+fn wildcard_matches(pattern: &str, required: &str) -> bool {
+    let pattern = pattern.split(':').collect::<Vec<_>>();
+    let required = required.split(':').collect::<Vec<_>>();
+    pattern.len() == required.len()
+        && pattern
+            .iter()
+            .zip(required)
+            .all(|(pattern, required)| *pattern == "*" || *pattern == required)
 }
 
 // ---------------------------------------------------------------------------
@@ -256,11 +297,15 @@ impl Scheduler for ProductionScheduler {
         fire: &Fire,
     ) -> Result<FireOutcome, PortError> {
         match &schedule.target {
-            Target::Workflow(target) => {
-                fire_workflow(&self.projects, schedule, target, fire).await
-            }
+            Target::Workflow(target) => fire_workflow(&self.projects, schedule, target, fire).await,
             Target::Agent(target) => {
-                fire_agent(&self.projects, target.agent_id.as_str(), &target.prompt, fire).await
+                fire_agent(
+                    &self.projects,
+                    target.agent_id.as_str(),
+                    &target.prompt,
+                    fire,
+                )
+                .await
             }
         }
     }
@@ -272,8 +317,7 @@ async fn fire_workflow(
     target: &scarlett_ma18_schedules::domain::WorkflowTarget,
     fire: &Fire,
 ) -> Result<FireOutcome, PortError> {
-    if !is_processor_workflow(&target.workflow_id) && !workflow_is_registered(&target.workflow_id)
-    {
+    if !is_processor_workflow(&target.workflow_id) && !workflow_is_registered(&target.workflow_id) {
         return Ok(FireOutcome {
             run_id: None,
             outcome: TriggerOutcome::Failed,
@@ -306,13 +350,14 @@ async fn fire_workflow(
             tx.commit()
                 .await
                 .map_err(|error| PortError::Internal(error.to_string()))?;
-            let error = (value.get("status").and_then(Value::as_str) != Some("success")).then(|| {
-                value
-                    .pointer("/error/message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("Scheduled workflow failed")
-                    .to_owned()
-            });
+            let error =
+                (value.get("status").and_then(Value::as_str) != Some("success")).then(|| {
+                    value
+                        .pointer("/error/message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Scheduled workflow failed")
+                        .to_owned()
+                });
             Ok(FireOutcome {
                 run_id: Some(fire.claim_id.clone()),
                 outcome: if error.is_some() {
@@ -401,29 +446,44 @@ impl TaskEvents for PostgresTaskEvents {
     async fn subscribe(
         &self,
         scope: &ProjectScope,
-        _filter: &TaskStreamFilter,
+        filter: &TaskStreamFilter,
     ) -> Result<tokio::sync::mpsc::Receiver<Result<Value, PortError>>, PortError> {
         let (tx, rx) = tokio::sync::mpsc::channel(64);
         let pool = self.pool.clone();
-        let org = scope.org.clone();
-        let project = scope.project;
+        let scope = scope.clone();
+        let filter = filter.clone();
         tokio::spawn(async move {
-            let channel = format!("scarlett:background-tasks:{org}:{project}");
-            let Ok(mut listener) = sqlx::postgres::PgListener::connect_with(&pool).await else {
-                return;
-            };
-            if listener.listen(&channel).await.is_err() {
-                return;
-            }
-            loop {
-                let Ok(Some(notification)) = listener.try_recv().await else {
-                    break;
-                };
-                let payload: Value =
-                    serde_json::from_str(notification.payload()).unwrap_or(Value::Null);
-                if tx.send(Ok(payload)).await.is_err() {
-                    break;
+            let result = async {
+                let mut listener = sqlx::postgres::PgListener::connect_with(&pool)
+                    .await
+                    .map_err(|error| PortError::Internal(error.to_string()))?;
+                let channel = format!("scarlett:background-tasks:{}:{}", scope.org, scope.project);
+                listener
+                    .listen(&channel)
+                    .await
+                    .map_err(|error| PortError::Internal(error.to_string()))?;
+                loop {
+                    let Some(notification) = listener
+                        .try_recv()
+                        .await
+                        .map_err(|error| PortError::Internal(error.to_string()))?
+                    else {
+                        return Err(PortError::Internal(
+                            "background task event listener disconnected".to_owned(),
+                        ));
+                    };
+                    let event: Value = serde_json::from_str(notification.payload())
+                        .map_err(|error| PortError::Internal(error.to_string()))?;
+                    if !task_event_matches(&event, &filter) {
+                        continue;
+                    }
+                    if tx.send(Ok(event)).await.is_err() {
+                        return Ok(());
+                    }
                 }
+            };
+            if let Err(error) = result.await {
+                let _ = tx.send(Err(error)).await;
             }
         });
         Ok(rx)

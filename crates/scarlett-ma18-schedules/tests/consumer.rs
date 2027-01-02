@@ -287,16 +287,127 @@ async fn stream_suppresses_snapshot_superseded_by_live_event() {
     tokio::pin!(stream);
     events
         .publish(
+            &scope(1),
             serde_json::json!({"type":"background-task-completed","payload":{"taskId":"task"}}),
         )
         .await
         .unwrap();
     let first = stream.next().await.unwrap().unwrap();
     let encoded = format!("{first:?}");
-    assert!(
-        encoded.contains("background-task-completed")
-            || encoded.contains("background-task-suspended")
+    assert!(encoded.contains("background-task-completed"));
+    assert!(!encoded.contains("background-task-suspended"));
+}
+
+#[tokio::test]
+async fn stream_resume_event_supersedes_suspended_snapshot() {
+    use futures_util::StreamExt;
+    let store = MemoryStore::default();
+    store.state.lock().unwrap().tasks.insert(
+        ("org".to_owned(), scope(1).project, "task".to_owned()),
+        suspended_task("task", scope(1).project, None),
     );
+    let events = MemoryEvents::default();
+    let service = BackgroundTaskService::new(
+        Arc::new(store.clone()),
+        Arc::new(MemoryRunner::new(store, 50)),
+        Arc::new(events.clone()),
+    );
+    let stream = service
+        .stream(&principal(), &scope(1), TaskStreamFilter::default())
+        .await
+        .unwrap();
+    tokio::pin!(stream);
+    events
+        .publish(
+            &scope(1),
+            serde_json::json!({"type":"background-task-resumed","payload":{"taskId":"task"}}),
+        )
+        .await
+        .unwrap();
+    let first = stream.next().await.unwrap().unwrap();
+    let encoded = format!("{first:?}");
+    assert!(encoded.contains("background-task-resumed"));
+    events
+        .publish(
+            &scope(1),
+            serde_json::json!({"type":"background-task-completed","payload":{"taskId":"other"}}),
+        )
+        .await
+        .unwrap();
+    let second = stream.next().await.unwrap().unwrap();
+    let encoded = format!("{second:?}");
+    assert!(encoded.contains("background-task-completed"));
+    assert!(!encoded.contains("background-task-suspended"));
+}
+
+#[test]
+fn task_event_matching_covers_payload_data_and_resources() {
+    let filter = TaskStreamFilter {
+        task_id: Some("task".to_owned()),
+        resource_id: Some("resource".to_owned()),
+        ..TaskStreamFilter::default()
+    };
+    assert!(task_event_matches(
+        &serde_json::json!({"payload":{"taskId":"task","resourceId":"resource"}}),
+        &filter
+    ));
+    assert!(!task_event_matches(
+        &serde_json::json!({"payload":{"taskId":"task","resourceId":"other"}}),
+        &filter
+    ));
+    assert!(!task_event_matches(
+        &serde_json::json!({"payload":{"taskId":"other","resourceId":"resource"}}),
+        &filter
+    ));
+    let all = TaskStreamFilter {
+        all_resources: true,
+        ..TaskStreamFilter::default()
+    };
+    assert!(task_event_matches(
+        &serde_json::json!({"payload":{"resourceId":"other"}}),
+        &all
+    ));
+}
+
+#[tokio::test]
+async fn stream_events_respect_scope_filters_and_closed_subscribers() {
+    use futures_util::StreamExt;
+    use scarlett_ma18_schedules::TaskEvents;
+    let events = MemoryEvents::default();
+    let filter = TaskStreamFilter {
+        task_id: Some("task".to_owned()),
+        ..TaskStreamFilter::default()
+    };
+    let mut matching = events.subscribe(&scope(1), &filter).await.unwrap();
+    let mut foreign = events
+        .subscribe(&scope(2), &TaskStreamFilter::default())
+        .await
+        .unwrap();
+    drop(foreign);
+    events
+        .publish(
+            &scope(1),
+            serde_json::json!({"type":"background-task-completed","payload":{"taskId":"other"}}),
+        )
+        .await
+        .unwrap();
+    events
+        .publish(
+            &scope(2),
+            serde_json::json!({"type":"background-task-completed","payload":{"taskId":"task"}}),
+        )
+        .await
+        .unwrap();
+    events
+        .publish(
+            &scope(1),
+            serde_json::json!({"type":"background-task-resumed","payload":{"taskId":"task"}}),
+        )
+        .await
+        .unwrap();
+    let event = matching.next().await.unwrap().unwrap();
+    assert_eq!(event["type"], "background-task-resumed");
+    assert!(matching.try_recv().is_err());
 }
 
 #[test]
