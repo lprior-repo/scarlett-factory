@@ -1,6 +1,7 @@
 mod cases;
 #[allow(dead_code)]
 mod e2e_support;
+mod contracts;
 mod isolation;
 mod journeys;
 
