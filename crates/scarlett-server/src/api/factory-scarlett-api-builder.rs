@@ -390,16 +390,6 @@ fn registry_query_issues(operation: &str, query: &str) -> Vec<Value> {
                 Some(100.0),
             ));
             issues.extend(numeric_query_issues("offset", offset.as_ref(), 0.0, None));
-            if issues.is_empty() {
-                let limit = limit.as_ref().map_or(10.0, number_value);
-                let offset = offset.as_ref().map_or(0.0, number_value);
-                if offset % limit != 0.0 {
-                    issues.push(json!({
-                        "field": "offset",
-                        "message": "offset must be a multiple of limit (the upstream registry pages by `limit`)"
-                    }));
-                }
-            }
         }
         "preview" => {
             for field in ["owner", "repo", "path"] {
@@ -484,26 +474,22 @@ async fn editor_registry(
     let body = if !install || body_bytes.is_empty() {
         None
     } else if !is_json {
-        Some(Value::String(
-            String::from_utf8_lossy(body_bytes).into_owned(),
-        ))
+        Some(Value::String(String::from_utf8_lossy(body_bytes).into_owned()))
     } else {
         serde_json::from_slice::<Value>(body_bytes).ok()
     };
-    let issues = if install {
-        registry_body_issues(body.as_ref())
+    let (label, issues) = if install {
+        ("request body", registry_body_issues(body.as_ref()))
     } else {
-        registry_query_issues(operation, request.uri().query().unwrap_or_default())
+        (
+            "query parameters",
+            registry_query_issues(operation, request.uri().query().unwrap_or_default()),
+        )
     };
     if !issues.is_empty() {
-        let label = if install {
-            "request body"
-        } else {
-            "query parameters"
-        };
         return native_json(
             StatusCode::BAD_REQUEST,
-            json!({"error": format!("Invalid {label}"), "issues": issues}),
+            json!({"error":format!("Invalid {label}"),"issues":issues}),
             headers,
         );
     }
@@ -521,11 +507,13 @@ async fn editor_registry(
             headers,
         );
     }
-    match operation {
-        "search" => workspaces::skills_sh_search(request).await,
-        "popular" => workspaces::skills_sh_popular(request).await,
-        "preview" => workspaces::skills_sh_preview(request).await,
-        _ => {
+    match (request.method().as_str(), operation) {
+        ("GET", "search") => workspaces::skills_sh_search_with_limit(request, Some(100.0)).await,
+        ("GET", "popular") => {
+            workspaces::skills_sh_popular_with_limit(request, 100.0, false).await
+        }
+        ("GET", "preview") => workspaces::skills_sh_preview(request).await,
+        ("POST", "install") => {
             super::factory_scarlett_api_stored_extra::import_registry_skill(
                 &storage.pool,
                 request,
@@ -533,6 +521,7 @@ async fn editor_registry(
             )
             .await
         }
+        _ => not_found(),
     }
 }
 

@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use super::factory_js_text::{
-    self, JsValue, js_number_string, js_units, json_string_literal, json_stringify,
+    self, JsValue, js_number_string, js_units, json_stringify,
 };
 use super::factory_request_auth::{RequestAuth, RequestAuthError, resolve_request_auth};
 use super::{ProjectReads, native_json, native_raw_json};
@@ -25,7 +25,7 @@ mod mounted_tests;
 #[path = "factory-scarlett-api-workspace-registrations.rs"]
 pub(super) mod registrations;
 #[path = "factory-skill-bundle.rs"]
-pub(super) mod skill_bundle;
+pub(in crate::units) mod skill_bundle;
 #[cfg(target_os = "linux")]
 #[path = "factory-scarlett-api-workspace-skills.rs"]
 pub(super) mod workspace_skills;
@@ -96,43 +96,55 @@ fn valid_query_number(value: &str) -> bool {
     factory_js_text::js_number(Some(value)).is_finite()
 }
 
-/// The registry pages by `limit`, so it must be an integer in `1..=100`; a zero page size
-/// leaves no page for an offset to land in.
-fn page_limit_issues(value: &str) -> Vec<Value> {
+fn number_issues(name: &str, value: &str) -> Vec<Value> {
+    if valid_query_number(value) {
+        Vec::new()
+    } else {
+        vec![number_query_issue(name, value)]
+    }
+}
+
+fn integer_issues(name: &str, value: &str, minimum: f64, maximum: Option<f64>) -> Vec<Value> {
     let number = factory_js_text::js_number(Some(value));
     if !number.is_finite() {
-        return vec![number_query_issue("limit", value)];
+        return vec![number_query_issue(name, value)];
     }
-
     let mut issues = Vec::new();
     if number.fract() != 0.0 {
         issues.push(json!({
-            "field": "limit",
+            "field": name,
             "message": "Invalid input: expected int, received number"
         }));
     }
     if number.fract() == 0.0 && number.abs() > 9_007_199_254_740_991.0 {
         let message = if number.is_sign_negative() {
-            "Too small: expected int to be >=-9007199254740991"
+            format!("Too small: expected int to be >=-{}", 9_007_199_254_740_991u64)
         } else {
-            "Too big: expected int to be <=9007199254740991"
+            format!("Too big: expected int to be <={}", 9_007_199_254_740_991u64)
         };
-        issues.push(json!({"field": "limit", "message": message}));
+        issues.push(json!({"field": name, "message": message}));
     }
-    if number < 1.0 {
+    if number < minimum {
         issues.push(json!({
-            "field": "limit",
-            "message": "Too small: expected number to be >=1"
+            "field": name,
+            "message": format!("Too small: expected number to be >={}", js_number_string(minimum))
         }));
     }
-    if number > 100.0 {
+    if let Some(maximum) = maximum
+        && number > maximum
+    {
         issues.push(json!({
-            "field": "limit",
-            "message": "Too big: expected number to be <=100"
+            "field": name,
+            "message": format!("Too big: expected number to be <={}", js_number_string(maximum))
         }));
     }
     issues
 }
+
+fn popular_offset_issues(value: &str) -> Vec<Value> {
+    integer_issues("offset", value, 0.0, None)
+}
+
 fn invalid_body(parts: &axum::http::request::Parts, issues: Vec<Value>) -> Response {
     issues_response("Invalid request body", issues, &parts.headers)
 }
@@ -223,6 +235,21 @@ pub(super) async fn handle(
     if let ("GET", "search") = (request.method().as_str(), rest) {
         let workspace_id = workspace_id.to_owned();
         return workspace_search(&storage, &auth, &workspace_id, request).await;
+    }
+    #[cfg(target_os = "linux")]
+    if request.method() == axum::http::Method::POST && rest == "index" {
+        let workspace_id = workspace_id.to_owned();
+        let workspace_rest = rest.to_owned();
+        return filesystem::handle(&storage, &auth, &workspace_id, &workspace_rest, request).await;
+    }
+    #[cfg(target_os = "linux")]
+    if matches!(
+        rest,
+        "fs/read" | "fs/write" | "fs/list" | "fs/delete" | "fs/mkdir" | "fs/stat"
+    ) {
+        let workspace_id = workspace_id.to_owned();
+        let workspace_rest = rest.to_owned();
+        return filesystem::handle(&storage, &auth, &workspace_id, &workspace_rest, request).await;
     }
     let rest = rest.to_owned();
     if request.method() == axum::http::Method::POST
@@ -438,6 +465,12 @@ async fn skills_sh_mutation(
     {
         issues.push(issue);
     }
+    if rest == "skills-sh/install"
+        && value.get("mount").is_some()
+        && let Some(issue) = string_field_issue(&value, "mount")
+    {
+        issues.push(issue);
+    }
     if !issues.is_empty() {
         return invalid_body(&parts, issues);
     }
@@ -448,7 +481,7 @@ async fn skills_sh_mutation(
 }
 
 #[derive(Clone)]
-pub(super) struct SkillsRegistry(pub String);
+pub(in crate::units) struct SkillsRegistry(pub String);
 
 pub(super) fn editor_registry_enabled(request: &Request) -> bool {
     request.extensions().get::<SkillsRegistry>().is_some()
@@ -458,9 +491,16 @@ pub(super) fn editor_registry_enabled(request: &Request) -> bool {
         )
 }
 
-pub(super) fn skills_base(request: &Request) -> &str {
+pub(in crate::units) fn skills_base(request: &Request) -> &str {
     request
         .extensions()
+        .get::<SkillsRegistry>()
+        .map_or(SKILLS_SH_API_URL, |base| &base.0)
+}
+
+pub(in crate::units) fn skills_base_parts(parts: &axum::http::request::Parts) -> &str {
+    parts
+        .extensions
         .get::<SkillsRegistry>()
         .map_or(SKILLS_SH_API_URL, |base| &base.0)
 }
@@ -471,36 +511,41 @@ pub(super) struct SkillsRegistryGitHub {
     pub raw: String,
 }
 
-pub(super) fn skills_github_api(extensions: &axum::http::Extensions) -> &str {
-    extensions
-        .get::<SkillsRegistryGitHub>()
-        .map_or(GITHUB_API_URL, |base| base.api.as_str())
-}
-
-pub(super) fn skills_github_raw(extensions: &axum::http::Extensions) -> &str {
-    extensions
-        .get::<SkillsRegistryGitHub>()
-        .map_or(GITHUB_RAW_URL, |base| base.raw.as_str())
-}
-
 pub(super) fn skills_registry_github(request: &Request) -> (&str, &str) {
     request
         .extensions()
         .get::<SkillsRegistryGitHub>()
-        .map_or((GITHUB_API_URL, GITHUB_RAW_URL), |base| {
+        .map_or(("https://api.github.com", "https://raw.githubusercontent.com"), |base| {
             (base.api.as_str(), base.raw.as_str())
         })
 }
 
-pub(super) async fn skills_sh_search(request: Request) -> Response {
+pub(in crate::units) async fn skills_sh_search(request: Request) -> Response {
+    skills_sh_search_with_limit(request, None).await
+}
+
+pub(in crate::units) async fn skills_sh_search_with_limit(
+    request: Request,
+    limit_maximum: Option<f64>,
+) -> Response {
     let Some(search) = query(&request, "q") else {
         return invalid_query(vec![missing_query_issue("q")], &request);
     };
     if let Some(limit) = query(&request, "limit") {
-        let issues = page_limit_issues(&limit);
+        let issues = match limit_maximum {
+            Some(maximum) => integer_issues("limit", &limit, 1.0, Some(maximum)),
+            None => number_issues("limit", &limit),
+        };
         if !issues.is_empty() {
             return invalid_query(issues, &request);
         }
+    }
+    if search.trim().encode_utf16().count() < 2 {
+        return native_json(
+            StatusCode::OK,
+            json!({"query":search,"searchType":"query","skills":[],"count":0}),
+            request.headers(),
+        );
     }
     let url = format!(
         "{}/api/search?q={}&limit={}",
@@ -508,7 +553,7 @@ pub(super) async fn skills_sh_search(request: Request) -> Response {
         encode_uri_component(&search),
         js_number_string(number_param(&request, "limit", 10.0))
     );
-    skills_sh_get(&url, request, |data| {
+    skills_sh_get(&url, Duration::from_secs(10), request, |data| {
         let skills = skill_list(data)?;
         search_body(&search, skills, data)
     })
@@ -516,13 +561,23 @@ pub(super) async fn skills_sh_search(request: Request) -> Response {
 }
 
 pub(super) async fn skills_sh_popular(request: Request) -> Response {
+    skills_sh_popular_with_limit(request, 200.0, true).await
+}
+
+pub(in crate::units) async fn skills_sh_popular_with_limit(
+    request: Request,
+    limit_maximum: f64,
+    offset_is_integer: bool,
+) -> Response {
     let mut issues = query(&request, "limit")
-        .map(|limit| page_limit_issues(&limit))
+        .map(|limit| integer_issues("limit", &limit, 1.0, Some(limit_maximum)))
         .unwrap_or_default();
-    if let Some(offset) = query(&request, "offset")
-        && !valid_query_number(&offset)
-    {
-        issues.push(number_query_issue("offset", &offset));
+    if let Some(offset) = query(&request, "offset") {
+        issues.extend(if offset_is_integer {
+            popular_offset_issues(&offset)
+        } else {
+            number_issues("offset", &offset)
+        });
     }
     if !issues.is_empty() {
         return invalid_query(issues, &request);
@@ -531,50 +586,44 @@ pub(super) async fn skills_sh_popular(request: Request) -> Response {
     let offset = number_param(&request, "offset", 0.0);
     match popular_window(skills_base(&request), limit, offset).await {
         Ok(text) => native_raw_json(StatusCode::OK, text, request.headers()),
-        Err(failure) => upstream_error(failure, &request),
+        Err(failure) => upstream_error_timeout(failure, Duration::from_secs(30), &request),
     }
 }
 
 async fn popular_window(base: &str, limit: f64, offset: f64) -> Result<String, UpstreamError> {
     const PAGE_SIZE: f64 = 200.0;
-    let start = offset.max(0.0).floor();
-    let page = (start / PAGE_SIZE).floor();
-    let skip = (start % PAGE_SIZE) as usize;
-    let take = limit as usize;
+    let page = (offset / PAGE_SIZE).floor();
+    let skip = (offset % PAGE_SIZE) as usize;
+    let end = skip as f64 + limit.min(PAGE_SIZE);
     let data = popular_page(base, page).await?;
     let count = response_count(&data, "total").map_err(invalid_registry_response)?;
     let JsValue::Number(total) = count else {
         return Err(invalid_registry_response("Invalid total".to_owned()));
     };
-    let mut skills: Vec<_> = skill_list(&data)
-        .map_err(invalid_registry_response)?
+    let has_more = matches!(data.get("hasMore"), Some(JsValue::Bool(true)));
+    let mut skills = skill_list(&data).map_err(invalid_registry_response)?;
+    if end > PAGE_SIZE && has_more {
+        let next = popular_page(base, page + 1.0).await?;
+        skills.extend(skill_list(&next).map_err(invalid_registry_response)?);
+    }
+    let skills = skills
         .into_iter()
         .skip(skip)
-        .take(take)
+        .take(end as usize - skip)
         .collect();
-    if skip + take > PAGE_SIZE as usize && (page + 1.0) * PAGE_SIZE < total {
-        let next = popular_page(base, page + 1.0).await?;
-        let remaining = take - skills.len();
-        skills.extend(
-            skill_list(&next)
-                .map_err(invalid_registry_response)?
-                .into_iter()
-                .take(remaining),
-        );
-    }
     Ok(popular_body(skills, JsValue::Number(total), limit, offset))
 }
 
 async fn popular_page(base: &str, page: f64) -> Result<JsValue, UpstreamError> {
     let url = format!("{base}/api/skills/all-time/{}", js_number_string(page));
-    fetch_skills_sh(&url).await
+    fetch_skills_sh(&url, Duration::from_secs(30)).await
 }
 
 fn invalid_registry_response(message: String) -> UpstreamError {
     UpstreamError::Failed(js_units(&message))
 }
 
-pub(super) async fn skills_sh_preview(request: Request) -> Response {
+pub(in crate::units) async fn skills_sh_preview(request: Request) -> Response {
     let (Some(owner), Some(repo), Some(skill_name)) = (
         query(&request, "owner"),
         query(&request, "repo"),
@@ -587,21 +636,32 @@ pub(super) async fn skills_sh_preview(request: Request) -> Response {
             .collect::<Vec<_>>();
         return invalid_query(issues, &request);
     };
-    let (api, raw) = skills_registry_github(&request);
-    match skill_bundle::preview_github(api, raw, &owner, &repo, &skill_name).await {
+    let base = skills_base(&request).to_owned();
+    match skill_bundle::preview_skills_sh(&base, &owner, &repo, &skill_name).await {
         Ok(content) => native_json(
             StatusCode::OK,
             json!({"content":content}),
             request.headers(),
         ),
-        Err((status, message)) => error(status, message, &request),
+        Err(failure) => match failure {
+            skill_bundle::PreviewError::Missing => error(
+                StatusCode::NOT_FOUND,
+                format!("Could not find skill \"{skill_name}\" for {owner}/{repo}"),
+                &request,
+            ),
+            skill_bundle::PreviewError::Empty => error(
+                StatusCode::NOT_FOUND,
+                format!("No content available for skill \"{skill_name}\""),
+                &request,
+            ),
+            skill_bundle::PreviewError::Upstream(failure) => {
+                upstream_error_timeout(failure, Duration::from_secs(10), &request)
+            }
+        },
     }
 }
 
 const SKILLS_SH_API_URL: &str = "https://skills.sh";
-const GITHUB_API_URL: &str = "https://api.github.com";
-const GITHUB_RAW_URL: &str = "https://raw.githubusercontent.com";
-const SKILLS_SH_TIMEOUT: Duration = Duration::from_secs(10);
 static SKILLS_SH_CLIENT: LazyLock<Result<reqwest::Client, ()>> = LazyLock::new(|| {
     reqwest::Client::builder()
         .user_agent("scarlett-factory/1.0")
@@ -611,13 +671,70 @@ static SKILLS_SH_CLIENT: LazyLock<Result<reqwest::Client, ()>> = LazyLock::new(|
         .map_err(|_| ())
 });
 
-pub(super) enum UpstreamError {
+pub(in crate::units) enum UpstreamError {
     Status(StatusCode),
     Timeout,
     Failed(Vec<u16>),
+    Missing,
 }
 
-pub(super) async fn registry_bytes(url: &str, timeout: Duration) -> Result<Vec<u8>, UpstreamError> {
+pub(in crate::units) fn preview_content(raw: &str) -> String {
+    let content = strip_frontmatter(raw);
+    let trimmed = content.trim();
+    if trimmed.is_empty() {
+        raw.to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn strip_frontmatter(raw: &str) -> &str {
+    let rest = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    let Some(after_open) = rest.strip_prefix("---") else {
+        return raw;
+    };
+    let Some(after_open) = after_open
+        .strip_prefix("\r\n")
+        .or_else(|| after_open.strip_prefix('\n'))
+    else {
+        return raw;
+    };
+    let mut offset = 0;
+    let mut previous_ended_line = false;
+    for line in after_open.split_inclusive('\n') {
+        let body = line.trim_end_matches(['\r', '\n']);
+        let closing = previous_ended_line && body.trim_end_matches([' ', '\t']) == "---";
+        previous_ended_line = line.ends_with('\n');
+        offset += line.len();
+        if closing {
+            return &after_open[offset..];
+        }
+    }
+    raw
+}
+
+pub(in crate::units) fn upstream_message(failure: &UpstreamError, timeout: Duration) -> String {
+    match failure {
+        UpstreamError::Timeout => format!(
+            "Skills API timed out after {}s",
+            js_number_string(timeout.as_secs_f64())
+        ),
+        UpstreamError::Status(status) => format!(
+            "Skills API error: {} {}",
+            status.as_u16(),
+            status.canonical_reason().unwrap_or("")
+        ),
+        UpstreamError::Missing => "Skills API error: 404 Not Found".to_owned(),
+        UpstreamError::Failed(message) => {
+            format!("Skills API request failed: {}", String::from_utf16_lossy(message))
+        }
+    }
+}
+
+pub(in crate::units) async fn registry_bytes(
+    url: &str,
+    timeout: Duration,
+) -> Result<Vec<u8>, UpstreamError> {
     const MAX_RESPONSE: usize = 8 * 1024 * 1024;
     tokio::time::timeout(timeout, async {
         let client = SKILLS_SH_CLIENT
@@ -650,43 +767,52 @@ pub(super) async fn registry_bytes(url: &str, timeout: Duration) -> Result<Vec<u
     .map_err(|_| UpstreamError::Timeout)?
 }
 
-async fn fetch_skills_sh(url: &str) -> Result<JsValue, UpstreamError> {
-    let bytes = registry_bytes(url, SKILLS_SH_TIMEOUT).await?;
+pub(in crate::units) async fn skills_sh_bytes(
+    url: &str,
+    timeout: Duration,
+) -> Result<Vec<u8>, UpstreamError> {
+    match registry_bytes(url, timeout).await {
+        Err(UpstreamError::Status(StatusCode::NOT_FOUND)) => Err(UpstreamError::Missing),
+        result => result,
+    }
+}
+
+pub(super) async fn fetch_skills_sh(
+    url: &str,
+    timeout: Duration,
+) -> Result<JsValue, UpstreamError> {
+    let bytes = skills_sh_bytes(url, timeout).await?;
     factory_js_text::json_value(&bytes).map_err(UpstreamError::Failed)
 }
 
-fn upstream_error(failure: UpstreamError, request: &Request) -> Response {
+pub(in crate::units) fn upstream_status(failure: &UpstreamError) -> StatusCode {
     match failure {
-        UpstreamError::Timeout => error(
-            StatusCode::BAD_GATEWAY,
-            "Skills API request timed out",
-            request,
-        ),
-        UpstreamError::Status(status) => error(
-            StatusCode::BAD_GATEWAY,
-            format!(
-                "Skills API error: {} {}",
-                status.as_u16(),
-                status.canonical_reason().unwrap_or("")
-            ),
-            request,
-        ),
-        UpstreamError::Failed(message) => native_raw_json(
-            StatusCode::BAD_GATEWAY,
-            format!(r#"{{"error":{}}}"#, json_string_literal(&message)),
-            request.headers(),
-        ),
+        UpstreamError::Timeout => StatusCode::GATEWAY_TIMEOUT,
+        _ => StatusCode::BAD_GATEWAY,
     }
+}
+
+pub(in crate::units) fn upstream_error_timeout(
+    failure: UpstreamError,
+    timeout: Duration,
+    request: &Request,
+) -> Response {
+    let status = upstream_status(&failure);
+    error(status, upstream_message(&failure, timeout), request)
 }
 
 async fn skills_sh_get(
     url: &str,
+    timeout: Duration,
     request: Request,
     body: impl FnOnce(&JsValue) -> Result<String, String>,
 ) -> Response {
-    let data = match fetch_skills_sh(url).await {
+    let data = match fetch_skills_sh(url, timeout).await {
         Ok(data) => data,
-        Err(failure) => return upstream_error(failure, &request),
+        Err(failure) => {
+            let status = upstream_status(&failure);
+            return error(status, upstream_message(&failure, timeout), &request);
+        }
     };
     match body(&data) {
         Ok(text) => native_raw_json(StatusCode::OK, text, request.headers()),
@@ -700,7 +826,7 @@ fn number_param(request: &Request, name: &str, default: f64) -> f64 {
     })
 }
 
-pub(super) fn encode_uri_component(value: &str) -> String {
+pub(in crate::units) fn encode_uri_component(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
         if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
@@ -716,6 +842,10 @@ fn skill_entry(entry: &JsValue) -> Result<JsValue, String> {
     if matches!(entry, JsValue::Null) {
         return Err("Cannot read properties of null (reading 'skillId')".to_owned());
     }
+    let slug = match entry.get("skillId") {
+        Some(JsValue::String(text)) => String::from_utf16_lossy(text).replace(':', ""),
+        _ => String::new(),
+    };
     let mut skill = IndexMap::new();
     for (output, input) in [
         ("id", "skillId"),
@@ -736,7 +866,11 @@ fn skill_entry(entry: &JsValue) -> Result<JsValue, String> {
         if !valid {
             return Err(format!("Skills API skill has invalid {input}"));
         }
-        skill.insert(js_units(output), value.clone());
+        if matches!(output, "id" | "name") {
+            skill.insert(js_units(output), JsValue::String(js_units(&slug)));
+        } else {
+            skill.insert(js_units(output), value.clone());
+        }
     }
     Ok(JsValue::Object(skill))
 }

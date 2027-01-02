@@ -32380,10 +32380,8 @@ routes:
         description: Search query
       limit:
         default: 10
-        description: Maximum number of results (1-100)
-        type: integer
-        minimum: 1
-        maximum: 100
+        description: Maximum number of results
+        type: number
     required:
     - q
     additionalProperties: false
@@ -32443,14 +32441,15 @@ routes:
     properties:
       limit:
         default: 10
-        description: Maximum number of results (1-100)
+        description: Maximum number of results (1-200)
         type: integer
         minimum: 1
-        maximum: 100
+        maximum: 200
       offset:
         default: 0
         description: Offset for pagination
-        type: number
+        type: integer
+        minimum: 0
     additionalProperties: false
   responseSchema:
     $schema: http://json-schema.org/draft-07/schema#
