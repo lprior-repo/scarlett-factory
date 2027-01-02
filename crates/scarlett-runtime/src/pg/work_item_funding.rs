@@ -996,6 +996,7 @@ pub async fn mark_unknown_in(
     .bind(reason)
     .execute(&mut **tx)
     .await?;
+    crate::pg::cost_control::mark_provider_call_unknown_in(tx, ticket_id).await?;
     read_ticket(tx, ticket_id, false)
         .await?
         .ok_or(FundingError::TicketConflict)

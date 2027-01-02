@@ -375,26 +375,73 @@ pub async fn list_recommendations(
     org_id: &str,
     project_id: Uuid,
     status: Option<&str>,
+    before: Option<Uuid>,
     limit: i64,
-) -> Result<Vec<RoutingRecommendation>, CostError> {
+) -> Result<(Vec<RoutingRecommendation>, Option<Uuid>), CostError> {
     valid_limit(limit)?;
-    if status.is_some_and(|status| !matches!(status, "pending" | "approved" | "applied" | "dismissed")) {
+    if status.is_some_and(|status| !matches!(status, "pending" | "applied" | "dismissed")) {
         return Err(CostError::InvalidInput);
     }
     ensure_project(tx, org_id, project_id).await?;
+    if let Some(before) = before {
+        let cursor: Option<i64> = sqlx::query_scalar(
+            "SELECT 1 FROM factory_routing_recommendations \
+             WHERE org_id=$1 AND project_id=$2 AND id=$3 \
+               AND ($4::text IS NULL OR status=$4)",
+        )
+        .bind(org_id)
+        .bind(project_id)
+        .bind(before)
+        .bind(status)
+        .fetch_optional(&mut **tx)
+        .await?;
+        if cursor.is_none() {
+            return Err(CostError::InvalidInput);
+        }
+    }
     let sql = format!(
         "SELECT {RECOMMENDATION_COLUMNS} FROM factory_routing_recommendations \
          WHERE org_id=$1 AND project_id=$2 AND ($3::text IS NULL OR status=$3) \
+           AND ($5::uuid IS NULL OR (created_at,id) < \
+             (SELECT created_at,id FROM factory_routing_recommendations WHERE id=$5)) \
          ORDER BY created_at DESC,id DESC LIMIT $4"
     );
     let rows = sqlx::query_as::<_, RecommendationRow>(&sql)
         .bind(org_id)
         .bind(project_id)
         .bind(status)
-        .bind(limit)
+        .bind(limit.saturating_add(1))
+        .bind(before)
         .fetch_all(&mut **tx)
         .await?;
-    rows.into_iter().map(recommendation_dto).collect()
+    let more = rows.len() > limit as usize;
+    let mut recommendations = rows
+        .into_iter()
+        .map(recommendation_dto)
+        .collect::<Result<Vec<_>, _>>()?;
+    recommendations.truncate(limit as usize);
+    let next = more.then(|| recommendations.last().map(|row| row.recommendation_id)).flatten();
+    Ok((recommendations, next))
+}
+
+pub async fn project_routing_for_role(
+    tx: &mut Transaction<'_, Postgres>,
+    org_id: &str,
+    project_id: Uuid,
+    role: &str,
+) -> Result<Option<ProjectRouting>, CostError> {
+    let sql = format!(
+        "SELECT {ROUTING_COLUMNS} FROM factory_project_routing \
+         WHERE org_id=$1 AND project_id=$2 AND role=$3"
+    );
+    sqlx::query_as::<_, RoutingRow>(&sql)
+        .bind(org_id)
+        .bind(project_id)
+        .bind(role)
+        .fetch_optional(&mut **tx)
+        .await?
+        .map(routing_dto)
+        .transpose()
 }
 
 pub async fn list_project_routing(

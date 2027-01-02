@@ -181,7 +181,7 @@ async fn initialize(
     scarlett_runtime::run_start::lineage::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::pg::factory_attempt_archive::ensure_schema_in(&mut transaction).await?;
     sqlx::raw_sql(include_str!(
-        "../../../../migrations/0440-cost-controls.sql"
+        "../../../../migrations/0451-cost-controls.sql"
     ))
     .execute(&mut *transaction)
     .await?;

@@ -73,7 +73,7 @@ CREATE TABLE IF NOT EXISTS factory_cost_calls (
     actual_at timestamptz,
     external_reference text,
     settled_at timestamptz,
-    CHECK ((state = 'reserved') = (actual IS NULL AND actual_at IS NULL AND external_reference IS NULL AND settled_at IS NULL)),
+    CHECK ((state = 'reserved') = (actual IS NULL AND actual_at IS NULL AND settled_at IS NULL)),
     CHECK (state = 'reserved' OR actual >= 0),
     CHECK (state NOT IN ('settled', 'released') OR actual_at IS NOT NULL),
     CHECK (state <> 'settled' OR (external_reference IS NOT NULL AND settled_at IS NOT NULL)),
@@ -85,6 +85,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS factory_cost_calls_external_unique ON factory_
     (budget_id, external_reference) WHERE external_reference IS NOT NULL;
 CREATE INDEX IF NOT EXISTS factory_cost_calls_project_idx ON factory_cost_calls
     (org_id, project_id, requested_at);
+CREATE INDEX IF NOT EXISTS factory_cost_calls_expiry_idx ON factory_cost_calls
+    (expires_at) WHERE state = 'reserved';
 
 CREATE TABLE IF NOT EXISTS factory_cost_idempotency (
     org_id text NOT NULL,
@@ -120,6 +122,32 @@ CREATE TABLE IF NOT EXISTS factory_routing_recommendations (
 );
 CREATE INDEX IF NOT EXISTS factory_routing_recommendations_project_idx
     ON factory_routing_recommendations (org_id, project_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS factory_cost_approvals (
+    id uuid PRIMARY KEY,
+    org_id text NOT NULL,
+    project_id uuid NOT NULL,
+    budget_id uuid NOT NULL REFERENCES factory_cost_budgets(id),
+    owner_id text NOT NULL,
+    requested_by text NOT NULL,
+    current_limit bigint NOT NULL CHECK (current_limit >= 0),
+    requested_limit bigint NOT NULL CHECK (requested_limit > current_limit),
+    spent bigint,
+    blocked_work_item_ids jsonb NOT NULL,
+    reason text NOT NULL,
+    status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','dismissed','expired')),
+    revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0),
+    pending_start_id uuid,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    expires_at timestamptz,
+    decided_at timestamptz,
+    decided_by text
+);
+CREATE UNIQUE INDEX IF NOT EXISTS factory_cost_approvals_blocked_start_unique
+    ON factory_cost_approvals (org_id,project_id,budget_id,pending_start_id)
+    WHERE status='pending' AND pending_start_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS factory_cost_approvals_page_idx
+    ON factory_cost_approvals (org_id,project_id,created_at DESC,id DESC);
 
 CREATE TABLE IF NOT EXISTS factory_project_routing (
     org_id text NOT NULL,

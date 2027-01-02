@@ -47,6 +47,7 @@ pub struct CostBudget {
     pub spent: Option<i64>,
     pub reserved: i64,
     pub remaining: Option<i64>,
+    pub state: String,
     pub revision: i64,
     pub updated_at: Timestamp,
 }
@@ -276,8 +277,29 @@ async fn usage(
 
 fn budget_dto(row: BudgetRow, usage: Usage, at: Timestamp) -> Result<CostBudget, CostError> {
     let (period_from, period_to) = period_bounds(&row.period, at)?;
+    budget_window_dto(row, usage, period_from, period_to)
+}
+
+fn budget_window_dto(
+    row: BudgetRow,
+    usage: Usage,
+    period_from: Timestamp,
+    period_to: Timestamp,
+) -> Result<CostBudget, CostError> {
     let complete = usage.unknown == 0;
     let used = usage.spent.saturating_add(usage.reserved);
+    let remaining = complete.then_some(row.limit_amount.saturating_sub(used));
+    let state = if !complete {
+        "unknown"
+    } else if remaining.is_some_and(|value| value < 0) {
+        "over_limit"
+    } else if remaining == Some(0) {
+        "exhausted"
+    } else if remaining.is_some_and(|value| value.saturating_mul(5) <= row.limit_amount) {
+        "near_limit"
+    } else {
+        "ok"
+    };
     Ok(CostBudget {
         id: row.id,
         goal_id: row.goal_id,
@@ -287,9 +309,10 @@ fn budget_dto(row: BudgetRow, usage: Usage, at: Timestamp) -> Result<CostBudget,
         period_from,
         period_to,
         limit_amount: row.limit_amount,
-        spent: complete.then_some(usage.spent),
+        spent: complete.then_some(used),
         reserved: usage.reserved,
-        remaining: complete.then_some(row.limit_amount.saturating_sub(used)),
+        remaining,
+        state: state.to_owned(),
         revision: row.revision,
         updated_at: from_db(row.updated_at)?,
     })
@@ -363,6 +386,54 @@ pub async fn list_budgets(
     Ok(result)
 }
 
+pub async fn read_budget_window(
+    tx: &mut Transaction<'_, Postgres>,
+    org_id: &str,
+    project_id: Uuid,
+    period_from: Timestamp,
+    period_to: Timestamp,
+) -> Result<Vec<CostBudget>, CostError> {
+    if period_from >= period_to {
+        return Err(CostError::InvalidInput);
+    }
+    let project: Option<String> = sqlx::query_scalar(
+        "SELECT created_by FROM factory_projects WHERE org_id=$1 AND id=$2",
+    )
+    .bind(org_id)
+    .bind(project_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if project.is_none() {
+        return Err(CostError::NotFound);
+    }
+    let rows = sqlx::query_as::<_, BudgetRow>(
+        "SELECT id,goal_id,tier,unit,period,limit_amount,revision,updated_at \
+         FROM factory_cost_budgets WHERE org_id=$1 AND project_id=$2 \
+         ORDER BY created_at,id LIMIT 100",
+    )
+    .bind(org_id)
+    .bind(project_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut result = Vec::with_capacity(rows.len());
+    for row in rows {
+        let unit = match row.unit.as_str() {
+            "microUsd" => Unit::Money,
+            "calls" => Unit::Calls,
+            _ => return Err(CostError::EnforcementUnavailable),
+        };
+        let current = usage(tx, MatchingBudget {
+            id: row.id,
+            unit,
+            period_from,
+            period_to,
+            limit: row.limit_amount,
+        }).await?;
+        result.push(budget_window_dto(row, current, period_from, period_to)?);
+    }
+    Ok(result)
+}
+
 pub async fn read_project_budgets(
     tx: &mut Transaction<'_, Postgres>,
     org_id: &str,
@@ -386,17 +457,6 @@ pub async fn read_project_budgets(
         .bind(to_db(to)?)
         .fetch_one(&mut **tx)
         .await?;
-        let state = if budget.spent.is_none() {
-            "unknown"
-        } else if budget.remaining.is_some_and(|value| value < 0) {
-            "over_limit"
-        } else if budget.remaining == Some(0) {
-            "exhausted"
-        } else if budget.remaining.is_some_and(|value| value.saturating_mul(5) <= budget.limit_amount) {
-            "near_limit"
-        } else {
-            "active"
-        };
         result.push(BudgetSnapshot {
             goal_id: budget.goal_id,
             tier: budget.tier,
@@ -408,7 +468,7 @@ pub async fn read_project_budgets(
             spent: budget.spent,
             reserved: budget.reserved,
             remaining: budget.remaining,
-            state: state.to_owned(),
+            state: budget.state.clone(),
             unknown_calls,
             updated_at: budget.updated_at,
         });
@@ -638,10 +698,13 @@ pub async fn reserve_provider_call_in(
     max_microusd: i64,
     at: Timestamp,
 ) -> Result<(), CostError> {
-    if !installed(tx).await? || max_microusd <= 0 || call_number <= 0 {
+    if max_microusd <= 0 || call_number <= 0 || !valid_text(ticket_id, 256) {
+        return Err(CostError::InvalidInput);
+    }
+    if !installed(tx).await? {
         return Ok(());
     }
-    let Some((project_id, tier, role, admitted_at)) = dispatch_context(tx, identity).await? else {
+    let Some((project_id, tier, role, _)) = dispatch_context(tx, identity).await? else {
         return Ok(());
     };
     let budgets = matching_budgets(tx, identity, DispatchCostContext {
@@ -651,7 +714,7 @@ pub async fn reserve_provider_call_in(
         requested_by: "",
         owner_id: "",
         approval_id: Uuid::nil(),
-        at: admitted_at,
+        at,
     }).await?;
     for budget in budgets {
         let amount = if budget.unit == Unit::Money { max_microusd } else { 1 };
@@ -703,12 +766,15 @@ pub async fn settle_provider_call_in(
     actual_microusd: i64,
     attempt_active: bool,
 ) -> Result<(), CostError> {
-    if !installed(tx).await? || actual_microusd < 0 {
+    if actual_microusd < 0 || !valid_text(ticket_id, 256) {
+        return Err(CostError::InvalidInput);
+    }
+    if !installed(tx).await? {
         return Ok(());
     }
     let rows = sqlx::query_as::<_, (Uuid, i64)>(
         "SELECT c.id,c.cap FROM factory_cost_calls c JOIN factory_cost_budgets b ON b.id=c.budget_id \
-         WHERE c.external_reference=$1 AND c.state='reserved' AND b.unit='microUsd' FOR UPDATE OF c",
+         WHERE c.external_reference=$1 AND c.state IN ('reserved','expired') AND b.unit='microUsd' FOR UPDATE OF c",
     )
     .bind(ticket_id)
     .fetch_all(&mut **tx)
@@ -732,15 +798,28 @@ pub async fn settle_provider_call_in(
         }
         sqlx::query(
             "UPDATE factory_cost_calls SET state='settled',actual=$2,actual_at=clock_timestamp(),settled_at=clock_timestamp() \
-             WHERE id=$1 AND state='reserved'",
+             WHERE id=$1 AND state IN ('reserved','expired')",
         )
         .bind(id)
         .bind(actual_microusd)
         .execute(&mut **tx)
         .await?;
     }
+    Ok(())
+}
+
+pub async fn mark_provider_call_unknown_in(
+    tx: &mut Transaction<'_, Postgres>,
+    ticket_id: &str,
+) -> Result<(), CostError> {
+    if !valid_text(ticket_id, 256) {
+        return Err(CostError::InvalidInput);
+    }
+    if !installed(tx).await? {
+        return Ok(());
+    }
     sqlx::query(
-        "UPDATE factory_cost_calls SET state='settled',actual=0,actual_at=clock_timestamp(),settled_at=clock_timestamp() \
+        "UPDATE factory_cost_calls SET state='expired',actual_at=clock_timestamp() \
          WHERE external_reference=$1 AND state='reserved'",
     )
     .bind(ticket_id)
