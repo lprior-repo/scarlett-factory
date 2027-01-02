@@ -331,7 +331,12 @@ fn ScorerDetailContent(
                                 navigator.push(detail_url(&filter_routes, &filter_scorer_id, &id, sort, direction, None));
                             },
                             for option in options {
-                                option { key: "{option.id}", value: "{option.id}", "{option.label}" }
+                                option {
+                                    key: "{option.id}",
+                                    value: "{option.id}",
+                                    selected: option.id == entity,
+                                    "{option.label}"
+                                }
                             }
                         }
                         if entity != "all" {
