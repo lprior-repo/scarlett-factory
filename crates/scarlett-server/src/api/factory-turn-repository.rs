@@ -652,6 +652,10 @@ impl Repository {
         let seal_attempt = self.attempt.clone();
         let seal_pool = self.pool.clone();
         let seal_tree = authorization.tree.clone();
+        let seal_protected_effect = authorization
+            .protected
+            .as_ref()
+            .map(|protected| protected.effect_id().to_owned());
         let commit = match self
             .checkout
             .publish(
@@ -686,7 +690,8 @@ impl Repository {
                             &seal_pool,
                             &seal_attempt,
                             &effect,
-                            &seal_tree
+                            &seal_tree,
+                            seal_protected_effect.as_deref(),
                         )
                         .await,
                         Ok(true)

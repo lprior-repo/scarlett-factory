@@ -17,7 +17,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::Deserialize;
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::{PgExecutor, PgPool};
 use tempfile::TempDir;
 
 pub mod candidate;
@@ -175,6 +175,10 @@ struct GitAuth {
 impl ProtectedIntegrationAuthorization {
     pub fn approver_id(&self) -> &str {
         &self.approver_id
+    }
+
+    pub fn effect_id(&self) -> &str {
+        &self.effect_id
     }
 }
 
@@ -1400,66 +1404,108 @@ impl Checkout {
             })?;
             remote_parent = self.publishable_parent(&refs, &target)?;
         }
-        let (effect_id, commit) = if let Some(authorization) = protected_authorization {
-            let (effect_id, timestamp, previously_published, recorded_commit) = self
-                .prepare_protected_effect(
-                    authorization,
-                    message,
-                    tree,
-                    &authorization.expected_head,
+        let (effect_id, commit, previously_published) =
+            if let Some(authorization) = protected_authorization {
+                let (effect_id, timestamp, previously_published, recorded_commit) = self
+                    .prepare_protected_effect(
+                        authorization,
+                        message,
+                        tree,
+                        &authorization.expected_head,
+                    )
+                    .await?;
+                let mut commit_command = git
+                    .command(None)
+                    .map_err(publication::PublishError::GitStart)?;
+                commit_command
+                    .env("GIT_AUTHOR_DATE", format!("@{timestamp} +0000"))
+                    .env("GIT_COMMITTER_DATE", format!("@{timestamp} +0000"));
+                let commit = publication::run_bounded(
+                    commit_command,
+                    &[
+                        "-c",
+                        "user.name=Scarlett",
+                        "-c",
+                        "user.email=scarlett@localhost",
+                        "commit-tree",
+                        tree,
+                        "-p",
+                        &authorization.expected_head,
+                        "-m",
+                        message,
+                    ],
+                    &mut active,
                 )
                 .await?;
-            let mut commit_command = git
-                .command(None)
-                .map_err(publication::PublishError::GitStart)?;
-            commit_command
-                .env("GIT_AUTHOR_DATE", format!("@{timestamp} +0000"))
-                .env("GIT_COMMITTER_DATE", format!("@{timestamp} +0000"));
-            let commit = publication::run_bounded(
-                commit_command,
-                &[
-                    "-c",
-                    "user.name=Scarlett",
-                    "-c",
-                    "user.email=scarlett@localhost",
-                    "commit-tree",
-                    tree,
-                    "-p",
-                    &authorization.expected_head,
-                    "-m",
-                    message,
-                ],
-                &mut active,
-            )
-            .await?;
-            let commit = commit.trim().to_owned();
-            if recorded_commit
-                .as_ref()
-                .is_some_and(|recorded| recorded != &commit)
-            {
-                return Err(publication::PublishError::EffectIdentityConflict);
-            }
-            if !active().await {
-                return Err(publication::PublishError::InactiveBinding);
-            }
-            if !previously_published {
-                self.record_protected_effect_commit(&effect_id, &commit)
-                    .await?;
-            }
-            self.require_delivery_integrity(
-                &git,
-                tree,
-                &authorization.candidate_branch,
-                package,
-                passed,
-                &mut active,
-                || std::env::var_os("SCARLETT_VERIFIER_PUBLIC_KEY").map(PathBuf::from),
-                || self.toolchain_version(),
-            )
-            .await?;
-            if !active().await {
-                return Err(publication::PublishError::InactiveBinding);
-            }
+                let commit = commit.trim().to_owned();
+                if recorded_commit
+                    .as_ref()
+                    .is_some_and(|recorded| recorded != &commit)
+                {
+                    return Err(publication::PublishError::EffectIdentityConflict);
+                }
+                if !active().await {
+                    return Err(publication::PublishError::InactiveBinding);
+                }
+                if !previously_published {
+                    self.record_protected_effect_commit(&effect_id, &commit)
+                        .await?;
+                }
+                (effect_id, commit, previously_published)
+            } else {
+                let commit_command = git
+                    .command(None)
+                    .map_err(publication::PublishError::GitStart)?;
+                if !active().await {
+                    return Err(publication::PublishError::InactiveBinding);
+                }
+                let commit = publication::run_bounded(
+                    commit_command,
+                    &[
+                        "-c",
+                        "user.name=Scarlett",
+                        "-c",
+                        "user.email=scarlett@localhost",
+                        "commit-tree",
+                        tree,
+                        "-p",
+                        &self.mapping.revision,
+                        "-m",
+                        message,
+                    ],
+                    &mut active,
+                )
+                .await?;
+                (String::new(), commit.trim().to_owned(), false)
+            };
+        let receipt_branch = protected_authorization
+            .map_or(branch, |authorization| authorization.candidate_branch.as_str());
+        self.require_delivery_integrity(
+            &git,
+            tree,
+            receipt_branch,
+            package,
+            passed,
+            &mut active,
+            || std::env::var_os("SCARLETT_VERIFIER_PUBLIC_KEY").map(PathBuf::from),
+            || self.toolchain_version(),
+        )
+        .await?;
+        if !active().await {
+            return Err(publication::PublishError::InactiveBinding);
+        }
+        let effect = Effect {
+            org_id: self.mapping.org_id.clone(),
+            project_id: self.mapping.factory_project_id.clone(),
+            repository_id: self.mapping.project_repository_id.clone(),
+            remote: remote_url.to_owned(),
+            target: target.clone(),
+            revision: commit.clone(),
+        };
+        if !seal(effect).await {
+            return Err(publication::PublishError::InactiveBinding);
+        }
+        if let Some(authorization) = protected_authorization {
             publication::deliver_protected_effect(
                 git.command(remote)
                     .map_err(publication::PublishError::GitStart)?,
@@ -1472,106 +1518,48 @@ impl Checkout {
                 &authorization.expected_head,
                 &commit,
                 previously_published,
-                &mut active,
+                active,
             )
             .await?;
             if !previously_published {
                 self.mark_protected_effect_published(&effect_id, &commit)
                     .await?;
             }
-            return Ok(commit);
         } else {
-            let commit_command = git
-                .command(None)
-                .map_err(publication::PublishError::GitStart)?;
-            if !active().await {
-                return Err(publication::PublishError::InactiveBinding);
-            }
-            let commit = publication::run_bounded(
-                commit_command,
-                &[
-                    "-c",
-                    "user.name=Scarlett",
-                    "-c",
-                    "user.email=scarlett@localhost",
-                    "commit-tree",
-                    tree,
-                    "-p",
-                    &self.mapping.revision,
-                    "-m",
-                    message,
-                ],
-                &mut active,
+            publication::push_verified(
+                git.command(remote)
+                    .map_err(publication::PublishError::GitStart)?,
+                git.command(remote)
+                    .map_err(publication::PublishError::GitStart)?,
+                remote_url,
+                &commit,
+                &target,
+                &remote_parent,
+                None,
+                None,
+                active,
             )
-            .await?;
-            (String::new(), commit.trim().to_owned())
-        };
-        self.require_delivery_integrity(
-            &git,
-            tree,
-            branch,
-            package,
-            passed,
-            &mut active,
-            || std::env::var_os("SCARLETT_VERIFIER_PUBLIC_KEY").map(PathBuf::from),
-            || self.toolchain_version(),
-        )
-        .await?;
-        if !active().await {
-            return Err(publication::PublishError::InactiveBinding);
+            .await
+            .map_err(|error| match error {
+                publication::PublishError::MovedParentAtDelivery { .. }
+                    if candidate && self.mapping.base_branch.is_some() =>
+                {
+                    publication::PublishError::PushFailed
+                }
+                error => error,
+            })?;
         }
-        let push = git
-            .command(remote)
-            .map_err(publication::PublishError::GitStart)?;
-        let probe = git
-            .command(remote)
-            .map_err(publication::PublishError::GitStart)?;
-        let effect = Effect {
-            org_id: self.mapping.org_id.clone(),
-            project_id: self.mapping.factory_project_id.clone(),
-            repository_id: self.mapping.project_repository_id.clone(),
-            remote: remote_url.to_owned(),
-            target: target.clone(),
-            revision: commit.clone(),
-        };
-        if !seal(effect).await {
-            return Err(publication::PublishError::InactiveBinding);
-        }
-        publication::push_verified(
-            push,
-            probe,
-            remote_url,
-            &commit,
-            &target,
-            &remote_parent,
-            protected_authorization.map(|authorization| authorization.expected_head.as_str()),
-            protected_authorization.map(|_| commit.as_str()),
-            active,
-        )
-        .await
-        .map_err(|error| match error {
-            publication::PublishError::MovedParentAtDelivery { .. }
-                if candidate && self.mapping.base_branch.is_some() =>
-            {
-                publication::PublishError::PushFailed
-            }
-            error => error,
-        })?;
-        if protected_authorization.is_some() {
-            self.mark_protected_effect_published(&effect_id, &commit)
-                .await?;
-        }
-        Ok(commit.to_owned())
+        Ok(commit)
     }
 }
 
-async fn mark_protected_effect_published_pg(
-    pool: &PgPool,
+pub async fn acknowledge_protected_effect<'e>(
+    executor: impl PgExecutor<'e>,
     task_id: &str,
-    generation: u64,
+    generation: i64,
     effect_id: &str,
     commit: &str,
-) -> Result<(), publication::PublishError> {
+) -> Result<bool, sqlx::Error> {
     let updated = sqlx::query(
         "UPDATE scarlett_protected_publication_effects
          SET outcome = 'published', candidate_commit = $2,
@@ -1583,17 +1571,29 @@ async fn mark_protected_effect_published_pg(
     .bind(effect_id)
     .bind(commit)
     .bind(task_id)
-    .bind(
-        i64::try_from(generation)
-            .map_err(|_| publication::PublishError::EffectRecordUnavailable)?,
-    )
-    .execute(pool)
-    .await
-    .map_err(|_| publication::PublishError::EffectRecordUnavailable)?;
-    if updated.rows_affected() != 1 {
-        return Err(publication::PublishError::EffectRecordUnavailable);
+    .bind(generation)
+    .execute(executor)
+    .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
+async fn mark_protected_effect_published_pg(
+    pool: &PgPool,
+    task_id: &str,
+    generation: u64,
+    effect_id: &str,
+    commit: &str,
+) -> Result<(), publication::PublishError> {
+    let generation = i64::try_from(generation)
+        .map_err(|_| publication::PublishError::EffectRecordUnavailable)?;
+    if acknowledge_protected_effect(pool, task_id, generation, effect_id, commit)
+        .await
+        .map_err(|_| publication::PublishError::EffectRecordUnavailable)?
+    {
+        Ok(())
+    } else {
+        Err(publication::PublishError::EffectRecordUnavailable)
     }
-    Ok(())
 }
 
 /// Checks out the mapped repository at `pinned_parent`, the parent this start

@@ -193,6 +193,10 @@ impl Fixture {
     }
 
     async fn seal(&self) -> TestResult {
+        self.seal_protected(None).await
+    }
+
+    async fn seal_protected(&self, protected_effect_id: Option<&str>) -> TestResult {
         let identity = super::super::super::factory_run_outcome::AttemptIdentity {
             pending_start_id: ID.into(),
             run_id: FIRST.into(),
@@ -215,6 +219,7 @@ impl Fixture {
                 &identity,
                 &publication_effect(),
                 TREE,
+                protected_effect_id,
             )
             .await?
         );
@@ -2113,6 +2118,82 @@ async fn publication_recovery_replays_an_accepted_push_exactly_once() -> TestRes
 }
 
 #[tokio::test]
+async fn protected_publication_recovery_acknowledges_the_sealed_effect() -> TestResult {
+    let fixture = Fixture::start().await?;
+    let effect_id = "a".repeat(64);
+    let parent = "3333333333333333333333333333333333333333";
+    sqlx::query(
+        "INSERT INTO scarlett_protected_publication_effects
+         (effect_id, task_id, generation, repository, destination, candidate_branch,
+          expected_previous, tree, candidate_commit, message, author_id, approver_id, outcome)
+         VALUES ($1, $2, 1, $3, 'refs/heads/main', 'candidate', $4, $5, $6,
+                 'integrate', 'author', 'approver', 'prepared')",
+    )
+    .bind(&effect_id)
+    .bind(ID)
+    .bind("https://git.example/repo.git")
+    .bind(parent)
+    .bind(TREE)
+    .bind(REVISION)
+    .execute(&fixture.pool)
+    .await?;
+    let identity = super::super::super::factory_run_outcome::AttemptIdentity {
+        pending_start_id: ID.into(),
+        run_id: FIRST.into(),
+        org_id: "local".into(),
+        factory_project_id: "p1".into(),
+        binding_id: BINDING.into(),
+        work_item_id: "work1".into(),
+        role: "build".into(),
+        session_id: "session1".into(),
+        thread_id: "thread1".into(),
+        resource_id: "p1".into(),
+        logical_turn_id: "turn1".into(),
+        lease_owner: OWNER.into(),
+        attempt_ordinal: 1,
+        claim_generation: 1,
+    };
+    let mut effect = publication_effect();
+    effect.target = "refs/heads/main".into();
+    assert!(
+        super::super::super::factory_publication_receipt::seal(
+            &fixture.pool,
+            &identity,
+            &effect,
+            TREE,
+            Some(&effect_id),
+        )
+        .await?
+    );
+    fixture.stage(bare_end(RunOutcome::Error)).await?;
+    let current_owner = fixture.claim(1).await?;
+    assert_eq!(
+        fixture.recover_with(&current_owner, published).await?,
+        Recovery::Complete(FIRST.into())
+    );
+    let protected: (String, String, bool) = sqlx::query_as(
+        "SELECT outcome, candidate_commit, published_at IS NOT NULL
+         FROM scarlett_protected_publication_effects WHERE effect_id=$1",
+    )
+    .bind(&effect_id)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(protected, ("published".into(), REVISION.into(), true));
+    assert_eq!(
+        publication_events(&fixture).await?,
+        vec![json!({
+            "kind": "protected_integration",
+            "repository": "https://git.example/repo.git",
+            "branch": "main",
+            "commit": REVISION,
+            "tree": TREE,
+        })]
+    );
+    assert!(!fixture.stored().await?.2);
+    Ok(())
+}
+
+#[tokio::test]
 async fn unconfirmed_provider_recovers_a_sealed_publication() -> TestResult {
     let fixture = Fixture::start().await?;
     fixture.seal().await?;
@@ -2231,6 +2312,7 @@ async fn publication_seal_is_idempotent_and_fenced_to_the_live_lease() -> TestRe
             &identity,
             &moved,
             TREE,
+            None,
         )
         .await?
     );
@@ -2241,6 +2323,7 @@ async fn publication_seal_is_idempotent_and_fenced_to_the_live_lease() -> TestRe
             &identity,
             &publication_effect(),
             TREE,
+            None,
         )
         .await?
     );

@@ -409,8 +409,27 @@ impl Attempt<'_> {
                 self.verify_claim(tx).await?;
                 lock_settling_binding(tx, run).await?;
                 scarlett_runtime::events::delete_run_completion(tx, &run.run.kickoff_id).await?;
+                let kind = if let Some(effect_id) = receipt.protected_effect_id.as_deref() {
+                    let Some(generation) = native_generation(&run.run) else {
+                        return Err(Error::OwnershipLost);
+                    };
+                    if !scarlett_runtime::run_start::checkout::acknowledge_protected_effect(
+                        &mut **tx,
+                        &self.record.id,
+                        generation,
+                        effect_id,
+                        &receipt.effect.revision,
+                    )
+                    .await?
+                    {
+                        return Err(Error::OwnershipLost);
+                    }
+                    "protected_integration"
+                } else {
+                    "candidate_branch"
+                };
                 let publish = scarlett_runtime::events::Publish {
-                    kind: "candidate_branch",
+                    kind,
                     repository: &receipt.effect.remote,
                     branch: branch(&receipt.effect.target),
                     commit: &receipt.effect.revision,

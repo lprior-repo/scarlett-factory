@@ -24,6 +24,7 @@ pub(super) enum Finding {
 pub(super) struct Receipt {
     pub(super) effect: Effect,
     pub(super) tree: String,
+    pub(super) protected_effect_id: Option<String>,
 }
 
 pub(super) async fn seal(
@@ -31,6 +32,7 @@ pub(super) async fn seal(
     attempt: &AttemptIdentity,
     effect: &Effect,
     tree: &str,
+    protected_effect_id: Option<&str>,
 ) -> Result<bool, Error> {
     let inserted = sqlx::query(
         "WITH claimed AS MATERIALIZED (
@@ -46,8 +48,9 @@ pub(super) async fn seal(
          )
          INSERT INTO factory_publication_receipts
              (run_id, pending_start_id, binding_id, org_id, factory_project_id,
-              lease_owner, attempt, claim_generation, repository_id, remote, target, revision, tree)
-         SELECT $1, $2::uuid, $5, $3, $4, $8, $6, $7, $9, $10, $11, $12, $13
+              lease_owner, attempt, claim_generation, repository_id, remote, target, revision, tree,
+              protected_effect_id)
+         SELECT $1, $2::uuid, $5, $3, $4, $8, $6, $7, $9, $10, $11, $12, $13, $14
          FROM claimed
          ON CONFLICT (run_id) DO UPDATE SET run_id = EXCLUDED.run_id
          WHERE factory_publication_receipts.pending_start_id = EXCLUDED.pending_start_id
@@ -61,7 +64,9 @@ pub(super) async fn seal(
            AND factory_publication_receipts.remote = EXCLUDED.remote
            AND factory_publication_receipts.target = EXCLUDED.target
            AND factory_publication_receipts.revision = EXCLUDED.revision
-           AND factory_publication_receipts.tree = EXCLUDED.tree",
+           AND factory_publication_receipts.tree = EXCLUDED.tree
+           AND factory_publication_receipts.protected_effect_id
+               IS NOT DISTINCT FROM EXCLUDED.protected_effect_id",
     )
     .bind(&attempt.run_id)
     .bind(&attempt.pending_start_id)
@@ -76,6 +81,7 @@ pub(super) async fn seal(
     .bind(&effect.target)
     .bind(&effect.revision)
     .bind(tree)
+    .bind(protected_effect_id)
     .execute(pool)
     .await?
     .rows_affected();
@@ -93,7 +99,7 @@ pub(super) async fn load(
 ) -> Result<Option<Receipt>, Error> {
     let row = sqlx::query(
         "SELECT r.org_id, r.factory_project_id, r.repository_id, r.remote, r.target,
-                r.revision, r.tree
+                r.revision, r.tree, r.protected_effect_id
          FROM factory_publication_receipts r
          JOIN factory_open_runs o ON o.kickoff_id = r.run_id
          WHERE r.run_id = $1 AND r.pending_start_id = $2::uuid
@@ -117,6 +123,7 @@ pub(super) async fn load(
     use sqlx::Row;
     let receipt = Receipt {
         tree: row.try_get("tree")?,
+        protected_effect_id: row.try_get("protected_effect_id")?,
         effect: Effect {
             org_id: row.try_get("org_id")?,
             project_id: row.try_get("factory_project_id")?,

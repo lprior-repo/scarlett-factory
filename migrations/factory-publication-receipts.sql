@@ -12,6 +12,10 @@ CREATE TABLE IF NOT EXISTS public.factory_publication_receipts (
     target text NOT NULL,
     revision text NOT NULL CHECK (revision ~ '^[0-9a-f]{40}$'),
     tree text NOT NULL CHECK (tree ~ '^[0-9a-f]{40}$'),
+    protected_effect_id text,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (run_id)
 );
+
+ALTER TABLE public.factory_publication_receipts
+    ADD COLUMN IF NOT EXISTS protected_effect_id text;
