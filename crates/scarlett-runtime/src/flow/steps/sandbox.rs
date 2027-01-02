@@ -319,8 +319,11 @@ async fn execute(
         result = capture(&mut child, limit) => result,
     };
     if result.is_err() {
-        let group = child.id().and_then(|id| i32::try_from(id).ok());
-        if let Some(group) = group.and_then(Pid::from_raw) {
+        let group = child.id().and_then(|id| match i32::try_from(id) {
+            Ok(id) => Pid::from_raw(id),
+            Err(_) => None,
+        });
+        if let Some(group) = group {
             let _ = kill_process_group(group, Signal::KILL);
         }
         let _ = child.start_kill();
@@ -334,7 +337,10 @@ async fn capture(child: &mut Child, limit: usize) -> StepResult<Output> {
     let mut err = child.stderr.take().ok_or("sandbox_execution")?;
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     let (mut out_done, mut err_done) = (false, false);
-    while !out_done || !err_done {
+    for _ in 0..limit.saturating_add(2) {
+        if out_done && err_done {
+            return captured_output(child, stdout, stderr).await;
+        }
         tokio::select! {
             n = out.read_buf(&mut stdout), if !out_done => out_done = n.map_err(|_| "sandbox_execution")? == 0,
             n = err.read_buf(&mut stderr), if !err_done => err_done = n.map_err(|_| "sandbox_execution")? == 0,
@@ -345,6 +351,17 @@ async fn capture(child: &mut Child, limit: usize) -> StepResult<Output> {
         assert!(stdout.len() <= limit);
         assert!(stderr.len() <= limit);
     }
+    if out_done && err_done {
+        return captured_output(child, stdout, stderr).await;
+    }
+    Err("output_limit")
+}
+
+async fn captured_output(
+    child: &mut Child,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+) -> StepResult<Output> {
     let status = child.wait().await.map_err(|_| "sandbox_execution")?;
     if !status.success() && stderr.starts_with(b"bwrap:") {
         return Err("sandbox");
