@@ -91,22 +91,93 @@ pub(super) fn Toasts() -> Element {
     }
 }
 
-pub(super) type Listing = Resource<Result<Value, Failure>>;
+pub(super) type Loaded = Result<(Request, Value), (Request, Failure)>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Request {
+    project: String,
+    url: Option<String>,
+}
+
+impl Request {
+    pub(super) fn new(project: &str, url: Option<String>) -> Self {
+        Self {
+            project: project.to_owned(),
+            url,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Listing {
+    resource: Resource<Loaded>,
+    visible: Memo<Option<Result<Value, Failure>>>,
+}
+
+fn current_result<'a>(
+    request: &Request,
+    loaded: &'a Option<Loaded>,
+) -> Option<Result<&'a Value, &'a Failure>> {
+    loaded.as_ref().and_then(|loaded| match loaded {
+        Ok((completed, value)) if completed == request => Some(Ok(value)),
+        Err((completed, error)) if completed == request => Some(Err(error)),
+        _ => None,
+    })
+}
+
+pub(super) fn visible_result(
+    loaded: &Option<Loaded>,
+    request: &Request,
+) -> Option<Result<Value, Failure>> {
+    current_result(request, loaded).map(|loaded| match loaded {
+        Ok(value) => Ok(value.clone()),
+        Err(error) => Err(error.clone()),
+    })
+}
+
+impl Listing {
+    pub(super) fn read(&self) -> ReadableRef<'static, Memo<Option<Result<Value, Failure>>>> {
+        self.visible.read()
+    }
+
+    pub(super) fn restart(&mut self) {
+        self.resource.restart();
+    }
+}
 
 pub(super) fn use_listing(url: impl Fn() -> Option<String> + 'static) -> Listing {
     let editor = use_editor();
-    use_resource(move || {
-        let url = url();
+    let request = Request::new(&editor.session.read().project, url());
+    let current = use_signal(|| request.clone());
+    if &*current.peek() != &request {
+        current.set(request.clone());
+    }
+    let resource = use_resource(use_reactive!(|request| {
         let net = Http {
-            project: editor.session.read().project.clone(),
+            project: request.project.clone(),
         };
+        let address = request.url.clone();
         async move {
-            match url {
-                Some(url) => net.send(Call::get(url)).await,
-                None => Ok(Value::Null),
+            match address {
+                Some(address) => match net.send(Call::get(address)).await {
+                    Ok(value) => Ok((request, value)),
+                    Err(error) => Err((request, error)),
+                },
+                None => Ok((request, Value::Null)),
             }
         }
-    })
+    }));
+    let visible = use_memo(move || {
+        if matches!(
+            resource.state()(),
+            UseResourceState::Ready | UseResourceState::Stopped
+        ) {
+            visible_result(&resource(), &current())
+        } else {
+            None
+        }
+    });
+    Listing { resource, visible }
 }
 
 #[component]

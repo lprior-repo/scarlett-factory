@@ -139,30 +139,33 @@ const FDATASYNC: &str = "fdatasync";
 const PG_COMMIT: &str = "pg_commit";
 
 struct Baselines {
-    fdatasync_p99: u64,
-    pg_commit_p99: u64,
+    fdatasync: Option<(u64, u64)>,
+    pg_commit: Option<(u64, u64)>,
 }
 
-fn p99_of(rows: &[Measured], name: &str) -> Result<u64> {
+fn baseline_of(rows: &[Measured], name: &str) -> Option<(u64, u64)> {
     rows.iter()
         .find(|measured| measured.plan.name == name)
-        .map(|measured| measured.summary.p99)
-        .ok_or_else(|| proc_error("baseline row is missing"))
+        .map(|measured| (measured.summary.p50, measured.summary.p99))
 }
 
-fn baselines(rows: &[Measured]) -> Result<Baselines> {
-    Ok(Baselines {
-        fdatasync_p99: p99_of(rows, FDATASYNC)?,
-        pg_commit_p99: p99_of(rows, PG_COMMIT)?,
-    })
+fn baselines(rows: &[Measured]) -> Baselines {
+    Baselines {
+        fdatasync: baseline_of(rows, FDATASYNC),
+        pg_commit: baseline_of(rows, PG_COMMIT),
+    }
+}
+
+fn baseline_micros(value: Option<u64>) -> String {
+    value.map_or_else(|| String::from("not measured"), micros)
 }
 
 fn attribution(name: &str, limit_nanos: u64, load1: &str, cpus: usize, base: &Baselines) -> String {
     let mut notes = Vec::new();
-    if DURABLE.contains(&name) && base.fdatasync_p99 >= limit_nanos {
+    if DURABLE.contains(&name) && base.fdatasync.is_some_and(|base| base.1 >= limit_nanos) {
         notes.push("the disk alone cannot meet it: fdatasync p99 reaches the limit");
     }
-    if DURABLE.contains(&name) && base.pg_commit_p99 >= limit_nanos {
+    if DURABLE.contains(&name) && base.pg_commit.is_some_and(|base| base.1 >= limit_nanos) {
         notes.push("a bare commit p99 reaches it too");
     }
     let load = load1.parse::<f64>();
@@ -179,7 +182,7 @@ fn attribution(name: &str, limit_nanos: u64, load1: &str, cpus: usize, base: &Ba
 
 struct Judgement {
     text: String,
-    miss: Option<String>,
+    misses: Vec<String>,
 }
 
 fn judge(
@@ -193,29 +196,41 @@ fn judge(
     if !measured.plan.gated {
         return Judgement {
             text: String::from("not gated"),
-            miss: None,
+            misses: Vec::new(),
         };
     }
     let limit_us = config.limit_us(name);
     let limit_nanos = limit_us.saturating_mul(1_000);
-    if measured.summary.p99 < limit_nanos {
-        return Judgement {
-            text: format!("ok (< {limit_us} us)"),
-            miss: None,
-        };
-    }
-    let note = attribution(name, limit_nanos, &measured.load1, cpus, base);
+    let over = measured.summary.p99 >= limit_nanos;
     let p99 = micros(measured.summary.p99);
-    Judgement {
-        text: format!("MISS (>= {limit_us} us){note}"),
-        miss: Some(format!(
+    let note = if over {
+        attribution(name, limit_nanos, &measured.load1, cpus, base)
+    } else {
+        String::new()
+    };
+    let mut text = if over {
+        format!("MISS (>= {limit_us} us){note}")
+    } else {
+        format!("ok (< {limit_us} us)")
+    };
+    let mut misses = Vec::new();
+    if over {
+        misses.push(format!(
             "{name} [{profile} {}] p99 {p99} us reaches the {limit_us} us limit{note}",
             config.storage
-        )),
+        ));
     }
+    if DURABLE.contains(&name) && (base.fdatasync.is_none() || base.pg_commit.is_none()) {
+        text.push_str(" [baseline not measured]");
+        misses.push(format!(
+            "{name} [{profile} {}] was measured without its required baselines",
+            config.storage
+        ));
+    }
+    Judgement { text, misses }
 }
 
-fn line(measured: &Measured, verdict: &str) -> String {
+fn line(measured: &Measured, verdict: &str, base: &Baselines) -> String {
     let Summary {
         count,
         p50,
@@ -225,7 +240,7 @@ fn line(measured: &Measured, verdict: &str) -> String {
         ..
     } = measured.summary;
     format!(
-        "{:<12} {:>7} {:>7} {:>11} {:>6} {:>11} {:>11} {:>11} {:>12}  {verdict}\n",
+        "{:<12} {:>7} {:>7} {:>11} {:>6} {:>11} {:>11} {:>11} {:>12} {:>12} {:>12} {:>12} {:>12}  {verdict}\n",
         measured.plan.name,
         count,
         measured.plan.warmup,
@@ -235,6 +250,10 @@ fn line(measured: &Measured, verdict: &str) -> String {
         micros(p95),
         micros(p99),
         micros(max),
+        baseline_micros(base.fdatasync.map(|base| base.0)),
+        baseline_micros(base.fdatasync.map(|base| base.1)),
+        baseline_micros(base.pg_commit.map(|base| base.0)),
+        baseline_micros(base.pg_commit.map(|base| base.1)),
     )
 }
 
@@ -254,7 +273,7 @@ fn header(config: &Config, profile: &str, environment: &Environment) -> String {
         .map(|(name, value)| format!("{name}={value}"))
         .join(" ");
     format!(
-        "profile={profile} storage={} seed={} {settings}\ncpus={cpus} cpu_busy_during_run={busy_percent}%\nbefore: {load_before}\nafter:  {load_after}\nresult: {standing}\n{:<12} {:>7} {:>7} {:>11} {:>6} {:>11} {:>11} {:>11} {:>12}  limit on p99\n",
+        "profile={profile} storage={} seed={} {settings}\ncpus={cpus} cpu_busy_during_run={busy_percent}%\nbefore: {load_before}\nafter:  {load_after}\nresult: {standing}\n{:<12} {:>7} {:>7} {:>11} {:>6} {:>11} {:>11} {:>11} {:>12} {:>12} {:>12} {:>12} {:>12}  limit on p99\n",
         config.storage,
         config.seed,
         "operation",
@@ -266,6 +285,10 @@ fn header(config: &Config, profile: &str, environment: &Environment) -> String {
         "p95_us",
         "p99_us",
         "max_us",
+        "fsync_p50",
+        "fsync_p99",
+        "commit_p50",
+        "commit_p99",
     )
 }
 
@@ -275,13 +298,29 @@ pub fn render(
     rows: &[Measured],
     environment: &Environment,
 ) -> Result<Verdict> {
-    let base = baselines(rows)?;
+    if rows.is_empty() {
+        return Err(proc_error("no operations were measured"));
+    }
+    if config
+        .only
+        .as_ref()
+        .is_some_and(|only| !rows.iter().any(|measured| measured.plan.name == only))
+    {
+        return Err(proc_error("selected operation was not measured"));
+    }
+    let base = baselines(rows);
+    if config.only.is_none() && (base.fdatasync.is_none() || base.pg_commit.is_none()) {
+        return Err(proc_error("baseline row is missing"));
+    }
     let mut table = header(config, profile, environment);
     let mut misses = Vec::new();
     for measured in rows {
-        let Judgement { text, miss } = judge(config, profile, environment.cpus, &base, measured);
-        table.push_str(&line(measured, &text));
-        misses.extend(miss);
+        let Judgement {
+            text,
+            misses: row_misses,
+        } = judge(config, profile, environment.cpus, &base, measured);
+        table.push_str(&line(measured, &text, &base));
+        misses.extend(row_misses);
     }
     Ok(Verdict { table, misses })
 }
@@ -297,7 +336,7 @@ pub fn load1() -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::{CpuCounters, Environment, MachineLoad, Verdict, busy_percent, micros, render};
-    use crate::config::parse;
+    use crate::config::{Config, parse};
     use crate::error::{BenchError, Result};
     use crate::sampler::{Measured, Plan};
     use crate::stats::summarize;
@@ -326,25 +365,39 @@ mod tests {
         nanos
     }
 
-    fn verdict(operation: Vec<u64>, disk: Vec<u64>) -> Result<Verdict> {
-        let flags = ["--sync-dir", "/x", "--storage", "disk"].map(String::from);
-        let config = parse(flags.into_iter(), Some(String::from("postgres://u@h/d")))?;
+    fn config(only: Option<&str>) -> Result<Config> {
+        let mut flags = vec![
+            String::from("--sync-dir"),
+            String::from("/x"),
+            String::from("--storage"),
+            String::from("disk"),
+        ];
+        if let Some(only) = only {
+            flags.extend([String::from("--only"), String::from(only)]);
+        }
+        parse(flags.into_iter(), Some(String::from("postgres://u@h/d")))
+    }
+
+    fn environment() -> Environment {
         let load = MachineLoad {
             averages: String::from("1.00 1.00 1.00"),
             io_stalled_percent: 0.0,
         };
-        let environment = Environment {
+        Environment {
             load_before: load.clone(),
             load_after: load,
             busy_percent: 3,
             cpus: 32,
-        };
+        }
+    }
+
+    fn verdict(operation: Vec<u64>, disk: Vec<u64>) -> Result<Verdict> {
         let rows = [
             measured("fdatasync", false, disk.clone())?,
             measured("pg_commit", false, disk)?,
             measured("owner_save", true, operation)?,
         ];
-        render(&config, "release", &rows, &environment)
+        render(&config(None)?, "release", &rows, &environment())
     }
 
     #[test]
@@ -401,6 +454,73 @@ mod tests {
         assert!(load("2.0 9 9", 0.5).quiet(32));
         assert!(!load("8.0 9 9", 0.5).quiet(32));
         assert!(!load("2.0 9 9", 40.0).quiet(32));
+    }
+
+    #[test]
+    fn selected_pure_run_reports_unmeasured_baselines_without_failing() -> Result<()> {
+        let rows = vec![measured("engine_step", true, vec![1; 100])?];
+        let verdict = render(
+            &config(Some("engine_step"))?,
+            "release",
+            &rows,
+            &environment(),
+        )?;
+        assert!(verdict.table.contains("engine_step"));
+        assert!(verdict.table.contains("not measured"));
+        assert!(verdict.table.contains("ok (< 1000 us)"));
+        assert!(verdict.misses.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn selected_durable_run_reports_unmeasured_baselines_and_own_verdict() -> Result<()> {
+        let rows = vec![measured("enqueue", true, vec![1; 100])?];
+        let verdict = render(&config(Some("enqueue"))?, "release", &rows, &environment())?;
+        assert!(verdict.table.contains("enqueue"));
+        assert!(verdict.table.contains("not measured"));
+        assert!(
+            verdict
+                .table
+                .contains("ok (< 1000 us) [baseline not measured]")
+        );
+        assert_eq!(verdict.misses.len(), 1);
+        assert!(verdict.misses[0].contains("required baselines"));
+        Ok(())
+    }
+
+    #[test]
+    fn selected_durable_run_still_enforces_its_own_limit() -> Result<()> {
+        let mut config = config(Some("enqueue"))?;
+        config.default_limit_us = 0;
+        let rows = vec![measured("enqueue", true, vec![1; 100])?];
+        let verdict = render(&config, "release", &rows, &environment())?;
+        assert!(verdict.table.contains("MISS (>= 0 us)"));
+        assert!(verdict.table.contains("baseline not measured"));
+        assert_eq!(verdict.misses.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn complete_run_keeps_normal_gate_verdict() -> Result<()> {
+        let rows = vec![
+            measured("fdatasync", false, vec![1; 100])?,
+            measured("pg_commit", false, vec![1; 100])?,
+            measured("enqueue", true, vec![1; 100])?,
+        ];
+        let verdict = render(&config(None)?, "release", &rows, &environment())?;
+        assert!(verdict.table.contains("ok (< 1000 us)"));
+        assert!(verdict.misses.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn missing_selected_or_baseline_rows_fail_closed() -> Result<()> {
+        let selected = config(Some("enqueue"))?;
+        let rows = vec![measured("engine_step", true, vec![1; 100])?];
+        assert!(render(&selected, "release", &rows, &environment()).is_err());
+        assert!(render(&config(None)?, "release", &rows, &environment()).is_err());
+        assert!(render(&selected, "release", &[], &environment()).is_err());
+        Ok(())
     }
 
     #[test]

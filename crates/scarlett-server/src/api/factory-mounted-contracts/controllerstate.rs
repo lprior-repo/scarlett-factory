@@ -98,6 +98,31 @@ async fn controller_thread_routes_create_switch_rename_and_read_back() -> TestRe
     assert_eq!(stored_thread.0, "Mounted renamed thread");
     assert_eq!(stored_thread.1["titlePinned"], true);
 
+    let (status, renamed_other) = send(
+        &router,
+        Method::PUT,
+        &format!("/api/agent-controller/code/sessions/{session_id}/threads/{source_id}"),
+        Some(json!({"title":"Mounted renamed and switched"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{renamed_other}");
+    assert_eq!(renamed_other, json!({"ok":true}));
+    let (status, renamed_overview) = send(
+        &router,
+        Method::GET,
+        &format!("/api/agent-controller/code/sessions/{session_id}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{renamed_overview}");
+    assert_eq!(renamed_overview["threadId"], source_id);
+    let renamed_title: String =
+        sqlx::query_scalar("SELECT title FROM scarlett_threads WHERE id = $1")
+            .bind(source_id)
+            .fetch_one(&fx.pool)
+            .await?;
+    assert_eq!(renamed_title, "Mounted renamed and switched");
+
     let missing_thread_path = format!(
         "/api/agent-controller/code/sessions/{session_id}/threads/mounted-controllerstate-missing"
     );
@@ -292,6 +317,22 @@ async fn controller_state_route_merges_supported_keys_rejects_unknown_and_skips_
     )
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+    assert_eq!(
+        rejected,
+        json!({"error":"Unsupported controller state key","key":"unrecognizedControllerState"})
+    );
+    let (status, yolo) = send(
+        &router,
+        Method::PUT,
+        &state_path,
+        Some(json!({"state":{"yolo":true}})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{yolo}");
+    assert_eq!(
+        yolo,
+        json!({"error":"Unsupported controller state key","key":"yolo"})
+    );
     for rules in [
         json!("invalid"),
         json!({"unknown":{}}),

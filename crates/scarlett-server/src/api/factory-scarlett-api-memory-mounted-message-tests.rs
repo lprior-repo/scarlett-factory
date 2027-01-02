@@ -1,5 +1,5 @@
 use axum::{
-    Router,
+    Extension, Router,
     body::{Body, to_bytes},
     http::{Method, StatusCode},
 };
@@ -11,6 +11,10 @@ use tokio::sync::{Notify, watch};
 use tower::ServiceExt;
 
 const ALIASES: [&str; 1] = [""];
+const ORG: &str = "memory-mounted-org";
+const PROJECT: &str = "11111111-1111-1111-1111-111111111111";
+const OTHER_ORG: &str = "memory-other-org";
+const OTHER_PROJECT: &str = "22222222-2222-2222-2222-222222222222";
 const BLOCKER_APP: &str = "raw-test-blocker";
 const OBSERVER_APP: &str = "raw-test-observer";
 
@@ -70,7 +74,8 @@ async fn fixture() -> Result<Fixture, Box<dyn Error + Send + Sync>> {
         Arc::new(Notify::new()),
         crate::units::Original::Disabled,
         runtime,
-    );
+    )
+    .layer(Extension(super::scope_testing::principal(ORG, PROJECT)));
     let pool = PgPool::connect(&db.url()).await?;
     let blocker = named_pool(&db.url(), BLOCKER_APP).await?;
     let observer = named_pool(&db.url(), OBSERVER_APP).await?;
@@ -173,11 +178,13 @@ async fn seed_thread(
     resource: &str,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     sqlx::query(
-        r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
-           VALUES ($1, $2, 'mounted fixture', '{}'::jsonb, NOW(), NOW(), NOW(), NOW())"#,
+        r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ", org_id, project_id)
+           VALUES ($1, $2, 'mounted fixture', '{}'::jsonb, NOW(), NOW(), NOW(), NOW(), $3, $4)"#,
     )
     .bind(id)
     .bind(resource)
+    .bind(ORG)
+    .bind(uuid::Uuid::parse_str(PROJECT).unwrap())
     .execute(pool)
     .await?;
     Ok(())
@@ -193,8 +200,8 @@ async fn seed_message(
     created_at: &str,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     sqlx::query(
-        r#"INSERT INTO scarlett_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
-           VALUES ($1, $2, $3, $4, 'v2', $5::timestamptz AT TIME ZONE 'UTC', $5::timestamptz, $6)"#,
+        r#"INSERT INTO scarlett_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId", org_id, project_id)
+           VALUES ($1, $2, $3, $4, 'v2', $5::timestamptz AT TIME ZONE 'UTC', $5::timestamptz, $6, $7, $8)"#,
     )
     .bind(id)
     .bind(thread_id)
@@ -202,6 +209,8 @@ async fn seed_message(
     .bind(role)
     .bind(created_at)
     .bind(resource)
+    .bind(ORG)
+    .bind(uuid::Uuid::parse_str(PROJECT).unwrap())
     .execute(pool)
     .await?;
     Ok(())
@@ -217,8 +226,8 @@ async fn insert_message_on(
     created_at: &str,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     sqlx::query(
-        r#"INSERT INTO scarlett_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
-           VALUES ($1, $2, $3, $4, 'v2', $5::timestamptz AT TIME ZONE 'UTC', $5::timestamptz, $6)"#,
+        r#"INSERT INTO scarlett_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId", org_id, project_id)
+           VALUES ($1, $2, $3, $4, 'v2', $5::timestamptz AT TIME ZONE 'UTC', $5::timestamptz, $6, $7, $8)"#,
     )
     .bind(id)
     .bind(thread_id)
@@ -226,6 +235,8 @@ async fn insert_message_on(
     .bind(role)
     .bind(created_at)
     .bind(resource)
+    .bind(ORG)
+    .bind(uuid::Uuid::parse_str(PROJECT).unwrap())
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -278,6 +289,27 @@ fn save_path(alias: &str) -> String {
 
 fn delete_path(alias: &str) -> String {
     format!("/api/memory{alias}/messages/delete?agentId=code-agent")
+}
+
+#[tokio::test]
+async fn delete_does_not_sweep_another_projects_orphans() -> Result<(), Box<dyn Error + Send + Sync>>
+{
+    let fx = fixture().await?;
+    sqlx::query(r#"INSERT INTO scarlett_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId", org_id, project_id) VALUES ('other-orphan', 'missing-parent', '"keep"', 'user', 'v2', NOW(), NOW(), 'local', $1, $2)"#)
+        .bind(OTHER_ORG)
+        .bind(uuid::Uuid::parse_str(OTHER_PROJECT).unwrap())
+        .execute(&fx.pool)
+        .await?;
+    let (status, body) = join_bounded(request(
+        &fx.router,
+        Method::DELETE,
+        "/api/memory/threads/missing-parent?agentId=code-agent",
+        Body::empty(),
+    ))
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(message_row(&fx.pool, "other-orphan").await?.is_some());
+    Ok(())
 }
 
 #[tokio::test]
@@ -928,7 +960,7 @@ async fn ordinary_existing_messages_are_saved_and_deleted()
         )
         .await;
         let (status, body) = join_bounded(handle).await?;
-        assert_eq!(status, StatusCode::OK);
+        assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body["messages"][0]["id"], json!("om-message"));
         assert_eq!(body["messages"][0]["extraClientField"], json!("retained"));
 

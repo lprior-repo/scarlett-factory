@@ -239,39 +239,8 @@ impl<T: Transport> Client<T> {
         self.write(Verb::Post, BLOCKS.into(), params).await
     }
 
-    pub(super) async fn save(
-        &self,
-        id: &str,
-        params: &Params,
-    ) -> Result<PromptBlock, Failure> {
+    pub(super) async fn save(&self, id: &str, params: &Params) -> Result<PromptBlock, Failure> {
         self.write(Verb::Patch, Self::block_url(id), params).await
-    }
-
-    pub(super) async fn all_blocks(
-        &self,
-        sort: Option<Direction>,
-    ) -> Result<PromptPage, Failure> {
-        let first = self.blocks(0, sort).await?;
-        let total = first.total;
-        let mut blocks = first.prompt_blocks;
-        if blocks.len() < PER_PAGE {
-            return Ok(PromptPage {
-                prompt_blocks: blocks,
-                total,
-            });
-        }
-        for page in 1.. {
-            let result = self.blocks(page, sort).await?;
-            let count = result.prompt_blocks.len();
-            blocks.extend(result.prompt_blocks);
-            if count < PER_PAGE {
-                break;
-            }
-        }
-        Ok(PromptPage {
-            prompt_blocks: blocks,
-            total,
-        })
     }
 
     pub(super) async fn versions(&self, id: &str) -> Result<Vec<Version>, Failure> {
@@ -307,12 +276,18 @@ impl<T: Transport> Client<T> {
     }
 
     pub(super) async fn publish(&self, id: &str, params: &Params) -> Result<(), Failure> {
-        let version = self
-            .save(id, params)
+        self.save(id, params).await?;
+        let newest = self
+            .get::<VersionPage>(format!(
+                "{}/versions?orderBy%5Bdirection%5D=DESC&perPage=1",
+                Self::block_url(id)
+            ))
             .await?
-            .resolved_version_id
+            .versions
+            .into_iter()
+            .next()
             .ok_or(Failure::NothingToPublish)?;
-        self.activate(id, &version).await
+        self.activate(id, &newest.id).await
     }
 
     pub(super) async fn delete(&self, id: &str) -> Result<(), Failure> {

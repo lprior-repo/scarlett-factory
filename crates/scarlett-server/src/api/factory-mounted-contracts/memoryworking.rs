@@ -22,7 +22,7 @@ async fn seed_thread(pool: &sqlx::PgPool, id: &str, resource_id: &str) -> TestRe
 async fn mounted_working_memory_update_persists_to_selected_scope_and_reports_memory_availability()
 -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = memory_router(&fx).await?;
     seed_thread(&fx.pool, "wm-mounted-thread-a", "wm-mounted-resource").await?;
     seed_thread(&fx.pool, "wm-mounted-thread-b", "wm-mounted-resource").await?;
 
@@ -97,7 +97,7 @@ async fn mounted_working_memory_update_persists_to_selected_scope_and_reports_me
 async fn mounted_working_memory_reads_resource_and_thread_scopes_from_persisted_state() -> TestResult
 {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = memory_router(&fx).await?;
     seed_thread(
         &fx.pool,
         "wm-mounted-read-thread-a",
@@ -171,7 +171,7 @@ async fn mounted_working_memory_reads_resource_and_thread_scopes_from_persisted_
 #[tokio::test]
 async fn mounted_working_memory_query_honors_thread_id_and_checks_resource_owner() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = memory_router(&fx).await?;
     seed_thread(&fx.pool, "wm-query-thread", "wm-query-resource").await?;
     let update = send(
         &router,
