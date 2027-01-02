@@ -31,15 +31,27 @@ impl NavItem {
         self.href.trim_start_matches("/settings/")
     }
 
-    pub fn route(&self, project_id: &str) -> String {
-        let section = self.section();
-        if section == self.href {
-            format!("{WEB_BASE}/factories/{project_id}{}", self.href)
-        } else if is_project_settings(section) {
-            format!("{WEB_BASE}/factories/{project_id}/settings/{section}")
+    pub fn target(&self, project_id: &str) -> crate::Route {
+        let section = self.section().to_owned();
+        if project_id.is_empty() {
+            crate::Route::GlobalSettings { section }
+        } else if is_project_settings(&section) {
+            crate::Route::Settings {
+                project_id: project_id.to_owned(),
+                section,
+            }
         } else {
-            format!("{WEB_BASE}/factories/{project_id}/settings/platform/{section}")
+            crate::Route::PlatformSettingsSection {
+                project_id: project_id.to_owned(),
+                section,
+            }
         }
+    }
+
+    pub fn route(&self, project_id: &str) -> String {
+        let route = self.target(project_id);
+        let path = route.to_string();
+        format!("{WEB_BASE}{path}")
     }
 }
 

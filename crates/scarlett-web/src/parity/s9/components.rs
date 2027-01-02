@@ -70,11 +70,22 @@ pub fn shell(
     body: Element,
 ) -> Element {
     let project_id = project_id.unwrap_or("").to_owned();
-    let index_href = if project_id.is_empty() {
-        "/dioxus/settings".to_string()
+    let index_target = if project_id.is_empty() {
+        crate::Route::GlobalSettings {
+            section: "platform".to_owned(),
+        }
     } else {
-        format!("/dioxus/factories/{project_id}/settings/platform")
+        crate::Route::PlatformSettings {
+            project_id: project_id.clone(),
+        }
     };
+    let active_href = active.and_then(|name| {
+        super::platform::NAV_SECTIONS
+            .iter()
+            .flat_map(|section| section.items)
+            .find(|item| item.name == name)
+            .map(|item| item.href)
+    });
     rsx! {
         div { class: "s9-platform-settings",
             nav { aria_label: "Settings sections",
@@ -82,21 +93,26 @@ pub fn shell(
                 select {
                     id: "s9-settings-section",
                     aria_label: "Settings section",
-                    value: active.unwrap_or(""),
+                    value: active_href.unwrap_or("index"),
                     onchange: move |event| {
-                        let path = event.value();
-                        if path.starts_with('/') {
-                            if let Some(window) = web_sys::window() {
-                                let _ = window.location().set_href(&path);
+                        let selected = event.value();
+                        let navigator = navigator();
+                        if selected == "index" {
+                            let _ = navigator.push(index_target.clone());
+                            return;
+                        }
+                        for item in super::platform::NAV_SECTIONS.iter().flat_map(|section| section.items) {
+                            if item.href == selected {
+                                let _ = navigator.push(item.target(&project_id));
+                                return;
                             }
                         }
                     },
-                    option { value: "{index_href}", "Settings" }
+                    option { value: "index", "Settings" }
                     for item in super::platform::NAV_SECTIONS.iter().flat_map(|section| section.items) {
                         option {
                             key: "{item.href}",
-                            value: "{item.route(&project_id)}",
-                            selected: active == Some(item.name),
+                            value: "{item.href}",
                             "{item.name}"
                         }
                     }
