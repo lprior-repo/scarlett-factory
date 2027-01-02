@@ -5,6 +5,7 @@ pub(super) struct Machine<'a> {
     pub(super) stack: SmallStack<Value>,
     pub(super) sizes: SmallStack<usize>,
     pub(super) live_bytes: usize,
+    pub(super) order: functions::SortOrder,
 }
 
 impl<'a> Machine<'a> {
@@ -203,7 +204,7 @@ impl<'a> Machine<'a> {
         }
         let start = self.stack.len() - arity;
         assert!(start <= self.stack.len(), "call window must be in bounds");
-        let value = functions::call(name, &self.stack.as_slice()[start..], resolve)?;
+        let value = functions::call(name, &self.stack.as_slice()[start..], resolve, self.order)?;
         let mut consumed = 0usize;
         while self.stack.len() > start {
             self.pop()?;

@@ -1,3 +1,5 @@
+use crate::api::{ApiError, Features};
+use crate::features::{Availability, Feature, availability};
 use crate::routes::Route;
 use crate::ui::Icon;
 
@@ -36,22 +38,22 @@ impl Group {
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Gate {
     Always,
-    Knowledge,
+    Feature(Feature),
     WorkBoard,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) struct Available {
-    pub knowledge: bool,
-    pub work_board: bool,
-}
-
 impl Gate {
-    pub(crate) const fn allows(self, available: Available) -> bool {
+    pub(crate) fn allows(
+        self,
+        work_board: bool,
+        flags: &Option<Result<Features, ApiError>>,
+    ) -> bool {
         match self {
             Self::Always => true,
-            Self::Knowledge => available.knowledge,
-            Self::WorkBoard => available.work_board,
+            Self::Feature(feature) => {
+                matches!(availability(flags, feature), Availability::Enabled)
+            }
+            Self::WorkBoard => work_board,
         }
     }
 }
@@ -166,7 +168,7 @@ pub(crate) static NAV: &[NavEntry] = &[
                 |project_id| Route::Knowledge { project_id },
                 |route| matches!(route, Route::Knowledge { .. }),
             ),
-            Gate::Knowledge,
+            Gate::Feature(Feature::Knowledge),
         ),
         "Go to Knowledge",
         |project_id| Route::Knowledge { project_id },
@@ -273,13 +275,19 @@ pub(crate) fn group_entries(group: Group) -> impl Iterator<Item = &'static NavEn
         .filter(move |entry| entry.group == group && entry.sidebar.is_some())
 }
 
-pub(crate) fn palette_entries() -> impl Iterator<Item = &'static PaletteEntry> {
-    NAV.iter().filter_map(|entry| entry.palette.as_ref())
+pub(crate) fn palette_entries(
+    work_board: bool,
+    flags: &Option<Result<Features, ApiError>>,
+) -> impl Iterator<Item = &'static PaletteEntry> {
+    NAV.iter()
+        .filter(move |entry| entry.gate.allows(work_board, flags))
+        .filter_map(|entry| entry.palette.as_ref())
 }
 
 #[cfg(test)]
 mod tests {
     use super::{NAV, palette_entries};
+    use crate::api::Features;
     use crate::routes::Route;
     use std::str::FromStr;
 
@@ -294,14 +302,48 @@ mod tests {
         assert_eq!(parsed, route, "{label} ({url}) must round trip");
     }
 
+    fn flags_on() -> Result<Option<Result<Features, crate::api::ApiError>>, serde_json::Error> {
+        Ok(Some(Ok(serde_json::from_str(r#"{"knowledge":true}"#)?)))
+    }
+
+    fn flags_off() -> Result<Option<Result<Features, crate::api::ApiError>>, serde_json::Error> {
+        Ok(Some(Ok(serde_json::from_str(r#"{"knowledge":false}"#)?)))
+    }
+
+    fn labels(
+        work_board: bool,
+        flags: &Option<Result<Features, crate::api::ApiError>>,
+    ) -> Vec<&'static str> {
+        palette_entries(work_board, flags)
+            .map(|entry| entry.label)
+            .collect()
+    }
+
     #[test]
-    fn every_navigation_entry_resolves_to_a_declared_route() {
+    fn work_hidden_without_work_board() -> Result<(), serde_json::Error> {
+        assert!(!labels(false, &flags_on()?).contains(&"Go to Work"));
+        assert!(labels(true, &flags_on()?).contains(&"Go to Work"));
+        Ok(())
+    }
+
+    #[test]
+    fn knowledge_hidden_when_feature_off() -> Result<(), serde_json::Error> {
+        assert!(labels(true, &flags_on()?).contains(&"Go to Knowledge"));
+        assert!(!labels(true, &flags_off()?).contains(&"Go to Knowledge"));
+        Ok(())
+    }
+    #[test]
+    fn every_navigation_entry_resolves_to_a_declared_route() -> Result<(), serde_json::Error> {
         assert!(!NAV.is_empty());
         for entry in NAV {
             assert_declared(entry.label, (entry.to)("f1".to_string()));
         }
-        for palette in palette_entries() {
+        for palette in palette_entries(
+            true,
+            &Some(Ok(serde_json::from_str(r#"{"knowledge":true}"#)?)),
+        ) {
             assert_declared(palette.label, (palette.to)("f1".to_string()));
         }
+        Ok(())
     }
 }
