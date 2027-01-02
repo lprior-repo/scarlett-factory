@@ -1,4 +1,4 @@
-mastra-routes:GET /background-tasks | pending | background-tasks | packages/server/src/server/handlers/background-tasks.ts:85 | - | - | -
-mastra-routes:GET /background-tasks/:backgroundTaskId | pending | background-tasks | packages/server/src/server/handlers/background-tasks.ts:107 | - | - | -
-mastra-routes:GET /background-tasks/stream | pending | background-tasks | packages/server/src/server/handlers/background-tasks.ts:36 | - | - | -
-mastra-routes:POST /background-tasks/:backgroundTaskId/resume | pending | background-tasks | packages/server/src/server/handlers/background-tasks.ts:134 | - | - | -
+mastra-routes:GET /background-tasks | pending | background-tasks | packages/server/src/server/handlers/background-tasks.ts:85 | MA18 LIST_BACKGROUND_TASKS_ROUTE | - | -
+mastra-routes:GET /background-tasks/:backgroundTaskId | pending | background-tasks | packages/server/src/server/handlers/background-tasks.ts:107 | MA18 GET_BACKGROUND_TASK_ROUTE | - | -
+mastra-routes:GET /background-tasks/stream | pending | background-tasks | packages/server/src/server/handlers/background-tasks.ts:36 | MA18 BACKGROUND_TASK_STREAM_ROUTE | - | -
+mastra-routes:POST /background-tasks/:backgroundTaskId/resume | pending | background-tasks | packages/server/src/server/handlers/background-tasks.ts:134 | MA18 RESUME_BACKGROUND_TASK_ROUTE | - | -

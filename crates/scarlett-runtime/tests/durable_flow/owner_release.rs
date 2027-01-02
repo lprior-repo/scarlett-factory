@@ -79,7 +79,7 @@ async fn release_after_lock(lock_shared: bool) -> Test {
     }
     assert!(!worker.tick().await?);
     assert!(location.is_dir());
-    drop(lock);
+    lock.unlock()?;
     assert!(worker.tick().await?);
     assert!(!location.exists());
     Ok(())

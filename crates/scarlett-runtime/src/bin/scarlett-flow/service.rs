@@ -85,18 +85,20 @@ fn supervise_result(primary: Result<()>, drained: Result<()>) -> Result<Value> {
 }
 
 async fn check_install(pool: &PgPool) -> Result<()> {
-    let ready: bool = sqlx::query_scalar(
-        "SELECT count(DISTINCT slot) = 64 AND NOT EXISTS (
-             SELECT FROM unnest(ARRAY['graph','run','record','snapshot','inbox','step',
-                 'timer','machine','scope','budget','awakeables','promises','model_receipt']) AS t(name)
-             WHERE to_regclass('flow.' || t.name) IS NULL)
+    let provisioned: bool = sqlx::query_scalar(
+        "SELECT count(DISTINCT slot) = 64
          FROM flow.shard WHERE engine_version = $1 AND accepting AND slot BETWEEN 0 AND 63",
     )
     .bind(ENGINE_VERSION)
     .fetch_one(pool)
     .await
     .map_err(|_| INSTALL_REQUIRED)?;
-    ready.then_some(()).ok_or(INSTALL_REQUIRED)
+    let missing = owner::missing_tables(pool)
+        .await
+        .map_err(|_| INSTALL_REQUIRED)?;
+    (provisioned && missing.is_empty())
+        .then_some(())
+        .ok_or(INSTALL_REQUIRED)
 }
 
 struct LocalPolicy(StandardPolicy);

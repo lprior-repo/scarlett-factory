@@ -3,7 +3,9 @@ use dioxus::prelude::*;
 use crate::{
     api, attention, audit,
     board::BoardScreen,
-    board_settings, card_page, create_board, datasets, fleet, intake, knowledge, overview,
+    board_settings, card_page, create_board, datasets,
+    features::{self, Availability, Feature},
+    fleet, intake, knowledge, overview,
     routes::{Route, config_route, return_to_route, skills_route},
     rule_decisions, schedules, sessions, settings,
     shell::{ErrorNotice, FactoryShell, Redirect},
@@ -102,7 +104,7 @@ pub(crate) fn NewFactory(project_id: String) -> Element {
 }
 
 #[component]
-pub(crate) fn FactoryWizard(cancel_project_id: Option<String>) -> Element {
+fn FactoryWizard(cancel_project_id: Option<String>) -> Element {
     let mut step = use_signal(|| 0_u8);
     let mut name = use_signal(String::new);
     let mut state = use_signal(|| None::<String>);
@@ -209,7 +211,7 @@ pub(crate) fn CustomBoard(project_id: String, board_id: String, item: Option<Str
 }
 
 #[component]
-pub(crate) fn FactoryBoard(project_id: String, board_id: String, item: Option<String>) -> Element {
+fn FactoryBoard(project_id: String, board_id: String, item: Option<String>) -> Element {
     let child = rsx! { BoardScreen { key: "{project_id}/{board_id}", project_id: project_id.clone(), board_id: board_id.clone(), item } };
     rsx! { FactoryShell { project_id, active: board_id, child } }
 }
@@ -284,16 +286,16 @@ pub(crate) fn Schedules(project_id: String) -> Element {
 
 #[component]
 pub(crate) fn Knowledge(project_id: String) -> Element {
-    let features = use_context::<Resource<Result<api::Features, api::ApiError>>>();
-    let child = match &*features.read() {
-        Some(Ok(features)) if features.knowledge => {
+    let flags = features::use_flags();
+    let child = match features::availability(&flags.read(), Feature::Knowledge) {
+        Availability::Enabled => {
             rsx! { knowledge::KnowledgePage { key: "{project_id}", project_id: project_id.clone() } }
         }
-        Some(Ok(_)) => {
+        Availability::Disabled => {
             rsx! { main { class: "knowledge", h1 { "Knowledge" } p { "Knowledge is not available in this version." } } }
         }
-        Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
-        None => rsx! { p { role: "status", "Loading Factory features…" } },
+        Availability::Failed(error) => rsx! { ErrorNotice { message: error.to_string() } },
+        Availability::Loading => rsx! { p { role: "status", "Loading Factory features…" } },
     };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }

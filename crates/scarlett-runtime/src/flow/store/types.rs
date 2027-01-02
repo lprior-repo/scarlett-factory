@@ -118,6 +118,7 @@ pub struct Scope {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Save {
     pub applied: Vec<i64>,
+    pub rejected: Vec<super::rejections::Rejection>,
     pub records: Vec<Record>,
     pub steps: Vec<QueuedStep>,
     pub timers: Vec<Timer>,

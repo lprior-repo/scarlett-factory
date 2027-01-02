@@ -15,6 +15,6 @@ pub(crate) use factory::{
 pub(crate) use sessions::ActiveThreads;
 pub(crate) use sessions::{active_threads, create_session, feed_path, stop_session};
 pub(crate) use transport::{
-    ApiError, PROJECTS, board_path, decode, delete, encode, get, patch, post, post_bare,
-    project_path, put, thread_request,
+    ApiError, PROJECTS, board_path, board_read, decode, delete, encode, get, patch, post,
+    post_bare, project_path, put, thread_request,
 };

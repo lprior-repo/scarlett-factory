@@ -897,8 +897,7 @@ pub(super) fn StoredAgents() -> Element {
 }
 
 #[test]
-pub(super) fn preview_drains_complete_frames_once_and_bounds_completed_events() -> Result<(), String>
-{
+fn preview_drains_complete_frames_once_and_bounds_completed_events() -> Result<(), String> {
     let mut text = String::from("one\n\ntwo\r\n\r\npartial");
     let mut received = Vec::new();
     drain_frames(&mut text, |frame| {
