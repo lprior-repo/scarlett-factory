@@ -124,7 +124,7 @@ pub(crate) fn line_starts(content: &str) -> impl Iterator<Item = usize> + '_ {
 fn match_tag_at_line(content: &str, line_start: usize, tag: &str) -> Option<usize> {
     let bytes = content.as_bytes();
     let mut index = line_start;
-    while matches!(bytes.get(index), Some(b' ' | b'\t')) {
+    while let Some(b' ' | b'\t') = bytes.get(index) {
         index += 1;
     }
     let end = index + tag.len();
@@ -154,7 +154,11 @@ fn observation_blocks(content: &str) -> Vec<&str> {
         let Some((close_line, close_end)) = closing else {
             break;
         };
-        blocks.push(content.get(open_end..close_line).unwrap_or(""));
+        let block = match content.get(open_end..close_line) {
+            Some(block) => block,
+            None => "",
+        };
+        blocks.push(block);
         resume_at = close_end;
     }
     blocks

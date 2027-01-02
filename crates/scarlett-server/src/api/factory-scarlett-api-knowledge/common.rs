@@ -22,11 +22,11 @@ pub(super) type Params = HashMap<String, Vec<String>>;
 pub(super) struct DbTimestamp(pub(super) Timestamp);
 
 impl sqlx::Type<sqlx::Postgres> for DbTimestamp {
-    pub(super) fn type_info() -> sqlx::postgres::PgTypeInfo {
+    fn type_info() -> sqlx::postgres::PgTypeInfo {
         sqlx::postgres::PgTypeInfo::TIMESTAMPTZ
     }
 
-    pub(super) fn compatible(ty: &sqlx::postgres::PgTypeInfo) -> bool {
+    fn compatible(ty: &sqlx::postgres::PgTypeInfo) -> bool {
         *ty == sqlx::postgres::PgTypeInfo::TIMESTAMPTZ
     }
 }
@@ -50,9 +50,7 @@ impl<'q> sqlx::Encode<'q, sqlx::Postgres> for DbTimestamp {
 }
 
 impl<'r> sqlx::Decode<'r, sqlx::Postgres> for DbTimestamp {
-    pub(super) fn decode(
-        value: sqlx::postgres::PgValueRef<'r>,
-    ) -> Result<Self, sqlx::error::BoxDynError> {
+    fn decode(value: sqlx::postgres::PgValueRef<'r>) -> Result<Self, sqlx::error::BoxDynError> {
         match value.format() {
             sqlx::postgres::PgValueFormat::Binary => {
                 let micros = <i64 as sqlx::Decode<'r, sqlx::Postgres>>::decode(value)?;
@@ -238,6 +236,20 @@ pub(super) fn insert_optional(object: &mut Map<String, Value>, key: &str, value:
 
 pub(super) fn optional_text(value: Option<String>) -> Value {
     value.map_or(Value::Null, Value::String)
+}
+
+pub(super) fn sequence_occurred_at(row: &PgRow) -> DbResult<Option<Timestamp>> {
+    row.try_get::<Option<i64>, _>("occurred_at_ms")
+        .map_err(|cause| decode_error("Knowledge row could not be decoded", cause))?
+        .map(|value| {
+            Timestamp::from_millisecond(value).map_err(|_| {
+                error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Knowledge sequence timestamp is out of range",
+                )
+            })
+        })
+        .transpose()
 }
 
 pub(super) fn optional_iso(value: Option<Timestamp>) -> Value {
@@ -433,7 +445,7 @@ pub(super) fn item_json(row: &PgRow) -> DbResult<Value> {
     };
     Ok(json!({
         "id":string(row,"id")?,"sequenceId":string(row,"sequence_id")?,
-        "externalId":string(row,"external_id")?,"occurredAt":optional_iso(optional_date(row,"occurred_at")?),
+        "externalId":string(row,"external_id")?,"occurredAt":optional_iso(sequence_occurred_at(row)?),
         "position":optional_text(optional_string(row,"position")?),"writtenAt":date(required_date(row,"written_at")?),
         "editedAt":optional_iso(optional_date(row,"edited_at")?),"deletedAt":optional_iso(optional_date(row,"deleted_at")?),
         "type":optional_text(optional_string(row,"type")?),"title":title,

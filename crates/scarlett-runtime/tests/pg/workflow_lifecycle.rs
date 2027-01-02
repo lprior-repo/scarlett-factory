@@ -72,6 +72,142 @@ async fn cleanup(pool: &PgPool, workflow: &str) -> Result<(), sqlx::Error> {
 
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL"]
+async fn delete_retains_parent_for_child_in_any_project_and_deletes_only_its_entries()
+-> Result<(), Box<dyn Error>> {
+    support::with_scratch_database("", |pool| async move {
+        scarlett_runtime::pg::workflow_schema::initialize_public_workflow_schema(&pool).await?;
+        for (parent, child_project) in [
+            ("same-project", Some("project-a")),
+            ("cross-project", Some("project-b")),
+            ("legacy-child", None),
+        ] {
+            for (run, project) in [(parent, Some("project-a")), ("child", child_project)] {
+                sqlx::query(
+                    "INSERT INTO public.scarlett_workflow_runs \
+                     (workflow_name, run_id, project_id, status, header, \"lastSeq\", \
+                      \"startStateSeq\", \"stateShared\", \"stateSeq\", \"statePatchCount\", \
+                      \"statePatchBytes\", \"runToken\", \"createdAt\", \"updatedAt\") \
+                     VALUES ('lineage', $1, $2, 'success', '{}', 1, 0, false, 0, 0, 0, \
+                             'token', NOW(), NOW())",
+                )
+                .bind(run)
+                .bind(project)
+                .execute(&pool)
+                .await?;
+                sqlx::query(
+                    "INSERT INTO public.scarlett_workflow_run_entries \
+                     (workflow_name, run_id, seq, kind, payload) \
+                     VALUES ('lineage', $1, 1, 'state', '{}')",
+                )
+                .bind(run)
+                .execute(&pool)
+                .await?;
+            }
+            sqlx::query(
+                "UPDATE public.scarlett_workflow_run_entries SET kind = 'state-base', \
+                 payload = jsonb_build_object('workflowName', 'lineage', 'runId', $1, 'seq', 1) \
+                 WHERE workflow_name = 'lineage' AND run_id = 'child'",
+            )
+            .bind(parent)
+            .execute(&pool)
+            .await?;
+            assert!(matches!(
+                delete_v2_workflow_run(
+                    &pool,
+                    "lineage",
+                    parent,
+                    WorkflowRunResourceScope::Project {
+                        project_id: "project-a",
+                        resource_id: None,
+                    },
+                )
+                .await,
+                Err(WorkflowLifecycleError::SharedLineage { .. })
+            ));
+            let retained: Vec<(String, Option<String>)> = sqlx::query_as(
+                "SELECT run_id, project_id FROM public.scarlett_workflow_runs \
+                 WHERE workflow_name = 'lineage' ORDER BY run_id",
+            )
+            .fetch_all(&pool)
+            .await?;
+            assert_eq!(
+                retained,
+                vec![
+                    ("child".to_owned(), child_project.map(str::to_owned)),
+                    (parent.to_owned(), Some("project-a".to_owned())),
+                ]
+            );
+            sqlx::query(
+                "DELETE FROM public.scarlett_workflow_run_entries WHERE workflow_name = 'lineage'",
+            )
+            .execute(&pool)
+            .await?;
+            sqlx::query(
+                "DELETE FROM public.scarlett_workflow_runs WHERE workflow_name = 'lineage'",
+            )
+            .execute(&pool)
+            .await?;
+        }
+
+        for (run, project) in [
+            ("parent", Some("project-a")),
+            ("unrelated", Some("project-b")),
+        ] {
+            sqlx::query(
+                "INSERT INTO public.scarlett_workflow_runs \
+                 (workflow_name, run_id, project_id, status, header, \"lastSeq\", \
+                  \"startStateSeq\", \"stateShared\", \"stateSeq\", \"statePatchCount\", \
+                  \"statePatchBytes\", \"runToken\", \"createdAt\", \"updatedAt\") \
+                 VALUES ('unrelated-lineage', $1, $2, 'success', '{}', 1, 0, false, 0, 0, 0, \
+                         'token', NOW(), NOW())",
+            )
+            .bind(run)
+            .bind(project)
+            .execute(&pool)
+            .await?;
+            sqlx::query(
+                "INSERT INTO public.scarlett_workflow_run_entries \
+                 (workflow_name, run_id, seq, kind, payload) \
+                 VALUES ('unrelated-lineage', $1, 1, 'state', '{}')",
+            )
+            .bind(run)
+            .execute(&pool)
+            .await?;
+        }
+        assert!(
+            delete_v2_workflow_run(
+                &pool,
+                "unrelated-lineage",
+                "parent",
+                WorkflowRunResourceScope::Project {
+                    project_id: "project-a",
+                    resource_id: None,
+                },
+            )
+            .await?
+        );
+        let remaining: Vec<(String, Option<String>)> = sqlx::query_as(
+            "SELECT r.run_id, r.project_id FROM public.scarlett_workflow_runs r \
+             WHERE r.workflow_name = 'unrelated-lineage' \
+             UNION ALL SELECT e.run_id, NULL FROM public.scarlett_workflow_run_entries e \
+             WHERE e.workflow_name = 'unrelated-lineage' ORDER BY 1, 2",
+        )
+        .fetch_all(&pool)
+        .await?;
+        assert_eq!(
+            remaining,
+            vec![
+                ("unrelated".to_owned(), Some("project-b".to_owned())),
+                ("unrelated".to_owned(), None),
+            ]
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL"]
 async fn v2_lifecycle_reads_scopes_cancels_and_retains_shared_lineage() -> Result<(), Box<dyn Error>>
 {
     let pool = support::pool().await?;
@@ -172,6 +308,14 @@ async fn v2_lifecycle_reads_scopes_cancels_and_retains_shared_lineage() -> Resul
         CancelV2WorkflowRunOutcome::Canceled
     );
 
+    let scarlett_claim =
+        claim_run_ownership(&pool, &scarlett_run, "sleeping-driver", 60_000, false, None).await?;
+    assert!(scarlett_claim.acquired);
+    let scarlett_generation = scarlett_claim
+        .record
+        .as_ref()
+        .ok_or("scarlett owner missing")?
+        .generation;
     let scarlett_key = journal::RunKey {
         workflow: &workflow,
         run: &scarlett_run,
@@ -209,9 +353,20 @@ async fn v2_lifecycle_reads_scopes_cancels_and_retains_shared_lineage() -> Resul
         replay::inspect(&journal::read(&pool, scarlett_key).await?).unwrap()["status"],
         "canceled"
     );
+    let scarlett_invalidated = sqlx::query_as::<_, (i64, Option<i64>)>(
+        "SELECT generation, \"leaseExpiresAt\" FROM public.scarlett_workflow_run_owners WHERE \"runId\"=$1",
+    )
+    .bind(&scarlett_run)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(scarlett_invalidated, (scarlett_generation + 1, None));
     let claim = claim_run_ownership(&pool, &owned_run, "driver", 60_000, false, None).await?;
     assert!(claim.acquired);
-    assert!(claim.record.is_some());
+    let owned_generation = claim
+        .record
+        .as_ref()
+        .ok_or("owner missing")?
+        .generation;
     let fenced = format!("{owned_run}-fenced");
     seed_run(&pool, &workflow, &fenced, "running", None, false).await?;
     let fence_claim = claim_run_ownership(&pool, &fenced, "old-driver", 0, false, None).await?;
@@ -266,16 +421,23 @@ async fn v2_lifecycle_reads_scopes_cancels_and_retains_shared_lineage() -> Resul
         .await?,
         CancelV2WorkflowRunOutcome::Preserved
     );
-    assert!(matches!(
+    assert_eq!(
         cancel_v2_workflow_run(
             &pool,
             &workflow,
             &owned_run,
             WorkflowRunResourceScope::Unscoped
         )
-        .await,
-        Err(WorkflowLifecycleError::ActiveOwner { .. })
-    ));
+        .await?,
+        CancelV2WorkflowRunOutcome::Canceled
+    );
+    let invalidated = sqlx::query_as::<_, (i64, Option<i64>)>(
+        "SELECT generation, \"leaseExpiresAt\" FROM public.scarlett_workflow_run_owners WHERE \"runId\"=$1",
+    )
+    .bind(&owned_run)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(invalidated, (owned_generation + 1, None));
     let status: String = sqlx::query_scalar(
         "SELECT status FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id='active'",
     )

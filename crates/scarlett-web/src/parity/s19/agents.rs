@@ -1,14 +1,16 @@
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
-use dioxus::{prelude::*, router::Navigator};
+use dioxus::{dioxus_core::Task, prelude::*, router::Navigator};
 use serde_json::{Value, json};
 
 #[cfg(test)]
 use super::api::StreamEvent;
 use super::api::{BuilderClient, ClientError, encode};
 use super::common::{
-    can_use_favorites, can_write_agents, reconnect_subscribe, send_blocked, sleep_ms,
-    thread_id_for, update_thread_history, visible_error,
+    STREAM_RETRY_TEST_ID, can_use_favorites, can_write_agents, send_blocked, sleep_ms,
+    subscribe_stream, thread_id_for, update_thread_history, visible_error,
 };
 use super::model::*;
 use super::{AccessContext, ScreenContext};
@@ -62,6 +64,16 @@ impl AgentForm {
             model: None,
             auto_publish: true,
         }
+    }
+}
+
+fn clear_pending<T>(pending: &Rc<RefCell<Option<(u64, T)>>>, revision: u64) {
+    let matches = pending
+        .borrow()
+        .as_ref()
+        .is_some_and(|(current, _)| *current == revision);
+    if matches {
+        *pending.borrow_mut() = None;
     }
 }
 
@@ -228,7 +240,6 @@ fn abort_input(access: &AccessContext, agent_id: &str, thread_id: String) -> Abo
 }
 
 fn apply_stream(chat: &mut ChatState, events: &[super::StreamEvent]) {
-    chat.running = false;
     for event in events {
         let super::StreamEvent::Data(chunk) = event else {
             continue;
@@ -248,27 +259,8 @@ fn apply_stream(chat: &mut ChatState, events: &[super::StreamEvent]) {
                     == Some("suspended");
             }
             Some("text-delta" | "text") => {
-                let text = chunk
-                    .get("textDelta")
-                    .or_else(|| chunk.get("text"))
-                    .or_else(|| chunk.get("payload"))
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                if !text.is_empty() {
-                    if let Some(last) = chat.messages.last_mut().filter(|message| {
-                        message.get("role").and_then(Value::as_str) == Some("assistant")
-                    }) {
-                        let previous = last
-                            .get("content")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned();
-                        last["content"] = Value::String(previous + text);
-                    } else {
-                        chat.messages
-                            .push(json!({"role": "assistant", "content": text}));
-                    }
-                }
+                let (id, text) = super::common::text_delta(chunk);
+                super::common::append_assistant_text(&mut chat.messages, id, text);
             }
             Some("finish" | "error") => chat.running = false,
             _ => {}
@@ -290,20 +282,7 @@ fn draft_restore(chat: &mut ChatState, draft: &mut String, message: String) {
 }
 
 fn message_text(message: &Value) -> String {
-    message
-        .get("content")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .or_else(|| {
-            message.get("parts")?.as_array().map(|parts| {
-                parts
-                    .iter()
-                    .filter_map(|part| part.get("text").and_then(Value::as_str))
-                    .collect::<Vec<_>>()
-                    .join("")
-            })
-        })
-        .unwrap_or_default()
+    super::common::message_text(message)
 }
 
 fn message_role(message: &Value) -> &str {
@@ -410,80 +389,84 @@ fn AgentsList(client: BuilderClient, context: ScreenContext) -> Element {
         }
     });
     let loaded = agents.read();
-    let body = match &*loaded {
-        None => rsx! { Loading {} },
-        Some(Err(error)) => {
-            let message = if error.status == Some(401) {
-                "Your session has expired. Sign in again.".to_owned()
-            } else if error.status == Some(403) {
-                "You do not have permission to view agents.".to_owned()
-            } else {
-                format!("Failed to load agents: {}", visible_error(error))
-            };
-            rsx! { ErrorRetry { message, on_retry: move |_| agents.restart() } }
-        }
-        Some(Ok(items)) if items.is_empty() => rsx! {
-            section { class: "builder-empty",
-                h2 { "No agents yet" }
-                p { "Start building your first agent with the Agent Builder." }
-                if can_write_agents(&access) {
-                    Link { to: CREATE_PATH, "Create an agent" }
-                }
+    let body = if agents.state()() == UseResourceState::Pending {
+        rsx! { Loading {} }
+    } else {
+        match &*loaded {
+            None => rsx! { Loading {} },
+            Some(Err(error)) => {
+                let message = if error.status == Some(401) {
+                    "Your session has expired. Sign in again.".to_owned()
+                } else if error.status == Some(403) {
+                    "You do not have permission to view agents.".to_owned()
+                } else {
+                    format!("Failed to load agents: {}", visible_error(error))
+                };
+                rsx! { ErrorRetry { message, on_retry: move |_| agents.restart() } }
             }
-        },
-        Some(Ok(items)) => {
-            let filtered = filtered_agents(items, &search());
-            if filtered.is_empty() {
-                rsx! {
-                    section { class: "builder-empty",
-                        h2 { "No agents match your search" }
-                        p { "Try a different name or description." }
+            Some(Ok(items)) if items.is_empty() => rsx! {
+                section { class: "builder-empty",
+                    h2 { "No agents yet" }
+                    p { "Start building your first agent with the Agent Builder." }
+                    if can_write_agents(&access) {
+                        Link { to: CREATE_PATH, "Create an agent" }
                     }
                 }
-            } else {
-                rsx! {
-                    ul { class: "agent-list", aria_label: "Agents",
-                        for agent in filtered {
-                            li { key: "{agent.id}", class: "agent-row",
-                                Link { to: agent_path(&agent.id, "view"), class: "agent-row-link",
-                                    if let Some(avatar) = agent.avatar_url() {
-                                        img { src: "{avatar}", alt: "", class: "agent-avatar" }
+            },
+            Some(Ok(items)) => {
+                let filtered = filtered_agents(items, &search());
+                if filtered.is_empty() {
+                    rsx! {
+                        section { class: "builder-empty",
+                            h2 { "No agents match your search" }
+                            p { "Try a different name or description." }
+                        }
+                    }
+                } else {
+                    rsx! {
+                        ul { class: "agent-list", aria_label: "Agents",
+                            for agent in filtered {
+                                li { key: "{agent.id}", class: "agent-row",
+                                    Link { to: agent_path(&agent.id, "view"), class: "agent-row-link",
+                                        if let Some(avatar) = agent.avatar_url() {
+                                            img { src: "{avatar}", alt: "", class: "agent-avatar" }
+                                        }
+                                        strong { "{agent.display_name()}" }
+                                        if agent.visibility.as_deref() == Some("private") {
+                                            span { aria_label: "Private agent", title: "Only visible to you", "Private" }
+                                        }
+                                        span { "{agent_description(&agent)}" }
+                                        if let Some(author) = agent.author_label() {
+                                            span { class: "agent-author", "{author}" }
+                                        }
                                     }
-                                    strong { "{agent.display_name()}" }
-                                    if agent.visibility.as_deref() == Some("private") {
-                                        span { aria_label: "Private agent", title: "Only visible to you", "Private" }
-                                    }
-                                    span { "{agent_description(&agent)}" }
-                                    if let Some(author) = agent.author_label() {
-                                        span { class: "agent-author", "{author}" }
-                                    }
-                                }
-                                if can_use_favorites(&access) {
-                                    if access.auth_enabled && !access.authenticated {
-                                        span { role: "status", "Sign in to star this agent" }
-                                    } else {
-                                        button {
-                                            r#type: "button",
-                                            aria_label: if agent.is_favorited { "Unstar agent" } else { "Star agent" },
-                                            onclick: {
-                                                let client = client.clone();
-                                                let id = agent.id.clone();
-                                                let next = !agent.is_favorited;
-                                                move |_| {
-                                                    favorite_error.set(None);
+                                    if can_use_favorites(&access) {
+                                        if access.auth_enabled && !access.authenticated {
+                                            span { role: "status", "Sign in to star this agent" }
+                                        } else {
+                                            button {
+                                                r#type: "button",
+                                                aria_label: if agent.is_favorited { "Unstar agent" } else { "Star agent" },
+                                                onclick: {
                                                     let client = client.clone();
-                                                    let id = id.clone();
-                                                    spawn(async move {
-                                                        match client.set_agent_favorite(&id, next).await {
-                                                            Ok(_) => agents.restart(),
-                                                            Err(error) => favorite_error.set(Some(visible_error(&error))),
-                                                        }
-                                                    });
-                                                }
-                                            },
-                                            if agent.is_favorited { "Unstar" } else { "Star" }
-                                            " "
-                                            span { "{agent.favorite_count.unwrap_or(0)} Star" }
+                                                    let id = agent.id.clone();
+                                                    let next = !agent.is_favorited;
+                                                    move |_| {
+                                                        favorite_error.set(None);
+                                                        let client = client.clone();
+                                                        let id = id.clone();
+                                                        spawn(async move {
+                                                            match client.set_agent_favorite(&id, next).await {
+                                                                Ok(_) => agents.restart(),
+                                                                Err(error) => favorite_error.set(Some(visible_error(&error))),
+                                                            }
+                                                        });
+                                                    }
+                                                },
+                                                if agent.is_favorited { "Unstar" } else { "Star" }
+                                                " "
+                                                span { "{agent.favorite_count.unwrap_or(0)} Star" }
+                                            }
                                         }
                                     }
                                 }
@@ -494,7 +477,8 @@ fn AgentsList(client: BuilderClient, context: ScreenContext) -> Element {
             }
         }
     };
-    let has_agents = matches!(&*agents.read(), Some(Ok(items)) if !items.is_empty());
+    let has_agents = agents.state()() != UseResourceState::Pending
+        && matches!(&*agents.read(), Some(Ok(items)) if !items.is_empty());
     rsx! {
         main { class: "agents-page",
             header {
@@ -657,7 +641,12 @@ fn CreateAgent(client: BuilderClient, context: ScreenContext) -> Element {
 }
 
 pub fn edit_agent(client: BuilderClient, context: ScreenContext) -> Element {
-    rsx! { EditAgent { client, context } }
+    let key = context.id.clone().unwrap_or_default();
+    rsx! {
+        for id in [key] {
+            EditAgent { key: "{id}", client: client.clone(), context: context.clone() }
+        }
+    }
 }
 
 #[component]
@@ -684,6 +673,7 @@ fn EditAgent(client: BuilderClient, context: ScreenContext) -> Element {
     let mut draft = use_signal(String::new);
     let mut sending = use_signal(|| false);
     let mut chat_retry = use_signal(|| 0_u64);
+    let subscription_task = use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(None::<Task>)));
     let mut starter_pending = use_signal(|| {
         starter
             .clone()
@@ -706,24 +696,36 @@ fn EditAgent(client: BuilderClient, context: ScreenContext) -> Element {
 
     let autosave_client = client.clone();
     let autosave_id = id.clone();
+    let autosave_project = client.project_id().to_owned();
+    let pending_save = use_hook(|| Rc::new(RefCell::new(None::<(u64, UpdateAgentInput)>)));
+    let autosave_pending = pending_save.clone();
+    let selected_project = try_consume_context::<crate::parity::SelectedProject>();
     use_effect(move || {
         let current = revision();
         let ready = loaded_id();
         if current == 0 || ready.is_none() {
             return;
         }
-        let snapshot = form();
+        let input = form().update();
         let client = autosave_client.clone();
         let id = autosave_id.clone();
+        let project_id = autosave_project.clone();
+        let pending = autosave_pending.clone();
+        *pending.borrow_mut() = Some((current, input.clone()));
         spawn(async move {
             save_state.set(SaveState::Saving);
             save_error.set(None);
             sleep_ms(AUTOSAVE_DELAY_MS).await;
-            if *revision.peek() != current {
+            if *revision.peek() != current
+                || !super::common::project_is_current(selected_project, &project_id)
+            {
                 return;
             }
-            match client.update_agent(&id, snapshot.update()).await {
-                Ok(_) if *revision.peek() == current => save_state.set(SaveState::Saved),
+            match client.update_agent(&id, input).await {
+                Ok(_) if *revision.peek() == current => {
+                    clear_pending(&pending, current);
+                    save_state.set(SaveState::Saved);
+                }
                 Ok(_) => {}
                 Err(error) if *revision.peek() == current => {
                     save_state.set(SaveState::Failed);
@@ -734,9 +736,26 @@ fn EditAgent(client: BuilderClient, context: ScreenContext) -> Element {
         });
     });
 
+    use_drop({
+        let client = client.clone();
+        let id = id.clone();
+        let pending = pending_save.clone();
+        move || {
+            if let Some((_, input)) = pending.borrow_mut().take() {
+                dioxus::core::spawn_forever(async move {
+                    if let Err(error) = client.update_agent(&id, input).await {
+                        tracing::warn!(?error, "Could not save agent edits on leave");
+                    }
+                });
+            }
+        }
+    });
+
     let chat_client = client.clone();
     let chat_access = access.clone();
     let chat_agent = id.clone();
+    let chat_project = client.project_id().to_owned();
+    let subscription = subscription_task.clone();
     use_effect(move || {
         chat_retry();
         chat.write().subscribed = false;
@@ -744,16 +763,31 @@ fn EditAgent(client: BuilderClient, context: ScreenContext) -> Element {
         let client = chat_client.clone();
         let access = chat_access.clone();
         let agent_id = chat_agent.clone();
-        spawn(async move {
+        let project_id = chat_project.clone();
+        if let Some(task) = subscription.borrow_mut().take() {
+            task.cancel();
+        }
+        let task = spawn(async move {
+            let event_project = project_id.clone();
             let input = subscribe_input(&access, &agent_id, true);
-            match reconnect_subscribe(client, agent_id, input, 0).await {
-                Ok(events) => {
-                    apply_stream(&mut chat.write(), &events);
+            let error = subscribe_stream(client, agent_id, input, move |event| {
+                if !super::common::project_is_current(selected_project, &event_project) {
+                    return;
+                }
+                if matches!(&event, super::StreamEvent::Data(_)) {
                     chat.write().subscribed = true;
                 }
-                Err(error) => chat.write().error = Some(visible_error(&error)),
+                apply_stream(&mut chat.write(), std::slice::from_ref(&event));
+            })
+            .await;
+            if !super::common::project_is_current(selected_project, &project_id) {
+                return;
             }
+            chat.write().running = false;
+            chat.write().subscribed = false;
+            chat.write().error = Some(visible_error(&error));
         });
+        subscription.borrow_mut().replace(task);
     });
 
     let send = use_callback({
@@ -815,25 +849,63 @@ fn EditAgent(client: BuilderClient, context: ScreenContext) -> Element {
         send.call(message);
     });
 
+    let save_pending = pending_save.clone();
+    let delete_pending = save_pending.clone();
     let save = use_callback({
         let client = client.clone();
         let id = id.clone();
         move |()| {
-            let snapshot = form.peek().clone();
-            let current = revision.peek();
+            let input = form.peek().update();
+            let current = *revision.peek();
             save_state.set(SaveState::Saving);
             save_error.set(None);
             let client = client.clone();
             let id = id.clone();
+            let pending = save_pending.clone();
+            *pending.borrow_mut() = Some((current, input.clone()));
             spawn(async move {
-                match client.update_agent(&id, snapshot.update()).await {
-                    Ok(_) => save_state.set(SaveState::Saved),
+                match client.update_agent(&id, input).await {
+                    Ok(_) => {
+                        clear_pending(&pending, current);
+                        save_state.set(SaveState::Saved);
+                    }
                     Err(error) => {
                         save_state.set(SaveState::Failed);
                         save_error.set(Some(visible_error(&error)));
                     }
                 }
-                let _ = current;
+            });
+        }
+    });
+
+    let delete = use_callback({
+        let client = client.clone();
+        let id = id.clone();
+        move |()| {
+            if deleting() {
+                return;
+            }
+            deleting.set(true);
+            action_error.set(None);
+            let client = client.clone();
+            let id = id.clone();
+            let navigator = navigator.clone();
+            let pending = delete_pending.clone();
+            spawn(async move {
+                match client.delete_agent(&id).await {
+                    Ok(_) => {
+                        pending.borrow_mut().take();
+                        delete_open.set(false);
+                        navigate(&navigator, AGENTS_PATH.into());
+                    }
+                    Err(error) => {
+                        action_error.set(Some(format!(
+                            "Failed to delete agent: {}",
+                            visible_error(&error)
+                        )));
+                    }
+                }
+                deleting.set(false);
             });
         }
     });
@@ -866,6 +938,9 @@ fn EditAgent(client: BuilderClient, context: ScreenContext) -> Element {
         }
     });
 
+    if loaded.state()() == UseResourceState::Pending {
+        return rsx! { main { Loading {} } };
+    }
     let snapshot = loaded.read();
     match &*snapshot {
         None => return rsx! { main { Loading {} } },
@@ -914,9 +989,6 @@ fn EditAgent(client: BuilderClient, context: ScreenContext) -> Element {
                     SaveState::Idle => rsx! {},
                 }
             }
-            if let Some(message) = action_error() {
-                ErrorRetry { message, on_retry: move |_| action_error.set(None) }
-            }
             div { class: "agent-workspace",
                 section { class: "builder-chat", aria_label: "Builder chat",
                     div { class: "chat-messages", aria_live: "polite",
@@ -931,7 +1003,9 @@ fn EditAgent(client: BuilderClient, context: ScreenContext) -> Element {
                                 send.call(draft.peek().clone());
                             } }
                         } else {
-                            ErrorRetry { message: message.clone(), on_retry: move |_| chat_retry += 1 }
+                            div { "data-testid": STREAM_RETRY_TEST_ID,
+                                ErrorRetry { message: message.clone(), on_retry: move |_| chat_retry += 1 }
+                            }
                         }
                     }
                     form {
@@ -948,12 +1022,7 @@ fn EditAgent(client: BuilderClient, context: ScreenContext) -> Element {
                             onkeydown: move |event: Event<KeyboardData>| {
                                 if submit_key(&event.key().to_string(), event.modifiers().shift(), event.is_composing(), sending()) == SubmitKey::Submit {
                                     event.prevent_default();
-                                    let message = draft.take();
-                                    if !message.trim().is_empty() {
-                                        send.call(message);
-                                    } else {
-                                        draft.set(message);
-                                    }
+                                    send.call(draft.peek().clone());
                                 }
                             },
                         }
@@ -1016,36 +1085,28 @@ fn EditAgent(client: BuilderClient, context: ScreenContext) -> Element {
                 }
             }
             if delete_open() {
-                div { class: "dialog-backdrop", role: "presentation",
-                    section { role: "alertdialog", aria_modal: "true", aria_label: "Delete agent", "data-testid": "agent-builder-delete-agent-dialog",
-                        h2 { "Delete agent?" }
+                crate::ui::Dialog {
+                    title: "Delete agent?".to_owned(),
+                    alert: true,
+                    dismissible: !deleting(),
+                    on_close: move |()| {
+                        if !deleting() {
+                            delete_open.set(false);
+                            action_error.set(None);
+                        }
+                    },
+                    div { "data-testid": "agent-builder-delete-agent-dialog",
                         p { "This permanently deletes \"{current_form.name}\" and removes its conversation history. This cannot be undone." }
-                        button { r#type: "button", disabled: deleting(), onclick: move |_| delete_open.set(false), "Cancel" }
+                        if let Some(message) = action_error() {
+                            ErrorRetry { message, on_retry: EventHandler::new(move |_| delete.call(())) }
+                        }
+                        button { r#type: "button", disabled: deleting(), onclick: move |_| { if !deleting() { delete_open.set(false); action_error.set(None); } }, "Cancel" }
                         button {
                             r#type: "button",
                             "data-testid": "agent-builder-delete-agent-confirm",
                             disabled: deleting(),
-                            onclick: {
-                                let client = client.clone();
-                                let id = id.clone();
-                                let navigator = navigator.clone();
-                                move |_| {
-                                    deleting.set(true);
-                                    action_error.set(None);
-                                    let client = client.clone();
-                                    let id = id.clone();
-                                    let navigator = navigator.clone();
-                                    spawn(async move {
-                                        match client.delete_agent(&id).await {
-                                            Ok(_) => navigate(&navigator, AGENTS_PATH.into()),
-                                            Err(error) => action_error.set(Some(format!("Failed to delete agent: {}", visible_error(&error)))),
-                                        }
-                                        deleting.set(false);
-                                        delete_open.set(false);
-                                    });
-                                }
-                            },
-                            "Delete"
+                            onclick: move |_| delete.call(()),
+                            if deleting() { "Deleting…" } else { "Delete" }
                         }
                     }
                 }
@@ -1055,7 +1116,12 @@ fn EditAgent(client: BuilderClient, context: ScreenContext) -> Element {
 }
 
 pub fn view_agent(client: BuilderClient, context: ScreenContext) -> Element {
-    rsx! { ViewAgent { client, context } }
+    let key = context.id.clone().unwrap_or_default();
+    rsx! {
+        for id in [key] {
+            ViewAgent { key: "{id}", client: client.clone(), context: context.clone() }
+        }
+    }
 }
 
 #[component]
@@ -1076,11 +1142,15 @@ fn ViewAgent(client: BuilderClient, context: ScreenContext) -> Element {
     let mut draft = use_signal(String::new);
     let mut sending = use_signal(|| false);
     let mut chat_retry = use_signal(|| 0_u64);
+    let subscription_task = use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(None::<Task>)));
     let thread_id = thread_id_for(&access, &id);
 
     let chat_client = client.clone();
     let chat_access = access.clone();
     let chat_agent = id.clone();
+    let chat_project = client.project_id().to_owned();
+    let selected_project = try_consume_context::<crate::parity::SelectedProject>();
+    let subscription = subscription_task.clone();
     use_effect(move || {
         chat_retry();
         chat.write().subscribed = false;
@@ -1088,16 +1158,31 @@ fn ViewAgent(client: BuilderClient, context: ScreenContext) -> Element {
         let client = chat_client.clone();
         let access = chat_access.clone();
         let agent_id = chat_agent.clone();
-        spawn(async move {
+        let project_id = chat_project.clone();
+        if let Some(task) = subscription.borrow_mut().take() {
+            task.cancel();
+        }
+        let task = spawn(async move {
+            let event_project = project_id.clone();
             let input = subscribe_input(&access, &agent_id, false);
-            match reconnect_subscribe(client, agent_id, input, 0).await {
-                Ok(events) => {
-                    apply_stream(&mut chat.write(), &events);
+            let error = subscribe_stream(client, agent_id, input, move |event| {
+                if !super::common::project_is_current(selected_project, &event_project) {
+                    return;
+                }
+                if matches!(&event, super::StreamEvent::Data(_)) {
                     chat.write().subscribed = true;
                 }
-                Err(error) => chat.write().error = Some(visible_error(&error)),
+                apply_stream(&mut chat.write(), std::slice::from_ref(&event));
+            })
+            .await;
+            if !super::common::project_is_current(selected_project, &project_id) {
+                return;
             }
+            chat.write().running = false;
+            chat.write().subscribed = false;
+            chat.write().error = Some(visible_error(&error));
         });
+        subscription.borrow_mut().replace(task);
     });
 
     let send =
@@ -1173,6 +1258,10 @@ fn ViewAgent(client: BuilderClient, context: ScreenContext) -> Element {
         }
     });
 
+    if loaded.state()() == UseResourceState::Pending {
+        return rsx! { main { Loading {} } };
+    }
+
     let agent = match &*loaded.read() {
         None => return rsx! { main { Loading {} } },
         Some(Err(error)) => {
@@ -1217,7 +1306,9 @@ fn ViewAgent(client: BuilderClient, context: ScreenContext) -> Element {
                             send.call(());
                         } }
                     } else {
-                        ErrorRetry { message: message.clone(), on_retry: move |_| chat_retry += 1 }
+                        div { "data-testid": STREAM_RETRY_TEST_ID,
+                            ErrorRetry { message: message.clone(), on_retry: move |_| chat_retry += 1 }
+                        }
                     }
                 }
                 form {
@@ -1405,18 +1496,79 @@ mod tests {
         apply_stream(
             &mut chat,
             &[
-                StreamEvent::Data(json!({"type": "text-delta", "textDelta": "Hi"})),
-                StreamEvent::Data(json!({"type": "text-delta", "textDelta": " there"})),
+                StreamEvent::Data(json!({
+                    "type": "text-delta",
+                    "payload": {"id": "assistant-1", "text": "Hi"}
+                })),
+                StreamEvent::Data(json!({
+                    "type": "text-delta",
+                    "payload": {"id": "assistant-1", "text": " there"}
+                })),
                 StreamEvent::Data(json!({"type": "finish"})),
             ],
         );
         assert_eq!(chat.messages.len(), 2);
         assert_eq!(message_text(&chat.messages[1]), "Hi there");
+        assert_eq!(chat.messages[1]["id"], "assistant-1");
         assert!(!chat.running);
     }
 
     #[test]
-    fn history_marks_an_active_run_and_status_finishes_it() {
+    fn reconnect_history_replaces_a_partial_answer_before_live_text_resumes() {
+        use std::sync::Arc;
+
+        use super::super::api::test_support::{
+            ScriptedTransport, Session, block_on, subscribe_input,
+        };
+
+        let transport = Arc::new(ScriptedTransport::new([
+            Session::EventsError(
+                vec![
+                    StreamEvent::Data(json!({
+                        "type": "thread-history",
+                        "payload": {"messages": [{"role": "user", "content": "hello"}]}
+                    })),
+                    StreamEvent::Data(json!({
+                        "type": "text-delta",
+                        "payload": {"id": "assistant-1", "text": "Hi"}
+                    })),
+                ],
+                ClientError::new(None, "dropped"),
+            ),
+            Session::EventsError(
+                vec![
+                    StreamEvent::Data(json!({
+                        "type": "thread-history",
+                        "payload": {"messages": [
+                            {"role": "user", "content": "hello"},
+                            {"role": "assistant", "content": "Hi there", "id": "assistant-1"}
+                        ]}
+                    })),
+                    StreamEvent::Data(json!({
+                        "type": "text-delta",
+                        "payload": {"id": "assistant-1", "text": "!"}
+                    })),
+                    StreamEvent::Data(json!({"type": "finish"})),
+                ],
+                ClientError::new(Some(400), "stop"),
+            ),
+        ]));
+        let mut chat = ChatState::default();
+        let error = block_on(subscribe_stream(
+            BuilderClient::new(transport.clone(), "project-1"),
+            "agent-1".into(),
+            subscribe_input(),
+            |event| apply_stream(&mut chat, std::slice::from_ref(&event)),
+        ));
+        assert_eq!(error.status, Some(400));
+        assert_eq!(chat.messages.len(), 2);
+        assert_eq!(message_text(&chat.messages[1]), "Hi there!");
+        assert!(!chat.running);
+        assert_eq!(transport.requests.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn history_marks_an_active_run_and_terminal_status_finishes_it() {
         let mut chat = ChatState::default();
         chat.subscribed = true;
         apply_stream(
@@ -1431,9 +1583,19 @@ mod tests {
             &mut chat,
             &[StreamEvent::Data(json!({
                 "type": "thread-run-status",
-                "payload": {"status": "finished"}
+                "payload": {"status": "suspended"}
             }))],
         );
-        assert!(!chat.running);
+        assert!(chat.running);
+        for status in ["success", "failed", "aborted", "interrupted"] {
+            apply_stream(
+                &mut chat,
+                &[StreamEvent::Data(json!({
+                    "type": "thread-run-status",
+                    "payload": {"status": status}
+                }))],
+            );
+            assert!(!chat.running, "{status} must stop the run indicator");
+        }
     }
 }

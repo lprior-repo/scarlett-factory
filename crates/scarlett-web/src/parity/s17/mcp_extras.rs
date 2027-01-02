@@ -1,15 +1,19 @@
+mod stream;
+
 use dioxus::prelude::*;
 use serde_json::{Value, json};
 
 use super::api::{ClientError, StudioClient, TaskFilters, text};
-use super::common::{JsonView, Loading, ResourceError, ScreenContext, parse_object, schema};
+use super::common::{
+    ConfirmAction, ErrorNotice, JsonView, Loading, ResourceError, ScreenContext, parse_object,
+    schema,
+};
 use super::mcp_model::{
-    EventFeed, MAX_PENDING_SSE_BYTES, apply_stream_frame, event_deliveries, next_cursor, sse_data,
-    take_sse_frame, task_input_requests, task_rows, task_terminal,
+    EventFeed, event_deliveries, next_cursor, task_input_requests, task_rows, task_terminal,
 };
 
 #[derive(Clone, Debug, Default, PartialEq)]
-enum FeedState {
+pub(super) enum FeedState {
     #[default]
     Idle,
     Ready(EventFeed),
@@ -58,13 +62,15 @@ pub fn McpEvents(
                 None
             } else {
                 items.iter().find(|event| text(event, "name") == selected).map(|event| rsx! {
-                McpEventDrawer {
-                    key: "{selected}",
-                    context: drawer_context.clone(), server_id: drawer_server.clone(), event: event.clone(),
-                    test_emit: data.get("testEmit").and_then(Value::as_bool).unwrap_or(false),
-                    onclose: onselected.clone(),
-                }
-            })
+                    for key in [selected.clone()] {
+                        McpEventDrawer {
+                            key: "{key}",
+                            context: drawer_context.clone(), server_id: drawer_server.clone(), event: event.clone(),
+                            test_emit: data.get("testEmit").and_then(Value::as_bool).unwrap_or(false),
+                            onclose: onselected.clone(),
+                        }
+                    }
+                })
             };
             rsx! {
                 if items.is_empty() { p { "This server declares no events." } } else { table {
@@ -98,6 +104,8 @@ fn McpEventDrawer(
     let mut payload = use_signal(|| "{}".to_string());
     let mut emitting = use_signal(|| false);
     let mut emit_result = use_signal(|| None::<Result<(), String>>);
+    let mut emit_validation = use_signal(|| None::<String>);
+    let mut last_emit = use_signal(|| None::<Value>);
     use_drop(move || {
         generation += 1;
         emit_generation += 1;
@@ -114,6 +122,37 @@ fn McpEventDrawer(
     let emit_client = context.client.clone();
     let emit_server = server_id.clone();
     let emit_name = name.clone();
+    let emit_event = use_callback(move |data: Value| {
+        emitting.set(true);
+        emit_result.set(None);
+        emit_validation.set(None);
+        last_emit.set(Some(data.clone()));
+        emit_generation += 1;
+        let current = emit_generation();
+        let client = emit_client.clone();
+        let server = emit_server.clone();
+        let name = emit_name.clone();
+        spawn(async move {
+            let result = client
+                .emit_mcp_event(&server, &name, data)
+                .await
+                .map(|_| ())
+                .map_err(|error| error.to_string());
+            if emit_generation() == current {
+                emit_result.set(Some(result));
+                emitting.set(false);
+            }
+        });
+    });
+    let emit_event_retry = emit_event.clone();
+    let retry_emit = move |_: ()| {
+        let data = last_emit.peek().clone();
+        if let Some(data) = data {
+            emit_event_retry.call(data);
+        } else {
+            emit_result.set(None);
+        }
+    };
     let keyboard_close = onclose.clone();
     let current_feed = feed();
     let occurrences = match &current_feed {
@@ -137,6 +176,9 @@ fn McpEventDrawer(
     let connecting = matches!(&current_feed, FeedState::Ready(feed) if feed.connecting);
     let busy = matches!(&current_feed, FeedState::Ready(feed) if feed.listening || feed.connecting || feed.polling);
     rsx! { aside { class: "parity-drawer", role: "dialog", aria_label: "Event details", tabindex: "0",
+        onmounted: move |event| async move {
+            let _ = event.data().set_focus(true).await;
+        },
         onkeydown: move |event: Event<KeyboardData>| if event.key() == Key::Escape {
             event.prevent_default();
             generation += 1;
@@ -171,8 +213,6 @@ fn McpEventDrawer(
                 let prior = match feed() { FeedState::Ready(feed) => feed, _ => EventFeed::default() };
                 generation += 1;
                 let current = generation();
-                let controller = web_sys::AbortController::new().ok();
-                stream_abort.set(controller.clone());
                 let mut initial = prior;
                 initial.connecting = true;
                 initial.listening = false;
@@ -180,21 +220,20 @@ fn McpEventDrawer(
                 initial.error = None;
                 feed.set(FeedState::Ready(initial.clone()));
                 spawn(async move {
-                    let body = StudioClient::event_request_body(arguments, initial.cursor.clone().as_deref());
-                    let next = std::rc::Rc::new(std::cell::RefCell::new(initial));
-                    let stream_feed = next.clone();
-                    let result = stream_event(&client, &server, &name, body, controller.as_ref(), move |frame| {
-                        if generation() != current { return; }
-                        let mut next = stream_feed.borrow_mut();
-                        if let Some(message) = apply_stream_frame(&mut next, frame) { warning.set(Some(message)); }
-                        feed.set(FeedState::Ready((*next).clone()));
-                    }).await;
-                    if generation() != current { return; }
-                    stream_abort.set(None);
-                    let mut next = next.borrow_mut();
-                    apply_stream_frame(&mut next, &json!({"type": "terminated"}));
-                    if let Err(error) = result { next.error = Some(error); }
-                    feed.set(FeedState::Ready((*next).clone()));
+                    stream::EventStreamSession {
+                        client,
+                        server,
+                        name,
+                        arguments,
+                        feed: std::rc::Rc::new(std::cell::RefCell::new(initial)),
+                        output: feed,
+                        warning,
+                        generation,
+                        current,
+                        abort: stream_abort,
+                    }
+                    .run()
+                    .await;
                 });
             }, if connecting { "Connecting…" } else { "Start" } }
             button { r#type: "button", disabled: !busy, onclick: move |_| {
@@ -250,20 +289,11 @@ fn McpEventDrawer(
                 label { r#for: "event-payload", "Payload (JSON object)" }
                 textarea { id: "event-payload", value: "{payload()}", oninput: move |event| payload.set(event.value()) }
                 button { r#type: "button", disabled: emitting(), onclick: move |_| {
-                    let data = match parse_object(&payload()) { Ok(value) => value, Err(error) => { emit_result.set(Some(Err(error))); return; } };
-                    emitting.set(true);
-                    emit_result.set(None);
-                    let client = emit_client.clone();
-                    let server = emit_server.clone();
-                    let name = emit_name.clone();
-                    emit_generation += 1;
-                    let current = emit_generation();
-                    spawn(async move {
-                        let result = client.emit_mcp_event(&server, &name, data).await.map(|_| ()).map_err(|error| error.to_string());
-                        if emit_generation() == current { emit_result.set(Some(result)); emitting.set(false); }
-                    });
+                    let data = match parse_object(&payload()) { Ok(value) => value, Err(error) => { last_emit.set(None); emit_validation.set(Some(error)); return; } };
+                    emit_event.call(data);
                 }, if emitting() { "Sending…" } else { "Send test event" } }
-                match emit_result() { Some(Ok(())) => rsx! { p { role: "status", "Test event sent." } }, Some(Err(error)) => rsx! { ErrorNotice { message: error, onretry: move |_| emit_result.set(None) } }, None => rsx! {} }
+                match emit_result() { Some(Ok(())) => rsx! { p { role: "status", "Test event sent." } }, Some(Err(error)) => rsx! { ErrorNotice { message: error, onretry: retry_emit } }, None => rsx! {} }
+                if let Some(error) = emit_validation() { p { role: "alert", "{error}" } }
             }
         }
         section { h3 { "Occurrences" } p { role: "status", "Feed status: {feed_status}" }
@@ -276,7 +306,7 @@ fn McpEventDrawer(
     } }
 }
 
-fn event_error(error: ClientError) -> String {
+pub(super) fn event_error(error: ClientError) -> String {
     match error.status {
         Some(401) => "Session Expired. Please log in again before reading events.".to_owned(),
         Some(403) => {
@@ -284,119 +314,6 @@ fn event_error(error: ClientError) -> String {
         }
         _ => error.to_string(),
     }
-}
-
-async fn stream_event(
-    client: &StudioClient,
-    server_id: &str,
-    name: &str,
-    body: Value,
-    controller: Option<&web_sys::AbortController>,
-    mut on_frame: impl FnMut(&Value),
-) -> Result<(), String> {
-    let project = client
-        .required_project_id()
-        .map_err(|error| error.to_string())?;
-    let signal = controller.map(web_sys::AbortController::signal);
-    let response = gloo_net::http::Request::post(&client.event_stream_url(server_id, name))
-        .header("accept", "text/event-stream")
-        .header("X-Scarlett-Project", project)
-        .abort_signal(signal.as_ref())
-        .json(&body)
-        .map_err(|error| error.to_string())?
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
-    if !response.ok() {
-        let status = response.status();
-        let body = response.text().await.map_err(|error| error.to_string())?;
-        return match super::api::decode_body(status, &body) {
-            Ok(_) => Err(format!("Event stream failed with status {status}")),
-            Err(error) => Err(event_error(error)),
-        };
-    }
-    let body = response
-        .body()
-        .ok_or_else(|| "Response body is null".to_owned())?;
-    let reader = web_sys::ReadableStreamDefaultReader::new(&body)
-        .map_err(|_| "Could not read event stream".to_owned())?;
-    let result = read_event_stream(&reader, &mut on_frame).await;
-    let _ = reader.cancel();
-    reader.release_lock();
-    result
-}
-
-async fn read_event_stream(
-    reader: &web_sys::ReadableStreamDefaultReader,
-    on_frame: &mut impl FnMut(&Value),
-) -> Result<(), String> {
-    use wasm_bindgen::JsCast;
-    use wasm_bindgen_futures::JsFuture;
-    let decoder =
-        web_sys::TextDecoder::new().map_err(|_| "Could not create stream decoder".to_owned())?;
-    let options = web_sys::TextDecodeOptions::new();
-    options.set_stream(true);
-    let mut pending = String::new();
-    loop {
-        let result = JsFuture::from(reader.read())
-            .await
-            .map_err(|_| "Event stream interrupted".to_owned())?;
-        let done = js_sys::Reflect::get(&result, &"done".into())
-            .ok()
-            .and_then(|value| value.as_bool())
-            .unwrap_or(false);
-        if done {
-            break;
-        }
-        let bytes = js_sys::Reflect::get(&result, &"value".into())
-            .map_err(|_| "Invalid stream chunk".to_owned())?
-            .dyn_into::<js_sys::Uint8Array>()
-            .map_err(|_| "Invalid stream chunk".to_owned())?;
-        pending.push_str(
-            &decoder
-                .decode_with_js_u8_array_and_options(&bytes, &options)
-                .map_err(|_| "Invalid event stream encoding".to_owned())?,
-        );
-        while let Some(frame) = take_sse_frame(&mut pending) {
-            if accept_event_frame(&frame, on_frame)? {
-                return Ok(());
-            }
-        }
-        if pending.len() > MAX_PENDING_SSE_BYTES {
-            return Err("Event stream exceeded the pending frame size limit".to_owned());
-        }
-    }
-    pending.push_str(
-        &decoder
-            .decode()
-            .map_err(|_| "Invalid event stream encoding".to_owned())?,
-    );
-    while let Some(frame) = take_sse_frame(&mut pending) {
-        if accept_event_frame(&frame, on_frame)? {
-            return Ok(());
-        }
-    }
-    if !pending.trim().is_empty() {
-        accept_event_frame(&pending, on_frame)?;
-    }
-    Ok(())
-}
-
-fn accept_event_frame(frame: &str, on_frame: &mut impl FnMut(&Value)) -> Result<bool, String> {
-    let Some(data) = sse_data(frame) else {
-        return if frame.len() > MAX_PENDING_SSE_BYTES {
-            Err("Event stream contained an oversized frame".to_owned())
-        } else {
-            Ok(false)
-        };
-    };
-    if data == "[DONE]" {
-        return Ok(true);
-    }
-    let value =
-        serde_json::from_str(&data).map_err(|error| format!("Invalid event frame: {error}"))?;
-    on_frame(&value);
-    Ok(false)
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -474,23 +391,84 @@ pub fn McpTasks(
     let more_server = server_id.clone();
     let drawer_context = context.clone();
     let drawer_server = server_id.clone();
-    let list_retry = retry;
+    let mut list_retry = retry;
     let find_client = context.client.clone();
     let find_server = server_id.clone();
     let mut find_id = use_signal(String::new);
     let mut find_result = use_signal(|| None::<Result<Option<Value>, ClientError>>);
+    let mut last_find = use_signal(|| None::<String>);
+    let mut last_more = use_signal(|| None::<(String, TaskFilters)>);
+    let find_task = use_callback(move |id: String| {
+        last_find.set(Some(id.clone()));
+        let client = find_client.clone();
+        let server = find_server.clone();
+        find_generation += 1;
+        let current = find_generation();
+        spawn(async move {
+            let result = client.find_mcp_task(&server, &id).await;
+            if find_generation() == current {
+                find_result.set(Some(result));
+            }
+        });
+    });
+    let find_task_retry = find_task.clone();
+    let retry_find = move |_: ()| {
+        let id = last_find.peek().clone();
+        if let Some(id) = id {
+            find_task_retry.call(id);
+        } else {
+            find_result.set(None);
+        }
+    };
+    let load_more = use_callback(move |(server, filters): (String, TaskFilters)| {
+        last_more.set(Some((server.clone(), filters.clone())));
+        loading_more.set(true);
+        more_error.set(None);
+        more_generation += 1;
+        let current = more_generation();
+        let client = more_client.clone();
+        spawn(async move {
+            let result = client
+                .mcp_tasks(&server, filters)
+                .await
+                .map(|value| TaskPage {
+                    tasks: task_rows(&value),
+                    cursor: next_cursor(&value),
+                    unavailable: value
+                        .get("unavailable")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                });
+            if more_generation() == current {
+                match result {
+                    Ok(page) => extra_pages.push(page),
+                    Err(error) => more_error.set(Some(error)),
+                }
+                loading_more.set(false);
+            }
+        });
+    });
+    let load_more_retry = load_more.clone();
+    let retry_more = move |_: ()| {
+        let request = last_more.peek().clone();
+        if let Some(request) = request {
+            load_more_retry.call(request);
+        } else {
+            more_error.set(None);
+        }
+    };
     let mut refresh_generation = use_signal(|| 0u64);
-    let task_resource = tasks;
+    let mut task_resource = tasks;
     use_effect(move || {
         let active = match &*task_resource.read() {
             Some(Ok(page)) => tasks_active(page, &extra_pages()),
             _ => false,
         };
         refresh_generation += 1;
-        let current = refresh_generation.peek();
+        let current = **refresh_generation.peek();
         if active {
             spawn(async move {
-                if super::common::sleep(2000).await && refresh_generation.peek() == current {
+                if super::common::sleep(2000).await && **refresh_generation.peek() == current {
                     task_resource.restart();
                 }
             });
@@ -561,21 +539,11 @@ pub fn McpTasks(
                 div { class: "parity-task-find",
                     label { r#for: "task-find", "Find by MCP task id" }
                     input { id: "task-find", value: "{find_id()}", oninput: move |event| find_id.set(event.value()) }
-                    button { r#type: "button", disabled: find_id().trim().is_empty(), onclick: move |_| {
-                        let id = find_id();
-                        let client = find_client.clone();
-                        let server = find_server.clone();
-                        find_generation += 1;
-                        let current = find_generation();
-                        spawn(async move {
-                            let result = client.find_mcp_task(&server, &id).await;
-                            if find_generation() == current { find_result.set(Some(result)); }
-                        });
-                    }, "Find" }
+                    button { r#type: "button", disabled: find_id().trim().is_empty(), onclick: move |_| find_task.call(find_id()), "Find" }
                     match find_result() {
                         Some(Ok(Some(task))) => rsx! { div { role: "status", p { "Found task {text(&task, \"taskKey\")}" } button { r#type: "button", onclick: move |_| find_open.call(text(&task, "taskKey").to_owned()), "Open task" } } },
                         Some(Ok(None)) => rsx! { p { role: "alert", "No task with that MCP task id was found." } },
-                        Some(Err(error)) => rsx! { ResourceError { error, resource: "task lookup", onretry: move |_| find_result.set(None) } },
+                        Some(Err(error)) => rsx! { ResourceError { error, resource: "task lookup", onretry: retry_find } },
                         None => rsx! {},
                     }
                 }
@@ -585,8 +553,6 @@ pub fn McpTasks(
                     tbody { for row in rows { {row} } }
                 } }
                 if cursor.is_some() { button { r#type: "button", disabled: loading_more(), onclick: move |_| {
-                    let request_client = more_client.clone();
-                    let server = more_server.clone();
                     let filters = TaskFilters {
                         status: status.clone().filter(|value| !value.is_empty()),
                         surface: surface.clone().filter(|value| !value.is_empty()),
@@ -595,29 +561,15 @@ pub fn McpTasks(
                         limit: Some(50),
                         ..Default::default()
                     };
-                    loading_more.set(true);
-                    more_error.set(None);
-                    more_generation += 1;
-                    let current = more_generation();
-                    spawn(async move {
-                        let result = request_client.mcp_tasks(&server, filters).await.map(|value| TaskPage {
-                            tasks: task_rows(&value), cursor: next_cursor(&value),
-                            unavailable: value.get("unavailable").and_then(Value::as_str).map(str::to_owned),
-                        });
-                        if more_generation() == current {
-                            match result {
-                                Ok(page) => extra_pages.push(page),
-                                Err(error) => more_error.set(Some(error)),
-                            }
-                            loading_more.set(false);
-                        }
-                    });
+                    load_more.call((more_server.clone(), filters));
                 }, if loading_more() { "Loading…" } else { "Load more" } } }
-                if let Some(error) = more_error() { ResourceError { error, resource: "more tasks", onretry: move |_| more_error.set(None) } }
+                if let Some(error) = more_error() { ResourceError { error, resource: "more tasks", onretry: retry_more } }
                 if !selected.is_empty() {
+                    for key in [selected.clone()] {
                         McpTaskDrawer {
-                        key: "{selected}", context: drawer_context.clone(), server_id: drawer_server.clone(), task_key: selected.clone(),
-                        onclose: onselected.clone(), onchanged: move |_| list_retry += 1,
+                            key: "{key}", context: drawer_context.clone(), server_id: drawer_server.clone(), task_key: key.clone(),
+                            onclose: onselected.clone(), onchanged: move |_| list_retry += 1,
+                        }
                     }
                 }
             }
@@ -641,6 +593,8 @@ fn McpTaskDrawer(
     let mut pending = use_signal(|| false);
     let mut action_error = use_signal(|| None::<String>);
     let mut action_generation = use_signal(|| 0u64);
+    let mut confirm_cancel = use_signal(|| false);
+    let mut last_cancel = use_signal(|| None::<(String, String)>);
     let task = use_resource(move || {
         let client = client.clone();
         let server = id.clone();
@@ -654,14 +608,14 @@ fn McpTaskDrawer(
         }
     });
     let mut refresh_generation = use_signal(|| 0u64);
-    let task_resource = task;
+    let mut task_resource = task;
     use_effect(move || {
         let active = matches!(&*task_resource.read(), Some(Ok(Some(task))) if !task_terminal(task));
         refresh_generation += 1;
-        let current = refresh_generation.peek();
+        let current = **refresh_generation.peek();
         if active {
             spawn(async move {
-                if super::common::sleep(2000).await && refresh_generation.peek() == current {
+                if super::common::sleep(2000).await && **refresh_generation.peek() == current {
                     task_resource.restart();
                 }
             });
@@ -671,10 +625,50 @@ fn McpTaskDrawer(
         refresh_generation += 1;
         action_generation += 1;
     });
+    let cancel_client = context.client.clone();
+    let changed = onchanged.clone();
+    let cancel_task_action = use_callback(move |(server, key): (String, String)| {
+        last_cancel.set(Some((server.clone(), key.clone())));
+        pending.set(true);
+        action_error.set(None);
+        confirm_cancel.set(false);
+        action_generation += 1;
+        let generation = action_generation();
+        let client = cancel_client.clone();
+        spawn(async move {
+            let result = client
+                .cancel_mcp_task(&server, &key)
+                .await
+                .map_err(|error| request_error(&error.to_string()));
+            if action_generation() != generation {
+                return;
+            }
+            pending.set(false);
+            confirm_cancel.set(false);
+            match result {
+                Ok(_) => {
+                    retry += 1;
+                    changed.call(());
+                }
+                Err(error) => action_error.set(Some(error)),
+            }
+        });
+    });
+    let cancel_task_retry = cancel_task_action.clone();
+    let retry_cancel = move |_: ()| {
+        let request = last_cancel.peek().clone();
+        if let Some(request) = request {
+            cancel_task_retry.call(request);
+        } else {
+            action_error.set(None);
+        }
+    };
     let loaded = task.read().clone();
     let close = onclose.clone();
-    let changed = onchanged.clone();
     rsx! { aside { class: "parity-drawer", role: "dialog", aria_label: "Task details", tabindex: "0",
+        onmounted: move |event| async move {
+            let _ = event.data().set_focus(true).await;
+        },
         onkeydown: move |event: Event<KeyboardData>| if event.key() == Key::Escape {
             event.prevent_default();
             close.call(String::new());
@@ -687,9 +681,6 @@ fn McpTaskDrawer(
             Some(Ok(Some(task))) => {
                 let action_task = task.clone();
                 let action_server = server_id.clone();
-                let cancel_client = context.client.clone();
-                let cancel_server = server_id.clone();
-                let cancel_task = task.clone();
                 rsx! {
                     h3 { "{text(&task, \"surface\")} task" }
                     dl {
@@ -705,25 +696,28 @@ fn McpTaskDrawer(
                     }
                     p { "Keys are hashes: the task id and the client's credentials stay with the client that started the task." }
                     for (key, request) in task_input_requests(&task) {
-                        TaskInputRequest { key: "{key}", request_key: key, request: request.clone(), task: action_task.clone(), server_id: action_server.clone(), context: context.clone(), can_edit: context.can_edit_mcp(), pending, action_error, action_generation, onchanged: move |_| { retry += 1; onchanged.call(()); } }
+                        TaskInputRequest { key: "{key}", request_key: key, request: request.clone(), task: action_task.clone(), server_id: action_server.clone(), context: context.clone(), can_edit: context.can_edit_mcp(), pending, action_error, action_generation,                 onchanged: { let changed = onchanged.clone(); move |_| { retry += 1; changed.call(()); } } }
                     }
                     if !task_terminal(&task) && context.can_edit_mcp() {
                         button { r#type: "button", disabled: pending(), onclick: move |_| {
-                            pending.set(true);
-                            action_generation += 1;
-                            let generation = action_generation();
-                            let client = cancel_client.clone();
-                            let server = cancel_server.clone();
-                            let key = text(&cancel_task, "taskKey").to_owned();
-                            spawn(async move {
-                                let result = client.cancel_mcp_task(&server, &key).await.map_err(|error| request_error(&error.to_string()));
-                                if action_generation() != generation { return; }
-                                pending.set(false);
-                                match result { Ok(_) => { retry += 1; changed.call(()); }, Err(error) => action_error.set(Some(error)) }
-                            });
+                            if **pending.peek() { return; }
+                            confirm_cancel.set(true);
                         }, "Cancel task" }
+                        if confirm_cancel() {
+                            ConfirmAction {
+                                title: "Cancel task?".to_owned(),
+                                description: "This stops the running task and cannot be undone.".to_owned(),
+                                confirm_label: "Cancel task",
+                                pending: pending(),
+                                oncancel: move |_| confirm_cancel.set(false),
+                                onconfirm: move |_| {
+                                    if **pending.peek() { return; }
+                                    cancel_task_action.call((server_id.clone(), text(&task, "taskKey").to_owned()));
+                                },
+                            }
+                        }
                     } else if !task_terminal(&task) { p { "Cancelling or answering a task needs the mcp:write permission." } }
-                    if let Some(error) = action_error() { ErrorNotice { message: error, onretry: move |_| action_error.set(None) } }
+                    if let Some(error) = action_error() { ErrorNotice { message: error, onretry: retry_cancel } }
                     if let Some(result) = task.get("result") { section { h3 { "Result" } JsonView { value: result.clone() } } }
                     if let Some(error) = task.get("error") { section { h3 { "Error" } JsonView { value: error.clone() } } }
                 }
@@ -746,6 +740,10 @@ fn TaskInputRequest(
     onchanged: EventHandler<()>,
 ) -> Element {
     let mut answer = use_signal(|| "{}".to_owned());
+    let mut confirm_decline = use_signal(|| false);
+    let mut answer_error = use_signal(|| None::<String>);
+    let mut answer_validation = use_signal(|| None::<String>);
+    let mut last_answer = use_signal(|| None::<(String, Value)>);
     let client = context.client.clone();
     let key = request_key;
     let answer_id = format!("task-answer-{key}");
@@ -754,8 +752,42 @@ fn TaskInputRequest(
     let accept_client = client.clone();
     let accept_server = server_id.clone();
     let accept_task = task.clone();
-    let decline_client = client.clone();
-    let decline_server = server_id.clone();
+    let submit_answer = use_callback(move |(task_key, response): (String, Value)| {
+        last_answer.set(Some((task_key.clone(), response.clone())));
+        pending.set(true);
+        action_error.set(None);
+        answer_error.set(None);
+        answer_validation.set(None);
+        confirm_decline.set(false);
+        action_generation += 1;
+        let generation = action_generation();
+        let client = accept_client.clone();
+        let server = accept_server.clone();
+        spawn(async move {
+            let result = client
+                .answer_mcp_task(&server, &task_key, response)
+                .await
+                .map_err(|error| request_error(&error.to_string()));
+            if action_generation() != generation {
+                return;
+            }
+            pending.set(false);
+            confirm_decline.set(false);
+            match result {
+                Ok(_) => onchanged.call(()),
+                Err(error) => answer_error.set(Some(error)),
+            }
+        });
+    });
+    let submit_answer_retry = submit_answer.clone();
+    let retry_answer = move |_: ()| {
+        let request = last_answer.peek().clone();
+        if let Some(request) = request {
+            submit_answer_retry.call(request);
+        } else {
+            answer_error.set(None);
+        }
+    };
     rsx! { section { key: "{key}", aria_label: "Input request {key}", h3 { "Input requested" }
         if text(&request, "method") == "elicitation/create" {
             p { "{text(request.get(\"params\").unwrap_or(&Value::Null), \"message\")}" }
@@ -763,41 +795,33 @@ fn TaskInputRequest(
             textarea { id: "{answer_id}", value: "{answer()}", oninput: move |event| answer.set(event.value()) }
             if can_edit {
                 button { r#type: "button", disabled: pending(), onclick: move |_| {
-                    let value = match parse_object(&answer()) { Ok(value) => value, Err(error) => { action_error.set(Some(error)); return; } };
-                    let response = json!({(accept_key.clone()): {"action": "accept", "content": value}});
-                    pending.set(true);
-                    action_error.set(None);
-                    action_generation += 1;
-                    let generation = action_generation();
-                    let client = accept_client.clone();
-                    let server = accept_server.clone();
-                    let task_key = text(&accept_task, "taskKey").to_owned();
-                    spawn(async move {
-                        let result = client.answer_mcp_task(&server, &task_key, response).await.map_err(|error| request_error(&error.to_string()));
-                        if action_generation() != generation { return; }
-                        pending.set(false);
-                        match result { Ok(_) => onchanged.call(()), Err(error) => action_error.set(Some(error)) }
-                    });
+                    if **pending.peek() { return; }
+                    let value = match parse_object(&answer()) { Ok(value) => value, Err(error) => { answer_validation.set(Some(error)); return; } };
+                    submit_answer.call((text(&accept_task, "taskKey").to_owned(), json!({(accept_key.clone()): {"action": "accept", "content": value}})));
                 }, "Accept" }
                 button { r#type: "button", disabled: pending(), onclick: move |_| {
-                    let response = json!({(decline_key.clone()): {"action": "decline"}});
-                    pending.set(true);
-                    action_generation += 1;
-                    let generation = action_generation();
-                    let client = decline_client.clone();
-                    let server = decline_server.clone();
-                    let task_key = text(&task, "taskKey").to_owned();
-                    spawn(async move {
-                        let result = client.answer_mcp_task(&server, &task_key, response).await.map_err(|error| request_error(&error.to_string()));
-                        if action_generation() != generation { return; }
-                        pending.set(false);
-                        match result { Ok(_) => onchanged.call(()), Err(error) => action_error.set(Some(error)) }
-                    });
+                    if **pending.peek() { return; }
+                    confirm_decline.set(true);
                 }, "Decline" }
+                if confirm_decline() {
+                    ConfirmAction {
+                        title: "Decline input request?".to_owned(),
+                        description: "The client will receive a declined response and the task may stop waiting for input.".to_owned(),
+                        confirm_label: "Decline request",
+                        pending: pending(),
+                        oncancel: move |_| confirm_decline.set(false),
+                        onconfirm: move |_| {
+                            if **pending.peek() { return; }
+                            submit_answer.call((text(&task, "taskKey").to_owned(), json!({(decline_key.clone()): {"action": "decline"}})));
+                        },
+                    }
+                }
             }
         } else {
             p { "Studio can't answer a {text(&request, \"method\")} request; the client that started the task has to." }
         }
+        if let Some(error) = answer_error() { ErrorNotice { message: error, onretry: retry_answer } }
+        if let Some(error) = answer_validation() { p { role: "alert", "{error}" } }
         JsonView { value: request }
     } }
 }
@@ -813,21 +837,6 @@ fn request_error(message: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn done_ends_the_frame_without_emitting_it() {
-        let mut received = Vec::new();
-        assert!(
-            accept_event_frame("data: [DONE]", &mut |frame| received.push(frame.clone())).unwrap()
-        );
-        assert!(received.is_empty());
-        assert!(
-            !accept_event_frame("data: {\"type\":\"heartbeat\"}", &mut |frame| received
-                .push(frame.clone()))
-            .unwrap()
-        );
-        assert_eq!(received.len(), 1);
-    }
 
     #[test]
     fn task_errors_distinguish_authentication_from_permission() {

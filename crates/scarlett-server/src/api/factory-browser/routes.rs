@@ -77,6 +77,7 @@ pub(in crate::units) async fn ticket(Path(agent): Path<String>, request: Request
             &parts.headers,
         );
     }
+    let key = rt.session_key(key);
     let result = rt.tickets.lock().await.issue(key, Instant::now());
     match result {
         Ok(body) => native_json(StatusCode::OK, body, &parts.headers),
@@ -304,9 +305,9 @@ mod tests {
         .await;
         assert_eq!(response.status(), StatusCode::OK);
         let issued = body(response).await?;
-        let ticket = issued["ticket"].as_str().ok_or("missing stream ticket")?;
+        let issued_ticket = issued["ticket"].as_str().ok_or("missing stream ticket")?;
         let owner_key = key(&runtime, &owner);
-        assert!(stream_allowed(&runtime, &owner_key, Some(ticket)).await);
+        assert!(stream_allowed(&runtime, &owner_key, Some(issued_ticket)).await);
 
         let response = ticket(
             Path(AGENT.into()),
@@ -320,8 +321,8 @@ mod tests {
         )
         .await;
         let issued = body(response).await?;
-        let ticket = issued["ticket"].as_str().ok_or("missing stream ticket")?;
-        let uri = format!("/browser/code-agent/stream?threadId={THREAD}&ticket={ticket}");
+        let issued_ticket = issued["ticket"].as_str().ok_or("missing stream ticket")?;
+        let uri = format!("/browser/code-agent/stream?threadId={THREAD}&ticket={issued_ticket}");
         let mut statuses = Vec::new();
         for scope in [&other_project, &other_org, &missing] {
             let response = stream(
@@ -344,7 +345,7 @@ mod tests {
         .await;
         statuses.push(response.status());
         assert_eq!(statuses, vec![StatusCode::NOT_FOUND; 4]);
-        assert!(stream_allowed(&runtime, &owner_key, Some(ticket)).await);
+        assert!(stream_allowed(&runtime, &owner_key, Some(issued_ticket)).await);
 
         for scope in [&other_project, &other_org, &missing] {
             let response = stream(
@@ -361,6 +362,49 @@ mod tests {
             assert_eq!(response.status(), StatusCode::NOT_FOUND);
         }
         assert!(stream_allowed(&runtime, &owner_key, None).await);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn shared_runtime_tickets_redeem_without_a_thread_and_only_once() -> TestResult {
+        let runtime = Runtime::configured(&json!({"enabled":true,"headless":true,"scope":"shared"}))
+            .ok_or("enabled browser runtime was not configured")?;
+        let owner = auth("org-a", Uuid::new_v4(), "user-a");
+        runtime.insert_test_session(&owner, Some(THREAD)).await?;
+        let response = ticket(
+            Path(AGENT.into()),
+            request(
+                &runtime,
+                &owner,
+                Method::POST,
+                "/api/agents/code-agent/browser/stream-ticket",
+                Some(json!({"threadId":THREAD})),
+            )?,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let issued = body(response).await?;
+        let ticket = issued["ticket"].as_str().ok_or("missing stream ticket")?;
+        let shared_key = key(&runtime, &owner);
+        assert!(shared_key.thread_id.is_none());
+        assert!(stream_allowed(&runtime, &shared_key, Some(ticket)).await);
+        assert!(!stream_allowed(&runtime, &shared_key, Some(ticket)).await);
+        let foreign = auth("org-a", shared_key.project_id, "user-b");
+        let response = ticket(
+            Path(AGENT.into()),
+            request(
+                &runtime,
+                &owner,
+                Method::POST,
+                "/api/agents/code-agent/browser/stream-ticket",
+                Some(json!({"threadId":THREAD})),
+            )?,
+        )
+        .await;
+        let issued = body(response).await?;
+        let ticket = issued["ticket"].as_str().ok_or("missing stream ticket")?;
+        assert!(!stream_allowed(&runtime, &key(&runtime, &foreign), Some(ticket)).await);
+        assert!(stream_allowed(&runtime, &shared_key, Some(ticket)).await);
         Ok(())
     }
 }

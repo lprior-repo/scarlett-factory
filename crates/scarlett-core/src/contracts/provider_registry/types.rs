@@ -1,5 +1,6 @@
 use crate::contracts::js_json::{js_utf16_len, lone_surrogates_as_replacement, ordered_entries};
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 
 const HEAD: &str = "/**
  * THIS FILE IS AUTO-GENERATED - DO NOT EDIT
@@ -77,10 +78,10 @@ fn provider_line<'a>(
     models: impl Iterator<Item = &'a str>,
     length: fn(&str) -> usize,
 ) -> String {
-    let key = if is_identifier(provider) {
-        provider.to_owned()
+    let key: Cow<'_, str> = if is_identifier(provider) {
+        Cow::Borrowed(provider)
     } else {
-        format!("'{provider}'")
+        Cow::Owned(format!("'{provider}'"))
     };
     let quoted: Vec<String> = models.map(|model| format!("'{model}'")).collect();
     let single = format!("  readonly {key}: readonly [{}];", quoted.join(", "));

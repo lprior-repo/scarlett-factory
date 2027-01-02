@@ -5,9 +5,9 @@ use futures::{StreamExt, TryStreamExt, stream};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::{publish, results};
+use super::{failure, publish, results};
 use crate::flow::store::effect_receipt::{self, Finding, Open};
-use crate::run_start::checkout::lookup::{self, Seen};
+use crate::run_start::checkout::lookup::{self, Recovery};
 
 const LOOKUPS: usize = 8;
 const BATCH: i64 = 64;
@@ -31,13 +31,22 @@ pub async fn watch(pool: PgPool, version: i32, poll: Duration) -> Infallible {
 }
 
 async fn settle(pool: &PgPool, open: &Open) -> Result<(), sqlx::Error> {
-    match lookup::find(&open.effect).await {
-        Seen::Published => {
+    let mut finding = lookup::inspect(&open.effect, &open.parent, false, &open.objects).await;
+    if finding == Recovery::Finish {
+        finding = lookup::finish(&open.effect, &open.parent, false, &open.objects).await;
+    }
+    match finding {
+        Recovery::Published => {
             let outcome = publish::committed(&open.effect.revision);
             let body = results::finish(open.key(), outcome)?;
-            effect_receipt::conclude(pool, open, Finding::Committed(&body)).await
+            effect_receipt::conclude(pool, open, Finding::Recorded(&body)).await
         }
-        Seen::Unproven => effect_receipt::conclude(pool, open, Finding::Unproven).await,
-        Seen::Unreachable => effect_receipt::conclude(pool, open, Finding::Unreachable).await,
+        Recovery::Conflict => {
+            let outcome = failure("target_occupied");
+            let body = results::finish(open.key(), outcome)?;
+            effect_receipt::conclude(pool, open, Finding::Recorded(&body)).await
+        }
+        Recovery::Finish => Ok(()),
+        Recovery::Unreachable => effect_receipt::conclude(pool, open, Finding::Unreachable).await,
     }
 }

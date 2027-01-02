@@ -30,12 +30,21 @@ fn graph_depths(graph: &scarlett_flow::graph::Graph) -> Vec<usize> {
     depths
 }
 
+fn normalized_direction(direction: &str) -> &str {
+    match direction {
+        "TB" | "BT" | "RL" => direction,
+        _ => "LR",
+    }
+}
+
 fn graph_positions(
     graph: &scarlett_flow::graph::Graph,
     direction: &str,
 ) -> (Vec<(f64, f64)>, f64, f64) {
+    let direction = normalized_direction(direction);
     let depths = graph_depths(graph);
     let horizontal = !matches!(direction, "TB" | "BT");
+    let reverse = matches!(direction, "BT" | "RL");
     let mut columns: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (index, depth) in depths.iter().enumerate() {
         columns.entry(*depth).or_default().push(index);
@@ -43,7 +52,12 @@ fn graph_positions(
     let mut positions = vec![(0.0_f64, 0.0_f64); graph.nodes.len()];
     for (column, (_, members)) in columns.iter().enumerate() {
         for (row, index) in members.iter().enumerate() {
-            let primary = column as f64 * 220.0 + 60.0;
+            let depth = if reverse {
+                columns.len().saturating_sub(column + 1)
+            } else {
+                column
+            };
+            let primary = depth as f64 * 220.0 + 60.0;
             let secondary = row as f64 * 90.0 + 60.0;
             positions[*index] = if horizontal {
                 (primary, secondary)
@@ -107,6 +121,55 @@ pub fn graph_svg(graph: &scarlett_flow::graph::Graph, name: &str, direction: &st
     svg
 }
 
+fn quote_dot(text: &str) -> String {
+    format!(
+        "\"{}\"",
+        text.replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\n', "\\n")
+            .replace('\r', "\\r")
+    )
+}
+
+pub fn graph_dot(graph: &scarlett_flow::graph::Graph, name: &str, direction: &str) -> String {
+    let direction = normalized_direction(direction);
+    let mut dot = format!(
+        "digraph {} {{\n  rankdir={direction};\n  node [shape=box];\n",
+        quote_dot(name)
+    );
+    for node in &graph.nodes {
+        dot.push_str(&format!(
+            "  {} [label={}];\n",
+            quote_dot(&node.name),
+            quote_dot(&node.name)
+        ));
+    }
+    for edge in &graph.edges {
+        let (Some(from), Some(to)) = (
+            graph.nodes.get(edge.from.as_usize()),
+            graph.nodes.get(edge.to.as_usize()),
+        ) else {
+            continue;
+        };
+        dot.push_str(&format!(
+            "  {} -> {};\n",
+            quote_dot(&from.name),
+            quote_dot(&to.name)
+        ));
+    }
+    dot.push_str("}\n");
+    dot
+}
+
+pub fn dot_response(dot: String) -> Response {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/vnd.graphviz; charset=utf-8")],
+        Body::from(dot),
+    )
+        .into_response()
+}
+
 pub fn svg_response(svg: String) -> Response {
     (
         StatusCode::OK,
@@ -114,4 +177,52 @@ pub fn svg_response(svg: String) -> Response {
         Body::from(svg),
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn graph() -> scarlett_flow::graph::Graph {
+        let source = "version: scarlett/v1\nname: example\nsteps:\n  - id: first\n    step: noop\n  - id: second\n    step: noop\n    needs: [first]\n";
+        scarlett_flow::yaml::load(source)
+            .expect("valid test graph")
+            .graph()
+            .clone()
+    }
+
+    #[test]
+    fn dot_escapes_names_and_serializes_edges() {
+        let graph = graph();
+        let dot = graph_dot(&graph, "graph \"one\"", "sideways");
+        assert!(dot.contains("digraph \"graph \\\"one\\\"\""));
+        assert!(dot.contains("rankdir=LR;"));
+        assert!(dot.contains("\"first\" -> \"second\";"));
+    }
+
+    #[tokio::test]
+    async fn dot_response_uses_graphviz_media_type() {
+        let response = dot_response("digraph run {}".to_owned());
+        assert_eq!(
+            response.headers().get(header::CONTENT_TYPE).unwrap(),
+            "text/vnd.graphviz; charset=utf-8"
+        );
+        let bytes = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .expect("DOT response body");
+        assert_eq!(bytes.as_ref(), b"digraph run {}");
+    }
+
+    #[test]
+    fn reversed_directions_swap_endpoint_positions() {
+        let graph = graph();
+        let (forward, _, _) = graph_positions(&graph, "LR");
+        let (reverse, _, _) = graph_positions(&graph, "RL");
+        assert!(forward[0].0 < forward[1].0);
+        assert!(reverse[0].0 > reverse[1].0);
+        let (forward, _, _) = graph_positions(&graph, "TB");
+        let (reverse, _, _) = graph_positions(&graph, "BT");
+        assert!(forward[0].1 < forward[1].1);
+        assert!(reverse[0].1 > reverse[1].1);
+    }
 }

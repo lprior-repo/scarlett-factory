@@ -53,8 +53,11 @@ pub fn is_authorized_sender(
 
     if is_bot_sender(notification) {
         let normalized_sender = sender.to_lowercase();
-        let bots =
-            resolve_authorized_bots(github.map_or(&[][..], |github| github.extra_authorized_bots));
+        let empty: &[&str] = &[];
+        let bots = resolve_authorized_bots(match github {
+            Some(github) => github.extra_authorized_bots,
+            None => empty,
+        });
         return bots.iter().any(|bot| bot == &normalized_sender);
     }
 

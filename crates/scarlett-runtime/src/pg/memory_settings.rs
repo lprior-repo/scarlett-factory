@@ -47,8 +47,7 @@ pub async fn patch_record(
     let reflection = int_knob(patch, "reflectionThreshold")?;
     let attachments = patch
         .get("observeAttachments")
-        .filter(|value| !value.is_null())
-        .cloned();
+        .filter(|value| !value.is_null());
     let sql = format!(
         "INSERT INTO public.memory_settings
             (id, org_id, user_id, observer_model_id, reflector_model_id,
@@ -72,11 +71,11 @@ pub async fn patch_record(
     let row = sqlx::query(&sql)
         .bind(org_id)
         .bind(user_id)
-        .bind(observer.as_ref().and_then(Option::as_ref))
-        .bind(reflector.as_ref().and_then(Option::as_ref))
+        .bind(observer.flatten())
+        .bind(reflector.flatten())
         .bind(observation.as_ref().and_then(|knob| *knob))
         .bind(reflection.as_ref().and_then(|knob| *knob))
-        .bind(attachments.as_ref())
+        .bind(attachments)
         .bind(observer.is_some())
         .bind(reflector.is_some())
         .bind(observation.is_some())
@@ -87,14 +86,14 @@ pub async fn patch_record(
     Ok(record_from_row(&row)?)
 }
 
-fn text_knob(
-    patch: &Map<String, Value>,
+fn text_knob<'a>(
+    patch: &'a Map<String, Value>,
     key: &'static str,
-) -> Result<Option<Option<String>>, MemorySettingsError> {
+) -> Result<Option<Option<&'a str>>, MemorySettingsError> {
     match patch.get(key) {
         None => Ok(None),
         Some(Value::Null) => Ok(Some(None)),
-        Some(Value::String(text)) => Ok(Some(Some(text.clone()))),
+        Some(Value::String(text)) => Ok(Some(Some(text.as_str()))),
         Some(_) => Err(MemorySettingsError::WrongType(key)),
     }
 }
@@ -106,11 +105,16 @@ fn int_knob(
     match patch.get(key) {
         None => Ok(None),
         Some(Value::Null) => Ok(Some(None)),
-        Some(value) => value
-            .as_i64()
-            .and_then(|n| i32::try_from(n).ok())
-            .map(|n| Some(Some(n)))
-            .ok_or(MemorySettingsError::WrongType(key)),
+        Some(value) => {
+            let number = match value.as_i64() {
+                Some(number) => number,
+                None => return Err(MemorySettingsError::WrongType(key)),
+            };
+            match i32::try_from(number) {
+                Ok(number) => Ok(Some(Some(number))),
+                Err(_) => Err(MemorySettingsError::WrongType(key)),
+            }
+        }
     }
 }
 

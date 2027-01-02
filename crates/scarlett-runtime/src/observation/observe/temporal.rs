@@ -116,7 +116,10 @@ fn part_timestamp_ms(message: &TemporalMessage, first: bool) -> f64 {
     } else {
         message.part_created_at_ms.last()
     };
-    picked.copied().unwrap_or(message.created_at_ms)
+    match picked {
+        Some(timestamp) => *timestamp,
+        None => message.created_at_ms,
+    }
 }
 
 pub fn plan_temporal_gap(
@@ -137,7 +140,8 @@ pub fn plan_temporal_gap(
     {
         return None;
     }
-    let previous = all[..latest_index]
+    let previous = all
+        .get(..latest_index)?
         .iter()
         .rev()
         .find(|message| !is_temporal_marker(message))?;

@@ -69,9 +69,55 @@ pub(super) fn McpClients() -> Element {
     }
 }
 
+fn submit_client(
+    mut session: Signal<super::session::Session>,
+    form: Signal<McpForm>,
+    mut problem: Signal<Option<String>>,
+    key: Option<u64>,
+    stored: bool,
+    on_close: EventHandler<()>,
+) {
+    let held = form.read();
+    if !stored && let Some(message) = held.problem() {
+        problem.set(Some(message.into()));
+        return;
+    }
+    let mut state = session.write();
+    let existing = key.and_then(|key| {
+        state
+            .draft
+            .mcp_clients
+            .iter_mut()
+            .find(|client| client.key == key)
+    });
+    match existing {
+        Some(client) => {
+            client.selected.clone_from(&held.selected);
+            if !stored {
+                client.name = held.name.trim().into();
+                client.description = held.description.trim().into();
+                client.servers = held.servers();
+            }
+        }
+        None => {
+            let key = state.draft.fresh_key();
+            state.draft.mcp_clients.push(McpClient {
+                key,
+                id: None,
+                name: held.name.trim().into(),
+                description: held.description.trim().into(),
+                servers: held.servers(),
+                selected: held.selected.clone(),
+            });
+        }
+    }
+    drop(state);
+    on_close.call(());
+}
+
 #[component]
 fn ClientDialog(client: Option<McpClient>, on_close: EventHandler<()>) -> Element {
-    let mut session = use_editor().session;
+    let session = use_editor().session;
     let stored = client.as_ref().is_some_and(|client| client.id.is_some());
     let key = client.as_ref().map(|client| client.key);
     let title = match (&client, stored) {
@@ -87,45 +133,10 @@ fn ClientDialog(client: Option<McpClient>, on_close: EventHandler<()>) -> Elemen
                 ..McpForm::read(&client.name, &client.description, &client.servers)
             })
     });
-    let mut problem = use_signal(|| None::<String>);
+    let problem = use_signal(|| None::<String>);
     let submit = move |event: FormEvent| {
         event.prevent_default();
-        let held = form.read();
-        if !stored && let Some(message) = held.problem() {
-            problem.set(Some(message.into()));
-            return;
-        }
-        let mut state = session.write();
-        let existing = key.and_then(|key| {
-            state
-                .draft
-                .mcp_clients
-                .iter_mut()
-                .find(|client| client.key == key)
-        });
-        match existing {
-            Some(client) => {
-                client.selected.clone_from(&held.selected);
-                if !stored {
-                    client.name = held.name.trim().into();
-                    client.description = held.description.trim().into();
-                    client.servers = held.servers();
-                }
-            }
-            None => {
-                let key = state.draft.fresh_key();
-                state.draft.mcp_clients.push(McpClient {
-                    key,
-                    id: None,
-                    name: held.name.trim().into(),
-                    description: held.description.trim().into(),
-                    servers: held.servers(),
-                    selected: held.selected.clone(),
-                });
-            }
-        }
-        drop(state);
-        on_close.call(());
+        submit_client(session, form, problem, key, stored, on_close);
     };
     rsx! {
         Dialog { title, wide: true, on_close,
@@ -209,7 +220,12 @@ fn Prefill(form: Signal<McpForm>) -> Element {
         Field { id: "mcp-prefill", label: "Pre-fill from server",
             select { id: "mcp-prefill",
                 onchange: move |event| if let Some(server) = listed.iter().find(|server| server.id == event.value()) {
-                    let origin = web_sys::window().and_then(|window| window.location().origin().ok()).unwrap_or_default();
+                    let origin = match web_sys::window()
+                        .and_then(|window| window.location().origin().ok())
+                    {
+                        Some(origin) => origin,
+                        None => String::new(),
+                    };
                     let mut form = form.write();
                     form.name.clone_from(&server.name);
                     form.description.clone_from(&server.description);

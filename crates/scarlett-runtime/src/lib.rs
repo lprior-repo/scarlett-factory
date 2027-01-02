@@ -7,7 +7,6 @@ pub mod workflow;
 
 pub mod adapters;
 pub mod agents;
-pub mod api_runs;
 pub mod artifacts;
 pub mod auth;
 pub mod boards;

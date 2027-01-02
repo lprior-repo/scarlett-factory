@@ -133,6 +133,8 @@ use scarlett_runtime::turn::rig_http::RigHttp;
 use scarlett_runtime::turn::turn_wire::WireKind;
 use usage::js_numbers;
 
+#[path = "factory-scarlett-api-agent-generate/call_funding.rs"]
+pub(in crate::units) mod call_funding;
 #[path = "factory-scarlett-api-agent-generate/response_text.rs"]
 mod response_text;
 pub(super) use response_text::{TextFormat, execute as execute_response_text};
@@ -498,6 +500,7 @@ pub(super) async fn dispatch(
         run_id,
         is_stream: action == "stream",
         resume,
+        scope: parts.extensions.get().cloned(),
     };
     if until_idle {
         return idle::handle(job).await;
@@ -530,6 +533,7 @@ async fn execute(
         run_id,
         is_stream,
         mut resume,
+        scope,
     } = job;
     let agent_id = agent_id.as_str();
     let thread_target = input
@@ -874,8 +878,17 @@ async fn execute(
             is_stream,
             key_override.is_some(),
         );
+        let funding = call_funding::for_call(
+            &storage.pool,
+            scope.as_ref(),
+            provider,
+            model,
+            agent_id,
+            &run_id,
+            call_funding::DIRECT_TIER,
+        );
         #[cfg(not(test))]
-        let endpoint = route.http(&mut wire, &tenant, &transport_policy);
+        let endpoint = route.http(&mut wire, &tenant, &transport_policy, funding);
         #[cfg(test)]
         let endpoint = match endpoint_override {
             Some(fixture) => {
@@ -891,7 +904,7 @@ async fn execute(
                 }
                 Some(provider::loopback_http(&fixture.base, &mut wire))
             }
-            None => route.http(&mut wire, &tenant, &transport_policy),
+            None => route.http(&mut wire, &tenant, &transport_policy, funding),
         };
         let http = match endpoint {
             None => {
@@ -1015,6 +1028,7 @@ async fn execute(
                     BuilderStore {
                         browser,
                         pool: storage.pool.clone(),
+                        scope: browser_scope.clone(),
                     }
                 }),
                 run_id: &run_id,
@@ -1156,6 +1170,7 @@ async fn execute(
                 &BuilderStore {
                     pool: storage.pool.clone(),
                     browser,
+                    scope: browser_scope.clone(),
                 },
                 approval.as_ref(),
                 code_agent_generate,

@@ -4,8 +4,9 @@ use serde_json::Value;
 
 use super::actions::{self, Action};
 use super::reads::{WORKFLOWS, WorkflowSegment};
+use super::workflow_project;
 use super::{RunMonitor, runs_route};
-use crate::api::{ApiError, get};
+use crate::api::{ApiError, get_for_project};
 use crate::view::{CodeView, JsonEditor};
 use crate::{routes::Route, shell::ErrorNotice};
 
@@ -29,14 +30,16 @@ struct StoredDefinition {
     graph: Option<Value>,
 }
 
-async fn load_definition(id: &WorkflowSegment) -> Result<Definition, String> {
-    let mut definition: Definition = get(&format!("{WORKFLOWS}/{id}"))
+async fn load_definition(id: &WorkflowSegment, project: &str) -> Result<Definition, String> {
+    let path = id.api_path();
+    let mut definition: Definition = get_for_project(&format!("{WORKFLOWS}/{path}"), Some(project))
         .await
         .map_err(|error: ApiError| error.to_string())?;
     if definition.origin == "dynamic" {
-        let stored: StoredDefinition = get(&format!("/api/stored/workflows/{id}"))
-            .await
-            .map_err(|error: ApiError| error.to_string())?;
+        let stored: StoredDefinition =
+            get_for_project(&format!("/api/stored/workflows/{path}"), Some(project))
+                .await
+                .map_err(|error: ApiError| error.to_string())?;
         if stored.id != *id {
             return Err("Factory returned a different stored workflow".into());
         }
@@ -57,26 +60,30 @@ pub(crate) fn WorkflowDefinition(workflow_id: WorkflowSegment) -> Element {
 
 #[component]
 fn DefinitionScreen(workflow_id: WorkflowSegment) -> Element {
+    let project = workflow_project().0;
     let definition = use_resource({
+        let project = project.clone();
         let workflow_id = workflow_id.clone();
         move || {
             let workflow_id = workflow_id.clone();
-            async move { load_definition(&workflow_id).await }
+            let project = project.clone();
+            async move { load_definition(&workflow_id, &project).await }
         }
     });
     rsx! {
         main { class: "workflow-history",
             nav { aria_label: "Workflow navigation",
-                Link { to: Route::Workflows {}, "All workflows" }
-                Link { to: runs_route(workflow_id.clone(), 0), "Workflow runs" }
+                Link { to: super::scoped(Route::Workflows { source: None, workflow_id: None }), "All workflows" }
+                Link { to: runs_route(&project, workflow_id.clone(), 0), "Workflow runs" }
             }
             match &*definition.read() {
+                _ if definition.state()() == UseResourceState::Pending => rsx! { p { role: "status", "Loading workflow…" } },
                 None => rsx! { p { role: "status", "Loading workflow…" } },
                 Some(Err(error)) => rsx! { ErrorNotice { message: format!("Could not load workflow: {error}") } },
                 Some(Ok(definition)) => rsx! {
                     {definition_contents(definition)}
                     if definition.origin == "dynamic" || definition.is_processor_workflow == Some(true) {
-                        StartRun { workflow_id }
+                        StartRun { project: project.clone(), workflow_id }
                     }
                 },
             }
@@ -118,7 +125,7 @@ fn definition_contents(definition: &Definition) -> Element {
 }
 
 #[component]
-fn StartRun(workflow_id: WorkflowSegment) -> Element {
+fn StartRun(project: String, workflow_id: WorkflowSegment) -> Element {
     let input = use_signal(|| "{}".to_owned());
     let mut action = use_signal(Action::default);
     let mut prepared = use_signal(|| None::<WorkflowSegment>);
@@ -139,8 +146,9 @@ fn StartRun(workflow_id: WorkflowSegment) -> Element {
                             let Some((ticket, data)) = action.write().begin_start(&input.peek()) else { return; };
                             prepared.set(None);
                             let workflow_id = workflow_id.clone();
+                            let project = project.clone();
                             spawn(async move {
-                                let run_id = match actions::prepare(&workflow_id).await {
+                                let run_id = match actions::prepare(&workflow_id, &project).await {
                                     Ok(run_id) => run_id,
                                     Err(error) => {
                                         action.write().finish::<()>(&ticket, Err(error));
@@ -148,9 +156,9 @@ fn StartRun(workflow_id: WorkflowSegment) -> Element {
                                     }
                                 };
                                 prepared.set(Some(run_id.clone()));
-                                let result = actions::start(&workflow_id, &run_id, data).await;
+                                let result = actions::start(&workflow_id, &run_id, data, &project).await;
                                 if action.write().finish(&ticket, result).is_some() {
-                                    navigator.push(Route::WorkflowRun { workflow_id, run_id });
+                                    navigator.push(Route::WorkflowRun { workflow_id, run_id }.in_project(&project));
                                 }
                             });
                         }
@@ -169,7 +177,7 @@ fn StartRun(workflow_id: WorkflowSegment) -> Element {
                         RunMonitor { workflow_id: workflow_id.clone(), run_id: run_id.clone() }
                     }
                 } else {
-                    Link { to: Route::WorkflowRun { workflow_id: workflow_id.clone(), run_id: run_id.clone() }, "View prepared run" }
+                    Link { to: super::scoped(Route::WorkflowRun { workflow_id: workflow_id.clone(), run_id: run_id.clone() }), "View prepared run" }
                 }
             }
         }

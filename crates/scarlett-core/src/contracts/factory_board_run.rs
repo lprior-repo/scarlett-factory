@@ -252,14 +252,18 @@ fn same_visit(previous: &RunState, board: &str, phase: &str) -> bool {
 }
 fn carried(previous: &RunState) -> RunState {
     RunState {
+        state: None,
+        phase: None,
+        board: None,
+        probes: None,
         last_outcome: previous
             .last_outcome
             .as_ref()
             .filter(|value| !value.is_empty())
             .cloned(),
+        reason: None,
         counted_run_ends: previous.counted_run_ends.clone(),
         applied_moves: previous.applied_moves.clone(),
-        ..RunState::default()
     }
 }
 fn push_window(window: &mut Option<Vec<String>>, value: &str) {

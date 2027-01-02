@@ -94,7 +94,10 @@ pub fn nested_run_parent_of(snapshot: &Value) -> Option<NestedRunParent<'_>> {
 
 #[must_use]
 pub fn nested_run_parent_of_json(snapshot: &str) -> Option<NestedRunParent<'static>> {
-    let parsed = serde_json::from_str::<Value>(snapshot).ok()?;
+    let parsed = match serde_json::from_str::<Value>(snapshot) {
+        Ok(parsed) => parsed,
+        Err(_) => return None,
+    };
     nested_run_parent(&parsed, |value| Cow::Owned(value.to_owned()))
 }
 
@@ -121,10 +124,11 @@ pub fn nested_run_status_of(snapshot: &Value) -> Option<&Value> {
 
 #[must_use]
 pub fn nested_run_status_of_json(snapshot: &str) -> Option<Value> {
-    serde_json::from_str::<Value>(snapshot)
-        .ok()?
-        .get("status")
-        .cloned()
+    let parsed = match serde_json::from_str::<Value>(snapshot) {
+        Ok(parsed) => parsed,
+        Err(_) => return None,
+    };
+    parsed.get("status").cloned()
 }
 
 #[must_use]
@@ -132,10 +136,11 @@ pub fn normalize_lease_ttl_ms(configured: Option<f64>, fallback: i64) -> i64 {
     let Some(value) = configured.filter(|number| number.is_finite() && *number > 0.0) else {
         return fallback;
     };
-    value.ceil().clamp(
+    let clamped = value.ceil().clamp(
         MIN_WORKFLOW_RUN_LEASE_TTL_MS as f64,
         MAX_WORKFLOW_RUN_LEASE_TTL_MS as f64,
-    ) as i64
+    );
+    crate::contracts::float_to_i64(clamped)
 }
 
 #[must_use]

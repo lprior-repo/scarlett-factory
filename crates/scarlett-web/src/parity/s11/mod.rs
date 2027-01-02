@@ -15,13 +15,12 @@ use dioxus::prelude::*;
 pub use editor::{InsightsEditor, insights_new_path, insights_path};
 pub use metrics::MetricsDashboard;
 pub use ports::{InsightsPort, MetricsPort};
-pub use templates::{InsightsPlaceholder, NewInsight};
+pub use templates::NewInsight;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
     InsightsEditor,
     NewInsight,
-    V2InsightsPlaceholder,
     Metrics,
 }
 
@@ -47,11 +46,6 @@ pub const SCREENS: &[ScreenMetadata] = &[
         screen: Screen::NewInsight,
         title: "New Query",
         path: "/factories/:project_id/insights/new",
-    },
-    ScreenMetadata {
-        screen: Screen::V2InsightsPlaceholder,
-        title: "Insights",
-        path: "/v2/factories/:project_id/insights (hash-route parity: /v2/#/insights)",
     },
     ScreenMetadata {
         screen: Screen::Metrics,
@@ -110,6 +104,14 @@ pub fn decode(value: &str) -> String {
     String::from_utf8_lossy(&decoded).into_owned()
 }
 
+pub fn raw_route_query() -> String {
+    let router = match dioxus::router::try_router() {
+        Some(router) => router,
+        None => return String::new(),
+    };
+    crate::routes::raw_query(&router.full_route_string()).to_owned()
+}
+
 pub fn decode_query(query: &str) -> Vec<(String, String)> {
     query
         .trim_start_matches('?')
@@ -120,6 +122,13 @@ pub fn decode_query(query: &str) -> Vec<(String, String)> {
             (decode(key), decode(value))
         })
         .collect()
+}
+
+pub fn decode_query_value(query: &str, key: &str) -> Option<String> {
+    decode_query(query)
+        .into_iter()
+        .find(|(candidate, _)| candidate == key)
+        .map(|(_, value)| value)
 }
 
 #[component]

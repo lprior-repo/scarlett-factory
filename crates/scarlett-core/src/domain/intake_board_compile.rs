@@ -10,8 +10,7 @@ pub struct CompiledBoard {
     pub roles: Vec<(String, String)>,
 }
 
-pub fn compile(board: &Value) -> Option<CompiledBoard> {
-    let object = board.as_object()?;
+fn parse_phases(object: &serde_json::Map<String, Value>) -> Option<(String, Vec<Phase>)> {
     let board_key = object.get("key")?.as_str()?;
     let board_name = object.get("name")?.as_str()?;
     if !identifier(board_key) || !valid_text(board_name, 128) {
@@ -63,20 +62,20 @@ pub fn compile(board: &Value) -> Option<CompiledBoard> {
     {
         return None;
     }
-    let ordered = js_object_order(parsed);
-    let edges = ordered
-        .iter()
-        .map(|phase| (phase.key.clone(), phase.exits.clone()))
-        .collect();
+    Some((initial_phase, parsed))
+}
+
+fn uses_tool(phase: &Phase, tool: &str) -> bool {
+    phase.tools.iter().any(|candidate| candidate == tool)
+}
+
+fn review_phases(ordered: &[Phase]) -> (Option<String>, Option<String>) {
     let pr_review_phase = ordered
         .iter()
         .find(|phase| {
             phase.kind == "working"
                 && phase.context == "review"
-                && phase
-                    .tools
-                    .iter()
-                    .any(|tool| tool == "factory_review_source")
+                && uses_tool(phase, "factory_review_source")
         })
         .map(|phase| phase.key.clone());
     let self_review = ordered
@@ -85,14 +84,8 @@ pub fn compile(board: &Value) -> Option<CompiledBoard> {
             Some(phase.key.as_str()) != pr_review_phase.as_deref()
                 && phase.kind == "working"
                 && phase.context == "review"
-                && phase
-                    .tools
-                    .iter()
-                    .any(|tool| tool == "factory_record_review_verdict")
-                && !phase
-                    .tools
-                    .iter()
-                    .any(|tool| tool == "factory_review_source")
+                && uses_tool(phase, "factory_record_review_verdict")
+                && !uses_tool(phase, "factory_review_source")
         })
         .map(|phase| phase.key.as_str());
     let handoff = self_review.or(pr_review_phase.as_deref());
@@ -106,6 +99,18 @@ pub fn compile(board: &Value) -> Option<CompiledBoard> {
             })
         })
         .map(|phase| phase.key.clone());
+    (pr_review_phase, build_phase)
+}
+
+pub fn compile(board: &Value) -> Option<CompiledBoard> {
+    let object = board.as_object()?;
+    let (initial_phase, parsed) = parse_phases(object)?;
+    let ordered = js_object_order(parsed);
+    let edges = ordered
+        .iter()
+        .map(|phase| (phase.key.clone(), phase.exits.clone()))
+        .collect();
+    let (pr_review_phase, build_phase) = review_phases(&ordered);
     let roles = ordered
         .iter()
         .filter(|phase| phase.kind == "working")
@@ -217,19 +222,7 @@ fn parse_phase(value: &Value, keys: &[String]) -> Option<Phase> {
         "terminal" => "terminal",
         _ => return None,
     };
-    let mut next = match phase.get("nextPhases") {
-        None | Some(Value::Null) if kind == "terminal" => Vec::new(),
-        None | Some(Value::Null) => keys
-            .iter()
-            .filter(|other| *other != &key)
-            .cloned()
-            .collect(),
-        Some(Value::Array(values)) => values
-            .iter()
-            .map(|value| value.as_str().map(str::to_owned))
-            .collect::<Option<Vec<_>>>()?,
-        _ => return None,
-    };
+    let next = parse_next(phase, keys, &key, kind)?;
     let exits = next.clone();
     let runner = phase.get("runner").filter(|value| js_truthy(value));
     let auto_start = phase.get("autoStart").is_some_and(js_truthy);
@@ -255,43 +248,13 @@ fn parse_phase(value: &Value, keys: &[String]) -> Option<Phase> {
     {
         return None;
     }
-    let tools = match tools_value {
-        None => Vec::new(),
-        Some(Value::Array(values)) => values
-            .iter()
-            .map(|value| match value.as_str()? {
-                "factory_record_review_verdict" | "factory_review_source" => {
-                    value.as_str().map(str::to_owned)
-                }
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>()?,
-        Some(_) => return None,
-    };
+    let tools = parse_tools(tools_value)?;
     if let Some(exit_tool) = exit_tool
         && (exit_tool.as_object().is_none() || !valid_exit_tool(exit_tool) || next.is_empty())
     {
         return None;
     }
-    if let Some(outcomes) = phase
-        .get("outcomes")
-        .filter(|value| js_length_truthy(value))
-    {
-        if let Some(values) = outcomes.as_array() {
-            if kind != "working" || values.len() > 20 || !valid_outcomes(values, &next) {
-                return None;
-            }
-        } else if let Some(object) = outcomes.as_object() {
-            next.extend(
-                object
-                    .values()
-                    .map(|value| value.as_str().map(str::to_owned))
-                    .collect::<Option<Vec<_>>>()?,
-            );
-        } else if let Some(text) = outcomes.as_str() {
-            next.extend(text.chars().map(|character| character.to_string()));
-        }
-    }
+    let next = apply_outcomes(phase, kind, next)?;
     Some(Phase {
         key,
         kind,
@@ -300,6 +263,73 @@ fn parse_phase(value: &Value, keys: &[String]) -> Option<Phase> {
         context,
         tools,
     })
+}
+
+fn parse_next(
+    phase: &serde_json::Map<String, Value>,
+    keys: &[String],
+    key: &str,
+    kind: &str,
+) -> Option<Vec<String>> {
+    match phase.get("nextPhases") {
+        None | Some(Value::Null) if kind == "terminal" => Some(Vec::new()),
+        None | Some(Value::Null) => Some(
+            keys.iter()
+                .filter(|other| *other != &key)
+                .cloned()
+                .collect(),
+        ),
+        Some(Value::Array(values)) => values
+            .iter()
+            .map(|value| value.as_str().map(str::to_owned))
+            .collect::<Option<Vec<_>>>(),
+        _ => None,
+    }
+}
+
+fn parse_tools(tools_value: Option<&Value>) -> Option<Vec<String>> {
+    match tools_value {
+        None => Some(Vec::new()),
+        Some(Value::Array(values)) => values
+            .iter()
+            .map(|value| match value.as_str()? {
+                "factory_record_review_verdict" | "factory_review_source" => {
+                    value.as_str().map(str::to_owned)
+                }
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>(),
+        Some(_) => None,
+    }
+}
+
+fn apply_outcomes(
+    phase: &serde_json::Map<String, Value>,
+    kind: &str,
+    mut next: Vec<String>,
+) -> Option<Vec<String>> {
+    let outcomes = match phase
+        .get("outcomes")
+        .filter(|value| js_length_truthy(value))
+    {
+        Some(outcomes) => outcomes,
+        None => return Some(next),
+    };
+    if let Some(values) = outcomes.as_array() {
+        if kind != "working" || values.len() > 20 || !valid_outcomes(values, &next) {
+            return None;
+        }
+    } else if let Some(object) = outcomes.as_object() {
+        next.extend(
+            object
+                .values()
+                .map(|value| value.as_str().map(str::to_owned))
+                .collect::<Option<Vec<_>>>()?,
+        );
+    } else if let Some(text) = outcomes.as_str() {
+        next.extend(text.chars().map(|character| character.to_string()));
+    }
+    Some(next)
 }
 
 pub use crate::domain::js_text::js_truthy;
@@ -460,39 +490,40 @@ pub fn valid_group(value: &Value, depth: usize) -> bool {
     })
 }
 
+const CONDITION_FIELDS: &[&str] = &[
+    "item.labels",
+    "item.title",
+    "item.author",
+    "item.key",
+    "item.state",
+    "item.assignees",
+    "item.trusted",
+    "pullRequest.trusted",
+    "pullRequest.fromFactory",
+    "source.kind",
+    "source.integration",
+    "source.provider",
+    "source.repository",
+    "item.pullRequest",
+    "item.hasPullRequest",
+    "item.hasIssue",
+];
+const CONDITION_OPERATORS: &[&str] = &[
+    "equals",
+    "not_equals",
+    "contains",
+    "not_contains",
+    "in",
+    "not_in",
+    "exists",
+    "not_exists",
+    "greater_than",
+    "less_than",
+    "greater_than_or_equal",
+    "less_than_or_equal",
+];
+
 fn valid_condition(value: &Value) -> bool {
-    const FIELDS: &[&str] = &[
-        "item.labels",
-        "item.title",
-        "item.author",
-        "item.key",
-        "item.state",
-        "item.assignees",
-        "item.trusted",
-        "pullRequest.trusted",
-        "pullRequest.fromFactory",
-        "source.kind",
-        "source.integration",
-        "source.provider",
-        "source.repository",
-        "item.pullRequest",
-        "item.hasPullRequest",
-        "item.hasIssue",
-    ];
-    const OPERATORS: &[&str] = &[
-        "equals",
-        "not_equals",
-        "contains",
-        "not_contains",
-        "in",
-        "not_in",
-        "exists",
-        "not_exists",
-        "greater_than",
-        "less_than",
-        "greater_than_or_equal",
-        "less_than_or_equal",
-    ];
     let Some(object) = value.as_object() else {
         return false;
     };
@@ -510,7 +541,7 @@ fn valid_condition(value: &Value) -> bool {
     let Some(operator) = object.get("operator").and_then(Value::as_str) else {
         return false;
     };
-    if !FIELDS.contains(&field) || !OPERATORS.contains(&operator) {
+    if !CONDITION_FIELDS.contains(&field) || !CONDITION_OPERATORS.contains(&operator) {
         return false;
     }
     let value = object.get("value");
@@ -520,23 +551,26 @@ fn valid_condition(value: &Value) -> bool {
     let Some(value) = value else {
         return false;
     };
-    let scalar = |entry: &Value| {
-        entry.as_bool().is_some()
-            || entry.as_f64().is_some()
-            || entry
-                .as_str()
-                .is_some_and(|text| text.encode_utf16().count() <= 500)
-    };
     if let Some(values) = value.as_array() {
-        values.len() <= 100 && values.iter().all(scalar) && matches!(operator, "in" | "not_in")
+        values.len() <= 100
+            && values.iter().all(scalar_value)
+            && matches!(operator, "in" | "not_in")
     } else {
-        scalar(value)
+        scalar_value(value)
             && !matches!(operator, "in" | "not_in")
             && (!matches!(
                 operator,
                 "greater_than" | "less_than" | "greater_than_or_equal" | "less_than_or_equal"
             ) || value.as_f64().is_some())
     }
+}
+
+fn scalar_value(entry: &Value) -> bool {
+    entry.as_bool().is_some()
+        || entry.as_f64().is_some()
+        || entry
+            .as_str()
+            .is_some_and(|text| text.encode_utf16().count() <= 500)
 }
 
 fn js_object_order(phases: Vec<Phase>) -> Vec<Phase> {
@@ -546,14 +580,20 @@ fn js_object_order(phases: Vec<Phase>) -> Vec<Phase> {
 }
 
 pub fn phase_order_key(key: &str) -> u32 {
-    array_index(key).unwrap_or(u32::MAX)
+    match array_index(key) {
+        Some(index) => index,
+        None => u32::MAX,
+    }
 }
 
 fn array_index(key: &str) -> Option<u32> {
     if key.is_empty() || key.len() > 10 || key.starts_with('0') && key != "0" {
         return None;
     }
-    let index = key.parse::<u32>().ok()?;
+    let index = match key.parse::<u32>() {
+        Ok(index) => index,
+        Err(_) => return None,
+    };
     (index < u32::MAX && index.to_string() == key).then_some(index)
 }
 

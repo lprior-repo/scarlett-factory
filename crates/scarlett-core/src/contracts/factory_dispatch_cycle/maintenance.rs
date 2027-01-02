@@ -97,24 +97,33 @@ impl MaintenancePlan {
 
     pub fn claim(&mut self, lane: MaintenanceLane, now_ms: i64) -> bool {
         let index = Self::index(lane);
-        if self.claimed[index]
-            || now_ms < self.due_at_ms[index]
-            || !crate::guards::eligible(0, 1, 1)
-        {
+        let (Some(claimed), Some(due_at_ms)) =
+            (self.claimed.get_mut(index), self.due_at_ms.get(index))
+        else {
+            return false;
+        };
+        if *claimed || now_ms < *due_at_ms || !crate::guards::eligible(0, 1, 1) {
             return false;
         }
-        self.claimed[index] = true;
+        *claimed = true;
         true
     }
 
     pub fn finish(&mut self, lane: MaintenanceLane, now_ms: i64, progress: bool) {
         let index = Self::index(lane);
-        self.claimed[index] = false;
-        if self.wake_pending[index] {
-            self.wake_pending[index] = false;
-            self.due_at_ms[index] = now_ms;
+        let (Some(claimed), Some(wake_pending), Some(due_at_ms)) = (
+            self.claimed.get_mut(index),
+            self.wake_pending.get_mut(index),
+            self.due_at_ms.get_mut(index),
+        ) else {
+            return;
+        };
+        *claimed = false;
+        if *wake_pending {
+            *wake_pending = false;
+            *due_at_ms = now_ms;
         } else {
-            self.due_at_ms[index] = if progress {
+            *due_at_ms = if progress {
                 now_ms
             } else {
                 now_ms.saturating_add(POLL_MS)
@@ -125,10 +134,17 @@ impl MaintenancePlan {
     pub fn wake(&mut self) {
         for lane in [MaintenanceLane::StageMessage, MaintenanceLane::RouteAgain] {
             let index = Self::index(lane);
-            if self.claimed[index] {
-                self.wake_pending[index] = true;
+            let (Some(claimed), Some(wake_pending), Some(due_at_ms)) = (
+                self.claimed.get(index),
+                self.wake_pending.get_mut(index),
+                self.due_at_ms.get_mut(index),
+            ) else {
+                continue;
+            };
+            if *claimed {
+                *wake_pending = true;
             } else {
-                self.due_at_ms[index] = i64::MIN;
+                *due_at_ms = i64::MIN;
             }
         }
     }

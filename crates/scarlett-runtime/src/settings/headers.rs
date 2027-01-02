@@ -56,7 +56,12 @@ fn is_control_character(c: char) -> bool {
 
 fn quotable_name(name: &str) -> String {
     let units: Vec<u16> = name.encode_utf16().collect();
-    let shown: String = String::from_utf16_lossy(&units[..units.len().min(MAX_QUOTED_NAME_LENGTH)])
+    let prefix_length = units.len().min(MAX_QUOTED_NAME_LENGTH);
+    let prefix = match units.get(..prefix_length) {
+        Some(prefix) => prefix,
+        None => return String::new(),
+    };
+    let shown: String = String::from_utf16_lossy(prefix)
         .chars()
         .map(|c| if is_control_character(c) { ' ' } else { c })
         .collect();

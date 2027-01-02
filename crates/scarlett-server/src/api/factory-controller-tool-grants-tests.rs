@@ -153,7 +153,7 @@ async fn save_rejects_foreign_grant_and_transfer_delete_clears_it() -> TestResul
     ));
     let mut transaction = storage.pool.begin().await?;
     assert_eq!(
-        tool_grants::delete_for_transfer(&mut transaction, RESOURCE, THREAD).await?,
+        tool_grants::delete_for_transfer(&mut *transaction, RESOURCE, THREAD).await?,
         1
     );
     transaction.commit().await?;
@@ -237,8 +237,8 @@ async fn revoke_waits_for_restore_snapshot_and_leaves_no_live_grant() -> TestRes
     assert!(!hub.with_state(|state| {
         state
             .always_allowed()
-            .keys()
-            .any(|tool| category(tool) == Some("edit"))
+            .iter()
+            .any(|(tool, _)| category(tool) == Some("edit"))
     })?);
     Ok(())
 }

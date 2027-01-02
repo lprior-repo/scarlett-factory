@@ -35,6 +35,7 @@ pub struct WorkspaceCapabilities {
     pub has_filesystem: bool,
     pub has_dynamic_filesystem: bool,
     pub has_skills: bool,
+    #[serde(rename = "canBM25")]
     pub can_bm25: bool,
     pub can_vector: bool,
 }
@@ -387,7 +388,7 @@ fn WorkspaceBrowser(
     let mut add_skill_open = use_signal(|| false);
     let mut revision = use_signal(|| 0_u64);
     let active_id = selected_id.read().clone();
-    let tree_revision = revision;
+    let mut tree_revision = revision;
     let Some(info) = info else {
         return match &*info_resource.read() {
             None => rsx! { {loading_state("Loading workspace…")} },
@@ -449,7 +450,7 @@ fn WorkspaceBrowser(
                     div { class: "flex items-center justify-between border-b border-line p-3",
                         h2 { class: "text-sm font-medium", "Files" }
                         div { class: "flex gap-1",
-                            if permissions.can_search { button { r#type: "button", aria_label: "Search files and skills", aria_pressed: if *search_open.read() { "true" } else { "false" }, class: "rounded border px-2 py-1 text-xs", onclick: move |_| *search_open.write() = !*search_open.peek(), "Search files and skills" } }
+                            if permissions.can_search { button { r#type: "button", aria_label: "Search files and skills", aria_pressed: if *search_open.read() { "true" } else { "false" }, class: "rounded border px-2 py-1 text-xs", onclick: move |_| search_open.toggle(), "Search files and skills" } }
                             if permissions.can_write { button { r#type: "button", aria_label: "New folder", class: "rounded border px-2 py-1 text-xs", onclick: move |_| folder_dialog.set(Some(None)), "New folder" } }
                             if permissions.can_manage_skills { button { r#type: "button", aria_label: "Add skill", class: "rounded border px-2 py-1 text-xs", onclick: move |_| add_skill_open.set(true), "Add skill" } }
                             if permissions.can_manage_skills { super::workspace_actions::UpdateSkillsButton { registration: registration.clone(), workspace_id: active_id.clone(), onupdated: EventHandler::new(move |_| *revision.write() += 1) } }
@@ -539,10 +540,13 @@ fn WorkspaceTree(
         .unwrap_or_default();
     let rows = visible_rows(&root_items, &expanded.read(), &listings.read());
     let key_rows = rows.clone();
-    let tree_id = workspace_id.clone();
-    let fetch_directory = |path: String| {
-        let api = registration.workspace.clone();
-        let id = tree_id.clone();
+    let fetch_api = registration.workspace.clone();
+    let fetch_id = workspace_id.clone();
+    let fetch_directory = std::rc::Rc::new(move |path: String| {
+        let api = fetch_api.clone();
+        let id = fetch_id.clone();
+        let mut listings = listings;
+        let mut listing_errors = listing_errors;
         spawn(async move {
             match api.directory(&id, &path).await {
                 Ok(items) => {
@@ -557,7 +561,7 @@ fn WorkspaceTree(
                 }
             }
         });
-    };
+    });
     rsx! {
         div {
             role: "tree",
@@ -569,7 +573,7 @@ fn WorkspaceTree(
                 if key == "Enter" || key == " " {
                     if let Some(row) = key_rows.get(cursor.read().min(key_rows.len().saturating_sub(1))) {
                         if row.is_dir {
-                            toggle_directory(row, &mut expanded, &mut listings, &fetch_directory);
+                            toggle_directory(row, &mut expanded, &mut listings, &*fetch_directory);
                         } else {
                             open_file.call(row.path.clone());
                         }
@@ -597,6 +601,7 @@ fn WorkspaceTree(
                         WorkspaceTreeRow {
                             key: "{row.path}",
                             selected: selected.read().as_deref() == Some(row.path.as_str()),
+                            listing_error: listing_errors.read().get(&row.path).cloned(),
                             row,
                             index,
                             focused: index == *cursor.read(),
@@ -604,11 +609,13 @@ fn WorkspaceTree(
                             expanded,
                             selected_file: selected,
                             onopen: open_file,
-                            onexpand: EventHandler::new(fetch_directory),
+                            onexpand: EventHandler::new({
+                                let fetch_directory = fetch_directory.clone();
+                                move |path| fetch_directory(path)
+                            }),
                             listings_signal: listings,
                             onnewfolder: EventHandler::new(move |path| folder_dialog.set(Some(path))),
                             ondelete: EventHandler::new(move |target| delete_target.set(Some(target))),
-                            listing_error: listing_errors.read().get(&row.path).cloned(),
                             can_write,
                             can_remove,
                         }

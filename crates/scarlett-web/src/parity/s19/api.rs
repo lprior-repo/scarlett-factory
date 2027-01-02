@@ -3,6 +3,7 @@ use std::{collections::BTreeMap, fmt, future::Future, pin::Pin, sync::Arc};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 
+use super::http::{execute_http, stream_http, stream_live_http, stream_records_http};
 use super::model::*;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -60,6 +61,8 @@ pub enum StreamEvent {
     Comment(String),
 }
 
+pub type StreamCallback<'a> = &'a mut dyn FnMut(StreamEvent);
+pub type StreamSessionFuture<'a> = Pin<Box<dyn Future<Output = Result<(), ClientError>> + 'a>>;
 pub type TransportFuture<T> = Pin<Box<dyn Future<Output = Result<T, ClientError>>>>;
 
 pub trait Transport: Send + Sync {
@@ -68,6 +71,20 @@ pub trait Transport: Send + Sync {
 
     fn stream_records(&self, request: RequestSpec) -> TransportFuture<Vec<StreamEvent>> {
         self.stream(request)
+    }
+
+    fn stream_live<'a>(
+        &'a self,
+        request: RequestSpec,
+        on_event: StreamCallback<'a>,
+    ) -> StreamSessionFuture<'a> {
+        Box::pin(async move {
+            let events = self.stream(request).await?;
+            for event in events {
+                on_event(event);
+            }
+            Ok(())
+        })
     }
 }
 
@@ -86,6 +103,14 @@ impl Transport for HttpTransport {
     fn stream_records(&self, request: RequestSpec) -> TransportFuture<Vec<StreamEvent>> {
         Box::pin(stream_records_http(request))
     }
+
+    fn stream_live<'a>(
+        &'a self,
+        request: RequestSpec,
+        on_event: StreamCallback<'a>,
+    ) -> StreamSessionFuture<'a> {
+        Box::pin(stream_live_http(request, on_event))
+    }
 }
 
 #[derive(Clone)]
@@ -96,7 +121,7 @@ pub struct BuilderClient {
 
 impl PartialEq for BuilderClient {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.transport, &other.transport)
+        self.project_id == other.project_id && Arc::ptr_eq(&self.transport, &other.transport)
     }
 }
 
@@ -108,12 +133,12 @@ impl BuilderClient {
         }
     }
 
-    pub async fn execute(&self, request: RequestSpec) -> Result<Value, ClientError> {
-        self.transport.execute(self.scoped(request)?).await
+    pub fn project_id(&self) -> &str {
+        &self.project_id
     }
 
-    pub async fn stream(&self, request: RequestSpec) -> Result<Vec<StreamEvent>, ClientError> {
-        self.transport.stream(self.scoped(request)?).await
+    pub async fn execute(&self, request: RequestSpec) -> Result<Value, ClientError> {
+        self.transport.execute(self.scoped(request)?).await
     }
 
     pub async fn stream_records(
@@ -338,17 +363,20 @@ impl BuilderClient {
         .await
     }
 
-    pub async fn subscribe(
+    pub async fn subscribe_live(
         &self,
         agent_id: &str,
         input: SubscribeInput,
-    ) -> Result<Vec<StreamEvent>, ClientError> {
-        self.stream(RequestSpec::json(
+        on_event: StreamCallback<'_>,
+    ) -> Result<(), ClientError> {
+        let request = RequestSpec::json(
             "POST",
             format!("/api/agents/{}/threads/subscribe", encode(agent_id)),
             serde_json::to_value(input).map_err(json_error)?,
-        ))
-        .await
+        );
+        self.transport
+            .stream_live(self.scoped(request)?, on_event)
+            .await
     }
 
     pub async fn send_message(
@@ -574,237 +602,6 @@ pub fn skills_url(filters: SkillFilters) -> String {
     format!("{SKILLS}?{}", query.join("&"))
 }
 
-#[cfg(target_arch = "wasm32")]
-fn browser_request(
-    request: &RequestSpec,
-    method: gloo_net::http::Method,
-    accept: &str,
-) -> gloo_net::http::RequestBuilder {
-    let builder = gloo_net::http::RequestBuilder::new(&request.url)
-        .method(method)
-        .header("accept", accept);
-    match &request.project_id {
-        Some(project_id) => builder.header("X-Scarlett-Project", project_id),
-        None => builder,
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-async fn browser_send(
-    builder: gloo_net::http::RequestBuilder,
-    body: Option<Value>,
-) -> Result<gloo_net::http::Response, ClientError> {
-    let response = match body {
-        Some(body) => {
-            builder
-                .json(&body)
-                .map_err(|error| ClientError::new(None, error.to_string()))?
-                .send()
-                .await
-        }
-        None => builder.send().await,
-    };
-    response.map_err(|error| ClientError::new(None, error.to_string()))
-}
-
-#[cfg(target_arch = "wasm32")]
-async fn stream_records_http(request: RequestSpec) -> Result<Vec<StreamEvent>, ClientError> {
-    use gloo_net::http::Method;
-    use js_sys::{Reflect, Uint8Array};
-    use wasm_bindgen::JsValue;
-    use wasm_bindgen_futures::JsFuture;
-    use web_sys::{ReadableStreamDefaultReader, TextDecodeOptions, TextDecoder};
-
-    let method = Method::from_bytes(request.method.as_bytes())
-        .map_err(|error| ClientError::new(None, error.to_string()))?;
-    let builder = browser_request(&request, method, "application/x-ndjson");
-    let response = browser_send(builder, request.body).await?;
-    let status = response.status();
-    if !(200..300).contains(&status) {
-        let value: Value = response.json().await.unwrap_or(Value::Null);
-        return Err(ClientError::new(
-            Some(status),
-            error_message(&value, status),
-        ));
-    }
-    let body = response
-        .body()
-        .ok_or_else(|| ClientError::new(None, "The server returned no stream body."))?;
-    let reader = ReadableStreamDefaultReader::new(&body)
-        .map_err(|_| ClientError::new(None, "Could not read the server stream."))?;
-    let decoder = TextDecoder::new()
-        .map_err(|_| ClientError::new(None, "Could not decode the server stream."))?;
-    let options = TextDecodeOptions::new();
-    options.set_stream(true);
-    let done_key = JsValue::from_str("done");
-    let value_key = JsValue::from_str("value");
-    let mut pending = String::new();
-    let mut events = Vec::new();
-    loop {
-        let result = JsFuture::from(reader.read())
-            .await
-            .map_err(|_| ClientError::new(None, "The server stream ended unexpectedly."))?;
-        let done = Reflect::get(&result, &done_key)
-            .ok()
-            .and_then(|value| value.as_bool())
-            .unwrap_or(true);
-        if done {
-            pending.push_str(
-                &decoder.decode().map_err(|_| {
-                    ClientError::new(None, "Could not decode the final stream chunk.")
-                })?,
-            );
-            events.extend(super::common::drain_records(&mut pending, true)?);
-            return Ok(events);
-        }
-        let value = Reflect::get(&result, &value_key)
-            .map_err(|_| ClientError::new(None, "The server returned an invalid stream chunk."))?;
-        let bytes = Uint8Array::new(&value);
-        let mut chunk = vec![0; bytes.length() as usize];
-        bytes.copy_to(&mut chunk);
-        pending.push_str(
-            &decoder
-                .decode_with_u8_array_and_options(&chunk, &options)
-                .map_err(|_| ClientError::new(None, "Could not decode a stream chunk."))?,
-        );
-        events.extend(super::common::drain_records(&mut pending, false)?);
-        if events.len() > super::common::MAX_STREAM_EVENTS
-            || pending.len() > super::common::MAX_EVENT_BYTES
-        {
-            return Err(ClientError::new(
-                None,
-                "The server sent too much stream data.",
-            ));
-        }
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-async fn stream_http(request: RequestSpec) -> Result<Vec<StreamEvent>, ClientError> {
-    use gloo_net::http::Method;
-    use js_sys::{Reflect, Uint8Array};
-    use wasm_bindgen::JsValue;
-    use wasm_bindgen_futures::JsFuture;
-    use web_sys::{ReadableStreamDefaultReader, TextDecodeOptions, TextDecoder};
-
-    let method = Method::from_bytes(request.method.as_bytes())
-        .map_err(|error| ClientError::new(None, error.to_string()))?;
-    let builder = browser_request(&request, method, "text/event-stream");
-    let response = browser_send(builder, request.body).await?;
-    let status = response.status();
-    if !(200..300).contains(&status) {
-        let value: Value = response.json().await.unwrap_or(Value::Null);
-        return Err(ClientError::new(
-            Some(status),
-            error_message(&value, status),
-        ));
-    }
-    let body = response
-        .body()
-        .ok_or_else(|| ClientError::new(None, "The server returned no stream body."))?;
-    let reader = ReadableStreamDefaultReader::new(&body)
-        .map_err(|_| ClientError::new(None, "Could not read the server stream."))?;
-    let decoder = TextDecoder::new()
-        .map_err(|_| ClientError::new(None, "Could not decode the server stream."))?;
-    let options = TextDecodeOptions::new();
-    options.set_stream(true);
-    let done_key = JsValue::from_str("done");
-    let value_key = JsValue::from_str("value");
-    let mut pending = String::new();
-    let mut events = Vec::new();
-    loop {
-        let result = JsFuture::from(reader.read())
-            .await
-            .map_err(|_| ClientError::new(None, "The server stream ended unexpectedly."))?;
-        let done = Reflect::get(&result, &done_key)
-            .ok()
-            .and_then(|value| value.as_bool())
-            .unwrap_or(true);
-        if done {
-            pending.push_str(
-                &decoder.decode().map_err(|_| {
-                    ClientError::new(None, "Could not decode the final stream chunk.")
-                })?,
-            );
-            if !pending.trim().is_empty() {
-                events.extend(super::common::decode_sse_frame(&pending));
-            }
-            return Ok(events);
-        }
-        let value = Reflect::get(&result, &value_key)
-            .map_err(|_| ClientError::new(None, "The server returned an invalid stream chunk."))?;
-        let bytes = Uint8Array::new(&value);
-        let mut chunk = vec![0; bytes.length() as usize];
-        bytes.copy_to(&mut chunk);
-        pending.push_str(
-            &decoder
-                .decode_with_u8_array_and_options(&chunk, &options)
-                .map_err(|_| ClientError::new(None, "Could not decode a stream chunk."))?,
-        );
-        events.extend(super::common::drain_sse(&mut pending)?);
-        if events.len() > super::common::MAX_STREAM_EVENTS {
-            return Err(ClientError::new(
-                None,
-                "The server sent too many stream events.",
-            ));
-        }
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-async fn stream_http(request: RequestSpec) -> Result<Vec<StreamEvent>, ClientError> {
-    let _ = request;
-    Err(ClientError::new(
-        None,
-        "Streaming requires the browser target.",
-    ))
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-async fn stream_records_http(request: RequestSpec) -> Result<Vec<StreamEvent>, ClientError> {
-    let _ = request;
-    Err(ClientError::new(
-        None,
-        "Streaming requires the browser target.",
-    ))
-}
-
-#[cfg(target_arch = "wasm32")]
-async fn execute_http(request: RequestSpec) -> Result<Value, ClientError> {
-    use gloo_net::http::Method;
-    let method = Method::from_bytes(request.method.as_bytes())
-        .map_err(|error| ClientError::new(None, error.to_string()))?;
-    let builder = browser_request(&request, method, "application/json");
-    let response = browser_send(builder, request.body).await?;
-    let status = response.status();
-    let text = response
-        .text()
-        .await
-        .map_err(|error| ClientError::new(None, error.to_string()))?;
-    let value = serde_json::from_str(&text).unwrap_or(Value::String(text));
-    if (200..300).contains(&status) {
-        return Ok(value);
-    }
-    Err(ClientError::new(
-        Some(status),
-        error_message(&value, status),
-    ))
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-async fn execute_http(request: RequestSpec) -> Result<Value, ClientError> {
-    let _ = request;
-    Err(ClientError::new(None, "HTTP requires the browser target."))
-}
-
-fn error_message(value: &Value, status: u16) -> String {
-    ["message", "error", "reason"]
-        .into_iter()
-        .find_map(|key| value.get(key)?.as_str())
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!("Request failed with HTTP {status}."))
-}
-
 #[derive(Deserialize)]
 struct AgentList {
     agents: Vec<StoredAgent>,
@@ -823,13 +620,103 @@ struct RegistryPreview {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod test_support {
+    use std::collections::VecDeque;
     use std::sync::Mutex;
     use std::task::{Context, Poll, Wake, Waker};
 
     use super::*;
 
-    fn block_on<F: Future>(future: F) -> F::Output {
+    pub enum Session {
+        Events(Vec<StreamEvent>),
+        Error(ClientError),
+        EventsError(Vec<StreamEvent>, ClientError),
+        Pending(StreamEvent),
+    }
+
+    pub struct ScriptedTransport {
+        sessions: Mutex<VecDeque<Session>>,
+        pub requests: Mutex<Vec<RequestSpec>>,
+    }
+
+    impl ScriptedTransport {
+        pub fn new(sessions: impl IntoIterator<Item = Session>) -> Self {
+            Self {
+                sessions: Mutex::new(sessions.into_iter().collect()),
+                requests: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn next(&self, request: RequestSpec) -> Session {
+            self.requests.lock().unwrap().push(request);
+            self.sessions
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| {
+                    Session::Error(ClientError::new(
+                        None,
+                        "No scripted stream session remains.",
+                    ))
+                })
+        }
+    }
+
+    impl Transport for ScriptedTransport {
+        fn execute(&self, _request: RequestSpec) -> TransportFuture<Value> {
+            Box::pin(async { Err(ClientError::new(None, "Unexpected execute request.")) })
+        }
+
+        fn stream(&self, _request: RequestSpec) -> TransportFuture<Vec<StreamEvent>> {
+            Box::pin(async {
+                Err(ClientError::new(
+                    None,
+                    "Unexpected buffered stream request.",
+                ))
+            })
+        }
+
+        fn stream_live<'a>(
+            &'a self,
+            request: RequestSpec,
+            mut on_event: StreamCallback<'a>,
+        ) -> StreamSessionFuture<'a> {
+            let session = self.next(request);
+            Box::pin(async move {
+                match session {
+                    Session::Events(events) => {
+                        for event in events {
+                            on_event(event);
+                        }
+                        Ok(())
+                    }
+                    Session::Error(error) => Err(error),
+                    Session::EventsError(events, error) => {
+                        for event in events {
+                            on_event(event);
+                        }
+                        Err(error)
+                    }
+                    Session::Pending(event) => {
+                        on_event(event);
+                        std::future::pending::<()>().await;
+                        Ok(())
+                    }
+                }
+            })
+        }
+    }
+
+    pub fn subscribe_input() -> SubscribeInput {
+        SubscribeInput {
+            resource_id: "user-1".into(),
+            thread_id: "thread-1".into(),
+            with_run_status: true,
+            with_initial_history: true,
+        }
+    }
+
+    pub fn block_on<F: Future>(future: F) -> F::Output {
         struct Noop;
         impl Wake for Noop {
             fn wake(self: Arc<Self>) {}
@@ -844,6 +731,15 @@ mod tests {
             }
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::super::http::error_message;
+    use super::test_support::block_on;
+    use super::*;
 
     struct RecordingTransport {
         response: Value,
@@ -945,6 +841,24 @@ mod tests {
     }
 
     #[test]
+    fn send_uses_the_same_project_scope_as_other_api_requests() {
+        let transport = Arc::new(RecordingTransport::new(
+            serde_json::json!({"id": "agent-1"}),
+        ));
+        let client = BuilderClient::new(transport.clone(), "project-1");
+        let response: Value = block_on(client.send(RequestSpec::json(
+            "POST",
+            AGENTS,
+            serde_json::json!({"name": "Agent"}),
+        )))
+        .unwrap();
+        assert_eq!(response["id"], "agent-1");
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].project_id.as_deref(), Some("project-1"));
+    }
+
+    #[test]
     fn catalogue_keeps_the_weather_template_first() {
         let remote = Template {
             slug: "remote".into(),
@@ -1036,6 +950,39 @@ mod tests {
         let client = BuilderClient::new(failing, "project-1");
         let error = block_on(client.template_environment("o", "r", "main")).unwrap_err();
         assert_eq!(error.status, Some(503));
+    }
+
+    #[test]
+    fn live_subscription_delivers_an_event_before_the_stream_ends() {
+        use std::task::{Context, Wake, Waker};
+
+        use super::test_support::{ScriptedTransport, Session, subscribe_input};
+
+        struct Noop;
+        impl Wake for Noop {
+            fn wake(self: Arc<Self>) {}
+        }
+
+        let transport = Arc::new(ScriptedTransport::new([Session::Pending(
+            StreamEvent::Data(serde_json::json!({
+                "type": "text-delta",
+                "payload": {"id": "assistant-1", "text": "visible"}
+            })),
+        )]));
+        let client = BuilderClient::new(transport, "project-1");
+        let mut events = Vec::new();
+        {
+            let mut forward = |event: StreamEvent| events.push(event);
+            let mut future =
+                Box::pin(client.subscribe_live("agent-1", subscribe_input(), &mut forward));
+            let waker = Waker::from(Arc::new(Noop));
+            let mut context = Context::from_waker(&waker);
+            assert!(future.as_mut().poll(&mut context).is_pending());
+        }
+        assert_eq!(events.len(), 1);
+        assert!(
+            matches!(&events[0], StreamEvent::Data(value) if value["payload"]["text"] == "visible")
+        );
     }
 
     #[test]

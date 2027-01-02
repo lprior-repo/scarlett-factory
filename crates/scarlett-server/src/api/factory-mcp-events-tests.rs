@@ -12,6 +12,7 @@ fn scope(project: &str) -> Result<Scope, sqlx::Error> {
             org_id: "org".into(),
             project_id: project.into(),
         },
+        principal: None,
     })
 }
 

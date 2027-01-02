@@ -219,6 +219,37 @@ async fn serve_connection(
     }
 }
 
+fn remote_artifacts() -> Result<Option<Arc<scarlett_runtime::artifacts::s3::S3Artifacts>>> {
+    use scarlett_runtime::artifacts::s3::{AwsCredentials, S3Artifacts};
+    let variable = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+    };
+    let (Some(bucket), Some(region)) = (
+        variable("SCARLETT_ARTIFACT_S3_BUCKET"),
+        variable("SCARLETT_ARTIFACT_S3_REGION"),
+    ) else {
+        return Ok(None);
+    };
+    let credentials = AwsCredentials {
+        access_key_id: variable("AWS_ACCESS_KEY_ID")
+            .context("AWS_ACCESS_KEY_ID is required for S3 artifact storage")?,
+        secret_access_key: variable("AWS_SECRET_ACCESS_KEY")
+            .context("AWS_SECRET_ACCESS_KEY is required for S3 artifact storage")?,
+        session_token: variable("AWS_SESSION_TOKEN"),
+    };
+    let store = S3Artifacts::new(
+        rig_reqwest::reqwest::Client::new(),
+        variable("SCARLETT_ARTIFACT_S3_ENDPOINT"),
+        bucket,
+        region,
+        credentials,
+    )
+    .context("configuring S3 artifact storage")?;
+    Ok(Some(Arc::new(store)))
+}
+
 async fn run() -> Result<()> {
     let bind: SocketAddr = std::env::var("SCARLETT_GATEWAY_BIND")
         .context("SCARLETT_GATEWAY_BIND is required")?
@@ -253,7 +284,8 @@ async fn run() -> Result<()> {
         .connect_with(options)
         .await
         .context("connecting gateway database")?;
-    let router = access::router(pool, &manifest, artifact_root)?;
+    let remote = remote_artifacts()?;
+    let router = access::router_with_remote(pool, &manifest, artifact_root, remote)?;
     let listener = TcpListener::bind(bind)
         .await
         .with_context(|| format!("binding gateway listener at {bind}"))?;

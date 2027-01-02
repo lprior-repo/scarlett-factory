@@ -28,7 +28,10 @@ pub fn factory_request_context(input: &ContextInput<'_>) -> Value {
             "session": {
                 "id": input.identity_id,
                 "ownerId": input.owner_id,
-                "modelId": input.model_id.unwrap_or(""),
+                "modelId": match input.model_id {
+                    Some(model_id) => model_id,
+                    None => "",
+                },
             },
             "workspace": input.workspace,
         },

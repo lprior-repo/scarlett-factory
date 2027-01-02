@@ -45,6 +45,14 @@ pub fn canonical_name(name: &str) -> String {
         .to_lowercase()
 }
 
+pub fn search_phrase(query: &str) -> String {
+    query
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
 pub fn search_words(query: &str) -> Result<Vec<String>, KnowledgeError> {
     let mut words = Vec::new();
     for raw in query.split_whitespace() {
@@ -173,7 +181,11 @@ pub fn sequence_item_search_text(
     properties: Option<&Json>,
 ) -> String {
     let mut parts = Vec::new();
-    for text in [title, body].into_iter().flatten().filter(|text| !text.is_empty()) {
+    for text in [title, body]
+        .into_iter()
+        .flatten()
+        .filter(|text| !text.is_empty())
+    {
         parts.push(text.to_owned());
     }
     if let Some(links) = links.as_array() {
@@ -245,7 +257,9 @@ pub fn sequence_type_matches(filter: Option<&SequenceTypeFilter>, item_type: Opt
 
 fn valid_sequence_item_type(value: &str) -> bool {
     let mut bytes = value.bytes();
-    bytes.next().is_some_and(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+    bytes
+        .next()
+        .is_some_and(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
         && value.len() <= 64
         && bytes.all(|byte| {
             byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_' || byte == b'-'
@@ -255,7 +269,9 @@ fn valid_sequence_item_type(value: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SequenceCursor {
     Timeline { occurred_at: i64, id: String },
+    TimelineNull { id: String },
     Position { position: String, id: String },
+    PositionNull { id: String },
 }
 
 pub fn decode_sequence_cursor(
@@ -263,6 +279,16 @@ pub fn decode_sequence_cursor(
     position: bool,
 ) -> Result<SequenceCursor, KnowledgeError> {
     let invalid = || KnowledgeError("Invalid sequence cursor".into());
+    if let Some(id) = cursor.strip_prefix('n') {
+        if id.is_empty() {
+            return Err(invalid());
+        }
+        return Ok(if position {
+            SequenceCursor::PositionNull { id: id.to_owned() }
+        } else {
+            SequenceCursor::TimelineNull { id: id.to_owned() }
+        });
+    }
     if position {
         let Some((key, id)) = cursor
             .strip_prefix('p')
@@ -290,10 +316,7 @@ pub fn decode_sequence_cursor(
         return Err(invalid());
     };
     let digits = millis.strip_prefix('-').unwrap_or(millis);
-    if id.is_empty()
-        || digits.is_empty()
-        || !digits.bytes().all(|byte| byte.is_ascii_digit())
-    {
+    if id.is_empty() || digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(invalid());
     }
     let occurred_at = millis.parse::<i64>().map_err(|_| invalid())?;
@@ -306,17 +329,28 @@ pub fn decode_sequence_cursor(
     })
 }
 
+pub fn epoch_millis(timestamp: Timestamp) -> i64 {
+    timestamp
+        .as_second()
+        .saturating_mul(1_000)
+        .saturating_add((timestamp.subsec_nanosecond() as i64).div_euclid(1_000_000))
+}
+
 pub fn encode_sequence_cursor(
     occurred_at: Option<Timestamp>,
     position: Option<&str>,
+    position_sequence: bool,
     id: &str,
 ) -> String {
-    match position {
-        Some(position) => format!("p{position}_{id}"),
-        None => format!(
-            "t{}_{id}",
-            occurred_at.map_or(0, |date| date.as_millisecond())
-        ),
+    if position_sequence {
+        return match position {
+            Some(position) => format!("p{position}_{id}"),
+            None => format!("n{id}"),
+        };
+    }
+    match occurred_at {
+        Some(date) => format!("t{}_{id}", epoch_millis(date)),
+        None => format!("n{id}"),
     }
 }
 
@@ -349,13 +383,41 @@ mod tests {
 
     #[test]
     fn search_words_match_upstream_limits_and_cjk() {
-        assert_eq!(search_words("Hello hello WORLD").unwrap(), vec!["hello", "world"]);
+        assert_eq!(
+            search_words("Hello hello WORLD").unwrap(),
+            vec!["hello", "world"]
+        );
         assert_eq!(search_words("日本語").unwrap(), vec!["日本", "本語"]);
         assert_eq!(search_words("客户A").unwrap(), vec!["客户", "a"]);
         assert_eq!(search_words("日").unwrap(), vec!["日"]);
-        assert!(search_words(&"x".repeat(129)).unwrap_err().0.ends_with("129"));
+        assert!(
+            search_words(&"x".repeat(129))
+                .unwrap_err()
+                .0
+                .ends_with("129")
+        );
         assert_eq!(search_term_weights(&[0, 1, 10], 10), vec![3689, 2989, 1201]);
         assert_eq!(canonical_name("  Ｒｅｆｕｎｄ   Pölicy "), "refund pölicy");
+        assert_eq!(
+            search_phrase("  Ｒｅｆｕｎｄ   Pölicy "),
+            "ｒｅｆｕｎｄ pölicy"
+        );
+    }
+
+    #[test]
+    fn epoch_millis_floors_toward_negative_infinity() {
+        assert_eq!(epoch_millis(Timestamp::from_millisecond(0).unwrap()), 0);
+        assert_eq!(epoch_millis(Timestamp::from_microsecond(-400).unwrap()), -1);
+        assert_eq!(epoch_millis(Timestamp::from_microsecond(-700).unwrap()), -1);
+        assert_eq!(
+            epoch_millis(Timestamp::from_microsecond(-1_900).unwrap()),
+            -2
+        );
+        assert_eq!(epoch_millis(Timestamp::from_microsecond(200).unwrap()), 0);
+        assert_eq!(
+            epoch_millis(Timestamp::from_millisecond(1_767_225_600_000).unwrap()),
+            1_767_225_600_000
+        );
     }
 
     #[test]
@@ -364,11 +426,21 @@ mod tests {
             encode_sequence_cursor(
                 Some(Timestamp::from_millisecond(-1).unwrap()),
                 None,
+                false,
                 "item:with_underscores"
             ),
             "t-1_item:with_underscores"
         );
-        assert_eq!(encode_sequence_cursor(None, None, "item"), "t0_item");
+        assert_eq!(encode_sequence_cursor(None, None, false, "item"), "nitem");
+        assert_eq!(encode_sequence_cursor(None, None, true, "item"), "nitem");
+        assert_eq!(
+            decode_sequence_cursor("nitem", false).unwrap(),
+            SequenceCursor::TimelineNull { id: "item".into() }
+        );
+        assert_eq!(
+            decode_sequence_cursor("nitem", true).unwrap(),
+            SequenceCursor::PositionNull { id: "item".into() }
+        );
         assert_eq!(
             decode_sequence_cursor("t-1_item:with_underscores", false).unwrap(),
             SequenceCursor::Timeline {
@@ -414,7 +486,10 @@ mod tests {
 
     #[test]
     fn missing_positions_sort_last() {
-        assert_eq!(compare_positions(None, Some("a")), std::cmp::Ordering::Greater);
+        assert_eq!(
+            compare_positions(None, Some("a")),
+            std::cmp::Ordering::Greater
+        );
         assert_eq!(compare_positions(Some("a"), None), std::cmp::Ordering::Less);
     }
 }

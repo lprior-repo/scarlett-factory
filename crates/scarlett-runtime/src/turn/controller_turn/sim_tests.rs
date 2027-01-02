@@ -101,6 +101,8 @@ enum Round {
     Refusal,
     /// A usage-only tail chunk, then text.
     UsageThenText,
+    /// A usage report followed by another round's chunks.
+    Usage(Value, Box<Round>),
     /// `chunks` text chunks of `size` bytes each.
     Bulk {
         chunks: usize,
@@ -234,6 +236,11 @@ fn round_chunks(round: &Round) -> Vec<Result<Value, FactoryError>> {
             Ok(text_chunk("after usage")),
             Ok(json!({"choices":[],"usage":{"total_tokens":4}})),
         ],
+        Round::Usage(usage, round) => {
+            let mut chunks = vec![Ok(json!({"choices":[],"usage":usage}))];
+            chunks.extend(round_chunks(round));
+            chunks
+        }
         Round::Bulk { chunks, size } => {
             let piece = "x".repeat(*size);
             let mut out: Vec<_> = (0..*chunks).map(|_| Ok(text_chunk(&piece))).collect();
@@ -1535,6 +1542,105 @@ fn usage_chunks_are_reported_and_the_reply_continues() {
         rows.iter()
             .any(|row| row.to_string().contains("after usage"))
     );
+}
+
+fn assistant_message_ends(log: &Log) -> Vec<Value> {
+    let ids: Vec<_> = log
+        .events
+        .iter()
+        .filter(|event| event["type"] == "message_start" && event["message"]["role"] == "assistant")
+        .filter_map(|event| event["message"]["id"].as_str().map(str::to_owned))
+        .collect();
+    log.events
+        .iter()
+        .filter(|event| {
+            event["type"] == "message_end"
+                && event["id"]
+                    .as_str()
+                    .is_some_and(|id| ids.iter().any(|message| message == id))
+        })
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn each_completion_message_end_carries_only_its_own_usage() {
+    let config = sim_config(2, false);
+    let run = quick(
+        &config,
+        vec![
+            Round::Usage(
+                json!({"input":3,"output":0}),
+                Box::new(one_call(ToolKind::Echo)),
+            ),
+            Round::Usage(json!({"input":5,"output":2}), Box::new(text("done"))),
+        ],
+        &mut DefaultGate,
+        Entry::Plain,
+        None,
+        None,
+    );
+    assert_eq!(terminal(&run.result), Some(&TurnTerminalReason::Complete));
+    let ends = assistant_message_ends(&run.log);
+    assert_eq!(ends.len(), 2);
+    assert_eq!(ends[0]["usage"], json!({"input":3,"output":0}));
+    assert_eq!(ends[1]["usage"], json!({"input":5,"output":2}));
+}
+
+#[test]
+fn missing_usage_stays_missing_on_the_message_end() {
+    let config = sim_config(1, false);
+    let run = quick(
+        &config,
+        vec![text("done")],
+        &mut DefaultGate,
+        Entry::Plain,
+        None,
+        None,
+    );
+    let ends = assistant_message_ends(&run.log);
+    assert_eq!(ends.len(), 1);
+    assert!(ends[0].get("usage").is_none());
+}
+
+#[test]
+fn aborted_completion_message_end_carries_usage_once() {
+    let config = sim_config(2, false);
+    let run = quick(
+        &config,
+        vec![Round::Usage(
+            json!({"input":7,"output":1}),
+            Box::new(text("partial")),
+        )],
+        &mut DefaultGate,
+        Entry::Plain,
+        Some("message_update"),
+        None,
+    );
+    assert_eq!(terminal(&run.result), Some(&TurnTerminalReason::Aborted));
+    let ends = assistant_message_ends(&run.log);
+    assert_eq!(ends.len(), 1);
+    assert_eq!(ends[0]["usage"], json!({"input":7,"output":1}));
+}
+
+#[test]
+fn failed_completion_message_end_carries_usage_once() {
+    let config = sim_config(1, false);
+    let run = quick(
+        &config,
+        vec![Round::Usage(
+            json!({"input":11,"output":4}),
+            Box::new(Round::StreamError { after: 1 }),
+        )],
+        &mut DefaultGate,
+        Entry::Plain,
+        None,
+        None,
+    );
+    assert!(run.result.is_err());
+    let ends = assistant_message_ends(&run.log);
+    assert_eq!(ends.len(), 1);
+    assert_eq!(ends[0]["usage"], json!({"input":11,"output":4}));
 }
 
 /// A turn started from a signal keeps the signal's own id and time, and its

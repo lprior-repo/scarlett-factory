@@ -139,6 +139,7 @@ async fn settle_with_worker(
         model: None,
         judge: None,
         publish: None,
+        remote: None,
     };
     for _ in 0..48 {
         owner.tick().await?;

@@ -962,9 +962,8 @@ pub(super) fn provider_request_with_key(
             Ok(wire)
         }
         AgentProvider::Native(WireKind::Anthropic) => {
-            exchange.max_tokens = Some(
-                scarlett_runtime::turn::complete_text::anthropic_output_cap(model_id),
-            );
+            exchange.max_tokens =
+                Some(scarlett_runtime::turn::provider_reply::anthropic_output_cap(model_id));
             anthropic_with_media(api_key, &exchange, mode, media.into_iter())
         }
     }

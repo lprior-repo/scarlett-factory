@@ -377,7 +377,7 @@ pub fn derive_cookie_key(master: &[u8]) -> Result<Key, SessionKeyError> {
     Ok(Key::from(&output))
 }
 
-fn api_routes(state: Arc<AccessState>) -> Router {
+fn api_routes() -> Router<Arc<AccessState>> {
     Router::new()
         .route("/api/v1/health", get(api_health))
         .route("/api/v1/health/diagnostics", post(run_diagnostics))
@@ -389,7 +389,6 @@ fn api_routes(state: Arc<AccessState>) -> Router {
         .route("/api/v1/auth/sessions/{id}", delete(delete_auth_session))
         .route("/auth/login/dev-token", post(login_dev_token))
         .layer(middleware::from_fn(request_id_layer))
-        .with_state(state)
 }
 
 /// The Fabro access routes that Scarlett does not already own.
@@ -399,12 +398,19 @@ fn api_routes(state: Arc<AccessState>) -> Router {
 /// the `/api/v1/*` discovery/auth routes and the dev-token login are mounted
 /// into the real application router through this function.
 pub fn router(state: Arc<AccessState>) -> Router {
-    Router::new().route("/", get(root)).merge(api_routes(state))
+    Router::new()
+        .route("/", get(root))
+        .merge(api_routes())
+        .with_state(state)
 }
 
 #[cfg(test)]
 fn test_router(state: Arc<AccessState>) -> Router {
-    router(state).route("/health", get(health))
+    router(state.clone()).merge(
+        Router::new()
+            .route("/health", get(health))
+            .with_state(state),
+    )
 }
 
 async fn request_id_layer(request: Request, next: middleware::Next) -> Response {
@@ -481,7 +487,7 @@ fn session_cookie_present(headers: &HeaderMap) -> bool {
     parse_cookies(headers).get(SESSION_COOKIE_NAME).is_some()
 }
 
-async fn authenticate(state: &AccessState, request: &Request) -> Result<AccessPrincipal, Response> {
+async fn authenticate(state: &AccessState, request: Request) -> Result<AccessPrincipal, Response> {
     let headers = request.headers();
     if session_cookie_present(headers) {
         let session = state
@@ -494,7 +500,7 @@ async fn authenticate(state: &AccessState, request: &Request) -> Result<AccessPr
     }
     state
         .credentials
-        .resolve(request)
+        .resolve(&request)
         .await
         .map_err(|error| error.into_response())
 }
@@ -504,8 +510,8 @@ pub fn root_json_requested(headers: &HeaderMap) -> bool {
         .get_all(header::ACCEPT)
         .iter()
         .filter_map(|value| value.to_str().ok())
-        .any(super::super::factory_spa::explicitly_accepts_html);
-    !accepts_html && super::super::factory_board_routes::explicitly_accepts_json(headers)
+        .any(crate::factory_spa::explicitly_accepts_html);
+    !accepts_html && crate::units::factory_board_routes::explicitly_accepts_json(headers)
 }
 
 async fn root(State(state): State<Arc<AccessState>>, request: Request) -> Response {
@@ -547,25 +553,26 @@ async fn auth_config(State(state): State<Arc<AccessState>>) -> Response {
 }
 
 async fn user(State(state): State<Arc<AccessState>>, request: Request) -> Response {
-    match authenticate(&state, &request).await {
+    match authenticate(&state, request).await {
         Ok(principal) => Json(json!({ "login": principal.login })).into_response(),
         Err(response) => response,
     }
 }
 
 async fn auth_me(State(state): State<Arc<AccessState>>, request: Request) -> Response {
-    let principal = match authenticate(&state, &request).await {
+    let headers = request.headers().clone();
+    let principal = match authenticate(&state, request).await {
         Ok(principal) => principal,
         Err(response) => return response,
     };
-    let demo_mode = parse_cookies(request.headers())
+    let demo_mode = parse_cookies(&headers)
         .get("fabro-demo")
         .is_some_and(|cookie| cookie.value() == "1");
     Json(sessions::auth_me(&principal, demo_mode)).into_response()
 }
 
 async fn run_diagnostics(State(state): State<Arc<AccessState>>, request: Request) -> Response {
-    if let Err(response) = authenticate(&state, &request).await {
+    if let Err(response) = authenticate(&state, request).await {
         return response;
     }
     match tokio::time::timeout(DIAGNOSTICS_TIMEOUT, state.diagnostics.run()).await {
@@ -595,7 +602,8 @@ struct SessionEntry {
 }
 
 async fn list_auth_sessions(State(state): State<Arc<AccessState>>, request: Request) -> Response {
-    let principal = match authenticate(&state, &request).await {
+    let headers = request.headers().clone();
+    let principal = match authenticate(&state, request).await {
         Ok(principal) => principal,
         Err(response) => return response,
     };
@@ -603,7 +611,7 @@ async fn list_auth_sessions(State(state): State<Arc<AccessState>>, request: Requ
     let browser_session = state
         .cookie_key
         .as_ref()
-        .and_then(|key| sessions::read_private_session(request.headers(), key, now));
+        .and_then(|key| sessions::read_private_session(&headers, key, now));
     let mut sessions = Vec::new();
     if let Some(session) = browser_session {
         match session.browser_entry() {
@@ -618,7 +626,7 @@ async fn list_auth_sessions(State(state): State<Arc<AccessState>>, request: Requ
     {
         Ok(sessions) => sessions,
         Err(SessionStoreError::NotImplemented { slice }) => {
-            return dependency_not_implemented("listAuthSessions", slice, request.headers());
+            return dependency_not_implemented("listAuthSessions", slice, &headers);
         }
         Err(SessionStoreError::Unavailable) => {
             return api_error(
@@ -679,7 +687,8 @@ async fn delete_auth_session(
     Path(id): Path<String>,
     request: Request,
 ) -> Response {
-    let principal = match authenticate(&state, &request).await {
+    let headers = request.headers().clone();
+    let principal = match authenticate(&state, request).await {
         Ok(principal) => principal,
         Err(response) => return response,
     };
@@ -708,7 +717,7 @@ async fn delete_auth_session(
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "Auth session not found.", None),
         Err(SessionStoreError::NotImplemented { slice }) => {
-            dependency_not_implemented("deleteAuthSession", slice, request.headers())
+            dependency_not_implemented("deleteAuthSession", slice, &headers)
         }
         Err(SessionStoreError::Unavailable) => api_error(
             StatusCode::INTERNAL_SERVER_ERROR,

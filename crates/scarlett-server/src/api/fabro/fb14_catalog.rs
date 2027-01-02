@@ -3,7 +3,7 @@
 //! Builds the FB14 model catalog from the embedded provider registry, so the
 //! routes serve the same providers the rest of the server can reach.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use rig_core::catalog::ModelSpec;
@@ -14,14 +14,24 @@ use serde_json::Value;
 use super::super::factory_model_reasoning::{ReasoningOption, ReasoningRegistry};
 use super::models::{Catalog, ModelEntry, ProviderEntry};
 
-/// Providers whose registry entry has no base URL cannot be called over HTTP
-/// and are not listed.
+/// The endpoint overrides an operator may set: one per provider from the
+/// settings file, plus `OPENAI_BASE_URL`, which repoints the openai
+/// provider with the highest precedence.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProviderOverrides {
+    providers: BTreeMap<String, String>,
+    openai: Option<String>,
+}
+
+/// Providers whose registry entry has no base URL and no native default
+/// cannot be called over HTTP and are not listed.
 pub fn registry_catalog() -> Arc<Catalog> {
     let reasoning = ReasoningRegistry::pinned().ok();
+    let overrides = endpoint_overrides();
     let providers = catalog::providers().map_or_else(Vec::new, |providers| {
         providers
             .iter()
-            .filter_map(|(id, entry)| provider_entry(id, entry, reasoning.as_ref()))
+            .filter_map(|(id, entry)| provider_entry(id, entry, reasoning.as_ref(), &overrides))
             .collect()
     });
     Arc::new(Catalog { providers })
@@ -31,11 +41,9 @@ fn provider_entry(
     id: &str,
     entry: &Value,
     reasoning: Option<&ReasoningRegistry>,
+    overrides: &ProviderOverrides,
 ) -> Option<ProviderEntry> {
-    let base_url = entry.get("url")?.as_str()?.trim_end_matches('/').to_owned();
-    if base_url.is_empty() {
-        return None;
-    }
+    let base_url = provider_base_url(id, entry, overrides)?;
     let models = entry
         .get("models")
         .and_then(Value::as_array)
@@ -77,6 +85,93 @@ fn provider_entry(
         enabled: true,
         models,
     })
+}
+
+/// The registry URL for `id`, or the native default for a provider the
+/// registry ships without one.
+fn registry_base_url(id: &str, entry: &Value) -> Option<String> {
+    if let Some(url) = entry.get("url").and_then(Value::as_str) {
+        let url = url.trim_end_matches('/');
+        if !url.is_empty() {
+            return Some(url.to_owned());
+        }
+    }
+    match id {
+        "openai" => Some("https://api.openai.com/v1".to_owned()),
+        "anthropic" => Some("https://api.anthropic.com".to_owned()),
+        "google" => Some("https://generativelanguage.googleapis.com".to_owned()),
+        _ => None,
+    }
+}
+
+/// Layered base URLs, as Fabro's catalog builds them: the registry first,
+/// then the operator's `[llm.providers.<id>].base_url` setting, then
+/// `OPENAI_BASE_URL` for the openai provider. Unlike the Fabro lithos, Rig
+/// appends request paths to the base URL itself, so a configured value is
+/// kept verbatim apart from a trailing slash.
+pub fn provider_base_url(id: &str, entry: &Value, overrides: &ProviderOverrides) -> Option<String> {
+    if id == "openai" {
+        if let Some(url) = overrides.openai.as_deref() {
+            return Some(url.trim_end_matches('/').to_owned());
+        }
+    }
+    if let Some(url) = overrides.providers.get(id) {
+        return Some(url.trim_end_matches('/').to_owned());
+    }
+    registry_base_url(id, entry)
+}
+
+/// The operator's endpoint overrides, read from the Fabro settings file.
+pub fn endpoint_overrides() -> ProviderOverrides {
+    let mut overrides = settings_source().map_or_else(ProviderOverrides::default, |source| {
+        provider_overrides_from_settings(&source)
+    });
+    if let Some(url) = std::env::var_os("OPENAI_BASE_URL")
+        .filter(|value| !value.is_empty())
+        .and_then(|value| value.into_string().ok())
+    {
+        overrides.openai = Some(url);
+    }
+    overrides
+}
+
+fn settings_source() -> Option<String> {
+    let path = std::env::var_os("SCARLETT_FABRO_SETTINGS")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(|home| std::path::PathBuf::from(home).join(".fabro/settings.toml"))
+        })?;
+    std::fs::read_to_string(path).ok()
+}
+
+fn provider_overrides_from_settings(source: &str) -> ProviderOverrides {
+    let Ok(value) = toml::from_str::<toml::Value>(source) else {
+        return ProviderOverrides::default();
+    };
+    let Some(providers) = value
+        .get("llm")
+        .and_then(|llm| llm.get("providers"))
+        .and_then(toml::Value::as_table)
+    else {
+        return ProviderOverrides::default();
+    };
+    let mut overrides = ProviderOverrides::default();
+    for (id, provider) in providers {
+        let Some(url) = provider
+            .get("base_url")
+            .and_then(toml::Value::as_str)
+            .filter(|url| !url.is_empty())
+        else {
+            continue;
+        };
+        if id == "openai" {
+            overrides.openai = Some(url.to_owned());
+        } else {
+            overrides.providers.insert(id.clone(), url.to_owned());
+        }
+    }
+    overrides
 }
 
 fn env_var_name(value: &Value) -> Option<&str> {
@@ -198,7 +293,10 @@ mod tests {
             model_limits(Some(&output_only), Some(&context_only)),
             (Some(100_000), Some(20_000))
         );
-        assert_eq!(model_limits(Some(&context_only), None), (Some(100_000), None));
+        assert_eq!(
+            model_limits(Some(&context_only), None),
+            (Some(100_000), None)
+        );
         assert_eq!(model_limits(Some(&output_only), None), (None, Some(20_000)));
         assert_eq!(model_limits(None, None), (None, None));
     }
@@ -208,6 +306,68 @@ mod tests {
         let entry = model_entry("unknown", "grok-3", None);
         assert_eq!(entry.context_window, Some(131_072));
         assert_eq!(entry.max_output, None);
+    }
+
+    #[test]
+    fn settings_overlay_repoints_a_provider() {
+        let overrides = provider_overrides_from_settings(
+            "[llm.providers.acme]\nbase_url = \"http://127.0.0.1:8817/v1\"\n",
+        );
+        assert_eq!(
+            overrides.providers.get("acme").map(String::as_str),
+            Some("http://127.0.0.1:8817/v1")
+        );
+
+        let entry = serde_json::json!({"url": "https://gateway.example.com"});
+        let base = provider_base_url("acme", &entry, &overrides);
+        assert_eq!(base.as_deref(), Some("http://127.0.0.1:8817/v1"));
+        assert_eq!(overrides.openai, None);
+    }
+
+    #[test]
+    fn settings_openai_entry_repoints_openai() {
+        let overrides = provider_overrides_from_settings(
+            "[llm.providers.openai]\nbase_url = \"http://127.0.0.1:8817\"\n",
+        );
+        assert_eq!(overrides.openai.as_deref(), Some("http://127.0.0.1:8817"));
+        assert!(overrides.providers.is_empty());
+    }
+
+    #[test]
+    fn malformed_settings_are_ignored() {
+        let overrides = provider_overrides_from_settings("[llm.providers\n");
+        assert_eq!(overrides, ProviderOverrides::default());
+    }
+
+    #[test]
+    fn settings_repoint_openai() {
+        let overrides = provider_overrides_from_settings(
+            "[llm.providers.openai]\nbase_url = \"http://127.0.0.1:8817\"\n",
+        );
+        let entry = serde_json::json!({});
+        assert_eq!(
+            provider_base_url("openai", &entry, &overrides).as_deref(),
+            Some("http://127.0.0.1:8817")
+        );
+    }
+
+    #[test]
+    fn native_providers_have_registry_defaults() {
+        let overrides = ProviderOverrides::default();
+        let empty = serde_json::json!({});
+        assert_eq!(
+            provider_base_url("openai", &empty, &overrides).as_deref(),
+            Some("https://api.openai.com/v1")
+        );
+        assert_eq!(
+            provider_base_url("anthropic", &empty, &overrides).as_deref(),
+            Some("https://api.anthropic.com")
+        );
+        assert_eq!(
+            provider_base_url("google", &empty, &overrides).as_deref(),
+            Some("https://generativelanguage.googleapis.com")
+        );
+        assert_eq!(provider_base_url("mystery", &empty, &overrides), None);
     }
 
     #[test]

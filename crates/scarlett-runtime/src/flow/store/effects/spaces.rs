@@ -70,26 +70,14 @@ impl ScopeBatch {
 
 fn collect(batch: &[(&Lease, &Save)]) -> Result<ScopeBatch, sqlx::Error> {
     let mut scopes = ScopeBatch::new();
-    let count = batch.len();
-    let mut index = 0;
-    while index < count {
-        let Some((lease, save)) = batch.get(index) else {
-            return Err(invalid("batch entry vanished"));
-        };
-        let scope_count = save.scopes.len();
-        let mut scope_index = 0;
-        while scope_index < scope_count {
-            let Some(scope) = save.scopes.get(scope_index) else {
-                return Err(invalid("scope entry vanished"));
-            };
+    for (lease, save) in batch {
+        for scope in &save.scopes {
             match scope.state.as_str() {
                 "acquiring" => scopes.push_acquire(lease, scope),
                 "releasing" => scopes.push_release(lease, scope),
                 _ => return Err(invalid("invalid scope transition")),
             }
-            scope_index += 1;
         }
-        index += 1;
     }
     scopes.check_consistent()?;
     Ok(scopes)
