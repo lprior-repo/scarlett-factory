@@ -27,16 +27,12 @@ pub use follow::{
 };
 pub use legacy::{Action, apply};
 pub use manage::{
-    Deletion, archive, delete, link_parent, set_title, settings, unarchive, unlink_parent,
+    ArchiveTransition, Deletion, archive, delete, link_parent, set_title, settings, unarchive,
+    unlink_parent,
 };
 pub use pg_source::PgEventSource;
 pub use status::{FailureReason, RunStatus};
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum StoredSettings {
-    Stored(Value),
-    NotStored,
-}
 pub use store::{
     GET_SQL, LIST_AFTER_ACTIVE_SQL, LIST_AFTER_ALL_SQL, LIST_FIRST_ACTIVE_SQL, LIST_FIRST_ALL_SQL,
     get, list, list_workflow, run_exists, source, start,

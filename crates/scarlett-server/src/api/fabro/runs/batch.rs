@@ -109,7 +109,6 @@ fn succeeded(id: RunId, outcome: &'static str, run: Option<Value>) -> Item {
 
 fn failed(id: RunId, error: ApiError) -> Item {
     let outcome = match error.status() {
-        StatusCode::NOT_FOUND => "not_found",
         StatusCode::CONFLICT => "conflict",
         _ => "error",
     };
@@ -138,7 +137,20 @@ async fn lifecycle_item(
             };
             succeeded(id, outcome, Some(run_json(&view)))
         }
-        Err(error) => failed(id, error),
+        Err(error) => {
+            let outcome = if error.status() == StatusCode::NOT_FOUND {
+                "not_found"
+            } else {
+                "error"
+            };
+            let mut item = failed(id, error);
+            item.outcome = if outcome == "not_found" && item.outcome == "error" {
+                "not_found"
+            } else {
+                item.outcome
+            };
+            item
+        }
     }
 }
 

@@ -8,7 +8,6 @@ mod codec;
 mod error;
 #[path = "runs/port.rs"]
 pub mod port;
-#[cfg(not(test))]
 #[path = "runs/production.rs"]
 mod production;
 #[path = "runs/query.rs"]
@@ -20,7 +19,6 @@ mod shape;
 #[path = "runs/store.rs"]
 pub(crate) mod store;
 
-#[cfg(not(test))]
 pub fn production_state(pool: sqlx::PgPool) -> RunsState {
     RunsState {
         access: Arc::new(production::ProductionAccess),
@@ -73,6 +71,10 @@ pub fn router(state: RunsState) -> Router {
         .route("/runs/{id}/settings", get(run_settings))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(state)
+}
+
+pub fn production_router(state: RunsState) -> Router {
+    Router::new().nest("/api/v1", router(state))
 }
 
 fn store_error(error: StoreError) -> ApiError {
