@@ -1,4 +1,3 @@
-
 use scarlett_router::{
     embedded::{Config, Embedded},
     plan::Tuning,
