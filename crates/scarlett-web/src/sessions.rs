@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::collections::HashSet;
 
 mod approvals;
@@ -543,7 +544,11 @@ fn transcript_body(feed: &Feed, on_older: EventHandler<()>, has_live_message: bo
     }
 }
 
-fn session_row(project_id: &str, row: &SessionRow) -> Element {
+fn sidebar_updated_time(updated: &str, now: &OnceCell<js_sys::Date>) -> String {
+    crate::dates::updated_time(updated, now.get_or_init(js_sys::Date::new_0))
+}
+
+fn session_row(project_id: &str, row: &SessionRow, now: &OnceCell<js_sys::Date>) -> Element {
     let title = row_title(row);
     let status = or_label(row.status.as_deref(), "unknown");
     let label = match row_route(project_id, row) {
@@ -571,18 +576,18 @@ fn session_row(project_id: &str, row: &SessionRow) -> Element {
             }
             if let Some(updated) = row.updated_at.as_deref().and_then(non_blank) {
                 time { class: "session-updated", datetime: "{updated}", title: "{updated}",
-                    {crate::dates::updated_time(updated, &js_sys::Date::new_0())}
+                    {sidebar_updated_time(updated, now)}
                 }
             }
         }
     }
 }
 
-fn group_element(project_id: &str, group: &RowGroup) -> Element {
+fn group_element(project_id: &str, group: &RowGroup, now: &OnceCell<js_sys::Date>) -> Element {
     let rows: Vec<Element> = group
         .rows
         .iter()
-        .map(|row| session_row(project_id, row))
+        .map(|row| session_row(project_id, row, now))
         .collect();
     let heading = group.key.as_deref().and_then(non_blank);
     rsx! {
@@ -596,11 +601,12 @@ fn group_element(project_id: &str, group: &RowGroup) -> Element {
 }
 
 fn sidebar_body(project_id: &str, response: &RowsResponse, query: SessionQuery) -> Element {
+    let now = OnceCell::new();
     let groups: Vec<Element> = response
         .groups
         .iter()
         .filter(|group| !group.rows.is_empty())
-        .map(|group| group_element(project_id, group))
+        .map(|group| group_element(project_id, group, &now))
         .collect();
     if !groups.is_empty() {
         rsx! { div { class: "session-groups", {groups.into_iter()} } }
