@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 
 use super::api::{BuilderClient, ClientError, RequestSpec, encode};
 use super::common::{
-    can_use_favorites, reconnect_subscribe, send_blocked, sleep_ms, update_thread_history,
-    visible_error,
+    STREAM_ENDED, STREAM_RETRY_TEST_ID, can_use_favorites, reconnect_subscribe, send_blocked,
+    sleep_ms, update_thread_history, visible_error,
 };
 use super::model::*;
 use super::{AccessContext, ScreenContext};
@@ -782,6 +782,7 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
     let mut draft = use_signal(String::new);
     let mut sending = use_signal(|| false);
     let mut chat_retry = use_signal(|| 0_u64);
+    let subscription_task = use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(None::<Task>)));
     let mut starter_pending = use_signal(|| {
         starter
             .as_ref()
@@ -853,6 +854,7 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
     let chat_client = client.clone();
     let chat_access = access.clone();
     let chat_id = id.clone();
+    let subscription = subscription_task.clone();
     use_effect(move || {
         chat_retry();
         chat.write().subscribed = false;
@@ -860,22 +862,30 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
         let client = chat_client.clone();
         let access = chat_access.clone();
         let id = chat_id.clone();
-        spawn(async move {
-            match reconnect_subscribe(
+        if let Some(task) = subscription.borrow_mut().take() {
+            task.cancel();
+        }
+        let task = spawn(async move {
+            let result = reconnect_subscribe(
                 client,
                 "builder-agent".into(),
                 skill_subscribe_input(&access, &id),
-                0,
+                move |event| {
+                    if matches!(&event, super::StreamEvent::Data(_)) {
+                        chat.write().subscribed = true;
+                    }
+                    apply_skill_stream(&mut chat.write(), std::slice::from_ref(&event));
+                },
             )
-            .await
-            {
-                Ok(events) => {
-                    apply_skill_stream(&mut chat.write(), &events);
-                    chat.write().subscribed = true;
-                }
-                Err(error) => chat.write().error = Some(visible_error(&error)),
-            }
+            .await;
+            chat.write().subscribed = false;
+            chat.write().running = false;
+            chat.write().error = Some(match result {
+                Ok(()) => STREAM_ENDED.to_owned(),
+                Err(error) => visible_error(&error),
+            });
         });
+        subscription.borrow_mut().replace(task);
     });
 
     let send = use_callback({
@@ -1090,7 +1100,9 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
                                 send.call(draft.peek().clone());
                             } }
                         } else {
-                            ErrorRetry { message: message.clone(), on_retry: move |_| chat_retry += 1 }
+                            div { "data-testid": STREAM_RETRY_TEST_ID,
+                                ErrorRetry { message: message.clone(), on_retry: move |_| chat_retry += 1 }
+                            }
                         }
                     }
                     form {

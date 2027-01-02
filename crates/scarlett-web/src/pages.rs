@@ -1094,6 +1094,34 @@ async fn s19_access() -> Result<parity::s19::AccessContext, String> {
     }
 }
 
+fn project_route(route: &str, project_id: &str) -> String {
+    let (route, fragment) = route
+        .split_once('#')
+        .map(|(route, fragment)| (route, format!("#{fragment}")))
+        .unwrap_or((route, String::new()));
+    let (path, search) = route.split_once('?').unwrap_or((route, ""));
+    let mut query = parity::s19::parse_query(search);
+    query.insert("project".into(), vec![project_id.to_owned()]);
+    let mut serializer = form_urlencoded::Serializer::new(String::new());
+    for (key, values) in query {
+        for value in values {
+            serializer.append_pair(&key, &value);
+        }
+    }
+    format!("{path}?{}{fragment}", serializer.finish())
+}
+
+fn requested_project(route: &str) -> Option<String> {
+    route
+        .split_once('?')
+        .map(|(_, rest)| rest.split('#').next().unwrap_or(rest))
+        .map(parity::s19::parse_query)
+        .unwrap_or_default()
+        .get("project")
+        .and_then(|values| values.first())
+        .cloned()
+}
+
 fn select_project<'a>(
     projects: &'a [api::Project],
     selected: Option<&str>,
@@ -1104,14 +1132,28 @@ fn select_project<'a>(
         .and_then(|id| projects.iter().find(|project| project.id == id))
 }
 
+fn project_screen_key(
+    project_id: &str,
+    kind: parity::s19::ScreenKind,
+    id: Option<&str>,
+    template_slug: Option<&str>,
+) -> String {
+    format!(
+        "{project_id}/{kind:?}/{}/{template_slug:?}",
+        id.unwrap_or_default()
+    )
+}
+
 fn s19_screen(
     kind: parity::s19::ScreenKind,
     id: Option<String>,
     template_slug: Option<String>,
 ) -> Element {
+    let selected_project = try_consume_context::<parity::SelectedProject>();
     let selected = parity::SelectedProject::current();
     let projects = use_resource(api::projects);
     let access = use_resource(s19_access);
+    let navigator = use_navigator();
     let route = try_consume_context::<dioxus::router::RouterContext>()
         .map(|router| router.full_route_string())
         .unwrap_or_default();
@@ -1120,29 +1162,65 @@ fn s19_screen(
         .map(|(_, rest)| rest.split('#').next().unwrap_or(rest))
         .map(parity::s19::parse_query)
         .unwrap_or_default();
+    let requested = requested_project(&route);
+    use_effect(move || {
+        let route = try_consume_context::<dioxus::router::RouterContext>()
+            .map(|router| router.full_route_string())
+            .unwrap_or_default();
+        if let (Some(selected), Some(project)) = (selected_project, requested_project(&route)) {
+            selected.choose(Some(project));
+        }
+    });
     match (&*projects.read(), &*access.read()) {
         (Some(Ok(projects)), Some(Ok(access))) => {
-            let requested = query
-                .get("project")
-                .and_then(|values| values.first())
-                .map(String::as_str);
-            let Some(project) = select_project(projects, selected.as_deref(), requested) else {
-                return rsx! { parity::s19::ProjectPicker { projects: projects.clone() } };
+            let Some(project) = select_project(projects, selected.as_deref(), requested.as_deref())
+            else {
+                let route = route.clone();
+                return rsx! { parity::s19::ProjectPicker {
+                    projects: projects.clone(),
+                    on_select: move |project_id: String| {
+                        if let Some(selected) = selected_project {
+                            selected.choose(Some(project_id.clone()));
+                        }
+                        navigator.replace(project_route(&route, &project_id));
+                    }
+                } };
             };
             let registration = parity::s19::registration(parity::s19::BuilderClient::new(
                 std::sync::Arc::new(parity::s19::HttpTransport),
                 project.id.clone(),
             ));
-            parity::s19::render(
-                &registration,
-                kind,
-                parity::s19::ScreenContext {
-                    id,
-                    template_slug,
-                    query,
-                    access: access.clone(),
-                },
-            )
+            let key =
+                project_screen_key(&project.id, kind, id.as_deref(), template_slug.as_deref());
+            let switch_route = route.clone();
+            rsx! {
+                div { class: "builder-project-screen",
+                    parity::s19::ProjectSwitcher {
+                        projects: projects.clone(),
+                        project_id: project.id.clone(),
+                        on_select: move |project_id: String| {
+                            if let Some(selected) = selected_project {
+                                selected.choose(Some(project_id.clone()));
+                            }
+                            navigator.replace(project_route(&switch_route, &project_id));
+                        }
+                    }
+                    p { class: "builder-project-switch-notice", role: "status",
+                        "Switching projects closes this screen and discards unsaved changes."
+                    }
+                    parity::s19::ProjectScreen {
+                        key: "{key}",
+                        registration,
+                        kind,
+                        context: parity::s19::ScreenContext {
+                            id,
+                            template_slug,
+                            query,
+                            access: access.clone(),
+                        },
+                    }
+                }
+            }
         }
         (Some(Err(error)), _) => rsx! { ErrorNotice { message: error.to_string() } },
         (_, Some(Err(error))) => rsx! { ErrorNotice { message: error.clone() } },
@@ -1310,6 +1388,41 @@ mod builder_project_tests {
             id: id.to_owned(),
             name: format!("Factory {id}"),
         }
+    }
+
+    #[test]
+    fn project_selection_updates_the_address_without_dropping_other_query_values() {
+        assert_eq!(
+            project_route(
+                "/agent-builder/agents?project=alpha&runId=one&runId=two#chat",
+                "beta"
+            ),
+            "/agent-builder/agents?project=beta&runId=one&runId=two#chat"
+        );
+    }
+
+    #[test]
+    fn switching_projects_rekeys_the_screen_so_unsaved_drafts_do_not_carry_over() {
+        let alpha = project_screen_key(
+            "alpha",
+            parity::s19::ScreenKind::EditAgent,
+            Some("agent-1"),
+            None,
+        );
+        let beta = project_screen_key(
+            "beta",
+            parity::s19::ScreenKind::EditAgent,
+            Some("agent-1"),
+            None,
+        );
+        let other_agent = project_screen_key(
+            "alpha",
+            parity::s19::ScreenKind::EditAgent,
+            Some("agent-2"),
+            None,
+        );
+        assert_ne!(alpha, beta);
+        assert_ne!(alpha, other_agent);
     }
 
     #[test]

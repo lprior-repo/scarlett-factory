@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 use super::api::StreamEvent;
 use super::api::{BuilderClient, ClientError, encode};
 use super::common::{
-    can_use_favorites, can_write_agents, reconnect_subscribe, send_blocked, sleep_ms,
-    thread_id_for, update_thread_history, visible_error,
+    STREAM_ENDED, STREAM_RETRY_TEST_ID, can_use_favorites, can_write_agents, reconnect_subscribe,
+    send_blocked, sleep_ms, thread_id_for, update_thread_history, visible_error,
 };
 use super::model::*;
 use super::{AccessContext, ScreenContext};
@@ -228,7 +228,6 @@ fn abort_input(access: &AccessContext, agent_id: &str, thread_id: String) -> Abo
 }
 
 fn apply_stream(chat: &mut ChatState, events: &[super::StreamEvent]) {
-    chat.running = false;
     for event in events {
         let super::StreamEvent::Data(chunk) = event else {
             continue;
@@ -684,6 +683,7 @@ fn EditAgent(client: BuilderClient, context: ScreenContext) -> Element {
     let mut draft = use_signal(String::new);
     let mut sending = use_signal(|| false);
     let mut chat_retry = use_signal(|| 0_u64);
+    let subscription_task = use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(None::<Task>)));
     let mut starter_pending = use_signal(|| {
         starter
             .clone()
@@ -737,6 +737,7 @@ fn EditAgent(client: BuilderClient, context: ScreenContext) -> Element {
     let chat_client = client.clone();
     let chat_access = access.clone();
     let chat_agent = id.clone();
+    let subscription = subscription_task.clone();
     use_effect(move || {
         chat_retry();
         chat.write().subscribed = false;
@@ -744,16 +745,26 @@ fn EditAgent(client: BuilderClient, context: ScreenContext) -> Element {
         let client = chat_client.clone();
         let access = chat_access.clone();
         let agent_id = chat_agent.clone();
-        spawn(async move {
+        if let Some(task) = subscription.borrow_mut().take() {
+            task.cancel();
+        }
+        let task = spawn(async move {
             let input = subscribe_input(&access, &agent_id, true);
-            match reconnect_subscribe(client, agent_id, input, 0).await {
-                Ok(events) => {
-                    apply_stream(&mut chat.write(), &events);
+            let result = reconnect_subscribe(client, agent_id, input, move |event| {
+                if matches!(&event, super::StreamEvent::Data(_)) {
                     chat.write().subscribed = true;
                 }
-                Err(error) => chat.write().error = Some(visible_error(&error)),
-            }
+                apply_stream(&mut chat.write(), std::slice::from_ref(&event));
+            })
+            .await;
+            chat.write().subscribed = false;
+            chat.write().running = false;
+            chat.write().error = Some(match result {
+                Ok(()) => STREAM_ENDED.to_owned(),
+                Err(error) => visible_error(&error),
+            });
         });
+        subscription.borrow_mut().replace(task);
     });
 
     let send = use_callback({
@@ -931,7 +942,9 @@ fn EditAgent(client: BuilderClient, context: ScreenContext) -> Element {
                                 send.call(draft.peek().clone());
                             } }
                         } else {
-                            ErrorRetry { message: message.clone(), on_retry: move |_| chat_retry += 1 }
+                            div { "data-testid": STREAM_RETRY_TEST_ID,
+                                ErrorRetry { message: message.clone(), on_retry: move |_| chat_retry += 1 }
+                            }
                         }
                     }
                     form {
@@ -1076,11 +1089,13 @@ fn ViewAgent(client: BuilderClient, context: ScreenContext) -> Element {
     let mut draft = use_signal(String::new);
     let mut sending = use_signal(|| false);
     let mut chat_retry = use_signal(|| 0_u64);
+    let subscription_task = use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(None::<Task>)));
     let thread_id = thread_id_for(&access, &id);
 
     let chat_client = client.clone();
     let chat_access = access.clone();
     let chat_agent = id.clone();
+    let subscription = subscription_task.clone();
     use_effect(move || {
         chat_retry();
         chat.write().subscribed = false;
@@ -1088,16 +1103,26 @@ fn ViewAgent(client: BuilderClient, context: ScreenContext) -> Element {
         let client = chat_client.clone();
         let access = chat_access.clone();
         let agent_id = chat_agent.clone();
-        spawn(async move {
+        if let Some(task) = subscription.borrow_mut().take() {
+            task.cancel();
+        }
+        let task = spawn(async move {
             let input = subscribe_input(&access, &agent_id, false);
-            match reconnect_subscribe(client, agent_id, input, 0).await {
-                Ok(events) => {
-                    apply_stream(&mut chat.write(), &events);
+            let result = reconnect_subscribe(client, agent_id, input, move |event| {
+                if matches!(&event, super::StreamEvent::Data(_)) {
                     chat.write().subscribed = true;
                 }
-                Err(error) => chat.write().error = Some(visible_error(&error)),
-            }
+                apply_stream(&mut chat.write(), std::slice::from_ref(&event));
+            })
+            .await;
+            chat.write().subscribed = false;
+            chat.write().running = false;
+            chat.write().error = Some(match result {
+                Ok(()) => STREAM_ENDED.to_owned(),
+                Err(error) => visible_error(&error),
+            });
         });
+        subscription.borrow_mut().replace(task);
     });
 
     let send =
@@ -1217,7 +1242,9 @@ fn ViewAgent(client: BuilderClient, context: ScreenContext) -> Element {
                             send.call(());
                         } }
                     } else {
-                        ErrorRetry { message: message.clone(), on_retry: move |_| chat_retry += 1 }
+                        div { "data-testid": STREAM_RETRY_TEST_ID,
+                            ErrorRetry { message: message.clone(), on_retry: move |_| chat_retry += 1 }
+                        }
                     }
                 }
                 form {
@@ -1413,6 +1440,51 @@ mod tests {
         assert_eq!(chat.messages.len(), 2);
         assert_eq!(message_text(&chat.messages[1]), "Hi there");
         assert!(!chat.running);
+    }
+
+    #[test]
+    fn reconnect_history_replaces_a_partial_answer_before_live_text_resumes() {
+        use std::sync::Arc;
+
+        use super::super::api::test_support::{
+            ScriptedTransport, Session, block_on, subscribe_input,
+        };
+
+        let transport = Arc::new(ScriptedTransport::new([
+            Session::EventsError(
+                vec![
+                    StreamEvent::Data(json!({
+                        "type": "thread-history",
+                        "payload": {"messages": [{"role": "user", "content": "hello"}]}
+                    })),
+                    StreamEvent::Data(json!({"type": "text-delta", "textDelta": "Hi"})),
+                ],
+                ClientError::new(None, "dropped"),
+            ),
+            Session::Events(vec![
+                StreamEvent::Data(json!({
+                    "type": "thread-history",
+                    "payload": {"messages": [
+                        {"role": "user", "content": "hello"},
+                        {"role": "assistant", "content": "Hi there"}
+                    ]}
+                })),
+                StreamEvent::Data(json!({"type": "text-delta", "textDelta": "!"})),
+                StreamEvent::Data(json!({"type": "finish"})),
+            ]),
+        ]));
+        let mut chat = ChatState::default();
+        let result = block_on(reconnect_subscribe(
+            BuilderClient::new(transport.clone(), "project-1"),
+            "agent-1".into(),
+            subscribe_input(),
+            |event| apply_stream(&mut chat, std::slice::from_ref(&event)),
+        ));
+        assert!(result.is_ok());
+        assert_eq!(chat.messages.len(), 2);
+        assert_eq!(message_text(&chat.messages[1]), "Hi there!");
+        assert!(!chat.running);
+        assert_eq!(transport.requests.lock().unwrap().len(), 2);
     }
 
     #[test]

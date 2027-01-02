@@ -138,6 +138,15 @@ pub fn drain_sse(buffer: &mut String) -> Result<Vec<StreamEvent>, ClientError> {
     Ok(events)
 }
 
+pub fn finish_sse(buffer: &mut String) -> Result<Vec<StreamEvent>, ClientError> {
+    let mut events = drain_sse(buffer)?;
+    if !buffer.trim().is_empty() {
+        events.extend(decode_sse_frame(buffer));
+        buffer.clear();
+    }
+    Ok(events)
+}
+
 pub fn session_expired(error: &ClientError) -> bool {
     error.status == Some(401)
 }
@@ -210,27 +219,41 @@ pub async fn sleep_ms(milliseconds: u64) {
     }
 }
 
+pub fn retryable_stream_error(error: &ClientError) -> bool {
+    error.status.is_none() || error.status.is_some_and(|status| status >= 500)
+}
+
+pub const STREAM_ENDED: &str = "The agent stream ended. Please retry.";
+pub const STREAM_RETRY_TEST_ID: &str = "agent-builder-stream-retry";
+
 pub async fn reconnect_subscribe(
     client: super::BuilderClient,
     agent_id: String,
     mut input: super::SubscribeInput,
-    mut attempt: u32,
-) -> Result<Vec<StreamEvent>, ClientError> {
+    mut on_event: impl FnMut(StreamEvent),
+) -> Result<(), ClientError> {
+    let mut attempt = 0_u32;
     loop {
         input.with_initial_history = true;
-        match client.subscribe(&agent_id, input.clone()).await {
-            Ok(events) => {
-                if events.iter().any(|event| !is_heartbeat(event)) {
-                    return Ok(events);
+        let result = {
+            let mut forward = |event: StreamEvent| {
+                if matches!(event, StreamEvent::Data(_)) {
+                    attempt = 0;
+                }
+                on_event(event);
+            };
+            client
+                .subscribe_live(&agent_id, input.clone(), &mut forward)
+                .await
+        };
+        match result {
+            Ok(()) => return Ok(()),
+            Err(error) if !retryable_stream_error(&error) => return Err(error),
+            Err(error) => {
+                if attempt >= MAX_RECONNECT_ATTEMPTS {
+                    return Err(error);
                 }
             }
-            Err(error) => return Err(error),
-        }
-        if attempt >= MAX_RECONNECT_ATTEMPTS {
-            return Err(ClientError::new(
-                None,
-                "The agent stream did not become ready. Please try again.",
-            ));
         }
         attempt = attempt.saturating_add(1);
         sleep_ms(super::model::reconnect_delay(attempt)).await;
@@ -315,6 +338,16 @@ mod tests {
     }
 
     #[test]
+    fn final_chunk_drains_complete_frames_before_the_remainder() {
+        let mut buffer = "data: {\"type\":\"start\"}\n\ndata: {\"type\":\"finish\"}".to_owned();
+        let events = finish_sse(&mut buffer).unwrap();
+        assert_eq!(events.len(), 2);
+        assert!(buffer.is_empty());
+        assert!(matches!(&events[0], StreamEvent::Data(value) if value["type"] == "start"));
+        assert!(matches!(&events[1], StreamEvent::Data(value) if value["type"] == "finish"));
+    }
+
+    #[test]
     fn multi_line_data_is_rejoined_before_json() {
         let events = decode_sse_frame("data: {\"text\":\ndata: \"hello\"}\n\n");
         assert!(
@@ -358,6 +391,108 @@ mod tests {
         assert!(send_blocked("hello", true, true));
         assert!(send_blocked("hello", false, false));
         assert!(!send_blocked("hello", false, true));
+    }
+
+    #[test]
+    fn forbidden_subscriptions_are_not_retried() {
+        use std::sync::Arc;
+
+        use super::super::BuilderClient;
+        use super::super::api::test_support::{
+            ScriptedTransport, Session, block_on, subscribe_input,
+        };
+
+        let transport = Arc::new(ScriptedTransport::new([Session::Error(ClientError::new(
+            Some(403),
+            "denied",
+        ))]));
+        let result = block_on(reconnect_subscribe(
+            BuilderClient::new(transport.clone(), "project-1"),
+            "agent-1".into(),
+            subscribe_input(),
+            |_| {},
+        ));
+        assert_eq!(result.unwrap_err().status, Some(403));
+        assert_eq!(transport.requests.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn clean_eof_finishes_without_an_immediate_reconnect() {
+        use std::sync::Arc;
+
+        use super::super::BuilderClient;
+        use super::super::api::test_support::{
+            ScriptedTransport, Session, block_on, subscribe_input,
+        };
+
+        let transport = Arc::new(ScriptedTransport::new([Session::Events(Vec::new())]));
+        let result = block_on(reconnect_subscribe(
+            BuilderClient::new(transport.clone(), "project-1"),
+            "agent-1".into(),
+            subscribe_input(),
+            |_| {},
+        ));
+        assert!(result.is_ok());
+        assert_eq!(transport.requests.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn retry_exhaustion_returns_the_last_server_error() {
+        use std::sync::Arc;
+
+        use super::super::BuilderClient;
+        use super::super::api::test_support::{
+            ScriptedTransport, Session, block_on, subscribe_input,
+        };
+
+        let transport = Arc::new(ScriptedTransport::new(
+            (0..=MAX_RECONNECT_ATTEMPTS)
+                .map(|_| Session::Error(ClientError::new(Some(503), "unavailable"))),
+        ));
+        let result = block_on(reconnect_subscribe(
+            BuilderClient::new(transport.clone(), "project-1"),
+            "agent-1".into(),
+            subscribe_input(),
+            |_| {},
+        ));
+        assert_eq!(result.unwrap_err().message, "unavailable");
+        assert_eq!(
+            transport.requests.lock().unwrap().len(),
+            MAX_RECONNECT_ATTEMPTS as usize + 1
+        );
+    }
+
+    #[test]
+    fn real_data_resets_the_reconnect_budget() {
+        use std::sync::Arc;
+
+        use super::super::BuilderClient;
+        use super::super::api::test_support::{
+            ScriptedTransport, Session, block_on, subscribe_input,
+        };
+
+        let mut sessions = (0..MAX_RECONNECT_ATTEMPTS)
+            .map(|_| Session::Error(ClientError::new(None, "dropped")))
+            .collect::<Vec<_>>();
+        sessions.push(Session::EventsError(
+            vec![StreamEvent::Data(
+                serde_json::json!({"type": "thread-history"}),
+            )],
+            ClientError::new(None, "dropped again"),
+        ));
+        sessions.push(Session::Events(Vec::new()));
+        let transport = Arc::new(ScriptedTransport::new(sessions));
+        let result = block_on(reconnect_subscribe(
+            BuilderClient::new(transport.clone(), "project-1"),
+            "agent-1".into(),
+            subscribe_input(),
+            |_| {},
+        ));
+        assert!(result.is_ok());
+        assert_eq!(
+            transport.requests.lock().unwrap().len(),
+            MAX_RECONNECT_ATTEMPTS as usize + 2
+        );
     }
 
     #[test]
