@@ -14,6 +14,22 @@ members = [
     "crates/scarlett-latency",
     "crates/scarlett-parity",
     "crates/scarlett-build-assets",
+    "crates/scarlett-native",
+]
+default-members = [
+    "crates/scarlett-core",
+    "crates/scarlett-runtime",
+    "crates/scarlett-server",
+    "crates/scarlett-web",
+    "crates/replay-db-rs",
+    "crates/scarlett-types",
+    "crates/ai-deals-core",
+    "crates/scarlett-router",
+    "crates/scarlett-flow",
+    "crates/scarlett-durable",
+    "crates/scarlett-latency",
+    "crates/scarlett-parity",
+    "crates/scarlett-build-assets",
 ]
 exclude = ["tools", "verification", "crates/scarlett-web/proofs"]
 
