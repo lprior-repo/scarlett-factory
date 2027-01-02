@@ -235,6 +235,21 @@ fn DefinitionFacts(definition: Definition) -> Element {
     }
 }
 
+fn select_workflow<'a, T>(
+    workflows: &'a [T],
+    workflow_id: Option<&str>,
+    id: impl for<'b> Fn(&'b T) -> &'b str,
+) -> Result<Option<&'a T>, ()> {
+    match workflow_id {
+        Some(workflow_id) => workflows
+            .iter()
+            .find(|workflow| id(workflow) == workflow_id)
+            .map(Some)
+            .ok_or(()),
+        None => Ok(workflows.first()),
+    }
+}
+
 #[component]
 pub fn FabroStart(workflow_id: Option<String>) -> Element {
     let project = workflow_project().0;
@@ -248,7 +263,19 @@ pub fn FabroStart(workflow_id: Option<String>) -> Element {
             Some(Err(error)) => rsx! { main { ReadFailure { error: error.clone(), on_retry: move |_| runs.restart() } } },
             Some(Ok(all)) => {
                 let workflows = workflows_at(all, now());
-                let selected = workflow_id.as_deref().and_then(|id| workflows.iter().find(|workflow| workflow.id == id)).or_else(|| workflows.first()).cloned();
+                let selected = match select_workflow(&workflows, workflow_id.as_deref(), |workflow| {
+                    workflow.id.as_str()
+                }) {
+                    Ok(selected) => selected.cloned(),
+                    Err(()) => {
+                        return rsx! { main { class: "s7-start-page",
+                            h1 { "Start a workflow" }
+                            h2 { "Not found" }
+                            p { "This server has no runs of workflow {workflow_id}." }
+                            Link { to: Route::Workflows { source: Some("fabro".into()), workflow_id: None }, "All workflows" }
+                        } };
+                    }
+                };
                 let choices = workflows.iter().map(|workflow| {
                     let id = workflow.id.clone();
                     let title = workflow.title.clone();
@@ -281,6 +308,46 @@ pub fn FabroStart(workflow_id: Option<String>) -> Element {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::select_workflow;
+
+    #[test]
+    fn start_selection_uses_first_workflow_only_when_id_is_absent() {
+        let workflows = ["first", "second"];
+        assert_eq!(
+            select_workflow(&workflows, None, |workflow| *workflow),
+            Ok(Some(&"first"))
+        );
+        assert_eq!(
+            select_workflow(&workflows, Some("second"), |workflow| *workflow),
+            Ok(Some(&"second"))
+        );
+    }
+
+    #[test]
+    fn start_selection_rejects_an_unknown_explicit_workflow_id() {
+        let workflows = ["first", "second"];
+        assert_eq!(
+            select_workflow(&workflows, Some("missing"), |workflow| *workflow),
+            Err(())
+        );
+        assert_eq!(
+            select_workflow(&workflows, Some("first"), |workflow| *workflow),
+            Ok(Some(&"first"))
+        );
+        let empty: [&str; 0] = [];
+        assert_eq!(
+            select_workflow(&empty, None, |workflow| *workflow),
+            Ok(None)
+        );
+        assert_eq!(
+            select_workflow(&empty, Some("missing"), |workflow| *workflow),
+            Err(())
+        );
     }
 }
 
