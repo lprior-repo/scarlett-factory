@@ -319,7 +319,7 @@ impl ScorerForm {
         let rate = self.number(&self.rate);
         super::api::ScorerPayload {
             name: self.name.clone(),
-            description: (!self.description.is_empty()).then(|| self.description.clone()),
+            description: Some(self.description.clone()),
             scorer_type: "llm-judge".to_owned(),
             model: super::models::ModelConfig {
                 provider: self.provider.clone(),
@@ -540,6 +540,18 @@ mod tests {
             }
         }
         text
+    }
+
+    #[test]
+    fn payload_preserves_an_intentionally_cleared_description() {
+        let form = ScorerForm {
+            name: "Tone".to_owned(),
+            provider: "openai".to_owned(),
+            model: "gpt".to_owned(),
+            instructions: "Judge tone".to_owned(),
+            ..ScorerForm::new()
+        };
+        assert_eq!(form.payload().description.as_deref(), Some(""));
     }
 
     #[test]

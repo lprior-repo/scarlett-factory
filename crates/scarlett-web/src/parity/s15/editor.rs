@@ -320,6 +320,7 @@ fn EditForm(
     let view_latest_scorer_id = scorer_id.clone();
     let publish_version = selected_version.clone();
     let publish_project_id = project_id.clone();
+    let historical = selected_version.is_some();
     let save_scorer_id = scorer_id.clone();
     let save_project_id = project_id.clone();
     let publish_reload = onreload;
@@ -357,7 +358,7 @@ fn EditForm(
         if selected_version.is_some() {
             section { class: "s15-notice",
                 h2 { "{TITLE_PREVIOUS_VERSION}" }
-                p { "You are seeing a specific version of the scorer." }
+                p { "You are viewing a read-only historical version. View latest to edit or publish this version to restore it." }
                 button {
                     r#type: "button",
                     onclick: move |_| { navigator.replace(view_latest_routes.edit(&view_latest_scorer_id)); },
@@ -401,17 +402,22 @@ fn EditForm(
             errors: errors(),
             providers,
             pending: pending(),
+            readonly: historical,
             submit_label: (if pending() { "Saving…" } else { "Save" }).to_owned(),
             onsubmit: move |_| submit_edit(save_scorer_id.clone(), save_project_id.clone(), form, errors, pending, message, save_reload),
-            extra_actions: Some(rsx! {
-                button {
-                    r#type: "button",
-                    class: "s15-primary",
-                    disabled: true,
-                    title: "Publish unavailable on this server",
-                    "Publish"
-                }
-            })
+            extra_actions: if historical {
+                None
+            } else {
+                Some(rsx! {
+                    button {
+                        r#type: "button",
+                        class: "s15-primary",
+                        disabled: true,
+                        title: "Publish unavailable on this server",
+                        "Publish"
+                    }
+                })
+            }
         }
         if let Some((text, error)) = message() {
             Notice { message: text, error }
@@ -425,6 +431,7 @@ fn ScorerEditorForm(
     errors: Vec<(&'static str, &'static str)>,
     providers: ProviderList,
     pending: bool,
+    #[props(default)] readonly: bool,
     submit_label: String,
     onsubmit: EventHandler<()>,
     #[props(default)] extra_actions: Option<Element>,
@@ -445,7 +452,9 @@ fn ScorerEditorForm(
             class: "s15-editor",
             onsubmit: move |event| {
                 event.prevent_default();
-                onsubmit.call(());
+                if !readonly {
+                    onsubmit.call(());
+                }
             },
             section { class: "s15-configuration",
                 h2 { "Configuration" }
@@ -453,8 +462,9 @@ fn ScorerEditorForm(
                 input {
                     id: "s15-name",
                     value: current.name.clone(),
-                    placeholder: "My Scorer",
-                    aria_invalid: invalid("name", &errors),
+                      placeholder: "My Scorer",
+                      readonly,
+                      aria_invalid: invalid("name", &errors),
                     aria_describedby: "name-error",
                     oninput: move |event| form.write().name = event.value()
                 }
@@ -463,16 +473,18 @@ fn ScorerEditorForm(
                 textarea {
                     id: "s15-description",
                     value: current.description.clone(),
-                    placeholder: "Describe what this scorer does",
-                    aria_invalid: invalid("description", &errors),
+                      placeholder: "Describe what this scorer does",
+                      readonly,
+                      aria_invalid: invalid("description", &errors),
                     oninput: move |event| form.write().description = event.value()
                 }
                 FieldError { field: "description", errors: errors.clone() }
                 label { r#for: "s15-provider", "Model provider" }
                 select {
                     id: "s15-provider",
-                    value: current.provider.clone(),
-                    aria_invalid: invalid("provider", &errors),
+                      value: current.provider.clone(),
+                      disabled: readonly,
+                      aria_invalid: invalid("provider", &errors),
                     onchange: move |event| {
                         let mut form = form.write();
                         form.provider = event.value();
@@ -489,8 +501,8 @@ fn ScorerEditorForm(
                     id: "s15-model",
                     value: current.model.clone(),
                     aria_invalid: invalid("model", &errors),
-                    disabled: !has_provider,
-                    onchange: move |event| form.write().model = event.value(),
+                      disabled: readonly || !has_provider,
+                      onchange: move |event| form.write().model = event.value(),
                     option { value: "", "Select a model" }
                     if has_provider {
                         for model in selected_models {
@@ -504,20 +516,22 @@ fn ScorerEditorForm(
                 fieldset {
                     legend { "Score Range" }
                     label { r#for: "s15-min", "Minimum" }
-                    input { id: "s15-min", r#type: "number", value: current.min.clone(), oninput: move |event| form.write().min = event.value() }
-                    label { r#for: "s15-max", "Maximum" }
-                    input { id: "s15-max", r#type: "number", value: current.max.clone(), oninput: move |event| form.write().max = event.value() }
+                      input { id: "s15-min", r#type: "number", readonly, value: current.min.clone(), oninput: move |event| form.write().min = event.value() }
+                      label { r#for: "s15-max", "Maximum" }
+                      input { id: "s15-max", r#type: "number", readonly, value: current.max.clone(), oninput: move |event| form.write().max = event.value() }
                 }
                 fieldset {
                     legend { "Default Sampling" }
-                    label { input { r#type: "radio", name: "sampling", checked: !current.ratio, onchange: move |_| form.write().ratio = false, "None" } }
-                    label { input { r#type: "radio", name: "sampling", checked: current.ratio, onchange: move |_| form.write().ratio = true, "Ratio" } }
-                    if current.ratio {
-                        label { r#for: "s15-rate", "Rate (0-1)" }
-                        input { id: "s15-rate", r#type: "number", min: "0", max: "1", step: "0.1", value: current.rate.clone(), oninput: move |event| form.write().rate = event.value() }
-                    }
-                }
-                button { r#type: "submit", class: "s15-primary", disabled: pending, "{submit_label}" }
+                      label { input { r#type: "radio", name: "sampling", disabled: readonly, checked: !current.ratio, onchange: move |_| form.write().ratio = false, "None" } }
+                      label { input { r#type: "radio", name: "sampling", disabled: readonly, checked: current.ratio, onchange: move |_| form.write().ratio = true, "Ratio" } }
+                      if current.ratio {
+                          label { r#for: "s15-rate", "Rate (0-1)" }
+                          input { id: "s15-rate", r#type: "number", readonly, min: "0", max: "1", step: "0.1", value: current.rate.clone(), oninput: move |event| form.write().rate = event.value() }
+                      }
+                  }
+                  if !readonly {
+                      button { r#type: "submit", class: "s15-primary", disabled: pending, "{submit_label}" }
+                  }
                 if let Some(actions) = extra_actions { {actions} }
             }
             section { class: "s15-instructions",
@@ -527,8 +541,9 @@ fn ScorerEditorForm(
                 textarea {
                     id: "s15-instructions",
                     class: "s15-code-editor",
-                    placeholder: "Enter scorer instructions",
-                    value: current.instructions.clone(),
+                      placeholder: "Enter scorer instructions",
+                      readonly,
+                      value: current.instructions.clone(),
                     aria_invalid: invalid("instructions", &errors),
                     aria_describedby: "instructions-error",
                     oninput: move |event| form.write().instructions = event.value()

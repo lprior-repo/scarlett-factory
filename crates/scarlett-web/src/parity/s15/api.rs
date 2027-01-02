@@ -332,10 +332,10 @@ mod tests {
     }
 
     #[test]
-    fn payload_omits_empty_optional_fields() {
+    fn payload_serializes_an_empty_description_and_omits_empty_instructions() {
         let payload = ScorerPayload {
             name: "Tone".to_owned(),
-            description: None,
+            description: Some(String::new()),
             scorer_type: "llm-judge".to_owned(),
             model: ModelConfig {
                 provider: "openai".to_owned(),
@@ -346,7 +346,8 @@ mod tests {
             default_sampling: super::super::models::Sampling::None,
         };
         let value = serde_json::to_value(payload).unwrap();
-        assert!(value.get("description").is_none());
+        assert_eq!(value["description"], serde_json::json!(""));
+        assert!(value.get("instructions").is_none());
         assert_eq!(
             value["defaultSampling"],
             serde_json::json!({"type": "none"})
