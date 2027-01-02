@@ -178,7 +178,10 @@ pub fn advances_delivery_generation(settlement: Settlement, execution_completed:
 }
 
 pub fn postpone_until_ms(now_ms: i64, requested_ms: Option<i64>) -> i64 {
-    requested_ms.unwrap_or(now_ms.saturating_add(POSTPONE_MS))
+    match requested_ms {
+        Some(requested_ms) => requested_ms,
+        None => now_ms.saturating_add(POSTPONE_MS),
+    }
 }
 
 #[cfg(test)]

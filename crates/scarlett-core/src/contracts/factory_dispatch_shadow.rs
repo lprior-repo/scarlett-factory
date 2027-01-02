@@ -10,10 +10,21 @@ pub struct Input {
     pub queued: [usize; 4],
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Outcome {
     pub grants_by_stage: [usize; 4],
     pub slots_after: SlotsInUse,
+}
+
+impl Outcome {
+    const EMPTY: Self = Self {
+        grants_by_stage: [0; 4],
+        slots_after: SlotsInUse {
+            run: 0,
+            interactive: 0,
+            bookkeeping: 0,
+        },
+    };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,16 +65,17 @@ fn planned(in_use: SlotsInUse, limits: DispatchLimits) -> ClaimPlan {
 
 fn eligible_request(capacity: usize) -> Option<usize> {
     let bounded = capacity.min(BATCH_SIZE);
-    u32::try_from(bounded)
-        .ok()
-        .filter(|&credits| crate::guards::eligible(0, 1, credits))
-        .map(|_| bounded)
+    let credits = match u32::try_from(bounded) {
+        Ok(credits) => credits,
+        Err(_) => return None,
+    };
+    crate::guards::eligible(0, 1, credits).then_some(bounded)
 }
 
 fn production(input: Input) -> Outcome {
     let mut cycle = Cycle::with_limits(input.slots, input.limits);
     let plan = cycle.plan();
-    let mut outcome = Outcome::default();
+    let mut outcome = Outcome::EMPTY;
     for stage in STAGES {
         let index = stage_index(stage);
         let Some(capacity) = stage_capacity(plan, stage) else {
@@ -72,8 +84,11 @@ fn production(input: Input) -> Outcome {
         let Some(request) = cycle.request(stage) else {
             continue;
         };
-        let granted = input.queued[index].min(capacity).min(request.limit);
-        outcome.grants_by_stage[index] = cycle.record_batch(request, granted).len();
+        let (Some(queued), Some(grants)) = (input.queued.get(index), outcome.grants_by_stage.get_mut(index)) else {
+            continue;
+        };
+        let granted = (*queued).min(capacity).min(request.limit);
+        *grants = cycle.record_batch(request, granted).len();
     }
     outcome.slots_after = cycle.slots();
     outcome
@@ -83,12 +98,24 @@ fn shadow(input: Input) -> Outcome {
     let mut slots = input.slots;
     let plan = planned(slots, input.limits);
     let planned = [
-        plan.pending_starts.unwrap_or(0),
-        plan.interactive.unwrap_or(0),
-        plan.automated.unwrap_or(0),
-        plan.bookkeeping.unwrap_or(0),
+        match plan.pending_starts {
+            Some(grants) => grants,
+            None => 0,
+        },
+        match plan.interactive {
+            Some(grants) => grants,
+            None => 0,
+        },
+        match plan.automated {
+            Some(grants) => grants,
+            None => 0,
+        },
+        match plan.bookkeeping {
+            Some(grants) => grants,
+            None => 0,
+        },
     ];
-    let mut outcome = Outcome::default();
+    let mut outcome = Outcome::EMPTY;
     for stage in STAGES {
         let index = stage_index(stage);
         let run_free = input
@@ -107,8 +134,15 @@ fn shadow(input: Input) -> Outcome {
                 .saturating_sub(slots.bookkeeping)
                 .min(BATCH_SIZE),
         };
-        let granted = input.queued[index].min(planned[index]).min(live);
-        outcome.grants_by_stage[index] = granted;
+        let (Some(queued), Some(planned), Some(grants)) = (
+            input.queued.get(index),
+            planned.get(index),
+            outcome.grants_by_stage.get_mut(index),
+        ) else {
+            continue;
+        };
+        let granted = (*queued).min(*planned).min(live);
+        *grants = granted;
         match stage {
             Stage::PendingStarts | Stage::Automated => slots.run += granted,
             Stage::Interactive => {
