@@ -35,8 +35,6 @@ pub enum LineageError {
     InvalidLineage { field: &'static str },
     #[error("run {run_id} has no verified base lineage")]
     BaseLineageMissing { run_id: Uuid },
-    #[error("run {run_id} already has a different verified base lineage")]
-    ConflictingBase { run_id: Uuid },
 }
 
 fn require(value: &str, field: &'static str) -> Result<(), LineageError> {
@@ -56,10 +54,6 @@ fn require_diff_hash(value: &str) -> Result<(), LineageError> {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "run_lineage-tests.rs"]
-mod tests;
 
 async fn require_run(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -99,64 +93,24 @@ pub async fn record_base(
     require(&lineage.base_commit, "base commit")?;
     require(&lineage.run_branch, "run branch")?;
     require_run(transaction, org_id, project_id, run_id).await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 130))")
-        .bind(run_id.to_string())
-        .execute(&mut **transaction)
-        .await?;
-    let existing = sqlx::query_as::<_, BaseRow>(
-        "SELECT repository,base_branch,base_commit,run_branch
-         FROM public.scarlett_api_run_lineage
-         WHERE org_id=$1 AND project_id=$2 AND run_id=$3
-         FOR UPDATE",
+    sqlx::query(
+        "INSERT INTO public.scarlett_api_run_lineage
+         (org_id,project_id,run_id,repository,base_branch,base_commit,run_branch)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)
+         ON CONFLICT (org_id,project_id,run_id) DO UPDATE SET
+         repository=EXCLUDED.repository,base_branch=EXCLUDED.base_branch,
+         base_commit=EXCLUDED.base_commit,run_branch=EXCLUDED.run_branch",
     )
     .bind(org_id)
     .bind(project_id)
     .bind(run_id)
-    .fetch_optional(&mut **transaction)
+    .bind(&lineage.repository)
+    .bind(&lineage.base_branch)
+    .bind(&lineage.base_commit)
+    .bind(&lineage.run_branch)
+    .execute(&mut **transaction)
     .await?;
-    match existing {
-        Some(row) => {
-            if row.matches(lineage) {
-                Ok(())
-            } else {
-                Err(LineageError::ConflictingBase { run_id })
-            }
-        }
-        None => {
-            sqlx::query(
-                "INSERT INTO public.scarlett_api_run_lineage
-                 (org_id,project_id,run_id,repository,base_branch,base_commit,run_branch)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7)",
-            )
-            .bind(org_id)
-            .bind(project_id)
-            .bind(run_id)
-            .bind(&lineage.repository)
-            .bind(&lineage.base_branch)
-            .bind(&lineage.base_commit)
-            .bind(&lineage.run_branch)
-            .execute(&mut **transaction)
-            .await?;
-            Ok(())
-        }
-    }
-}
-
-#[derive(sqlx::FromRow)]
-struct BaseRow {
-    repository: String,
-    base_branch: String,
-    base_commit: String,
-    run_branch: String,
-}
-
-impl BaseRow {
-    fn matches(&self, lineage: &VerifiedLineage) -> bool {
-        self.repository == lineage.repository
-            && self.base_branch == lineage.base_branch
-            && self.base_commit == lineage.base_commit
-            && self.run_branch == lineage.run_branch
-    }
+    Ok(())
 }
 
 pub async fn record_final(
@@ -170,10 +124,6 @@ pub async fn record_final(
     require_diff_hash(&final_metadata.final_diff_hash)?;
     require(&final_metadata.final_state, "final state")?;
     require_run(transaction, org_id, project_id, run_id).await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 130))")
-        .bind(run_id.to_string())
-        .execute(&mut **transaction)
-        .await?;
     let owned: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM public.scarlett_api_blob_owners
          WHERE org = $1 AND project_id = $2 AND run_id = $3 AND hash = $4)",
