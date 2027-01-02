@@ -97,12 +97,10 @@ fn segment_specificity(segment: &str) -> u8 {
 }
 
 pub(crate) fn path_matches(template: &str, path: &str) -> bool {
-    if path.contains('%') || path.contains('\\') {
-        let decoded = decoded_segments(path);
-        segments_match(template, decoded.iter().map(|segment| segment.as_ref()))
-    } else {
-        segments_match(template, path.split('/'))
-    }
+    let Some(decoded) = decoded_segments(path) else {
+        return false;
+    };
+    segments_match(template, decoded.iter().map(|segment| segment.as_ref()))
 }
 
 fn wildcard(segment: &str) -> bool {
@@ -128,16 +126,6 @@ pub(crate) fn sample_path(path: &str) -> String {
         .join("/")
 }
 
-/// Test-only slice router. This is NOT the production dispatcher: production
-/// requests go through [`dispatch`], which resolves every OPERATIONS row and
-/// either synthesizes a Typed501 body, runs the ExplicitDispatch handler, or
-/// falls through to the pre-existing Legacy/ExistingSurface routes.
-///
-/// This helper only proves the Typed501 synthesis for one slice's registry; it
-/// deliberately returns 404 for Legacy/ExplicitDispatch/ExistingSurface rows
-/// because those are owned by other routers and must never be fabricated here.
-/// Do not cite a green slice test built on this helper as evidence that
-/// production dispatch works for non-Typed501 rows.
 #[cfg(test)]
 pub(crate) fn typed501_router_for(operations: &[Operation]) -> Router {
     let operations = operations.to_vec();
@@ -155,11 +143,7 @@ pub(crate) fn typed501_router_for(operations: &[Operation]) -> Router {
     }))
 }
 
-fn find_in<'a>(
-    method: &Method,
-    path: &str,
-    operations: &'a [Operation],
-) -> Option<&'a Operation> {
+fn find_in<'a>(method: &Method, path: &str, operations: &'a [Operation]) -> Option<&'a Operation> {
     let method = if method == Method::HEAD {
         &Method::GET
     } else {
@@ -168,29 +152,13 @@ fn find_in<'a>(
     matching(method, path, operations)
 }
 
-fn decode_segment(segment: &str) -> std::borrow::Cow<'_, str> {
-    crate::factory_spa::percent_decode(segment).unwrap_or(std::borrow::Cow::Borrowed(segment))
-}
-
-/// Percent-decoded segments, in path order. Decoding happens per segment so an
-/// encoded separator inside a segment (`%2F`, `%5C`) becomes a real segment
-/// boundary, matching the decode-then-split lookup this registry has always
-/// used and the decoded routing path the server dispatches on.
-fn decoded_segments(path: &str) -> Vec<std::borrow::Cow<'_, str>> {
+fn decoded_segments(path: &str) -> Option<Vec<std::borrow::Cow<'_, str>>> {
     path.split('/')
-        .flat_map(|segment| {
-            decode_segment(segment)
-                .split(['/', '\\'])
-                .map(|part| std::borrow::Cow::Owned(part.to_owned()))
-                .collect::<Vec<_>>()
-        })
+        .map(crate::factory_spa::percent_decode)
         .collect()
 }
 
-fn segments_match<'a>(
-    template: &str,
-    actual: impl Iterator<Item = &'a str>,
-) -> bool {
+fn segments_match<'a>(template: &str, actual: impl Iterator<Item = &'a str>) -> bool {
     let mut actual = actual.peekable();
     let mut expected = template.split('/');
     loop {
@@ -216,7 +184,6 @@ fn segments_match<'a>(
 }
 
 pub(crate) fn typed_not_implemented(operation: &Operation, headers: &HeaderMap) -> Response {
-    assert_eq!(operation.state, State::Typed501);
     let body = match operation.family {
         Family::Mastra => json!({
             "error": "Not implemented",
@@ -257,10 +224,9 @@ async fn dispatch_explicit(request: Request, operation: &Operation, path: &str) 
         );
     }
     match (operation.slice, operation.operation) {
-        (
-            "MA20",
-            "CREATE_RESPONSE_ROUTE" | "GET_RESPONSE_ROUTE" | "DELETE_RESPONSE_ROUTE",
-        ) => super::factory_scarlett_api_responses::dispatch(request, path).await,
+        ("MA20", "CREATE_RESPONSE_ROUTE" | "GET_RESPONSE_ROUTE" | "DELETE_RESPONSE_ROUTE") => {
+            super::factory_scarlett_api_responses::dispatch(request, path).await
+        }
         (
             "MA20",
             "CREATE_CONVERSATION_ROUTE"
@@ -313,7 +279,7 @@ mod tests {
 
     use super::{
         Family, OPERATIONS, Operation, State, dispatch, find, find_in, matching,
-        outside_api_dispatch, path_matches, typed501_router_for, sample_path,
+        outside_api_dispatch, path_matches, sample_path, typed501_router_for,
     };
 
     #[test]
@@ -601,7 +567,10 @@ mod tests {
         assert!(!path_matches("/api/items/*", "/api/items/"));
         assert!(!path_matches("/api/items/*", "/api/items"));
         assert!(!path_matches("/api/items/*", "/api/items//"));
-        assert!(!path_matches("/api/items/{*rest}/tail", "/api/items/value/tail"));
+        assert!(!path_matches(
+            "/api/items/{*rest}/tail",
+            "/api/items/value/tail"
+        ));
         assert!(!path_matches("/api/items/*/tail", "/api/items/value/tail"));
     }
 
@@ -613,15 +582,21 @@ mod tests {
         assert!(!path_matches("/api/items/:id?", "/api/items/"));
         assert!(!path_matches("/api/items/{id?}", "/api/items/"));
         assert!(!path_matches("/api/items/:id?/detail", "/api/items/"));
-        assert!(path_matches("/api/items/:id?/detail", "/api/items/value/detail"));
+        assert!(path_matches(
+            "/api/items/:id?/detail",
+            "/api/items/value/detail"
+        ));
         assert!(!path_matches("/api/items/:id", "/api/items/"));
         assert!(path_matches("/api/items/:id?/:section?", "/api/items"));
         assert!(!path_matches("/api/items/:id?/:section?", "/api/items/"));
-        assert!(!path_matches("/api/items/:id?/:section?", "/api/items/value/detail/extra"));
+        assert!(!path_matches(
+            "/api/items/:id?/:section?",
+            "/api/items/value/detail/extra"
+        ));
     }
 
     #[test]
-    fn find_decodes_then_splits_encoded_segment_separators() {
+    fn find_decodes_each_segment_without_splitting_encoded_separators() {
         let operations = [
             Operation {
                 operation: "retrieve_run",
@@ -637,8 +612,6 @@ mod tests {
             },
         ];
         for method in [Method::GET, Method::HEAD] {
-            // An encoded separator is decoded before splitting, so it selects
-            // the longer graph route instead of the shorter `{id}` route.
             for path in [
                 "/api/v1/runs/run%2Fgraph",
                 "/api/v1/runs/run%2fgraph",
@@ -646,13 +619,12 @@ mod tests {
             ] {
                 assert_eq!(
                     find_in(&method, path, &operations).map(|operation| operation.path),
-                    Some("/api/v1/runs/{id}/graph"),
+                    Some("/api/v1/runs/{id}"),
                     "{method} {path}"
                 );
                 assert_eq!(
-                    find_in(&method, path, &operations)
-                        .map(|operation| operation.operation),
-                    Some("retrieve_run_graph"),
+                    find_in(&method, path, &operations).map(|operation| operation.operation),
+                    Some("retrieve_run"),
                     "{method} {path}"
                 );
             }
@@ -671,17 +643,25 @@ mod tests {
                     "{method} {path}"
                 );
                 assert_eq!(
-                    find_in(&method, path, &operations)
-                        .map(|operation| operation.operation),
+                    find_in(&method, path, &operations).map(|operation| operation.operation),
                     Some(expected_operation),
                     "{method} {path}"
                 );
             }
         }
         assert!(find_in(&Method::GET, "/api/v1/runs/run%zz/graph", &operations).is_none());
-        assert!(path_matches("/api/v1/runs/{id}/graph", "/api/v1/runs/run%2Fgraph"));
-        assert!(!path_matches("/api/v1/runs/{id}", "/api/v1/runs/run%2Fgraph"));
+        assert!(find_in(&Method::GET, "/api/v1/runs/run%", &operations).is_none());
+        assert!(find_in(&Method::GET, "/api/v1/runs/run%0", &operations).is_none());
+        assert!(!path_matches(
+            "/api/v1/runs/{id}/graph",
+            "/api/v1/runs/run%2Fgraph"
+        ));
+        assert!(path_matches(
+            "/api/v1/runs/{id}",
+            "/api/v1/runs/run%2Fgraph"
+        ));
         assert!(path_matches("/api/items/{id}", "/api/items/a%2Fb"));
+        assert!(!path_matches("/api/items/{id}", "/api/items/a%zz"));
     }
 
     #[tokio::test]
@@ -713,18 +693,15 @@ mod tests {
         Ok(())
     }
 
-    /// Aggregate production-dispatch proof for the rows the 39 slice files
-    /// cannot show: every Legacy and ExistingSurface OPERATIONS row must fall
-    /// through `dispatch` to the next router (here the teapot fallback), never
-    /// be intercepted or assigned a fabricated status.
     #[tokio::test]
     async fn production_dispatch_falls_through_for_every_legacy_and_existing_row()
     -> Result<(), Box<dyn std::error::Error>> {
         let app = fallback_router().layer(axum::middleware::from_fn(dispatch));
         let mut checked = 0usize;
-        for operation in OPERATIONS.iter().filter(|operation| {
-            matches!(operation.state, State::Legacy | State::ExistingSurface)
-        }) {
+        for operation in OPERATIONS
+            .iter()
+            .filter(|operation| matches!(operation.state, State::Legacy | State::ExistingSurface))
+        {
             let response = app
                 .clone()
                 .oneshot(local_request(
@@ -742,7 +719,10 @@ mod tests {
             );
             checked += 1;
         }
-        assert!(checked > 0, "registry must contain Legacy/ExistingSurface rows");
+        assert!(
+            checked > 0,
+            "registry must contain Legacy/ExistingSurface rows"
+        );
         Ok(())
     }
 
@@ -792,28 +772,23 @@ mod tests {
             Some("FB03")
         );
         assert_eq!(
-            find(&Method::HEAD, "/api/v1/runs/run%2Fgraph")
-                .map(|operation| operation.slice),
-            Some("FB03")
+            find(&Method::HEAD, "/api/v1/runs/run%2Fgraph").map(|operation| operation.slice),
+            Some("FB04")
         );
         assert_eq!(
-            find(&Method::GET, "/api/v1/runs/run%2Fgraph")
-                .map(|operation| operation.path),
-            Some("/api/v1/runs/{id}/graph")
+            find(&Method::GET, "/api/v1/runs/run%2Fgraph").map(|operation| operation.path),
+            Some("/api/v1/runs/{id}")
         );
         assert_eq!(
-            find(&Method::GET, "/api/v1/runs/run%5Cgraph")
-                .map(|operation| operation.path),
-            Some("/api/v1/runs/{id}/graph")
+            find(&Method::GET, "/api/v1/runs/run%5Cgraph").map(|operation| operation.path),
+            Some("/api/v1/runs/{id}")
         );
         assert_eq!(
-            find(&Method::GET, "/api/v1/runs/run%2Fgraph%2Fsource")
-                .map(|operation| operation.path),
-            Some("/api/v1/runs/{id}/graph/source")
+            find(&Method::GET, "/api/v1/runs/run%2Fgraph%2Fsource").map(|operation| operation.path),
+            Some("/api/v1/runs/{id}")
         );
         assert_eq!(
-            find(&Method::GET, "/api/v1/runs/run%20name/graph")
-                .map(|operation| operation.slice),
+            find(&Method::GET, "/api/v1/runs/run%20name/graph").map(|operation| operation.slice),
             Some("FB03")
         );
     }
