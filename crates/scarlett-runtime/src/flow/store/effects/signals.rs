@@ -106,7 +106,8 @@ async fn fetch_targets(
          ), updated AS (
              UPDATE flow.step s
              SET signal = l.signal,
-                 state = CASE WHEN l.state = 'queued' THEN 'dropped' ELSE l.state END
+                 state = CASE WHEN l.state = 'queued' THEN 'dropped' ELSE l.state END,
+                 finished_at = CASE WHEN l.state = 'queued' THEN clock_timestamp() ELSE s.finished_at END
              FROM locked l
              WHERE s.run_id = l.run_id AND s.execution = l.execution
                AND s.firing = l.firing AND s.attempt = l.attempt

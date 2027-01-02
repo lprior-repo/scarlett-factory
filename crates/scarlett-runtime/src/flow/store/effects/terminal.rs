@@ -44,6 +44,7 @@ pub(super) async fn apply(
          step_cleanup AS (
              UPDATE flow.step AS s
              SET state = 'dropped', signal = NULL, claimed_by = NULL,
+                 finished_at = clock_timestamp(),
                  claim_until = NULL, local_lease = NULL
              FROM keys AS k
              WHERE s.run_id = k.run_id AND s.execution = k.execution
