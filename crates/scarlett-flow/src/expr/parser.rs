@@ -234,17 +234,17 @@ impl Parser {
         if !(1..=12).contains(&prec) {
             return Err("expected expression".into());
         }
-        let mut steps = 0usize;
-        while steps < 100000 {
+        let mut finished = false;
+        for _step in 0..100000 {
             if self.ops.len() > 100000 {
                 return Err("expression nesting exceeds 100000".into());
             }
             if !self.reduce_step(prec)? {
+                finished = true;
                 break;
             }
-            steps = steps.saturating_add(1);
         }
-        if steps >= 100000 {
+        if !finished {
             return Err("expression nesting exceeds 100000".into());
         }
         Ok(())
@@ -274,17 +274,17 @@ impl Parser {
         if self.ops.len() > 100000 {
             return Err("expression nesting exceeds 100000".into());
         }
-        let mut steps = 0usize;
-        while steps < 100000 {
+        let mut finished = false;
+        for _step in 0..100000 {
             if self.ops.len() > 100000 {
                 return Err("expression nesting exceeds 100000".into());
             }
             if !self.reduce_until_step()? {
+                finished = true;
                 break;
             }
-            steps = steps.saturating_add(1);
         }
-        if steps >= 100000 {
+        if !finished {
             return Err("expression nesting exceeds 100000".into());
         }
         Ok(())
