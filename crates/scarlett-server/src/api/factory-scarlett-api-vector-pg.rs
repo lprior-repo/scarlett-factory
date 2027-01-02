@@ -495,13 +495,11 @@ impl VectorPgStore {
             "SELECT c.relname::text FROM pg_class c
              JOIN pg_namespace n ON n.oid = c.relnamespace
              WHERE n.nspname = $1 AND c.relkind = 'r'
-               AND (obj_description(c.oid, 'pg_class') = $2
-                 OR left(obj_description(c.oid, 'pg_class'), length($3)) = $3)
+               AND obj_description(c.oid, 'pg_class') = $2
              ORDER BY c.relname LIMIT 8193",
         )
         .bind(&self.config.schema)
         .bind(TABLE_MARKER)
-        .bind("scarlett:vector-index:v2:local;")
         .fetch_all(&mut *conn)
         .await?;
         if relations.len() > 8192 {
@@ -592,10 +590,7 @@ impl VectorPgStore {
         conn: &mut PgConnection,
         name: &IndexName<'_>,
     ) -> Result<Option<i64>, VectorPgError> {
-        if let Some((oid, _)) = self.table_state(conn, name).await? {
-            return Ok(Some(oid));
-        }
-        Ok(None)
+        Ok(self.table_state(conn, name).await?.map(|(oid, _)| oid))
     }
 
     async fn lock_index(
@@ -689,7 +684,7 @@ impl VectorPgStore {
         let dimension = positive_integer(&body["dimension"], "Dimension")?;
         if dimension > self.config.max_dimension {
             return Err(VectorPgError::new(
-                400,
+                500,
                 format!(
                     "Vector dimension {dimension} exceeds configured maximum {}.",
                     self.config.max_dimension
@@ -1321,7 +1316,7 @@ type ChunkArgs<'ids, 'meta> = (Vec<&'ids str>, Vec<String>, Vec<&'meta str>);
 
 impl<'a> Upsert<'a> {
     fn parse(body: &'a Value, config: &VectorPgConfig) -> Result<Self, VectorPgError> {
-        let unknown = || VectorPgError::new(400, "Unknown error");
+        let unknown = || VectorPgError::new(500, "Unknown error");
         let vectors = body["vectors"]
             .as_array()
             .filter(|items| !items.is_empty())
@@ -1337,7 +1332,7 @@ impl<'a> Upsert<'a> {
             .any(|vector| vector_dimension(vector, config.max_dimension).is_none())
         {
             return Err(VectorPgError::new(
-                400,
+                500,
                 "Invalid upsert vector or configured maximum dimension exceeded",
             ));
         }
@@ -1449,7 +1444,7 @@ impl QueryInput {
         };
         if top_k > config.max_top_k {
             return Err(VectorPgError::new(
-                400,
+                500,
                 format!(
                     "Query topK {top_k} exceeds configured maximum {}.",
                     config.max_top_k
@@ -1458,7 +1453,7 @@ impl QueryInput {
         }
         let vector = &body["queryVector"];
         let dimension = vector_dimension(vector, config.max_dimension).ok_or_else(|| {
-            VectorPgError::new(400, "Invalid query vector: expected finite numbers within the configured dimension limit")
+            VectorPgError::new(500, "Invalid query vector: expected finite numbers within the configured dimension limit")
         })?;
         let filter = &body["filter"];
         bound_filter(filter)?;

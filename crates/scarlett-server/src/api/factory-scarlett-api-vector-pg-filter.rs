@@ -130,14 +130,14 @@ fn escape_like_pattern(text: &str) -> String {
 fn parse_field_key(key: &str) -> Result<(), VectorPgError> {
     if key.is_empty() {
         return Err(VectorPgError::new(
-            400,
+            500,
             "Field key cannot be empty".to_owned(),
         ));
     }
     for segment in key.split('.') {
         if !sql_identifier(segment) || segment.len() > 63 {
             return Err(VectorPgError::new(
-                400,
+                500,
                 format!("Invalid field key segment: {segment} in {key}"),
             ));
         }

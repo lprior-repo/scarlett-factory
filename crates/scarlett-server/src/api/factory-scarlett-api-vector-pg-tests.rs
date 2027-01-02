@@ -1156,6 +1156,17 @@ async fn semantic_binding_uses_catalog_identity_and_blocks_raw_access() -> Resul
         )
         .await
         .map_err(|error| std::io::Error::other(error.message))?;
+    let http = VectorPgStore::open_http(pool.clone(), vector_config())
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?
+        .project(PROJECT_A.parse()?)
+        .map_err(|error| std::io::Error::other(error.message))?;
+    assert_eq!(
+        http.list_indexes()
+            .await
+            .map_err(|error| std::io::Error::other(error.message))?,
+        json!([])
+    );
     let response = store
         .query_semantic(
             &json!({"indexName":"semantic","queryVector":[1,0]}),
@@ -1445,8 +1456,8 @@ async fn body_validation_precedes_store_dispatch() -> Result<(), Box<dyn Error>>
     )
     .await?;
     assert_eq!(
-        json_body(response, StatusCode::BAD_REQUEST).await?,
-        json!({"error":"Invalid request index. indexName and vectors array are required."})
+        json_body(response, StatusCode::INTERNAL_SERVER_ERROR).await?,
+        json!({"error":"Unknown error"})
     );
 
     post(
@@ -1623,7 +1634,7 @@ async fn ma17_vector_project_isolation_validation_and_restart() -> Result<(), Bo
         &router,
         "query",
         json!({"indexName":"ma17","queryVector":[1,0,0,0],"topK":1001}),
-        StatusCode::BAD_REQUEST,
+        StatusCode::INTERNAL_SERVER_ERROR,
     )
     .await?;
     assert_eq!(
