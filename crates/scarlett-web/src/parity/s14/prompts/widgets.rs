@@ -115,19 +115,6 @@ fn element_by_id(id: &str) -> Option<web_sys::Element> {
     web_sys::window()?.document()?.get_element_by_id(id)
 }
 
-fn caret_index(number: f64) -> usize {
-    if number.is_nan() || number <= 0.0 {
-        return 0;
-    }
-    if !number.is_finite() {
-        return usize::MAX;
-    }
-    match number.trunc().to_string().parse::<usize>() {
-        Ok(offset) => offset,
-        Err(_) => usize::MAX,
-    }
-}
-
 pub(super) fn caret_of(id: &str) -> Option<usize> {
     let element = element_by_id(id)?;
     let offset = |name: &str| match Reflect::get(&element, &name.into()) {
@@ -139,7 +126,13 @@ pub(super) fn caret_of(id: &str) -> Option<usize> {
     if end.total_cmp(&start).is_ne() {
         return None;
     }
-    Some(caret_index(start))
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the browser reports a whole number that is not negative"
+    )]
+    let caret = start as usize;
+    Some(caret)
 }
 
 pub(super) fn place_caret(id: &'static str, offset: usize) {
