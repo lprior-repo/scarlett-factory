@@ -155,6 +155,56 @@ pub fn permission_denied(error: &ClientError) -> bool {
     error.status == Some(403)
 }
 
+pub fn append_assistant_text(messages: &mut Vec<Value>, id: Option<String>, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    let target = id.as_deref().and_then(|id| {
+        messages.iter().rposition(|message| {
+            message.get("role").and_then(Value::as_str) == Some("assistant")
+                && message.get("id").and_then(Value::as_str) == Some(id)
+        })
+    });
+    let index = target.or_else(|| {
+        messages.iter().rposition(|message| {
+            message.get("role").and_then(Value::as_str) == Some("assistant")
+                && message.get("id").is_none()
+        })
+    });
+    match index {
+        Some(index) => {
+            let previous = messages[index]
+                .get("content")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            messages[index]["content"] = Value::String(previous + text);
+        }
+        None => {
+            let mut message = serde_json::json!({"role": "assistant", "content": text});
+            if let Some(id) = id {
+                message["id"] = Value::String(id);
+            }
+            messages.push(message);
+        }
+    }
+}
+
+pub fn text_delta(chunk: &Value) -> (Option<String>, &str) {
+    let payload = chunk.get("payload");
+    let id = payload
+        .and_then(|payload| payload.get("id"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let text = payload
+        .and_then(|payload| payload.get("text"))
+        .and_then(Value::as_str)
+        .or_else(|| chunk.get("textDelta").and_then(Value::as_str))
+        .or_else(|| chunk.get("text").and_then(Value::as_str))
+        .unwrap_or_default();
+    (id, text)
+}
+
 pub fn update_thread_history(history: &mut Vec<Value>, payload: &Value) -> bool {
     let messages = payload
         .get("messages")
@@ -220,7 +270,10 @@ pub async fn sleep_ms(milliseconds: u64) {
 }
 
 pub fn retryable_stream_error(error: &ClientError) -> bool {
-    error.status.is_none() || error.status.is_some_and(|status| status >= 500)
+    error.status.is_none()
+        || error
+            .status
+            .is_some_and(|status| status >= 500 && status != 501)
 }
 
 pub const STREAM_ENDED: &str = "The agent stream ended. Please retry.";
@@ -246,14 +299,13 @@ pub async fn reconnect_subscribe(
                 .subscribe_live(&agent_id, input.clone(), &mut forward)
                 .await
         };
-        match result {
-            Ok(()) => return Ok(()),
+        let error = match result {
+            Ok(()) => ClientError::new(None, STREAM_ENDED),
             Err(error) if !retryable_stream_error(&error) => return Err(error),
-            Err(error) => {
-                if attempt >= MAX_RECONNECT_ATTEMPTS {
-                    return Err(error);
-                }
-            }
+            Err(error) => error,
+        };
+        if attempt >= MAX_RECONNECT_ATTEMPTS {
+            return Err(error);
         }
         attempt = attempt.saturating_add(1);
         sleep_ms(super::model::reconnect_delay(attempt)).await;
@@ -284,6 +336,13 @@ pub fn can_use_favorites(access: &super::AccessContext) -> bool {
     access.can_use_favorites
 }
 
+pub fn project_is_current(
+    selected: Option<crate::parity::SelectedProject>,
+    project_id: &str,
+) -> bool {
+    selected.is_none_or(|selected| selected.0.peek().as_deref() == Some(project_id))
+}
+
 pub fn thread_id_for(access: &super::AccessContext, agent_id: &str) -> String {
     match access.user_id.as_deref() {
         Some(user) => format!("{user}-{agent_id}"),
@@ -293,7 +352,11 @@ pub fn thread_id_for(access: &super::AccessContext, agent_id: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::super::AccessContext;
+    use super::super::BuilderClient;
+    use super::super::api::test_support::{ScriptedTransport, Session, block_on, subscribe_input};
     use super::*;
 
     #[test]
@@ -368,6 +431,66 @@ mod tests {
     }
 
     #[test]
+    fn project_guards_allow_missing_context_and_reject_a_different_project() {
+        assert!(project_is_current(None, "project-1"));
+        fn fixture() -> dioxus::prelude::Element {
+            let mut selected = dioxus::prelude::use_signal(|| Some("project-1".to_owned()));
+            let context = crate::parity::SelectedProject(selected);
+            assert!(project_is_current(Some(context), "project-1"));
+            assert!(!project_is_current(Some(context), "project-2"));
+            selected.set(Some("project-2".to_owned()));
+            assert!(!project_is_current(Some(context), "project-1"));
+            assert!(project_is_current(Some(context), "project-2"));
+            None
+        }
+        let mut dom = dioxus::prelude::VirtualDom::new(fixture);
+        dom.rebuild_in_place();
+    }
+
+    #[test]
+    fn text_deltas_read_payload_ids_and_append_to_the_matching_message() {
+        let mut messages = vec![serde_json::json!({"role": "user", "content": "hello"})];
+        let chunk = serde_json::json!({
+            "type": "text-delta",
+            "payload": {"id": "assistant-1", "text": "Hi"}
+        });
+        let (id, text) = text_delta(&chunk);
+        append_assistant_text(&mut messages, id, text);
+        let chunk = serde_json::json!({
+            "type": "text-delta",
+            "payload": {"id": "assistant-1", "text": " there"}
+        });
+        let (id, text) = text_delta(&chunk);
+        append_assistant_text(&mut messages, id, text);
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[1]["content"], "Hi there");
+        assert_eq!(messages[1]["id"], "assistant-1");
+        let (id, text) = text_delta(&serde_json::json!({"type": "text-delta", "textDelta": "!"}));
+        append_assistant_text(&mut messages, id, text);
+        assert_eq!(messages.len(), 3);
+        assert_eq!(messages[2]["content"], "!");
+    }
+
+    #[test]
+    fn history_replaces_partial_messages() {
+        let mut messages = vec![
+            serde_json::json!({"role": "user", "content": "hello"}),
+            serde_json::json!({"role": "assistant", "content": "partial"}),
+        ];
+        let changed = update_thread_history(
+            &mut messages,
+            &serde_json::json!({"messages": [{"role": "user", "content": "hello"}]}),
+        );
+        assert!(changed);
+        assert_eq!(messages.len(), 1);
+        let unchanged = update_thread_history(
+            &mut messages,
+            &serde_json::json!({"messages": [{"role": "user", "content": "hello"}]}),
+        );
+        assert!(!unchanged);
+    }
+
+    #[test]
     fn finish_reason_reads_payload_step_result() {
         let chunk = serde_json::json!({"type":"finish","payload":{"stepResult":{"reason":"stop"}}});
         assert_eq!(finish_reason(&chunk), Some("stop"));
@@ -393,15 +516,25 @@ mod tests {
         assert!(!send_blocked("hello", false, true));
     }
 
+    fn scripted(sessions: Vec<Session>) -> (BuilderClient, Arc<ScriptedTransport>) {
+        let transport = Arc::new(ScriptedTransport::new(sessions));
+        (
+            BuilderClient::new(transport.clone(), "project-1"),
+            transport,
+        )
+    }
+
+    fn subscribe(client: &BuilderClient) -> Result<(), ClientError> {
+        block_on(reconnect_subscribe(
+            client.clone(),
+            "agent-1".into(),
+            subscribe_input(),
+            |_| {},
+        ))
+    }
+
     #[test]
     fn forbidden_subscriptions_are_not_retried() {
-        use std::sync::Arc;
-
-        use super::super::BuilderClient;
-        use super::super::api::test_support::{
-            ScriptedTransport, Session, block_on, subscribe_input,
-        };
-
         let transport = Arc::new(ScriptedTransport::new([Session::Error(ClientError::new(
             Some(403),
             "denied",
@@ -417,34 +550,49 @@ mod tests {
     }
 
     #[test]
-    fn clean_eof_finishes_without_an_immediate_reconnect() {
-        use std::sync::Arc;
+    fn clean_eof_reconnects() {
+        let (client, transport) = scripted(vec![
+            Session::Events(Vec::new()),
+            Session::Error(ClientError::new(Some(400), "stop")),
+        ]);
+        let result = subscribe(&client);
+        assert_eq!(result.unwrap_err().status, Some(400));
+        assert_eq!(transport.requests.lock().unwrap().len(), 2);
+    }
 
-        use super::super::BuilderClient;
-        use super::super::api::test_support::{
-            ScriptedTransport, Session, block_on, subscribe_input,
-        };
-
-        let transport = Arc::new(ScriptedTransport::new([Session::Events(Vec::new())]));
-        let result = block_on(reconnect_subscribe(
-            BuilderClient::new(transport.clone(), "project-1"),
-            "agent-1".into(),
-            subscribe_input(),
-            |_| {},
-        ));
-        assert!(result.is_ok());
+    #[test]
+    fn not_implemented_is_not_retried() {
+        let (client, transport) = scripted(vec![Session::Error(ClientError::new(
+            Some(501),
+            "unsupported",
+        ))]);
+        let result = subscribe(&client);
+        assert_eq!(result.unwrap_err().status, Some(501));
         assert_eq!(transport.requests.lock().unwrap().len(), 1);
     }
 
     #[test]
+    fn heartbeats_do_not_reset_the_reconnect_budget() {
+        let mut sessions = (0..MAX_RECONNECT_ATTEMPTS)
+            .map(|_| {
+                Session::EventsError(
+                    vec![StreamEvent::Comment(HEARTBEAT_COMMENT.into())],
+                    ClientError::new(None, "dropped"),
+                )
+            })
+            .collect::<Vec<_>>();
+        sessions.push(Session::Error(ClientError::new(None, "dropped")));
+        let (client, transport) = scripted(sessions);
+        let result = subscribe(&client);
+        assert_eq!(result.unwrap_err().message, "dropped");
+        assert_eq!(
+            transport.requests.lock().unwrap().len(),
+            MAX_RECONNECT_ATTEMPTS as usize + 1
+        );
+    }
+
+    #[test]
     fn retry_exhaustion_returns_the_last_server_error() {
-        use std::sync::Arc;
-
-        use super::super::BuilderClient;
-        use super::super::api::test_support::{
-            ScriptedTransport, Session, block_on, subscribe_input,
-        };
-
         let transport = Arc::new(ScriptedTransport::new(
             (0..=MAX_RECONNECT_ATTEMPTS)
                 .map(|_| Session::Error(ClientError::new(Some(503), "unavailable"))),
@@ -464,13 +612,6 @@ mod tests {
 
     #[test]
     fn real_data_resets_the_reconnect_budget() {
-        use std::sync::Arc;
-
-        use super::super::BuilderClient;
-        use super::super::api::test_support::{
-            ScriptedTransport, Session, block_on, subscribe_input,
-        };
-
         let mut sessions = (0..MAX_RECONNECT_ATTEMPTS)
             .map(|_| Session::Error(ClientError::new(None, "dropped")))
             .collect::<Vec<_>>();
@@ -480,15 +621,10 @@ mod tests {
             )],
             ClientError::new(None, "dropped again"),
         ));
-        sessions.push(Session::Events(Vec::new()));
-        let transport = Arc::new(ScriptedTransport::new(sessions));
-        let result = block_on(reconnect_subscribe(
-            BuilderClient::new(transport.clone(), "project-1"),
-            "agent-1".into(),
-            subscribe_input(),
-            |_| {},
-        ));
-        assert!(result.is_ok());
+        sessions.push(Session::Error(ClientError::new(Some(400), "stop")));
+        let (client, transport) = scripted(sessions);
+        let result = subscribe(&client);
+        assert_eq!(result.unwrap_err().status, Some(400));
         assert_eq!(
             transport.requests.lock().unwrap().len(),
             MAX_RECONNECT_ATTEMPTS as usize + 2

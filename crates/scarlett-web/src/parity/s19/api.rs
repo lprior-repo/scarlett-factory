@@ -133,6 +133,10 @@ impl BuilderClient {
         }
     }
 
+    pub fn project_id(&self) -> &str {
+        &self.project_id
+    }
+
     pub async fn execute(&self, request: RequestSpec) -> Result<Value, ClientError> {
         self.transport.execute(self.scoped(request)?).await
     }
@@ -932,7 +936,7 @@ mod tests {
 
     #[test]
     fn live_subscription_delivers_an_event_before_the_stream_ends() {
-        use std::task::{Context, Poll, Wake, Waker};
+        use std::task::{Context, Wake, Waker};
 
         use super::test_support::{ScriptedTransport, Session, subscribe_input};
 
@@ -942,17 +946,25 @@ mod tests {
         }
 
         let transport = Arc::new(ScriptedTransport::new([Session::Pending(
-            StreamEvent::Data(serde_json::json!({"type": "text-delta", "textDelta": "visible"})),
+            StreamEvent::Data(serde_json::json!({
+                "type": "text-delta",
+                "payload": {"id": "assistant-1", "text": "visible"}
+            })),
         )]));
         let client = BuilderClient::new(transport, "project-1");
         let mut events = Vec::new();
-        let mut future = Box::pin(client.subscribe_live("agent-1", subscribe_input(), &mut events));
-        let waker = Waker::from(Arc::new(Noop));
-        let mut context = Context::from_waker(&waker);
-        assert!(future.as_mut().poll(&mut context).is_pending());
-        drop(future);
+        {
+            let mut forward = |event: StreamEvent| events.push(event);
+            let mut future =
+                Box::pin(client.subscribe_live("agent-1", subscribe_input(), &mut forward));
+            let waker = Waker::from(Arc::new(Noop));
+            let mut context = Context::from_waker(&waker);
+            assert!(future.as_mut().poll(&mut context).is_pending());
+        }
         assert_eq!(events.len(), 1);
-        assert!(matches!(&events[0], StreamEvent::Data(value) if value["textDelta"] == "visible"));
+        assert!(
+            matches!(&events[0], StreamEvent::Data(value) if value["payload"]["text"] == "visible")
+        );
     }
 
     #[test]

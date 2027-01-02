@@ -1359,8 +1359,8 @@ fn select_project<'a>(
     selected: Option<&str>,
     requested: Option<&str>,
 ) -> Option<&'a api::Project> {
-    requested
-        .or(selected)
+    selected
+        .or(requested)
         .and_then(|id| projects.iter().find(|project| project.id == id))
 }
 
@@ -1374,6 +1374,58 @@ fn project_screen_key(
         "{project_id}/{kind:?}/{}/{template_slug:?}",
         id.unwrap_or_default()
     )
+}
+
+#[component]
+fn S19ProjectScreen(
+    project: api::Project,
+    projects: Vec<api::Project>,
+    access: parity::s19::AccessContext,
+    kind: parity::s19::ScreenKind,
+    id: Option<String>,
+    template_slug: Option<String>,
+    query: std::collections::BTreeMap<String, Vec<String>>,
+    route: String,
+) -> Element {
+    let selected_project = try_consume_context::<parity::SelectedProject>();
+    let navigator = use_navigator();
+    let registration = parity::s19::registration(parity::s19::BuilderClient::new(
+        std::sync::Arc::new(parity::s19::HttpTransport),
+        project.id.clone(),
+    ));
+    let mounted_project = project.id.clone();
+    use_effect(move || {
+        if let Some(selected) = selected_project {
+            selected.choose(Some(mounted_project.clone()));
+        }
+    });
+    rsx! {
+        div { class: "builder-project-screen",
+            parity::s19::ProjectSwitcher {
+                projects,
+                project_id: project.id.clone(),
+                on_select: move |project_id: String| {
+                    if let Some(selected) = selected_project {
+                        selected.choose(Some(project_id.clone()));
+                    }
+                    navigator.replace(project_route(&route, &project_id));
+                }
+            }
+            p { class: "builder-project-switch-notice", role: "status",
+                "Switching projects closes this screen and discards unsaved changes."
+            }
+            parity::s19::ProjectScreen {
+                registration,
+                kind,
+                context: parity::s19::ScreenContext {
+                    id,
+                    template_slug,
+                    query,
+                    access,
+                },
+            }
+        }
+    }
 }
 
 fn s19_screen(
@@ -1395,14 +1447,6 @@ fn s19_screen(
         .map(parity::s19::parse_query)
         .unwrap_or_default();
     let requested = requested_project(&route);
-    use_effect(move || {
-        let route = try_consume_context::<dioxus::router::RouterContext>()
-            .map(|router| router.full_route_string())
-            .unwrap_or_default();
-        if let (Some(selected), Some(project)) = (selected_project, requested_project(&route)) {
-            selected.choose(Some(project));
-        }
-    });
     match (&*projects.read(), &*access.read()) {
         (Some(Ok(projects)), Some(Ok(access))) => {
             let Some(project) = select_project(projects, selected.as_deref(), requested.as_deref())
@@ -1418,39 +1462,19 @@ fn s19_screen(
                     }
                 } };
             };
-            let registration = parity::s19::registration(parity::s19::BuilderClient::new(
-                std::sync::Arc::new(parity::s19::HttpTransport),
-                project.id.clone(),
-            ));
             let key =
                 project_screen_key(&project.id, kind, id.as_deref(), template_slug.as_deref());
-            let switch_route = route.clone();
             rsx! {
-                div { class: "builder-project-screen",
-                    parity::s19::ProjectSwitcher {
-                        projects: projects.clone(),
-                        project_id: project.id.clone(),
-                        on_select: move |project_id: String| {
-                            if let Some(selected) = selected_project {
-                                selected.choose(Some(project_id.clone()));
-                            }
-                            navigator.replace(project_route(&switch_route, &project_id));
-                        }
-                    }
-                    p { class: "builder-project-switch-notice", role: "status",
-                        "Switching projects closes this screen and discards unsaved changes."
-                    }
-                    parity::s19::ProjectScreen {
-                        key: "{key}",
-                        registration,
-                        kind,
-                        context: parity::s19::ScreenContext {
-                            id,
-                            template_slug,
-                            query,
-                            access: access.clone(),
-                        },
-                    }
+                S19ProjectScreen {
+                    key: "{key}",
+                    project: project.clone(),
+                    projects: projects.clone(),
+                    access: access.clone(),
+                    kind,
+                    id,
+                    template_slug,
+                    query,
+                    route,
                 }
             }
         }
@@ -1658,10 +1682,12 @@ mod builder_project_tests {
     }
 
     #[test]
-    fn requested_project_wins_and_missing_selection_requires_a_choice() {
+    fn picker_selection_wins_and_missing_selection_requires_a_choice() {
         let projects = vec![factory("alpha"), factory("beta")];
         let picked = select_project(&projects, Some("alpha"), Some("beta"));
-        assert_eq!(picked.map(|project| project.id.as_str()), Some("beta"));
+        assert_eq!(picked.map(|project| project.id.as_str()), Some("alpha"));
+        let requested = select_project(&projects, None, Some("beta"));
+        assert_eq!(requested.map(|project| project.id.as_str()), Some("beta"));
         let selected = select_project(&projects, Some("alpha"), None);
         assert_eq!(selected.map(|project| project.id.as_str()), Some("alpha"));
         assert!(select_project(&projects, None, None).is_none());

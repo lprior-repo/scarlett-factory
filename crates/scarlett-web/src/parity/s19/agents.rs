@@ -247,27 +247,8 @@ fn apply_stream(chat: &mut ChatState, events: &[super::StreamEvent]) {
                     == Some("suspended");
             }
             Some("text-delta" | "text") => {
-                let text = chunk
-                    .get("textDelta")
-                    .or_else(|| chunk.get("text"))
-                    .or_else(|| chunk.get("payload"))
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                if !text.is_empty() {
-                    if let Some(last) = chat.messages.last_mut().filter(|message| {
-                        message.get("role").and_then(Value::as_str) == Some("assistant")
-                    }) {
-                        let previous = last
-                            .get("content")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned();
-                        last["content"] = Value::String(previous + text);
-                    } else {
-                        chat.messages
-                            .push(json!({"role": "assistant", "content": text}));
-                    }
-                }
+                let (id, text) = super::common::text_delta(chunk);
+                super::common::append_assistant_text(&mut chat.messages, id, text);
             }
             Some("finish" | "error") => chat.running = false,
             _ => {}
@@ -706,6 +687,8 @@ fn EditAgent(client: BuilderClient, context: ScreenContext) -> Element {
 
     let autosave_client = client.clone();
     let autosave_id = id.clone();
+    let autosave_project = client.project_id().to_owned();
+    let selected_project = try_consume_context::<crate::parity::SelectedProject>();
     use_effect(move || {
         let current = revision();
         let ready = loaded_id();
@@ -715,11 +698,14 @@ fn EditAgent(client: BuilderClient, context: ScreenContext) -> Element {
         let snapshot = form();
         let client = autosave_client.clone();
         let id = autosave_id.clone();
+        let project_id = autosave_project.clone();
         spawn(async move {
             save_state.set(SaveState::Saving);
             save_error.set(None);
             sleep_ms(AUTOSAVE_DELAY_MS).await;
-            if *revision.peek() != current {
+            if *revision.peek() != current
+                || !super::common::project_is_current(selected_project, &project_id)
+            {
                 return;
             }
             match client.update_agent(&id, snapshot.update()).await {
@@ -737,6 +723,7 @@ fn EditAgent(client: BuilderClient, context: ScreenContext) -> Element {
     let chat_client = client.clone();
     let chat_access = access.clone();
     let chat_agent = id.clone();
+    let chat_project = client.project_id().to_owned();
     let subscription = subscription_task.clone();
     use_effect(move || {
         chat_retry();
@@ -745,18 +732,26 @@ fn EditAgent(client: BuilderClient, context: ScreenContext) -> Element {
         let client = chat_client.clone();
         let access = chat_access.clone();
         let agent_id = chat_agent.clone();
+        let project_id = chat_project.clone();
         if let Some(task) = subscription.borrow_mut().take() {
             task.cancel();
         }
         let task = spawn(async move {
+            let event_project = project_id.clone();
             let input = subscribe_input(&access, &agent_id, true);
             let result = reconnect_subscribe(client, agent_id, input, move |event| {
+                if !super::common::project_is_current(selected_project, &event_project) {
+                    return;
+                }
                 if matches!(&event, super::StreamEvent::Data(_)) {
                     chat.write().subscribed = true;
                 }
                 apply_stream(&mut chat.write(), std::slice::from_ref(&event));
             })
             .await;
+            if !super::common::project_is_current(selected_project, &project_id) {
+                return;
+            }
             chat.write().subscribed = false;
             chat.write().running = false;
             chat.write().error = Some(match result {
@@ -1095,6 +1090,8 @@ fn ViewAgent(client: BuilderClient, context: ScreenContext) -> Element {
     let chat_client = client.clone();
     let chat_access = access.clone();
     let chat_agent = id.clone();
+    let chat_project = client.project_id().to_owned();
+    let selected_project = try_consume_context::<crate::parity::SelectedProject>();
     let subscription = subscription_task.clone();
     use_effect(move || {
         chat_retry();
@@ -1103,18 +1100,26 @@ fn ViewAgent(client: BuilderClient, context: ScreenContext) -> Element {
         let client = chat_client.clone();
         let access = chat_access.clone();
         let agent_id = chat_agent.clone();
+        let project_id = chat_project.clone();
         if let Some(task) = subscription.borrow_mut().take() {
             task.cancel();
         }
         let task = spawn(async move {
+            let event_project = project_id.clone();
             let input = subscribe_input(&access, &agent_id, false);
             let result = reconnect_subscribe(client, agent_id, input, move |event| {
+                if !super::common::project_is_current(selected_project, &event_project) {
+                    return;
+                }
                 if matches!(&event, super::StreamEvent::Data(_)) {
                     chat.write().subscribed = true;
                 }
                 apply_stream(&mut chat.write(), std::slice::from_ref(&event));
             })
             .await;
+            if !super::common::project_is_current(selected_project, &project_id) {
+                return;
+            }
             chat.write().subscribed = false;
             chat.write().running = false;
             chat.write().error = Some(match result {
@@ -1432,13 +1437,20 @@ mod tests {
         apply_stream(
             &mut chat,
             &[
-                StreamEvent::Data(json!({"type": "text-delta", "textDelta": "Hi"})),
-                StreamEvent::Data(json!({"type": "text-delta", "textDelta": " there"})),
+                StreamEvent::Data(json!({
+                    "type": "text-delta",
+                    "payload": {"id": "assistant-1", "text": "Hi"}
+                })),
+                StreamEvent::Data(json!({
+                    "type": "text-delta",
+                    "payload": {"id": "assistant-1", "text": " there"}
+                })),
                 StreamEvent::Data(json!({"type": "finish"})),
             ],
         );
         assert_eq!(chat.messages.len(), 2);
         assert_eq!(message_text(&chat.messages[1]), "Hi there");
+        assert_eq!(chat.messages[1]["id"], "assistant-1");
         assert!(!chat.running);
     }
 
@@ -1457,21 +1469,30 @@ mod tests {
                         "type": "thread-history",
                         "payload": {"messages": [{"role": "user", "content": "hello"}]}
                     })),
-                    StreamEvent::Data(json!({"type": "text-delta", "textDelta": "Hi"})),
+                    StreamEvent::Data(json!({
+                        "type": "text-delta",
+                        "payload": {"id": "assistant-1", "text": "Hi"}
+                    })),
                 ],
                 ClientError::new(None, "dropped"),
             ),
-            Session::Events(vec![
-                StreamEvent::Data(json!({
-                    "type": "thread-history",
-                    "payload": {"messages": [
-                        {"role": "user", "content": "hello"},
-                        {"role": "assistant", "content": "Hi there"}
-                    ]}
-                })),
-                StreamEvent::Data(json!({"type": "text-delta", "textDelta": "!"})),
-                StreamEvent::Data(json!({"type": "finish"})),
-            ]),
+            Session::EventsError(
+                vec![
+                    StreamEvent::Data(json!({
+                        "type": "thread-history",
+                        "payload": {"messages": [
+                            {"role": "user", "content": "hello"},
+                            {"role": "assistant", "content": "Hi there", "id": "assistant-1"}
+                        ]}
+                    })),
+                    StreamEvent::Data(json!({
+                        "type": "text-delta",
+                        "payload": {"id": "assistant-1", "text": "!"}
+                    })),
+                    StreamEvent::Data(json!({"type": "finish"})),
+                ],
+                ClientError::new(Some(400), "stop"),
+            ),
         ]));
         let mut chat = ChatState::default();
         let result = block_on(reconnect_subscribe(
@@ -1480,7 +1501,7 @@ mod tests {
             subscribe_input(),
             |event| apply_stream(&mut chat, std::slice::from_ref(&event)),
         ));
-        assert!(result.is_ok());
+        assert_eq!(result.unwrap_err().status, Some(400));
         assert_eq!(chat.messages.len(), 2);
         assert_eq!(message_text(&chat.messages[1]), "Hi there!");
         assert!(!chat.running);
@@ -1488,7 +1509,7 @@ mod tests {
     }
 
     #[test]
-    fn history_marks_an_active_run_and_status_finishes_it() {
+    fn history_marks_an_active_run_and_terminal_status_finishes_it() {
         let mut chat = ChatState::default();
         chat.subscribed = true;
         apply_stream(
@@ -1503,9 +1524,19 @@ mod tests {
             &mut chat,
             &[StreamEvent::Data(json!({
                 "type": "thread-run-status",
-                "payload": {"status": "finished"}
+                "payload": {"status": "suspended"}
             }))],
         );
-        assert!(!chat.running);
+        assert!(chat.running);
+        for status in ["success", "failed", "aborted", "interrupted"] {
+            apply_stream(
+                &mut chat,
+                &[StreamEvent::Data(json!({
+                    "type": "thread-run-status",
+                    "payload": {"status": status}
+                }))],
+            );
+            assert!(!chat.running, "{status} must stop the run indicator");
+        }
     }
 }

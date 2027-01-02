@@ -151,7 +151,7 @@ fn folder(id: &str, name: &str, children: Vec<SkillFile>) -> SkillFile {
         name: name.into(),
         r#type: "folder".into(),
         content: None,
-        children: Some(children),
+        children: (!children.is_empty()).then_some(children),
     }
 }
 
@@ -290,25 +290,8 @@ fn apply_skill_stream(chat: &mut ChatState, events: &[super::StreamEvent]) {
                     == Some("suspended");
             }
             Some("text-delta" | "text") => {
-                let text = chunk
-                    .get("textDelta")
-                    .or_else(|| chunk.get("text"))
-                    .or_else(|| chunk.get("payload"))
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                if !text.is_empty() {
-                    if let Some(last) = chat
-                        .messages
-                        .last_mut()
-                        .filter(|message| message_role(message) == "assistant")
-                    {
-                        let previous = message_text(last);
-                        last["content"] = Value::String(previous + text);
-                    } else {
-                        chat.messages
-                            .push(json!({"role": "assistant", "content": text}));
-                    }
-                }
+                let (id, text) = super::common::text_delta(chunk);
+                super::common::append_assistant_text(&mut chat.messages, id, text);
             }
             Some("finish" | "error") => chat.running = false,
             _ => {}
@@ -364,12 +347,14 @@ fn EnabledRegistryButton(
 }
 
 fn copy_body(source: &StoredSkill, id: String, name: String) -> Value {
-    let origin = json!({
+    let mut origin = json!({
         "type": "library-copy",
         "sourceSkillId": source.id,
         "sourceSkillName": source.name,
-        "sourceAuthorId": source.author_id,
     });
+    if let Some(author_id) = source.author_id.as_deref().filter(|id| !id.is_empty()) {
+        origin["sourceAuthorId"] = Value::String(author_id.to_owned());
+    }
     let metadata = source
         .metadata
         .as_ref()
@@ -807,6 +792,8 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
 
     let autosave_client = client.clone();
     let autosave_id = id.clone();
+    let autosave_project = client.project_id().to_owned();
+    let selected_project = try_consume_context::<crate::parity::SelectedProject>();
     use_effect(move || {
         let current = revision();
         let ready = loaded_id();
@@ -816,11 +803,14 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
         let snapshot = form();
         let client = autosave_client.clone();
         let id = autosave_id.clone();
+        let project_id = autosave_project.clone();
         spawn(async move {
             save_state.set(SaveState::Saving);
             save_error.set(None);
             sleep_ms(AUTOSAVE_DELAY_MS).await;
-            if *revision.peek() != current {
+            if *revision.peek() != current
+                || !super::common::project_is_current(selected_project, &project_id)
+            {
                 return;
             }
             match client.update_skill(&id, snapshot.update()).await {
@@ -854,6 +844,7 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
     let chat_client = client.clone();
     let chat_access = access.clone();
     let chat_id = id.clone();
+    let chat_project = client.project_id().to_owned();
     let subscription = subscription_task.clone();
     use_effect(move || {
         chat_retry();
@@ -862,15 +853,20 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
         let client = chat_client.clone();
         let access = chat_access.clone();
         let id = chat_id.clone();
+        let project_id = chat_project.clone();
         if let Some(task) = subscription.borrow_mut().take() {
             task.cancel();
         }
         let task = spawn(async move {
+            let event_project = project_id.clone();
             let result = reconnect_subscribe(
                 client,
                 "builder-agent".into(),
                 skill_subscribe_input(&access, &id),
                 move |event| {
+                    if !super::common::project_is_current(selected_project, &event_project) {
+                        return;
+                    }
                     if matches!(&event, super::StreamEvent::Data(_)) {
                         chat.write().subscribed = true;
                     }
@@ -878,6 +874,9 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
                 },
             )
             .await;
+            if !super::common::project_is_current(selected_project, &project_id) {
+                return;
+            }
             chat.write().subscribed = false;
             chat.write().running = false;
             chat.write().error = Some(match result {
@@ -1420,6 +1419,45 @@ mod tests {
     }
 
     #[test]
+    fn file_json_omits_empty_content_and_children() {
+        let body =
+            serde_json::to_value(file("skill-md", "SKILL.md", Some("hello".into()))).unwrap();
+        assert_eq!(body["id"], "skill-md");
+        assert_eq!(body["name"], "SKILL.md");
+        assert_eq!(body["type"], "file");
+        assert_eq!(body["content"], "hello");
+        assert!(body.get("children").is_none());
+    }
+
+    #[test]
+    fn folder_json_omits_empty_content_and_keeps_children() {
+        let body = serde_json::to_value(folder(
+            "root",
+            "helper",
+            vec![file("skill-md", "SKILL.md", Some("hello".into()))],
+        ))
+        .unwrap();
+        assert_eq!(body["type"], "folder");
+        assert!(body.get("content").is_none());
+        assert_eq!(body["children"][0]["name"], "SKILL.md");
+    }
+
+    #[test]
+    fn empty_folder_json_omits_children() {
+        let body = serde_json::to_value(folder("root", "helper", vec![])).unwrap();
+        assert_eq!(body["type"], "folder");
+        assert!(body.get("children").is_none());
+        assert!(body.get("content").is_none());
+    }
+
+    #[test]
+    fn empty_file_content_stays_an_empty_string() {
+        let body =
+            serde_json::to_value(file("license-md", "LICENSE.md", Some(String::new()))).unwrap();
+        assert_eq!(body["content"], "");
+    }
+
+    #[test]
     fn autosave_payload_contains_form_and_file_tree() {
         let form = SkillForm {
             name: "My Helper".into(),
@@ -1511,6 +1549,12 @@ mod tests {
         assert_eq!(body["metadata"]["origin"]["type"], "library-copy");
         assert_eq!(body["metadata"]["origin"]["sourceSkillId"], "source-id");
         assert_eq!(body["metadata"]["origin"]["sourceAuthorId"], "author-id");
+        let anonymous = StoredSkill {
+            author_id: None,
+            ..source.clone()
+        };
+        let body = copy_body(&anonymous, "other-id".into(), "Other".into());
+        assert!(body["metadata"]["origin"].get("sourceAuthorId").is_none());
     }
 
     #[test]
@@ -1546,14 +1590,21 @@ mod tests {
         apply_skill_stream(
             &mut chat,
             &[super::super::StreamEvent::Data(
-                json!({"type": "text-delta", "textDelta": "Hi"}),
+                json!({"type": "text-delta", "payload": {"id": "assistant-1", "text": "Hi"}}),
+            )],
+        );
+        apply_skill_stream(
+            &mut chat,
+            &[super::super::StreamEvent::Data(
+                json!({"type": "text-delta", "payload": {"id": "assistant-1", "text": " there"}}),
             )],
         );
         apply_skill_stream(
             &mut chat,
             &[super::super::StreamEvent::Data(json!({"type": "finish"}))],
         );
-        assert_eq!(chat.messages.last().unwrap()["content"], "Hi");
+        assert_eq!(chat.messages.last().unwrap()["content"], "Hi there");
+        assert_eq!(chat.messages.last().unwrap()["id"], "assistant-1");
         assert!(!chat.running);
     }
 }
