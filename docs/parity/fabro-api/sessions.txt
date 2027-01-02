@@ -1,7 +1,7 @@
-fabro-api:GET /api/v1/runs/{id}/sessions | pending | sessions | docs/public/api-reference/fabro-api.yaml:811 | listRunSessions | - | -
-fabro-api:GET /api/v1/sessions/{id} | pending | sessions | docs/public/api-reference/fabro-api.yaml:877 | getSession | - | -
-fabro-api:GET /api/v1/sessions/{id}/attach | pending | sessions | docs/public/api-reference/fabro-api.yaml:949 | attachSessionEvents | - | -
-fabro-api:GET /api/v1/sessions/{id}/events | pending | sessions | docs/public/api-reference/fabro-api.yaml:904 | listSessionEvents | - | -
-fabro-api:POST /api/v1/runs/{id}/sessions | pending | sessions | docs/public/api-reference/fabro-api.yaml:842 | createRunSession | - | -
-fabro-api:POST /api/v1/sessions/{id}/turns | pending | sessions | docs/public/api-reference/fabro-api.yaml:988 | submitSessionTurn | - | -
-fabro-api:POST /api/v1/sessions/{id}/turns/{turnId}/interrupt | pending | sessions | docs/public/api-reference/fabro-api.yaml:1059 | interruptSessionTurn | - | -
+fabro-api:GET /api/v1/runs/{id}/sessions | pending | sessions | docs/public/api-reference/fabro-api.yaml:811 | FB10 listRunSessions | - | -
+fabro-api:GET /api/v1/sessions/{id} | pending | sessions | docs/public/api-reference/fabro-api.yaml:877 | FB10 getSession | - | -
+fabro-api:GET /api/v1/sessions/{id}/attach | pending | sessions | docs/public/api-reference/fabro-api.yaml:949 | FB10 attachSessionEvents | - | -
+fabro-api:GET /api/v1/sessions/{id}/events | pending | sessions | docs/public/api-reference/fabro-api.yaml:904 | FB10 listSessionEvents | - | -
+fabro-api:POST /api/v1/runs/{id}/sessions | pending | sessions | docs/public/api-reference/fabro-api.yaml:842 | FB10 createRunSession | - | -
+fabro-api:POST /api/v1/sessions/{id}/turns | pending | sessions | docs/public/api-reference/fabro-api.yaml:988 | FB10 submitSessionTurn | - | -
+fabro-api:POST /api/v1/sessions/{id}/turns/{turnId}/interrupt | pending | sessions | docs/public/api-reference/fabro-api.yaml:1059 | FB10 interruptSessionTurn | - | -
