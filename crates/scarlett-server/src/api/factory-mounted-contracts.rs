@@ -124,6 +124,8 @@ async fn raw_project(
         .header(header::ORIGIN, format!("http://{host}"));
     if let Some(project) = project {
         builder = builder.header(super::observability_scope::PROJECT_HEADER, project);
+    } else if path.starts_with("/api/vector/") {
+        builder = builder.header("x-scarlett-project", "a1000000-0000-4000-8000-000000000001");
     }
     let body = match body {
         Some(value) => {
@@ -198,6 +200,8 @@ mod browserreads;
 mod browserstream;
 #[path = "factory-mounted-contracts/controllergoals.rs"]
 mod controllergoals;
+#[path = "factory-mounted-contracts/controllergrants.rs"]
+mod controllergrants;
 #[path = "factory-mounted-contracts/controllernotifications.rs"]
 mod controllernotifications;
 #[path = "factory-mounted-contracts/controllerresources.rs"]

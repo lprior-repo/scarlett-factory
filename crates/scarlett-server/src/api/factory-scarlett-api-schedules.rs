@@ -15,6 +15,8 @@ use sqlx::{PgConnection, PgPool};
 use scarlett_runtime::pg::collection::{CollectionSchema, ensure_collection};
 #[cfg(test)]
 use scarlett_runtime::pg::scarlett_schemas::{SCARLETT_SCHEDULE_TRIGGERS, SCARLETT_SCHEDULES};
+#[path = "factory-scarlett-api-schedules-ma18.rs"]
+pub(crate) mod ma18;
 #[path = "factory-scarlett-api-schedule-actions.rs"]
 mod schedule_actions;
 #[path = "factory-scarlett-api-schedules-agent.rs"]
@@ -35,6 +37,16 @@ use super::factory_request_auth::{RequestAuth, resolve_request_auth};
 use super::factory_scarlett_api_background_tasks::{BackgroundTaskReads, get_task, list_tasks};
 use super::{ProjectReads, add_cors, local_mutation_request, native_json};
 pub(crate) use schedule_worker::{SCHEDULE_DRAIN_BUDGET, ScheduleWake, run as run_schedules};
+
+/// Production dispatch loop for project-scoped (MA18) schedules. Scoped rows are
+/// invisible to the legacy worker, so this is their only firing path.
+pub(crate) async fn run_schedules_ma18(
+    projects: super::ProjectReads,
+    shutdown: tokio::sync::watch::Receiver<bool>,
+    wake: std::sync::Arc<tokio::sync::Notify>,
+) -> u64 {
+    ma18::run_due(projects, shutdown, wake).await
+}
 #[cfg(test)]
 #[path = "factory-scarlett-api-schedules-tests.rs"]
 mod tests;
@@ -49,6 +61,16 @@ pub(super) async fn handle(
     let query = request.uri().query().unwrap_or_default().to_owned();
     let method = request.method().clone();
     let headers = request.headers().clone();
+    if request
+        .extensions()
+        .get::<super::parity::ProjectScope>()
+        .is_some()
+    {
+        return ma18::handle(projects.clone(), request).await;
+    }
+    if path == "/api/background-tasks/stream" {
+        return super::factory_scarlett_api_background_tasks::handle(request).await;
+    }
     if !local_mutation_request(&request) {
         return native_json(
             StatusCode::UNAUTHORIZED,
@@ -542,6 +564,7 @@ async fn create_schedule(
     request: axum::extract::Request,
     caller: Option<&RequestAuth>,
 ) -> Response {
+    let scope = super::parity::mastra::stored_scope::StoredScope::of(request.extensions()).cloned();
     let (body, headers) = match request_json_body(request).await {
         Ok(value) => value,
         Err(response) => return response,
@@ -585,7 +608,7 @@ async fn create_schedule(
             &headers,
         );
     };
-    schedule_agent::create(pool, body, agent_id, caller, &headers).await
+    schedule_agent::create(pool, scope.as_ref(), body, agent_id, caller, &headers).await
 }
 
 fn schedule_id_from_path<'a>(path: &'a str, suffix: &str) -> Option<&'a str> {

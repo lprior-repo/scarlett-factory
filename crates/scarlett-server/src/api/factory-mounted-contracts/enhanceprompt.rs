@@ -97,7 +97,8 @@ async fn instructions_enhance_generates_structured_content_without_crossing_agen
         let captured = requests
             .lock()
             .map_err(|_| "provider request lock poisoned")?;
-        assert_eq!(captured.len(), 2);
+        assert_eq!(captured.len(), 3);
+        assert_eq!(captured[2]["model"], "gpt-4o-mini");
         for (request, model, instructions, comment, other_instructions, other_comment) in [
             (
                 &captured[0],
@@ -173,5 +174,31 @@ async fn instructions_enhance_generates_structured_content_without_crossing_agen
             })
         );
     }
+
+    let (status, body) = send(
+        &router,
+        Method::POST,
+        "/api/stored/agents",
+        Some(json!({
+            "id":"enhance-fallback","name":"Fallback","instructions":"Help",
+            "model":{"provider":"openai","name":"gpt-4.1"},
+            "modelList":[
+                {"id":"off","provider":"openai","modelId":"gpt-4.1","enabled":false,"maxRetries":0},
+                {"id":"unconnected","provider":"anthropic","modelId":"claude-3-5-haiku","enabled":true,"maxRetries":0},
+                {"id":"connected","provider":"openai","modelId":"gpt-4o-mini","enabled":true,"maxRetries":0}
+            ]
+        })),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = send(
+        &router,
+        Method::POST,
+        "/api/agents/enhance-fallback/instructions/enhance",
+        Some(json!({"instructions":"Help","comment":"Shorter"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["new_prompt"], "Enhanced for this request: Help");
     Ok(())
 }

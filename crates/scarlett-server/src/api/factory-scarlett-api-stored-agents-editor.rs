@@ -1,4 +1,5 @@
-use super::{build_export, native_json, response};
+use super::{export::build_export, native_json, response};
+use crate::units::parity::mastra::stored_scope::StoredScope;
 use axum::{
     http::{HeaderMap, StatusCode},
     response::Response,
@@ -104,6 +105,7 @@ impl StoredAgentEditor {
     pub(super) async fn change_request(
         &self,
         pool: &PgPool,
+        scope: &StoredScope,
         id: &str,
         body: &Map<String, Value>,
         headers: &HeaderMap,
@@ -112,7 +114,7 @@ impl StoredAgentEditor {
         let head = format!("scarlett/{}", safe_ref(id));
         let mut payload = json!({"title":title,"headRef":head,"files":[]});
         if body.get("inspectOnly").and_then(Value::as_bool) != Some(true) {
-            let export = match build_export(pool, id, body, headers).await {
+            let export = match build_export(pool, scope, id, body, headers).await {
                 Ok(export) => export,
                 Err(error) => return error,
             };

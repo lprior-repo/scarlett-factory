@@ -18,6 +18,8 @@ use scarlett_runtime::adapters::{
     skill_overrides_write as factory_skill_overrides_write,
     source_control_settings_write as factory_source_control_settings_write,
 };
+#[path = "fabro/definitions.rs"]
+pub mod fabro_definitions;
 #[cfg(test)]
 #[path = "factory-mounted-contracts.rs"]
 mod factory_mounted_contracts;
@@ -374,7 +376,7 @@ mod observability_traces;
 #[path = "factory-observability-traces-ma09-tests.rs"]
 mod observability_traces_ma09_tests;
 pub(crate) use factory_scarlett_api_schedules::{
-    SCHEDULE_DRAIN_BUDGET, ScheduleWake, run_schedules,
+    SCHEDULE_DRAIN_BUDGET, ScheduleWake, run_schedules, run_schedules_ma18,
 };
 
 pub(crate) async fn run_workflow_recovery(
@@ -698,6 +700,9 @@ pub(crate) fn test_app(storage: ProjectReads) -> axum::Router {
         Original::Disabled,
         runtime,
     )
+    .layer(axum::Extension(
+        parity::mastra::stored_scope::test_support::scope(),
+    ))
 }
 pub(crate) fn native_request_gate(request: &Request) -> Option<Response> {
     factory_request_gate::response(request)

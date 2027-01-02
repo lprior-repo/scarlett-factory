@@ -14,6 +14,7 @@ pub(crate) fn App() -> Element {
     let install_css = crate::parity::s2::ui::INSTALL_CSS;
     rsx! {
         document::Stylesheet { href: asset!("/assets/factory.css") }
+        document::Stylesheet { href: asset!("/assets/insights.css") }
         document::Stylesheet { href: asset!("/assets/view.css") }
         document::Stylesheet { href: asset!("/assets/ui.css") }
         document::Style { "{install_css}" }

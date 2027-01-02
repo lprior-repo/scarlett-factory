@@ -217,7 +217,14 @@ pub(crate) static NAV: &[NavEntry] = &[
         "Schedules",
         Some(Icon::Calendar),
         |project_id| Route::Schedules { project_id },
-        |route| matches!(route, Route::Schedules { .. }),
+        |route| matches!(route, Route::Schedules { .. } | Route::ScheduleDetail { .. } | Route::WorkflowSchedules { .. }),
+    ),
+    entry(
+        Group::Run,
+        "Automations",
+        Some(Icon::Workflow),
+        |project_id| Route::Automations { project_id },
+        |route| matches!(route, Route::Automations { .. } | Route::AutomationNew { .. } | Route::AutomationEdit { .. } | Route::AutomationDetail { .. }),
     ),
     entry(
         Group::Evaluate,
@@ -247,6 +254,38 @@ pub(crate) static NAV: &[NavEntry] = &[
         |project_id| Route::Metrics { project_id },
         |route| matches!(route, Route::Metrics { .. } | Route::Overview { .. }),
     ),
+    palette(
+        entry(
+            Group::Observe,
+            "Insights",
+            Some(Icon::Operations),
+            |project_id| Route::Insights {
+                project_id,
+                sql: None,
+                name: None,
+                query: None,
+            },
+            |route| matches!(route, Route::Insights { .. } | Route::InsightsNew { .. }),
+        ),
+        "Go to Insights",
+        |project_id| Route::Insights {
+            project_id,
+            sql: None,
+            name: None,
+            query: None,
+        },
+    ),
+    palette(
+        entry(
+            Group::Observe,
+            "Metrics",
+            Some(Icon::Operations),
+            |project_id| Route::ObserveMetrics { project_id, query: String::new() },
+            |route| matches!(route, Route::ObserveMetrics { .. }),
+        ),
+        "Go to Metrics",
+        |project_id| Route::ObserveMetrics { project_id, query: String::new() },
+    ),
     entry(
         Group::Observe,
         "Fleet",
@@ -270,7 +309,12 @@ pub(crate) static NAV: &[NavEntry] = &[
                 project_id,
                 section: "preferences".into(),
             },
-            |route| matches!(route, Route::Settings { .. }),
+            |route| matches!(
+                route,
+                Route::Settings { .. }
+                    | Route::PlatformSettings { .. }
+                    | Route::PlatformSettingsSection { .. }
+            ),
         ),
         "Go to Settings",
         |project_id| Route::SettingsIndex { project_id },

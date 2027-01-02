@@ -25,13 +25,12 @@ async fn retired_endpoints_are_not_mounted() -> TestResult {
         (Method::POST, "/__restart-active-workflow-runs"),
         (
             Method::POST,
-            "/api/agent-builder/example/observe-stream-legacy",
+            "/api/agents/example/approve-network-tool-call",
         ),
-        (Method::POST, "/api/agent-builder/example/resume-async"),
-        (Method::POST, "/api/agent-builder/example/resume-no-wait"),
-        (Method::POST, "/api/agent-builder/example/resume-stream"),
-        (Method::POST, "/api/agent-builder/example/start-async"),
-        (Method::POST, "/api/agent-builder/example/stream-legacy"),
+        (
+            Method::POST,
+            "/api/agents/example/decline-network-tool-call",
+        ),
         (Method::POST, "/api/agents/example/generate-legacy"),
         (Method::POST, "/api/agents/example/generate/vnext"),
         (Method::POST, "/api/agents/example/listen"),
