@@ -57,6 +57,31 @@ async fn pinned_base(
         .map_err(materialize_error)
 }
 
+pub(crate) async fn pinned_for_run(
+    pool: &PgPool,
+    run_id: Uuid,
+) -> Result<Option<(Scope, PinnedProvenance)>, Error> {
+    let Some((org, project)) = run_changes::scope_for(pool, run_id).await? else {
+        return Ok(None);
+    };
+    let Some(pin) = pinned_base(pool, &org, &project, run_id).await? else {
+        return Ok(None);
+    };
+    let scope = Scope::new(&org, &project).map_err(|error| Error::Protocol(error.to_string()))?;
+    Ok(Some((scope, pin)))
+}
+
+pub(crate) async fn record_pinned_failure(
+    pool: &PgPool,
+    run_id: Uuid,
+    pin: &PinnedProvenance,
+    reason: &str,
+) -> Result<(), Error> {
+    let unavailable = pinned_unavailable(pin, reason);
+    run_changes::record_base(pool, run_id, &unavailable).await?;
+    Ok(())
+}
+
 fn pinned_unavailable(pin: &PinnedProvenance, reason: &str) -> BaseCapture {
     let prefix = format!(
         "Pinned base commit {} could not be verified: ",

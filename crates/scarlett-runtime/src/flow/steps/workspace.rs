@@ -10,7 +10,9 @@ use scarlett_flow::graph::{Graph, ScopeId};
 use sqlx::{Error, PgPool};
 use uuid::Uuid;
 
+use crate::api_runs::Scope as RunScope;
 use crate::api_runs::capture;
+use crate::api_runs::git_materializer::{self, PinnedProvenance};
 use crate::flow::owner::ENGINE_VERSION;
 use crate::flow::store::{
     machines,
@@ -19,6 +21,13 @@ use crate::flow::store::{
 
 const TTL_MS: i64 = 30_000;
 const MARKER: &str = "scarlett-workspace";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CheckoutOutcome {
+    Accepted,
+    Rejected,
+    Yield,
+}
 
 #[derive(Clone, Copy, Default)]
 pub struct Capabilities {
@@ -150,11 +159,24 @@ impl Workspaces {
         if claim.state == "releasing" {
             return self.handle_releasing(&claim, &path).await;
         }
-        let Some((path, result)) = self.await_creation(guard, &claim, path).await? else {
+        let pinned = capture::pinned_for_run(&self.pool, claim.run_id).await?;
+        let Some((path, result)) = self
+            .await_creation(guard, &claim, path, pinned.is_some())
+            .await?
+        else {
             return Ok(false);
         };
         if result.is_err() {
             return self.yield_claim(&claim).await;
+        }
+        if let Some((scope, pin)) = pinned {
+            match self.await_checkout(&claim, &path, scope, pin).await? {
+                CheckoutOutcome::Accepted => {}
+                CheckoutOutcome::Rejected => {
+                    return self.reject_pinned_checkout(&claim, &path).await;
+                }
+                CheckoutOutcome::Yield => return Ok(false),
+            }
         }
         if capture::capture_base(&self.pool, claim.run_id, &path).await?
             == capture::BaseCaptureOutcome::PinnedCheckoutRejected
@@ -202,15 +224,57 @@ impl Workspaces {
         workspaces::complete(&self.pool, claim, None).await
     }
 
+    async fn await_checkout(
+        &self,
+        claim: &ScopeClaim,
+        path: &Path,
+        scope: RunScope,
+        pin: PinnedProvenance,
+    ) -> Result<CheckoutOutcome, Error> {
+        assert!(path.is_absolute());
+        assert!(!claim.machine.is_empty());
+        let pool = self.pool.clone();
+        let path = path.to_owned();
+        let task_pin = pin.clone();
+        let mut checkout = tokio::spawn(async move {
+            git_materializer::checkout_pinned(&pool, &scope, &task_pin, &path).await
+        });
+        let mut renewed = true;
+        let result = loop {
+            tokio::select! {
+                done = &mut checkout => break done.map_err(|_| Error::Protocol("pinned checkout interrupted".into()))?,
+                _ = tokio::time::sleep(Duration::from_secs(10)) => {
+                    if machines::heartbeat(&self.pool, &self.machine).await? || !workspaces::renew(&self.pool, claim, TTL_MS).await? {
+                        renewed = false;
+                        break checkout.await.map_err(|_| Error::Protocol("pinned checkout interrupted".into()))?;
+                    }
+                }
+            }
+        };
+        if !renewed {
+            remove(path)?;
+            return Ok(CheckoutOutcome::Yield);
+        }
+        match result {
+            Ok(()) => Ok(CheckoutOutcome::Accepted),
+            Err(error) => {
+                capture::record_pinned_failure(&self.pool, claim.run_id, &pin, &error.to_string())
+                    .await?;
+                Ok(CheckoutOutcome::Rejected)
+            }
+        }
+    }
+
     async fn await_creation(
         &self,
         guard: File,
         claim: &ScopeClaim,
         path: PathBuf,
+        empty: bool,
     ) -> Result<Option<(PathBuf, io::Result<()>)>, Error> {
         assert!(path.is_absolute());
         assert!(!claim.machine.is_empty());
-        let source = self.source.clone();
+        let source = if empty { None } else { self.source.clone() };
         let mut creation = tokio::task::spawn_blocking(move || {
             let result = create(&path, source.as_deref());
             (guard, path, result)
