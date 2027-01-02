@@ -1,9 +1,10 @@
+mod bodies;
 mod cases;
+mod contracts;
 #[allow(dead_code)]
 mod e2e_support;
-mod contracts;
-mod isolation;
 mod fabro;
+mod isolation;
 mod journeys;
 mod safety;
 mod schedules;
@@ -140,8 +141,33 @@ pub fn fill(path: &str, value: &str) -> String {
         .join("/")
 }
 
-fn write_body(method: &str) -> Option<Value> {
-    matches!(method, "POST" | "PUT" | "PATCH").then(|| json!({}))
+fn write_body(method: &str, template: &str) -> Option<Value> {
+    bodies::body(method, &normalize(template))
+        .or_else(|| matches!(method, "POST" | "PUT" | "PATCH").then(|| json!({})))
+}
+
+pub fn still_empty() -> Vec<String> {
+    cases::CASES
+        .iter()
+        .filter(|(method, path, kind)| {
+            matches!(method, &"POST" | &"PUT" | &"PATCH")
+                && matches!(kind, Kind::Write | Kind::Stream)
+                && bodies::body(method, &normalize(path)).is_none()
+        })
+        .map(|(method, path, _)| format!("{method} {path}"))
+        .collect()
+}
+
+#[test]
+fn list_writes_that_still_send_an_empty_body() {
+    let rest = still_empty();
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let _ = std::fs::write(dir.join("writes-sending-empty-body.txt"), rest.join("\n"));
+    println!(
+        "{} write operations still send {{}}:\n{}",
+        rest.len(),
+        rest.join("\n")
+    );
 }
 
 async fn attempt(
@@ -150,8 +176,9 @@ async fn attempt(
     method: &str,
     path: &str,
     kind: Kind,
+    template: &str,
 ) -> anyhow::Result<Option<Call>> {
-    let body = write_body(method);
+    let body = write_body(method, template);
     let call = stack.call(caller, method, path, body.as_ref());
     if kind == Kind::Stream {
         return Ok(tokio::time::timeout(STREAM_WINDOW, call)
@@ -177,7 +204,7 @@ async fn every_operation_answers_signed_in_and_signed_out() -> anyhow::Result<()
     for (method, template, kind) in cases::CASES {
         let label = format!("{method} {template}");
         let path = fill(template, &Uuid::new_v4().to_string());
-        let Some(call) = attempt(&stack, &signed_in, method, &path, *kind).await? else {
+        let Some(call) = attempt(&stack, &signed_in, method, &path, *kind, template).await? else {
             continue;
         };
         match (kind, call.status) {
@@ -198,7 +225,7 @@ async fn every_operation_answers_signed_in_and_signed_out() -> anyhow::Result<()
         }
         if matches!(kind, Kind::Read | Kind::Write | Kind::Stream) {
             if let Some(anonymous) =
-                attempt(&stack, &Caller::Anonymous, method, &path, *kind).await?
+                attempt(&stack, &Caller::Anonymous, method, &path, *kind, template).await?
                 && !matches!(anonymous.status, 401 | 403)
             {
                 open_anonymous.push(format!("{label} -> {}", anonymous.status));
