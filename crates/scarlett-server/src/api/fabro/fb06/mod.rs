@@ -12,6 +12,7 @@ mod attach;
 mod events;
 mod logs;
 mod stages;
+mod state;
 
 mod operations;
 pub(crate) use operations::OPERATIONS;
@@ -80,10 +81,7 @@ fn context(request: &Request) -> Result<Context, ApiError> {
 async fn route(request: Request, path: &str, context: Context) -> Response {
     let segments = path.split('/').collect::<Vec<_>>();
     let result = match segments.as_slice() {
-        ["", "api", "v1", "runs", _id, "state"] => Err(ApiError::new(
-            StatusCode::NOT_IMPLEMENTED,
-            "getRunState requires durable Fabro admission metadata",
-        )),
+        ["", "api", "v1", "runs", id, "state"] => state::get(&request, &context, id).await,
         ["", "api", "v1", "runs", id, "logs"] => logs::run(&request, &context, id).await,
         ["", "api", "v1", "runs", id, "events"] => events::list(&request, &context, id).await,
         ["", "api", "v1", "runs", id, "attach"] => events::attach(&request, &context, id).await,

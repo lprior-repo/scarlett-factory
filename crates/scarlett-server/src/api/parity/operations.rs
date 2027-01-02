@@ -617,7 +617,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/api/v1/runs/{id}/state",
         slice: "FB06",
-        state: State::Typed501,
+        state: State::ExplicitDispatch,
         public: false,
         body_limit: 4718592,
     },

@@ -90,7 +90,7 @@ pub(super) async fn command(
         "next_offset": end,
         "total_bytes": bytes.len(),
         "bytes_base64": base64::engine::general_purpose::STANDARD.encode(&bytes[start..end]),
-        "eof": inline.is_some() || cas_ref.is_some() || stage.outcome.is_some(),
+        "eof": inline.is_some() || !cas_ref.is_null() || stage.outcome.is_some(),
         "cas_ref": cas_ref,
         "live_streaming": cas_ref.is_null() && stage.outcome.is_none(),
     })))

@@ -64,6 +64,7 @@ struct StageEvents {
 
 pub struct Loaded {
     pub graph_source: String,
+    pub graph_digest: String,
     pub graph: scarlett_flow::graph::Graph,
     pub projection: Projection,
 }
@@ -185,6 +186,7 @@ pub async fn load(
     tx.commit().await?;
     Ok(Some(Loaded {
         graph_source,
+        graph_digest: crate::api_runs::blobs::BlobHash::of(&compiled).to_string(),
         graph,
         projection,
     }))

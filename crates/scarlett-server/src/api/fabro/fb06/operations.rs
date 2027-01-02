@@ -12,7 +12,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/api/v1/runs/{id}/state",
         slice: "FB06",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::ExplicitDispatch,
         public: false,
         body_limit: 4718592,
     },
