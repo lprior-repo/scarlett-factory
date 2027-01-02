@@ -129,7 +129,7 @@ impl Builder {
         Ok(Config {
             database_url: self
                 .database_url
-                .ok_or_else(|| usage("--database-url or DATABASE_URL is required"))?,
+                .ok_or_else(|| usage("--database-url is required"))?,
             server_bin,
             sync_dir: self
                 .sync_dir

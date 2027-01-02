@@ -84,6 +84,7 @@ fn merge_working_memory(existing: Option<&Value>, patch: &Value) -> Value {
 
 pub(super) async fn working_memory(
     pool: &PgPool,
+    memory_scope: &MemoryScope,
     thread_id: Option<&str>,
     agent_id: Option<&str>,
     query: &[QueryPair],
@@ -113,7 +114,7 @@ pub(super) async fn working_memory(
         .and_then(|config| config.get("enabled"))
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let scope = working_memory_config
+    let memory_scope_name = working_memory_config
         .and_then(|config| config.get("scope"))
         .and_then(Value::as_str)
         .unwrap_or("resource");
@@ -125,7 +126,7 @@ pub(super) async fn working_memory(
         if resource_id.is_none_or(str::is_empty) {
             return invalid_query_field(headers, "resourceId");
         }
-        if scope == "thread" {
+        if memory_scope_name == "thread" {
             return native_json(
                 StatusCode::BAD_REQUEST,
                 json!({"error":"threadId is required for thread-scoped working memory"}),
@@ -133,14 +134,14 @@ pub(super) async fn working_memory(
             );
         }
     }
-    if !matches!(scope, "thread" | "resource") {
+    if !matches!(memory_scope_name, "thread" | "resource") {
         return invalid_query_field(headers, "memoryConfig");
     }
-    let resource_scope = scope == "resource";
+    let resource_scope = memory_scope_name == "resource";
     let state = sqlx::query_as::<_, (Option<String>, Option<String>)>(
         r#"SELECT t."resourceId", CASE WHEN NOT $3 THEN NULL WHEN $4 THEN r."workingMemory" ELSE t.metadata->>'workingMemory' END
-        FROM (SELECT 1) AS seed LEFT JOIN scarlett_threads t ON t.id=$1 LEFT JOIN scarlett_resources r ON $4 AND r.id=COALESCE($2,t."resourceId")"#)
-        .bind(thread_id).bind(resource_id).bind(enabled).bind(resource_scope).fetch_one(pool).await;
+        FROM (SELECT 1) AS seed LEFT JOIN scarlett_threads t ON t.id=$1 AND t.org_id=$5 AND t.project_id=$6 LEFT JOIN scarlett_resources r ON $4 AND r.id=COALESCE($2,t."resourceId") AND r.org_id=$5 AND r.project_id=$6"#)
+        .bind(thread_id).bind(resource_id).bind(enabled).bind(resource_scope).bind(memory_scope.org_id()).bind(memory_scope.project_id()).fetch_one(pool).await;
     let Ok((owner, content)) = state else {
         return storage_failure(headers);
     };
@@ -187,6 +188,7 @@ fn working_memory_body_issues(body: &Value) -> Vec<Value> {
 
 pub(super) async fn update_working_memory(
     pool: &PgPool,
+    memory_scope: &MemoryScope,
     thread_id: &str,
     agent_id: &str,
     query: &[QueryPair],
@@ -214,9 +216,11 @@ pub(super) async fn update_working_memory(
         Err(_) => return storage_failure(headers),
     };
     let resource_id = match sqlx::query_scalar::<_, String>(
-        r#"SELECT "resourceId" FROM scarlett_threads WHERE id=$1 FOR UPDATE"#,
+        r#"SELECT "resourceId" FROM scarlett_threads WHERE id=$1 AND org_id=$2 AND project_id=$3 FOR UPDATE"#,
     )
     .bind(thread_id)
+    .bind(memory_scope.org_id())
+    .bind(memory_scope.project_id())
     .fetch_optional(&mut *transaction)
     .await
     {
@@ -251,7 +255,7 @@ pub(super) async fn update_working_memory(
             headers,
         );
     }
-    let scope = working_memory_config
+    let memory_scope_name = working_memory_config
         .and_then(|config| config.get("scope"))
         .and_then(Value::as_str)
         .unwrap_or("resource");
@@ -267,7 +271,7 @@ pub(super) async fn update_working_memory(
         );
     }
     let schema = working_memory_config.and_then(|config| config.get("schema"));
-    if !matches!(scope, "thread" | "resource") {
+    if !matches!(memory_scope_name, "thread" | "resource") {
         return native_json(
             StatusCode::BAD_REQUEST,
             json!({"error":"Invalid working memory scope"}),
@@ -275,7 +279,7 @@ pub(super) async fn update_working_memory(
         );
     }
     let patch = if mode == "merge" {
-        if !schema.is_some_and(|schema| !schema.is_null()) || scope != "resource" {
+        if !schema.is_some_and(|schema| !schema.is_null()) || memory_scope_name != "resource" {
             return native_json(
                 StatusCode::BAD_REQUEST,
                 json!({"error":"Working memory merge requires schema-based resource-scoped (JSON) working memory"}),
@@ -307,22 +311,24 @@ pub(super) async fn update_working_memory(
     } else {
         None
     };
-    let result = if scope == "thread" {
+    let result = if memory_scope_name == "thread" {
         sqlx::query(
-            "UPDATE scarlett_threads SET metadata=jsonb_set(COALESCE(NULLIF(metadata,'null'::jsonb), '{}'::jsonb), '{workingMemory}', to_jsonb($2::text), true), \"updatedAt\"=NOW(), \"updatedAtZ\"=NOW() WHERE id=$1",
+            "UPDATE scarlett_threads SET metadata=jsonb_set(COALESCE(NULLIF(metadata,'null'::jsonb), '{}'::jsonb), '{workingMemory}', to_jsonb($2::text), true), \"updatedAt\"=NOW(), \"updatedAtZ\"=NOW() WHERE id=$1 AND org_id=$3 AND project_id=$4",
         )
         .bind(thread_id)
         .bind(working_memory)
+        .bind(memory_scope.org_id())
+        .bind(memory_scope.project_id())
         .execute(&mut *transaction)
         .await
     } else {
         async {
             sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-                .bind(format!("scarlett-working-memory:{resource_id}"))
+                .bind(format!("scarlett-working-memory:{}:{}:{resource_id}",memory_scope.org_id(),memory_scope.project_id()))
                 .execute(&mut *transaction)
                 .await?;
             let updated = if let Some(patch) = patch {
-                let existing = sqlx::query_scalar::<_,Option<String>>(r#"SELECT "workingMemory" FROM scarlett_resources WHERE id=$1 FOR UPDATE"#).bind(&resource_id).fetch_optional(&mut *transaction).await?.flatten();
+                let existing = sqlx::query_scalar::<_,Option<String>>(r#"SELECT "workingMemory" FROM scarlett_resources WHERE id=$1 AND org_id=$2 AND project_id=$3 FOR UPDATE"#).bind(&resource_id).bind(memory_scope.org_id()).bind(memory_scope.project_id()).fetch_optional(&mut *transaction).await?.flatten();
                 let current = existing.as_deref().and_then(|s|serde_json::from_str::<Value>(s).ok());
                 if current.as_ref().is_some_and(|value| !scarlett_core::contracts::js_json::within_json_limits(value, 128, 100_000)) {
                     return Err(sqlx::Error::Protocol("stored working memory exceeds nesting or size limit".into()));
@@ -330,18 +336,22 @@ pub(super) async fn update_working_memory(
                 Cow::Owned(merge_working_memory(current.as_ref(), &patch).to_string())
             } else {Cow::Borrowed(working_memory)};
             sqlx::query(
-                r#"INSERT INTO scarlett_resources (id, "workingMemory", metadata, "createdAt", "createdAtZ", "updatedAt", "updatedAtZ")
-                   VALUES ($1,$2,'{}'::jsonb,NOW(),NOW(),NOW(),NOW())
-                   ON CONFLICT (id) DO UPDATE SET "workingMemory"=EXCLUDED."workingMemory","updatedAt"=NOW(),"updatedAtZ"=NOW()"#,
+                r#"INSERT INTO scarlett_resources (id, "workingMemory", metadata, "createdAt", "createdAtZ", "updatedAt", "updatedAtZ",org_id,project_id)
+                   VALUES ($1,$2,'{}'::jsonb,NOW(),NOW(),NOW(),NOW(),$3,$4)
+                   ON CONFLICT (id) DO UPDATE SET "workingMemory"=EXCLUDED."workingMemory","updatedAt"=NOW(),"updatedAtZ"=NOW()
+                   WHERE scarlett_resources.org_id=EXCLUDED.org_id AND scarlett_resources.project_id=EXCLUDED.project_id"#,
             )
             .bind(&resource_id)
             .bind(updated.as_ref())
+            .bind(memory_scope.org_id())
+            .bind(memory_scope.project_id())
             .execute(&mut *transaction)
             .await
         }
         .await
     };
     match result {
+        Ok(result) if result.rows_affected() == 0 => resource_forbidden(headers),
         Ok(_) => match transaction.commit().await {
             Ok(()) => native_json(StatusCode::OK, json!({"success":true}), headers),
             Err(_) => storage_failure(headers),

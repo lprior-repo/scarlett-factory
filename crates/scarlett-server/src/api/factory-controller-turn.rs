@@ -444,7 +444,6 @@ fn metered(meter: Option<&Arc<Mutex<TurnMeter>>>, change: impl FnOnce(&mut TurnM
 
 struct ResumeTurn {
     state: TurnCheckpoint,
-    grants: Vec<String>,
     kind: WaitKind,
     answer: WaitAnswer,
     authorization: Value,
@@ -1998,13 +1997,20 @@ impl TurnRuntime {
                 "interrupted Factory attempt".to_owned(),
             ));
         }
-        let super::pending::StoredTurn { state, mut grants } = wait.checkpoint(&self.pool).await?;
+        let super::pending::StoredTurn { state, .. } = wait.checkpoint(&self.pool).await?;
         if matches!(answer, WaitAnswer::AlwaysApproved) {
-            grants.push(wait.tool_name);
+            tool_grants::persist_approval(
+                &self.pool,
+                &wait.resource_id,
+                &wait.thread_id,
+                &wait.tool_name,
+                true,
+            )
+            .await
+            .map_err(|error| TurnStartError::Failed(error.to_string()))?;
         }
         let resumed = ResumeTurn {
             state,
-            grants,
             kind: wait.kind.0,
             answer,
             authorization: wait.authorization,
@@ -2140,6 +2146,9 @@ impl TurnRuntime {
                     .map_err(|error| TurnStartError::Failed(error.to_string()))?
             };
             let hub = Arc::clone(&session.hub);
+            tool_grants::restore(&storage.pool, &hub, &session.resource, &session.thread)
+                .await
+                .map_err(|error| TurnStartError::Failed(error.to_string()))?;
             if runs::thread_is_deleting(storage, &session.resource, &session.thread) {
                 return Err(TurnStartError::Conflict(
                     "thread deletion in progress".to_owned(),
@@ -3860,6 +3869,8 @@ pub(in crate::units) enum TurnStartError {
     #[error("controller model storage failed: {0}")]
     Storage(#[from] sqlx::Error),
     #[error(transparent)]
+    Grant(#[from] tool_grants::GrantError),
+    #[error(transparent)]
     Provider(#[from] FactoryError),
     #[error("controller session not found")]
     MissingSession,
@@ -3900,6 +3911,7 @@ impl TurnStartError {
     pub(in crate::units) fn log_text(&self) -> String {
         match self {
             Self::Storage(error) => FactoryError::database(error).0,
+            Self::Grant(tool_grants::GrantError::Storage(error)) => FactoryError::database(error).0,
             error => error.to_string(),
         }
     }
@@ -3908,6 +3920,7 @@ impl TurnStartError {
         matches!(
             self,
             TurnStartError::Storage(_)
+                | TurnStartError::Grant(tool_grants::GrantError::Storage(_))
                 | TurnStartError::ModelUnavailable
                 | TurnStartError::CustomProviderUnavailable
                 | TurnStartError::ChatRouteUnavailable(_)
@@ -4270,7 +4283,6 @@ async fn run_turn(
             run_id,
             Arc::clone(&cancel),
         ),
-        hub,
         pool,
         ctx: wait_context,
         resource: &config.resource_id,
@@ -4279,14 +4291,12 @@ async fn run_turn(
         armed: resumed.is_some(),
         executing: false,
     };
-    if let Some(resumed) = &resumed {
+    if resumed.is_some() {
         scarlett_runtime::turn::controller_turn::AsyncApprovalGate::begin_effect(&mut approval)
             .await?;
-        approval.hub.with_state(|state| {
-            for grant in &resumed.grants {
-                state.grant_category(grant, &config.thread_id);
-            }
-        })?;
+        super::tool_grants::restore(pool, &approval.hub, &config.resource_id, &config.thread_id)
+            .await
+            .map_err(|error| FactoryError::new(error.to_string()))?;
     }
     let mut sink = AsyncTurnRowSink {
         finish_wait: Some((run_id, wait_context)),
@@ -4448,8 +4458,13 @@ struct ReportOutcome {
 
 #[path = "factory-controller-interactive.rs"]
 mod interactive;
+#[path = "factory-controller-tool-grants.rs"]
+pub(in crate::units) mod tool_grants;
+#[cfg(test)]
+#[path = "factory-controller-tool-grants-tests.rs"]
+mod tool_grants_tests;
 #[path = "factory-controller-tool-permissions.rs"]
-mod tool_permissions;
+pub(super) mod tool_permissions;
 pub(super) use tool_permissions::valid_rules as valid_permission_rules;
 
 fn consent_failure(error: sqlx::Error) -> TurnStartError {

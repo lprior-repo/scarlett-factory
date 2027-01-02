@@ -137,8 +137,8 @@ pub mod access;
 
 use access::{
     AccessConfig, AccessFuture, AccessIdentity, AccessPrincipal, AccessState, AuthError,
-    AuthMethod, CliSession, CliSessionStore, CredentialResolver, DiagnosticsProvider,
-    DiagnosticsReport, ServerMode, SessionStoreError, SpaRoot, SystemClock,
+    AuthMethod, CredentialResolver, DiagnosticsProvider, DiagnosticsReport, PostgresCliSessions,
+    ServerMode, SpaRoot, SystemClock,
 };
 
 fn env(name: &str) -> Option<String> {
@@ -167,7 +167,9 @@ fn config_from_environment() -> Result<AccessConfig, access::OpenApiError> {
     })
 }
 
-struct ScarlettCredentials;
+struct ScarlettCredentials {
+    dev_token: Option<String>,
+}
 
 fn local_principal() -> AccessPrincipal {
     AccessPrincipal {
@@ -181,12 +183,44 @@ fn local_principal() -> AccessPrincipal {
     }
 }
 
+fn dev_principal() -> AccessPrincipal {
+    AccessPrincipal {
+        identity: AccessIdentity::new("fabro:dev", "dev"),
+        login: "dev".to_owned(),
+        auth_method: AuthMethod::DevToken,
+        name: "Development User".to_owned(),
+        email: "dev@localhost".to_owned(),
+        avatar_url: "/images/logo.svg".to_owned(),
+        user_url: String::new(),
+    }
+}
+
+fn bearer_token(request: &Request) -> Option<&str> {
+    let value = request.headers().get(header::AUTHORIZATION)?.to_str().ok()?;
+    let (scheme, token) = value.split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("bearer") || token.is_empty() {
+        return None;
+    }
+    Some(token)
+}
+
 impl CredentialResolver for ScarlettCredentials {
     fn resolve<'a>(
         &'a self,
         request: &'a AccessRequest,
     ) -> AccessFuture<'a, Result<AccessPrincipal, AuthError>> {
         Box::pin(async move {
+            if let Some(token) = bearer_token(request) {
+                let Some(expected) = self.dev_token.as_deref() else {
+                    return Err(AuthError::Invalid);
+                };
+                if !access::valid_dev_token_format(token)
+                    || !access::dev_token_matches(token, expected)
+                {
+                    return Err(AuthError::Invalid);
+                }
+                return Ok(dev_principal());
+            }
             if request.headers().contains_key(header::AUTHORIZATION) {
                 return Err(AuthError::Invalid);
             }
@@ -195,27 +229,6 @@ impl CredentialResolver for ScarlettCredentials {
             }
             Err(AuthError::Missing)
         })
-    }
-}
-
-struct MissingCliSessions;
-
-impl CliSessionStore for MissingCliSessions {
-    fn active_sessions<'a>(
-        &'a self,
-        _identity: &'a AccessIdentity,
-        _now: jiff::Timestamp,
-    ) -> AccessFuture<'a, Result<Vec<CliSession>, SessionStoreError>> {
-        Box::pin(async move { Err(SessionStoreError::NotImplemented { slice: "F2" }) })
-    }
-
-    fn revoke<'a>(
-        &'a self,
-        _identity: &'a AccessIdentity,
-        _id: uuid::Uuid,
-        _now: jiff::Timestamp,
-    ) -> AccessFuture<'a, Result<bool, SessionStoreError>> {
-        Box::pin(async move { Err(SessionStoreError::NotImplemented { slice: "F2" }) })
     }
 }
 
@@ -270,10 +283,13 @@ impl SpaRoot for ScarlettSpaRoot {
 
 pub fn access_router(storage: &ProjectReads) -> Result<Router, access::AccessInitError> {
     let config = config_from_environment()?;
+    let sessions = Arc::new(PostgresCliSessions::new(storage.pool.clone()));
     let state = AccessState::new(
-        config,
-        Arc::new(ScarlettCredentials),
-        Arc::new(MissingCliSessions),
+        config.clone(),
+        Arc::new(ScarlettCredentials {
+            dev_token: config.dev_token.clone(),
+        }),
+        sessions,
         Arc::new(StorageDiagnostics {
             storage: storage.clone(),
         }),
@@ -284,7 +300,6 @@ pub fn access_router(storage: &ProjectReads) -> Result<Router, access::AccessIni
 
 pub(crate) mod artifacts;
 pub(crate) mod fb02;
-pub(crate) mod fb03;
 pub(crate) mod fb04;
 pub(crate) mod fb05;
 pub(crate) mod fb06;
@@ -293,7 +308,7 @@ pub(crate) mod fb08;
 pub(crate) mod fb09;
 pub(crate) mod fb10;
 pub(crate) mod fb11;
-pub(crate) mod fb12;
+pub(crate) mod configuration;
 pub(crate) mod fb13;
 pub(crate) mod fb14_catalog;
 pub(crate) mod fb14_credentials;
@@ -305,4 +320,10 @@ pub(crate) mod fb16;
 pub(crate) mod fb17;
 pub(crate) mod models;
 pub(crate) mod production;
+#[path = "runs.rs"]
+pub(crate) mod runs;
 pub(crate) mod terminal;
+pub(crate) mod vault;
+#[cfg(test)]
+#[path = "vault-tests.rs"]
+mod vault_tests;

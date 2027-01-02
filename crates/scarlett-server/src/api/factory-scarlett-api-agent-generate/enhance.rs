@@ -139,30 +139,31 @@ fn build_request(
 pub(in crate::units) async fn execute(
     storage: &ProjectReads,
     owner: &str,
-    model: &str,
+    models: &[String],
     instructions: &str,
     comment: &str,
     headers: &HeaderMap,
     tenant: &str,
-    policy: &str,
 ) -> Result<Value, Response> {
-    let (provider_id, model_id) = model
-        .split_once('/')
-        .filter(|(_, id)| !id.is_empty())
-        .ok_or_else(|| missing_provider(headers))?;
-    let route = Route::resolve(storage, owner, provider_id, false, headers)
-        .await?
-        .ok_or_else(|| missing_provider(headers))?;
-    let provider = route.provider();
-    let mut wire = build_request(provider, model_id, instructions, comment, None)
-        .map_err(|error| provider_transport_error(&error, headers))?;
-
-    let http = route
-        .http(&mut wire, tenant, policy)
-        .ok_or_else(|| missing_provider(headers))?
-        .map_err(|error| provider_transport_error(&error, headers))?;
-    let (_, response) = response_text::send(&http, &wire, headers).await?;
-    parse_enhancement(provider, &response, headers)
+    for model in models {
+        let Some((provider_id, model_id)) = model.split_once('/').filter(|(_, id)| !id.is_empty())
+        else {
+            continue;
+        };
+        let Some(route) = Route::resolve(storage, owner, provider_id, false, headers).await? else {
+            continue;
+        };
+        let provider = route.provider();
+        let mut wire = build_request(provider, model_id, instructions, comment, None)
+            .map_err(|error| provider_transport_error(&error, headers))?;
+        let Some(http) = route.http(&mut wire, tenant, &format!("agent-enhance:{model}")) else {
+            continue;
+        };
+        let http = http.map_err(|error| provider_transport_error(&error, headers))?;
+        let (_, response) = response_text::send(&http, &wire, headers).await?;
+        return parse_enhancement(provider, &response, headers);
+    }
+    Err(missing_provider(headers))
 }
 
 fn parse_enhancement(

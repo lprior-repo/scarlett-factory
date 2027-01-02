@@ -11,8 +11,9 @@ use sqlx::{PgPool, Row};
 use super::factory_hono_query;
 use super::factory_request_auth::{RequestAuth, RequestAuthError, resolve_request_auth};
 use super::factory_scarlett_api_agents;
-use super::factory_scarlett_api_stored_agents::get_resolved;
+use super::factory_scarlett_api_stored_agents::get_resolved_in;
 use super::factory_scarlett_api_workflows::workflow_is_registered;
+use super::parity::mastra::stored_scope::StoredScope;
 use super::{Original, ProjectReads, hono_decode_component, native_json};
 
 #[path = "factory-scarlett-api-scores-save.rs"]
@@ -85,6 +86,7 @@ pub(super) async fn handle(
     let query = request.uri().query().map(str::to_owned);
     let method = request.method().clone();
     let headers = request.headers().clone();
+    let scope = StoredScope::of(request.extensions()).cloned();
     if path == "/api/scores/scorers" {
         return registry(&headers, None);
     }
@@ -143,6 +145,7 @@ pub(super) async fn handle(
         }
         return list_entity(
             &storage.pool,
+            scope.as_ref(),
             &auth,
             &headers,
             pagination,
@@ -620,6 +623,7 @@ async fn list_scoped(
 
 async fn list_entity(
     pool: &PgPool,
+    scope: Option<&StoredScope>,
     auth: &RequestAuth,
     headers: &HeaderMap,
     pagination: Result<(i64, i64), Vec<Value>>,
@@ -647,7 +651,7 @@ async fn list_entity(
             headers,
         );
     }
-    match entity_error(pool, entity_type, entity_id).await {
+    match entity_error(pool, scope, entity_type, entity_id).await {
         Ok(None) => {}
         Ok(Some((status, message))) => {
             return native_json(status, json!({"error": message}), headers);
@@ -673,6 +677,7 @@ async fn list_entity(
 
 async fn entity_error(
     pool: &PgPool,
+    scope: Option<&StoredScope>,
     entity_type: &str,
     entity_id: &str,
 ) -> Result<Option<(StatusCode, String)>, String> {
@@ -681,7 +686,7 @@ async fn entity_error(
             if code_agent_exists(entity_id) {
                 return Ok(None);
             }
-            match get_resolved(pool, entity_id, "published")
+            match get_resolved_in(pool, scope, entity_id, "published")
                 .await
                 .map_err(|error| error.to_string())?
             {

@@ -17,6 +17,10 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "DELETE",
+        path: "/api/agent-controller/:controllerId/sessions/:sessionId/permissions/grants/categories/:category",
+    },
+    Route {
+        method: "DELETE",
         path: "/api/agent-controller/:controllerId/sessions/:sessionId/threads/:threadId",
     },
     Route {
@@ -125,6 +129,14 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "DELETE",
+        path: "/api/v1/environments/:id",
+    },
+    Route {
+        method: "DELETE",
+        path: "/api/v1/mcp-servers/:id",
+    },
+    Route {
+        method: "DELETE",
         path: "/api/v1/responses/:responseId",
     },
     Route {
@@ -134,6 +146,10 @@ const ROUTES: &[Route] = &[
     Route {
         method: "DELETE",
         path: "/api/workflows/:workflowId/runs/:runId",
+    },
+    Route {
+        method: "DELETE",
+        path: "/api/workspaces/:workspaceId/fs/delete",
     },
     Route {
         method: "DELETE",
@@ -853,6 +869,22 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "GET",
+        path: "/api/v1/environments",
+    },
+    Route {
+        method: "GET",
+        path: "/api/v1/environments/:id",
+    },
+    Route {
+        method: "GET",
+        path: "/api/v1/mcp-servers",
+    },
+    Route {
+        method: "GET",
+        path: "/api/v1/mcp-servers/:id",
+    },
+    Route {
+        method: "GET",
         path: "/api/v1/responses/:responseId",
     },
     Route {
@@ -918,6 +950,18 @@ const ROUTES: &[Route] = &[
     Route {
         method: "GET",
         path: "/api/workspaces/:workspaceId",
+    },
+    Route {
+        method: "GET",
+        path: "/api/workspaces/:workspaceId/fs/list",
+    },
+    Route {
+        method: "GET",
+        path: "/api/workspaces/:workspaceId/fs/read",
+    },
+    Route {
+        method: "GET",
+        path: "/api/workspaces/:workspaceId/fs/stat",
     },
     Route {
         method: "GET",
@@ -1373,7 +1417,23 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "POST",
+        path: "/api/agent-builder/:actionId/observe-stream-legacy",
+    },
+    Route {
+        method: "POST",
         path: "/api/agent-builder/:actionId/resume",
+    },
+    Route {
+        method: "POST",
+        path: "/api/agent-builder/:actionId/resume-async",
+    },
+    Route {
+        method: "POST",
+        path: "/api/agent-builder/:actionId/resume-no-wait",
+    },
+    Route {
+        method: "POST",
+        path: "/api/agent-builder/:actionId/resume-stream",
     },
     Route {
         method: "POST",
@@ -1385,7 +1445,15 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "POST",
+        path: "/api/agent-builder/:actionId/start-async",
+    },
+    Route {
+        method: "POST",
         path: "/api/agent-builder/:actionId/stream",
+    },
+    Route {
+        method: "POST",
+        path: "/api/agent-builder/:actionId/stream-legacy",
     },
     Route {
         method: "POST",
@@ -1901,6 +1969,14 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "POST",
+        path: "/api/v1/environments",
+    },
+    Route {
+        method: "POST",
+        path: "/api/v1/mcp-servers",
+    },
+    Route {
+        method: "POST",
         path: "/api/v1/responses",
     },
     Route {
@@ -1966,6 +2042,18 @@ const ROUTES: &[Route] = &[
     Route {
         method: "POST",
         path: "/api/workflows/events",
+    },
+    Route {
+        method: "POST",
+        path: "/api/workspaces/:workspaceId/fs/mkdir",
+    },
+    Route {
+        method: "POST",
+        path: "/api/workspaces/:workspaceId/fs/write",
+    },
+    Route {
+        method: "POST",
+        path: "/api/workspaces/:workspaceId/index",
     },
     Route {
         method: "POST",
@@ -2194,6 +2282,14 @@ const ROUTES: &[Route] = &[
     Route {
         method: "PUT",
         path: "/api/observability/feedback/:feedbackId",
+    },
+    Route {
+        method: "PUT",
+        path: "/api/v1/environments/:id",
+    },
+    Route {
+        method: "PUT",
+        path: "/api/v1/mcp-servers/:id",
     },
     Route {
         method: "PUT",

@@ -287,10 +287,12 @@ async fn run(
             .extensions
             .get::<std::sync::Arc<Selections>>()
             .map(AsRef::as_ref);
-        let configured = match Selections::generation(selected, &agent_id, &root, false).await {
-            Ok(configured) => configured,
-            Err(error) => return_after_recovery!(super::selection_unavailable(&error, headers)),
-        };
+        let scope = super::super::parity::mastra::stored_scope::StoredScope::of(&parts.extensions);
+        let configured =
+            match Selections::generation(selected, scope, &agent_id, &root, false).await {
+                Ok(configured) => configured,
+                Err(error) => return_after_recovery!(super::selection_unavailable(&error, headers)),
+            };
         let model = match input["model"].as_str() {
             Some(requested) if super::valid_model_id(requested) => {
                 let provider = configured
@@ -977,6 +979,7 @@ impl Network {
         let job = queue::Generation {
             storage: self.storage.clone(),
             browser: None,
+            browser_scope: None,
             auth: self.auth.clone(),
             judge: self.parts.extensions.get().cloned().unwrap_or_default(),
             #[cfg(test)]

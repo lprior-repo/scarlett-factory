@@ -40,7 +40,7 @@ mod permissions_read;
 mod permissions_write;
 
 #[path = "factory-controller-abort-glm.rs"]
-mod abort;
+pub(super) mod abort;
 #[path = "factory-controller-thread-clone-glm.rs"]
 pub(in crate::units) mod thread_clone;
 #[path = "factory-controller-thread-create-glm.rs"]
@@ -104,6 +104,7 @@ pub(super) mod approval;
 pub(super) mod pending;
 #[path = "factory-controller-turn.rs"]
 mod turn;
+pub(in crate::units) use turn::tool_grants;
 
 use super::factory_scarlett_api_agent_generate::RESERVED_QUEUE_THREAD_ERROR;
 pub(in crate::units) use turn::TurnReadinessError;
@@ -281,9 +282,10 @@ fn expected_kind(field: &str) -> &'static str {
 fn static_body(path: &str) -> Option<Value> {
     match path {
         "/api/agent-controller" => Some(json!({"agentControllers":[{"id":"code"}]})),
-        "/api/agent-controller/code/modes" => {
-            Some(json!({"modes":[{"id":"build","name":"Build"}]}))
-        }
+        "/api/agent-controller/code/modes" => Some(json!({"modes":[
+            {"id":"build","name":"Build"},
+            {"id":"plan","name":"Plan"}
+        ]})),
         "/api/agent-controller/code/models" => Some(json!({"models":[]})),
         _ => None,
     }
@@ -428,6 +430,10 @@ fn recognized_session_path(method: &Method, segments: &[&str]) -> bool {
                     || (*method == Method::POST && matches!(segments[6], "threads" | "permissions"))
             }
             9 => *method == Method::POST && segments[6] == "threads" && segments[8] == "owner",
+            10 => {
+                *method == Method::DELETE
+                    && segments[6..9] == ["permissions", "grants", "categories"]
+            }
             _ => false,
         }
 }
@@ -534,6 +540,37 @@ pub(super) async fn handle(
             query.as_deref(),
             body,
             &parts.headers,
+        )
+        .await;
+    }
+    if request.method() == Method::DELETE
+        && let [
+            "",
+            "api",
+            "agent-controller",
+            controller,
+            "sessions",
+            session,
+            "permissions",
+            "grants",
+            "categories",
+            category,
+        ] = segments.as_slice()
+    {
+        if !super::factory_request_gate::local_request(&request) {
+            return native_json(
+                StatusCode::UNAUTHORIZED,
+                json!({"error":"unauthorized"}),
+                request.headers(),
+            );
+        }
+        return permissions_write::revoke_grant(
+            &storage,
+            &registry,
+            controller,
+            session,
+            category,
+            request.headers(),
         )
         .await;
     }
