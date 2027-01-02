@@ -40,6 +40,13 @@ pub(crate) fn AppShell() -> Element {
 pub(crate) type FactoryShellData = Resource<Result<(Project, BoardCatalog), api::ApiError>>;
 pub(crate) type ShellCatalog = Signal<Option<FactoryShellData>>;
 
+fn catalog_matches_project(
+    snapshot: &Option<Result<(Project, BoardCatalog), api::ApiError>>,
+    project_id: &str,
+) -> bool {
+    matches!(snapshot, Some(Ok((project, _))) if project.id == project_id)
+}
+
 #[component]
 pub(crate) fn FactoryShell(project_id: String, active: String, child: Element) -> Element {
     let shell = use_resource(use_reactive!(|project_id| async move {
@@ -47,13 +54,13 @@ pub(crate) fn FactoryShell(project_id: String, active: String, child: Element) -
     }));
     use_context_provider(|| shell);
     let mut shell_data = use_context::<ShellCatalog>();
-    use_effect(move || {
-        shell_data.set(if shell.read().is_some() {
+    use_effect(use_reactive!(|project_id| {
+        shell_data.set(if catalog_matches_project(&shell.read(), &project_id) {
             Some(shell)
         } else {
             None
         });
-    });
+    }));
     let mut shell_data_drop = shell_data;
     use_drop(move || shell_data_drop.set(None));
     match &*shell.read() {
@@ -181,6 +188,26 @@ fn NavGroup(group: nav::Group, project_id: String, work_board: bool) -> Element 
 #[component]
 pub(crate) fn ErrorNotice(message: String) -> Element {
     rsx! { p { class: "error", role: "alert", "{message}" } }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalog_is_published_only_for_the_current_project() -> Result<(), serde_json::Error> {
+        let project: Project = serde_json::from_str(r#"{"id":"a","name":"Alpha"}"#)?;
+        let catalog: BoardCatalog = serde_json::from_str(r#"{"boards":[]}"#)?;
+        let loaded_a = Some(Ok((project, catalog)));
+        assert!(catalog_matches_project(&loaded_a, "a"));
+        assert!(!catalog_matches_project(&loaded_a, "b"));
+        assert!(!catalog_matches_project(&None, "b"));
+        assert!(!catalog_matches_project(&loaded_a, "b"));
+        let project: Project = serde_json::from_str(r#"{"id":"b","name":"Beta"}"#)?;
+        let catalog: BoardCatalog = serde_json::from_str(r#"{"boards":[]}"#)?;
+        assert!(catalog_matches_project(&Some(Ok((project, catalog))), "b"));
+        Ok(())
+    }
 }
 
 #[component]
