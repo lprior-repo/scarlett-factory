@@ -219,6 +219,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn shared_cost_budgets_fixture_preserves_known_and_unknown_totals() {
+        let report = decode_cost_budgets(include_bytes!("../fixtures/cost-budgets.json")).unwrap();
+        assert_eq!(report.revision, 3);
+        assert_eq!(report.budgets.len(), 2);
+        let known = &report.budgets[0];
+        assert_eq!(known.spent.as_deref(), Some("2500"));
+        assert_eq!(known.reserved.as_deref(), Some("500"));
+        assert_eq!(known.remaining.as_deref(), Some("7000"));
+        let unknown = &report.budgets[1];
+        assert_eq!(unknown.goal_id, None);
+        assert_eq!(unknown.spent, None);
+        assert_eq!(unknown.reserved.as_deref(), Some("0"));
+        assert_eq!(unknown.remaining, None);
+        assert_eq!(unknown.state, "unknown");
+    }
+
+    #[test]
+    fn shared_recommendations_fixture_preserves_route_evidence() {
+        let report = decode_recommendations(include_bytes!("../fixtures/cost-recommendations.json")).unwrap();
+        assert_eq!(report.recommendations.len(), 1);
+        assert_eq!(report.next_cursor, None);
+        let recommendation = &report.recommendations[0];
+        assert_eq!(recommendation.status, "pending");
+        assert_eq!(recommendation.current.tier.as_deref(), Some("standard"));
+        assert_eq!(recommendation.proposed.tier.as_deref(), Some("premium"));
+        assert_eq!(recommendation.evidence.samples, 12);
+        assert_eq!(recommendation.evidence.escalation_rate, Some(0.25));
+        assert_eq!(recommendation.evidence.spend_micro_usd.as_deref(), Some("2400"));
+        assert_eq!(recommendation.evidence.cost_per_outcome_micro_usd, None);
+        assert_eq!(recommendation.evidence.outcome_points, None);
+    }
+
+    #[test]
     fn empty_budgets_and_null_coverage_remain_distinct() {
         let empty = decode_cost_budgets(br#"{"projectId":"p1","revision":2,"budgets":[],"asOf":"2027-01-01T00:00:00Z"}"#).unwrap();
         assert!(empty.budgets.is_empty());

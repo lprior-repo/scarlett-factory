@@ -60,6 +60,7 @@ pub struct FlowRun {
     pub status: String,
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
+    pub models: Vec<String>,
     pub charged_micro_usd: Option<String>,
     pub provider_reported_micro_usd: Option<String>,
     pub provider_known_calls: Option<u64>,
@@ -160,6 +161,7 @@ struct RunDto {
     status: String,
     started_at: Option<String>,
     ended_at: Option<String>,
+    models: Vec<String>,
     spend: Option<MoneyDto>,
     provider_reported_cost: Option<ProviderCostDto>,
     cost_basis: String,
@@ -218,6 +220,7 @@ fn run(dto: RunDto) -> Result<FlowRun, String> {
         status: dto.status,
         started_at: dto.started_at,
         ended_at: dto.ended_at,
+        models: dto.models,
         charged_micro_usd: dto.spend.map(|spend| spend.micro_usd),
         provider_reported_micro_usd: dto.provider_reported_cost.as_ref().map(|cost| cost.micro_usd.clone()),
         provider_known_calls: dto.provider_reported_cost.as_ref().map(|cost| cost.known_calls),
@@ -390,6 +393,28 @@ mod tests {
         assert_eq!(runs[0].charged_micro_usd, None);
         assert_eq!(runs[0].provider_reported_micro_usd, None);
         assert_eq!(runs[0].usage.coverage, "unavailable");
+    }
+
+    #[test]
+    fn shared_cost_runs_fixture_decodes_factory_and_workflow_rows() {
+        let (runs, cursor) = decode_runs(include_bytes!("../fixtures/cost-runs.json")).unwrap();
+        assert_eq!(runs.len(), 2);
+        assert_eq!(cursor, None);
+        let factory = &runs[0];
+        assert_eq!(factory.kind, "factory");
+        assert_eq!(factory.work_item_id.as_deref(), Some("ab100000-0000-4000-8000-000000000201"));
+        assert_eq!(factory.charged_micro_usd.as_deref(), Some("1250"));
+        assert_eq!(factory.provider_reported_micro_usd.as_deref(), Some("1200"));
+        assert_eq!(factory.models[0], "example-model");
+        assert_eq!(factory.usage.input_tokens.as_deref(), Some("1000"));
+        assert_eq!(factory.usage.reasoning_tokens, None);
+        let workflow = &runs[1];
+        assert_eq!(workflow.kind, "workflow");
+        assert_eq!(workflow.work_item_id, None);
+        assert_eq!(workflow.charged_micro_usd, None);
+        assert_eq!(workflow.provider_reported_micro_usd, None);
+        assert_eq!(workflow.usage.output_tokens.as_deref(), Some("50"));
+        assert_eq!(workflow.usage.coverage, "partial");
     }
 
     #[test]

@@ -246,13 +246,19 @@ impl CostRows {
                 let output = run.usage.output_tokens.as_deref().unwrap_or("unavailable");
                 let cached = run.usage.cached_input_tokens.as_deref().unwrap_or("unavailable");
                 let reasoning = run.usage.reasoning_tokens.as_deref().unwrap_or("unavailable");
+                let models = if run.models.is_empty() {
+                    "unavailable".to_string()
+                } else {
+                    run.models.join(", ")
+                };
                 item.label(cx, ids!(detail)).set_text(
                     cx,
                     &format!(
-                        "Work item {}; started {}; ended {}; charged cost {} microUSD (basis {}); provider-reported cost {} microUSD; usage {} known/{} unknown calls {} coverage; input tokens {}; output tokens {}; cached input tokens {}; reasoning tokens {}",
+                        "Work item {}; started {}; ended {}; models {}; charged cost {} microUSD (basis {}); provider-reported cost {} microUSD; usage {} known/{} unknown calls {} coverage; input tokens {}; output tokens {}; cached input tokens {}; reasoning tokens {}",
                         run.work_item_id.as_deref().unwrap_or("unavailable"),
                         run.started_at.as_deref().unwrap_or("unavailable"),
                         run.ended_at.as_deref().unwrap_or("unavailable"),
+                        models,
                         charged,
                         run.cost_basis,
                         provider,
