@@ -4,6 +4,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use uuid::Uuid;
+
 use crate::error::{BenchError, Result};
 
 const READY_ATTEMPTS: usize = 300;
@@ -16,6 +18,9 @@ const STOP_POLL: Duration = Duration::from_millis(20);
 const INTERRUPTED: i32 = 130;
 const TMPFS_ENV: &str = "LATENCY_TMPFS_DIR";
 const DISK_ENV: &str = "LATENCY_DISK_DIR";
+pub const IDENTITY_ENV: &str = "SCARLETT_LATENCY_CLUSTER_IDENTITY";
+pub const URL_ENV: &str = "SCARLETT_LATENCY_CLUSTER_URL";
+pub const IDENTITY_SETTING: &str = "scarlett_latency.identity";
 
 #[derive(Default)]
 struct Live {
@@ -23,10 +28,14 @@ struct Live {
     dirs: Vec<PathBuf>,
 }
 
-static LIVE: Mutex<Live> = Mutex::new(Live { pids: Vec::new(), dirs: Vec::new() });
+static LIVE: Mutex<Live> = Mutex::new(Live {
+    pids: Vec::new(),
+    dirs: Vec::new(),
+});
 
 fn live() -> std::sync::MutexGuard<'static, Live> {
-    LIVE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    LIVE.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 pub fn register_pid(pid: u32) {
@@ -38,7 +47,10 @@ pub fn unregister_pid(pid: u32) {
 }
 
 fn signal_pid(signal: &str, pid: u32) {
-    let _ = Command::new("kill").args([signal, &pid.to_string()]).stderr(Stdio::null()).status();
+    let _ = Command::new("kill")
+        .args([signal, &pid.to_string()])
+        .stderr(Stdio::null())
+        .status();
 }
 
 fn pid_alive(pid: u32) -> bool {
@@ -52,7 +64,10 @@ fn pid_alive(pid: u32) -> bool {
 fn terminate_all() {
     let (pids, dirs) = {
         let mut guard = live();
-        (std::mem::take(&mut guard.pids), std::mem::take(&mut guard.dirs))
+        (
+            std::mem::take(&mut guard.pids),
+            std::mem::take(&mut guard.dirs),
+        )
     };
     for pid in &pids {
         signal_pid("-INT", *pid);
@@ -70,9 +85,15 @@ fn terminate_all() {
 }
 
 pub fn install_signal_cleanup() -> Result<()> {
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    let mut interrupt = runtime.block_on(async { tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()) })?;
-    let mut terminate = runtime.block_on(async { tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) })?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let mut interrupt = runtime.block_on(async {
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
+    })?;
+    let mut terminate = runtime.block_on(async {
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+    })?;
     std::thread::spawn(move || {
         runtime.block_on(async {
             tokio::select! {
@@ -85,8 +106,11 @@ pub fn install_signal_cleanup() -> Result<()> {
     });
     Ok(())
 }
-const DURABILITY: [(&str, &str); 3] =
-    [("fsync", "on"), ("synchronous_commit", "on"), ("full_page_writes", "on")];
+const DURABILITY: [(&str, &str); 3] = [
+    ("fsync", "on"),
+    ("synchronous_commit", "on"),
+    ("full_page_writes", "on"),
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Storage {
@@ -99,7 +123,9 @@ impl Storage {
         match text {
             "tmpfs" => Ok(Self::Tmpfs),
             "disk" => Ok(Self::Disk),
-            other => Err(BenchError::Usage(format!("storage must be tmpfs or disk, got {other}"))),
+            other => Err(BenchError::Usage(format!(
+                "storage must be tmpfs or disk, got {other}"
+            ))),
         }
     }
 
@@ -122,6 +148,7 @@ pub struct Cluster {
     work: PathBuf,
     port: u16,
     child: Option<Child>,
+    identity: String,
 }
 
 fn missing(message: String) -> BenchError {
@@ -137,7 +164,8 @@ pub fn require_tool(name: &str) -> Result<PathBuf> {
 }
 
 pub fn lab_port() -> Result<u16> {
-    let text = std::env::var("LAB_PORT").map_err(|_| missing(String::from("LAB_PORT is not set")))?;
+    let text =
+        std::env::var("LAB_PORT").map_err(|_| missing(String::from("LAB_PORT is not set")))?;
     let port: u16 = text
         .parse()
         .map_err(|_| BenchError::Usage(format!("LAB_PORT must be a port number, got {text}")))?;
@@ -148,16 +176,23 @@ pub fn lab_port() -> Result<u16> {
 }
 
 fn pgvector_dir() -> Result<PathBuf> {
-    let dir = std::env::var_os(PGVECTOR_ENV).map_or_else(|| PathBuf::from(PGVECTOR_DEFAULT), PathBuf::from);
+    let dir = std::env::var_os(PGVECTOR_ENV)
+        .map_or_else(|| PathBuf::from(PGVECTOR_DEFAULT), PathBuf::from);
     if dir.join("usr/share/postgresql").is_dir() && dir.join("usr/lib/postgresql").is_dir() {
         Ok(dir)
     } else {
-        Err(missing(format!("{} lacks usr/share/postgresql and usr/lib/postgresql; set {PGVECTOR_ENV}", dir.display())))
+        Err(missing(format!(
+            "{} lacks usr/share/postgresql and usr/lib/postgresql; set {PGVECTOR_ENV}",
+            dir.display()
+        )))
     }
 }
 
 fn filesystem_type(dir: &Path) -> Result<String> {
-    let output = Command::new("stat").args(["-f", "-c", "%T"]).arg(dir).output()?;
+    let output = Command::new("stat")
+        .args(["-f", "-c", "%T"])
+        .arg(dir)
+        .output()?;
     if !output.status.success() {
         return Err(missing(format!("stat -f failed on {}", dir.display())));
     }
@@ -166,8 +201,11 @@ fn filesystem_type(dir: &Path) -> Result<String> {
 
 fn base_dir(spec: &Spec) -> PathBuf {
     match spec.storage {
-        Storage::Tmpfs => std::env::var_os(TMPFS_ENV).map_or_else(|| PathBuf::from("/dev/shm"), PathBuf::from),
-        Storage::Disk => std::env::var_os(DISK_ENV).map_or_else(|| spec.target_dir.join("latency-pg"), PathBuf::from),
+        Storage::Tmpfs => {
+            std::env::var_os(TMPFS_ENV).map_or_else(|| PathBuf::from("/dev/shm"), PathBuf::from)
+        }
+        Storage::Disk => std::env::var_os(DISK_ENV)
+            .map_or_else(|| spec.target_dir.join("latency-pg"), PathBuf::from),
     }
 }
 
@@ -177,23 +215,46 @@ fn check_filesystem(spec: &Spec, base: &Path) -> Result<()> {
     if is_tmpfs == (spec.storage == Storage::Tmpfs) {
         return Ok(());
     }
-    Err(missing(format!("{} is {kind}, which does not match storage {}", base.display(), spec.storage.label())))
+    Err(missing(format!(
+        "{} is {kind}, which does not match storage {}",
+        base.display(),
+        spec.storage.label()
+    )))
 }
 
 fn unique_name() -> String {
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_nanos());
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
     format!("scarlett-latency-{}-{nanos}", std::process::id())
 }
 
-fn server_args(work: &Path, port: u16, vector: &Path, instrument: bool) -> Vec<String> {
+fn server_args(
+    work: &Path,
+    port: u16,
+    vector: &Path,
+    instrument: bool,
+    identity: &str,
+) -> Vec<String> {
     let mut settings = vec![
         String::from("listen_addresses=127.0.0.1"),
         format!("port={port}"),
         String::from("max_connections=200"),
-        format!("extension_control_path={}/usr/share/postgresql:$system", vector.display()),
-        format!("dynamic_library_path={}/usr/lib/postgresql:$libdir", vector.display()),
+        format!(
+            "extension_control_path={}/usr/share/postgresql:$system",
+            vector.display()
+        ),
+        format!(
+            "dynamic_library_path={}/usr/lib/postgresql:$libdir",
+            vector.display()
+        ),
+        format!("{IDENTITY_SETTING}={identity}"),
     ];
-    settings.extend(DURABILITY.iter().map(|(key, value)| format!("{key}={value}")));
+    settings.extend(
+        DURABILITY
+            .iter()
+            .map(|(key, value)| format!("{key}={value}")),
+    );
     if instrument {
         settings.extend(
             [
@@ -237,7 +298,13 @@ impl Cluster {
         let work = base.join(unique_name());
         std::fs::create_dir(&work)?;
         live().dirs.push(work.clone());
-        let mut cluster = Self { work, port: spec.port, child: None };
+        let identity = Uuid::new_v4().simple().to_string();
+        let mut cluster = Self {
+            work,
+            port: spec.port,
+            child: None,
+            identity,
+        };
         std::fs::create_dir(cluster.work.join("sock"))?;
         cluster.init()?;
         drop(reservation);
@@ -245,7 +312,23 @@ impl Cluster {
         cluster.wait_ready()?;
         cluster.verify_identity()?;
         cluster.verify_durability()?;
+        cluster.verify_token()?;
         Ok(cluster)
+    }
+
+    fn verify_token(&self) -> Result<()> {
+        let found = self.psql(&format!("SHOW {IDENTITY_SETTING}"))?;
+        if found.trim() == self.identity {
+            Ok(())
+        } else {
+            Err(missing(String::from(
+                "cluster identity token does not match",
+            )))
+        }
+    }
+
+    pub fn identity(&self) -> &str {
+        &self.identity
     }
 
     fn verify_identity(&self) -> Result<()> {
@@ -254,7 +337,12 @@ impl Cluster {
         if Path::new(found.trim()) == expected {
             Ok(())
         } else {
-            Err(missing(format!("server on port {} uses {} not {}", self.port, found.trim(), expected.display())))
+            Err(missing(format!(
+                "server on port {} uses {} not {}",
+                self.port,
+                found.trim(),
+                expected.display()
+            )))
         }
     }
 
@@ -266,12 +354,16 @@ impl Cluster {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()?;
-        if status.success() { Ok(()) } else { Err(missing(String::from("initdb failed"))) }
+        if status.success() {
+            Ok(())
+        } else {
+            Err(missing(String::from("initdb failed")))
+        }
     }
 
     fn spawn(&mut self, spec: &Spec, vector: &Path, instrument: bool) -> Result<()> {
         let log = std::fs::File::create(self.work.join("postgres.log"))?;
-        let server = server_args(&self.work, self.port, vector, instrument);
+        let server = server_args(&self.work, self.port, vector, instrument, &self.identity);
         let mut command = match &spec.perf_out {
             Some(out) => {
                 let mut perf = Command::new("perf");
@@ -294,8 +386,13 @@ impl Cluster {
 
     fn wait_ready(&mut self) -> Result<()> {
         for _ in 0..READY_ATTEMPTS {
-            if let Some(child) = self.child.as_mut() && let Some(status) = child.try_wait()? {
-                return Err(missing(format!("postgres exited early ({status}); see {}", self.work.join("postgres.log").display())));
+            if let Some(child) = self.child.as_mut()
+                && let Some(status) = child.try_wait()?
+            {
+                return Err(missing(format!(
+                    "postgres exited early ({status}); see {}",
+                    self.work.join("postgres.log").display()
+                )));
             }
             let ready = Command::new("pg_isready")
                 .args(["-q", "-h", "127.0.0.1", "-p", &self.port.to_string()])
@@ -312,7 +409,10 @@ impl Cluster {
         for (key, value) in DURABILITY {
             let found = self.psql(&format!("SELECT current_setting('{key}')"))?;
             if found.trim() != value {
-                return Err(missing(format!("{key} is {} but the benchmark requires {value}", found.trim())));
+                return Err(missing(format!(
+                    "{key} is {} but the benchmark requires {value}",
+                    found.trim()
+                )));
             }
         }
         Ok(())
@@ -320,10 +420,24 @@ impl Cluster {
 
     pub fn psql(&self, sql: &str) -> Result<String> {
         let output = Command::new("psql")
-            .args(["-XAtq", "-h", "127.0.0.1", "-p", &self.port.to_string(), "-U", "scarlett", "-d", "postgres", "-c", sql])
+            .args([
+                "-XAtq",
+                "-h",
+                "127.0.0.1",
+                "-p",
+                &self.port.to_string(),
+                "-U",
+                "scarlett",
+                "-d",
+                "postgres",
+                "-c",
+                sql,
+            ])
             .output()?;
         if !output.status.success() {
-            return Err(BenchError::Server(String::from_utf8_lossy(&output.stderr).into_owned()));
+            return Err(BenchError::Server(
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            ));
         }
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }

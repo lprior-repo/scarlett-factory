@@ -22,7 +22,9 @@ pub struct Config {
 
 impl Config {
     pub fn limit_us(&self, name: &str) -> u64 {
-        self.limits.get(name).map_or(self.default_limit_us, |limit| *limit)
+        self.limits
+            .get(name)
+            .map_or(self.default_limit_us, |limit| *limit)
     }
 
     pub fn selected(&self, name: &str) -> bool {
@@ -46,7 +48,9 @@ fn number<T: std::str::FromStr>(flag: &str, value: &str) -> Result<T> {
 
 fn default_server_bin() -> Result<PathBuf> {
     let exe = std::env::current_exe()?;
-    let dir = exe.parent().ok_or_else(|| usage("executable has no directory"))?;
+    let dir = exe
+        .parent()
+        .ok_or_else(|| usage("executable has no directory"))?;
     Ok(dir.join("dev"))
 }
 
@@ -83,7 +87,8 @@ impl Builder {
         let (name, micros) = value
             .split_once('=')
             .ok_or_else(|| usage("--limit needs name=microseconds"))?;
-        self.limits.insert(String::from(name), number(flag, micros)?);
+        self.limits
+            .insert(String::from(name), number(flag, micros)?);
         Ok(())
     }
 
@@ -98,12 +103,14 @@ impl Builder {
         Ok(Config {
             database_url: self
                 .database_url
-                .ok_or_else(|| usage("--database-url or DATABASE_URL is required"))?,
+                .ok_or_else(|| usage("--database-url is required"))?,
             server_bin,
             sync_dir: self
                 .sync_dir
                 .ok_or_else(|| usage("--sync-dir must name a directory on the database's disk"))?,
-            storage: self.storage.ok_or_else(|| usage("--storage label is required"))?,
+            storage: self
+                .storage
+                .ok_or_else(|| usage("--storage label is required"))?,
             seed: self.seed,
             scale_percent: self.scale_percent,
             default_limit_us: self.default_limit_us,
@@ -140,17 +147,36 @@ mod tests {
     use super::*;
 
     fn args(items: &[&str]) -> std::vec::IntoIter<String> {
-        items.iter().map(|item| String::from(*item)).collect::<Vec<_>>().into_iter()
+        items
+            .iter()
+            .map(|item| String::from(*item))
+            .collect::<Vec<_>>()
+            .into_iter()
     }
 
     #[test]
     fn per_operation_limit_overrides_the_default() {
         let config = parse(
-            args(&["--sync-dir", "/x", "--storage", "t", "--limit", "api_read=2500", "--limit-us", "900"]),
+            args(&[
+                "--sync-dir",
+                "/x",
+                "--storage",
+                "t",
+                "--limit",
+                "api_read=2500",
+                "--limit-us",
+                "900",
+            ]),
             Some(String::from("postgres://u@h/d")),
         );
-        assert_eq!(config.as_ref().map(|c| c.limit_us("api_read")).ok(), Some(2_500));
-        assert_eq!(config.as_ref().map(|c| c.limit_us("enqueue")).ok(), Some(900));
+        assert_eq!(
+            config.as_ref().map(|c| c.limit_us("api_read")).ok(),
+            Some(2_500)
+        );
+        assert_eq!(
+            config.as_ref().map(|c| c.limit_us("enqueue")).ok(),
+            Some(900)
+        );
     }
 
     #[test]
