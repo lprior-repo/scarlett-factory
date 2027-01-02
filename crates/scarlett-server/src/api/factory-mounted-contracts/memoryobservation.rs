@@ -68,7 +68,7 @@ async fn seed_observation(
 async fn mounted_observational_memory_and_buffer_status_read_the_requested_stored_record()
 -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = memory_router(&fx).await?;
     let resource_id = "memory-observation-resource";
     seed_thread(&fx.pool, "memory-observation-thread-a", resource_id).await?;
     seed_thread(&fx.pool, "memory-observation-thread-b", resource_id).await?;
@@ -145,7 +145,7 @@ async fn mounted_observational_memory_and_buffer_status_read_the_requested_store
 #[tokio::test]
 async fn mounted_memory_search_uses_only_first_text_part_as_searchable_content() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = memory_router(&fx).await?;
     seed_thread(
         &fx.pool,
         "memory-search-parts-thread",
@@ -201,7 +201,7 @@ async fn mounted_memory_search_uses_only_first_text_part_as_searchable_content()
 async fn mounted_memory_search_reads_disposable_messages_from_storage_without_cross_resource_leaks()
 -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = memory_router(&fx).await?;
     seed_thread(
         &fx.pool,
         "memory-search-thread-local",

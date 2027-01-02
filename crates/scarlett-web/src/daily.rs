@@ -89,6 +89,14 @@ fn change(value: Option<f64>, previous: Option<f64>, unit: Unit) -> Option<Strin
     ))
 }
 
+fn tile_change(measure: Measure, unit: Unit, recorded_total: bool) -> Option<String> {
+    if recorded_total && measure.value.is_some() && measure.previous.is_none() {
+        Some("No comparable daily change".to_owned())
+    } else {
+        change(measure.value, measure.previous, unit)
+    }
+}
+
 fn failure_name(class: Option<&str>) -> String {
     class.map_or_else(
         || "cause not recorded".to_owned(),
@@ -150,11 +158,11 @@ fn Report(report: DailyReport) -> Element {
             Tile { label: "Cards published", measure: report.published, unit: Unit::Count }
             Tile { label: "Runs started", measure: report.runs_started, unit: Unit::Count }
             Tile { label: "Run success", measure: report.run_success_percent, unit: Unit::Percent }
-            Tile { label: "Tokens", measure: report.tokens, unit: Unit::Count }
-            Tile { label: "Cost", measure: report.cost_usd, unit: Unit::Dollars }
+            Tile { label: "Recorded tokens", measure: report.tokens, unit: Unit::Count, recorded_total: true }
+            Tile { label: "Recorded cost", measure: report.cost_usd, unit: Unit::Dollars, recorded_total: true }
         }
         p { class: "muted metrics-sample",
-            "{report.runs_ended} runs ended; {report.runs_with_tokens} recorded tokens and {report.runs_with_cost} recorded a cost."
+            "{report.runs_ended} runs ended; {report.runs_with_tokens} recorded tokens and {report.runs_with_cost} recorded a cost. Daily changes and unusual ranges use fully recorded totals only."
         }
         if !report.failures.is_empty() {
             h3 { "Failed runs" }
@@ -280,14 +288,19 @@ fn GoalTile(goal: DailyGoal) -> Element {
 }
 
 #[component]
-fn Tile(label: &'static str, measure: Measure, unit: Unit) -> Element {
+fn Tile(
+    label: &'static str,
+    measure: Measure,
+    unit: Unit,
+    #[props(default)] recorded_total: bool,
+) -> Element {
     rsx! {
         div {
             dt { "{label}" }
             dd { class: if measure.value.is_none() { "unmeasured" },
                 {measure.value.map_or_else(|| "Not measured".to_owned(), |value| unit.show(value))}
             }
-            if let Some(change) = change(measure.value, measure.previous, unit) {
+            if let Some(change) = tile_change(measure, unit, recorded_total) {
                 dd { class: "tile-note", "{change}" }
             }
             if let Signal::Unusual { low, high } = measure.signal {
@@ -397,6 +410,42 @@ mod tests {
         assert_eq!(Unit::Count.change(1.0, 1.25), "−<1 since the day before");
         assert_eq!(Unit::Count.change(2.0, 1.0), "+1 since the day before");
         assert_eq!(Unit::Count.change(1.0, 1.0), "Same as the day before");
+    }
+
+    #[test]
+    fn recorded_tile_describes_missing_comparison_without_implying_missing_value() {
+        let measure = Measure {
+            value: Some(4.0),
+            previous: None,
+            signal: Signal::NoValue,
+        };
+        assert_eq!(
+            tile_change(measure, Unit::Dollars, true),
+            Some("No comparable daily change".to_owned())
+        );
+        assert_eq!(
+            tile_change(measure, Unit::Dollars, false),
+            Some("No value the day before".to_owned())
+        );
+        let complete = Measure {
+            previous: Some(8.0),
+            ..measure
+        };
+        assert_eq!(
+            tile_change(complete, Unit::Dollars, true),
+            Some("−$4.00 since the day before".to_owned())
+        );
+        assert_eq!(
+            tile_change(
+                Measure {
+                    value: None,
+                    ..measure
+                },
+                Unit::Dollars,
+                true
+            ),
+            None
+        );
     }
 
     #[test]

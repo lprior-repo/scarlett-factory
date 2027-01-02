@@ -300,6 +300,36 @@ pub(super) fn FlowSnapshot() -> Element {
     }
 }
 
+fn exclusion_summary(
+    unknown_board_cards: u32,
+    unknown_phase_stays: u32,
+    malformed_cards: usize,
+) -> String {
+    let board_cards = if unknown_board_cards == 1 {
+        "card"
+    } else {
+        "cards"
+    };
+    let phase_records = if unknown_phase_stays == 1 {
+        "record"
+    } else {
+        "records"
+    };
+    let malformed = if malformed_cards == 1 {
+        "card"
+    } else {
+        "cards"
+    };
+    format!(
+        "Excluded: {unknown_board_cards} {board_cards} on unknown boards, {unknown_phase_stays} unknown phase {phase_records}, {malformed_cards} malformed {malformed}."
+    )
+}
+
+fn sample_label(count: u32) -> String {
+    let noun = if count == 1 { "sample" } else { "samples" };
+    format!("{count} {noun}")
+}
+
 fn render_export(value: &Export) -> Element {
     let report = &value.report;
     let (since, until) = (utc(report.window.since_ms), utc(report.window.until_ms));
@@ -308,7 +338,7 @@ fn render_export(value: &Export) -> Element {
         p { class: "muted", "These are board signals, not verified merges or outcomes. The export includes both endpoints; adjacent reports can count a boundary entry twice." }
         if report.unknown_board_cards > 0 || report.unknown_phase_stays > 0 || !value.malformed.is_empty() {
             p { class: "warning", role: "status",
-                "Excluded: {report.unknown_board_cards} cards on unknown boards, {report.unknown_phase_stays} unknown phase records, {value.malformed.len()} malformed cards."
+                {exclusion_summary(report.unknown_board_cards, report.unknown_phase_stays, value.malformed.len())}
             }
         }
         {render_runs(&report.runs)}
@@ -360,6 +390,8 @@ fn render_board(board: &Board) -> Element {
         .efficiency
         .map_or_else(|| "Not measured".into(), report_percent);
     let constraint = board.constraint.as_deref().unwrap_or("Not measured");
+    let flow_samples = sample_label(board.flow_time_count);
+    let efficiency_samples = sample_label(board.efficiency_count);
     rsx! {
         article { key: "{board.board}", class: "flow-board",
             h3 { "{board.board}" }
@@ -369,7 +401,7 @@ fn render_board(board: &Board) -> Element {
                 div { dt { "Flow time p85" } dd { "{p85}" } }
                 div { dt { "Flow efficiency" } dd { "{efficiency}" } }
             }
-            p { class: "muted", "{board.flow_time_count} samples, measured from first working phase to the report’s selected terminal phase. Flow efficiency is the share of that time covered by recorded runs, for the {board.efficiency_count} samples whose runs all have a known end." }
+            p { class: "muted", "{flow_samples}, measured from first working phase to the report’s selected terminal phase. Flow efficiency is the share of that time covered by recorded runs, for the {efficiency_samples} whose runs all have a known end." }
             p { strong { "Longest in-flow dwell: " } "{constraint}" }
             if board.phases.is_empty() {
                 p { class: "muted", "No phases recorded." }
@@ -411,6 +443,30 @@ fn render_board(board: &Board) -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exclusion_summary_uses_singular_only_for_one() {
+        assert_eq!(
+            exclusion_summary(1, 1, 1),
+            "Excluded: 1 card on unknown boards, 1 unknown phase record, 1 malformed card."
+        );
+        assert_eq!(
+            exclusion_summary(0, 2, 0),
+            "Excluded: 0 cards on unknown boards, 2 unknown phase records, 0 malformed cards."
+        );
+        assert_eq!(
+            exclusion_summary(2, 0, 2),
+            "Excluded: 2 cards on unknown boards, 0 unknown phase records, 2 malformed cards."
+        );
+    }
+
+    #[test]
+    fn sample_labels_distinguish_zero_one_and_many() {
+        assert_eq!(sample_label(0), "0 samples");
+        assert_eq!(sample_label(1), "1 sample");
+        assert_eq!(sample_label(2), "2 samples");
+        assert_eq!(sample_label(u32::MAX), "4294967295 samples");
+    }
 
     #[test]
     fn run_success_rejects_values_outside_the_fraction_domain() {
@@ -612,6 +668,22 @@ mod audit_display {
             "zero phases should not yield an empty table"
         );
         assert!(text.contains("No phases recorded."));
+    }
+
+    fn one_sample() -> Element {
+        let export = read_export(
+            r#"{"report":{"window":{"since_ms":0,"until_ms":100},"runs":{"started":0,"complete":0,"error":0,"interrupted":0,"unknown":0,"running":0},"boards":[{"board":"One","completed":1,"completed_by_kind":{"Task":1},"flow_time_p50_ms":1,"flow_time_p85_ms":1,"flow_time_count":1,"efficiency":0.0,"efficiency_count":1,"phases":[{"key":"Done","kind":"terminal","load":0,"dwell_ms":0,"flow_dwell_ms":0}]}],"unknown_board_cards":0,"unknown_phase_stays":0},"malformed":[]}"#,
+        )
+        .expect("valid one-sample board export");
+        render_board(&export.report.boards[0])
+    }
+
+    #[test]
+    fn one_sample_board_uses_singular_labels() {
+        let (_, text) = observe(one_sample);
+        assert!(text.contains("1 sample, measured"));
+        assert!(text.contains("for the 1 sample whose runs"));
+        assert!(!text.contains("1 samples"));
     }
 
     #[test]

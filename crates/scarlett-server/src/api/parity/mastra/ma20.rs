@@ -99,9 +99,11 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(OPERATIONS.len(), 7);
         let app = router();
-        assert!(OPERATIONS.iter().all(|operation| {
-            operation.state == crate::units::parity::State::ExplicitDispatch
-        }));
+        assert!(
+            OPERATIONS.iter().all(|operation| {
+                operation.state == crate::units::parity::State::ExplicitDispatch
+            })
+        );
         for operation in OPERATIONS
             .iter()
             .filter(|operation| operation.state != crate::units::parity::State::Typed501)

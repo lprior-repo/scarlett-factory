@@ -171,6 +171,23 @@ impl ApprovalRegistry {
         self.gates.len()
     }
 
+    pub fn approval_tool_name(
+        &self,
+        call: Option<&str>,
+        thread: Option<&str>,
+        run: Option<&str>,
+    ) -> Option<&str> {
+        let scope = GateScope {
+            call,
+            thread: named(thread),
+            run: named(run),
+        };
+        self.gates
+            .iter()
+            .find(|gate| gate.owner.matches(&scope))
+            .map(|gate| gate.tool.as_str())
+    }
+
     pub fn is_armed(&self, call: Option<&str>, thread: Option<&str>, run: Option<&str>) -> bool {
         self.is_armed_in(&GateScope {
             call,
@@ -318,6 +335,13 @@ impl ApprovalRegistry {
 
     pub fn always_allowed(&self) -> &[(String, Option<String>)] {
         &self.always_allow
+    }
+
+    pub fn remove_grant(&mut self, tool: &str, thread: &str) -> bool {
+        let before = self.always_allow.len();
+        self.always_allow
+            .retain(|(name, scope)| name != tool || scope.as_deref() != Some(thread));
+        before != self.always_allow.len()
     }
 
     pub fn register_suspension(&mut self, call: &str, thread: &str, run: &str) {

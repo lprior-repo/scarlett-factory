@@ -1,3 +1,5 @@
+pub mod api_runs;
+pub mod api_vault;
 pub mod environment;
 pub mod provider_registry_sync;
 pub mod session_runtime;
@@ -5,7 +7,6 @@ pub mod workflow;
 
 pub mod adapters;
 pub mod agents;
-pub mod api_runs;
 pub mod artifacts;
 pub mod auth;
 pub mod boards;
