@@ -66,7 +66,7 @@ pub fn RunLoadError(
             p { "Run: {run_id}" }
             p { "{error.message}" }
             if error.status == Some(401) {
-                a { href: format!("/signin?returnTo={}", encode(&return_to)), "Sign in" }
+                a { href: format!("/dioxus/signin?returnTo={}", encode(&return_to)), "Sign in" }
             }
             button { r#type: "button", onclick: move |_| on_retry.call(()), "Retry" }
         }
@@ -124,11 +124,24 @@ pub fn action_message(error: &ApiError, action: &str) -> String {
 }
 
 pub fn run_path(project: &str, id: &str) -> String {
-    format!("/factories/{}/runs/{}", encode(project), encode(id))
+    format!("/dioxus/factories/{}/fabro/runs/{}", encode(project), encode(id))
 }
 
 pub fn runs_path(project: &str) -> String {
-    format!("/factories/{}/runs", encode(project))
+    format!("/dioxus/factories/{}/fabro/runs", encode(project))
+}
+
+pub fn preview_runs_path(project: &str) -> String {
+    format!("/dioxus/factories/{}/fabro/preview/runs", encode(project))
+}
+
+pub fn existing_run_path(project: &str, id: &str, suffix: &str) -> String {
+    format!(
+        "/dioxus/factories/{}/runs/{}{}",
+        encode(project),
+        encode(id),
+        suffix
+    )
 }
 
 #[cfg(test)]
@@ -219,11 +232,8 @@ pub fn RunShell(
             nav { class: "s4-tabs", aria_label: "Run views",
                 a { href: "{base}", aria_current: "page", "Overview" }
                 a { href: "{base}/stages", "Stages" }
-                a { href: "{base}/files", "Files Changed" if changes > 0 { span { class: "s4-badge", "{changes}" } } }
+                a { href: existing_run_path(&project, &run.id, "/files"), "Files Changed" if changes > 0 { span { class: "s4-badge", "{changes}" } } }
                 a { href: "{base}/children", "Children" if run.children_count > 0 { span { class: "s4-badge", "{run.children_count}" } } }
-                if run.sandbox.is_some() {
-                    a { href: "{base}/sandbox", "Sandbox" }
-                }
                 a { href: "{base}/usage", "Usage" }
             }
             RunActions { project: project.clone(), run: run.clone(), notice: notice.clone(), on_action }

@@ -1,8 +1,3 @@
-#![forbid(unsafe_code)]
-
-#[path = "../../mod.rs"]
-pub mod s4;
-
 use base64::Engine;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -11,8 +6,8 @@ use scarlett_flow::graph::{Edge, Graph, Node};
 use scarlett_flow::ids::{EdgeId, NodeId};
 use serde_json::json;
 
-use crate::s4::client::{self, Api, ApiError, RequestMethod, RequestSpec, ResponseSpec, Transport};
-use crate::s4::model::{Answer, CommandLog, ListQuery, Page, Question, Run, Stage};
+use super::client::{self, Api, ApiError, RequestMethod, RequestSpec, ResponseSpec, Transport};
+use super::model::{Answer, CommandLog, ListQuery, Page, Question, Run, Stage};
 
 #[derive(Clone)]
 struct Recorder(Rc<RefCell<Vec<RequestSpec>>>);
@@ -179,7 +174,7 @@ fn graph() -> Graph {
 fn native_dot_escapes_labels_and_orders_edges() {
     let mut graph = graph();
     graph.nodes[1].name = "bu\"ild\n".to_owned();
-    let dot = crate::s4::graph::native_dot(&graph, crate::s4::graph::Direction::LeftRight).unwrap();
+    let dot = super::graph::native_dot(&graph, super::graph::Direction::LeftRight).unwrap();
     assert!(dot.contains("rankdir=LR;"));
     assert!(dot.contains("\"bu\\\"ild\\n\""));
     assert!(dot.contains("n0 -> n1;"));
@@ -191,18 +186,18 @@ fn native_svg_is_keyboard_focusable_and_links_stages() {
     let stages: Vec<Stage> = vec![decode(
         r#"{"id": "build@1", "name": "build", "handler": "command", "status": "running", "visit": 1, "usage": {}}"#,
     )];
-    let svg = crate::s4::graph::native_svg_linked(
+    let svg = super::graph::native_svg_linked(
         &graph(),
         &stages,
-        crate::s4::graph::Direction::TopBottom,
-        "/factories/p/runs/r/stages",
+        super::graph::Direction::TopBottom,
+        "/dioxus/factories/p/fabro/runs/r/stages",
     )
     .unwrap();
     assert!(svg.contains("viewBox=\"0 0"));
     assert!(svg.contains("tabindex=\"0\""));
     assert!(svg.contains("role=\"link\""));
     assert!(svg.contains("aria-label=\"build@1 — Running\""));
-    assert!(svg.contains("<a href=\"/factories/p/runs/r/stages/build%401\">"));
+    assert!(svg.contains("<a href=\"/dioxus/factories/p/fabro/runs/r/stages/build%401\">"));
     assert!(!svg.contains("<script"));
 }
 
@@ -214,13 +209,13 @@ fn native_svg_rejects_cycles_and_huge_graphs() {
         Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),
         Edge::new(EdgeId::new(1), NodeId::new(1), NodeId::new(0)),
     ];
-    assert!(crate::s4::graph::native_dot(&cyclic, crate::s4::graph::Direction::LeftRight).is_err());
+    assert!(super::graph::native_dot(&cyclic, super::graph::Direction::LeftRight).is_err());
     let mut huge = Graph::default();
-    huge.nodes = (0..crate::s4::graph::MAX_GRAPH_NODES + 1)
+    huge.nodes = (0..super::graph::MAX_GRAPH_NODES + 1)
         .map(|index| Node::new(format!("n{index}")))
         .collect();
     assert_eq!(
-        crate::s4::graph::native_dot(&huge, crate::s4::graph::Direction::LeftRight)
+        super::graph::native_dot(&huge, super::graph::Direction::LeftRight)
             .unwrap_err()
             .to_string(),
         "The workflow graph is too large to render."
@@ -229,7 +224,7 @@ fn native_svg_rejects_cycles_and_huge_graphs() {
 
 #[test]
 fn zoom_steps_and_respects_direction_max() {
-    use crate::s4::graph::{Direction, zoom};
+    use super::graph::{Direction, zoom};
     let mut value = 100u8;
     for _ in 0..8 {
         value = zoom(value, 1, Direction::LeftRight);
@@ -256,20 +251,20 @@ fn log_page(offset: u64, next: u64, total: u64, bytes: &[u8], eof: bool) -> Comm
 
 #[test]
 fn log_view_keeps_partial_utf8_unshown_until_complete() {
-    let view = crate::s4::logs::LogView::from_bytes("héllo".as_bytes(), 6, 6, true).unwrap();
+    let view = super::logs::LogView::from_bytes("héllo".as_bytes(), 6, 6, true).unwrap();
     assert_eq!(view.text, "héllo");
     let partial = "é".as_bytes();
-    let view = crate::s4::logs::LogView::from_bytes(&partial[..1], 1, 1, false).unwrap();
+    let view = super::logs::LogView::from_bytes(&partial[..1], 1, 1, false).unwrap();
     assert!(view.text.is_empty());
-    assert!(crate::s4::logs::LogView::from_bytes(&[0xff, 0xfe], 2, 2, true).is_err());
+    assert!(super::logs::LogView::from_bytes(&[0xff, 0xfe], 2, 2, true).is_err());
 }
 
 #[tokio::test]
 async fn load_log_walks_all_pages_until_eof_and_flags_truncation() {
     let (api, recorded) = api_recording();
-    let text = "x".repeat(crate::s4::logs::LOG_PAGE_BYTES as usize * 3);
+    let text = "x".repeat(super::logs::LOG_PAGE_BYTES as usize * 3);
     let _ = &text;
-    let result = crate::s4::logs::load_log(&api, "proj", "run", "verify@1").await;
+    let result = super::logs::load_log(&api, "proj", "run", "verify@1").await;
     assert!(result.is_err());
     let requests = recorded.borrow();
     assert_eq!(requests.len(), 1);
@@ -279,12 +274,12 @@ async fn load_log_walks_all_pages_until_eof_and_flags_truncation() {
 
 #[test]
 fn usage_empty_states_and_model_sort() {
-    use crate::s4::model::{
+    use super::model::{
         ModelRef, ModelUsage, RunUsage, StageRef, Timing, UsageStage, UsageTotals,
     };
     let usage = RunUsage::default();
     assert_eq!(
-        crate::s4::model::usage_empty(&usage).unwrap().0,
+        super::model::usage_empty(&usage).unwrap().0,
         "No stages yet"
     );
     let mut usage = RunUsage {
@@ -303,7 +298,7 @@ fn usage_empty_states_and_model_sort() {
         by_model: vec![],
     };
     assert_eq!(
-        crate::s4::model::usage_empty(&usage).unwrap().0,
+        super::model::usage_empty(&usage).unwrap().0,
         "No model usage"
     );
     let model = ModelRef {
@@ -315,7 +310,7 @@ fn usage_empty_states_and_model_sort() {
         stages: 2,
         usage: Default::default(),
     };
-    priced.usage.cost = Some(crate::s4::model::Cost {
+    priced.usage.cost = Some(super::model::Cost {
         usd_micros: 5_000,
         source: String::new(),
     });
@@ -327,7 +322,7 @@ fn usage_empty_states_and_model_sort() {
         },
         priced,
     ];
-    let sorted = crate::s4::usage::sorted_models(&usage.by_model);
+    let sorted = super::usage::sorted_models(&usage.by_model);
     assert!(sorted[0].usage.cost.is_some());
 }
 
@@ -338,11 +333,11 @@ fn run_gating_and_validation_helpers() {
     assert!(run.can_cancel());
     assert!(!run.can_retry());
     assert_eq!(
-        crate::s4::model::valid_title("  "),
+        super::model::valid_title("  "),
         Err("Run title can't be blank.")
     );
     assert_eq!(
-        crate::s4::model::valid_steering(""),
+        super::model::valid_steering(""),
         Err("Steering message must contain between 1 and 8192 characters.")
     );
 }
@@ -353,9 +348,9 @@ fn answer_validation_rejects_mismatched_choices() {
         "id": "q1", "text": "Go?", "stage": "gate@1", "question_type": "multi_select",
         "options": [{"key": "a", "label": "A"}], "allow_freeform": false
     })).unwrap();
-    assert!(crate::s4::questions::validate_answer(&question, &Answer::Yes).is_err());
+    assert!(super::questions::validate_answer(&question, &Answer::Yes).is_err());
     assert!(
-        crate::s4::questions::validate_answer(
+        super::questions::validate_answer(
             &question,
             &Answer::MultiSelected {
                 option_keys: vec!["a".into()]
@@ -364,7 +359,7 @@ fn answer_validation_rejects_mismatched_choices() {
         .is_ok()
     );
     assert!(
-        crate::s4::questions::validate_answer(
+        super::questions::validate_answer(
             &question,
             &Answer::MultiSelected {
                 option_keys: vec!["z".into()]
@@ -373,7 +368,7 @@ fn answer_validation_rejects_mismatched_choices() {
         .is_err()
     );
     assert!(
-        crate::s4::questions::validate_answer(
+        super::questions::validate_answer(
             &question,
             &Answer::MultiSelected {
                 option_keys: vec![]
@@ -382,7 +377,7 @@ fn answer_validation_rejects_mismatched_choices() {
         .is_err()
     );
     assert!(
-        crate::s4::questions::validate_answer(&question, &Answer::Text { text: "hi".into() })
+        super::questions::validate_answer(&question, &Answer::Text { text: "hi".into() })
             .is_err()
     );
 }
@@ -404,7 +399,7 @@ fn page_shapes_decode_upstream_field_names() {
 
 #[test]
 fn local_navigation_and_preview_urls_are_validated() {
-    assert!(client::local_path("/factories/p/runs"));
+    assert!(client::local_path("/dioxus/factories/p/fabro/runs"));
     assert!(!client::local_path("//evil.example/runs"));
     assert!(!client::local_path("/x\\y"));
     let api = Api::default();
@@ -415,23 +410,23 @@ fn local_navigation_and_preview_urls_are_validated() {
 fn timeline_and_stage_selection_cover_upstream_cases() {
     let stages: Page<Stage> = decode(&stage_page());
     assert_eq!(
-        crate::s4::model::selected_stage(&stages.data, None)
+        super::model::selected_stage(&stages.data, None)
             .unwrap()
             .unwrap()
             .id,
         "verify@1"
     );
     assert_eq!(
-        crate::s4::model::selected_stage(&stages.data, Some("gate@1"))
+        super::model::selected_stage(&stages.data, Some("gate@1"))
             .unwrap()
             .unwrap()
             .id,
         "gate@1"
     );
-    assert!(crate::s4::model::selected_stage(&stages.data, Some("nope@9")).is_err());
-    assert_eq!(crate::s4::model::timeline_entry(&stages.data[0]).0, "");
+    assert!(super::model::selected_stage(&stages.data, Some("nope@9")).is_err());
+    assert_eq!(super::model::timeline_entry(&stages.data[0]).0, "");
     assert_eq!(
-        crate::s4::model::timeline_entry(&stages.data[1]).1,
+        super::model::timeline_entry(&stages.data[1]).1,
         "Waiting on a person to answer."
     );
 }

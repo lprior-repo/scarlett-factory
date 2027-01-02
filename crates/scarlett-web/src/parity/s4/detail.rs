@@ -251,11 +251,11 @@ pub fn StageSidebar(project: String, run_id: String, stages: Vec<Stage>) -> Elem
         aside { class: "s4-stage-sidebar", aria_label: "Stages",
             h2 { "Stages" }
             nav { aria_label: "Workflow links",
-                a { href: "{base}/source", "Graph Source" }
-                a { href: "{base}/logs", "Run Logs" }
-                a { href: "{base}/events", "Run Events" }
-                a { href: "{base}/artifacts", "Artifacts" }
-                a { href: "{base}/settings", "Run Settings" }
+                a { href: super::common::existing_run_path(&project, &run_id, "/source"), "Graph Source" }
+                a { href: super::common::existing_run_path(&project, &run_id, "/logs"), "Run Logs" }
+                a { href: super::common::existing_run_path(&project, &run_id, "/events"), "Run Events" }
+                a { href: super::common::existing_run_path(&project, &run_id, "/artifacts"), "Artifacts" }
+                a { href: super::common::existing_run_path(&project, &run_id, "/settings"), "Run Settings" }
             }
             if stages.is_empty() {
                 p { "No stages yet" }

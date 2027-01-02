@@ -173,14 +173,6 @@ pub(crate) enum Route {
         run_id: String,
         query: String,
     },
-    #[route("/factories/:project_id/fabro/runs/:run_id/stages/:stage_id/:tab?:query")]
-    ParityRunStageTab {
-        project_id: String,
-        run_id: String,
-        stage_id: String,
-        tab: String,
-        query: String,
-    },
     #[route("/factories/:project_id/fabro/runs/:run_id/stages/:stage_id?:query")]
     ParityRunStage {
         project_id: String,

@@ -8,6 +8,8 @@ pub mod model;
 pub mod questions;
 pub mod screens;
 pub mod usage;
+#[cfg(test)]
+mod tests;
 
 use std::collections::BTreeMap;
 
@@ -102,49 +104,49 @@ pub fn registration() -> Registration {
         screens: [
             ScreenDescriptor {
                 kind: ScreenKind::RunsList,
-                path: "/factories/:project_id/runs",
+                path: "/factories/:project_id/fabro/runs",
                 child_path: None,
                 render: screens::runs_list,
             },
             ScreenDescriptor {
                 kind: ScreenKind::RunOverview,
-                path: "/factories/:project_id/runs/:run_id",
+                path: "/factories/:project_id/fabro/runs/:run_id",
                 child_path: None,
                 render: screens::run_overview,
             },
             ScreenDescriptor {
                 kind: ScreenKind::RunStages,
-                path: "/factories/:project_id/runs/:run_id/stages",
-                child_path: Some("/factories/:project_id/runs/:run_id/stages/:stage_id"),
+                path: "/factories/:project_id/fabro/runs/:run_id/stages",
+                child_path: Some("/factories/:project_id/fabro/runs/:run_id/stages/:stage_id"),
                 render: screens::run_stages,
             },
             ScreenDescriptor {
                 kind: ScreenKind::RunChildren,
-                path: "/factories/:project_id/runs/:run_id/children",
+                path: "/factories/:project_id/fabro/runs/:run_id/children",
                 child_path: None,
                 render: screens::run_children,
             },
             ScreenDescriptor {
                 kind: ScreenKind::RunUsage,
-                path: "/factories/:project_id/runs/:run_id/usage",
+                path: "/factories/:project_id/fabro/runs/:run_id/usage",
                 child_path: None,
                 render: screens::run_usage,
             },
             ScreenDescriptor {
                 kind: ScreenKind::PreviewRunsList,
-                path: "/factories/:project_id/preview/runs",
+                path: "/factories/:project_id/fabro/preview/runs",
                 child_path: None,
                 render: screens::preview_runs_list,
             },
             ScreenDescriptor {
                 kind: ScreenKind::PreviewRun,
-                path: "/factories/:project_id/preview/runs/:run_id/:tab",
-                child_path: Some("/factories/:project_id/preview/runs/:run_id/steps/:step_id"),
+                path: "/factories/:project_id/fabro/preview/runs/:run_id/:tab",
+                child_path: Some("/factories/:project_id/fabro/preview/runs/:run_id/steps/:step_id"),
                 render: screens::preview_run,
             },
             ScreenDescriptor {
                 kind: ScreenKind::RunPair,
-                path: "/factories/:project_id/preview/runs/:run_id/pair",
+                path: "/factories/:project_id/fabro/preview/runs/:run_id/pair",
                 child_path: None,
                 render: screens::run_pair,
             },
