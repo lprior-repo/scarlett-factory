@@ -27,6 +27,7 @@ mod fresh_schema;
 mod http1_front;
 mod http1_serve;
 mod model_router;
+mod run_engine;
 mod studio_assets;
 #[path = "parity/mastra/vault.rs"]
 pub mod vault;
@@ -756,6 +757,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let feed = Arc::new(units::Feed::default());
     let (stop, _) = watch::channel(false);
     let model_router = model_router::start().await?;
+    let engine_model = model_router
+        .as_ref()
+        .map(|router| (router.base_url(), "local".to_owned()));
+    let run_engine = run_engine::start(&pool, engine_model).await?;
     let router_failure = model_router.as_ref().map(|router| router.failure());
     let router_failure = async {
         match router_failure {
@@ -1024,6 +1029,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         custom_provider_result,
         dispatch_result,
         terminal_result,
+        run_engine_result,
     ) = tokio::join!(
         drain_dispatch_worker("notification", notifications, Duration::from_secs(5)),
         drain_dispatch_worker("GitHub backlog", github_backlog, Duration::from_secs(5)),
@@ -1054,6 +1060,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         tokio::time::timeout(Duration::from_secs(5), custom_providers.drain()),
         drain_dispatch_worker("dispatch", Some(dispatcher), Duration::from_secs(5)),
         terminals.drain(),
+        run_engine::drain(run_engine),
     );
     // Turns call the router, so it stops after the workers.
     let router_result = match model_router {
@@ -1074,6 +1081,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     custom_provider_result??;
     dispatch_result?;
     terminal_result?;
+    run_engine_result?;
     router_result?;
     Ok(())
 }
