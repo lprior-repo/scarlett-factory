@@ -187,10 +187,10 @@ async fn another_project_sees_a_foreign_id_exactly_as_a_missing_one() -> anyhow:
     Ok(())
 }
 
-async fn register_provider(stack: &Stack, caller: &Caller) -> anyhow::Result<()> {
+async fn register_provider(stack: &Stack, _caller: &Caller) -> anyhow::Result<()> {
     let call = stack
         .post(
-            caller,
+            &Caller::local(),
             "/web/config/custom-providers",
             &json!({"name":PROVIDER,"url":stack.provider().base(),"apiKey":"scripted-key","models":["scripted"]}),
         )
