@@ -5,7 +5,8 @@ use serde_json::{Value, json};
 
 use super::api::{ClientError, StudioClient, TaskFilters, text};
 use super::common::{
-    ConfirmAction, JsonView, Loading, ResourceError, ScreenContext, parse_object, schema,
+    ConfirmAction, ErrorNotice, JsonView, Loading, ResourceError, ScreenContext, parse_object,
+    schema,
 };
 use super::mcp_model::{
     EventFeed, event_deliveries, next_cursor, task_input_requests, task_rows, task_terminal,

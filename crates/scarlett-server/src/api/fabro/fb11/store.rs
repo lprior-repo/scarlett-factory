@@ -18,14 +18,21 @@ pub struct AutomationStore {
     pool: PgPool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum StoreError {
+    #[error("{0}")]
     Validation(String),
+    #[error("automation not found: {0}")]
     NotFound(String),
+    #[error("automation environment not found: {0}")]
     EnvironmentNotFound(String),
+    #[error("automation already exists: {0}")]
     AlreadyExists(String),
+    #[error("automation revision is stale: {0}")]
     StaleRevision(String),
+    #[error("invalid stored automation: {0}")]
     InvalidStored(String),
+    #[error("automation store database operation failed")]
     Database,
 }
 
