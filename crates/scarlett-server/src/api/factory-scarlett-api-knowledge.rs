@@ -1240,7 +1240,7 @@ async fn events(pool:&PgPool,tenant:Tenant)->Response{
 }
 
 fn decode_path(value:&str)->Option<String>{
-    form_urlencoded::parse(value.as_bytes()).next().map(|(value,_)|value.into_owned())
+    crate::factory_spa::percent_decode(value).map(|value|value.into_owned())
 }
 
 async fn instance_exists(pool:&PgPool,tenant:&Tenant)->DbResult<bool>{
@@ -1272,13 +1272,13 @@ async fn request_tenant(storage:&ProjectReads,request:&Request)->Result<(String,
 
 pub(crate) async fn handle(Extension(storage):Extension<ProjectReads>,request:Request)->Response{
     let method=request.method().clone();
-    if method!=Method::GET{return (StatusCode::METHOD_NOT_ALLOWED,"405 Method Not Allowed").into_response();}
+    if method!=Method::GET{return error(StatusCode::METHOD_NOT_ALLOWED,"Method not allowed");}
     let path=request.uri().path().trim_start_matches("/api/knowledge").trim_matches('/');
     let params=query_params(request.uri());
     let(org,project)=match request_tenant(&storage,&request).await{Ok(tenant)=>tenant,Err(response)=>return response};
     if path.is_empty(){return list_instances(&storage.pool,&org,&project).await;}
     let segments=path.split('/').collect::<Vec<_>>();
-    let Some(key)=segments.first().and_then(|value|decode_path(value))else{return (StatusCode::NOT_FOUND,"404 Not Found").into_response();};
+    let Some(key)=segments.first().and_then(|value|decode_path(value))else{return error(StatusCode::NOT_FOUND,"Knowledge endpoint not found");};
     if key.is_empty()||key.chars().count()>512{return error(StatusCode::BAD_REQUEST,"Invalid Knowledge key");}
     let tenant=Tenant{org,project,key:key.clone()};
     match instance_exists(&storage.pool,&tenant).await{
@@ -1323,6 +1323,6 @@ pub(crate) async fn handle(Extension(storage):Extension<ProjectReads>,request:Re
                 Err(response)=>response,
             }
         }
-        _=>(StatusCode::NOT_FOUND,"404 Not Found").into_response(),
+        _=>error(StatusCode::NOT_FOUND,"Knowledge endpoint not found"),
     }
 }

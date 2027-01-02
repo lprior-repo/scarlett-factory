@@ -20,11 +20,15 @@ struct Fixture {
 async fn fixture() -> TestResult<Fixture> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let pool = PgPool::connect(&db.url()).await?;
+    sqlx::raw_sql("CREATE TABLE factory_projects (id uuid PRIMARY KEY, org_id text NOT NULL)")
+        .execute(&pool).await?;
     sqlx::raw_sql(include_str!("../../../../migrations/0210-knowledge.sql"))
         .execute(&pool)
         .await?;
-    let project = format!("knowledge-{}", uuid::Uuid::new_v4());
-    sqlx::query("INSERT INTO scarlett_knowledge_instances (org_id,project_id,knowledge_key,id) VALUES ('org1',$1,'main','kb')")
+    let project = uuid::Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO factory_projects (id,org_id) VALUES ($1,'local')")
+        .bind(uuid::Uuid::parse_str(&project)?).execute(&pool).await?;
+    sqlx::query("INSERT INTO scarlett_knowledge_instances (org_id,project_id,knowledge_key,id) VALUES ('local',$1,'main','kb')")
         .bind(&project)
         .execute(&pool)
         .await?;
@@ -37,7 +41,7 @@ async fn fixture() -> TestResult<Fixture> {
 }
 
 async fn page(fixture: &Fixture, id: &str, parent: Option<&str>, scope: &str, name: &str) -> TestResult {
-    sqlx::query("INSERT INTO scarlett_knowledge_pages (org_id,project_id,instance_key,id,scope_id,parent_id,is_scope,name,position) VALUES ('org1',$1,'main',$2,$3,$4,FALSE,$5,'10')")
+    sqlx::query("INSERT INTO scarlett_knowledge_pages (org_id,project_id,instance_key,id,scope_id,parent_id,is_scope,name,position) VALUES ('local',$1,'main',$2,$3,$4,FALSE,$5,'10')")
         .bind(&fixture.project)
         .bind(id)
         .bind(scope)
@@ -49,7 +53,7 @@ async fn page(fixture: &Fixture, id: &str, parent: Option<&str>, scope: &str, na
 }
 
 async fn scope(fixture: &Fixture, id: &str, parent: Option<&str>, name: &str) -> TestResult {
-    sqlx::query("INSERT INTO scarlett_knowledge_pages (org_id,project_id,instance_key,id,scope_id,parent_id,is_scope,name,position) VALUES ('org1',$1,'main',$2,$2,$3,TRUE,$4,'10')")
+    sqlx::query("INSERT INTO scarlett_knowledge_pages (org_id,project_id,instance_key,id,scope_id,parent_id,is_scope,name,position) VALUES ('local',$1,'main',$2,$2,$3,TRUE,$4,'10')")
         .bind(&fixture.project)
         .bind(id)
         .bind(parent)
@@ -62,7 +66,8 @@ async fn scope(fixture: &Fixture, id: &str, parent: Option<&str>, name: &str) ->
 async fn request(fixture: &Fixture, uri: &str) -> TestResult<(u16, Value)> {
     let request = AxumRequest::builder()
         .uri(uri)
-        .header("X-Scarlett-Org", "org1")
+        .header("Host", "localhost")
+        .header("Origin", "http://localhost")
         .header("X-Scarlett-Project", &fixture.project)
         .body(Body::empty())?;
     let response = fixture.router.clone().oneshot(request).await?;
@@ -83,12 +88,12 @@ async fn knowledge_instances_are_tenant_scoped() -> TestResult {
     assert_eq!(status, 200);
     assert_eq!(body, json!({"instances":[{"key":"main","id":"kb"}]}));
     let other = AxumRequest::builder().uri("/api/knowledge/main/tree")
-        .header("X-Scarlett-Org", "org1").header("X-Scarlett-Project", "other")
+        .header("Host", "localhost").header("Origin", "http://localhost").header("X-Scarlett-Project", "other")
         .body(Body::empty())?;
     let response = fixture.router.clone().oneshot(other).await?;
     assert_eq!(response.status().as_u16(), 404);
     let missing = AxumRequest::builder().uri("/api/knowledge")
-        .header("X-Scarlett-Org", "org1").body(Body::empty())?;
+        .header("Host", "localhost").header("Origin", "http://localhost").body(Body::empty())?;
     let response = fixture.router.clone().oneshot(missing).await?;
     assert_eq!(response.status().as_u16(), 400);
     Ok(())
@@ -119,11 +124,11 @@ async fn knowledge_links_and_graph_follow_readable_pages() -> TestResult {
     scope(&fixture, "support", None, "Support").await?;
     page(&fixture, "refunds", Some("support"), "support", "Refunds").await?;
     page(&fixture, "roadmap", Some("refunds"), "support", "Roadmap").await?;
-    sqlx::query("INSERT INTO scarlett_knowledge_notes (org_id,project_id,instance_key,id,page_id,mentions) VALUES ('org1',$1,'main','n1','refunds',ARRAY['roadmap','missing'])")
+    sqlx::query("INSERT INTO scarlett_knowledge_notes (org_id,project_id,instance_key,id,page_id,mentions) VALUES ('local',$1,'main','n1','refunds',ARRAY['roadmap','missing'])")
         .bind(&fixture.project).execute(&fixture.pool).await?;
-    sqlx::query("INSERT INTO scarlett_knowledge_pins (org_id,project_id,instance_key,id,page_id,kind) VALUES ('org1',$1,'main','pin1','roadmap','page')")
+    sqlx::query("INSERT INTO scarlett_knowledge_pins (org_id,project_id,instance_key,id,page_id,kind) VALUES ('local',$1,'main','pin1','roadmap','page')")
         .bind(&fixture.project).execute(&fixture.pool).await?;
-    sqlx::query("INSERT INTO scarlett_knowledge_links (org_id,project_id,instance_key,source_page_id,kind,to_page_id,count) VALUES ('org1',$1,'main','refunds','body','roadmap',2)")
+    sqlx::query("INSERT INTO scarlett_knowledge_links (org_id,project_id,instance_key,source_page_id,kind,to_page_id,count) VALUES ('local',$1,'main','refunds','body','roadmap',2)")
         .bind(&fixture.project).execute(&fixture.pool).await?;
     let (status, body) = request(&fixture, "/api/knowledge/main/pages/refunds/links?direction=out").await?;
     assert_eq!(status, 200);
@@ -156,10 +161,10 @@ async fn knowledge_links_and_graph_follow_readable_pages() -> TestResult {
 async fn knowledge_sequence_paginates_and_validates_cursor() -> TestResult {
     let fixture = fixture().await?;
     page(&fixture, "channel", None, "channel", "Channel").await?;
-    sqlx::query("INSERT INTO scarlett_knowledge_sequences (org_id,project_id,instance_key,page_id,order_by) VALUES ('org1',$1,'main','channel','timeline')")
+    sqlx::query("INSERT INTO scarlett_knowledge_sequences (org_id,project_id,instance_key,page_id,order_by) VALUES ('local',$1,'main','channel','timeline')")
         .bind(&fixture.project).execute(&fixture.pool).await?;
     for (id, at) in [("m1", "2026-01-01T00:00:00Z"), ("m2", "2026-01-02T00:00:00Z"), ("m3", "2026-01-03T00:00:00Z"), ("m4", "2026-01-04T00:00:00Z")] {
-        sqlx::query("INSERT INTO scarlett_knowledge_sequence_items (org_id,project_id,instance_key,id,sequence_id,external_id,occurred_at) VALUES ('org1',$1,'main',$2,'channel',$2,$3)")
+        sqlx::query("INSERT INTO scarlett_knowledge_sequence_items (org_id,project_id,instance_key,id,sequence_id,external_id,occurred_at) VALUES ('local',$1,'main',$2,'channel',$2,$3)")
             .bind(&fixture.project).bind(id).bind(at).execute(&fixture.pool).await?;
     }
     let (status, body) = request(&fixture, "/api/knowledge/main/pages/channel/sequence?limit=3").await?;
@@ -187,15 +192,15 @@ async fn knowledge_item_links_split_limits_and_summarize_returned_edges() -> Tes
     let fixture = fixture().await?;
     page(&fixture, "channel", None, "channel", "Channel").await?;
     page(&fixture, "refunds", None, "channel", "Refunds").await?;
-    sqlx::query("INSERT INTO scarlett_knowledge_sequences (org_id,project_id,instance_key,page_id) VALUES ('org1',$1,'main','channel')")
+    sqlx::query("INSERT INTO scarlett_knowledge_sequences (org_id,project_id,instance_key,page_id) VALUES ('local',$1,'main','channel')")
         .bind(&fixture.project).execute(&fixture.pool).await?;
     for id in ["m1", "m2", "m3"] {
-        sqlx::query("INSERT INTO scarlett_knowledge_sequence_items (org_id,project_id,instance_key,id,sequence_id,external_id,occurred_at,title,type) VALUES ('org1',$1,'main',$2,'channel',$2,now(),$2,'deploy')")
+        sqlx::query("INSERT INTO scarlett_knowledge_sequence_items (org_id,project_id,instance_key,id,sequence_id,external_id,occurred_at,title,type) VALUES ('local',$1,'main',$2,'channel',$2,now(),$2,'deploy')")
             .bind(&fixture.project).bind(id).execute(&fixture.pool).await?;
     }
-    sqlx::query("INSERT INTO scarlett_knowledge_links (org_id,project_id,instance_key,source_page_id,source_item_id,kind,to_page_id) VALUES ('org1',$1,'main','channel','m1','body','refunds'),('org1',$1,'main','refunds',NULL,'body','channel')")
+    sqlx::query("INSERT INTO scarlett_knowledge_links (org_id,project_id,instance_key,source_page_id,source_item_id,kind,to_page_id) VALUES ('local',$1,'main','channel','m1','body','refunds'),('local',$1,'main','refunds',NULL,'body','channel')")
         .bind(&fixture.project).execute(&fixture.pool).await?;
-    sqlx::query("UPDATE scarlett_knowledge_links SET to_item_id='m1' WHERE org_id='org1' AND project_id=$1 AND instance_key='main' AND source_page_id='refunds'")
+    sqlx::query("UPDATE scarlett_knowledge_links SET to_item_id='m1' WHERE org_id='local' AND project_id=$1 AND instance_key='main' AND source_page_id='refunds'")
         .bind(&fixture.project).execute(&fixture.pool).await?;
     let (status, body) = request(&fixture, "/api/knowledge/main/pages/channel/item-links?itemId=m1&itemId=m3&limit=2").await?;
     assert_eq!(status, 200);
@@ -221,7 +226,7 @@ async fn knowledge_events_begin_live_and_filter_unknown_pages() -> TestResult {
     let fixture = fixture().await?;
     page(&fixture, "refunds", None, "refunds", "Refunds").await?;
     let request = AxumRequest::builder().uri("/api/knowledge/main/events")
-        .header("X-Scarlett-Org", "org1").header("X-Scarlett-Project", &fixture.project)
+        .header("Host", "localhost").header("Origin", "http://localhost").header("X-Scarlett-Project", &fixture.project)
         .body(Body::empty())?;
     let response = fixture.router.clone().oneshot(request).await?;
     assert_eq!(response.status().as_u16(), 200);
@@ -229,7 +234,7 @@ async fn knowledge_events_begin_live_and_filter_unknown_pages() -> TestResult {
     let first = tokio::time::timeout(std::time::Duration::from_secs(2), body.frame()).await?.ok_or("stream ended before connected frame")??;
     let text = String::from_utf8(first.into_data().map_err(|_| "connected frame was not data")?.to_vec())?;
     assert!(text.contains(": connected"), "{text}");
-    sqlx::query("INSERT INTO scarlett_knowledge_changes (org_id,project_id,instance_key,kind,op,page_id) VALUES ('org1',$1,'main','page','create','refunds'),('org1',$1,'main','page','update','missing')")
+    sqlx::query("INSERT INTO scarlett_knowledge_changes (org_id,project_id,instance_key,kind,op,page_id) VALUES ('local',$1,'main','page','create','refunds'),('local',$1,'main','page','update','missing')")
         .bind(&fixture.project).execute(&fixture.pool).await?;
     let second = tokio::time::timeout(std::time::Duration::from_secs(3), body.frame()).await?.ok_or("stream ended before event frame")??;
     let text = String::from_utf8(second.into_data().map_err(|_| "event frame was not data")?.to_vec())?;
