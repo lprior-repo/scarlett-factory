@@ -1,5 +1,5 @@
-mastra-reference:https://mastra.ai/reference/browser/agent-browser | pending | browser | parity/source/mastra-reference.md:63 | AgentBrowser | - | -
-mastra-reference:https://mastra.ai/reference/browser/browser-viewer | pending | browser | parity/source/mastra-reference.md:64 | BrowserViewer | - | -
-mastra-reference:https://mastra.ai/reference/browser/firecrawl-browser | pending | browser | parity/source/mastra-reference.md:65 | FirecrawlBrowser | - | -
-mastra-reference:https://mastra.ai/reference/browser/mastra-browser | pending | browser | parity/source/mastra-reference.md:66 | MastraBrowser Class | - | -
-mastra-reference:https://mastra.ai/reference/browser/stagehand-browser | pending | browser | parity/source/mastra-reference.md:67 | StagehandBrowser | - | -
+mastra-reference:https://mastra.ai/reference/browser/agent-browser | pending | browser | docs/src/content/en/reference/sidebars.js:125 | AgentBrowser | - | -
+mastra-reference:https://mastra.ai/reference/browser/browser-viewer | pending | browser | docs/src/content/en/reference/sidebars.js:126 | BrowserViewer | - | -
+mastra-reference:https://mastra.ai/reference/browser/firecrawl-browser | pending | browser | docs/src/content/en/reference/sidebars.js:127 | FirecrawlBrowser | - | -
+mastra-reference:https://mastra.ai/reference/browser/mastra-browser | pending | browser | docs/src/content/en/reference/sidebars.js:128 | MastraBrowser Class | - | -
+mastra-reference:https://mastra.ai/reference/browser/stagehand-browser | pending | browser | docs/src/content/en/reference/sidebars.js:129 | StagehandBrowser | - | -

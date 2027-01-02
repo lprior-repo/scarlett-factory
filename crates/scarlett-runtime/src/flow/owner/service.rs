@@ -5,6 +5,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use super::{BATCH, ENGINE_VERSION, Owner, Partition, Policy, TTL, TTL_MS};
+use crate::flow::steps::published;
 use crate::flow::store::{expiry, inbox, machines, observability, retention, shard};
 
 const RENEW: Duration = Duration::from_secs(10);
@@ -75,7 +76,11 @@ impl<P: Policy> Owner<P> {
     }
 
     pub async fn run(&mut self, shutdown: CancellationToken) -> Result<(), sqlx::Error> {
-        let result = self.serve(shutdown).await;
+        let lookups = published::watch(self.pool.clone(), ENGINE_VERSION, POLL);
+        let result = tokio::select! {
+            result = self.serve(shutdown) => result,
+            never = lookups => match never {},
+        };
         let released = self.release().await;
         assert!(self.shards.is_empty());
         result.and(released)
