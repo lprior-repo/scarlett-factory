@@ -293,8 +293,11 @@ impl BodyRoute {
     fn handler_error(self, body: &Value) -> Option<&'static str> {
         let index_empty = body["indexName"].as_str().is_some_and(str::is_empty);
         match self {
-            Self::Upsert => index_empty
-                .then_some("Invalid request index. indexName and vectors array are required."),
+            Self::Upsert => (index_empty
+                || body["vectors"]
+                    .as_array()
+                    .is_none_or(|vectors| vectors.is_empty()))
+            .then_some("Invalid request index. indexName and vectors array are required."),
             Self::CreateIndex => (index_empty
                 || body["dimension"]
                     .as_f64()
@@ -302,8 +305,11 @@ impl BodyRoute {
             .then_some(
                 "Invalid request index, indexName and positive dimension number are required.",
             ),
-            Self::Query => index_empty
-                .then_some("Invalid request query. indexName and queryVector array are required."),
+            Self::Query => (index_empty
+                || body["queryVector"]
+                    .as_array()
+                    .is_none_or(|vector| vector.is_empty()))
+            .then_some("Invalid request query. indexName and queryVector array are required."),
         }
     }
 }

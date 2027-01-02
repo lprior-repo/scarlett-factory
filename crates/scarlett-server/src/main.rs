@@ -24,9 +24,9 @@ mod fresh_schema;
 mod http1_front;
 mod http1_serve;
 mod model_router;
-mod workflow_smoke;
 mod studio_assets;
 mod workflow_import_boot;
+mod workflow_smoke;
 
 use std::error::Error;
 use std::future::Future;
@@ -657,7 +657,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     .map_err(|error| -> Box<dyn Error> { error.message.into() })?
     {
         Some(config) => Some(Arc::new(
-            units::factory_scarlett_api_vector_pg::VectorPgStore::open(pool.clone(), config)
+            units::factory_scarlett_api_vector_pg::VectorPgStore::open_http(pool.clone(), config)
                 .await
                 .map_err(|error| -> Box<dyn Error> { error.message.into() })?,
         )),

@@ -133,13 +133,33 @@ async fn mounted(
     pool: &PgPool,
     config: Option<VectorPgConfig>,
 ) -> Result<Router, Box<dyn Error>> {
+    mounted_mode(db, pool, config, false).await
+}
+
+async fn mounted_http(
+    db: &ReplayDb,
+    pool: &PgPool,
+    config: Option<VectorPgConfig>,
+) -> Result<Router, Box<dyn Error>> {
+    mounted_mode(db, pool, config, true).await
+}
+
+async fn mounted_mode(
+    db: &ReplayDb,
+    pool: &PgPool,
+    config: Option<VectorPgConfig>,
+    http_projects: bool,
+) -> Result<Router, Box<dyn Error>> {
     let mut storage =
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     if let Some(config) = config {
+        let store = if http_projects {
+            VectorPgStore::open_http(pool.clone(), config).await
+        } else {
+            VectorPgStore::open(pool.clone(), config).await
+        };
         storage.vector_store = Some(Arc::new(
-            VectorPgStore::open(pool.clone(), config)
-                .await
-                .map_err(|error| std::io::Error::other(error.message))?,
+            store.map_err(|error| std::io::Error::other(error.message))?,
         ));
     }
     let (_shutdown, shutdown_rx) = watch::channel(false);
@@ -1425,8 +1445,8 @@ async fn body_validation_precedes_store_dispatch() -> Result<(), Box<dyn Error>>
     )
     .await?;
     assert_eq!(
-        json_body(response, StatusCode::INTERNAL_SERVER_ERROR).await?,
-        json!({"error":"Unknown error"})
+        json_body(response, StatusCode::BAD_REQUEST).await?,
+        json!({"error":"Invalid request index. indexName and vectors array are required."})
     );
 
     post(
@@ -1486,9 +1506,43 @@ async fn body_validation_precedes_store_dispatch() -> Result<(), Box<dyn Error>>
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL with pgvector via SCARLETT_PGVECTOR_TEST_PREFIX"]
+async fn ma17_http_startup_refuses_unmapped_legacy_rows() -> Result<(), Box<dyn Error>> {
+    let (_db, pool) = database(true).await?;
+    let legacy = VectorPgStore::open(pool.clone(), vector_config())
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    legacy
+        .create_index(&json!({"indexName":"legacy","dimension":2}))
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    legacy
+        .upsert(&json!({"indexName":"legacy","ids":["sentinel"],"vectors":[[1,0]]}))
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    let Err(error) = VectorPgStore::open_http(pool.clone(), vector_config()).await else {
+        panic!("project-isolated HTTP startup adopted unmapped legacy rows");
+    };
+    assert_eq!(error.status, 409);
+    assert!(
+        error
+            .message
+            .contains("legacy rows without project ownership")
+    );
+    let sentinel: String = sqlx::query_scalar(
+        "SELECT vector_id FROM owned_vectors.legacy WHERE namespace = 'default'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(sentinel, "sentinel");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL with pgvector via SCARLETT_PGVECTOR_TEST_PREFIX"]
 async fn ma17_vector_project_isolation_validation_and_restart() -> Result<(), Box<dyn Error>> {
     let (db, pool) = database(true).await?;
-    let router = mounted(&db, &pool, Some(vector_config())).await?;
+    let router = mounted_http(&db, &pool, Some(vector_config())).await?;
     let base = format!("/api/vector/{STORE_NAME}");
     post(
         &router,
@@ -1501,6 +1555,14 @@ async fn ma17_vector_project_isolation_validation_and_restart() -> Result<(), Bo
         &router,
         "upsert",
         json!({"indexName":"ma17","ids":["near","far"],"vectors":[[1,0,0,0],[0,1,0,0]],"metadata":[{"project":"a"},{"project":"a"}]}),
+        StatusCode::OK,
+    )
+    .await?;
+    post_as(
+        &router,
+        "create-index",
+        PROJECT_B,
+        json!({"indexName":"ma17","dimension":4,"metric":"cosine"}),
         StatusCode::OK,
     )
     .await?;
@@ -1561,7 +1623,7 @@ async fn ma17_vector_project_isolation_validation_and_restart() -> Result<(), Bo
         &router,
         "query",
         json!({"indexName":"ma17","queryVector":[1,0,0,0],"topK":1001}),
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::BAD_REQUEST,
     )
     .await?;
     assert_eq!(
@@ -1630,25 +1692,22 @@ async fn ma17_vector_project_isolation_validation_and_restart() -> Result<(), Bo
             None,
         )
         .await?,
-        StatusCode::CONFLICT,
+        StatusCode::OK,
     )
     .await?;
-    assert_eq!(
-        deleted["error"],
-        json!(
-            "Vector index \"ma17\" is shared with other namespaces; deleting it would remove their rows"
-        )
-    );
+    assert_eq!(deleted, json!({"success":true}));
     assert_eq!(
         describe(&router, "ma17", StatusCode::OK).await?["count"],
         json!(2)
     );
     assert_eq!(
-        describe_as(&router, "ma17", PROJECT_B, StatusCode::OK).await?["count"],
-        json!(1)
+        describe_as(&router, "ma17", PROJECT_B, StatusCode::NOT_FOUND).await?["error"],
+        json!(
+            "Vector index \"ma17\" does not exist in this store; legacy relations are not adopted"
+        )
     );
     drop(router);
-    let restarted = mounted(&db, &pool, Some(vector_config())).await?;
+    let restarted = mounted_http(&db, &pool, Some(vector_config())).await?;
     assert_eq!(
         describe(&restarted, "ma17", StatusCode::OK).await?["count"],
         json!(2)
@@ -1662,7 +1721,140 @@ async fn ma17_vector_project_isolation_validation_and_restart() -> Result<(), Bo
     .await?;
     assert_eq!(persisted[0]["id"], json!("near"));
 
-    let solo = mounted(&db, &pool, Some(vector_config())).await?;
+    post_as(
+        &restarted,
+        "create-index",
+        PROJECT_B,
+        json!({"indexName":"ma17","dimension":2,"metric":"euclidean"}),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(
+        describe_as(&restarted, "ma17", PROJECT_B, StatusCode::OK).await?,
+        json!({"dimension":2,"count":0,"metric":"euclidean"})
+    );
+    assert_eq!(
+        describe(&restarted, "ma17", StatusCode::OK).await?,
+        json!({"dimension":4,"count":2,"metric":"cosine"})
+    );
+    assert_eq!(
+        json_body(
+            request_project(
+                &restarted,
+                Method::GET,
+                &format!("{base}/indexes"),
+                PROJECT_A,
+                None,
+            )
+            .await?,
+            StatusCode::OK,
+        )
+        .await?,
+        json!(["ma17"])
+    );
+    post_as(
+        &restarted,
+        "create-index",
+        PROJECT_B,
+        json!({"indexName":"only_b","dimension":2}),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(
+        json_body(
+            request_project(
+                &restarted,
+                Method::GET,
+                &format!("{base}/indexes"),
+                PROJECT_A,
+                None,
+            )
+            .await?,
+            StatusCode::OK,
+        )
+        .await?,
+        json!(["ma17"])
+    );
+    assert_eq!(
+        describe(&restarted, "only_b", StatusCode::NOT_FOUND).await?["error"],
+        json!(
+            "Vector index \"only_b\" does not exist in this store; legacy relations are not adopted"
+        )
+    );
+    post(
+        &restarted,
+        "create-index",
+        json!({"indexName":"empty_a","dimension":2}),
+        StatusCode::OK,
+    )
+    .await?;
+    post_as(
+        &restarted,
+        "upsert",
+        PROJECT_B,
+        json!({"indexName":"empty_a","ids":["b"],"vectors":[[1,0]]}),
+        StatusCode::NOT_FOUND,
+    )
+    .await?;
+    assert_eq!(
+        json_body(
+            request_project(
+                &restarted,
+                Method::DELETE,
+                &format!("{base}/indexes/empty_a"),
+                PROJECT_B,
+                None,
+            )
+            .await?,
+            StatusCode::OK,
+        )
+        .await?,
+        json!({"success":true})
+    );
+    assert_eq!(
+        describe(&restarted, "empty_a", StatusCode::OK).await?["count"],
+        json!(0)
+    );
+    assert_eq!(
+        json_body(
+            request_project(
+                &restarted,
+                Method::GET,
+                &format!("{base}/indexes"),
+                PROJECT_B,
+                None,
+            )
+            .await?,
+            StatusCode::OK,
+        )
+        .await?,
+        json!(["ma17", "only_b"])
+    );
+    let empty_deleted = json_body(
+        request_project(
+            &restarted,
+            Method::DELETE,
+            &format!("{base}/indexes/ma17"),
+            PROJECT_B,
+            None,
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(empty_deleted, json!({"success":true}));
+    assert_eq!(
+        describe(&restarted, "ma17", StatusCode::OK).await?["count"],
+        json!(2)
+    );
+    assert_eq!(
+        describe_as(&restarted, "ma17", PROJECT_B, StatusCode::NOT_FOUND).await?["error"],
+        json!(
+            "Vector index \"ma17\" does not exist in this store; legacy relations are not adopted"
+        )
+    );
+
+    let solo = mounted_http(&db, &pool, Some(vector_config())).await?;
     let solo_request = Request::builder()
         .method(Method::GET)
         .uri(format!("/api/vector/{STORE_NAME}/indexes"))
