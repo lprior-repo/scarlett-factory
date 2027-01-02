@@ -1,6 +1,7 @@
 mod bodies;
 mod cases;
 mod contracts;
+mod costs;
 #[allow(dead_code)]
 mod e2e_support;
 mod fabro;
