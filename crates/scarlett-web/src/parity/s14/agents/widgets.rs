@@ -159,11 +159,10 @@ pub(super) fn use_listing(url: impl Fn() -> Option<String> + 'static) -> Listing
         let address = request.url.clone();
         async move {
             match address {
-                Some(address) => net
-                    .send(Call::get(address))
-                    .await
-                    .map(|value| (request, value))
-                    .map_err(|error| (request, error)),
+                Some(address) => match net.send(Call::get(address)).await {
+                    Ok(value) => Ok((request, value)),
+                    Err(error) => Err((request, error)),
+                },
                 None => Ok((request, Value::Null)),
             }
         }
