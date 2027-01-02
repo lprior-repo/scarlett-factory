@@ -26,20 +26,28 @@ pub enum RemovalError {
     Database(#[from] sqlx::Error),
 }
 
-fn is_deadlock(error: &sqlx::Error) -> bool {
+pub(crate) fn is_deadlock(error: &sqlx::Error) -> bool {
     matches!(error, sqlx::Error::Database(db) if db.code().as_deref() == Some("40P01"))
 }
 
-async fn remove_in_tx(
+pub(crate) async fn remove_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     project: &str,
     run: Uuid,
     force: bool,
 ) -> Result<Removal, RemovalError> {
-    sqlx::query("SELECT run_id FROM flow.step WHERE run_id = $1 FOR UPDATE")
-        .bind(run)
-        .fetch_all(&mut **tx)
-        .await?;
+    let Some(status) = lock_run(tx, project, run).await? else {
+        return Ok(Removal::Absent);
+    };
+    remove_locked(tx, project, run, &status, force).await?;
+    Ok(Removal::Removed)
+}
+
+pub(crate) async fn lock_run(
+    tx: &mut Transaction<'_, Postgres>,
+    project: &str,
+    run: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
     let status: Option<String> = sqlx::query_scalar(
         "SELECT status FROM flow.run WHERE project_id = $1 AND run_id = $2 FOR UPDATE",
     )
@@ -47,9 +55,22 @@ async fn remove_in_tx(
     .bind(run)
     .fetch_optional(&mut **tx)
     .await?;
-    let Some(status) = status else {
-        return Ok(Removal::Absent);
-    };
+    if status.is_some() {
+        sqlx::query("SELECT run_id FROM flow.step WHERE run_id = $1 FOR UPDATE")
+            .bind(run)
+            .fetch_all(&mut **tx)
+            .await?;
+    }
+    Ok(status)
+}
+
+pub(crate) async fn remove_locked(
+    tx: &mut Transaction<'_, Postgres>,
+    project: &str,
+    run: Uuid,
+    status: &str,
+    force: bool,
+) -> Result<(), RemovalError> {
     let children: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM flow.run WHERE parent_run = $1)")
             .bind(run)
@@ -90,7 +111,7 @@ async fn remove_in_tx(
         .bind(run)
         .execute(&mut **tx)
         .await?;
-    Ok(Removal::Removed)
+    Ok(())
 }
 
 pub async fn remove_run(
