@@ -119,23 +119,37 @@ pub(super) async fn inspect_error_recovery(
 ) -> anyhow::Result<()> {
     let before = run_count(pool).await?;
     browser.go(&format!("{base}/dioxus/workflows")).await?;
-    browser.fill("#native-project-id", &project.to_string()).await?;
+    browser
+        .fill("#native-project-id", &project.to_string())
+        .await?;
     browser.click("#native-yaml-editor > summary").await?;
     let source = browser.find("#native-yaml-source").await?;
     let value = browser.element_property(&source, "value").await?;
     assert_eq!(value, SOURCE);
     browser.click("#native-yaml-preview").await?;
     preview_graph(browser).await?;
-    browser.fill("#native-yaml-source", crate::preview::UNKNOWN_KEY).await?;
+    browser
+        .fill("#native-yaml-source", crate::preview::UNKNOWN_KEY)
+        .await?;
     cleared(browser, "#native-yaml-diagram").await?;
     cleared(browser, "#native-yaml-error").await?;
     browser.click("#native-yaml-preview").await?;
-    browser.visible_text("#native-yaml-error", "line 2, column ").await?;
+    browser
+        .visible_text("#native-yaml-error", "line 2, column ")
+        .await?;
     let error = browser.find("#native-yaml-error").await?;
     let message = browser.text(&error).await?;
     let text = message;
-    assert!(text.contains("line 2, column "), "editor error must name line 2: {text}");
-    assert!(!text.contains("private_") && !text.contains("private_field") && !text.contains("private_value"), "editor error leaked source key: {text}");
+    assert!(
+        text.contains("line 2, column "),
+        "editor error must name line 2: {text}"
+    );
+    assert!(
+        !text.contains("private_")
+            && !text.contains("private_field")
+            && !text.contains("private_value"),
+        "editor error leaked source key: {text}"
+    );
     cleared(browser, "#native-yaml-diagram").await?;
     assert_eq!(run_count(pool).await?, before);
     browser.fill("#native-yaml-source", SOURCE).await?;

@@ -24,11 +24,11 @@ mod fresh_schema;
 mod http1_front;
 mod http1_serve;
 mod model_router;
-mod workflow_smoke;
 mod studio_assets;
-mod workflow_import_boot;
 #[path = "parity/mastra/vault.rs"]
 pub mod vault;
+mod workflow_import_boot;
+mod workflow_smoke;
 
 use std::error::Error;
 use std::future::Future;
@@ -942,10 +942,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let background_task_reads = units::BackgroundTaskReads::from_setting(
         launch_environment::var("SCARLETT_BACKGROUND_TASK_READS").as_deref(),
     );
-    let terminals = units::fabro::terminal::Terminals::new(
-        stop.subscribe(),
-        launch_environment::var("PATH"),
-    );
+    let terminals =
+        units::fabro::terminal::Terminals::new(stop.subscribe(), launch_environment::var("PATH"));
     let app = units::router(projects, feed, stage_wake, original.clone(), runtime)
         .layer(axum::Extension(route_again_wake))
         .layer(axum::Extension(schedule_wake))

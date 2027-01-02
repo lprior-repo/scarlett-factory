@@ -1,4 +1,4 @@
-use super::{browser_read, local_request};
+use super::{browser_read, local_read, local_request};
 use axum::body::Body;
 use axum::extract::Request;
 
@@ -157,6 +157,8 @@ fn browser_read_rejects_forwarded_header_ambiguity() {
         .body(Body::empty())
         .expect("valid request");
     assert!(!browser_read(&forwarded_with_valid_origin));
+    assert!(!local_read(&forwarded_with_valid_origin));
+    assert!(local_request(&forwarded_with_valid_origin));
 }
 
 #[test]
@@ -220,11 +222,43 @@ fn browser_read_does_not_widen_other_routes_or_methods() {
 }
 
 #[test]
+fn browser_read_requires_the_exact_raw_route_and_host() {
+    for path in [
+        format!("{PROJECT}/%72un-queue"),
+        format!("{PROJECT}/run-queue/"),
+        format!("{PROJECT}//run-queue"),
+        format!("{PROJECT}/run-queue%2Fextra"),
+    ] {
+        assert!(
+            !browser_read(&browser_request("GET", &path, "127.0.0.1:4111")),
+            "non-exact path {path} must not be widened"
+        );
+    }
+    let missing_host = Request::builder()
+        .method("GET")
+        .uri(format!("{PROJECT}/run-queue"))
+        .header("sec-fetch-site", "same-origin")
+        .body(Body::empty())
+        .expect("valid request");
+    assert!(!browser_read(&missing_host));
+
+    let mismatched_authority = Request::builder()
+        .method("GET")
+        .uri(format!("http://127.0.0.1:4112{PROJECT}/run-queue"))
+        .header("host", "127.0.0.1:4111")
+        .header("sec-fetch-site", "same-origin")
+        .body(Body::empty())
+        .expect("valid request");
+    assert!(!browser_read(&mismatched_authority));
+}
+
+#[test]
 fn local_request_still_requires_origin_without_browser_proof() {
     let path = format!("{PROJECT}/run-queue");
     let no_origin = browser_request("GET", &path, "127.0.0.1:4111");
     assert!(!local_request(&no_origin));
     assert!(browser_read(&no_origin));
+    assert!(local_read(&no_origin));
 
     let no_fetch_proof = Request::builder()
         .method("GET")
@@ -235,4 +269,5 @@ fn local_request_still_requires_origin_without_browser_proof() {
         .expect("valid request");
     assert!(local_request(&no_fetch_proof));
     assert!(!browser_read(&no_fetch_proof));
+    assert!(local_read(&no_fetch_proof));
 }

@@ -261,6 +261,15 @@ async fn browser_reads_reject_forwarded_headers_and_non_loopback_hosts() -> Test
         );
     }
 
+    for tail in ["%72un-queue", "run-queue/"] {
+        let (status, _) = BrowserRequest::project(tail).send(&router).await?;
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "non-exact path {tail} must keep the old gate"
+        );
+    }
+
     for host in ["example.com", "192.168.1.20:4111"] {
         let (status, _) = BrowserRequest::project("work-items")
             .host(host)
@@ -286,6 +295,7 @@ async fn browser_proof_does_not_open_other_reads_or_writes() -> TestResult {
         "work-items/activity",
         "work-items/filter-options",
         "session-activity",
+        "decisions",
         "skills",
     ] {
         let (status, body) = BrowserRequest::project(tail).send(&router).await?;
@@ -319,6 +329,21 @@ async fn browser_proof_does_not_open_other_reads_or_writes() -> TestResult {
             || status == StatusCode::METHOD_NOT_ALLOWED,
         "POST work-items must not reach a successful write, got {status}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn browser_proof_rejects_forwarded_headers_even_with_matching_origin() -> TestResult {
+    let fx = fixture().await?;
+    let router = browser_router(&fx);
+    seed_project(&fx).await?;
+
+    let (status, _) = BrowserRequest::project("work-items")
+        .origin("http://127.0.0.1:4111")
+        .header("x-forwarded-proto", "http")
+        .send(&router)
+        .await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
     Ok(())
 }
 
