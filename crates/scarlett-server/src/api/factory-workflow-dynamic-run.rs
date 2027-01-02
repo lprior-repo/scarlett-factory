@@ -41,6 +41,8 @@ pub(in crate::units) mod recovery;
 mod recovery_tests;
 #[path = "factory-workflow-dynamic-run/remote.rs"]
 pub(in crate::units::factory_scarlett_api_workflows) mod remote;
+#[path = "factory-workflow-dynamic-run/restart.rs"]
+pub(in crate::units::factory_scarlett_api_workflows) mod restart;
 #[cfg(test)]
 #[path = "factory-workflow-dynamic-run/restart_tests.rs"]
 mod restart_tests;

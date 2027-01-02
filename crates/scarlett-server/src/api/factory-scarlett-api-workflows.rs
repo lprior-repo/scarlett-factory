@@ -899,6 +899,18 @@ pub(super) async fn handle(
                         )
                         .await;
                     }
+                    (&Method::POST, [_, route @ ("restart" | "restart-async")]) => {
+                        return dynamic::restart::handle(
+                            &storage,
+                            &scope,
+                            workflow_id,
+                            params.run_id.as_deref(),
+                            route,
+                            request,
+                            headers,
+                        )
+                        .await;
+                    }
                     (&Method::POST, [_, "create-run" | "observe"])
                     | (
                         &Method::POST,
