@@ -110,7 +110,9 @@ async fn a_recorded_review_belongs_to_its_project() -> TestResult {
     let lab = Lab::start().await?;
     crate::units::observability_store::record_review_for(
         lab.pool(),
-        Some(PROJECT_A),
+        PROJECT_A,
+        "local",
+        "local",
         std::time::SystemTime::now().into(),
         &json!({"approved":true}),
     )

@@ -3,8 +3,8 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::{
-    factory_request_auth::RequestAuth,
     factory_stored_judge_runtime::{self, StoredJudgeConfig, TraceScoreTarget, TraceScorerError},
+    observability_scope::ObservabilityScope,
 };
 
 pub(super) const BODY_LIMIT: usize = 262_144;
@@ -19,22 +19,16 @@ mod validation;
 async fn resolve_scorer(
     pool: &PgPool,
     config: &StoredJudgeConfig,
-    org_id: &str,
-    project: Option<&str>,
+    scope: &ObservabilityScope,
     scorer_name: &str,
 ) -> Result<factory_stored_judge_runtime::TraceScorer, (StatusCode, Value)> {
-    let error = match factory_stored_judge_runtime::resolve_trace_scorer(
-        pool,
-        config,
-        org_id,
-        project,
-        scorer_name,
-    )
-    .await
-    {
-        Ok(scorer) => return Ok(scorer),
-        Err(error) => error,
-    };
+    let error =
+        match factory_stored_judge_runtime::resolve_trace_scorer(pool, config, scope, scorer_name)
+            .await
+        {
+            Ok(scorer) => return Ok(scorer),
+            Err(error) => error,
+        };
     let status = match error {
         TraceScorerError::NotFound => StatusCode::NOT_FOUND,
         TraceScorerError::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
@@ -58,17 +52,9 @@ async fn resolve_scorer(
 pub(super) async fn handle(
     pool: &PgPool,
     body: Option<Value>,
-    local: bool,
-    auth: Option<&RequestAuth>,
-    project: Option<&str>,
+    scope: &ObservabilityScope,
     config: &StoredJudgeConfig,
 ) -> Result<(StatusCode, Value), String> {
-    let Some(auth) = auth else {
-        return Ok((StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"})));
-    };
-    if !local {
-        return Ok((StatusCode::NOT_IMPLEMENTED, validation::unavailable()));
-    }
     let parsed = match validation::parse(body) {
         Ok(parsed) => parsed,
         Err(message) => {
@@ -92,11 +78,10 @@ pub(super) async fn handle(
             ));
         }
     };
-    let scorer =
-        match resolve_scorer(pool, config, &auth.org_id, project, &parsed.scorer_name).await {
-            Ok(scorer) => scorer,
-            Err(response) => return Ok(response),
-        };
+    let scorer = match resolve_scorer(pool, config, scope, &parsed.scorer_name).await {
+        Ok(scorer) => scorer,
+        Err(response) => return Ok(response),
+    };
     let count = parsed.targets.len();
     let targets = parsed
         .targets
@@ -112,9 +97,9 @@ pub(super) async fn handle(
         "traceCount":count,
     });
     let pool = pool.clone();
-    let auth = auth.clone();
+    let scope = scope.clone();
     tokio::spawn(async move {
-        factory_stored_judge_runtime::execute_trace_scoring(pool, scorer, auth, targets, permit)
+        factory_stored_judge_runtime::execute_trace_scoring(pool, scorer, scope, targets, permit)
             .await;
     });
     Ok((StatusCode::OK, response))

@@ -20,8 +20,8 @@ use tokio::{
 };
 use uuid::{Builder, Uuid};
 
-use super::factory_request_auth::RequestAuth;
 use super::factory_scarlett_api_agent_generate::{scoring::ScoringInput, valid_model_id};
+use super::observability_scope::ObservabilityScope;
 
 #[path = "factory-stored-judge-experiment.rs"]
 mod experiment;
@@ -169,7 +169,7 @@ struct TraceSpan {
 }
 
 struct TraceScoreWrite<'a> {
-    auth: &'a RequestAuth,
+    scope: &'a ObservabilityScope,
     span: &'a TraceSpan,
     definition: &'a Definition,
     judged: &'a JudgeOutput,
@@ -305,8 +305,7 @@ async fn resolve(
 pub(super) async fn resolve_trace_scorer(
     pool: &PgPool,
     config: &StoredJudgeConfig,
-    org: &str,
-    project: Option<&str>,
+    scope: &ObservabilityScope,
     reference: &str,
 ) -> Result<TraceScorer, TraceScorerError> {
     let deadline = Instant::now() + TOTAL_BUDGET;
@@ -321,7 +320,7 @@ pub(super) async fn resolve_trace_scorer(
                FROM public.scarlett_scorer_definitions d
                JOIN public.scarlett_scorer_definition_versions v
                  ON v.id = d."activeVersionId" AND v."scorerDefinitionId" = d.id
-               WHERE d."organizationId" = $1 AND d."projectId" IS NOT DISTINCT FROM $3 AND d.status = 'published'
+               WHERE d."organizationId" = $1 AND d."projectId" = $3 AND d.status = 'published'
                  AND d.id = $2
                  AND octet_length(d.id) <= 256 AND octet_length(v.name) <= 256
                  AND coalesce(octet_length(v.description), 0) <= 4096
@@ -330,9 +329,9 @@ pub(super) async fn resolve_trace_scorer(
                  AND coalesce(octet_length(v."scoreRange"::text), 0) <= 1024
                LIMIT 1"#,
             )
-            .bind(org)
+            .bind(scope.organization_id())
             .bind(reference)
-            .bind(project)
+            .bind(scope.project_id())
             .fetch_optional(connection)
             .await
         }),
@@ -379,12 +378,12 @@ pub(super) fn try_trace_scoring_admission() -> Result<tokio::sync::SemaphorePerm
 pub(super) async fn execute_trace_scoring(
     pool: PgPool,
     scorer: TraceScorer,
-    auth: RequestAuth,
+    scope: ObservabilityScope,
     targets: Vec<TraceScoreTarget>,
     _permit: tokio::sync::SemaphorePermit<'static>,
 ) {
     let deadline = Instant::now() + TOTAL_BUDGET;
-    let run = score_trace_targets(&pool, &scorer, &auth, targets, deadline);
+    let run = score_trace_targets(&pool, &scorer, &scope, targets, deadline);
     if timeout_at(deadline, run).await.is_err() {
         tracing::warn!("trace scoring budget expired; an in-flight score may have committed");
     }
@@ -393,13 +392,13 @@ pub(super) async fn execute_trace_scoring(
 async fn score_trace_targets(
     pool: &PgPool,
     scorer: &TraceScorer,
-    auth: &RequestAuth,
+    scope: &ObservabilityScope,
     targets: Vec<TraceScoreTarget>,
     deadline: Instant,
 ) {
     use futures_util::{StreamExt, stream};
     let mut results = stream::iter(targets)
-        .map(|target| score_one_trace(pool, scorer, auth, target, deadline))
+        .map(|target| score_one_trace(pool, scorer, scope, target, deadline))
         .buffer_unordered(3);
     while let Some(result) = results.next().await {
         if let Err(reason) = result {
@@ -411,7 +410,7 @@ async fn score_trace_targets(
 async fn score_one_trace(
     pool: &PgPool,
     scorer: &TraceScorer,
-    auth: &RequestAuth,
+    scope: &ObservabilityScope,
     target: TraceScoreTarget,
     deadline: Instant,
 ) -> Result<(), &'static str> {
@@ -427,8 +426,8 @@ async fn score_one_trace(
                       COALESCE(s.output, 'null'::jsonb) AS output
                FROM public.scarlett_ai_spans s
                WHERE s."traceId" = $1
-                 AND (s."organizationId" IS NULL OR s."organizationId" = $3)
-                 AND (s."userId" IS NULL OR s."userId" = $4)
+                 AND s.project_id = $4
+                 AND COALESCE(s."organizationId", 'local') = $3
                  AND (($2::text IS NOT NULL AND s."spanId" = $2)
                       OR ($2::text IS NULL AND s."parentSpanId" IS NULL))
                ORDER BY s."startedAt", s."spanId"
@@ -436,8 +435,8 @@ async fn score_one_trace(
             )
             .bind(&target.trace_id)
             .bind(target.span_id.as_deref())
-            .bind(&auth.org_id)
-            .bind(&auth.user_id)
+            .bind(scope.organization_id())
+            .bind(scope.project_id())
             .fetch_optional(connection)
             .await
         })
@@ -469,7 +468,7 @@ async fn score_one_trace(
                 &id,
                 &run_id,
                 TraceScoreWrite {
-                    auth,
+                    scope,
                     span: &span,
                     definition: &scorer.definition,
                     judged: &judged,
@@ -515,11 +514,11 @@ async fn persist_trace_score(
            (id,"userId","organizationId","scorerId","entityId","entityType","runId","traceId","spanId",
             scorer,score,reason,input,output,entity,source,"projectId", "analyzeStepResult",metadata,
             "createdAt","updatedAt","createdAtZ","updatedAtZ")
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'TEST',$16,$17,$18,$19,$19,$20,$20)"#,
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'TEST',$16,$17,$18,$19,$19,$20,$20,$21)"#,
     )
     .bind(id)
-    .bind(&write.auth.user_id)
-    .bind(&write.auth.org_id)
+    .bind(write.scope.user_id())
+    .bind(write.scope.organization_id())
     .bind(&write.definition.id)
     .bind(write.span.entity_id.as_deref().or(write.span.entity_name.as_deref()).unwrap_or("unknown"))
     .bind(write.span.entity_type.as_deref().or_else(|| span_entity_type(&write.span.span_type)))
@@ -537,15 +536,15 @@ async fn persist_trace_score(
     .bind((!metadata.is_empty()).then_some(Value::Object(metadata)))
     .bind(now.naive_utc())
     .bind(now)
+    .bind(write.scope.project_id())
     .execute(&mut *connection)
     .await?;
     let attached = sqlx::query(
         r#"UPDATE public.scarlett_ai_spans
            SET links = COALESCE(links, '[]'::jsonb) || jsonb_build_array(
                jsonb_build_object('type','score','scoreId',$3,'scorerId',$4,'score',$5,'createdAt',$6::timestamptz))
-           WHERE "traceId"=$1 AND "spanId"=$2
-             AND ("organizationId" IS NULL OR "organizationId"=$7)
-             AND ("userId" IS NULL OR "userId"=$8)"#,
+           WHERE "traceId"=$1 AND "spanId"=$2 AND project_id=$7
+             AND COALESCE("organizationId", 'local')=$8"#,
     )
     .bind(&write.span.trace_id)
     .bind(&write.span.span_id)
@@ -553,9 +552,9 @@ async fn persist_trace_score(
     .bind(&write.definition.id)
     .bind(write.judged.score)
     .bind(now)
-    .bind(&write.auth.org_id)
-    .bind(&write.auth.user_id)
-    .execute(connection)
+    .bind(write.scope.project_id())
+    .bind(write.scope.organization_id())
+    .execute(&mut *connection)
     .await?;
     if attached.rows_affected() != 1 {
         return Err(sqlx::Error::RowNotFound);

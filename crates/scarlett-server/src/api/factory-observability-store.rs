@@ -70,7 +70,9 @@ pub(super) async fn install(pool: &PgPool) -> Result<(), sqlx::Error> {
 // credentials, file paths or command output into telemetry.
 pub(super) async fn record_review_for(
     pool: &PgPool,
-    project: Option<Uuid>,
+    project: Uuid,
+    organization_id: &str,
+    user_id: &str,
     started: DateTime<Utc>,
     certificate: &Value,
 ) -> Result<(), sqlx::Error> {
@@ -83,12 +85,13 @@ pub(super) async fn record_review_for(
     let span = Uuid::new_v4().simple().to_string()[..16].to_owned();
     let mut tx = pool.begin().await?;
     sqlx::query(r#"INSERT INTO scarlett_ai_spans
-        ("traceId", "spanId", name, "spanType", "isEvent", "startedAt", "endedAt", "createdAt",
-         "entityType", "entityId", "entityName", "serviceName", environment, tags, output, "startedAtZ", "endedAtZ", "createdAtZ", project_id)
+         ("traceId", "spanId", name, "spanType", "isEvent", "startedAt", "endedAt", "createdAt",
+         "entityType", "entityId", "entityName", "serviceName", environment, tags, output, "startedAtZ", "endedAtZ", "createdAtZ", "organizationId", "userId", project_id)
         VALUES ($1,$2,'Verification review','workflow_run',false,$3,$4,$4,
-                'workflow_run','verified-factory','Verified Factory','scarlett','local','["verification"]'::jsonb,$5,$6,$7,$7,$8)"#)
+                'workflow_run','verified-factory','Verified Factory','scarlett','local','["verification"]'::jsonb,$5,$6,$7,$7,$8,$9,$10)"#)
         .bind(&trace).bind(&span).bind(started.naive_utc()).bind(ended.naive_utc())
-        .bind(json!({"approved":approved})).bind(started).bind(ended).bind(project).execute(&mut *tx).await?;
+        .bind(json!({"approved":approved})).bind(started).bind(ended).bind(project)
+        .bind(organization_id).bind(user_id).execute(&mut *tx).await?;
     for (kind, mut event) in [
         (
             "metric",
@@ -117,6 +120,9 @@ pub(super) async fn record_review_for(
         event["entityName"] = json!("Verified Factory");
         event["entityId"] = json!("verified-factory");
         event["environment"] = json!("local");
+        event["organizationId"] = json!(organization_id);
+        event["userId"] = json!(user_id);
+        event["projectId"] = json!(project);
         event["serviceName"] = json!("scarlett");
         event["tags"] = json!(["verification"]);
         if kind == "score" {
@@ -124,10 +130,10 @@ pub(super) async fn record_review_for(
                 r#"INSERT INTO public.scarlett_scorers
                     (id, "userId", "organizationId", "scorerId", "entityId", "entityType",
                      "runId", "traceId", "spanId", scorer, score, input, output, entity, source,
-                     "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
-                   VALUES ($1, 'local', 'local', 'verified-factory', 'verified-factory', 'workflow_run',
+                     "projectId", "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+                   VALUES ($1, $8, $9, 'verified-factory', 'verified-factory', 'workflow_run',
                            $2, $2, $3, '{"name":"Verified Factory"}', $4, '{}', $5,
-                           '{"name":"Verified Factory"}', 'LIVE', $6, $6, $7, $7)"#,
+                           '{"name":"Verified Factory"}', 'LIVE', $10, $6, $6, $7, $7)"#,
             )
             .bind(&id)
             .bind(&trace)
@@ -136,6 +142,9 @@ pub(super) async fn record_review_for(
             .bind(json!({"approved":approved}))
             .bind(ended.naive_utc())
             .bind(ended)
+            .bind(user_id)
+            .bind(organization_id)
+            .bind(project)
             .execute(&mut *tx)
             .await?;
         }
@@ -143,13 +152,4 @@ pub(super) async fn record_review_for(
             .bind(kind).bind(&id).bind(event).bind(ended).bind(project).execute(&mut *tx).await?;
     }
     tx.commit().await
-}
-
-#[cfg(test)]
-pub(super) async fn record_review(
-    pool: &PgPool,
-    started: DateTime<Utc>,
-    certificate: &Value,
-) -> Result<(), sqlx::Error> {
-    record_review_for(pool, None, started, certificate).await
 }

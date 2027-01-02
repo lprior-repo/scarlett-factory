@@ -11,7 +11,9 @@ async fn review_log_appears_on_the_advertised_transport() -> TestResult {
         .await?;
     super::super::observability_store::record_review_for(
         &fx.pool,
-        Some(project.parse()?),
+        project.parse()?,
+        "local",
+        "local",
         chrono::Utc::now(),
         &json!({"approved":true}),
     )
@@ -24,8 +26,7 @@ async fn review_log_appears_on_the_advertised_transport() -> TestResult {
     let path = format!(
         "/api/logs?transportId={transport}&logLevel=info&filters=entityId:verified-factory"
     );
-    let (status, _, result) =
-        raw_project(&router, Method::GET, &path, Some(project), None).await?;
+    let (status, _, result) = raw_project(&router, Method::GET, &path, Some(project), None).await?;
     let result: Value = serde_json::from_slice(&result)?;
     assert_eq!(status, StatusCode::OK, "{result}");
     assert_eq!(result["total"], 1);

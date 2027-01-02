@@ -282,7 +282,7 @@ pub(super) async fn settle(
     emit(
         tx,
         &trace,
-        project_uuid(&staged.factory_project_id),
+        project_uuid(&staged.factory_project_id)?,
         started,
         ended,
         receipt.end().outcome,
@@ -447,7 +447,7 @@ pub(super) async fn drain(pool: &PgPool) -> Result<u64, sqlx::Error> {
         emit(
             &mut tx,
             &trace,
-            project_uuid(&row.factory_project_id),
+            project_uuid(&row.factory_project_id)?,
             started,
             ended,
             outcome,
@@ -511,14 +511,14 @@ fn span_id(trace: &str, index: usize) -> String {
     id
 }
 
-fn project_uuid(id: &str) -> Option<uuid::Uuid> {
-    uuid::Uuid::parse_str(id).ok()
+fn project_uuid(id: &str) -> Result<uuid::Uuid, sqlx::Error> {
+    uuid::Uuid::parse_str(id).map_err(|_| invalid_receipt())
 }
 
 async fn emit(
     tx: &mut Tx<'_>,
     trace: &str,
-    project: Option<uuid::Uuid>,
+    project: uuid::Uuid,
     started: Option<DateTime<Utc>>,
     ended: DateTime<Utc>,
     outcome: RunOutcome,
@@ -633,7 +633,7 @@ impl Span<'_> {
         self,
         tx: &mut Tx<'_>,
         trace: &str,
-        project: Option<uuid::Uuid>,
+        project: uuid::Uuid,
     ) -> Result<(), sqlx::Error> {
         sqlx::query(r#"INSERT INTO public.scarlett_ai_spans
             ("traceId","spanId","parentSpanId",name,"spanType","isEvent",
@@ -677,7 +677,7 @@ impl InterruptedCall {
         &self,
         tx: &mut Tx<'_>,
         trace: &str,
-        project: Option<uuid::Uuid>,
+        project: uuid::Uuid,
         span: &str,
         ended: DateTime<Utc>,
     ) -> Result<(), sqlx::Error> {
@@ -734,7 +734,7 @@ impl Call {
         &self,
         tx: &mut Tx<'_>,
         trace: &str,
-        project: Option<uuid::Uuid>,
+        project: uuid::Uuid,
         span: &str,
         ended: DateTime<Utc>,
         incomplete: bool,

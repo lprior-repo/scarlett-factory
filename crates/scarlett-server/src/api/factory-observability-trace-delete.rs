@@ -14,14 +14,10 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::{Connection as _, PgPool};
 
-const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
+use super::observability_scope::ObservabilityScope;
+
 /// Pinned `batchDeleteTracesArgsSchema` caps `traceIds` at 1000 entries.
 const MAX_TRACE_IDS: usize = 1_000;
-/// Fence text is identical to the trace read routes' SCOPE on scarlett_ai_spans
-/// and to the signal read routes' payload fence; inlined because concat!
-/// accepts literal tokens only.
-const SPAN_DELETE_SQL: &str = "DELETE FROM public.scarlett_ai_spans WHERE \"traceId\" = ANY($1::text[]) AND (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local')";
-const EVENT_DELETE_SQL: &str = "DELETE FROM public.scarlett_observability_events WHERE payload->>'traceId' = ANY($1::text[]) AND kind IN ('metric','log','score','feedback') AND COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local'";
 /// Same wall-clock bound as the score aggregate domain.
 const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 const SET_DEADLINE: &str = "SET LOCAL statement_timeout = '4s'";
@@ -107,7 +103,11 @@ fn received(value: Option<&Value>) -> &'static str {
 /// back the spans, the events, and the trigger-written outbox markers
 /// together. A lost commit acknowledgement does not reveal whether the
 /// cascade committed; neither path can leave just one table changed.
-async fn cascade(pool: &PgPool, trace_ids: &[String]) -> Result<(StatusCode, Value), String> {
+async fn cascade(
+    pool: &PgPool,
+    trace_ids: &[String],
+    scope: &ObservabilityScope,
+) -> Result<(StatusCode, Value), String> {
     let mut connection = pool.acquire().await.map_err(db)?;
     // SQLx may send BEGIN before installing its rollback depth. Do not return
     // a connection cancelled in that interval to the shared pool.
@@ -117,12 +117,20 @@ async fn cascade(pool: &PgPool, trace_ids: &[String]) -> Result<(StatusCode, Val
         .execute(&mut *transaction)
         .await
         .map_err(db)?;
-    sqlx::query(SPAN_DELETE_SQL)
+    let span_delete = format!(
+        "DELETE FROM public.scarlett_ai_spans WHERE \"traceId\" = ANY($1::text[]) AND {}",
+        scope.span_predicate("")
+    );
+    sqlx::query(&span_delete)
         .bind(trace_ids)
         .execute(&mut *transaction)
         .await
         .map_err(db)?;
-    sqlx::query(EVENT_DELETE_SQL)
+    let event_delete = format!(
+        "DELETE FROM public.scarlett_observability_events WHERE payload->>'traceId' = ANY($1::text[]) AND kind IN ('metric','log','score','feedback') AND {}",
+        scope.event_predicate("")
+    );
+    sqlx::query(&event_delete)
         .bind(trace_ids)
         .execute(&mut *transaction)
         .await
@@ -138,22 +146,16 @@ async fn cascade(pool: &PgPool, trace_ids: &[String]) -> Result<(StatusCode, Val
 pub(super) async fn handle(
     pool: &PgPool,
     validated_body: Option<Value>,
-    local: bool,
+    scope: &ObservabilityScope,
 ) -> Result<(StatusCode, Value), String> {
     let trace_ids = match validate(validated_body) {
         Ok(ids) => ids,
         Err(response) => return Ok(response),
     };
-    if !local {
-        return Ok((
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error": DOMAIN_UNAVAILABLE}),
-        ));
-    }
     if trace_ids.is_empty() {
         return Ok((StatusCode::OK, json!({"success": true})));
     }
-    tokio::time::timeout(QUERY_DEADLINE, cascade(pool, &trace_ids))
+    tokio::time::timeout(QUERY_DEADLINE, cascade(pool, &trace_ids, scope))
         .await
         .map_err(|_| "trace delete deadline elapsed".to_owned())?
 }
