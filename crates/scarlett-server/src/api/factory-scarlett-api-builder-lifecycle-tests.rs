@@ -39,13 +39,13 @@ async fn mounted() -> TestResult<(ReplayDb, PgPool, Router)> {
     let (pool, router) = router_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     sqlx::query(
-        "INSERT INTO factory_projects (id, org_id, created_by, name) VALUES ($1::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
+        "INSERT INTO factory_projects (id, org_id, created_by, name) VALUES ($1::uuid, 'local', 'test', $1) ON CONFLICT (id) DO NOTHING",
     )
     .bind(PROJECT)
     .execute(&pool)
     .await?;
     sqlx::query(
-        "INSERT INTO factory_projects (id, org_id, created_by, name) VALUES ($1::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
+        "INSERT INTO factory_projects (id, org_id, created_by, name) VALUES ($1::uuid, 'local', 'test', $1) ON CONFLICT (id) DO NOTHING",
     )
     .bind(OTHER_PROJECT)
     .execute(&pool)
@@ -57,6 +57,15 @@ async fn send(router: &Router, method: Method, path: &str, body: &str) -> TestRe
     send_as(router, method, path, body, PROJECT).await
 }
 
+fn loopback(request: &mut Request<Body>) {
+    request
+        .extensions_mut()
+        .insert(crate::connection_metadata::ConnectionMetadata::new(
+            std::net::SocketAddr::from(([127, 0, 0, 1], 12345)),
+            std::net::SocketAddr::from(([127, 0, 0, 1], 4111)),
+        ));
+}
+
 async fn send_as(
     router: &Router,
     method: Method,
@@ -64,7 +73,7 @@ async fn send_as(
     body: &str,
     project: &str,
 ) -> TestResult<Response> {
-    let request = Request::builder()
+    let mut request = Request::builder()
         .method(method)
         .uri(path)
         .header(header::HOST, "localhost")
@@ -72,6 +81,7 @@ async fn send_as(
         .header("x-scarlett-project", project)
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_owned()))?;
+    loopback(&mut request);
     Ok(router.clone().oneshot(request).await?)
 }
 

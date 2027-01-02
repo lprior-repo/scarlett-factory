@@ -655,13 +655,28 @@ pub(in crate::units) async fn skills_sh_preview(request: Request) -> Response {
             .collect::<Vec<_>>();
         return invalid_query(issues, &request);
     };
-    match skill_bundle::preview_registry(skills_base(&request), &owner, &repo, &skill_name).await {
+    let base = skills_base(&request).to_owned();
+    match skill_bundle::preview_skills_sh(&base, &owner, &repo, &skill_name).await {
         Ok(content) => native_json(
             StatusCode::OK,
             json!({"content":content}),
             request.headers(),
         ),
-        Err((status, message)) => error(status, message, &request),
+        Err(failure) => match failure {
+            skill_bundle::PreviewError::Missing => error(
+                StatusCode::NOT_FOUND,
+                format!("Could not find skill \"{skill_name}\" for {owner}/{repo}"),
+                &request,
+            ),
+            skill_bundle::PreviewError::Empty => error(
+                StatusCode::NOT_FOUND,
+                format!("No content available for skill \"{skill_name}\""),
+                &request,
+            ),
+            skill_bundle::PreviewError::Upstream(failure) => {
+                upstream_error_timeout(failure, SKILLS_SH_TIMEOUT, &request)
+            }
+        },
     }
 }
 

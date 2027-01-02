@@ -30,7 +30,7 @@ async fn mounted_router() -> Result<(ReplayDb, Router), Box<dyn Error>> {
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
     for project in [PROJECT, OTHER_PROJECT] {
         sqlx::query(
-            "INSERT INTO factory_projects (id, org_id, created_by, name) VALUES ($1::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
+            "INSERT INTO factory_projects (id, org_id, created_by, name) VALUES ($1::uuid, 'local', 'test', $1) ON CONFLICT (id) DO NOTHING",
         )
         .bind(project)
         .execute(&storage.pool)
@@ -83,7 +83,13 @@ async fn raw_request_in_project(
     if json_content_type {
         builder = builder.header("content-type", "application/json");
     }
-    let request = builder.body(Body::from(raw_body))?;
+    let mut request = builder.body(Body::from(raw_body))?;
+    request
+        .extensions_mut()
+        .insert(crate::connection_metadata::ConnectionMetadata::new(
+            std::net::SocketAddr::from(([127, 0, 0, 1], 12345)),
+            std::net::SocketAddr::from(([127, 0, 0, 1], 4111)),
+        ));
     let response = router.clone().oneshot(request).await?;
     let status = response.status();
     let bytes = to_bytes(response.into_body(), 65_536).await?;

@@ -497,7 +497,9 @@ async fn editor_registry(
     let body = if !install || body_bytes.is_empty() {
         None
     } else if !is_json {
-        Some(Value::String(String::from_utf8_lossy(body_bytes).into_owned()))
+        Some(Value::String(
+            String::from_utf8_lossy(body_bytes).into_owned(),
+        ))
     } else {
         serde_json::from_slice::<Value>(body_bytes).ok()
     };
@@ -532,12 +534,10 @@ async fn editor_registry(
     }
     match (request.method().as_str(), operation) {
         ("GET", "search") => workspaces::skills_sh_search_with_limit(request, Some(100.0)).await,
-        ("GET", "popular") => {
-            workspaces::skills_sh_popular_with_limit(request, 100.0, false).await
-        }
+        ("GET", "popular") => workspaces::skills_sh_popular_with_limit(request, 100.0, false).await,
         ("GET", "preview") => workspaces::skills_sh_preview(request).await,
         ("POST", "install") => {
-            super::factory_scarlett_api_stored_extra::import_registry_skill(
+            super::factory_scarlett_api_stored_extra::import_skills_sh(
                 &storage.pool,
                 request,
                 body.unwrap_or_default(),

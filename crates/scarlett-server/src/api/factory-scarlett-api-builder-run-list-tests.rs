@@ -1,4 +1,7 @@
-use super::{BUILDER_ACTION, PROJECT, TEMPLATE_ACTION, TEMPLATE_WORKFLOW, mounted_router, request};
+use super::{
+    BUILDER_ACTION, OTHER_PROJECT, PROJECT, TEMPLATE_ACTION, TEMPLATE_WORKFLOW, mounted_router,
+    raw_request_in_project, request,
+};
 use axum::{
     Router,
     body::{Body, to_bytes},
@@ -7,7 +10,10 @@ use axum::{
 use scarlett_runtime::pg::workflow_history_import::{
     WorkflowHistoryImportPage, import_workflow_history_v1_page,
 };
-use serde_json::{Value, json};
+use scarlett_runtime::pg::workflow_run_checkpoints::{
+    WorkflowRunCheckpointRequest, write_workflow_run_checkpoint,
+};
+use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 use std::{error::Error, num::NonZeroU32, process::Command};
 use tower::ServiceExt;
@@ -49,6 +55,258 @@ async fn seed_journals(pool: &PgPool) -> TestResult {
             ('agent-builder-template', 'shared', 9, 'step', 'absent', NULL, NULL)
         ) AS e(workflow,run,seq,kind,step,payload,first_seq);
     "#).execute(pool).await?;
+    Ok(())
+}
+
+async fn status_as(
+    router: &Router,
+    method: Method,
+    path: &str,
+    body: &str,
+    project: Option<&str>,
+) -> TestResult<StatusCode> {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("host", "localhost")
+        .header("origin", "http://localhost")
+        .header("content-type", "application/json");
+    if let Some(project) = project {
+        builder = builder.header("x-scarlett-project", project);
+    }
+    let mut request = builder.body(Body::from(body.to_owned()))?;
+    request
+        .extensions_mut()
+        .insert(crate::connection_metadata::ConnectionMetadata::new(
+            std::net::SocketAddr::from(([127, 0, 0, 1], 12345)),
+            std::net::SocketAddr::from(([127, 0, 0, 1], 4111)),
+        ));
+    let response = router.clone().oneshot(request).await?;
+    let status = response.status();
+    to_bytes(response.into_body(), 65_536).await?;
+    Ok(status)
+}
+
+async fn seed_project_run(pool: &PgPool, run_id: &str, project: Option<&str>) -> TestResult {
+    let header = json!({
+        "runId": run_id,
+        "status": "canceled",
+        "timestamp": 0,
+        "__scarlettTemplateOwner": "local",
+        "activeStepsPath": {},
+        "serializedStepGraph": super::super::builder_graph(TEMPLATE_WORKFLOW)
+            .ok_or("missing builder graph")?,
+        "suspendedPaths": {},
+        "resumeLabels": {},
+        "waitingPaths": {}
+    });
+    let Some(project) = project else {
+        sqlx::query(
+            r#"INSERT INTO public.scarlett_workflow_runs
+                (workflow_name, run_id, "resourceId", project_id, status, header, "lastSeq", "startStateSeq", "stateShared",
+                 "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+            VALUES ($1, $2, 'project-resource', NULL, 'canceled', $3::jsonb, 0, 0, true, 0, 0, 0, 'fixture', now(), now(), NULL, NULL)"#,
+        )
+        .bind(TEMPLATE_WORKFLOW)
+        .bind(run_id)
+        .bind(header.to_string())
+        .execute(pool)
+        .await?;
+        return Ok(());
+    };
+    let steps = Map::new();
+    write_workflow_run_checkpoint(
+        pool,
+        WorkflowRunCheckpointRequest {
+            workflow_name: TEMPLATE_WORKFLOW,
+            run_id,
+            resource_id: Some("project-resource"),
+            project_id: Some(project),
+            thread_id: None,
+            header: &header,
+            steps: &steps,
+            state: None,
+            state_base: None,
+            state_patch: None,
+            expected_status: None,
+            fence: None,
+        },
+    )
+    .await?
+    .ok_or("checkpoint not written")?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn builder_list_detail_create_observe_and_resume_are_project_scoped() -> TestResult {
+    let (db, router) = mounted_router().await?;
+    let pool = PgPool::connect(&db.url()).await?;
+    seed_project_run(&pool, "other-run", Some(OTHER_PROJECT)).await?;
+    seed_project_run(&pool, "null-run", None).await?;
+    let base = format!("/api/agent-builder/{TEMPLATE_ACTION}");
+
+    for run_id in ["other-run", "null-run"] {
+        let (status, body) = raw_request_in_project(
+            &router,
+            Method::GET,
+            &format!("{base}/runs/{run_id}"),
+            false,
+            String::new(),
+            PROJECT,
+        )
+        .await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert_eq!(body["error"], "Workflow run not found");
+        for (route, body) in [("observe", "{}"), ("resume", r#"{"resumeData":{}}"#)] {
+            assert_eq!(
+                status_as(
+                    &router,
+                    Method::POST,
+                    &format!("{base}/{route}?runId={run_id}"),
+                    body,
+                    Some(PROJECT),
+                )
+                .await?,
+                StatusCode::NOT_FOUND,
+                "{route} {run_id}"
+            );
+        }
+    }
+    assert_eq!(
+        status_as(
+            &router,
+            Method::GET,
+            &format!("{base}/runs/null-run"),
+            "",
+            Some(OTHER_PROJECT),
+        )
+        .await?,
+        StatusCode::NOT_FOUND
+    );
+    let (status, own) = raw_request_in_project(
+        &router,
+        Method::GET,
+        &format!("{base}/runs/other-run"),
+        false,
+        String::new(),
+        OTHER_PROJECT,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{own}");
+    assert_eq!(own["runId"], "other-run");
+    assert_eq!(
+        status_as(
+            &router,
+            Method::POST,
+            &format!("{base}/observe?runId=other-run"),
+            "{}",
+            Some(OTHER_PROJECT),
+        )
+        .await?,
+        StatusCode::OK
+    );
+    assert_eq!(
+        status_as(
+            &router,
+            Method::POST,
+            &format!("{base}/resume?runId=other-run"),
+            r#"{"resumeData":{}}"#,
+            Some(OTHER_PROJECT),
+        )
+        .await?,
+        StatusCode::CONFLICT
+    );
+
+    let (status, list) = raw_request_in_project(
+        &router,
+        Method::GET,
+        &format!("{base}/runs?summary=true"),
+        false,
+        String::new(),
+        PROJECT,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list, json!({"runs": [], "total": 0}));
+    let (status, other_list) = raw_request_in_project(
+        &router,
+        Method::GET,
+        &format!("{base}/runs?summary=true"),
+        false,
+        String::new(),
+        OTHER_PROJECT,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{other_list}");
+    assert_eq!(other_list["total"], 1);
+    assert_eq!(other_list["runs"][0]["runId"], "other-run");
+
+    let (status, conflict) = raw_request_in_project(
+        &router,
+        Method::POST,
+        &format!("{base}/create-run?runId=other-run"),
+        true,
+        json!({}).to_string(),
+        PROJECT,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
+    assert_eq!(conflict["error"], "Workflow run ID is unavailable");
+    let (status, created) = raw_request_in_project(
+        &router,
+        Method::POST,
+        &format!("{base}/create-run?runId=project-created"),
+        true,
+        json!({}).to_string(),
+        PROJECT,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created, json!({"runId":"project-created"}));
+    assert_eq!(
+        sqlx::query_scalar::<_, Option<String>>(
+            "SELECT project_id::text FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
+        )
+        .bind(TEMPLATE_WORKFLOW)
+        .bind("project-created")
+        .fetch_one(&pool)
+        .await?,
+        Some(PROJECT.to_owned())
+    );
+    assert_eq!(
+        status_as(
+            &router,
+            Method::GET,
+            &format!("{base}/runs/project-created"),
+            "",
+            Some(OTHER_PROJECT),
+        )
+        .await?,
+        StatusCode::NOT_FOUND
+    );
+    let (status, other_list) = raw_request_in_project(
+        &router,
+        Method::GET,
+        &format!("{base}/runs?summary=true"),
+        false,
+        String::new(),
+        OTHER_PROJECT,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{other_list}");
+    assert_eq!(other_list["total"], 1);
+    assert_eq!(other_list["runs"][0]["runId"], "other-run");
+    assert_eq!(
+        status_as(
+            &router,
+            Method::GET,
+            &format!("{base}/runs/other-run"),
+            "",
+            None,
+        )
+        .await?,
+        StatusCode::BAD_REQUEST
+    );
     Ok(())
 }
 
@@ -224,13 +482,20 @@ async fn runs_list_composes_filters_and_compares_untruncated_dates() -> TestResu
     let filtered = format!(
         "{TEMPLATE_PATH}?summary=true&status=running&resourceId=selected&fromDate=Nov%2014%202023%20GMT"
     );
-    let request = Request::builder()
+    let mut request = Request::builder()
         .method(Method::GET)
         .uri(&filtered)
         .header("host", "localhost")
         .header("origin", "http://localhost")
         .header("x-resource-id", "other")
+        .header("x-scarlett-project", super::PROJECT)
         .body(Body::empty())?;
+    request
+        .extensions_mut()
+        .insert(crate::connection_metadata::ConnectionMetadata::new(
+            std::net::SocketAddr::from(([127, 0, 0, 1], 12345)),
+            std::net::SocketAddr::from(([127, 0, 0, 1], 4111)),
+        ));
     let response = router.clone().oneshot(request).await?;
     assert_eq!(response.status(), StatusCode::OK);
     let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;

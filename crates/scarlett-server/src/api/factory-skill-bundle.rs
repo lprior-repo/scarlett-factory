@@ -1,4 +1,7 @@
-use super::{StatusCode, UpstreamError, encode_uri_component, registry_bytes, skills_sh_bytes};
+use super::{
+    StatusCode, UpstreamError, encode_uri_component, preview_content, registry_bytes,
+    skills_sh_bytes,
+};
 use scarlett_core::domain::js_text::js_units;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -49,6 +52,12 @@ struct ResolvedSkill {
     files: Vec<(String, String, Option<usize>)>,
 }
 
+pub(in crate::units) enum PreviewError {
+    Missing,
+    Empty,
+    Upstream(UpstreamError),
+}
+
 #[derive(Deserialize)]
 struct SkillsShFiles {
     files: Vec<SkillsShFile>,
@@ -89,6 +98,31 @@ pub(in crate::units) async fn download_skills_sh(
         bundle.files.push((file.path, file.contents.into_bytes()));
     }
     Ok(Some(bundle))
+}
+
+pub(in crate::units) async fn preview_skills_sh(
+    base: &str,
+    owner: &str,
+    repo: &str,
+    name: &str,
+) -> Result<String, PreviewError> {
+    let bundle = download_skills_sh(base, owner, repo, name, Duration::from_secs(10))
+        .await
+        .map_err(PreviewError::Upstream)?;
+    let Some(bundle) = bundle else {
+        return Err(PreviewError::Missing);
+    };
+    let raw = bundle
+        .files
+        .iter()
+        .find(|(path, _)| path == "SKILL.md")
+        .map(|(_, contents)| String::from_utf8_lossy(contents).into_owned())
+        .unwrap_or_default();
+    let content = preview_content(&raw);
+    if content.is_empty() {
+        return Err(PreviewError::Empty);
+    }
+    Ok(content)
 }
 
 pub(in crate::units) fn valid_registry_name(name: &str) -> bool {
@@ -807,9 +841,20 @@ fn upstream_failure(error: UpstreamError) -> (StatusCode, String) {
 #[cfg(test)]
 mod tests {
     use super::{
-        registry_preview_content, registry_slug, registry_snapshot, skill_frontmatter_name_matches,
-        valid_registry_path,
+        preview_content, registry_preview_content, registry_slug, registry_snapshot,
+        skill_frontmatter_name_matches, valid_registry_path,
     };
+
+    #[test]
+    fn preview_frontmatter_fallback_matches_the_registry_contract() {
+        let frontmatter = "---\nname: demo\n---\n";
+        assert_eq!(preview_content(frontmatter), frontmatter);
+        assert_eq!(preview_content("---\nname: demo\n---\nBody\n"), "Body");
+        let frontmatter = "---\r\nname: demo\r\n---";
+        assert_eq!(preview_content(frontmatter), frontmatter);
+        assert_eq!(preview_content("---\nname: demo\n"), "---\nname: demo");
+        assert_eq!(preview_content("\u{feff}---\nname: demo\n---\nBody"), "Body");
+    }
 
     #[test]
     fn registry_paths_reject_absolute_and_traversal_forms() {
