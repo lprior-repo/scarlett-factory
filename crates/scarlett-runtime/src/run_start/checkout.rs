@@ -22,7 +22,7 @@ use tempfile::TempDir;
 
 pub mod candidate;
 pub mod exchange;
-pub(crate) mod lookup;
+pub mod lookup;
 pub mod patch_format;
 mod publication;
 mod source_overlay;

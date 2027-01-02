@@ -505,6 +505,8 @@ mod factory_route_dispatch_supervisor;
 mod factory_route_registry;
 #[path = "factory-router.rs"]
 pub(crate) mod factory_router;
+#[path = "factory-publication-receipt.rs"]
+mod factory_publication_receipt;
 #[path = "factory-run-outcome.rs"]
 mod factory_run_outcome;
 #[path = "factory-run-queue.rs"]
