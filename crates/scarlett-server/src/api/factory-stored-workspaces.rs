@@ -674,3 +674,33 @@ pub(super) async fn workspaces(pool: &PgPool, request: Request, headers: &Header
         Err(refused) => refused,
     }
 }
+
+fn collection_order(uri: &axum::http::Uri) -> (&'static str, &'static str) {
+    let order_column = if query(uri, "orderBy[field]").as_deref() == Some("updatedAt") {
+        "updatedAt"
+    } else {
+        "createdAt"
+    };
+    let direction = if query(uri, "orderBy[direction]").as_deref() == Some("ASC") {
+        "ASC"
+    } else {
+        "DESC"
+    };
+    (order_column, direction)
+}
+
+fn resolve_metadata_patch(current: &Value, changes: &Value) -> Option<Value> {
+    changes.get("metadata").map(|patch| {
+        if let Some(patch) = patch.as_object() {
+            let mut metadata = current
+                .get("metadata")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            metadata.extend(patch.clone());
+            Value::Object(metadata)
+        } else {
+            patch.clone()
+        }
+    })
+}

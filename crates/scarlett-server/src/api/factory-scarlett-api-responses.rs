@@ -198,11 +198,12 @@ pub(super) fn input_messages(input: &Value) -> Option<Vec<Value>> {
 pub(super) async fn turn_model(
     pool: &sqlx::PgPool,
     selections: Option<&Selections>,
+    scope: Option<&super::parity::mastra::stored_scope::StoredScope>,
     agent_id: &str,
     requested: Option<&str>,
     headers: &HeaderMap,
 ) -> Result<String, Response> {
-    agent::registered(pool, selections, agent_id, requested, headers)
+    agent::registered(pool, selections, scope, agent_id, requested, headers)
         .await
         .map(|agent| agent.model)
 }
@@ -215,7 +216,8 @@ pub(super) async fn text_turn(
     messages: &[Value],
     headers: &HeaderMap,
 ) -> Result<Value, Response> {
-    let agent = agent::registered(&project.pool, None, agent_id, Some(model), headers).await?;
+    let agent =
+        agent::registered(&project.pool, None, None, agent_id, Some(model), headers).await?;
     let result = execute_response_text(
         project,
         compose::LOCAL_SCOPE,

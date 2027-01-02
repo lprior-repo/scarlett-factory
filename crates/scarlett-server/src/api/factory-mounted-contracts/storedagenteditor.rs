@@ -5,7 +5,7 @@ async fn mounted_stored_agent_preview_uses_scoped_draft_blocks_rules_and_variabl
     use crate::units::factory_scarlett_api_conversations::ConversationScope;
 
     let fx = fixture().await?;
-    let scoped = router_for(&fx)
+    let scoped = stored_router(&fx)
         .await?
         .layer(axum::Extension(ConversationScope(
             "mounted-resource".to_owned(),
@@ -52,7 +52,7 @@ async fn mounted_stored_agent_preview_uses_scoped_draft_blocks_rules_and_variabl
     ).await?;
     assert_eq!(not_matched["result"], "");
 
-    let default_scope = router_for(&fx).await?;
+    let default_scope = stored_router(&fx).await?;
     let (_, other_scope) = send(
         &default_scope,
         Method::POST,
@@ -94,7 +94,7 @@ async fn mounted_stored_agent_change_request_calls_provider_and_returns_provider
         "./scarlett/editor",
     )
     .ok_or("test source provider")?;
-    let router = router_for(&fx).await?.layer(axum::Extension(editor));
+    let router = stored_router(&fx).await?.layer(axum::Extension(editor));
 
     let id = "mounted-change-agent";
     let (status, created) = send(
@@ -298,7 +298,7 @@ async fn mounted_stored_agent_change_request_uses_operator_settings_from_the_lau
         return Ok(());
     }
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = stored_router(&fx).await?;
     create_agent(&router, ID).await?;
     let (status, result) = send(
         &router,
@@ -341,7 +341,7 @@ async fn mounted_stored_agent_change_request_ignores_hosted_scarlett_settings() 
         return Ok(());
     }
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = stored_router(&fx).await?;
     create_agent(&router, ID).await?;
     let (status, refused) = send(
         &router,
@@ -364,7 +364,7 @@ async fn stored_reads_and_preview_run_with_a_read_only_pool() -> TestResult {
     use std::str::FromStr;
 
     let fx = fixture().await?;
-    let setup = router_for(&fx)
+    let setup = stored_router(&fx)
         .await?
         .layer(axum::Extension(ConversationScope(
             "read-only-stored".to_owned(),

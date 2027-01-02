@@ -1,6 +1,7 @@
 use axum::{
     extract::Request,
     http::{Extensions, HeaderMap, StatusCode},
+    middleware::Next,
     response::Response,
 };
 use serde_json::json;
@@ -101,6 +102,68 @@ impl StoredScope {
         extensions.get()
     }
 
+    pub(crate) async fn resolve(mut request: Request, next: Next) -> Response {
+        if Self::of(request.extensions()).is_some() {
+            return next.run(request).await;
+        }
+        let headers = request.headers().clone();
+        let Some(value) = request.headers().get(PROJECT_HEADER) else {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":PROJECT_REQUIRED}),
+                &headers,
+            );
+        };
+        let Ok(value) = value.to_str() else {
+            return project_not_found(&headers);
+        };
+        let Ok(project_id) = Uuid::parse_str(value) else {
+            return project_not_found(&headers);
+        };
+        let Ok(auth) = crate::units::factory_request_auth::resolve_request_auth(&request) else {
+            return native_json(
+                StatusCode::UNAUTHORIZED,
+                json!({"error":"unauthorized"}),
+                &headers,
+            );
+        };
+        let pool = request
+            .extensions()
+            .get::<crate::units::ProjectReads>()
+            .map(|storage| storage.pool.clone());
+        let Some(pool) = pool else {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Internal Server Error"}),
+                &headers,
+            );
+        };
+        let project = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)",
+        )
+        .bind(&auth.org_id)
+        .bind(project_id)
+        .fetch_one(&pool)
+        .await;
+        match project {
+            Ok(true) => {
+                request
+                    .extensions_mut()
+                    .insert(Self::new(auth.org_id, project_id, auth.user_id));
+                next.run(request).await
+            }
+            Ok(false) => project_not_found(&headers),
+            Err(error) => {
+                tracing::error!(%error, "project scope lookup failed");
+                native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"Internal Server Error"}),
+                    &headers,
+                )
+            }
+        }
+    }
+
     pub(crate) fn push(&self, sql: &mut QueryBuilder<'_, Postgres>, alias: &'static str) {
         sql.push(alias)
             .push(".org_id=")
@@ -132,7 +195,11 @@ impl StoredScope {
             };
             Box::new(native_json(status, json!({"error":message}), headers))
         })?;
-        let values = request.headers().get_all(PROJECT_HEADER).iter().collect::<Vec<_>>();
+        let values = request
+            .headers()
+            .get_all(PROJECT_HEADER)
+            .iter()
+            .collect::<Vec<_>>();
         let project_id = match values.as_slice() {
             [value] => value
                 .to_str()
@@ -248,6 +315,14 @@ impl StoredScope {
             None => AuthorFilter::OwnedOrPublic(self.user_id().to_owned()),
         }
     }
+}
+
+fn project_not_found(headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::NOT_FOUND,
+        json!({"error":"Project not found"}),
+        headers,
+    )
 }
 
 impl AuthorFilter {

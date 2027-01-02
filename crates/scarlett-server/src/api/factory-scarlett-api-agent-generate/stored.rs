@@ -8,6 +8,7 @@ use super::super::factory_scarlett_api_stored_agents::{
     resolve_in,
     tool_policy::{ToolPolicy, ToolSupport},
 };
+use super::super::factory_scarlett_api_stored_resources::requested_project;
 use super::super::parity::mastra::stored_scope::StoredScope;
 use super::{empty_container, plain_memory, valid_model_id};
 
@@ -93,6 +94,7 @@ impl<'a> Options<'a> {
                 .map(AsRef::as_ref),
             prompt: matches!(action, "generate" | "network").then(|| compose::Inputs {
                 scope: compose::scope(&parts.extensions),
+                project: requested_project(&parts.headers),
                 body: input.get("requestContext"),
                 query: parts.uri.query(),
             }),
@@ -163,7 +165,7 @@ pub(super) async fn resolve(
     let tool_policy = ToolPolicy::resolve(&config, ToolSupport::NativeListings)
         .map_err(StoredAgentError::Unsupported)?;
     check_config(&config, options.prompt.is_some(), options.network)?;
-    let model = Selections::generation(options.selections, agent_id, &config, pinned)
+    let model = Selections::generation(options.selections, Some(scope), agent_id, &config, pinned)
         .await
         .map_err(|error| {
             tracing::error!(%error, "stored agent model selection read failed");

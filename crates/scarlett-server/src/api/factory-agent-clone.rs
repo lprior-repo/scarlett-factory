@@ -55,7 +55,7 @@ pub(in crate::units) async fn handle(
             );
         }
     };
-    if let Err(error) = models.project(&agent_id, &mut source, false).await {
+    if let Err(error) = models.project(&scope, &agent_id, &mut source, false).await {
         tracing::error!(%error, "agent clone model selection read failed");
         return response(
             StatusCode::INTERNAL_SERVER_ERROR,

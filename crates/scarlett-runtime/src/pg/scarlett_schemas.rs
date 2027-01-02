@@ -34,6 +34,8 @@ static MCP_CLIENTS: &[Column] = &[
     Column::new("status", ColumnType::Text),
     Column::new("activeVersionId", ColumnType::Text).nullable(),
     Column::new("authorId", ColumnType::Text).nullable(),
+    Column::new("organizationId", ColumnType::Text).nullable(),
+    Column::new("projectId", ColumnType::Text).nullable(),
     Column::new("metadata", ColumnType::Json).nullable(),
     CREATED_AT,
     UPDATED_AT,
@@ -287,6 +289,8 @@ static PROMPT_BLOCKS: &[Column] = &[
     Column::new("status", ColumnType::Text),
     Column::new("activeVersionId", ColumnType::Text).nullable(),
     Column::new("authorId", ColumnType::Text).nullable(),
+    Column::new("organizationId", ColumnType::Text).nullable(),
+    Column::new("projectId", ColumnType::Text).nullable(),
     Column::new("metadata", ColumnType::Json).nullable(),
     CREATED_AT,
     UPDATED_AT,
@@ -657,6 +661,8 @@ static THREADS: &[Column] = &[
     UPDATED_AT,
     CREATED_AT_Z,
     UPDATED_AT_Z,
+    Column::new("org_id", ColumnType::Text).nullable(),
+    Column::new("project_id", ColumnType::Uuid).nullable(),
 ];
 
 pub static SCARLETT_THREADS: CollectionSchema = CollectionSchema {
@@ -674,6 +680,11 @@ pub static SCARLETT_THREADS: CollectionSchema = CollectionSchema {
             columns: &["metadata"],
             partial: Partial::All,
         },
+        Index {
+            name: "scarlett_threads_org_project_idx",
+            columns: &["org_id", "project_id"],
+            partial: Partial::All,
+        },
     ],
 };
 
@@ -686,17 +697,26 @@ static MESSAGES: &[Column] = &[
     CREATED_AT,
     Column::new("resourceId", ColumnType::Text).nullable(),
     CREATED_AT_Z,
+    Column::new("org_id", ColumnType::Text).nullable(),
+    Column::new("project_id", ColumnType::Uuid).nullable(),
 ];
 
 pub static SCARLETT_MESSAGES: CollectionSchema = CollectionSchema {
     name: "scarlett_messages",
     columns: MESSAGES,
     unique_indexes: &[],
-    indexes: &[Index {
-        name: "scarlett_messages_thread_id_createdat_idx",
-        columns: &["thread_id", "createdAt"],
-        partial: Partial::All,
-    }],
+    indexes: &[
+        Index {
+            name: "scarlett_messages_thread_id_createdat_idx",
+            columns: &["thread_id", "createdAt"],
+            partial: Partial::All,
+        },
+        Index {
+            name: "scarlett_messages_org_project_idx",
+            columns: &["org_id", "project_id"],
+            partial: Partial::All,
+        },
+    ],
 };
 
 static RESOURCES: &[Column] = &[
@@ -707,13 +727,19 @@ static RESOURCES: &[Column] = &[
     UPDATED_AT,
     CREATED_AT_Z,
     UPDATED_AT_Z,
+    Column::new("org_id", ColumnType::Text).nullable(),
+    Column::new("project_id", ColumnType::Uuid).nullable(),
 ];
 
 pub static SCARLETT_RESOURCES: CollectionSchema = CollectionSchema {
     name: "scarlett_resources",
     columns: RESOURCES,
     unique_indexes: &[],
-    indexes: &[],
+    indexes: &[Index {
+        name: "scarlett_resources_org_project_idx",
+        columns: &["org_id", "project_id"],
+        partial: Partial::All,
+    }],
 };
 
 static OBS_MEM: &[Column] = &[
@@ -775,17 +801,26 @@ static OBS_MEM: &[Column] = &[
     },
     CREATED_AT_Z,
     UPDATED_AT_Z,
+    Column::new("org_id", ColumnType::Text).nullable(),
+    Column::new("project_id", ColumnType::Uuid).nullable(),
 ];
 
 pub static SCARLETT_OBSERVATIONAL_MEMORY: CollectionSchema = CollectionSchema {
     name: "scarlett_observational_memory",
     columns: OBS_MEM,
     unique_indexes: &[],
-    indexes: &[Index {
-        name: "idx_om_lookup_key",
-        columns: &["lookupKey"],
-        partial: Partial::All,
-    }],
+    indexes: &[
+        Index {
+            name: "idx_om_lookup_key",
+            columns: &["lookupKey"],
+            partial: Partial::All,
+        },
+        Index {
+            name: "scarlett_observational_memory_org_project_idx",
+            columns: &["org_id", "project_id"],
+            partial: Partial::All,
+        },
+    ],
 };
 
 static MEM_RUN_FENCES: &[Column] = &[
@@ -1055,13 +1090,19 @@ static THREAD_STATE: &[Column] = &[
     UPDATED_AT,
     CREATED_AT_Z,
     UPDATED_AT_Z,
+    Column::new("org_id", ColumnType::Text).nullable(),
+    Column::new("project_id", ColumnType::Uuid).nullable(),
 ];
 
 pub static SCARLETT_THREAD_STATE: CollectionSchema = CollectionSchema {
     name: "scarlett_thread_state",
     columns: THREAD_STATE,
     unique_indexes: &[],
-    indexes: &[],
+    indexes: &[Index {
+        name: "scarlett_thread_state_org_project_idx",
+        columns: &["org_id", "project_id"],
+        partial: Partial::All,
+    }],
 };
 
 static TOOL_PROVIDER_CONNECTIONS: &[Column] = &[

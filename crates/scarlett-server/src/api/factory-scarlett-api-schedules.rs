@@ -33,16 +33,11 @@ mod schedule_run;
 mod schedule_worker;
 use super::factory_request_auth::{RequestAuth, resolve_request_auth};
 use super::factory_scarlett_api_background_tasks::{BackgroundTaskReads, get_task, list_tasks};
-use super::{ProjectReads, add_cors, local_mutation_request, native_json, native_raw_json};
+use super::{ProjectReads, add_cors, local_mutation_request, native_json};
 pub(crate) use schedule_worker::{SCHEDULE_DRAIN_BUDGET, ScheduleWake, run as run_schedules};
 #[cfg(test)]
 #[path = "factory-scarlett-api-schedules-tests.rs"]
 mod tests;
-
-const API_SCHEMA: &str = include_str!(concat!(
-    env!("OUT_DIR"),
-    "/factory-scarlett-api-schema.json"
-));
 
 pub(super) async fn handle(
     Extension(projects): Extension<ProjectReads>,
@@ -67,12 +62,6 @@ pub(super) async fn handle(
     let caller = resolve_request_auth(&request).ok();
     let caller = caller.as_ref();
     let response = match (method, path.as_str()) {
-        (Method::GET, "/api/system/api-schema") => {
-            native_raw_json(StatusCode::OK, API_SCHEMA, &headers)
-        }
-        (Method::GET, "/api/system/packages") => {
-            native_json(StatusCode::OK, packages_response(), &headers)
-        }
         (Method::GET, "/api/background-tasks") => {
             list_tasks(&projects.pool, task_reads, &query, &headers).await
         }
@@ -114,33 +103,6 @@ pub(super) async fn handle(
         wake.notify();
     }
     response
-}
-
-fn packages_response() -> Value {
-    let version = env!("CARGO_PKG_VERSION");
-    json!({
-        "isDev": launch_flag("SCARLETT_DEV"),
-        "cmsEnabled": false,
-        "liveKitConnectionRouteEnabled": false,
-        "observabilityEnabled": super::observability_store::enabled(),
-        "runtime": {
-            "name": env!("CARGO_PKG_NAME"),
-            "language": "Rust",
-            "version": version,
-        },
-        "packages": [
-            {"name": "scarlett-core", "version": version},
-            {"name": "scarlett-runtime", "version": version},
-            {"name": "scarlett-server", "version": version},
-            {"name": "scarlett-web", "version": version},
-        ],
-        "storageType": "PostgreSQL",
-    })
-}
-
-fn launch_flag(name: &str) -> bool {
-    crate::launch_environment::var(name)
-        .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"))
 }
 
 fn query_values(query: &str) -> HashMap<String, String> {

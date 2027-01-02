@@ -299,8 +299,6 @@ fn response_version(version: Value, optional: &[&str]) -> Value {
     response_version_fields(version, optional, None)
 }
 
-#[path = "factory-stored-mcp.rs"]
-mod clients;
 #[path = "factory-stored-skills.rs"]
 mod skill_store;
 pub(super) use skill_store::import_registry_skill;
@@ -453,7 +451,6 @@ pub(super) async fn handle(
 ) -> Response {
     let path = request.uri().path().to_owned();
     let prefix = [
-        "/api/stored/mcp-clients",
         "/api/stored/skills",
         "/api/stored/workflows",
         "/api/stored/workspaces",
@@ -475,9 +472,7 @@ pub(super) async fn handle(
             &headers,
         );
     }
-    if path.starts_with("/api/stored/mcp-clients") {
-        clients::mcp(&storage.pool, request, &headers).await
-    } else if path.starts_with("/api/stored/skills") {
+    if path.starts_with("/api/stored/skills") {
         skill_store::skills(&storage.pool, request, &headers).await
     } else if path.starts_with("/api/stored/workflows") {
         workflows(&storage.pool, request, &headers).await

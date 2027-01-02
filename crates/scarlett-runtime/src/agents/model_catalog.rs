@@ -1,6 +1,6 @@
 use rig_core::catalog::{Catalog, ModelSpec};
 use rig_core::completion::CacheRetention;
-use rig_core::providers::registry::ProviderId;
+use rig_core::providers::registry::{Format, ProviderId};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -141,16 +141,17 @@ fn lookup_rig_provider_model(
     vendor: &str,
     model: &str,
 ) -> Option<&'static ModelSpec> {
-    if let Some(provider_id) = ProviderId::catalog(vendor)
-        && let Some(resolved) = catalog.get(provider_id, model)
-    {
+    let provider = ProviderId::catalog(vendor)?;
+    if let Some(resolved) = catalog.get(provider, model) {
         return Some(resolved.spec);
     }
-    let reference = format!("{vendor}/{model}");
-    catalog
-        .resolve(&reference)
-        .ok()
-        .map(|resolved| resolved.spec)
+    let stripped = model
+        .split_once(':')
+        .and_then(|(format, model)| Format::named(format).map(|_| model))?;
+    if stripped.is_empty() {
+        return None;
+    }
+    catalog.get(provider, stripped).map(|resolved| resolved.spec)
 }
 
 /// Resolve a Scarlett or rig-core model identifier against `rig_core::catalog::Catalog::builtin()`.
@@ -349,6 +350,28 @@ mod tests {
         assert!(resolve_rig_model_spec(":fast").is_none());
         assert!(resolve_rig_model_spec("openai/:fast").is_none());
         assert!(resolve_rig_model_spec("openai/no-such-model").is_none());
+    }
+
+    #[test]
+    fn resolve_rig_model_spec_strips_legacy_format_prefixes() {
+        let cases = [
+            ("openai/openai:gpt-5.4", "openai", "gpt-5.4"),
+            (
+                "anthropic/anthropic:claude-haiku-4-5",
+                "anthropic",
+                "claude-haiku-4-5",
+            ),
+            ("google/gemini:gemini-2.5-flash", "gcp.gemini", "gemini-2.5-flash"),
+        ];
+        for (model_id, vendor, model) in cases {
+            let spec = resolve_rig_model_spec(model_id).expect(model_id);
+            assert_eq!(spec.provider.vendor(), vendor);
+            assert_eq!(spec.id, model);
+        }
+
+        for model_id in ["openai/openai:", "openai/anthropic:", "openai/gemini:"] {
+            assert_eq!(resolve_rig_model_spec(model_id), None);
+        }
     }
 
     #[test]

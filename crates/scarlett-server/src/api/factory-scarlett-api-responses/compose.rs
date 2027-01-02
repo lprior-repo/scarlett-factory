@@ -4,6 +4,7 @@ use axum::http::Extensions;
 use serde_json::Value;
 use sqlx::{Executor, PgPool, Postgres};
 
+use super::super::factory_request_auth::LOCAL_ORG_ID;
 use super::super::factory_scarlett_api_conversations::ConversationScope;
 
 #[path = "compose_context.rs"]
@@ -40,6 +41,7 @@ pub(in super::super) enum Error {
 
 pub(in super::super) struct Inputs<'a> {
     pub scope: &'a str,
+    pub project: Option<String>,
     pub body: Option<&'a Value>,
     pub query: Option<&'a str>,
 }
@@ -80,7 +82,7 @@ pub(in super::super) async fn resolve(
     }
     let ids = references(blocks)?;
     let context = Context::new(inputs.body, inputs.query)?;
-    let published = load_published(pool, &ids, inputs.scope).await?;
+    let published = load_published(pool, &ids, inputs.scope, inputs.project.as_deref()).await?;
     let mut output = String::new();
     let mut part = String::new();
     for block in blocks {
@@ -147,6 +149,7 @@ async fn load_published(
     db: impl Executor<'_, Database = Postgres>,
     ids: &[&str],
     scope: &str,
+    project: Option<&str>,
 ) -> Result<HashMap<String, Published>, Error> {
     if ids.is_empty() {
         return Ok(HashMap::new());
@@ -160,6 +163,7 @@ async fn load_published(
           FROM unnest($1::text[]) WITH ORDINALITY AS requested(id, ord)
           LEFT JOIN scarlett_prompt_blocks p
             ON p.id = requested.id AND p.metadata -> $2::text = to_jsonb($3::text)
+           AND p."organizationId" = $5 AND p."projectId" = $6
           LEFT JOIN scarlett_prompt_block_versions v
             ON p.status = 'published' AND p."activeVersionId" <> ''
            AND v.id = p."activeVersionId" AND v."blockId" = p.id

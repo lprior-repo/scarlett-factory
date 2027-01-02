@@ -7,7 +7,14 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
+use jiff::Timestamp;
 use serde_json::json;
+use sqlx::PgPool;
+
+use super::parity::error::ApiError;
+use super::parity::principal::ApiPrincipal;
+use super::parity::project::ProjectScope;
+use super::parity::request_id::{self, RequestId};
 
 pub(super) const DEFAULT_BODY_LIMIT: usize = 4_718_592;
 const OBSERVABILITY_BODY_LIMIT: usize = 262_144;
@@ -16,46 +23,168 @@ const EXPOSE_HEADERS: HeaderValue =
     HeaderValue::from_static("Content-Length,X-Requested-With,WWW-Authenticate");
 const ALLOW_METHODS: HeaderValue = HeaderValue::from_static("GET,POST,PUT,PATCH,DELETE,OPTIONS");
 const ALLOW_HEADERS: HeaderValue = HeaderValue::from_static(
-    "Content-Type,Authorization,x-scarlett-client-type,x-scarlett-dev-playground,x-scarlett-thread,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
+    "Content-Type,Authorization,X-Scarlett-Project,x-scarlett-client-type,x-scarlett-dev-playground,x-scarlett-thread,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
 );
 
-pub(super) async fn handle(mut request: Request, next: Next) -> Response {
-    if !is_api_path(request.uri().path()) {
+pub(crate) async fn handle(mut request: Request, next: Next) -> Response {
+    if !is_api_path(request.uri().path()) || request.uri().path() == "/api/mcp/server-card" {
         return next.run(request).await;
     }
-    let native_flow_read = super::factory_request_gate::native_flow_read(&request);
-    let workflow_catalog_read = browser_workflow_catalog_read(&request);
+    let request_id = RequestId::new();
+    request.extensions_mut().insert(request_id);
     let is_head = request.method() == Method::HEAD;
+    let original_method = request.method().clone();
     if is_head {
         *request.method_mut() = Method::GET;
     }
     let is_options = request.method() == Method::OPTIONS;
     let headers = request.headers().clone();
-    let mut response = if !is_options
-        && !is_public_route(request.method(), request.uri().path())
-        && !super::factory_request_gate::local_request(&request)
-        && !native_flow_read
-        && !workflow_catalog_read
+    let path = request.uri().path().to_owned();
+    let public = is_public_route(&original_method, &path);
+    let host_global = is_host_global_route(&original_method, &path);
+    if let Some(refusal) = super::fabro::terminal::foreign_origin(&request) {
+        let mut response = apply_cors(&headers, refusal, is_options);
+        if let Ok(value) = HeaderValue::from_str(&request_id.render()) {
+            response.headers_mut().insert(request_id::HEADER, value);
+        }
+        return if is_head {
+            head_response(response)
+        } else {
+            response
+        };
+    }
+    if (public || host_global)
+        && !has_explicit_credential(&request)
+        && super::factory_request_gate::rejects_remote_loopback_impersonation(&request)
     {
-        (
-            StatusCode::UNAUTHORIZED,
-            axum::Json(json!({"error":"unauthorized"})),
-        )
-            .into_response()
+        let mut response = apply_cors(
+            &headers,
+            error_response(&path, ApiError::unauthorized(), Some(request_id)),
+            is_options,
+        );
+        if let Ok(value) = HeaderValue::from_str(&request_id.render()) {
+            response.headers_mut().insert(request_id::HEADER, value);
+        }
+        return if is_head {
+            head_response(response)
+        } else {
+            response
+        };
+    }
+    let attached = request.extensions().get::<ApiPrincipal>().cloned();
+    let resolved = attached.is_some()
+        && (public || host_global || request.extensions().get::<ProjectScope>().is_some());
+    let credential_less_public =
+        (public || host_global) && attached.is_none() && !has_explicit_credential(&request);
+    let attached_error = if is_options {
+        None
     } else {
+        attached.as_ref().and_then(|principal| {
+            principal
+                .confine_worker_dispatch(&original_method, &path)
+                .err()
+        })
+    };
+    let mut response = if let Some(error) = attached_error {
+        error_response(&path, error, Some(request_id))
+    } else if is_options || credential_less_public || resolved {
         match tokio::time::timeout(REQUEST_TIMEOUT, dispatch(request, next)).await {
             Ok(response) => response,
-            Err(_) => (
-                StatusCode::GATEWAY_TIMEOUT,
-                axum::Json(json!({"error":"Gateway Timeout"})),
-            )
-                .into_response(),
+            Err(_) => error_response(
+                &path,
+                ApiError::new(StatusCode::GATEWAY_TIMEOUT, "Gateway Timeout"),
+                Some(request_id),
+            ),
+        }
+    } else {
+        match authenticate(request, &original_method, &path, public, host_global).await {
+            Ok(request) => {
+                match tokio::time::timeout(REQUEST_TIMEOUT, dispatch(request, next)).await {
+                    Ok(response) => response,
+                    Err(_) => error_response(
+                        &path,
+                        ApiError::new(StatusCode::GATEWAY_TIMEOUT, "Gateway Timeout"),
+                        Some(request_id),
+                    ),
+                }
+            }
+            Err(error) => error_response(&path, error, Some(request_id)),
         }
     };
+    if let Ok(value) = HeaderValue::from_str(&request_id.render()) {
+        response.headers_mut().insert(request_id::HEADER, value);
+    }
     if is_head {
         response = head_response(response);
     }
     apply_cors(&headers, response, is_options)
+}
+
+async fn authenticate(
+    mut request: Request,
+    method: &Method,
+    path: &str,
+    public: bool,
+    host_global: bool,
+) -> Result<Request, ApiError> {
+    let pool = request_pool(&request)?;
+    authenticate_with_pool(&mut request, &pool, method, path, public, host_global).await?;
+    Ok(request)
+}
+
+fn request_pool(request: &Request) -> Result<PgPool, ApiError> {
+    request
+        .extensions()
+        .get::<super::ProjectReads>()
+        .map(|projects| projects.pool.clone())
+        .or_else(|| request.extensions().get::<PgPool>().cloned())
+        .ok_or_else(|| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "Project lookup failed"))
+}
+
+pub(crate) async fn authenticate_with_pool(
+    request: &mut Request,
+    pool: &PgPool,
+    method: &Method,
+    path: &str,
+    public: bool,
+    host_global: bool,
+) -> Result<(), ApiError> {
+    if !public && !host_global {
+        let (principal, scope) = super::parity::authorize_request(pool, request).await?;
+        request.extensions_mut().insert(scope);
+        request.extensions_mut().insert(principal);
+        return Ok(());
+    }
+    let principal = ApiPrincipal::resolve(pool, request, Timestamp::now()).await?;
+    principal.confine_worker_dispatch(method, path)?;
+    request.extensions_mut().insert(principal);
+    Ok(())
+}
+
+fn has_explicit_credential(request: &Request) -> bool {
+    super::parity::principal::has_explicit_credential(request)
+}
+
+fn error_response(path: &str, error: ApiError, request_id: Option<RequestId>) -> Response {
+    let mastra_v1 = ["/api/v1/responses", "/api/v1/conversations"]
+        .iter()
+        .any(|prefix| {
+            path.strip_prefix(prefix)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        });
+    if path.starts_with("/api/v1/") && !mastra_v1 {
+        error.encode_fabro(request_id)
+    } else {
+        error.encode_mastra()
+    }
+}
+
+fn is_host_global_route(method: &Method, path: &str) -> bool {
+    method == Method::GET
+        && matches!(
+            path,
+            "/api/openapi.json" | "/api/system/api-schema" | "/api/system/packages"
+        )
 }
 
 fn browser_workflow_catalog_read(request: &Request) -> bool {
@@ -90,22 +219,25 @@ async fn dispatch(request: Request, next: Next) -> Response {
     if request.method() == Method::OPTIONS {
         return StatusCode::NO_CONTENT.into_response();
     }
-    let path = super::factory_scarlett_api_stored_agents::hono_routed_path(request.uri().path());
+    let path = super::raw_uri(&request).path().to_owned();
     if !registered_method(request.method(), &path) {
         return not_found();
     }
     let limit = body_limit(request.method(), &path);
     if let Some(limit) = limit {
+        let too_large = || {
+            (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                axum::Json(json!({"error":"Request body too large"})),
+            )
+                .into_response()
+        };
         let (parts, body) = request.into_parts();
-        let bytes = match to_bytes(body, limit).await {
-            Ok(bytes) => bytes,
-            Err(_) => {
-                return (
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    axum::Json(json!({"error":"Request body too large"})),
-                )
-                    .into_response();
-            }
+        if body.size_hint().lower() > limit as u64 {
+            return too_large();
+        }
+        let Ok(bytes) = to_bytes(body, limit).await else {
+            return too_large();
         };
         return next
             .run(Request::from_parts(parts, Body::from(bytes)))
@@ -237,11 +369,13 @@ fn append_vary_origin(headers: &mut HeaderMap) {
 mod tests {
     use axum::{
         body::{Body, HttpBody},
+        extract::Request,
         http::{HeaderValue, header},
         response::Response,
     };
 
-    use super::head_response;
+    use super::{DEFAULT_BODY_LIMIT, OBSERVABILITY_BODY_LIMIT, body_limit, head_response};
+    use axum::http::Method;
 
     async fn catalog_request(
         method: &str,
@@ -277,9 +411,24 @@ mod tests {
                 any(|| async { (StatusCode::OK, "native flow reached") }),
             )
             .layer(middleware::from_fn(super::handle))
-            .oneshot(request.body(Body::empty())?)
+            .oneshot(with_legacy_principal(request.body(Body::empty())?))
             .await?;
         Ok(response)
+    }
+
+    fn with_legacy_principal(mut request: Request) -> Request {
+        let local = super::super::factory_request_gate::local_request(&request)
+            || super::super::factory_request_gate::native_flow_read(&request)
+            || super::browser_workflow_catalog_read(&request);
+        if local {
+            request
+                .extensions_mut()
+                .insert(super::ApiPrincipal::local(Vec::new(), None));
+            request
+                .extensions_mut()
+                .insert(super::ProjectScope::new("local", uuid::Uuid::nil()));
+        }
+        request
     }
 
     #[tokio::test]
@@ -634,6 +783,41 @@ mod tests {
             assert_eq!(response.status(), axum::http::StatusCode::UNAUTHORIZED);
         }
         Ok(())
+    }
+
+    #[test]
+    fn registry_rows_keep_their_declared_body_limit_outside_observability() {
+        assert_eq!(
+            body_limit(&Method::POST, "/api/v1/runs/run/petri/platform-records"),
+            Some(268_435_456)
+        );
+        assert_eq!(
+            body_limit(&Method::POST, "/api/v1/runs/run/petri/logs/build/records"),
+            Some(268_435_456)
+        );
+        assert_eq!(
+            body_limit(
+                &Method::PUT,
+                "/api/v1/runs/run/artifacts/content/sha256:abc"
+            ),
+            Some(10_485_760)
+        );
+        assert_eq!(
+            body_limit(&Method::POST, "/api/v1/workflow-versions"),
+            Some(2_097_152)
+        );
+        assert_eq!(
+            body_limit(&Method::POST, "/api/v1/responses"),
+            Some(DEFAULT_BODY_LIMIT)
+        );
+        assert_eq!(
+            body_limit(&Method::POST, "/api/observability/traces/delete"),
+            Some(OBSERVABILITY_BODY_LIMIT)
+        );
+        assert_eq!(
+            body_limit(&Method::POST, "/api/v1/not-a-registered-row"),
+            Some(DEFAULT_BODY_LIMIT)
+        );
     }
 
     #[tokio::test]

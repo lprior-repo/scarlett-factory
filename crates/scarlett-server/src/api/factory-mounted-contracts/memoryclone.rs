@@ -53,7 +53,7 @@ async fn seed_message(
 async fn mounted_memory_thread_clone_copies_history_with_new_ids_without_mutating_source()
 -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = memory_router(&fx).await?;
     seed_thread(
         &fx.pool,
         SOURCE_THREAD,
@@ -219,7 +219,7 @@ async fn mounted_memory_thread_clone_copies_history_with_new_ids_without_mutatin
 #[tokio::test]
 async fn mounted_memory_thread_clone_applies_context_message_filters_and_limit() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = memory_router(&fx).await?;
     seed_thread(
         &fx.pool,
         "mounted-memoryclone-options-source",
@@ -349,7 +349,7 @@ async fn mounted_memory_thread_clone_applies_context_message_filters_and_limit()
 async fn mounted_memory_thread_clone_rejects_unknown_options_and_invalid_resource_id() -> TestResult
 {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = memory_router(&fx).await?;
     seed_thread(
         &fx.pool,
         "mounted-memoryclone-validation-source",
@@ -422,7 +422,7 @@ async fn mounted_memory_thread_clone_rejects_unknown_options_and_invalid_resourc
 async fn mounted_memory_thread_transfer_moves_history_and_leaves_other_threads_untouched()
 -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = memory_router(&fx).await?;
     seed_thread(
         &fx.pool,
         "mounted-memoryclone-transfer",
@@ -470,6 +470,12 @@ async fn mounted_memory_thread_transfer_moves_history_and_leaves_other_threads_u
     )
     .await?;
 
+    sqlx::query(
+        r#"INSERT INTO controller_thread_category_grants (thread_id, resource_id, category, tool_name)
+           VALUES ('mounted-memoryclone-transfer', 'local', 'edit', 'factory_apply_patch')"#,
+    )
+    .execute(&fx.pool)
+    .await?;
     let (status, transferred) = send(
         &router,
         Method::POST,
@@ -480,6 +486,12 @@ async fn mounted_memory_thread_transfer_moves_history_and_leaves_other_threads_u
     assert_eq!(status, StatusCode::OK, "{transferred}");
     assert_eq!(transferred["id"], "mounted-memoryclone-transfer");
     assert_eq!(transferred["resourceId"], "remote");
+    let surviving: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM controller_thread_category_grants WHERE thread_id='mounted-memoryclone-transfer'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(surviving, 0);
 
     let moved = sqlx::query_scalar::<_, Value>(
         r#"SELECT jsonb_build_object(
@@ -545,5 +557,49 @@ async fn mounted_memory_thread_transfer_moves_history_and_leaves_other_threads_u
         old_scope["error"],
         "Access denied: thread belongs to a different resource"
     );
+
+    sqlx::query(
+        r#"INSERT INTO controller_thread_category_grants (thread_id, resource_id, category, tool_name)
+           VALUES ('mounted-memoryclone-transfer', 'remote', 'edit', 'factory_apply_patch')"#,
+    )
+    .execute(&fx.pool)
+    .await?;
+    let (status, returned) = send(
+        &router,
+        Method::POST,
+        "/api/memory/threads/mounted-memoryclone-transfer/transfer?agentId=code-agent",
+        Some(json!({"resourceId":"local"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{returned}");
+    let surviving: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM controller_thread_category_grants WHERE thread_id='mounted-memoryclone-transfer'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(surviving, 0);
+
+    seed_thread(
+        &fx.pool,
+        "mounted-memoryclone-query-owner",
+        "local",
+        "Query owner",
+        json!({}),
+    )
+    .await?;
+    let (status, denied) = send(
+        &router,
+        Method::POST,
+        "/api/memory/threads/mounted-memoryclone-query-owner/transfer?resourceId=other",
+        Some(json!({"resourceId":"remote"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{denied}");
+    let owner: String = sqlx::query_scalar(
+        r#"SELECT "resourceId" FROM scarlett_threads WHERE id='mounted-memoryclone-query-owner'"#,
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(owner, "local");
     Ok(())
 }

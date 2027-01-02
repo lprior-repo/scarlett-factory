@@ -49,7 +49,7 @@ pub(super) async fn objective(
         ),
         Ok(Some((owner, _))) if resource_id.is_some_and(|id| id != owner) => native_json(
             StatusCode::FORBIDDEN,
-            json!({"error":"Access denied: thread resource mismatch"}),
+            json!({"error":"Access denied: thread belongs to a different resource"}),
             headers,
         ),
         Ok(Some((_, goal))) => native_json(StatusCode::OK, goal_response(goal), headers),
@@ -208,7 +208,7 @@ pub(super) async fn suspended_runs(
             {
                 return native_json(
                     StatusCode::FORBIDDEN,
-                    json!({"error":"Access denied: thread resource mismatch"}),
+                    json!({"error":"Access denied: thread belongs to a different resource"}),
                     request.headers(),
                 );
             }
@@ -272,9 +272,13 @@ async fn read_suspended(
     let approvals=sqlx::query_as::<_,(String,Option<String>,Option<String>,DateTime<Utc>,Option<Value>)>(r#"WITH candidates AS MATERIALIZED (
       SELECT run_id,"resourceId",COALESCE(snapshot#>>'{input,memory,thread,id}',snapshot#>>'{input,memory,thread}') AS thread,
         COALESCE("updatedAtZ","updatedAt" AT TIME ZONE 'UTC') AS updated,
-        jsonb_path_query_array(snapshot,'$.calls[*] ? (@.requiresApproval == true && !exists(@.approved))') AS calls
+        CASE WHEN snapshot->>'status'='resuming' THEN jsonb_build_array(snapshot->'rollbackCall') ELSE
+          jsonb_path_query_array(snapshot,'$.calls[*] ? (@.requiresApproval == true && !exists(@.approved))') END AS calls
       FROM public.scarlett_workflow_snapshot
-      WHERE workflow_name=$1 AND snapshot->>'status'='suspended' AND snapshot->>'owner'=$2 AND snapshot->>'agentId'=$3
+      WHERE workflow_name=$1 AND (snapshot->>'status'='suspended' OR (snapshot->>'status'='resuming'
+          AND snapshot ? 'rollbackCall' AND NOT snapshot ? 'executionStarted'
+          AND (snapshot->>'claimExpiresAt')::bigint <= floor(extract(epoch FROM clock_timestamp())*1000)::bigint))
+        AND snapshot->>'owner'=$2 AND snapshot->>'agentId'=$3
         AND ($4::text IS NULL OR "resourceId"=$4)
         AND ($5::text IS NULL OR COALESCE(snapshot#>>'{input,memory,thread,id}',snapshot#>>'{input,memory,thread}')=$5)
         AND ($6::timestamptz IS NULL OR "createdAt" AT TIME ZONE 'UTC'>=$6)
@@ -764,7 +768,7 @@ VALUES ($1, 'goal', $2, now(), now())"#,
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(
             body,
-            json!({"error": "Access denied: thread resource mismatch"})
+            json!({"error": "Access denied: thread belongs to a different resource"})
         );
 
         let (status, body) = get_json(
@@ -1025,7 +1029,7 @@ VALUES ($1, 'goal', $2, now(), now())"#,
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(
             body,
-            json!({"error": "Access denied: thread resource mismatch"})
+            json!({"error": "Access denied: thread belongs to a different resource"})
         );
 
         let (status, body) = get_json(

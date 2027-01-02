@@ -66,36 +66,17 @@ async fn mounted_agent_objective_lifecycle_scopes_mutations_and_rejects_invalid_
     assert_eq!(read_back["goal"]["maxRuns"], 5);
     assert_objective_response_fields(&read_back["goal"]);
 
-    let (status, extra_set_field) = send(
-        &router,
-        Method::PUT,
-        &path,
-        Some(json!({"objective":"must not be applied","unexpected":true})),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{extra_set_field}");
-    assert_eq!(extra_set_field["error"], "Invalid request body");
-    assert_eq!(extra_set_field["issues"][0]["field"], "unexpected");
     let (status, extra_update_field) = send(
         &router,
         Method::PATCH,
         &path,
-        Some(json!({"status":"done","unexpected":true})),
+        Some(json!({"status":"active","unexpected":true})),
     )
     .await?;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{extra_update_field}");
-    assert_eq!(extra_update_field["error"], "Invalid request body");
-    assert_eq!(extra_update_field["issues"][0]["field"], "unexpected");
-    let (status, unchanged_after_extra_fields) =
-        send(&router, Method::GET, &get_path, None).await?;
-    assert_eq!(status, StatusCode::OK, "{unchanged_after_extra_fields}");
-    assert_eq!(unchanged_after_extra_fields["goal"]["id"], goal_id);
-    assert_eq!(
-        unchanged_after_extra_fields["goal"]["objective"],
-        "Ship the release notes"
-    );
-    assert_eq!(unchanged_after_extra_fields["goal"]["status"], "active");
-    assert_objective_response_fields(&unchanged_after_extra_fields["goal"]);
+    assert_eq!(status, StatusCode::OK, "{extra_update_field}");
+    assert_eq!(extra_update_field["goal"]["id"], goal_id);
+    assert_eq!(extra_update_field["goal"]["status"], "active");
+    assert_objective_response_fields(&extra_update_field["goal"]);
 
     let (status, invalid_set) =
         send(&router, Method::PUT, &path, Some(json!({"objective":42}))).await?;
@@ -145,7 +126,10 @@ async fn mounted_agent_objective_lifecycle_scopes_mutations_and_rejects_invalid_
     )
     .await?;
     assert_eq!(status, StatusCode::FORBIDDEN, "{foreign}");
-    assert_eq!(foreign["error"], "Access denied: thread resource mismatch");
+    assert_eq!(
+        foreign["error"],
+        "Access denied: thread belongs to a different resource"
+    );
     let (status, unchanged_after_foreign) = send(&router, Method::GET, &get_path, None).await?;
     assert_eq!(status, StatusCode::OK, "{unchanged_after_foreign}");
     assert_eq!(unchanged_after_foreign["goal"]["status"], "active");
@@ -227,7 +211,7 @@ async fn mounted_agent_objective_lifecycle_scopes_mutations_and_rejects_invalid_
 }
 
 #[tokio::test]
-async fn repeating_an_objective_keeps_its_id_and_usage() -> TestResult<()> {
+async fn repeating_an_objective_replaces_its_state() -> TestResult<()> {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
     let thread_id = "mounted-agent-objective-repeat";
@@ -240,16 +224,8 @@ async fn repeating_an_objective_keeps_its_id_and_usage() -> TestResult<()> {
     .await?;
     let path = format!("/api/agents/code-agent/threads/{thread_id}/objective");
     let body = json!({"objective":"Ship it","judgeModelId":"openai/fixture-judge","maxRuns":5});
-    let put = |body: Value| send(&router, Method::PUT, &path, Some(body));
-
-    let (first, second) = tokio::try_join!(put(body.clone()), put(body.clone()))?;
-    assert_eq!((first.0, second.0), (StatusCode::OK, StatusCode::OK));
-    let id = first.1["goal"]["id"].clone();
-    assert!(id.is_string());
-    assert_eq!(
-        second.1["goal"]["id"], id,
-        "a simultaneous repeat is the same goal"
-    );
+    let (status, first) = send(&router, Method::PUT, &path, Some(body.clone())).await?;
+    assert_eq!(status, StatusCode::OK, "{first}");
     sqlx::query(
         r#"UPDATE scarlett_thread_state
            SET value = value || '{"runsUsed":3,"activeDurationMs":4500,"startedAt":7,"status":"paused","pausedReason":"waiting"}'
@@ -258,36 +234,25 @@ async fn repeating_an_objective_keeps_its_id_and_usage() -> TestResult<()> {
     .bind(thread_id)
     .execute(&fx.pool)
     .await?;
-
-    let fresh = router_for(&fx).await?;
-    let (status, repeated) = send(&fresh, Method::PUT, &path, Some(body)).await?;
+    let (status, repeated) = send(&router, Method::PUT, &path, Some(body)).await?;
     assert_eq!(status, StatusCode::OK, "{repeated}");
-    assert_eq!(repeated["goal"]["id"], id);
-    assert_eq!(repeated["goal"]["runsUsed"], 3);
-    assert_eq!(repeated["goal"]["startedAt"], 7);
+    assert_ne!(repeated["goal"]["id"], first["goal"]["id"]);
+    assert_eq!(repeated["goal"]["runsUsed"], 0);
+    assert!(repeated["goal"].get("activeDurationMs").is_none());
+    assert_ne!(repeated["goal"]["startedAt"], 7);
     assert_eq!(repeated["goal"]["status"], "active");
     assert!(repeated["goal"].get("pausedReason").is_none());
-    assert_eq!(repeated["goal"]["maxRuns"], 5);
-    let active: Value = sqlx::query_scalar(
-        r#"SELECT value->'activeDurationMs' FROM scarlett_thread_state
-           WHERE "threadId" = $1 AND type = 'goal'"#,
+
+    let (status, fractional) = send(
+        &router,
+        Method::PATCH,
+        &path,
+        Some(json!({"maxRuns":2.5,"ignored":"value"})),
     )
-    .bind(thread_id)
-    .fetch_one(&fx.pool)
     .await?;
-    assert_eq!(active, 4500);
-
-    let (status, options) = put(json!({"objective":"Ship it","maxRuns":9})).await?;
-    assert_eq!(status, StatusCode::OK, "{options}");
-    assert_eq!(options["goal"]["id"], id);
-    assert_eq!(options["goal"]["runsUsed"], 3);
-    assert_eq!(options["goal"]["maxRuns"], 9);
-
-    let (status, replaced) = put(json!({"objective":"Ship something else"})).await?;
-    assert_eq!(status, StatusCode::OK, "{replaced}");
-    assert_ne!(replaced["goal"]["id"], id);
-    assert_eq!(replaced["goal"]["runsUsed"], 0);
-    assert_ne!(replaced["goal"]["startedAt"], 7);
+    assert_eq!(status, StatusCode::OK, "{fractional}");
+    assert_eq!(fractional["goal"]["maxRuns"], 2.5);
+    assert!(fractional["goal"].get("ignored").is_none());
     Ok(())
 }
 
