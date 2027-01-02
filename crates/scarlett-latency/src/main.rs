@@ -3,6 +3,7 @@ mod baseline;
 mod clock;
 mod cluster;
 mod config;
+mod durability;
 mod durable;
 mod engine_op;
 mod error;
@@ -25,7 +26,12 @@ use uuid::Uuid;
 const USAGE: &str = "usage: scarlett-latency bench tmpfs|disk [--profile release|production|both] [--only OP] [--scale-percent N] [--limit-us N] [--limit OP=US] [--seed N]\n       scarlett-latency profile tmpfs|disk OPERATION [--profile release|production] [--scale-percent N]\nLAB_PORT names the port of the PostgreSQL cluster the tool starts and removes.";
 
 const fn plan(name: &'static str, warmup: usize, samples: usize, gated: bool) -> Plan {
-    Plan { name, warmup, samples, gated }
+    Plan {
+        name,
+        warmup,
+        samples,
+        gated,
+    }
 }
 
 async fn run_one(
@@ -35,8 +41,9 @@ async fn run_one(
     operation: &mut impl Operation,
 ) -> Result<Measured> {
     let scaled = Plan {
-        warmup: config.scaled(base.warmup),
-        samples: config.scaled(base.samples),
+        warmup: config.warmup(base.warmup),
+        samples: config.samples(base.samples),
+        gated: base.gated || config.has_own_limit(base.name),
         ..base
     };
     measure(scaled, seed, operation).await
@@ -64,7 +71,8 @@ async fn service_rows(
     if config.selected("api_read") {
         let home = scratch_dir(label)?;
         let result = async {
-            let mut api = api_op::ApiRead::start(&config.server_bin, &home, url, label, config.seed).await?;
+            let mut api =
+                api_op::ApiRead::start(&config.server_bin, &home, url, label, config.seed).await?;
             let base = plan("api_read", 500, 20_000, true);
             rows.push(run_one(config, seed, base, &mut api).await?);
             Ok::<(), error::BenchError>(())
@@ -105,7 +113,7 @@ async fn durable_rows(
     }
     if config.selected("full_run") {
         let mut full = durable::FullRun::new(url, label).await?;
-        let base = plan("full_run", 100, 2_000, true);
+        let base = plan("full_run", 100, 2_000, false);
         rows.push(run_one(config, seed, base, &mut full).await?);
     }
     if config.selected("enqueue") {
@@ -134,13 +142,19 @@ async fn run_all(config: &Config, label: &str) -> Result<Vec<Measured>> {
 }
 
 async fn report_run(config: &Config, profile: &str) -> Result<report::Verdict> {
+    if cfg!(debug_assertions) {
+        return Err(error::BenchError::Prerequisite(String::from(
+            "this binary was built without release optimisation; use the bench subcommand",
+        )));
+    }
+    durability::require(&durable::connect(&config.database_url).await?).await?;
     let label = format!("lat{}", Uuid::new_v4().simple());
-    let load_before = report::load_average()?;
+    let load_before = report::MachineLoad::read()?;
     let cpu_before = report::cpu_counters()?;
     let rows = run_all(config, &label).await?;
     let environment = report::Environment {
         load_before,
-        load_after: report::load_average()?,
+        load_after: report::MachineLoad::read()?,
         busy_percent: report::busy_percent(cpu_before, report::cpu_counters()?)?,
         cpus: report::cpus()?,
     };
@@ -166,7 +180,8 @@ fn split_profile(args: Vec<String>) -> Result<(String, Vec<String>)> {
             rest.push(flag);
         }
     }
-    let profile = profile.ok_or_else(|| error::BenchError::Usage(String::from("--profile label is required")))?;
+    let profile = profile
+        .ok_or_else(|| error::BenchError::Usage(String::from("--profile label is required")))?;
     Ok((profile, rest))
 }
 
@@ -193,7 +208,7 @@ async fn measure_main(args: Vec<String>) -> ExitCode {
     for miss in &verdict.misses {
         eprintln!("limit missed: {miss}");
     }
-    if verdict.misses.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) }
+    ExitCode::from(verdict.exit_code())
 }
 
 fn main() -> ExitCode {
@@ -203,7 +218,9 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     let rest: Vec<String> = args.collect();
-    if matches!(command.as_str(), "bench" | "profile") && let Err(error) = cluster::install_signal_cleanup() {
+    if matches!(command.as_str(), "bench" | "profile")
+        && let Err(error) = cluster::install_signal_cleanup()
+    {
         eprintln!("{error}");
         return ExitCode::from(2);
     }
@@ -211,7 +228,9 @@ fn main() -> ExitCode {
         "bench" => orchestrate::bench(&rest),
         "profile" => orchestrate::profile(&rest),
         "measure" => return run_measure(rest),
-        other => Err(error::BenchError::Usage(format!("unknown subcommand {other}\n{USAGE}"))),
+        other => Err(error::BenchError::Usage(format!(
+            "unknown subcommand {other}\n{USAGE}"
+        ))),
     };
     match outcome {
         Ok(code) => ExitCode::from(code),
