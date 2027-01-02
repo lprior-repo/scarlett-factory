@@ -59,7 +59,7 @@ pub(super) async fn handle(storage: &ProjectReads, request: Request) -> Response
     match response {
         Ok(response) => response,
         Err(error) => {
-            eprintln!("Native intake mutation failed: {error}");
+            tracing::error!("Native intake mutation failed: {error}");
             error_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Internal server error",

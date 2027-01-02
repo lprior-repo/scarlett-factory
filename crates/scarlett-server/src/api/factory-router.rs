@@ -45,9 +45,6 @@ mod api_schedule_routes;
 mod api_score_routes;
 #[path = "factory-api-stored-routes.rs"]
 mod api_stored_routes;
-#[cfg(test)]
-#[path = "factory-channel-accounts-tests.rs"]
-mod channel_accounts_tests;
 #[path = "factory-api-agent-builder-routes.rs"]
 mod factory_api_agent_builder_routes;
 #[path = "factory-api-provider-routes.rs"]
@@ -60,8 +57,6 @@ mod factory_model_config_routes;
 mod factory_telemetry_activity;
 #[path = "factory-api-vector-routes.rs"]
 mod factory_vector_routes;
-#[path = "factory-web-channel-account-routes.rs"]
-mod factory_web_channel_account_routes;
 #[path = "factory-web-health-routes.rs"]
 mod factory_web_health_routes;
 #[path = "factory-web-project-routes.rs"]
@@ -111,6 +106,11 @@ async fn request_gate(mut request: Request, next: Next) -> Response {
     if request.uri().path() == "/api" || request.uri().path().starts_with("/api/") {
         return super::factory_scarlett_api_gate::handle(request, next).await;
     }
+    if request.method() == Method::QUERY
+        && let Some(denial) = factory_request_gate::board_query(&mut request)
+    {
+        return denial;
+    }
     if let Some(mut response) = native_request_gate(&request) {
         if is_head {
             *response.body_mut() = Body::empty();
@@ -134,7 +134,7 @@ async fn projects_or_original(
     match factory_projects::list(&storage.pool, "local", storage.integrations).await {
         Ok(body) => native_json(StatusCode::OK, body, request.headers()),
         Err(error) => {
-            eprintln!("Native projects storage error: {error}");
+            tracing::error!("Native projects storage error: {error}");
             internal_error(request.headers())
         }
     }
@@ -170,7 +170,7 @@ async fn project_or_original(
             request.headers(),
         ),
         Err(error) => {
-            eprintln!("Native project storage error: {error}");
+            tracing::error!("Native project storage error: {error}");
             internal_error(request.headers())
         }
     }
@@ -287,7 +287,7 @@ async fn source_control_catalog(
             headers,
         ),
         Err(error) => {
-            eprintln!("Native repository catalog read failed: {error}");
+            tracing::error!("Native repository catalog read failed: {error}");
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":"Internal server error"}),
@@ -340,7 +340,7 @@ async fn source_control_connections_or_original(
             request.headers(),
         ),
         Err(error) => {
-            eprintln!("Native source-control connection read failed: {error}");
+            tracing::error!("Native source-control connection read failed: {error}");
             internal_error(request.headers())
         }
     }
@@ -397,7 +397,7 @@ async fn source_control_settings_or_original(
             request.headers(),
         ),
         Err(error) => {
-            eprintln!("Native source-control settings read failed: {error}");
+            tracing::error!("Native source-control settings read failed: {error}");
             internal_error_message(error.to_string(), request.headers())
         }
     }
@@ -456,7 +456,7 @@ async fn patch_project(pool: &PgPool, id: &str, request: Request) -> Response {
         Ok(Some(project)) => native_json(StatusCode::OK, project, &parts.headers),
         Ok(None) => invalid(StatusCode::NOT_FOUND, "Project not found"),
         Err(error) => {
-            eprintln!("Native project update failed: {error}");
+            tracing::error!("Native project update failed: {error}");
             invalid(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error")
         }
     }
@@ -494,7 +494,7 @@ async fn environment_or_original(
             request.headers(),
         ),
         Err(error) => {
-            eprintln!("Native environment storage error: {error}");
+            tracing::error!("Native environment storage error: {error}");
             internal_error(request.headers())
         }
     }
@@ -523,7 +523,7 @@ async fn local_build_unavailable_or_original(
     match factory_build_history::read(&storage.pool, "local", &id).await {
         Ok(read) => native_json(StatusCode::NOT_FOUND, read.body(), request.headers()),
         Err(error) => {
-            eprintln!("Native local build lookup storage error: {error}");
+            tracing::error!("Native local build lookup storage error: {error}");
             internal_error(request.headers())
         }
     }
@@ -550,7 +550,7 @@ async fn audit_route(
     match factory_audit_read::get(&storage.pool, &id, "local", pairs).await {
         Ok(Read::Reply { status, body }) => native_json(status, body, request.headers()),
         Err(error) => {
-            eprintln!("Native audit read error: {error}");
+            tracing::error!("Native audit read error: {error}");
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error": "internal_error", "message": error.to_string()}),
@@ -586,7 +586,7 @@ async fn work_items_or_original(
         Ok(WorkItemRead::Snapshot(snapshot)) => match snapshot.respond(request.headers()) {
             Ok(response) => response,
             Err(error) => {
-                eprintln!("Native work item snapshot error: {error}");
+                tracing::error!("Native work item snapshot error: {error}");
                 internal_error_message(error.to_string(), request.headers())
             }
         },
@@ -594,7 +594,7 @@ async fn work_items_or_original(
             match factory_http_snapshot::hashed_plain(body, request.headers()) {
                 Ok(response) => response,
                 Err(error) => {
-                    eprintln!("Native work item activity error: {error}");
+                    tracing::error!("Native work item activity error: {error}");
                     internal_error_message(error.to_string(), request.headers())
                 }
             }
@@ -603,7 +603,7 @@ async fn work_items_or_original(
             match factory_http_snapshot::send_delta(&body, request.headers()) {
                 Ok(response) => response,
                 Err(error) => {
-                    eprintln!("Native board delta error: {error}");
+                    tracing::error!("Native board delta error: {error}");
                     internal_error_message(error.to_string(), request.headers())
                 }
             }
@@ -622,7 +622,7 @@ async fn work_items_or_original(
             internal_error_message(error.to_string(), request.headers())
         }
         Err(error) => {
-            eprintln!("Native work item lookup error: {error}");
+            tracing::error!("Native work item lookup error: {error}");
             internal_error_message(error.to_string(), request.headers())
         }
     }
@@ -654,7 +654,7 @@ async fn work_item_starters_or_original(
             request.headers(),
         ),
         Err(error) => {
-            eprintln!("Native work item starters error: {error}");
+            tracing::error!("Native work item starters error: {error}");
             internal_error_message(error.to_string(), request.headers())
         }
     }
@@ -695,7 +695,7 @@ async fn session_rows_or_original(
         Ok(Read::Native(body)) => match factory_http_snapshot::hashed(body, headers) {
             Ok(response) => response,
             Err(error) => {
-                eprintln!("Native session rows snapshot error: {error}");
+                tracing::error!("Native session rows snapshot error: {error}");
                 internal_error_message(error.to_string(), headers)
             }
         },
@@ -711,7 +711,7 @@ async fn session_rows_or_original(
         ),
         Ok(Read::ServerError(message)) => internal_error_message(message, headers),
         Err(error) => {
-            eprintln!("Native session rows error: {error}");
+            tracing::error!("Native session rows error: {error}");
             internal_error_message(error.to_string(), headers)
         }
     }
@@ -734,7 +734,7 @@ async fn thresholds_or_original(
             request.headers(),
         ),
         Err(error) => {
-            eprintln!("Native queue health storage error: {error}");
+            tracing::error!("Native queue health storage error: {error}");
             internal_error(request.headers())
         }
     }
@@ -779,7 +779,7 @@ async fn decisions_route(
             request.headers(),
         ),
         Err(error) => {
-            eprintln!("Native decision list read error: {error}");
+            tracing::error!("Native decision list read error: {error}");
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error": "internal_error", "message": error.to_string()}),
@@ -836,7 +836,7 @@ async fn run_queue_or_original(
             request.headers(),
         ),
         Err(error) => {
-            eprintln!("Native run queue storage error: {error}");
+            tracing::error!("Native run queue storage error: {error}");
             internal_error_message(error.to_string(), request.headers())
         }
     }
@@ -864,7 +864,7 @@ async fn metrics_route(
             request.headers(),
         ),
         Err(error) => {
-            eprintln!("Native metrics read error: {error}");
+            tracing::error!("Native metrics read error: {error}");
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error": "internal_error", "message": error.to_string()}),
@@ -922,7 +922,7 @@ async fn intake_rules_or_original(
             factory_intake_rules::invalid_board_key_body(&message),
         ),
         Err(error) => {
-            eprintln!("Native intake rules error: {error}");
+            tracing::error!("Native intake rules error: {error}");
             return internal_error_message(error.to_string(), request.headers());
         }
     };
@@ -993,7 +993,6 @@ pub(super) fn router_with_provider_registry(
         .merge(agent_api_routes::router())
         .merge(api_auth_routes::router())
         .merge(api_background_task_routes::stream_router())
-        .merge(api_auth_routes::channel_routes())
         .merge(api_auth_routes::fallback_routes())
         .merge(api_mcp_routes::router())
         .merge(api_schedule_routes::system_router())
@@ -1011,7 +1010,6 @@ pub(super) fn router_with_provider_registry(
             &integration_readiness,
         )))
         .merge(factory_web_voice::routes())
-        .merge(factory_web_channel_account_routes::router())
         .merge(factory_web_jira_routes::router())
         .merge(factory_web_project_routes::router(boards))
         .merge(api_score_routes::router())
@@ -1035,9 +1033,11 @@ pub(super) fn router_with_provider_registry(
             original.clone(),
             native_route_registry_guard,
         ))
+        .layer(from_fn(super::parity::dispatch))
         .fallback(factory_route_registry::fallback)
         .layer(Extension(projects))
         .layer(from_fn(request_gate))
+        .layer(from_fn(super::parity::outside_api_dispatch))
         .with_state::<()>(original);
     let routes = if let Some(base) = skills_base {
         routes.layer(Extension(

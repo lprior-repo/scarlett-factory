@@ -2,6 +2,7 @@ use super::{
     Attempt, Body, Cause, Extension, Gpu, HeaderMap, Hub, RequestId, Response, Shell, State,
     Upstream, now,
 };
+use crate::elog;
 use ai_deals_core::{
     domain::{Millis, ModelId},
     receipt::{self, Receipt},
@@ -122,7 +123,7 @@ impl Diagnostics {
         history.events.push_back(entry);
         drop(history);
         if let Some(line) = line {
-            eprintln!("{line}");
+            elog!("{line}");
         }
     }
 

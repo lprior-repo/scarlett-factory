@@ -90,7 +90,7 @@ pub(in crate::units) async fn handle(
         if let Err(error) =
             factory_audit_write::record_org(&storage.pool, event, request.headers()).await
         {
-            eprintln!("GitLab intake migration audit: {error}");
+            tracing::error!("GitLab intake migration audit: {error}");
         }
     }
     native_json(StatusCode::OK, projects.into_json(), request.headers())

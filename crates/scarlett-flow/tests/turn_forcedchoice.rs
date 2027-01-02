@@ -15,6 +15,8 @@ fn graph(fallthrough_error: bool) -> Result<CheckedGraph, String> {
     second.when = Some("params.pick == 2".to_owned());
     let fallback = Edge::new(EdgeId::new(2), NodeId::new(0), NodeId::new(1));
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![root, done],
         edges: vec![first, second, fallback],
         entries: vec![NodeId::new(0)],
@@ -36,6 +38,8 @@ fn guarded_graph_without_fallback(fallthrough_error: bool) -> Result<CheckedGrap
     let mut second = Edge::new(EdgeId::new(1), NodeId::new(0), NodeId::new(1));
     second.when = Some("params.pick == 2".to_owned());
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![root, done],
         edges: vec![first, second],
         entries: vec![NodeId::new(0)],

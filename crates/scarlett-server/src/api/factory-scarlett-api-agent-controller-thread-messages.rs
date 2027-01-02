@@ -518,7 +518,7 @@ fn thread_not_found(headers: &HeaderMap) -> Response {
 }
 
 fn storage_error(error: sqlx::Error, headers: &HeaderMap) -> Response {
-    eprintln!("Native controller thread messages failed: {error}");
+    tracing::error!("Native controller thread messages failed: {error}");
     native_json(
         StatusCode::INTERNAL_SERVER_ERROR,
         json!({"error":"error listing controller thread messages"}),

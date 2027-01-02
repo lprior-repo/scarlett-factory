@@ -1,12 +1,22 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::graph::Graph;
+use crate::graph::{Graph, Node};
 use crate::ids::NodeId;
 use crate::limits::Limits;
 
 use super::Issue;
 
 pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>, _warnings: &mut Vec<Issue>) {
+    check_limits(graph, errors);
+    check_node_names(graph, errors);
+    check_edges(graph, errors);
+    check_scope_parents(graph, errors);
+    check_nodes(graph, errors);
+    check_entries(graph, errors);
+    check_finish(graph, errors);
+}
+
+fn check_limits(graph: &Graph, errors: &mut Vec<Issue>) {
     let limits = Limits::default();
     if graph.nodes.len() > limits.max_nodes {
         errors.push(Issue::new("NodeLimit", None));
@@ -17,19 +27,24 @@ pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>, _warnings: &mut Ve
     if graph.scopes.len() > limits.max_nodes {
         errors.push(Issue::new("ScopeLimit", None));
     }
+}
 
-    let mut node_names = HashMap::with_capacity(graph.nodes.len());
+fn check_node_names(graph: &Graph, errors: &mut Vec<Issue>) {
+    let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
     for (index, node) in graph.nodes.iter().enumerate() {
-        if node_names.insert(node.name.as_str(), index).is_some() {
-            errors.push(Issue::new("DuplicateNode", Some(NodeId::new(index as u32))));
+        if seen.insert(node.name.as_str(), index).is_some() {
+            errors.push(Issue::new("DuplicateNode", Some(node_id_from(index))));
         }
     }
+}
 
-    let mut edge_ids = HashSet::with_capacity(graph.edges.len());
+fn check_edges(graph: &Graph, errors: &mut Vec<Issue>) {
+    let mut seen: BTreeSet<u64> = BTreeSet::new();
     for (index, edge) in graph.edges.iter().enumerate() {
-        if !edge_ids.insert(edge.id) {
+        let key = u64::from(edge.id.get());
+        if !seen.insert(key) {
             errors.push(Issue::new("DuplicateEdge", None));
-        } else if u64::from(edge.id.get()) != index as u64 {
+        } else if u64::try_from(index).unwrap_or(u64::MAX) != key {
             errors.push(Issue::new("InvalidEdge", None));
         }
         if edge.from.as_usize() >= graph.nodes.len() {
@@ -39,7 +54,9 @@ pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>, _warnings: &mut Ve
             errors.push(Issue::new("UnknownNode", None));
         }
     }
+}
 
+fn check_scope_parents(graph: &Graph, errors: &mut Vec<Issue>) {
     for scope in &graph.scopes {
         if let Some(parent) = scope.parent {
             if parent.as_usize() >= graph.scopes.len() {
@@ -47,46 +64,62 @@ pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>, _warnings: &mut Ve
             }
         }
     }
+}
 
+fn check_nodes(graph: &Graph, errors: &mut Vec<Issue>) {
     for (index, node) in graph.nodes.iter().enumerate() {
-        let node_id = NodeId::new(index as u32);
+        let id = node_id_from(index);
         if node.scope.as_usize() >= graph.scopes.len() {
-            errors.push(Issue::new("UnknownScope", Some(node_id)));
+            errors.push(Issue::new("UnknownScope", Some(id)));
         }
-        for group in &node.groups {
-            for tier in &group.tiers {
-                for edge_id in &tier.edges {
-                    if edge_id.as_usize() >= graph.edges.len() {
-                        errors.push(Issue::new("UnknownEdge", Some(node_id)));
-                    }
-                }
-            }
-        }
-        if let Some(fanout) = &node.fanout {
-            if let Some(until) = fanout.until {
-                if until.as_usize() >= graph.nodes.len() {
-                    errors.push(Issue::new("UnknownNode", Some(node_id)));
+        check_node_tier_edges(node, graph, id, errors);
+        check_node_fanout(node, graph, id, errors);
+    }
+}
+
+fn check_node_tier_edges(node: &Node, graph: &Graph, id: NodeId, errors: &mut Vec<Issue>) {
+    for group in &node.groups {
+        for tier in &group.tiers {
+            for edge_id in &tier.edges {
+                if edge_id.as_usize() >= graph.edges.len() {
+                    errors.push(Issue::new("UnknownEdge", Some(id)));
                 }
             }
         }
     }
+}
 
+fn check_node_fanout(node: &Node, graph: &Graph, id: NodeId, errors: &mut Vec<Issue>) {
+    if let Some(until) = node.fanout.as_ref().and_then(|fanout| fanout.until) {
+        if until.as_usize() >= graph.nodes.len() {
+            errors.push(Issue::new("UnknownNode", Some(id)));
+        }
+    }
+}
+
+fn check_entries(graph: &Graph, errors: &mut Vec<Issue>) {
     if graph.entries.is_empty() {
         errors.push(Issue::new("MissingEntry", None));
     }
-    let mut entries = HashSet::with_capacity(graph.entries.len());
+    let mut seen: BTreeSet<NodeId> = BTreeSet::new();
     for entry in &graph.entries {
-        if !entries.insert(*entry) {
+        if !seen.insert(*entry) {
             errors.push(Issue::new("DuplicateEntry", Some(*entry)));
         }
         if entry.as_usize() >= graph.nodes.len() {
             errors.push(Issue::new("UnknownNode", Some(*entry)));
-            continue;
         }
     }
+}
+
+fn check_finish(graph: &Graph, errors: &mut Vec<Issue>) {
     if let Some(finish) = graph.finish {
         if finish.as_usize() >= graph.nodes.len() {
             errors.push(Issue::new("UnknownNode", Some(finish)));
         }
     }
+}
+
+fn node_id_from(index: usize) -> NodeId {
+    NodeId::new(u32::try_from(index).unwrap_or(u32::MAX))
 }

@@ -1,10 +1,14 @@
 mod actions;
 mod definition;
+mod native;
 mod reads;
 
 use dioxus::prelude::*;
 
-use crate::{ErrorNotice, Route};
+use crate::{
+    routes::Route,
+    ui::{DataTable, Pager, PagerNav, Wording, resource_view, resource_view_state},
+};
 use reads::{PAGE_SIZE, RunDetail, RunPage, run_detail, run_page, workflows};
 
 pub(super) use definition::WorkflowDefinition;
@@ -17,11 +21,12 @@ pub(super) fn Workflows() -> Element {
         main { class: "workflow-history",
             Link { to: Route::Home {}, "Back to Scarlett" }
             h1 { "Workflows" }
-            match &*catalog.read() {
-                None => rsx! { p { role: "status", "Loading workflows…" } },
-                Some(Err(error)) => rsx! { ErrorNotice { message: format!("Could not load workflows: {error}") } },
-                Some(Ok(catalog)) if catalog.is_empty() => rsx! { p { "No workflows found." } },
-                Some(Ok(catalog)) => rsx! {
+            native::NativeInspector {}
+            {resource_view(catalog, Wording { loading: "Loading workflows…", failure: "Could not load workflows" }, |catalog| {
+                if catalog.is_empty() {
+                    return rsx! { p { "No workflows found." } };
+                }
+                rsx! {
                     ul { class: "factory-picker-list",
                         for (workflow_id, workflow) in catalog {
                             li { key: "{workflow_id}",
@@ -33,8 +38,8 @@ pub(super) fn Workflows() -> Element {
                             }
                         }
                     }
-                },
-            }
+                }
+            })}
         }
     }
 }
@@ -71,11 +76,7 @@ fn RunList(workflow_id: WorkflowSegment, page: u32) -> Element {
             Link { to: Route::WorkflowDefinition { workflow_id: workflow_id.clone() }, "Workflow definition" }
             h1 { "Workflow runs" }
             p { "Workflow: {workflow_id.as_str()}" }
-            match &*runs.read() {
-                None => rsx! { p { role: "status", "Loading workflow runs…" } },
-                Some(Err(error)) => rsx! { ErrorNotice { message: format!("Could not load workflow runs: {error}") } },
-                Some(Ok(runs)) => run_list_contents(&workflow_id, page, runs),
-            }
+            {resource_view(runs, Wording { loading: "Loading workflow runs…", failure: "Could not load workflow runs" }, |runs| run_list_contents(&workflow_id, page, runs))}
         }
     }
 }
@@ -85,44 +86,42 @@ fn run_list_contents(workflow_id: &WorkflowSegment, page: u32, runs: &RunPage) -
     let next = page
         .checked_add(1)
         .filter(|_| first + u64::from(PAGE_SIZE) < runs.total);
-    rsx! {
-        div { class: "workflow-history-table",
-            if runs.runs.is_empty() {
+    let pager = Pager {
+        page,
+        has_next: next.is_some(),
+        label: "Run pages",
+        target: Callback::new({
+            let workflow_id = workflow_id.clone();
+            move |page| runs_route(workflow_id.clone(), page)
+        }),
+    };
+    if runs.runs.is_empty() {
+        return rsx! {
+            div { class: "workflow-history-table",
                 p { if page == 0 { "No runs recorded for this workflow." } else { "No runs on this page." } }
-            } else {
-                table { class: "overview-table",
-                    caption { "Recorded runs" }
-                    thead { tr {
-                        th { scope: "col", "Run ID" }
-                        th { scope: "col", "Status" }
-                        th { scope: "col", "Created" }
-                        th { scope: "col", "Updated" }
-                    } }
-                    tbody {
-                        for run in &runs.runs {
-                            tr { key: "{run.run_id}",
-                                th { scope: "row",
-                                    Link {
-                                        to: Route::WorkflowRun { workflow_id: workflow_id.clone(), run_id: run.run_id.clone() },
-                                        "{run.run_id.as_str()}"
-                                    }
-                                }
-                                td { "{known(&run.snapshot.status)}" }
-                                td { "{known(&run.created_at)}" }
-                                td { "{known(&run.updated_at)}" }
-                            }
-                        }
-                    }
+                if page > 0 || next.is_some() {
+                    PagerNav { pager }
                 }
             }
-            if page > 0 || next.is_some() {
-                nav { aria_label: "Run pages",
-                    if let Some(previous) = page.checked_sub(1) {
-                        Link { to: runs_route(workflow_id.clone(), previous), "Previous page" }
+        };
+    }
+    rsx! {
+        DataTable {
+            class: "workflow-history-table",
+            caption: "Recorded runs",
+            columns: vec!["Run ID", "Status", "Created", "Updated"],
+            pager,
+            for run in &runs.runs {
+                tr { key: "{run.run_id}",
+                    th { scope: "row",
+                        Link {
+                            to: Route::WorkflowRun { workflow_id: workflow_id.clone(), run_id: run.run_id.clone() },
+                            "{run.run_id.as_str()}"
+                        }
                     }
-                    if let Some(next) = next {
-                        Link { to: runs_route(workflow_id.clone(), next), "Next page" }
-                    }
+                    td { "{known(&run.snapshot.status)}" }
+                    td { "{known(&run.created_at)}" }
+                    td { "{known(&run.updated_at)}" }
                 }
             }
         }
@@ -167,21 +166,20 @@ fn RunMonitor(workflow_id: WorkflowSegment, run_id: WorkflowSegment) -> Element 
             async move { run_detail(&workflow_id, &run_id).await }
         }
     });
+    let poll_run = run;
     use_future(move || async move {
-        actions::poll_active_runs(run).await;
+        actions::poll_active_runs(poll_run).await;
     });
-    let response = run.read();
+    let snapshot = run.read();
     let allowed =
-        matches!(&*response, Some(Ok(Some(detail))) if actions::active(detail.status.as_deref()));
+        matches!(&*snapshot, Some(Ok(Some(detail))) if actions::active(detail.status.as_deref()));
     rsx! {
         button { r#type: "button", onclick: move |_| run.restart(), "Refresh run" }
         actions::CancelRun { workflow_id, run_id, allowed, on_reload: move |_| run.restart() }
-        match &*response {
-            None => rsx! { p { role: "status", "Loading workflow run…" } },
-            Some(Ok(None)) => rsx! { p { "Workflow run not found." } },
-            Some(Err(error)) => rsx! { ErrorNotice { message: format!("Could not load workflow run: {error}") } },
-            Some(Ok(Some(detail))) => recorded_detail(detail),
-        }
+        {resource_view_state(&*snapshot, run, Wording { loading: "Loading workflow run…", failure: "Could not load workflow run" }, |detail| match detail {
+            None => rsx! { p { "Workflow run not found." } },
+            Some(detail) => recorded_detail(detail),
+        })}
     }
 }
 
@@ -218,7 +216,7 @@ fn recorded_detail(detail: &RunDetail) -> Element {
 fn known(value: &Option<String>) -> &str {
     value
         .as_deref()
-        .filter(|value| !value.is_empty())
+        .filter(|value| !value.trim().is_empty())
         .unwrap_or("Not recorded")
 }
 
@@ -269,5 +267,17 @@ mod tests {
         assert_eq!(known(&Some(String::new())), "Not recorded");
         assert_eq!(known(&None), "Not recorded");
         assert_eq!(known(&Some("failed".into())), "failed");
+    }
+
+    #[test]
+    fn whitespace_only_workflow_cells_are_displayed_as_not_recorded() {
+        assert_eq!(known(&Some("   ".into())), "Not recorded");
+        assert_eq!(known(&Some("\t\n".into())), "Not recorded");
+        assert_eq!(known(&Some("\u{2003}".into())), "Not recorded");
+        assert_eq!(
+            known(&Some("2026-12-31T00:00:00Z".into())),
+            "2026-12-31T00:00:00Z"
+        );
+        assert_eq!(known(&Some(" failed ".into())), " failed ");
     }
 }

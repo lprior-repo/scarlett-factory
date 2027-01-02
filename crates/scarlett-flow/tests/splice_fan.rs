@@ -130,6 +130,8 @@ fn group_stop_before_expansion_follows_the_inner_template_in_every_copy() {
         let mut entry = fan("entry", 2);
         entry.groups = vec![Group::first(vec![EdgeId::new(0)])];
         let graph = Graph {
+            params: Default::default(),
+            env: Default::default(),
             nodes: vec![inner, entry, Node::new("exit")],
             entries: vec![NodeId::new(1)],
             edges: vec![
@@ -179,6 +181,8 @@ fn expansion_preserves_the_other_producers_issued_fallthrough_rule() {
     b.groups = vec![Group::first(vec![EdgeId::new(1)]), fallthrough];
     let (state, initial) = expand(
         Graph {
+            params: Default::default(),
+            env: Default::default(),
             nodes: vec![a, b, target, Node::new("other")],
             edges: vec![
                 Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(2)),
@@ -241,6 +245,8 @@ fn appended_fan_does_not_expand_to_the_enclosing_workflow_finish() {
     producer.splice = Permission::Append;
     producer.groups = vec![Group::first(vec![EdgeId::new(0)])];
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![producer, Node::new("finish")],
         edges: vec![Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1))],
         entries: vec![NodeId::new(0)],
@@ -250,6 +256,8 @@ fn appended_fan_does_not_expand_to_the_enclosing_workflow_finish() {
     let (state, out) = expand(graph, None);
     let plan = admissions(&out)[0];
     let addition = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![fan("review", 2)],
         entries: vec![NodeId::new(0)],
         ..Graph::default()
@@ -288,6 +296,8 @@ fn appended_child_failure_triggers_the_enclosing_fans_fail_fast() {
     parent.splice = Permission::Append;
     let (state, out) = expand(
         Graph {
+            params: Default::default(),
+            env: Default::default(),
             nodes: vec![parent],
             entries: vec![NodeId::new(0)],
             ..Graph::default()
@@ -298,6 +308,8 @@ fn appended_child_failure_triggers_the_enclosing_fans_fail_fast() {
     let state = run(state, entries[0], copies(&out)[0][0]);
     let state = run(state, entries[1], copies(&out)[1][0]);
     let addition = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![Node::new("review")],
         entries: vec![NodeId::new(0)],
         ..Graph::default()
@@ -332,6 +344,8 @@ fn single_slot_waits_for_the_last_copy_of_an_appended_fan() {
     let mut producer = fan("producer", 1);
     producer.splice = Permission::Append;
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![producer],
         entries: vec![NodeId::new(0)],
         ..Graph::default()
@@ -344,6 +358,8 @@ fn single_slot_waits_for_the_last_copy_of_an_appended_fan() {
     let splice = Splice {
         mode: Permission::Append,
         pieces: vec![Graph {
+            params: Default::default(),
+            env: Default::default(),
             nodes: vec![fan("child", 2)],
             entries: vec![NodeId::new(0)],
             ..Graph::default()

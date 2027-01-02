@@ -24,6 +24,8 @@ fn graph(mut nodes: Vec<Node>, edges: Vec<Edge>, entries: &[u32]) -> Graph {
             .collect();
     }
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes,
         edges,
         scopes: vec![Default::default()],

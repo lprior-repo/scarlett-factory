@@ -243,16 +243,12 @@ fn migrate_runners(board: &mut Value) -> bool {
             continue;
         };
         for field in [
-            "runner",
             "exitTool",
             "tools",
             "autoStart",
             "autoStartWhen",
             "nextPhases",
         ] {
-            if field == "runner" {
-                continue;
-            }
             let target_value = target_map.get(field).cloned().unwrap_or(Value::Null);
             if same_field(field, Some(&target_value), phase.get(field))
                 || !old_default(&phase_key, field, phase.get(field))

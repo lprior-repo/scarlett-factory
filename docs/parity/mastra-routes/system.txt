@@ -1,0 +1,2 @@
+mastra-routes:GET /system/api-schema | pending | system | packages/server/src/server/handlers/system.ts:128 | MA19 GET_API_SCHEMA_ROUTE | - | -
+mastra-routes:GET /system/packages | pending | system | packages/server/src/server/handlers/system.ts:146 | MA19 GET_SYSTEM_PACKAGES_ROUTE | - | -

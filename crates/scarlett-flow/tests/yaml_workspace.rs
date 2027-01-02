@@ -5,12 +5,17 @@ fn workflow(nodes: &str) -> String {
 }
 
 fn missing_consent(source: &str, target: &str) {
-    let parsed = yaml::parse(source).unwrap_or_else(|error| panic!("{error}"));
+    let Err(error) = yaml::parse(source) else {
+        panic!("parse admitted {target} without consent");
+    };
+    assert!(error.message.contains("fresh_workspace"), "{error}");
+    let prefix = format!("  {target}:");
     assert!(
-        parsed
-            .warnings()
-            .iter()
-            .any(|issue| issue.code == "ScopeReentry")
+        source
+            .lines()
+            .nth(error.line - 1)
+            .is_some_and(|line| line.starts_with(&prefix)),
+        "expected consent error at {target}: {error}"
     );
     let Err(error) = yaml::load(source) else {
         panic!("admitted {target} without consent");
@@ -24,6 +29,22 @@ fn missing_consent(source: &str, target: &str) {
             .is_some_and(|line| line.starts_with(&prefix)),
         "expected consent error at {target}: {error}"
     );
+}
+
+#[test]
+fn parse_rejects_reentry_without_fresh_workspace_but_load_accepts_with_it() {
+    let source = workflow(
+        "  start: {step: noop, scope: A, next: away}
+  away: {step: noop, scope: B, next: resume}
+  resume: {step: noop, scope: A, next: finish}
+  finish: {step: noop, scope: A}
+",
+    );
+    assert!(yaml::parse(&source).is_err());
+    assert!(yaml::load(&source).is_err());
+    let accepted = source.replace("next: finish", "next: finish, fresh_workspace: true");
+    yaml::parse(&accepted).unwrap_or_else(|error| panic!("{error}"));
+    yaml::load(&accepted).unwrap_or_else(|error| panic!("{error}"));
 }
 
 #[test]

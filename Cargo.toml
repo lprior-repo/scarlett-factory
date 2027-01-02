@@ -10,6 +10,10 @@ members = [
     "crates/ai-deals-core",
     "crates/scarlett-router",
     "crates/scarlett-flow",
+    "crates/scarlett-durable",
+    "crates/scarlett-latency",
+    "crates/scarlett-parity",
+    "crates/scarlett-build-assets",
 ]
 exclude = ["tools", "verification", "crates/scarlett-web/proofs"]
 
@@ -39,6 +43,7 @@ debug = "line-tables-only"
 # rebuild near a minute; dependencies stay fully optimized.
 [profile.release]
 lto = "off"
+overflow-checks = true
 
 [profile.release.package.scarlett-server]
 opt-level = 1
@@ -51,6 +56,7 @@ opt-level = "s"
 
 [profile.production]
 inherits = "release"
+panic = "abort"
 opt-level = 3
 lto = "thin"
 codegen-units = 1

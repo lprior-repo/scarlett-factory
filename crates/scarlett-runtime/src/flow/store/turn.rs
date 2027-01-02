@@ -1,183 +1,229 @@
 use super::types::{Lease, Save};
 use sqlx::{PgPool, Postgres, Row, Transaction};
-use std::collections::{HashMap, HashSet};
+use sqlx::postgres::PgRow;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 const MAX_EXECUTIONS: i32 = 32;
+const MAX_BATCH: usize = 512;
+const MAX_STEPS: usize = 1_000;
+const MAX_PINNED: usize = MAX_BATCH * MAX_STEPS;
+const MAX_RECORDS: usize = 100_000;
+const MAX_SEQ: i64 = 100_000;
+const MAX_LOG_BYTES: i64 = 64 * 1024 * 1024;
 
-fn invalid(message: impl Into<String>) -> sqlx::Error {
-    sqlx::Error::Protocol(message.into())
+fn invalid(message: String) -> sqlx::Error {
+    sqlx::Error::Protocol(message)
 }
 
 fn validate_save(save: &Save) -> Result<(), sqlx::Error> {
     if save.reserve < 0 {
-        return Err(invalid("negative budget reserve"));
+        return Err(invalid("negative budget reserve".into()));
     }
-    if save.applied.len() > 100_000 || save.records.len() > 100_000 {
-        return Err(invalid("turn bounds exceeded"));
+    if save.applied.len() > MAX_RECORDS || save.records.len() > MAX_RECORDS {
+        return Err(invalid("turn bounds exceeded".into()));
     }
     if save.records.is_empty() {
-        return Err(invalid("turn must contain a record"));
+        return Err(invalid("turn must contain a record".into()));
     }
-    let mut ids = HashSet::with_capacity(save.applied.len());
+    let mut ids = BTreeSet::new();
     for id in &save.applied {
-        if *id < 1 || !ids.insert(*id) {
-            return Err(invalid("invalid applied inbox id"));
+        if *id < 1 {
+            return Err(invalid("invalid applied inbox id".into()));
+        }
+        if !ids.insert(*id) {
+            return Err(invalid("duplicate inbox acknowledgement".into()));
         }
     }
     for record in &save.records {
-        if record.origin != "host" && record.origin != "engine" {
-            return Err(invalid("invalid record origin"));
+        if !matches!(record.origin.as_str(), "host" | "engine") {
+            return Err(invalid("invalid record origin".into()));
         }
         super::types::validate_json(&record.body, super::types::MAX_PAYLOAD)?;
     }
     if let Some(body) = &save.restart {
         if save.finish.is_some() {
-            return Err(invalid("finish and restart are mutually exclusive"));
+            return Err(invalid("finish and restart are mutually exclusive".into()));
         }
         super::types::validate_json(body, super::types::MAX_PAYLOAD)?;
     }
     if let Some((status, result)) = &save.finish {
-        if !matches!(
-            status.as_str(),
-            "success" | "failed" | "cancelled" | "halted"
-        ) {
-            return Err(invalid("invalid terminal status"));
+        if !matches!(status.as_str(), "success" | "failed" | "cancelled" | "halted") {
+            return Err(invalid("invalid terminal status".into()));
         }
         super::types::validate_json(result, super::types::MAX_PAYLOAD)?;
     }
     Ok(())
 }
 
-async fn enqueue_restarts(
-    tx: &mut Transaction<'_, Postgres>,
-    runs: &[Uuid],
-    bodies: &[Vec<u8>],
-) -> Result<(), sqlx::Error> {
-    let (pending, inserted) = sqlx::query_as::<_, (bool, i64)>(
-        "WITH pending AS (
-             SELECT 1 FROM flow.inbox
-             WHERE run_id = ANY($1::uuid[]) AND applied_at IS NULL
-             LIMIT 1
-         ), starts AS (
-             INSERT INTO flow.inbox (shard, run_id, dedupe_key, body)
-             SELECT r.shard, r.run_id, 'restart:' || r.execution, i.body
-             FROM unnest($1::uuid[], $2::bytea[]) AS i(run_id, body)
-             JOIN flow.run r ON r.run_id = i.run_id
-             WHERE NOT EXISTS (SELECT 1 FROM pending)
-             ON CONFLICT (run_id, dedupe_key) DO NOTHING
-             RETURNING run_id
-         ), notified AS (
-             SELECT pg_notify('scarlett_flow', run_id::text) FROM starts
-         )
-         SELECT EXISTS (SELECT 1 FROM pending), count(*) FROM notified",
-    )
-    .bind(runs)
-    .bind(bodies)
-    .fetch_one(&mut **tx)
-    .await?;
-    if pending {
-        return Err(invalid("terminal save has unapplied inbox messages"));
-    }
-    if inserted != runs.len() as i64 {
-        return Err(invalid("inbox dedupe collision"));
-    }
-    Ok(())
-}
-
-pub async fn save(pool: &PgPool, lease: &Lease, save: &Save) -> Result<bool, sqlx::Error> {
-    save_batch(pool, &[(lease, save)]).await
-}
-
-pub async fn save_batch(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool, sqlx::Error> {
-    if batch.is_empty() || batch.len() > 512 {
-        return Err(invalid("invalid batch size"));
-    }
-    let mut runs = HashSet::with_capacity(batch.len());
-    let mut shards = HashSet::with_capacity(batch.len());
-    let mut pinned = Vec::new();
+fn collect_pinned_and_shards(
+    batch: &[(&Lease, &Save)],
+) -> Result<(Vec<String>, Vec<i16>), sqlx::Error> {
+    assert!(batch.len() >= 1);
+    assert!(batch.len() <= MAX_BATCH);
+    let mut runs = BTreeSet::new();
+    let mut shards = BTreeSet::new();
+    let mut pinned = BTreeSet::new();
     for (lease, save) in batch {
         if !runs.insert(lease.run_id) {
-            return Err(invalid("duplicate run in batch"));
+            return Err(invalid("duplicate run in batch".into()));
         }
         validate_save(save)?;
-        pinned.extend(
-            save.steps
-                .iter()
-                .filter(|step| step.queue != "wait" && !step.machine.is_empty())
-                .map(|step| step.machine.as_str()),
-        );
+        if save.steps.len() > MAX_STEPS {
+            return Err(invalid("effect limit exceeded".into()));
+        }
+        for step in &save.steps {
+            if step.queue != "wait" && !step.machine.is_empty() {
+                pinned.insert(step.machine.clone());
+            }
+        }
         shards.insert(lease.shard);
     }
-    let mut shard_ids: Vec<i16> = shards.into_iter().collect();
-    shard_ids.sort_unstable();
-    let mut tx = pool.begin().await?;
-    if !pinned.is_empty() {
-        pinned.sort_unstable();
-        pinned.dedup();
-        let lost = sqlx::query_scalar::<_, bool>(
-            "SELECT COALESCE(bool_or(lost), false)
-             FROM (
-                 SELECT lost_at IS NOT NULL AS lost FROM flow.machine
-                 WHERE machine = ANY($1::text[])
-                 ORDER BY machine FOR SHARE
-             ) AS locked",
-        )
-        .bind(&pinned)
-        .fetch_one(&mut *tx)
-        .await?;
-        if lost {
-            tx.rollback().await?;
-            return Ok(false);
-        }
+    Ok((pinned.into_iter().collect(), shards.into_iter().collect()))
+}
+
+async fn lock_pinned_machines(
+    tx: &mut Transaction<'_, Postgres>,
+    pinned: &[String],
+) -> Result<bool, sqlx::Error> {
+    assert!(!pinned.is_empty());
+    if pinned.len() > MAX_PINNED {
+        return Err(invalid("effect limit exceeded".into()));
     }
-    let locked = sqlx::query(
+    sqlx::query_scalar::<_, bool>(
+        "SELECT COALESCE(bool_or(lost), false)
+         FROM (
+             SELECT lost_at IS NOT NULL AS lost FROM flow.machine
+             WHERE machine = ANY($1::text[])
+             ORDER BY machine FOR SHARE
+         ) AS locked",
+    )
+    .bind(pinned)
+    .fetch_one(&mut **tx)
+    .await
+}
+
+async fn lock_shards(
+    tx: &mut Transaction<'_, Postgres>,
+    shard_ids: &[i16],
+) -> Result<Vec<PgRow>, sqlx::Error> {
+    assert!(!shard_ids.is_empty());
+    assert!(shard_ids.len() <= MAX_BATCH);
+    sqlx::query(
         "SELECT shard, lease_no, lease_owner, \
                 COALESCE(lease_until > clock_timestamp(), false) AS live \
          FROM flow.shard WHERE shard = ANY($1::smallint[]) ORDER BY shard FOR SHARE",
     )
-    .bind(&shard_ids)
-    .fetch_all(&mut *tx)
-    .await?;
-    let mut expected_fences: HashMap<i16, (i64, &str)> = HashMap::with_capacity(shard_ids.len());
-    let mut conflicting_fence = false;
+    .bind(shard_ids)
+    .fetch_all(&mut **tx)
+    .await
+}
+
+fn build_expected_fences(batch: &[(&Lease, &Save)]) -> (BTreeMap<i16, (i64, String)>, bool) {
+    assert!(batch.len() >= 1);
+    assert!(batch.len() <= MAX_BATCH);
+    let mut expected: BTreeMap<i16, (i64, String)> = BTreeMap::new();
+    let mut conflicting = false;
     for (lease, _) in batch {
-        if let Some(expected) = expected_fences.get(&lease.shard) {
-            if expected.0 != lease.lease_no || expected.1 != lease.owner.as_str() {
-                conflicting_fence = true;
-            }
+        if let Some(found) = expected.get(&lease.shard) {
+            conflicting |= found.0 != lease.lease_no || found.1 != lease.owner;
         } else {
-            expected_fences.insert(lease.shard, (lease.lease_no, lease.owner.as_str()));
+            expected.insert(lease.shard, (lease.lease_no, lease.owner.clone()));
         }
     }
-    if conflicting_fence {
-        tx.rollback().await?;
-        return Ok(false);
-    }
-    if locked.len() != shard_ids.len()
-        || locked.iter().any(|row| {
-            let shard = row.try_get::<i16, _>("shard").ok();
-            let no = row.try_get::<i64, _>("lease_no").ok();
-            let owner = row.try_get::<Option<String>, _>("lease_owner").ok();
-            let live = row.try_get::<bool, _>("live").ok();
-            match (shard, no, owner, live) {
-                (Some(shard), Some(no), Some(owner), Some(true)) => {
-                    expected_fences.get(&shard).is_none_or(|expected| {
-                        no != expected.0 || owner.as_deref() != Some(expected.1)
-                    })
+    (expected, conflicting)
+}
+
+fn row_i16(row: &PgRow, key: &str) -> Result<i16, sqlx::Error> {
+    row.try_get::<i16, _>(key)
+        .map_err(|_| invalid("shard column decode failed".to_owned()))
+}
+
+fn row_i64(row: &PgRow, key: &str) -> Result<i64, sqlx::Error> {
+    row.try_get::<i64, _>(key)
+        .map_err(|_| invalid("lease_no column decode failed".to_owned()))
+}
+
+fn row_bool(row: &PgRow, key: &str) -> Result<bool, sqlx::Error> {
+    row.try_get::<bool, _>(key)
+        .map_err(|_| invalid("live column decode failed".to_owned()))
+}
+
+fn row_opt_string(row: &PgRow, key: &str) -> Result<Option<String>, sqlx::Error> {
+    row.try_get::<Option<String>, _>(key)
+        .map_err(|_| invalid("lease_owner column decode failed".to_owned()))
+}
+
+fn locked_rows_ok(locked: &[PgRow], expected: &BTreeMap<i16, (i64, String)>) -> bool {
+    if locked.len() != expected.len() { return false; }
+    for row in locked {
+        let shard = row_i16(row, "shard");
+        let no = row_i64(row, "lease_no");
+        let owner = row_opt_string(row, "lease_owner");
+        let live = row_bool(row, "live");
+        match (shard, no, owner, live) {
+            (Ok(shard), Ok(no), Ok(owner), Ok(true)) => match expected.get(&shard) {
+                Some(found) => {
+                    if no != found.0 || owner.as_deref() != Some(found.1.as_str()) {
+                        return false;
+                    }
                 }
-                _ => true,
-            }
-        })
-    {
-        tx.rollback().await?;
-        return Ok(false);
+                None => return false,
+            },
+            _ => return false,
+        }
     }
-    let run_ids: Vec<Uuid> = batch.iter().map(|(lease, _)| lease.run_id).collect();
-    let terminal: Vec<Uuid> = batch
+    locked.len() == expected.len()
+}
+
+fn terminal_runs(batch: &[(&Lease, &Save)]) -> Vec<Uuid> {
+    assert!(batch.len() >= 1);
+    assert!(batch.len() <= MAX_BATCH);
+    batch
         .iter()
         .filter_map(|(lease, save)| save.finish.as_ref().map(|_| lease.run_id))
-        .collect();
+        .collect()
+}
+
+struct ExpectedVectors {
+    run_ids: Vec<Uuid>,
+    executions: Vec<i32>,
+    versions: Vec<i32>,
+    shards: Vec<i16>,
+    digests: Vec<Vec<u8>>,
+    seqs: Vec<i64>,
+}
+
+fn build_expected_vectors(batch: &[(&Lease, &Save)]) -> ExpectedVectors {
+    assert!(batch.len() >= 1);
+    assert!(batch.len() <= MAX_BATCH);
+    let mut vectors = ExpectedVectors {
+        run_ids: Vec::with_capacity(batch.len()),
+        executions: Vec::with_capacity(batch.len()),
+        versions: Vec::with_capacity(batch.len()),
+        shards: Vec::with_capacity(batch.len()),
+        digests: Vec::with_capacity(batch.len()),
+        seqs: Vec::with_capacity(batch.len()),
+    };
+    for (lease, _) in batch {
+        vectors.run_ids.push(lease.run_id);
+        vectors.executions.push(lease.execution);
+        vectors.versions.push(lease.version);
+        vectors.shards.push(lease.shard);
+        vectors.digests.push(lease.digest.clone());
+        vectors.seqs.push(lease.next_seq);
+    }
+    vectors
+}
+
+async fn lock_runs(
+    tx: &mut Transaction<'_, Postgres>,
+    run_ids: &[Uuid],
+    terminal: &[Uuid],
+) -> Result<(), sqlx::Error> {
+    assert!(!run_ids.is_empty());
+    assert!(run_ids.len() <= MAX_BATCH);
+    assert!(terminal.len() <= run_ids.len());
     sqlx::query(
         r#"WITH ids AS (
             SELECT run_id FROM unnest($1::uuid[]) AS input(run_id)
@@ -193,104 +239,145 @@ pub async fn save_batch(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool
         ORDER BY r.run_id
         FOR NO KEY UPDATE OF r"#,
     )
-    .bind(&run_ids)
-    .bind(&terminal)
-    .execute(&mut *tx)
+    .bind(run_ids)
+    .bind(terminal)
+    .execute(&mut **tx)
     .await?;
-    let expected_exec: Vec<i32> = batch.iter().map(|(lease, _)| lease.execution).collect();
-    let expected_versions: Vec<i32> = batch.iter().map(|(lease, _)| lease.version).collect();
-    let expected_shards: Vec<i16> = batch.iter().map(|(lease, _)| lease.shard).collect();
-    let expected_digests: Vec<Vec<u8>> = batch
-        .iter()
-        .map(|(lease, _)| lease.digest.clone())
-        .collect();
-    let expected_seqs: Vec<i64> = batch.iter().map(|(lease, _)| lease.next_seq).collect();
-    let rows = sqlx::query(
+    Ok(())
+}
+
+async fn fetch_expected_rows(
+    tx: &mut Transaction<'_, Postgres>,
+    vectors: &ExpectedVectors,
+) -> Result<Vec<PgRow>, sqlx::Error> {
+    assert!(!vectors.run_ids.is_empty());
+    assert!(vectors.run_ids.len() <= MAX_BATCH);
+    assert!(vectors.executions.len() == vectors.run_ids.len());
+    assert!(vectors.versions.len() == vectors.run_ids.len());
+    assert!(vectors.shards.len() == vectors.run_ids.len());
+    assert!(vectors.digests.len() == vectors.run_ids.len());
+    assert!(vectors.seqs.len() == vectors.run_ids.len());
+    sqlx::query(
         "SELECT r.log_bytes FROM UNNEST($1::uuid[], $2::integer[], $3::integer[], $4::smallint[], $5::bytea[], $6::bigint[]) WITH ORDINALITY AS v(run_id, execution, engine_version, shard, digest, next_seq, ord) \
          JOIN flow.run r ON r.run_id = v.run_id AND r.execution = v.execution \
            AND r.engine_version = v.engine_version AND r.shard = v.shard \
            AND r.graph_digest = v.digest AND r.next_seq = v.next_seq AND r.status = 'running' \
          ORDER BY v.ord",
     )
-    .bind(&run_ids)
-    .bind(&expected_exec)
-    .bind(&expected_versions)
-    .bind(&expected_shards)
-    .bind(&expected_digests)
-    .bind(&expected_seqs)
-    .fetch_all(&mut *tx)
-    .await?;
-    if rows.len() != batch.len() {
-        tx.rollback().await?;
-        return Ok(false);
-    }
-    let mut restart_runs = Vec::new();
-    let mut restart_bodies = Vec::new();
-    let mut charges = Vec::with_capacity(batch.len());
-    let mut rec_body = Vec::with_capacity(batch.len());
-    let mut rec_counts = Vec::with_capacity(batch.len());
-    let mut total_bytes = Vec::with_capacity(batch.len());
+    .bind(&vectors.run_ids)
+    .bind(&vectors.executions)
+    .bind(&vectors.versions)
+    .bind(&vectors.shards)
+    .bind(&vectors.digests)
+    .bind(&vectors.seqs)
+    .fetch_all(&mut **tx)
+    .await
+}
+
+struct Payloads {
+    restart_runs: Vec<Uuid>,
+    restart_bodies: Vec<Vec<u8>>,
+    charges: Vec<i64>,
+    rec_body: Vec<Vec<u8>>,
+    rec_counts: Vec<i32>,
+    total_bytes: Vec<i64>,
+}
+
+fn build_payloads(batch: &[(&Lease, &Save)], rows: &[PgRow]) -> Result<Payloads, sqlx::Error> {
+    assert!(batch.len() >= 1);
+    assert!(batch.len() <= MAX_BATCH);
+    assert!(rows.len() == batch.len());
+    let mut payloads = Payloads {
+        restart_runs: Vec::with_capacity(batch.len()),
+        restart_bodies: Vec::with_capacity(batch.len()),
+        charges: Vec::with_capacity(batch.len()),
+        rec_body: Vec::with_capacity(batch.len()),
+        rec_counts: Vec::with_capacity(batch.len()),
+        total_bytes: Vec::with_capacity(batch.len()),
+    };
     for (index, (lease, save)) in batch.iter().enumerate() {
-        if save.reserve < 0 {
-            return Err(invalid("negative budget reserve"));
-        }
-        charges.push(save.reserve);
+        assert!(index < rows.len());
+        assert!(save.reserve >= 0);
+        payloads.charges.push(save.reserve);
         if let Some(body) = &save.restart {
             if lease.execution >= MAX_EXECUTIONS - 1 {
-                return Err(invalid("execution limit exceeded"));
+                return Err(invalid("execution limit exceeded".into()));
             }
-            restart_runs.push(lease.run_id);
-            restart_bodies.push(super::codec::pack(body)?);
+            payloads.restart_runs.push(lease.run_id);
+            payloads.restart_bodies.push(super::codec::pack(body)?);
         }
-        let row = &rows[index];
+        let row = rows
+            .get(index)
+            .ok_or_else(|| invalid("expected row missing".to_owned()))?;
         let seq = lease.next_seq;
-        let record_count =
-            i64::try_from(save.records.len()).map_err(|_| invalid("record count overflow"))?;
-        if seq
+        let record_count = i64::try_from(save.records.len())
+            .map_err(|_| invalid("record count overflow".to_owned()))?;
+        let next_seq = seq
             .checked_add(record_count)
-            .ok_or_else(|| invalid("sequence overflow"))?
-            > 100_000
-        {
-            tx.rollback().await?;
-            return Err(invalid("execution record limit exceeded"));
+            .ok_or_else(|| invalid("sequence overflow".to_owned()))?;
+        if next_seq > MAX_SEQ {
+            return Err(invalid("execution record limit exceeded".into()));
         }
-        let old_bytes: i64 = row.try_get("log_bytes")?;
+        let old_bytes = row_i64(row, "log_bytes")?;
         let packed = super::codec::encode(&save.records)?;
-        let bytes = i64::try_from(packed.len()).map_err(|_| invalid("log byte overflow"))?;
-        rec_body.push(packed);
-        rec_counts
-            .push(i32::try_from(save.records.len()).map_err(|_| invalid("record count overflow"))?);
+        let bytes =
+            i64::try_from(packed.len()).map_err(|_| invalid("log byte overflow".to_owned()))?;
         let total = old_bytes
             .checked_add(bytes)
-            .ok_or_else(|| invalid("log byte overflow"))?;
-        if save.records.len() > 100_000 || total > 64 * 1024 * 1024 {
-            tx.rollback().await?;
-            return Err(invalid("log bounds exceeded"));
+            .ok_or_else(|| invalid("log byte overflow".to_owned()))?;
+        assert!(save.records.len() <= MAX_RECORDS);
+        if total > MAX_LOG_BYTES {
+            return Err(invalid("log bounds exceeded".into()));
         }
-        total_bytes.push(total);
+        payloads.rec_body.push(packed);
+        payloads.rec_counts.push(
+            i32::try_from(save.records.len())
+                .map_err(|_| invalid("record count overflow".to_owned()))?,
+        );
+        payloads.total_bytes.push(total);
     }
-    if !super::effects::write_batch(&mut tx, batch).await? {
-        tx.rollback().await?;
-        return Ok(false);
-    }
-    if !restart_runs.is_empty() {
-        sqlx::query(
-            "SELECT run_id FROM flow.run WHERE run_id = ANY($1::uuid[])
-             ORDER BY run_id FOR UPDATE",
-        )
-        .bind(&restart_runs)
-        .execute(&mut *tx)
-        .await?;
-    }
+    Ok(payloads)
+}
+
+async fn lock_restart_runs(
+    tx: &mut Transaction<'_, Postgres>,
+    restart_runs: &[Uuid],
+) -> Result<(), sqlx::Error> {
+    assert!(!restart_runs.is_empty());
+    assert!(restart_runs.len() <= MAX_BATCH);
+    sqlx::query(
+        "SELECT run_id FROM flow.run WHERE run_id = ANY($1::uuid[])
+         ORDER BY run_id FOR UPDATE",
+    )
+    .bind(restart_runs)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+async fn apply_updates(
+    tx: &mut Transaction<'_, Postgres>,
+    batch: &[(&Lease, &Save)],
+    vectors: &ExpectedVectors,
+    payloads: &Payloads,
+) -> Result<bool, sqlx::Error> {
+    assert!(batch.len() >= 1);
+    assert!(batch.len() <= MAX_BATCH);
+    assert!(payloads.charges.len() == batch.len());
+    assert!(payloads.rec_counts.len() == batch.len());
+    assert!(payloads.rec_body.len() == batch.len());
+    assert!(payloads.total_bytes.len() == batch.len());
     let statuses: Vec<Option<&str>> = batch
         .iter()
         .map(|(_, save)| save.finish.as_ref().map(|f| f.0.as_str()))
         .collect();
-    let results: Vec<Option<Vec<u8>>> = batch
-        .iter()
-        .map(|(_, save)| save.finish.as_ref().map(|f| super::codec::pack(&f.1)))
-        .map(|value| value.transpose())
-        .collect::<Result<_, _>>()?;
+    let mut results: Vec<Option<Vec<u8>>> = Vec::with_capacity(batch.len());
+    for (_, save) in batch {
+        match &save.finish {
+            Some((_, result)) => results.push(Some(super::codec::pack(result)?)),
+            None => results.push(None),
+        }
+    }
     let updates = sqlx::query(
         "WITH input AS MATERIALIZED (
              SELECT v.*, v.run_id = ANY($12::uuid[]) AS restarting
@@ -317,57 +404,145 @@ pub async fn save_batch(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool
          SELECT i.run_id, i.execution, i.old_seq, i.record_count, i.record_body, i.charge
          FROM input i JOIN updated u ON u.run_id = i.run_id",
     )
-    .bind(&run_ids)
-    .bind(&expected_exec)
-    .bind(&expected_versions)
-    .bind(&expected_shards)
-    .bind(&expected_digests)
-    .bind(&expected_seqs)
-    .bind(&total_bytes)
-    .bind(&rec_counts)
-    .bind(&rec_body)
+    .bind(&vectors.run_ids)
+    .bind(&vectors.executions)
+    .bind(&vectors.versions)
+    .bind(&vectors.shards)
+    .bind(&vectors.digests)
+    .bind(&vectors.seqs)
+    .bind(&payloads.total_bytes)
+    .bind(&payloads.rec_counts)
+    .bind(&payloads.rec_body)
     .bind(&statuses)
     .bind(&results)
-    .bind(&restart_runs)
-    .bind(&charges)
-    .execute(&mut *tx)
+    .bind(&payloads.restart_runs)
+    .bind(&payloads.charges)
+    .execute(&mut **tx)
     .await?;
-    if updates.rows_affected() != batch.len() as u64 {
-        tx.rollback().await?;
-        return Ok(false);
+    let expected =
+        u64::try_from(batch.len()).map_err(|_| invalid("batch length overflow".to_owned()))?;
+    Ok(updates.rows_affected() == expected)
+}
+
+async fn enqueue_restarts(
+    tx: &mut Transaction<'_, Postgres>,
+    runs: &[Uuid],
+    bodies: &[Vec<u8>],
+) -> Result<(), sqlx::Error> {
+    assert!(!runs.is_empty());
+    assert!(runs.len() <= MAX_BATCH);
+    assert!(runs.len() == bodies.len());
+    let (pending, inserted) = sqlx::query_as::<_, (bool, i64)>(
+        "WITH pending AS (
+             SELECT 1 FROM flow.inbox
+             WHERE run_id = ANY($1::uuid[]) AND applied_at IS NULL
+             LIMIT 1
+         ), starts AS (
+             INSERT INTO flow.inbox (shard, run_id, dedupe_key, body)
+             SELECT r.shard, r.run_id, 'restart:' || r.execution, i.body
+             FROM unnest($1::uuid[], $2::bytea[]) AS i(run_id, body)
+             JOIN flow.run r ON r.run_id = i.run_id
+             WHERE NOT EXISTS (SELECT 1 FROM pending)
+             ON CONFLICT (run_id, dedupe_key) DO NOTHING
+             RETURNING run_id
+         ), notified AS (
+             SELECT pg_notify('scarlett_flow', run_id::text) FROM starts
+         )
+         SELECT EXISTS (SELECT 1 FROM pending), count(*) FROM notified",
+    )
+    .bind(runs)
+    .bind(bodies)
+    .fetch_one(&mut **tx)
+    .await?;
+    if pending {
+        return Err(invalid("terminal save has unapplied inbox messages".into()));
     }
-    super::snapshots::save_batch(&mut tx, batch, &total_bytes).await?;
-    super::inbox::apply_batch(&mut tx, batch).await?;
-    if !restart_runs.is_empty() {
-        enqueue_restarts(&mut tx, &restart_runs, &restart_bodies).await?;
+    let inserted_usize =
+        usize::try_from(inserted).map_err(|_| invalid("inbox insert count overflow".to_owned()))?;
+    if inserted_usize != runs.len() {
+        return Err(invalid("inbox dedupe collision".into()));
     }
-    if !super::budget::reserve_batch(&mut tx, &run_ids, &charges, &terminal).await? {
-        tx.rollback().await?;
-        return Err(invalid("budget_conflict"));
-    }
+    Ok(())
+}
+
+async fn fence_rows_ok(
+    tx: &mut Transaction<'_, Postgres>,
+    expected: &BTreeMap<i16, (i64, String)>,
+) -> Result<bool, sqlx::Error> {
+    assert!(!expected.is_empty());
+    assert!(expected.len() <= MAX_BATCH);
     let fence_rows = sqlx::query(
         "SELECT shard, lease_no, lease_owner, \
                 COALESCE(lease_until > clock_timestamp(), false) AS live \
          FROM flow.shard WHERE shard = ANY($1::smallint[]) ORDER BY shard",
     )
-    .bind(&shard_ids)
-    .fetch_all(&mut *tx)
+    .bind(&expected.keys().copied().collect::<Vec<i16>>())
+    .fetch_all(&mut **tx)
     .await?;
-    let mut stale = fence_rows.len() != expected_fences.len();
-    for row in fence_rows {
-        let shard: i16 = row.try_get("shard")?;
-        let lease_no: i64 = row.try_get("lease_no")?;
-        let owner: Option<String> = row.try_get("lease_owner")?;
-        let live: bool = row.try_get("live")?;
-        let Some(expected) = expected_fences.get(&shard) else {
-            stale = true;
-            continue;
-        };
-        if lease_no != expected.0 || owner.as_deref() != Some(expected.1) || !live {
-            stale = true;
+    assert!(fence_rows.len() <= expected.len());
+    Ok(locked_rows_ok(&fence_rows, expected))
+}
+
+pub async fn save(pool: &PgPool, lease: &Lease, save: &Save) -> Result<bool, sqlx::Error> {
+    assert!(lease.shard >= 0);
+    save_batch(pool, &[(lease, save)]).await
+}
+
+pub async fn save_batch(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool, sqlx::Error> {
+    if batch.is_empty() || batch.len() > MAX_BATCH {
+        return Err(invalid("invalid batch size".into()));
+    }
+    let (pinned, shard_ids) = collect_pinned_and_shards(batch)?;
+    let mut tx = pool.begin().await?;
+    if !pinned.is_empty() {
+        let lost = lock_pinned_machines(&mut tx, &pinned).await?;
+        if lost {
+            tx.rollback().await?;
+            return Ok(false);
         }
     }
-    if stale {
+    let locked = lock_shards(&mut tx, &shard_ids).await?;
+    let (expected_fences, conflicting) = build_expected_fences(batch);
+    if conflicting {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    if !locked_rows_ok(&locked, &expected_fences) {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    let vectors = build_expected_vectors(batch);
+    let terminal = terminal_runs(batch);
+    lock_runs(&mut tx, &vectors.run_ids, &terminal).await?;
+    let rows = fetch_expected_rows(&mut tx, &vectors).await?;
+    if rows.len() != batch.len() {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    let payloads = build_payloads(batch, &rows)?;
+    if !super::effects::write_batch(&mut tx, batch).await? {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    if !payloads.restart_runs.is_empty() {
+        lock_restart_runs(&mut tx, &payloads.restart_runs).await?;
+    }
+    if !apply_updates(&mut tx, batch, &vectors, &payloads).await? {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    super::snapshots::save_batch(&mut tx, batch, &payloads.total_bytes).await?;
+    super::inbox::apply_batch(&mut tx, batch).await?;
+    if !payloads.restart_runs.is_empty() {
+        enqueue_restarts(&mut tx, &payloads.restart_runs, &payloads.restart_bodies).await?;
+    }
+    if !super::budget::reserve_batch(&mut tx, &vectors.run_ids, &payloads.charges, &terminal)
+        .await?
+    {
+        tx.rollback().await?;
+        return Err(invalid("budget_conflict".to_owned()));
+    }
+    if !fence_rows_ok(&mut tx, &expected_fences).await? {
         tx.rollback().await?;
         return Ok(false);
     }

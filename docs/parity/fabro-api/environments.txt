@@ -1,0 +1,5 @@
+fabro-api:DELETE /api/v1/environments/{id} | pending | environments | docs/public/api-reference/fabro-api.yaml:5128 | FB12 deleteEnvironment | - | -
+fabro-api:GET /api/v1/environments | pending | environments | docs/public/api-reference/fabro-api.yaml:4922 | FB12 listEnvironments | - | -
+fabro-api:GET /api/v1/environments/{id} | pending | environments | docs/public/api-reference/fabro-api.yaml:5003 | FB12 retrieveEnvironment | - | -
+fabro-api:POST /api/v1/environments | pending | environments | docs/public/api-reference/fabro-api.yaml:4943 | FB12 createEnvironment | - | -
+fabro-api:PUT /api/v1/environments/{id} | pending | environments | docs/public/api-reference/fabro-api.yaml:5047 | FB12 replaceEnvironment | - | -

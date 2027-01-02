@@ -2,6 +2,7 @@ use sqlx::{PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
 const MAX_ACQUIRE_ATTEMPTS: i32 = 5;
+const MAX_TTL_MS: i64 = 30_000;
 
 pub struct ScopeClaim {
     pub run_id: Uuid,
@@ -16,10 +17,57 @@ pub struct ScopeClaim {
 }
 
 fn protocol(message: &str) -> sqlx::Error {
+    assert!(!message.is_empty());
+    assert!(message.len() <= 256);
     sqlx::Error::Protocol(message.to_owned())
 }
 
+fn validate_ttl(ttl_ms: i64) -> Result<(), sqlx::Error> {
+    if ttl_ms <= 0 || ttl_ms > MAX_TTL_MS {
+        return Err(protocol("invalid scope claim parameters"));
+    }
+    Ok(())
+}
+
+fn validate_claim_fields(machine: &str, owner: &str) -> Result<(), sqlx::Error> {
+    if machine.is_empty() || machine.len() > 256 || owner.is_empty() {
+        return Err(protocol("invalid scope claim parameters"));
+    }
+    Ok(())
+}
+
+fn validate_claim(claim: &ScopeClaim) -> Result<(), sqlx::Error> {
+    validate_claim_fields(&claim.machine, &claim.owner)?;
+    validate_sandbox_ref(claim.sandbox_ref.as_deref())?;
+    if claim.execution < 0
+        || claim.scope < 0
+        || claim.instance < 0
+        || claim.claim_no <= 0
+        || !matches!(claim.state.as_str(), "acquiring" | "releasing")
+    {
+        return Err(protocol("invalid scope claim parameters"));
+    }
+    Ok(())
+}
+
+fn validate_queue_slice(queues: &[&str]) -> Result<(), sqlx::Error> {
+    if queues.is_empty() || queues.len() > 64 || queues.iter().any(|queue| queue.is_empty()) {
+        return Err(protocol("invalid scope queues"));
+    }
+    Ok(())
+}
+
+fn validate_sandbox_ref(sandbox: Option<&str>) -> Result<(), sqlx::Error> {
+    if sandbox.is_some_and(|value| value.is_empty() || value.len() > 4096) {
+        return Err(protocol("invalid sandbox reference"));
+    }
+    Ok(())
+}
+
 async fn available(tx: &mut Transaction<'_, Postgres>, machine: &str) -> Result<bool, sqlx::Error> {
+    if machine.is_empty() || machine.len() > 256 {
+        return Err(protocol("invalid scope machine"));
+    }
     let live: Option<bool> =
         sqlx::query_scalar("SELECT lost_at IS NULL FROM flow.machine WHERE machine = $1 FOR SHARE")
             .bind(machine)
@@ -37,6 +85,10 @@ async fn enqueue_acquisition(
     machine: &str,
     sandbox_ref: Option<&str>,
 ) -> Result<bool, sqlx::Error> {
+    if machine.is_empty() || execution < 0 || scope < 0 || instance < 1 {
+        return Err(protocol("invalid scope acquisition outcome"));
+    }
+    validate_sandbox_ref(sandbox_ref)?;
     #[derive(serde::Serialize)]
     struct Outcome<'a> {
         state: &'static str,
@@ -69,6 +121,9 @@ pub(in crate::flow) async fn reserve_pending(
     lease: &super::types::Lease,
     scopes: Vec<super::types::Scope>,
 ) -> Result<bool, sqlx::Error> {
+    if scopes.is_empty() || scopes.len() > 1024 {
+        return Err(protocol("invalid pending scopes"));
+    }
     let save = super::types::Save {
         scopes,
         ..Default::default()
@@ -90,27 +145,26 @@ pub async fn claim(
     claim_for(pool, &[queue], machine, owner, ttl_ms, None).await
 }
 
-pub(crate) async fn claim_for(
-    pool: &PgPool,
+fn validate_claim_for_args(
     queues: &[&str],
     machine: &str,
     owner: &str,
     ttl_ms: i64,
+) -> Result<(), sqlx::Error> {
+    validate_queue_slice(queues)?;
+    validate_claim_fields(machine, owner)?;
+    validate_ttl(ttl_ms)?;
+    Ok(())
+}
+
+async fn fetch_claim_candidate(
+    tx: &mut Transaction<'_, Postgres>,
+    queues: &[&str],
+    machine: &str,
     version: Option<i32>,
-) -> Result<Option<ScopeClaim>, sqlx::Error> {
-    if queues.is_empty()
-        || queues.contains(&"")
-        || machine.is_empty()
-        || owner.is_empty()
-        || ttl_ms <= 0
-    {
-        return Err(protocol("invalid scope claim parameters"));
-    }
-    let mut tx = pool.begin().await?;
-    if !available(&mut tx, machine).await? {
-        tx.rollback().await?;
-        return Ok(None);
-    }
+) -> Result<Option<sqlx::postgres::PgRow>, sqlx::Error> {
+    assert!(!machine.is_empty());
+    validate_queue_slice(queues)?;
     let row = sqlx::query(
         "SELECT s.run_id, s.execution, s.scope, s.instance, s.machine, s.state,
                 s.sandbox_ref, s.claim_no, s.acquire_attempts
@@ -130,8 +184,71 @@ pub(crate) async fn claim_for(
     .bind(queues)
     .bind(machine)
     .bind(version)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut **tx)
     .await?;
+    Ok(row)
+}
+
+async fn exhaust_acquiring(
+    mut tx: Transaction<'_, Postgres>,
+    run_id: Uuid,
+    execution: i32,
+    scope: i32,
+    instance: i32,
+    old_claim: i64,
+    row_machine: String,
+) -> Result<Option<ScopeClaim>, sqlx::Error> {
+    assert!(!row_machine.is_empty());
+    let changed = sqlx::query(
+        "UPDATE flow.scope
+         SET state = 'failed', claimed_by = NULL, claim_until = NULL,
+             machine = NULL, sandbox_ref = NULL
+         WHERE run_id = $1 AND execution = $2 AND scope = $3 AND instance = $4
+           AND state = 'acquiring' AND claim_no = $5
+           AND (claim_until IS NULL OR claim_until <= clock_timestamp())",
+    )
+    .bind(run_id)
+    .bind(execution)
+    .bind(scope)
+    .bind(instance)
+    .bind(old_claim)
+    .execute(&mut *tx)
+    .await?;
+    assert!(changed.rows_affected() <= 1);
+    if changed.rows_affected() == 1 {
+        let inserted = enqueue_acquisition(
+            &mut tx,
+            run_id,
+            execution,
+            scope,
+            instance,
+            &row_machine,
+            None,
+        )
+        .await?;
+        if !inserted {
+            return Err(protocol("scope failure inbox conflict"));
+        }
+    }
+    tx.commit().await?;
+    Ok(None)
+}
+
+pub(crate) async fn claim_for(
+    pool: &PgPool,
+    queues: &[&str],
+    machine: &str,
+    owner: &str,
+    ttl_ms: i64,
+    version: Option<i32>,
+) -> Result<Option<ScopeClaim>, sqlx::Error> {
+    validate_claim_for_args(queues, machine, owner, ttl_ms)?;
+    let mut tx = pool.begin().await?;
+    if !available(&mut tx, machine).await? {
+        tx.rollback().await?;
+        return Ok(None);
+    }
+    let row = fetch_claim_candidate(&mut tx, queues, machine, version).await?;
     let Some(row) = row else {
         tx.rollback().await?;
         return Ok(None);
@@ -142,43 +259,37 @@ pub(crate) async fn claim_for(
     let instance: i32 = row.try_get("instance")?;
     let state: String = row.try_get("state")?;
     let old_claim: i64 = row.try_get("claim_no")?;
-    if state == "acquiring" && row.try_get::<i32, _>("acquire_attempts")? >= MAX_ACQUIRE_ATTEMPTS {
-        let changed = sqlx::query(
-            "UPDATE flow.scope
-             SET state = 'failed', claimed_by = NULL, claim_until = NULL,
-                 machine = NULL, sandbox_ref = NULL
-             WHERE run_id = $1 AND execution = $2 AND scope = $3 AND instance = $4
-               AND state = 'acquiring' AND claim_no = $5
-               AND (claim_until IS NULL OR claim_until <= clock_timestamp())",
-        )
-        .bind(run_id)
-        .bind(execution)
-        .bind(scope)
-        .bind(instance)
-        .bind(old_claim)
-        .execute(&mut *tx)
-        .await?;
-        if changed.rows_affected() == 1 {
-            let inserted = enqueue_acquisition(
-                &mut tx,
-                run_id,
-                execution,
-                scope,
-                instance,
-                row.try_get("machine")?,
-                None,
-            )
-            .await?;
-            if !inserted {
-                return Err(protocol("scope failure inbox conflict"));
-            }
+    let attempts: i32 = row.try_get("acquire_attempts")?;
+    if execution < 0
+        || scope < 0
+        || instance < 1
+        || old_claim < 0
+        || attempts < 0
+        || !matches!(state.as_str(), "acquiring" | "releasing")
+    {
+        return Err(protocol("invalid stored scope claim"));
+    }
+    if state == "acquiring" && attempts >= MAX_ACQUIRE_ATTEMPTS {
+        let row_machine: String = row.try_get("machine")?;
+        if row_machine.is_empty() {
+            return Err(protocol("invalid stored scope machine"));
         }
-        tx.commit().await?;
-        return Ok(None);
+        return exhaust_acquiring(
+            tx,
+            run_id,
+            execution,
+            scope,
+            instance,
+            old_claim,
+            row_machine,
+        )
+        .await;
     }
     let claim_no = old_claim
         .checked_add(1)
         .ok_or_else(|| protocol("scope claim overflow"))?;
+    assert!(claim_no > old_claim);
+    assert!(claim_no > 0);
     let changed = sqlx::query(
         "UPDATE flow.scope
          SET machine = $5, claimed_by = $6, claim_no = $7,
@@ -200,6 +311,8 @@ pub(crate) async fn claim_for(
     .bind(&state)
     .execute(&mut *tx)
     .await?;
+    assert!(changed.rows_affected() <= 1);
+
     if changed.rows_affected() != 1 {
         tx.rollback().await?;
         return Ok(None);
@@ -215,6 +328,7 @@ pub(crate) async fn claim_for(
         state,
         sandbox_ref: row.try_get("sandbox_ref")?,
     };
+    validate_claim(&claim)?;
     tx.commit().await?;
     Ok(Some(claim))
 }
@@ -223,13 +337,11 @@ async fn lock_current(
     tx: &mut Transaction<'_, Postgres>,
     claim: &ScopeClaim,
 ) -> Result<bool, sqlx::Error> {
-    if claim.machine.is_empty() || claim.owner.is_empty() {
-        return Err(protocol("invalid scope claim parameters"));
-    }
+    validate_claim(claim)?;
     if !available(tx, &claim.machine).await? {
         return Ok(false);
     }
-    sqlx::query_scalar(
+    let live = sqlx::query_scalar(
         "WITH locked AS MATERIALIZED (
              SELECT claim_until FROM flow.scope s
              WHERE run_id = $1 AND execution = $2 AND scope = $3 AND instance = $4
@@ -252,10 +364,12 @@ async fn lock_current(
     .bind(&claim.owner)
     .bind(&claim.state)
     .fetch_one(&mut **tx)
-    .await
+    .await?;
+    Ok(live)
 }
 
 pub async fn current(pool: &PgPool, claim: &ScopeClaim) -> Result<bool, sqlx::Error> {
+    validate_claim(claim)?;
     let mut tx = pool.begin().await?;
     let live = lock_current(&mut tx, claim).await?;
     tx.commit().await?;
@@ -263,9 +377,8 @@ pub async fn current(pool: &PgPool, claim: &ScopeClaim) -> Result<bool, sqlx::Er
 }
 
 pub async fn renew(pool: &PgPool, claim: &ScopeClaim, ttl_ms: i64) -> Result<bool, sqlx::Error> {
-    if ttl_ms <= 0 {
-        return Err(protocol("invalid scope claim parameters"));
-    }
+    validate_claim(claim)?;
+    validate_ttl(ttl_ms)?;
     let mut tx = pool.begin().await?;
     if !lock_current(&mut tx, claim).await? {
         tx.rollback().await?;
@@ -289,6 +402,8 @@ pub async fn renew(pool: &PgPool, claim: &ScopeClaim, ttl_ms: i64) -> Result<boo
     .bind(ttl_ms)
     .execute(&mut *tx)
     .await?;
+    assert!(changed.rows_affected() <= 1);
+
     tx.commit().await?;
     Ok(changed.rows_affected() == 1)
 }
@@ -298,9 +413,8 @@ pub async fn complete(
     claim: &ScopeClaim,
     sandbox: Option<&str>,
 ) -> Result<bool, sqlx::Error> {
-    if sandbox.is_some_and(|value| value.is_empty() || value.len() > 4096) {
-        return Err(protocol("invalid sandbox reference"));
-    }
+    validate_claim(claim)?;
+    validate_sandbox_ref(sandbox)?;
     let next = match (claim.state.as_str(), sandbox) {
         ("acquiring", Some(_)) => "held",
         ("acquiring", None) => "failed",
@@ -331,6 +445,8 @@ pub async fn complete(
     .bind(sandbox)
     .execute(&mut *tx)
     .await?;
+    assert!(changed.rows_affected() <= 1);
+
     if changed.rows_affected() != 1 {
         tx.rollback().await?;
         return Ok(false);
@@ -350,6 +466,10 @@ pub async fn complete(
         tx.rollback().await?;
         return Ok(false);
     }
+    assert!(matches!(
+        (claim.state.as_str(), next),
+        ("acquiring", "held" | "failed") | ("releasing", "released")
+    ));
     tx.commit().await?;
     Ok(true)
 }

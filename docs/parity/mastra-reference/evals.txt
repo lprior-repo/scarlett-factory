@@ -1,0 +1,29 @@
+mastra-reference:https://mastra.ai/reference/evals/answer-relevancy | pending | evals | docs/src/content/en/reference/sidebars.js:327 | Answer Relevancy Scorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/answer-similarity | pending | evals | docs/src/content/en/reference/sidebars.js:328 | Answer Similarity Scorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/bias | pending | evals | docs/src/content/en/reference/sidebars.js:329 | Bias | - | -
+mastra-reference:https://mastra.ai/reference/evals/checks | pending | evals | docs/src/content/en/reference/sidebars.js:320 | Quick Checks | - | -
+mastra-reference:https://mastra.ai/reference/evals/completeness | pending | evals | docs/src/content/en/reference/sidebars.js:330 | Completeness | - | -
+mastra-reference:https://mastra.ai/reference/evals/content-similarity | pending | evals | docs/src/content/en/reference/sidebars.js:331 | Content Similarity Scorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/context-precision | pending | evals | docs/src/content/en/reference/sidebars.js:332 | Context Precision Scorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/context-recall | pending | evals | docs/src/content/en/reference/sidebars.js:333 | Context Recall Scorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/context-relevance | pending | evals | docs/src/content/en/reference/sidebars.js:334 | Context Relevance Scorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/create-classifier-scorer | pending | evals | docs/src/content/en/reference/sidebars.js:315 | createClassifierScorer() | - | -
+mastra-reference:https://mastra.ai/reference/evals/create-scorer | pending | evals | docs/src/content/en/reference/sidebars.js:316 | createScorer() | - | -
+mastra-reference:https://mastra.ai/reference/evals/faithfulness | pending | evals | docs/src/content/en/reference/sidebars.js:335 | Faithfulness | - | -
+mastra-reference:https://mastra.ai/reference/evals/filter-run | pending | evals | docs/src/content/en/reference/sidebars.js:317 | filterRun() | - | -
+mastra-reference:https://mastra.ai/reference/evals/hallucination | pending | evals | docs/src/content/en/reference/sidebars.js:336 | Hallucination | - | -
+mastra-reference:https://mastra.ai/reference/evals/keyword-coverage | pending | evals | docs/src/content/en/reference/sidebars.js:337 | Keyword Coverage Scorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/mastra-scorer | pending | evals | docs/src/content/en/reference/sidebars.js:318 | MastraScorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/multi-turn-judge | pending | evals | docs/src/content/en/reference/sidebars.js:338 | Multi-turn Judge Scorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/noise-sensitivity | pending | evals | docs/src/content/en/reference/sidebars.js:339 | Noise Sensitivity Scorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/not-scorable | pending | evals | docs/src/content/en/reference/sidebars.js:319 | notScorable() | - | -
+mastra-reference:https://mastra.ai/reference/evals/prompt-alignment | pending | evals | docs/src/content/en/reference/sidebars.js:340 | Prompt Alignment Scorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/rubric | pending | evals | docs/src/content/en/reference/sidebars.js:341 | Rubric Scorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/run-evals | pending | evals | docs/src/content/en/reference/sidebars.js:321 | runEvals() | - | -
+mastra-reference:https://mastra.ai/reference/evals/scorer-utils | pending | evals | docs/src/content/en/reference/sidebars.js:322 | Scorer Utils | - | -
+mastra-reference:https://mastra.ai/reference/evals/summarization | pending | evals | docs/src/content/en/reference/sidebars.js:342 | Summarization Scorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/textual-difference | pending | evals | docs/src/content/en/reference/sidebars.js:343 | Textual Difference Scorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/tone-consistency | pending | evals | docs/src/content/en/reference/sidebars.js:344 | Tone Consistency Scorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/tool-call-accuracy | pending | evals | docs/src/content/en/reference/sidebars.js:345 | Tool Call Accuracy Scorers | - | -
+mastra-reference:https://mastra.ai/reference/evals/toxicity | pending | evals | docs/src/content/en/reference/sidebars.js:346 | Toxicity | - | -
+mastra-reference:https://mastra.ai/reference/evals/trajectory-accuracy | pending | evals | docs/src/content/en/reference/sidebars.js:347 | Trajectory Accuracy Scorers | - | -

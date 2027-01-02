@@ -37,6 +37,8 @@ fn graph() -> Result<scarlett_flow::CheckedGraph, String> {
     false_guard.when = Some("false".to_owned());
     let default = Edge::new(EdgeId::new(1), NodeId::new(0), NodeId::new(1));
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![fan, exit],
         edges: vec![false_guard, default],
         scopes: vec![Scope::default()],
@@ -172,7 +174,7 @@ fn empty_fanout_emits_no_copy_admissions() -> Result<(), String> {
     }) {
         return Err(format!("run admission missing: {:?}", started.commands));
     }
-    let (_, out) = apply_event(
+    let (state, out) = apply_event(
         state,
         Event::Admitted {
             firing: None,
@@ -180,16 +182,34 @@ fn empty_fanout_emits_no_copy_admissions() -> Result<(), String> {
             decision: Admission::Admit,
         },
     );
-    if out.commands.iter().any(|command| {
-        matches!(
-            command,
+    let admitted: Vec<scarlett_flow::ids::FiringId> = out
+        .commands
+        .iter()
+        .filter_map(|command| match command {
             Command::Admit {
-                firing: Some(_),
-                attempt: 1
-            }
-        )
-    }) {
-        return Err(format!("empty fanout admitted copies: {:?}", out.commands));
+                firing: Some(firing),
+                attempt: 1,
+            } => Some(*firing),
+            _ => None,
+        })
+        .collect();
+    if admitted != vec![scarlett_flow::ids::FiringId::new(1)] {
+        return Err(format!("expected exactly the exit admission: {:?}", out.commands));
+    }
+    let (_, exit_out) = apply_event(
+        state,
+        Event::Admitted {
+            firing: Some(scarlett_flow::ids::FiringId::new(1)),
+            attempt: 1,
+            decision: Admission::Admit,
+        },
+    );
+    let exit_node = exit_out.commands.iter().find_map(|command| match command {
+        Command::Start { node, .. } => Some(*node),
+        _ => None,
+    });
+    if exit_node != Some(NodeId::new(1)) {
+        return Err(format!("admitted node is not the exit: {:?}", exit_out.commands));
     }
     Ok(())
 }

@@ -9,6 +9,8 @@ use std::rc::Rc;
 
 fn restart_graph() -> Graph {
     let mut graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![Node::new("entry"), Node::new("work")],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),

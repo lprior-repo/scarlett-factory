@@ -14,6 +14,8 @@ fn checked() -> Result<scarlett_flow::CheckedGraph, String> {
     sibling.cancel_group = Some("sibling".to_owned());
     sibling.scope = ScopeId::new(1);
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![first, sibling],
         edges: Vec::new(),
         scopes: vec![

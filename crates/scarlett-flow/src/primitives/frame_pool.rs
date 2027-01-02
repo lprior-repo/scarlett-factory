@@ -20,6 +20,11 @@ impl FrameLease {
     }
 
     #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.frame.is_empty()
+    }
+
+    #[must_use]
     pub fn read(&self, slot: crate::ids::SlotId) -> Option<&crate::value::SlotCell> {
         self.frame.read(slot)
     }
@@ -44,11 +49,18 @@ pub struct FramePool {
 
 impl FramePool {
     pub fn new(slots: usize, capacity: usize) -> Result<Self, String> {
+        assert!(MAX_IDLE_FRAMES < MAX_POOL_CAPACITY);
         if capacity == 0 || capacity > MAX_POOL_CAPACITY {
             return Err("frame pool capacity exceeds limit".to_owned());
         }
+        let reserved = if capacity > MAX_IDLE_FRAMES {
+            MAX_IDLE_FRAMES
+        } else {
+            capacity
+        };
+        let frames = Vec::with_capacity(reserved);
         Ok(Self {
-            frames: Vec::with_capacity(capacity.min(MAX_IDLE_FRAMES)),
+            frames,
             slots,
             capacity,
             available: capacity,
@@ -57,16 +69,23 @@ impl FramePool {
     }
 
     pub fn take(&mut self) -> Result<FrameLease, String> {
-        let next = self
+        assert!(self.available <= self.capacity);
+        assert!(self.frames.len() <= MAX_IDLE_FRAMES);
+        let remaining = self
             .available
             .checked_sub(1)
             .ok_or_else(|| "frame pool exhausted".to_owned())?;
         let mut frame = match self.frames.pop() {
-            Some(frame) => frame,
+            Some(idle) => {
+                assert_eq!(idle.len(), self.slots);
+                idle
+            }
             None => Frame::new(self.slots)?,
         };
         frame.reset();
-        self.available = next;
+        self.available = remaining;
+        assert!(self.available < self.capacity);
+        assert!(self.frames.len() <= MAX_IDLE_FRAMES);
         Ok(FrameLease {
             frame,
             pool: Rc::clone(&self.identity),
@@ -74,15 +93,31 @@ impl FramePool {
     }
 
     pub fn release(&mut self, lease: FrameLease) -> Result<(), FrameLease> {
+        assert!(self.available <= self.capacity);
+        assert!(self.frames.len() <= MAX_IDLE_FRAMES);
         if !Rc::ptr_eq(&lease.pool, &self.identity) || lease.frame.len() != self.slots {
+            assert!(self.available <= self.capacity);
             return Err(lease);
         }
+        assert!(self.available < self.capacity);
+        assert!(self.frames.len() <= MAX_IDLE_FRAMES);
+        let next = match self.available.checked_add(1) {
+            Some(count) if count <= self.capacity => count,
+            Some(count) => {
+                assert!(count <= self.capacity);
+                count
+            }
+            None => return Err(lease),
+        };
         let FrameLease { mut frame, pool: _ } = lease;
         frame.reset();
-        self.available = self.available.saturating_add(1).min(self.capacity);
+        self.available = next;
         if self.frames.len() < MAX_IDLE_FRAMES {
+            assert!(self.frames.len() < MAX_IDLE_FRAMES);
             self.frames.push(frame);
         }
+        assert!(self.available <= self.capacity);
+        assert!(self.frames.len() <= MAX_IDLE_FRAMES);
         Ok(())
     }
 

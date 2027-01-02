@@ -102,7 +102,7 @@ async fn claim_scans_deep_queue_without_cross_machine_leakage() -> Result<(), sq
     .await?;
     assert!(!explain.is_empty());
 
-    let shard_lease = shard::claim(&db.pool, shard_no, "queue-depth-owner", &[1], 60_000)
+    let shard_lease = shard::claim(&db.pool, shard_no, "queue-depth-owner", &[1], 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("shard claim missing".into()))?;
     let mut head_tx = db.pool.begin().await?;
@@ -141,12 +141,12 @@ async fn claim_scans_deep_queue_without_cross_machine_leakage() -> Result<(), sq
     .bind(super::pack("{\"wildcard\":true}"))
     .execute(&db.pool)
     .await?;
-    let second = steps::claim(&db.pool, "model", "machine-a", "worker-b", 60_000)
+    let second = steps::claim(&db.pool, "model", "machine-a", "worker-b", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("same-run pinned step was not claimed".into()))?;
     assert_eq!(second.key.firing, 701);
     head_tx.rollback().await?;
-    let claim = steps::claim(&db.pool, "model", "machine-a", "worker-a", 60_000)
+    let claim = steps::claim(&db.pool, "model", "machine-a", "worker-a", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("eligible step was not claimed".into()))?;
     assert_eq!(claim.key, winner);

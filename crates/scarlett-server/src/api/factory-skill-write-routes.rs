@@ -262,7 +262,7 @@ async fn audit(
         metadata,
     };
     if let Err(error) = factory_audit_write::record(pool, event, headers).await {
-        eprintln!("Native skill mutation audit failed: {error}");
+        tracing::error!("Native skill mutation audit failed: {error}");
     }
 }
 
@@ -303,7 +303,7 @@ fn finish(result: Result<Reply, Error>, headers: &HeaderMap) -> Response {
             }),
         ),
         Err(error) => {
-            eprintln!("Native skill mutation failed: {error}");
+            tracing::error!("Native skill mutation failed: {error}");
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":"Internal Server Error"}),

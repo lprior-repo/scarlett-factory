@@ -13,6 +13,8 @@ fn retry_graph() -> Result<scarlett_flow::CheckedGraph, String> {
     node.retry.factor = 2;
     node.retry.max_ms = 20;
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![node],
         edges: Vec::new(),
         scopes: vec![Scope::default()],

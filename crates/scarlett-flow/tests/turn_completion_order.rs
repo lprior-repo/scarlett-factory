@@ -58,6 +58,8 @@ fn diamond() -> Result<scarlett_flow::CheckedGraph, String> {
         Group::first(vec![EdgeId::new(1)]),
     ];
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![source, Node::new("left"), Node::new("right")],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),
@@ -319,6 +321,8 @@ fn completions_retain_two_generations_and_latest_result() -> Result<(), String> 
     let mut exit = Edge::new(EdgeId::new(1), NodeId::new(0), NodeId::new(1));
     exit.weight = 1;
     let checked = check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![loop_node, Node::new("sink")],
         edges: vec![back, exit],
         scopes: vec![Scope::default()],

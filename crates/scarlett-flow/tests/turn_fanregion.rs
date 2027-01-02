@@ -121,6 +121,8 @@ fn until_region_copies_two_nodes_and_joins_downstream() -> Result<(), String> {
         owned(&mut nodes, node, edge);
     }
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes,
         edges: vec![edge(0, 0, 1), edge(1, 1, 2), edge(2, 2, 3), edge(3, 3, 4)],
         scopes: vec![Scope::default()],
@@ -295,7 +297,7 @@ fn until_region_copies_two_nodes_and_joins_downstream() -> Result<(), String> {
 
 
 #[test]
-fn empty_until_region_expands_without_copy_admissions() -> Result<(), String> {
+fn empty_until_region_expands_and_admits_only_the_exit() -> Result<(), String> {
     let mut fan = node("fan");
     fan.fanout = Some(Fanout {
         items: "params.items".to_owned(),
@@ -308,6 +310,8 @@ fn empty_until_region_expands_without_copy_admissions() -> Result<(), String> {
     let mut nodes = vec![fan, exit];
     owned(&mut nodes, 0, 0);
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes,
         edges: vec![edge(0, 0, 1)],
         scopes: vec![Scope::default()],
@@ -348,8 +352,8 @@ fn empty_until_region_expands_without_copy_admissions() -> Result<(), String> {
     }) {
         return Err(format!("unexpected empty expansion: {expansion:?}"));
     }
-    if !admitted_ids(&out).is_empty() {
-        return Err(format!("unexpected copy admissions: {:?}", out.commands));
+    if admitted_ids(&out) != vec![FiringId::new(1)] {
+        return Err(format!("expected only the exit admission: {:?}", out.commands));
     }
     Ok(())
 }

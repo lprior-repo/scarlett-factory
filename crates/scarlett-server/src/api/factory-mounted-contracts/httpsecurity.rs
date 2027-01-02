@@ -1,5 +1,59 @@
 use super::*;
 
+#[tokio::test]
+async fn board_query_requires_same_origin_and_never_dispatches_writes() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let path = "/web/factory/projects";
+    let query = || {
+        Request::builder()
+            .method(Method::QUERY)
+            .uri(path)
+            .header(header::HOST, "localhost:4111")
+    };
+    let local = || query().header(header::ORIGIN, "http://localhost:4111");
+    for (request, status) in [
+        (query().body(Body::empty())?, StatusCode::UNAUTHORIZED),
+        (
+            query()
+                .header(header::ORIGIN, "https://foreign.invalid")
+                .body(Body::empty())?,
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            query()
+                .header(header::ORIGIN, "http://localhost:4112")
+                .body(Body::empty())?,
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            local()
+                .header(header::ORIGIN, "http://localhost:4111")
+                .body(Body::empty())?,
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            local()
+                .header("sec-fetch-site", "cross-site")
+                .body(Body::empty())?,
+            StatusCode::BAD_REQUEST,
+        ),
+        (local().body(Body::from("{}"))?, StatusCode::BAD_REQUEST),
+        (
+            local()
+                .uri("/web/factory/projects/p/boards/work/reset")
+                .body(Body::empty())?,
+            StatusCode::METHOD_NOT_ALLOWED,
+        ),
+    ] {
+        assert_eq!(router.clone().oneshot(request).await?.status(), status);
+    }
+    let before = send(&router, Method::GET, path, None).await?;
+    assert_eq!(before.0, StatusCode::OK);
+    assert_eq!(send(&router, Method::QUERY, path, None).await?, before);
+    Ok(())
+}
+
 async fn callback_location(router: &Router, host: &str, state: &str) -> TestResult<String> {
     let request = Request::builder()
         .uri(format!("/api/auth/sso/callback?code=c&state={state}"))

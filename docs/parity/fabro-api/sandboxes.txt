@@ -1,0 +1,2 @@
+fabro-api:GET /api/v1/sandboxes | pending | sandboxes | docs/public/api-reference/fabro-api.yaml:4070 | FB08 listSandboxes | - | -
+fabro-api:GET /api/v1/sandboxes/{id} | pending | sandboxes | docs/public/api-reference/fabro-api.yaml:4084 | FB08 retrieveSandbox | - | -

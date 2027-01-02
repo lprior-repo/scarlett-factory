@@ -85,6 +85,19 @@ where
     F: FnOnce(PgPool) -> Fut,
     Fut: Future<Output = Result<(), Box<dyn Error>>>,
 {
+    with_scratch_database_at(&pg_test_url()?, schema, body).await
+}
+
+// Migrations that qualify tables with public cannot be isolated by search_path.
+pub(super) async fn with_scratch_database_at<F, Fut>(
+    admin_url: &str,
+    schema: &str,
+    body: F,
+) -> Result<(), Box<dyn Error>>
+where
+    F: FnOnce(PgPool) -> Fut,
+    Fut: Future<Output = Result<(), Box<dyn Error>>>,
+{
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos());
@@ -93,8 +106,7 @@ where
         std::process::id(),
         NEXT_SCRATCH.fetch_add(1, Ordering::Relaxed)
     );
-    let admin_url = pg_test_url()?;
-    let mut admin = PgConnection::connect(&admin_url).await?;
+    let mut admin = PgConnection::connect(admin_url).await?;
     sqlx::query(&format!("CREATE DATABASE \"{name}\""))
         .execute(&mut admin)
         .await?;
@@ -103,7 +115,7 @@ where
         .await?;
     let pool = PgPoolOptions::new()
         .max_connections(4)
-        .connect_with(PgConnectOptions::from_str(&admin_url)?.database(&name))
+        .connect_with(PgConnectOptions::from_str(admin_url)?.database(&name))
         .await?;
     let outcome: Result<(), Box<dyn Error>> = async {
         sqlx::raw_sql(schema).execute(&pool).await?;

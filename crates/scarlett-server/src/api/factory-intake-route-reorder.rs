@@ -188,7 +188,7 @@ fn set_mismatch(board: Option<&str>) -> String {
 }
 
 fn write_error(error: impl std::fmt::Display, headers: &HeaderMap) -> Response {
-    eprintln!("Native intake route reorder error: {error}");
+    tracing::error!("Native intake route reorder error: {error}");
     native_json(
         StatusCode::INTERNAL_SERVER_ERROR,
         json!({"error":"Internal Server Error"}),
@@ -234,7 +234,7 @@ async fn apply(
         metadata: json!({}),
     };
     if let Err(error) = factory_audit_write::record(pool, event, headers).await {
-        eprintln!("Native intake route reorder audit failed: {error}");
+        tracing::error!("Native intake route reorder audit failed: {error}");
     }
     let boards = registry(pool, LOCAL, project).await?;
     Ok(Some(

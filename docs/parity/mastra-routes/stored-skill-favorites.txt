@@ -1,0 +1,2 @@
+mastra-routes:DELETE /stored/skills/:storedSkillId/favorite | pending | stored-skill-favorites | packages/server/src/server/handlers/stored-skill-favorites.ts:79 | MA14 UNFAVORITE_STORED_SKILL_ROUTE | - | -
+mastra-routes:PUT /stored/skills/:storedSkillId/favorite | pending | stored-skill-favorites | packages/server/src/server/handlers/stored-skill-favorites.ts:33 | MA14 FAVORITE_STORED_SKILL_ROUTE | - | -

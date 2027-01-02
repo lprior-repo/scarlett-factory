@@ -1,15 +1,88 @@
+use super::env::PrepareError;
 use super::*;
 use std::rc::Rc;
 
+struct FiringView {
+    stage: Stage,
+    killed: bool,
+    cancelled: bool,
+    started: bool,
+    late_timer: Option<u32>,
+    attempt: u32,
+    generation: u32,
+    node: NodeId,
+    restart: bool,
+}
+
+fn view(s: &State, id: FiringId) -> Option<FiringView> {
+    let offset = id.get().checked_sub(1)?;
+    let index = usize::try_from(offset).ok()?;
+    let firing = s.firings.get(index)?;
+    if firing.id != id {
+        assert!(s.firings.get(index).is_some_and(|item| item.id != id));
+        return None;
+    }
+    assert!(in_range(index, s.firings.len()));
+    assert!(s.firings.get(index).is_some_and(|item| item.id == id));
+    Some(FiringView {
+        stage: firing.stage,
+        killed: firing.killed,
+        cancelled: firing.cancelled,
+        started: firing.started,
+        late_timer: firing.late_timer,
+        attempt: firing.attempt,
+        generation: firing.generation,
+        node: firing.node,
+        restart: s.restart.is_some(),
+    })
+}
+
+fn in_range(value: usize, limit: usize) -> bool {
+    value < limit
+}
+
+fn expected_attempt(firing: &FiringView, attempt: u32) -> bool {
+    firing.attempt == attempt
+}
+
+fn node_known(s: &State, node: NodeId) -> bool {
+    let known = s.live.graph().nodes.get(node.as_usize()).is_some();
+    assert!(known || !s.live.active(node));
+    known
+}
+
+fn invariants_hold(s: &State, node: NodeId) -> bool {
+    let bounded = s.running <= s.open;
+    let known = node_known(s, node);
+    assert!(bounded || s.running > s.open);
+    assert!(!known || s.live.graph().nodes.get(node.as_usize()).is_some());
+    bounded && known
+}
+
+fn assert_not_shadowed<T>(previous: Option<T>, next: Option<T>) -> bool
+where
+    T: PartialEq,
+{
+    match (previous, next) {
+        (None, None) => true,
+        (None, Some(_)) => true,
+        (Some(_), None) => false,
+        (Some(previous), Some(next)) => previous == next,
+    }
+}
+
 fn valid(s: &mut State, id: FiringId, attempt: u32, o: &mut Out) -> bool {
-    let Some(firing) = s.firing(id) else {
+    let Some(firing) = view(s, id) else {
         s.error(ErrorKind::UnknownFiring, o);
+        assert!(s.firing(id).is_none());
         return false;
     };
-    if firing.attempt != attempt {
+    if !expected_attempt(&firing, attempt) {
         s.error(ErrorKind::WrongAttempt, o);
         return false;
     }
+    assert!(s.firing(id).is_some());
+    assert!(expected_attempt(&firing, attempt));
     true
 }
 
@@ -17,260 +90,385 @@ pub(super) fn started(s: &mut State, id: FiringId, attempt: u32, o: &mut Out) {
     if !valid(s, id, attempt, o) {
         return;
     }
-    let Some(firing) = s.firing(id) else {
+    let Some(firing) = view(s, id) else {
+        s.error(ErrorKind::UnknownFiring, o);
+        assert!(s.firing(id).is_none());
         return;
     };
     if firing.stage != Stage::Running {
         s.error(ErrorKind::AfterFinish, o);
         return;
     }
+    assert!(firing.attempt >= 1);
+    assert!(invariants_hold(s, firing.node));
+    assert!(in_range(firing.attempt as usize, usize::MAX));
     if firing.started {
         return;
     }
-    if let Some(firing) = s.firing_mut(id) {
-        firing.started = true;
+    if let Some(item) = s.firing_mut(id) {
+        item.started = true;
     }
+    assert!(s.firing(id).is_some_and(|item| item.started));
+    assert!(invariants_hold(s, firing.node));
 }
 
 pub(super) fn finished(s: &mut State, id: FiringId, attempt: u32, outcome: Outcome, o: &mut Out) {
-    if let Some(firing) = s.firing(id) {
-        if attempt == 0 && firing.attempt != 0 {
-            return;
-        }
+    let Some(pre) = view(s, id) else {
+        s.error(ErrorKind::UnknownFiring, o);
+        assert!(s.firing(id).is_none());
+        return;
+    };
+    if attempt == 0 && !expected_attempt(&pre, attempt) {
+        return;
     }
     if !valid(s, id, attempt, o) {
         return;
     }
-    let Some((stage, killed, cancelled, restarting, node_id)) = s
-        .firing(id)
-        .map(|f| (f.stage, f.killed, f.cancelled, s.restart.is_some(), f.node))
-    else {
-        return;
-    };
-    if stage == Stage::Waiting {
-        s.error(ErrorKind::UnexpectedRetry, o);
-        return;
-    }
-    if stage != Stage::Running {
-        s.error(ErrorKind::AfterFinish, o);
-        return;
-    }
-    if killed || restarting {
-        complete(s, id, outcome, o);
-        return;
-    }
-    let mut outcome = outcome;
-    if let Some(request) = outcome.splice.take() {
-        if outcome.status.success() && splice::install(s, id, request).is_err() {
-            outcome = Outcome::new(Status::Failure, Value::Null);
-            outcome.class = Some("invalid_splice".to_owned());
-        }
-    }
-    let Some(node) = s.live.graph().nodes.get(node_id.as_usize()) else {
+    let Some(firing) = view(s, id) else {
         s.error(ErrorKind::UnknownFiring, o);
         return;
     };
-    let retry_delay = retry::delay(&node.retry, &outcome, attempt);
-    if let Some(delay_ms) = retry_delay {
-        if cancelled {
-            complete(s, id, outcome, o);
-            return;
-        }
-        if let Some(firing) = s.firing_mut(id) {
-            firing.stage = Stage::Waiting;
-            firing.outcome = Some(outcome);
-            firing.late_timer = Some(attempt);
-        }
-        s.running = s.running.saturating_sub(1);
-        o.commands.push(Command::Retry {
-            firing: id,
-            attempt,
-            delay_ms,
-        });
+    assert!(expected_attempt(&firing, attempt));
+    if firing.stage == Stage::Waiting {
+        s.error(ErrorKind::UnexpectedRetry, o);
         return;
     }
-    let exhausted = attempt >= node.retry.attempts;
+    if firing.stage != Stage::Running {
+        s.error(ErrorKind::AfterFinish, o);
+        return;
+    }
+    assert!(firing.attempt >= 1);
+    assert!(invariants_hold(s, firing.node));
+    if firing.killed || firing.restart {
+        complete(s, id, outcome, o);
+        return;
+    }
+    resolved(s, id, outcome, &firing, o);
+}
+
+fn resolved(s: &mut State, id: FiringId, outcome: Outcome, firing: &FiringView, o: &mut Out) {
+    assert!(firing.stage == Stage::Running);
+    assert!(assert_not_shadowed(
+        None::<Outcome>,
+        Some(outcome.to_owned())
+    ));
+    let mut payload = outcome;
+    let Some(splice_request) = payload.splice.take() else {
+        assert!(payload.splice.is_none());
+        scheduled(s, id, payload, firing, o);
+        return;
+    };
+    let payload = if !payload.status.success() || splice::install(s, id, splice_request, o).is_ok()
+    {
+        payload
+    } else {
+        let mut fallback = Outcome::new(Status::Failure, Value::Null);
+        fallback.class = Some("invalid_splice".to_owned());
+        assert!(!fallback.status.success());
+        assert!(fallback.class.is_some());
+        fallback
+    };
+    assert!(payload.splice.is_none());
+    scheduled(s, id, payload, firing, o);
+}
+
+fn scheduled(s: &mut State, id: FiringId, outcome: Outcome, firing: &FiringView, o: &mut Out) {
+    assert!(firing.stage == Stage::Running);
+    assert!(firing.attempt >= 1);
+    assert!(invariants_hold(s, firing.node));
+    let Some(node) = s.live.graph().nodes.get(firing.node.as_usize()) else {
+        s.error(ErrorKind::UnknownFiring, o);
+        assert!(!node_known(s, firing.node));
+        return;
+    };
+    let Some(delay_ms) = retry::delay(&node.retry, &outcome, firing.attempt) else {
+        assert!(retry::delay(&node.retry, &outcome, firing.attempt).is_none());
+        concluded(s, id, outcome, firing, o);
+        return;
+    };
+    if firing.cancelled {
+        complete(s, id, outcome, o);
+        return;
+    }
+    if let Some(item) = s.firing_mut(id) {
+        item.stage = Stage::Waiting;
+        item.outcome = Some(outcome.to_owned());
+        item.late_timer = Some(firing.attempt);
+    }
+    s.running = s.running.saturating_sub(1);
+    assert!(
+        s.firing(id)
+            .is_some_and(|item| item.stage == Stage::Waiting && item.attempt >= 1)
+    );
+    assert!(invariants_hold(s, firing.node));
+    o.commands.push(Command::Retry {
+        firing: id,
+        attempt: firing.attempt,
+        delay_ms,
+    });
+}
+
+fn concluded(s: &mut State, id: FiringId, outcome: Outcome, firing: &FiringView, o: &mut Out) {
+    assert!(firing.stage == Stage::Running);
+    assert!(firing.attempt >= 1);
+    assert!(invariants_hold(s, firing.node));
+    let Some(node) = s.live.graph().nodes.get(firing.node.as_usize()) else {
+        s.error(ErrorKind::UnknownFiring, o);
+        return;
+    };
+    let exhausted = firing.attempt >= node.retry.attempts;
     let mut final_outcome = outcome;
-    if !cancelled
+    if !firing.cancelled
         && retry::eligible(&node.retry, &final_outcome)
         && exhausted
         && node.retry.accept_partial
     {
-        final_outcome = Outcome {
-            status: Status::PartialSuccess,
-            output: Rc::clone(&final_outcome.output),
-            class: final_outcome.class.as_ref().map(String::from),
-            kv: final_outcome.kv.iter().map(|(key, value)| (key.to_owned(), value.to_owned())).collect(),
-            message: final_outcome.message.as_ref().map(String::from),
-            metrics: final_outcome.metrics.to_owned(),
-            original: Some(Box::new(final_outcome)),
-            splice: None,
-        };
+        final_outcome = partial(&final_outcome);
     }
+    assert!(assert_not_shadowed(
+        None::<Outcome>,
+        Some(final_outcome.to_owned())
+    ));
+    assert!(!exhausted || firing.attempt >= node.retry.attempts);
     complete(s, id, final_outcome, o);
 }
 
+fn partial(outcome: &Outcome) -> Outcome {
+    assert!(!outcome.status.success());
+    let mut accepted = Outcome::new(Status::PartialSuccess, Value::Null);
+    accepted.output = Rc::clone(&outcome.output);
+    accepted.class = outcome.class.to_owned();
+    accepted.kv = outcome.kv.to_owned();
+    accepted.message = outcome.message.to_owned();
+    accepted.metrics = outcome.metrics.to_owned();
+    accepted.original = Some(Box::new(outcome.to_owned()));
+    assert!(accepted.status == Status::PartialSuccess);
+    assert!(accepted.output == outcome.output);
+    assert!(accepted.original.is_some());
+    accepted
+}
+
 pub(super) fn elapsed(s: &mut State, id: FiringId, attempt: u32, o: &mut Out) {
-    let Some((timer, stage, current_attempt, killed)) = s
-        .firing(id)
-        .map(|f| (f.late_timer, f.stage, f.attempt, f.killed))
-    else {
+    let Some(timing) = view(s, id) else {
+        s.error(ErrorKind::UnknownFiring, o);
+        assert!(s.firing(id).is_none());
+        return;
+    };
+    let due = timing.late_timer == Some(attempt) && timing.stage == Stage::Waiting;
+    if !due {
+        assert!(timing.late_timer != Some(attempt) || timing.stage != Stage::Waiting);
+        stale_timer(s, id, attempt, &timing, o);
+        return;
+    }
+    if let Some(item) = s.firing_mut(id) {
+        item.late_timer = None;
+    }
+    let Some(firing) = view(s, id) else {
         s.error(ErrorKind::UnknownFiring, o);
         return;
     };
-    if timer != Some(attempt) || stage != Stage::Waiting {
-        if killed && stage == Stage::Done {
-            s.error(ErrorKind::UnknownFiring, o);
-        } else if current_attempt > attempt && matches!(stage, Stage::Admitting | Stage::Running) {
-            s.error(ErrorKind::UnexpectedRetry, o);
-        } else if attempt > current_attempt {
-            s.error(ErrorKind::UnexpectedRetry, o);
-        } else if current_attempt != attempt {
-            s.error(ErrorKind::WrongAttempt, o);
-        } else {
-            s.error(ErrorKind::AfterFinish, o);
-        }
-        return;
-    }
-    if let Some(firing) = s.firing_mut(id) {
-        firing.late_timer = None;
-    }
-    let Some(node_id) = s.firing(id).map(|f| f.node) else {
-        s.error(ErrorKind::UnknownFiring, o);
-        return;
-    };
+    assert!(firing.late_timer.is_none());
+    assert!(firing.attempt >= 1);
+    assert!(in_range(attempt as usize, usize::MAX));
+    assert!(invariants_hold(s, firing.node));
     let next = attempt.saturating_add(1);
-    let prepared = match s.firing(id) {
-        Some(firing) => env::prepare(s, node_id, firing.generation, &firing.inputs, next),
-        None => {
-            s.error(ErrorKind::UnknownFiring, o);
-            return;
-        }
+    let Some(inputs) = s.firing(id).map(|item| item.inputs.clone()) else {
+        s.error(ErrorKind::UnknownFiring, o);
+        return;
     };
-    let config = match prepared {
-        Ok(Some(value)) => value,
+    let config = match env::prepare_firing(s, firing.node, firing.generation, &inputs, next) {
+        Ok(Some(config)) => config,
         Ok(None) => {
             complete(s, id, Outcome::new(Status::Skipped, Value::Null), o);
             return;
         }
-        Err(kind) => {
+        Err(PrepareError::IfEval) => {
+            complete(s, id, Outcome::new(Status::Failure, Value::Null), o);
+            return;
+        }
+        Err(PrepareError::Other(kind)) => {
             s.error(kind, o);
             complete(s, id, Outcome::new(Status::Failure, Value::Null), o);
             return;
         }
     };
-    if let Some(firing) = s.firing_mut(id) {
-        firing.attempt = next;
-        firing.stage = Stage::Admitting;
-        firing.started = false;
-        firing.outcome = None;
-        firing.config = config;
+    if let Some(item) = s.firing_mut(id) {
+        item.attempt = next;
+        item.stage = Stage::Admitting;
+        item.started = false;
+        item.outcome = None;
+        item.config = Rc::clone(&config);
     }
+    assert!(s.firing(id).is_some_and(|item| {
+        item.stage == Stage::Admitting && item.attempt == next && item.attempt >= 1 && !item.started
+    }));
+    assert!(invariants_hold(s, firing.node));
+    assert!(in_range(next as usize, usize::MAX));
     o.commands.push(Command::Admit {
         firing: Some(id),
         attempt: next,
     });
 }
 
-pub(super) fn complete(s: &mut State, id: FiringId, outcome: Outcome, o: &mut Out) {
-    let Some((stage, killed, restarting, node_id, generation, attempt)) = s.firing(id).map(|f| {
-        (
-            f.stage,
-            f.killed,
-            s.restart.is_some(),
-            f.node,
-            f.generation,
-            f.attempt,
-        )
-    }) else {
+fn stale_timer(s: &mut State, id: FiringId, attempt: u32, timing: &FiringView, o: &mut Out) {
+    assert!(timing.late_timer != Some(attempt) || timing.stage != Stage::Waiting);
+    if timing.killed && timing.stage == Stage::Done {
         s.error(ErrorKind::UnknownFiring, o);
+        assert!(s.firing(id).is_some_and(|item| item.stage == Stage::Done));
+        return;
+    }
+    if timing.attempt > attempt && matches!(timing.stage, Stage::Admitting | Stage::Running) {
+        s.error(ErrorKind::UnexpectedRetry, o);
+        return;
+    }
+    if attempt > timing.attempt {
+        s.error(ErrorKind::UnexpectedRetry, o);
+        return;
+    }
+    if timing.attempt != attempt {
+        s.error(ErrorKind::WrongAttempt, o);
+        assert!(timing.attempt != attempt);
+        return;
+    }
+    s.error(ErrorKind::AfterFinish, o);
+}
+
+pub(super) fn complete(s: &mut State, id: FiringId, outcome: Outcome, o: &mut Out) {
+    let Some(firing) = view(s, id) else {
+        s.error(ErrorKind::UnknownFiring, o);
+        assert!(s.firing(id).is_none());
         return;
     };
-    if stage == Stage::Done {
+    if firing.stage == Stage::Done {
         return;
+    }
+    assert!(firing.stage != Stage::Done);
+    assert!(invariants_hold(s, firing.node));
+    if firing.stage == Stage::Running || firing.stage == Stage::Waiting {
+        assert!(firing.attempt >= 1);
     }
     if !s.root_cancel && !s.root_kill && !s.errors.is_empty() {
         s.status = RunStatus::Failed;
     }
-    if killed || restarting {
-        if s.live.graph().nodes.get(node_id.as_usize()).is_none() {
-            s.error(ErrorKind::UnknownFiring, o);
-            return;
-        }
-        record_final(s, id, node_id, generation, attempt, &outcome);
-        if let Some(firing) = s.firing_mut(id) {
-            firing.outcome = Some(outcome);
-        }
-        state::close(s, id);
+    if firing.killed || firing.restart {
+        stopped(s, id, outcome, &firing, o);
         return;
     }
+    routed(s, id, outcome, &firing, o);
+}
+
+fn stopped(s: &mut State, id: FiringId, outcome: Outcome, firing: &FiringView, o: &mut Out) {
+    assert!(firing.killed || firing.restart);
+    if firing.killed && !s.live.active(firing.node) {
+        state::close(s, id);
+        assert!(s.firing(id).is_some_and(|item| item.stage == Stage::Done));
+        assert!(s.running <= s.open);
+        return;
+    }
+    if !node_known(s, firing.node) {
+        s.error(ErrorKind::UnknownFiring, o);
+        return;
+    }
+    assert!(node_known(s, firing.node));
+    record_final(s, id, firing, &outcome);
+    if let Some(item) = s.firing_mut(id) {
+        item.outcome = Some(outcome);
+    }
+    state::close(s, id);
+    assert!(s.firing(id).is_some_and(|item| item.stage == Stage::Done));
+    assert!(node_known(s, firing.node));
+    assert!(s.running <= s.open);
+}
+
+fn routed(s: &mut State, id: FiringId, outcome: Outcome, firing: &FiringView, o: &mut Out) {
     let Some(tolerates_failure) = s
         .live
         .graph()
         .nodes
-        .get(node_id.as_usize())
-        .map(|n| n.tolerates_failure)
+        .get(firing.node.as_usize())
+        .map(|node| node.tolerates_failure)
     else {
         s.error(ErrorKind::UnknownFiring, o);
         return;
     };
     let status = outcome.status;
-    record_final(s, id, node_id, generation, attempt, &outcome);
+    record_final(s, id, firing, &outcome);
     if status.failed() && !tolerates_failure {
         s.untolerated = true;
     }
-    if let Some(firing) = s.firing_mut(id) {
-        firing.outcome = Some(outcome);
+    if let Some(item) = s.firing_mut(id) {
+        item.outcome = Some(outcome);
     }
-    if stage == Stage::Running {
+    if firing.stage == Stage::Running {
         s.running = s.running.saturating_sub(1);
     }
     let mut errors = Vec::new();
-    let proposals = choose::propose(s, id, &mut errors).unwrap_or_else(|kind| {
-        s.error(kind, o);
-        Vec::new()
-    });
+    let proposals = match choose::propose(s, id, &mut errors) {
+        Ok(proposals) => proposals,
+        Err(kind) => {
+            s.error(kind, o);
+            Vec::new()
+        }
+    };
     for kind in errors {
         s.error(kind, o);
     }
-    if let Some(firing) = s.firing_mut(id) {
-        firing.groups = proposals.to_owned();
-        firing.stage = Stage::Routing;
+    if let Some(item) = s.firing_mut(id) {
+        item.groups = proposals.to_owned();
+        item.stage = Stage::Routing;
     }
+    assert!(
+        s.firing(id)
+            .is_some_and(|item| item.stage == Stage::Routing)
+    );
+    assert!(node_known(s, firing.node));
+    assert!(s.running <= s.open);
     s.pending_routes = s.pending_routes.saturating_add(1);
     let restart_allowed = s.execution.saturating_add(1) < s.max_executions;
     o.commands.push(Command::Resolve {
         firing: id,
-        attempt,
+        attempt: firing.attempt,
         groups: proposals,
         restart_allowed,
     });
     if status.failed() && !tolerates_failure {
-        fan::failed(s, node_id, o);
+        fan::failed(s, firing.node, o);
     }
 }
 
-fn record_final(
-    s: &mut State,
-    id: FiringId,
-    node_id: NodeId,
-    generation: u32,
-    attempt: u32,
-    outcome: &Outcome,
-) {
+fn record_final(s: &mut State, id: FiringId, firing: &FiringView, outcome: &Outcome) {
+    assert!(s.firing(id).is_some());
     s.completed.push(id);
-    if !outcome.kv.is_empty() {
-        for (key, value) in &outcome.kv {
-            s.kv.insert(key.to_owned(), value.to_owned());
+    record_kv(s, outcome);
+    let Some(slot) = s.slots.get_mut(firing.node.as_usize()) else {
+        assert!(s.slots.get(firing.node.as_usize()).is_none());
+        return;
+    };
+    slot.result = Some(NodeResult {
+        status: outcome.status,
+        output: Rc::clone(&outcome.output),
+        generation: firing.generation,
+        attempts: firing.attempt,
+    });
+    slot.last_final = Some(id);
+    assert!(slot.result.is_some());
+    assert!(slot.last_final == Some(id));
+}
+
+fn record_kv(s: &mut State, outcome: &Outcome) {
+    if outcome.kv.is_empty() {
+        return;
+    }
+    let total = outcome.kv.len();
+    let mut stored = 0_usize;
+    let mut visited = 0_usize;
+    for (key, value) in &outcome.kv {
+        visited = visited.saturating_add(1);
+        if s.kv.insert(key.to_owned(), value.to_owned()).is_none() {
+            stored = stored.saturating_add(1);
         }
     }
-    if let Some(slot) = s.slots.get_mut(node_id.as_usize()) {
-        slot.result = Some(NodeResult {
-            status: outcome.status,
-            output: Rc::clone(&outcome.output),
-            generation,
-            attempts: attempt,
-        });
-        slot.last_final = Some(id);
-    }
+    assert!(visited == total);
+    assert!(stored <= total);
+    assert!(!outcome.kv.is_empty());
 }

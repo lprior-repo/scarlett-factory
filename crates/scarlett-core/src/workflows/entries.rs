@@ -2,6 +2,20 @@ use super::{Issue, issue};
 use serde_json::Value;
 
 pub(super) fn validate_schema(schema: &Value, path: &str, issues: &mut Vec<Issue>) {
+    validate_schema_at(schema, path, 0, issues);
+}
+
+const MAX_SCHEMA_DEPTH: usize = 64;
+
+fn validate_schema_at(schema: &Value, path: &str, depth: usize, issues: &mut Vec<Issue>) {
+    if depth > MAX_SCHEMA_DEPTH {
+        issues.push(issue(
+            "unsupported-schema-keyword",
+            path,
+            "Dynamic workflow schema exceeds maximum nesting depth.",
+        ));
+        return;
+    }
     let Some(object) = schema.as_object() else {
         issues.push(issue(
             "unsupported-schema-keyword",
@@ -83,20 +97,24 @@ pub(super) fn validate_schema(schema: &Value, path: &str, issues: &mut Vec<Issue
             "properties" if child.is_object() => {
                 if let Some(properties) = child.as_object() {
                     for (key, schema) in properties {
-                        validate_schema(
+                        validate_schema_at(
                             schema,
                             &format!("{path}/properties/{}", pointer_escape(key)),
+                            depth + 1,
                             issues,
                         );
                     }
                 }
             }
             "items" if child.is_object() => {
-                validate_schema(child, &format!("{path}/items"), issues)
+                validate_schema_at(child, &format!("{path}/items"), depth + 1, issues)
             }
-            "additionalProperties" if child.is_object() => {
-                validate_schema(child, &format!("{path}/additionalProperties"), issues)
-            }
+            "additionalProperties" if child.is_object() => validate_schema_at(
+                child,
+                &format!("{path}/additionalProperties"),
+                depth + 1,
+                issues,
+            ),
             _ => {}
         }
     }

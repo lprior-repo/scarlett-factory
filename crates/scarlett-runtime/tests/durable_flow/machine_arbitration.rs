@@ -90,7 +90,7 @@ async fn machine_loss_leaves_due_controls_to_the_engine_and_live_work_answerable
         },
     )
     .await?;
-    let running = steps::claim(pool, "remote", "stale", "worker", 60_000)
+    let running = steps::claim(pool, "remote", "stale", "worker", 30_000)
         .await?
         .ok_or(sqlx::Error::RowNotFound)?;
     save(
@@ -167,7 +167,7 @@ async fn machine_loss_leaves_due_controls_to_the_engine_and_live_work_answerable
             super::pack(r#"{"class":"workspace_lost","execution":0,"firing":3,"attempt":1}"#),
         )]
     );
-    let healthy = steps::claim(pool, "other", "healthy", "worker", 60_000)
+    let healthy = steps::claim(pool, "other", "healthy", "worker", 30_000)
         .await?
         .ok_or(sqlx::Error::RowNotFound)?;
     assert_eq!(healthy.key, key(4));
@@ -191,10 +191,10 @@ async fn pending_signals(
         },
     )
     .await?;
-    let cancel = steps::claim(pool, "cpu", machine, "worker", 60_000)
+    let cancel = steps::claim(pool, "cpu", machine, "worker", 30_000)
         .await?
         .ok_or(sqlx::Error::RowNotFound)?;
-    let kill = steps::claim(pool, "io", machine, "worker", 60_000)
+    let kill = steps::claim(pool, "io", machine, "worker", 30_000)
         .await?
         .ok_or(sqlx::Error::RowNotFound)?;
     save(

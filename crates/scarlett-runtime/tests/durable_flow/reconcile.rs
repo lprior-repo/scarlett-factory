@@ -143,7 +143,7 @@ async fn missing_key_halts_atomically_and_leaves_existing_step_untouched() -> Re
     .await?;
     assert_eq!(state, "dropped");
     assert!(
-        steps::claim(&db.pool, "q", "m", "new-worker", 60_000)
+        steps::claim(&db.pool, "q", "m", "new-worker", 30_000)
             .await?
             .is_none()
     );

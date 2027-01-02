@@ -16,27 +16,74 @@ pub enum Status {
     Cancelled,
 }
 
+const _: () = assert!(core::mem::size_of::<Status>() == core::mem::size_of::<u8>());
+
 impl Status {
     #[must_use]
     pub const fn success(self) -> bool {
-        matches!(self, Self::Success | Self::PartialSuccess)
+        match self {
+            Self::Success | Self::PartialSuccess => {
+                assert!(matches!(self, Self::Success | Self::PartialSuccess));
+                assert!(!matches!(
+                    self,
+                    Self::Failure | Self::TimedOut | Self::Skipped | Self::Cancelled
+                ));
+                true
+            }
+            Self::Failure | Self::TimedOut | Self::Skipped | Self::Cancelled => {
+                assert!(matches!(
+                    self,
+                    Self::Failure | Self::TimedOut | Self::Skipped | Self::Cancelled
+                ));
+                assert!(!matches!(self, Self::Success | Self::PartialSuccess));
+                false
+            }
+        }
     }
 
     #[must_use]
     pub const fn failed(self) -> bool {
-        matches!(self, Self::Failure | Self::TimedOut)
+        match self {
+            Self::Failure | Self::TimedOut => {
+                assert!(matches!(self, Self::Failure | Self::TimedOut));
+                assert!(!matches!(
+                    self,
+                    Self::Success | Self::PartialSuccess | Self::Skipped | Self::Cancelled
+                ));
+                true
+            }
+            Self::Success | Self::PartialSuccess | Self::Skipped | Self::Cancelled => {
+                assert!(matches!(
+                    self,
+                    Self::Success | Self::PartialSuccess | Self::Skipped | Self::Cancelled
+                ));
+                assert!(!matches!(self, Self::Failure | Self::TimedOut));
+                false
+            }
+        }
     }
 
     #[must_use]
     pub const fn as_str(self) -> &'static str {
-        match self {
+        assert!(matches!(
+            self,
+            Self::Success
+                | Self::PartialSuccess
+                | Self::Failure
+                | Self::TimedOut
+                | Self::Skipped
+                | Self::Cancelled
+        ));
+        let text = match self {
             Self::Success => "success",
             Self::PartialSuccess => "partial_success",
             Self::Failure => "failure",
             Self::TimedOut => "timed_out",
             Self::Skipped => "skipped",
             Self::Cancelled => "cancelled",
-        }
+        };
+        assert!(text.len() >= 4);
+        text
     }
 }
 
@@ -47,6 +94,8 @@ pub enum RunStatus {
     Failed,
     Cancelled,
 }
+
+const _: () = assert!(core::mem::size_of::<RunStatus>() == core::mem::size_of::<u8>());
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Outcome {
@@ -66,7 +115,7 @@ pub struct Outcome {
 impl Outcome {
     #[must_use]
     pub fn new(status: Status, output: Value) -> Self {
-        Self {
+        let outcome = Self {
             status,
             output: Rc::new(output),
             class: None,
@@ -75,7 +124,20 @@ impl Outcome {
             metrics: Map::new(),
             original: None,
             splice: None,
-        }
+        };
+        assert!(matches!(
+            outcome.status,
+            Status::Success
+                | Status::PartialSuccess
+                | Status::Failure
+                | Status::TimedOut
+                | Status::Skipped
+                | Status::Cancelled
+        ));
+        assert!(outcome.original.is_none());
+        assert!(outcome.splice.is_none());
+        assert!(Rc::strong_count(&outcome.output) == 1);
+        outcome
     }
 }
 
@@ -130,13 +192,19 @@ mod tests {
 
 impl Default for Status {
     fn default() -> Self {
-        Self::Success
+        let status = Self::Success;
+        assert!(matches!(status, Self::Success));
+        assert!(!matches!(status, Self::Failure | Self::TimedOut));
+        status
     }
 }
 
 impl Default for RunStatus {
     fn default() -> Self {
-        Self::Success
+        let status = Self::Success;
+        assert!(matches!(status, Self::Success));
+        assert!(!matches!(status, Self::Failed | Self::Cancelled));
+        status
     }
 }
 
@@ -146,6 +214,30 @@ pub struct Token {
     pub from: FiringId,
     pub generation: u32,
     pub payload: Rc<Value>,
+}
+
+const EMPTY_FAN_EDGE_BASE: u32 = u32::MAX / 2;
+
+impl Token {
+    #[must_use]
+    pub fn entry_edge(node: NodeId) -> EdgeId {
+        EdgeId::new(u32::MAX.saturating_sub(node.get()))
+    }
+
+    #[must_use]
+    pub fn empty_fan_edge(node: NodeId) -> EdgeId {
+        EdgeId::new(EMPTY_FAN_EDGE_BASE.saturating_sub(node.get()))
+    }
+
+    #[must_use]
+    pub fn is_empty_fan(&self) -> bool {
+        self.from.get() == 0 && self.edge.get() <= EMPTY_FAN_EDGE_BASE
+    }
+
+    #[must_use]
+    pub fn sourceless_edge_for(&self, node: NodeId) -> bool {
+        self.edge == Self::entry_edge(node) || self.edge == Self::empty_fan_edge(node)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -203,6 +295,13 @@ pub enum Event {
         execution: u32,
         max_executions: u32,
     },
+    StartedUnder {
+        rules: super::rules::RulesVersion,
+        context: Rc<Value>,
+        entry: Option<NodeId>,
+        execution: u32,
+        max_executions: u32,
+    },
     StartedWithCounts {
         context: Rc<Value>,
         entry: Option<NodeId>,
@@ -249,14 +348,75 @@ pub enum Event {
     RejectedPayload,
 }
 
+impl Event {
+    #[must_use]
+    pub fn started(
+        rules: super::rules::Rules,
+        context: Rc<Value>,
+        entry: Option<NodeId>,
+        execution: u32,
+        max_executions: u32,
+    ) -> Self {
+        if rules == super::rules::Rules::ORIGINAL {
+            Self::Started {
+                context,
+                entry,
+                execution,
+                max_executions,
+            }
+        } else {
+            Self::StartedUnder {
+                rules: rules.version(),
+                context,
+                entry,
+                execution,
+                max_executions,
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn is_start(&self) -> bool {
+        matches!(
+            self,
+            Self::Started { .. } | Self::StartedUnder { .. } | Self::StartedWithCounts { .. }
+        )
+    }
+
+    #[must_use]
+    pub fn start_view(&self) -> Option<(u32, &Rc<Value>)> {
+        match self {
+            Self::Started {
+                execution, context, ..
+            }
+            | Self::StartedUnder {
+                execution, context, ..
+            }
+            | Self::StartedWithCounts {
+                execution, context, ..
+            } => Some((*execution, context)),
+            _ => None,
+        }
+    }
+}
+
 impl Default for Event {
     fn default() -> Self {
-        Self::Started {
+        let event = Self::Started {
             context: Rc::new(Value::Object(serde_json::Map::new())),
             entry: None,
             execution: 0,
             max_executions: 32,
-        }
+        };
+        assert!(matches!(&event, Self::Started { .. }));
+        assert!(matches!(
+            &event,
+            Self::Started {
+                max_executions: 32,
+                ..
+            }
+        ));
+        event
     }
 }
 
@@ -283,6 +443,12 @@ pub enum ErrorKind {
     Expansion,
     Limit,
     RestartLimit,
+    QuorumUnreachable {
+        node: NodeId,
+        needed: u32,
+        available: u32,
+    },
+    UnsupportedRules,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

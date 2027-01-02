@@ -17,6 +17,8 @@ fn mapped_edge_keeps_input_context_after_source_closes() -> Result<(), String> {
         "${{ {original: input.original, alias: output.original, inputs: inputs[0].original, prior: input.prior, reply: token.reply, indexed: input['prior']} }}".to_owned(),
     );
     let checked = check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![entry, upstream, source, Node::new("next")],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),
@@ -175,6 +177,8 @@ fn duplicate_route_submission_does_not_emit_twice() -> Result<(), String> {
     let mut entry = Node::new("entry");
     entry.groups = vec![Group::first(vec![EdgeId::new(0)])];
     let checked = check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![entry, Node::new("next")],
         edges: vec![Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1))],
         scopes: vec![Scope::default()],

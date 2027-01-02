@@ -9,6 +9,8 @@ use std::rc::Rc;
 
 fn graph(node: Node) -> Result<scarlett_flow::CheckedGraph, String> {
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![node],
         edges: Vec::new(),
         scopes: vec![Scope::default()],

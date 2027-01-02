@@ -38,6 +38,8 @@ impl Machine {
             nodes: Vec::with_capacity(entries.len()),
             edges: Vec::with_capacity(entries.len() - 1),
             entries: vec![NodeId::new(0)],
+            params: Default::default(),
+            env: Default::default(),
             ..Graph::default()
         };
         for (index, entry) in entries.iter().enumerate() {

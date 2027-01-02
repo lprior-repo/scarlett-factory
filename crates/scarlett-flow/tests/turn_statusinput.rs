@@ -9,6 +9,8 @@ fn graph(condition: Option<&str>) -> Graph {
     guarded.condition = condition.map(str::to_owned);
     let edge = Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1));
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![source, guarded],
         edges: vec![edge],
         scopes: vec![Scope::default()],
@@ -35,6 +37,8 @@ fn failure_input_wins_over_skipped_and_success_inputs() -> Result<(), String> {
     guarded.join = Join::All;
     guarded.condition = Some("status == 'failure'".to_owned());
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: [sources, vec![guarded]].concat(),
         edges: (0..3)
             .map(|index| Edge::new(EdgeId::new(index), NodeId::new(index), NodeId::new(3)))

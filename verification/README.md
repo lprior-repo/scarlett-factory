@@ -44,13 +44,3 @@ On a dedicated single-user database, `SCARLETT_LOCAL_OBSERVABILITY=1` records re
 
 These checks have different bounds. A model result does not certify the runtime. In particular, `Fleet400-pause-witness.cfg` intentionally seeks a counterexample showing an existing reservation can promote while intake is paused.
 
-## Archived v4 specification
-
-The historical specification and audit briefs are stored in Git history, not maintained as current guides. From a full clone, reconstruct the bundle in a **new directory outside the repository**:
-
-```sh
-parent=$(mktemp -d)
-bash verification/materialize-v4.sh "$parent/v4"
-```
-
-The [materializer](materialize-v4.sh) verifies the complete bundle against `SHA256SUMS` before publishing it. Open `ScarlettFactory.md` and `Verification.md` in the output. These describe the `42db5275` baseline, not current coverage. The A2A operations in that snapshot were subsequently removed.

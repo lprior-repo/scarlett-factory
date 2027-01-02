@@ -18,6 +18,8 @@ fn graph(items: &str) -> Graph {
     });
     fan.groups = vec![Group::first(vec![EdgeId::new(0)])];
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![fan, Node::new("leaf")],
         edges: vec![Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1))],
         scopes: vec![Default::default()],
@@ -159,6 +161,8 @@ fn empty_fan_parallel_branch_does_not_block_shared_all_join() {
     let mut fan_end = Node::new("fan-end");
     fan_end.groups = vec![Group::first(vec![EdgeId::new(2)])];
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![fan, unaffected, downstream, fan_end, Node::new("finish")],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(3)),
@@ -264,10 +268,97 @@ fn empty_fan_parallel_branch_does_not_block_shared_all_join() {
         .records
         .iter()
         .any(|record| matches!(record, Record::Error(_))));
-    assert!(!out
-        .commands
-        .iter()
-        .any(|command| matches!(command, Command::Admit { .. })));
+    assert_eq!(
+        out.commands
+            .iter()
+            .filter(|command| matches!(command, Command::Admit { .. }))
+            .count(),
+        1
+    );
+    assert!(!state.finished());
+    let (state, out) = apply(
+        state,
+        Event::Admitted {
+            firing: Some(FiringId::new(2)),
+            attempt: 1,
+            decision: Admission::Admit,
+        },
+        Out::default(),
+    );
+    assert!(out.commands.iter().any(|command| matches!(command, Command::Start { node, .. } if *node == NodeId::new(2))));
+    let (state, _) = apply(
+        state,
+        Event::StepStarted {
+            firing: FiringId::new(2),
+            attempt: 1,
+        },
+        Out::default(),
+    );
+    let (state, _) = apply(
+        state,
+        Event::Finished {
+            firing: FiringId::new(2),
+            attempt: 1,
+            outcome: scarlett_flow::engine::Outcome::new(
+                scarlett_flow::engine::Status::Success,
+                json!(null),
+            ),
+        },
+        Out::default(),
+    );
+    let (state, _) = apply(
+        state,
+        Event::Routed {
+            firing: FiringId::new(2),
+            attempt: 1,
+            choices: vec![scarlett_flow::engine::Choice {
+                group: 0,
+                edge: Some(EdgeId::new(3)),
+                draw: None,
+                reason: None,
+                blocked: false,
+            }],
+        },
+        Out::default(),
+    );
+    let (state, _) = apply(
+        state,
+        Event::Admitted {
+            firing: Some(FiringId::new(3)),
+            attempt: 1,
+            decision: Admission::Admit,
+        },
+        Out::default(),
+    );
+    let (state, _) = apply(
+        state,
+        Event::StepStarted {
+            firing: FiringId::new(3),
+            attempt: 1,
+        },
+        Out::default(),
+    );
+    let (state, _) = apply(
+        state,
+        Event::Finished {
+            firing: FiringId::new(3),
+            attempt: 1,
+            outcome: scarlett_flow::engine::Outcome::new(
+                scarlett_flow::engine::Status::Success,
+                json!(null),
+            ),
+        },
+        Out::default(),
+    );
+    let (state, _) = apply(
+        state,
+        Event::Routed {
+            firing: FiringId::new(3),
+            attempt: 1,
+            choices: Vec::new(),
+        },
+        Out::default(),
+    );
     assert!(state.finished());
-    assert_eq!(state.status(), RunStatus::Failed);
+    assert_eq!(state.status(), RunStatus::Success);
 }

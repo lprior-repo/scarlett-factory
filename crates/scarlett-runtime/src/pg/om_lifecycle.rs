@@ -255,23 +255,7 @@ struct ReflectionPlan {
     token_count: i64,
 }
 
-pub(crate) fn is_js_whitespace(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{000B}' | '\u{000C}' | '\r' | ' ' | '\u{00A0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200A}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202F}'
-                | '\u{205F}'
-                | '\u{3000}'
-                | '\u{FEFF}'
-    )
-}
-
-fn js_trim_start(text: &str) -> &str {
-    text.trim_start_matches(is_js_whitespace)
-}
+pub(crate) use crate::memory::js::{is_js_space as is_js_whitespace, js_trim_start};
 
 fn plan_reflection_text(
     stored_observations: &str,

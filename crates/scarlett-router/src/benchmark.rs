@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{FLOOR, FREE_GLM, LUNA, OCTOBER};
-use ai_deals_core::domain::{LOCAL_MODEL, ModelId, Score as DomainScore};
+use ai_deals_core::domain::{BASELINE_MODEL, ModelId, Score as DomainScore};
 
 const AA: &str = "https://artificialanalysis.ai";
 
@@ -67,7 +67,7 @@ impl Benchmarks {
 
     pub fn local_score(&self) -> Result<f64> {
         let baseline = self
-            .measured(LOCAL_MODEL)
+            .measured(BASELINE_MODEL)
             .filter(|s| {
                 s.creator == "Alibaba" && s.name.starts_with("Qwen4 35B A3B ") && s.score > 0.0
             })
@@ -88,8 +88,6 @@ impl Benchmarks {
             "deepseek-v4.1-flash" => self.measured(model).filter(|s| {
                 s.creator.eq_ignore_ascii_case("DeepSeek") && s.name == "DeepSeek V4.1 Flash (Max)"
             }),
-            // The AA 35 newsletter cutoff does not apply to routing. The
-            // caller compares each verified worker with the local baseline.
             _ => self.measured(model),
         }
     }
@@ -238,7 +236,7 @@ pub fn wanted_targets<'a>(
                 DomainScore::try_from(s.score).ok()?,
             ))
         })
-        .filter(|(_, s)| *s > local)
+        .filter(|(_, s)| s.qualifies(local))
         .collect()
 }
 
@@ -320,7 +318,6 @@ pub async fn lookup(
         }
     }
     let missing = missing_keys(&cache, wanted);
-    // Owned keys keep this future spawnable.
     let results = stream::iter(missing.clone())
         .map(|key| async move {
             let page = get(http, &format!("{AA}/models/{key}")).await?;
@@ -493,6 +490,21 @@ mod tests {
             wanted_targets(&b, local, [opus]),
             vec![(ModelId::try_from(opus)?, DomainScore::try_from(44.2)?)],
             "a catalog model outside the pinned list is still a target"
+        );
+        for (id, score) in [("below-floor", 24.99), ("at-floor", 25.0)] {
+            b.scores.insert(slug(id), entry(score, "Max", id, "Test"));
+            assert!(wanted_targets(&b, local, [id]).is_empty());
+        }
+        b.scores.insert(
+            slug("above-floor"),
+            entry(25.01, "Max", "above-floor", "Test"),
+        );
+        assert_eq!(
+            wanted_targets(&b, local, ["above-floor"]),
+            vec![(
+                ModelId::try_from("above-floor")?,
+                DomainScore::try_from(25.01)?
+            )]
         );
         Ok(())
     }

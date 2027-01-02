@@ -11,6 +11,8 @@ fn route_graph(join: Join, groups: Vec<Group>) -> Graph {
     let mut target = node("target");
     target.join = join;
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![source, target],
         edges: Vec::new(),
         scopes: vec![Default::default()],
@@ -38,6 +40,8 @@ fn edge_to(id: u32, from: u32, to: u32) -> Edge {
 
 fn graph_with_nodes(nodes: Vec<Node>, edges: Vec<Edge>, finish: u32) -> Graph {
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes,
         edges,
         scopes: vec![Default::default()],

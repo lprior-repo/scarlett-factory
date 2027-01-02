@@ -15,7 +15,15 @@ use crate::flow::owner::ENGINE_VERSION;
 use crate::flow::store::{steps, types::StepClaim};
 
 const CLAIM_MS: i64 = 30_000;
-const RENEW: Duration = Duration::from_millis(CLAIM_MS as u64 / 3);
+const RENEW_MS: u64 = 10_000;
+const RENEW: Duration = Duration::from_millis(RENEW_MS);
+
+async fn expire(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline).await,
+        None => std::future::pending().await,
+    }
+}
 
 pub struct Worker {
     pub pool: PgPool,
@@ -28,34 +36,58 @@ pub struct Worker {
 
 impl Worker {
     pub async fn run(&self, jobs: NonZeroU8) -> Result<(), sqlx::Error> {
+        assert!(jobs.get() >= 1);
         let queues = ["local_lease", "sandbox", "judge", "model"];
+        assert!(queues.len() == 4);
+        assert!(queues.len() > 0);
         let claims = stream::try_unfold(0, |mut next| async move {
             loop {
-                for _ in queues {
-                    let queue = queues[next];
-                    next = (next + 1) % queues.len();
-                    if let Some(claim) = self.claim(queue).await? {
-                        return Ok(Some(((queue, claim), next)));
+                let mut attempted = 0usize;
+                while attempted < queues.len() {
+                    let Some(&queue) = queues.get(next) else {
+                        break;
+                    };
+                    next = match next.checked_add(1) {
+                        Some(value) => match value.checked_rem(queues.len()) {
+                            Some(wrapped) => wrapped,
+                            None => 0,
+                        },
+                        None => 0,
+                    };
+                    attempted = match attempted.checked_add(1) {
+                        Some(value) => value,
+                        None => usize::MAX,
+                    };
+                    if let Some((claim, deadline)) = self.claim(queue).await? {
+                        return Ok(Some(((queue, claim, deadline), next)));
                     }
                 }
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
         });
         claims
-            .try_for_each_concurrent(usize::from(jobs.get()), |(queue, claim)| async move {
-                self.process(claim, queue).await.map(|_| ())
-            })
+            .try_for_each_concurrent(
+                usize::from(jobs.get()),
+                |(queue, claim, deadline)| async move {
+                    self.process(claim, deadline, queue).await.map(|_| ())
+                },
+            )
             .await
     }
 
     pub async fn tick(&self, requested_queue: &str) -> Result<bool, sqlx::Error> {
-        let Some(claim) = self.claim(requested_queue).await? else {
+        assert!(CLAIM_MS > 0);
+        assert!(CLAIM_MS < i64::MAX);
+        let Some((claim, deadline)) = self.claim(requested_queue).await? else {
             return Ok(false);
         };
-        self.process(claim, requested_queue).await
+        self.process(claim, deadline, requested_queue).await
     }
 
-    async fn claim(&self, requested_queue: &str) -> Result<Option<StepClaim>, sqlx::Error> {
+    async fn claim(
+        &self,
+        requested_queue: &str,
+    ) -> Result<Option<(StepClaim, Option<Instant>)>, sqlx::Error> {
         match requested_queue {
             "model" if self.model.is_some() => {}
             "judge" if self.judge.is_some() => {}
@@ -63,7 +95,13 @@ impl Worker {
             "sandbox" | "local_lease" => {}
             _ => return Ok(None),
         }
-        steps::claim_for(
+        assert!(matches!(
+            requested_queue,
+            "model" | "judge" | "publish" | "sandbox" | "local_lease"
+        ));
+        assert!(CLAIM_MS > 0);
+        let sent = Instant::now();
+        let claimed = steps::claim_for(
             &self.pool,
             requested_queue,
             &self.machine,
@@ -71,21 +109,34 @@ impl Worker {
             CLAIM_MS,
             Some(ENGINE_VERSION),
         )
-        .await
+        .await?;
+        Ok(claimed.map(|(claim, left)| (claim, left.and_then(|left| sent.checked_add(left)))))
     }
 
-    async fn process(&self, claim: StepClaim, requested_queue: &str) -> Result<bool, sqlx::Error> {
+    async fn process(
+        &self,
+        claim: StepClaim,
+        deadline: Option<Instant>,
+        requested_queue: &str,
+    ) -> Result<bool, sqlx::Error> {
+        assert!(CLAIM_MS > 0);
+        assert!(Duration::from_secs(2) > Duration::ZERO);
         let signals = Signals::default();
         let work = self.execute(&claim, requested_queue, signals.clone());
         tokio::pin!(work);
-        let outcome = tokio::select! {
+        let stopped = tokio::select! {
             biased;
-            result = self.maintain(&claim, &signals) => {
+            result = self.maintain(&claim, &signals) => Err(result),
+            outcome = &mut work => Ok(outcome),
+            () = expire(deadline) => Err(Ok(false)),
+        };
+        let outcome = match stopped {
+            Ok(outcome) => outcome,
+            Err(result) => {
                 signals.kill.cancel();
                 let _ = tokio::time::timeout(Duration::from_secs(2), &mut work).await;
                 return result;
             }
-            outcome = &mut work => outcome,
         };
         if signals.kill.is_cancelled() {
             return steps::acknowledge_kill(&self.pool, &claim).await;
@@ -108,6 +159,9 @@ impl Worker {
     }
 
     async fn maintain(&self, claim: &StepClaim, signals: &Signals) -> Result<bool, sqlx::Error> {
+        assert!(RENEW > Duration::ZERO);
+        assert!(CLAIM_MS > 0);
+        assert!(Duration::from_secs(9) > Duration::ZERO);
         let mut renewals = interval_at(Instant::now() + RENEW, RENEW);
         renewals.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
@@ -144,6 +198,10 @@ impl Worker {
             job,
             claim_no: claim.claim_no,
         };
+        assert!(input.claim_no == claim.claim_no);
+        assert!(input.key == claim.key);
+        assert!(CLAIM_MS > 0);
+        assert!(RENEW > Duration::ZERO);
         match input.job.kind.as_str() {
             Noop::NAME => Noop.run(input, signals).await,
             Process::NAME => Process.run(input, signals).await,

@@ -116,6 +116,8 @@ fn sibling_scopes_are_valid() -> Result<(), Vec<scarlett_flow::Issue>> {
 #[test]
 fn reentering_a_scope_after_leaving_warns() -> Result<(), Vec<scarlett_flow::Issue>> {
     let mut graph = path_graph(&[ScopeId::new(1), ScopeId::new(0), ScopeId::new(1)]);
+    graph.nodes[0].fresh_workspace = true;
+    graph.nodes[2].fresh_workspace = true;
     graph.scopes.push(Scope {
         name: "child".to_owned(),
         parent: Some(ScopeId::new(0)),

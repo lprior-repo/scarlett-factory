@@ -16,6 +16,8 @@ fn checked() -> Result<CheckedGraph, String> {
     cleanup.config = Rc::new(json!({"cancelled": "${{ scope_cancelled }}"}));
     let ordinary = Node::new("ordinary");
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![worker, cleanup, ordinary],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),

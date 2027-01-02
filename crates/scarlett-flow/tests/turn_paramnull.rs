@@ -11,6 +11,8 @@ fn checked_graph() -> Result<CheckedGraph, String> {
         "reference": {"$secret": "redacted"}
     }));
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![node],
         edges: Vec::new(),
         scopes: vec![Scope::default()],

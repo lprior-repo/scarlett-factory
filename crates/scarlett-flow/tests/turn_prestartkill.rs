@@ -23,6 +23,8 @@ fn checked_graph(two_children: bool) -> Result<scarlett_flow::CheckedGraph, Stri
         edges.push(Edge::new(EdgeId::new(1), NodeId::new(0), NodeId::new(2)));
     }
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes,
         edges,
         scopes: vec![Scope::default()],

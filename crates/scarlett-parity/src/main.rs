@@ -1,0 +1,179 @@
+mod check;
+mod error;
+mod exclusions;
+mod extract;
+mod git;
+mod ledger;
+mod manifest;
+mod options;
+mod record;
+mod report;
+mod results;
+mod row;
+mod source;
+mod tests_index;
+mod text;
+
+use check::{Checkout, Violation};
+use error::{ParityError, Result, io_error};
+use exclusions::Exclusions;
+use extract::{SourceRoots, design, extract};
+use manifest::{MANIFEST_FILE, Manifest};
+use options::{Options, usage};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+const VIOLATION_LINES_PER_KIND: usize = 25;
+
+fn design_sha256(docs: &Path) -> Result<String> {
+    let path = docs.join(design::DESIGN_FILE);
+    let bytes = std::fs::read(&path).map_err(|error| io_error(&path, error))?;
+    Ok(Sha256::digest(&bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
+fn checkouts<'a>(roots: &SourceRoots<'_>, manifest: &'a Manifest) -> Result<Vec<Checkout<'a>>> {
+    let checkout = |name, path: &Path, pin| {
+        Ok(Checkout {
+            name,
+            head: git::head(path)?,
+            clean: git::is_clean(path)?,
+            pin,
+        })
+    };
+    Ok(vec![
+        checkout("fabro", roots.fabro, &manifest.fabro_pin)?,
+        checkout("mastra", roots.mastra, &manifest.mastra_pin)?,
+    ])
+}
+
+fn generate(options: &Options) -> Result<()> {
+    let roots = options.roots()?;
+    let (fabro_pin, mastra_pin) = match Manifest::load_optional(&options.docs)? {
+        Some(manifest) => (manifest.fabro_pin, manifest.mastra_pin),
+        None => (git::head(roots.fabro)?, git::head(roots.mastra)?),
+    };
+    let mut manifest = Manifest {
+        fabro_pin,
+        mastra_pin,
+        design_sha256: design_sha256(&options.docs)?,
+        ..Manifest::default()
+    };
+    if let Some(Violation { id, detail, .. }) =
+        check::check_checkouts(&checkouts(&roots, &manifest)?).first()
+    {
+        return Err(ParityError::Usage(format!("{id}: {detail}")));
+    }
+    let sources = extract(&roots)?;
+    let old = ledger::load(&options.docs)?;
+    let mut rows = ledger::merge(&sources.rows, old);
+    ledger::apply_exclusions(&mut rows, &Exclusions::load(&options.docs)?);
+    ledger::write(&options.docs, &rows)?;
+    for set in &sources.rows {
+        manifest.counts.insert(set.source, set.rows.len());
+    }
+    ledger::write_file(&options.docs.join(MANIFEST_FILE), &manifest.render())?;
+    println!("generated {} rows", rows.len());
+    Ok(())
+}
+
+fn run_check(options: &Options) -> Result<bool> {
+    let roots = options.roots()?;
+    if options.results.is_empty() {
+        return Err(usage(
+            "check needs at least one --results file from a recorded test run",
+        ));
+    }
+    let rows = ledger::load(&options.docs)?;
+    let manifest = Manifest::load(&options.docs)?;
+    let results = results::RunResults::load(&options.results)?;
+    let input = check::CheckInput {
+        rows: &rows,
+        manifest: &manifest,
+        live: &extract(&roots)?,
+        design_sha256: &design_sha256(&options.docs)?,
+        inventory: &tests_index::TestInventory::scan(&options.repo)?,
+        results: &results,
+        exclusions: &Exclusions::load(&options.docs)?,
+    };
+    let mut violations = check::check(&input);
+    violations.extend(design::problems(&options.docs)?);
+    violations.extend(check::check_checkouts(&checkouts(&roots, &manifest)?));
+    violations.extend(check::check_run(
+        &results,
+        &git::head(&options.repo)?,
+        git::is_clean(&options.repo)?,
+    ));
+    print_violations(&violations, rows.len());
+    print!("{}", report::categories(&rows, &violations));
+    Ok(violations.is_empty())
+}
+
+fn print_violations(violations: &[Violation], rows: usize) {
+    let mut kinds: std::collections::BTreeMap<&str, Vec<&Violation>> =
+        std::collections::BTreeMap::new();
+    for violation in violations {
+        kinds.entry(violation.kind).or_default().push(violation);
+    }
+    for (kind, group) in &kinds {
+        println!("{kind}: {}", group.len());
+        for violation in group.iter().take(VIOLATION_LINES_PER_KIND) {
+            println!("  {} {}", violation.id, violation.detail);
+        }
+    }
+    println!("{} violations across {rows} rows", violations.len());
+}
+
+fn import_design(options: &Options) -> Result<()> {
+    if options.rest.is_empty() {
+        return Err(usage("import-design needs at least one table file"));
+    }
+    let mut requirements = Vec::new();
+    for path in options.rest.iter().map(PathBuf::from) {
+        let text = std::fs::read_to_string(&path).map_err(|error| io_error(&path, error))?;
+        requirements.extend(design::parse_tables(&path, &text)?);
+    }
+    requirements.sort_by_key(|item| item.line);
+    ledger::write_file(
+        &options.docs.join(design::REQUIREMENTS_FILE),
+        &design::render(&requirements),
+    )?;
+    println!("imported {} design requirements", requirements.len());
+    Ok(())
+}
+
+fn run(args: &[String]) -> Result<bool> {
+    let options = options::parse(args)?;
+    match options.command.as_str() {
+        "generate" => generate(&options).map(|()| true),
+        "check" => run_check(&options),
+        "report" => {
+            print!("{}", report::render(&ledger::load(&options.docs)?));
+            Ok(true)
+        }
+        "import-design" => import_design(&options).map(|()| true),
+        "record" => {
+            let out = options
+                .out
+                .as_deref()
+                .ok_or_else(|| usage("record needs --out"))?;
+            record::record(&options.repo, out, &options.rest).map(|()| true)
+        }
+        other => Err(usage(&format!("unknown command '{other}'"))),
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match run(&args) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(1),
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::from(2)
+        }
+    }
+}

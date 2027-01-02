@@ -1,0 +1,1 @@
+fabro-api:POST /api/v1/completions | pending | completions | docs/public/api-reference/fabro-api.yaml:6033 | FB14 createCompletion | - | -

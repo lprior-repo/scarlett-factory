@@ -1161,13 +1161,8 @@ async fn semantic_binding_uses_catalog_identity_and_blocks_raw_access() -> Resul
         .await
         .map_err(|error| std::io::Error::other(error.message))?;
     assert_eq!(deleted, json!({"success":true}));
-    assert_eq!(
-        store
-            .delete_semantic_index(request)
-            .await
-            .map_err(|error| std::io::Error::other(error.message))?,
-        json!({"success":true})
-    );
+    let repeated = store.delete_semantic_index(request).await;
+    assert_eq!(repeated.err().map(|error| error.status), Some(404));
     let missing_memory = json!({
         "vector": STORE,
         "embedder": SELECTOR,
@@ -1181,9 +1176,12 @@ async fn semantic_binding_uses_catalog_identity_and_blocks_raw_access() -> Resul
         missing_delete.as_ref().err().map(|error| error.status),
         Some(404)
     );
+    let repeated = store.delete_semantic_index(missing_request).await;
+    assert_eq!(repeated.err().map(|error| error.status), Some(404));
+    // Only raw deletion treats an absent index as success.
     assert_eq!(
         store
-            .delete_semantic_index(missing_request)
+            .delete_index("not_created")
             .await
             .map_err(|error| std::io::Error::other(error.message))?,
         json!({"success":true})

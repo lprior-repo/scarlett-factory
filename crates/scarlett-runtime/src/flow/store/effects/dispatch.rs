@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use sqlx::{Postgres, Transaction};
 
 use super::super::{
@@ -5,74 +7,138 @@ use super::super::{
     types::{Lease, MAX_PAYLOAD, Save},
 };
 
+const MAX_BATCH: usize = super::MAX_BATCH;
+const MAX_STEPS: usize = super::MAX_ACTIVE;
+const MAX_BATCH_STEPS: usize = MAX_BATCH * MAX_STEPS;
+const MAX_QUEUE_LEN: usize = 256;
+const MAX_MACHINE_LEN: usize = 256;
+
 fn invalid(message: &str) -> sqlx::Error {
+    assert!(!message.is_empty());
+    assert!(message.len() <= 256);
     sqlx::Error::Protocol(message.to_owned().into())
 }
 
-pub(super) async fn apply(
+fn validate_step(step: &super::super::types::QueuedStep) -> Result<(), sqlx::Error> {
+    assert!(step.firing >= 0);
+    assert!(step.attempt >= 0);
+    assert!(step.queue.len() >= 1);
+    assert!(step.queue.len() <= MAX_QUEUE_LEN);
+    assert!(step.machine.len() <= MAX_MACHINE_LEN);
+    assert!(step.body.len() <= MAX_PAYLOAD);
+    Ok(())
+}
+
+fn local_set(local: &[(i64, i32)]) -> Result<BTreeSet<(i64, i32)>, sqlx::Error> {
+    if local.len() > MAX_STEPS {
+        return Err(invalid("local dispatch limit exceeded"));
+    }
+    let mut set = BTreeSet::new();
+    for &(firing, attempt) in local {
+        if firing < 0 || attempt < 0 {
+            return Err(invalid("invalid local dispatch key"));
+        }
+        if !set.insert((firing, attempt)) {
+            return Err(invalid("duplicate local dispatch key"));
+        }
+    }
+    assert!(set.len() <= local.len());
+    Ok(set)
+}
+
+struct Columns {
+    run_ids: Vec<uuid::Uuid>,
+    executions: Vec<i32>,
+    firings: Vec<i64>,
+    attempts: Vec<i32>,
+    shards: Vec<i16>,
+    queues: Vec<String>,
+    machines: Vec<String>,
+    repeats: Vec<String>,
+    bodies: Vec<Vec<u8>>,
+    states: Vec<String>,
+    local_leases: Vec<Option<i64>>,
+}
+
+fn push_step(
+    cols: &mut Columns,
+    lease: &Lease,
+    step: &super::super::types::QueuedStep,
+    is_local: bool,
+    packed: Vec<u8>,
+) {
+    assert!(cols.run_ids.len() == cols.executions.len());
+    assert!(cols.run_ids.len() == cols.firings.len());
+    assert!(cols.run_ids.len() == cols.attempts.len());
+    assert!(cols.run_ids.len() == cols.shards.len());
+    assert!(cols.run_ids.len() == cols.queues.len());
+    assert!(cols.run_ids.len() == cols.machines.len());
+    assert!(cols.run_ids.len() == cols.repeats.len());
+    assert!(cols.run_ids.len() == cols.bodies.len());
+    assert!(cols.run_ids.len() == cols.states.len());
+    assert!(cols.run_ids.len() == cols.local_leases.len());
+    cols.run_ids.push(lease.run_id);
+    cols.executions.push(lease.execution);
+    cols.firings.push(step.firing);
+    cols.attempts.push(step.attempt);
+    cols.shards.push(lease.shard);
+    cols.queues.push(step.queue.clone());
+    cols.machines.push(step.machine.clone());
+    cols.repeats.push(step.repeat.as_str().to_owned());
+    cols.bodies.push(packed);
+    cols.states.push(if is_local {
+        "running".to_owned()
+    } else {
+        "queued".to_owned()
+    });
+    cols.local_leases
+        .push(if is_local { Some(lease.lease_no) } else { None });
+    assert!(cols.run_ids.len() == cols.executions.len());
+    assert!(cols.run_ids.len() == cols.firings.len());
+    assert!(cols.run_ids.len() == cols.attempts.len());
+    assert!(cols.run_ids.len() == cols.shards.len());
+    assert!(cols.run_ids.len() == cols.queues.len());
+    assert!(cols.run_ids.len() == cols.machines.len());
+    assert!(cols.run_ids.len() == cols.repeats.len());
+    assert!(cols.run_ids.len() == cols.bodies.len());
+    assert!(cols.run_ids.len() == cols.states.len());
+    assert!(cols.run_ids.len() == cols.local_leases.len());
+}
+
+fn collect(cols: &mut Columns, lease: &Lease, save: &Save) -> Result<(), sqlx::Error> {
+    assert!(save.steps.len() <= MAX_STEPS);
+    let mut local = local_set(&save.local)?;
+    for step in &save.steps {
+        validate_step(step)?;
+        let is_local = local.remove(&(step.firing, step.attempt));
+        if step.queue == "wait" && is_local {
+            return Err(invalid("wait step cannot be local"));
+        }
+        let packed = codec::pack(&step.body)?;
+        push_step(cols, lease, step, is_local, packed);
+    }
+    if !local.is_empty() {
+        return Err(invalid("local dispatch key is not a step"));
+    }
+    Ok(())
+}
+
+async fn insert_columns(
     tx: &mut Transaction<'_, Postgres>,
-    batch: &[(&Lease, &Save)],
+    cols: &Columns,
 ) -> Result<(), sqlx::Error> {
-    if batch.len() > 512 {
-        return Err(invalid("effect batch too large"));
-    }
-
-    let mut run_ids = Vec::new();
-    let mut executions = Vec::new();
-    let mut firings = Vec::new();
-    let mut attempts = Vec::new();
-    let mut shards = Vec::new();
-    let mut queues = Vec::new();
-    let mut machines = Vec::new();
-    let mut repeats = Vec::new();
-    let mut bodies = Vec::new();
-    let mut states = Vec::new();
-    let mut local_leases = Vec::new();
-
-    for (lease, save) in batch {
-        let mut local = std::collections::HashSet::with_capacity(save.local.len());
-        for &(firing, attempt) in &save.local {
-            if !local.insert((firing, attempt)) {
-                return Err(invalid("duplicate local dispatch key"));
-            }
-        }
-        for step in &save.steps {
-            if step.firing < 0
-                || step.attempt < 0
-                || step.queue.is_empty()
-                || step.queue.len() > 256
-                || step.machine.len() > 256
-            {
-                return Err(invalid("invalid step"));
-            }
-            if step.body.len() > MAX_PAYLOAD {
-                return Err(invalid("step payload exceeds limit"));
-            }
-            let is_local = local.remove(&(step.firing, step.attempt));
-            if step.queue == "wait" && is_local {
-                return Err(invalid("wait step cannot be local"));
-            }
-            let packed = codec::pack(&step.body)?;
-            run_ids.push(lease.run_id);
-            executions.push(lease.execution);
-            firings.push(step.firing);
-            attempts.push(step.attempt);
-            shards.push(lease.shard);
-            queues.push(step.queue.as_str());
-            machines.push(step.machine.as_str());
-            repeats.push(step.repeat.as_str());
-            bodies.push(packed);
-            states.push(if is_local { "running" } else { "queued" });
-            local_leases.push(if is_local { Some(lease.lease_no) } else { None });
-        }
-        if !local.is_empty() {
-            return Err(invalid("local dispatch key is not a step"));
-        }
-    }
-
-    if run_ids.is_empty() {
-        return Ok(());
-    }
+    assert!(cols.run_ids.len() >= 1);
+    assert!(cols.run_ids.len() <= MAX_BATCH_STEPS);
+    assert!(cols.run_ids.len() == cols.executions.len());
+    assert!(cols.run_ids.len() == cols.firings.len());
+    assert!(cols.run_ids.len() == cols.attempts.len());
+    assert!(cols.run_ids.len() == cols.shards.len());
+    assert!(cols.run_ids.len() == cols.queues.len());
+    assert!(cols.run_ids.len() == cols.machines.len());
+    assert!(cols.run_ids.len() == cols.repeats.len());
+    assert!(cols.run_ids.len() == cols.bodies.len());
+    assert!(cols.run_ids.len() == cols.states.len());
+    assert!(cols.run_ids.len() == cols.local_leases.len());
     let result = sqlx::query(
         "WITH input AS (
              SELECT * FROM UNNEST($1::uuid[], $2::integer[], $3::bigint[], $4::integer[], $5::smallint[], $6::text[], $7::text[], $8::text[], $9::bytea[], $10::text[], $11::bigint[])
@@ -93,21 +159,54 @@ pub(super) async fn apply(
          SELECT i.run_id, i.execution, i.firing, i.attempt, i.shard, i.queue, i.machine, i.repeat, i.body, i.state, i.local_lease
          FROM input i JOIN allowed a ON a.run_id=i.run_id AND a.execution=i.execution",
     )
-    .bind(&run_ids)
-    .bind(&executions)
-    .bind(&firings)
-    .bind(&attempts)
-    .bind(&shards)
-    .bind(&queues)
-    .bind(&machines)
-    .bind(&repeats)
-    .bind(&bodies)
-    .bind(&states)
-    .bind(&local_leases)
+    .bind(&cols.run_ids)
+    .bind(&cols.executions)
+    .bind(&cols.firings)
+    .bind(&cols.attempts)
+    .bind(&cols.shards)
+    .bind(&cols.queues)
+    .bind(&cols.machines)
+    .bind(&cols.repeats)
+    .bind(&cols.bodies)
+    .bind(&cols.states)
+    .bind(&cols.local_leases)
     .execute(&mut **tx)
     .await?;
-    if result.rows_affected() != run_ids.len() as u64 {
+    let expected =
+        u64::try_from(cols.run_ids.len()).map_err(|_| invalid("step insert count overflow"))?;
+    assert!(expected >= 1);
+    let max_batch =
+        u64::try_from(MAX_BATCH_STEPS).map_err(|_| invalid("step insert count overflow"))?;
+    assert!(expected <= max_batch);
+    if result.rows_affected() != expected {
         return Err(invalid("step insert count mismatch"));
     }
     Ok(())
+}
+
+pub(super) async fn apply(
+    tx: &mut Transaction<'_, Postgres>,
+    batch: &[(&Lease, &Save)],
+) -> Result<(), sqlx::Error> {
+    assert!(batch.len() <= MAX_BATCH);
+    let mut cols = Columns {
+        run_ids: Vec::new(),
+        executions: Vec::new(),
+        firings: Vec::new(),
+        attempts: Vec::new(),
+        shards: Vec::new(),
+        queues: Vec::new(),
+        machines: Vec::new(),
+        repeats: Vec::new(),
+        bodies: Vec::new(),
+        states: Vec::new(),
+        local_leases: Vec::new(),
+    };
+    for (lease, save) in batch {
+        collect(&mut cols, lease, save)?;
+    }
+    if cols.run_ids.is_empty() {
+        return Ok(());
+    }
+    insert_columns(tx, &cols).await
 }

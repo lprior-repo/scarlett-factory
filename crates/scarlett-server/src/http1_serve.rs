@@ -1,6 +1,7 @@
 use std::convert::Infallible;
 use std::io;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -22,6 +23,8 @@ use crate::http1_front::{self, HEADERS_TIMEOUT, Verdict};
 const H2_PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\n";
 const H2_PREFACE_RESPONSE: &[u8] = b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n";
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
+const MAX_CONCURRENT_CONNECTIONS: usize = 256;
+const SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub(crate) async fn serve<S>(
     listener: TcpListener,
@@ -33,6 +36,7 @@ where
     S::Future: Send + 'static,
 {
     let (drain, _) = tokio::sync::watch::channel(());
+    let connections = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_CONNECTIONS));
     tokio::pin!(shutdown);
     loop {
         tokio::select! {
@@ -43,8 +47,10 @@ where
                     }
                     let mut watcher = drain.subscribe();
                     let service = service.clone();
-                    tokio::spawn(async move {
-                        let mut stream = stream;
+                    if let Ok(permit) = connections.clone().try_acquire_owned() {
+                        tokio::spawn(async move {
+                            let _permit = permit;
+                            let mut stream = stream;
                         // Without a complete request there is nothing to finish on shutdown.
                         let head = tokio::select! {
                             head = first_request_head(&mut stream) => head,
@@ -65,7 +71,8 @@ where
                                 drop(connection.await);
                             }
                         }
-                    });
+                        });
+                    }
                 }
                 Err(error) => {
                     eprintln!("Could not accept HTTP connection: {error}");
@@ -76,7 +83,7 @@ where
         }
     }
     drain.send_replace(());
-    drain.closed().await;
+    let _ = tokio::time::timeout(SHUTDOWN_DRAIN_TIMEOUT, drain.closed()).await;
     Ok(())
 }
 

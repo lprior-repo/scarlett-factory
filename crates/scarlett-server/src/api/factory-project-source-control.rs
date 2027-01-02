@@ -138,7 +138,7 @@ fn project_repository_response(
 }
 
 fn internal(context: &str, error: &sqlx::Error, headers: &HeaderMap) -> Response {
-    eprintln!("Native {context} failed: {error}");
+    tracing::error!("Native {context} failed: {error}");
     native_json(
         StatusCode::INTERNAL_SERVER_ERROR,
         json!({"error": "Internal server error"}),
@@ -442,7 +442,7 @@ pub(super) async fn link_repository(
         })
         .await;
         if let Err(e) = added {
-            eprintln!("[factory] Failed to add a linked repository to issue intake: {e}");
+            tracing::error!("[factory] Failed to add a linked repository to issue intake: {e}");
         }
     }
     let payload = repository_payload(&storage.pool, found.integration_id, &link).await;
@@ -523,7 +523,7 @@ async fn resolve_repository(
             let Some(repo) = github_repository(storage, connection, external_id, slug)
                 .await
                 .map_err(|error| {
-                    eprintln!("Native GitHub repository lookup failed: {error}");
+                    tracing::error!("Native GitHub repository lookup failed: {error}");
                     "Internal Server Error"
                 })?
             else {
@@ -581,7 +581,7 @@ async fn resolve_repository(
     .await
     .map(Some)
     .map_err(|error| {
-        eprintln!("Native repository upsert failed: {error}");
+        tracing::error!("Native repository upsert failed: {error}");
         "Internal Server Error".to_owned()
     })
 }

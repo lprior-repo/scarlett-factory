@@ -1,5 +1,5 @@
-use scarlett_flow::{check, engine::*, graph::*, ids::FiringId};
-use serde_json::json;
+use scarlett_flow::{check, engine::*, engine::Record, graph::*, ids::FiringId};
+use serde_json::{Value, json};
 use std::rc::Rc;
 
 fn restart_graph() -> Graph {
@@ -7,9 +7,12 @@ fn restart_graph() -> Graph {
     first.join = Join::Any;
     let mut second = Node::new("second");
     second.join = Join::Any;
+    second.condition = Some("generation == 0".to_owned());
     let mut restart = Edge::new(EdgeId::new(2), NodeId::new(1), NodeId::new(0));
     restart.restart = true;
     let mut graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![Node::new("root"), first, second],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),
@@ -37,6 +40,273 @@ fn state() -> Result<State, String> {
 fn apply_event(state: State, event: Event) -> (State, Out) {
     apply(state, event, Out::default())
 }
+
+fn restart_quorum_graph() -> Graph {
+    let mut root = Node::new("root");
+    root.join = Join::Any;
+    let mut joiner = Node::new("joiner");
+    joiner.join = Join::Quorum(2);
+    let mut other = Node::new("other");
+    other.join = Join::Any;
+    let mut other_edge = Edge::new(EdgeId::new(2), NodeId::new(2), NodeId::new(1));
+    other_edge.when = Some("generation == 0".to_owned());
+    let mut restart = Edge::new(EdgeId::new(3), NodeId::new(2), NodeId::new(1));
+    restart.restart = true;
+    let mut graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
+        nodes: vec![root, joiner, other],
+        edges: vec![
+            Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),
+            Edge::new(EdgeId::new(1), NodeId::new(0), NodeId::new(2)),
+            other_edge,
+            restart,
+        ],
+        scopes: vec![Scope::default()],
+        entries: vec![NodeId::new(0)],
+        finish: None,
+    };
+    graph.nodes[0].groups = vec![
+        Group::first(vec![EdgeId::new(0)]),
+        Group::first(vec![EdgeId::new(1)]),
+    ];
+    graph.nodes[2].groups = vec![Group::first(vec![EdgeId::new(2), EdgeId::new(3)])];
+    graph
+}
+
+fn quorum_state() -> Result<State, String> {
+    check(restart_quorum_graph())
+        .map(start)
+        .map_err(|issues| format!("checker rejected restart quorum graph: {issues:?}"))
+}
+
+fn quorum_admit(state: State, firing: Option<FiringId>, attempt: u32) -> (State, Out) {
+    apply_event(
+        state,
+        Event::Admitted {
+            firing,
+            attempt,
+            decision: Admission::Admit,
+        },
+    )
+}
+
+fn quorum_finish(state: State, firing: FiringId, attempt: u32, outcome: Value) -> (State, Out) {
+    apply_event(
+        state,
+        Event::Finished {
+            firing,
+            attempt,
+            outcome: Outcome::new(Status::Success, outcome),
+        },
+    )
+}
+
+fn quorum_route(state: State, firing: FiringId, attempt: u32, choices: Vec<Choice>) -> (State, Out) {
+    apply_event(
+        state,
+        Event::Routed {
+            firing,
+            attempt,
+            choices,
+        },
+    )
+}
+
+fn choice(group: u32, edge: EdgeId) -> Choice {
+    Choice {
+        group,
+        edge: Some(edge),
+        draw: None,
+        reason: None,
+        blocked: false,
+    }
+}
+
+fn start_command<'a>(out: &'a Out) -> Option<&'a Command> {
+    out.commands.iter().find(|command| matches!(command, Command::Start { .. }))
+}
+
+#[test]
+fn restart_after_join_quorum_miss_fires() -> Result<(), String> {
+    let state = quorum_state()?;
+    let (state, out) = apply_event(
+        state,
+        Event::Started {
+            context: Rc::new(json!({})),
+            entry: Some(NodeId::new(0)),
+            execution: 0,
+            max_executions: 2,
+        },
+    );
+    assert_eq!(out.commands, vec![Command::Admit { firing: None, attempt: 0 }]);
+
+    let (state, out) = quorum_admit(state, None, 0);
+    assert!(out.records.iter().any(|record| matches!(
+        record,
+        Record::Emitted { to, token } if *to == NodeId::new(0) && token.from == FiringId::new(0) && token.generation == 0
+    )));
+
+    let (state, out) = quorum_admit(state, Some(FiringId::new(1)), 1);
+    assert!(matches!(
+        start_command(&out),
+        Some(Command::Start { firing: id, node, generation, .. })
+            if *id == FiringId::new(1) && *node == NodeId::new(0) && *generation == 0
+    ));
+    let (state, _) = apply_event(state, Event::StepStarted { firing: FiringId::new(1), attempt: 1 });
+    let (state, out) = quorum_finish(state, FiringId::new(1), 1, json!({"root": true}));
+    assert!(out.commands.iter().any(|command| matches!(command, Command::Resolve { firing: id, .. } if *id == FiringId::new(1))));
+
+    let (state, out) = quorum_route(state, FiringId::new(1), 1, vec![choice(0, EdgeId::new(0)), choice(1, EdgeId::new(1))]);
+    assert!(out.records.iter().any(|record| matches!(
+        record,
+        Record::Emitted { to, token } if *to == NodeId::new(1) && token.generation == 0 && token.edge == EdgeId::new(0)
+    )));
+    assert!(out.records.iter().any(|record| matches!(
+        record,
+        Record::Emitted { to, token } if *to == NodeId::new(2) && token.generation == 0 && token.edge == EdgeId::new(1)
+    )));
+    assert!(!out.commands.iter().any(|command| matches!(
+        command,
+        Command::Admit { firing: Some(id), .. } if *id == FiringId::new(1)
+    )));
+
+    let (state, out) = quorum_admit(state, Some(FiringId::new(2)), 1);
+    assert!(matches!(
+        start_command(&out),
+        Some(Command::Start { firing: id, node, generation, .. })
+            if *id == FiringId::new(2) && *node == NodeId::new(2) && *generation == 0
+    ));
+    let (state, _) = apply_event(state, Event::StepStarted { firing: FiringId::new(2), attempt: 1 });
+    let (state, out) = quorum_finish(state, FiringId::new(2), 1, json!({"other": true}));
+    assert!(out.commands.iter().any(|command| matches!(command, Command::Resolve { firing: id, .. } if *id == FiringId::new(2))));
+
+    let (_, out) = quorum_route(state, FiringId::new(2), 1, vec![choice(0, EdgeId::new(3))]);
+    assert!(out.commands.iter().any(|command| matches!(
+        command,
+        Command::Finish { restart: Some(node), .. } if *node == NodeId::new(1)
+    )));
+    assert!(!out.commands.iter().any(|command| matches!(
+        command,
+        Command::Admit { firing: Some(id), .. } if *id == FiringId::new(3)
+    )));
+
+    let state = quorum_state()?;
+    let (state, out) = apply_event(
+        state,
+        Event::Started {
+            context: Rc::new(json!({})),
+            entry: Some(NodeId::new(1)),
+            execution: 1,
+            max_executions: 2,
+        },
+    );
+    assert_eq!(out.commands, vec![Command::Admit { firing: None, attempt: 0 }]);
+    let (state, out) = quorum_admit(state, None, 0);
+    assert!(out.records.iter().any(|record| matches!(
+        record,
+        Record::Emitted { to, token } if *to == NodeId::new(1) && token.from == FiringId::new(0) && token.generation == 0
+    )));
+    assert!(out.commands.iter().any(|command| matches!(
+        command,
+        Command::Admit { firing: Some(_), attempt: 1 }
+    )));
+    let (_, out) = quorum_admit(state, Some(FiringId::new(1)), 1);
+    assert!(matches!(
+        start_command(&out),
+        Some(Command::Start { firing: id, node, generation, inputs, .. })
+            if *id == FiringId::new(1) && *node == NodeId::new(1) && *generation == 0
+                && inputs.len() == 1
+                && inputs[0].from == FiringId::new(0)
+                && inputs[0].generation == 0
+    ), "restart target must start with generation 0 and a single forced input, got {:?}", out.commands);
+    Ok(())
+}
+
+#[test]
+fn restart_reentry_resets_generation_to_zero() -> Result<(), String> {
+    let state = quorum_state()?;
+    let (state, out) = apply_event(
+        state,
+        Event::Started {
+            context: Rc::new(json!({})),
+            entry: Some(NodeId::new(0)),
+            execution: 0,
+            max_executions: 2,
+        },
+    );
+    assert_eq!(out.commands, vec![Command::Admit { firing: None, attempt: 0 }]);
+    let (state, out) = quorum_admit(state, None, 0);
+    assert!(out.records.iter().any(|record| matches!(
+        record,
+        Record::Emitted { to, token } if *to == NodeId::new(0) && token.from == FiringId::new(0) && token.generation == 0
+    )));
+    let (state, out) = quorum_admit(state, Some(FiringId::new(1)), 1);
+    assert!(matches!(
+        start_command(&out),
+        Some(Command::Start { firing: id, node, generation, .. })
+            if *id == FiringId::new(1) && *node == NodeId::new(0) && *generation == 0
+    ));
+    let (state, _) = apply_event(state, Event::StepStarted { firing: FiringId::new(1), attempt: 1 });
+    let (state, out) = quorum_finish(state, FiringId::new(1), 1, json!({"root": true}));
+    assert!(out.commands.iter().any(|command| matches!(command, Command::Resolve { firing: id, .. } if *id == FiringId::new(1))));
+    let (state, out) = quorum_route(state, FiringId::new(1), 1, vec![choice(0, EdgeId::new(0)), choice(1, EdgeId::new(1))]);
+    assert!(out.records.iter().any(|record| matches!(
+        record,
+        Record::Emitted { to, token } if *to == NodeId::new(1) && token.generation == 0
+    )));
+    let (state, out) = quorum_admit(state, Some(FiringId::new(2)), 1);
+    assert!(matches!(
+        start_command(&out),
+        Some(Command::Start { firing: id, node, generation, .. })
+            if *id == FiringId::new(2) && *node == NodeId::new(2) && *generation == 0
+    ));
+    let (state, _) = apply_event(state, Event::StepStarted { firing: FiringId::new(2), attempt: 1 });
+    let (state, out) = quorum_finish(state, FiringId::new(2), 1, json!({"other": true}));
+    assert!(out.commands.iter().any(|command| matches!(command, Command::Resolve { firing: id, .. } if *id == FiringId::new(2))));
+    let (state, out) = quorum_route(state, FiringId::new(2), 1, vec![choice(0, EdgeId::new(2))]);
+    assert!(out.commands.iter().any(|command| matches!(
+        command,
+        Command::Admit { firing: Some(id), attempt: 1 } if *id == FiringId::new(3)
+    )));
+    let (state, out) = quorum_admit(state, Some(FiringId::new(3)), 1);
+    assert!(matches!(
+        start_command(&out),
+        Some(Command::Start { firing: id, node, generation, inputs, .. })
+            if *id == FiringId::new(3) && *node == NodeId::new(1) && *generation == 0 && inputs.len() == 2
+    ));
+    let (state, _) = apply_event(state, Event::StepStarted { firing: FiringId::new(3), attempt: 1 });
+    let (state, out) = quorum_finish(state, FiringId::new(3), 1, json!({"joiner": true}));
+    assert!(out.commands.iter().any(|command| matches!(command, Command::Resolve { firing: id, .. } if *id == FiringId::new(3))));
+    let (_, out) = quorum_admit(state, Some(FiringId::new(3)), 1);
+    let _ = out;
+    let state = quorum_state()?;
+    let (state, out) = apply_event(
+        state,
+        Event::Started {
+            context: Rc::new(json!({})),
+            entry: Some(NodeId::new(1)),
+            execution: 1,
+            max_executions: 2,
+        },
+    );
+    assert_eq!(out.commands, vec![Command::Admit { firing: None, attempt: 0 }]);
+    let (state, out) = quorum_admit(state, None, 0);
+    assert!(out.records.iter().any(|record| matches!(
+        record,
+        Record::Emitted { to, token } if *to == NodeId::new(1) && token.from == FiringId::new(0) && token.generation == 0
+    )));
+    let (_, out) = quorum_admit(state, Some(FiringId::new(1)), 1);
+    assert!(matches!(
+        start_command(&out),
+        Some(Command::Start { firing: id, node, generation, inputs, .. })
+            if *id == FiringId::new(1) && *node == NodeId::new(1) && *generation == 0
+                && inputs.len() == 1
+                && inputs[0].generation == 0
+    ), "re-entry generation must reset to 0, got {:?}", out.commands);
+    Ok(())
+}
+
 
 fn restart_cancel_scenario() -> Result<State, String> {
     let state = state()?;

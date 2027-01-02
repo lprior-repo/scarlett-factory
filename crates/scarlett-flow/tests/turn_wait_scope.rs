@@ -18,6 +18,8 @@ fn graph() -> Graph {
     let mut other = Node::new("other");
     other.scope = ScopeId::new(2);
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![retry, other],
         edges: Vec::new(),
         scopes: vec![

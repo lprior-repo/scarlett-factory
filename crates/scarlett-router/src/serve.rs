@@ -14,6 +14,10 @@ mod telemetry;
 use crate::benchmark::Benchmarks;
 use crate::heartbeat::{self, SpeedCache, now};
 use crate::plan::{self, Tuning};
+use crate::{
+    elog,
+    scrub::{self, Redactor},
+};
 use ai_deals_core::{
     book::Heartbeat,
     core::{Attempt, Cause, Core, Dispatch, Effect, Input, Lane, MAX_TRIED, Refusal, Usage},
@@ -48,20 +52,16 @@ use tokio_util::sync::CancellationToken;
 
 const MAX_STEPS: usize = MAX_TRIED + 4;
 pub(crate) const UPLOAD_BYTES: usize = 1024 * 1024 * 1024;
+const REDACTED: &str = "x-ai-deals-redacted";
 const RELAY_BUFFER: usize = 8;
 const REQUEST_LIMIT: Duration = Duration::from_secs(19 * 60);
 
-/// Runtime ceilings for the router.
 #[derive(Clone, Copy, Debug)]
 struct Limits {
-    /// Maximum concurrent cloud dispatches (production: `MAX_CLOUD`).
     pub cloud_cap: usize,
-    /// Cloud starts per second (production: 20).
     pub starts_per_second: f64,
     pub pacing_burst: u32,
-    /// Concurrent request-body uploads (production: 32).
     pub max_uploads: usize,
-    /// Bytes of upload body buffered across all requests (production: 1 GiB).
     pub upload_bytes: usize,
 }
 
@@ -113,6 +113,7 @@ impl Upstream for ReqwestUpstream {
             .0
             .post(outbound.url.as_ref())
             .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT_ENCODING, "identity")
             .body(match outbound.body {
                 plan::SegmentedBody::Single(data) => reqwest::Body::from(data),
                 split => reqwest::Body::wrap(split),
@@ -124,6 +125,10 @@ impl Upstream for ReqwestUpstream {
             request = request.header("anthropic-beta", beta);
         }
         let response = request.send().await.map_err(|e| plan::cause(&e))?;
+        let encoded = scrub::is_encoded(response.headers());
+        if encoded && response.status().is_success() {
+            return Err(Cause::Stream);
+        }
         let (truncated, request_id) = upstream_ids(response.headers());
         Ok(Reply {
             status: response.status(),
@@ -132,17 +137,18 @@ impl Upstream for ReqwestUpstream {
             seller: plan::seller(response.headers()),
             truncated,
             request_id,
-            stream: response
-                .bytes_stream()
-                .map(|chunk| chunk.map_err(|e| io::Error::other(UpstreamIoError(e))))
-                .boxed(),
+            stream: if encoded {
+                futures_util::stream::once(std::future::ready(Ok(unreadable()))).boxed()
+            } else {
+                response
+                    .bytes_stream()
+                    .map(|chunk| chunk.map_err(|e| io::Error::other(UpstreamIoError(e))))
+                    .boxed()
+            },
         })
     }
 }
 
-/// Wraps a `reqwest::Error` behind an `io::Error` while keeping the original
-/// error reachable via [`std::error::Error::source`], so retry logic can
-/// classify failures instead of matching on flattened strings.
 #[derive(Debug)]
 struct UpstreamIoError(reqwest::Error);
 
@@ -158,12 +164,20 @@ impl std::error::Error for UpstreamIoError {
     }
 }
 
+fn unreadable() -> Bytes {
+    plan::error_json(
+        "upstream_error",
+        "billion-token-router: the seller's error was compressed and could not be read",
+    )
+    .to_string()
+    .into()
+}
+
 struct Ledger {
     core: Core,
     feedback: cloud::Feedback,
     demand: Arc<Notify>,
     rearm: Arc<Notify>,
-    // The core deadline the tick loop sleeps toward.
     armed: Option<Millis>,
     inbox: HashMap<RequestId, mpsc::Sender<Effect>>,
     effects: Vec<Effect>,
@@ -187,6 +201,7 @@ struct Shell<U> {
     hub: Arc<Hub<U>>,
     tuning: Arc<Tuning>,
     uploads: ingress::Uploads,
+    redactor: Redactor,
 }
 
 impl<U> Hub<U> {
@@ -225,7 +240,6 @@ impl Ledger {
         if self.core.needs_permit() {
             self.demand.notify_one();
         }
-        // A permit is kept while the timer is busy, so an earlier deadline is never lost.
         if let Some(next) = self.core.alarm()
             && self.armed.is_none_or(|armed| next < armed)
         {
@@ -238,7 +252,7 @@ impl Ledger {
                     if let Some(tx) = self.inbox.get(&id)
                         && let Err(e) = tx.try_send(effect)
                     {
-                        eprintln!("model router: dropped effect for {}: {e}", id.get());
+                        elog!("model router: dropped effect for {}: {e}", id.get());
                     }
                 }
                 Effect::Overcharge {
@@ -246,7 +260,7 @@ impl Ledger {
                     seller,
                     charged,
                     limit,
-                } => eprintln!(
+                } => elog!(
                     "model router: OVERCHARGE {model} via {seller:?}: charged {} > limit {} micro-dollars; rotating model",
                     charged.get(),
                     limit.get()
@@ -307,13 +321,10 @@ fn attributed(attempt: &Attempt, seller: Option<SellerId>) -> Option<SellerId> {
     })
 }
 
-// A paid attempt whose outcome is unknown is never replayed.
 fn failure_outcome(step: Step, paid: bool, throttled: bool, seller: Option<SellerId>) -> Outcome {
-    // Only a failure can end an uncommitted exchange.
     let Step::Fail(failure) = step else {
         return Outcome::Failed(Cause::Stream, None, None, seller);
     };
-    // A local reply cut off before its verdict owes nothing.
     let bill = failure
         .bill
         .filter(|_| paid || failure.detail.is_some())
@@ -331,7 +342,6 @@ fn failure_outcome(step: Step, paid: bool, throttled: bool, seller: Option<Selle
     Outcome::Failed(failure.cause, detail, bill, seller)
 }
 
-// Bills what a scanned reply showed if the request is dropped before its verdict.
 struct Scanning<'a, U> {
     exchange: &'a mut Exchange,
     lease: Option<&'a Lease<U>>,
@@ -352,7 +362,6 @@ impl<U> Drop for Scanning<'_, U> {
     }
 }
 
-// Feed the reply until the exchange decides, keeping the chunk that settled it.
 async fn read_verdict(
     stream: &mut BoxStream<'static, io::Result<Bytes>>,
     exchange: &mut Exchange,
@@ -390,7 +399,6 @@ async fn attempt<U: Upstream>(
     } else {
         receipt.sent_to_local();
     }
-    // One deadline covers everything until the reply proves itself.
     let first = lease
         .deadline
         .min(Instant::now() + plan::first_wait(dispatch, tuning));
@@ -414,7 +422,6 @@ async fn attempt<U: Upstream>(
     if reply.status.is_client_error() {
         receipt.charged(Spend::new(0));
     }
-    // A 429 pauses the cloud as soon as its status lands, however slow its body.
     let mut throttled = cloud
         && reply.status == StatusCode::TOO_MANY_REQUESTS
         && hub.throttled(reply.status, reply.retry_after);
@@ -489,11 +496,12 @@ struct Relay<U> {
     exchange: Exchange,
     idle: Duration,
     cloud: bool,
+    scrub: scrub::Stream,
 }
 
 fn unresolved(id: RequestId, cloud: bool, usage: Option<&Usage>) {
     if cloud && usage.is_none_or(|u| u.charged.is_none()) {
-        eprintln!(
+        elog!(
             "model router: cloud commit {} without buyer_cost_micro",
             id.get()
         );
@@ -502,7 +510,6 @@ fn unresolved(id: RequestId, cloud: bool, usage: Option<&Usage>) {
 
 impl<U> Drop for Relay<U> {
     fn drop(&mut self) {
-        // The client left mid-relay: bill what the tail shows, if anything.
         if self.exchange.open() {
             let id = self.lease.id;
             let usage = self.exchange.finish();
@@ -525,43 +532,53 @@ impl<U: Upstream> Relay<U> {
     }
 
     async fn next(&mut self) -> Option<io::Result<Bytes>> {
-        if let Some(head) = self.head.take() {
-            return Some(Ok(head));
-        }
-        let tail = self.exchange.tail()?;
-        if tail.terminated() {
-            if tail.failed() {
-                self.lease
-                    .hub
-                    .diagnostics
-                    .stream_failed(self.lease.id, telemetry::Direction::Upstream);
+        loop {
+            if let Some(head) = self.head.take() {
+                let out = self.scrub.push(&head);
+                if !out.is_empty() {
+                    return Some(Ok(out));
+                }
+                continue;
             }
-            return None;
-        }
-        let until = self.lease.deadline.min(Instant::now() + self.idle);
-        match tokio::time::timeout_at(until, self.rest.next()).await {
-            Ok(Some(Ok(chunk))) => {
-                self.exchange.feed(Event::Chunk(&chunk));
-                Some(Ok(chunk))
-            }
-            Ok(None) => {
-                let tail = self.exchange.tail()?;
+            let tail = self.exchange.tail()?;
+            if tail.terminated() {
                 if tail.failed() {
                     self.lease
                         .hub
                         .diagnostics
                         .stream_failed(self.lease.id, telemetry::Direction::Upstream);
-                    None
-                } else if tail.completed() {
-                    None
-                } else {
-                    Some(Err(io::Error::new(
+                }
+                return None;
+            }
+            let until = self.lease.deadline.min(Instant::now() + self.idle);
+            match tokio::time::timeout_at(until, self.rest.next()).await {
+                Ok(Some(Ok(chunk))) => {
+                    self.exchange.feed(Event::Chunk(&chunk));
+                    let out = self.scrub.push(&chunk);
+                    if !out.is_empty() {
+                        return Some(Ok(out));
+                    }
+                }
+                Ok(None) => {
+                    let tail = self.exchange.tail()?;
+                    if tail.failed() {
+                        self.lease
+                            .hub
+                            .diagnostics
+                            .stream_failed(self.lease.id, telemetry::Direction::Upstream);
+                        return None;
+                    } else if tail.completed() {
+                        return None;
+                    }
+                    return Some(Err(io::Error::new(
                         io::ErrorKind::UnexpectedEof,
                         "missing stream terminator",
-                    )))
+                    )));
+                }
+                Ok(Some(Err(_))) | Err(_) => {
+                    return Some(Err(io::Error::other("upstream stream ended early")));
                 }
             }
-            Ok(Some(Err(_))) | Err(_) => Some(Err(io::Error::other("upstream stream ended early"))),
         }
     }
 
@@ -586,6 +603,10 @@ impl<U: Upstream> Relay<U> {
             };
             let chunk = match item {
                 None => {
+                    let tail = self.scrub.finish();
+                    if !tail.is_empty() {
+                        let _ = tx.send(Ok(tail)).await;
+                    }
                     self.finish();
                     return;
                 }
@@ -644,6 +665,10 @@ impl<U: Upstream> Relay<U> {
                     frames.push_back(Ok(chunk));
                 }
                 Some(None) => {
+                    let tail = self.scrub.finish();
+                    if !tail.is_empty() {
+                        frames.push_back(Ok(tail));
+                    }
                     self.finish();
                     return Body::new(FusedRelay(frames));
                 }
@@ -670,6 +695,10 @@ impl<U: Upstream> Relay<U> {
                     .hub
                     .diagnostics
                     .stream_failed(self.lease.id, telemetry::Direction::Upstream);
+            }
+            let tail = self.scrub.finish();
+            if !tail.is_empty() {
+                frames.push_back(Ok(tail));
             }
             self.finish();
             return Body::new(FusedRelay(frames));
@@ -700,12 +729,13 @@ impl http_body::Body for FusedRelay {
     }
 }
 
-fn respond<U: Upstream>(
+async fn respond<U: Upstream>(
     lease: Lease<U>,
     dispatch: &Dispatch,
     mut up: Committed,
     tuning: &Tuning,
     receipt: &mut Receipt,
+    redactor: &Redactor,
 ) -> Response {
     let id = lease.id;
     let seller = attributed(&dispatch.attempt, up.seller);
@@ -717,6 +747,7 @@ fn respond<U: Upstream>(
         }
         l.step(lease.hub.at(), Input::Committed { id, seller });
     });
+    let mut redacted = false;
     let body = if up.exchange.tail().is_some() {
         Relay {
             lease,
@@ -725,6 +756,7 @@ fn respond<U: Upstream>(
             exchange: up.exchange,
             idle: tuning.idle,
             cloud,
+            scrub: scrub::Stream::new(redactor.clone()),
         }
         .body()
     } else {
@@ -734,23 +766,44 @@ fn respond<U: Upstream>(
             receipt.charged(charge);
         }
         lease.hub.apply(Input::Finished { id, usage });
-        Body::from(up.head)
+        match redactor.body(up.head.clone(), ()).await {
+            Ok((scrubbed, ())) => {
+                redacted = scrubbed.is_some();
+                Body::from(scrubbed.unwrap_or(up.head))
+            }
+            Err(_) => return unscrubbed(),
+        }
     };
     let mut response = (up.status, body).into_response();
     let headers = response.headers_mut();
-    if let Some(ct) = up.content_type {
+    if let Some(ct) = up.content_type.and_then(|v| redactor.header(v)) {
         headers.insert(header::CONTENT_TYPE, ct);
     }
-    if let Ok(v) = HeaderValue::from_str(&route) {
-        headers.insert("x-ai-deals-route", v);
+    if redacted {
+        mark_reply(headers);
     }
-    if let Some(truncated) = up.truncated {
-        headers.insert("x-si-truncated", truncated);
-    }
-    if let Some(request_id) = up.request_id {
-        headers.insert("x-request-id", request_id);
+    for (name, value) in [
+        ("x-ai-deals-route", HeaderValue::from_str(&route).ok()),
+        ("x-si-truncated", up.truncated),
+        ("x-request-id", up.request_id),
+    ] {
+        if let Some(value) = value.and_then(|v| redactor.header(v)) {
+            headers.insert(name, value);
+        }
     }
     response
+}
+
+fn mark_reply(headers: &mut HeaderMap) {
+    headers.insert(REDACTED, HeaderValue::from_static("response"));
+}
+
+fn unscrubbed() -> Response {
+    error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "redaction_failed",
+        "billion-token-router: body withheld, it could not be scanned for secrets",
+    )
 }
 
 fn error(status: StatusCode, kind: &str, message: &str) -> Response {
@@ -841,10 +894,23 @@ async fn chat<U: Upstream>(
         Err(drain::Admission::Draining) => return Drain::unavailable(),
         Err(drain::Admission::Full) => return refused(Refusal::Busy, Tokens::new(0)),
     };
-    let (raw, _bytes) = match ingress::admit(shell.uploads.clone(), upload_body).await {
+    if scrub::is_encoded(&headers) {
+        return error(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "unsupported_encoding",
+            "billion-token-router: send the request body without Content-Encoding",
+        );
+    }
+    let (raw, bytes) = match ingress::admit(shell.uploads.clone(), upload_body).await {
         Ok(upload) => upload,
         Err(e) => return ingress::failure(e),
     };
+    let redactor = shell.redactor.for_client(&headers);
+    let Ok((scrubbed, _bytes)) = redactor.body(raw.clone(), bytes).await else {
+        return unscrubbed();
+    };
+    let redacted = scrubbed.is_some();
+    let raw = scrubbed.unwrap_or(raw);
     let body = match Request::parse_shared(&raw) {
         Ok(b) => b,
         Err(e) => {
@@ -862,14 +928,24 @@ async fn chat<U: Upstream>(
         deadline,
     };
     let work = execute(shell, lease, pin, &headers, &body, raw.len(), receipt);
-    match tokio::time::timeout_at(deadline, work).await {
+    let mut response = match tokio::time::timeout_at(deadline, work).await {
         Ok(response) => response,
         Err(_) => error(
             StatusCode::GATEWAY_TIMEOUT,
             "timeout",
             "model router: request deadline reached",
         ),
+    };
+    if redacted {
+        let headers = response.headers_mut();
+        let sides = if headers.contains_key(REDACTED) {
+            "request, response"
+        } else {
+            "request"
+        };
+        headers.insert(REDACTED, HeaderValue::from_static(sides));
     }
+    response
 }
 
 async fn execute<U: Upstream>(
@@ -881,6 +957,7 @@ async fn execute<U: Upstream>(
     len: usize,
     receipt: &mut Receipt,
 ) -> Response {
+    let redactor = shell.redactor.for_client(headers);
     let id = lease.id;
     let (tx, mut rx) = mpsc::channel(1);
     let mut arrival = plan::arrival(id, headers, body, len);
@@ -909,12 +986,20 @@ async fn execute<U: Upstream>(
             if let Effect::Reject { refusal, .. } = effect {
                 if refusal == Refusal::Exhausted {
                     if let Some(detail) = last {
+                        let Ok((scrubbed, ())) = redactor.body(detail.body.clone(), ()).await
+                        else {
+                            return unscrubbed();
+                        };
+                        let redacted = scrubbed.is_some();
                         let mut response = (
                             detail.status,
                             [(header::CONTENT_TYPE, "application/json")],
-                            detail.body,
+                            scrubbed.unwrap_or(detail.body),
                         )
                             .into_response();
+                        if redacted {
+                            mark_reply(response.headers_mut());
+                        }
                         if detail.throttled {
                             shell.hub.retry_hint(&mut response);
                         }
@@ -937,7 +1022,7 @@ async fn execute<U: Upstream>(
                 l.flush();
             }),
             Outcome::Committed(up) => {
-                return respond(lease, &dispatch, up, &shell.tuning, receipt);
+                return respond(lease, &dispatch, up, &shell.tuning, receipt, &redactor).await;
             }
             Outcome::Uncertain(cause, bill) => {
                 shell.hub.failed_attempt(id, &dispatch.attempt, cause);
@@ -1030,13 +1115,14 @@ async fn poll_books<U: Upstream>(hub: &Hub<U>, mut scores: Scores, tuning: &Tuni
         };
         match result {
             Ok(beat) => hub.apply(Input::Books(beat)),
-            Err(e) => eprintln!("model router: books unavailable: {e:#}"),
+            Err(e) => {
+                elog!("model router: books unavailable: {e:#}");
+            }
         }
         hub.ready.cancel();
     }
 }
 
-// Sleeps until the core's next deadline, waking early when an earlier one appears.
 async fn tick<U: Upstream>(hub: &Hub<U>, tuning: &Tuning, rearm: &Notify) {
     loop {
         let wait = hub.with(|l| {
@@ -1104,7 +1190,6 @@ pub fn app<U: Upstream>(
     )
 }
 
-/// Same surface as [`app`], but scored from a live feed.
 pub(crate) fn live_app<U: Upstream>(
     scores: watch::Receiver<Arc<Benchmarks>>,
     http: reqwest::Client,
@@ -1163,7 +1248,7 @@ fn build_app<U: Upstream>(
         .route("/v1/models", get(models::<U>))
         .route("/status", get(cloud::status::<U>))
         .route("/status.json", get(cloud::status_json::<U>));
-    Ok((finish_app(router, hub, tuning), background, drain))
+    Ok((finish_app(router, hub, tuning)?, background, drain))
 }
 
 pub fn single_local_app<U: Upstream>(
@@ -1192,7 +1277,7 @@ pub fn single_local_app<U: Upstream>(
             "/v1/chat/completions",
             post(telemetry::chat::<U>).layer(Extension(Gpu::Rtx5090)),
         );
-    Ok((finish_app(router, hub, tuning), background, drain))
+    Ok((finish_app(router, hub, tuning)?, background, drain))
 }
 
 async fn local_models(Extension(model): Extension<Arc<str>>) -> Response {
@@ -1236,25 +1321,26 @@ fn finish_app<U: Upstream>(
     router: Router<Shell<U>>,
     hub: Arc<Hub<U>>,
     tuning: Arc<Tuning>,
-) -> Router {
+) -> anyhow::Result<Router> {
     let shell = Shell {
         uploads: ingress::uploads_with(&hub.limits),
+        redactor: Redactor::from_env(tuning.redaction)?,
         hub,
         tuning,
     };
-    router
+    Ok(router
         .route("/v1/session", delete(end_session::<U>))
         .route("/metrics", get(telemetry::metrics::<U>))
         .route("/logs", get(telemetry::logs::<U>))
         .layer(DefaultBodyLimit::max(ai_deals_core::wire::MAX_BODY))
-        .with_state(shell)
+        .with_state(shell))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use ai_deals_core::{
-        book::{Pick, Route},
+        book::{Heartbeat, Market, Pick, Route, Speeds},
         domain::{Floor, Gpu, Micro, ModelId, Score, SellerId},
     };
 
@@ -1293,6 +1379,496 @@ mod tests {
             () = poll_books(&hub, Scores::Live(rx), &tuning, false) => anyhow::bail!("poll stopped"),
             result = tokio::time::timeout(Duration::from_secs(2), scenario) => result?,
         }
+    }
+
+    async fn serve_mock(seller: Router) -> anyhow::Result<std::net::SocketAddr> {
+        let seller_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let seller_addr = seller_listener.local_addr()?;
+        tokio::spawn(async move {
+            let _ = axum::serve(seller_listener, seller).await;
+        });
+        let at = now();
+        let offer = serde_json::from_value(serde_json::json!({
+            "provider_id": "mockseller",
+            "healthy": true,
+            "available": true,
+            "pricing_mode": "per_token",
+            "direct_input_per_1m": 100_000,
+            "direct_output_per_1m": 500_000,
+            "effective_input_per_1m": 20_000,
+            "effective_output_per_1m": 10_000
+        }))?;
+        let market = Market::new(
+            ModelId::try_from("glm-5.4")?,
+            Score::try_from(50.0)?,
+            at,
+            &[offer],
+            &Speeds::new(),
+            at,
+        )?;
+        let beat = Heartbeat::new(at, Score::try_from(24.0)?, vec![market]);
+        let http = crate::net::client().no_proxy().build()?;
+        let (scores_tx, scores_rx) = watch::channel(Arc::new(Benchmarks::default()));
+        drop(scores_tx);
+        let (router, background, _drain) = build_app(
+            Scores::Live(scores_rx),
+            http.clone(),
+            ReqwestUpstream(http),
+            Tuning {
+                surplus: format!("http://{seller_addr}"),
+                no_local: true,
+                ..Tuning::default()
+            },
+            Some(beat),
+            Limits::default(),
+        )?;
+        tokio::spawn(background);
+        let router_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let router_addr = router_listener.local_addr()?;
+        tokio::spawn(async move {
+            let _ = axum::serve(router_listener, router).await;
+        });
+        Ok(router_addr)
+    }
+
+    #[tokio::test]
+    async fn secrets_are_scrubbed_in_both_directions_of_a_live_chat() -> anyhow::Result<()> {
+        const GHP: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        const ANT: &str = "QQQQQQQQQQQQQQQQQQQQ";
+        const KEY: &str = "sk-live-e2e-0123456789abcdef";
+        const OTHER: &str = "opaque-second-credential";
+
+        type Captured = Arc<Mutex<Option<(String, String)>>>;
+        let captured: Captured = Arc::new(Mutex::new(None));
+        async fn capture(
+            headers: HeaderMap,
+            Extension(sink): Extension<Captured>,
+            body: Bytes,
+        ) -> impl IntoResponse {
+            let auth = headers
+                .get(header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .to_owned();
+            let body = String::from_utf8_lossy(&body).into_owned();
+            *sink.lock() = Some((body, auth));
+            let chunk1 = Bytes::from(format!(
+                "data: {{\"choices\":[{{\"delta\":{{\"content\":\"leaked sk-ant-api03-{}",
+                &ANT[..10]
+            ));
+            let chunk2 = Bytes::from(format!(
+                "{} and {KEY} now \"}}}}]}}\n\n\
+                 data: {{\"choices\":[{{\"delta\":{{\"content\":\"ghp_AAAAAAAAAA\"}}}}]}}\n\n\
+                 data: {{\"choices\":[{{\"delta\":{{\"content\":\"AAAAAAAAAAAAAAAAAAAAAAAAAA\"}}}}]}}\n\n\
+                 data: {{\"choices\":[{{\"delta\":{{\"content\":\" bob@example.com\"}}}}]}}\n\n\
+                 data: {{\"choices\":[],\"usage\":{{\"prompt_tokens\":9,\"completion_tokens\":3,\"buyer_cost_micro\":17}}}}\n\n\
+                 data: [DONE]\n\n",
+                &ANT[10..]
+            ));
+            (
+                [(header::CONTENT_TYPE, "text/event-stream")],
+                axum::body::Body::from_stream(futures_util::stream::iter([
+                    Ok::<_, std::io::Error>(chunk1),
+                    Ok::<_, std::io::Error>(chunk2),
+                ])),
+            )
+        }
+        let surplus = Router::new()
+            .route("/{*path}", post(capture))
+            .layer(Extension(Arc::clone(&captured)));
+        let router_addr = serve_mock(surplus).await?;
+
+        let reply = reqwest::Client::new()
+            .post(format!("http://{router_addr}/v1/chat/completions"))
+            .header("Authorization", format!("Bearer {KEY}"))
+            .header("x-api-key", OTHER)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(
+                serde_json::json!({
+                    "model": "auto",
+                    "stream": true,
+                    "messages": [{"role": "user", "content": format!(
+                        "key ghp_{GHP} password=hunter2secret and {KEY} and sk-ant-api03-{ANT} and {OTHER} for bob@example.com"
+                    )}]
+                })
+                .to_string(),
+            )
+            .send()
+            .await?;
+        let status = reply.status().as_u16();
+        assert_eq!(reply.headers()["x-ai-deals-redacted"], "request");
+        let text = reply.text().await?;
+        assert_eq!(status, 200, "chat failed: {text}");
+        for secret in ["ghp_", "AAAAAAAA", "hunter2secret", KEY, "sk-ant-api03-"] {
+            assert!(
+                !text.contains(secret),
+                "{secret} survived into the reply: {text}"
+            );
+        }
+        assert!(text.contains("bob@example.com"), "{text}");
+        assert!(
+            text.contains("**redacted**"),
+            "reply was not redacted: {text}"
+        );
+
+        let (outbound, auth) = captured
+            .lock()
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("the seller was never called"))?;
+        assert_eq!(auth, format!("Bearer {KEY}"));
+        for secret in ["ghp_", "hunter2secret", KEY, "sk-ant-api03-", OTHER] {
+            assert!(
+                !outbound.contains(secret),
+                "{secret} survived into the forwarded body: {outbound}"
+            );
+        }
+        assert!(outbound.contains("bob@example.com"), "{outbound}");
+        assert!(
+            outbound.contains("**redacted**"),
+            "forwarded body was not redacted: {outbound}"
+        );
+        let parsed: serde_json::Value = serde_json::from_str(&outbound)?;
+        assert_eq!(parsed["stream"], serde_json::json!(true));
+
+        captured.lock().take();
+        let encoded = reqwest::Client::new()
+            .post(format!("http://{router_addr}/v1/chat/completions"))
+            .header("Authorization", format!("Bearer {KEY}"))
+            .header(header::CONTENT_ENCODING, "gzip")
+            .body("compressed")
+            .send()
+            .await?;
+        assert_eq!(encoded.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert!(captured.lock().is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn buffered_replies_are_scrubbed_and_stay_valid_json() -> anyhow::Result<()> {
+        const GHP: &str = "ghp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        const BEARER: &str = "e2e-buffered-8f2c6d41a9";
+        async fn completion() -> axum::response::Response {
+            (
+                StatusCode::OK,
+                [(header::CONTENT_TYPE, "application/json")],
+                axum::Json(serde_json::json!({
+                    "id": "chatcmpl-e2e-buffered",
+                    "object": "chat.completion",
+                    "model": "glm-5.4",
+                    "choices": [{
+                        "message": {
+                            "role": "assistant",
+                            "content": format!("leaked {GHP} plus {BEARER} and keep")
+                        },
+                        "finish_reason": "stop"
+                    }],
+                    "usage": {"prompt_tokens": 7, "completion_tokens": 11, "buyer_cost_micro": 2}
+                })),
+            )
+                .into_response()
+        }
+        let seller = Router::new().route("/{*path}", post(completion));
+        let router_addr = serve_mock(seller).await?;
+        let reply = reqwest::Client::new()
+            .post(format!("http://{router_addr}/v1/chat/completions"))
+            .header("Authorization", format!("Bearer {BEARER}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(
+                serde_json::json!({
+                    "model": "auto",
+                    "stream": false,
+                    "messages": [{"role": "user", "content": "hello keep"}]
+                })
+                .to_string(),
+            )
+            .send()
+            .await?;
+        assert_eq!(reply.status(), StatusCode::OK);
+        let text = reply.text().await?;
+        let parsed: serde_json::Value = serde_json::from_str(&text)?;
+        let content = parsed["choices"][0]["message"]["content"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("reply lost its content: {text}"))?;
+        assert!(content.contains("**redacted**"), "{content}");
+        assert!(content.contains("keep"), "{content}");
+        assert!(!content.contains("ghp_"), "{content}");
+        assert!(!content.contains(BEARER), "{content}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn upstream_error_bodies_are_scrubbed_when_the_router_gives_up() -> anyhow::Result<()> {
+        const GHP: &str = "ghp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        const BEARER: &str = "e2e-errorbody-5b7e21c4";
+        async fn failing() -> axum::response::Response {
+            (
+                StatusCode::BAD_GATEWAY,
+                [(header::CONTENT_TYPE, "application/json")],
+                axum::Json(serde_json::json!({
+                    "error": {
+                        "message": format!("upstream exploded carrying {GHP} and bearer {BEARER}"),
+                        "type": "server_error",
+                        "code": "upstream_exploded"
+                    }
+                })),
+            )
+                .into_response()
+        }
+        let seller = Router::new().route("/{*path}", post(failing));
+        let router_addr = serve_mock(seller).await?;
+        let reply = reqwest::Client::new()
+            .post(format!("http://{router_addr}/v1/chat/completions"))
+            .header("Authorization", format!("Bearer {BEARER}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(
+                serde_json::json!({
+                    "model": "auto",
+                    "stream": false,
+                    "messages": [{"role": "user", "content": "hello"}]
+                })
+                .to_string(),
+            )
+            .send()
+            .await?;
+        assert_eq!(reply.status(), StatusCode::BAD_GATEWAY);
+        let text = reply.text().await?;
+        assert!(text.contains("upstream exploded"), "{text}");
+        assert!(text.contains("**redacted**"), "{text}");
+        assert!(!text.contains("ghp_"), "{text}");
+        assert!(!text.contains(BEARER), "{text}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn response_headers_carry_no_client_secrets() -> anyhow::Result<()> {
+        const BEARER: &str = "e2e-header-7d41c9b2";
+        const PLAIN: &str = "req-plain-0003";
+        async fn reply(body: Bytes) -> axum::response::Response {
+            let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+            let prompt = parsed["messages"][0]["content"]
+                .as_str()
+                .unwrap_or_default();
+            let request_id = if prompt.contains("secret") {
+                BEARER
+            } else {
+                PLAIN
+            };
+            let mut response = (
+                StatusCode::OK,
+                [(header::CONTENT_TYPE, "application/json")],
+                axum::Json(serde_json::json!({
+                    "choices": [{"message": {"role": "assistant", "content": "keep"}}],
+                    "finish_reason": "stop",
+                    "usage": {"prompt_tokens": 3, "completion_tokens": 5, "buyer_cost_micro": 2}
+                })),
+            )
+                .into_response();
+            response
+                .headers_mut()
+                .insert("x-request-id", HeaderValue::from_static(request_id));
+            response
+        }
+        let seller = Router::new().route("/{*path}", post(reply));
+        let router_addr = serve_mock(seller).await?;
+        let client = reqwest::Client::new();
+        let ask = |prompt: &str| {
+            client
+                .post(format!("http://{router_addr}/v1/chat/completions"))
+                .header("Authorization", format!("Bearer {BEARER}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(
+                    serde_json::json!({
+                        "model": "auto",
+                        "stream": false,
+                        "messages": [{"role": "user", "content": prompt}]
+                    })
+                    .to_string(),
+                )
+                .send()
+        };
+        let leaked = ask("secret header case").await?;
+        assert_eq!(leaked.status(), StatusCode::OK);
+        assert!(
+            leaked.headers().get("x-request-id").is_none(),
+            "client secret echoed in response header"
+        );
+        let plain = ask("plain header case").await?;
+        assert_eq!(plain.status(), StatusCode::OK);
+        assert_eq!(
+            plain.headers().get("x-request-id"),
+            Some(&HeaderValue::from_static(PLAIN))
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn clean_requests_reach_the_seller_unchanged() -> anyhow::Result<()> {
+        const PROMPT: &str = "plain prompt with nothing hidden at all";
+        const BEARER: &str = "e2e-clean-9c4a72f1";
+        type Captured = Arc<Mutex<Option<String>>>;
+        let captured: Captured = Arc::new(Mutex::new(None));
+        async fn capture(
+            Extension(sink): Extension<Captured>,
+            body: Bytes,
+        ) -> axum::response::Response {
+            *sink.lock() = Some(String::from_utf8_lossy(&body).into_owned());
+            (
+                StatusCode::OK,
+                [(header::CONTENT_TYPE, "application/json")],
+                axum::Json(serde_json::json!({
+                    "choices": [{"message": {"role": "assistant", "content": "keep"}}],
+                    "finish_reason": "stop",
+                    "usage": {"prompt_tokens": 3, "completion_tokens": 5, "buyer_cost_micro": 2}
+                })),
+            )
+                .into_response()
+        }
+        let seller = Router::new()
+            .route("/{*path}", post(capture))
+            .layer(Extension(Arc::clone(&captured)));
+        let router_addr = serve_mock(seller).await?;
+        let reply = reqwest::Client::new()
+            .post(format!("http://{router_addr}/v1/chat/completions"))
+            .header("Authorization", format!("Bearer {BEARER}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(
+                serde_json::json!({
+                    "model": "auto",
+                    "stream": false,
+                    "messages": [{"role": "user", "content": PROMPT}]
+                })
+                .to_string(),
+            )
+            .send()
+            .await?;
+        assert_eq!(reply.status(), StatusCode::OK);
+        assert!(reply.headers().get("x-ai-deals-redacted").is_none());
+        let forwarded = captured
+            .lock()
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("seller saw no request"))?;
+        let parsed: serde_json::Value = serde_json::from_str(&forwarded)?;
+        assert_eq!(parsed["messages"][0]["content"], serde_json::json!(PROMPT));
+        assert_eq!(parsed["stream"], serde_json::json!(false));
+        assert!(!forwarded.contains("**redacted**"), "{forwarded}");
+        assert!(!forwarded.contains(BEARER), "{forwarded}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_encoded_upstream_reply_is_never_relayed() -> anyhow::Result<()> {
+        async fn reply(uri: axum::http::Uri, headers: HeaderMap) -> impl IntoResponse {
+            assert_eq!(headers[header::ACCEPT_ENCODING], "identity");
+            let status = if uri.path() == "/ok" {
+                StatusCode::OK
+            } else {
+                StatusCode::TOO_MANY_REQUESTS
+            };
+            (status, [(header::CONTENT_ENCODING, "gzip")], "opaque bytes")
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let server = Router::new().route("/{*path}", post(reply));
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, server).await;
+        });
+        let upstream = ReqwestUpstream(crate::net::client().no_proxy().build()?);
+        let send = |path: &str| {
+            upstream.send(plan::Outbound {
+                url: format!("http://{addr}/{path}").into(),
+                body: plan::SegmentedBody::Single(b"{}".to_vec()),
+                bearer: None,
+                anthropic_beta: None,
+            })
+        };
+        assert!(matches!(send("ok").await, Err(Cause::Stream)));
+        let mut limited = send("limited")
+            .await
+            .map_err(|cause| anyhow::anyhow!("{cause:?}"))?;
+        assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS);
+        let mut body = Vec::new();
+        while let Some(chunk) = limited.stream.next().await {
+            body.extend_from_slice(&chunk?);
+        }
+        let body: serde_json::Value = serde_json::from_slice(&body)?;
+        assert_eq!(body["error"]["type"], "upstream_error");
+        Ok(())
+    }
+
+    async fn ask(router: std::net::SocketAddr, prompt: &str) -> anyhow::Result<reqwest::Response> {
+        let body = serde_json::json!({
+            "model": "auto",
+            "stream": false,
+            "messages": [{"role": "user", "content": prompt}]
+        });
+        Ok(reqwest::Client::new()
+            .post(format!("http://{router}/v1/chat/completions"))
+            .header("Authorization", "Bearer e2e-ask-4f81c2d7")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(body.to_string())
+            .send()
+            .await?)
+    }
+
+    #[tokio::test]
+    async fn an_encoded_error_is_retried_like_a_plain_one_and_explained() -> anyhow::Result<()> {
+        async fn calls(encoding: &'static str) -> anyhow::Result<(usize, serde_json::Value)> {
+            let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let seen = Arc::clone(&count);
+            let failing = move || {
+                seen.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                std::future::ready((
+                    StatusCode::BAD_GATEWAY,
+                    [(header::CONTENT_ENCODING, encoding)],
+                    r#"{"error":"plain"}"#,
+                ))
+            };
+            let router = serve_mock(Router::new().route("/{*path}", post(failing))).await?;
+            let reply = ask(router, "hello").await?;
+            assert_eq!(reply.status(), StatusCode::BAD_GATEWAY);
+            assert_eq!(reply.headers()[header::CONTENT_TYPE], "application/json");
+            assert!(reply.headers().get("x-ai-deals-redacted").is_none());
+            let body = serde_json::from_slice(&reply.bytes().await?)?;
+            Ok((count.load(std::sync::atomic::Ordering::Relaxed), body))
+        }
+        let (plain, body) = calls("identity").await?;
+        assert_eq!(body["error"], "plain");
+        let (encoded, body) = calls("gzip").await?;
+        assert_eq!(body["error"]["type"], "upstream_error");
+        assert_eq!(encoded, plain);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_redacted_header_names_every_changed_side() -> anyhow::Result<()> {
+        const GHP: &str = "ghp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        async fn reply(body: Bytes) -> Response {
+            let prompt = String::from_utf8_lossy(&body);
+            let answer = if prompt.contains("leak") { GHP } else { "keep" };
+            let status = if prompt.contains("fail") {
+                StatusCode::BAD_GATEWAY
+            } else {
+                StatusCode::OK
+            };
+            let body = serde_json::json!({
+                "choices": [{"message": {"role": "assistant", "content": answer}}],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 5, "buyer_cost_micro": 2}
+            });
+            (status, axum::Json(body)).into_response()
+        }
+        let router = serve_mock(Router::new().route("/{*path}", post(reply))).await?;
+        for (prompt, expected) in [
+            ("hello".to_owned(), None),
+            (format!("hello {GHP}"), Some("request")),
+            ("leak".to_owned(), Some("response")),
+            (format!("leak {GHP}"), Some("request, response")),
+            (format!("leak fail {GHP}"), Some("request, response")),
+        ] {
+            let reply = ask(router, &prompt).await?;
+            let header = reply.headers().get("x-ai-deals-redacted").cloned();
+            assert_eq!(header, expected.map(HeaderValue::from_static), "{prompt}");
+        }
+        Ok(())
     }
 
     fn seller(name: &str) -> SellerId {
@@ -1407,7 +1983,6 @@ mod tests {
         let req = Request::parse(&raw)?;
         let upstream = ReqwestUpstream(crate::net::client().no_proxy().build()?);
 
-        // 1. Valid anthropic-beta is forwarded
         let mut with_beta = HeaderMap::new();
         with_beta.insert(
             header::AUTHORIZATION,
@@ -1423,7 +1998,6 @@ mod tests {
             .map_err(|cause| anyhow::anyhow!("upstream failed: {cause:?}"))?;
         assert_eq!(reply.status, StatusCode::OK);
 
-        // 2. Absent anthropic-beta is omitted
         let mut without_beta = HeaderMap::new();
         without_beta.insert(
             header::AUTHORIZATION,
@@ -1435,7 +2009,6 @@ mod tests {
             .map_err(|cause| anyhow::anyhow!("upstream failed: {cause:?}"))?;
         assert_eq!(reply.status, StatusCode::OK);
 
-        // 3. Invalid/oversized anthropic-beta is omitted
         let mut bad_beta = HeaderMap::new();
         bad_beta.insert(
             header::AUTHORIZATION,

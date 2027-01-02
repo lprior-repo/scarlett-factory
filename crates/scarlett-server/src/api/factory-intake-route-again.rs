@@ -66,7 +66,7 @@ pub(super) async fn handle(
             request.headers(),
         ),
         Err(error) => {
-            eprintln!("Native Route Again failed: {error}");
+            tracing::error!("Native Route Again failed: {error}");
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":"Internal Server Error"}),

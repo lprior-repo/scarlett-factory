@@ -24,6 +24,8 @@ fn checked() -> Result<CheckedGraph, String> {
     cleanup.condition = Some("scope_cancelled".to_owned());
     cleanup.config = Rc::new(json!({"scope_cancelled": "${{ scope_cancelled }}"}));
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![cancelled, failed, success, join, cleanup],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(3)),

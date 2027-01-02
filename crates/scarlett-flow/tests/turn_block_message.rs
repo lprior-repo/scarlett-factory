@@ -4,8 +4,11 @@ use std::rc::Rc;
 
 fn checked_graph() -> Result<scarlett_flow::CheckedGraph, String> {
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![
             Node {
+                budget_explicit: false,
                 groups: vec![Group::first(vec![EdgeId::new(0)])],
                 ..Node::new("parent")
             },

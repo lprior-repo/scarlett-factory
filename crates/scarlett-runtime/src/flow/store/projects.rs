@@ -5,6 +5,8 @@ use super::codec;
 use super::inbox::enqueue_locked;
 use super::types::Record;
 
+const MAX_PAGE: usize = 100;
+
 pub async fn status(
     pool: &PgPool,
     project: &str,
@@ -31,7 +33,50 @@ pub async fn records(
     if execution < 0 || after < -1 || limit <= 0 {
         return Err(sqlx::Error::Protocol("invalid record page".into()));
     }
-    let limit = limit.min(100);
+    assert!(execution >= 0);
+    assert!(after >= -1);
+    assert!(limit > 0);
+    let page = usize::try_from(limit)
+        .map_err(|_| sqlx::Error::Protocol("invalid record page".into()))?
+        .min(MAX_PAGE);
+    assert!(page >= 1);
+    assert!(page <= MAX_PAGE);
+    let frames = load_frames(pool, project, run, execution, after).await?;
+    assert!(frames.len() <= MAX_PAGE + 1);
+    let mut result = Vec::new();
+    for (first_seq, expected_count, body) in frames {
+        let decoded = codec::decode(&body)?;
+        if decoded.len() != expected_count {
+            return Err(sqlx::Error::Protocol("record count mismatch".into()));
+        }
+        for (offset, record) in decoded.into_iter().enumerate() {
+            let offset_seq = match i64::try_from(offset) {
+                Ok(v) => v,
+                Err(_) => panic!("offset exceeds i64 range"),
+            };
+            if first_seq.saturating_add(offset_seq) <= after {
+                continue;
+            }
+            result.push(record);
+            if result.len() >= page {
+                break;
+            }
+        }
+        if result.len() >= page {
+            break;
+        }
+    }
+    assert!(result.len() <= page);
+    Ok(result)
+}
+
+async fn load_frames(
+    pool: &PgPool,
+    project: &str,
+    run: Uuid,
+    execution: i32,
+    after: i64,
+) -> Result<Vec<(i64, usize, Vec<u8>)>, sqlx::Error> {
     let rows = sqlx::query(
         "SELECT r.first_seq, r.count, r.body
          FROM flow.record r
@@ -48,6 +93,7 @@ pub async fn records(
     .bind(after)
     .fetch_all(pool)
     .await?;
+    assert!(rows.len() <= MAX_PAGE + 1);
     let mut frames = Vec::with_capacity(rows.len());
     let mut next_seq = after.checked_add(1);
     for row in rows {
@@ -65,32 +111,16 @@ pub async fn records(
             return Err(sqlx::Error::Protocol("record gap or overlap".into()));
         }
         next_seq = Some(end_seq);
+        let expected_count = usize::try_from(count)
+            .map_err(|_| sqlx::Error::Protocol("invalid record range".into()))?;
         let body: Vec<u8> = row.try_get("body")?;
         if !frames.is_empty() && first_seq != expected {
             return Err(sqlx::Error::Protocol("record gap or overlap".into()));
         }
-        frames.push((first_seq, count, body));
+        frames.push((first_seq, expected_count, body));
     }
-    let mut result = Vec::new();
-    for (first_seq, count, body) in frames {
-        let decoded = codec::decode(&body)?;
-        if decoded.len() != count as usize {
-            return Err(sqlx::Error::Protocol("record count mismatch".into()));
-        }
-        for (offset, record) in decoded.into_iter().enumerate() {
-            if first_seq + offset as i64 <= after {
-                continue;
-            }
-            result.push(record);
-            if result.len() >= limit as usize {
-                break;
-            }
-        }
-        if result.len() >= limit as usize {
-            break;
-        }
-    }
-    Ok(result)
+    assert!(frames.len() <= MAX_PAGE + 1);
+    Ok(frames)
 }
 
 pub async fn send(
@@ -117,6 +147,8 @@ pub async fn send_external(
     {
         return Err(sqlx::Error::Protocol("invalid external dedupe key".into()));
     }
+    assert!(!key.is_empty());
+    assert!(key.len() <= super::inbox::MAX_DEDUPE_KEY);
     send_scoped(pool, project, run, &format!("external:{key}"), body).await
 }
 
@@ -127,6 +159,8 @@ async fn send_scoped(
     key: &str,
     body: &str,
 ) -> Result<bool, sqlx::Error> {
+    assert!(!key.is_empty());
+    assert!(key.len() <= super::inbox::MAX_DEDUPE_KEY);
     let mut tx = pool.begin().await?;
     let scoped = sqlx::query_scalar::<_, Uuid>(
         "SELECT run_id FROM flow.run

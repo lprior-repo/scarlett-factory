@@ -1,22 +1,16 @@
 use indexmap::IndexMap;
-
 pub fn is_whitespace(c: char) -> bool {
     crate::contracts::js_whitespace(c)
 }
-
 pub(crate) fn js_trim(text: &str) -> &str {
     text.trim_matches(is_whitespace)
 }
-
 const MAX_SAFE_INTEGER: f64 = crate::contracts::MAX_SAFE_INTEGER as f64;
-
 pub fn parse_expected_revision(raw: Option<&str>) -> Result<i64, String> {
     expected_revision_number(js_number(raw))
 }
-
 pub fn parse_json_expected_revision(raw: Option<&serde_json::Value>) -> Result<i64, String> {
     use serde_json::Value;
-
     match raw {
         Some(Value::Number(number)) => {
             expected_revision_number(number.as_f64().unwrap_or(f64::NAN))
@@ -27,14 +21,11 @@ pub fn parse_json_expected_revision(raw: Option<&serde_json::Value>) -> Result<i
         )),
     }
 }
-
 pub fn json_type(raw: Option<&serde_json::Value>) -> &'static str {
     raw.map_or("undefined", json_type_name)
 }
-
 pub fn json_type_name(value: &serde_json::Value) -> &'static str {
     use serde_json::Value;
-
     match value {
         Value::Null => "null",
         Value::Bool(_) => "boolean",
@@ -44,10 +35,8 @@ pub fn json_type_name(value: &serde_json::Value) -> &'static str {
         Value::Object(_) => "object",
     }
 }
-
 pub fn js_truthy(value: &serde_json::Value) -> bool {
     use serde_json::Value;
-
     match value {
         Value::Null => false,
         Value::Bool(value) => *value,
@@ -56,7 +45,6 @@ pub fn js_truthy(value: &serde_json::Value) -> bool {
         Value::Array(_) | Value::Object(_) => true,
     }
 }
-
 fn expected_revision_number(number: f64) -> Result<i64, String> {
     let issue = |message: &str| format!("expectedRevision: {message}");
     if number.is_nan() {
@@ -90,17 +78,14 @@ fn expected_revision_number(number: f64) -> Result<i64, String> {
     }
     Err(issues.join("; "))
 }
-
 pub fn js_number(raw: Option<&str>) -> f64 {
     crate::contracts::js_json::js_number(raw)
 }
-
 pub fn json_parse_error(source: &[u8]) -> Option<Vec<u16>> {
     let text = String::from_utf8_lossy(source);
     let units: Vec<u16> = text.encode_utf16().collect();
     crate::contracts::v8_json_diagnostic::json_parse_error_utf16(&units)
 }
-
 #[derive(Debug, Clone, PartialEq)]
 pub enum JsValue {
     Null,
@@ -110,7 +95,6 @@ pub enum JsValue {
     Array(Vec<JsValue>),
     Object(IndexMap<Vec<u16>, JsValue>),
 }
-
 impl JsValue {
     pub fn get(&self, key: &str) -> Option<&JsValue> {
         let Self::Object(fields) = self else {
@@ -119,7 +103,6 @@ impl JsValue {
         fields.get(key.encode_utf16().collect::<Vec<u16>>().as_slice())
     }
 }
-
 pub fn json_value(source: &[u8]) -> Result<JsValue, Vec<u16>> {
     if let Some(message) = json_parse_error(source) {
         return Err(message);
@@ -133,10 +116,14 @@ pub fn json_value(source: &[u8]) -> Result<JsValue, Vec<u16>> {
     let mut stack: Vec<Frame> = Vec::new();
     let mut at = skip_json_space(bytes, 0);
     'value: loop {
-        let mut value = match bytes[at] {
+        let byte = match bytes.get(at) {
+            Some(&b) => b,
+            None => return Err(unexpected_end_error()),
+        };
+        let mut value = match byte {
             b'[' => {
                 at = skip_json_space(bytes, at + 1);
-                if bytes[at] == b']' {
+                if bytes.get(at).copied() == Some(b']') {
                     at += 1;
                     JsValue::Array(Vec::new())
                 } else {
@@ -146,7 +133,7 @@ pub fn json_value(source: &[u8]) -> Result<JsValue, Vec<u16>> {
             }
             b'{' => {
                 at = skip_json_space(bytes, at + 1);
-                if bytes[at] == b'}' {
+                if bytes.get(at).copied() == Some(b'}') {
                     at += 1;
                     JsValue::Object(IndexMap::new())
                 } else {
@@ -177,7 +164,7 @@ pub fn json_value(source: &[u8]) -> Result<JsValue, Vec<u16>> {
                 }
             }
             at = skip_json_space(bytes, at);
-            if bytes[at] == b',' {
+            if bytes.get(at).copied() == Some(b',') {
                 at = skip_json_space(bytes, at + 1);
                 if let Some(Frame::Object(_, key)) = stack.last_mut() {
                     *key = json_string(&text, &mut at);
@@ -194,7 +181,9 @@ pub fn json_value(source: &[u8]) -> Result<JsValue, Vec<u16>> {
         }
     }
 }
-
+fn unexpected_end_error() -> Vec<u16> {
+    "Unexpected end of JSON input".encode_utf16().collect()
+}
 fn json_literal(literal: &str) -> JsValue {
     match literal {
         "null" => JsValue::Null,
@@ -207,18 +196,15 @@ fn json_literal(literal: &str) -> JsValue {
         ),
     }
 }
-
 fn skip_json_space(bytes: &[u8], mut at: usize) -> usize {
     while matches!(bytes.get(at), Some(b' ' | b'\t' | b'\n' | b'\r')) {
         at += 1;
     }
     at
 }
-
 fn skip_json_colon(bytes: &[u8], at: usize) -> usize {
     skip_json_space(bytes, skip_json_space(bytes, at) + 1)
 }
-
 fn json_string(text: &str, at: &mut usize) -> Vec<u16> {
     let bytes = text.as_bytes();
     let mut out: Vec<u16> = Vec::new();
@@ -253,31 +239,25 @@ fn json_string(text: &str, at: &mut usize) -> Vec<u16> {
         }
     }
 }
-
 fn json_hex4(digits: &[u8]) -> u16 {
     digits.iter().fold(0, |code, &digit| {
         (code << 4) | char::from(digit).to_digit(16).unwrap_or(0) as u16
     })
 }
-
 pub fn js_units(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
-
 pub fn json_stringify(value: &JsValue) -> String {
     let mut out = String::new();
     write_js_json(value, &mut out);
     out
 }
-
 pub fn json_string_literal(units: &[u16]) -> String {
     let mut out = String::new();
     write_js_string(units, &mut out);
     out
 }
-
 fn write_js_json(value: &JsValue, out: &mut String) {
-    // Visit each item once. Closing delimiters and keys live on the heap.
     enum Task<'a> {
         Visit(&'a JsValue),
         Key(&'a [u16]),
@@ -305,7 +285,6 @@ fn write_js_json(value: &JsValue, out: &mut String) {
             }
             JsValue::Number(_) => out.push_str("null"),
             JsValue::String(units) => write_js_string(units, out),
-
             JsValue::Array(items) => {
                 out.push('[');
                 stack.push(Task::Token(']'));
@@ -335,7 +314,6 @@ fn write_js_json(value: &JsValue, out: &mut String) {
         }
     }
 }
-
 fn ordered_fields(
     fields: &IndexMap<Vec<u16>, JsValue>,
 ) -> impl Iterator<Item = (&Vec<u16>, &JsValue)> {
@@ -350,11 +328,9 @@ fn ordered_fields(
         .chain(fields.keys().filter(|key| array_index(key).is_none()))
         .map(|key| (key, &fields[key]))
 }
-
 fn array_index(key: &[u16]) -> Option<u32> {
     crate::contracts::js_json::array_index_units(key)
 }
-
 fn write_js_string(units: &[u16], out: &mut String) {
     out.push('"');
     for unit in char::decode_utf16(units.iter().copied()) {
@@ -373,15 +349,12 @@ fn write_js_string(units: &[u16], out: &mut String) {
     }
     out.push('"');
 }
-
 pub fn js_number_string(value: f64) -> String {
     ryu_js::Buffer::new().format(value).to_owned()
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn query_issues_match_zod() {
         assert_eq!(
@@ -413,7 +386,6 @@ mod tests {
         assert!(parse_expected_revision(Some("inf")).is_err());
         assert!(parse_expected_revision(Some("NaN")).is_err());
     }
-
     #[test]
     fn json_parse_error_matches_v8_wording() {
         let cases: &[(&str, &str)] = &[
@@ -524,7 +496,6 @@ mod tests {
             );
         }
     }
-
     #[test]
     fn json_parse_error_accepts_valid_documents() {
         for source in [
@@ -540,7 +511,6 @@ mod tests {
             );
         }
     }
-
     #[test]
     fn json_value_builds_nested_documents_without_recursion() {
         let depth = 300;
@@ -555,7 +525,6 @@ mod tests {
         }
         assert_eq!(value, JsValue::Number(1.0));
     }
-
     #[test]
     fn json_value_keeps_escaped_surrogates_as_code_units() {
         let value = json_value(b"{\"a\":\"\\ud83d\\ude00\\ud800\\n\",\"b\":[1,{\"c\":null}]}")
@@ -564,7 +533,15 @@ mod tests {
         expected.extend([0xD800, 0x0A]);
         assert_eq!(value.get("a"), Some(&JsValue::String(expected)));
     }
-
+    #[test]
+    fn json_value_empty_input_returns_parse_error_not_ok_null() {
+        assert_eq!(
+            json_value(b"")
+                .err()
+                .map(|units| String::from_utf16_lossy(&units)),
+            Some("Unexpected end of JSON input".to_owned())
+        );
+    }
     #[test]
     fn json_value_reports_the_parse_error_v8_reports() {
         assert_eq!(
@@ -574,14 +551,12 @@ mod tests {
             Some("Unexpected end of JSON input".to_owned()),
         );
     }
-
     #[test]
     fn json_value_strips_a_leading_bom() {
         let value = json_value(b"\xEF\xBB\xBF{\"skills\":[],\"total\":0}").expect("BOM is dropped");
         assert_eq!(value.get("total"), Some(&JsValue::Number(0.0)));
         assert_eq!(value.get("skills"), Some(&JsValue::Array(Vec::new())));
     }
-
     #[test]
     fn write_js_json_follows_json_stringify() {
         let value = json_value(
@@ -595,7 +570,6 @@ mod tests {
             r#"{"1":"\ud800","2":1,"b":0,"a":null,"c":[null,true,"\u0007"]}"#
         );
     }
-
     #[test]
     fn js_number_string_matches_number_to_string() {
         assert_eq!(js_number_string(10.0), "10");
@@ -611,7 +585,6 @@ mod tests {
             "-258526298039682.12"
         );
     }
-
     #[test]
     fn json_stringify_matches_node() {
         let mut fields = IndexMap::new();

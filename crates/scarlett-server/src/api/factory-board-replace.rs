@@ -149,7 +149,7 @@ pub(super) async fn handle(
                 metadata: json!({}),
             };
             if let Err(error) = factory_audit_write::record(pool, event, headers).await {
-                eprintln!("Native board edit audit failed: {error}");
+                tracing::error!("Native board edit audit failed: {error}");
             }
         }
         Err(error) => return internal(&error, headers),

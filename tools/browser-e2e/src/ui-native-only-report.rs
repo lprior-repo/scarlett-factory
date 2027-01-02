@@ -75,7 +75,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     report.push_str("## Failed Routes\n\n");
 
     if results.is_empty() {
-        report.push_str("All routes succeeded.\n\n");
+        report.push_str(no_failed_routes_message(requests.is_empty()));
     } else {
         report.push_str("| # | Route | Pages | Count |\n");
         report.push_str("|---|-------|-------|-------|\n");
@@ -121,4 +121,30 @@ struct RouteGroup {
     path: String,
     pages: Vec<String>,
     count: u32,
+}
+
+fn no_failed_routes_message(no_requests: bool) -> &'static str {
+    if no_requests {
+        "No requests recorded; route success was not verified.\n\n"
+    } else {
+        "All routes succeeded.\n\n"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::no_failed_routes_message;
+
+    #[test]
+    fn empty_request_report_does_not_claim_success() {
+        assert_eq!(
+            no_failed_routes_message(true),
+            "No requests recorded; route success was not verified.\n\n"
+        );
+    }
+
+    #[test]
+    fn nonempty_success_report_preserves_message() {
+        assert_eq!(no_failed_routes_message(false), "All routes succeeded.\n\n");
+    }
 }

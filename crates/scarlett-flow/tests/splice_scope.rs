@@ -18,6 +18,8 @@ fn chain(mut nodes: Vec<Node>) -> Graph {
         edges.push(Edge::new(id, NodeId::new(from), NodeId::new(i as u32)));
     }
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes,
         edges,
         entries: vec![NodeId::new(0)],
@@ -202,6 +204,8 @@ fn with_sibling() -> (Turn, FiringId) {
     let mut sibling = Node::new("sibling");
     sibling.cancel_group = Some("other".into());
     let turn = begin(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![parent, sibling],
         entries: vec![NodeId::new(0), NodeId::new(1)],
         ..Graph::default()

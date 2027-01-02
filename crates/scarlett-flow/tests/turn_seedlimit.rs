@@ -31,6 +31,8 @@ fn checked_graph(item_count: usize) -> scarlett_flow::CheckedGraph {
     fan.groups = vec![Group::first(vec![EdgeId::new(1)])];
 
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![source, fan, Node::new("finish")],
         edges: vec![edge(0, 0, 1), edge(1, 1, 2)],
         scopes: vec![Scope::default()],

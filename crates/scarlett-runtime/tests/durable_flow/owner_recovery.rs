@@ -206,6 +206,176 @@ async fn corrupt_history_is_rejected_then_restored_history_is_valid() -> Result<
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn malformed_frame_metadata_preserves_inspection_status_and_cost() -> Result<(), sqlx::Error>
+{
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let project = format!("frame-metadata-{}", Uuid::new_v4());
+    let run = owner::start_yaml(
+        pool,
+        &project,
+        "metadata",
+        "nodes: {work: {step: ask, config: {question: Ready}}}\n",
+        json!({}),
+    )
+    .await?;
+    let (mut driver, _) = owner_for(pool, run, "metadata-owner").await?;
+    driver.tick().await?;
+    sqlx::query("UPDATE flow.record SET reserved_microusd = CASE WHEN first_seq = 0 THEN 17 ELSE 0 END WHERE run_id = $1")
+        .bind(run).execute(pool).await?;
+    let valid = owner::inspect(pool, &project, run).await?;
+    assert!(valid.get("history_error").is_none(), "{valid}");
+    assert_eq!(valid["status"], "running");
+    assert_eq!(valid["cost_microusd"], 17);
+    assert!(
+        valid["timeline"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty())
+    );
+    let length: i64 = sqlx::query_scalar("SELECT next_seq FROM flow.run WHERE run_id = $1")
+        .bind(run)
+        .fetch_one(pool)
+        .await?;
+    for (damage, repair) in [
+        (
+            "UPDATE flow.record SET count = count + 1 WHERE run_id = $1 AND first_seq = 0",
+            "UPDATE flow.record SET count = count - 1 WHERE run_id = $1 AND first_seq = 0",
+        ),
+        (
+            "UPDATE flow.record SET first_seq = 100001 WHERE run_id = $1 AND first_seq = 0",
+            "UPDATE flow.record SET first_seq = 0 WHERE run_id = $1 AND first_seq = 100001",
+        ),
+    ] {
+        assert_eq!(
+            sqlx::query(damage)
+                .bind(run)
+                .execute(pool)
+                .await?
+                .rows_affected(),
+            1
+        );
+        assert_partial_history(pool, &project, run).await?;
+        assert_eq!(
+            sqlx::query(repair)
+                .bind(run)
+                .execute(pool)
+                .await?
+                .rows_affected(),
+            1
+        );
+        assert_eq!(owner::inspect(pool, &project, run).await?, valid);
+    }
+    for damaged_length in [0, length + 1, 100001] {
+        sqlx::query("UPDATE flow.run SET next_seq = $2 WHERE run_id = $1")
+            .bind(run)
+            .bind(damaged_length)
+            .execute(pool)
+            .await?;
+        assert_partial_history(pool, &project, run).await?;
+    }
+    sqlx::query("UPDATE flow.run SET next_seq = $2 WHERE run_id = $1")
+        .bind(run)
+        .bind(length)
+        .execute(pool)
+        .await?;
+    assert_eq!(owner::inspect(pool, &project, run).await?, valid);
+    Ok(())
+}
+
+async fn assert_partial_history(
+    pool: &PgPool,
+    project: &str,
+    run: Uuid,
+) -> Result<(), sqlx::Error> {
+    let report = owner::inspect(pool, project, run).await?;
+    assert_eq!(report["history_error"], "invalid_history", "{report}");
+    assert_eq!(report["status"], "running");
+    assert_eq!(report["cost_microusd"], 17);
+    assert_eq!(report["execution_cost_microusd"], 17);
+    assert_eq!(report["run_id"], run.to_string());
+    assert!(report.get("timeline").is_none());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn corrupt_results_preserve_history_status_and_cost() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let project = format!("result-corruption-{}", Uuid::new_v4());
+    let run = owner::start_yaml(
+        pool,
+        &project,
+        "result",
+        "nodes: {work: {step: noop, config: {answer: 42}}}",
+        json!({}),
+    )
+    .await?;
+    let (mut driver, _) = owner_for(pool, run, "result-owner").await?;
+    driver.tick().await?;
+    driver.tick().await?;
+    sqlx::query("UPDATE flow.record SET reserved_microusd = CASE WHEN first_seq = 0 THEN 17 ELSE 0 END WHERE run_id = $1")
+        .bind(run).execute(pool).await?;
+    let valid = owner::inspect(pool, &project, run).await?;
+    assert_eq!(valid["status"], "success");
+    assert_eq!(valid["result"], json!({"answer":42}));
+    assert_eq!(valid["cost_microusd"], 17);
+    assert!(valid.get("history_error").is_none());
+    let mut partial = valid.clone();
+    partial
+        .as_object_mut()
+        .ok_or(sqlx::Error::RowNotFound)?
+        .remove("result");
+    partial["result_error"] = json!("invalid_result");
+    for bytes in [Vec::new(), vec![0], empty_result_envelope()] {
+        sqlx::query("UPDATE flow.run SET result = $2 WHERE run_id = $1")
+            .bind(run)
+            .bind(bytes)
+            .execute(pool)
+            .await?;
+        assert_eq!(owner::inspect(pool, &project, run).await?, partial);
+    }
+    sqlx::query("UPDATE flow.run SET result = decode(repeat('00', $2), 'hex') WHERE run_id = $1")
+        .bind(run)
+        .bind(
+            i32::try_from(scarlett_flow::limits::MAX_LOG_BYTES + 1)
+                .map_err(|_| sqlx::Error::RowNotFound)?,
+        )
+        .execute(pool)
+        .await?;
+    assert_eq!(owner::inspect(pool, &project, run).await?, partial);
+    sqlx::query("UPDATE flow.run SET result = NULL WHERE run_id = $1")
+        .bind(run)
+        .execute(pool)
+        .await?;
+    partial
+        .as_object_mut()
+        .ok_or(sqlx::Error::RowNotFound)?
+        .remove("result_error");
+    assert_eq!(owner::inspect(pool, &project, run).await?, partial);
+    sqlx::query("UPDATE flow.run SET result = $2 WHERE run_id = $1")
+        .bind(run)
+        .bind(super::pack("{\"answer\":42}"))
+        .execute(pool)
+        .await?;
+    assert_eq!(owner::inspect(pool, &project, run).await?, valid);
+    Ok(())
+}
+
+fn empty_result_envelope() -> Vec<u8> {
+    let mut bytes = super::pack("null");
+    bytes.truncate(60);
+    bytes[12..16].copy_from_slice(&0_u32.to_le_bytes());
+    bytes[16..48].copy_from_slice(blake3::hash(&[]).as_bytes());
+    let checksum = blake3::hash(&bytes[..48]);
+    bytes[48..60].copy_from_slice(&checksum.as_bytes()[..12]);
+    bytes
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn lease_theft_and_expiry_require_a_fresh_owner() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;

@@ -4,6 +4,8 @@ use scarlett_flow::ids::EdgeId;
 
 fn graph(nodes: usize, edges: Vec<Edge>, groups: &[(usize, Vec<EdgeId>)]) -> Graph {
     let mut result = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: (0..nodes)
             .map(|index| {
                 let mut node = Node::new(format!("n{index}"));

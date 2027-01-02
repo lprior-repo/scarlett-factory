@@ -18,7 +18,7 @@ async fn setup(pool: &PgPool, key: &str, firing: i64) -> Result<(Lease, StepClai
     .bind(super::pack(r#"{"work":true}"#))
     .execute(pool)
     .await?;
-    let claim = steps::claim(pool, "cpu", "machine-a", "worker-a", 60_000)
+    let claim = steps::claim(pool, "cpu", "machine-a", "worker-a", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("claim missing".into()))?;
     sqlx::query(
@@ -109,7 +109,7 @@ async fn never_setup(
     .bind(super::pack(r#"{"work":true}"#))
     .execute(pool)
     .await?;
-    let claim = steps::claim(pool, "cpu", "machine-never", "worker-never", 60_000)
+    let claim = steps::claim(pool, "cpu", "machine-never", "worker-never", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("claim missing".into()))?;
     sqlx::query(
@@ -160,7 +160,7 @@ async fn remote_completion_with_pending_controls(
     .bind(super::pack(r#"{"work":true}"#))
     .execute(pool)
     .await?;
-    let claim = steps::claim(pool, "cpu", "machine-a", "remote-worker", 60_000)
+    let claim = steps::claim(pool, "cpu", "machine-a", "remote-worker", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("claim missing".into()))?;
     sqlx::query(
@@ -229,7 +229,7 @@ async fn cancel_grace_race(pool: &PgPool, key: &str) -> Result<(), sqlx::Error> 
     .bind(super::pack(r#"{"work":true}"#))
     .execute(pool)
     .await?;
-    let claim = steps::claim(pool, "cpu", "machine-a", "remote-worker", 60_000)
+    let claim = steps::claim(pool, "cpu", "machine-a", "remote-worker", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("claim missing".into()))?;
     sqlx::query(

@@ -1,20 +1,54 @@
-//! The model router Scarlett hosts in its own process.
-//!
-//! Imported from billion-token-router a5e02a7, without its CLI, deal alerts,
-//! signal handling and OpenSSL client.
+#![deny(clippy::print_stderr)]
+
+use serde::Serialize;
 
 pub mod benchmark;
 pub mod embedded;
 pub mod heartbeat;
+pub mod markets;
 pub mod net;
 pub mod plan;
+pub mod scanner;
+pub mod scrub;
 pub mod serve;
 
 pub const FLOOR: f64 = 35.0;
+pub const MART: &str = "openai/gpt-6-luna";
 pub const FREE_GLM: &str = "z-ai/glm-5.3:free";
+pub const HUB: &str = "coding-glm-5.4-free";
+pub const NIM: &str = "moonshotai/kimi-k3.1-pro";
+pub const MART_INPUT_MICRO: u64 = 200;
+pub const MART_OUTPUT_MICRO: u64 = 1_000;
 pub const OCTOBER: &str = "deepseek-v4.1-flash-1017";
 pub const LUNA: &str = "gpt-6-luna";
 pub const SURPLUS: &str = "https://api.surplusintelligence.ai";
+
+pub const SOURCES: [Source; 4] = [
+    Source {
+        model: MART,
+        provider: "deals-mart",
+        key: "MARTLLM_API_KEY",
+        url: "https://api.martllm.com/v1",
+    },
+    Source {
+        model: FREE_GLM,
+        provider: "openrouter",
+        key: "OPENROUTER_API_KEY",
+        url: "https://openrouter.ai/api/v1",
+    },
+    Source {
+        model: HUB,
+        provider: "deals-hub",
+        key: "AIHUBMIX_API_KEY",
+        url: "https://aihubmix.com/v1",
+    },
+    Source {
+        model: NIM,
+        provider: "deals-nim",
+        key: "NVIDIA_API_KEY",
+        url: "https://integrate.api.nvidia.com/v1",
+    },
+];
 
 pub const TARGETS: [&str; 15] = [
     "claude-fable-5.2",
@@ -33,6 +67,22 @@ pub const TARGETS: [&str; 15] = [
     "gpt-6.1-terra",
     "kimi-k3.1-pro",
 ];
+
+pub fn beats_local(score: f64, local: f64) -> bool {
+    (20.0..=100.0).contains(&score) && local > 0.0 && score > local
+}
+
+#[derive(Serialize)]
+pub struct Source {
+    pub model: &'static str,
+    pub provider: &'static str,
+    pub key: &'static str,
+    pub url: &'static str,
+}
+
+pub fn source(id: &str) -> Option<&'static Source> {
+    SOURCES.iter().find(|s| s.model == id)
+}
 
 pub fn valid(s: &str) -> bool {
     !s.is_empty()

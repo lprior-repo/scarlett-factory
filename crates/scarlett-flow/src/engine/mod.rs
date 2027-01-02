@@ -3,12 +3,15 @@ mod choose;
 mod env;
 mod fan;
 mod guards;
+mod invariants;
 mod owed;
 #[cfg(kani)]
 mod proofs;
 mod quota;
 mod region;
+mod restart;
 mod retry;
+mod rules;
 mod routing;
 mod settle;
 mod snapshot;
@@ -21,23 +24,32 @@ mod work;
 
 pub use owed::owed;
 pub use protocol::*;
+pub use rules::{Rules, RulesVersion};
 pub(crate) use quota::replay_input;
 pub use snapshot::SnapshotError;
 pub use state::State;
 
 mod protocol;
 
+use crate::CheckedGraph;
 use crate::graph::*;
 use crate::ids::{FiringId, NodeId};
-use crate::CheckedGraph;
 use serde_json::Value;
-use std::rc::Rc;
 use state::{Band, Firing, Phase, Stage};
+use std::rc::Rc;
 
 #[inline]
 pub fn apply(mut state: State, event: Event, mut out: Out) -> (State, Out) {
+    let firing = invariants::event_firing(&event);
+    let prior_firings = state.firings.len();
     advance(&mut state, event, &mut out);
+    invariants::assert_state(&state);
+    invariants::assert_changed_firings(&state, firing, prior_firings);
     (state, out)
+}
+
+pub fn audit(state: &State) -> Result<(), String> {
+    invariants::check(state)
 }
 
 fn advance(state: &mut State, event: Event, out: &mut Out) {
@@ -156,12 +168,20 @@ fn dispatch_event(state: &mut State, event: &Event, out: &mut Out) {
             entry,
             execution,
             max_executions,
+        }
+        | Event::StartedUnder {
+            context,
+            entry,
+            execution,
+            max_executions,
+            ..
         } => admit::begin(
             state,
             Rc::clone(context),
             *entry,
             *execution,
             *max_executions,
+            rules::of(event),
             None,
             out,
         ),
@@ -177,6 +197,7 @@ fn dispatch_event(state: &mut State, event: &Event, out: &mut Out) {
             *entry,
             *execution,
             *max_executions,
+            rules::of(event),
             Some(prior_firings),
             out,
         ),
@@ -215,12 +236,67 @@ fn consume_late_timer(state: &mut State, event: &Event) -> bool {
     let Some(item) = state.firing_mut(*firing) else {
         return false;
     };
-    if item.late_timer != Some(*attempt)
-        || (!item.cancelled && !item.killed)
-        || item.stage == Stage::Waiting
-    {
+    if item.late_timer != Some(*attempt) {
+        return false;
+    }
+    if !item.cancelled && !item.killed {
+        return false;
+    }
+    if item.stage == Stage::Waiting {
         return false;
     }
     item.late_timer = None;
     true
+}
+
+#[cfg(test)]
+mod audit_tests {
+    use super::*;
+
+    fn admitted_state() -> Result<State, String> {
+        let graph = Graph {
+            nodes: vec![Node::new("entry")],
+            entries: vec![NodeId::new(0)],
+            ..Graph::default()
+        };
+        let checked = crate::check(graph).map_err(|issues| format!("{issues:?}"))?;
+        let (state, out) = apply(start(checked), Event::default(), Out::default());
+        Ok(apply(
+            state,
+            Event::Admitted {
+                firing: None,
+                attempt: 0,
+                decision: Admission::Admit,
+            },
+            out,
+        )
+        .0)
+    }
+
+    #[test]
+    fn audit_detects_historical_firing_corruption() -> Result<(), String> {
+        let mut state = admitted_state()?;
+        audit(&state)?;
+        let item = state.firings.first_mut().ok_or("missing entry firing")?;
+        item.node = NodeId::new(u32::MAX);
+        assert_eq!(
+            audit(&state),
+            Err("firing references an unknown node".to_owned())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn audit_detects_running_counter_drift() -> Result<(), String> {
+        let mut state = admitted_state()?;
+        audit(&state)?;
+        assert_eq!(state.open, 1);
+        assert_eq!(state.running, 0);
+        state.running = 1;
+        assert_eq!(
+            audit(&state),
+            Err("running does not match running firings".to_owned())
+        );
+        Ok(())
+    }
 }

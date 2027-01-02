@@ -23,6 +23,8 @@ fn diamond() -> Graph {
     let mut right_edge = Edge::new(EdgeId::new(1), NodeId::new(0), NodeId::new(2));
     right_edge.when = Some("true".to_owned());
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![source, left, right, join, Node::new("sink")],
         edges: vec![
             left_edge,
@@ -52,6 +54,8 @@ fn quorum_diamond() -> Graph {
     join.join = Join::Quorum(2);
     join.groups = vec![Group::first(vec![EdgeId::new(5)])];
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![source, left, right, join, Node::new("sink")],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),

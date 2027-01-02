@@ -1,12 +1,56 @@
+use std::time::{Duration, Instant};
+
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Postgres, Row, Transaction};
 
 use super::types::{Lease, ShardLease};
 
 pub fn for_project(project: &str) -> i16 {
-    (Sha256::digest(project.as_bytes())[0] & 63) as i16
+    let digest = Sha256::digest(project.as_bytes());
+    let first = match digest.first().copied() {
+        Some(byte) => byte,
+        None => 0,
+    };
+    let shard = match i16::try_from(first & 63) {
+        Ok(value) => value,
+        Err(_) => 0,
+    };
+    shard
 }
 
+const MAX_TTL_MS: i64 = 30_000;
+
+const MAX_CLAIM_TAKEOVER_PAGES: usize = 16;
+
+fn claim_valid(shard: i16, owner: &str, versions: &[i32], ttl_ms: i64) -> bool {
+    shard >= 0
+        && !owner.is_empty()
+        && owner.len() <= 256
+        && !versions.is_empty()
+        && ttl_ms > 0
+        && ttl_ms <= MAX_TTL_MS
+}
+
+async fn claim_recover_bounded(
+    tx: &mut Transaction<'_, Postgres>,
+    lease: &ShardLease,
+    ttl_ms: i64,
+) -> Result<(), sqlx::Error> {
+    let deadline = match u64::try_from(ttl_ms / 2) {
+        Ok(half_ms) => Instant::now() + Duration::from_millis(half_ms),
+        Err(_) => Instant::now(),
+    };
+    for _ in 0..MAX_CLAIM_TAKEOVER_PAGES {
+        if Instant::now() >= deadline {
+            break;
+        }
+        let (_, more) = super::takeover::recover_in(tx, lease, 512).await?;
+        if !more {
+            break;
+        }
+    }
+    Ok(())
+}
 pub async fn claim(
     pool: &PgPool,
     shard: i16,
@@ -14,7 +58,7 @@ pub async fn claim(
     versions: &[i32],
     ttl_ms: i64,
 ) -> Result<Option<ShardLease>, sqlx::Error> {
-    if shard < 0 || owner.is_empty() || owner.len() > 256 || versions.is_empty() || ttl_ms <= 0 {
+    if !claim_valid(shard, owner, versions, ttl_ms) {
         return Err(sqlx::Error::Protocol("invalid shard claim".to_owned()));
     }
     let mut tx = pool.begin().await?;
@@ -52,35 +96,35 @@ pub async fn claim(
         lease_no: next_no,
         owner: owner.to_owned(),
     };
-    while super::takeover::recover_in(&mut tx, &lease, 512).await?.1 {}
+    claim_recover_bounded(&mut tx, &lease, ttl_ms).await?;
     tx.commit().await?;
     Ok(Some(lease))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenewOutcome {
+    Renewed,
+    Busy,
+    Lost,
+}
+
 pub async fn renew(pool: &PgPool, lease: &ShardLease, ttl_ms: i64) -> Result<bool, sqlx::Error> {
-    if lease.shard < 0 || lease.owner.is_empty() || ttl_ms <= 0 {
-        return Ok(false);
+    Ok(renew_outcome(pool, lease, ttl_ms).await? == RenewOutcome::Renewed)
+}
+
+pub async fn renew_outcome(
+    pool: &PgPool,
+    lease: &ShardLease,
+    ttl_ms: i64,
+) -> Result<RenewOutcome, sqlx::Error> {
+    if lease.shard < 0 || lease.owner.is_empty() || ttl_ms <= 0 || ttl_ms > MAX_TTL_MS {
+        return Ok(RenewOutcome::Lost);
     }
     let mut tx = pool.begin().await?;
-    let locked = match sqlx::query(
-        "SELECT 1 FROM flow.shard
-         WHERE shard = $1 AND lease_no = $2 AND lease_owner = $3
-           AND COALESCE(lease_until > clock_timestamp(), false)
-         FOR NO KEY UPDATE NOWAIT",
-    )
-    .bind(lease.shard)
-    .bind(lease.lease_no)
-    .bind(&lease.owner)
-    .fetch_optional(&mut *tx)
-    .await
-    {
-        Ok(row) => row.is_some(),
-        Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("55P03") => false,
-        Err(error) => return Err(error),
-    };
-    if !locked {
+    let locked = renew_locked(&mut tx, lease).await?;
+    if locked != RenewOutcome::Renewed {
         tx.rollback().await?;
-        return Ok(false);
+        return Ok(locked);
     }
     let result = sqlx::query(
         "UPDATE flow.shard
@@ -95,7 +139,42 @@ pub async fn renew(pool: &PgPool, lease: &ShardLease, ttl_ms: i64) -> Result<boo
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(result.rows_affected() == 1)
+    Ok(if result.rows_affected() == 1 {
+        RenewOutcome::Renewed
+    } else {
+        RenewOutcome::Lost
+    })
+}
+
+async fn renew_locked(
+    tx: &mut Transaction<'_, Postgres>,
+    lease: &ShardLease,
+) -> Result<RenewOutcome, sqlx::Error> {
+    let locked = match sqlx::query(
+        "SELECT 1 FROM flow.shard
+         WHERE shard = $1 AND lease_no = $2 AND lease_owner = $3
+           AND COALESCE(lease_until > clock_timestamp(), false)
+         FOR NO KEY UPDATE NOWAIT",
+    )
+    .bind(lease.shard)
+    .bind(lease.lease_no)
+    .bind(&lease.owner)
+    .fetch_optional(&mut **tx)
+    .await
+    {
+        Ok(row) => {
+            if row.is_some() {
+                RenewOutcome::Renewed
+            } else {
+                RenewOutcome::Lost
+            }
+        }
+        Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("55P03") => {
+            RenewOutcome::Busy
+        }
+        Err(error) => return Err(error),
+    };
+    Ok(locked)
 }
 
 pub async fn provision(pool: &PgPool, version: i32) -> Result<Vec<i16>, sqlx::Error> {
@@ -172,7 +251,9 @@ async fn provision_in(
             .fetch_all(&mut **tx)
             .await?;
     match shards.len() {
-        64 => return Ok(shards),
+        64 => {
+            return Ok(shards);
+        }
         0 => {}
         _ => {
             return Err(sqlx::Error::Protocol(
@@ -195,7 +276,8 @@ async fn provision_in(
     .bind(version)
     .execute(&mut **tx)
     .await?;
-    Ok((last + 1..=end).collect())
+    let created: Vec<i16> = (last + 1..=end).collect();
+    Ok(created)
 }
 
 pub(super) async fn for_version(
@@ -210,8 +292,28 @@ pub(super) async fn for_version(
             .fetch_optional(&mut **tx)
             .await?;
     match shard {
-        Some(id) => Ok(id),
-        None => Ok(provision_in(tx, version).await?[slot as usize]),
+        Some(id) => {
+            Ok(id)
+        }
+        None => {
+            if slot < 0 || slot >= 64 {
+                return Err(sqlx::Error::Protocol("shard slot out of range".into()));
+            }
+            let slot_index = match usize::try_from(slot) {
+                Ok(index) => index,
+                Err(_) => {
+                    return Err(sqlx::Error::Protocol("shard slot out of range".into()));
+                }
+            };
+            let provisioned = provision_in(tx, version).await?;
+            let found = match provisioned.get(slot_index) {
+                Some(value) => *value,
+                None => {
+                    return Err(sqlx::Error::Protocol("shard slot out of range".into()));
+                }
+            };
+            Ok(found)
+        }
     }
 }
 
@@ -230,11 +332,15 @@ pub async fn fence(
     let lease_no: i64 = row.try_get("lease_no")?;
     let owner: Option<String> = row.try_get("lease_owner")?;
     let live: bool = row.try_get("live")?;
-    Ok(lease_no == lease.lease_no && owner.as_deref() == Some(lease.owner.as_str()) && live)
+    let owner_matches = match &owner {
+        Some(value) => value == &lease.owner,
+        None => false,
+    };
+    Ok(lease_no == lease.lease_no && owner_matches && live)
 }
 
 pub async fn live(pool: &PgPool, lease: &ShardLease) -> Result<Vec<Lease>, sqlx::Error> {
-    sqlx::query(
+    let rows = sqlx::query(
         "SELECT r.run_id, r.shard, r.execution, r.next_seq, r.graph_digest,
                 r.engine_version, s.lease_no
          FROM flow.run r JOIN flow.shard s USING (shard, engine_version)
@@ -247,19 +353,19 @@ pub async fn live(pool: &PgPool, lease: &ShardLease) -> Result<Vec<Lease>, sqlx:
     .bind(lease.lease_no)
     .bind(&lease.owner)
     .fetch_all(pool)
-    .await?
-    .into_iter()
-    .map(|row| {
-        Ok(Lease {
-            shard: row.try_get("shard")?,
-            run_id: row.try_get("run_id")?,
-            execution: row.try_get("execution")?,
-            next_seq: row.try_get("next_seq")?,
-            lease_no: row.try_get("lease_no")?,
-            owner: lease.owner.clone(),
-            digest: row.try_get("graph_digest")?,
-            version: row.try_get("engine_version")?,
+    .await?;
+    rows.into_iter()
+        .map(|row| {
+            Ok(Lease {
+                shard: row.try_get("shard")?,
+                run_id: row.try_get("run_id")?,
+                execution: row.try_get("execution")?,
+                next_seq: row.try_get("next_seq")?,
+                lease_no: row.try_get("lease_no")?,
+                owner: lease.owner.clone(),
+                digest: row.try_get("graph_digest")?,
+                version: row.try_get("engine_version")?,
+            })
         })
-    })
-    .collect()
+        .collect()
 }

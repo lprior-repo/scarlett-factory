@@ -73,7 +73,6 @@ impl Drain {
         response
     }
 
-    /// Serves until `stop` resolves, then gives active requests `grace` to end.
     pub(crate) async fn serve(
         self,
         listener: TcpListener,

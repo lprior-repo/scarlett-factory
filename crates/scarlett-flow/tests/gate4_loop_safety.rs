@@ -8,6 +8,8 @@ fn graph(nodes: Vec<Node>, edges: Vec<Edge>, entries: &[u32]) -> Graph {
         scopes: vec![Default::default()],
         entries: entries.iter().copied().map(NodeId::new).collect(),
         finish: None,
+        params: Default::default(),
+        env: Default::default(),
     }
 }
 

@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use axum::body::Body;
+use axum::body::{Body, HttpBody};
 use axum::extract::Request;
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -36,10 +36,6 @@ const ROUTES: &[Route] = &[
         methods: &["GET", "POST", "DELETE"],
     },
     Route {
-        path: "/web/channel-accounts",
-        methods: &["GET", "DELETE"],
-    },
-    Route {
         path: "/web/factory/projects/{id}/audit",
         methods: &["GET"],
     },
@@ -66,6 +62,32 @@ const ROUTES: &[Route] = &[
 ];
 
 const CONTRACT_ROUTES: &[Route] = include!("factory-request-gate-contract-routes.rs");
+// Chromium sends Origin on QUERY but omits it on same-origin GET. Authorize
+// the original request before routing these bodyless reads through the GET gate.
+pub(super) fn board_query(request: &mut Request) -> Option<Response> {
+    let route = matching_routes(request.uri().path(), "GET").1;
+    if !matches!(
+        route.map(|r| r.path),
+        Some(
+            "/web/factory/projects"
+                | "/web/factory/projects/{id}"
+                | "/web/factory/projects/{id}/boards"
+                | "/web/factory/projects/{id}/boards/{board_key}"
+                | "/web/factory/projects/{id}/boards/{board_key}/phases"
+        )
+    ) {
+        return Some(StatusCode::METHOD_NOT_ALLOWED.into_response());
+    }
+    if !browser_mutation_allowed(request) || request.body().size_hint().exact() != Some(0) {
+        return Some(bad_request(request.headers()));
+    }
+    if !local_request(request) {
+        return Some(unauthorized(RouteAuth::Standard, request.headers()));
+    }
+    *request.method_mut() = Method::GET;
+    None
+}
+
 pub(super) fn response(request: &Request) -> Option<Response> {
     if request.method() == Method::OPTIONS {
         return Some(super::factory_health::options(request.headers()));
@@ -143,8 +165,6 @@ fn unmatched(request: &Request) -> Option<Response> {
     let method = request.method();
     let exempt = path.starts_with("/auth/")
         || *method == Method::POST && matches!(path, "/web/github/webhook" | "/web/gitlab/webhook")
-        || *method == Method::GET
-            && (path == "/connect/slack" || path.starts_with("/connect/slack/"))
         || path == "/signin"
         || path.starts_with("/assets/")
         || matches!(
@@ -240,7 +260,6 @@ fn auth_mode(path: &str, method: &str) -> RouteAuth {
         | "/web/config/models"
         | "/web/github/status"
         | "/web/linear/status"
-        | "/web/channel-accounts"
             if matches!(method, "GET" | "HEAD") =>
         {
             RouteAuth::PublicReadOnly
@@ -255,6 +274,51 @@ pub(super) fn local_host(request: &Request) -> bool {
         return false;
     };
     request_origin.host_str().is_some_and(loopback)
+}
+
+pub(super) fn native_flow_read(request: &Request) -> bool {
+    if request.method() != Method::GET || !native_flow_path(request.uri().path()) {
+        return false;
+    }
+    let mut sites = request.headers().get_all("sec-fetch-site").iter();
+    let site = sites.next();
+    if sites.next().is_some() || site.is_some_and(|site| site.as_bytes() != b"same-origin") {
+        return false;
+    }
+    if request.headers().contains_key(header::ORIGIN) {
+        return local_request(request);
+    }
+    site.is_some() && local_host(request)
+}
+
+fn native_flow_path(path: &str) -> bool {
+    let Some(path) = path.strip_prefix("/api/flow/") else {
+        return false;
+    };
+    let mut segments = path.split('/');
+    let segment = |value: Option<&str>| {
+        value.is_some_and(|value| {
+            !value.is_empty()
+                && value.len() <= 128
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        })
+    };
+    if !segment(segments.next()) || segments.next() != Some("runs") {
+        return false;
+    }
+    let Some(run) = segments.next() else {
+        return true;
+    };
+    if !segment(Some(run)) {
+        return false;
+    }
+    match segments.next() {
+        None => true,
+        Some("diagram") => segments.next().is_none(),
+        Some(_) => false,
+    }
 }
 
 pub(super) fn local_request(request: &Request) -> bool {

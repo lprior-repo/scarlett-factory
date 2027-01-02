@@ -29,6 +29,8 @@ fn owned(mut graph: Graph) -> Graph {
 #[test]
 fn ordinary_incoming_edge_rejects_entry_with_incoming_entry() -> Result<(), &'static str> {
     let graph = owned(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![node("entry"), node("source")],
         edges: vec![edge(0, 1, 0, false)],
         entries: vec![NodeId::new(0)],
@@ -48,6 +50,8 @@ fn back_edge_to_entry_is_admissible() -> Result<(), &'static str> {
     let mut entry = node("entry");
     entry.join = Join::Any;
     let graph = owned(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![entry, node("body")],
         edges: vec![edge(0, 0, 1, false), edge(1, 1, 0, true)],
         entries: vec![NodeId::new(0)],
@@ -65,6 +69,8 @@ fn back_edge_to_entry_is_admissible() -> Result<(), &'static str> {
 #[test]
 fn unconnected_nodes_do_not_trigger_unreachable_rejection() -> Result<(), &'static str> {
     let graph = owned(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![node("entry"), node("reachable"), node("unconnected")],
         edges: vec![edge(0, 0, 1, false)],
         entries: vec![NodeId::new(0)],
@@ -79,6 +85,8 @@ fn unconnected_nodes_do_not_trigger_unreachable_rejection() -> Result<(), &'stat
 #[test]
 fn multiple_valid_entries_are_admissible() -> Result<(), &'static str> {
     let graph = owned(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![node("first"), node("second"), node("sink")],
         edges: vec![edge(0, 0, 2, false), edge(1, 1, 2, false)],
         entries: vec![NodeId::new(0), NodeId::new(1)],
@@ -97,6 +105,8 @@ fn multiple_valid_entries_are_admissible() -> Result<(), &'static str> {
 #[test]
 fn duplicate_entry_is_reported_independently_of_incoming_edge_checks() -> Result<(), &'static str> {
     let graph = owned(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![node("entry"), node("sink")],
         edges: vec![edge(0, 0, 1, false)],
         entries: vec![NodeId::new(0), NodeId::new(0)],
@@ -115,6 +125,8 @@ fn duplicate_entry_is_reported_independently_of_incoming_edge_checks() -> Result
 #[test]
 fn entry_with_empty_edge_input_is_admissible() -> Result<(), &'static str> {
     let graph = owned(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![node("entry")],
         edges: vec![],
         entries: vec![NodeId::new(0)],

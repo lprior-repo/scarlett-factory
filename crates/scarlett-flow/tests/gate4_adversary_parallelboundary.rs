@@ -32,6 +32,8 @@ fn graph(mut nodes: Vec<Node>, edges: Vec<Edge>, finish: u32) -> Graph {
         fail_fast: false,
     });
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes,
         edges,
         scopes: vec![Default::default()],

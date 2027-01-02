@@ -56,13 +56,13 @@ pub(super) async fn handle(
         Err(error) => {
             let message = match error {
                 DeleteError::Sql(error) => {
-                    eprintln!("Native work-item deletion failed: {error}");
+                    tracing::error!("Native work-item deletion failed: {error}");
                     error
                         .as_database_error()
                         .map_or_else(|| error.to_string(), |db| db.message().to_owned())
                 }
                 DeleteError::Audit(error) => {
-                    eprintln!("Native work-item deletion audit failed: {error}");
+                    tracing::error!("Native work-item deletion audit failed: {error}");
                     "Could not record work-item deletion audit".to_owned()
                 }
             };

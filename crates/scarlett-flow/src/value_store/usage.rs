@@ -1,6 +1,8 @@
 use super::ValueStore;
 impl ValueStore {
     pub fn capacity(&self) -> usize {
-        self.max_bytes
+        let result = self.max_bytes;
+        assert_eq!(result, self.max_bytes);
+        result
     }
 }

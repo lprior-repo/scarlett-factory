@@ -350,7 +350,7 @@ async fn audit(
         metadata,
     };
     if let Err(failure) = factory_audit_write::record(pool, event, headers).await {
-        eprintln!("Native work-item creation audit failed: {failure}");
+        tracing::error!("Native work-item creation audit failed: {failure}");
     }
 }
 
@@ -367,7 +367,7 @@ fn error(status: StatusCode, error: &str, headers: &HeaderMap) -> Response {
 }
 
 fn internal(failure: impl std::fmt::Display, headers: &HeaderMap) -> Response {
-    eprintln!("Native work-item creation failed: {failure}");
+    tracing::error!("Native work-item creation failed: {failure}");
     error(
         StatusCode::INTERNAL_SERVER_ERROR,
         "Internal Server Error",

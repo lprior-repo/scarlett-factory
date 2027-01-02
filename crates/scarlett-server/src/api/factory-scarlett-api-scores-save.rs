@@ -374,7 +374,7 @@ RETURNING 0::bigint AS total"#;
             headers,
         ),
         Err(error) => {
-            eprintln!("Native score write failed: {error}");
+            tracing::error!("Native score write failed: {error}");
             internal_error(headers)
         }
     }
@@ -483,37 +483,64 @@ fn json_pg_issue(units: &[u16]) -> Option<&'static str> {
     }
 }
 
+const JSON_WALK_MAX_DEPTH: usize = 128;
+
 fn validate_json_value(value: &JsValue) -> Option<&'static str> {
-    match value {
-        JsValue::String(units) => json_pg_issue(units),
-        JsValue::Array(items) => items.iter().find_map(validate_json_value),
-        JsValue::Object(object) => object
-            .entries()
-            .iter()
-            .find_map(|(key, value)| json_pg_issue(key).or_else(|| validate_json_value(value))),
-        JsValue::Null | JsValue::Bool(_) | JsValue::Number(_) => None,
+    let mut stack = vec![(value, 0_usize)];
+    while let Some((value, depth)) = stack.pop() {
+        if depth >= JSON_WALK_MAX_DEPTH {
+            return Some("nesting too deep");
+        }
+        match value {
+            JsValue::String(units) => {
+                if let Some(issue) = json_pg_issue(units) {
+                    return Some(issue);
+                }
+            }
+            JsValue::Array(items) => {
+                for item in items {
+                    stack.push((item, depth + 1));
+                }
+            }
+            JsValue::Object(object) => {
+                for (key, value) in object.entries() {
+                    if let Some(issue) = json_pg_issue(key) {
+                        return Some(issue);
+                    }
+                    stack.push((value, depth + 1));
+                }
+            }
+            JsValue::Null | JsValue::Bool(_) | JsValue::Number(_) => {}
+        }
     }
+    None
 }
 
 fn js_to_json_string(value: &JsValue) -> Option<String> {
-    match value {
-        JsValue::Null => Some("null".to_string()),
-        JsValue::Bool(flag) => Some(flag.to_string()),
-        JsValue::Number(number) => {
-            serde_json::Number::from_f64(*number).map(|number| number.to_string())
+    fn build(value: &JsValue, depth: usize) -> Option<String> {
+        if depth >= JSON_WALK_MAX_DEPTH {
+            return None;
         }
-        JsValue::String(units) => String::from_utf16(units)
-            .ok()
-            .and_then(|text| serde_json::to_string(&text).ok()),
-        JsValue::Array(items) => {
-            let mut parts = Vec::with_capacity(items.len());
-            for item in items {
-                parts.push(js_to_json_string(item)?);
+        match value {
+            JsValue::Null => Some("null".to_string()),
+            JsValue::Bool(flag) => Some(flag.to_string()),
+            JsValue::Number(number) => {
+                serde_json::Number::from_f64(*number).map(|number| number.to_string())
             }
-            Some(format!("[{}]", parts.join(",")))
+            JsValue::String(units) => String::from_utf16(units)
+                .ok()
+                .and_then(|text| serde_json::to_string(&text).ok()),
+            JsValue::Array(items) => {
+                let mut parts = Vec::with_capacity(items.len());
+                for item in items {
+                    parts.push(build(item, depth + 1)?);
+                }
+                Some(format!("[{}]", parts.join(",")))
+            }
+            JsValue::Object(object) => Some(object.to_json()),
         }
-        JsValue::Object(object) => Some(object.to_json()),
     }
+    build(value, 0)
 }
 
 fn malformed_body(bytes: &[u8], headers: &HeaderMap) -> Response {

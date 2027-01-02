@@ -1,0 +1,5 @@
+fabro-api:DELETE /api/v1/auth/sessions/{id} | pending | auth | docs/public/api-reference/fabro-api.yaml:731 | FB01 deleteAuthSession | - | -
+fabro-api:GET /api/v1/auth/config | pending | auth | docs/public/api-reference/fabro-api.yaml:670 | FB01 getAuthConfig | - | -
+fabro-api:GET /api/v1/auth/me | pending | auth | docs/public/api-reference/fabro-api.yaml:685 | FB01 getAuthMe | - | -
+fabro-api:GET /api/v1/auth/sessions | pending | auth | docs/public/api-reference/fabro-api.yaml:708 | FB01 listAuthSessions | - | -
+fabro-api:POST /auth/login/dev-token | pending | auth | docs/public/api-reference/fabro-api.yaml:774 | FB01 loginDevToken | - | -

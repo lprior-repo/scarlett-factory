@@ -3,6 +3,8 @@ use serde_json::{Map, Value};
 
 use crate::board_engine::rules;
 
+const MAX_RULE_DEPTH: usize = 64;
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct RuleGroup {
     pub operator: String,
@@ -47,6 +49,20 @@ fn evaluate_condition(condition: &Condition, facts: &Map<String, Value>) -> bool
 }
 
 pub fn explain_rule_group(group: Option<&RuleGroup>, facts: &Map<String, Value>) -> Explanation {
+    explain_rule_group_at(group, facts, 0)
+}
+
+fn explain_rule_group_at(
+    group: Option<&RuleGroup>,
+    facts: &Map<String, Value>,
+    depth: usize,
+) -> Explanation {
+    if depth > MAX_RULE_DEPTH {
+        return Explanation {
+            matched: false,
+            failed: Vec::new(),
+        };
+    }
     let Some(group) = group else {
         return Explanation {
             matched: true,
@@ -55,7 +71,7 @@ pub fn explain_rule_group(group: Option<&RuleGroup>, facts: &Map<String, Value>)
     };
     let results = group.conditions.iter().map(|member| match member {
         RuleMember::Group(nested) => {
-            let explained = explain_rule_group(Some(nested), facts);
+            let explained = explain_rule_group_at(Some(nested), facts, depth + 1);
             (explained.matched, explained.failed)
         }
         RuleMember::Leaf(condition) => {
@@ -79,11 +95,18 @@ pub fn evaluate_rule_group(group: Option<&RuleGroup>, facts: &Map<String, Value>
     explain_rule_group(group, facts).matched
 }
 
-pub fn tests_field(group: Option<&RuleGroup>, field: &str) -> bool {
+fn tests_field_at(group: Option<&RuleGroup>, field: &str, depth: usize) -> bool {
+    if depth > MAX_RULE_DEPTH {
+        return false;
+    }
     group.is_some_and(|group| {
         group.conditions.iter().any(|member| match member {
             RuleMember::Leaf(condition) => condition.field == field,
-            RuleMember::Group(nested) => tests_field(Some(nested), field),
+            RuleMember::Group(nested) => tests_field_at(Some(nested), field, depth + 1),
         })
     })
+}
+
+pub fn tests_field(group: Option<&RuleGroup>, field: &str) -> bool {
+    tests_field_at(group, field, 0)
 }

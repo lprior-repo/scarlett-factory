@@ -117,6 +117,8 @@ fn region_fanout_map_on_exit_preserves_each_mapped_payload() -> Result<(), Strin
     let mut mapped_exit = edge(2, 2, 3);
     mapped_exit.map = Some("${{ output.branch }}".to_owned());
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![fan, work, exit, downstream],
         edges: vec![edge(0, 0, 1), edge(1, 1, 2), mapped_exit],
         scopes: vec![Scope::default()],
@@ -268,6 +270,8 @@ fn region_fanout_map_on_exit_with_empty_input_expands_no_copies() -> Result<(), 
     let mut downstream = Node::new("downstream");
     downstream.join = Join::All;
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![fan, work, exit, downstream],
         edges: vec![edge(0, 0, 1), edge(1, 1, 2), edge(2, 2, 3)],
         scopes: vec![Scope::default()],
@@ -298,7 +302,7 @@ fn region_fanout_map_on_exit_with_empty_input_expands_no_copies() -> Result<(), 
             _ => None,
         })
         .ok_or_else(|| format!("missing expansion: {:?}", expanded.records))?;
-    if !copies.is_empty() || !admitted_ids(&expanded).is_empty() {
+    if !copies.is_empty() || admitted_ids(&expanded) != vec![FiringId::new(1)] {
         return Err(format!("unexpected empty fanout expansion: {expanded:?}"));
     }
     Ok(())

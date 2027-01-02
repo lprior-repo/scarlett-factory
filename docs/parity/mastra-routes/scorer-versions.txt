@@ -1,0 +1,7 @@
+mastra-routes:DELETE /stored/scorers/:scorerId/versions/:versionId | pending | scorer-versions | packages/server/src/server/handlers/scorer-versions.ts:378 | MA15 DELETE_SCORER_VERSION_ROUTE | - | -
+mastra-routes:GET /stored/scorers/:scorerId/versions | pending | scorer-versions | packages/server/src/server/handlers/scorer-versions.ts:43 | MA15 LIST_SCORER_VERSIONS_ROUTE | - | -
+mastra-routes:GET /stored/scorers/:scorerId/versions/:versionId | pending | scorer-versions | packages/server/src/server/handlers/scorer-versions.ts:177 | MA15 GET_SCORER_VERSION_ROUTE | - | -
+mastra-routes:GET /stored/scorers/:scorerId/versions/compare | pending | scorer-versions | packages/server/src/server/handlers/scorer-versions.ts:441 | MA15 COMPARE_SCORER_VERSIONS_ROUTE | - | -
+mastra-routes:POST /stored/scorers/:scorerId/versions | pending | scorer-versions | packages/server/src/server/handlers/scorer-versions.ts:90 | MA15 CREATE_SCORER_VERSION_ROUTE | - | -
+mastra-routes:POST /stored/scorers/:scorerId/versions/:versionId/activate | pending | scorer-versions | packages/server/src/server/handlers/scorer-versions.ts:224 | MA15 ACTIVATE_SCORER_VERSION_ROUTE | - | -
+mastra-routes:POST /stored/scorers/:scorerId/versions/:versionId/restore | pending | scorer-versions | packages/server/src/server/handlers/scorer-versions.ts:286 | MA15 RESTORE_SCORER_VERSION_ROUTE | - | -

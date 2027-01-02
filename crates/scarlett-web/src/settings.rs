@@ -4,8 +4,9 @@ use gloo_net::http::Request;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ErrorNotice, Route,
     api::{self, ApiError},
+    routes::Route,
+    shell::ErrorNotice,
 };
 
 mod connections;
@@ -408,15 +409,6 @@ pub(super) fn SkillSettingsPage(project_id: String, name: String) -> Element {
     rsx! {
         SettingsShell { project_id: project_id.clone(), current: Some(Section::Skills),
             skills::Skills { project_id, name: Some(name), create: false }
-        }
-    }
-}
-
-#[component]
-pub(super) fn SlackSettingsPage(project_id: String) -> Element {
-    rsx! {
-        SettingsShell { project_id, current: Some(Section::Connections),
-            connections::SlackConnection {}
         }
     }
 }

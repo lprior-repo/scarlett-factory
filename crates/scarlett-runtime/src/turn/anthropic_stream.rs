@@ -52,13 +52,17 @@ impl Message {
                 }
             }
             Some("content_block_start") if self.message.is_object() => {
-                let index = block_index(&event);
+                let Some(index) = block_index(&event) else {
+                    return Err(FactoryError::new("invalid Anthropic stream"));
+                };
                 if let Some(block) = event.get_mut("content_block").filter(|v| v.is_object()) {
                     self.blocks.insert(index, block.take());
                 }
             }
             Some("content_block_delta") if self.message.is_object() => {
-                let index = block_index(&event);
+                let Some(index) = block_index(&event) else {
+                    return Err(FactoryError::new("invalid Anthropic stream"));
+                };
                 let delta = &event["delta"];
                 match delta["type"].as_str() {
                     Some("text_delta") | None => {
@@ -151,11 +155,11 @@ impl Message {
     }
 }
 
-fn block_index(event: &Value) -> usize {
-    event["index"]
-        .as_u64()
+fn block_index(event: &Value) -> Option<usize> {
+    event
+        .get("index")
+        .and_then(Value::as_u64)
         .and_then(|index| usize::try_from(index).ok())
-        .unwrap_or(0)
 }
 
 fn append_string(block: &mut Value, key: &str, value: &str) {
@@ -163,5 +167,65 @@ fn append_string(block: &mut Value, key: &str, value: &str) {
         current.push_str(value);
     } else {
         block[key] = Value::String(value.to_owned());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn started() -> Message {
+        let mut state = Message::default();
+        state
+            .event(
+                serde_json::json!({"type": "message_start", "message": {"type": "message", "content": []}}),
+                |_| {},
+            )
+            .unwrap();
+        state
+    }
+
+    #[test]
+    fn content_block_start_without_index_is_error_not_block_zero() {
+        let mut state = started();
+        assert!(state
+            .event(
+                serde_json::json!({"type": "content_block_start", "content_block": {"type": "text", "text": ""}}),
+                |_| {},
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn content_block_delta_without_index_is_error_not_block_zero() {
+        let mut state = started();
+        assert!(state
+            .event(
+                serde_json::json!({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "hi"}}),
+                |_| {},
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn content_block_delta_with_string_index_is_error() {
+        let mut state = started();
+        assert!(state
+            .event(
+                serde_json::json!({"type": "content_block_delta", "index": "0", "delta": {"type": "text_delta", "text": "hi"}}),
+                |_| {},
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn content_block_delta_with_negative_index_is_error() {
+        let mut state = started();
+        assert!(state
+            .event(
+                serde_json::json!({"type": "content_block_delta", "index": -1, "delta": {"type": "text_delta", "text": "hi"}}),
+                |_| {},
+            )
+            .is_err());
     }
 }

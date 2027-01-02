@@ -1,0 +1,13 @@
+mastra-routes:GET /observability/branches | pending | observability | packages/server/src/server/handlers/observability.ts:232 | MA09 LIST_BRANCHES_ROUTE | - | -
+mastra-routes:GET /observability/traces | pending | observability | packages/server/src/server/handlers/observability.ts:128 | MA09 LIST_TRACES_ROUTE | - | -
+mastra-routes:GET /observability/traces/:traceId | pending | observability | packages/server/src/server/handlers/observability.ts:299 | MA09 GET_TRACE_ROUTE | - | -
+mastra-routes:GET /observability/traces/:traceId/:spanId/scores | pending | observability | packages/server/src/server/handlers/observability.ts:511 | MA09 LIST_SCORES_BY_SPAN_ROUTE | - | -
+mastra-routes:GET /observability/traces/:traceId/branches/:spanId | pending | observability | packages/server/src/server/handlers/observability.ts:269 | MA09 GET_BRANCH_ROUTE | - | -
+mastra-routes:GET /observability/traces/:traceId/light | pending | observability | packages/server/src/server/handlers/observability.ts:330 | MA09 GET_TRACE_LIGHT_ROUTE | - | -
+mastra-routes:GET /observability/traces/:traceId/scores | pending | observability | packages/server/src/server/handlers/observability.ts:542 | MA09 LIST_SCORES_BY_TRACE_ROUTE | - | -
+mastra-routes:GET /observability/traces/:traceId/scores/:scoreId | pending | observability | packages/server/src/server/handlers/observability.ts:588 | MA09 GET_TRACE_SCORE_ROUTE | - | -
+mastra-routes:GET /observability/traces/:traceId/spans/:spanId | pending | observability | packages/server/src/server/handlers/observability.ts:367 | MA09 GET_SPAN_ROUTE | - | -
+mastra-routes:GET /observability/traces/:traceId/trajectory | pending | observability | packages/server/src/server/handlers/observability.ts:402 | MA09 GET_TRACE_TRAJECTORY_ROUTE | - | -
+mastra-routes:GET /observability/traces/light | pending | observability | packages/server/src/server/handlers/observability.ts:176 | MA09 LIST_TRACES_LIGHT_ROUTE | - | -
+mastra-routes:POST /observability/traces/delete | pending | observability | packages/server/src/server/handlers/observability.ts:442 | MA09 DELETE_TRACES_ROUTE | - | -
+mastra-routes:POST /observability/traces/score | pending | observability | packages/server/src/server/handlers/observability.ts:467 | MA09 SCORE_TRACES_ROUTE | - | -

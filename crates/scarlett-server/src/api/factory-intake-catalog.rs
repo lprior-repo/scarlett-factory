@@ -57,7 +57,7 @@ pub(super) async fn handle(
         Ok(Some(response)) => response,
         Ok(None) => unavailable(headers),
         Err(error) => {
-            eprintln!("Native intake read failed: {error}");
+            tracing::error!("Native intake read failed: {error}");
             unavailable(headers)
         }
     }

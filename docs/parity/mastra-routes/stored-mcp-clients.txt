@@ -1,0 +1,5 @@
+mastra-routes:DELETE /stored/mcp-clients/:storedMCPClientId | pending | stored-mcp-clients | packages/server/src/server/handlers/stored-mcp-clients.ts:271 | MA15 DELETE_STORED_MCP_CLIENT_ROUTE | - | -
+mastra-routes:GET /stored/mcp-clients | pending | stored-mcp-clients | packages/server/src/server/handlers/stored-mcp-clients.ts:28 | MA15 LIST_STORED_MCP_CLIENTS_ROUTE | - | -
+mastra-routes:GET /stored/mcp-clients/:storedMCPClientId | pending | stored-mcp-clients | packages/server/src/server/handlers/stored-mcp-clients.ts:71 | MA15 GET_STORED_MCP_CLIENT_ROUTE | - | -
+mastra-routes:PATCH /stored/mcp-clients/:storedMCPClientId | pending | stored-mcp-clients | packages/server/src/server/handlers/stored-mcp-clients.ts:179 | MA15 UPDATE_STORED_MCP_CLIENT_ROUTE | - | -
+mastra-routes:POST /stored/mcp-clients | pending | stored-mcp-clients | packages/server/src/server/handlers/stored-mcp-clients.ts:113 | MA15 CREATE_STORED_MCP_CLIENT_ROUTE | - | -

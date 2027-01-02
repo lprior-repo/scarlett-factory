@@ -91,4 +91,5 @@ for name in "${modules[@]}"; do
     fi
   fi
 done
+cargo test --locked --manifest-path "$work/Cargo.toml" -p scarlett-durable --no-fail-fast
 cargo test --locked --manifest-path "$work/Cargo.toml" -p scarlett-flow --no-fail-fast "${args[@]}"

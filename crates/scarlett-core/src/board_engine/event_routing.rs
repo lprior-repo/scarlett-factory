@@ -1,8 +1,6 @@
 use crate::board_engine::intake_routes::IntakeRoute;
 
-pub fn is_pull_request_event(kind: &str) -> bool {
-    kind.starts_with("pull_request.")
-}
+pub use crate::contracts::factory_contract_events::is_pull_request_event;
 
 pub fn is_settling_pull_request_event(kind: &str) -> bool {
     matches!(kind, "pull_request.merged" | "pull_request.closed")

@@ -1,0 +1,1 @@
+mastra-routes:GET /agents/:agentId/plans/file | pending | plans | packages/server/src/server/handlers/plans.ts:21 | MA01 READ_AGENT_PLAN_ROUTE | - | -

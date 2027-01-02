@@ -9,6 +9,8 @@ fn checked() -> Result<scarlett_flow::CheckedGraph, String> {
         Group::first(vec![EdgeId::new(1)]),
     ];
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![root, Node::new("left"), Node::new("right")],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),
@@ -210,6 +212,8 @@ fn no_eligible_arm_falls_through_once_and_finishes_failed() -> Result<(), String
     let mut edge = Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1));
     edge.when = Some("false".to_owned());
     let graph = check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![root, Node::new("done")],
         edges: vec![edge],
         scopes: vec![Scope::default()],

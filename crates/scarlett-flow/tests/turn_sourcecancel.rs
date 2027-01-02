@@ -17,6 +17,8 @@ fn graph() -> Graph {
     let mut sink = Node::new("sink");
     sink.run_on_cancel = true;
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![a, b, joined, sink],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(2)),

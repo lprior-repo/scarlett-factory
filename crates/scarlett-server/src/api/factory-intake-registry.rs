@@ -244,7 +244,7 @@ pub(super) async fn registry_snapshot(
         drop(connection);
         if let Err(error) = prepare(pool, scope, marker).await {
             prepared = false;
-            eprintln!("Could not prepare stored boards for project {project}: {error}");
+            tracing::error!("Could not prepare stored boards for project {project}: {error}");
         }
         connection = pool.acquire().await?;
     }
@@ -513,7 +513,7 @@ pub(crate) async fn preload(pool: &PgPool) {
     {
         Ok(projects) => projects,
         Err(error) => {
-            eprintln!(
+            tracing::error!(
                 "loading project boards at startup failed; each project loads on first use: {error}"
             );
             return;
@@ -522,7 +522,7 @@ pub(crate) async fn preload(pool: &PgPool) {
     futures_util::stream::iter(projects)
         .for_each_concurrent(PRELOAD_CONCURRENCY, |(org, project)| async move {
             if let Err(error) = registry_snapshot(pool, &org, &project).await {
-                eprintln!("Boards for project {project} did not load at startup; they load on first use: {error}");
+                tracing::error!("Boards for project {project} did not load at startup; they load on first use: {error}");
             }
         })
         .await;

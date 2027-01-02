@@ -4,6 +4,11 @@ use scarlett_flow::ids::{FiringId, NodeId};
 
 pub type Cost = i64;
 
+const MAX_DRAW_ATTEMPTS: u32 = 64;
+const UUID_RANDOM_PREFIX: usize = 6;
+const UUID_RANDOM_SUFFIX: usize = 2;
+const DRAW_BYTES: usize = UUID_RANDOM_PREFIX + UUID_RANDOM_SUFFIX;
+
 #[derive(Clone, Debug, Default)]
 pub struct PolicyView {
     pub project: String,
@@ -78,6 +83,18 @@ impl Policy for StandardPolicy {
         if view.capacity == 0 {
             return Reply::Later;
         }
+        assert!(
+            matches!(
+                kind,
+                "model" | "publish" | "process" | "judge" | "noop" | "ask" | "workflow"
+            ),
+            "only known kinds reach admission"
+        );
+        assert!(reserve >= 0, "computed reserve must be non-negative");
+        assert!(
+            reserve <= view.remaining,
+            "reserve must fit the remaining budget"
+        );
         Reply::Now {
             event: Event::Admitted {
                 firing: request.firing,
@@ -89,7 +106,12 @@ impl Policy for StandardPolicy {
     }
 
     fn route(&self, _view: &PolicyView, request: &RouteRequest) -> Reply {
-        let mut choices = Vec::with_capacity(request.groups.len());
+        let group_count = request.groups.len();
+        assert!(
+            group_count <= usize::MAX / 2,
+            "group count must leave room for pairing"
+        );
+        let mut choices = Vec::with_capacity(group_count);
         for group in &request.groups {
             let mut choice = Choice {
                 group: group.group,
@@ -98,7 +120,8 @@ impl Policy for StandardPolicy {
                 reason: None,
                 blocked: false,
             };
-            let winner = if group.rule == Rule::WeightedRandom && !group.candidates.is_empty() {
+            let weighted = group.rule == Rule::WeightedRandom && !group.candidates.is_empty();
+            let winner = if weighted {
                 match weighted_edge(&group.candidates) {
                     Some((candidate, draw)) => {
                         choice.draw = Some(draw);
@@ -124,6 +147,29 @@ impl Policy for StandardPolicy {
             }
             choices.push(choice);
         }
+        assert_eq!(
+            choices.len(),
+            group_count,
+            "one choice per input group must be produced"
+        );
+        assert!(
+            choices
+                .iter()
+                .all(|choice| !choice.blocked || choice.reason.is_some()),
+            "every blocked choice must carry a reason"
+        );
+        assert!(
+            choices
+                .iter()
+                .all(|choice| !choice.blocked || choice.draw.is_none()),
+            "blocked choices must not carry a draw"
+        );
+        assert!(
+            choices
+                .iter()
+                .all(|choice| choice.edge.is_none() || !choice.blocked),
+            "an admitted edge must not be blocked"
+        );
         Reply::Now {
             event: Event::Routed {
                 firing: request.firing,
@@ -136,37 +182,72 @@ impl Policy for StandardPolicy {
 }
 
 fn weighted_edge(candidates: &[Candidate]) -> Option<(&Candidate, u64)> {
+    assert!(
+        !candidates.is_empty(),
+        "weighted routing requires candidates"
+    );
     let total = candidates
         .iter()
         .try_fold(0u64, |sum, c| sum.checked_add(u64::from(c.weight)))?;
     if total == 0 {
         return None;
     }
+    assert!(
+        total > 0,
+        "total weight must be positive after the zero check"
+    );
     let draw = bounded_draw(total);
+    assert!(draw < total, "draw must fall below the total weight bound");
     let mut remaining = draw;
+    let mut picked: Option<&Candidate> = None;
     for candidate in candidates {
         let weight = u64::from(candidate.weight);
         if remaining < weight {
-            return Some((candidate, draw));
+            picked = Some(candidate);
+            break;
         }
         remaining -= weight;
     }
-    None
+    assert!(
+        picked.is_some(),
+        "a draw below total weight must select a candidate"
+    );
+    picked.map(|candidate| (candidate, draw))
 }
 
 fn bounded_draw(bound: u64) -> u64 {
+    assert!(bound > 0, "draw bound must be positive");
     let limit = u64::MAX - (u64::MAX % bound);
-    loop {
-        let id = uuid::Uuid::new_v4();
-        let bytes = id.as_bytes();
-        let mut random = [0; 8];
-        random[..6].copy_from_slice(&bytes[..6]);
-        random[6..].copy_from_slice(&bytes[10..12]);
-        let value = u64::from_le_bytes(random);
+    assert!(limit > 0, "rejection limit must be positive");
+    let mut attempts: u32 = 0;
+    while attempts < MAX_DRAW_ATTEMPTS {
+        let value = raw_draw();
         if value < limit {
-            return value % bound;
+            let draw = value % bound;
+            assert!(draw < bound, "reduced draw must stay below the bound");
+            return draw;
         }
+        attempts += 1;
     }
+    let fallback = raw_draw() % bound;
+    assert!(fallback < bound, "fallback draw must stay below the bound");
+    fallback
+}
+
+fn raw_draw() -> u64 {
+    let id = uuid::Uuid::new_v4();
+    let bytes = id.as_bytes();
+    let mut random = [0u8; DRAW_BYTES];
+    let prefix = bytes.get(..UUID_RANDOM_PREFIX);
+    let suffix = bytes.get(10..10 + UUID_RANDOM_SUFFIX);
+    assert!(prefix.is_some(), "uuid prefix slice must be in range");
+    assert!(suffix.is_some(), "uuid suffix slice must be in range");
+    let (Some(prefix), Some(suffix)) = (prefix, suffix) else {
+        return 0;
+    };
+    random[..UUID_RANDOM_PREFIX].copy_from_slice(prefix);
+    random[UUID_RANDOM_PREFIX..].copy_from_slice(suffix);
+    u64::from_le_bytes(random)
 }
 
 #[cfg(test)]

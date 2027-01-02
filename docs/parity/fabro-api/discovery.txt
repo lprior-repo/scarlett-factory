@@ -1,0 +1,6 @@
+fabro-api:GET / | pending | discovery | docs/public/api-reference/fabro-api.yaml:59 | FB01 getRoot | - | -
+fabro-api:GET /api/v1/health | pending | discovery | docs/public/api-reference/fabro-api.yaml:570 | FB01 getApiHealth | - | -
+fabro-api:GET /api/v1/openapi.json | pending | discovery | docs/public/api-reference/fabro-api.yaml:610 | FB01 getOpenApiSpec | - | -
+fabro-api:GET /api/v1/user | pending | discovery | docs/public/api-reference/fabro-api.yaml:645 | FB01 getUser | - | -
+fabro-api:GET /health | pending | discovery | docs/public/api-reference/fabro-api.yaml:74 | FB01 getHealth | - | -
+fabro-api:POST /api/v1/health/diagnostics | pending | discovery | docs/public/api-reference/fabro-api.yaml:587 | FB01 runDiagnostics | - | -

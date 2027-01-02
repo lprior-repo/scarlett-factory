@@ -10,6 +10,12 @@ set -euo pipefail
 }
 : "${SCARLETT_PG_TEST_URL:?CI must configure its disposable PostgreSQL service URL}"
 : "${DATABASE_URL:?CI must configure DATABASE_URL for the scarlett-server database tests}"
+: "${SCARLETT_PG_WORKFLOW_TEST_URL:?CI must configure its disposable workflow PostgreSQL service URL}"
+: "${SCARLETT_PG_WORKFLOW_DISPOSABLE_DB:?CI must explicitly opt into disposable workflow PostgreSQL tests}"
+[[ "$SCARLETT_PG_WORKFLOW_DISPOSABLE_DB" == yes ]] || {
+  echo 'SCARLETT_PG_WORKFLOW_DISPOSABLE_DB must be yes' >&2
+  exit 2
+}
 
 list="$(dirname -- "${BASH_SOURCE[0]}")/ci-database-tests.txt"
 [[ -r "$list" ]] || {

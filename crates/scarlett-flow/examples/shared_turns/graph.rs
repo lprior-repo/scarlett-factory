@@ -487,6 +487,7 @@ pub(super) fn load(case: &Value) -> Res<(Graph, Translator)> {
             }))
         })?;
         nodes.push(Node {
+            budget_explicit: true,
             name: node.name,
             scope: scope_id,
             kind: node.step.kind,
@@ -510,6 +511,7 @@ pub(super) fn load(case: &Value) -> Res<(Graph, Translator)> {
             fanout,
             run_on_cancel: node.run_on_cancel,
             tolerates_failure: node.tolerates_failure,
+            fresh_workspace: false,
             cancel_group: node.cancel_group.map(|id| id.to_string()),
             splice: permission(node.splice_policy),
         });
@@ -553,6 +555,8 @@ pub(super) fn load(case: &Value) -> Res<(Graph, Translator)> {
         })
         .transpose()?;
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes,
         edges,
         scopes,

@@ -1,0 +1,7 @@
+mastra-reference:https://mastra.ai/reference/knowledge/define-knowledge-config | pending | knowledge | docs/src/content/en/reference/sidebars.js:423 | defineKnowledgeConfig() | - | -
+mastra-reference:https://mastra.ai/reference/knowledge/knowledge-class | pending | knowledge | docs/src/content/en/reference/sidebars.js:424 | Knowledge Class | - | -
+mastra-reference:https://mastra.ai/reference/knowledge/knowledge-memory-scopes | pending | knowledge | docs/src/content/en/reference/sidebars.js:426 | knowledgeMemoryScopes() | - | -
+mastra-reference:https://mastra.ai/reference/knowledge/knowledge-tools | pending | knowledge | docs/src/content/en/reference/sidebars.js:425 | Knowledge Tools | - | -
+mastra-reference:https://mastra.ai/reference/knowledge/limits | pending | knowledge | docs/src/content/en/reference/sidebars.js:427 | Limits | - | -
+mastra-reference:https://mastra.ai/reference/knowledge/scope-declarations | pending | knowledge | docs/src/content/en/reference/sidebars.js:428 | Scope declarations | - | -
+mastra-reference:https://mastra.ai/reference/knowledge/tool-instructions | pending | knowledge | docs/src/content/en/reference/sidebars.js:429 | Tool instructions | - | -

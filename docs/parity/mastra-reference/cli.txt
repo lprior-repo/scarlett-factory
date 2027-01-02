@@ -1,0 +1,2 @@
+mastra-reference:https://mastra.ai/reference/cli/create-mastra | pending | cli | docs/src/content/en/reference/sidebars.js:155 | create-mastra | - | -
+mastra-reference:https://mastra.ai/reference/cli/mastra | pending | cli | docs/src/content/en/reference/sidebars.js:156 | mastra | - | -

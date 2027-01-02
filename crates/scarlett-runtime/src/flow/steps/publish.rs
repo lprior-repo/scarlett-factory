@@ -1,4 +1,5 @@
-use super::{Repeat, Signals, StepInput, StepKind, failure};
+use super::{Repeat, Signals, StepInput, StepKind, failure, results};
+use crate::flow::store::effect_receipt::{self, Claimed, Effect};
 use crate::flow::store::types::StepKey;
 use crate::run_start::checkout::{Checkout, PublishError, check_commit_message, validate_revision};
 use scarlett_flow::engine::{Outcome, Status};
@@ -26,6 +27,8 @@ impl Authorization {
         branch: Option<&str>,
         tree: Option<&str>,
     ) -> bool {
+        assert!(!self.tree.is_empty());
+        assert!(!self.message.is_empty());
         !self.project.trim().is_empty()
             && !self.repository.is_empty()
             && repository == Some(self.repository.as_str())
@@ -39,6 +42,8 @@ impl Authorization {
     }
 
     fn permits(&self, input: &StepInput) -> bool {
+        assert!(input.claim_no > 0);
+        assert!(!self.project.trim().is_empty());
         if self.key != input.key || input.claim_no != 1 || input.job.kind != Publish::NAME {
             return false;
         }
@@ -80,6 +85,8 @@ impl Publish {
         {
             return Err(Error::Protocol("invalid publication authorization".into()));
         }
+        assert!(checkout.publication_lease().is_some());
+        assert!(checkout.artifact_id().is_some());
         Ok(Self {
             pool,
             owner,
@@ -90,6 +97,8 @@ impl Publish {
     }
 
     async fn current(&self) -> bool {
+        assert!(!self.owner.is_empty());
+        assert!(!self.authorization.project.trim().is_empty());
         let key = self.authorization.key;
         let active = sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS (
@@ -119,11 +128,43 @@ impl Publish {
         matches!(active, Ok(true))
     }
 
+    fn claimed(&self) -> Claimed<'_> {
+        Claimed {
+            key: self.authorization.key,
+            claim_no: 1,
+            owner: &self.owner,
+        }
+    }
+
+    async fn seal(&self, effect: Effect) -> bool {
+        matches!(
+            effect_receipt::seal(&self.pool, self.claimed(), &effect).await,
+            Ok(true)
+        )
+    }
+
+    async fn record(&self, commit: &str) {
+        let written = match results::finish(self.authorization.key, committed(commit)) {
+            Ok(body) => effect_receipt::record(&self.pool, self.claimed(), &body).await,
+            Err(error) => Err(error),
+        };
+        if !matches!(written, Ok(true)) {
+            tracing::warn!(
+                run = %self.authorization.key.run_id,
+                commit,
+                error = written.err().map(tracing::field::display),
+                "published commit has no effect receipt"
+            );
+        }
+    }
+
     async fn execute(&self, signals: &Signals) -> Result<String, &'static str> {
         if !self.current().await {
             return Err("inactive_publication");
         }
         let auth = &self.authorization;
+        assert!(auth.passed > 0);
+        assert!(!auth.repository.is_empty());
         self.checkout
             .require_receipt(&auth.tree, &auth.branch, &auth.package, auth.passed)
             .await
@@ -134,7 +175,8 @@ impl Publish {
                 .await
                 .map_err(|_| "inactive_publication")?,
         );
-        self.checkout
+        let commit = self
+            .checkout
             .publish(
                 &auth.tree,
                 &auth.branch,
@@ -159,6 +201,7 @@ impl Publish {
                         && !signals.cancel.is_cancelled()
                         && !signals.kill.is_cancelled()
                 },
+                |effect| self.seal(effect),
             )
             .await
             .map_err(|error| match error {
@@ -168,8 +211,14 @@ impl Publish {
                 PublishError::MovedParentAtSeal { .. }
                 | PublishError::MovedParentAtDelivery { .. } => "moved_parent",
                 _ => "publish_failed",
-            })
+            })?;
+        self.record(&commit).await;
+        Ok(commit)
     }
+}
+
+pub(super) fn committed(commit: &str) -> Outcome {
+    Outcome::new(Status::Success, json!({ "commit": commit }))
 }
 
 impl StepKind for Publish {
@@ -180,6 +229,8 @@ impl StepKind for Publish {
         if !self.authorization.permits(&input) || self.consumed.swap(true, Ordering::Relaxed) {
             return failure("unauthorized_publication");
         }
+        assert_eq!(input.claim_no, 1);
+        assert_eq!(input.job.kind, Self::NAME);
         let result = tokio::select! {
             biased;
             () = signals.kill.cancelled() => return Outcome::new(Status::Cancelled, Value::Null),
@@ -187,7 +238,7 @@ impl StepKind for Publish {
             result = self.execute(&signals) => result,
         };
         match result {
-            Ok(commit) => Outcome::new(Status::Success, json!({"commit": commit})),
+            Ok(commit) => committed(&commit),
             Err(class) => failure(class),
         }
     }

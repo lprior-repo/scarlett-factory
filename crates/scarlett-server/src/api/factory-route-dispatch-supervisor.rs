@@ -110,7 +110,7 @@ fn classify_attempt<E: Display>(result: Result<PumpOutcome, E>, settled: &mut u6
             listen_for_wake: true,
         },
         Err(error) => {
-            eprintln!("Native Factory dispatch check failed: {error}");
+            tracing::error!("Native Factory dispatch check failed: {error}");
             AttemptStep::Wait {
                 delay: POLL_INTERVAL,
                 listen_for_wake: false,
