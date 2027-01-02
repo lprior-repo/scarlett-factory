@@ -184,9 +184,15 @@ pub async fn report<Z: TimeZone>(
         runs_started: Measure::of(&started),
         run_success_percent: measure(Day::success_percent),
         runs_ended: last.map_or(0, |day| day.ended),
-        tokens: measure(|day| day.tokens),
+        tokens: Measure::of_recorded(
+            days.iter()
+                .map(|day| (day.tokens, day.with_tokens == day.ended)),
+        ),
         runs_with_tokens: last.map_or(0, |day| day.with_tokens),
-        cost_usd: measure(|day| day.cost_usd),
+        cost_usd: Measure::of_recorded(
+            days.iter()
+                .map(|day| (day.cost_usd, day.with_cost == day.ended)),
+        ),
         runs_with_cost: last.map_or(0, |day| day.with_cost),
         failures: last.map_or_else(Vec::new, |day| {
             let failures = day.failures.iter();
