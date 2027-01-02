@@ -1250,12 +1250,32 @@ async fn instance_exists(pool:&PgPool,tenant:&Tenant)->DbResult<bool>{
     Ok(row.is_some())
 }
 
+async fn request_tenant(storage:&ProjectReads,request:&Request)->Result<(String,String),Response>{
+    let auth=super::factory_request_auth::resolve_request_auth(request)
+        .map_err(|_|error(StatusCode::UNAUTHORIZED,"Unauthorized"))?;
+    let mut values=request.headers().get_all("x-scarlett-project").iter();
+    let requested=values.next();
+    if values.next().is_some(){
+        return Err(error(StatusCode::BAD_REQUEST,"X-Scarlett-Project must be sent at most once"));
+    }
+    let project=match requested{
+        Some(value)=>value.to_str().ok().and_then(|value|uuid::Uuid::parse_str(value).ok())
+            .ok_or_else(||error(StatusCode::NOT_FOUND,"Project not found"))?,
+        None=>return Err(error(StatusCode::BAD_REQUEST,"Project is required: send the X-Scarlett-Project header.")),
+    };
+    let exists=sqlx::query_scalar::<_,bool>("SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id=$1 AND id=$2)")
+        .bind(&auth.org_id).bind(project).fetch_one(&storage.pool).await
+        .map_err(|cause|internal("Project lookup failed",cause))?;
+    if !exists{return Err(error(StatusCode::NOT_FOUND,"Project not found"));}
+    Ok((auth.org_id,project.to_string()))
+}
+
 pub(crate) async fn handle(Extension(storage):Extension<ProjectReads>,request:Request)->Response{
     let method=request.method().clone();
     if method!=Method::GET{return (StatusCode::METHOD_NOT_ALLOWED,"405 Method Not Allowed").into_response();}
     let path=request.uri().path().trim_start_matches("/api/knowledge").trim_matches('/');
     let params=query_params(request.uri());
-    let(org,project)=match tenant(request.headers()){Ok(tenant)=>tenant,Err(response)=>return response};
+    let(org,project)=match request_tenant(&storage,&request).await{Ok(tenant)=>tenant,Err(response)=>return response};
     if path.is_empty(){return list_instances(&storage.pool,&org,&project).await;}
     let segments=path.split('/').collect::<Vec<_>>();
     let Some(key)=segments.first().and_then(|value|decode_path(value))else{return (StatusCode::NOT_FOUND,"404 Not Found").into_response();};
