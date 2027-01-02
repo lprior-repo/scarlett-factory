@@ -1,10 +1,5 @@
 #![forbid(unsafe_code)]
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{LazyLock, Mutex, PoisonError};
-use std::time::{Duration, Instant};
-
 use axum::extract::Request;
 use axum::extract::State as AxumState;
 use axum::http::{HeaderValue, Method, StatusCode, header};
@@ -14,8 +9,8 @@ use axum::{Extension, Router};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use super::factory_sandbox_env_input::{SecretKey, factory_secret_read::read_secret};
 use super::factory_request_auth::{RequestAuth, resolve_request_auth};
+use super::factory_sandbox_env_input::{SecretKey, factory_secret_read::read_secret};
 use super::{ProjectReads, factory_projects, native_json};
 
 #[path = "factory-web-voice-agent.rs"]
@@ -30,7 +25,6 @@ pub(super) use quota::{PersistentReserveError, reserve_persistent_rate_limit};
 pub(super) const MAX_TRANSCRIBE_AUDIO_BYTES: usize = 8_388_608;
 const MAX_SETTINGS_BODY_BYTES: usize = 65_536;
 pub(super) const VOICE_REQUESTS_PER_MINUTE: usize = 20;
-const RATE_WINDOW: Duration = Duration::from_secs(60);
 const LOCAL: &str = "local";
 const NO_KEY_PREFIX: &str = "Voice input needs a ";
 const NO_KEY_SUFFIX: &str =
@@ -638,117 +632,6 @@ fn selection_error(headers: &axum::http::HeaderMap, message: String) -> Response
     user_error(headers, &message)
 }
 
-struct RateHit {
-    at: Instant,
-    reservation: Option<u64>,
-}
-
-type Hits = HashMap<String, Vec<RateHit>>;
-
-struct RateReservation {
-    key: String,
-    id: u64,
-    committed: bool,
-}
-
-impl RateReservation {
-    fn commit(mut self) {
-        let mut hits = rate_hits().lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(entries) = hits.get_mut(&self.key)
-            && let Some(hit) = entries
-                .iter_mut()
-                .find(|hit| hit.reservation == Some(self.id))
-        {
-            hit.at = Instant::now();
-            hit.reservation = None;
-        }
-        self.committed = true;
-    }
-}
-
-impl Drop for RateReservation {
-    fn drop(&mut self) {
-        if self.committed {
-            return;
-        }
-        let mut hits = rate_hits().lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(entries) = hits.get_mut(&self.key) {
-            entries.retain(|hit| hit.reservation != Some(self.id));
-            if entries.is_empty() {
-                hits.remove(&self.key);
-            }
-        }
-    }
-}
-
-fn rate_hits() -> &'static Mutex<Hits> {
-    static HITS: LazyLock<Mutex<Hits>> = LazyLock::new(|| Mutex::new(Hits::new()));
-    &HITS
-}
-
-fn rate_reservation_id() -> u64 {
-    static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-    NEXT_ID.fetch_add(1, Ordering::Relaxed)
-}
-
-fn prune_rate_hits(hits: &mut Hits, key: &str, now: Instant) -> Option<u64> {
-    let (empty, retry_after) = match hits.get_mut(key) {
-        Some(entries) => {
-            entries.retain(|hit| {
-                hit.reservation.is_some() || now.duration_since(hit.at) < RATE_WINDOW
-            });
-            let retry_after = (entries.len() >= VOICE_REQUESTS_PER_MINUTE)
-                .then(|| entries.iter().map(|hit| hit.at).min())
-                .flatten()
-                .map(|at| {
-                    (RATE_WINDOW
-                        .saturating_sub(now.duration_since(at))
-                        .as_millis() as u64)
-                        .div_ceil(1000)
-                        .max(1)
-                });
-            (entries.is_empty(), retry_after)
-        }
-        None => (false, None),
-    };
-    if empty {
-        hits.remove(key);
-    }
-    retry_after
-}
-
-fn rate_available(key: &str) -> Option<u64> {
-    let mut hits = rate_hits().lock().unwrap_or_else(PoisonError::into_inner);
-    prune_rate_hits(&mut hits, key, Instant::now())
-}
-
-fn reserve_rate_limit(key: &str) -> Result<RateReservation, u64> {
-    let mut hits = rate_hits().lock().unwrap_or_else(PoisonError::into_inner);
-    let now = Instant::now();
-    if let Some(retry_after) = prune_rate_hits(&mut hits, key, now) {
-        return Err(retry_after);
-    }
-    let id = rate_reservation_id();
-    hits.entry(key.to_owned()).or_default().push(RateHit {
-        at: now,
-        reservation: Some(id),
-    });
-    Ok(RateReservation {
-        key: key.to_owned(),
-        id,
-        committed: false,
-    })
-}
-
-fn rate_limit(key: &str, take: bool) -> Option<u64> {
-    if take {
-        return reserve_rate_limit(key)
-            .map(|reservation| reservation.commit())
-            .err();
-    }
-    rate_available(key)
-}
-
 fn rate_limited_response(retry_after: u64) -> Response {
     let retry_after = retry_after.to_string();
     let mut response = native_json(
@@ -760,10 +643,6 @@ fn rate_limited_response(retry_after: u64) -> Response {
         response.headers_mut().insert(header::RETRY_AFTER, value);
     }
     response
-}
-
-fn rate_limited(key: &str, take: bool) -> Option<Response> {
-    rate_limit(key, take).map(rate_limited_response)
 }
 
 async fn transcribe(

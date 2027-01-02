@@ -208,7 +208,11 @@ async fn answer(State(provider): State<Provider>, request: axum::extract::Reques
                 (held, false),
             ))
         });
-        return ([(header::CONTENT_TYPE, "audio/mpeg")], Body::from_stream(stream)).into_response();
+        return (
+            [(header::CONTENT_TYPE, "audio/mpeg")],
+            Body::from_stream(stream),
+        )
+            .into_response();
     }
     if asked("silence") {
         return StatusCode::OK.into_response();
@@ -880,8 +884,8 @@ async fn deprecated_voice_aliases_stay_unimplemented() -> TestResult {
         assert_eq!(
             voice(&router, Some(PROJECT), method, path, None).await?,
             (
-                StatusCode::NOT_FOUND,
-                json!({"error":"Not Found"})
+                StatusCode::NOT_IMPLEMENTED,
+                json!({"error":"Not implemented","operation":operation,"slice":"MA22"})
             )
         );
     }
