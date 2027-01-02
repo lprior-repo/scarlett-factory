@@ -59,7 +59,7 @@ use sqlx::PgPool;
 use tokio::time::{Duration, timeout};
 
 use super::lifecycle::{
-    CreateError, Registry, SignalBinding, prepare_signal_binding, resume_session,
+    CreateError, Registry, SignalBinding, prepare_signal_binding_in, resume_session,
 };
 use super::stream::{self, Snapshot};
 use super::{ProjectReads, controller_not_found, native_json, session_not_started};
@@ -83,6 +83,31 @@ struct Dispatch<'a> {
     binding: &'a scarlett_runtime::run_start::session::RunBinding,
     claim: factory_run_outcome::OutcomeClaim,
     meter: Arc<Mutex<TurnMeter>>,
+}
+
+async fn dispatch_lease_scope(
+    pool: &sqlx::PgPool,
+    run: Option<&scarlett_runtime::pg::factory_open_runs::FactoryOpenRun>,
+) -> Result<Option<(String, uuid::Uuid)>, TurnStartError> {
+    let Some(run) = run else {
+        return Ok(None);
+    };
+    let requested = uuid::Uuid::parse_str(&run.factory_project_id).map_err(|_| {
+        TurnStartError::Failed("dispatched project scope is unavailable".to_owned())
+    })?;
+    let project = sqlx::query_as::<_, (uuid::Uuid,)>(
+        "SELECT id FROM public.factory_projects WHERE id=$1 AND org_id=$2",
+    )
+    .bind(requested)
+    .bind(&run.org_id)
+    .fetch_optional(pool)
+    .await?;
+    let Some((project_id,)) = project else {
+        return Err(TurnStartError::Failed(
+            "dispatched project scope is unavailable".to_owned(),
+        ));
+    };
+    Ok(Some((run.org_id.clone(), project_id)))
 }
 
 #[derive(Clone, Debug)]
@@ -1960,6 +1985,11 @@ impl TurnRuntime {
             return Err(TurnStartError::ThreadReserved);
         }
         let interactive = dispatch.is_none();
+        let lease_scope = dispatch_lease_scope(
+            &self.pool,
+            dispatch.as_ref().map(|job| job.run),
+        )
+        .await?;
         let fleet_route = dispatch
             .as_ref()
             .and_then(|job| job.fleet_plan.as_ref())
@@ -2667,6 +2697,30 @@ impl TurnRuntime {
             )
         }
         .map_err(|error| TurnStartError::Conflict(format!("thread run rejected: {error:?}")))?;
+        let thread_lease = match runs::lease::acquire_scoped(
+            &self.pool,
+            lease_scope
+                .as_ref()
+                .map(|(org_id, project_id)| (org_id.as_str(), *project_id)),
+            "code",
+            Some(&resource),
+            &thread,
+            run_id,
+        )
+        .await
+        {
+            Ok(lease) => runs::lease::HeldLease::track(lease, Some(Arc::clone(&cancel))),
+            Err(runs::lease::LeaseError::Conflict) => {
+                return Err(TurnStartError::Conflict(
+                    "thread is running on another server".to_owned(),
+                ));
+            }
+            Err(runs::lease::LeaseError::Database) => {
+                return Err(TurnStartError::Failed(
+                    "could not acquire thread lease".to_owned(),
+                ));
+            }
+        };
         let mut shutdown = registry.shutdown_receiver();
         if *shutdown.borrow() {
             return Err(TurnStartError::Failed(
@@ -2708,6 +2762,7 @@ impl TurnRuntime {
         let events = Arc::new(stream::RunEvents::new(events, &resource, &thread, &run_id));
         Ok((
             Box::pin(async move {
+                let _thread_lease = thread_lease;
                 let _cancellation_registration = cancellation_registration;
                 if cancel.load(Ordering::Relaxed) {
                     return TurnDisposition::Cancelled;
@@ -3231,6 +3286,7 @@ pub(super) async fn submit_signal(
     session_id: &str,
     mut message: runs::FollowUp,
     response: (&str, &HeaderMap),
+    scope: Option<&crate::units::parity::ProjectScope>,
 ) -> Response {
     let (operation, headers) = response;
     let run_id = uuid::Uuid::new_v4().to_string();
@@ -3251,7 +3307,7 @@ pub(super) async fn submit_signal(
             loop {
                 let changed = runtime.live_runs.admission_changed();
                 use super::lifecycle::SignalBindingState;
-                let binding = match prepare_signal_binding(registry, storage, session_id, pinned.as_ref()).await {
+                let binding = match prepare_signal_binding_in(registry, storage, session_id, pinned.as_ref(), scope).await {
                     Ok(SignalBindingState::Ready(binding)) => binding,
                     Ok(SignalBindingState::Changed) => return Err(TurnStartError::ThreadChanged),
                     Ok(SignalBindingState::Missing) | Err(CreateError::Denied | CreateError::Policy(_)) => return Err(TurnStartError::MissingSession),

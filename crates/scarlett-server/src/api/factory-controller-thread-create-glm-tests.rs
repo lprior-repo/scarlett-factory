@@ -266,6 +266,7 @@ async fn thread_create_waiting_on_deleted_project_is_refused() {
         Some(&setup),
         false,
         &json_headers(),
+        None,
     )
     .await;
     let status = started.status();
@@ -392,6 +393,7 @@ async fn thread_create_persists_metadata_atomically_without_orphans() {
         Some(&setup),
         false,
         &json_headers(),
+        None,
     )
     .await;
     assert_eq!(started.status(), StatusCode::OK, "start session");

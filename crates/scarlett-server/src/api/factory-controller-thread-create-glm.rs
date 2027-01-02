@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use super::super::hono_decode_component;
-use super::lifecycle::{CreateError, Session, resume_session};
+use super::lifecycle::{CreateError, Session, resume_session_in};
 use super::stream::{Snapshot, rebind};
 use super::{
     ProjectReads, Registry, controller_not_found, json_kind, native_json, session_not_started,
@@ -62,7 +62,7 @@ pub(in crate::units) async fn handle(
     let mut sessions = registry.shard(&session_id).lock().await;
     if headers.contains_key(super::THREAD_HEADER) {
         if !sessions.contains_key(&*session_id) {
-            match resume_session(&mut sessions, storage, &session_id).await {
+            match resume_session_in(&mut sessions, storage, &session_id, scope).await {
                 Ok(Some(_)) => {}
                 Ok(None) | Err(CreateError::Denied) => return not_started(&session_id, headers),
                 Err(error) => return failed(error, headers),
@@ -168,7 +168,7 @@ async fn create(
     scope: Option<&ProjectScope>,
 ) -> Result<Value, CreateError> {
     let pool = &storage.pool;
-    let (tags, had_stream) = match resume_session(sessions, storage, session_id).await? {
+    let (tags, had_stream) = match resume_session_in(sessions, storage, session_id, scope).await? {
         Some(session) => (session.tags.clone(), session.stream.is_some()),
         None if session_id == "local" => (Map::new(), false),
         None => return Err(CreateError::Denied),

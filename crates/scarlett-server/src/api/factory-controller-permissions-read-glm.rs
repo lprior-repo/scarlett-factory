@@ -88,7 +88,7 @@ pub(super) async fn handle(
         }
         Err(error) => return storage_error(error, headers),
     };
-    let hub = match registry.session_hub(&storage, &session_id).await {
+    let hub = match registry.session_hub_in(&storage, &session_id, scope).await {
         Ok(hub) => hub,
         Err(error) => return storage_error(error, headers),
     };
