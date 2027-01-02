@@ -17,7 +17,10 @@ struct FreeForm<'a> {
 impl FreeForm<'_> {
     fn run(&mut self, first: Token) -> bool {
         let mut token = first;
-        while !token.is_end() {
+        for _ in 0..10000 {
+            if token.is_end() {
+                return true;
+            }
             if !self.token(token) {
                 return false;
             }
