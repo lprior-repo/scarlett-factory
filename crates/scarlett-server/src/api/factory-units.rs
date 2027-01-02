@@ -39,6 +39,9 @@ mod factory_scarlett_api_responses;
 #[path = "factory-scarlett-api-responses-mounted-tests.rs"]
 mod factory_scarlett_api_responses_mounted_tests;
 
+#[cfg_attr(not(test), allow(dead_code))]
+#[path = "fabro/mod.rs"]
+pub(crate) mod fabro;
 #[path = "factory-api-reference.rs"]
 mod factory_api_reference;
 #[path = "factory-api-root.rs"]

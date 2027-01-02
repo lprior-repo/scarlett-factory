@@ -1481,6 +1481,33 @@ async fn production_gate_distinguishes_loopback_from_remote_host_spoofing()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn authorize_request_returns_the_authenticated_org_and_project() -> Result<(), Box<dyn Error>>
+{
+    let fixture = Fixture::new().await?;
+    fixture
+        .insert(
+            "valid",
+            CredentialKind::Token,
+            &[fixture.project],
+            None,
+            Timestamp::now().checked_add(1.hours())?,
+        )
+        .await?;
+    let request = Request::builder()
+        .uri("/api/v1/user")
+        .header(header::AUTHORIZATION, "Bearer valid")
+        .header(ProjectScope::HEADER, fixture.project.to_string())
+        .body(Body::empty())?;
+    let (principal, scope) = super::authorize_request(&fixture.pool, &request).await?;
+    assert_eq!(principal.org_id(), "org");
+    assert_eq!(principal.user_id(), "user");
+    assert!(matches!(principal.kind(), PrincipalKind::Token { .. }));
+    assert_eq!(scope.org_id(), "org");
+    assert_eq!(scope.project_id(), fixture.project);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn local_operator_rejects_remote_peers_forwarded_headers_and_spoofed_hosts()
 -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new().await?;

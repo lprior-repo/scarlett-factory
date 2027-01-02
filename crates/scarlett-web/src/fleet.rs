@@ -1,7 +1,11 @@
 use dioxus::prelude::*;
 use serde::Deserialize;
 
-use crate::{ErrorNotice, api};
+use crate::{
+    api,
+    shell::ErrorNotice,
+    ui::{StatusBadge, Tone},
+};
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(untagged)]
@@ -263,9 +267,9 @@ pub(crate) fn FleetPage() -> Element {
                             strong { "{snapshot.scope}" }
                             span { class: "muted", "Policy generation {snapshot.policy.generation}" }
                             if snapshot.intake.paused {
-                                span { class: "fleet-badge fleet-badge-warning", "Intake paused" }
+                                StatusBadge { tone: Tone::Warning, label: "Intake paused" }
                             } else {
-                                span { class: "fleet-badge fleet-badge-good", "Intake active" }
+                                StatusBadge { tone: Tone::Good, label: "Intake active" }
                             }
                         }
                         div { class: "fleet-grid",

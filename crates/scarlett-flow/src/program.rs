@@ -71,6 +71,15 @@ impl Program {
         resolve: impl Fn(&str) -> Value,
         project: impl Fn(&str, &str) -> Option<Value>,
     ) -> Result<Value, String> {
+        self.evaluate_ordered(resolve, project, functions::SortOrder::Exact)
+    }
+
+    pub(crate) fn evaluate_ordered(
+        &self,
+        resolve: impl Fn(&str) -> Value,
+        project: impl Fn(&str, &str) -> Option<Value>,
+        order: functions::SortOrder,
+    ) -> Result<Value, String> {
         assert!(
             !self.ops.is_empty(),
             "compiled program must contain operations"
@@ -84,9 +93,13 @@ impl Program {
             stack: SmallStack::new(),
             sizes: SmallStack::new(),
             live_bytes: 0,
+            order,
         };
         let mut ip = 0usize;
-        while ip < self.ops.len() {
+        for _ in 0..self.ops.len() {
+            if ip >= self.ops.len() {
+                break;
+            }
             let previous = ip;
             let jump = machine.step(ip, &resolve, &project)?;
             ip = match jump {

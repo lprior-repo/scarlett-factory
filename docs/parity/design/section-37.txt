@@ -1,0 +1,8 @@
+design:37.1 | pending | section-37 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1495 | The deterministic Rust scheduler admits work, reserves budgets, enforces leases and generations, and handles cancellation and recovery | - | -
+design:37.2 | pending | section-37 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1496 | A periodic optimizer proposes placements from critical paths, costs, locality, conflicts and verifier capacity | - | -
+design:37.3 | pending | section-37 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1497 | A research process compares policies on recorded workloads | - | -
+design:37.4 | pending | section-37 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1499 | Check proposals against current state; a stale plan or stalled optimizer never blocks renewal, cancellation or accounting | - | -
+design:37.5 | pending | section-37 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1499 | Fall back to a deterministic eligible-work order with starvation protection | - | -
+design:37.6 | pending | section-37 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1499 | Agents waiting for a provider or approval hold no scarce compiler or GPU slot | - | -
+design:37.7 | pending | section-37 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1501 | Compare critical-path, HEFT, min-cost flow and constraint solving before adding learning | - | -
+design:37.8 | pending | section-37 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1501 | Measure acceptance, queue tails, fairness and verifier backlog under overload and worker loss | - | -

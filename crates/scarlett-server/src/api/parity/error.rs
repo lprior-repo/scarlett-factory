@@ -1,8 +1,8 @@
 use std::fmt;
 
+use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde_json::{Map, Value, json};
 
 use super::request_id::RequestId;
@@ -105,11 +105,7 @@ impl ApiError {
     }
 
     pub fn unauthorized_with_code(code: impl Into<String>) -> Self {
-        Self::with_code(
-            StatusCode::UNAUTHORIZED,
-            "Authentication required.",
-            code,
-        )
+        Self::with_code(StatusCode::UNAUTHORIZED, "Authentication required.", code)
     }
 
     pub fn forbidden() -> Self {
@@ -215,7 +211,8 @@ mod tests {
     use super::*;
 
     async fn body(response: Response) -> Value {
-        let bytes = to_bytes(response.into_body(), 4096).await
+        let bytes = to_bytes(response.into_body(), 4096)
+            .await
             .unwrap_or_else(|error| panic!("error body: {error}"));
         serde_json::from_slice(&bytes).unwrap_or_else(|error| panic!("error json: {error}"))
     }
@@ -230,17 +227,26 @@ mod tests {
         )
         .encode_fabro(Some(id));
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-        assert_eq!(response.headers().get("x-request-id").and_then(|v| v.to_str().ok()), Some("00000000-0000-0000-0000-000000000000"));
-        assert_eq!(body(response).await, json!({
-            "errors": [{
-                "status": "401",
-                "title": "Unauthorized",
-                "detail": "Authentication required.",
-                "code": "access_token_expired",
+        assert_eq!(
+            response
+                .headers()
+                .get("x-request-id")
+                .and_then(|v| v.to_str().ok()),
+            Some("00000000-0000-0000-0000-000000000000")
+        );
+        assert_eq!(
+            body(response).await,
+            json!({
+                "errors": [{
+                    "status": "401",
+                    "title": "Unauthorized",
+                    "detail": "Authentication required.",
+                    "code": "access_token_expired",
+                    "request_id": "00000000-0000-0000-0000-000000000000"
+                }],
                 "request_id": "00000000-0000-0000-0000-000000000000"
-            }],
-            "request_id": "00000000-0000-0000-0000-000000000000"
-        }));
+            })
+        );
     }
 
     #[tokio::test]
@@ -253,23 +259,37 @@ mod tests {
             message: "Required".into(),
         }])
         .encode_mastra();
-        assert_eq!(body(invalid).await, json!({
-            "error": "Invalid request body",
-            "issues": [{"field": "runId", "code": "invalid_type", "message": "Required"}]
-        }));
+        assert_eq!(
+            body(invalid).await,
+            json!({
+                "error": "Invalid request body",
+                "issues": [{"field": "runId", "code": "invalid_type", "message": "Required"}]
+            })
+        );
         let issue = ErrorIssue {
             path: vec!["limit".into()],
             code: "too_big".into(),
             message: "Too large".into(),
         };
-        assert_eq!(body(ApiError::validation_for(ValidationContext::Query, vec![issue.clone()]).encode_mastra()).await, json!({
-            "error": "Invalid query parameters",
-            "issues": [{"field": "limit", "code": "too_big", "message": "Too large"}]
-        }));
-        assert_eq!(body(ApiError::validation_for(ValidationContext::Path, vec![issue]).encode_mastra()).await, json!({
-            "error": "Invalid path parameters",
-            "issues": [{"field": "limit", "code": "too_big", "message": "Too large"}]
-        }));
+        assert_eq!(
+            body(
+                ApiError::validation_for(ValidationContext::Query, vec![issue.clone()])
+                    .encode_mastra()
+            )
+            .await,
+            json!({
+                "error": "Invalid query parameters",
+                "issues": [{"field": "limit", "code": "too_big", "message": "Too large"}]
+            })
+        );
+        assert_eq!(
+            body(ApiError::validation_for(ValidationContext::Path, vec![issue]).encode_mastra())
+                .await,
+            json!({
+                "error": "Invalid path parameters",
+                "issues": [{"field": "limit", "code": "too_big", "message": "Too large"}]
+            })
+        );
     }
 
     #[test]

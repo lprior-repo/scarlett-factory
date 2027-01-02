@@ -161,15 +161,13 @@ pub(crate) async fn authenticate_with_pool(
     host_global: bool,
     browser_read: bool,
 ) -> Result<(), ApiError> {
-    let principal = if browser_read && !has_explicit_credential(request) {
-        ApiPrincipal::local_for_request(pool).await?
-    } else {
-        ApiPrincipal::resolve(pool, request, Timestamp::now()).await?
-    };
     if !public && !host_global {
-        let scope = ProjectScope::from_headers(pool, &principal, request.headers()).await?;
+        let (principal, scope) = super::parity::authorize_request(pool, request).await?;
         request.extensions_mut().insert(scope);
+        request.extensions_mut().insert(principal);
+        return Ok(());
     }
+    let principal = ApiPrincipal::resolve(pool, request, Timestamp::now()).await?;
     principal.confine_worker_dispatch(method, path)?;
     request.extensions_mut().insert(principal);
     Ok(())
@@ -296,6 +294,9 @@ fn body_limit(method: &Method, path: &str) -> Option<usize> {
         &Method::POST | &Method::PUT | &Method::PATCH | &Method::DELETE
     ) {
         return None;
+    }
+    if let Some(operation) = super::parity::find(method, path) {
+        return Some(operation.body_limit);
     }
     let limited_observability_route = matches!(
         path,
