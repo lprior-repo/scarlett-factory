@@ -5,7 +5,7 @@ use crate::{
     board::BoardScreen,
     board_settings, card_page, create_board, datasets,
     features::{self, Availability, Feature},
-    fleet, intake, knowledge, overview,
+    fleet, intake, knowledge, overview, parity,
     routes::{Route, config_route, return_to_route, skills_route},
     rule_decisions, s3, schedules, sessions, settings,
     shell::{ErrorNotice, FactoryShell, Redirect},
@@ -627,6 +627,56 @@ pub(crate) fn UserSession(project_id: String, thread_id: String) -> Element {
 pub(crate) fn Card(project_id: String, work_item_id: String) -> Element {
     let child = rsx! { card_page::CardPage { key: "{project_id}/{work_item_id}", project_id: project_id.clone(), work_item_id: work_item_id.clone() } };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn Install() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Welcome } }
+}
+
+#[component]
+pub(crate) fn InstallWelcome() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Welcome } }
+}
+
+#[component]
+pub(crate) fn InstallServer() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Server } }
+}
+
+#[component]
+pub(crate) fn InstallObjectStore() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::ObjectStore } }
+}
+
+#[component]
+pub(crate) fn InstallSandbox() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Sandbox } }
+}
+
+#[component]
+pub(crate) fn InstallLlm() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Llm } }
+}
+
+#[component]
+pub(crate) fn InstallGithub() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Github } }
+}
+
+#[component]
+pub(crate) fn InstallGithubDone() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::GithubDone } }
+}
+
+#[component]
+pub(crate) fn InstallReview() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Review } }
+}
+
+#[component]
+pub(crate) fn InstallFinishing() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Finishing } }
 }
 
 #[component]

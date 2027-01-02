@@ -244,6 +244,36 @@ pub(crate) enum Route {
         thread_id: String,
         sessionId: Option<String>,
     },
+    #[layout(!AppShell)]
+    #[route("/install")]
+    Install {},
+    #[layout(!AppShell)]
+    #[route("/install/welcome")]
+    InstallWelcome {},
+    #[layout(!AppShell)]
+    #[route("/install/server")]
+    InstallServer {},
+    #[layout(!AppShell)]
+    #[route("/install/object-store")]
+    InstallObjectStore {},
+    #[layout(!AppShell)]
+    #[route("/install/sandbox")]
+    InstallSandbox {},
+    #[layout(!AppShell)]
+    #[route("/install/llm")]
+    InstallLlm {},
+    #[layout(!AppShell)]
+    #[route("/install/github/done")]
+    InstallGithubDone {},
+    #[layout(!AppShell)]
+    #[route("/install/github")]
+    InstallGithub {},
+    #[layout(!AppShell)]
+    #[route("/install/review")]
+    InstallReview {},
+    #[layout(!AppShell)]
+    #[route("/install/finishing")]
+    InstallFinishing {},
     #[route("/onboarding")]
     Onboarding {},
     #[route("/settings/connections")]
@@ -484,6 +514,20 @@ mod tests {
             route("/factories/f1/boards/ops/config")
         );
         assert!(matches!(route("/nowhere/at/all"), Route::NotFound { .. }));
+    }
+
+    #[test]
+    fn install_routes_parse() {
+        assert_eq!(route("/install"), Route::Install {});
+        assert_eq!(route("/install/welcome"), Route::InstallWelcome {});
+        assert_eq!(route("/install/server"), Route::InstallServer {});
+        assert_eq!(route("/install/object-store"), Route::InstallObjectStore {});
+        assert_eq!(route("/install/sandbox"), Route::InstallSandbox {});
+        assert_eq!(route("/install/llm"), Route::InstallLlm {});
+        assert_eq!(route("/install/github"), Route::InstallGithub {});
+        assert_eq!(route("/install/github/done"), Route::InstallGithubDone {});
+        assert_eq!(route("/install/review"), Route::InstallReview {});
+        assert_eq!(route("/install/finishing"), Route::InstallFinishing {});
     }
 
     #[test]
