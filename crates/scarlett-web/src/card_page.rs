@@ -15,7 +15,7 @@ pub(super) fn CardPage(project_id: String, work_item_id: String) -> Element {
         .map(|item| (item.title.clone(), item.id.clone()));
     let project = project_id.clone();
     let item = work_item_id.clone();
-    let refresh = card_refresh();
+    let refresh = revision() + card_refresh();
     let work_item = use_resource(use_reactive!(|(project, item, refresh)| {
         revision();
         async move {
@@ -39,7 +39,7 @@ pub(super) fn CardPage(project_id: String, work_item_id: String) -> Element {
                         project_id: project_id.clone(),
                         card: card.clone(),
                         phases: definition.phases.clone(),
-                        refresh: card_refresh(),
+                        refresh,
                     }
                 },
                 Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
@@ -50,7 +50,7 @@ pub(super) fn CardPage(project_id: String, work_item_id: String) -> Element {
                     key: "{project_id}/{work_item_id}",
                     project_id: project_id.clone(),
                     work_item_id: card.id.clone(),
-                    refresh: card_refresh(),
+                    refresh,
                     on_saved: move |_new_revision| {
                         card_refresh.set(card_refresh() + 1);
                     },
