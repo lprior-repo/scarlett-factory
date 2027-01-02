@@ -145,17 +145,19 @@ pub fn steps() -> Vec<Step> {
         post(
             "POST /web/agent-controller/:controllerId/skills/prepare",
             "/web/agent-controller/code/skills/prepare",
-            json!({"sessionId":"ctl-s1","name":"factory-build"}),
+            json!({"sessionId":"ctl-s1","name":"no-such-skill"}),
         )
         .local()
-        .status(&[200, 404]),
+        .status(&[404])
+        .has("/error", json!("skill_not_found")),
         post(
             "POST /web/agent-controller/:controllerId/skills/invoke",
             "/web/agent-controller/code/skills/invoke",
-            json!({"sessionId":"ctl-s1","name":"factory-build","arguments":"flow"}),
+            json!({"sessionId":"ctl-s1","name":"no-such-skill","arguments":"flow"}),
         )
         .local()
-        .status(&[200, 404]),
+        .status(&[404])
+        .has("/error", json!("skill_not_found")),
         post(
             "POST /web/config/custom-providers",
             "/web/config/custom-providers",
@@ -170,7 +172,7 @@ pub fn steps() -> Vec<Step> {
             json!({"name":"Controller flow provider","url":"https://fixture.example.invalid/v1","apiKey":"synthetic-flow-provider-key","models":["synthetic-model"]}),
         )
         .local()
-        .status(&[200, 400, 502]),
+        .status(&[200]),
         post(
             "PUT /web/config/default-model",
             "/web/config/default-model",
@@ -244,7 +246,7 @@ pub fn steps() -> Vec<Step> {
             json!({"decision":"approve","toolCallId":"ctl-flow-call"}),
         )
         .local()
-        .status(&[404, 409]),
+        .status(&[409]),
         post(
             "POST /web/user-sessions/:sessionId/sandbox/recreate",
             "/web/user-sessions/ctl-s1/sandbox/recreate",
