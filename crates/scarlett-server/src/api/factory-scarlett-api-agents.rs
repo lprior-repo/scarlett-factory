@@ -37,7 +37,7 @@ use super::parity::mastra::stored_scope::StoredScope;
 use detail::agent_detail;
 pub(super) use detail::{get_agent, get_agent_plan};
 pub(super) use listing::{list_agents, list_agents_light};
-pub(super) use provider_listing::list_agent_providers;
+pub(super) use provider_listing::{list_agent_providers, provider_listing};
 pub(super) use tool_calls::{
     BuilderResolver, BuilderStore, builder_name, execute_agent_tool, execute_tool, get_agent_tool,
     get_tool, list_tools, listing_name,

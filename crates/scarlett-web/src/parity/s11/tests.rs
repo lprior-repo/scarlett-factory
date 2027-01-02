@@ -531,7 +531,11 @@ fn metric_responses_decode_server_payloads() {
 fn insights_urls_use_fabro_paths_scoping_and_pagination() {
     assert_eq!(
         super::http::insights_url("", "/queries", "project/a", Some((25, 50))),
-        "/api/v1/insights/queries?projectId=project%2Fa&limit=25&offset=50"
+        "/api/v1/insights/queries?projectId=project%2Fa&page[limit]=25&page[offset]=50"
+    );
+    assert_eq!(
+        super::http::insights_url("", "/history", "project-a", Some((10, 20))),
+        "/api/v1/insights/history?projectId=project-a&page[limit]=10&page[offset]=20"
     );
     assert_eq!(
         super::http::insights_url("https://example.test/", "/history", "project-a", None),

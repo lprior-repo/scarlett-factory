@@ -3,10 +3,11 @@ use std::{fmt, future::Future, pin::Pin, sync::Arc};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ClientError {
     pub status: Option<u16>,
     pub message: String,
+    pub body: Option<Value>,
 }
 
 impl ClientError {
@@ -14,6 +15,20 @@ impl ClientError {
         Self {
             status,
             message: message.into(),
+            body: None,
+        }
+    }
+
+    fn with_body(status: u16, body: Value) -> Self {
+        let message = ["message", "error", "reason"]
+            .into_iter()
+            .find_map(|key| body.get(key)?.as_str())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("HTTP error! status: {status} - {body}"));
+        Self {
+            status: Some(status),
+            message,
+            body: Some(body),
         }
     }
 }
@@ -600,7 +615,12 @@ fn optional(result: Result<Value, ClientError>) -> Result<Option<Value>, ClientE
 
 pub fn decode_body(status: u16, body: &str) -> Result<Value, ClientError> {
     if !(200..300).contains(&status) {
-        return Err(ClientError::new(Some(status), error_message(body, status)));
+        let value = serde_json::from_str(body).unwrap_or(Value::Null);
+        return Err(if value.is_object() {
+            ClientError::with_body(status, value)
+        } else {
+            ClientError::new(Some(status), error_message(body, status))
+        });
     }
     if body.trim().is_empty() {
         return Ok(Value::Null);
@@ -754,6 +774,7 @@ mod tests {
         let error = decode_body(403, "{\"error\":\"denied\"}").unwrap_err();
         assert_eq!(error.status, Some(403));
         assert_eq!(error.to_string(), "denied");
+        assert_eq!(error.body, Some(json!({"error": "denied"})));
         assert!(
             decode_body(500, "<html>broken</html>")
                 .unwrap_err()
@@ -862,6 +883,80 @@ mod tests {
             requests[1].url,
             "/api/tool-providers/composio/connections?toolkit=gmail"
         );
+    }
+
+    struct DisconnectTransport {
+        requests: std::sync::Mutex<Vec<RequestSpec>>,
+        responses: std::sync::Mutex<Vec<Result<Value, ClientError>>>,
+    }
+
+    impl DisconnectTransport {
+        fn new(responses: Vec<Result<Value, ClientError>>) -> Self {
+            Self {
+                requests: std::sync::Mutex::new(Vec::new()),
+                responses: std::sync::Mutex::new(responses.into_iter().rev().collect()),
+            }
+        }
+    }
+
+    impl Transport for DisconnectTransport {
+        fn execute(&self, request: RequestSpec) -> TransportFuture {
+            self.requests.lock().unwrap().push(request);
+            let response = self.responses.lock().unwrap().pop().unwrap();
+            Box::pin(async move { response })
+        }
+    }
+
+    #[test]
+    fn disconnect_only_sends_force_after_an_explicit_second_request() {
+        let pinned = ClientError::with_body(
+            409,
+            json!({
+                "error": "Connection is still pinned by 1 agent(s). Pass ?force=true to disconnect anyway.",
+                "agents": [{"id": "agent-1", "name": "Researcher"}]
+            }),
+        );
+        let transport = Arc::new(DisconnectTransport::new(vec![
+            Err(pinned.clone()),
+            Ok(json!({"ok": true})),
+        ]));
+        let client = StudioClient::new(transport.clone()).with_project_id("project");
+        let error =
+            block_on(client.disconnect("provider/one", "connection one", false)).unwrap_err();
+        assert_eq!(error, pinned);
+        block_on(client.disconnect("provider/one", "connection one", true)).unwrap();
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].method, "DELETE");
+        assert_eq!(
+            requests[0].url,
+            "/api/tool-providers/provider%2Fone/connections/connection%20one"
+        );
+        assert_eq!(
+            requests[1].url,
+            "/api/tool-providers/provider%2Fone/connections/connection%20one?force=true"
+        );
+    }
+
+    #[test]
+    fn forced_disconnect_failure_is_returned_without_another_request() {
+        let pinned = ClientError::with_body(
+            409,
+            json!({"error": "Connection is still pinned by 1 agent(s). Pass ?force=true to disconnect anyway."}),
+        );
+        let transport = Arc::new(DisconnectTransport::new(vec![
+            Err(pinned),
+            Err(ClientError::new(Some(500), "delete failed")),
+        ]));
+        let client = StudioClient::new(transport.clone()).with_project_id("project");
+        block_on(client.disconnect("provider", "connection", false)).unwrap_err();
+        let error = block_on(client.disconnect("provider", "connection", true)).unwrap_err();
+        assert_eq!(error.status, Some(500));
+        assert_eq!(error.message, "delete failed");
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(!requests[0].url.contains("force=true"));
+        assert!(requests[1].url.ends_with("?force=true"));
     }
 
     #[test]
