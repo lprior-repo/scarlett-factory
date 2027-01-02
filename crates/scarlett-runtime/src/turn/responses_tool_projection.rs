@@ -240,11 +240,16 @@ fn assistant_parts(steps: &Steps, ctx: &Context<'_>) -> Result<AssistantParts, F
 }
 
 fn step_start(ctx: &Context<'_>) -> Value {
-    let model = match ctx.estimate {
-        Some(_) => Some(format!("openai/{}", ctx.model_id)),
-        None => None,
-    };
-    json!({"createdAt":ctx.created_at, "type":"step-start", "model":model})
+    let mut start = json!({"createdAt":ctx.created_at, "type":"step-start"});
+    if ctx.estimate.is_some()
+        && let Some(fields) = start.as_object_mut()
+    {
+        fields.insert(
+            "model".to_owned(),
+            Value::from(format!("openai/{}", ctx.model_id)),
+        );
+    }
+    start
 }
 
 fn model_metadata(ctx: &Context<'_>) -> Value {
@@ -266,19 +271,19 @@ fn db_message(ctx: &Context<'_>, parts: &[Value]) -> Value {
         .filter_map(|part| part.get("toolInvocation"))
         .filter(|call| matches!(call.get("state"), Some(Value::String(state)) if state == "result"))
         .collect();
-    let tool_invocations = if invocations.is_empty() {
-        None
-    } else {
-        Some(json!(invocations))
-    };
-    let content_text = parts.last().and_then(|part| part.get("text"));
-    let content = json!({
+    let mut content = json!({
         "format": 2,
         "metadata": {"modelId": ctx.model_id, "provider": "openai"},
         "parts": parts,
-        "toolInvocations": tool_invocations,
-        "content": content_text,
     });
+    if let Some(fields) = content.as_object_mut() {
+        if !invocations.is_empty() {
+            fields.insert("toolInvocations".to_owned(), json!(invocations));
+        }
+        if let Some(text) = parts.last().and_then(|part| part.get("text")) {
+            fields.insert("content".to_owned(), text.clone());
+        }
+    }
     json!({
         "content": content,
         "createdAt": ctx.created_at,
@@ -435,7 +440,11 @@ pub fn project(steps: &Steps, ctx: &Context<'_>) -> Result<Value, FactoryError> 
         };
         let (parts, prefix) = match (ui_all.get(start..call_end), ui_all.get(..end)) {
             (Some(parts), Some(prefix)) => (parts, prefix),
-            _ => return Err(FactoryError::new("tool response part range is out of bounds")),
+            _ => {
+                return Err(FactoryError::new(
+                    "tool response part range is out of bounds",
+                ));
+            }
         };
         let (value, usage) = step_value(index, step, ctx, &assistant, parts, prefix, &mut messages);
         match value.get("toolCalls").and_then(Value::as_array) {
@@ -527,6 +536,61 @@ mod tests {
             message_id: "msg",
             estimate: None,
         })
+    }
+
+    #[test]
+    fn step_start_omits_model_without_an_estimate() {
+        let start = with_ctx(|ctx| step_start(ctx));
+        assert_eq!(
+            start,
+            json!({"createdAt":"2026-01-01T00:00:00.000Z","type":"step-start"})
+        );
+    }
+
+    #[test]
+    fn db_message_omits_tool_invocations_without_a_result() {
+        let parts = json!([
+            {"type":"reasoning"},
+            {"toolInvocation":{"state":"output-error","toolCallId":"call_1"}},
+        ]);
+        let message = with_ctx(|ctx| db_message(ctx, parts.as_array().unwrap()));
+        assert_eq!(
+            message,
+            json!({
+                "content": {
+                    "format": 2,
+                    "metadata": {"modelId":"gpt-4o-mini","provider":"openai"},
+                    "parts": parts,
+                },
+                "createdAt": "2026-01-01T00:00:00.000Z",
+                "id": "msg",
+                "role": "assistant",
+            })
+        );
+    }
+
+    #[test]
+    fn db_message_omits_content_without_text() {
+        let parts = json!([
+            {"toolInvocation":{"state":"result","toolCallId":"call_1","result":"ok"}},
+        ]);
+        let message = with_ctx(|ctx| db_message(ctx, parts.as_array().unwrap()));
+        assert_eq!(
+            message,
+            json!({
+                "content": {
+                    "format": 2,
+                    "metadata": {"modelId":"gpt-4o-mini","provider":"openai"},
+                    "parts": parts,
+                    "toolInvocations": [
+                        {"state":"result","toolCallId":"call_1","result":"ok"},
+                    ],
+                },
+                "createdAt": "2026-01-01T00:00:00.000Z",
+                "id": "msg",
+                "role": "assistant",
+            })
+        );
     }
 
     #[test]
