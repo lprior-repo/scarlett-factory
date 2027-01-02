@@ -501,6 +501,44 @@ async fn direct_generation_creates_a_new_memory_thread() -> TestResult {
     Ok(())
 }
 
+#[tokio::test]
+async fn concurrent_direct_generation_shares_a_new_memory_thread() -> TestResult {
+    let fx = fixture().await?;
+    let (base, _, server) = provider().await?;
+    let router = routed(router_for(&fx).await?, base);
+    let request = |run_id: &'static str| {
+        let router = router.clone();
+        async move {
+            let mut body = execution_body();
+            body["runId"] = json!(run_id);
+            body["memory"] = json!({"thread":"concurrent-new-thread","resource":"local"});
+            send(
+                &router,
+                Method::POST,
+                "/api/agents/code-agent/generate",
+                Some(body),
+            )
+            .await
+        }
+    };
+    let (first, second) = tokio::join!(
+        request("concurrent-new-thread-a"),
+        request("concurrent-new-thread-b")
+    );
+    let (first_status, first_reply) = first?;
+    let (second_status, second_reply) = second?;
+    assert_eq!(first_status, StatusCode::OK, "{first_reply}");
+    assert_eq!(second_status, StatusCode::OK, "{second_reply}");
+    let threads = sqlx::query_scalar::<_, i64>(
+        "SELECT count(*) FROM scarlett_threads WHERE id='concurrent-new-thread'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(threads, 1);
+    server.abort();
+    Ok(())
+}
+
 async fn journal_status(pool: &sqlx::PgPool, run_id: &str) -> TestResult<Option<String>> {
     Ok(sqlx::query_scalar(
         "SELECT snapshot->>'status' FROM public.scarlett_workflow_snapshot

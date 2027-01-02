@@ -13,7 +13,8 @@ use super::steps::{Job, Noop, Signals, StepInput, StepKind, results};
 use super::store::{
     budget, group, inbox,
     observability::Counters,
-    rejections::{self, Rejection}, runs, shard, timers,
+    rejections::{self, Rejection},
+    runs, shard, timers,
     types::{Lease, Message, Save, Scope, ShardLease, StepKey},
     workspaces,
 };
@@ -27,14 +28,14 @@ mod recovery;
 mod report;
 mod service;
 mod turn;
-mod wire;
 mod visualization;
+mod wire;
 
-pub use visualization::{preview, visualize};
 pub use api::*;
 pub use comparison::compare_run;
 pub use policy::*;
 pub use report::{inspect, inspect_execution};
+pub use visualization::{preview, visualize};
 
 pub const ENGINE_VERSION: i32 = 1;
 const BATCH: usize = 512;
@@ -296,7 +297,8 @@ impl<P: Policy> Owner<P> {
                 }
                 Err(error) => return Err(error),
             };
-            self.settle(part, run, active, ready, &mut views, &mut pending).await?;
+            self.settle(part, run, active, ready, &mut views, &mut pending)
+                .await?;
         }
         let refresh_timers = pending.iter().any(|item| {
             !item.save.timers.is_empty()
@@ -343,7 +345,13 @@ impl<P: Policy> Owner<P> {
             .iter()
             .filter(|(_, active)| active.readmit)
             .map(|(run, _)| run);
-        for run in part.local.keys().chain(part.cold.keys()).chain(again).take(remaining) {
+        for run in part
+            .local
+            .keys()
+            .chain(part.cold.keys())
+            .chain(again)
+            .take(remaining)
+        {
             inputs.entry(*run).or_default();
         }
         let fresh: Vec<_> = inputs
@@ -367,9 +375,8 @@ impl<P: Policy> Owner<P> {
             .timers
             .next_payload()
             .is_some_and(|deadline| *deadline <= now);
-        let refresh = part.timer_refresh
-            || due
-            || (part.timers.is_empty() && now >= part.timer_poll);
+        let refresh =
+            part.timer_refresh || due || (part.timers.is_empty() && now >= part.timer_poll);
         if refresh {
             if !self.refill_timers(part).await? {
                 return Ok(None);
@@ -415,11 +422,13 @@ impl<P: Policy> Owner<P> {
             .ok_or_else(|| sqlx::Error::Protocol("missing policy view".into()))?;
         let rejected = std::mem::take(&mut ready.rejected);
         let position = (active.lease.execution, active.lease.next_seq);
-        let prepared = turn::prepare(active, ready, &self.policy, view, &self.machine).map(|mut item| {
-            item.save.rejected = rejected;
-            item
-        });
-        self.route(part, run, position, prepared, view, pending).await
+        let prepared =
+            turn::prepare(active, ready, &self.policy, view, &self.machine).map(|mut item| {
+                item.save.rejected = rejected;
+                item
+            });
+        self.route(part, run, position, prepared, view, pending)
+            .await
     }
 
     async fn idle(
@@ -899,7 +908,11 @@ mod tests {
         let mut timers = timer_hints(vec![1500], now, wall_now);
         assert_eq!(timers.next_payload(), Some(&(now + delay)));
         assert_eq!(next_timer_poll(&timers, now), now + delay);
-        assert!(timers.pop_ready(wall_now + delay - Duration::from_millis(1)).is_none());
+        assert!(
+            timers
+                .pop_ready(wall_now + delay - Duration::from_millis(1))
+                .is_none()
+        );
         let entry = timers
             .pop_ready(wall_now + delay)
             .expect("hint is ready at its wall-clock deadline");

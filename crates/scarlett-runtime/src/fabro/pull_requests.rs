@@ -198,12 +198,16 @@ where
             self.github.as_ref().ok_or_else(integration_unavailable)?;
             match &request_model {
                 Some(model) => Ok(model.clone()),
-                None => self.runs.default_model().await.map_err(|error| match error {
-                    RunFacadeError::Unavailable(detail) => {
-                        ApiError::new(ApiErrorKind::BadRequest, None, detail)
-                    }
-                    other => other.into(),
-                }),
+                None => self
+                    .runs
+                    .default_model()
+                    .await
+                    .map_err(|error| match error {
+                        RunFacadeError::Unavailable(detail) => {
+                            ApiError::new(ApiErrorKind::BadRequest, None, detail)
+                        }
+                        other => other.into(),
+                    }),
             }
         };
         match self
@@ -213,8 +217,7 @@ where
             .map_err(|error| match error {
                 RequestCreationError::Store(error) => error.into(),
                 RequestCreationError::Prepare(error) => error,
-            })?
-        {
+            })? {
             RequestCreation::Accepted(creation) => {
                 self.runs
                     .enqueue_pull_request_creation(&scope, creation.requested_at)

@@ -140,14 +140,18 @@ async fn controller_always_allow_approval_feed_permissions_grants() -> TestResul
     let waiting_thread = LIVE_GRANT_THREAD.to_owned();
     let call = tokio::spawn(async move {
         let mut gate = ParkingApprovalGate::new(waiting_hub, &waiting_thread, "grant-run");
-        gate.decide("grant-call", "factory_apply_patch", &json!({})).await
+        gate.decide("grant-call", "factory_apply_patch", &json!({}))
+            .await
     });
     let parked_hub = Arc::clone(&hub);
     let parked = tokio::task::spawn_blocking(move || {
         parked_hub.wait_for_parked_within(1, Duration::from_secs(3))
     })
     .await??;
-    assert_eq!(parked, scarlett_runtime::turn::approval_park::ParkWait::Parked);
+    assert_eq!(
+        parked,
+        scarlett_runtime::turn::approval_park::ParkWait::Parked
+    );
 
     let session = format!("/api/agent-controller/code/sessions/{LIVE_GRANT_SESSION}");
     let (status, approved) = send(

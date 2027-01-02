@@ -38,7 +38,8 @@ const REMOVED_SCOPE: &str = "sessionScope was removed; address the session by se
 
 const VALID_MODE_IDS: [&str; 2] = ["build", "plan"];
 
-const META_SQL: &str = "SELECT metadata FROM scarlett_threads WHERE id = $1 AND \"resourceId\" = $2";
+const META_SQL: &str =
+    "SELECT metadata FROM scarlett_threads WHERE id = $1 AND \"resourceId\" = $2";
 
 const TASK_STATE_SQL: &str =
     "SELECT value FROM scarlett_thread_state WHERE \"threadId\" = $1 AND \"type\" = $2";

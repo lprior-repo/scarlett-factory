@@ -1,7 +1,7 @@
 use super::{
-    AUDIO_FILETYPES, Duration, PersistentReserveError, ProjectReads, Scope, api_keys, cors, key_for,
-    native_json, provider, rate_limited_response, reserve_persistent_rate_limit, selection_in,
-    unavailable, user_error,
+    AUDIO_FILETYPES, Duration, PersistentReserveError, ProjectReads, Scope, api_keys, cors,
+    key_for, native_json, provider, rate_limited_response, reserve_persistent_rate_limit,
+    selection_in, unavailable, user_error,
 };
 use axum::{
     body::{Body, Bytes},
@@ -49,19 +49,16 @@ pub(in crate::units) async fn execute(
             match (action, key) {
                 (Action::Speak(_), None) => failed(StatusCode::BAD_REQUEST, NO_PROVIDER, headers),
                 (Action::Speak(body), Some(key)) => {
-                    let mut reservation = match reserve_persistent_rate_limit(&storage.pool, scope)
-                        .await
-                    {
-                        Ok(reservation) => reservation,
-                        Err(PersistentReserveError::Limited(retry_after)) => {
-                            return cors(rate_limited_response(retry_after), headers);
-                        }
-                        Err(PersistentReserveError::Storage) => return unavailable(headers),
-                    };
+                    let mut reservation =
+                        match reserve_persistent_rate_limit(&storage.pool, scope).await {
+                            Ok(reservation) => reservation,
+                            Err(PersistentReserveError::Limited(retry_after)) => {
+                                return cors(rate_limited_response(retry_after), headers);
+                            }
+                            Err(PersistentReserveError::Storage) => return unavailable(headers),
+                        };
                     let response = speak(storage, key, body, headers).await;
-                    if response.status().is_success()
-                        && reservation.commit().await.is_err()
-                    {
+                    if response.status().is_success() && reservation.commit().await.is_err() {
                         return unavailable(headers);
                     }
                     response
@@ -106,14 +103,14 @@ async fn listen(
         }
         Err(response) => return response,
     };
-    let mut reservation =
-        match reserve_persistent_rate_limit(&storage.pool, &selected.scope).await {
-            Ok(reservation) => reservation,
-            Err(PersistentReserveError::Limited(retry_after)) => {
-                return cors(rate_limited_response(retry_after), headers);
-            }
-            Err(PersistentReserveError::Storage) => return unavailable(headers),
-        };
+    let mut reservation = match reserve_persistent_rate_limit(&storage.pool, &selected.scope).await
+    {
+        Ok(reservation) => reservation,
+        Err(PersistentReserveError::Limited(retry_after)) => {
+            return cors(rate_limited_response(retry_after), headers);
+        }
+        Err(PersistentReserveError::Storage) => return unavailable(headers),
+    };
     let result = provider::transcribe(
         &storage.provider_check_client,
         selected.entry.resolver,
@@ -244,10 +241,12 @@ async fn relay_speech(
         .headers()
         .get(header::CONTENT_TYPE)
         .filter(|value| {
-            value
-                .to_str()
-                .ok()
-                .is_some_and(|value| value.trim_start().to_ascii_lowercase().starts_with("audio/"))
+            value.to_str().ok().is_some_and(|value| {
+                value
+                    .trim_start()
+                    .to_ascii_lowercase()
+                    .starts_with("audio/")
+            })
         })
         .cloned()
     else {
@@ -279,7 +278,9 @@ async fn relay_speech(
     );
     let audio = futures_util::stream::once(async move { Ok(first) }).chain(rest);
     let mut reply = Response::new(Body::from_stream(audio));
-    reply.headers_mut().insert(header::CONTENT_TYPE, content_type);
+    reply
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, content_type);
     cors(reply, headers)
 }
 
@@ -300,10 +301,16 @@ mod streaming_tests {
                     let first = futures_util::stream::once(async {
                         Ok::<_, io::Error>(Bytes::from_static(b"RIFF"))
                     });
-                    ([(header::CONTENT_TYPE, "audio/wav")], Body::from_stream(first.chain(futures_util::stream::pending())))
+                    (
+                        [(header::CONTENT_TYPE, "audio/wav")],
+                        Body::from_stream(first.chain(futures_util::stream::pending())),
+                    )
                 }),
             )
-            .route("/empty", get(|| async { ([(header::CONTENT_TYPE, "audio/mpeg")], Body::empty()) }));
+            .route(
+                "/empty",
+                get(|| async { ([(header::CONTENT_TYPE, "audio/mpeg")], Body::empty()) }),
+            );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
         let mut tasks = tokio::task::JoinSet::new();

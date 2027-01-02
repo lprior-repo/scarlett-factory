@@ -675,15 +675,27 @@ mod tests {
         assert!(AwakeableId::decode("inv_1_AAAAAAAAAAAAAAAAAAAAAAAAAAA").is_err());
         assert!(AwakeableId::decode("prom_1_!!!").is_err());
         assert!(AwakeableId::decode("prom_1_AA").is_err());
-        assert_eq!(AwakeableId::decode(""), Err(AwakeableIdError::InvalidPrefix));
+        assert_eq!(
+            AwakeableId::decode(""),
+            Err(AwakeableIdError::InvalidPrefix)
+        );
         assert_eq!(
             AwakeableId::decode("prom"),
             Err(AwakeableIdError::InvalidPrefix)
         );
-        assert_eq!(AwakeableId::decode("prom_1_"), Err(AwakeableIdError::Length));
+        assert_eq!(
+            AwakeableId::decode("prom_1_"),
+            Err(AwakeableIdError::Length)
+        );
         let oversized = format!("prom_1_{}", URL_SAFE.encode([0u8; AWAKEABLE_RAW_LEN + 1]));
-        assert_eq!(AwakeableId::decode(&oversized), Err(AwakeableIdError::Length));
-        assert_eq!("".parse::<AwakeableId>(), Err(AwakeableIdError::InvalidPrefix));
+        assert_eq!(
+            AwakeableId::decode(&oversized),
+            Err(AwakeableIdError::Length)
+        );
+        assert_eq!(
+            "".parse::<AwakeableId>(),
+            Err(AwakeableIdError::InvalidPrefix)
+        );
     }
 
     #[test]
@@ -746,7 +758,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn waiters_are_woken_by_resolution_and_rejection() -> Result<(), Box<dyn std::error::Error>> {
+    async fn waiters_are_woken_by_resolution_and_rejection()
+    -> Result<(), Box<dyn std::error::Error>> {
         let waiters = Waiters::default();
         let mut resolved = waiters.subscribe("resolved");
         let mut rejected = waiters.subscribe("rejected");

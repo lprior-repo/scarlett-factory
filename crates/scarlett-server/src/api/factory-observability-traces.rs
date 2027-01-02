@@ -300,9 +300,8 @@ async fn list(
     } else {
         ""
     };
-    let order_by = format!(
-        r#"ORDER BY "{order_field}" {order_direction}{nulls}, "traceId", "spanId""#
-    );
+    let order_by =
+        format!(r#"ORDER BY "{order_field}" {order_direction}{nulls}, "traceId", "spanId""#);
     let predicate = if branches {
         r#""spanType" IN ('agent_run','workflow_run','processor_run','scorer_run','rag_ingestion','tool_call','mcp_tool_call','mcp_server_request','provider_tool_call')"#
     } else {

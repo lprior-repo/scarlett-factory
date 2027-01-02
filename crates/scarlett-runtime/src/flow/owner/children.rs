@@ -57,7 +57,9 @@ fn assemble(
     parent_digest: Vec<u8>,
 ) -> Result<Start, String> {
     if source.len() > MAX_WORKFLOW_BYTES || source.contains('\0') {
-        return Err(refused("child workflow source is too large or contains NUL"));
+        return Err(refused(
+            "child workflow source is too large or contains NUL",
+        ));
     }
     if !results::safe(&context) {
         return Err(refused("child workflow input is not safe to store"));
@@ -98,7 +100,9 @@ fn assemble(
 
 fn compile(source: String, context: Value, parent_digest: Vec<u8>) -> Result<Start, String> {
     if source.len() > MAX_WORKFLOW_BYTES || source.contains('\0') {
-        return Err(refused("child workflow source is too large or contains NUL"));
+        return Err(refused(
+            "child workflow source is too large or contains NUL",
+        ));
     }
     let checked = scarlett_flow::yaml::load(&source)
         .map_err(|error| format!("child workflow YAML is invalid: {error}"))?;
@@ -154,7 +158,9 @@ async fn approved_parent(
     .fetch_optional(pool)
     .await?;
     let Some(parent) = parent else {
-        return Ok(Err(refused("parent run is missing, too deeply nested or its graph is corrupt")));
+        return Ok(Err(refused(
+            "parent run is missing, too deeply nested or its graph is corrupt",
+        )));
     };
     let digest: Vec<u8> = parent.try_get("digest")?;
     let graph: Graph = serde_json::from_slice(parent.try_get("body")?).map_err(|_| invalid())?;
@@ -166,7 +172,9 @@ async fn approved_parent(
             && reference(&candidate.config) == Some(request)
     });
     if !approved {
-        return Ok(Err(refused("child workflow reference is not declared by the parent graph")));
+        return Ok(Err(refused(
+            "child workflow reference is not declared by the parent graph",
+        )));
     }
     Ok(Ok(digest))
 }
@@ -203,7 +211,9 @@ async fn stored_pin(
         .await?;
     match pin {
         Some(pin) => Ok(Ok(Some(pin))),
-        None => Ok(Err(format!("no stored workflow matches `{request}` in this project"))),
+        None => Ok(Err(format!(
+            "no stored workflow matches `{request}` in this project"
+        ))),
     }
 }
 
@@ -218,7 +228,10 @@ fn child_context(job: &mut Job) -> Result<Value, sqlx::Error> {
     } else {
         Value::Array(std::mem::take(&mut job.inputs))
     };
-    Ok(Value::Object(serde_json::Map::from_iter([("input".into(), input)])))
+    Ok(Value::Object(serde_json::Map::from_iter([(
+        "input".into(),
+        input,
+    )])))
 }
 
 async fn prepare(
@@ -228,7 +241,9 @@ async fn prepare(
     mut job: Job,
 ) -> Result<Prepared, sqlx::Error> {
     let Some(request) = reference(&job.config) else {
-        return Ok(Err(refused("workflow step needs exactly one of workflow, name or digest")));
+        return Ok(Err(refused(
+            "workflow step needs exactly one of workflow, name or digest",
+        )));
     };
     let digest = match approved_parent(pool, project, key, &job.node, request).await? {
         Ok(digest) => digest,
@@ -469,10 +484,16 @@ async fn resolve(
     row: &sqlx::postgres::PgRow,
 ) -> Result<Resolved, sqlx::Error> {
     if let Some(child) = row.try_get::<Option<Uuid>, _>("child")? {
-        return Ok(Resolved::Done(completed(child, row.try_get("status")?, row.try_get("result")?)));
+        return Ok(Resolved::Done(completed(
+            child,
+            row.try_get("status")?,
+            row.try_get("result")?,
+        )));
     }
     match prepare(pool, project, key, job).await? {
-        Ok(start) => Ok(Resolved::Launched(launch(pool, lease, project, key, start).await?)),
+        Ok(start) => Ok(Resolved::Launched(
+            launch(pool, lease, project, key, start).await?,
+        )),
         Err(reason) => {
             let mut refusal = failure("invalid_workflow");
             refusal.output = Rc::new(json!({"reason": reason}));
@@ -541,7 +562,9 @@ async fn settle(
         Resolved::Done(outcome) => outcome,
     };
     let body = results::finish(key, outcome)?;
-    Ok(usize::from(waits::child(pool, project, key, &body, lease).await?))
+    Ok(usize::from(
+        waits::child(pool, project, key, &body, lease).await?,
+    ))
 }
 
 pub(super) async fn pump(pool: &PgPool, lease: &ShardLease) -> Result<usize, sqlx::Error> {
@@ -564,5 +587,7 @@ pub(super) async fn pump(pool: &PgPool, lease: &ShardLease) -> Result<usize, sql
             return Ok(count + cascade(pool, lease).await?);
         }
     }
-    Err(sqlx::Error::Protocol("pump pagination did not terminate".into()))
+    Err(sqlx::Error::Protocol(
+        "pump pagination did not terminate".into(),
+    ))
 }

@@ -120,10 +120,7 @@ enum Outcome {
     Unresolved,
 }
 
-async fn outcome(
-    tx: &mut Transaction<'_, Postgres>,
-    key: StepKey,
-) -> Result<Outcome, sqlx::Error> {
+async fn outcome(tx: &mut Transaction<'_, Postgres>, key: StepKey) -> Result<Outcome, sqlx::Error> {
     let state: String = sqlx::query_scalar(
         "SELECT state FROM flow.step
          WHERE run_id = $1 AND execution = $2 AND firing = $3 AND attempt = $4",
@@ -141,14 +138,19 @@ async fn outcome(
     }
 }
 
-async fn recorded(tx: &mut Transaction<'_, Postgres>, key: StepKey) -> Result<Outcome, sqlx::Error> {
-    let body: Option<Vec<u8>> = sqlx::query_scalar(
-        "SELECT body FROM flow.inbox WHERE run_id = $1 AND dedupe_key = $2",
-    )
-    .bind(key.run_id)
-    .bind(format!("step:{}:{}:{}", key.execution, key.firing, key.attempt))
-    .fetch_optional(&mut **tx)
-    .await?;
+async fn recorded(
+    tx: &mut Transaction<'_, Postgres>,
+    key: StepKey,
+) -> Result<Outcome, sqlx::Error> {
+    let body: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT body FROM flow.inbox WHERE run_id = $1 AND dedupe_key = $2")
+            .bind(key.run_id)
+            .bind(format!(
+                "step:{}:{}:{}",
+                key.execution, key.firing, key.attempt
+            ))
+            .fetch_optional(&mut **tx)
+            .await?;
     let Some(body) = body else {
         return Err(invalid("finished step has no recorded outcome"));
     };
@@ -195,7 +197,11 @@ pub async fn restart(pool: &PgPool, project: &str, run: Uuid) -> Result<Restarte
         tx.rollback().await?;
         return Ok(Restarted::Owned);
     }
-    let local: Vec<StepKey> = before.iter().filter(|step| step.local).map(|step| step.key).collect();
+    let local: Vec<StepKey> = before
+        .iter()
+        .filter(|step| step.local)
+        .map(|step| step.key)
+        .collect();
     if !local.is_empty() {
         tx.rollback().await?;
         return Ok(Restarted::AwaitingTakeover(local));
@@ -219,10 +225,12 @@ pub async fn restart(pool: &PgPool, project: &str, run: Uuid) -> Result<Restarte
             Outcome::Unresolved => unresolved.push(step.key),
         }
     }
-    sqlx::query("SELECT pg_notify('scarlett_flow', r.shard::text) FROM flow.run r WHERE r.run_id = $1")
-        .bind(run)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "SELECT pg_notify('scarlett_flow', r.shard::text) FROM flow.run r WHERE r.run_id = $1",
+    )
+    .bind(run)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     if unresolved.is_empty() {
         return Ok(if !completed.is_empty() {
@@ -235,7 +243,11 @@ pub async fn restart(pool: &PgPool, project: &str, run: Uuid) -> Result<Restarte
         } else if stopped.is_empty() {
             Restarted::Resumed { requeued, failed }
         } else {
-            Restarted::Interrupted { requeued, failed, stopped }
+            Restarted::Interrupted {
+                requeued,
+                failed,
+                stopped,
+            }
         });
     }
     Ok(Restarted::Uncertain {

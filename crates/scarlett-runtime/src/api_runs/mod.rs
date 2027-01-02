@@ -2,9 +2,8 @@ pub mod definitions;
 #[path = "definitions-pg.rs"]
 mod definitions_pg;
 pub use definitions_pg::PgRunDefinitions;
-pub mod versions;
-pub mod blobs;
 mod alias;
+pub mod blobs;
 mod follow;
 mod legacy;
 mod manage;
@@ -12,6 +11,7 @@ mod pg_source;
 mod status;
 mod store;
 mod timing;
+pub mod versions;
 
 use chrono::{DateTime, Utc};
 use serde_json::Value;

@@ -276,11 +276,7 @@ async fn held(
     Ok(spaces)
 }
 
-async fn acquiring(
-    pool: &PgPool,
-    lease: &Lease,
-    state: &State,
-) -> Result<BTreeSet<u32>, Error> {
+async fn acquiring(pool: &PgPool, lease: &Lease, state: &State) -> Result<BTreeSet<u32>, Error> {
     let rows: Vec<i32> = sqlx::query_scalar(
         "SELECT scope FROM (
              SELECT DISTINCT ON (scope) scope, state

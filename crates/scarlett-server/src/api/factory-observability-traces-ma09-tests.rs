@@ -142,8 +142,16 @@ async fn ma09_traces_orderby_both_fields_both_directions_stable() -> Result<(), 
         vec!["ma09-t1", "ma09-t2", "ma09-t3", "ma09-t4"]
     );
     for (direction, first, second) in [
-        ("ASC", vec!["ma09-t1", "ma09-t4", "ma09-t2"], vec!["ma09-t3"]),
-        ("DESC", vec!["ma09-t3", "ma09-t2", "ma09-t1"], vec!["ma09-t4"]),
+        (
+            "ASC",
+            vec!["ma09-t1", "ma09-t4", "ma09-t2"],
+            vec!["ma09-t3"],
+        ),
+        (
+            "DESC",
+            vec!["ma09-t3", "ma09-t2", "ma09-t1"],
+            vec!["ma09-t4"],
+        ),
     ] {
         let (status, body) = get_json(
             &router,
@@ -155,7 +163,9 @@ async fn ma09_traces_orderby_both_fields_both_directions_stable() -> Result<(), 
         assert_eq!(body["pagination"]["hasMore"], json!(true));
         let (status, body) = get_json(
             &router,
-            &format!("/api/observability/traces?field=endedAt&direction={direction}&perPage=3&page=1"),
+            &format!(
+                "/api/observability/traces?field=endedAt&direction={direction}&perPage=3&page=1"
+            ),
         )
         .await?;
         assert_eq!(status, StatusCode::OK, "{}", body);
@@ -412,8 +422,8 @@ async fn ma09_trace_score_routes_require_enabled_observability() -> Result<(), B
 }
 
 #[tokio::test]
-async fn ma09_branch_migration_is_installed_only_by_enabled_observability_startup(
-) -> Result<(), Box<dyn Error>> {
+async fn ma09_branch_migration_is_installed_only_by_enabled_observability_startup()
+-> Result<(), Box<dyn Error>> {
     if let Ok(mode) = std::env::var(STARTUP_CHILD) {
         let url = std::env::var("SCARLETT_MA09_STARTUP_DB")?;
         let pool = PgPool::connect(&url).await?;
@@ -445,11 +455,10 @@ async fn ma09_branch_migration_is_installed_only_by_enabled_observability_startu
             .fetch_one(&pool)
             .await?;
             assert!(!body.contains("TG_OP"));
-            let outbox: Option<String> = sqlx::query_scalar(
-                "SELECT to_regclass('public.scarlett_branch_changes')::text",
-            )
-            .fetch_one(&pool)
-            .await?;
+            let outbox: Option<String> =
+                sqlx::query_scalar("SELECT to_regclass('public.scarlett_branch_changes')::text")
+                    .fetch_one(&pool)
+                    .await?;
             assert_eq!(outbox, None);
         }
         pool.close().await;

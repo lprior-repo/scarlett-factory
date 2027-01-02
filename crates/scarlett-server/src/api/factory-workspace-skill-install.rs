@@ -219,11 +219,14 @@ pub(in crate::units::factory_scarlett_api_workspaces) async fn handle(
         );
     }
     let meta = json!({"skillName":name,"owner":owner,"repo":repo});
-    match session.write(move |writer| {
-        let path = format!("{SKILLS_ROOT}/{name}");
-        let count = apply(writer, &path, bundle, meta, false)?;
-        Ok(json!({"success":true,"skillName":name,"installedPath":path,"filesWritten":count}))
-    }).await {
+    match session
+        .write(move |writer| {
+            let path = format!("{SKILLS_ROOT}/{name}");
+            let count = apply(writer, &path, bundle, meta, false)?;
+            Ok(json!({"success":true,"skillName":name,"installedPath":path,"filesWritten":count}))
+        })
+        .await
+    {
         Ok(result) => ok_parts(result, parts),
         Err(response) => response,
     }

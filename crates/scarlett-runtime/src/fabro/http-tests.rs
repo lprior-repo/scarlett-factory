@@ -235,7 +235,10 @@ async fn request_id_preserves_success_and_non_envelope_json() {
     for (status, bytes) in [
         (StatusCode::OK, &br#"{"status":"pending"}"#[..]),
         (StatusCode::OK, &br#"[{"status":"pending"}]"#[..]),
-        (StatusCode::BAD_REQUEST, &br#"["not-an-error-envelope"]"#[..]),
+        (
+            StatusCode::BAD_REQUEST,
+            &br#"["not-an-error-envelope"]"#[..],
+        ),
         (StatusCode::BAD_REQUEST, &br#"null"#[..]),
     ] {
         let response = Response::builder()

@@ -37,7 +37,6 @@ async fn retired_endpoints_are_not_mounted() -> TestResult {
         (Method::POST, "/api/agents/example/stream/vnext"),
         (Method::POST, "/api/agents/example/stream/vnext/ui"),
         (Method::POST, "/api/agents/example/streamVNext"),
-        (Method::POST, "/api/agents/example/threads/subscribe"),
         (Method::POST, "/api/memory/network/messages/delete"),
         (Method::POST, "/api/memory/network/save-messages"),
         (Method::POST, "/api/memory/network/threads"),
