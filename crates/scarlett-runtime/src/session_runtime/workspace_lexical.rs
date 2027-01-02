@@ -441,8 +441,25 @@ fn sensitive_part_allowed(part: &str) -> bool {
             | ".azure"
             | ".gcloud"
             | ".terraform"
-    ) || lower.starts_with(".env")
+    ) {
+        return false;
+    }
+    if lower == ".env"
+        || (lower.starts_with(".env.")
+            && !matches!(
+                lower.as_str(),
+                ".env.example" | ".env.sample" | ".env.template"
+            ))
     {
+        return false;
+    }
+    if lower.starts_with("client_secret") && lower.ends_with(".json") {
+        return false;
+    }
+    if ["json", "yaml", "yml", "toml"].iter().any(|extension| {
+        lower.ends_with(&format!(".secret.{extension}"))
+            || lower.ends_with(&format!(".secrets.{extension}"))
+    }) {
         return false;
     }
     let stem = lower
@@ -469,7 +486,7 @@ fn sensitive_part_allowed(part: &str) -> bool {
     }
     !matches!(
         lower.rsplit('.').next(),
-        Some("pem" | "key" | "p12" | "pfx" | "crt" | "cer" | "ppk")
+        Some("pem" | "key" | "p12" | "pfx" | "crt" | "cer" | "ppk" | "jks" | "keystore")
     )
 }
 
@@ -540,34 +557,56 @@ mod tests {
     }
 
     #[test]
-    fn sensitive_name_filter_blocks_exact_names_only() {
-        for path in [
-            ".env",
-            "config/.env.local",
-            ".aws/credentials",
-            "credentials.json",
-            "id_rsa",
-            "keys/id_ed25519.pub",
-            "server.pem",
-            "certs/server.CRT",
-            ".netrc",
-            ".vault-token",
-            ".git/config",
-            ".skill-stage-x/notes.txt",
-            ".scarlett-write-x/notes.txt",
+    fn sensitive_name_filter_blocks_credential_files_only() {
+        for (path, allowed) in [
+            (".env", false),
+            ("config/.env.local", false),
+            ("config/.ENV.production", false),
+            (".env.example", true),
+            (".env.sample", true),
+            (".env.template", true),
+            (".aws/credentials", false),
+            ("credentials", false),
+            ("credentials.json", false),
+            ("database.secret.json", false),
+            ("database.secrets.yaml", false),
+            ("database.secret.yml", false),
+            ("database.secrets.toml", false),
+            ("client_secret.json", false),
+            ("client_secret_production.json", false),
+            ("client_secret.txt", true),
+            ("id_rsa", false),
+            ("keys/id_ed25519.pub", false),
+            ("id_ecdsa", false),
+            ("id_dsa", false),
+            ("server.pem", false),
+            ("server.key", false),
+            ("store.p12", false),
+            ("store.pfx", false),
+            ("store.jks", false),
+            ("store.keystore", false),
+            ("certs/server.CRT", false),
+            (".netrc", false),
+            (".npmrc", false),
+            (".pypirc", false),
+            (".vault-token", false),
+            ("authorized_keys", false),
+            (".ssh/config", false),
+            (".gnupg/pubring.kbx", false),
+            (".git/config", false),
+            (".skill-stage-x/notes.txt", false),
+            (".scarlett-write-x/notes.txt", false),
+            ("secretary.rs", true),
+            ("secret_store.rs", true),
+            ("src/credentials_helper.rs", true),
+            ("docs/secrets-management.md", true),
+            ("src/secretary/notes.txt", true),
+            ("my-credentials.json", true),
+            ("notes.txt", true),
+            ("src/keynote.rs", true),
+            ("my.identity.rs", true),
         ] {
-            assert!(!workspace_path_allowed(path), "{path}");
-        }
-        for path in [
-            "secretary.rs",
-            "src/credentials_helper.rs",
-            "docs/secrets-management.md",
-            "src/secretary/notes.txt",
-            "notes.txt",
-            "src/keynote.rs",
-            "my.identity.rs",
-        ] {
-            assert!(workspace_path_allowed(path), "{path}");
+            assert_eq!(workspace_path_allowed(path), allowed, "{path}");
         }
     }
 
