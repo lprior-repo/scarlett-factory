@@ -1,0 +1,41 @@
+:where(.ui-dialog) {
+  inline-size: min(32rem, calc(100% - 2rem));
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-panel);
+  padding: var(--lg);
+}
+:where(.ui-dialog)::backdrop { background: #0006; }
+:where(.ui-dialog h3) { margin-block-start: 0; }
+:where(.data-table) { inline-size: 100%; }
+:where(.data-table th[scope="col"]) { white-space: nowrap; }
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--xs);
+  padding: .25rem .55rem;
+  border-radius: 999px;
+  font-size: .8rem;
+  font-weight: 600;
+}
+.status-badge .icon { inline-size: .9rem; block-size: .9rem; }
+.status-badge[data-tone="good"] { color: var(--success); }
+.status-badge[data-tone="warning"] { color: var(--error); background: var(--soft); }
+:where(.skeleton) { display: grid; gap: var(--sm); }
+:where(.skeleton-label) { margin: 0; color: var(--muted); }
+.skeleton-line {
+  display: block;
+  block-size: .9rem;
+  border-radius: var(--radius);
+  background: var(--soft);
+}
+.skeleton-line:nth-of-type(2) { inline-size: 75%; }
+.skeleton-line:nth-of-type(3) { inline-size: 50%; }
+@media (prefers-reduced-motion: no-preference) {
+  .skeleton-line { animation: skeleton-pulse 1.4s ease-in-out infinite; }
+}
+@keyframes skeleton-pulse { 50% { opacity: .45; } }
+:where(.problem) { display: grid; gap: var(--xs); justify-items: start; }
+:where(.problem p) { margin: 0; }
+:where(.filter-bar) { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sm); }
