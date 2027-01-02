@@ -216,7 +216,7 @@ pub async fn archive(
         .await?;
         record(&mut tx, scope, run, "run.archived", json!({})).await?;
     }
-    let run = store::get(&mut *tx, scope, run).await?;
+    let run = store::get_in(&mut *tx, scope, run).await?;
     tx.commit().await?;
     Ok(ArchiveTransition { run, changed })
 }
@@ -243,7 +243,7 @@ pub async fn unarchive(
     } else if !current.terminal {
         return Err(ApiRunError::Active);
     }
-    let run = store::get(&mut *tx, scope, run).await?;
+    let run = store::get_in(&mut *tx, scope, run).await?;
     tx.commit().await?;
     Ok(ArchiveTransition { run, changed })
 }
@@ -355,11 +355,7 @@ pub async fn delete(
     }
 }
 
-pub async fn settings(
-    pool: &PgPool,
-    scope: &Scope,
-    run: Uuid,
-) -> Result<StoredSettings, ApiRunError> {
+pub async fn settings(pool: &PgPool, scope: &Scope, run: Uuid) -> Result<Value, ApiRunError> {
     let settings = sqlx::query_scalar::<_, Value>(
         "SELECT settings FROM public.scarlett_api_runs
          WHERE org = $1 AND project_id = $2 AND run_id = $3",

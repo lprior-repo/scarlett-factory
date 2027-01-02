@@ -427,11 +427,19 @@ fn decode(row: &PgRow) -> Result<Run, ApiRunError> {
 }
 
 pub async fn get(pool: &PgPool, scope: &Scope, run: Uuid) -> Result<Run, ApiRunError> {
+    get_in(&mut *pool.acquire().await?, scope, run).await
+}
+
+pub(crate) async fn get_in(
+    conn: &mut PgConnection,
+    scope: &Scope,
+    run: Uuid,
+) -> Result<Run, ApiRunError> {
     let row = sqlx::query(GET_SQL)
         .bind(scope.org())
         .bind(scope.project())
         .bind(run)
-        .fetch_optional(pool)
+        .fetch_optional(conn)
         .await?
         .ok_or(ApiRunError::NotFound)?;
     decode(&row)

@@ -10,6 +10,9 @@ mod error;
 pub mod port;
 #[path = "runs/production.rs"]
 mod production;
+#[cfg(test)]
+#[path = "runs/production-router-tests.rs"]
+mod production_router_tests;
 #[path = "runs/query.rs"]
 mod query;
 #[path = "runs/request.rs"]
@@ -56,25 +59,25 @@ pub struct RunsState {
 
 pub fn router(state: RunsState) -> Router {
     Router::new()
-        .route("/runs", get(list_runs))
-        .route("/runs/resolve", get(resolve_run))
-        .route("/runs/archive", post(batch::archive))
-        .route("/runs/unarchive", post(batch::unarchive))
-        .route("/runs/delete", post(batch::delete))
-        .route(
-            "/runs/{id}",
-            get(retrieve_run).patch(update_run).delete(delete_run),
+        .nest(
+            "/api/v1",
+            Router::new()
+                .route("/runs", get(list_runs))
+                .route("/runs/resolve", get(resolve_run))
+                .route("/runs/archive", post(batch::archive))
+                .route("/runs/unarchive", post(batch::unarchive))
+                .route("/runs/delete", post(batch::delete))
+                .route(
+                    "/runs/{id}",
+                    get(retrieve_run).patch(update_run).delete(delete_run),
+                )
+                .route("/runs/{id}/parent", put(link_parent).delete(unlink_parent))
+                .route("/runs/{id}/archive", post(archive_run))
+                .route("/runs/{id}/unarchive", post(unarchive_run))
+                .route("/runs/{id}/settings", get(run_settings))
+                .layer(DefaultBodyLimit::max(MAX_BODY_BYTES)),
         )
-        .route("/runs/{id}/parent", put(link_parent).delete(unlink_parent))
-        .route("/runs/{id}/archive", post(archive_run))
-        .route("/runs/{id}/unarchive", post(unarchive_run))
-        .route("/runs/{id}/settings", get(run_settings))
-        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(state)
-}
-
-pub fn production_router(state: RunsState) -> Router {
-    Router::new().nest("/api/v1", router(state))
 }
 
 fn store_error(error: StoreError) -> ApiError {
