@@ -79,10 +79,20 @@ struct GatewayState {
     pool: PgPool,
     manifest: Arc<Vec<ManifestEntry>>,
     artifact_root: PathBuf,
+    remote: Option<Arc<scarlett_runtime::artifacts::s3::S3Artifacts>>,
     artifact_reads: Arc<tokio::sync::Semaphore>,
 }
 
 pub fn router(pool: PgPool, manifest: &[u8], artifact_root: PathBuf) -> anyhow::Result<Router> {
+    router_with_remote(pool, manifest, artifact_root, None)
+}
+
+pub fn router_with_remote(
+    pool: PgPool,
+    manifest: &[u8],
+    artifact_root: PathBuf,
+    remote: Option<Arc<scarlett_runtime::artifacts::s3::S3Artifacts>>,
+) -> anyhow::Result<Router> {
     let entries = parse_manifest(manifest)?;
     let artifact_store = scarlett_runtime::artifacts::ArtifactStore::open(&artifact_root)
         .context("could not open artifact store")?;
@@ -109,6 +119,7 @@ pub fn router(pool: PgPool, manifest: &[u8], artifact_root: PathBuf) -> anyhow::
             pool,
             manifest: Arc::new(entries),
             artifact_root,
+            remote,
             artifact_reads: Arc::new(tokio::sync::Semaphore::new(4)),
         }))
 }
@@ -353,6 +364,26 @@ async fn artifact(
         Ok(permit) => permit,
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
+    if let Some(remote) = state.remote.clone() {
+        let scope = match remote_scope(&state.artifact_root, &binding) {
+            Ok(scope) => scope,
+            Err(_) => return StatusCode::NOT_FOUND.into_response(),
+        };
+        let read = remote.get_scoped(&scope, &digest).await;
+        return match read {
+            Ok(bytes) => match running_grant(&state.pool, entry).await {
+                Ok(Some(_)) => artifact_response(bytes, permit),
+                Ok(None) => StatusCode::NOT_FOUND.into_response(),
+                Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+            },
+            Err(scarlett_runtime::artifacts::s3::S3ArtifactError::NotFound(_))
+            | Err(scarlett_runtime::artifacts::s3::S3ArtifactError::DigestMismatch)
+            | Err(scarlett_runtime::artifacts::s3::S3ArtifactError::Invalid(_)) => {
+                StatusCode::NOT_FOUND.into_response()
+            }
+            Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        };
+    }
     let artifact_root = state.artifact_root.clone();
     let digest_for_read = digest.clone();
     let read = tokio::task::spawn_blocking(move || {
@@ -382,6 +413,15 @@ async fn artifact(
         }
         Ok(Err(_)) | Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
+}
+
+fn remote_scope(
+    artifact_root: &std::path::Path,
+    binding: &[u8],
+) -> std::io::Result<scarlett_runtime::artifacts::access::ArtifactAccessScope> {
+    let store = scarlett_runtime::artifacts::ArtifactStore::open(artifact_root)?;
+    let access = store.authorize_signed_binding(binding)?;
+    Ok(access.scope().clone())
 }
 
 fn artifact_response(bytes: Vec<u8>, permit: tokio::sync::OwnedSemaphorePermit) -> Response {
