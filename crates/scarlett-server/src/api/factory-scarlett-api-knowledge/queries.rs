@@ -20,6 +20,7 @@ pub(super) async fn search(pool: &PgPool, tenant: &Tenant, params: &Params) -> R
     }
 }
 
+const TIMELINE_KEY: &str = "date_trunc('millisecond',occurred_at)";
 const PAGE_WORD_MATCH: &str = "strpos(lower(p.name),w.word)>0 OR strpos(lower(coalesce(p.description,'')),w.word)>0 OR strpos(lower(coalesce(p.body,'')),w.word)>0";
 const NOTE_WORD_MATCH: &str = "strpos(lower(n.text),w.word)>0";
 
@@ -28,7 +29,7 @@ fn push_live_knowledge<'a>(
     tenant: &'a Tenant,
     scopes: &'a [String],
 ) {
-    sql.push("WITH live_pages AS (SELECT *,lower(normalize(btrim(regexp_replace(name,'\\s+',' ','g')),NFKC)) AS search_name FROM scarlett_knowledge_pages WHERE org_id=");
+    sql.push("WITH live_pages AS (SELECT *,lower(btrim(regexp_replace(normalize(name,NFKC),'\\s+',' ','g'))) AS search_name FROM scarlett_knowledge_pages WHERE org_id=");
     sql.push_bind(tenant.org.as_str());
     sql.push(" AND project_id=");
     sql.push_bind(tenant.project.as_str());
@@ -333,10 +334,12 @@ fn push_sequence_cursor<'a>(
             let occurred_at = Timestamp::from_millisecond(occurred_at)
                 .map_err(|_| error(StatusCode::BAD_REQUEST, "Invalid sequence cursor"))?;
             sql.push(if ascending {
-                " AND (occurred_at IS NULL OR (occurred_at,id) > ("
+                " AND (occurred_at IS NULL OR ("
             } else {
-                " AND (occurred_at IS NOT NULL AND (occurred_at,id) < ("
+                " AND (occurred_at IS NOT NULL AND ("
             });
+            sql.push(TIMELINE_KEY);
+            sql.push(if ascending { ",id) > (" } else { ",id) < (" });
             sql.push_bind(DbTimestamp(occurred_at));
             sql.push(",");
             sql.push_bind(cursor_id);
@@ -449,7 +452,8 @@ async fn search_sequence<'a>(
     }
     sql.push(") DESC,");
     if !position {
-        sql.push("occurred_at DESC NULLS LAST,");
+        sql.push(TIMELINE_KEY);
+        sql.push(" DESC NULLS LAST,");
     }
     sql.push("position ASC NULLS LAST,id ASC LIMIT ");
     sql.push_bind(sql_index(size)?);
@@ -577,7 +581,7 @@ pub(super) async fn sequence_result(
         push_sequence_cursor(&mut sql, position, ascending, cursor)?;
     }
     sql.push(" ORDER BY ");
-    sql.push(if position { "position" } else { "occurred_at" });
+    sql.push(if position { "position" } else { TIMELINE_KEY });
     if ascending {
         sql.push(" ASC NULLS LAST,id ASC");
     } else {
@@ -598,7 +602,7 @@ pub(super) async fn sequence_result(
             None
         };
         Some(encode_sequence_cursor(
-            optional_date(row, "occurred_at")?,
+            sequence_occurred_at(row)?,
             cursor_position.as_deref(),
             position,
             &string(row, "id")?,

@@ -682,3 +682,88 @@ async fn knowledge_graph_bounds_walk_and_skips_deleted_children() -> TestResult 
     assert!(body["outsideIds"].as_array().unwrap().is_empty());
     Ok(())
 }
+
+#[tokio::test]
+async fn knowledge_search_normalizes_name_before_collapsing_whitespace() -> TestResult {
+    let fixture = fixture().await?;
+    sqlx::query("INSERT INTO scarlett_knowledge_pages (org_id,project_id,instance_key,id,scope_id,is_scope,name,updated_at) VALUES ('local',$1,'main','aa-x','aa-x',FALSE,'Ticket refund','2026-01-01T00:00:00Z'),('local',$1,'main','zz-w','zz-w',FALSE,E'\\u00a0Refund\\u3000\\u3000ticket\\u00a0','2026-01-01T00:00:00Z')")
+        .bind(&fixture.project).execute(&fixture.pool).await?;
+    let (status, body) = request(
+        &fixture,
+        "/api/knowledge/main/search?q=refund%20ticket&limit=2",
+    )
+    .await?;
+    assert_eq!(status, 200);
+    assert_eq!(result_ids(&body), vec!["zz-w", "aa-x"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn knowledge_sequence_cursor_round_trips_sub_millisecond_ties() -> TestResult {
+    let fixture = fixture().await?;
+    page(&fixture, "channel", None, "channel", "Channel").await?;
+    sqlx::query("INSERT INTO scarlett_knowledge_sequences (org_id,project_id,instance_key,page_id,order_by) VALUES ('local',$1,'main','channel','timeline')")
+        .bind(&fixture.project).execute(&fixture.pool).await?;
+    sqlx::query("INSERT INTO scarlett_knowledge_sequence_items (org_id,project_id,instance_key,id,sequence_id,external_id,occurred_at) VALUES ('local',$1,'main','s1','channel','s1','2026-01-01T00:00:00.000100Z'),('local',$1,'main','s2','channel','s2','2026-01-01T00:00:00.000900Z'),('local',$1,'main','s3','channel','s3','2026-01-01T00:00:00.001000Z')")
+        .bind(&fixture.project).execute(&fixture.pool).await?;
+    let mut seen = Vec::new();
+    let mut cursor = String::new();
+    for _ in 0..5 {
+        let suffix = if cursor.is_empty() {
+            String::new()
+        } else {
+            format!("&cursor={cursor}")
+        };
+        let (status, body) = request(
+            &fixture,
+            &format!("/api/knowledge/main/pages/channel/sequence?limit=1&order=asc{suffix}"),
+        )
+        .await?;
+        assert_eq!(status, 200);
+        let items = body["items"].as_array().unwrap();
+        if items.is_empty() {
+            break;
+        }
+        seen.push(items[0]["id"].as_str().unwrap().to_owned());
+        assert_eq!(items[0]["occurredAt"].as_str().unwrap().len(), 24);
+        match body["nextCursor"].as_str() {
+            Some(next) => cursor = next.to_owned(),
+            None => break,
+        }
+    }
+    assert_eq!(seen, vec!["s1", "s2", "s3"]);
+    let (status, body) = request(
+        &fixture,
+        "/api/knowledge/main/pages/channel/sequence?limit=1&order=asc",
+    )
+    .await?;
+    assert_eq!(status, 200);
+    assert_eq!(body["items"][0]["occurredAt"], "2026-01-01T00:00:00.000Z");
+    assert_eq!(body["nextCursor"], "t1767225600000_s1");
+    seen.clear();
+    let mut cursor = String::new();
+    for _ in 0..5 {
+        let suffix = if cursor.is_empty() {
+            String::new()
+        } else {
+            format!("&cursor={cursor}")
+        };
+        let (status, body) = request(
+            &fixture,
+            &format!("/api/knowledge/main/pages/channel/sequence?limit=1&order=desc{suffix}"),
+        )
+        .await?;
+        assert_eq!(status, 200);
+        let items = body["items"].as_array().unwrap();
+        if items.is_empty() {
+            break;
+        }
+        seen.push(items[0]["id"].as_str().unwrap().to_owned());
+        match body["nextCursor"].as_str() {
+            Some(next) => cursor = next.to_owned(),
+            None => break,
+        }
+    }
+    assert_eq!(seen, vec!["s3", "s2", "s1"]);
+    Ok(())
+}

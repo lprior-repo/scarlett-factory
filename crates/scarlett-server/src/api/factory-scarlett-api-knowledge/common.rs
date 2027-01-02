@@ -238,6 +238,19 @@ pub(super) fn optional_text(value: Option<String>) -> Value {
     value.map_or(Value::Null, Value::String)
 }
 
+pub(super) fn sequence_occurred_at(row: &PgRow) -> DbResult<Option<Timestamp>> {
+    optional_date(row, "occurred_at")?
+        .map(|value| {
+            Timestamp::from_millisecond(value.as_millisecond()).map_err(|_| {
+                error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Knowledge sequence timestamp is out of range",
+                )
+            })
+        })
+        .transpose()
+}
+
 pub(super) fn optional_iso(value: Option<Timestamp>) -> Value {
     value.map_or(Value::Null, |value| Value::String(date(value)))
 }
@@ -431,7 +444,7 @@ pub(super) fn item_json(row: &PgRow) -> DbResult<Value> {
     };
     Ok(json!({
         "id":string(row,"id")?,"sequenceId":string(row,"sequence_id")?,
-        "externalId":string(row,"external_id")?,"occurredAt":optional_iso(optional_date(row,"occurred_at")?),
+        "externalId":string(row,"external_id")?,"occurredAt":optional_iso(sequence_occurred_at(row)?),
         "position":optional_text(optional_string(row,"position")?),"writtenAt":date(required_date(row,"written_at")?),
         "editedAt":optional_iso(optional_date(row,"edited_at")?),"deletedAt":optional_iso(optional_date(row,"deleted_at")?),
         "type":optional_text(optional_string(row,"type")?),"title":title,
