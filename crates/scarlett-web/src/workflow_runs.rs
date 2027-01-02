@@ -104,12 +104,13 @@ pub(crate) fn Workflows(source: Option<String>, workflow_id: Option<WorkflowSegm
 #[component]
 fn NativeWorkflows() -> Element {
     let project = workflow_project().0;
+    let inspected = project.clone();
     let catalog = use_resource(move || {
         let project = project.clone();
         async move { workflows(&project).await }
     });
     rsx! {
-        native::NativeInspector {}
+        native::NativeInspector { initial_project: Some(inspected) }
         {resource_view(catalog, Wording { loading: "Loading workflows…", failure: "Could not load workflows" }, |catalog| {
             if catalog.is_empty() {
                 return rsx! { p { "No workflows found." } };

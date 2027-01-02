@@ -357,7 +357,7 @@ async fn projection_ignores_final_without_owned_diff_blob() {
     let hash = "c".repeat(64);
     sqlx::query("INSERT INTO public.scarlett_api_blobs (hash,content,size) VALUES ($1,$2,0)")
         .bind(&hash)
-        .bind(&[][..])
+        .bind(&[] as &[u8])
         .execute(&fixture.pool)
         .await
         .unwrap();

@@ -1,6 +1,6 @@
 use super::*;
 
-fn review_resource_key(context: &ScreenContext) -> String {
+pub(super) fn review_resource_key(context: &ScreenContext) -> String {
     format!("{}:{}", context.project_id, build_query(&context.query))
 }
 

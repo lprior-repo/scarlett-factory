@@ -903,8 +903,15 @@ mod tests {
             run_duration_at(&run("failed", true), 9_000_000),
             Some(60_000)
         );
+        let running = run("running", false);
+        let started_at = running
+            .timestamps
+            .started_at
+            .as_deref()
+            .and_then(timestamp_millis)
+            .unwrap_or_default();
         assert_eq!(
-            run_duration_at(&run("running", false), 90_000),
+            run_duration_at(&running, started_at + 90_000),
             Some(90_000)
         );
         let mut timed = run("dead", true);

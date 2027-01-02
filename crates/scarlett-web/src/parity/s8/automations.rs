@@ -213,6 +213,7 @@ pub fn AutomationsScreen(project_id: String) -> Element {
                     toggling: toggling(),
                     on_action: move |action| pending.set(Some(action)),
                     on_toggle: move |(automation, schedule_id): (Automation, String)| {
+                        let toggle_project_id = toggle_project_id.clone();
                         if toggling().is_some() {
                             return;
                         }
@@ -255,6 +256,7 @@ pub fn AutomationsScreen(project_id: String) -> Element {
                     },
                     on_clear_error: move |_| action_error.set(None),
                     on_run: move |automation: Automation| {
+                        let run_project_id = run_project_id.clone();
                         let id = automation.id.clone();
                         let project_id = run_project_id.clone();
                         running.set(Some(id.clone()));

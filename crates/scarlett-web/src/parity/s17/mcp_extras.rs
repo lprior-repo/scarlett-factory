@@ -391,7 +391,7 @@ pub fn McpTasks(
     let more_server = server_id.clone();
     let drawer_context = context.clone();
     let drawer_server = server_id.clone();
-    let list_retry = retry;
+    let mut list_retry = retry;
     let find_client = context.client.clone();
     let find_server = server_id.clone();
     let mut find_id = use_signal(String::new);
@@ -458,17 +458,17 @@ pub fn McpTasks(
         }
     };
     let mut refresh_generation = use_signal(|| 0u64);
-    let task_resource = tasks;
+    let mut task_resource = tasks;
     use_effect(move || {
         let active = match &*task_resource.read() {
             Some(Ok(page)) => tasks_active(page, &extra_pages()),
             _ => false,
         };
         refresh_generation += 1;
-        let current = refresh_generation.peek();
+        let current = *refresh_generation.peek();
         if active {
             spawn(async move {
-                if super::common::sleep(2000).await && refresh_generation.peek() == current {
+                if super::common::sleep(2000).await && *refresh_generation.peek() == current {
                     task_resource.restart();
                 }
             });
@@ -608,14 +608,14 @@ fn McpTaskDrawer(
         }
     });
     let mut refresh_generation = use_signal(|| 0u64);
-    let task_resource = task;
+    let mut task_resource = task;
     use_effect(move || {
         let active = matches!(&*task_resource.read(), Some(Ok(Some(task))) if !task_terminal(task));
         refresh_generation += 1;
-        let current = refresh_generation.peek();
+        let current = *refresh_generation.peek();
         if active {
             spawn(async move {
-                if super::common::sleep(2000).await && refresh_generation.peek() == current {
+                if super::common::sleep(2000).await && *refresh_generation.peek() == current {
                     task_resource.restart();
                 }
             });
@@ -700,7 +700,7 @@ fn McpTaskDrawer(
                     }
                     if !task_terminal(&task) && context.can_edit_mcp() {
                         button { r#type: "button", disabled: pending(), onclick: move |_| {
-                            if pending.peek() { return; }
+                            if *pending.peek() { return; }
                             confirm_cancel.set(true);
                         }, "Cancel task" }
                         if confirm_cancel() {
@@ -800,7 +800,7 @@ fn TaskInputRequest(
                     submit_answer.call((text(&accept_task, "taskKey").to_owned(), json!({(accept_key.clone()): {"action": "accept", "content": value}})));
                 }, "Accept" }
                 button { r#type: "button", disabled: pending(), onclick: move |_| {
-                    if pending.peek() { return; }
+                    if *pending.peek() { return; }
                     confirm_decline.set(true);
                 }, "Decline" }
                 if confirm_decline() {

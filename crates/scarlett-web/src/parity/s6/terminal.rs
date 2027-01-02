@@ -594,8 +594,9 @@ pub fn TerminalScreen(
     let mut measured_size = use_signal(|| (0.0, 0.0));
     let resize_active = active;
     let resize_status = status;
-    let mut resize_failure = failure;
+    let resize_failure = failure;
     let send_resize = Rc::new(move |width: f64, height: f64| {
+        let mut resize_failure = resize_failure;
         if !should_send_resize(*resize_status.peek(), width, height) {
             return;
         }

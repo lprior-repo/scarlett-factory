@@ -64,30 +64,32 @@ impl IntoResponse for WebhookOutcome {
 }
 
 #[derive(Deserialize)]
-struct WebhookPayload<'a> {
-    repository: WebhookRepository<'a>,
+struct WebhookPayload {
+    repository: WebhookRepository,
 }
 
 #[derive(Deserialize)]
-struct WebhookRepository<'a> {
-    full_name: Option<&'a str>,
-    owner: Option<WebhookRepositoryOwner<'a>>,
-    name: Option<&'a str>,
+struct WebhookRepository {
+    full_name: Option<String>,
+    owner: Option<WebhookRepositoryOwner>,
+    name: Option<String>,
 }
 
 #[derive(Deserialize)]
-struct WebhookRepositoryOwner<'a> {
-    login: &'a str,
+struct WebhookRepositoryOwner {
+    login: String,
 }
 
-impl WebhookRepository<'_> {
-    fn coordinates(&self) -> Option<(&str, &str)> {
-        if let Some((owner, repo)) = self.full_name.and_then(split_full_name) {
-            return Some((owner, repo));
+impl WebhookRepository {
+    fn coordinates(&self) -> Option<(String, String)> {
+        if let Some(full_name) = &self.full_name {
+            if let Some((owner, repo)) = split_full_name(full_name) {
+                return Some((owner.to_owned(), repo.to_owned()));
+            }
         }
-        let owner = self.owner.as_ref()?.login;
-        let repo = self.name?;
-        (!owner.is_empty() && !repo.is_empty()).then_some((owner, repo))
+        let owner = self.owner.as_ref()?.login.as_str();
+        let repo = self.name.as_deref()?;
+        (!owner.is_empty() && !repo.is_empty()).then(|| (owner.to_owned(), repo.to_owned()))
     }
 }
 
@@ -156,7 +158,7 @@ async fn outcome(
     else {
         return WebhookOutcome::BadRequest;
     };
-    let Ok(payload) = serde_json::from_slice::<WebhookPayload<'_>>(body) else {
+    let Ok(payload) = serde_json::from_slice::<WebhookPayload>(body) else {
         return WebhookOutcome::BadRequest;
     };
     let Some((owner, repo)) = payload.repository.coordinates() else {

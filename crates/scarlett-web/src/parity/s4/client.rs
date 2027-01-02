@@ -244,7 +244,7 @@ impl Api {
     }
 
     pub async fn stages(&self, project: &str, id: &str) -> Result<Page<Stage>, ApiError> {
-        let mut offset = 0;
+        let mut offset = 0_u64;
         let mut data = Vec::new();
         let mut meta = PageMeta::default();
         for _ in 0..100 {
@@ -659,21 +659,21 @@ impl Transport for HttpTransport {
                 .method(request.method.http())
                 .header("accept", &request.accept)
                 .header("X-Scarlett-Project", &request.project);
-            let builder = match &request.body {
+            let response = match &request.body {
                 Some(body) => builder
                     .json(body)
                     .map_err(|error| ApiError::transport(error.to_string()))?,
-                None => builder,
-            };
-            let response = builder
-                .send()
-                .await
-                .map_err(|error| ApiError::transport(error.to_string()))?;
+                None => builder.try_into().map_err(|error: gloo_net::Error| {
+                    ApiError::transport(error.to_string())
+                })?,
+            }
+            .send()
+            .await
+            .map_err(|error| ApiError::transport(error.to_string()))?;
             let status = response.status();
             let content_type = response
                 .headers()
                 .get("content-type")
-                .cloned()
                 .unwrap_or_default();
             let body = response
                 .text()

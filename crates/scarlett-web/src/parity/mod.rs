@@ -311,9 +311,16 @@ fn RunNav(
     run_id: WorkflowSegment,
     project_id: Option<String>,
 ) -> Element {
-    let details = crate::Route::WorkflowRun {
-        workflow_id: workflow_id.clone(),
-        run_id: run_id.clone(),
+    let details = match &project_id {
+        Some(project_id) => crate::Route::FactoryWorkflowRun {
+            project_id: project_id.clone(),
+            workflow_id: workflow_id.clone(),
+            run_id: run_id.clone(),
+        },
+        None => crate::Route::WorkflowRun {
+            workflow_id: workflow_id.clone(),
+            run_id: run_id.clone(),
+        },
     };
     let sandbox = crate::Route::RunSandbox {
         workflow_id: workflow_id.clone(),
