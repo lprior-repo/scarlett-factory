@@ -51,8 +51,8 @@ pub struct RouteTarget {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Evidence {
-    pub from: String,
-    pub to: String,
+    pub from: Option<String>,
+    pub to: Option<String>,
     pub samples: i64,
     pub escalation_rate: Option<f64>,
     pub spend_micro_usd: Option<String>,
@@ -117,8 +117,8 @@ struct RouteTargetDto {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct EvidenceDto {
-    from: String,
-    to: String,
+    from: Option<String>,
+    to: Option<String>,
     samples: i64,
     escalation_rate: Option<f64>,
     spend: Option<SpendDto>,
@@ -243,6 +243,9 @@ mod tests {
         let nullable_tier = decode_recommendations(br#"{"recommendations":[{"recommendationId":"00000000-0000-0000-0000-000000000001","revision":3,"status":"pending","taskType":"review","repoArea":null,"current":{"tier":null,"model":"runtime-model"},"proposed":{"tier":null,"model":null},"reasonCodes":[],"evidence":{"from":"2027-01-01T00:00:00Z","to":"2027-01-02T00:00:00Z","samples":0,"escalationRate":null,"spend":null,"costPerOutcomePoint":null},"createdAt":"2027-01-02T00:00:00Z"}],"nextCursor":null}"#).unwrap();
         assert_eq!(nullable_tier.recommendations[0].current.tier, None);
         assert_eq!(nullable_tier.recommendations[0].current.model.as_deref(), Some("runtime-model"));
+        let nullable_times = decode_recommendations(br#"{"recommendations":[{"recommendationId":"00000000-0000-0000-0000-000000000001","revision":3,"status":"pending","taskType":"review","repoArea":null,"current":{"tier":null,"model":"runtime-model"},"proposed":{"tier":null,"model":null},"reasonCodes":[],"evidence":{"from":null,"to":null,"samples":0,"escalationRate":null,"spend":null,"costPerOutcomePoint":null},"createdAt":"2027-01-02T00:00:00Z"}],"nextCursor":null}"#).unwrap();
+        assert_eq!(nullable_times.recommendations[0].evidence.from, None);
+        assert_eq!(nullable_times.recommendations[0].evidence.to, None);
     }
 
     #[test]
