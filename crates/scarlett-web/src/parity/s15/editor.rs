@@ -229,6 +229,9 @@ fn EditLoaded(
                     section { class: "s15-state", h2 { "{TITLE_NOT_FOUND}" } }
                 },
                 Some(Err(error)) => rsx! { ResourceError { error: error.clone(), resource: "scorer", onretry: move |_| reload += 1 } },
+                Some(Ok(data)) if !snapshot_matches(&scorer_id, version_id.as_deref(), data) => rsx! {
+                    p { role: "status", "Loading scorer…" }
+                },
                 Some(Ok(data)) => {
                     let form_key = edit_form_key(
                         &project_id,
@@ -257,6 +260,15 @@ fn EditLoaded(
                 }
             }
     }
+}
+
+fn snapshot_matches(scorer_id: &str, version_id: Option<&str>, data: &EditData) -> bool {
+    data.scorer.id == scorer_id
+        && match (version_id, data.selected.as_ref()) {
+            (Some(requested), Some(selected)) => selected.id == requested,
+            (None, None) => true,
+            _ => false,
+        }
 }
 
 fn edit_form_key(project_id: &str, scorer_id: &str, version_id: Option<&str>) -> String {
@@ -767,6 +779,32 @@ mod tests {
         let reconciliation = reconcile_edit(&current, &submitted, &submitted);
         assert_eq!(reconciliation.refresh, None);
         assert!(!reconciliation.newer);
+    }
+
+    #[test]
+    fn a_snapshot_for_another_scorer_or_version_is_not_editable() {
+        let data = EditData {
+            scorer: StoredScorer {
+                id: "scorer-a".to_owned(),
+                ..StoredScorer::default()
+            },
+            versions: vec![],
+            selected: Some(ScorerVersion {
+                id: "v1".to_owned(),
+                ..ScorerVersion::default()
+            }),
+            revision: 0,
+        };
+        assert!(snapshot_matches("scorer-a", Some("v1"), &data));
+        assert!(!snapshot_matches("scorer-b", Some("v1"), &data));
+        assert!(!snapshot_matches("scorer-a", Some("v2"), &data));
+        assert!(!snapshot_matches("scorer-a", None, &data));
+        let latest = EditData {
+            selected: None,
+            ..data.clone()
+        };
+        assert!(snapshot_matches("scorer-a", None, &latest));
+        assert!(!snapshot_matches("scorer-a", Some("v1"), &latest));
     }
 
     #[test]
