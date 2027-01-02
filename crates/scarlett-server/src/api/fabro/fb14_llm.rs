@@ -18,6 +18,7 @@ use serde_json::Value;
 
 use super::super::{ProjectReads, factory_model_credential_reads};
 use super::fb14_catalog::stored_provider_for_catalog;
+use super::fb14_charge::Charge;
 use super::fb14_wire::{
     self, ANTHROPIC_MESSAGES, CHAT_COMPLETIONS, GOOGLE_GENERATE_CONTENT, OPENAI_RESPONSES,
 };
@@ -262,10 +263,15 @@ impl LlmPort for HttpLlm {
             let (provider, native) = self
                 .configured_model(&provider_id, &request.caller, &model, None)
                 .await?;
+            let mut charge = Charge::admit(&self.storage, &request).await?;
             let reply = tokio::time::timeout(COMPLETION_TIMEOUT, native.call(native_request))
                 .await
                 .map_err(|_| timeout_failure(&provider.id))?
-                .map_err(|error| fb14_wire::provider_failure(&provider.id, &error))?;
+                .map_err(|error| {
+                    charge.reject(error.report().http_status);
+                    fb14_wire::provider_failure(&provider.id, &error)
+                })?;
+            charge.record(&reply.usage);
             fb14_wire::completion(&provider.id, &model, &reply, structured)
         })
     }
@@ -278,15 +284,25 @@ impl LlmPort for HttpLlm {
             let (provider, native) = self
                 .configured_model(&provider_id, &request.caller, &model, None)
                 .await?;
-            let streamed = native
-                .stream(native_request)
-                .map_err(|error| fb14_wire::provider_failure(&provider.id, &error))?;
+            let mut charge = Charge::admit(&self.storage, &request).await?;
+            let streamed = native.stream(native_request).map_err(|error| {
+                charge.reject(error.report().http_status);
+                fb14_wire::provider_failure(&provider.id, &error)
+            })?;
             let provider_id = provider.id.clone();
             let relay = streamed.into_relay();
             let events = timed_stream(relay, STREAM_TIMEOUT, provider_id.clone()).map(
                 move |item| match item {
-                    Ok(Ok(relayed)) => Ok(relayed),
-                    Ok(Err(error)) => Err(fb14_wire::stream_failure(&provider_id, &error)),
+                    Ok(Ok(relayed)) => {
+                        if let rig_core::streaming::Relayed::Usage(usage) = &relayed {
+                            charge.record(usage);
+                        }
+                        Ok(relayed)
+                    }
+                    Ok(Err(error)) => {
+                        charge.reject(error.http_status);
+                        Err(fb14_wire::stream_failure(&provider_id, &error))
+                    }
                     Err(failure) => Err(failure),
                 },
             );
@@ -371,10 +387,15 @@ impl HttpLlm {
                 request.api_key.clone(),
             )
             .await?;
+        let mut charge = Charge::admit(&self.storage, &completion).await?;
         let reply = tokio::time::timeout(request.timeout, native.call(native_request))
             .await
             .map_err(|_| timeout_failure(&provider.id))?
-            .map_err(|error| fb14_wire::provider_failure(&provider.id, &error))?;
+            .map_err(|error| {
+                charge.reject(error.report().http_status);
+                fb14_wire::provider_failure(&provider.id, &error)
+            })?;
+        charge.record(&reply.usage);
         Ok(fb14_wire::token_counts(&reply.usage))
     }
 }

@@ -1,6 +1,7 @@
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use scarlett_runtime::turn::FactoryError;
+use scarlett_runtime::turn::funded_http::CallFunding;
 use scarlett_runtime::turn::models_dev;
 use scarlett_runtime::turn::provider::WireRequest;
 use scarlett_runtime::turn::rig_boundary::ChatProvider;
@@ -81,8 +82,9 @@ impl Route {
         wire: &mut WireRequest,
         tenant: &str,
         policy: &str,
+        funding: Option<CallFunding>,
     ) -> Option<Result<RigHttp, FactoryError>> {
-        match self {
+        let http = match self {
             Self::Builtin(AgentProvider::Native(kind)) => {
                 provider::provider_http_scoped(*kind, wire, tenant, policy)
             }
@@ -96,6 +98,10 @@ impl Route {
                 tenant,
                 policy,
             )),
-        }
+        }?;
+        Some(http.map(|client| match funding {
+            Some(funding) => client.with_funding(funding),
+            None => client,
+        }))
     }
 }

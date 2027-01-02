@@ -900,6 +900,8 @@ pub(super) async fn enhance_instructions(
         object["comment"].as_str().unwrap_or_default(),
         request.headers(),
         &tenant,
+        request.extensions().get::<super::parity::ProjectScope>(),
+        &agent_id,
     )
     .await
     {
