@@ -59,7 +59,8 @@ use sqlx::PgPool;
 use tokio::time::{Duration, timeout};
 
 use super::lifecycle::{
-    CreateError, Registry, SignalBinding, prepare_signal_binding, resume_session,
+    CreateError, Registry, SignalBinding, TurnIdentity, prepare_signal_binding, resume_session,
+    resume_session_for,
 };
 use super::stream::{self, Snapshot};
 use super::{ProjectReads, controller_not_found, native_json, session_not_started};
@@ -71,6 +72,31 @@ use crate::units::factory_session_model_policy::{self as policy, Address};
 use crate::units::factory_turn_repository::{self as repository, Repository};
 use crate::units::factory_turn_review::{self as review, ReviewTools};
 use crate::units::{Feed, factory_run_outcome, factory_turn_checkout, hono_decode_component};
+
+#[derive(Clone)]
+struct OwnedTurnIdentity {
+    org: String,
+    principal: String,
+    project: String,
+}
+
+impl OwnedTurnIdentity {
+    fn new(identity: TurnIdentity<'_>) -> Self {
+        Self {
+            org: identity.org.to_owned(),
+            principal: identity.principal.to_owned(),
+            project: identity.project.to_owned(),
+        }
+    }
+
+    fn borrow(&self) -> TurnIdentity<'_> {
+        TurnIdentity {
+            org: &self.org,
+            principal: &self.principal,
+            project: &self.project,
+        }
+    }
+}
 
 struct Dispatch<'a> {
     feed: &'a Arc<Feed>,
@@ -966,6 +992,12 @@ impl TurnRuntime {
             .with_run(session, thread, run, TurnCancellation::cancel);
     }
 
+    pub(in crate::units) fn abort_run(&self, session: &str, thread: &str, run: &str) -> bool {
+        self.cancellations
+            .with_run(session, thread, run, TurnCancellation::cancel)
+            .is_some()
+    }
+
     pub(in crate::units) fn abort_session_thread(&self, session_id: &str, thread_id: &str) -> bool {
         self.cancellations
             .cancel_session_thread(session_id, thread_id)
@@ -1519,9 +1551,10 @@ impl TurnRuntime {
         expected: &RouteAuthorization,
         fleet_route: Option<&FleetRoute>,
         interactive: bool,
+        identity: TurnIdentity<'_>,
     ) -> Result<RigChatProvider, FactoryError> {
         let resolved = self
-            .turn_model(storage, address, fleet_route, interactive)
+            .turn_model_for(storage, address, fleet_route, interactive, identity)
             .await
             .map_err(|_| FactoryError::new("session model authorization unavailable"))?;
         let (provider, model, client, _, _, current) = resolved;
@@ -1538,6 +1571,34 @@ impl TurnRuntime {
         address: Address<'_>,
         fleet_route: Option<&FleetRoute>,
         interactive: bool,
+    ) -> Result<
+        (
+            String,
+            String,
+            RigChatProvider,
+            Option<super::super::factory_custom_providers::TurnErrorRedactor>,
+            bool,
+            RouteAuthorization,
+        ),
+        TurnStartError,
+    > {
+        self.turn_model_for(
+            storage,
+            address,
+            fleet_route,
+            interactive,
+            TurnIdentity::local(),
+        )
+        .await
+    }
+
+    async fn turn_model_for(
+        &self,
+        storage: &ProjectReads,
+        address: Address<'_>,
+        fleet_route: Option<&FleetRoute>,
+        interactive: bool,
+        identity: TurnIdentity<'_>,
     ) -> Result<
         (
             String,
@@ -1628,15 +1689,19 @@ impl TurnRuntime {
                 .with_session_id(session_id.clone());
                 (client, None, endpoint, None)
             } else if fleet_custom {
-                let custom =
-                    super::super::factory_custom_providers::turn_provider(storage, provider, None)
-                        .await
-                        .map_err(|error| match error {
-                            super::super::factory_custom_providers::TurnProviderError::Storage(
-                                error,
-                            ) => TurnStartError::Storage(error),
-                            _ => TurnStartError::ModelUnavailable,
-                        })?;
+                let custom = super::super::factory_custom_providers::turn_provider_for(
+                    storage,
+                    identity.org,
+                    provider,
+                    None,
+                )
+                .await
+                .map_err(|error| match error {
+                    super::super::factory_custom_providers::TurnProviderError::Storage(error) => {
+                        TurnStartError::Storage(error)
+                    }
+                    _ => TurnStartError::ModelUnavailable,
+                })?;
                 let provider_redactor = custom.redactor.clone();
                 let stream_redactor = custom.redactor.clone();
                 let tenant = format!("resource:{}", address.resource);
@@ -1685,7 +1750,14 @@ impl TurnRuntime {
             )
             .is_some();
         let resolved_policy = if interactive {
-            policy::resolve(&storage.pool, "local", address, storage.integrations).await?
+            policy::resolve_for(
+                &storage.pool,
+                identity.org,
+                identity.principal,
+                address,
+                storage.integrations,
+            )
+            .await?
         } else {
             None
         };
@@ -1720,7 +1792,14 @@ impl TurnRuntime {
         let policy = if interactive {
             resolved_policy
         } else {
-            policy::resolve(&storage.pool, "local", address, storage.integrations).await?
+            policy::resolve_for(
+                &storage.pool,
+                identity.org,
+                identity.principal,
+                address,
+                storage.integrations,
+            )
+            .await?
         }
         .ok_or(TurnStartError::ModelUnavailable)?;
         let head = policy
@@ -1768,7 +1847,7 @@ impl TurnRuntime {
             _ => None,
         });
         let (client, redactor, endpoint) = if let Some(wire) = native_wire {
-            let key = provider_key(storage, "local", owner, get_auth_provider_id(provider))
+            let key = provider_key(storage, identity.org, owner, get_auth_provider_id(provider))
                 .await
                 .map_err(|error| match error {
                     CredentialReadError::Storage(error) => TurnStartError::Storage(error),
@@ -1796,11 +1875,14 @@ impl TurnRuntime {
                     .with_session_id(session_id);
             (client, None, endpoint)
         } else {
-            let custom =
-                super::super::factory_custom_providers::turn_provider(storage, provider, owner)
-                    .await
-                    .map_err(|error| {
-                        match error {
+            let custom = super::super::factory_custom_providers::turn_provider_for(
+                storage,
+                identity.org,
+                provider,
+                owner,
+            )
+            .await
+            .map_err(|error| match error {
                 super::super::factory_custom_providers::TurnProviderError::HostedUnsupported => {
                     TurnStartError::ModelUnavailable
                 }
@@ -1813,8 +1895,7 @@ impl TurnRuntime {
                 super::super::factory_custom_providers::TurnProviderError::Invalid => {
                     TurnStartError::Failed("custom provider configuration unavailable".to_owned())
                 }
-            }
-                    })?;
+            })?;
             let route = super::super::factory_model_chat_route::resolve_chat_route(
                 provider,
                 model,
@@ -1887,6 +1968,8 @@ impl TurnRuntime {
             run_id,
             (text, None),
             None,
+            TurnIdentity::local(),
+            None,
         )
         .await
         .map(|(turn, _)| turn)
@@ -1925,6 +2008,8 @@ impl TurnRuntime {
                 &wait.run_id,
                 ("", None),
                 Some(resumed),
+                TurnIdentity::local(),
+                None,
             )
             .await?;
         tokio::spawn(log_turn(task, wait.session_id, wait.run_id));
@@ -1942,6 +2027,8 @@ impl TurnRuntime {
         run_id: &str,
         input: (&str, Option<(&SignalBinding, &mut Value)>),
         resumed: Option<ResumeTurn>,
+        identity: TurnIdentity<'_>,
+        event_tap: Option<tokio::sync::broadcast::Sender<Value>>,
     ) -> Result<
         (
             std::pin::Pin<Box<dyn Future<Output = TurnDisposition> + Send>>,
@@ -1988,7 +2075,7 @@ impl TurnRuntime {
                     }
                     session => session,
                 },
-                None => resume_session(&mut sessions, storage, session_id)
+                None => resume_session_for(&mut sessions, storage, session_id, identity)
                     .await
                     .map_err(|error| TurnStartError::Failed(error.to_string()))?,
             }
@@ -2077,7 +2164,7 @@ impl TurnRuntime {
         };
         let route_session = session_id.to_owned();
         let route = self
-            .turn_model(
+            .turn_model_for(
                 storage,
                 Address {
                     resource: &resource,
@@ -2086,6 +2173,7 @@ impl TurnRuntime {
                 },
                 fleet_route.as_ref(),
                 interactive,
+                identity,
             )
             .await?;
         let route_scope = route.5.checkpoint();
@@ -2680,6 +2768,7 @@ impl TurnRuntime {
         let route_thread = thread.clone();
         let route_session = route_session.clone();
         let expected_route = authorization.clone();
+        let owned_identity = OwnedTurnIdentity::new(identity);
         let run_id = run_id.to_owned();
         let text = text.to_owned();
         let (signal, initial) = match initial.zip(signal) {
@@ -2696,7 +2785,9 @@ impl TurnRuntime {
         let cancellation_thread = thread.clone();
         let cancellation_run = run_id.clone();
         let waiting_hub = Arc::clone(&hub);
-        let events = Arc::new(stream::RunEvents::new(events, &resource, &thread, &run_id));
+        let events = Arc::new(stream::RunEvents::new_with_tap(
+            events, &resource, &thread, &run_id, event_tap,
+        ));
         Ok((
             Box::pin(async move {
                 let _cancellation_registration = cancellation_registration;
@@ -2839,6 +2930,7 @@ impl TurnRuntime {
                             let authorize_runtime = authorize_runtime.clone();
                             let authorize_storage = authorize_storage.clone();
                             let authorize_route = authorize_route.clone();
+                            let authorize_identity = owned_identity.clone();
                             let authorize_resource = authorize_resource.clone();
                             let authorize_thread = authorize_thread.clone();
                             let authorize_session = authorize_session.clone();
@@ -2857,6 +2949,7 @@ impl TurnRuntime {
                                         expected,
                                         fleet_route.as_ref(),
                                         interactive,
+                                        authorize_identity.borrow(),
                                     )
                                     .await?;
                                 Ok(observed_provider(
@@ -3191,6 +3284,170 @@ pub(super) async fn handle_message(
     .await
 }
 
+#[derive(Debug)]
+pub(in crate::units) enum FabroTurnOutcome {
+    Succeeded,
+    Failed(String),
+    Cancelled,
+}
+
+pub(in crate::units) struct FabroTurnHandle {
+    pub(in crate::units) run_id: String,
+    pub(in crate::units) session_id: String,
+    pub(in crate::units) events: tokio::sync::broadcast::Receiver<Value>,
+    outcome: tokio::sync::oneshot::Receiver<FabroTurnOutcome>,
+}
+
+impl FabroTurnHandle {
+    pub(in crate::units) async fn outcome(
+        &mut self,
+    ) -> Result<FabroTurnOutcome, tokio::sync::oneshot::error::RecvError> {
+        (&mut self.outcome).await
+    }
+}
+
+async fn start_controller_turn(
+    runtime: &TurnRuntime,
+    registry: &Registry,
+    storage: &ProjectReads,
+    session_id: &str,
+    expected_thread: Option<&str>,
+    run_id: &str,
+    text: &str,
+    identity: TurnIdentity<'_>,
+    event_tap: Option<tokio::sync::broadcast::Sender<Value>>,
+) -> Result<
+    (
+        std::pin::Pin<Box<dyn Future<Output = TurnDisposition> + Send>>,
+        Option<sqlx::Transaction<'static, sqlx::Postgres>>,
+    ),
+    TurnStartError,
+> {
+    runtime
+        .start_input(
+            registry,
+            storage,
+            session_id,
+            expected_thread,
+            None,
+            run_id,
+            (text, None),
+            None,
+            identity,
+            event_tap,
+        )
+        .await
+}
+
+pub(in crate::units) async fn dispatch_fabro_turn(
+    runtime: &TurnRuntime,
+    registry: &Registry,
+    storage: &ProjectReads,
+    org: &str,
+    principal: &str,
+    project: &str,
+    session_id: &str,
+    run_id: &str,
+    text: &str,
+) -> Result<FabroTurnHandle, TurnStartError> {
+    let (events, receiver) = tokio::sync::broadcast::channel(256);
+    let (task, initial) = start_controller_turn(
+        runtime,
+        registry,
+        storage,
+        session_id,
+        Some(session_id),
+        run_id,
+        text,
+        TurnIdentity {
+            org,
+            principal,
+            project,
+        },
+        Some(events),
+    )
+    .await?;
+    if initial.is_some() {
+        return Err(TurnStartError::Failed(
+            "unexpected initial controller signal".to_owned(),
+        ));
+    }
+    let (outcome, outcome_receiver) = tokio::sync::oneshot::channel();
+    let log_session = session_id.to_owned();
+    let log_run = run_id.to_owned();
+    tokio::spawn(async move {
+        let disposition = task.await;
+        let result = match &disposition {
+            TurnDisposition::Complete => FabroTurnOutcome::Succeeded,
+            TurnDisposition::Cancelled => FabroTurnOutcome::Cancelled,
+            TurnDisposition::Failed(error) | TurnDisposition::Unknown(error) => {
+                FabroTurnOutcome::Failed(error.clone())
+            }
+            TurnDisposition::Deferred { available_at_ms } => FabroTurnOutcome::Failed(format!(
+                "controller turn deferred until {available_at_ms}"
+            )),
+        };
+        log_disposition(disposition, log_session, log_run).await;
+        let _ = outcome.send(result);
+    });
+    Ok(FabroTurnHandle {
+        run_id: run_id.to_owned(),
+        session_id: session_id.to_owned(),
+        events: receiver,
+        outcome: outcome_receiver,
+    })
+}
+
+pub(in crate::units) async fn abort_fabro_turn(
+    runtime: &TurnRuntime,
+    storage: &ProjectReads,
+    org: &str,
+    principal: &str,
+    project: &str,
+    session_id: &str,
+    run_id: &str,
+) -> Result<bool, TurnStartError> {
+    let project_exists = sqlx::query_scalar::<_, String>(
+        "SELECT id::text FROM factory_projects WHERE org_id=$1 AND id::text=$2",
+    )
+    .bind(org)
+    .bind(project)
+    .fetch_optional(&storage.pool)
+    .await?
+    .is_some();
+    if !project_exists {
+        return Err(TurnStartError::MissingSession);
+    }
+    let bound = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM factory_run_bindings \
+         WHERE org_id=$1 AND factory_project_id=$2::text AND session_id=$4 \
+         AND thread_id=$4 AND resource_id=$3 AND status='active')",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(project)
+    .bind(session_id)
+    .fetch_one(&storage.pool)
+    .await?;
+    if !bound {
+        return Err(TurnStartError::MissingSession);
+    }
+    model_context::check_authority_for(
+        &storage.pool,
+        org,
+        principal,
+        model_context::Address {
+            session: session_id,
+            resource: project,
+            thread: session_id,
+        },
+        storage.integrations,
+    )
+    .await?
+    .map_err(|error| TurnStartError::Failed(error.to_string()))?;
+    Ok(runtime.abort_run(session_id, session_id, run_id))
+}
+
 pub(in crate::units) async fn submit_message(
     runtime: &TurnRuntime,
     registry: &Registry,
@@ -3201,17 +3458,19 @@ pub(in crate::units) async fn submit_message(
     headers: &HeaderMap,
 ) -> Response {
     let run_id = uuid::Uuid::new_v4().to_string();
-    let task = runtime
-        .start(
-            registry,
-            storage,
-            &session_id,
-            expected_thread,
-            None,
-            &run_id,
-            text,
-        )
-        .await;
+    let task = start_controller_turn(
+        runtime,
+        registry,
+        storage,
+        &session_id,
+        expected_thread,
+        &run_id,
+        text,
+        TurnIdentity::local(),
+        None,
+    )
+    .await
+    .map(|(task, _)| task);
     turn_response(task, session_id, run_id, headers)
 }
 
@@ -3288,6 +3547,7 @@ pub(super) async fn submit_signal(
                 match Box::pin(runtime.start_input(
                     registry, storage, session_id, Some(&binding.thread), None, &run_id,
                     (&message.text, Some((binding, &mut message.signal))), None,
+                    TurnIdentity::local(), None,
                 )).await {
                     Ok(turn) => return Ok(Some(turn)),
                     Err(TurnStartError::Conflict(_)) => {
@@ -3366,10 +3626,13 @@ fn turn_response(
 }
 
 async fn log_turn(task: impl Future<Output = TurnDisposition>, session_id: String, run_id: String) {
-    match task.await {
+    log_disposition(task.await, session_id, run_id).await;
+}
+
+async fn log_disposition(disposition: TurnDisposition, session_id: String, run_id: String) {
+    match disposition {
         TurnDisposition::Complete => {}
         TurnDisposition::Failed(error) | TurnDisposition::Unknown(error) => {
-            // The text can quote the provider's reply, so it is reduced to its kind.
             let FailureLabel {
                 kind,
                 status,

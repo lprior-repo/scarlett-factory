@@ -160,10 +160,20 @@ pub(super) async fn turn_provider(
     provider_id: &str,
     owner: Option<&str>,
 ) -> Result<TurnProvider, TurnProviderError> {
+    turn_provider_for(storage, "local", provider_id, owner).await
+}
+
+pub(super) async fn turn_provider_for(
+    storage: &ProjectReads,
+    org: &str,
+    provider_id: &str,
+    owner: Option<&str>,
+) -> Result<TurnProvider, TurnProviderError> {
     ensure_custom_turn_supported(hosted_on_platform())?;
     let personal = owner.is_some();
-    let row = persist::lookup_owner(
+    let row = persist::lookup_owner_for(
         &storage.pool,
+        org,
         personal,
         owner.unwrap_or_default(),
         provider_id,

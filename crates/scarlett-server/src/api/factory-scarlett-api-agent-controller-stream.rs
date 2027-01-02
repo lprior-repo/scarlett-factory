@@ -295,17 +295,28 @@ impl TurnScope {
 pub(super) struct RunEvents {
     events: Arc<Events>,
     scope: TurnScope,
+    tap: Option<tokio::sync::broadcast::Sender<Value>>,
 }
 
 impl RunEvents {
     pub(super) fn new(events: Arc<Events>, resource: &str, thread: &str, run: &str) -> Self {
+        Self::new_with_tap(events, resource, thread, run, None)
+    }
+
+    pub(super) fn new_with_tap(
+        events: Arc<Events>,
+        resource: &str,
+        thread: &str,
+        run: &str,
+        tap: Option<tokio::sync::broadcast::Sender<Value>>,
+    ) -> Self {
         let scope = TurnScope {
             id: run.into(),
             resource: resource.into(),
             thread: thread.into(),
         };
         let _ = events.publish_with(&Update::Start(scope.clone()), |_| [], Instant::now());
-        Self { events, scope }
+        Self { events, scope, tap }
     }
 
     pub(super) fn publish(&self, event: Value) {
@@ -315,6 +326,9 @@ impl RunEvents {
             .any(|thread| thread != self.scope.thread.as_ref())
         {
             return;
+        }
+        if let Some(tap) = &self.tap {
+            let _ = tap.send(event.clone());
         }
         let update = Update::Turn(self.scope.clone(), event);
         let Update::Turn(_, event) = &update else {

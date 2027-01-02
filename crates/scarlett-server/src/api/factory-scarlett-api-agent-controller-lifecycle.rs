@@ -699,22 +699,58 @@ pub(super) async fn prepare_signal_binding(
     Ok(SignalBindingState::Ready(binding))
 }
 
-async fn resolve_binding(
+#[derive(Clone, Copy)]
+pub(in crate::units) struct TurnIdentity<'a> {
+    pub(in crate::units) org: &'a str,
+    pub(in crate::units) principal: &'a str,
+    pub(in crate::units) project: &'a str,
+}
+
+impl<'a> TurnIdentity<'a> {
+    pub(in crate::units) const fn local() -> Self {
+        Self {
+            org: LOCAL,
+            principal: LOCAL,
+            project: LOCAL,
+        }
+    }
+}
+
+async fn resolve_binding_for(
     storage: &ProjectReads,
     session_id: &str,
     live: Option<SignalBinding>,
+    identity: TurnIdentity<'_>,
 ) -> Result<Option<SignalBinding>, CreateError> {
     let pool = &storage.pool;
     let integrations = storage.integrations;
-    let resource = authorize(
-        pool,
-        integrations,
-        Some(session_id),
-        None,
-        live.as_ref().map(|b| b.resource.as_str()),
-    )
-    .await?
-    .ok_or(CreateError::Denied)?;
+    let resource = if identity.project == LOCAL {
+        authorize(
+            pool,
+            integrations,
+            Some(session_id),
+            None,
+            live.as_ref().map(|b| b.resource.as_str()),
+        )
+        .await?
+        .ok_or(CreateError::Denied)?
+    } else {
+        let project = sqlx::query_scalar::<_, String>(
+            "SELECT id::text FROM factory_projects WHERE org_id=$1 AND id::text=$2",
+        )
+        .bind(identity.org)
+        .bind(identity.project)
+        .fetch_optional(pool)
+        .await?
+        .ok_or(CreateError::Denied)?;
+        if live
+            .as_ref()
+            .is_some_and(|binding| binding.resource != project)
+        {
+            return Err(CreateError::Denied);
+        }
+        project
+    };
     let thread = match live {
         Some(binding) => binding.thread,
         None => {
@@ -731,17 +767,35 @@ async fn resolve_binding(
             row.id
         }
     };
-    model_context::check_authority(
-        pool,
-        LOCAL,
-        model_context::Address {
-            session: session_id,
-            resource: &resource,
-            thread: &thread,
-        },
-        integrations,
-    )
-    .await??;
+    if identity.project != LOCAL && (thread != session_id || resource != identity.project) {
+        return Err(CreateError::Denied);
+    }
+    if identity.project == LOCAL {
+        model_context::check_authority(
+            pool,
+            LOCAL,
+            model_context::Address {
+                session: session_id,
+                resource: &resource,
+                thread: &thread,
+            },
+            integrations,
+        )
+        .await??;
+    } else {
+        model_context::check_authority_for(
+            pool,
+            identity.org,
+            identity.principal,
+            model_context::Address {
+                session: session_id,
+                resource: &resource,
+                thread: &thread,
+            },
+            integrations,
+        )
+        .await??;
+    }
     Ok(Some(SignalBinding { resource, thread }))
 }
 
@@ -750,9 +804,18 @@ pub(super) async fn resume_session<'a>(
     storage: &ProjectReads,
     session_id: &str,
 ) -> Result<Option<&'a mut Session>, CreateError> {
+    resume_session_for(sessions, storage, session_id, TurnIdentity::local()).await
+}
+
+pub(in crate::units) async fn resume_session_for<'a>(
+    sessions: &'a mut HashMap<String, Session>,
+    storage: &ProjectReads,
+    session_id: &str,
+    identity: TurnIdentity<'_>,
+) -> Result<Option<&'a mut Session>, CreateError> {
     let live = sessions.get(session_id).map(SignalBinding::from_session);
     let Some(SignalBinding { resource, thread }) =
-        resolve_binding(storage, session_id, live).await?
+        resolve_binding_for(storage, session_id, live, identity).await?
     else {
         return Ok(None);
     };

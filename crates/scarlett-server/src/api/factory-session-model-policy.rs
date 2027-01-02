@@ -151,13 +151,34 @@ pub(super) async fn check_authority(
     check_authority_on(&mut conn, principal, address, integrations).await
 }
 
+pub(super) async fn check_authority_for(
+    pool: &PgPool,
+    org: &str,
+    principal: &str,
+    address: Address<'_>,
+    integrations: &[&str],
+) -> Result<Result<(), PolicyDenial>, sqlx::Error> {
+    let mut conn = pool.acquire().await?;
+    check_authority_for_on(&mut conn, org, principal, address, integrations).await
+}
+
 pub(super) async fn check_authority_on(
     conn: &mut PgConnection,
     principal: &str,
     address: Address<'_>,
     integrations: &[&str],
 ) -> Result<Result<(), PolicyDenial>, sqlx::Error> {
-    Ok(authority(conn, principal, principal, address, integrations)
+    check_authority_for_on(conn, principal, principal, address, integrations).await
+}
+
+pub(super) async fn check_authority_for_on(
+    conn: &mut PgConnection,
+    org: &str,
+    principal: &str,
+    address: Address<'_>,
+    integrations: &[&str],
+) -> Result<Result<(), PolicyDenial>, sqlx::Error> {
+    Ok(authority(conn, org, principal, address, integrations)
         .await?
         .map(|_| ()))
 }
