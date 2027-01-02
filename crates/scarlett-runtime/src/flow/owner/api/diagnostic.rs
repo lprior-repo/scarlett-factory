@@ -40,27 +40,41 @@ impl SourceDiagnostic {
             "expected a step mapping" => "expected a step mapping",
             "step requires id" => "step requires id",
             "expected a unique identifier" => "expected a unique identifier",
-            "needs must be a list of earlier step ids" => "needs must be a list of earlier step ids",
+            "needs must be a list of earlier step ids" => {
+                "needs must be a list of earlier step ids"
+            }
             "dependency allocation failed" => "dependency allocation failed",
             "node must be a mapping" => "node must be a mapping",
             "node index exceeds the supported range" => "node index exceeds the supported range",
-            "fresh_workspace is required for scope reentry" => "fresh_workspace is required for scope reentry",
+            "fresh_workspace is required for scope reentry" => {
+                "fresh_workspace is required for scope reentry"
+            }
             "invalid workflow" => "invalid workflow",
             "invalid or duplicate scope" => "invalid or duplicate scope",
             "scopes must be a mapping or list" => "scopes must be a mapping or list",
             "scope limit exceeded" => "scope limit exceeded",
             "expected scope name" => "expected scope name",
             "source too large" => "source too large",
-            "handler steps cannot declare needs, on_error, finish, ask, together, choose, for_each, splice, retry or timeout" => "handler steps cannot declare needs, on_error, finish, ask, together, choose, for_each, splice, retry or timeout",
+            "handler steps cannot declare needs, on_error, finish, ask, together, choose, for_each, splice, retry or timeout" => {
+                "handler steps cannot declare needs, on_error, finish, ask, together, choose, for_each, splice, retry or timeout"
+            }
             "invalid route" => "invalid route",
-            "join conflicts with the preceding on_error" => "join conflicts with the preceding on_error",
+            "join conflicts with the preceding on_error" => {
+                "join conflicts with the preceding on_error"
+            }
             "on_error must be a list of steps" => "on_error must be a list of steps",
             "on_error must hold 1..64 steps" => "on_error must hold 1..64 steps",
             "on_error owner is missing" => "on_error owner is missing",
-            "retry.attempts exceeds the supported maximum of 100" => "retry.attempts exceeds the supported maximum of 100",
+            "retry.attempts exceeds the supported maximum of 100" => {
+                "retry.attempts exceeds the supported maximum of 100"
+            }
             "timeout cannot be combined with budget" => "timeout cannot be combined with budget",
-            "retry, timeout and on_error are not supported in workflows that use choose" => "retry, timeout and on_error are not supported in workflows that use choose",
-            "retry, timeout and on_error apply only to run or engine steps, not to noop, set, finish, ask or bare steps" => "retry, timeout and on_error apply only to run or engine steps, not to noop, set, finish, ask or bare steps",
+            "retry, timeout and on_error are not supported in workflows that use choose" => {
+                "retry, timeout and on_error are not supported in workflows that use choose"
+            }
+            "retry, timeout and on_error apply only to run or engine steps, not to noop, set, finish, ask or bare steps" => {
+                "retry, timeout and on_error apply only to run or engine steps, not to noop, set, finish, ask or bare steps"
+            }
             _ => return None,
         };
         Some(reason)
@@ -163,7 +177,10 @@ mod tests {
         );
         assert!(!diagnostic.browser_message().contains("private_field"));
         let diagnostic = SourceDiagnostic::yaml("nodes: [", 0, 0);
-        assert_eq!(diagnostic.browser_message(), "invalid workflow YAML at line 1, column 1");
+        assert_eq!(
+            diagnostic.browser_message(),
+            "invalid workflow YAML at line 1, column 1"
+        );
     }
 
     #[test]
@@ -181,17 +198,32 @@ mod tests {
             "retry, timeout and on_error apply only to run or engine steps, not to noop, set, finish, ask or bare steps",
         ] {
             let diagnostic = SourceDiagnostic::yaml(message, 3, 1);
-            assert_eq!(diagnostic.browser_message(), format!("{message} at line 3, column 1"));
+            assert_eq!(
+                diagnostic.browser_message(),
+                format!("{message} at line 3, column 1")
+            );
         }
     }
 
     #[test]
     fn yaml_interpolated_messages_collapse_to_static_reasons() {
         for (message, expected) in [
-            ("unknown node key: secret_key", "unknown node key at line 1, column 1"),
-            ("unknown scope: private_scope", "unknown scope reference at line 1, column 1"),
-            ("invalid noop config: {error}", "invalid noop config at line 1, column 1"),
-            ("secret_node: invalid node key: x", "invalid workflow YAML at line 1, column 1"),
+            (
+                "unknown node key: secret_key",
+                "unknown node key at line 1, column 1",
+            ),
+            (
+                "unknown scope: private_scope",
+                "unknown scope reference at line 1, column 1",
+            ),
+            (
+                "invalid noop config: {error}",
+                "invalid noop config at line 1, column 1",
+            ),
+            (
+                "secret_node: invalid node key: x",
+                "invalid workflow YAML at line 1, column 1",
+            ),
         ] {
             let diagnostic = SourceDiagnostic::yaml(message, 1, 1);
             assert_eq!(diagnostic.browser_message(), expected);
