@@ -270,6 +270,32 @@ async fn fail_for_approval(pool: &PgPool, identity: &AttemptIdentity) -> TestRes
     Ok(())
 }
 
+async fn approved_start(
+    pool: &PgPool,
+    n: u64,
+    project: Uuid,
+    budget: Uuid,
+) -> Result<(AttemptIdentity, CostApproval), Box<dyn Error>> {
+    let identity = start(pool, n, project, &format!("approval-{n}"), 500).await?;
+    funded(pool, &identity, project, Uuid::nil()).await?;
+    let pending = approval(pool, &identity, project, 200, Timestamp::now()).await?;
+    assert_eq!(pending.budget_id, budget);
+    assert_eq!(pending.status, "pending");
+    fail_for_approval(pool, &identity).await?;
+    approve(pool, project, &pending, &format!("approve-{n}")).await?;
+    let requeued: (String, i64) = sqlx::query_as(
+        "SELECT status,attempts::bigint FROM factory_pending_starts WHERE id=$1::uuid",
+    )
+    .bind(&identity.pending_start_id)
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(requeued, ("retry".into(), 0));
+    lease_again(pool, &identity).await?;
+    let mut identity = identity;
+    identity.claim_generation += 1;
+    Ok((identity, pending))
+}
+
 async fn lease_again(pool: &PgPool, identity: &AttemptIdentity) -> TestResult {
     sqlx::query(
         "UPDATE factory_pending_starts SET status='leased',failure_code=NULL,last_error=NULL,\
@@ -399,6 +425,89 @@ async fn post_provider_failure_settles_actual_usage_before_releasing_the_grant()
         .fetch_one(&pool)
         .await?;
         assert_eq!(cost_call, ("settled".into(), 30));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable local PostgreSQL database"]
+async fn a_duplicate_settlement_is_idempotent_and_never_charges_twice() -> TestResult {
+    factory_schema::with_factory_pool("costduplicatesettle", |pool, _| async move {
+        schema(&pool).await?;
+        let project = id(1);
+        seed_project(&pool, 1).await?;
+        let budget = create_test_budget(&pool, 2, project, 200).await?;
+        let identity = start(&pool, 10, project, "duplicate-settlement", 500).await?;
+        funded(&pool, &identity, project, Uuid::nil()).await?;
+        let ticket = {
+            let mut tx = pool.begin().await?;
+            let ticket = reserve_next_call_in(
+                &mut tx,
+                &identity,
+                50,
+                "provider",
+                "model",
+                "scope",
+            )
+            .await?;
+            tx.commit().await?;
+            ticket
+        };
+        let first = {
+            let mut tx = pool.begin().await?;
+            let settlement = settle_call_in(&mut tx, &ticket.ticket_id, 30).await?;
+            tx.commit().await?;
+            settlement
+        };
+        assert_eq!(first.actual_microusd, 30);
+        assert_eq!(first.refunded_microusd, 20);
+        let replay = {
+            let mut tx = pool.begin().await?;
+            let settlement = settle_call_in(&mut tx, &ticket.ticket_id, 30).await?;
+            tx.commit().await?;
+            settlement
+        };
+        assert_eq!(replay.actual_microusd, 30);
+        assert_eq!(replay.refunded_microusd, 20);
+        let conflicts = {
+            let mut tx = pool.begin().await?;
+            let conflict = settle_call_in(&mut tx, &ticket.ticket_id, 40).await;
+            tx.rollback().await?;
+            conflict
+        };
+        assert!(matches!(conflicts, Err(FundingError::SettlementConflict)));
+        let ticket_row: (String, i64, i64) = sqlx::query_as(
+            "SELECT status,actual_microusd,reserved_microusd \
+             FROM factory_work_item_funding_tickets WHERE ticket_id=$1::uuid",
+        )
+        .bind(&ticket.ticket_id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(ticket_row, ("settled".into(), 30, 50));
+        let settled_rows: i64 = sqlx::query_scalar(
+            "SELECT count(*)::bigint FROM factory_work_item_funding_tickets \
+             WHERE pending_start_id=$1::uuid AND status='settled'",
+        )
+        .bind(&identity.pending_start_id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(settled_rows, 1);
+        let cost_call: (String, i64) = sqlx::query_as(
+            "SELECT state,actual FROM factory_cost_calls WHERE external_reference=$1",
+        )
+        .bind(&ticket.ticket_id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(cost_call, ("settled".into(), 30));
+        let snapshot = budget_snapshot(&pool, project, budget.id).await?;
+        assert_eq!(snapshot.spent, Some(30));
+        assert_eq!(snapshot.reserved, 50);
+        end_start(&pool, &identity, "succeeded").await?;
+        let released = budget_snapshot(&pool, project, budget.id).await?;
+        assert_eq!(released.spent, Some(30));
+        assert_eq!(released.reserved, 0);
+        assert_eq!(released.remaining, Some(170));
         Ok(())
     })
     .await
