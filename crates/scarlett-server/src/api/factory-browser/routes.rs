@@ -1,5 +1,5 @@
 use super::super::{
-    factory_request_auth::resolve_request_auth, factory_route_registry, native_json,
+    factory_route_registry, native_json, parity::mastra::stored_scope::StoredScope,
 };
 use super::{AGENT, BrowserScope, Runtime, viewer};
 use axum::{
@@ -21,12 +21,9 @@ async fn scope(
     agent: &str,
     with_body: bool,
 ) -> Result<(BrowserScope, axum::http::request::Parts), Response> {
-    let Ok(auth) = resolve_request_auth(&request) else {
-        return Err(native_json(
-            StatusCode::UNAUTHORIZED,
-            json!({"error":"unauthorized"}),
-            request.headers(),
-        ));
+    let auth = match StoredScope::require(request.extensions(), request.headers()) {
+        Ok(auth) => auth,
+        Err(response) => return Err(*response),
     };
     let mut thread = query(&request, "threadId");
     let (parts, body) = request.into_parts();
@@ -102,7 +99,8 @@ pub(in crate::units) async fn close(Path(agent): Path<String>, request: Request)
         );
     }
     match rt.close(&rt.session_key(key)).await {
-        Ok(_) => native_json(StatusCode::OK, json!({"success":true}), &parts.headers),
+        Ok(true) => native_json(StatusCode::OK, json!({"success":true}), &parts.headers),
+        Ok(false) => factory_route_registry::not_found(&parts.headers),
         Err(_) => native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error":"Failed to close browser"}),
@@ -126,18 +124,21 @@ pub(in crate::units) async fn stream(Path(agent): Path<String>, request: Request
             &parts.headers,
         );
     }
-    if let Some(ticket) = ticket
-        && !rt
-            .tickets
-            .lock()
-            .await
-            .consume(&ticket, &key, Instant::now())
-    {
-        return native_json(
-            StatusCode::UNAUTHORIZED,
-            json!({"error":"Invalid or expired upgrade ticket"}),
-            &parts.headers,
-        );
+    let key = rt.session_key(key);
+    match ticket {
+        Some(ticket)
+            if !rt
+                .tickets
+                .lock()
+                .await
+                .consume(&ticket, &key, Instant::now()) =>
+        {
+            return factory_route_registry::not_found(&parts.headers);
+        }
+        None if rt.lookup(&key).await.is_none() => {
+            return factory_route_registry::not_found(&parts.headers);
+        }
+        _ => {}
     }
     let Ok(permit) = rt.viewers.clone().try_acquire_owned() else {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
@@ -146,7 +147,6 @@ pub(in crate::units) async fn stream(Path(agent): Path<String>, request: Request
         Ok(ws) => ws,
         Err(error) => return error.into_response(),
     };
-    let key = rt.session_key(key);
     upgrade
         .max_frame_size(4096)
         .max_message_size(4096)

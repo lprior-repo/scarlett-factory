@@ -1,4 +1,4 @@
-use super::factory_request_auth::RequestAuth;
+use super::parity::mastra::stored_scope::StoredScope;
 use axum::http::Extensions;
 use futures_util::{SinkExt, StreamExt};
 use rig_reqwest::reqwest;
@@ -88,15 +88,17 @@ pub(super) fn add_tools(ext: &Extensions, agent: &str, value: &mut Value) {
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct BrowserScope {
     org_id: String,
+    project_id: uuid::Uuid,
     user_id: String,
     agent_id: String,
     thread_id: Option<String>,
 }
 impl BrowserScope {
-    fn new(auth: &RequestAuth, agent: &str, thread: Option<&str>) -> Self {
+    fn new(auth: &StoredScope, agent: &str, thread: Option<&str>) -> Self {
         Self {
-            org_id: auth.org_id.clone(),
-            user_id: auth.user_id.clone(),
+            org_id: auth.org_id().to_owned(),
+            project_id: auth.project_id(),
+            user_id: auth.user_id().to_owned(),
             agent_id: agent.into(),
             thread_id: thread.map(str::to_owned),
         }
@@ -119,6 +121,7 @@ struct BrowserSession {
     cast: Mutex<Weak<viewer::Cast>>,
     closed: watch::Sender<bool>,
 }
+#[derive(Clone)]
 pub(super) struct Tools {
     runtime: Arc<Runtime>,
     scope: BrowserScope,
@@ -158,7 +161,7 @@ impl Runtime {
         }
         scope
     }
-    pub(super) fn tools(self: &Arc<Self>, auth: &RequestAuth, thread: Option<&str>) -> Tools {
+    pub(super) fn tools(self: &Arc<Self>, auth: &StoredScope, thread: Option<&str>) -> Tools {
         Tools {
             runtime: self.clone(),
             scope: self.session_key(BrowserScope::new(auth, AGENT, thread)),
@@ -196,6 +199,7 @@ impl Runtime {
             let mut map = self.sessions.lock().await;
             map.extract_if(|key, _| {
                 key.org_id == scope.org_id
+                    && key.project_id == scope.project_id
                     && key.user_id == scope.user_id
                     && key.agent_id == scope.agent_id
                     && (scope.thread_id.is_none() || scope.thread_id == key.thread_id)
