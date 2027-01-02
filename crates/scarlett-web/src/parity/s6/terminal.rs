@@ -625,6 +625,12 @@ pub fn TerminalScreen(
     let reactive_project = selected_project.clone();
     let reactive_run_id = run_id.clone();
     let event_dirty = dirty.clone();
+    let alive = use_hook(|| Rc::new(StdCell::new(true)));
+    let events_alive = alive.clone();
+    let connect_alive = alive.clone();
+    use_drop(move || {
+        alive.set(false);
+    });
     use_effect(use_reactive!(|reactive_project, reactive_run_id| {
         connection.read();
         let current_generation = {
@@ -652,8 +658,10 @@ pub fn TerminalScreen(
         }
         status.set(TerminalStatus::Connecting);
         let message_dirty = event_dirty.clone();
+        let events_alive = events_alive.clone();
+        let connect_alive = connect_alive.clone();
         let events = TerminalEvents(Rc::new(RefCell::new(Some(Box::new(move |message| {
-            if *generation.peek() != current_generation {
+            if !events_alive.get() || *generation.peek() != current_generation {
                 return;
             }
             match message {
@@ -681,14 +689,14 @@ pub fn TerminalScreen(
         spawn(async move {
             match api.connect(&id, project_id.as_deref(), events).await {
                 Ok(socket) => {
-                    if *generation.peek() != current_generation {
+                    if !connect_alive.get() || *generation.peek() != current_generation {
                         let _ = close_socket(&socket);
                         return;
                     }
                     active.set(Some(socket));
                 }
                 Err(error) => {
-                    if *generation.peek() != current_generation {
+                    if !connect_alive.get() || *generation.peek() != current_generation {
                         return;
                     }
                     status.set(TerminalStatus::Error);
@@ -724,7 +732,6 @@ pub fn TerminalScreen(
     let mut wheel_emulator = emulator;
     let mut wheel_frame = frame;
     let wheel_dirty = dirty.clone();
-    let snapshot = frame.read().clone();
     rsx! {
         section { class: if chromeless { "h-screen w-screen overflow-hidden bg-[#05080F]" } else { "flex min-h-0 flex-1 flex-col" }, aria_label: "Terminal",
             h2 { class: "sr-only", "Terminal" }
@@ -827,7 +834,7 @@ pub fn TerminalScreen(
                     wheel_frame.set(snapshot);
                     wheel_dirty.set(false);
                 },
-                {super::terminal_view::terminal_grid(&snapshot)}
+                {super::terminal_view::terminal_grid(&frame.read())}
             }
         }
     }
