@@ -64,7 +64,10 @@ async fn attach_once(
         .collect::<Vec<_>>()
         .join(",");
     if query.is_empty() {
-        return Err(ClientError::new(400, "No runs in this project are available to stream.").at(super::api::ATTACH_ROUTE));
+        return Err(
+            ClientError::new(400, "No runs in this project are available to stream.")
+                .at(super::api::ATTACH_ROUTE),
+        );
     }
     let url = format!("/api/v1/attach?run_id={query}");
     let response = Request::get(&url)
@@ -79,9 +82,14 @@ async fn attach_once(
             .await
             .at(super::api::ATTACH_ROUTE));
     }
-    let stream = response.body().ok_or_else(|| ClientError::new(0, "The event stream has no response body.").at(super::api::ATTACH_ROUTE))?;
+    let stream = response.body().ok_or_else(|| {
+        ClientError::new(0, "The event stream has no response body.").at(super::api::ATTACH_ROUTE)
+    })?;
     let reader: ReadableStreamDefaultReader = stream.get_reader().unchecked_into();
-    let decoder = web_sys::TextDecoder::new().map_err(|error| ClientError::new(0, format!("Could not decode the event stream: {error:?}")).at(super::api::ATTACH_ROUTE))?;
+    let decoder = web_sys::TextDecoder::new().map_err(|error| {
+        ClientError::new(0, format!("Could not decode the event stream: {error:?}"))
+            .at(super::api::ATTACH_ROUTE)
+    })?;
     let decode_options = web_sys::TextDecodeOptions::new();
     decode_options.set_stream(true);
     let mut pending = String::new();
@@ -91,9 +99,10 @@ async fn attach_once(
         state: StreamState::Live,
     });
     loop {
-        let result = JsFuture::from(reader.read())
-            .await
-            .map_err(|error| ClientError::new(0, format!("Event stream failed: {error:?}")).at(super::api::ATTACH_ROUTE))?;
+        let result = JsFuture::from(reader.read()).await.map_err(|error| {
+            ClientError::new(0, format!("Event stream failed: {error:?}"))
+                .at(super::api::ATTACH_ROUTE)
+        })?;
         let done = js_sys::Reflect::get(&result, &wasm_bindgen::JsValue::from_str("done"))
             .ok()
             .and_then(|value| value.as_bool())
@@ -102,11 +111,20 @@ async fn attach_once(
             break;
         }
         let value = js_sys::Reflect::get(&result, &wasm_bindgen::JsValue::from_str("value"))
-            .map_err(|error| ClientError::new(0, format!("Event stream returned an invalid chunk: {error:?}")).at(super::api::ATTACH_ROUTE))?;
+            .map_err(|error| {
+                ClientError::new(
+                    0,
+                    format!("Event stream returned an invalid chunk: {error:?}"),
+                )
+                .at(super::api::ATTACH_ROUTE)
+            })?;
         let bytes = Uint8Array::new(&value);
         let chunk = decoder
             .decode_with_u8_array_and_options(&bytes.to_vec(), &decode_options)
-            .map_err(|error| ClientError::new(0, format!("Could not decode the event stream: {error:?}")).at(super::api::ATTACH_ROUTE))?;
+            .map_err(|error| {
+                ClientError::new(0, format!("Could not decode the event stream: {error:?}"))
+                    .at(super::api::ATTACH_ROUTE)
+            })?;
         pending.push_str(&chunk);
         while let Some(end) = pending.find("\n\n") {
             let frame = pending[..end].replace("\r\n", "\n");
@@ -122,9 +140,10 @@ async fn attach_once(
             });
         }
     }
-    let final_chunk = decoder
-        .decode_with_u8_array(&[])
-        .map_err(|error| ClientError::new(0, format!("Could not decode the event stream: {error:?}")).at(super::api::ATTACH_ROUTE))?;
+    let final_chunk = decoder.decode_with_u8_array(&[]).map_err(|error| {
+        ClientError::new(0, format!("Could not decode the event stream: {error:?}"))
+            .at(super::api::ATTACH_ROUTE)
+    })?;
     pending.push_str(&final_chunk);
     if let Some(item) = parse_data_frame(&pending) {
         items.push(item);

@@ -14,6 +14,7 @@ use super::{
 };
 use crate::units::{
     factory_scarlett_api_agents::agent_is_registered,
+    factory_scarlett_api_stored_resources::requested_project,
     parity::mastra::stored_scope::{StoredAction, StoredScope},
 };
 
@@ -463,7 +464,15 @@ pub(super) async fn create_from_body(
             headers,
         );
     }
-    let created = create_agent(pool, scope, prompt_scope, &id, body).await;
+    let created = create_agent(
+        pool,
+        scope,
+        prompt_scope,
+        requested_project(headers).as_deref(),
+        &id,
+        body,
+    )
+    .await;
     Target::Agent.reply(created, &id, headers)
 }
 
@@ -471,6 +480,7 @@ async fn create_agent(
     pool: &PgPool,
     scope: &StoredScope,
     prompt_scope: &str,
+    project: Option<&str>,
     id: &str,
     body: &Value,
 ) -> Result<Value, WriteError> {
@@ -481,8 +491,13 @@ async fn create_agent(
         validation::align_models(None, &mut config);
     }
     let mut writer = AgentWrite::insert(pool, scope, id, body).await?;
-    validation::check_prompt_references(&mut *writer.tx, prompt_scope, config.get("instructions"))
-        .await?;
+    validation::check_prompt_references(
+        &mut *writer.tx,
+        prompt_scope,
+        project,
+        config.get("instructions"),
+    )
+    .await?;
     let changed = CONFIG
         .iter()
         .filter(|field| config.get(**field).is_some())
@@ -530,7 +545,15 @@ pub(super) async fn update(
         return refused;
     }
     super::normalize_patch_change_message(&mut body);
-    let updated = update_agent(pool, scope, &prompts, id, body).await;
+    let updated = update_agent(
+        pool,
+        scope,
+        &prompts,
+        requested_project(headers).as_deref(),
+        id,
+        body,
+    )
+    .await;
     Target::Agent.reply(updated, id, headers)
 }
 
@@ -538,6 +561,7 @@ async fn update_agent(
     pool: &PgPool,
     scope: &StoredScope,
     prompt_scope: &str,
+    project: Option<&str>,
     id: &str,
     mut body: Value,
 ) -> Result<Value, WriteError> {
@@ -574,7 +598,8 @@ async fn update_agent(
         let instructions = body
             .get("instructions")
             .or_else(|| config.get("instructions"));
-        validation::check_prompt_references(&mut *writer.tx, prompt_scope, instructions).await?;
+        validation::check_prompt_references(&mut *writer.tx, prompt_scope, project, instructions)
+            .await?;
     }
     patch_locked(writer, config, &body).await
 }
@@ -811,7 +836,13 @@ pub(super) async fn activate(
             .await?
             .ok_or(sqlx::Error::RowNotFound)?;
         let instructions = version.get("instructions");
-        validation::check_prompt_references(&mut *writer.tx, prompt_scope, instructions).await?;
+        validation::check_prompt_references(
+            &mut *writer.tx,
+            prompt_scope,
+            requested_project(headers).as_deref(),
+            instructions,
+        )
+        .await?;
         writer.publish(version_id).await?;
         writer
             .finish(json!({

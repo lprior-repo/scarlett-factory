@@ -1,7 +1,7 @@
+use super::*;
 use crate::units::factory_scarlett_api_stored_agents::{hono_param, storage_failure};
 use crate::units::parity::mastra::stored_query::{Order, Page, QueryReader};
 use crate::units::parity::mastra::stored_scope::AuthorFilter;
-use super::*;
 use sqlx::{Postgres, QueryBuilder};
 
 #[path = "factory-stored-skills-publish.rs"]
@@ -9,7 +9,7 @@ mod publish;
 
 #[path = "factory-editor-skill-import.rs"]
 mod registry_import;
-pub(in crate::units) use registry_import::import_registry_skill;
+pub(in crate::units) use registry_import::{import_registry_skill, import_skills_sh};
 
 const SKILL_FIELDS: [&str; 11] = [
     "name",

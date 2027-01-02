@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
 use crate::domain::{
-    BackgroundTask, HydratedTrigger, IfActive, IfIdle, RunSummary, Schedule, Target,
+    BackgroundTask, HydratedTrigger, IfActive, IfIdle, RunSummary, Schedule, Target, Timing,
 };
 
 pub(super) fn iso(milliseconds: i64) -> String {

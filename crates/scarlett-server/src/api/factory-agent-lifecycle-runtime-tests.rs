@@ -1,4 +1,6 @@
 use super::{Cursor, IDLE_LIMIT, Journal, MAX_EVENTS, WORKFLOW, status};
+use axum::http::{HeaderMap, StatusCode};
+use super::super::factory_scarlett_api_agent_subscribe::lease;
 use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -688,5 +690,178 @@ async fn foreign_scoped_resume_leaves_snapshot_and_lease_untouched() -> TestResu
     .fetch_one(&pool)
     .await?;
     assert_eq!(leases, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn foreign_thread_lease_rejects_second_server_journal() -> TestResult {
+    let (_db, pool) = fixture().await?;
+    create_schema(&pool, "jsonb").await?;
+    lease::acquire_foreign(&pool, AGENT, Some("local"), "shared-thread", "foreign-run")
+        .await
+        .map_err(|_| "foreign lease acquisition failed")?;
+    let response = Journal::open(
+        false,
+        &pool,
+        AGENT,
+        "local-run",
+        OWNER,
+        Some(("local", "shared-thread")),
+        &tenant(),
+        &HeaderMap::new(),
+    )
+    .await;
+    let response = match response {
+        Ok(_) => return Err("second server acquired a live thread lease".into()),
+        Err(response) => response,
+    };
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    Ok(())
+}
+
+#[tokio::test]
+async fn stale_journal_cannot_append_after_foreign_takeover() -> TestResult {
+    let (_db, pool) = fixture().await?;
+    create_schema(&pool, "jsonb").await?;
+    let mut stale = Journal::open(
+        false,
+        &pool,
+        AGENT,
+        "stale-run",
+        OWNER,
+        Some(("local", "takeover-thread")),
+        &tenant(),
+        &HeaderMap::new(),
+    )
+    .await
+    .map_err(|_| "could not open stale journal")?;
+    sqlx::query(
+        r#"UPDATE public.scarlett_agent_thread_leases SET expires_at=now()-interval '1 second'
+           WHERE agent_id=$1 AND thread_id=$2"#,
+    )
+    .bind(AGENT)
+    .bind("takeover-thread")
+    .execute(&pool)
+    .await?;
+    lease::acquire_foreign(&pool, AGENT, Some("local"), "takeover-thread", "foreign-run")
+        .await
+        .map_err(|_| "foreign takeover failed")?;
+    let mut chunk = String::from("data: {\"type\":\"stale\"}\n\n");
+    assert!(stale.append(&mut chunk, "running").await.is_err());
+    let events: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM public.scarlett_workflow_run_entries WHERE workflow_name=$1 AND run_id=$2",
+    )
+    .bind(WORKFLOW)
+    .bind("stale-run")
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(events, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn crash_recovery_aborts_only_unleased_running_journals() -> TestResult {
+    let (_db, pool) = fixture().await?;
+    create_schema(&pool, "jsonb").await?;
+    for (run_id, thread, age) in [
+        ("orphaned-run", "orphan-thread", "1 hour"),
+        ("leased-run", "leased-thread", "1 hour"),
+        ("fresh-run", "fresh-thread", "0 seconds"),
+    ] {
+        sqlx::query(&format!(
+            r#"INSERT INTO public.scarlett_workflow_snapshot
+               (workflow_name,run_id,"resourceId",snapshot,"createdAt","updatedAt","updatedAtZ")
+               VALUES ($1,$2,'local',$3,now()-interval '{age}',now()-interval '{age}',now()-interval '{age}')"#
+        ))
+        .bind(WORKFLOW)
+        .bind(run_id)
+        .bind(sqlx::types::Json(json!({
+            "agentId": AGENT,
+            "owner": OWNER,
+            "status": "running",
+            "threadId": thread,
+            "resourceId": "local",
+            "count": 0,
+            "orgId": tenant().org_id(),
+            "projectId": tenant().project_id().to_string()
+        })))
+        .execute(&pool)
+        .await?;
+    }
+    let live = lease::acquire(&pool, AGENT, Some("local"), "leased-thread", "leased-run")
+        .await
+        .map_err(|_| "could not acquire live lease")?;
+    let held = lease::HeldLease::track(live, None);
+    lease::close_orphaned(&pool, WORKFLOW).await?;
+    assert_eq!(status(&pool, AGENT, "orphaned-run", OWNER, &tenant()).await?, Some(false));
+    assert_eq!(status(&pool, AGENT, "leased-run", OWNER, &tenant()).await?, Some(true));
+    assert_eq!(status(&pool, AGENT, "fresh-run", OWNER, &tenant()).await?, Some(true));
+    drop(held);
+    Ok(())
+}
+
+#[tokio::test]
+async fn abort_request_fences_renewal_and_append() -> TestResult {
+    let (_db, pool) = fixture().await?;
+    create_schema(&pool, "jsonb").await?;
+    let mut journal = Journal::open(
+        false,
+        &pool,
+        AGENT,
+        "abort-run",
+        OWNER,
+        Some(("local", "abort-thread")),
+        &tenant(),
+        &HeaderMap::new(),
+    )
+    .await
+    .map_err(|_| "could not open journal")?;
+    assert!(
+        lease::request_abort(&pool, AGENT, Some("local"), "abort-thread", Some("abort-run"))
+            .await?
+    );
+    let mut chunk = String::from("data: {\"type\":\"after-abort\"}\n\n");
+    assert!(journal.append(&mut chunk, "running").await.is_err());
+    let events: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM public.scarlett_workflow_run_entries WHERE workflow_name=$1 AND run_id=$2",
+    )
+    .bind(WORKFLOW)
+    .bind("abort-run")
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(events, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn replay_strips_internal_journaled_at_stamp() -> TestResult {
+    let (_db, pool) = fixture().await?;
+    create_schema(&pool, "jsonb").await?;
+    seed_run(&pool, "jsonb", "stamped", "finished").await?;
+    seed_event(&pool, "stamped").await?;
+    sqlx::query(
+        r#"UPDATE public.scarlett_workflow_run_entries
+           SET payload=payload || jsonb_build_object('journaledAt', 1700000000000::bigint)
+           WHERE workflow_name=$1 AND run_id=$2"#,
+    )
+    .bind(WORKFLOW)
+    .bind("stamped")
+    .execute(&pool)
+    .await?;
+    let mut cursor = Cursor {
+        pool: pool.clone(),
+        tenant: tenant(),
+        run_id: "stamped".to_owned(),
+        owner: OWNER.to_owned(),
+        agent_id: AGENT.to_owned(),
+        offset: 0.0,
+        unnumbered_seq: None,
+        idle: Instant::now() + Duration::from_secs(1),
+        truncation_reported: false,
+        closed: false,
+    };
+    let chunk = cursor.next().await?.ok_or("missing replay events")?;
+    assert!(!chunk.contains("journaledAt"));
+    assert!(chunk.contains("\"type\":\"first\""));
     Ok(())
 }

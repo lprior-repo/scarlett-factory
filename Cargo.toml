@@ -9,12 +9,14 @@ members = [
     "crates/scarlett-types",
     "crates/ai-deals-core",
     "crates/scarlett-router",
+    "crates/scarlett-scrub",
     "crates/scarlett-flow",
     "crates/scarlett-durable",
     "crates/scarlett-latency",
     "crates/scarlett-parity",
     "crates/scarlett-build-assets",
     "crates/scarlett-ma18-schedules",
+    "crates/scarlett-native",
 ]
 exclude = ["tools", "verification", "crates/scarlett-web/proofs"]
 

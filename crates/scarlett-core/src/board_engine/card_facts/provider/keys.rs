@@ -6,12 +6,14 @@ use serde_json::Value;
 use crate::board_engine::board_events::js_number;
 use crate::board_engine::card_facts::{field, present, string_value};
 
-#[expect(
-    clippy::expect_used,
-    reason = "the patterns are literals and always compile"
-)]
 fn compile(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("literal pattern compiles")
+    match Regex::new(pattern) {
+        Ok(regex) => regex,
+        Err(error) => {
+            eprintln!("literal pattern failed to compile: {error}");
+            std::process::exit(1)
+        }
+    }
 }
 
 static GITHUB_URL: LazyLock<Regex> =

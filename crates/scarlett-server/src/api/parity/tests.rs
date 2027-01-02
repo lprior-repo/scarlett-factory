@@ -55,6 +55,21 @@ impl Fixture {
         ))
         .execute(&pool)
         .await?;
+        sqlx::raw_sql(include_str!(
+            "../../../../../migrations/0440-agent-run-tools-scope.sql"
+        ))
+        .execute(&pool)
+        .await?;
+        sqlx::raw_sql(include_str!(
+            "../../../../../migrations/0455-remote-sandboxes.sql"
+        ))
+        .execute(&pool)
+        .await?;
+        sqlx::raw_sql(include_str!(
+            "../../../../../migrations/0479-remote-sandbox-provisioning.sql"
+        ))
+        .execute(&pool)
+        .await?;
         sqlx::query(
             "CREATE TABLE factory_projects (\
              id uuid PRIMARY KEY, org_id text NOT NULL, created_by text NOT NULL, \
@@ -103,6 +118,28 @@ impl Fixture {
         expires_at: Timestamp,
         sandbox_inventory: bool,
     ) -> Result<Uuid, Box<dyn Error>> {
+        self.insert_with_capabilities(
+            token,
+            kind,
+            projects,
+            run_id,
+            expires_at,
+            sandbox_inventory,
+            false,
+        )
+        .await
+    }
+
+    async fn insert_with_capabilities(
+        &self,
+        token: &str,
+        kind: CredentialKind,
+        projects: &[Uuid],
+        run_id: Option<Uuid>,
+        expires_at: Timestamp,
+        sandbox_inventory: bool,
+        run_tools: bool,
+    ) -> Result<Uuid, Box<dyn Error>> {
         let id = Uuid::new_v4();
         CredentialStore::new(self.pool.clone())
             .insert(NewCredential {
@@ -115,6 +152,7 @@ impl Fixture {
                 default_project_id: None,
                 run_id,
                 sandbox_inventory,
+                run_tools,
                 expires_at,
                 created_at: Timestamp::now(),
             })
@@ -356,7 +394,23 @@ async fn credentials_enforce_expiry_revocation_projects_and_worker_runs()
         .await?;
     let worker = store.authenticate("worker", now).await?;
     assert!(matches!(worker.kind(), PrincipalKind::Worker { run_id, .. } if *run_id == run_a));
+    assert!(!worker.run_tools());
     assert!(worker.require_worker_run(run_a).is_ok());
+    fixture
+        .insert_with_capabilities(
+            "run-tools-worker",
+            CredentialKind::Worker,
+            &[fixture.project],
+            Some(run_a),
+            now.checked_add(1.hours())
+                .unwrap_or_else(|error| panic!("timestamp: {error}")),
+            false,
+            true,
+        )
+        .await?;
+    let capable_worker = store.authenticate("run-tools-worker", now).await?;
+    assert!(capable_worker.run_tools());
+    assert!(capable_worker.require_worker_run(run_a).is_ok());
     assert_eq!(
         worker
             .require_worker_run(Uuid::new_v4())
@@ -412,7 +466,7 @@ async fn loopback_request_resolves_local_principal_without_a_token() -> Result<(
     let principal = ApiPrincipal::resolve(&fixture.pool, &request, Timestamp::now()).await?;
     assert_eq!(principal.org_id(), "local");
     assert_eq!(principal.user_id(), "local");
-    assert_eq!(principal.projects(), &[local_project]);
+    assert!(principal.projects().is_empty());
     assert!(matches!(principal.kind(), PrincipalKind::Local));
     assert_eq!(
         ProjectScope::resolve(&fixture.pool, &principal, None)
@@ -482,6 +536,123 @@ async fn loopback_request_resolves_local_principal_without_a_token() -> Result<(
             .status(),
         StatusCode::NOT_FOUND
     );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn project_and_credential_access_is_rechecked_on_every_request()
+-> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new().await?;
+    let local_project = Uuid::new_v4();
+    let insert_local = "INSERT INTO factory_projects \
+         (id, org_id, created_by, name, created_at, updated_at) \
+         VALUES ($1, 'local', 'local', 'local fixture', now(), now())";
+    sqlx::query(insert_local)
+        .bind(local_project)
+        .execute(&fixture.pool)
+        .await?;
+    let mut request = Request::builder()
+        .uri("/api/v1/user")
+        .header("host", "localhost:4111")
+        .header("origin", "http://localhost:4111")
+        .body(Body::empty())?;
+    request.extensions_mut().insert(ConnectionMetadata::new(
+        SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 12345),
+        SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 4111),
+    ));
+    let principal = ApiPrincipal::resolve(&fixture.pool, &request, Timestamp::now()).await?;
+    assert_eq!(
+        ProjectScope::resolve(
+            &fixture.pool,
+            &principal,
+            Some(&local_project.to_string())
+        )
+        .await?
+        .project_id(),
+        local_project
+    );
+    let unknown = Uuid::new_v4();
+    let unknown_error =
+        ProjectScope::resolve(&fixture.pool, &principal, Some(&unknown.to_string()))
+            .await
+            .unwrap_err();
+    assert_eq!(unknown_error.status(), StatusCode::NOT_FOUND);
+    assert_eq!(error_code(&unknown_error), Some("project_not_found"));
+    sqlx::query("DELETE FROM factory_projects WHERE id = $1")
+        .bind(local_project)
+        .execute(&fixture.pool)
+        .await?;
+    let deleted = ProjectScope::resolve(
+        &fixture.pool,
+        &principal,
+        Some(&local_project.to_string()),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(deleted.status(), StatusCode::NOT_FOUND);
+    sqlx::query(insert_local)
+        .bind(local_project)
+        .execute(&fixture.pool)
+        .await?;
+    assert!(
+        ProjectScope::resolve(
+            &fixture.pool,
+            &principal,
+            Some(&local_project.to_string())
+        )
+        .await
+        .is_ok()
+    );
+
+    let now = Timestamp::now();
+    let store = CredentialStore::new(fixture.pool.clone());
+    let credential = fixture
+        .insert(
+            "rechecked-session",
+            CredentialKind::Session,
+            &[fixture.project],
+            None,
+            now.checked_add(1.hours())?,
+        )
+        .await?;
+    let token_principal = store.authenticate_session("rechecked-session", now).await?;
+    assert_eq!(
+        ProjectScope::resolve(
+            &fixture.pool,
+            &token_principal,
+            Some(&fixture.project.to_string())
+        )
+        .await?
+        .project_id(),
+        fixture.project
+    );
+    let foreign = ProjectScope::resolve(
+        &fixture.pool,
+        &token_principal,
+        Some(&fixture.other_project.to_string()),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
+    sqlx::query("DELETE FROM factory_projects WHERE id = $1")
+        .bind(fixture.project)
+        .execute(&fixture.pool)
+        .await?;
+    let deleted = ProjectScope::resolve(
+        &fixture.pool,
+        &token_principal,
+        Some(&fixture.project.to_string()),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(deleted.status(), StatusCode::NOT_FOUND);
+    assert!(store.revoke_session(credential, "org", "user", now).await?);
+    let revoked = store
+        .authenticate_session("rechecked-session", now)
+        .await
+        .unwrap_err();
+    assert_eq!(revoked.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(error_code(&revoked), Some("access_token_invalid"));
     Ok(())
 }
 
@@ -906,6 +1077,7 @@ async fn full_router_enforces_credentials_projects_and_worker_confinement()
                 default_project_id: None,
                 run_id,
                 sandbox_inventory: false,
+                run_tools: false,
                 expires_at,
                 created_at: Timestamp::now(),
             })

@@ -37,7 +37,7 @@ struct FakeCredentials(Result<AccessPrincipal, AuthError>);
 impl CredentialResolver for FakeCredentials {
     fn resolve<'a>(
         &'a self,
-        _request: &'a Request,
+        _request: &'a Request<Body>,
     ) -> AccessFuture<'a, Result<AccessPrincipal, AuthError>> {
         Box::pin(async move { self.0.clone() })
     }
@@ -61,6 +61,7 @@ impl FakeCliSessions {
                 CliSession {
                     id,
                     login: "octocat".to_owned(),
+                    provider: AuthMethod::Github,
                     user_agent: "fabro-cli/test".to_owned(),
                     created_at: now(),
                     last_seen_at,

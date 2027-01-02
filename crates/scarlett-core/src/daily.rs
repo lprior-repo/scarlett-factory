@@ -23,8 +23,10 @@ pub fn latest<Z: TimeZone>(now: DateTime<Utc>, zone: &Z) -> NaiveDate {
     }
 }
 pub fn before(date: NaiveDate, days: u64) -> NaiveDate {
-    date.checked_sub_days(Days::new(days))
-        .unwrap_or(NaiveDate::MIN)
+    match date.checked_sub_days(Days::new(days)) {
+        Some(date) => date,
+        None => NaiveDate::MIN,
+    }
 }
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
@@ -69,6 +71,13 @@ impl Measure {
         measure
     }
 }
+fn len_as_f64(len: usize) -> f64 {
+    match u32::try_from(len) {
+        Ok(len) => f64::from(len),
+        Err(_) => 0.0,
+    }
+}
+
 fn signal(value: f64, earlier: &[Option<f64>]) -> Signal {
     let mut samples: Vec<f64> = earlier
         .iter()
@@ -82,12 +91,12 @@ fn signal(value: f64, earlier: &[Option<f64>]) -> Signal {
         };
     }
     samples.reverse();
-    let mean = samples.iter().sum::<f64>() / samples.len() as f64;
+    let mean = samples.iter().sum::<f64>() / len_as_f64(samples.len());
     let moves = samples.windows(2).filter_map(|pair| match pair {
         [a, b] => Some((b - a).abs()),
         _ => None,
     });
-    let reach = LIMIT_FACTOR * moves.sum::<f64>() / (samples.len() - 1) as f64;
+    let reach = LIMIT_FACTOR * moves.sum::<f64>() / len_as_f64(samples.len().saturating_sub(1));
     let (low, high) = ((mean - reach).max(0.0), mean + reach);
     if value < low || value > high {
         Signal::Unusual { low, high }

@@ -237,11 +237,11 @@ async fn archive_requires_terminal_and_is_recorded() -> TestResult {
         Err(ApiRunError::NotFound)
     );
     let archived = archive(&pool, &scope, run.id).await?;
-    assert!(archived.archived_at.is_some());
-    assert_eq!(
-        archive(&pool, &scope, run.id).await?.archived_at,
-        archived.archived_at
-    );
+    assert!(archived.changed);
+    assert!(archived.run.archived_at.is_some());
+    let archived_again = archive(&pool, &scope, run.id).await?;
+    assert!(!archived_again.changed);
+    assert_eq!(archived_again.run.archived_at, archived.run.archived_at);
     assert!(
         list(&pool, &scope, &crate::support::first_page(5))
             .await?
@@ -249,13 +249,41 @@ async fn archive_requires_terminal_and_is_recorded() -> TestResult {
             .is_empty()
     );
     let restored = unarchive(&pool, &scope, run.id).await?;
-    assert_eq!(restored.archived_at, None);
-    assert_eq!(restored.lifecycle, RunStatus::Succeeded);
-    unarchive(&pool, &scope, run.id).await?;
+    assert!(restored.changed);
+    assert_eq!(restored.run.archived_at, None);
+    assert_eq!(restored.run.lifecycle, RunStatus::Succeeded);
+    assert!(!unarchive(&pool, &scope, run.id).await?.changed);
     let kinds: Vec<String> = records(&pool, run.id)
         .await?
         .into_iter()
         .map(|r| r.1)
+        .collect();
+    assert_eq!(kinds, ["run.archived", "run.unarchived"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn concurrent_archive_transitions_have_exactly_one_winner() -> TestResult {
+    let pool = pool().await?;
+    let scope = scope("demo")?;
+    let run = make(&pool, &scope, "concurrent-archive").await?;
+    finish(&pool, run.id, "success").await?;
+    let (first, second) = tokio::join!(
+        archive(&pool, &scope, run.id),
+        archive(&pool, &scope, run.id)
+    );
+    let changed = [first?.changed, second?.changed];
+    assert_eq!(changed.iter().filter(|changed| **changed).count(), 1);
+    let (first, second) = tokio::join!(
+        unarchive(&pool, &scope, run.id),
+        unarchive(&pool, &scope, run.id)
+    );
+    let changed = [first?.changed, second?.changed];
+    assert_eq!(changed.iter().filter(|changed| **changed).count(), 1);
+    let kinds: Vec<String> = records(&pool, run.id)
+        .await?
+        .into_iter()
+        .map(|record| record.1)
         .collect();
     assert_eq!(kinds, ["run.archived", "run.unarchived"]);
     Ok(())
@@ -552,7 +580,7 @@ async fn deleting_a_parent_keeps_api_children_linked() -> TestResult {
 }
 
 #[tokio::test]
-async fn settings_are_stored_or_typed_absent() -> TestResult {
+async fn settings_are_returned_for_every_existing_run() -> TestResult {
     let pool = pool().await?;
     let scope = scope("demo")?;
     let other = scope_named("other")?;
@@ -561,6 +589,11 @@ async fn settings_are_stored_or_typed_absent() -> TestResult {
         settings(&pool, &scope, run.id).await?,
         json!({"retries": 2})
     );
+    sqlx::query("UPDATE public.scarlett_api_runs SET settings = '{}'::jsonb WHERE run_id = $1")
+        .bind(run.id)
+        .execute(&pool)
+        .await?;
+    assert_eq!(settings(&pool, &scope, run.id).await?, json!({}));
     assert_eq!(
         settings(&pool, &other, run.id).await,
         Err(ApiRunError::NotFound)

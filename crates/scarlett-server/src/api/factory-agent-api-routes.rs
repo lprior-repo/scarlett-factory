@@ -1,5 +1,6 @@
 use axum::{
     Router,
+    middleware::from_fn,
     routing::{any, get, post},
 };
 
@@ -7,6 +8,7 @@ use super::*;
 
 pub(super) fn router() -> Router<Original> {
     Router::new()
+        .merge(scoped_router())
         .route(
             "/api/agents/{agent_id}/threads/{thread_id}/objective",
             any(factory_route_registry::fallback)
@@ -31,6 +33,34 @@ pub(super) fn router() -> Router<Original> {
             "/api/agents/{agent_id}/threads/signals/cancel",
             post(agent_mutations::cancel_signals),
         )
+        .route(
+            "/api/agents/{agent_id}/observe",
+            post(factory_agent_lifecycle_routes::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/recover",
+            post(factory_agent_lifecycle_routes::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/network",
+            any(factory_scarlett_api_agent_generate::network::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/network/approval",
+            post(factory_scarlett_api_agent_generate::network::decide),
+        )
+        .route(
+            "/api/agents/{agent_id}/approve-network-tool-call",
+            post(factory_scarlett_api_agent_generate::network::decide),
+        )
+        .route(
+            "/api/agents/{agent_id}/decline-network-tool-call",
+            post(factory_scarlett_api_agent_generate::network::decide),
+        )
+}
+
+fn scoped_router() -> Router<Original> {
+    Router::new()
         .route("/browser/{agent_id}/stream", get(browser::stream))
         .route(
             "/api/agents/{agent_id}/browser/session",
@@ -66,14 +96,6 @@ pub(super) fn router() -> Router<Original> {
             post(factory_scarlett_api_agent_generate::handle),
         )
         .route(
-            "/api/agents/{agent_id}/observe",
-            post(factory_agent_lifecycle_routes::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/recover",
-            post(factory_agent_lifecycle_routes::handle),
-        )
-        .route(
             "/api/agents/{agent_id}/stream",
             any(factory_scarlett_api_agent_generate::handle),
         )
@@ -101,20 +123,7 @@ pub(super) fn router() -> Router<Original> {
             "/api/agents/{agent_id}/decline-tool-call-generate",
             post(factory_scarlett_api_agent_generate::approval::decide_native),
         )
-        .route(
-            "/api/agents/{agent_id}/network",
-            any(factory_scarlett_api_agent_generate::network::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/network/approval",
-            post(factory_scarlett_api_agent_generate::network::decide),
-        )
-        .route(
-            "/api/agents/{agent_id}/approve-network-tool-call",
-            post(factory_scarlett_api_agent_generate::network::decide),
-        )
-        .route(
-            "/api/agents/{agent_id}/decline-network-tool-call",
-            post(factory_scarlett_api_agent_generate::network::decide),
-        )
+        .route_layer(from_fn(
+            super::parity::mastra::stored_scope::StoredScope::resolve,
+        ))
 }

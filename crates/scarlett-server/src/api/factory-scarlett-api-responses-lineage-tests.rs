@@ -91,6 +91,11 @@ pub(super) async fn check_response_lineage(fixture: &Fixture) -> TestResult {
             .await?;
         assert_eq!(status, expected, "{body}");
     }
+    // A foreign previous_response_id is hidden by the lookup itself
+    // (storage::lookup returns Ok(None) for caller != row.resource_id), so this
+    // continuation is 404 BRANCH_NOT_FOUND regardless of the storage_error mapping.
+    // It does not exercise the create-time ownership denial; that is pinned in
+    // check_lifecycle with a foreign conversation_id, which must stay 403.
     let (status, denied) = fixture
         .send(
             Method::POST,
@@ -102,7 +107,8 @@ pub(super) async fn check_response_lineage(fixture: &Fixture) -> TestResult {
             })),
         )
         .await?;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{denied}");
+    assert_eq!(status, StatusCode::NOT_FOUND, "{denied}");
+    assert_eq!(denied["error"]["code"], "BRANCH_NOT_FOUND");
     assert_eq!(fixture.counts().await?, before_rejections);
     assert_eq!(response_count(fixture).await?, responses_before_rejections);
 
@@ -143,14 +149,14 @@ pub(super) async fn check_response_lineage(fixture: &Fixture) -> TestResult {
     let path = format!("{RESPONSES}/{root_id}");
     assert_eq!(
         fixture.send(Method::GET, &path, Some(OWNER), None).await?.0,
-        StatusCode::FORBIDDEN
+        StatusCode::NOT_FOUND
     );
     assert_eq!(
         fixture
             .send(Method::GET, &path, Some("other-resource"), None)
             .await?
             .0,
-        StatusCode::FORBIDDEN
+        StatusCode::NOT_FOUND
     );
     assert_eq!(
         fixture.send(Method::DELETE, &path, None, None).await?.0,

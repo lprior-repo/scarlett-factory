@@ -51,8 +51,8 @@ struct Failure {
 }
 
 async fn load_can_edit(project: String) -> Result<bool, api::ApiError> {
-    let url = format!("{PROJECTS}/{}/boards/work", encode(&project));
-    Ok(api::get::<WorkResponse>(&url).await?.can_edit)
+    let url = api::board_path(&project, "work");
+    Ok(api::board_read::<WorkResponse>(&url).await?.can_edit)
 }
 
 async fn create_board(project: &str, body: &CreateBody) -> Result<String, String> {

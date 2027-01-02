@@ -140,7 +140,11 @@ fn copied_names(graph: &Graph) -> BTreeSet<&str> {
         }
     }
     while let Some(current) = pending.pop() {
-        for edge in graph.edges.iter().filter(|edge| edge.from.as_usize() == current) {
+        for edge in graph
+            .edges
+            .iter()
+            .filter(|edge| edge.from.as_usize() == current)
+        {
             if seen.insert(edge.to.as_usize()) {
                 pending.push(edge.to.as_usize());
             }

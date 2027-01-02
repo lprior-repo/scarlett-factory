@@ -124,7 +124,10 @@ fn value_size(value: &Value, parent_size: usize) -> Option<usize> {
 }
 
 fn node_id_from_index(index: usize) -> Option<NodeId> {
-    u32::try_from(index).ok().map(NodeId::new)
+    match u32::try_from(index) {
+        Ok(value) => Some(NodeId::new(value)),
+        Err(_) => None,
+    }
 }
 
 fn push_node_error(errors: &mut Vec<Issue>, code: &'static str, index: usize) {
@@ -253,10 +256,14 @@ pub fn check_with_host_steps(
     graph: Graph,
     accepts: fn(&crate::graph::Node) -> bool,
 ) -> Result<CheckedGraph, Vec<Issue>> {
-    check_graph(graph, accepts, Strictness {
+    check_graph(
+        graph,
+        accepts,
+        Strictness {
             explicit_budget: false,
             node_references: false,
-        })
+        },
+    )
 }
 
 #[derive(Clone, Copy)]

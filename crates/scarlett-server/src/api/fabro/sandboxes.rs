@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,7 +12,12 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use sqlx::PgPool;
+
+use super::fabro::artifacts::ports::RunId;
+use crate::units::parity::{
+    ApiError as ParityApiError, ApiPrincipal as Principal, ProjectScope, RequestId,
+};
 
 const DEFAULT_VNC_PORT: u16 = 6080;
 const DEFAULT_VNC_TTL_SECS: u64 = 3600;
@@ -54,26 +58,7 @@ impl ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let request_id = uuid::Uuid::new_v4().to_string();
-        let title = self
-            .status
-            .canonical_reason()
-            .unwrap_or("Unknown")
-            .to_string();
-        let body = json!({
-            "errors": [{
-                "status": self.status.as_u16().to_string(),
-                "title": title,
-                "detail": self.detail,
-                "request_id": request_id,
-            }],
-            "request_id": request_id,
-        });
-        let mut response = (self.status, Json(body)).into_response();
-        if let Ok(value) = request_id.parse() {
-            response.headers_mut().insert("x-request-id", value);
-        }
-        response
+        ParityApiError::new(self.status, self.detail).encode_fabro(Some(RequestId::new()))
     }
 }
 
@@ -256,9 +241,10 @@ async fn create_ssh_access(
 async fn list_sandboxes(
     State(state): State<Arc<SandboxPorts>>,
     Extension(scope): Extension<ProjectScope>,
+    request: Request,
 ) -> Response {
     match state.inventory.list_managed(&scope).await {
-        Ok(response) => Json(response).into_response(),
+        Ok(response) => Json(scrub_response(response, request.headers())).into_response(),
         Err(PortError::NotConnected(detail)) => {
             ApiError::new(StatusCode::NOT_IMPLEMENTED, detail).into_response()
         }
@@ -272,6 +258,7 @@ async fn retrieve_sandbox(
     State(state): State<Arc<SandboxPorts>>,
     Path(id): Path<String>,
     Extension(scope): Extension<ProjectScope>,
+    request: Request,
 ) -> Response {
     match state.inventory.get_managed_by_native_id(&scope, &id).await {
         Ok(info) => Json(info).into_response(),
@@ -296,16 +283,45 @@ async fn retrieve_sandbox(
         Err(InventoryError::Lookup(InventoryLookupError::ProviderUnavailable { id, errors })) => ApiError::new(
             StatusCode::BAD_GATEWAY,
             format!(
-                "Provider lookup for sandbox id '{id}' failed before a definitive result could be determined: {}.",
+                "Provider lookup for sandbox id '{}' failed before a definitive result could be determined: {}.",
+                scrub_text(&id, request.headers()),
                 errors
                     .iter()
-                    .map(|e| format!("{}: {}", e.provider, e.message))
+                    .map(|error| format!("{}: {}", scrub_text(&error.provider, request.headers()), scrub_text(&error.message, request.headers())))
                     .collect::<Vec<_>>()
                     .join("; ")
             ),
         )
         .into_response(),
     }
+}
+
+fn scrub_response(
+    mut response: SandboxListResponse,
+    headers: &axum::http::HeaderMap,
+) -> SandboxListResponse {
+    for error in &mut response.meta.provider_errors {
+        error.provider = scrub_text(&error.provider, headers);
+        error.message = scrub_text(&error.message, headers);
+    }
+    response
+}
+
+fn scrub_text(text: &str, headers: &axum::http::HeaderMap) -> String {
+    use scarlett_router::scrub::{Policy, Redactor};
+    use std::sync::{Mutex, OnceLock};
+    static REDACTOR: OnceLock<Mutex<Option<Redactor>>> = OnceLock::new();
+    let cell = REDACTOR.get_or_init(|| Mutex::new(Redactor::from_env(Policy::Secrets).ok()));
+    let Ok(guard) = cell.lock() else {
+        return "**redacted**".to_string();
+    };
+    let Some(redactor) = guard.as_ref() else {
+        return "**redacted**".to_string();
+    };
+    redactor
+        .for_client(headers)
+        .text(text)
+        .unwrap_or_else(|| text.to_string())
 }
 
 async fn retrieve_run_sandbox(
@@ -655,18 +671,17 @@ fn authorize(req: Request, next: Next, inventory: bool) -> impl Future<Output = 
         let (Some(principal), Some(scope)) = (principal, scope) else {
             return ApiError::unauthorized().into_response();
         };
-        if !principal.allows_scope(&scope) {
+        if principal.org_id() != scope.org_id() || !principal.allows_project(scope.project_id()) {
             return ApiError::not_found("Project not found.").into_response();
         }
-        match principal {
-            Principal::User { .. } => {}
-            Principal::Worker {
-                has_agent_run_tools: true,
-                ..
-            } if inventory => {}
-            Principal::Worker { .. } => return ApiError::forbidden().into_response(),
+        let access = if inventory {
+            principal.require_sandbox_inventory()
+        } else {
+            principal.require_user()
+        };
+        if let Err(error) = access {
+            return error.encode_fabro(Some(RequestId::new()));
         }
-        request.extensions_mut().insert(scope);
         next.run(request).await
     }
 }

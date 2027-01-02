@@ -569,6 +569,7 @@ mod tests {
         let auth = super::super::RequestAuth {
             org_id: "local".into(),
             user_id: "local".into(),
+            project_id: None,
         };
         let project = "2a10cbb5-ce8b-47cf-b5c9-ea6d6aa63f07";
         sqlx::query("INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Observer', now(), now())")

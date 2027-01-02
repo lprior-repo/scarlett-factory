@@ -343,6 +343,7 @@ impl Journal {
     /// Frees the id of a run that failed before any event or model call. When that fails too, the
     /// run is closed like any other dropped one and its id stays used.
     pub(super) async fn release(mut self) {
+        drop(self.lease.take());
         let released = sqlx::query(
             "DELETE FROM public.scarlett_workflow_snapshot \
              WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 \
@@ -533,6 +534,9 @@ impl Journal {
                 "Agent event journal append plan is stale".to_owned(),
             ));
         }
+        if let Some(lease) = &self.lease {
+            super::factory_scarlett_api_agent_subscribe::lease::renew_in(tx, &lease.lease).await?;
+        }
         let inserted: Option<i32> = sqlx::query_scalar(r#"WITH advanced AS (
             UPDATE public.scarlett_workflow_snapshot SET
                 snapshot=snapshot || jsonb_build_object('count',$6::int,'status',$7::text,'bytes',$9::bigint)
@@ -544,7 +548,7 @@ impl Journal {
               AND snapshot->>'orgId'=$12 AND snapshot->>'projectId'=$13 RETURNING run_id
         ), appended AS (
             INSERT INTO public.scarlett_workflow_run_entries (workflow_name,run_id,seq,kind,payload)
-            SELECT $1,advanced.run_id,$3 + part.ord::int - 1,'agent-event',part.event
+            SELECT $1,advanced.run_id,$3 + part.ord::int - 1,'agent-event',part.event || jsonb_build_object('journaledAt', floor(extract(epoch from now()) * 1000)::bigint)
             FROM advanced CROSS JOIN jsonb_array_elements($8::jsonb) WITH ORDINALITY AS part(event,ord)
         ) SELECT $6::int FROM advanced"#)
             .bind(WORKFLOW)
@@ -658,7 +662,8 @@ async fn close_run(
 
 impl Drop for Journal {
     fn drop(&mut self) {
-        if self.closed || !self.committed {
+        let lease = self.lease.take();
+        if !self.committed || (self.closed && lease.is_none()) {
             return;
         }
         let pool = self.pool.clone();
@@ -667,13 +672,17 @@ impl Drop for Journal {
         let owner = self.owner.clone();
         let agent_id = self.agent_id.clone();
         let epoch = self.epoch;
+        let closed = self.closed;
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             runtime.spawn(async move {
-                if let Err(error) =
-                    close_run(&pool, &tenant, &run_id, &owner, &agent_id, epoch, "aborted").await
+                if !closed
+                    && let Err(error) =
+                        close_run(&pool, &tenant, &run_id, &owner, &agent_id, epoch, "aborted")
+                            .await
                 {
                     tracing::warn!(%error,"Could not close dropped stream journal");
                 }
+                drop(lease);
             });
         }
     }
@@ -786,7 +795,11 @@ impl Cursor {
                     .or(self.unnumbered_seq);
                 self.closed = terminal.is_some();
                 for row in events {
-                    encode(&mut output, &row["event"]);
+                    let mut event = row["event"].clone();
+                    if let Some(object) = event.as_object_mut() {
+                        object.remove("journaledAt");
+                    }
+                    encode(&mut output, &event);
                 }
                 self.idle = Instant::now() + IDLE_LIMIT;
                 return Ok(Some(output));

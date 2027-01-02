@@ -23,9 +23,13 @@ impl Parser<'_> {
     }
 
     fn skip_ws(&mut self) {
-        while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
-            self.pos += 1;
-        }
+        let whitespace = self.src.as_bytes().get(self.pos..).map_or(0, |bytes| {
+            bytes
+                .iter()
+                .take_while(|byte| matches!(**byte, b' ' | b'\t' | b'\n' | b'\r'))
+                .count()
+        });
+        self.pos += whitespace;
     }
 
     fn eat(&mut self, byte: u8) -> bool {
@@ -51,10 +55,13 @@ impl Parser<'_> {
     }
 
     fn literal(&mut self, word: &str, value: JsValue) -> Option<JsValue> {
-        self.src[self.pos..].starts_with(word).then(|| {
+        let rest = self.src.get(self.pos..)?;
+        if rest.starts_with(word) {
             self.pos += word.len();
-            value
-        })
+            Some(value)
+        } else {
+            None
+        }
     }
 
     fn number(&mut self) -> Option<JsValue> {
@@ -72,22 +79,30 @@ impl Parser<'_> {
             }
             self.digits()?;
         }
-        let number = serde_json::from_str(&self.src[start..self.pos]).ok()?;
+        let text = self.src.get(start..self.pos)?;
+        let number = match serde_json::from_str(text) {
+            Ok(number) => number,
+            Err(_) => return None,
+        };
         Some(JsValue::Number(number))
     }
 
     fn digits(&mut self) -> Option<()> {
         let start = self.pos;
-        while matches!(self.peek(), Some(b'0'..=b'9')) {
-            self.pos += 1;
-        }
+        let digits = self.src.as_bytes().get(self.pos..).map_or(0, |bytes| {
+            bytes
+                .iter()
+                .take_while(|byte| byte.is_ascii_digit())
+                .count()
+        });
+        self.pos += digits;
         (self.pos > start).then_some(())
     }
 
     fn string(&mut self) -> Option<JsStr> {
         self.pos += 1;
         let mut units = Vec::new();
-        loop {
+        for _ in 0..=self.src.len() {
             match self.peek()? {
                 b'"' => {
                     self.pos += 1;
@@ -96,12 +111,16 @@ impl Parser<'_> {
                 b'\\' => self.escape(&mut units)?,
                 0..=0x1f => return None,
                 _ => {
-                    let c = self.src[self.pos..].chars().next()?;
+                    let c = self
+                        .src
+                        .get(self.pos..)
+                        .and_then(|rest| rest.chars().next())?;
                     units.extend(c.encode_utf16(&mut [0; 2]).iter());
                     self.pos += c.len_utf8();
                 }
             }
         }
+        None
     }
 
     fn escape(&mut self, units: &mut JsStr) -> Option<()> {
@@ -130,7 +149,10 @@ impl Parser<'_> {
             return None;
         }
         self.pos += 4;
-        u16::from_str_radix(digits, 16).ok()
+        match u16::from_str_radix(digits, 16) {
+            Ok(value) => Some(value),
+            Err(_) => None,
+        }
     }
 
     fn array(&mut self, remaining: usize) -> Option<JsValue> {
@@ -140,7 +162,7 @@ impl Parser<'_> {
         if self.eat(b']') {
             return Some(JsValue::Array(items));
         }
-        loop {
+        for _ in 0..=self.src.len() {
             self.skip_ws();
             items.push(self.value(remaining)?);
             self.skip_ws();
@@ -151,6 +173,7 @@ impl Parser<'_> {
                 return None;
             }
         }
+        None
     }
 
     fn object(&mut self, remaining: usize) -> Option<JsValue> {
@@ -160,7 +183,7 @@ impl Parser<'_> {
         if self.eat(b'}') {
             return Some(JsValue::Object(entries));
         }
-        loop {
+        for _ in 0..=self.src.len() {
             self.skip_ws();
             if self.peek()? != b'"' {
                 return None;
@@ -180,6 +203,7 @@ impl Parser<'_> {
                 return None;
             }
         }
+        None
     }
 }
 

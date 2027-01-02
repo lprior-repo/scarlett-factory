@@ -7,9 +7,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::factory_dispatch_runtime::kickoff_settlement::end_retired_run;
 use super::factory_run_outcome::AttemptIdentity;
-async fn no_prepush_receipt(_: scarlett_runtime::flow::store::effect_receipt::Effect) -> bool {
-    true
-}
 use scarlett_runtime::artifacts::rejection::{
     CargoVerificationCommand, RejectionCode, RejectionContext, VerificationRejection,
 };
@@ -652,6 +649,8 @@ impl Repository {
                 .map_err(FactoryError::new)?,
         ));
         let repository = &*self;
+        let seal_attempt = self.attempt.clone();
+        let seal_pool = self.pool.clone();
         let commit = match self
             .checkout
             .publish(
@@ -680,7 +679,15 @@ impl Repository {
                             && !repository.cancel.load(Ordering::Relaxed)
                     }
                 },
-                no_prepush_receipt,
+                move |sealed| async move {
+                    super::factory_publication_receipt::seal(
+                        &seal_pool,
+                        &seal_attempt,
+                        &sealed,
+                    )
+                    .await
+                    .map_err(|_| PublishError::SealStorage)
+                },
             )
             .await
         {

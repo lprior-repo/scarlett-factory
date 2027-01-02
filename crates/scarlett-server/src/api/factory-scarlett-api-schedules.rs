@@ -24,7 +24,7 @@ mod schedule_agent;
 #[path = "factory-scarlett-api-schedules-create.rs"]
 mod schedule_create;
 #[path = "factory-scarlett-api-schedule-cron.rs"]
-mod schedule_cron;
+pub(crate) mod schedule_cron;
 #[path = "factory-scarlett-api-schedule-cron-errors.rs"]
 mod schedule_cron_errors;
 #[path = "factory-scarlett-api-schedule-pattern.rs"]

@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::str::FromStr;
-use std::sync::{LazyLock, Mutex, PoisonError};
+use std::sync::{LazyLock, Mutex};
 
 use chrono::{DateTime, NaiveDateTime, Offset, TimeZone};
 use chrono_tz::{OffsetComponents, TZ_VARIANTS, Tz};
@@ -153,19 +153,23 @@ pub fn parse_zone(name: &str) -> Option<ObserverZone> {
 }
 
 fn parse_named(name: &str) -> Option<Tz> {
-    Tz::from_str(name).ok().or_else(|| {
-        TZ_VARIANTS
+    match Tz::from_str(name) {
+        Ok(zone) => Some(zone),
+        Err(_) => TZ_VARIANTS
             .iter()
             .copied()
-            .find(|tz| tz.name().eq_ignore_ascii_case(name))
-    })
+            .find(|tz| tz.name().eq_ignore_ascii_case(name)),
+    }
 }
 
 pub fn observer_zone_in(requested: Option<&str>, process: ObserverZone) -> ObserverZone {
-    requested
+    match requested
         .filter(|name| !name.is_empty())
         .and_then(parse_zone)
-        .unwrap_or(process)
+    {
+        Some(zone) => zone,
+        None => process,
+    }
 }
 
 pub fn observer_zone(requested: Option<&str>) -> ObserverZone {
@@ -174,7 +178,14 @@ pub fn observer_zone(requested: Option<&str>) -> ObserverZone {
 
 pub fn process_zone() -> ObserverZone {
     static CACHE: Mutex<Option<(Option<String>, ObserverZone)>> = Mutex::new(None);
-    resolve_process_zone(&CACHE, || std::env::var("TZ").ok(), || *HOST_ZONE)
+    resolve_process_zone(
+        &CACHE,
+        || match std::env::var("TZ") {
+            Ok(tz) => Some(tz),
+            Err(_) => None,
+        },
+        || *HOST_ZONE,
+    )
 }
 
 static HOST_ZONE: LazyLock<ObserverZone> = LazyLock::new(host_zone);
@@ -185,7 +196,10 @@ fn resolve_process_zone(
     host: impl FnOnce() -> ObserverZone,
 ) -> ObserverZone {
     let tz = read();
-    let mut cached = cache.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut cached = match cache.lock() {
+        Ok(cached) => cached,
+        Err(error) => error.into_inner(),
+    };
     if let Some((key, zone)) = cached.as_ref()
         && *key == tz
     {
@@ -197,17 +211,23 @@ fn resolve_process_zone(
 }
 
 fn host_zone() -> ObserverZone {
-    iana_time_zone::get_timezone()
-        .ok()
-        .and_then(|name| parse_zone(&name))
-        .unwrap_or(ObserverZone::Fixed(0))
+    match iana_time_zone::get_timezone() {
+        Ok(name) => match parse_zone(&name) {
+            Some(zone) => zone,
+            None => ObserverZone::Fixed(0),
+        },
+        Err(_) => ObserverZone::Fixed(0),
+    }
 }
 
 pub fn process_zone_from(tz: Option<&str>, host: impl FnOnce() -> ObserverZone) -> ObserverZone {
     let Some(raw) = tz else {
         return host();
     };
-    let name = raw.strip_prefix(':').unwrap_or(raw);
+    let name = match raw.strip_prefix(':') {
+        Some(name) => name,
+        None => raw,
+    };
     if let Ok(zone) = Tz::from_str(name) {
         return ObserverZone::Named(zone);
     }
@@ -240,7 +260,10 @@ fn posix_shape(name: &str) -> PosixShape {
                 _ => PosixShape::Unknown,
             };
         }
-        (false, &name[letters..])
+        match name.get(letters..) {
+            Some(tail) => (false, tail),
+            None => return PosixShape::Unknown,
+        }
     };
     let sign = tail
         .as_bytes()
@@ -248,18 +271,27 @@ fn posix_shape(name: &str) -> PosixShape {
         .copied()
         .filter(|b| matches!(b, b'+' | b'-'));
     let digits_at = usize::from(sign.is_some());
-    let hours = tail[digits_at..]
-        .bytes()
-        .take_while(u8::is_ascii_digit)
-        .count();
+    let hours = match tail.get(digits_at..) {
+        Some(digits) => digits.bytes().take_while(u8::is_ascii_digit).count(),
+        None => return PosixShape::Unknown,
+    };
     if hours == 0 {
         return PosixShape::Unknown;
     }
     if hours > 2 {
         return PosixShape::Rules;
     }
-    let value: i32 = tail[digits_at..digits_at + hours].parse().unwrap_or(0);
-    let rest = &tail[digits_at + hours..];
+    let value: i32 = match tail.get(digits_at..digits_at + hours) {
+        Some(digits) => match digits.parse() {
+            Ok(value) => value,
+            Err(_) => 0,
+        },
+        None => 0,
+    };
+    let rest = match tail.get(digits_at + hours..) {
+        Some(rest) => rest,
+        None => return PosixShape::Unknown,
+    };
     if quoted || !rest.is_empty() {
         return PosixShape::Rules;
     }
@@ -344,7 +376,10 @@ impl LocalTime {
     }
 
     fn month_index(&self) -> usize {
-        usize::try_from(self.month - 1).unwrap_or(0)
+        match usize::try_from(self.month - 1) {
+            Ok(index) => index,
+            Err(_) => 0,
+        }
     }
 
     fn era_free_year(&self) -> i64 {
@@ -473,8 +508,20 @@ pub fn format_js_date_string_in_zone(
     let (year, month, day) = civil_from_days(local_days);
     let ms_of_day = local.rem_euclid(DAY_MS);
     let name = icu_name(zone, epoch_ms)?;
-    let weekday = WEEKDAYS[usize::try_from(local_days.rem_euclid(7)).unwrap_or(0)];
-    let month_name = MONTHS[usize::try_from(month - 1).unwrap_or(0)];
+    let weekday_index = match usize::try_from(local_days.rem_euclid(7)) {
+        Ok(index) => index,
+        Err(_) => 0,
+    };
+    let month_index = match usize::try_from(month - 1) {
+        Ok(index) => index,
+        Err(_) => 0,
+    };
+    let Some(weekday) = WEEKDAYS.get(weekday_index) else {
+        return Err(ObserverDateError::Domain(epoch_ms));
+    };
+    let Some(month_name) = MONTHS.get(month_index) else {
+        return Err(ObserverDateError::Domain(epoch_ms));
+    };
     let hour = ms_of_day / 3_600_000;
     let minute = (ms_of_day / 60_000) % 60;
     let second = (ms_of_day / 1000) % 60;

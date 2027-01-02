@@ -49,7 +49,10 @@ impl Default for RetryPolicy {
 
 impl RetryPolicy {
     fn delay(&self, attempt: u32) -> Duration {
-        let factor = self.backoff_factor.checked_pow(attempt).unwrap_or(u32::MAX);
+        let factor = match self.backoff_factor.checked_pow(attempt) {
+            Some(factor) => factor,
+            None => u32::MAX,
+        };
         self.initial_delay
             .saturating_mul(factor)
             .min(self.max_delay)
@@ -68,19 +71,16 @@ async fn index_with_retry<I: ObservationIndexer>(
     entry: IndexEntry<'_>,
     policy: RetryPolicy,
 ) -> Result<(), I::Error> {
-    let mut attempt = 0;
-    loop {
+    for attempt in 0..policy.max_retries {
         match indexer.index(entry).await {
             Ok(()) => return Ok(()),
-            Err(error) => {
-                if attempt >= policy.max_retries || !indexer.is_transient(&error) {
-                    return Err(error);
-                }
+            Err(error) if indexer.is_transient(&error) => {
                 tokio::time::sleep(policy.delay(attempt)).await;
-                attempt += 1;
             }
+            Err(error) => return Err(error),
         }
     }
+    indexer.index(entry).await
 }
 
 pub async fn index_new_observation_groups<I: ObservationIndexer>(

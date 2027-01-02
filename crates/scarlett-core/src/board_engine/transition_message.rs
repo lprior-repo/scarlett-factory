@@ -86,12 +86,12 @@ pub fn message_commit(
             identity: format!("decision:{key}@{}", scope.moved_revision),
         },
         expected_revision: scope.moved_revision,
-        actor: scope
-            .record_actor
-            .cloned()
-            .unwrap_or_else(|| Actor::System {
+        actor: match scope.record_actor {
+            Some(actor) => actor.clone(),
+            None => Actor::System {
                 id: DISPATCHER_ACTOR_ID.to_owned(),
-            }),
+            },
+        },
         outcome: MessageOutcome { status: "accepted" },
         decisions: vec![SendMessage {
             kind: "sendMessage",
@@ -125,7 +125,10 @@ pub fn queue_error(outcome: QueueOutcome<'_>) -> Option<String> {
         } => None,
         QueueOutcome::Result { status } => Some(format!(
             "Factory transition message was not queued: {}.",
-            status.unwrap_or("unknown")
+            match status {
+                Some(status) => status,
+                None => "unknown",
+            }
         )),
     }
 }

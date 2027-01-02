@@ -116,6 +116,26 @@ pub fn ResultChart(result: QueryResult, column: usize) -> Element {
         .cloned()
         .unwrap_or_else(|| "Value".to_owned());
     let view_box = format!("0 0 {} 250", geometry.width);
+    let axis_label = column_name.replace('_', " ");
+    let bars: Vec<(usize, String, f64, f64, f64, String)> = result
+        .rows
+        .iter()
+        .enumerate()
+        .map(|(index, row)| {
+            let value = row.get(column).and_then(serde_json::Value::as_f64);
+            let label = row
+                .first()
+                .map(display_cell)
+                .unwrap_or_else(|| (index + 1).to_string());
+            let (y, height) = value.map_or((geometry.zero_y, 0.0), |value| geometry.bar(value));
+            let x = index as f64 * 48.0 + 48.0;
+            let title = format!(
+                "{label}: {}",
+                value.map_or_else(|| "No data".to_owned(), format_chart_number)
+            );
+            (index, chart_label(&label), x, y, height, title)
+        })
+        .collect();
     rsx! {
         div { class: "insights-chart-scroll", tabindex: 0,
             svg { class: "insights-chart", role: "img", "aria-label": "Query result bar chart", view_box: "{view_box}", width: "{geometry.width}",
@@ -126,19 +146,15 @@ pub fn ResultChart(result: QueryResult, column: usize) -> Element {
                     }
                 }
                 line { x1: 40, x2: geometry.width - 20.0, y1: "{geometry.zero_y}", y2: "{geometry.zero_y}", class: "insights-chart-zero" }
-                for (index, row) in result.rows.iter().enumerate() {
-                    let value = row.get(column).and_then(serde_json::Value::as_f64);
-                    let label = row.first().map(display_cell).unwrap_or_else(|| (index + 1).to_string());
-                    let (y, height) = value.map_or((geometry.zero_y, 0.0), |value| geometry.bar(value));
-                    let x = index as f64 * 48.0 + 48.0;
+                for (index, label, x, y, height, title) in bars {
                     g { key: "{index}",
                         rect { x: "{x}", y: "{y}", width: 32, height: "{height}", class: "insights-chart-bar",
-                            title { "{label}: {}", value.map_or_else(|| "No data".to_owned(), format_chart_number) }
+                            title { "{title}" }
                         }
-                        text { x: "{x + 16.0}", y: 225, text_anchor: "middle", "{chart_label(&label)}" }
+                        text { x: "{x + 16.0}", y: 225, text_anchor: "middle", "{label}" }
                     }
                 }
-                text { x: "{geometry.width / 2.0}", y: 245, text_anchor: "middle", "{column_name.replace('_', " ")}" }
+                text { x: "{geometry.width / 2.0}", y: 245, text_anchor: "middle", "{axis_label}" }
             }
         }
     }

@@ -82,7 +82,17 @@ pub(in crate::units) async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&url);
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    sqlx::query(
+        "INSERT INTO public.factory_projects (id,org_id,created_by,name,created_at,updated_at) VALUES ('00000000-0000-4000-8000-000000000001','local','local','Fixture',now(),now()) ON CONFLICT (id) DO NOTHING",
+    )
+    .execute(&pool)
+    .await?;
     crate::units::observability_store::install(&pool).await?;
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name) VALUES ('11111111-1111-1111-1111-111111111111'::uuid, 'org', 'test', '11111111-1111-1111-1111-111111111111') ON CONFLICT (id) DO NOTHING",
+    )
+    .execute(&pool)
+    .await?;
     Ok(Fixture { _db: db, pool, url })
 }
 

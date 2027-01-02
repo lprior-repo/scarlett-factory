@@ -238,50 +238,71 @@ fn fair_order(
             .then_with(|| left.work_id.cmp(&right.work_id))
     });
     if let Some(last_role) = role_cursor {
-        let rotation = items
-            .iter()
-            .position(|work| &work.role > last_role)
-            .unwrap_or(0);
+        let rotation = match items.iter().position(|work| &work.role > last_role) {
+            Some(rotation) => rotation,
+            None => 0,
+        };
         items.rotate_left(rotation);
     }
+    let group_cap = items.len();
     let mut group_start = 0;
-    while group_start < items.len() {
-        let role = items[group_start].role.clone();
-        let group_end = items[group_start..]
-            .iter()
-            .position(|work| work.role != role)
-            .map_or(items.len(), |offset| group_start + offset);
-        let mut queues: BTreeMap<RepoId, VecDeque<&WorkItem>> = BTreeMap::new();
-        for item in &items[group_start..group_end] {
-            queues
-                .entry(item.repo_id.clone())
-                .or_default()
-                .push_back(*item);
+    for _ in 0..group_cap {
+        if group_start >= items.len() {
+            break;
         }
-        let mut ordered_queues = queues.into_iter().collect::<Vec<_>>();
-        if let Some(last_repo) = repo_cursor {
-            let rotation = ordered_queues
-                .iter()
-                .position(|(repo, _)| repo > last_repo)
-                .unwrap_or(0);
-            ordered_queues.rotate_left(rotation);
-        }
-        let mut reordered = Vec::with_capacity(group_end - group_start);
-        loop {
-            let mut found = false;
-            for (_, queue) in &mut ordered_queues {
-                if let Some(item) = queue.pop_front() {
-                    reordered.push(item);
-                    found = true;
-                }
-            }
-            if !found {
-                break;
-            }
-        }
+        let group_end = role_group_end(items, group_start);
+        let Some(group) = items.get(group_start..group_end) else {
+            break;
+        };
+        let reordered = interleave_repos(group, repo_cursor);
         items.splice(group_start..group_end, reordered);
         group_start = group_end;
     }
+}
+
+fn role_group_end(items: &[&WorkItem], group_start: usize) -> usize {
+    let Some(first) = items.get(group_start) else {
+        return group_start;
+    };
+    let Some(rest) = items.get(group_start..) else {
+        return items.len();
+    };
+    match rest.iter().position(|work| work.role != first.role) {
+        Some(offset) => group_start + offset,
+        None => items.len(),
+    }
+}
+
+fn interleave_repos<'a>(group: &[&'a WorkItem], repo_cursor: Option<&RepoId>) -> Vec<&'a WorkItem> {
+    let mut queues: BTreeMap<RepoId, VecDeque<&WorkItem>> = BTreeMap::new();
+    for item in group {
+        queues
+            .entry(item.repo_id.clone())
+            .or_default()
+            .push_back(*item);
+    }
+    let mut ordered_queues = queues.into_iter().collect::<Vec<_>>();
+    if let Some(last_repo) = repo_cursor {
+        let rotation = match ordered_queues.iter().position(|(repo, _)| repo > last_repo) {
+            Some(rotation) => rotation,
+            None => 0,
+        };
+        ordered_queues.rotate_left(rotation);
+    }
+    let mut reordered = Vec::with_capacity(group.len());
+    for _ in 0..group.len() {
+        let mut found = false;
+        for (_, queue) in &mut ordered_queues {
+            if let Some(item) = queue.pop_front() {
+                reordered.push(item);
+                found = true;
+            }
+        }
+        if !found {
+            break;
+        }
+    }
+    reordered
 }
 
 fn select_work(

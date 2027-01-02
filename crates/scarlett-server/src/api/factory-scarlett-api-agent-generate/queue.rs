@@ -12,7 +12,9 @@ use super::super::{
         self as runs, ThreadRunError, ThreadRunGuard, ThreadWorkAdmission,
     },
     factory_stored_judge_runtime::StoredJudgeConfig,
+    parity::mastra::stored_scope::StoredScope,
 };
+use super::super::parity::ProjectScope;
 use super::{ProjectReads, ToolPolicy, memory, native_json};
 use scarlett_runtime::pg::memory_api::MemoryScope;
 
@@ -26,6 +28,7 @@ const TURN_LIMIT: Duration = Duration::from_secs(180);
 pub(super) struct Generation {
     pub storage: ProjectReads,
     pub browser: Option<std::sync::Arc<crate::units::browser::Runtime>>,
+    pub browser_scope: Option<StoredScope>,
     pub auth: RequestAuth,
     pub scope: MemoryScope,
     pub judge: StoredJudgeConfig,
@@ -40,6 +43,7 @@ pub(super) struct Generation {
     pub run_id: String,
     pub is_stream: bool,
     pub resume: Option<super::approval::Cursor>,
+    pub funding_scope: Option<ProjectScope>,
 }
 
 pub(super) struct Pending {

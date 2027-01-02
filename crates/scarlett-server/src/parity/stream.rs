@@ -5,10 +5,10 @@ use axum::body::{Body, Bytes};
 use axum::http::{HeaderValue, header};
 use axum::response::Response;
 use futures_util::stream;
-use scarlett_router::scrub::Redactor;
 use scarlett_runtime::api_runs::{
     FailureReason, FollowEnd, Following, ItemBody, RunStatus, StreamItem, uuid_to_ulid,
 };
+use scarlett_scrub::Redactor;
 use serde_json::{Value, json};
 
 pub const EVENT_CONTRACT_VERSION: u32 = 6;
@@ -283,7 +283,7 @@ enum Phase {
 #[cfg(test)]
 mod redaction_tests {
     use super::*;
-    use scarlett_router::scrub::{MARKER, Policy};
+    use scarlett_scrub::{MARKER, Policy};
 
     const SECRET: &str = concat!("test", "-value", "-9384");
 

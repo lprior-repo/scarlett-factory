@@ -70,16 +70,28 @@ fn parse_limit(value: Option<&str>) -> u32 {
     let trimmed = js_trim_start(value);
     let (negative, digits) = match trimmed.strip_prefix('-') {
         Some(rest) => (true, rest),
-        None => (false, trimmed.strip_prefix('+').unwrap_or(trimmed)),
+        None => (
+            false,
+            match trimmed.strip_prefix('+') {
+                Some(rest) => rest,
+                None => trimmed,
+            },
+        ),
     };
     let run: String = digits.chars().take_while(char::is_ascii_digit).collect();
     if run.is_empty() {
         return DEFAULT_LIMIT;
     }
-    let magnitude: i64 = run.parse().unwrap_or(i64::MAX);
+    let magnitude: i64 = match run.parse() {
+        Ok(magnitude) => magnitude,
+        Err(_) => i64::MAX,
+    };
     let parsed = if negative { -magnitude } else { magnitude };
     let clamped = parsed.clamp(1, i64::from(MAX_LIMIT));
-    u32::try_from(clamped).unwrap_or(DEFAULT_LIMIT)
+    match u32::try_from(clamped) {
+        Ok(limit) => limit,
+        Err(_) => DEFAULT_LIMIT,
+    }
 }
 
 fn parse_cursor(
@@ -95,7 +107,10 @@ fn parse_cursor(
         .as_array()
         .filter(|a| a.len() == 2)
         .ok_or(InvalidCursor)?;
-    let (Some(iso), Some(id)) = (pair[0].as_str(), pair[1].as_str()) else {
+    let (Some(iso), Some(id)) = (
+        pair.first().and_then(Value::as_str),
+        pair.get(1).and_then(Value::as_str),
+    ) else {
         return Err(InvalidCursor);
     };
     let millis = parse_js_date(iso, local_to_utc).ok_or(InvalidCursor)?;

@@ -16,18 +16,24 @@ fn signals_for_save(settings: &Settings, path: &Path) -> Obj {
         .doc
         .get("signals")
         .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
+        .cloned();
+    let own = match own {
+        Some(own) => own,
+        None => Obj::new(),
+    };
     let Some(loaded) = &settings.loaded_signals else {
         return own;
     };
     if !signal_settings_equal(&own, loaded) || !path.exists() {
         return own;
     }
-    let from_disk = fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .filter(|root| !root.is_null());
+    let from_disk = match fs::read_to_string(path) {
+        Ok(text) => match serde_json::from_str::<Value>(&text) {
+            Ok(root) if !root.is_null() => Some(root),
+            _ => None,
+        },
+        Err(_) => None,
+    };
     if let Some(root) = from_disk {
         let disk = parse::parse_signal_settings(js::field(Some(&root), "signals"));
         if !signal_settings_equal(&disk, loaded) {
@@ -40,9 +46,10 @@ fn signals_for_save(settings: &Settings, path: &Path) -> Obj {
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn write_file_atomically(path: &Path, content: &str) -> Result<(), SettingsError> {
-    let mode = fs::metadata(path)
-        .map(|m| m.mode() & 0o777)
-        .unwrap_or(0o600);
+    let mode = match fs::metadata(path) {
+        Ok(metadata) => metadata.mode() & 0o777,
+        Err(_) => 0o600,
+    };
     let nonce = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let temp = format!("{}.{}.{nonce}.tmp", path.display(), process::id());
     let result = write_then_rename(Path::new(&temp), path, mode, content);

@@ -287,9 +287,16 @@ fn prior_progress(
     lease: &Lease,
 ) -> Result<(Option<i64>, Option<i64>), sqlx::Error> {
     let old = prior.iter().find(|row| {
-        row.try_get::<uuid::Uuid, _>("run_id").ok() == Some(lease.run_id)
-            && row.try_get::<i32, _>("execution").ok() == Some(lease.execution)
-            && row.try_get::<i32, _>("engine_version").ok() == Some(lease.version)
+        match (
+            row.try_get::<uuid::Uuid, _>("run_id"),
+            row.try_get::<i32, _>("execution"),
+            row.try_get::<i32, _>("engine_version"),
+        ) {
+            (Ok(run_id), Ok(execution), Ok(version)) => {
+                run_id == lease.run_id && execution == lease.execution && version == lease.version
+            }
+            _ => false,
+        }
     });
     let old_seq = old
         .map(|row| row.try_get::<i64, _>("next_seq"))

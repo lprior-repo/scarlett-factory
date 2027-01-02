@@ -125,6 +125,8 @@ use scarlett_runtime::turn::rig_http::RigHttp;
 use scarlett_runtime::turn::turn_wire::WireKind;
 use usage::js_numbers;
 
+#[path = "factory-scarlett-api-agent-generate/call_funding.rs"]
+pub(in crate::units) mod call_funding;
 #[path = "factory-scarlett-api-agent-generate/response_text.rs"]
 mod response_text;
 pub(super) use response_text::{TextFormat, execute as execute_response_text};
@@ -491,6 +493,8 @@ pub(super) async fn dispatch(
     let job = queue::Generation {
         storage,
         browser: browser::runtime(&parts.extensions, agent_id).cloned(),
+        browser_scope: super::parity::mastra::stored_scope::StoredScope::of(&parts.extensions)
+            .cloned(),
         auth,
         scope,
         judge,
@@ -505,6 +509,7 @@ pub(super) async fn dispatch(
         run_id,
         is_stream: matches!(action, "stream" | "stream-until-idle"),
         resume,
+        funding_scope: parts.extensions.get().cloned(),
     };
     if until_idle {
         return idle::handle(job).await;

@@ -5,7 +5,7 @@ use crate::board_engine::board_events::author_trusted;
 mod provider;
 mod pull_requests;
 
-use provider::{adapter_for, normalize, repository};
+use provider::{Adapter, Normalized, adapter_for, normalize, repository};
 use pull_requests::{
     is_open, is_pull_request_source, pointed_pull_request, pull_request_sources, source_number,
     trusted, working_pull_request,
@@ -47,23 +47,23 @@ fn string_value(value: Option<&Value>) -> Option<String> {
         .map(str::to_owned)
 }
 
+fn string_entry(entry: &Value) -> Option<String> {
+    match entry {
+        Value::String(text) => Some(text.clone()),
+        Value::Object(object) => match object.get("name") {
+            Some(Value::String(name)) => Some(name.clone()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 fn string_list(value: Option<&Value>) -> Vec<String> {
-    value
-        .and_then(Value::as_array)
-        .map(|entries| {
-            entries
-                .iter()
-                .filter_map(|entry| match entry {
-                    Value::String(text) => Some(text.clone()),
-                    Value::Object(object) => match object.get("name") {
-                        Some(Value::String(name)) => Some(name.clone()),
-                        _ => None,
-                    },
-                    _ => None,
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+    let entries = match value.and_then(Value::as_array) {
+        Some(entries) => entries,
+        None => return Vec::new(),
+    };
+    entries.iter().filter_map(string_entry).collect()
 }
 
 fn sources_of(stored: Option<&Value>) -> Result<Vec<&Value>, CardFactsError> {
@@ -94,19 +94,56 @@ fn strings_value(values: Vec<String>) -> Value {
     Value::Array(values.into_iter().map(Value::String).collect())
 }
 
-pub fn card_rule_facts(item: &Value) -> Result<Map<String, Value>, CardFactsError> {
-    if item.is_null() {
-        return Err(CardFactsError::ItemMissing);
-    }
-    let metadata = present(field(item, "metadata")).unwrap_or(&NULL);
-    let source = field(item, "externalSource").filter(|source| source.is_object());
-    let stored = present(field(item, "workItem"));
-    let sources = sources_of(stored)?;
-    let pull_request_list = pull_request_sources(&sources);
+struct FactContext<'a> {
+    item: &'a Value,
+    metadata: &'a Value,
+    source: Option<&'a Value>,
+    stored: Option<&'a Value>,
+    own: bool,
+    pull_request: Option<Value>,
+    pull_request_trusted: Option<bool>,
+    attached_open_pull_request: bool,
+    links_issue: bool,
+    adapter: Option<Adapter>,
+    normalized: Option<Normalized>,
+    key: Option<Value>,
+    state: Option<Value>,
+    provider_metadata: Option<Value>,
+}
 
-    let own = source.is_some_and(|source| {
-        field(source, "type").and_then(Value::as_str) == Some("pull-request")
-    });
+struct PullRequestState {
+    pull_request: Option<Value>,
+    pull_request_trusted: Option<bool>,
+    attached_open_pull_request: bool,
+    links_issue: bool,
+}
+
+struct SourceState {
+    adapter: Option<Adapter>,
+    normalized: Option<Normalized>,
+    key: Option<Value>,
+    state: Option<Value>,
+    provider_metadata: Option<Value>,
+}
+
+fn stored_or_normalized(
+    stored: Option<&Value>,
+    normalized: &Option<Normalized>,
+    name: &str,
+    take: fn(&Normalized) -> Option<String>,
+) -> Option<Value> {
+    present(stored.and_then(|work_item| field(work_item, name)))
+        .cloned()
+        .or_else(|| normalized.as_ref().and_then(take).map(Value::String))
+}
+
+fn own_pull_request(source: Option<&Value>) -> bool {
+    source
+        .is_some_and(|source| field(source, "type").and_then(Value::as_str) == Some("pull-request"))
+}
+
+fn pull_request_state(metadata: &Value, own: bool, sources: &[&Value]) -> PullRequestState {
+    let pull_request_list = pull_request_sources(sources);
     let working = if own {
         None
     } else {
@@ -145,88 +182,122 @@ pub fn card_rule_facts(item: &Value) -> Result<Map<String, Value>, CardFactsErro
             field(source, "sourceType").and_then(Value::as_str) != Some("pull-request")
         });
 
+    PullRequestState {
+        pull_request,
+        pull_request_trusted,
+        attached_open_pull_request,
+        links_issue,
+    }
+}
+
+fn source_state(metadata: &Value, source: Option<&Value>, stored: Option<&Value>) -> SourceState {
     let adapter = source.map(adapter_for);
     let normalized = source.map(|source| normalize(adapter_for(source), source, Some(metadata)));
-
-    let key: Option<Value> = present(stored.and_then(|work_item| field(work_item, "key")))
+    let key = stored_or_normalized(stored, &normalized, "key", |normalized| {
+        normalized.key.clone()
+    });
+    let state = stored_or_normalized(stored, &normalized, "state", |normalized| {
+        normalized.state.clone()
+    });
+    let provider_metadata = present(stored.and_then(|work_item| field(work_item, "metadata")))
         .cloned()
         .or_else(|| {
             normalized
                 .as_ref()
-                .and_then(|normalized| normalized.key.clone())
-                .map(Value::String)
+                .and_then(|normalized| normalized.metadata.clone())
         });
-    let state: Option<Value> = present(stored.and_then(|work_item| field(work_item, "state")))
-        .cloned()
-        .or_else(|| {
-            normalized
-                .as_ref()
-                .and_then(|normalized| normalized.state.clone())
-                .map(Value::String)
-        });
-    let provider_metadata: Option<Value> =
-        present(stored.and_then(|work_item| field(work_item, "metadata")))
-            .cloned()
-            .or_else(|| {
-                normalized
-                    .as_ref()
-                    .and_then(|normalized| normalized.metadata.clone())
-            });
+    SourceState {
+        adapter,
+        normalized,
+        key,
+        state,
+        provider_metadata,
+    }
+}
 
-    let mut facts = Map::new();
-    let labels = match (source, stored) {
-        (Some(_), Some(work_item)) => present(field(work_item, "labels"))
-            .cloned()
-            .unwrap_or_else(|| Value::Array(Vec::new())),
-        (Some(_), None) => normalized.as_ref().map_or_else(
+fn build_context<'a>(item: &'a Value, sources: &[&'a Value]) -> FactContext<'a> {
+    let metadata = match present(field(item, "metadata")) {
+        Some(value) => value,
+        None => &NULL,
+    };
+    let source = field(item, "externalSource").filter(|source| source.is_object());
+    let stored = present(field(item, "workItem"));
+    let own = own_pull_request(source);
+    let pull_requests = pull_request_state(metadata, own, sources);
+    let source_fields = source_state(metadata, source, stored);
+
+    FactContext {
+        item,
+        metadata,
+        source,
+        stored,
+        own,
+        pull_request: pull_requests.pull_request,
+        pull_request_trusted: pull_requests.pull_request_trusted,
+        attached_open_pull_request: pull_requests.attached_open_pull_request,
+        links_issue: pull_requests.links_issue,
+        adapter: source_fields.adapter,
+        normalized: source_fields.normalized,
+        key: source_fields.key,
+        state: source_fields.state,
+        provider_metadata: source_fields.provider_metadata,
+    }
+}
+
+fn item_facts(context: &FactContext<'_>, facts: &mut Map<String, Value>) {
+    let labels = match (context.source, context.stored) {
+        (Some(_), Some(work_item)) => match present(field(work_item, "labels")) {
+            Some(labels) => labels.clone(),
+            None => Value::Array(Vec::new()),
+        },
+        (Some(_), None) => context.normalized.as_ref().map_or_else(
             || Value::Array(Vec::new()),
             |normalized| strings_value(normalized.labels.clone()),
         ),
         (None, _) => Value::Array(
-            field(metadata, "labels")
-                .and_then(Value::as_array)
-                .map(|labels| {
-                    labels
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(|label| Value::String(label.to_owned()))
-                        .collect()
-                })
-                .unwrap_or_default(),
+            match field(context.metadata, "labels").and_then(Value::as_array) {
+                Some(labels) => labels
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|label| Value::String(label.to_owned()))
+                    .collect(),
+                None => Vec::new(),
+            },
         ),
     };
     facts.insert("item.labels".to_owned(), labels);
-    if let Some(title) = field(item, "title") {
+    if let Some(title) = field(context.item, "title") {
         facts.insert("item.title".to_owned(), title.clone());
     }
 
-    let author: Option<Value> = if source.is_some() {
-        match stored {
+    let author: Option<Value> = if context.source.is_some() {
+        match context.stored {
             Some(work_item) => present(field(work_item, "author")).cloned(),
-            None => normalized
+            None => context
+                .normalized
                 .as_ref()
                 .and_then(|normalized| normalized.author.clone())
                 .map(Value::String),
         }
     } else {
-        field(metadata, "author")
+        field(context.metadata, "author")
             .filter(|author| author.is_string())
             .cloned()
     };
     if let Some(author) = author {
         facts.insert("item.author".to_owned(), author);
     }
-    if let Some(key) = &key {
+    if let Some(key) = &context.key {
         facts.insert("item.key".to_owned(), key.clone());
     }
-    if let Some(state) = &state {
+    if let Some(state) = &context.state {
         facts.insert("item.state".to_owned(), state.clone());
     }
 
-    let assignee_source = match &provider_metadata {
-        Some(provider_metadata) if source.is_some() => provider_metadata,
-        _ if source.is_some() => &NULL,
-        _ => metadata,
+    let assignee_source = match &context.provider_metadata {
+        Some(provider_metadata) if context.source.is_some() => provider_metadata,
+        _ if context.source.is_some() => &NULL,
+        _ => context.metadata,
     };
     facts.insert(
         "item.assignees".to_owned(),
@@ -234,54 +305,80 @@ pub fn card_rule_facts(item: &Value) -> Result<Map<String, Value>, CardFactsErro
     );
     facts.insert(
         "item.trusted".to_owned(),
-        Value::Bool(author_trusted(metadata.as_object())),
+        Value::Bool(author_trusted(context.metadata.as_object())),
     );
-    if let Some(trusted) = pull_request_trusted {
+}
+
+fn pull_request_facts(context: &FactContext<'_>, facts: &mut Map<String, Value>) {
+    if let Some(trusted) = context.pull_request_trusted {
         facts.insert("pullRequest.trusted".to_owned(), Value::Bool(trusted));
     }
-    if own {
+    if context.own {
         facts.insert(
             "pullRequest.fromFactory".to_owned(),
-            Value::Bool(field(metadata, "fromFactoryCard") == Some(&Value::Bool(true))),
+            Value::Bool(field(context.metadata, "fromFactoryCard") == Some(&Value::Bool(true))),
         );
     }
-    if let Some(pull_request) = pull_request {
-        facts.insert("item.pullRequest".to_owned(), pull_request);
+    if let Some(pull_request) = &context.pull_request {
+        facts.insert("item.pullRequest".to_owned(), pull_request.clone());
     }
     facts.insert(
         "item.hasPullRequest".to_owned(),
-        Value::Bool(attached_open_pull_request),
+        Value::Bool(context.attached_open_pull_request),
     );
-    facts.insert("item.hasIssue".to_owned(), Value::Bool(links_issue));
+    facts.insert("item.hasIssue".to_owned(), Value::Bool(context.links_issue));
+}
 
-    if let (Some(source), Some(adapter), Some(normalized)) = (source, adapter, &normalized) {
-        let kind = if own {
-            Some(Value::String("pull_request".to_owned()))
-        } else {
-            field(source, "type").cloned()
-        };
-        if let Some(kind) = kind {
-            facts.insert("source.kind".to_owned(), kind);
-        }
-        let integration = field(source, "integrationId").cloned();
-        if let Some(integration) = &integration {
-            facts.insert("source.integration".to_owned(), integration.clone());
-        }
-        let provider = present(stored.and_then(|work_item| field(work_item, "provider")))
-            .cloned()
-            .or_else(|| present(normalized.provider.as_ref()).cloned())
-            .or(integration);
-        if let Some(provider) = provider {
-            facts.insert("source.provider".to_owned(), provider);
-        }
-        let repository = repository(
-            adapter,
-            key.as_ref(),
-            provider_metadata.as_ref().unwrap_or(&NULL),
-        );
-        if let Some(repository) = repository {
-            facts.insert("source.repository".to_owned(), Value::String(repository));
-        }
+fn source_facts(context: &FactContext<'_>, facts: &mut Map<String, Value>) {
+    let (Some(source), Some(adapter), Some(normalized)) =
+        (context.source, context.adapter, &context.normalized)
+    else {
+        return;
+    };
+    let kind = if context.own {
+        Some(Value::String("pull_request".to_owned()))
+    } else {
+        field(source, "type").cloned()
+    };
+    if let Some(kind) = kind {
+        facts.insert("source.kind".to_owned(), kind);
     }
+    let integration = field(source, "integrationId").cloned();
+    if let Some(integration) = &integration {
+        facts.insert("source.integration".to_owned(), integration.clone());
+    }
+    let provider = present(
+        context
+            .stored
+            .and_then(|work_item| field(work_item, "provider")),
+    )
+    .cloned()
+    .or_else(|| present(normalized.provider.as_ref()).cloned())
+    .or(integration);
+    if let Some(provider) = provider {
+        facts.insert("source.provider".to_owned(), provider);
+    }
+    let provider_metadata = match context.provider_metadata.as_ref() {
+        Some(metadata) => metadata,
+        None => &NULL,
+    };
+    let repository = repository(adapter, context.key.as_ref(), provider_metadata);
+    if let Some(repository) = repository {
+        facts.insert("source.repository".to_owned(), Value::String(repository));
+    }
+}
+
+pub fn card_rule_facts(item: &Value) -> Result<Map<String, Value>, CardFactsError> {
+    if item.is_null() {
+        return Err(CardFactsError::ItemMissing);
+    }
+    let stored = present(field(item, "workItem"));
+    let sources = sources_of(stored)?;
+    let context = build_context(item, &sources);
+
+    let mut facts = Map::new();
+    item_facts(&context, &mut facts);
+    pull_request_facts(&context, &mut facts);
+    source_facts(&context, &mut facts);
     Ok(facts)
 }

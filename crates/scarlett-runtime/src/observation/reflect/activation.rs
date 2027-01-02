@@ -77,7 +77,10 @@ pub enum ActivateAfterIdle {
 }
 
 fn normalize(value: Option<&str>) -> String {
-    value.unwrap_or("").to_lowercase()
+    match value {
+        Some(value) => value.to_lowercase(),
+        None => String::new(),
+    }
 }
 
 fn is_openai_short_ttl_model(model_id: &str) -> bool {
@@ -131,7 +134,10 @@ pub fn resolve_activation_ttl(
         ActivateAfterIdle::Scalar(ttl) => *ttl,
         ActivateAfterIdle::Map { default, providers } => {
             let provider = normalize(context.provider);
-            let key = provider.split('.').next().unwrap_or("");
+            let key = match provider.split('.').next() {
+                Some(key) => key,
+                None => "",
+            };
             match providers
                 .iter()
                 .find(|(name, _)| !key.is_empty() && name.as_str() == key)

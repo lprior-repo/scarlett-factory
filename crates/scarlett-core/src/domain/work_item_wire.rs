@@ -54,12 +54,78 @@ pub fn retained_review_card_wire(
     wire_card(board, work, sources, true)
 }
 
-fn wire_card(
-    board: &Value,
-    work: &Value,
-    sources: &[Value],
-    retained_review: bool,
+struct WireInput<'a> {
+    board: &'a Map<String, Value>,
+    work: &'a Map<String, Value>,
+    primary: Option<&'a Map<String, Value>>,
+    ordered: Vec<&'a Map<String, Value>>,
+    board_kind: Option<&'a str>,
+    board_id: Value,
+    external: Value,
+    source_meta: Option<&'a Map<String, Value>>,
+    board_part: Option<Map<String, Value>>,
+}
+
+fn source_text<'a>(source: &'a Map<String, Value>, field: &str) -> &'a str {
+    match source.get(field).and_then(Value::as_str) {
+        Some(text) => text,
+        None => "",
+    }
+}
+
+fn board_metadata_part(
+    board_meta: Option<&Map<String, Value>>,
+    source_meta: Option<&Map<String, Value>>,
+    primary: Option<&Map<String, Value>>,
+) -> Option<Map<String, Value>> {
+    if board_meta.is_none() && source_meta.is_none() {
+        return None;
+    }
+    let mut map = match board_meta {
+        Some(meta) => meta.clone(),
+        None => Map::new(),
+    };
+    if let Some(source_map) = source_meta {
+        for (key, value) in source_map {
+            map.insert(key.clone(), value.clone());
+        }
+    }
+    Some(
+        map.into_iter()
+            .filter(|(key, _)| {
+                !primary.is_some_and(|source| {
+                    owns_provider_key(
+                        source_text(source, "integration_id"),
+                        source_text(source, "source_type"),
+                        key,
+                    )
+                })
+            })
+            .collect(),
+    )
+}
+
+fn source_value(
+    primary: Option<&Map<String, Value>>,
+    field: &'static str,
+    default: Value,
 ) -> Result<Value, CardWireError> {
+    let source = match primary {
+        Some(source) => source,
+        None => return Ok(default),
+    };
+    match column(source, field)? {
+        Value::Null => Ok(default),
+        value => Ok(value.clone()),
+    }
+}
+
+fn collect_input<'a>(
+    board: &'a Value,
+    work: &'a Value,
+    sources: &'a [Value],
+    retained_review: bool,
+) -> Result<WireInput<'a>, CardWireError> {
     let board = object(board, "board")?;
     if work.is_null() {
         return Err(CardWireError::MissingWorkItem);
@@ -89,43 +155,27 @@ fn wire_card(
         Some(source) => meta_object(column(source, "metadata")?, "metadata")?,
         None => None,
     };
-    let merged = if board_meta.is_some() || source_meta.is_some() {
-        let mut map = board_meta.cloned().unwrap_or_default();
-        if let Some(source_map) = source_meta {
-            for (key, value) in source_map {
-                map.insert(key.clone(), value.clone());
-            }
-        }
-        Some(map)
-    } else {
-        None
-    };
-    let board_part: Option<Map<String, Value>> = merged.map(|map| {
-        map.into_iter()
-            .filter(|(key, _)| {
-                !primary.is_some_and(|source| {
-                    owns_provider_key(
-                        source["integration_id"].as_str().unwrap_or(""),
-                        source["source_type"].as_str().unwrap_or(""),
-                        key,
-                    )
-                })
-            })
-            .collect()
-    });
-
+    let board_part = board_metadata_part(board_meta, source_meta, primary);
     let board_id = column(board, "id")?.clone();
-    let src = |field: &'static str, default: Value| -> Result<Value, CardWireError> {
-        match primary {
-            None => Ok(default),
-            Some(source) => Ok(match column(source, field)? {
-                Value::Null => default,
-                value => value.clone(),
-            }),
-        }
-    };
 
-    let sources_wire = ordered
+    Ok(WireInput {
+        board,
+        work,
+        primary,
+        ordered,
+        board_kind,
+        board_id,
+        external,
+        source_meta,
+        board_part,
+    })
+}
+
+fn work_item_object(input: &WireInput<'_>) -> Result<Map<String, Value>, CardWireError> {
+    let work = input.work;
+    let primary = input.primary;
+    let sources_wire = input
+        .ordered
         .iter()
         .map(|source| source_wire(source))
         .collect::<Result<Vec<_>, _>>()?;
@@ -133,7 +183,7 @@ fn wire_card(
         Some(source) => timestamp(source, "synced_at")?,
         None => Value::Null,
     };
-    let work_item_metadata = match source_meta {
+    let work_item_metadata = match input.source_meta {
         Some(map) => Value::Object(strip_withheld(map)),
         None => Value::Null,
     };
@@ -148,15 +198,24 @@ fn wire_card(
     );
     work_item.insert(
         "provider".into(),
-        src("provider", Value::String("factory".into()))?,
+        source_value(primary, "provider", Value::String("factory".into()))?,
     );
-    work_item.insert("externalId".into(), src("external_id", board_id.clone())?);
-    work_item.insert("key".into(), src("key", Value::Null)?);
-    work_item.insert("url".into(), src("url", Value::Null)?);
+    work_item.insert(
+        "externalId".into(),
+        source_value(primary, "external_id", input.board_id.clone())?,
+    );
+    work_item.insert("key".into(), source_value(primary, "key", Value::Null)?);
+    work_item.insert("url".into(), source_value(primary, "url", Value::Null)?);
     work_item.insert("title".into(), column(work, "title")?.clone());
-    work_item.insert("state".into(), src("state", Value::Null)?);
-    work_item.insert("labels".into(), src("labels", Value::Array(Vec::new()))?);
-    work_item.insert("author".into(), src("author", Value::Null)?);
+    work_item.insert("state".into(), source_value(primary, "state", Value::Null)?);
+    work_item.insert(
+        "labels".into(),
+        source_value(primary, "labels", Value::Array(Vec::new()))?,
+    );
+    work_item.insert(
+        "author".into(),
+        source_value(primary, "author", Value::Null)?,
+    );
     work_item.insert(
         "parentWorkItemId".into(),
         column(work, "parent_work_item_id")?.clone(),
@@ -166,14 +225,22 @@ fn wire_card(
     work_item.insert("syncedAt".into(), synced_at);
     work_item.insert("createdAt".into(), timestamp(work, "created_at")?);
     work_item.insert("updatedAt".into(), timestamp(work, "updated_at")?);
+    Ok(work_item)
+}
 
+fn card_object(
+    input: &WireInput<'_>,
+    work_item: Map<String, Value>,
+) -> Result<Value, CardWireError> {
+    let board = input.board;
+    let work = input.work;
     let mut outer = Map::new();
-    if let Some(map) = source_meta {
+    if let Some(map) = input.source_meta {
         for (key, value) in map {
             outer.insert(key.clone(), value.clone());
         }
     }
-    if let Some(part) = &board_part {
+    if let Some(part) = &input.board_part {
         for (key, value) in part {
             outer.insert(key.clone(), value.clone());
         }
@@ -187,7 +254,7 @@ fn wire_card(
         "parentBoardItemId".into(),
         column(board, "parent_board_item_id")?.clone(),
     );
-    card.insert("id".into(), board_id);
+    card.insert("id".into(), input.board_id.clone());
     card.insert("orgId".into(), column(board, "org_id")?.clone());
     card.insert(
         "factoryProjectId".into(),
@@ -195,9 +262,11 @@ fn wire_card(
     );
     card.insert(
         "board".into(),
-        board_kind.map_or(Value::Null, |kind| Value::String(kind.into())),
+        input
+            .board_kind
+            .map_or(Value::Null, |kind| Value::String(kind.into())),
     );
-    card.insert("externalSource".into(), external);
+    card.insert("externalSource".into(), input.external.clone());
     card.insert(
         "parentWorkItemId".into(),
         column(board, "parent_board_item_id")?.clone(),
@@ -224,6 +293,17 @@ fn wire_card(
     card.insert("changedAt".into(), timestamp(board, "changed_at")?);
 
     Ok(Value::Object(card))
+}
+
+fn wire_card(
+    board: &Value,
+    work: &Value,
+    sources: &[Value],
+    retained_review: bool,
+) -> Result<Value, CardWireError> {
+    let input = collect_input(board, work, sources, retained_review)?;
+    let work_item = work_item_object(&input)?;
+    card_object(&input, work_item)
 }
 
 pub fn checked_card(card: &Value) -> Result<(), CardWireError> {
@@ -304,7 +384,12 @@ pub fn joined_card_wire(
     }
     let mut wire = card_wire(&Value::Object(projected), work, sources)?;
     if keep_review {
-        wire["board"] = Value::String("review".into());
+        match wire.as_object_mut() {
+            Some(card) => {
+                card.insert("board".into(), Value::String("review".into()));
+            }
+            None => return Err(CardWireError::Shape("card")),
+        }
     }
     Ok(wire)
 }
@@ -352,12 +437,14 @@ fn timestamp(row: &Map<String, Value>, field: &'static str) -> Result<Value, Car
 }
 
 fn js_date_iso(raw: &str) -> Option<String> {
-    let at = DateTime::parse_from_rfc3339(raw)
-        .map_or_else(
-            |_| NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%.f").map(|at| at.and_utc()),
-            |at| Ok(at.with_timezone(&Utc)),
-        )
-        .ok()?;
+    let parsed = DateTime::parse_from_rfc3339(raw).map_or_else(
+        |_| NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%.f").map(|at| at.and_utc()),
+        |at| Ok(at.with_timezone(&Utc)),
+    );
+    let at = match parsed {
+        Ok(at) => at,
+        Err(_) => return None,
+    };
     (0..=9999)
         .contains(&at.year())
         .then(|| at.to_rfc3339_opts(SecondsFormat::Millis, true))
@@ -428,14 +515,16 @@ pub fn unprefixed_external_id<'a>(
     let prefixed = external_id
         .strip_prefix(source_type)
         .and_then(|tail| tail.strip_prefix(':'));
-    prefixed
-        .and_then(|tail| match workspace.filter(|value| !value.is_empty()) {
-            Some(workspace) => tail
-                .strip_prefix(workspace)
-                .and_then(|tail| tail.strip_prefix(':')),
-            None => Some(tail),
-        })
-        .unwrap_or(external_id)
+    let stripped = prefixed.and_then(|tail| match workspace.filter(|value| !value.is_empty()) {
+        Some(workspace) => tail
+            .strip_prefix(workspace)
+            .and_then(|tail| tail.strip_prefix(':')),
+        None => Some(tail),
+    });
+    match stripped {
+        Some(tail) => tail,
+        None => external_id,
+    }
 }
 
 fn source_wire(source: &Map<String, Value>) -> Result<Value, CardWireError> {

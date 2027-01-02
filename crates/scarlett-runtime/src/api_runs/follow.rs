@@ -125,9 +125,31 @@ impl FollowConfig {
 }
 
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
+pub enum GuardError {
+    #[error("access to this run is no longer authorized; reconnect to re-authenticate")]
+    Revoked,
+    #[error("run access could not be re-verified; reconnect")]
+    Unavailable,
+}
+
+impl GuardError {
+    pub fn retryable(&self) -> bool {
+        matches!(self, Self::Unavailable)
+    }
+}
+
+pub trait StreamGuard: Send {
+    fn check(&self) -> Pin<Box<dyn Future<Output = Result<(), GuardError>> + Send + '_>>;
+}
+
+#[derive(Clone, Debug, Eq, Error, PartialEq)]
 pub enum FollowEnd {
     #[error("invalid follower configuration")]
     InvalidConfig,
+    #[error("{0}")]
+    Access(#[from] GuardError),
+    #[error("run finished before its terminal event was published")]
+    Terminal,
     #[error("reader too slow; reconnect after the last received sequence")]
     SlowReader,
     #[error("run not found")]
@@ -142,7 +164,10 @@ pub enum FollowEnd {
 
 impl FollowEnd {
     pub fn retryable(&self) -> bool {
-        matches!(self, Self::SlowReader | Self::Source(_) | Self::Stopped)
+        match self {
+            Self::Access(error) => error.retryable(),
+            _ => matches!(self, Self::SlowReader | Self::Source(_) | Self::Stopped),
+        }
     }
 }
 
@@ -213,6 +238,19 @@ pub async fn follow<S>(
 where
     S: EventSource,
 {
+    follow_guarded(source, run, from, config, None).await
+}
+
+pub async fn follow_guarded<S>(
+    source: S,
+    run: Uuid,
+    from: FollowFrom,
+    config: FollowConfig,
+    guard: Option<Box<dyn StreamGuard>>,
+) -> Result<Following, FollowEnd>
+where
+    S: EventSource,
+{
     config.check()?;
     let subscription = source.subscribe(run)?;
     let after = match from {
@@ -242,6 +280,8 @@ where
         end: end_sender,
         subscription,
         pending,
+        guard,
+        head_started: matches!(from, FollowFrom::Head),
     };
     let handle = tokio::spawn(task.run(cursor));
     Ok(Following {
@@ -286,6 +326,8 @@ struct Task<S: EventSource> {
     end: oneshot::Sender<Option<FollowEnd>>,
     subscription: S::Subscription,
     pending: Option<StreamPage>,
+    guard: Option<Box<dyn StreamGuard>>,
+    head_started: bool,
 }
 
 enum Step {
@@ -305,6 +347,9 @@ where
     async fn drive(&mut self, mut cursor: u64) -> Result<(), FollowEnd> {
         let mut terminal_seen_without_item = 0u32;
         loop {
+            if let Some(guard) = &self.guard {
+                guard.check().await?;
+            }
             let page = match self.pending.take() {
                 Some(page) => page,
                 None => read_task_page(&self.source, self.run, cursor, self.config.batch).await?,
@@ -323,12 +368,12 @@ where
                 continue;
             }
             if page.status.is_terminal() && cursor >= page.head {
+                if self.head_started && terminal_seen_without_item >= 1 {
+                    return Ok(());
+                }
                 terminal_seen_without_item += 1;
                 if terminal_seen_without_item >= 3 {
-                    return Err(FollowEnd::Source(format!(
-                        "run reached terminal status but terminal item never arrived (cursor {cursor}, head {})",
-                        page.head
-                    )));
+                    return Err(FollowEnd::Terminal);
                 }
                 if let Step::Finished = self.wait().await? {
                     return Ok(());

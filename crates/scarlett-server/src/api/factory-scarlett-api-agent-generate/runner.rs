@@ -11,6 +11,7 @@ use super::super::browser;
 use super::super::factory_agent_lifecycle_runtime::{Claim, Journal};
 use super::super::native_json;
 use super::approval;
+use super::call_funding;
 use super::code_agent::code_agent_stream_error;
 use super::completion::invalid_request;
 use super::follow_up;
@@ -25,9 +26,9 @@ use super::stream;
 use super::task_wire;
 use super::text_completion;
 use super::{
-    AgentProvider, NO_MODEL_ERROR, OBSERVATIONAL_MEMORY_THREAD_ERROR, RESERVED_QUEUE_THREAD_ERROR,
-    missing_key_response, native_unavailable, provider_status_error, provider_transport_error,
-    queue_reserved, tool_run_result, unavailable,
+    AgentProvider, BuilderStore, ChatProvider, NO_MODEL_ERROR, OBSERVATIONAL_MEMORY_THREAD_ERROR,
+    RESERVED_QUEUE_THREAD_ERROR, ToolPolicy, missing_key_response, native_unavailable,
+    provider_status_error, provider_transport_error, queue_reserved, received_type, tool_run_result, unavailable,
 };
 use scarlett_runtime::turn::provider_endpoint as provider;
 use scarlett_runtime::turn::responses_tool_loop;
@@ -41,6 +42,7 @@ pub(super) async fn execute(
     let queue::Generation {
         storage,
         browser,
+        browser_scope,
         auth,
         scope,
         judge,
@@ -55,6 +57,7 @@ pub(super) async fn execute(
         run_id,
         is_stream,
         mut resume,
+        funding_scope,
     } = job;
     let agent_id = agent_id.as_str();
     let thread_target = input
@@ -178,7 +181,7 @@ pub(super) async fn execute(
             {
                 return response;
             }
-            return match super::factory_scarlett_model_dispatch::unknown_provider_error(
+            return match super::super::factory_scarlett_model_dispatch::unknown_provider_error(
                 provider_name,
                 model,
             ) {
@@ -230,13 +233,24 @@ pub(super) async fn execute(
         }
     };
     let instructions: Vec<&str> = system.iter().map(|entry| entry.text.as_ref()).collect();
-    let browser = browser
-        .filter(|_| {
-            tools
-                .iter()
-                .any(|tool| tool["name"].as_str().and_then(browser::tool_name).is_some())
-        })
-        .map(|runtime| runtime.tools(&auth, thread_target.and_then(Value::as_str)));
+    let browser_runtime = browser.filter(|_| {
+        tools
+            .iter()
+            .any(|tool| tool["name"].as_str().and_then(browser::tool_name).is_some())
+    });
+    let browser = match (browser_runtime, browser_scope.as_ref()) {
+        (Some(runtime), Some(scope)) => {
+            Some(runtime.tools(scope, thread_target.and_then(Value::as_str)))
+        }
+        (Some(_), None) => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":super::super::parity::mastra::stored_scope::PROJECT_REQUIRED}),
+                &headers,
+            );
+        }
+        (None, _) => None,
+    };
     let browser_only = browser.is_some()
         && tools
             .iter()
@@ -264,7 +278,7 @@ pub(super) async fn execute(
         && tools.iter().all(|tool| {
             tool["name"]
                 .as_str()
-                .and_then(super::factory_scarlett_api_agents::builder_name)
+                .and_then(super::super::factory_scarlett_api_agents::builder_name)
                 .is_some()
         });
     if !task_stream
@@ -393,8 +407,17 @@ pub(super) async fn execute(
             is_stream,
             key_override.is_some(),
         );
+        let funding = call_funding::for_call(
+            &storage.pool,
+            funding_scope.as_ref(),
+            provider,
+            model,
+            agent_id,
+            &run_id,
+            call_funding::DIRECT_TIER,
+        );
         #[cfg(not(test))]
-        let endpoint = route.http(&mut wire, &tenant, &transport_policy);
+        let endpoint = route.http(&mut wire, &tenant, &transport_policy, funding);
         #[cfg(test)]
         let endpoint = match endpoint_override {
             Some(fixture) => {
@@ -410,7 +433,7 @@ pub(super) async fn execute(
                 }
                 Some(provider::loopback_http(&fixture.base, &mut wire))
             }
-            None => route.http(&mut wire, &tenant, &transport_policy),
+            None => route.http(&mut wire, &tenant, &transport_policy, funding),
         };
         let http = match endpoint {
             None => {
@@ -535,6 +558,7 @@ pub(super) async fn execute(
                     BuilderStore {
                         browser,
                         pool: storage.pool.clone(),
+                        scope: browser_scope.clone(),
                     }
                 }),
                 run_id: &run_id,
@@ -575,7 +599,7 @@ pub(super) async fn execute(
         let scoring = scoring::Selection::new(
             &input,
             &judge,
-            super::factory_scarlett_api_stored_resources::requested_project(&headers),
+            super::super::factory_scarlett_api_stored_resources::requested_project(&headers),
             thread_scope,
         );
         let (provider_headers, provider_response) = if let Some(state) = resume.as_mut() {
@@ -630,6 +654,7 @@ pub(super) async fn execute(
                 &BuilderStore {
                     pool: storage.pool.clone(),
                     browser,
+                    scope: browser_scope.clone(),
                 },
                 approval.as_ref(),
                 code_agent_generate,

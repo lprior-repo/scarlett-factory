@@ -74,7 +74,10 @@ pub fn parse_gitlab_webhook(
     if !verify_gitlab_token(token, secret) {
         return Err(GitLabWebhookRequestError::InvalidToken);
     }
-    let raw_body = raw_body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw_body);
+    let raw_body = match raw_body.strip_prefix(b"\xef\xbb\xbf") {
+        Some(body) => body,
+        None => raw_body,
+    };
     let body_text = String::from_utf8_lossy(raw_body);
     let payload: Value =
         serde_json::from_str(&body_text).map_err(|_| GitLabWebhookRequestError::MalformedJson)?;
@@ -117,7 +120,7 @@ pub fn parse_gitlab_platform_event(body: Value, delivery_id: &str) -> Option<Par
 fn verify_gitlab_token(received_token: &str, secret: &str) -> bool {
     let received_digest = Sha256::digest(received_token.as_bytes());
     let expected_digest = Sha256::digest(secret.as_bytes());
-    bool::from(received_digest[..].ct_eq(&expected_digest[..]))
+    bool::from(received_digest.as_slice().ct_eq(expected_digest.as_slice()))
 }
 
 fn normalized_header(value: Option<&str>) -> Option<&str> {
@@ -129,12 +132,15 @@ fn normalize_instance_host(value: &str) -> Option<String> {
     if value.is_empty() {
         return None;
     }
-    let url = if value.contains("://") {
+    let parsed = if value.contains("://") {
         Url::parse(value)
     } else {
         Url::parse(&format!("https://{value}"))
-    }
-    .ok()?;
+    };
+    let url = match parsed {
+        Ok(url) => url,
+        Err(_) => return None,
+    };
     let host = gitlab_url::host(&url);
     (!host.is_empty()).then(|| host.to_ascii_lowercase())
 }

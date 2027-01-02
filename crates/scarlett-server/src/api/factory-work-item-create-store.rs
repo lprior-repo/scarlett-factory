@@ -366,11 +366,53 @@ mod tests {
             filed_sessions(&lab.pool, json!({"title":"Three"})),
         )?;
         let numbers: Vec<i32> = sqlx::query_scalar(
-            "SELECT (metadata->>'cardNumber')::int FROM factory_board_items ORDER BY 1",
+            "SELECT (metadata->>'cardNumber')::int FROM factory_board_items \
+             WHERE org_id = 'local' AND factory_project_id = $1 ORDER BY 1",
         )
+        .bind(PROJECT)
         .fetch_all(&lab.pool)
         .await?;
         assert_eq!(numbers, [1, 2, 3]);
+        lab.finish().await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn manual_card_numbers_are_independent_per_project() -> Result<(), Box<dyn Error>> {
+        let Some(lab) = Lab::open("manual_numbers_projects").await? else {
+            return Ok(());
+        };
+        for project in [PROJECT, "other-project"] {
+            let Opened::Filing(Filing::New(_), filing) = file_work_card(
+                &lab.pool,
+                "local",
+                "lewis",
+                project,
+                BoardEntry {
+                    key: "work",
+                    initial: "intake",
+                },
+                object(json!({"title":"Fixture"}))?,
+            )
+            .await?
+            else {
+                return Err("card was not filed as a new work item".into());
+            };
+            filing.commit().await?;
+        }
+        let numbers: Vec<(String, i32)> = sqlx::query_as(
+            "SELECT factory_project_id, (metadata->>'cardNumber')::int \
+             FROM factory_board_items ORDER BY factory_project_id",
+        )
+        .fetch_all(&lab.pool)
+        .await?;
+        assert_eq!(
+            numbers,
+            [
+                ("fixture-project".to_owned(), 1),
+                ("other-project".to_owned(), 1)
+            ]
+        );
         lab.finish().await
     }
 

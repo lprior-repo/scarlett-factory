@@ -75,10 +75,13 @@ pub fn signal_order_by(
     alias: Option<Identifier<'_>>,
     default: Option<Identifier<'_>>,
 ) -> String {
-    let field = requested
+    let field = match requested
         .and_then(|requested| allowed.iter().copied().find(|field| field.0 == requested))
         .or(default)
-        .unwrap_or(Identifier("timestamp"));
+    {
+        Some(field) => field,
+        None => Identifier("timestamp"),
+    };
     order_by(field, direction, alias)
 }
 
@@ -91,11 +94,26 @@ pub struct Pagination {
 
 impl Pagination {
     pub fn new(page: Option<i64>, per_page: Option<i64>) -> Result<Self, OffsetOverflow> {
-        let page = u64::try_from(page.unwrap_or(0)).unwrap_or(0);
-        let limit = u64::try_from(per_page.unwrap_or(10))
-            .ok()
-            .and_then(NonZeroU64::new)
-            .unwrap_or(NonZeroU64::MIN);
+        let page = match page {
+            Some(page) => match u64::try_from(page) {
+                Ok(page) => page,
+                Err(_) => 0,
+            },
+            None => 0,
+        };
+        let limit = match per_page {
+            Some(per_page) => match u64::try_from(per_page) {
+                Ok(limit) => match NonZeroU64::new(limit) {
+                    Some(limit) => limit,
+                    None => NonZeroU64::MIN,
+                },
+                Err(_) => NonZeroU64::MIN,
+            },
+            None => match NonZeroU64::new(10) {
+                Some(limit) => limit,
+                None => NonZeroU64::MIN,
+            },
+        };
         let offset = page.checked_mul(limit.get()).ok_or(OffsetOverflow)?;
         Ok(Self {
             page,

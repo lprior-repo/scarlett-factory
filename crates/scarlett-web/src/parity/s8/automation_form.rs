@@ -1,6 +1,9 @@
 use dioxus::prelude::*;
 
-use super::api::{self, Automation, AutomationInput, Environment, GitTargetInput, ScheduleTriggerInput, TriggerInput, WorkflowSourceInput};
+use super::api::{
+    self, Automation, AutomationInput, AutomationTrigger, Environment, GitTargetInput,
+    TriggerInput, WorkflowSourceInput,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CronPreset {
@@ -12,7 +15,13 @@ pub enum CronPreset {
 }
 
 impl CronPreset {
-    pub const ALL: [Self; 5] = [Self::EveryHour, Self::Daily, Self::Weekdays, Self::Mondays, Self::Custom];
+    pub const ALL: [Self; 5] = [
+        Self::EveryHour,
+        Self::Daily,
+        Self::Weekdays,
+        Self::Mondays,
+        Self::Custom,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -35,7 +44,10 @@ impl CronPreset {
     }
 
     pub fn from_expression(expression: &str) -> Self {
-        Self::ALL.into_iter().find(|preset| preset.expression() == Some(expression)).unwrap_or(Self::Custom)
+        Self::ALL
+            .into_iter()
+            .find(|preset| preset.expression() == Some(expression))
+            .unwrap_or(Self::Custom)
     }
 }
 
@@ -60,6 +72,9 @@ pub struct AutomationFormValues {
     pub manual_enabled: bool,
     pub schedule_enabled: bool,
     pub cron: String,
+    triggers: Vec<AutomationTrigger>,
+    api_edited: bool,
+    schedule_edited: bool,
 }
 
 impl Default for AutomationFormValues {
@@ -84,6 +99,9 @@ impl Default for AutomationFormValues {
             manual_enabled: true,
             schedule_enabled: false,
             cron: "0 9 * * 1-5".to_owned(),
+            triggers: Vec::new(),
+            api_edited: false,
+            schedule_edited: false,
         }
     }
 }
@@ -92,36 +110,58 @@ impl AutomationFormValues {
     pub fn from_automation(automation: &Automation) -> Self {
         let target = automation.target.git();
         let source = automation.workflow_source.as_ref();
-        let mut values = Self {
+        let values = Self {
             id: automation.id.clone(),
             id_edited: true,
             revision: Some(automation.revision.clone()),
             name: automation.name.clone(),
             description: automation.description.clone().unwrap_or_default(),
             environment_id: automation.environment_id.clone().unwrap_or_default(),
-            target_repository: target.as_ref().map(|target| target.repo.clone()).unwrap_or_default(),
-            target_branch: target.as_ref().map(|target| target.branch.clone()).unwrap_or_else(|| "main".to_owned()),
-            target_tag: target.as_ref().and_then(|target| target.tag.clone()).unwrap_or_default(),
+            target_repository: target
+                .as_ref()
+                .map(|target| target.repo.clone())
+                .unwrap_or_default(),
+            target_branch: target
+                .as_ref()
+                .map(|target| target.branch.clone())
+                .unwrap_or_else(|| "main".to_owned()),
+            target_tag: target
+                .as_ref()
+                .and_then(|target| target.tag.clone())
+                .unwrap_or_default(),
             target_sha: target.and_then(|target| target.sha).unwrap_or_default(),
             workflow: automation.workflow.clone(),
             uses_remote_workflow: source.is_some(),
-            workflow_source_repository: source.map(|source| source.repo.clone()).unwrap_or_default(),
-            workflow_source_branch: source.map(|source| source.branch.clone()).unwrap_or_else(|| "main".to_owned()),
-            workflow_source_tag: source.and_then(|source| source.tag.clone()).unwrap_or_default(),
-            workflow_source_sha: source.and_then(|source| source.sha.clone()).unwrap_or_default(),
-            manual_enabled: false,
-            schedule_enabled: false,
-            cron: "0 9 * * 1-5".to_owned(),
+            workflow_source_repository: source
+                .map(|source| source.repo.clone())
+                .unwrap_or_default(),
+            workflow_source_branch: source
+                .map(|source| source.branch.clone())
+                .unwrap_or_else(|| "main".to_owned()),
+            workflow_source_tag: source
+                .and_then(|source| source.tag.clone())
+                .unwrap_or_default(),
+            workflow_source_sha: source
+                .and_then(|source| source.sha.clone())
+                .unwrap_or_default(),
+            manual_enabled: automation
+                .triggers
+                .iter()
+                .find(|trigger| matches!(trigger, AutomationTrigger::Api { .. }))
+                .is_some_and(AutomationTrigger::enabled),
+            schedule_enabled: automation
+                .schedules()
+                .next()
+                .is_some_and(AutomationTrigger::enabled),
+            cron: automation
+                .schedules()
+                .find_map(AutomationTrigger::schedule)
+                .map(|(_, _, expression)| expression.to_owned())
+                .unwrap_or_else(|| "0 9 * * 1-5".to_owned()),
+            triggers: automation.triggers.clone(),
+            api_edited: false,
+            schedule_edited: false,
         };
-        for trigger in &automation.triggers {
-            match trigger {
-                api::AutomationTrigger::Api { enabled, .. } => values.manual_enabled = *enabled,
-                api::AutomationTrigger::Schedule { enabled, expression, .. } => {
-                    values.schedule_enabled = *enabled;
-                    values.cron = expression.clone();
-                }
-            }
-        }
         values
     }
 
@@ -133,26 +173,18 @@ impl AutomationFormValues {
     }
 
     pub fn input(&self) -> AutomationInput {
-        let mut triggers = Vec::new();
-        if self.manual_enabled {
-            triggers.push(TriggerInput::Api(api::ApiTriggerInput {
-                id: "manual".to_owned(),
-                kind: "api",
-                enabled: true,
-            }));
+        let mut triggers = self.triggers.clone();
+        if self.triggers.is_empty() || self.api_edited {
+            update_api_trigger(&mut triggers, self.manual_enabled);
         }
-        if self.schedule_enabled {
-            triggers.push(TriggerInput::Schedule(ScheduleTriggerInput {
-                id: "schedule".to_owned(),
-                kind: "schedule",
-                enabled: true,
-                expression: self.cron.trim().to_owned(),
-            }));
+        if self.triggers.is_empty() || self.schedule_edited {
+            update_schedule_trigger(&mut triggers, self.schedule_enabled, &self.cron);
         }
         AutomationInput {
             id: Some(self.id.trim().to_owned()),
             name: self.name.trim().to_owned(),
-            description: (!self.description.trim().is_empty()).then(|| self.description.trim().to_owned()),
+            description: (!self.description.trim().is_empty())
+                .then(|| self.description.trim().to_owned()),
             environment_id: self.environment_id.clone(),
             target: GitTargetInput {
                 kind: "git",
@@ -168,8 +200,42 @@ impl AutomationFormValues {
                 tag: optional(&self.workflow_source_tag),
                 sha: optional(&self.workflow_source_sha).map(|sha| sha.to_lowercase()),
             }),
-            triggers,
+            triggers: triggers.iter().map(TriggerInput::from).collect(),
         }
+    }
+}
+
+fn update_api_trigger(triggers: &mut Vec<AutomationTrigger>, enabled: bool) {
+    if let Some(trigger) = triggers
+        .iter_mut()
+        .find(|trigger| matches!(trigger, AutomationTrigger::Api { .. }))
+    {
+        trigger.set_enabled(enabled);
+    } else if enabled {
+        triggers.push(AutomationTrigger::Api {
+            id: "manual".to_owned(),
+            enabled: true,
+        });
+    }
+}
+
+fn update_schedule_trigger(triggers: &mut Vec<AutomationTrigger>, enabled: bool, cron: &str) {
+    if let Some(AutomationTrigger::Schedule {
+        enabled: current,
+        expression,
+        ..
+    }) = triggers
+        .iter_mut()
+        .find(|trigger| matches!(trigger, AutomationTrigger::Schedule { .. }))
+    {
+        *current = enabled;
+        *expression = cron.trim().to_owned();
+    } else if enabled {
+        triggers.push(AutomationTrigger::Schedule {
+            id: "schedule".to_owned(),
+            enabled: true,
+            expression: cron.trim().to_owned(),
+        });
     }
 }
 
@@ -211,44 +277,50 @@ pub fn valid_cron(value: &str) -> bool {
     let fields: Vec<_> = value.split_whitespace().collect();
     let ranges = [(0, 59), (0, 23), (1, 31), (1, 12), (0, 7)];
     fields.len() == ranges.len()
-        && fields.iter().zip(ranges).all(|(field, (minimum, maximum))| valid_cron_field(field, minimum, maximum))
+        && fields
+            .iter()
+            .zip(ranges)
+            .all(|(field, (minimum, maximum))| valid_cron_field(field, minimum, maximum))
 }
 
 fn valid_cron_field(field: &str, minimum: u32, maximum: u32) -> bool {
-    !field.is_empty() && field.split(',').all(|item| {
-        let mut parts = item.split('/');
-        let base = parts.next().unwrap_or_default();
-        let step = parts.next();
-        let valid_step = step.is_none_or(|step| {
-            !step.is_empty() && step.bytes().all(|byte| byte.is_ascii_digit())
-                && step.parse::<u32>().ok().is_some_and(|step| step > 0)
-        });
-        if parts.next().is_some() || !valid_step {
-            return false;
-        }
-        if base == "*" {
-            return true;
-        }
-        let mut bounds = base.split('-');
-        let number = |value: &str| {
-            (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
-                .then(|| value.parse::<u32>().ok()).flatten()
-        };
-        let first = bounds.next().and_then(number);
-        let second = bounds.next().map(number);
-        if bounds.next().is_some() {
-            return false;
-        }
-        match (first, second) {
-            (Some(first), None) => (minimum..=maximum).contains(&first),
-            (Some(first), Some(Some(last))) => {
-                (minimum..=maximum).contains(&first)
-                    && (minimum..=maximum).contains(&last)
-                    && first <= last
+    !field.is_empty()
+        && field.split(',').all(|item| {
+            let mut parts = item.split('/');
+            let base = parts.next().unwrap_or_default();
+            let step = parts.next();
+            let valid_step = step.is_none_or(|step| {
+                !step.is_empty()
+                    && step.bytes().all(|byte| byte.is_ascii_digit())
+                    && step.parse::<u32>().ok().is_some_and(|step| step > 0)
+            });
+            if parts.next().is_some() || !valid_step {
+                return false;
             }
-            _ => false,
-        }
-    })
+            if base == "*" {
+                return true;
+            }
+            let mut bounds = base.split('-');
+            let number = |value: &str| {
+                (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+                    .then(|| value.parse::<u32>().ok())
+                    .flatten()
+            };
+            let first = bounds.next().and_then(number);
+            let second = bounds.next().map(number);
+            if bounds.next().is_some() {
+                return false;
+            }
+            match (first, second) {
+                (Some(first), None) => (minimum..=maximum).contains(&first),
+                (Some(first), Some(Some(last))) => {
+                    (minimum..=maximum).contains(&first)
+                        && (minimum..=maximum).contains(&last)
+                        && first <= last
+                }
+                _ => false,
+            }
+        })
 }
 
 pub fn describe_cron(expression: &str) -> String {
@@ -284,28 +356,65 @@ pub fn values_from_run(
     settings: Option<&serde_json::Value>,
     environments: &[Environment],
 ) -> AutomationFormValues {
-    let name = run.title.as_deref().filter(|value| !value.trim().is_empty())
+    let name = run
+        .title
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
         .or(run.workflow.name.as_deref())
         .or(run.workflow.graph_name.as_deref())
         .or(run.workflow.slug.as_deref())
         .unwrap_or("New automation");
-    let target = state.and_then(|state| state.get("spec")).and_then(|spec| spec.get("target")).and_then(|target| {
-        (target.get("kind").and_then(serde_json::Value::as_str) == Some("git")).then(|| target)
-    });
-    let repository = target.and_then(|target| target.get("repo")).and_then(serde_json::Value::as_str)
+    let target = state
+        .and_then(|state| state.get("spec"))
+        .and_then(|spec| spec.get("target"))
+        .and_then(|target| {
+            (target.get("kind").and_then(serde_json::Value::as_str) == Some("git")).then(|| target)
+        });
+    let repository = target
+        .and_then(|target| target.get("repo"))
+        .and_then(serde_json::Value::as_str)
         .map(str::to_owned)
         .or_else(|| settings_repository(settings))
-        .or_else(|| run.repository.as_ref().and_then(|repository| repository.name.as_deref()).and_then(github_repository))
-        .or_else(|| run.repository.as_ref().and_then(|repository| repository.origin_url.as_deref()).and_then(github_repository))
+        .or_else(|| {
+            run.repository
+                .as_ref()
+                .and_then(|repository| repository.name.as_deref())
+                .and_then(github_repository)
+        })
+        .or_else(|| {
+            run.repository
+                .as_ref()
+                .and_then(|repository| repository.origin_url.as_deref())
+                .and_then(github_repository)
+        })
         .unwrap_or_default();
-    let branch = target.and_then(|target| target.get("branch")).and_then(serde_json::Value::as_str)
+    let branch = target
+        .and_then(|target| target.get("branch"))
+        .and_then(serde_json::Value::as_str)
         .map(str::to_owned)
-        .or_else(|| run.sandbox.as_ref().and_then(|sandbox| sandbox.get("clone_branch")).and_then(serde_json::Value::as_str).map(str::to_owned))
+        .or_else(|| {
+            run.sandbox
+                .as_ref()
+                .and_then(|sandbox| sandbox.get("clone_branch"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
         .unwrap_or_else(|| "main".to_owned());
-    let environment_id = settings.and_then(|settings| settings.pointer("/run/environment/id")).and_then(serde_json::Value::as_str)
-        .filter(|id| environments.iter().any(|environment| environment.id == *id && environment.compatible()))
-        .unwrap_or_default().to_owned();
-    let workflow = run.workflow.slug.as_deref().filter(|value| !value.trim().is_empty())
+    let environment_id = settings
+        .and_then(|settings| settings.pointer("/run/environment/id"))
+        .and_then(serde_json::Value::as_str)
+        .filter(|id| {
+            environments
+                .iter()
+                .any(|environment| environment.id == *id && environment.compatible())
+        })
+        .unwrap_or_default()
+        .to_owned();
+    let workflow = run
+        .workflow
+        .slug
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
         .map(str::to_owned)
         .or_else(|| run.workflow.name.as_deref().map(kebabify))
         .or_else(|| run.workflow.graph_name.as_deref().map(kebabify))
@@ -316,8 +425,16 @@ pub fn values_from_run(
         environment_id,
         target_repository: repository,
         target_branch: branch,
-        target_tag: target.and_then(|target| target.get("tag")).and_then(serde_json::Value::as_str).unwrap_or_default().to_owned(),
-        target_sha: target.and_then(|target| target.get("sha")).and_then(serde_json::Value::as_str).unwrap_or_default().to_owned(),
+        target_tag: target
+            .and_then(|target| target.get("tag"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        target_sha: target
+            .and_then(|target| target.get("sha"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
         workflow,
         ..AutomationFormValues::default()
     }
@@ -326,7 +443,11 @@ pub fn values_from_run(
 fn settings_repository(settings: Option<&serde_json::Value>) -> Option<String> {
     let settings = settings?;
     for pointer in ["/run/repository", "/repository", "/run/repo", "/repo"] {
-        if let Some(repository) = settings.pointer(pointer).and_then(serde_json::Value::as_str).and_then(github_repository) {
+        if let Some(repository) = settings
+            .pointer(pointer)
+            .and_then(serde_json::Value::as_str)
+            .and_then(github_repository)
+        {
             return Some(repository);
         }
     }
@@ -341,7 +462,10 @@ fn github_repository(value: &str) -> Option<String> {
     if let Some(path) = value.strip_prefix("git@github.com:") {
         return repository_path(path);
     }
-    if let Some(path) = value.strip_prefix("https://github.com/").or_else(|| value.strip_prefix("http://github.com/")) {
+    if let Some(path) = value
+        .strip_prefix("https://github.com/")
+        .or_else(|| value.strip_prefix("http://github.com/"))
+    {
         return repository_path(path);
     }
     repository_path(value)
@@ -355,7 +479,9 @@ fn repository_path(value: &str) -> Option<String> {
 
 #[derive(Props, Clone, PartialEq)]
 pub struct AutomationFormProps {
+    pub project_id: String,
     pub values: AutomationFormValues,
+    pub reset_key: String,
     pub environments: Vec<Environment>,
     pub environments_loading: bool,
     pub environments_error: Option<String>,
@@ -372,12 +498,28 @@ pub struct AutomationFormProps {
 pub fn AutomationForm(props: AutomationFormProps) -> Element {
     let initial = props.values.clone();
     let mut values = use_signal(|| initial);
+    let mut applied_key = use_signal(|| props.reset_key.clone());
+    let received_key = props.reset_key.clone();
     let received = props.values.clone();
-    use_effect(move || values.set(received.clone()));
+    use_effect(use_reactive!(|(received_key, received)| {
+        let replacement = {
+            let applied = applied_key.peek();
+            reset_values(applied.as_str(), &received_key, &received)
+        };
+        if let Some(replacement) = replacement {
+            applied_key.set(received_key);
+            values.set(replacement);
+        }
+    }));
     let snapshot = values();
+    let project_id = props.project_id.clone();
     let environments_ready = !props.environments_loading && props.environments_error.is_none();
-    let selected_available = props.environments.iter().any(|environment| environment.id == snapshot.environment_id && environment.compatible());
-    let disabled = props.busy || !environments_ready || !selected_available || !is_form_valid(&snapshot);
+    let selected_available = props
+        .environments
+        .iter()
+        .any(|environment| environment.id == snapshot.environment_id && environment.compatible());
+    let disabled =
+        props.busy || !environments_ready || !selected_available || !is_form_valid(&snapshot);
     let on_change = props.on_change;
     let submit = props.on_submit;
     let mut change = move |next: AutomationFormValues| {
@@ -453,15 +595,15 @@ pub fn AutomationForm(props: AutomationFormProps) -> Element {
                         change(next);
                     },
                     if props.environments_loading {
-                        option { value: "", "Loading environments…" }
+                        option { value: "", selected: snapshot.environment_id.is_empty(), "Loading environments…" }
                     } else {
-                        option { value: "", "Select an environment…" }
+                        option { value: "", selected: snapshot.environment_id.is_empty(), "Select an environment…" }
                     }
                     for environment in compatible_environments(&props.environments) {
-                        option { key: "{environment.id}", value: "{environment.id}", "{environment.id} · {environment.provider}" }
+                        option { key: "{environment.id}", value: "{environment.id}", selected: environment.id == snapshot.environment_id, "{environment.id} · {environment.provider}" }
                     }
                     if !snapshot.environment_id.is_empty() && !selected_available {
-                        option { value: "{snapshot.environment_id}", "{snapshot.environment_id} (unavailable)" }
+                        option { value: "{snapshot.environment_id}", selected: true, "{snapshot.environment_id} (unavailable)" }
                     }
                 }
                 p { "Server-managed Docker or Daytona environment used whenever this automation runs." }
@@ -469,7 +611,7 @@ pub fn AutomationForm(props: AutomationFormProps) -> Element {
                     p { role: "alert", "{error}" }
                 } else if !props.environments_loading && props.environments.iter().all(|environment| !environment.compatible()) {
                     p { "No Docker or Daytona environments are available. Create an environment before saving this automation." }
-                    a { href: "/settings/environments", "Create an environment" }
+                    Link { to: crate::routes::Route::SettingsEnvironmentsNew { project_id: project_id.clone(), provider: None }, "Create an environment" }
                 } else if !snapshot.environment_id.is_empty() && !selected_available {
                     p { role: "alert", "This environment is no longer available. Choose another environment before saving." }
                 }
@@ -524,20 +666,20 @@ pub fn AutomationForm(props: AutomationFormProps) -> Element {
             section { class: "form-panel", h2 { "Triggers" }
                 label {
                     input { r#type: "checkbox", checked: snapshot.manual_enabled,
-                        onchange: move |event| { let mut next = values(); next.manual_enabled = event.checked(); change(next); } }
+                        onchange: move |event| { let mut next = values(); next.manual_enabled = event.checked(); next.api_edited = true; change(next); } }
                     " Enable manual and API triggers"
                 }
                 p { "Start a run by clicking Run in the UI or calling the API." }
                 label {
                     input { r#type: "checkbox", checked: snapshot.schedule_enabled,
-                        onchange: move |event| { let mut next = values(); next.schedule_enabled = event.checked(); change(next); } }
+                        onchange: move |event| { let mut next = values(); next.schedule_enabled = event.checked(); next.schedule_edited = true; change(next); } }
                     " Enable scheduled triggers"
                 }
                 p { "Start runs automatically on a recurring cron schedule." }
                 if snapshot.schedule_enabled {
                     label { r#for: "automation-cron", "Cron expression" }
                     input { id: "automation-cron", value: "{snapshot.cron}", aria_invalid: if valid_cron(&snapshot.cron) { "false" } else { "true" },
-                        oninput: move |event| { let mut next = values(); next.cron = event.value(); change(next); } }
+                        oninput: move |event| { let mut next = values(); next.cron = event.value(); next.schedule_edited = true; change(next); } }
                     p { "Five-field POSIX cron in UTC" }
                     p { "Next run: {describe_cron(&snapshot.cron)}" }
                     div { class: "cron-presets",
@@ -546,7 +688,7 @@ pub fn AutomationForm(props: AutomationFormProps) -> Element {
                                 key: "{preset.label()}",
                                 r#type: "button",
                                 aria_pressed: if snapshot.cron == preset.expression().unwrap_or_default() { "true" } else { "false" },
-                                onclick: move |_| { let mut next = values(); next.cron = preset.expression().unwrap_or_default().to_owned(); change(next); },
+                                onclick: move |_| { let mut next = values(); next.cron = preset.expression().unwrap_or_default().to_owned(); next.schedule_edited = true; change(next); },
                                 "{preset.label()}"
                             }
                         }
@@ -563,8 +705,20 @@ pub fn AutomationForm(props: AutomationFormProps) -> Element {
     }
 }
 
+pub fn reset_values(
+    applied_key: &str,
+    received_key: &str,
+    received: &AutomationFormValues,
+) -> Option<AutomationFormValues> {
+    (applied_key != received_key).then(|| received.clone())
+}
+
 pub fn compatible_environments(environments: &[Environment]) -> Vec<Environment> {
-    let mut environments: Vec<_> = environments.iter().filter(|environment| environment.compatible()).cloned().collect();
+    let mut environments: Vec<_> = environments
+        .iter()
+        .filter(|environment| environment.compatible())
+        .cloned()
+        .collect();
     environments.sort_by(|left, right| left.id.cmp(&right.id));
     environments
 }
@@ -594,7 +748,10 @@ mod tests {
         assert!(!valid_cron("0 9 * * 1,,2"));
         assert!(!valid_cron("+1 9 * * *"));
         assert!(!valid_cron("0 9 * * * /2"));
-        assert_eq!(describe_cron("999 999 999 999 999"), "Waiting for a valid expression…");
+        assert_eq!(
+            describe_cron("999 999 999 999 999"),
+            "Waiting for a valid expression…"
+        );
         let mut values = AutomationFormValues::default();
         assert!(!is_form_valid(&values));
         values.rename("Fix Build".into());
@@ -623,7 +780,103 @@ mod tests {
         assert_eq!(body["triggers"][1]["id"], "schedule");
         let mut replacement = values.input();
         replacement.id = None;
-        assert!(serde_json::to_value(replacement).unwrap().get("id").is_none());
+        assert!(
+            serde_json::to_value(replacement)
+                .unwrap()
+                .get("id")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn edit_values_preserve_all_triggers_and_only_change_visible_controls() {
+        let automation: Automation = serde_json::from_value(json!({
+            "id": "fix-build", "revision": "r1", "name": "Fix Build", "environment_id": "docker",
+            "target": {"kind": "git", "repo": "acme/orders", "branch": "main"},
+            "workflow": "patch-cves",
+            "triggers": [
+                {"id": "api-custom", "type": "api", "enabled": false},
+                {"id": "nightly", "type": "schedule", "enabled": false, "expression": "0 9 * * *"},
+                {"id": "weekend", "type": "schedule", "enabled": true, "expression": "0 8 * * 6"}
+            ]
+        }))
+        .unwrap();
+        let mut values = AutomationFormValues::from_automation(&automation);
+        values.rename("Renamed".into());
+        values.manual_enabled = true;
+        values.schedule_enabled = true;
+        values.cron = "0 10 * * *".into();
+        let untouched = serde_json::to_value(values.input()).unwrap();
+        assert_eq!(
+            untouched["triggers"],
+            json!([
+                {"id": "api-custom", "type": "api", "enabled": false},
+                {"id": "nightly", "type": "schedule", "enabled": false, "expression": "0 9 * * *"},
+                {"id": "weekend", "type": "schedule", "enabled": true, "expression": "0 8 * * 6"}
+            ])
+        );
+        values.api_edited = true;
+        values.schedule_edited = true;
+        let body = serde_json::to_value(values.input()).unwrap();
+        assert_eq!(
+            body["triggers"],
+            json!([
+                {"id": "api-custom", "type": "api", "enabled": true},
+                {"id": "nightly", "type": "schedule", "enabled": true, "expression": "0 10 * * *"},
+                {"id": "weekend", "type": "schedule", "enabled": true, "expression": "0 8 * * 6"}
+            ])
+        );
+    }
+
+    #[test]
+    fn editing_one_trigger_type_leaves_the_other_untouched() {
+        let automation: Automation = serde_json::from_value(json!({
+            "id": "fix-build", "revision": "r1", "name": "Fix Build", "environment_id": "docker",
+            "target": {"kind": "git", "repo": "acme/orders", "branch": "main"},
+            "workflow": "patch-cves",
+            "triggers": [
+                {"id": "api-custom", "type": "api", "enabled": false},
+                {"id": "nightly", "type": "schedule", "enabled": false, "expression": "0 9 * * *"}
+            ]
+        }))
+        .unwrap();
+        let mut values = AutomationFormValues::from_automation(&automation);
+        assert!(!values.manual_enabled);
+        assert!(!values.schedule_enabled);
+        values.cron = "0 10 * * *".into();
+        values.schedule_edited = true;
+        assert_eq!(
+            serde_json::to_value(values.input()).unwrap()["triggers"],
+            json!([
+                {"id": "api-custom", "type": "api", "enabled": false},
+                {"id": "nightly", "type": "schedule", "enabled": false, "expression": "0 10 * * *"}
+            ])
+        );
+    }
+
+    #[test]
+    fn disabled_triggers_survive_a_name_only_edit() {
+        let automation: Automation = serde_json::from_value(json!({
+            "id": "fix-build", "revision": "r1", "name": "Fix Build", "environment_id": "docker",
+            "target": {"kind": "git", "repo": "acme/orders", "branch": "main"},
+            "workflow": "patch-cves",
+            "triggers": [
+                {"id": "api-custom", "type": "api", "enabled": false},
+                {"id": "nightly", "type": "schedule", "enabled": false, "expression": "0 9 * * *"},
+                {"id": "weekend", "type": "schedule", "enabled": true, "expression": "0 8 * * 6"}
+            ]
+        }))
+        .unwrap();
+        let mut values = AutomationFormValues::from_automation(&automation);
+        values.rename("Renamed".into());
+        assert_eq!(
+            serde_json::to_value(values.input()).unwrap()["triggers"],
+            json!([
+                {"id": "api-custom", "type": "api", "enabled": false},
+                {"id": "nightly", "type": "schedule", "enabled": false, "expression": "0 9 * * *"},
+                {"id": "weekend", "type": "schedule", "enabled": true, "expression": "0 8 * * 6"}
+            ])
+        );
     }
 
     #[test]
@@ -652,11 +905,72 @@ mod tests {
         let run: api::AutomationRun = serde_json::from_value(json!({
             "id": "run-1", "title": "Fix Build", "lifecycle": {"status": {"kind": "succeeded"}},
             "timestamps": {"created_at": "2027-01-01T00:00:00Z"}, "workflow": {"slug": "patch-cves"}
-        })).unwrap();
+        }))
+        .unwrap();
         let state = json!({"spec": {"target": {"kind": "git", "repo": "acme/orders", "branch": "release"}}});
         let prefilled = values_from_run(&run, Some(&state), None, &[]);
         assert_eq!(prefilled.id, "fix-build");
         assert_eq!(prefilled.target_branch, "release");
         assert_eq!(prefilled.workflow, "patch-cves");
+    }
+
+    #[test]
+    fn unrelated_refresh_preserves_same_source_edits() {
+        let mut draft = AutomationFormValues { name: "User edit".into(), ..Default::default() };
+        let refreshed = AutomationFormValues { name: "Server refresh".into(), ..Default::default() };
+        if let Some(replacement) = reset_values("run-a", "run-a", &refreshed) {
+            draft = replacement;
+        }
+        assert_eq!(draft.name, "User edit");
+    }
+
+    #[test]
+    fn changed_source_replaces_edits_with_only_that_source() {
+        let mut draft = AutomationFormValues { name: "User edit".into(), ..Default::default() };
+        let source_b = AutomationFormValues { name: "Source B".into(), target_branch: "release".into(), ..Default::default() };
+        if let Some(replacement) = reset_values("run-a", "run-b", &source_b) {
+            draft = replacement;
+        }
+        assert_eq!(draft, source_b);
+    }
+
+    #[test]
+    fn removing_source_clears_the_previous_prefill() {
+        let mut draft = AutomationFormValues { name: "Source A".into(), ..Default::default() };
+        if let Some(replacement) = reset_values("run-a", "", &AutomationFormValues::default()) {
+            draft = replacement;
+        }
+        assert_eq!(draft, AutomationFormValues::default());
+    }
+
+    #[test]
+    fn environment_options_keep_only_compatible_and_sorted() {
+        let environments = vec![
+            Environment { id: "zeta".into(), provider: "docker".into() },
+            Environment { id: "local".into(), provider: "local".into() },
+            Environment { id: "alpha".into(), provider: "daytona".into() },
+        ];
+        let options = compatible_environments(&environments);
+        assert_eq!(
+            options.iter().map(|environment| environment.id.as_str()).collect::<Vec<_>>(),
+            ["alpha", "zeta"]
+        );
+        assert!(environments.iter().any(|environment| !environment.compatible()));
+    }
+
+    #[test]
+    fn prefill_environment_is_selected_only_when_available() {
+        let run: api::AutomationRun = serde_json::from_value(json!({
+            "id": "run-2", "title": "Fix Build", "lifecycle": {"status": {"kind": "succeeded"}},
+            "timestamps": {"created_at": "2027-01-01T00:00:00Z"}, "workflow": {"slug": "patch-cves"}
+        }))
+        .unwrap();
+        let settings = json!({"run": {"environment": {"id": "docker"}}});
+        let available = Environment { id: "docker".into(), provider: "docker".into() };
+        let local = Environment { id: "local".into(), provider: "local".into() };
+        let with_available = values_from_run(&run, Some(&settings), None, std::slice::from_ref(&available));
+        assert_eq!(with_available.environment_id, "docker");
+        let without_available = values_from_run(&run, Some(&settings), None, std::slice::from_ref(&local));
+        assert_eq!(without_available.environment_id, "");
     }
 }

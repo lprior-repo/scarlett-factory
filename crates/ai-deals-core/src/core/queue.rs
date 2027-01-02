@@ -60,26 +60,39 @@ pub(super) struct Queue {
 
 fn oldest(slots: &[Node], at: &[usize; LANES]) -> Option<usize> {
     (0..LANES)
-        .filter(|&lane| at[lane] != END)
-        .min_by_key(|&lane| slots[at[lane]].seq)
+        .filter(|&lane| at.get(lane).is_some_and(|&i| i != END))
+        .min_by_key(|&lane| {
+            let i = at.get(lane).map_or(END, |&i| i);
+            slots.get(i).map_or(u64::MAX, |node| node.seq)
+        })
 }
 
 fn unlink(slots: &mut [Node], free: &mut Option<usize>, bucket: &mut Bucket, i: usize) {
-    let Node {
+    let Some(Node {
         lane, prev, next, ..
-    } = slots[i];
-    let list = &mut bucket.0[lane];
+    }) = slots.get(i).copied()
+    else {
+        return;
+    };
+    let Some(list) = bucket.0.get_mut(lane) else {
+        return;
+    };
     if prev == END {
         list.first = next;
-    } else {
-        slots[prev].next = next;
+    } else if let Some(node) = slots.get_mut(prev) {
+        node.next = next;
     }
     if next == END {
         list.last = prev;
-    } else {
-        slots[next].prev = prev;
+    } else if let Some(node) = slots.get_mut(next) {
+        node.prev = prev;
     }
-    slots[i].next = free.replace(i).unwrap_or(END);
+    if let Some(node) = slots.get_mut(i) {
+        node.next = match free.replace(i) {
+            Some(head) => head,
+            None => END,
+        };
+    }
 }
 
 impl Queue {
@@ -93,18 +106,21 @@ impl Queue {
 
     fn lane(&self, first: usize) -> impl Iterator<Item = &RequestId> {
         std::iter::successors((first != END).then_some(first), |&i| {
-            let next = self.slots[i].next;
+            let next = self.slots.get(i).map_or(END, |node| node.next);
             (next != END).then_some(next)
         })
-        .map(|i| &self.slots[i].id)
+        .filter_map(|i| self.slots.get(i).map(|node| &node.id))
     }
 
     fn merged(&self, mut at: [usize; LANES]) -> impl Iterator<Item = (usize, &RequestId)> {
         std::iter::from_fn(move || {
             let lane = oldest(&self.slots, &at)?;
-            let i = at[lane];
-            at[lane] = self.slots[i].next;
-            Some((i, &self.slots[i].id))
+            let i = at.get(lane).copied()?;
+            let node = self.slots.get(i)?;
+            if let Some(cursor) = at.get_mut(lane) {
+                *cursor = node.next;
+            }
+            Some((i, &node.id))
         })
     }
 
@@ -124,7 +140,10 @@ impl Queue {
 
     pub(super) fn push(&mut self, root: &Option<SessionId>, class: Class, id: RequestId) {
         self.seq += 1;
-        let i = self.free.unwrap_or(self.slots.len());
+        let i = match self.free {
+            Some(free) => free,
+            None => self.slots.len(),
+        };
         let lane = usize::from(class) % LANES;
         let mut node = Node {
             id,
@@ -134,17 +153,24 @@ impl Queue {
             next: END,
         };
         if let Some(bucket) = self.roots.get_mut(root) {
-            let list = &mut bucket.0[lane];
+            let Some(list) = bucket.0.get_mut(lane) else {
+                return;
+            };
             if list.last == END {
                 list.first = i;
             } else {
                 node.prev = list.last;
-                self.slots[list.last].next = i;
+                if let Some(tail) = self.slots.get_mut(list.last) {
+                    tail.next = i;
+                }
             }
             list.last = i;
         } else {
             let mut bucket = Bucket([List::EMPTY; LANES]);
-            bucket.0[lane] = List {
+            let Some(list) = bucket.0.get_mut(lane) else {
+                return;
+            };
+            *list = List {
                 first: i,
                 last: i,
                 swept: self.epoch.wrapping_sub(1),
@@ -155,9 +181,11 @@ impl Queue {
         if i == self.slots.len() {
             self.slots.push(node);
         } else {
-            let next = self.slots[i].next;
+            let next = self.slots.get(i).map_or(END, |node| node.next);
             self.free = (next != END).then_some(next);
-            self.slots[i] = node;
+            if let Some(slot) = self.slots.get_mut(i) {
+                *slot = node;
+            }
         }
         self.index.insert(id, i);
     }
@@ -184,17 +212,34 @@ impl Queue {
         } = self;
         roots.retain_with_order(|_, bucket| {
             let mut at = bucket.0.map(|l| l.first);
-            while let Some(lane) = oldest(slots, &at) {
-                let i = at[lane];
-                let Node { id, next, .. } = slots[i];
+            for _ in 0..=slots.len() {
+                let Some(lane) = oldest(slots, &at) else {
+                    break;
+                };
+                let Some(&i) = at.get(lane) else {
+                    break;
+                };
+                let Some(Node { id, next, .. }) = slots.get(i).copied() else {
+                    break;
+                };
                 match age(id) {
                     Age::Expired => {
                         index.swap_remove(&id);
                         unlink(slots, free, bucket, i);
-                        at[lane] = next;
+                        if let Some(cursor) = at.get_mut(lane) {
+                            *cursor = next;
+                        }
                     }
-                    Age::Young => at[lane] = END,
-                    Age::Held => at[lane] = next,
+                    Age::Young => {
+                        if let Some(cursor) = at.get_mut(lane) {
+                            *cursor = END;
+                        }
+                    }
+                    Age::Held => {
+                        if let Some(cursor) = at.get_mut(lane) {
+                            *cursor = next;
+                        }
+                    }
                 }
             }
             !bucket.is_empty()
@@ -208,8 +253,9 @@ impl Queue {
     ) -> Option<(RequestId, usize, T)> {
         self.roots.values().find_map(|bucket| {
             let at = std::array::from_fn(|lane| {
-                if lane as Class & free != 0 {
-                    bucket.0[lane].first
+                let enabled = Class::try_from(lane).map_or(false, |class| class & free != 0);
+                if enabled {
+                    bucket.0.get(lane).map_or(END, |list| list.first)
                 } else {
                     END
                 }
@@ -227,7 +273,9 @@ impl Queue {
 
     pub(super) fn grant(&mut self, root: &Option<SessionId>, i: usize) {
         if let Some(bucket) = self.roots.to_back(root) {
-            self.index.swap_remove(&self.slots[i].id);
+            if let Some(node) = self.slots.get(i) {
+                self.index.swap_remove(&node.id);
+            }
             unlink(&mut self.slots, &mut self.free, bucket, i);
             if bucket.is_empty() {
                 self.roots.remove(root);
@@ -248,22 +296,36 @@ impl Queue {
         let mut dead = dead_roots;
         for bucket in self.roots.values_mut().skip(dead_roots) {
             let mut at = std::array::from_fn(|lane| {
-                let cursor = &mut bucket.0[lane];
-                if lane as Class & free == 0 {
+                let enabled = Class::try_from(lane).map_or(false, |class| class & free != 0);
+                if !enabled {
                     return END;
                 }
+                let Some(cursor) = bucket.0.get_mut(lane) else {
+                    return END;
+                };
                 if cursor.swept != self.epoch {
                     cursor.swept = self.epoch;
                     cursor.resume = cursor.first;
                 }
                 cursor.resume
             });
-            while let Some(lane) = oldest(&self.slots, &at) {
-                let i = at[lane];
-                let id = self.slots[i].id;
-                let next = self.slots[i].next;
-                bucket.0[lane].resume = next;
-                at[lane] = next;
+            for _ in 0..=self.slots.len() {
+                let Some(lane) = oldest(&self.slots, &at) else {
+                    break;
+                };
+                let Some(&i) = at.get(lane) else {
+                    break;
+                };
+                let Some(node) = self.slots.get(i).copied() else {
+                    break;
+                };
+                let (id, next) = (node.id, node.next);
+                if let Some(cursor) = bucket.0.get_mut(lane) {
+                    cursor.resume = next;
+                }
+                if let Some(cursor) = at.get_mut(lane) {
+                    *cursor = next;
+                }
                 if let Some(value) = choose(id) {
                     return (Some((id, i, value)), dead);
                 }

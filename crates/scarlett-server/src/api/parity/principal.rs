@@ -15,7 +15,7 @@ use super::error::ApiError;
 
 pub const SESSION_COOKIE: &str = "scarlett_session";
 
-struct ResolveInput {
+pub(crate) struct ResolveInput {
     bearer: Option<String>,
     session: Option<String>,
     malformed_credential: bool,
@@ -23,10 +23,11 @@ struct ResolveInput {
 }
 
 impl ResolveInput {
-    fn extract(request: &Request) -> Self {
+    pub(crate) fn extract(request: &Request) -> Self {
         let view = crate::request_view::RequestView::from(request);
         let local_operator = crate::connection_metadata::local_operator(view);
-        let local_flow = super::super::factory_request_gate::local_request(view);
+        let local_flow = super::super::factory_request_gate::local_request(view)
+            || super::super::factory_request_gate::browser_api_read(request);
         let bearer = bearer_token(request).map(str::to_owned);
         let session = session_token(request).map(str::to_owned);
         let malformed_credential = (request.headers().contains_key(AUTHORIZATION)
@@ -44,6 +45,7 @@ impl ResolveInput {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PrincipalKind {
     Local,
+    Operator,
     Session { credential_id: Uuid },
     Token { credential_id: Uuid },
     Worker { credential_id: Uuid, run_id: Uuid },
@@ -57,6 +59,8 @@ pub struct ApiPrincipal {
     default_project_id: Option<Uuid>,
     kind: PrincipalKind,
     sandbox_inventory: bool,
+    run_tools: bool,
+    operator_project_id: Option<Uuid>,
 }
 
 impl ApiPrincipal {
@@ -74,7 +78,26 @@ impl ApiPrincipal {
             default_project_id,
             kind,
             sandbox_inventory: false,
+            run_tools: false,
+            operator_project_id: None,
         }
+    }
+
+    pub fn with_sandbox_inventory(mut self, enabled: bool) -> Self {
+        self.sandbox_inventory = enabled;
+        self
+    }
+
+    pub fn operator(project_id: Option<Uuid>, org_id: String) -> Self {
+        let mut principal = Self::new(
+            org_id,
+            "operator",
+            project_id.into_iter().collect(),
+            project_id,
+            PrincipalKind::Operator,
+        );
+        principal.operator_project_id = project_id;
+        principal
     }
 
     pub fn local(projects: Vec<Uuid>, default_project_id: Option<Uuid>) -> Self {
@@ -108,23 +131,54 @@ impl ApiPrincipal {
     }
 
     pub fn allows_project(&self, project_id: Uuid) -> bool {
-        self.projects.contains(&project_id)
+        matches!(self.kind, PrincipalKind::Local) || self.projects.contains(&project_id)
+    }
+
+    pub fn identity_key(&self) -> String {
+        match &self.kind {
+            PrincipalKind::Session { credential_id }
+            | PrincipalKind::Token { credential_id }
+            | PrincipalKind::Worker { credential_id, .. } => {
+                format!("credential:{credential_id}")
+            }
+            PrincipalKind::Operator => "operator".to_owned(),
+            PrincipalKind::Local => "local".to_owned(),
+        }
+    }
+
+    pub fn operator_project_id(&self) -> Option<Uuid> {
+        self.operator_project_id
+    }
+
+    pub fn credential_id(&self) -> Option<Uuid> {
+        match &self.kind {
+            PrincipalKind::Session { credential_id }
+            | PrincipalKind::Token { credential_id }
+            | PrincipalKind::Worker { credential_id, .. } => Some(*credential_id),
+            PrincipalKind::Local | PrincipalKind::Operator => None,
+        }
     }
 
     pub fn require_user(&self) -> Result<(), ApiError> {
         match self.kind {
-            PrincipalKind::Local | PrincipalKind::Session { .. } | PrincipalKind::Token { .. } => {
-                Ok(())
-            }
+            PrincipalKind::Local
+            | PrincipalKind::Operator
+            | PrincipalKind::Session { .. }
+            | PrincipalKind::Token { .. } => Ok(()),
             PrincipalKind::Worker { .. } => Err(ApiError::forbidden()),
         }
     }
 
+    pub fn run_tools(&self) -> bool {
+        self.run_tools
+    }
+
     pub fn require_sandbox_inventory(&self) -> Result<(), ApiError> {
         match self.kind {
-            PrincipalKind::Local | PrincipalKind::Session { .. } | PrincipalKind::Token { .. } => {
-                Ok(())
-            }
+            PrincipalKind::Local
+            | PrincipalKind::Operator
+            | PrincipalKind::Session { .. }
+            | PrincipalKind::Token { .. } => Ok(()),
             PrincipalKind::Worker { .. } if self.sandbox_inventory => Ok(()),
             PrincipalKind::Worker { .. } => Err(ApiError::forbidden()),
         }
@@ -142,20 +196,7 @@ impl ApiPrincipal {
         let PrincipalKind::Worker { run_id, .. } = self.kind else {
             return Ok(());
         };
-        if path_ends_with(path, &["approve", "deny", "pause", "unpause", "timeline"]) {
-            return Err(ApiError::forbidden());
-        }
-        if let Some(valid) = sandbox_inventory_path(path) {
-            return if valid && method == Method::GET && self.sandbox_inventory {
-                Ok(())
-            } else {
-                Err(ApiError::forbidden())
-            };
-        }
-        if run_sandbox_operation(path) {
-            return Err(ApiError::forbidden());
-        }
-        if run_id_in_path(path) == Some(run_id) {
+        if worker_operation_allowed(self.run_tools, self.sandbox_inventory, method, path, run_id) {
             return Ok(());
         }
         Err(ApiError::forbidden())
@@ -167,7 +208,8 @@ impl ApiPrincipal {
         )
         .fetch_all(pool)
         .await
-        .map_err(|_| {
+        .map_err(|error| {
+            tracing::error!(%error, "local project lookup failed");
             ApiError::new(
                 axum::http::StatusCode::INTERNAL_SERVER_ERROR,
                 "Project lookup failed",
@@ -184,7 +226,7 @@ impl ApiPrincipal {
         Self::resolve_input(pool, ResolveInput::extract(request), now)
     }
 
-    async fn resolve_input(
+    pub(crate) async fn resolve_input(
         pool: &PgPool,
         input: ResolveInput,
         now: Timestamp,
@@ -200,7 +242,7 @@ impl ApiPrincipal {
             return credentials.authenticate_session(&token, now).await;
         }
         if input.local {
-            return Self::local_for_request(pool).await;
+            return Ok(Self::local(Vec::new(), None));
         }
         Err(ApiError::unauthorized())
     }
@@ -222,6 +264,7 @@ pub struct NewCredential<'a> {
     pub default_project_id: Option<Uuid>,
     pub run_id: Option<Uuid>,
     pub sandbox_inventory: bool,
+    pub run_tools: bool,
     pub expires_at: Timestamp,
     pub created_at: Timestamp,
 }
@@ -262,6 +305,7 @@ pub struct CredentialRecord {
     pub default_project_id: Option<Uuid>,
     pub run_id: Option<Uuid>,
     pub sandbox_inventory: bool,
+    pub run_tools: bool,
     pub expires_at: Timestamp,
     pub revoked_at: Option<Timestamp>,
     pub created_at: Timestamp,
@@ -277,6 +321,7 @@ struct PgCredentialRecord {
     default_project_id: Option<Uuid>,
     run_id: Option<Uuid>,
     sandbox_inventory: bool,
+    run_tools: bool,
     expires_at: PgTimestamp,
     revoked_at: Option<PgTimestamp>,
     created_at: PgTimestamp,
@@ -293,6 +338,7 @@ impl From<PgCredentialRecord> for CredentialRecord {
             default_project_id: record.default_project_id,
             run_id: record.run_id,
             sandbox_inventory: record.sandbox_inventory,
+            run_tools: record.run_tools,
             expires_at: record.expires_at.0,
             revoked_at: record.revoked_at.map(|timestamp| timestamp.0),
             created_at: record.created_at.0,
@@ -300,10 +346,32 @@ impl From<PgCredentialRecord> for CredentialRecord {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct IssuedCredential {
+    pub id: Uuid,
+    pub token: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct IssueCredential<'a> {
+    pub kind: CredentialKind,
+    pub org_id: &'a str,
+    pub user_id: &'a str,
+    pub project_ids: &'a [Uuid],
+    pub default_project_id: Option<Uuid>,
+    pub run_id: Option<Uuid>,
+    pub sandbox_inventory: bool,
+    pub run_tools: bool,
+    pub expires_at: Timestamp,
+    pub now: Timestamp,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum CredentialError {
     #[error("credential store failed")]
     Store(#[from] sqlx::Error),
+    #[error("credential generation failed")]
+    Generation,
     #[error("invalid credential")]
     Invalid,
     #[error("credential expired")]
@@ -317,6 +385,30 @@ impl CredentialStore {
         Self { pool }
     }
 
+    pub async fn issue(
+        &self,
+        request: IssueCredential<'_>,
+    ) -> Result<IssuedCredential, CredentialError> {
+        let id = Uuid::new_v4();
+        let token = generate_token().map_err(|_| CredentialError::Generation)?;
+        self.insert(NewCredential {
+            id,
+            token: &token,
+            kind: request.kind,
+            org_id: request.org_id,
+            user_id: request.user_id,
+            project_ids: request.project_ids,
+            default_project_id: request.default_project_id,
+            run_id: request.run_id,
+            sandbox_inventory: request.sandbox_inventory,
+            run_tools: request.run_tools,
+            expires_at: request.expires_at,
+            created_at: request.now,
+        })
+        .await?;
+        Ok(IssuedCredential { id, token })
+    }
+
     pub async fn insert(&self, credential: NewCredential<'_>) -> Result<(), CredentialError> {
         if credential.project_ids.is_empty()
             || credential
@@ -324,14 +416,15 @@ impl CredentialStore {
                 .is_some_and(|id| !credential.project_ids.contains(&id))
             || credential.kind == CredentialKind::Worker && credential.run_id.is_none()
             || credential.kind != CredentialKind::Worker && credential.run_id.is_some()
-            || credential.kind != CredentialKind::Worker && credential.sandbox_inventory
+            || credential.kind != CredentialKind::Worker
+                && (credential.sandbox_inventory || credential.run_tools)
         {
             return Err(CredentialError::Invalid);
         }
         sqlx::query(
             "INSERT INTO scarlett_api_credentials \
-             (id, token_hash, kind, org_id, user_id, project_ids, default_project_id, run_id, sandbox_inventory, expires_at, created_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+             (id, token_hash, kind, org_id, user_id, project_ids, default_project_id, run_id, sandbox_inventory, run_tools, expires_at, created_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
         )
         .bind(credential.id)
         .bind(hash_token(credential.token).as_slice())
@@ -342,6 +435,7 @@ impl CredentialStore {
         .bind(credential.default_project_id)
         .bind(credential.run_id)
         .bind(credential.sandbox_inventory)
+        .bind(credential.run_tools)
         .bind(PgTimestamp(credential.expires_at))
         .bind(PgTimestamp(credential.created_at))
         .execute(&self.pool)
@@ -367,13 +461,38 @@ impl CredentialStore {
         self.principal(record, now, true)
     }
 
+    pub async fn reauthorize(
+        &self,
+        credential_id: Uuid,
+        now: Timestamp,
+    ) -> Result<ApiPrincipal, ApiError> {
+        let record = sqlx::query_as::<_, PgCredentialRecord>(
+            "SELECT id, kind, org_id, user_id, project_ids, default_project_id, run_id, sandbox_inventory, run_tools, expires_at, revoked_at, created_at \
+             FROM scarlett_api_credentials WHERE id = $1",
+        )
+        .bind(credential_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|_| {
+            ApiError::new(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "Credential lookup failed",
+            )
+        })?
+        .map(CredentialRecord::from)
+        .ok_or_else(|| ApiError::unauthorized_with_code("access_token_invalid"))?;
+        let kind = CredentialKind::from_str(&record.kind)
+            .ok_or_else(|| ApiError::unauthorized_with_code("access_token_invalid"))?;
+        self.principal_for(record, kind, now)
+    }
+
     pub async fn list_sessions(
         &self,
         org_id: &str,
         user_id: &str,
     ) -> Result<Vec<CredentialRecord>, CredentialError> {
         let rows = sqlx::query_as::<_, PgCredentialRecord>(
-            "SELECT id, kind, org_id, user_id, project_ids, default_project_id, run_id, sandbox_inventory, expires_at, revoked_at, created_at \
+            "SELECT id, kind, org_id, user_id, project_ids, default_project_id, run_id, sandbox_inventory, run_tools, expires_at, revoked_at, created_at \
              FROM scarlett_api_credentials WHERE org_id = $1 AND user_id = $2 AND kind = 'session' \
              ORDER BY created_at DESC, id",
         )
@@ -382,6 +501,24 @@ impl CredentialStore {
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().map(CredentialRecord::from).collect())
+    }
+
+    pub async fn credential_active(
+        &self,
+        credential_id: Uuid,
+        now: Timestamp,
+    ) -> Result<bool, CredentialError> {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (\
+             SELECT 1 FROM scarlett_api_credentials \
+             WHERE id = $1 AND revoked_at IS NULL \
+             AND expires_at > $2::timestamptz)",
+        )
+        .bind(credential_id)
+        .bind(PgTimestamp(now))
+        .fetch_one(&self.pool)
+        .await
+        .map_err(CredentialError::Store)
     }
 
     pub async fn revoke_session(
@@ -404,9 +541,27 @@ impl CredentialStore {
         Ok(result.rows_affected() == 1)
     }
 
+    pub async fn revoke(
+        &self,
+        credential_id: Uuid,
+        org_id: &str,
+        now: Timestamp,
+    ) -> Result<bool, CredentialError> {
+        let result = sqlx::query(
+            "UPDATE scarlett_api_credentials SET revoked_at = $3 \
+             WHERE id = $1 AND org_id = $2 AND revoked_at IS NULL",
+        )
+        .bind(credential_id)
+        .bind(org_id)
+        .bind(PgTimestamp(now))
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() == 1)
+    }
+
     async fn lookup(&self, token: &str) -> Result<CredentialRecord, ApiError> {
         sqlx::query_as::<_, PgCredentialRecord>(
-            "SELECT id, kind, org_id, user_id, project_ids, default_project_id, run_id, sandbox_inventory, expires_at, revoked_at, created_at \
+            "SELECT id, kind, org_id, user_id, project_ids, default_project_id, run_id, sandbox_inventory, run_tools, expires_at, revoked_at, created_at \
              FROM scarlett_api_credentials WHERE token_hash = $1",
         )
         .bind(hash_token(token).as_slice())
@@ -423,18 +578,27 @@ impl CredentialStore {
         now: Timestamp,
         session_only: bool,
     ) -> Result<ApiPrincipal, ApiError> {
-        if record.revoked_at.is_some() {
-            return Err(ApiError::unauthorized_with_code("access_token_invalid"));
-        }
-        if record.expires_at <= now {
-            return Err(ApiError::unauthorized_with_code("access_token_expired"));
-        }
         let kind = CredentialKind::from_str(&record.kind)
             .ok_or_else(|| ApiError::unauthorized_with_code("access_token_invalid"))?;
         if (session_only && kind != CredentialKind::Session)
             || (!session_only && kind == CredentialKind::Session)
         {
             return Err(ApiError::unauthorized_with_code("access_token_invalid"));
+        }
+        self.principal_for(record, kind, now)
+    }
+
+    fn principal_for(
+        &self,
+        record: CredentialRecord,
+        kind: CredentialKind,
+        now: Timestamp,
+    ) -> Result<ApiPrincipal, ApiError> {
+        if record.revoked_at.is_some() {
+            return Err(ApiError::unauthorized_with_code("access_token_invalid"));
+        }
+        if record.expires_at <= now {
+            return Err(ApiError::unauthorized_with_code("access_token_expired"));
         }
         let principal_kind = match kind {
             CredentialKind::Session => PrincipalKind::Session {
@@ -458,6 +622,7 @@ impl CredentialStore {
             principal_kind,
         );
         principal.sandbox_inventory = record.sandbox_inventory;
+        principal.run_tools = record.run_tools;
         Ok(principal)
     }
 }
@@ -528,86 +693,70 @@ pub fn generate_token() -> Result<String, ApiError> {
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
-fn run_sandbox_operation(path: &str) -> bool {
-    if !path.starts_with("/api/v1/runs/") {
+fn worker_operation_allowed(
+    run_tools: bool,
+    sandbox_inventory: bool,
+    method: &Method,
+    path: &str,
+    run_id: Uuid,
+) -> bool {
+    let Some(segments) = worker_path_segments(path) else {
         return false;
-    }
-    let segments = path
-        .split('/')
-        .map(|segment| crate::factory_spa::percent_decode(segment))
-        .collect::<Option<Vec<_>>>();
-    let Some(segments) = segments else {
-        return path.starts_with("/api/v1/runs/");
     };
-    let segments = segments
-        .iter()
-        .map(std::borrow::Cow::as_ref)
-        .collect::<Vec<_>>();
-    if segments.len() < 5 || segments[..4] != ["", "api", "v1", "runs"] {
+    let segments = segments.iter().map(String::as_str).collect::<Vec<_>>();
+    if sandbox_inventory && method == Method::GET {
+        match segments.as_slice() {
+            ["api", "v1", "sandboxes"] | ["api", "v1", "sandboxes", _] => return true,
+            _ => {}
+        }
+    }
+    if run_tools && method == Method::POST {
+        match segments.as_slice() {
+            ["api", "v1", "runs"] => return true,
+            ["api", "v1", "runs", id, "start"] => {
+                return parse_run_id(id).is_some();
+            }
+            _ => {}
+        }
+    }
+    let (id, rest) = match segments.as_slice() {
+        ["api", "logs", id] if method == Method::GET => (*id, &[][..]),
+        ["api", "v1", "runs", id, rest @ ..] => (*id, rest),
+        _ => return false,
+    };
+    if parse_run_id(id) != Some(run_id) {
         return false;
     }
-    let operation = segments.get(5..).map(<[_]>::as_ref);
-    let sandbox = matches!(
-        operation,
-        Some(["preview"] | ["ssh"] | ["sandbox"])
-            | Some(["sandbox", "services" | "files" | "file" | "vnc"])
-    );
-    sandbox
+    let read = method == Method::GET;
+    let write = method == Method::POST;
+    match rest {
+        [] => read,
+        ["petri", "open" | "release" | "blobs"] => write,
+        ["petri", "platform-records"] | ["petri", "logs", _, "records"] => read || write,
+        ["petri", "blobs", _] => read,
+        ["blobs"] => write,
+        ["blobs", _] => read,
+        ["artifacts", "content", _] => method == Method::PUT,
+        ["artifacts"] | ["artifacts", "download"] => read,
+        ["stages", _, "artifacts"] | ["stages", _, "artifacts", "download"] => read,
+        _ => false,
+    }
 }
 
-fn sandbox_inventory_path(path: &str) -> Option<bool> {
-    let mut segments = path.split('/');
-    if segments.next() != Some("")
-        || segments.next() != Some("api")
-        || segments.next() != Some("v1")
-        || segments.next() != Some("sandboxes")
-    {
+fn worker_path_segments(path: &str) -> Option<Vec<String>> {
+    if path.len() < 2 || !path.starts_with('/') || path.ends_with('/') {
         return None;
     }
-    Some(match (segments.next(), segments.next()) {
-        (None, None) => true,
-        (Some(id), None) => {
-            !id.is_empty()
-                && crate::factory_spa::percent_decode(id)
-                    .is_some_and(|id| !id.is_empty() && !id.contains('/'))
-        }
-        _ => false,
-    })
-}
-
-fn path_ends_with(path: &str, suffixes: &[&str]) -> bool {
-    let Some(last) = path.split('/').next_back() else {
-        return false;
-    };
-    let last = crate::factory_spa::percent_decode(last).unwrap_or(std::borrow::Cow::Borrowed(last));
-    suffixes.contains(&last.as_ref())
-}
-
-fn run_id_in_path(path: &str) -> Option<Uuid> {
-    let mut segments = path.split('/').peekable();
-    let mut found = None;
-    while let Some(segment) = segments.next() {
-        let segment = crate::factory_spa::percent_decode(segment)
-            .unwrap_or(std::borrow::Cow::Borrowed(segment));
-        let run_id = if matches!(segment.as_ref(), "runs" | "run") {
-            let value = segments.next()?;
-            let value = crate::factory_spa::percent_decode(value)
-                .unwrap_or(std::borrow::Cow::Borrowed(value));
-            parse_run_id(&value)
-        } else if segment == "logs" && found.is_none() && path.starts_with("/api/logs/") {
-            let value = segments.next()?;
-            let value = crate::factory_spa::percent_decode(value)
-                .unwrap_or(std::borrow::Cow::Borrowed(value));
-            parse_run_id(&value)
-        } else {
-            continue;
-        }?;
-        if found.is_some_and(|existing| existing != run_id) {
-            return None;
-        }
-        found = Some(run_id);
-    }
-    found
+    path[1..]
+        .split('/')
+        .map(|segment| {
+            let decoded = crate::factory_spa::percent_decode(segment)?;
+            if decoded.is_empty() || decoded.contains('/') {
+                return None;
+            }
+            Some(decoded.into_owned())
+        })
+        .collect()
 }
 
 fn parse_run_id(value: &str) -> Option<Uuid> {
@@ -671,337 +820,5 @@ fn session_token(request: &Request) -> Option<&str> {
 }
 
 #[cfg(test)]
-mod tests {
-    use axum::body::Body;
-
-    use super::*;
-
-    fn request(headers: &[(&str, &str)], host: &str, origin: Option<&str>) -> Request {
-        let mut builder = Request::builder().uri("/api/v1/user").header("host", host);
-        if let Some(origin) = origin {
-            builder = builder.header("origin", origin);
-        }
-        for (name, value) in headers {
-            builder = builder.header(*name, *value);
-        }
-        builder
-            .body(Body::empty())
-            .unwrap_or_else(|error| panic!("request: {error}"))
-    }
-
-    #[test]
-    fn bearer_and_session_tokens_are_parsed_without_retaining_them() {
-        let authorization = format!("Bearer {}", "test-token");
-        let bearer = request(&[("authorization", &authorization)], "localhost", None);
-        assert_eq!(bearer_token(&bearer), Some("test-token"));
-        let session = request(
-            &[("cookie", "other=x; scarlett_session=session-token")],
-            "localhost",
-            None,
-        );
-        assert_eq!(session_token(&session), Some("session-token"));
-        assert_eq!(hash_token("test-token").len(), 32);
-        assert!(tokens_equal("test-token", "test-token"));
-        assert!(!tokens_equal("test-token", "other-token"));
-    }
-
-    #[test]
-    fn malformed_or_wrong_kind_credentials_are_not_local_fallbacks() {
-        for authorization in ["Basic abc", "Bearer", "Bearer ", "bearer token"] {
-            let request = request(
-                &[("authorization", authorization)],
-                "localhost:4111",
-                Some("http://localhost:4111"),
-            );
-            assert!(bearer_token(&request).is_none(), "{authorization}");
-            assert!(ResolveInput::extract(&request).malformed_credential);
-        }
-        let unrelated_cookie = request(
-            &[("cookie", "theme=dark")],
-            "localhost:4111",
-            Some("http://localhost:4111"),
-        );
-        assert!(!has_explicit_credential(&unrelated_cookie));
-        assert!(!ResolveInput::extract(&unrelated_cookie).malformed_credential);
-        let empty_session = request(
-            &[("cookie", "scarlett_session=")],
-            "localhost:4111",
-            Some("http://localhost:4111"),
-        );
-        assert!(ResolveInput::extract(&empty_session).malformed_credential);
-        let mut remote = request(&[], "localhost:4111", Some("http://localhost:4111"));
-        remote
-            .extensions_mut()
-            .insert(crate::connection_metadata::ConnectionMetadata::new(
-                std::net::SocketAddr::new(std::net::IpAddr::from([192, 0, 2, 1]), 12345),
-                std::net::SocketAddr::new(std::net::IpAddr::from([127, 0, 0, 1]), 4111),
-            ));
-        assert!(!ResolveInput::extract(&remote).local);
-    }
-
-    #[test]
-    fn worker_token_is_refused_for_another_run() {
-        let run_a = Uuid::new_v4();
-        let principal = ApiPrincipal::new(
-            "org",
-            "worker",
-            vec![Uuid::new_v4()],
-            None,
-            PrincipalKind::Worker {
-                credential_id: Uuid::nil(),
-                run_id: run_a,
-            },
-        );
-        assert!(principal.require_worker_run(run_a).is_ok());
-        assert_eq!(
-            principal
-                .require_worker_run(Uuid::new_v4())
-                .unwrap_err()
-                .status(),
-            axum::http::StatusCode::FORBIDDEN
-        );
-    }
-
-    #[test]
-    fn worker_dispatch_requires_one_matching_run_and_decodes_route_segments() {
-        let run_a = Uuid::new_v4();
-        let run_b = Uuid::new_v4();
-        let principal = ApiPrincipal::new(
-            "org",
-            "worker",
-            vec![Uuid::new_v4()],
-            None,
-            PrincipalKind::Worker {
-                credential_id: Uuid::nil(),
-                run_id: run_a,
-            },
-        );
-        assert!(
-            principal
-                .confine_worker_dispatch(&Method::GET, &format!("/api/v1/runs/{run_a}"))
-                .is_ok()
-        );
-        assert!(
-            principal
-                .confine_worker_dispatch(&Method::GET, &format!("/api/logs/{run_a}"))
-                .is_ok()
-        );
-        assert_eq!(
-            principal
-                .confine_worker_dispatch(&Method::GET, &format!("/api/v1/runs/{run_b}"))
-                .unwrap_err()
-                .status(),
-            axum::http::StatusCode::FORBIDDEN
-        );
-        for path in [
-            "/api/v1/runs".to_owned(),
-            format!("/api/v1/runs/not-a-run"),
-            format!("/api/v1/runs/{run_a}/runs/{run_b}"),
-        ] {
-            assert_eq!(
-                principal
-                    .confine_worker_dispatch(&Method::GET, &path)
-                    .unwrap_err()
-                    .status(),
-                axum::http::StatusCode::FORBIDDEN
-            );
-        }
-        for operation in ["approve", "deny", "pause", "unpause", "timeline"] {
-            let encoded = format!("%{:02X}{}", operation.as_bytes()[0], &operation[1..]);
-            for suffix in [operation.to_owned(), encoded] {
-                assert_eq!(
-                    principal
-                        .confine_worker_dispatch(
-                            &Method::GET,
-                            &format!("/api/v1/runs/{run_a}/{suffix}")
-                        )
-                        .unwrap_err()
-                        .status(),
-                    axum::http::StatusCode::FORBIDDEN
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn sandbox_inventory_requires_stored_capability_and_exact_get_paths() {
-        let run_id = Uuid::new_v4();
-        let mut principal = ApiPrincipal::new(
-            "org",
-            "worker",
-            vec![Uuid::new_v4()],
-            None,
-            PrincipalKind::Worker {
-                credential_id: Uuid::nil(),
-                run_id,
-            },
-        );
-        assert_eq!(
-            principal.require_sandbox_inventory().unwrap_err().status(),
-            axum::http::StatusCode::FORBIDDEN
-        );
-        assert_eq!(
-            principal
-                .confine_worker_dispatch(&Method::GET, "/api/v1/sandboxes")
-                .unwrap_err()
-                .status(),
-            axum::http::StatusCode::FORBIDDEN
-        );
-        principal.sandbox_inventory = true;
-        assert!(principal.require_sandbox_inventory().is_ok());
-        for path in ["/api/v1/sandboxes", "/api/v1/sandboxes/provider-native-id"] {
-            assert!(
-                principal
-                    .confine_worker_dispatch(&Method::GET, path)
-                    .is_ok(),
-                "{path}"
-            );
-            for method in [Method::HEAD, Method::POST, Method::PUT, Method::DELETE] {
-                assert_eq!(
-                    principal
-                        .confine_worker_dispatch(&method, path)
-                        .unwrap_err()
-                        .status(),
-                    axum::http::StatusCode::FORBIDDEN,
-                    "{method} {path}"
-                );
-            }
-        }
-        for path in [
-            "/api/v1/sandboxes/",
-            "/api/v1/sandboxes/id/extra",
-            "/api/v1/sandboxes/%2F",
-            "/api/v1/sandboxes/%ZZ",
-            &format!("/api/v1/sandboxes/id/runs/{run_id}"),
-        ] {
-            assert_eq!(
-                principal
-                    .confine_worker_dispatch(&Method::GET, path)
-                    .unwrap_err()
-                    .status(),
-                axum::http::StatusCode::FORBIDDEN,
-                "{path}"
-            );
-        }
-        assert_eq!(
-            principal.require_user().unwrap_err().status(),
-            axum::http::StatusCode::FORBIDDEN
-        );
-        for kind in [
-            PrincipalKind::Local,
-            PrincipalKind::Session {
-                credential_id: Uuid::nil(),
-            },
-            PrincipalKind::Token {
-                credential_id: Uuid::nil(),
-            },
-        ] {
-            let user = ApiPrincipal::new("org", "user", vec![Uuid::new_v4()], None, kind);
-            assert!(user.require_user().is_ok());
-            assert!(user.require_sandbox_inventory().is_ok());
-        }
-    }
-
-    #[test]
-    fn workers_are_refused_every_run_scoped_sandbox_operation() {
-        let run_id = Uuid::new_v4();
-        let mut principal = ApiPrincipal::new(
-            "org",
-            "worker",
-            vec![Uuid::new_v4()],
-            None,
-            PrincipalKind::Worker {
-                credential_id: Uuid::nil(),
-                run_id,
-            },
-        );
-        principal.sandbox_inventory = true;
-        for suffix in [
-            "preview",
-            "ssh",
-            "sandbox",
-            "sandbox/services",
-            "sandbox/files",
-            "sandbox/file",
-            "sandbox/vnc",
-        ] {
-            for method in [Method::GET, Method::POST, Method::PUT] {
-                let path = format!("/api/v1/runs/{run_id}/{suffix}");
-                assert_eq!(
-                    principal
-                        .confine_worker_dispatch(&method, &path)
-                        .unwrap_err()
-                        .status(),
-                    axum::http::StatusCode::FORBIDDEN,
-                    "{method} {path}"
-                );
-            }
-        }
-        let encoded = format!("/api/v1/runs/{run_id}/sandbox/%66iles");
-        assert_eq!(
-            principal
-                .confine_worker_dispatch(&Method::GET, &encoded)
-                .unwrap_err()
-                .status(),
-            axum::http::StatusCode::FORBIDDEN
-        );
-        for path in [
-            format!("/api/v1/runs/{run_id}"),
-            format!("/api/v1/runs/{run_id}/logs"),
-            format!("/api/v1/runs/{run_id}/sandboxish"),
-            format!("/api/v1/runs/{run_id}/sandbox/files/extra"),
-        ] {
-            assert!(
-                principal
-                    .confine_worker_dispatch(&Method::GET, &path)
-                    .is_ok(),
-                "{path}"
-            );
-        }
-    }
-
-    #[test]
-    fn crockford_run_ids_round_trip_through_worker_confinement() {
-        let run_id = Uuid::from_u128(0x0123_4567_89ab_cdef_0123_4567_89ab_cdef);
-        let mut encoded = String::new();
-        let mut value = run_id.as_u128();
-        for _ in 0..26 {
-            const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-            encoded.push(ALPHABET[(value & 31) as usize] as char);
-            value >>= 5;
-        }
-        assert_eq!(value, 0);
-        let encoded = encoded.chars().rev().collect::<String>();
-        let principal = ApiPrincipal::new(
-            "org",
-            "worker",
-            vec![Uuid::new_v4()],
-            None,
-            PrincipalKind::Worker {
-                credential_id: Uuid::nil(),
-                run_id,
-            },
-        );
-        assert!(
-            principal
-                .confine_worker_dispatch(&Method::GET, &format!("/api/v1/runs/{encoded}"))
-                .is_ok()
-        );
-        assert!(
-            principal
-                .confine_worker_dispatch(
-                    &Method::GET,
-                    &format!("/api/v1/runs/{}", encoded.to_lowercase())
-                )
-                .is_ok()
-        );
-    }
-
-    #[test]
-    fn generated_tokens_have_256_bits_of_randomness() {
-        let first = generate_token().unwrap_or_else(|error| panic!("token: {error}"));
-        let second = generate_token().unwrap_or_else(|error| panic!("token: {error}"));
-        assert_eq!(first.len(), 43);
-        assert_ne!(first, second);
-    }
-}
+#[path = "principal/tests.rs"]
+mod tests;

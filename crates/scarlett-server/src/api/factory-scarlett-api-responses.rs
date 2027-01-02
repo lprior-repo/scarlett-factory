@@ -38,8 +38,15 @@ const PREFIX: &str = "/api/v1/responses";
 const ITEM_PREFIX: &str = "/api/v1/responses/";
 
 pub(super) async fn dispatch(request: Request, path: &str) -> Response {
+    let project_id = match super::factory_scarlett_api_conversations::resolve_project(
+        request.headers(),
+        request.extensions(),
+    ) {
+        Ok(project_id) => project_id,
+        Err(response) => return response,
+    };
     if path == PREFIX && request.method() == Method::POST {
-        return create(request).await;
+        return create(request, project_id).await;
     }
     let headers = request.headers();
     let Some(id) = path
@@ -61,9 +68,9 @@ pub(super) async fn dispatch(request: Request, path: &str) -> Response {
     };
     let caller = compose::scope(request.extensions());
     let result = if request.method() == Method::GET {
-        storage::get(&storage.pool, &id, caller).await
+        storage::get(&storage.pool, &id, caller, project_id).await
     } else {
-        storage::delete(&storage.pool, &id, caller).await
+        storage::delete(&storage.pool, &id, caller, project_id).await
     };
     match result {
         Ok(Some(body)) => native_json(StatusCode::OK, body, headers),
@@ -72,8 +79,9 @@ pub(super) async fn dispatch(request: Request, path: &str) -> Response {
     }
 }
 
-async fn create(request: Request) -> Response {
+async fn create(request: Request, project_id: Uuid) -> Response {
     let (parts, body) = request.into_parts();
+    let project_scope = parts.extensions.get::<super::parity::ProjectScope>().cloned();
     let headers = &parts.headers;
     let bytes = match axum::body::to_bytes(body, BODY_LIMIT).await {
         Ok(bytes) => bytes,
@@ -109,8 +117,10 @@ async fn create(request: Request) -> Response {
         selections,
         input,
         caller,
+        project_id,
         headers,
         parts.uri.query(),
+        project_scope.as_ref(),
     )
     .await;
     match result {
@@ -126,12 +136,14 @@ async fn execute(
     selections: Option<&Selections>,
     mut input: Create<'_>,
     caller: &str,
+    project_id: Uuid,
     headers: &HeaderMap,
     query: Option<&str>,
+    scope: Option<&super::parity::ProjectScope>,
 ) -> Result<Record, Response> {
     let pool = &project.pool;
     let (ancestors, history) = if let Some(id) = input.previous_response_id {
-        storage::history(pool, id, caller, &input)
+        storage::history(pool, id, caller, project_id, &input)
             .await
             .map_err(|source| storage_error(headers, &source))?
             .ok_or_else(|| not_found(headers, id))?
@@ -150,8 +162,48 @@ async fn execute(
     storage::check_agent(pool, agent_id, &agent.version, caller)
         .await
         .map_err(|source| storage_error(headers, &source))?;
-    let created_at = chrono::Utc::now().timestamp();
+    if input.previous_response_id.is_some() && !plain_memory(&agent.config["memory"]) {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            headers,
+            "previous_response_id requires the target agent to have memory storage configured",
+        ));
+    }
+    if input.store && !plain_memory(&agent.config["memory"]) {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            headers,
+            "Stored responses require the target agent to have memory storage configured",
+        ));
+    }
+    if input.conversation_id.is_some() && !plain_memory(&agent.config["memory"]) {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            headers,
+            "conversation_id requires the target agent to have memory storage configured",
+        ));
+    }
+    if let Some(conversation_id) = input.conversation_id {
+        match storage::conversation(pool, conversation_id, caller, project_id).await {
+            Ok(Some(_)) => {}
+            Ok(None) | Err(storage::Error::NotFound) => {
+                return Err(not_found(headers, conversation_id));
+            }
+            Err(source) => return Err(storage_error(headers, &source)),
+        }
+    }
+    let created_at = jiff::Timestamp::now().as_second();
     let execution = input.execution(history);
+    let funding = agent.model.split_once('/').and_then(|(provider, model_id)| {
+        super::factory_scarlett_api_agent_generate::call_funding::for_provider(
+            &project.pool,
+            scope,
+            provider,
+            model_id,
+            agent_id,
+            &format!("response:{}", Uuid::new_v4()),
+        )
+    });
     let result = execute_response_text(
         project,
         caller,
@@ -161,6 +213,7 @@ async fn execute(
         agent.tool_policy,
         input.text_format.as_ref(),
         headers,
+        funding,
     )
     .await?;
     let record = Record::new(
@@ -180,6 +233,7 @@ async fn execute(
             agent_id,
             &agent.version,
             caller,
+            project_id,
             &ancestors,
             &record,
         )
@@ -215,9 +269,20 @@ pub(super) async fn text_turn(
     model: &str,
     messages: &[Value],
     headers: &HeaderMap,
+    scope: Option<&super::parity::ProjectScope>,
 ) -> Result<Value, Response> {
     let agent =
         agent::registered(&project.pool, None, None, agent_id, Some(model), headers).await?;
+    let funding = agent.model.split_once('/').and_then(|(provider, model_id)| {
+        super::factory_scarlett_api_agent_generate::call_funding::for_provider(
+            &project.pool,
+            scope,
+            provider,
+            model_id,
+            agent_id,
+            &format!("text-turn:{}", Uuid::new_v4()),
+        )
+    });
     let result = execute_response_text(
         project,
         compose::LOCAL_SCOPE,
@@ -227,6 +292,7 @@ pub(super) async fn text_turn(
         agent.tool_policy,
         None,
         headers,
+        funding,
     )
     .await?;
     record::answer(&result, &agent.model).ok_or_else(|| invalid_answer(headers))
@@ -250,7 +316,11 @@ fn text_content(text: &str) -> Value {
 
 fn storage_error(headers: &HeaderMap, source: &storage::Error) -> Response {
     match source {
+        // Create/save ownership failures stay 403 (contract section 0 ownership check and
+        // "Resolved open items: Create on foreign resource"). Only lookups hide a foreign
+        // row, and they do so by returning Ok(None), never through this error.
         storage::Error::Denied => error(StatusCode::FORBIDDEN, headers, source.to_string()),
+        storage::Error::NotFound => branch_not_found(headers),
         storage::Error::Mismatch(field) => {
             body_issue(headers, field, "Does not match the previous response")
         }
@@ -281,11 +351,15 @@ fn storage_error(headers: &HeaderMap, source: &storage::Error) -> Response {
     }
 }
 
-fn not_found(headers: &HeaderMap, id: &str) -> Response {
-    error(
+fn not_found(headers: &HeaderMap, _id: &str) -> Response {
+    branch_not_found(headers)
+}
+
+fn branch_not_found(headers: &HeaderMap) -> Response {
+    native_json(
         StatusCode::NOT_FOUND,
+        json!({"error":{"code":"BRANCH_NOT_FOUND","message":"Thread branch was not found or is not accessible."}}),
         headers,
-        format!("Stored response {id} was not found"),
     )
 }
 
