@@ -1379,6 +1379,93 @@ async fn check_prompt_rejections(fixture: &Fixture) -> TestResult {
     Ok(())
 }
 
+#[tokio::test]
+async fn prompt_composition_and_validation_are_project_scoped() -> TestResult {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let pool = sqlx::PgPool::connect(&db.url()).await?;
+    crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    crate::units::factory_scarlett_api_stored_resources::ensure_schema(&pool).await?;
+    let project = super::factory_scarlett_api_stored_resources::test_support::PROJECT;
+    let other = super::factory_scarlett_api_stored_resources::test_support::OTHER_PROJECT;
+    let block = "project-scoped-composition-block";
+    let version = "project-scoped-composition-version";
+    sqlx::query(
+        r#"INSERT INTO scarlett_prompt_blocks
+           (id,status,"activeVersionId",metadata,"organizationId","projectId","createdAt","updatedAt")
+           VALUES ($1,'published',$2,$3,'local',$4,now(),now())"#,
+    )
+    .bind(block)
+    .bind(version)
+    .bind(json!({super::factory_scarlett_api_responses::compose::SCOPE_KEY:"local"}))
+    .bind(project)
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO scarlett_prompt_block_versions
+           (id,"blockId","versionNumber",name,content,"createdAt","updatedAt")
+           VALUES ($1,$2,1,'Project block','Project {{city}}',now(),now())"#,
+    )
+    .bind(version)
+    .bind(block)
+    .execute(&pool)
+    .await?;
+    let blocks = json!([{"type":"prompt_block_ref","id":block}]);
+    super::factory_scarlett_api_responses::compose::check_references(
+        &pool,
+        blocks.as_array().ok_or("prompt references missing")?,
+        "local",
+        Some(project),
+    )
+    .await?;
+    let mut instructions = blocks;
+    super::factory_scarlett_api_responses::compose::resolve(
+        &pool,
+        &mut instructions,
+        super::factory_scarlett_api_responses::compose::Inputs {
+            scope: "local",
+            project: Some(project.to_owned()),
+            body: Some(&json!({"city":"Montréal"})),
+            query: None,
+        },
+    )
+    .await?;
+    assert_eq!(instructions, "Project Montréal");
+    let error = super::factory_scarlett_api_responses::compose::check_references(
+        &pool,
+        json!([{"type":"prompt_block_ref","id":block}])
+            .as_array()
+            .ok_or("prompt references missing")?,
+        "local",
+        Some(other),
+    )
+    .await
+    .expect_err("foreign project reference must be rejected");
+    assert!(matches!(
+        error,
+        super::factory_scarlett_api_responses::compose::Error::Missing(ids)
+            if ids == block
+    ));
+    let mut instructions = json!([{"type":"prompt_block_ref","id":block}]);
+    let error = super::factory_scarlett_api_responses::compose::resolve(
+        &pool,
+        &mut instructions,
+        super::factory_scarlett_api_responses::compose::Inputs {
+            scope: "local",
+            project: Some(other.to_owned()),
+            body: Some(&json!({"city":"Montréal"})),
+            query: None,
+        },
+    )
+    .await
+    .expect_err("foreign project composition must be rejected");
+    assert!(matches!(
+        error,
+        super::factory_scarlett_api_responses::compose::Error::Missing(ids)
+            if ids == block
+    ));
+    Ok(())
+}
+
 async fn check_access_race(fixture: &Fixture) -> TestResult {
     let before = fixture.counts().await?;
     let responses_before = response_count(fixture).await?;
