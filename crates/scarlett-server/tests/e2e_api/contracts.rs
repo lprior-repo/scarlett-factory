@@ -103,7 +103,10 @@ fn resources() -> Vec<Resource> {
             list_key: "agents",
             create: json!({"id":"c-agent","name":"Contract agent","description":"first","instructions":"Answer briefly.","model":{"provider":"scripted","name":"scripted"},"autoPublish":true}),
             id: "c-agent",
-            bad_creates: vec![json!({"id":"bad-agent"}), json!({"id":"bad-agent","name":"x","instructions":"i"})],
+            bad_creates: vec![
+                json!({"id":"bad-agent"}),
+                json!({"id":"bad-agent","name":"x","instructions":"i"}),
+            ],
             update: json!({"description":"second"}),
             updated: ("description", json!("second")),
             fields: agent,
@@ -116,7 +119,10 @@ fn resources() -> Vec<Resource> {
             list_key: "skills",
             create: json!({"id":"c-skill","name":"Contract skill","description":"first","instructions":"Do it."}),
             id: "c-skill",
-            bad_creates: vec![json!({"id":"bad-skill","name":"x"}), json!({"id":"bad-skill","name":"x","description":"d","instructions":5})],
+            bad_creates: vec![
+                json!({"id":"bad-skill","name":"x"}),
+                json!({"id":"bad-skill","name":"x","description":"d","instructions":5}),
+            ],
             update: json!({"description":"second"}),
             updated: ("description", json!("second")),
             fields: skill,
@@ -129,7 +135,10 @@ fn resources() -> Vec<Resource> {
             list_key: "workspaces",
             create: json!({"id":"c-space","name":"Contract workspace","description":"first"}),
             id: "c-space",
-            bad_creates: vec![json!({"id":"bad-space"}), json!({"id":"bad-space","name":7})],
+            bad_creates: vec![
+                json!({"id":"bad-space"}),
+                json!({"id":"bad-space","name":7}),
+            ],
             update: json!({"description":"second"}),
             updated: ("description", json!("second")),
             fields: workspace,
@@ -168,7 +177,10 @@ fn resources() -> Vec<Resource> {
 fn stat(call: &Call, want: u16, what: &str, failures: &mut Vec<String>) -> bool {
     let ok = call.status == want;
     if !ok {
-        failures.push(format!("{what}: expected {want}, got {} {}", call.status, call.text));
+        failures.push(format!(
+            "{what}: expected {want}, got {} {}",
+            call.status, call.text
+        ));
     }
     ok
 }
@@ -191,19 +203,34 @@ async fn create_read_update_delete_keeps_what_was_sent_and_matches_the_upstream_
                 ));
             }
         }
-        let created = stack.post(&owner, resource.collection, &resource.create).await?;
+        let created = stack
+            .post(&owner, resource.collection, &resource.create)
+            .await?;
         if !stat(&created, 200, &format!("{name} create"), &mut failures) {
             continue;
         }
-        check(&format!("{name} create response"), &created.json, &resource.fields, &mut failures);
+        check(
+            &format!("{name} create response"),
+            &created.json,
+            &resource.fields,
+            &mut failures,
+        );
         let id = created.json["id"].as_str().unwrap_or_default().to_owned();
         if !resource.id.is_empty() && id != resource.id {
-            failures.push(format!("{name}: id {id} is not the requested {}", resource.id));
+            failures.push(format!(
+                "{name}: id {id} is not the requested {}",
+                resource.id
+            ));
         }
         let item = format!("{}/{}", resource.collection, id);
         let read = stack.get(&owner, &item).await?;
         if stat(&read, 200, &format!("{name} read"), &mut failures) {
-            check(&format!("{name} read"), &read.json, &resource.fields, &mut failures);
+            check(
+                &format!("{name} read"),
+                &read.json,
+                &resource.fields,
+                &mut failures,
+            );
             if let Some(sent) = resource.create.as_object() {
                 for (key, value) in sent {
                     if key == "autoPublish" || key == "threadId" || key == "id" {
@@ -222,14 +249,23 @@ async fn create_read_update_delete_keeps_what_was_sent_and_matches_the_upstream_
         if stat(&listed, 200, &format!("{name} list"), &mut failures) {
             let rows = listed.json[resource.list_key].as_array();
             if rows.is_none_or(|rows| !rows.iter().any(|row| row["id"] == id)) {
-                failures.push(format!("{name}: list `{}` lacks {id}: {}", resource.list_key, listed.text));
+                failures.push(format!(
+                    "{name}: list `{}` lacks {id}: {}",
+                    resource.list_key, listed.text
+                ));
             }
-            let pagination = if resource.paginated { &listed.json } else { &listed.json["pagination"] };
+            let pagination = if resource.paginated {
+                &listed.json
+            } else {
+                &listed.json["pagination"]
+            };
             if !conforms(pagination, Shape::Pagination) {
                 failures.push(format!("{name}: list pagination wrong: {}", listed.text));
             }
         }
-        let changed = stack.call(&owner, "PATCH", &item, Some(&resource.update)).await?;
+        let changed = stack
+            .call(&owner, "PATCH", &item, Some(&resource.update))
+            .await?;
         if stat(&changed, 200, &format!("{name} update"), &mut failures) {
             let again = stack.get(&owner, &item).await?;
             if again.json[resource.updated.0] != resource.updated.1 {
@@ -252,7 +288,12 @@ async fn create_read_update_delete_keeps_what_was_sent_and_matches_the_upstream_
             );
         }
         let gone = stack.get(&owner, &item).await?;
-        stat(&gone, 404, &format!("{name} read after delete"), &mut failures);
+        stat(
+            &gone,
+            404,
+            &format!("{name} read after delete"),
+            &mut failures,
+        );
         let twice = stack.delete(&owner, &item).await?;
         stat(&twice, 404, &format!("{name} second delete"), &mut failures);
     }

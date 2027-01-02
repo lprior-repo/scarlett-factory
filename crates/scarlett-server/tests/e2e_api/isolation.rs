@@ -189,13 +189,19 @@ async fn register_provider(stack: &Stack, caller: &Caller) -> anyhow::Result<()>
             &json!({"name":PROVIDER,"url":stack.provider().base(),"apiKey":"scripted-key","models":["scripted"]}),
         )
         .await?;
-    anyhow::ensure!(call.status == 200, "provider: {} {}", call.status, call.text);
+    anyhow::ensure!(
+        call.status == 200,
+        "provider: {} {}",
+        call.status,
+        call.text
+    );
     Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
-async fn workflow_runs_of_one_project_are_invisible_and_untouchable_from_another() -> anyhow::Result<()> {
+async fn workflow_runs_of_one_project_are_invisible_and_untouchable_from_another()
+-> anyhow::Result<()> {
     let stack = Stack::start().await?;
     let a = Caller::project(stack.project("run-a").await?);
     let b = Caller::project(stack.project("run-b").await?);
@@ -204,7 +210,11 @@ async fn workflow_runs_of_one_project_are_invisible_and_untouchable_from_another
     anyhow::ensure!(saved.status == 200, "{}", saved.text);
     let runs = "/api/workflows/iso-workflow/runs";
     let created = stack
-        .post(&a, "/api/workflows/iso-workflow/create-run?runId=iso-run", &json!({}))
+        .post(
+            &a,
+            "/api/workflows/iso-workflow/create-run?runId=iso-run",
+            &json!({}),
+        )
         .await?;
     anyhow::ensure!(created.status == 200, "{}", created.text);
     let mut failures = Vec::new();
@@ -220,13 +230,27 @@ async fn workflow_runs_of_one_project_are_invisible_and_untouchable_from_another
         ("DELETE", run.clone(), None),
     ] {
         let foreign = call(&stack, &b, method, &path, body.as_ref()).await?;
-        let absent = call(&stack, &b, method, &path.replace("iso-run", "no-such-run"), body.as_ref()).await?;
+        let absent = call(
+            &stack,
+            &b,
+            method,
+            &path.replace("iso-run", "no-such-run"),
+            body.as_ref(),
+        )
+        .await?;
         if foreign.status != absent.status || foreign.status != 404 {
-            failures.push(format!("B {method} {path}: {} vs missing {}", foreign.status, absent.status));
+            failures.push(format!(
+                "B {method} {path}: {} vs missing {}",
+                foreign.status, absent.status
+            ));
         }
     }
     let bulk = stack
-        .post(&b, "/api/workflows/iso-workflow/restart-all-active-workflow-runs", &json!({}))
+        .post(
+            &b,
+            "/api/workflows/iso-workflow/restart-all-active-workflow-runs",
+            &json!({}),
+        )
         .await?;
     if bulk.status == 200 && bulk.text.contains("iso-run") {
         failures.push(format!("B's bulk restart reached A's run: {}", bulk.text));
@@ -249,7 +273,9 @@ async fn traces_threads_and_suspended_runs_do_not_cross_projects() -> anyhow::Re
     let agent = families().remove(0).body;
     let saved = stack.post(&a, "/api/stored/agents", &agent).await?;
     anyhow::ensure!(saved.status == 200, "{}", saved.text);
-    stack.provider().script([Reply::text("first"), Reply::text("summary of a")]);
+    stack
+        .provider()
+        .script([Reply::text("first"), Reply::text("summary of a")]);
     let memory = json!({"thread":"iso-conversation","resource":"iso-user"});
     let first = stack
         .post(
@@ -261,7 +287,11 @@ async fn traces_threads_and_suspended_runs_do_not_cross_projects() -> anyhow::Re
     anyhow::ensure!(first.status == 200, "{}", first.text);
     let mut failures = Vec::new();
     let traces = stack.get(&b, "/api/observability/traces").await?;
-    if traces.status == 200 && traces.json["spans"].as_array().is_some_and(|rows| !rows.is_empty()) {
+    if traces.status == 200
+        && traces.json["spans"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty())
+    {
         failures.push(format!("B lists A's traces: {}", traces.text));
     }
     let stolen = stack
@@ -274,15 +304,27 @@ async fn traces_threads_and_suspended_runs_do_not_cross_projects() -> anyhow::Re
     if stolen.status == 200 {
         failures.push(format!("B generated inside A's thread: {}", stolen.text));
     }
-    let thread = stack.get(&a, "/api/memory/threads/iso-conversation").await?;
+    let thread = stack
+        .get(&a, "/api/memory/threads/iso-conversation")
+        .await?;
     let messages = stack
         .get(&a, "/api/memory/threads/iso-conversation/messages")
         .await?;
     if messages.text.contains("what was the number") {
-        failures.push(format!("B's message landed in A's thread: {} {}", thread.text, messages.text));
+        failures.push(format!(
+            "B's message landed in A's thread: {} {}",
+            thread.text, messages.text
+        ));
     }
-    let suspended = stack.get(&b, "/api/agents/iso-agent/suspended-runs").await?;
-    if suspended.status == 200 && suspended.json.as_array().is_some_and(|rows| !rows.is_empty()) {
+    let suspended = stack
+        .get(&b, "/api/agents/iso-agent/suspended-runs")
+        .await?;
+    if suspended.status == 200
+        && suspended
+            .json
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty())
+    {
         failures.push(format!("B sees A's suspended runs: {}", suspended.text));
     }
     anyhow::ensure!(failures.is_empty(), "{}", failures.join("\n"));
@@ -291,7 +333,8 @@ async fn traces_threads_and_suspended_runs_do_not_cross_projects() -> anyhow::Re
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
-async fn a_token_limited_to_one_project_cannot_reach_another_through_the_path() -> anyhow::Result<()> {
+async fn a_token_limited_to_one_project_cannot_reach_another_through_the_path() -> anyhow::Result<()>
+{
     let stack = Stack::start().await?;
     let a = stack.project("flow-a").await?;
     let b = stack.project("flow-b").await?;
@@ -299,7 +342,10 @@ async fn a_token_limited_to_one_project_cannot_reach_another_through_the_path() 
     let limited = Caller::token(&token, b);
     let foreign = stack.get(&limited, &format!("/api/flow/{a}/runs")).await?;
     let absent = stack
-        .get(&limited, &format!("/api/flow/{}/runs", uuid::Uuid::new_v4()))
+        .get(
+            &limited,
+            &format!("/api/flow/{}/runs", uuid::Uuid::new_v4()),
+        )
         .await?;
     anyhow::ensure!(
         foreign.status == absent.status && foreign.status == 404,
