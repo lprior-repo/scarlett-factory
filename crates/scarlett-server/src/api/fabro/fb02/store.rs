@@ -33,12 +33,25 @@ pub(super) struct InstallState {
 }
 
 fn local_root() -> String {
-    crate::launch_environment::var("SCARLETT_INSTALL_STORAGE_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("objects")
+    let configured = ["SCARLETT_INSTALL_STORAGE_DIR", "SCARLETT_ARTIFACT_STORE"]
+        .into_iter()
+        .filter_map(crate::launch_environment::var)
+        .map(|root| root.trim().to_owned())
+        .find(|root| !root.is_empty());
+    if let Some(root) = configured {
+        return std::path::PathBuf::from(root).display().to_string();
+    }
+    crate::catalog_environment::app_data_dir()
+        .map(|dir| dir.join("artifacts"))
+        .unwrap_or_else(|| std::path::PathBuf::from("artifacts"))
         .display()
         .to_string()
+}
+
+fn operator_token(value: Option<String>) -> Option<String> {
+    value
+        .map(|token| token.trim().to_owned())
+        .filter(|token| !token.is_empty())
 }
 
 #[derive(Clone, Debug)]
@@ -88,8 +101,8 @@ impl Upstreams {
 
 impl InstallState {
     pub fn new(pool: PgPool, key: SandboxEnvKey, client: rig_reqwest::reqwest::Client) -> Self {
-        let token =
-            crate::launch_environment::var(TOKEN_ENV).unwrap_or_else(|| generated_token().clone());
+        let token = operator_token(crate::launch_environment::var(TOKEN_ENV))
+            .unwrap_or_else(|| generated_token().clone());
         Self {
             pool,
             key,
@@ -169,10 +182,26 @@ impl InstallState {
 }
 
 pub(super) fn generated_bootstrap_url() -> Option<String> {
-    if crate::launch_environment::var(TOKEN_ENV).is_some() {
+    if operator_token(crate::launch_environment::var(TOKEN_ENV)).is_some() {
         return None;
     }
     Some(format!("/install?token={}", generated_token()))
+}
+
+#[cfg(test)]
+mod token_tests {
+    use super::operator_token;
+
+    #[test]
+    fn blank_operator_token_falls_back_to_generated_token() {
+        assert_eq!(operator_token(None), None);
+        assert_eq!(operator_token(Some(String::new())), None);
+        assert_eq!(operator_token(Some("   ".to_owned())), None);
+        assert_eq!(
+            operator_token(Some("  operator-token  ".to_owned())),
+            Some("operator-token".to_owned())
+        );
+    }
 }
 
 pub(crate) async fn existing_deployment(pool: &PgPool) -> Result<bool, StoreError> {

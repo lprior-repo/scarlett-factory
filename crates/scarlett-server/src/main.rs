@@ -634,14 +634,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     boot::initialize(&ddl)
         .await
         .map_err(std::io::Error::other)?;
-    let mut installed_environment = install_runtime::load(&pool, &raw).await?;
-    if install_runtime::has_completed_install()
-        && install_runtime::managed_names().into_iter().any(|name| {
-            std::env::var(name).ok().as_deref()
-                != installed_environment.get(name).map(String::as_str)
-        })
-    {
-        install_runtime::re_exec(&installed_environment)?;
+    let installed_environment = install_runtime::load(&pool, &raw).await?;
+    let pending_environment = install_runtime::pending_environment(&installed_environment);
+    if install_runtime::has_completed_install() && !pending_environment.is_empty() {
+        install_runtime::re_exec(&pending_environment)?;
         return Ok(());
     }
     if install_runtime::mode() == "install" {

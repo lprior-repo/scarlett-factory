@@ -150,8 +150,36 @@ pub(crate) async fn load(
             values.insert(name.to_owned(), value.to_string());
         }
     }
+    let values = operator_precedence(values, crate::launch_environment::var);
     crate::launch_environment::set_overlay(values.clone());
     Ok(values)
+}
+
+fn operator_precedence(
+    values: HashMap<String, String>,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> HashMap<String, String> {
+    values
+        .into_iter()
+        .filter(|(name, _)| lookup(name).is_none_or(|current| current.trim().is_empty()))
+        .collect()
+}
+
+pub(crate) fn pending_environment(installed: &HashMap<String, String>) -> HashMap<String, String> {
+    pending_environment_with(installed, crate::launch_environment::var)
+}
+
+fn pending_environment_with(
+    installed: &HashMap<String, String>,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> HashMap<String, String> {
+    installed
+        .iter()
+        .filter(|(name, value)| {
+            !value.is_empty() && lookup(name).is_none_or(|current| current.trim().is_empty())
+        })
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect()
 }
 
 fn configured_credentials() -> bool {
@@ -183,6 +211,53 @@ mod tests {
         assert!(!configured_credentials_with(|name| {
             (name == "OPENAI_API_KEY").then(String::new)
         }));
+    }
+
+    #[test]
+    fn operator_configuration_wins_over_installed_values() {
+        let installed = HashMap::from([
+            (
+                "SCARLETT_ARTIFACT_STORE".to_owned(),
+                "/installer/artifacts".to_owned(),
+            ),
+            (
+                "GITHUB_ACCESS_TOKEN".to_owned(),
+                "installed-token".to_owned(),
+            ),
+        ]);
+        let effective = operator_precedence(installed.clone(), |name| {
+            (name == "SCARLETT_ARTIFACT_STORE").then(|| "/operator/artifacts".to_owned())
+        });
+        assert!(!effective.contains_key("SCARLETT_ARTIFACT_STORE"));
+        assert_eq!(
+            effective.get("GITHUB_ACCESS_TOKEN").map(String::as_str),
+            Some("installed-token")
+        );
+    }
+
+    #[test]
+    fn re_exec_only_adds_values_the_operator_did_not_configure() {
+        let installed = HashMap::from([
+            (
+                "SCARLETT_ARTIFACT_STORE".to_owned(),
+                "/installer/artifacts".to_owned(),
+            ),
+            (
+                "GITHUB_ACCESS_TOKEN".to_owned(),
+                "installed-token".to_owned(),
+            ),
+            ("EMPTY_VALUE".to_owned(), String::new()),
+        ]);
+        let pending = pending_environment_with(&installed, |name| {
+            (name == "SCARLETT_ARTIFACT_STORE").then(|| "/operator/artifacts".to_owned())
+        });
+        assert_eq!(pending.len(), 1);
+        assert_eq!(
+            pending.get("GITHUB_ACCESS_TOKEN").map(String::as_str),
+            Some("installed-token")
+        );
+        let settled = pending_environment_with(&installed, |name| installed.get(name).cloned());
+        assert!(settled.is_empty());
     }
 
     #[test]
@@ -233,21 +308,6 @@ fn copy_state(
     Ok(())
 }
 
-pub(crate) fn managed_names() -> Vec<&'static str> {
-    let mut names = fb02::runtime_secret_names()
-        .iter()
-        .map(|(name, _)| *name)
-        .collect::<Vec<_>>();
-    names.extend([
-        "SCARLETT_PUBLIC_URL",
-        "SCARLETT_ARTIFACT_STORE",
-        "GITHUB_APP_ID",
-        "GITHUB_APP_CLIENT_ID",
-        "GITHUB_APP_SLUG",
-    ]);
-    names
-}
-
 #[cfg(unix)]
 pub(crate) fn re_exec(values: &HashMap<String, String>) -> std::io::Result<()> {
     use std::os::unix::process::CommandExt;
@@ -266,9 +326,6 @@ pub(crate) fn re_exec(values: &HashMap<String, String>) -> std::io::Result<()> {
 }
 
 fn configure_re_exec(command: &mut std::process::Command, values: &HashMap<String, String>) {
-    for name in managed_names() {
-        command.env_remove(name);
-    }
     command
         .args(std::env::args_os().skip(1))
         .envs(values)
