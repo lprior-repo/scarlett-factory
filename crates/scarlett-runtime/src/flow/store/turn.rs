@@ -236,7 +236,7 @@ async fn lock_runs(
             SELECT p.run_id
             FROM flow.run c
             JOIN flow.run p ON p.run_id = c.parent_run AND p.project_id = c.project_id
-            WHERE c.run_id = ANY($2::uuid[]) AND p.status = 'running'
+            WHERE c.run_id = ANY($2::uuid[]) AND p.status IN ('running','waiting-budget')
         )
         SELECT r.run_id
         FROM flow.run r
@@ -266,7 +266,7 @@ async fn fetch_expected_rows(
         "SELECT r.log_bytes FROM UNNEST($1::uuid[], $2::integer[], $3::integer[], $4::smallint[], $5::bytea[], $6::bigint[]) WITH ORDINALITY AS v(run_id, execution, engine_version, shard, digest, next_seq, ord) \
          JOIN flow.run r ON r.run_id = v.run_id AND r.execution = v.execution \
            AND r.engine_version = v.engine_version AND r.shard = v.shard \
-           AND r.graph_digest = v.digest AND r.next_seq = v.next_seq AND r.status = 'running' \
+           AND r.graph_digest = v.digest AND r.next_seq = v.next_seq AND r.status IN ('running','waiting-budget') \
          ORDER BY v.ord",
     )
     .bind(&vectors.run_ids)
@@ -402,7 +402,7 @@ async fn apply_updates(
              FROM input i
              WHERE r.run_id = i.run_id AND r.execution = i.execution
                AND r.engine_version = i.engine_version AND r.shard = i.shard
-               AND r.graph_digest = i.digest AND r.status = 'running' AND r.next_seq = i.old_seq
+               AND r.graph_digest = i.digest AND r.status IN ('running','waiting-budget') AND r.next_seq = i.old_seq
              RETURNING r.run_id
          )
          INSERT INTO flow.record (run_id, execution, first_seq, count, body, reserved_microusd)
@@ -566,8 +566,26 @@ pub async fn save_batch(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool
         .await?
     {
         tx.rollback().await?;
+        let mut waiting = Vec::new();
+        for run_id in &vectors.run_ids {
+            if !terminal.contains(run_id) {
+                waiting.push(*run_id);
+            }
+        }
+        if !waiting.is_empty() {
+            let mut mark_tx = pool.begin().await?;
+            sqlx::query("SELECT run_id FROM flow.run WHERE run_id = ANY($1::uuid[]) ORDER BY run_id FOR UPDATE")
+                .bind(&waiting)
+                .execute(&mut *mark_tx)
+                .await?;
+            for run_id in &waiting {
+                super::budget::mark_waiting_for_budget(&mut mark_tx, *run_id).await?;
+            }
+            mark_tx.commit().await?;
+        }
         return Err(invalid("budget_conflict".to_owned()));
     }
+    super::budget::restore_running(&mut tx, &vectors.run_ids).await?;
     if !fence_rows_ok(&mut tx, &expected_fences).await? {
         tx.rollback().await?;
         return Ok(false);

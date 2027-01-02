@@ -262,7 +262,7 @@ pub async fn request_signal_in(
     let Some((status, execution)) = run else {
         return Ok(SignalOutcome::NotTarget);
     };
-    if status != "running" {
+    if !matches!(status.as_str(), "running" | "waiting-budget") {
         return Ok(SignalOutcome::Ended);
     }
     if execution != request.key.execution {

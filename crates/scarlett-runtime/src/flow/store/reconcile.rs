@@ -68,7 +68,7 @@ fn check_live(lease: &Lease, run: &sqlx::postgres::PgRow) -> Result<bool, sqlx::
     if next_seq < 0 || engine_version < 0 || graph_digest.len() != 32 {
         return Err(sqlx::Error::Protocol("invalid run bounds".to_owned()));
     }
-    Ok(status == "running"
+    Ok(matches!(status.as_str(), "running" | "waiting-budget")
         && next_seq == lease.next_seq
         && engine_version == lease.version
         && graph_digest == lease.digest)

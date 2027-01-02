@@ -227,7 +227,7 @@ async fn fetch_candidate(
         "SELECT s.run_id,s.execution,s.firing,s.attempt,s.body,s.claim_no,s.repeat
          FROM flow.step s JOIN flow.run r USING (run_id, execution, shard)
          JOIN flow.shard h USING (shard, engine_version)
-         WHERE r.status='running' AND s.queue=$1 AND s.queue <> 'wait'
+         WHERE r.status IN ('running','waiting-budget') AND s.queue=$1 AND s.queue <> 'wait'
            AND ($3::integer IS NULL OR r.engine_version=$3)
            AND (s.queue <> 'local_lease' OR s.local_lease IS NULL)
            AND s.state='queued' AND s.machine=$2
@@ -416,9 +416,6 @@ async fn renew_update(
     Ok(row)
 }
 
-/// Lock the run row first, with the strongest row lock, before any step lock.
-/// Every complete/delete path takes run then step, so a complete and a delete
-/// serialize on the run row instead of deadlocking on the step row.
 async fn lock_run_before_step(
     tx: &mut Transaction<'_, Postgres>,
     run: Uuid,
@@ -436,8 +433,6 @@ fn is_retryable_deadlock(error: &sqlx::Error) -> bool {
         if matches!(db.code().as_deref(), Some("40P01") | Some("40001")))
 }
 
-/// Retry only on 40P01/40001: the whole transaction is re-run from scratch,
-/// and lease fencing (claim_no/claimed_by) makes a second attempt safe.
 pub async fn complete(pool: &PgPool, claim: &StepClaim, body: &str) -> Result<bool, sqlx::Error> {
     let mut attempt = 0;
     loop {

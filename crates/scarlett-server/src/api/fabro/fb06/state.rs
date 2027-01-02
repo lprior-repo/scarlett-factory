@@ -232,6 +232,7 @@ impl Facts<'_> {
 fn status(status: RunStatus) -> Value {
     match status {
         RunStatus::Running => json!({"kind": "running"}),
+        RunStatus::WaitingBudget => json!({"kind": "waiting-budget"}),
         RunStatus::Succeeded => json!({"kind": "succeeded", "reason": "completed"}),
         RunStatus::Failed(reason) => {
             let reason = match reason {

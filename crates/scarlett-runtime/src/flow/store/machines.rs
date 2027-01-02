@@ -51,7 +51,7 @@ async fn sweep_inner(pool: &PgPool, limit: i64, version: Option<i32>) -> Result<
                    JOIN flow.run r USING (run_id, execution, shard)
                    JOIN flow.effect_receipt e USING (run_id, execution, firing, attempt, claim_no)
                    WHERE s.machine = m.machine AND s.state = 'running' AND s.repeat = 'never'
-                     AND s.signal IS NULL AND r.status = 'running'
+                     AND s.signal IS NULL AND r.status IN ('running','waiting-budget')
                      AND e.outcome IS NULL AND e.checked_at IS NULL
                )
                AND ($2::integer IS NULL OR EXISTS (
@@ -169,7 +169,7 @@ async fn settle_steps(
              SELECT s.run_id, s.execution, s.firing, s.attempt, s.signal
              FROM flow.step s JOIN flow.run r USING (run_id, execution, shard)
              WHERE s.shard = ANY($1) AND s.machine = ANY($2)
-               AND r.status = 'running' AND s.queue <> 'wait' AND s.state IN ('queued', 'running')
+               AND r.status IN ('running','waiting-budget') AND s.queue <> 'wait' AND s.state IN ('queued', 'running')
                AND NOT EXISTS (
                    SELECT 1 FROM flow.timer t
                    WHERE (t.run_id, t.execution, t.firing, t.attempt) =
@@ -278,7 +278,7 @@ async fn settle_scopes(
     let scopes = sqlx::query(
         "WITH targets AS (
              SELECT s.run_id, s.execution, s.scope, s.instance, s.machine, s.sandbox_ref,
-                    s.state, r.status = 'running' AND r.execution = s.execution AS current_run
+                    s.state, r.status IN ('running','waiting-budget') AND r.execution = s.execution AS current_run
              FROM flow.scope s JOIN flow.run r USING (run_id, shard)
              WHERE s.shard = ANY($1) AND s.machine = ANY($2)
                AND s.state IN ('acquiring', 'held', 'releasing')

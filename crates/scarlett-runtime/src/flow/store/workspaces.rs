@@ -177,7 +177,7 @@ async fn fetch_claim_candidate(
            AND ($3::integer IS NULL OR r.engine_version = $3)
            AND (s.claim_until IS NULL OR s.claim_until <= statement_timestamp())
            AND ((s.state = 'releasing' AND s.machine = $2) OR
-                (s.state = 'acquiring' AND r.execution = s.execution AND r.status = 'running'))
+                (s.state = 'acquiring' AND r.execution = s.execution AND r.status IN ('running','waiting-budget')))
          ORDER BY s.run_id, s.execution, s.scope, s.instance
          LIMIT 1 FOR NO KEY UPDATE OF s SKIP LOCKED",
     )
@@ -395,7 +395,7 @@ async fn lock_current(
                AND claim_until > statement_timestamp()
                AND (state = 'releasing' OR (state = 'acquiring' AND EXISTS (
                    SELECT 1 FROM flow.run r WHERE r.run_id = s.run_id
-                     AND r.execution = s.execution AND r.status = 'running'
+                     AND r.execution = s.execution AND r.status IN ('running','waiting-budget')
                )))
              FOR NO KEY UPDATE OF s
          )

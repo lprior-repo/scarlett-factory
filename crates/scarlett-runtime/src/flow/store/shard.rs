@@ -210,7 +210,7 @@ pub async fn set_accepting(
         let running: bool = sqlx::query_scalar(
             "SELECT EXISTS (
                  SELECT 1 FROM flow.run r JOIN flow.shard s USING (shard)
-                 WHERE s.engine_version = $1 AND r.status = 'running'
+                 WHERE s.engine_version = $1 AND r.status IN ('running','waiting-budget')
              )",
         )
         .bind(version)
@@ -344,7 +344,7 @@ pub async fn live(pool: &PgPool, lease: &ShardLease) -> Result<Vec<Lease>, sqlx:
         "SELECT r.run_id, r.shard, r.execution, r.next_seq, r.graph_digest,
                 r.engine_version, s.lease_no
          FROM flow.run r JOIN flow.shard s USING (shard, engine_version)
-         WHERE r.shard = $1 AND r.status = 'running'
+         WHERE r.shard = $1 AND r.status IN ('running','waiting-budget')
            AND s.lease_no = $2 AND s.lease_owner = $3
            AND COALESCE(s.lease_until > clock_timestamp(), false)
            AND NOT (r.execution = 0 AND r.next_seq = 0

@@ -273,7 +273,7 @@ async fn launch(
         "SELECT 1 FROM flow.run p JOIN flow.step s ON s.run_id=p.run_id AND s.execution=p.execution
          WHERE p.run_id=$1 AND p.execution=$2 AND s.firing=$3 AND s.attempt=$4
            AND p.project_id=$5 AND p.shard=$6 AND p.engine_version=$7 AND p.graph_digest=$8
-           AND p.status='running' AND s.queue='wait' AND s.state='queued' AND s.signal IS NULL
+           AND p.status IN ('running','waiting-budget') AND s.queue='wait' AND s.state='queued' AND s.signal IS NULL
            AND s.claimed_by IS NULL AND s.claim_until IS NULL AND s.local_lease IS NULL
            AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id=s.run_id AND t.execution=s.execution
                            AND t.firing=s.firing AND t.attempt=s.attempt AND t.kind IN ('timeout','cancel_grace')
@@ -376,7 +376,7 @@ async fn cascade(pool: &PgPool, lease: &ShardLease) -> Result<usize, sqlx::Error
            AND c.start_key=concat('child:',s.run_id,':',s.execution,':',s.firing,':',s.attempt)
          WHERE h.shard=$1 AND h.lease_no=$2 AND h.lease_owner=$3 AND h.lease_until>clock_timestamp()
            AND h.engine_version=$4
-           AND c.shard=h.shard AND c.engine_version=h.engine_version AND c.status='running'
+           AND c.shard=h.shard AND c.engine_version=h.engine_version AND c.status IN ('running','waiting-budget')
            AND (s.state<>'queued' OR s.signal IS NOT NULL OR p.status<>'running' OR p.execution<>s.execution)
            AND ($5::uuid IS NULL OR c.run_id>$5)
            AND NOT EXISTS (
@@ -423,7 +423,7 @@ async fn cascade(pool: &PgPool, lease: &ShardLease) -> Result<usize, sqlx::Error
                  JOIN flow.step s ON s.run_id=p.run_id AND s.queue='wait'
                    AND c.start_key=concat('child:',s.run_id,':',s.execution,':',s.firing,':',s.attempt)
                  WHERE c.run_id=$1 AND c.execution=$2 AND p.run_id=$3 AND p.shard=$4 AND c.shard=p.shard
-                   AND c.engine_version=$5 AND p.engine_version=$5 AND c.status='running'
+                   AND c.engine_version=$5 AND p.engine_version=$5 AND c.status IN ('running','waiting-budget')
                    AND (s.state<>'queued' OR s.signal IS NOT NULL OR p.status<>'running' OR p.execution<>s.execution)
                    AND coalesce(s.signal,'kill')=$6 FOR SHARE OF p,c,s
              ), sent AS (
@@ -495,7 +495,7 @@ async fn page(
              LEFT JOIN flow.run c ON c.project_id=p.project_id
                AND c.start_key=concat('child:',s.run_id,':',s.execution,':',s.firing,':',s.attempt)
              WHERE h.shard=$1 AND h.lease_no=$2 AND h.lease_owner=$3 AND h.lease_until>clock_timestamp()
-               AND h.engine_version=$4 AND p.status='running'
+               AND h.engine_version=$4 AND p.status IN ('running','waiting-budget')
                AND s.state='queued' AND s.queue='wait' AND s.signal IS NULL
                AND s.claimed_by IS NULL AND s.claim_until IS NULL AND s.local_lease IS NULL
                AND (c.status IS DISTINCT FROM 'running' OR c.parent_run IS DISTINCT FROM p.run_id

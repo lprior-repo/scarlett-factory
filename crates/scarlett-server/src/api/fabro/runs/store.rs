@@ -219,6 +219,7 @@ fn status(value: api_runs::RunStatus) -> RunStatus {
 fn flow_status(value: &str) -> Result<RunStatus, StoreError> {
     match value {
         "running" => Ok(RunStatus::Running),
+        "waiting-budget" => Ok(RunStatus::WaitingBudget),
         "success" => Ok(RunStatus::Succeeded),
         "failed" => Ok(RunStatus::Failed(FailureReason::WorkflowError)),
         "cancelled" => Ok(RunStatus::Failed(FailureReason::Cancelled)),

@@ -19,7 +19,7 @@ const RESOLVE_SQL: &str = "WITH predecessors AS (
              FROM flow.step s
              JOIN flow.run r USING (run_id, execution, shard)
              WHERE s.shard = $1 AND s.local_lease < $2
-               AND s.state = 'running' AND r.status = 'running'
+               AND s.state = 'running' AND r.status IN ('running','waiting-budget')
                AND NOT EXISTS (
                    SELECT 1 FROM flow.timer t
                    WHERE t.run_id = s.run_id AND t.execution = s.execution
@@ -34,7 +34,7 @@ const RESOLVE_SQL: &str = "WITH predecessors AS (
              JOIN flow.run r ON r.run_id = s.run_id AND r.execution = s.execution
                             AND r.shard = h.shard AND r.engine_version = h.engine_version
              WHERE $1 IS NULL AND s.local_lease IS NULL
-               AND s.state = 'running' AND r.status = 'running'
+               AND s.state = 'running' AND r.status IN ('running','waiting-budget')
                AND s.claim_until <= statement_timestamp()
                AND ($4::integer IS NULL OR h.engine_version = $4)
                AND ($5::uuid IS NULL OR s.run_id = $5)

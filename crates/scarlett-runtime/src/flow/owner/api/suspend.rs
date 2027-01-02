@@ -51,7 +51,7 @@ async fn wait_page(
          JOIN flow.run r ON r.run_id = s.run_id AND r.execution = s.execution
                         AND r.shard = s.shard
          WHERE r.project_id = $1 AND r.run_id = $2 AND r.engine_version = $3
-           AND r.status = 'running' AND s.queue = 'wait' AND s.state = 'queued'
+           AND r.status IN ('running','waiting-budget') AND s.queue = 'wait' AND s.state = 'queued'
            AND s.signal IS NULL AND (s.firing, s.attempt) > ($5, $6)
            AND NOT EXISTS (SELECT 1 FROM flow.step n WHERE n.run_id = s.run_id
                            AND n.execution = s.execution AND n.firing = s.firing
@@ -231,7 +231,7 @@ async fn decide(
     if state != "queued" {
         return Ok(Decision::Final(Resumed::NotSuspended));
     }
-    if status != "running" {
+    if !matches!(status.as_str(), "running" | "waiting-budget") {
         return Ok(Decision::Final(Resumed::Ended(status)));
     }
     let cancelled: bool = sqlx::query_scalar(
@@ -293,7 +293,7 @@ async fn absent(pool: &PgPool, project: &str, run: Uuid) -> Result<Resumed, sqlx
     .await?;
     Ok(match known {
         None => Resumed::Missing,
-        Some(status) if status != "running" => Resumed::Ended(status),
+        Some(status) if !matches!(status.as_str(), "running" | "waiting-budget") => Resumed::Ended(status),
         Some(_) => Resumed::NotSuspended,
     })
 }

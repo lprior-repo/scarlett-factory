@@ -333,7 +333,7 @@ async fn assert_parent_child(
     .bind(project)
     .fetch_optional(&mut **tx)
     .await?;
-    if parent_status.as_deref() != Some("running") {
+    if !matches!(parent_status.as_deref(), Some("running") | Some("waiting-budget")) {
         return Err(sqlx::Error::Protocol("terminal parent".into()));
     }
     let depth: Option<i32> = sqlx::query_scalar("WITH RECURSIVE c(run_id,parent_run,depth) AS (SELECT run_id,parent_run,0 FROM flow.run WHERE run_id=$1 AND project_id=$2 UNION ALL SELECT r.run_id,r.parent_run,c.depth+1 FROM flow.run r JOIN c ON r.run_id=c.parent_run WHERE r.project_id=$2 AND c.depth<8) SELECT max(depth) FROM c")
@@ -450,7 +450,7 @@ pub async fn view(
     let row = sqlx::query(
         "SELECT r.run_id, r.shard, r.execution, r.next_seq, s.lease_no, r.graph_digest, r.engine_version
          FROM flow.run r JOIN flow.shard s USING (shard, engine_version)
-         WHERE r.run_id = $1 AND r.shard = $2 AND r.status = 'running'
+         WHERE r.run_id = $1 AND r.shard = $2 AND r.status IN ('running','waiting-budget')
            AND s.lease_no = $3 AND s.lease_owner = $4 AND s.lease_until > clock_timestamp()",
     )
     .bind(run_id)

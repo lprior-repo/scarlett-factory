@@ -16,7 +16,7 @@ pub async fn pending(
          JOIN flow.run r ON r.run_id = c.run_id
          JOIN flow.shard s ON s.shard = r.shard
          WHERE c.acknowledged_at IS NULL
-           AND r.status = 'running'
+           AND r.status IN ('running','waiting-budget')
            AND r.shard = $1
            AND r.engine_version = s.engine_version
            AND s.lease_no = $2
@@ -78,7 +78,7 @@ pub async fn acknowledge(
         .fetch_optional(&mut *tx)
         .await?;
         match status.as_deref() {
-            Some("running") => {
+            Some("running") | Some("waiting-budget") => {
                 if command == "pause" {
                     holds::place(&mut tx, *run, holds::Reason::Paused).await?;
                 } else {

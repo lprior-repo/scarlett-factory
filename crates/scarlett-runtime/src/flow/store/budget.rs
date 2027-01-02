@@ -4,8 +4,6 @@ use uuid::Uuid;
 
 pub const WAITING_FOR_BUDGET: &str = "waiting-budget";
 
-/// Provision the flow.budget row for a project in the same transaction as its
-/// first run, so a new project always has its budget row. Idempotent.
 pub async fn provision_project(
     tx: &mut Transaction<'_, Postgres>,
     project: &str,
@@ -24,21 +22,40 @@ pub async fn provision_project(
     Ok(())
 }
 
-/// Mark a run held for budget, so a run waiting on budget is distinguishable
-/// from a running or halted run.
 pub async fn mark_waiting_for_budget(
     tx: &mut Transaction<'_, Postgres>,
     run: Uuid,
 ) -> Result<bool, sqlx::Error> {
-    Ok(sqlx::query(
-        "UPDATE flow.run SET status = $1 WHERE run_id = $2 AND status = 'running'",
+    let rows = sqlx::query(
+        "UPDATE flow.run SET status = $1 WHERE run_id = $2 AND status IN ('running','waiting-budget')",
     )
     .bind(WAITING_FOR_BUDGET)
     .bind(run)
     .execute(&mut **tx)
     .await?
-    .rows_affected()
-        == 1)
+    .rows_affected();
+    Ok(rows == 1 || sqlx::query_scalar::<_, bool>(
+        "SELECT status = $1 FROM flow.run WHERE run_id = $2",
+    )
+    .bind(WAITING_FOR_BUDGET)
+    .bind(run)
+    .fetch_optional(&mut **tx)
+    .await?
+    .unwrap_or(false))
+}
+
+pub async fn restore_running(
+    tx: &mut Transaction<'_, Postgres>,
+    run_ids: &[Uuid],
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE flow.run SET status = 'running' WHERE run_id = ANY($1::uuid[]) AND status = $2",
+    )
+    .bind(run_ids)
+    .bind(WAITING_FOR_BUDGET)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 pub(super) async fn reserve_batch(

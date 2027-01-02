@@ -42,7 +42,7 @@ pub(super) async fn persist_submission_in(
     } = submission;
     let Some((execution, seq)) = sqlx::query_as::<_, (i32, i64)>(
         "SELECT r.execution, r.next_seq FROM flow.run r JOIN flow.shard s ON s.shard = r.shard
-         WHERE r.project_id = $1 AND r.run_id = $2 AND r.status = 'running'
+         WHERE r.project_id = $1 AND r.run_id = $2 AND r.status IN ('running','waiting-budget')
            AND r.engine_version = $3 AND s.engine_version = $3 FOR NO KEY UPDATE OF r",
     )
     .bind(project)
@@ -71,7 +71,7 @@ pub(super) async fn persist_submission_in(
     let inserted_rows = sqlx::query(
         "INSERT INTO flow.inbox (shard, run_id, dedupe_key, body)
          SELECT shard, run_id, $4, $5 FROM flow.run
-         WHERE run_id = $1 AND project_id = $2 AND execution = $3 AND status = 'running'
+         WHERE run_id = $1 AND project_id = $2 AND execution = $3 AND status IN ('running','waiting-budget')
          ON CONFLICT (run_id, dedupe_key) DO NOTHING",
     )
     .bind(run)

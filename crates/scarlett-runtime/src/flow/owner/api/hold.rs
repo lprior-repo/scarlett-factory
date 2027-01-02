@@ -43,7 +43,7 @@ async fn lock(
     .fetch_optional(&mut **tx)
     .await?;
     Ok(row.map(|(status, execution, next_seq, parent)| Locked {
-        running: status == "running",
+        running: matches!(status.as_str(), "running" | "waiting-budget"),
         begun: execution > 0 || next_seq > 0 || parent.is_some(),
         execution,
         next_seq,

@@ -253,7 +253,7 @@ pub async fn restart(pool: &PgPool, project: &str, run: Uuid) -> Result<Restarte
         tx.rollback().await?;
         return Ok(Restarted::Missing);
     };
-    if locked.status != "running" {
+    if !matches!(locked.status.as_str(), "running" | "waiting-budget") {
         tx.rollback().await?;
         return Ok(Restarted::Settled(locked.status));
     }

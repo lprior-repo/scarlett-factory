@@ -22,7 +22,7 @@ pub(super) async fn pending(
          JOIN flow.run r USING (run_id, execution, shard)
          JOIN flow.shard h USING (shard, engine_version)
          WHERE r.project_id = $1 AND s.run_id = $2 AND s.execution = $3
-           AND r.engine_version = $4 AND r.status = 'running'
+           AND r.engine_version = $4 AND r.status IN ('running','waiting-budget')
            AND s.state = 'queued' AND s.queue = 'wait' AND s.signal IS NULL
            AND s.claimed_by IS NULL AND s.claim_until IS NULL AND s.local_lease IS NULL
            AND NOT EXISTS (

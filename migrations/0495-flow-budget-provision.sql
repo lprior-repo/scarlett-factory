@@ -1,6 +1,3 @@
--- 0495: provision flow.budget for every existing project and allow the
--- explicit waiting-budget run status. New projects get their budget row in
--- the same transaction as their first run (see flow/store/budget.rs).
 DO $$
 BEGIN
     IF to_regclass('flow.run') IS NOT NULL THEN

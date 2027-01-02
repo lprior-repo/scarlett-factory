@@ -342,3 +342,47 @@ async fn lost_ack_second_submission_does_not_reserve_again() -> Result<(), sqlx:
     assert_eq!(reserved, 5);
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn refused_reservation_waits_then_finishes_once_after_ceiling_raise() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    sqlx::query(
+        "INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ('wait-budget', 0, 0)",
+    )
+    .execute(pool)
+    .await?;
+    let run_id = start(pool, "wait-budget", "wait").await?;
+    let shard_lease = owner(pool, "wait-budget").await?;
+    let lease = view(pool, &shard_lease, run_id).await?;
+    let message_id = message(pool, &shard_lease, run_id).await?;
+    let mut save_value = save_for(message_id, 5);
+    save_value.finish = Some(("success".into(), "{}".into()));
+    assert!(turn::save(pool, &lease, &save_value).await.is_err());
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT status FROM flow.run WHERE run_id = $1")
+            .bind(run_id)
+            .fetch_one(pool)
+            .await?,
+        "waiting-budget"
+    );
+    assert_eq!(count(pool, "record", run_id).await?, 0);
+    assert_eq!(count(pool, "step", run_id).await?, 0);
+    sqlx::query("UPDATE flow.budget SET ceiling = 5 WHERE project_id = 'wait-budget'")
+        .execute(pool)
+        .await?;
+    let refreshed = view(pool, &shard_lease, run_id).await?;
+    assert!(turn::save(pool, &refreshed, &save_value).await?);
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT status FROM flow.run WHERE run_id = $1")
+            .bind(run_id)
+            .fetch_one(pool)
+            .await?,
+        "success"
+    );
+    assert_eq!(count(pool, "record", run_id).await?, 1);
+    assert_eq!(count(pool, "step", run_id).await?, 1);
+    assert_eq!(count(pool, "inbox", run_id).await?, 1);
+    Ok(())
+}
