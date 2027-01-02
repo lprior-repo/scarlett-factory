@@ -167,6 +167,7 @@ pub fn CopyButton(value: String, #[props(default = "Copy token".into())] label: 
         button {
             r#type: "button",
             aria_label: if copied() { "Copied" } else { label.as_str() },
+            title: if copied() { "Copied" } else { label.as_str() },
             onclick: move |_| {
                 let value = value.clone();
                 spawn(async move {
@@ -181,16 +182,6 @@ pub fn CopyButton(value: String, #[props(default = "Copy token".into())] label: 
                 });
             },
             if copied() { "Copied" } else { "Copy" }
-        }
-    }
-}
-
-#[component]
-pub fn CopyableToken(token: String) -> Element {
-    rsx! {
-        div { class: "install-copy-row",
-            pre { class: "install-token", code { "{token}" } }
-            CopyButton { value: token, label: "Copy token" }
         }
     }
 }
@@ -218,15 +209,31 @@ async fn copy_text(value: &str) -> bool {
 mod tests {
     use super::*;
 
-    #[test]
-    fn primitives_expose_accessible_controls_and_narrow_layout() {
-        let html = dioxus_ssr::render_element(rsx! {
+    fn render(component: fn() -> Element) -> String {
+        let mut dom = VirtualDom::new(component);
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    #[component]
+    fn PrimitivesFixture() -> Element {
+        rsx! {
             Field { label: "Canonical URL", hint: "Detected automatically",
                 PasswordInput { name: "canonical_url", value: "secret", on_change: |_| {}, aria_label: "Canonical URL" }
             }
             ErrorMessage { message: "Try again" }
             OptionCard { title: "Local disk", body: "Host filesystem", selected: true, on_select: |_| {} }
-        });
+        }
+    }
+
+    #[component]
+    fn CopyFixture() -> Element {
+        rsx! { CopyButton { value: "value", label: "Copy server URL" } }
+    }
+
+    #[test]
+    fn primitives_expose_accessible_controls_and_narrow_layout() {
+        let html = render(PrimitivesFixture);
         assert!(html.contains("Canonical URL"));
         assert!(html.contains("type=\"password\""));
         assert!(html.contains("aria-label=\"Show value\""));
@@ -239,13 +246,12 @@ mod tests {
 
     #[test]
     fn loading_and_copy_controls_are_rendered() {
-        let loading = dioxus_ssr::render_element(rsx! { LoadingState {} });
+        let loading = render(LoadingState);
         assert!(loading.contains("Connecting to install session…"));
         assert!(loading.contains("role=\"status\""));
-        let copy = dioxus_ssr::render_element(
-            rsx! { CopyButton { value: "value", label: "Copy server URL" } },
-        );
+        let copy = render(CopyFixture);
         assert!(copy.contains("aria-label=\"Copy server URL\""));
+        assert!(copy.contains("title=\"Copy server URL\""));
         assert!(copy.contains("type=\"button\""));
     }
 }

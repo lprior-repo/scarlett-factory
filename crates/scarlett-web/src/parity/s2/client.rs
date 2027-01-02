@@ -93,6 +93,19 @@ pub trait InstallClient {
     ) -> ClientFuture<'a, GithubManifest>;
     fn finish<'a>(&'a self, token: &'a str) -> ClientFuture<'a, Finish>;
     fn health(&self) -> ClientFuture<'static, Health>;
+    fn bounded_health(&self, timeout_ms: u32) -> ClientFuture<'static, Health> {
+        let request = self.health();
+        Box::pin(async move {
+            let deadline = gloo_timers::future::TimeoutFuture::new(timeout_ms);
+            futures::pin_mut!(request);
+            match futures::future::select(request, deadline).await {
+                futures::future::Either::Left((result, _)) => result,
+                futures::future::Either::Right(((), _)) => {
+                    Err(ClientError::Transport("Health request timed out.".into()))
+                }
+            }
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -364,28 +377,76 @@ impl InstallClient for HttpInstallClient {
 
     fn health(&self) -> ClientFuture<'static, Health> {
         Box::pin(async move {
-            let response = Request::get("/health")
-                .send()
-                .await
-                .map_err(|error| ClientError::Transport(error.to_string()))?;
-            let status = response.status();
-            if !response.ok() {
-                return Err(ClientError::Http {
-                    status,
-                    detail: None,
-                });
+            #[cfg(target_arch = "wasm32")]
+            {
+                Self::health_request(None).await
             }
-            let body: serde_json::Value = response
-                .json()
-                .await
-                .map_err(|error| ClientError::Decode(error.to_string()))?;
-            Ok(Health {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                Self::health_request().await
+            }
+        })
+    }
+
+    fn bounded_health(&self, timeout_ms: u32) -> ClientFuture<'static, Health> {
+        let _ = self;
+        Box::pin(async move {
+            #[cfg(target_arch = "wasm32")]
+            {
+                let controller = web_sys::AbortController::new()
+                    .map_err(|error| ClientError::Transport(format!("{error:?}")))?;
+                let timer = gloo_timers::callback::Timeout::new(timeout_ms, {
+                    let controller = controller.clone();
+                    move || controller.abort()
+                });
+                let result = Self::health_request(Some(&controller.signal())).await;
+                drop(timer);
+                result
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let request = Self::health_request();
+                let deadline = gloo_timers::future::TimeoutFuture::new(timeout_ms);
+                futures::pin_mut!(request);
+                match futures::future::select(request, deadline).await {
+                    futures::future::Either::Left((result, _)) => result,
+                    futures::future::Either::Right(((), _)) => {
+                        Err(ClientError::Transport("Health request timed out.".into()))
+                    }
+                }
+            }
+        })
+    }
+}
+
+impl HttpInstallClient {
+    async fn health_request(
+        #[cfg(target_arch = "wasm32")] signal: Option<&web_sys::AbortSignal>,
+    ) -> Result<Health, ClientError> {
+        let request = Request::get("/health");
+        #[cfg(target_arch = "wasm32")]
+        let request = request.abort_signal(signal);
+        let response = request
+            .send()
+            .await
+            .map_err(|error| ClientError::Transport(error.to_string()))?;
+        let status = response.status();
+        if !response.ok() {
+            return Err(ClientError::Http {
                 status,
-                mode: body
-                    .get("mode")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_owned),
-            })
+                detail: None,
+            });
+        }
+        let body: serde_json::Value = response
+            .json()
+            .await
+            .map_err(|error| ClientError::Decode(error.to_string()))?;
+        Ok(Health {
+            status,
+            mode: body
+                .get("mode")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
         })
     }
 }

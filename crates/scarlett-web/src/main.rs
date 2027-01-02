@@ -31,6 +31,7 @@ mod models;
 mod new_session;
 mod operations;
 mod overview;
+mod parity;
 mod rule_decisions;
 mod schedules;
 mod sessions;
@@ -253,6 +254,36 @@ enum Route {
     },
     #[route("/factories/:project_id/review")]
     Review { project_id: String },
+    #[layout(!AppShell)]
+    #[route("/install")]
+    Install {},
+    #[layout(!AppShell)]
+    #[route("/install/welcome")]
+    InstallWelcome {},
+    #[layout(!AppShell)]
+    #[route("/install/server")]
+    InstallServer {},
+    #[layout(!AppShell)]
+    #[route("/install/object-store")]
+    InstallObjectStore {},
+    #[layout(!AppShell)]
+    #[route("/install/sandbox")]
+    InstallSandbox {},
+    #[layout(!AppShell)]
+    #[route("/install/llm")]
+    InstallLlm {},
+    #[layout(!AppShell)]
+    #[route("/install/github")]
+    InstallGithub {},
+    #[layout(!AppShell)]
+    #[route("/install/github/done")]
+    InstallGithubDone {},
+    #[layout(!AppShell)]
+    #[route("/install/review")]
+    InstallReview {},
+    #[layout(!AppShell)]
+    #[route("/install/finishing")]
+    InstallFinishing {},
     #[route("/stored-agents")]
     StoredAgents {},
     #[route("/workflows")]
@@ -284,11 +315,13 @@ fn main() {
 
 #[component]
 fn App() -> Element {
+    let install_css = parity::s2::ui::INSTALL_CSS;
     let features = use_resource(api::features);
     use_context_provider(|| features);
     use_context_provider(|| Signal::new(card_metadata::Drafts::default()));
     rsx! {
         document::Stylesheet { href: asset!("/assets/factory.css") }
+        document::Style { "{install_css}" }
         document::Link { rel: "icon", href: asset!("/assets/favicon.svg"), r#type: "image/svg+xml" }
         Router::<Route> {}
     }
@@ -1027,6 +1060,56 @@ fn form_text(event: &FormEvent, name: &str) -> Option<String> {
 }
 
 #[component]
+fn Install() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Welcome } }
+}
+
+#[component]
+fn InstallWelcome() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Welcome } }
+}
+
+#[component]
+fn InstallServer() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Server } }
+}
+
+#[component]
+fn InstallObjectStore() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::ObjectStore } }
+}
+
+#[component]
+fn InstallSandbox() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Sandbox } }
+}
+
+#[component]
+fn InstallLlm() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Llm } }
+}
+
+#[component]
+fn InstallGithub() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Github } }
+}
+
+#[component]
+fn InstallGithubDone() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::GithubDone } }
+}
+
+#[component]
+fn InstallReview() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Review } }
+}
+
+#[component]
+fn InstallFinishing() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Finishing } }
+}
+
+#[component]
 fn NotFound(segments: Vec<String>) -> Element {
     let path = segments.join("/");
     rsx! {
@@ -1154,6 +1237,20 @@ mod tests {
             route("/factories/f1/boards/ops/config")
         );
         assert!(matches!(route("/nowhere/at/all"), Route::NotFound { .. }));
+    }
+
+    #[test]
+    fn install_routes_parse() {
+        assert_eq!(route("/install"), Route::Install {});
+        assert_eq!(route("/install/welcome"), Route::InstallWelcome {});
+        assert_eq!(route("/install/server"), Route::InstallServer {});
+        assert_eq!(route("/install/object-store"), Route::InstallObjectStore {});
+        assert_eq!(route("/install/sandbox"), Route::InstallSandbox {});
+        assert_eq!(route("/install/llm"), Route::InstallLlm {});
+        assert_eq!(route("/install/github"), Route::InstallGithub {});
+        assert_eq!(route("/install/github/done"), Route::InstallGithubDone {});
+        assert_eq!(route("/install/review"), Route::InstallReview {});
+        assert_eq!(route("/install/finishing"), Route::InstallFinishing {});
     }
 
     #[test]

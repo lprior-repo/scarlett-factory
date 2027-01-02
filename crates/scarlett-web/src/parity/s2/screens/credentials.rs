@@ -100,15 +100,20 @@ pub fn GithubScreen(state: Signal<State>, on_submit: EventHandler<()>) -> Elemen
                 }
                 if let GithubOwner::Org { slug } = &form.owner {
                     Field { label: "Organization slug",
-                        input { class: INPUT_CLASS, name: "github_org", aria_label: "Organization slug", value: slug.clone(),
+                        input { class: INPUT_CLASS, id: "github_org_slug", name: "github_org_slug", aria_label: "Organization slug", placeholder: "acme", value: slug.clone(),
                             oninput: move |event| state.write().github.owner = GithubOwner::Org { slug: event.value() }
                         }
                     }
                 }
                 Field { label: "Allowed GitHub username",
-                    input { class: INPUT_CLASS, name: "github_allowed_username", aria_label: "Allowed GitHub username", value: form.allowed_username.clone(),
+                    input { class: INPUT_CLASS, id: "github_allowed_username", name: "github_allowed_username", aria_label: "Allowed GitHub username", value: form.allowed_username.clone(),
                         oninput: move |event| state.write().github.allowed_username = event.value()
                     }
+                }
+                p { class: "install-note",
+                    "After GitHub approves the app, configure its GitHub callback URL as "
+                    code { "{super::super::model::github_callback_url(&snapshot.canonical_url)}" }
+                    "."
                 }
             }
         }

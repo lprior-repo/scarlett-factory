@@ -34,7 +34,7 @@ pub fn WelcomeScreen(session: Option<Session>) -> Element {
                         }
                     }
                 }
-                a { class: PRIMARY_BUTTON_CLASS, href: "/install/server", "Start setup" }
+                Link { class: PRIMARY_BUTTON_CLASS, to: "/install/server", "Start setup" }
             }
         }
     }
@@ -52,7 +52,7 @@ pub fn GithubDoneScreen(session: Session) -> Element {
         .owner
         .as_ref()
         .map(|owner| owner.description())
-        .unwrap_or_else(|| "Organization".into());
+        .unwrap_or_else(|| "Personal account".into());
     let app = github
         .slug
         .clone()
@@ -72,7 +72,7 @@ pub fn GithubDoneScreen(session: Session) -> Element {
                     SummaryRow { label: "App", value: app }
                     SummaryRow { label: "Allowed user", value: user }
                 }
-                a { class: PRIMARY_BUTTON_CLASS, href: "/install/review", "Continue to review" }
+                Link { class: PRIMARY_BUTTON_CLASS, to: "/install/review", "Continue to review" }
             }
         }
     }
@@ -121,7 +121,7 @@ pub fn ReviewScreen(
                     }
                     if let Some(error) = error { ErrorMessage { message: error } }
                     div { class: "install-actions",
-                        a { href: "/install/github", "Back" }
+                        Link { to: "/install/github", "Back" }
                         button { class: PRIMARY_BUTTON_CLASS, r#type: "submit", disabled: submitting,
                             if submitting { Spinner {} }
                             if submitting { "Installing" } else { "Install" }
@@ -146,7 +146,7 @@ pub fn FinishingScreen(state: State) -> Element {
                     p { class: "install-description", "The server didn't come back automatically. Start it manually and return to the URL below." }
                     div { class: "install-note", role: "alert",
                         "Run scarlett server start, then visit "
-                        a { href: finish.restart_url.clone(), code { "{finish.restart_url}" } }
+                        code { "{finish.restart_url}" }
                         "."
                     }
                 } else {
@@ -157,13 +157,6 @@ pub fn FinishingScreen(state: State) -> Element {
                         " Polling "
                         code { "/health" }
                         "…"
-                    }
-                }
-                if let Some(token) = finish.dev_token {
-                    section {
-                        h2 { "Development token" }
-                        p { "Use this to sign in after the server restarts." }
-                        super::super::ui::CopyableToken { token: token }
                     }
                 }
             }

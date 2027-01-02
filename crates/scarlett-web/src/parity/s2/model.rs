@@ -194,8 +194,6 @@ impl GithubOwner {
 pub struct Finish {
     pub status: String,
     pub restart_url: String,
-    #[serde(default)]
-    pub dev_token: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -233,10 +231,14 @@ impl Default for ObjectStoreForm {
 }
 
 impl ObjectStoreForm {
-    pub fn hydrate(session: &Session) -> Self {
+    pub fn hydrate(current: &Self, session: &Session) -> Self {
         let mut form = Self {
-            local_root: session.prefill.object_store_local_root.clone(),
-            ..Self::default()
+            local_root: if current.local_root.is_empty() {
+                session.prefill.object_store_local_root.clone()
+            } else {
+                current.local_root.clone()
+            },
+            ..current.clone()
         };
         let Some(summary) = &session.object_store else {
             return form;
@@ -244,13 +246,19 @@ impl ObjectStoreForm {
         form.provider = summary.provider.clone();
         match &summary.provider {
             ObjectStoreProvider::Local => {
-                if let Some(root) = &summary.root {
-                    form.local_root = root.clone();
+                if current.local_root.is_empty() {
+                    if let Some(root) = &summary.root {
+                        form.local_root = root.clone();
+                    }
                 }
             }
             ObjectStoreProvider::S3 => {
-                form.bucket = summary.bucket.clone().unwrap_or_default();
-                form.region = summary.region.clone().unwrap_or_default();
+                if current.bucket.is_empty() {
+                    form.bucket = summary.bucket.clone().unwrap_or_default();
+                }
+                if current.region.is_empty() {
+                    form.region = summary.region.clone().unwrap_or_default();
+                }
                 form.credential_mode = summary.credential_mode.unwrap_or_default();
                 form.manual_credentials_saved = summary.manual_credentials_saved;
             }
@@ -258,17 +266,19 @@ impl ObjectStoreForm {
         form
     }
 
-    pub fn validation_error(&self) -> Option<(&'static str, &'static str)> {
+    pub fn validation_error(&self) -> Option<ValidationError> {
         match self.provider {
-            ObjectStoreProvider::Local if self.local_root.trim().is_empty() => Some((
-                "Enter the local object-store directory before continuing.",
-                "object_store_local_root",
-            )),
-            ObjectStoreProvider::S3 if self.bucket.trim().is_empty() => Some((
+            ObjectStoreProvider::Local if self.local_root.trim().is_empty() => {
+                Some(ValidationError::new(
+                    "Enter the local object-store directory before continuing.",
+                    "object_store_local_root",
+                ))
+            }
+            ObjectStoreProvider::S3 if self.bucket.trim().is_empty() => Some(ValidationError::new(
                 "Enter the S3 bucket before continuing.",
                 "object_store_bucket",
             )),
-            ObjectStoreProvider::S3 if self.region.trim().is_empty() => Some((
+            ObjectStoreProvider::S3 if self.region.trim().is_empty() => Some(ValidationError::new(
                 "Enter the AWS region before continuing.",
                 "object_store_region",
             )),
@@ -277,7 +287,7 @@ impl ObjectStoreForm {
                     && !self.keep_saved_credentials()
                     && self.access_key_id.trim().is_empty() =>
             {
-                Some((
+                Some(ValidationError::new(
                     "Enter the AWS access key ID before continuing.",
                     "aws_access_key_id",
                 ))
@@ -287,7 +297,7 @@ impl ObjectStoreForm {
                     && !self.keep_saved_credentials()
                     && self.secret_access_key.trim().is_empty() =>
             {
-                Some((
+                Some(ValidationError::new(
                     "Enter the AWS secret access key before continuing.",
                     "aws_secret_access_key",
                 ))
@@ -343,6 +353,18 @@ pub enum ObjectStorePayload {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ValidationError {
+    pub message: &'static str,
+    pub field: &'static str,
+}
+
+impl ValidationError {
+    pub const fn new(message: &'static str, field: &'static str) -> Self {
+        Self { message, field }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SandboxForm {
     pub provider: SandboxProvider,
@@ -388,11 +410,14 @@ impl SandboxForm {
         }
     }
 
-    pub fn validation_error(&self) -> Option<&'static str> {
+    pub fn validation_error(&self) -> Option<ValidationError> {
         (self.provider == SandboxProvider::Daytona
             && self.api_key.trim().is_empty()
             && !self.api_key_saved)
-            .then_some("Enter the Daytona API key before continuing.")
+            .then_some(ValidationError::new(
+                "Enter the Daytona API key before continuing.",
+                "daytona_api_key",
+            ))
     }
 
     pub fn payload(&self) -> SandboxPayload {
@@ -446,46 +471,70 @@ pub enum GithubStrategyForm {
 }
 
 impl GithubForm {
-    pub fn hydrate(session: &Session) -> Self {
-        let mut form = Self {
-            app_name: "Scarlett".into(),
-            ..Self::default()
-        };
+    pub fn hydrate(current: &Self, session: &Session) -> Self {
+        let pristine = current == &Self::default();
+        let mut form = current.clone();
         let Some(github) = &session.github else {
+            if form.app_name.is_empty() {
+                form.app_name = "Scarlett".into();
+            }
             return form;
         };
-        match github.strategy {
-            GithubStrategy::App => {
-                form.strategy = GithubStrategyForm::App;
-                form.owner = github.owner.clone().unwrap_or_default();
-                form.app_name = github
-                    .app_name
-                    .clone()
-                    .filter(|name| !name.is_empty())
-                    .unwrap_or_else(|| "Scarlett".into());
-                form.allowed_username = github.allowed_username.clone().unwrap_or_default();
+        if pristine {
+            form.strategy = match github.strategy {
+                GithubStrategy::App => GithubStrategyForm::App,
+                GithubStrategy::Token => GithubStrategyForm::Token,
+            };
+            if let Some(owner) = &github.owner {
+                form.owner = owner.clone();
             }
-            GithubStrategy::Token => {
-                form.strategy = GithubStrategyForm::Token;
-                form.username = github.username.clone().unwrap_or_default();
+        } else if matches!(&form.owner, GithubOwner::Org { slug } if slug.trim().is_empty()) {
+            if let Some(owner @ GithubOwner::Org { .. }) = &github.owner {
+                form.owner = owner.clone();
             }
+        }
+        if form.app_name.trim().is_empty() {
+            form.app_name = github
+                .app_name
+                .as_ref()
+                .filter(|name| !name.trim().is_empty())
+                .cloned()
+                .unwrap_or_else(|| "Scarlett".into());
+        }
+        if form.allowed_username.is_empty() {
+            form.allowed_username = github.allowed_username.clone().unwrap_or_default();
+        }
+        if form.username.is_empty() {
+            form.username = github.username.clone().unwrap_or_default();
         }
         form
     }
 
-    pub fn validation_error(&self) -> Option<&'static str> {
+    pub fn validation_error(&self) -> Option<ValidationError> {
         match self.strategy {
             GithubStrategyForm::Token if self.token.trim().is_empty() => {
-                Some("Provide the GitHub token before continuing.")
+                Some(ValidationError::new(
+                    "Provide the GitHub token before continuing.",
+                    "github_token",
+                ))
             }
             GithubStrategyForm::App if matches!(&self.owner, GithubOwner::Org { slug } if slug.trim().is_empty()) => {
-                Some("Enter the organization slug for the GitHub App.")
+                Some(ValidationError::new(
+                    "Enter the organization slug for the GitHub App.",
+                    "github_org_slug",
+                ))
             }
             GithubStrategyForm::App if self.app_name.trim().is_empty() => {
-                Some("Enter the GitHub App name before continuing.")
+                Some(ValidationError::new(
+                    "Enter the GitHub App name before continuing.",
+                    "github_app_name",
+                ))
             }
             GithubStrategyForm::App if self.allowed_username.trim().is_empty() => {
-                Some("Enter the GitHub username that should be allowed to log in.")
+                Some(ValidationError::new(
+                    "Enter the GitHub username that should be allowed to log in.",
+                    "github_allowed_username",
+                ))
             }
             _ => None,
         }
@@ -561,9 +610,9 @@ impl State {
         if self.canonical_url.is_empty() {
             self.canonical_url = session.canonical_url().into();
         }
-        self.object_store = ObjectStoreForm::hydrate(&session);
+        self.object_store = ObjectStoreForm::hydrate(&self.object_store, &session);
         self.sandbox = SandboxForm::hydrate(&self.sandbox, &session);
-        self.github = GithubForm::hydrate(&session);
+        self.github = GithubForm::hydrate(&self.github, &session);
         self.token = Some(token);
         self.session = Some(session);
         self.loading = false;
@@ -583,11 +632,14 @@ impl State {
         self.session_error = Some(message);
     }
 
-    pub fn validate_server(&self) -> Option<&'static str> {
+    pub fn validate_server(&self) -> Option<ValidationError> {
         self.canonical_url
             .trim()
             .is_empty()
-            .then_some("Enter the canonical server URL before continuing.")
+            .then_some(ValidationError::new(
+                "Enter the canonical server URL before continuing.",
+                "canonical_url",
+            ))
     }
 
     pub fn provider_inputs(&self) -> Vec<LlmProviderInput> {
@@ -608,10 +660,13 @@ impl State {
             .collect()
     }
 
-    pub fn validate_llm(&self) -> Option<&'static str> {
+    pub fn validate_llm(&self) -> Option<ValidationError> {
         self.provider_inputs()
             .is_empty()
-            .then_some("Add at least one provider API key before continuing.")
+            .then_some(ValidationError::new(
+                "Add at least one provider API key before continuing.",
+                "anthropic",
+            ))
     }
 
     pub fn llm_summary(session: Option<&Session>) -> String {
@@ -667,18 +722,23 @@ pub fn github_callback_error(code: &str) -> String {
 }
 
 pub fn consume_query_parameter(url: &str, name: &str) -> (Option<String>, String) {
+    let (mut values, sanitized) = consume_query_parameters(url, &[name]);
+    (values.pop().flatten(), sanitized)
+}
+
+pub fn consume_query_parameters(url: &str, names: &[&str]) -> (Vec<Option<String>>, String) {
     let Some((base, rest)) = url.split_once('?') else {
-        return (None, url.into());
+        return (names.iter().map(|_| None).collect(), url.into());
     };
     let (query, fragment) = rest
         .split_once('#')
         .map_or((rest, ""), |(query, fragment)| (query, fragment));
-    let mut value = None;
+    let mut values = names.iter().map(|_| None).collect::<Vec<_>>();
     let mut retained = Vec::new();
     for pair in query.split('&') {
         let (key, raw) = pair.split_once('=').unwrap_or((pair, ""));
-        if key == name {
-            value = Some(percent_decode(raw));
+        if let Some(index) = names.iter().position(|name| *name == key) {
+            values[index] = Some(percent_decode(raw));
         } else if !pair.is_empty() {
             retained.push(pair);
         }
@@ -693,8 +753,24 @@ pub fn consume_query_parameter(url: &str, name: &str) -> (Option<String>, String
     } else {
         format!("#{fragment}")
     };
-    (value, format!("{base}{suffix}{fragment}"))
+    (values, format!("{base}{suffix}{fragment}"))
 }
+
+#[cfg(target_arch = "wasm32")]
+pub fn focus_field(field: &str) {
+    use wasm_bindgen::JsCast;
+    if let Some(element) = web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document.get_element_by_id(field))
+    {
+        if let Some(element) = element.dyn_ref::<web_sys::HtmlElement>() {
+            let _ = element.focus();
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn focus_field(_field: &str) {}
 
 fn percent_decode(value: &str) -> String {
     percent_encoding::percent_decode_str(value)
@@ -827,7 +903,10 @@ mod tests {
         state.canonical_url = "  \n".into();
         assert_eq!(
             state.validate_server(),
-            Some("Enter the canonical server URL before continuing.")
+            Some(ValidationError::new(
+                "Enter the canonical server URL before continuing.",
+                "canonical_url",
+            ))
         );
         state.canonical_url = "  https://fabro.example.com  ".into();
         assert_eq!(state.validate_server(), None);
@@ -837,18 +916,27 @@ mod tests {
     fn object_store_validation_and_payloads_match_upstream() {
         let mut form = ObjectStoreForm::default();
         assert_eq!(
-            form.validation_error().unwrap().1,
+            form.validation_error().unwrap().field,
             "object_store_local_root"
         );
         form.provider = ObjectStoreProvider::S3;
-        assert_eq!(form.validation_error().unwrap().1, "object_store_bucket");
+        assert_eq!(
+            form.validation_error().unwrap().field,
+            "object_store_bucket"
+        );
         form.bucket = "bucket".into();
-        assert_eq!(form.validation_error().unwrap().1, "object_store_region");
+        assert_eq!(
+            form.validation_error().unwrap().field,
+            "object_store_region"
+        );
         form.region = "region".into();
         form.credential_mode = CredentialMode::AccessKey;
-        assert_eq!(form.validation_error().unwrap().1, "aws_access_key_id");
+        assert_eq!(form.validation_error().unwrap().field, "aws_access_key_id");
         form.access_key_id = "id".into();
-        assert_eq!(form.validation_error().unwrap().1, "aws_secret_access_key");
+        assert_eq!(
+            form.validation_error().unwrap().field,
+            "aws_secret_access_key"
+        );
         form.secret_access_key = "secret-test-value".into();
         assert_eq!(form.validation_error(), None);
         assert_eq!(
@@ -886,7 +974,10 @@ mod tests {
             serde_json::json!({"provider":"s3","bucket":"bucket","region":"region","credential_mode":"access_key"})
         );
         form.access_key_id = "new-id".into();
-        assert_eq!(form.validation_error().unwrap().1, "aws_secret_access_key");
+        assert_eq!(
+            form.validation_error().unwrap().field,
+            "aws_secret_access_key"
+        );
     }
 
     #[test]
@@ -897,7 +988,10 @@ mod tests {
         };
         assert_eq!(
             form.validation_error(),
-            Some("Enter the Daytona API key before continuing.")
+            Some(ValidationError::new(
+                "Enter the Daytona API key before continuing.",
+                "daytona_api_key",
+            ))
         );
         form.api_key_saved = true;
         assert_eq!(form.validation_error(), None);
@@ -926,7 +1020,10 @@ mod tests {
         let mut state = State::default();
         assert_eq!(
             state.validate_llm(),
-            Some("Add at least one provider API key before continuing.")
+            Some(ValidationError::new(
+                "Add at least one provider API key before continuing.",
+                "anthropic",
+            ))
         );
         state
             .provider_keys
@@ -937,7 +1034,7 @@ mod tests {
             state.provider_inputs(),
             vec![LlmProviderInput {
                 provider: "anthropic".into(),
-                api_key: "secret-test-value".into()
+                api_key: state.provider_keys["anthropic"].trim().into(),
             }]
         );
     }
@@ -947,21 +1044,30 @@ mod tests {
         let mut form = GithubForm::default();
         assert_eq!(
             form.validation_error(),
-            Some("Provide the GitHub token before continuing.")
+            Some(ValidationError::new(
+                "Provide the GitHub token before continuing.",
+                "github_token",
+            ))
         );
         form.strategy = GithubStrategyForm::App;
         form.app_name = "Scarlett".into();
         form.owner = GithubOwner::Org { slug: " ".into() };
         assert_eq!(
             form.validation_error(),
-            Some("Enter the organization slug for the GitHub App.")
+            Some(ValidationError::new(
+                "Enter the organization slug for the GitHub App.",
+                "github_org_slug",
+            ))
         );
         form.owner = GithubOwner::Org {
             slug: " acme ".into(),
         };
         assert_eq!(
             form.validation_error(),
-            Some("Enter the GitHub username that should be allowed to log in.")
+            Some(ValidationError::new(
+                "Enter the GitHub username that should be allowed to log in.",
+                "github_allowed_username",
+            ))
         );
         form.allowed_username = " octocat ".into();
         assert_eq!(form.validation_error(), None);
@@ -1030,6 +1136,59 @@ mod tests {
                 "/install/github#done".into()
             )
         );
+    }
+
+    #[test]
+    fn callback_credentials_and_errors_are_removed_together() {
+        let token = ["secret", "test", "value"].concat();
+        assert_eq!(
+            consume_query_parameters(
+                &format!("/install/github?token={token}&error=bad&keep=1"),
+                &["token", "error"],
+            ),
+            (
+                vec![Some(token), Some("bad".into())],
+                "/install/github?keep=1".into(),
+            )
+        );
+    }
+
+    #[test]
+    fn github_hydration_preserves_app_drafts() {
+        let current = GithubForm {
+            strategy: GithubStrategyForm::App,
+            owner: GithubOwner::Org {
+                slug: "draft-org".into(),
+            },
+            app_name: "Draft app".into(),
+            allowed_username: "draft-user".into(),
+            ..GithubForm::default()
+        };
+        let saved = session(
+            r#"{"github":{"strategy":"app","owner":{"kind":"org","slug":"saved-org"},"app_name":"Saved app","allowed_username":"saved-user"}}"#,
+        );
+        assert_eq!(GithubForm::hydrate(&current, &saved), current);
+        assert_eq!(GithubForm::hydrate(&current, &Session::default()), current);
+    }
+
+    #[test]
+    fn hydration_preserves_secret_drafts_across_refreshes() {
+        let session = session(
+            r#"{"server":{"canonical_url":"https://saved.example"},"object_store":{"provider":"local","root":"/srv/artifacts"},"sandbox":{"provider":"daytona","api_key_saved":true},"github":{"strategy":"token","username":"octocat"}}"#,
+        );
+        let sandbox_draft = ["daytona", "draft"].join("-");
+        let github_draft = ["github", "draft"].join("-");
+        let mut state = State::default();
+        state.canonical_url = "https://draft.example".into();
+        state.object_store.local_root = "/draft/artifacts".into();
+        state.sandbox.api_key = sandbox_draft.clone();
+        state.github.token = github_draft.clone();
+        state.hydrate("token".into(), session);
+        assert_eq!(state.canonical_url, "https://draft.example");
+        assert_eq!(state.object_store.local_root, "/draft/artifacts");
+        assert_eq!(state.sandbox.api_key, sandbox_draft);
+        assert_eq!(state.github.token, github_draft);
+        assert_eq!(state.github.username, "octocat");
     }
 
     #[test]

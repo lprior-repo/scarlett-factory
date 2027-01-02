@@ -168,7 +168,6 @@ impl InstallClient for FakeClient {
             Ok(Finish {
                 status: "completing".into(),
                 restart_url: "/".into(),
-                dev_token: None,
             })
         })
     }

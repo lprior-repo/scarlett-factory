@@ -1,4 +1,5 @@
 use dioxus::prelude::*;
+use std::rc::Rc;
 
 use super::super::model::{
     CredentialMode, GithubOwner, GithubStrategy, GithubStrategyForm, GithubSummary,
@@ -6,20 +7,38 @@ use super::super::model::{
 };
 use super::*;
 
+const FIXTURE_SECRET: &str = "fixture-credential";
+
 #[component]
 fn ScreenFixture(screen: InstallScreen, state: State) -> Element {
     let signal = Signal::new(state.clone());
     match screen {
         InstallScreen::Welcome => rsx! { WelcomeScreen { session: state.session.clone() } },
-        InstallScreen::Server => rsx! { ServerScreen { state: signal, on_submit: |_| {} } },
-        InstallScreen::ObjectStore => {
-            rsx! { ObjectStoreScreen { state: signal, on_submit: |_| {} } }
-        }
-        InstallScreen::Sandbox => rsx! { SandboxScreen { state: signal, on_submit: |_| {} } },
-        InstallScreen::Llm => {
-            rsx! { LlmScreen { state: signal, on_submit: |_| {}, on_skip: |_| {} } }
-        }
-        InstallScreen::Github => rsx! { GithubScreen { state: signal, on_submit: |_| {} } },
+        InstallScreen::Server => rsx! {
+            InstallLayout { screen, session: state.session.clone(),
+                ServerScreen { state: signal, on_submit: |_| {} }
+            }
+        },
+        InstallScreen::ObjectStore => rsx! {
+            InstallLayout { screen, session: state.session.clone(),
+                ObjectStoreScreen { state: signal, on_submit: |_| {} }
+            }
+        },
+        InstallScreen::Sandbox => rsx! {
+            InstallLayout { screen, session: state.session.clone(),
+                SandboxScreen { state: signal, on_submit: |_| {} }
+            }
+        },
+        InstallScreen::Llm => rsx! {
+            InstallLayout { screen, session: state.session.clone(),
+                LlmScreen { state: signal, on_submit: |_| {}, on_skip: |_| {} }
+            }
+        },
+        InstallScreen::Github => rsx! {
+            InstallLayout { screen, session: state.session.clone(),
+                GithubScreen { state: signal, on_submit: |_| {} }
+            }
+        },
         InstallScreen::GithubDone => {
             rsx! { GithubDoneScreen { session: state.session.clone().unwrap_or_default() } }
         }
@@ -35,31 +54,48 @@ fn ScreenFixture(screen: InstallScreen, state: State) -> Element {
     }
 }
 
+#[derive(Clone)]
+struct ScreenRequest {
+    screen: InstallScreen,
+    state: State,
+}
+
+#[derive(Clone, PartialEq, Routable)]
+enum FixtureRoute {
+    #[layout(FixtureLayout)]
+    #[route("/")]
+    FixturePage {},
+}
+
 #[component]
-fn TokenFixture(manual_token: String, error: Option<String>) -> Element {
+fn FixturePage() -> Element {
+    rsx! {}
+}
+
+#[component]
+fn FixtureLayout() -> Element {
+    let request = use_context::<ScreenRequest>();
+    rsx! { ScreenFixture { screen: request.screen, state: request.state } }
+}
+
+#[component]
+fn ScreenRouterFixture(screen: InstallScreen, state: State) -> Element {
+    use_context_provider(|| ScreenRequest { screen, state });
     rsx! {
-        TokenEntryScreen {
-            manual_token: manual_token,
-            error: error,
-            on_change: |_| {},
-            on_submit: |_| {},
+        dioxus::router::components::HistoryProvider {
+            history: move |_| {
+                Rc::new(dioxus::history::MemoryHistory::with_initial_path("/"))
+                    as Rc<dyn dioxus::history::History>
+            },
+            Router::<FixtureRoute> {}
         }
     }
 }
 
 fn render(screen: InstallScreen, state: State) -> String {
-    let mut dom = VirtualDom::new_with_props(ScreenFixture, ScreenFixtureProps { screen, state });
-    dom.rebuild_in_place();
-    dioxus_ssr::render(&dom)
-}
-
-fn render_token(manual_token: &str, error: Option<String>) -> String {
     let mut dom = VirtualDom::new_with_props(
-        TokenFixture,
-        TokenFixtureProps {
-            manual_token: manual_token.into(),
-            error,
-        },
+        ScreenRouterFixture,
+        ScreenRouterFixtureProps { screen, state },
     );
     dom.rebuild_in_place();
     dioxus_ssr::render(&dom)
@@ -67,7 +103,7 @@ fn render_token(manual_token: &str, error: Option<String>) -> String {
 
 fn ready() -> State {
     State {
-        token: Some("install-token".into()),
+        token: Some(FIXTURE_SECRET.into()),
         session: Some(Session::default()),
         ..State::default()
     }
@@ -121,6 +157,7 @@ fn server_screen_renders_the_actual_public_url_control() {
     assert!(html.contains("install-server"), "{html}");
     assert!(html.contains("Canonical URL"), "{html}");
     assert!(html.contains("name=\"canonical_url\""), "{html}");
+    assert!(html.contains("id=\"canonical_url\""), "{html}");
 }
 
 #[test]
@@ -176,8 +213,11 @@ fn github_screen_renders_token_and_app_owner_controls() {
         slug: "scarlett".into(),
     };
     let app = render(InstallScreen::Github, github);
-    assert!(app.contains("name=\"github_org\""), "{app}");
+    assert!(app.contains("name=\"github_org_slug\""), "{app}");
+    assert!(app.contains("id=\"github_org_slug\""), "{app}");
+    assert!(app.contains("placeholder=\"acme\""), "{app}");
     assert!(app.contains("name=\"github_allowed_username\""), "{app}");
+    assert!(app.contains("GitHub callback URL"), "{app}");
 }
 
 fn app_session(strategy: GithubStrategy) -> Session {
@@ -214,6 +254,14 @@ fn github_done_requires_app_strategy_and_shows_summary_rows() {
     assert!(html.contains("@acme (organization)"), "{html}");
     assert!(html.contains("scarlett-app"), "{html}");
     assert!(html.contains("Continue to review"), "{html}");
+
+    let mut no_owner = app_session(GithubStrategy::App);
+    no_owner.github.as_mut().unwrap().owner = None;
+    let mut state = ready();
+    state.session = Some(no_owner);
+    let html = render(InstallScreen::GithubDone, state);
+    assert!(html.contains("Personal account"), "{html}");
+    assert!(!html.contains("Step 1 of 6"), "{html}");
 }
 
 #[test]
@@ -241,20 +289,67 @@ fn review_screen_shows_consumer_state_and_install_action() {
 fn finishing_screen_polls_and_times_out_with_manual_instructions() {
     assert!(render(InstallScreen::Finishing, ready()).is_empty());
     let mut state = ready();
-    state.finish = Some(super::super::model::Finish {
-        status: "completing".into(),
-        restart_url: "https://scarlett.example.com".into(),
-        dev_token: Some("dev-token-value".into()),
-    });
+    state.finish = Some(
+        serde_json::from_value(serde_json::json!({
+            "status": "completing",
+            "restart_url": "https://scarlett.example.com",
+            "dev_token": FIXTURE_SECRET,
+        }))
+        .unwrap(),
+    );
     let html = render(InstallScreen::Finishing, state.clone());
     assert!(html.contains("Finishing up"), "{html}");
     assert!(html.contains("Polling"), "{html}");
     assert!(html.contains("/health"), "{html}");
-    assert!(html.contains("Development token"), "{html}");
+    assert!(!html.contains(FIXTURE_SECRET), "{html}");
     state.timed_out = true;
     let timed_out = render(InstallScreen::Finishing, state);
     assert!(timed_out.contains("Install complete"), "{timed_out}");
     assert!(timed_out.contains("scarlett server start"), "{timed_out}");
+    assert!(!timed_out.contains("Step 1 of 6"), "{timed_out}");
+}
+
+#[test]
+fn stepper_links_only_completed_and_current_steps() {
+    let mut state = ready();
+    state.session.as_mut().unwrap().completed_steps = vec!["server".into()];
+    let html = render(InstallScreen::Sandbox, state);
+    assert!(html.contains("href=\"/install/server\""), "{html}");
+    assert!(html.contains("href=\"/install/object-store\""), "{html}");
+    assert!(html.contains("href=\"/install/sandbox\""), "{html}");
+    assert!(!html.contains("href=\"/install/llm\""), "{html}");
+    assert!(!html.contains("href=\"/install/github\""), "{html}");
+    assert!(html.contains("aria-disabled=\"true\""), "{html}");
+}
+
+#[test]
+fn invalid_fields_have_matching_focus_targets() {
+    let html = render(InstallScreen::Server, ready());
+    assert!(html.contains("id=\"canonical_url\""), "{html}");
+    let mut state = ready();
+    state.object_store.provider = ObjectStoreProvider::S3;
+    let html = render(InstallScreen::ObjectStore, state);
+    assert!(html.contains("id=\"object_store_bucket\""), "{html}");
+    assert!(html.contains("id=\"object_store_region\""), "{html}");
+}
+
+#[test]
+fn screen_fixtures_never_render_the_session_credential() {
+    for screen in [
+        InstallScreen::Welcome,
+        InstallScreen::Server,
+        InstallScreen::ObjectStore,
+        InstallScreen::Sandbox,
+        InstallScreen::Llm,
+        InstallScreen::Github,
+        InstallScreen::GithubDone,
+        InstallScreen::Review,
+        InstallScreen::Finishing,
+    ] {
+        let html = render(screen, ready());
+        assert!(!html.contains(FIXTURE_SECRET), "{screen:?}: {html}");
+        assert!(!html.contains("token="), "{screen:?}: {html}");
+    }
 }
 
 #[test]
@@ -264,13 +359,4 @@ fn pending_screen_disables_submission() {
     let html = render(InstallScreen::Server, pending);
     assert!(html.contains("Saving..."), "{html}");
     assert!(html.contains("disabled"), "{html}");
-}
-
-#[test]
-fn token_gate_renders_help_and_keeps_the_entered_token_editable() {
-    let html = render_token("typed-token", Some("Invalid install token".into()));
-    assert!(html.contains("install-token-gate"), "{html}");
-    assert!(html.contains("Where to find it"), "{html}");
-    assert!(html.contains("typed-token"), "{html}");
-    assert!(html.contains("Invalid install token"), "{html}");
 }

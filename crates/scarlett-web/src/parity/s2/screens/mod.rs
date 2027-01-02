@@ -54,7 +54,7 @@ pub fn InstallApp(screen: InstallScreen) -> Element {
     use_effect(move || initializer.clone().initialize());
     let poller = controller.clone();
     use_effect(move || {
-        if screen == InstallScreen::Finishing && poller.state.read().finish.is_some() {
+        if screen == InstallScreen::Finishing && poller.state.peek().finish.is_some() {
             poller.clone().start_health_polling();
         }
     });
@@ -63,7 +63,7 @@ pub fn InstallApp(screen: InstallScreen) -> Element {
 
 #[component]
 pub fn InstallScreenView(screen: InstallScreen) -> Element {
-    let controller = provide_install_state();
+    let mut controller = provide_install_state();
     let snapshot = controller.state.read().clone();
     if snapshot.token.is_none() || snapshot.session_error.is_some() {
         let submit_controller = controller.clone();

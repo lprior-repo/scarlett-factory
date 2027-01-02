@@ -22,6 +22,7 @@ pub fn ServerScreen(state: Signal<State>, on_submit: EventHandler<()>) -> Elemen
                 input {
                     class: INPUT_CLASS,
                     r#type: "url",
+                    id: "canonical_url",
                     name: "canonical_url",
                     aria_label: "Canonical URL",
                     placeholder: "https://scarlett.example.com",
@@ -63,19 +64,19 @@ pub fn ObjectStoreScreen(state: Signal<State>, on_submit: EventHandler<()>) -> E
             }
             if local {
                 Field { label: "Local directory", hint: "Root for run artifacts.",
-                    input { class: INPUT_CLASS, name: "object_store_local_root", aria_label: "Local directory", placeholder: "Local object-store directory", value: form.local_root.clone(),
+                    input { class: INPUT_CLASS, id: "object_store_local_root", name: "object_store_local_root", aria_label: "Local directory", placeholder: "Local object-store directory", value: form.local_root.clone(),
                         oninput: move |event| state.write().object_store.local_root = event.value()
                     }
                 }
                 p { class: "install-note", "Scarlett will store run artifacts under this directory." }
             } else {
                 Field { label: "Bucket",
-                    input { class: INPUT_CLASS, name: "object_store_bucket", aria_label: "Bucket", value: form.bucket.clone(),
+                    input { class: INPUT_CLASS, id: "object_store_bucket", name: "object_store_bucket", aria_label: "Bucket", value: form.bucket.clone(),
                         oninput: move |event| state.write().object_store.bucket = event.value()
                     }
                 }
                 Field { label: "Region",
-                    input { class: INPUT_CLASS, name: "object_store_region", aria_label: "Region", value: form.region.clone(),
+                    input { class: INPUT_CLASS, id: "object_store_region", name: "object_store_region", aria_label: "Region", value: form.region.clone(),
                         oninput: move |event| state.write().object_store.region = event.value()
                     }
                 }
@@ -90,11 +91,11 @@ pub fn ObjectStoreScreen(state: Signal<State>, on_submit: EventHandler<()>) -> E
                 }
                 if access_key {
                     Field { label: "AWS access key ID",
-                        input { class: INPUT_CLASS, name: "aws_access_key_id", aria_label: "AWS access key ID", value: form.access_key_id.clone(),
+                        input { class: INPUT_CLASS, id: "aws_access_key_id", name: "aws_access_key_id", aria_label: "AWS access key ID", value: form.access_key_id.clone(),
                             oninput: move |event| state.write().object_store.access_key_id = event.value()
                         }
                     }
-                    PasswordInput { name: "aws_secret_access_key", aria_label: "AWS secret access key", value: form.secret_access_key.clone(),
+                    PasswordInput { name: "aws_secret_access_key", id: "aws_secret_access_key", aria_label: "AWS secret access key", value: form.secret_access_key.clone(),
                         on_change: move |value| state.write().object_store.secret_access_key = value
                     }
                 }
@@ -141,7 +142,7 @@ pub fn SandboxScreen(state: Signal<State>, on_submit: EventHandler<()>) -> Eleme
                 p { class: "install-note", "Scarlett will use the host Docker daemon. Make sure the server has access to /var/run/docker.sock." }
             } else {
                 Field { label: "Daytona API key", hint: "Stored in the vault and exported to workflows as DAYTONA_API_KEY.",
-                    PasswordInput { name: "daytona_api_key", aria_label: "Daytona API key", value: form.api_key.clone(),
+                    PasswordInput { name: "daytona_api_key", id: "daytona_api_key", aria_label: "Daytona API key", value: form.api_key.clone(),
                         on_change: move |value| state.write().sandbox.api_key = value
                     }
                 }

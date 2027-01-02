@@ -13,7 +13,7 @@ pub fn InstallLayout(
         main { class: "install-root", "data-testid": "install-layout",
             div { class: "install-column",
                 header { class: "install-brand", strong { "Scarlett" }, span { "Install" } }
-                if screen != InstallScreen::Welcome {
+                if metadata(screen).step.is_some() {
                     Stepper { screen: screen, session: session }
                 }
                 div { class: "install-content", {children} }
@@ -24,7 +24,10 @@ pub fn InstallLayout(
 
 #[component]
 pub fn Stepper(screen: InstallScreen, session: Option<super::super::model::Session>) -> Element {
-    let current = metadata(screen).step.map(|step| step - 1).unwrap_or(0);
+    let Some(step) = metadata(screen).step else {
+        return rsx! {};
+    };
+    let current = step - 1;
     let completed = session
         .as_ref()
         .map(|session| session.completed_steps.clone())
@@ -37,9 +40,17 @@ pub fn Stepper(screen: InstallScreen, session: Option<super::super::model::Sessi
             ol { class: "install-stepper-desktop",
                 for (index, (label, _, path)) in STEPS.iter().enumerate() {
                     li { key: "{path}",
-                        a { href: "{path}", aria_current: if index == current { "step" } else { "false" },
-                            if completed.iter().any(|step| step.as_str() == step_name(index)) { "✓ " }
-                            "{label}"
+                        if index <= current || completed.iter().any(|step| step.as_str() == step_name(index)) {
+                            Link {
+                                to: *path,
+                                aria_current: if index == current { "step" } else { "false" },
+                                if completed.iter().any(|step| step.as_str() == step_name(index)) { "✓ " }
+                                "{label}"
+                            }
+                        } else {
+                            span { class: "install-step-disabled", aria_disabled: "true",
+                                "{label}"
+                            }
                         }
                     }
                 }
@@ -89,7 +100,7 @@ pub fn StepPanel(
                 {children}
                 if let Some(error) = error { ErrorMessage { message: error } }
                 div { class: "install-actions",
-                    if let Some(back) = back { a { class: "install-back", href: back, "Back" } }
+                    if let Some(back) = back { Link { class: "install-back", to: back, "Back" } }
                     div { class: "install-action-group",
                         {secondary}
                         button { class: PRIMARY_BUTTON_CLASS, r#type: "submit", disabled: submitting,

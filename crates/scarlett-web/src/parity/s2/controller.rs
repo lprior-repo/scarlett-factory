@@ -1,8 +1,9 @@
+use std::cell::Cell;
 use std::rc::Rc;
 
 use dioxus::prelude::*;
 use dioxus::router::Navigator;
-use futures::future::join_all;
+use futures::future::{Either, join_all, select};
 
 use super::client::{ClientError, InstallClient};
 use super::model::{GithubManifest, LlmProviderInput, State, should_redirect_after_health_poll};
@@ -31,6 +32,7 @@ pub struct InstallController {
     pub state: Signal<State>,
     pub client: Rc<dyn InstallClient>,
     nav: Rc<dyn InstallNav>,
+    polling: Rc<Cell<bool>>,
 }
 
 impl InstallController {
@@ -39,7 +41,12 @@ impl InstallController {
         client: Rc<dyn InstallClient>,
         nav: Rc<dyn InstallNav>,
     ) -> Self {
-        Self { state, client, nav }
+        Self {
+            state,
+            client,
+            nav,
+            polling: Rc::new(Cell::new(false)),
+        }
     }
 
     pub fn push(&self, path: &'static str) {
@@ -51,22 +58,24 @@ impl InstallController {
     }
 
     pub fn initialize(&mut self) {
-        let url = current_url();
-        let (url_token, sanitized) = super::model::consume_query_parameter(&url, "token");
-        if let Some(token) = url_token.filter(|token| !token.is_empty()) {
-            persist_token(&token);
+        let (values, sanitized) =
+            super::model::consume_query_parameters(&current_url(), &["token", "error"]);
+        let mut values = values.into_iter();
+        let token = values.next().flatten().filter(|token| !token.is_empty());
+        let error = values.next().flatten();
+        if sanitized != current_url() {
             replace_history(&sanitized);
+        }
+        if let Some(error) = error {
+            self.state.write().save_error = Some(super::model::github_callback_error(&error));
+        }
+        if let Some(token) = token {
             self.begin_session(Some(token));
         } else {
             let stored = read_stored_token();
             if stored.is_some() {
                 self.begin_session(stored);
             }
-        }
-        let (error, sanitized) = super::model::consume_query_parameter(&url, "error");
-        if let Some(error) = error {
-            self.state.write().save_error = Some(super::model::github_callback_error(&error));
-            replace_history(&sanitized);
         }
     }
 
@@ -125,7 +134,7 @@ impl InstallController {
                             "Failed to save object-store settings.",
                         ))
                     },
-                    |(error, _)| Err(error),
+                    Err,
                 ),
                 InstallScreen::Sandbox => state.sandbox.validation_error().map_or_else(
                     || {
@@ -168,7 +177,10 @@ impl InstallController {
         };
         match action {
             Ok(action) => self.submit_step(action),
-            Err(error) => self.state.write().save_error = Some(error.into()),
+            Err(error) => {
+                self.state.write().save_error = Some(error.message.into());
+                super::model::focus_field(error.field);
+            }
         }
     }
 
@@ -263,31 +275,43 @@ impl InstallController {
     }
 
     pub fn start_health_polling(&mut self) {
-        if self.state.read().finish.is_none() {
+        if self.state.peek().finish.is_none() || self.polling.replace(true) {
             return;
         }
-        self.state.write().timed_out = false;
         let client = self.client.clone();
         let mut controller = self.clone();
+        let polling = self.polling.clone();
         spawn(async move {
-            for _ in 0..15 {
-                gloo_timers::future::TimeoutFuture::new(2_000).await;
-                if let Ok(health) = client.health().await {
-                    if should_redirect_after_health_poll(health.status, health.mode.as_deref()) {
-                        let url = controller
-                            .state
-                            .read()
-                            .finish
-                            .as_ref()
-                            .map(|finish| finish.restart_url.clone());
-                        if let Some(url) = url {
-                            redirect_to(&url);
+            let poll = {
+                let mut controller = controller.clone();
+                async move {
+                    loop {
+                        if let Ok(health) = client.bounded_health(2_000).await {
+                            if should_redirect_after_health_poll(
+                                health.status,
+                                health.mode.as_deref(),
+                            ) {
+                                let path =
+                                    controller.state.read().finish.as_ref().and_then(|finish| {
+                                        local_redirect_path(&finish.restart_url)
+                                    });
+                                match path {
+                                    Some(path) => redirect_to(&path),
+                                    None => controller.state.write().timed_out = true,
+                                }
+                                return;
+                            }
                         }
-                        return;
+                        gloo_timers::future::TimeoutFuture::new(1_000).await;
                     }
                 }
+            };
+            futures::pin_mut!(poll);
+            let deadline = gloo_timers::future::TimeoutFuture::new(30_000);
+            if let Either::Right(((), _)) = select(poll, deadline).await {
+                controller.state.write().timed_out = true;
             }
-            controller.state.write().timed_out = true;
+            drop(polling);
         });
     }
 }
@@ -388,6 +412,11 @@ pub async fn execute_step(
         }
     }
     Ok(outcome)
+}
+
+pub fn local_redirect_path(restart_url: &str) -> Option<String> {
+    let path = restart_url.trim();
+    (path.starts_with('/') && !path.starts_with("//")).then(|| path.to_string())
 }
 
 #[cfg(target_arch = "wasm32")]
