@@ -346,7 +346,7 @@ mod registry_tests {
                 .iter()
                 .filter(|operation| operation.state == State::Legacy)
                 .count(),
-            388
+            389
         );
         assert_eq!(
             OPERATIONS
@@ -363,7 +363,7 @@ mod registry_tests {
                     State::Legacy | State::ExplicitDispatch
                 ))
                 .count(),
-            395
+            396
         );
         assert_eq!(
             OPERATIONS
@@ -371,7 +371,7 @@ mod registry_tests {
                 .filter(|operation| operation.state == State::Typed501
                     && operation.family == Family::Mastra)
                 .count(),
-            68
+            67
         );
         assert_eq!(
             OPERATIONS

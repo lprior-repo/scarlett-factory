@@ -2137,7 +2137,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/api/agents/:agentId/threads/subscribe",
         slice: "MA03",
-        state: State::Typed501,
+        state: State::Legacy,
         public: false,
         body_limit: 4718592,
     },
