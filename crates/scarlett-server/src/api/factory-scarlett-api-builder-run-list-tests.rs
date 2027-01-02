@@ -100,6 +100,20 @@ async fn seed_project_run(pool: &PgPool, run_id: &str, project: Option<&str>) ->
         "resumeLabels": {},
         "waitingPaths": {}
     });
+    let Some(project) = project else {
+        sqlx::query(
+            r#"INSERT INTO public.scarlett_workflow_runs
+                (workflow_name, run_id, "resourceId", project_id, status, header, "lastSeq", "startStateSeq", "stateShared",
+                 "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+            VALUES ($1, $2, 'project-resource', NULL, 'canceled', $3::jsonb, 0, 0, true, 0, 0, 0, 'fixture', now(), now(), NULL, NULL)"#,
+        )
+        .bind(TEMPLATE_WORKFLOW)
+        .bind(run_id)
+        .bind(header.to_string())
+        .execute(pool)
+        .await?;
+        return Ok(());
+    };
     let steps = Map::new();
     write_workflow_run_checkpoint(
         pool,
@@ -107,7 +121,7 @@ async fn seed_project_run(pool: &PgPool, run_id: &str, project: Option<&str>) ->
             workflow_name: TEMPLATE_WORKFLOW,
             run_id,
             resource_id: Some("project-resource"),
-            project_id: project,
+            project_id: Some(project),
             thread_id: None,
             header: &header,
             steps: &steps,
