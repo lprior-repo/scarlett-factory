@@ -217,6 +217,32 @@ impl Runtime {
         Ok(!removed.is_empty())
     }
 
+    #[cfg(test)]
+    async fn insert_test_session(
+        &self,
+        auth: &StoredScope,
+        thread: Option<&str>,
+    ) -> Result<(), String> {
+        let profile = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let child = Command::new("sleep")
+            .arg("60")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        let session = Arc::new(BrowserSession {
+            child: Mutex::new(child),
+            _profile: profile,
+            target_ws: "ws://127.0.0.1:1/unused".into(),
+            cast: Mutex::new(Weak::new()),
+            closed: watch::channel(false).0,
+        });
+        let scope = self.session_key(BrowserScope::new(auth, AGENT, thread));
+        self.sessions.lock().await.insert(scope, session);
+        Ok(())
+    }
     async fn launch_owned(&self) -> Result<BrowserSession, String> {
         let profile = tempfile::tempdir()
             .map_err(|error| format!("Could not create isolated browser profile: {error}"))?;
