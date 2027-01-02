@@ -24,6 +24,7 @@ use super::store::{
     RunPullRequestInputs, RunScope,
 };
 use super::webhook;
+use super::webhook::GithubWebhookPorts;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RouteMetadata {
@@ -100,6 +101,7 @@ pub struct FabroHttp<R, G> {
     store: PullRequestStore,
     github: Option<G>,
     webhook_secret: Arc<str>,
+    webhook_ports: Arc<dyn GithubWebhookPorts>,
     clock: fn() -> Timestamp,
 }
 
@@ -109,12 +111,14 @@ impl<R, G> FabroHttp<R, G> {
         store: PullRequestStore,
         github: Option<G>,
         webhook_secret: impl Into<String>,
+        webhook_ports: Arc<dyn GithubWebhookPorts>,
     ) -> Self {
         Self {
             runs,
             store,
             github,
             webhook_secret: Arc::from(webhook_secret.into()),
+            webhook_ports,
             clock: Timestamp::now,
         }
     }
@@ -318,7 +322,13 @@ pub async fn receive_github_webhook<R, G>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    webhook::receive(&state.webhook_secret, &headers, body).await
+    webhook::receive(
+        &state.webhook_secret,
+        &headers,
+        body,
+        state.webhook_ports.as_ref(),
+    )
+    .await
 }
 
 pub async fn create_run_pull_request<R, G>(
