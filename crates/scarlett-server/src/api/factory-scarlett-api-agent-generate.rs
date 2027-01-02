@@ -322,6 +322,7 @@ pub(super) async fn dispatch(
         action,
         "generate"
             | "stream"
+            | "stream-until-idle"
             | "signals"
             | "send-message"
             | "queue-message"
@@ -413,8 +414,8 @@ pub(super) async fn dispatch(
             &headers,
         );
     }
-    let until_idle =
-        path.ends_with("/stream") && input.get("untilIdle").is_some_and(|v| v != false);
+    let until_idle = path.ends_with("/stream-until-idle")
+        || (path.ends_with("/stream") && input.get("untilIdle").is_some_and(|v| v != false));
     let (input, pending) = match queue::decode(&storage, agent_id, action, input, &headers) {
         Ok(result) => result,
         Err(response) => return response,
@@ -505,7 +506,7 @@ pub(super) async fn dispatch(
         tool_policy,
         input,
         run_id,
-        is_stream: action == "stream",
+        is_stream: matches!(action, "stream" | "stream-until-idle"),
         resume,
     };
     if until_idle {
