@@ -147,6 +147,14 @@ pub(super) fn NewExperimentForm(
                         "{item.name}"
                     }
                 }
+                if datasets.is_empty() && !dataset.read().is_empty() {
+                    option {
+                        key: "{dataset}",
+                        value: "{dataset}",
+                        selected: true,
+                        "{dataset}"
+                    }
+                }
             }
             label { r#for: "experiment-name", "Experiment name" }
             input { id: "experiment-name", required: true, value: name.read().clone(), oninput: move |event| name.set(event.value()) }
