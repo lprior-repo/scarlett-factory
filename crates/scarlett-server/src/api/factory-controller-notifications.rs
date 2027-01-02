@@ -9,7 +9,10 @@ use sqlx::PgPool;
 
 use super::{ProjectReads, Registry, controller_not_found, native_json, session_not_started};
 use crate::units::{
-    factory_session_reads::guarded_session_resource_with_live, hono_decode_component,
+    factory_session_reads::{
+        guarded_session_resource_for_request, own_thread_for_request, session_thread_for_request,
+    },
+    hono_decode_component,
 };
 
 const PRIORITIES: &[&str] = &["low", "medium", "high", "urgent"];
@@ -25,19 +28,6 @@ const FIELDS: &[&str] = &[
     "attributes",
     "metadata",
 ];
-const SESSION_THREAD_SQL: &str = r#"
-    SELECT id FROM scarlett_threads
-    WHERE "resourceId" = $2
-      AND (id = $1 OR metadata->>'factorySessionId' = $1)
-      AND NOT COALESCE(metadata @> '{"forkedSubagent":true}'::jsonb, false)
-    ORDER BY CASE WHEN id = $1 THEN 0 ELSE 1 END,
-             COALESCE("updatedAtZ", "updatedAt" AT TIME ZONE 'UTC') DESC,
-             id DESC
-    LIMIT 1
-"#;
-const OWNED_THREAD_SQL: &str =
-    r#"SELECT EXISTS (SELECT 1 FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2)"#;
-
 pub(super) async fn handle(
     storage: &ProjectReads,
     registry: &Registry,
@@ -45,6 +35,7 @@ pub(super) async fn handle(
     session_id: &str,
     body: Option<&Value>,
     headers: &HeaderMap,
+    scope: Option<&crate::units::parity::ProjectScope>,
 ) -> Response {
     let controller_id = hono_decode_component(controller_id);
     if controller_id != "code" {
@@ -75,11 +66,12 @@ pub(super) async fn handle(
 
     let session_id = hono_decode_component(session_id);
     let live_resource = registry.resource_for(&session_id).await;
-    let resource = match guarded_session_resource_with_live(
+    let resource = match guarded_session_resource_for_request(
         &storage.pool,
         &session_id,
         storage.integrations,
         live_resource.as_deref(),
+        scope,
     )
     .await
     {
@@ -93,6 +85,7 @@ pub(super) async fn handle(
         &session_id,
         &resource,
         live_thread.as_deref(),
+        scope,
     )
     .await
     {
@@ -185,20 +178,13 @@ async fn resolve_thread(
     session_id: &str,
     resource: &str,
     live_thread: Option<&str>,
+    scope: Option<&crate::units::parity::ProjectScope>,
 ) -> Result<Option<String>, sqlx::Error> {
     if let Some(thread) = live_thread {
-        let owned = sqlx::query_scalar::<_, bool>(OWNED_THREAD_SQL)
-            .bind(thread)
-            .bind(resource)
-            .fetch_one(pool)
-            .await?;
-        return Ok(owned.then(|| thread.to_owned()));
+        let owned = own_thread_for_request(pool, thread, resource, scope).await?;
+        return Ok(owned);
     }
-    sqlx::query_scalar::<_, String>(SESSION_THREAD_SQL)
-        .bind(session_id)
-        .bind(resource)
-        .fetch_optional(pool)
-        .await
+    session_thread_for_request(pool, session_id, resource, scope).await
 }
 
 use scarlett_core::domain::js_text::json_type_name as json_kind;
