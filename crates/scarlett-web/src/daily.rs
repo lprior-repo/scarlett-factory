@@ -98,10 +98,12 @@ fn tile_change(measure: Measure, unit: Unit, recorded_total: bool) -> Option<Str
 }
 
 fn failure_name(class: Option<&str>) -> String {
-    class.map_or_else(
-        || "cause not recorded".to_owned(),
-        |class| class.replace('_', " "),
-    )
+    class
+        .filter(|value| value.chars().any(|c| c != '_' && !c.is_whitespace()))
+        .map_or_else(
+            || "cause not recorded".to_owned(),
+            |class| class.replace('_', " "),
+        )
 }
 
 #[component]
@@ -313,6 +315,41 @@ fn Tile(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unlabeled_failure_rows_have_a_visible_cause() -> Result<(), serde_json::Error> {
+        for class in [
+            None,
+            Some(""),
+            Some("   "),
+            Some("\t\n"),
+            Some("_"),
+            Some("__ _"),
+            Some("\u{2003}_"),
+        ] {
+            let row: scarlett_core::daily::Failure =
+                serde_json::from_value(serde_json::json!({"class": class, "runs": 3}))?;
+            assert_eq!(row.runs, 3);
+            assert_eq!(
+                failure_name(row.class.as_deref()),
+                "cause not recorded",
+                "{class:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn recorded_failure_labels_keep_existing_formatting() {
+        for (class, displayed) in [
+            ("timeout_error", "timeout error"),
+            ("x", "x"),
+            ("_a__", " a  "),
+            ("é_2", "é 2"),
+        ] {
+            assert_eq!(failure_name(Some(class)), displayed);
+        }
+    }
 
     #[test]
     fn values_and_changes_read_in_their_own_unit() {
