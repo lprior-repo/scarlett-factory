@@ -161,6 +161,10 @@ fn parse_params(q: &HashMap<String, String>) -> Result<DeltaParams, (StatusCode,
 /// delivery tuple must consider markers outside that window in the same snapshot.
 pub(in crate::units) fn root_changes_ctes(scope: &super::ObservabilityScope) -> String {
     let project = super::ObservabilityScope::project_id(scope);
+    let org = scope.organization_id().replace('\'', "''");
+    let tenant = format!(
+        "c.organization_id = '{org}' AND c.project_id = '{project}'::uuid"
+    );
     format!(r#"WITH horizon AS (
     SELECT pg_snapshot_xmin(pg_current_snapshot()) AS xid
 ),
@@ -169,9 +173,12 @@ candidates AS (
     FROM public.scarlett_span_changes c
     JOIN public.scarlett_ai_spans candidate
       ON candidate."traceId" = c.trace_id AND candidate."spanId" = c.span_id
+       AND candidate.project_id = c.project_id
+       AND c.organization_id = COALESCE(candidate."organizationId",'local')
        AND candidate.project_id = '{project}'::uuid
     CROSS JOIN horizon h
-    WHERE c.xact_id < h.xid
+    WHERE {tenant}
+      AND c.xact_id < h.xid
       AND (c.xact_id, c.cursor_id) > ($1::text::xid8, $2::bigint)
 ),
 eff AS (
@@ -184,10 +191,13 @@ eff AS (
             SELECT event.xact_id, event.cursor_id
             FROM public.scarlett_span_changes event
             WHERE event.trace_id = root."traceId" AND event.span_id = root."spanId"
+              AND event.organization_id = COALESCE(root."organizationId",'local')
+              AND event.project_id = root.project_id
             ORDER BY event.cursor_id DESC LIMIT 1
         ) marker
         WHERE root."traceId" = c.trace_id AND root."parentSpanId" IS NULL
           AND root.project_id = '{project}'::uuid
+          AND COALESCE(root."organizationId",'local') = '{org}'
         ORDER BY marker.cursor_id DESC, root."spanId" LIMIT 1
     ) s
     CROSS JOIN LATERAL (
@@ -201,14 +211,20 @@ eff AS (
                 SELECT prev.cursor_id, prev.removed
                 FROM public.scarlett_span_changes prev
                 WHERE prev.trace_id = lost.trace_id AND prev.span_id = lost.span_id
+                  AND prev.organization_id = lost.organization_id
+                  AND prev.project_id = lost.project_id
                   AND prev.cursor_id < lost.cursor_id
                 ORDER BY prev.cursor_id DESC LIMIT 1
             ) prior
             WHERE lost.trace_id = c.trace_id AND lost.cursor_id > s.root_cursor
+              AND lost.organization_id = '{org}'
+              AND lost.project_id = '{project}'::uuid
               AND prior.cursor_id > s.root_cursor AND NOT prior.removed
               AND NOT EXISTS (
                   SELECT 1 FROM public.scarlett_span_changes newer
                   WHERE newer.trace_id = lost.trace_id AND newer.span_id = lost.span_id
+                    AND newer.organization_id = lost.organization_id
+                    AND newer.project_id = lost.project_id
                     AND newer.cursor_id > lost.cursor_id
               )
               -- Existing v1 markers have no removed flag. The latest marker
@@ -217,6 +233,8 @@ eff AS (
                   SELECT 1 FROM public.scarlett_ai_spans live
                   WHERE live."traceId" = lost.trace_id AND live."spanId" = lost.span_id
                     AND live."parentSpanId" IS NULL
+                    AND lost.organization_id = COALESCE(live."organizationId",'local')
+                    AND lost.project_id = live.project_id
               )
         ) m
         ORDER BY m.xact_id DESC, m.cursor_id DESC LIMIT 1
@@ -231,13 +249,18 @@ eff AS (
 fn delta_sql(scope: &super::ObservabilityScope) -> String {
     let changes = root_changes_ctes(scope);
     let fields = super::FIELDS;
+    let org = scope.organization_id().replace('\'', "''");
+    let project = scope.project_id();
     let scope = scope.span_predicate("s.");
     format!(
         r#"{changes},
 page AS (
     SELECT {fields} AS item, e.eff_xact AS xact_id, e.eff_cursor AS cursor_id
     FROM eff e
-    JOIN public.scarlett_ai_spans s USING ("traceId", "spanId")
+    JOIN public.scarlett_ai_spans s
+      ON s."traceId" = e."traceId" AND s."spanId" = e."spanId"
+     AND s.project_id = '{project}'::uuid
+     AND COALESCE(s."organizationId",'local') = '{org}'
     WHERE {scope}
       AND ({fields}) @> $3::jsonb
       AND ($4::text IS NULL OR CASE WHEN s.error IS NOT NULL THEN 'error' WHEN s."endedAt" IS NULL THEN 'running' ELSE 'success' END = $4)

@@ -53,6 +53,26 @@ impl ObservabilityScope {
             self.project_id
         )
     }
+
+    pub(super) fn change_predicate(&self, prefix: &str) -> String {
+        format!(
+            "{prefix}organization_id={} AND {prefix}project_id='{}'::uuid",
+            sql_string(&self.organization_id),
+            self.project_id
+        )
+    }
+
+    pub(super) fn span_change_join(&self, change: &str, base: &str) -> String {
+        format!(
+            "{change}.organization_id = COALESCE({base}\"organizationId\",'local') AND {change}.project_id = {base}.project_id"
+        )
+    }
+
+    pub(super) fn event_change_join(&self, change: &str, base: &str) -> String {
+        format!(
+            "{change}.organization_id = COALESCE({base}.payload->>'organizationId','local') AND {change}.project_id = {base}.project_id"
+        )
+    }
 }
 
 fn sql_string(value: &str) -> String {

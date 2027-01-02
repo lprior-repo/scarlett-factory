@@ -478,7 +478,7 @@ async fn persist(
             Kind::Feedback => "Feedback",
         }));
     }
-    lock_identity(&mut tx, signal.kind, &signal.id).await?;
+    lock_identity(&mut tx, scope, signal.kind, &signal.id).await?;
     let mut existing = load_existing(&mut tx, scope, signal.kind, &signal.id).await?;
     if existing.is_none() && !write_payload(&mut tx, scope, &signal).await? {
         existing = load_existing(&mut tx, scope, signal.kind, &signal.id).await?;
@@ -547,11 +547,11 @@ async fn lock_trace(
         .await
         .map_err(db_error)?;
     let foreign = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM scarlett_observability_events WHERE payload->>'traceId'=$1 AND project_id IS DISTINCT FROM $2)
-            OR EXISTS (SELECT 1 FROM scarlett_ai_spans WHERE \"traceId\"=$1 AND project_id IS DISTINCT FROM $2)",
+        "SELECT EXISTS (SELECT 1 FROM scarlett_observability_events WHERE payload->>'traceId'=$1 AND COALESCE(payload->>'organizationId','local') <> $2)
+            OR EXISTS (SELECT 1 FROM scarlett_ai_spans WHERE \"traceId\"=$1 AND COALESCE(\"organizationId\",'local') <> $2)",
     )
     .bind(trace_id)
-    .bind(scope.project_id())
+    .bind(scope.organization_id())
     .fetch_one(&mut **tx)
     .await
     .map_err(db_error)?;
@@ -560,10 +560,17 @@ async fn lock_trace(
 
 async fn lock_identity(
     tx: &mut Transaction<'_, Postgres>,
+    scope: &ObservabilityScope,
     kind: Kind,
     id: &str,
 ) -> Result<(), String> {
-    let key = serde_json::to_string(&(kind.name(), id)).map_err(|error| error.to_string())?;
+    let key = serde_json::to_string(&(
+        scope.organization_id(),
+        scope.project_id(),
+        kind.name(),
+        id,
+    ))
+    .map_err(|error| error.to_string())?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
         .bind(key)
         .execute(&mut **tx)
@@ -600,7 +607,7 @@ async fn write_payload(
     signal: &Signal,
 ) -> Result<bool, String> {
     let result = sqlx::query(
-        "INSERT INTO scarlett_observability_events (kind,id,payload,timestamp,project_id) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (kind,id) DO NOTHING",
+        "INSERT INTO scarlett_observability_events (kind,id,payload,timestamp,project_id) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING",
     )
     .bind(signal.kind.name())
     .bind(&signal.id)

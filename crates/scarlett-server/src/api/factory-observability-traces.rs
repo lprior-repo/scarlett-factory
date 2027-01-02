@@ -33,9 +33,13 @@ pub(super) fn completed_roots(scope: &ObservabilityScope) -> String {
           LEFT JOIN LATERAL (
               SELECT event.cursor_id FROM public.scarlett_span_changes event
               WHERE event.trace_id = root."traceId" AND event.span_id = root."spanId"
+                AND event.organization_id = COALESCE(root."organizationId",'local')
+                AND event.project_id = root.project_id
               ORDER BY event.cursor_id DESC LIMIT 1
           ) marker ON true
           WHERE root."traceId" = c."traceId" AND root."parentSpanId" IS NULL AND {root_project}
+            AND COALESCE(root."organizationId",'local') = COALESCE(c."organizationId",'local')
+            AND root.project_id = c.project_id
           ORDER BY marker.cursor_id DESC NULLS LAST, root."spanId" LIMIT 1
       )"#)
 }
@@ -346,6 +350,7 @@ async fn list(
     SELECT (SELECT COUNT(*) FROM filtered), COALESCE(jsonb_agg(item),'[]'::jsonb) FROM page"#
         )
     } else {
+        let marker_scope = scope.span_predicate("s.");
         // Canonical root per trace, mirroring the delta poll: the living root
         // whose latest scarlett_span_changes marker carries the greatest
         // cursor_id wins, chosen before owner scope and list filters run.
@@ -358,9 +363,11 @@ async fn list(
             SELECT event.cursor_id
             FROM public.scarlett_span_changes event
             WHERE event.trace_id = s."traceId" AND event.span_id = s."spanId"
+              AND event.organization_id = COALESCE(s."organizationId",'local')
+              AND event.project_id = s.project_id
             ORDER BY event.cursor_id DESC LIMIT 1
         ) marker ON true
-        WHERE s."parentSpanId" IS NULL
+        WHERE s."parentSpanId" IS NULL AND {marker_scope}
         ORDER BY s."traceId", marker.cursor_id DESC NULLS LAST, s."spanId"
     ), filtered AS (
         SELECT s.* FROM canon s
