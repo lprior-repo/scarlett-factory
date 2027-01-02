@@ -953,6 +953,65 @@ async fn configured_credentials_close_install_routes_without_session_row() -> Te
 }
 
 #[tokio::test]
+async fn concurrent_admission_creates_one_session_and_preserves_state() -> TestResult {
+    let fixture = fixture().await?;
+    let first = fixture.app.clone();
+    let second = fixture.app.clone();
+    let (one, two) = tokio::join!(
+        request(
+            &first,
+            Method::PUT,
+            "/install/server",
+            Some(json!({"canonical_url": "https://one.example"})),
+            true
+        ),
+        request(
+            &second,
+            Method::PUT,
+            "/install/server",
+            Some(json!({"canonical_url": "https://two.example"})),
+            true
+        ),
+    );
+    assert_eq!(one?.0, StatusCode::NO_CONTENT);
+    assert_eq!(two?.0, StatusCode::NO_CONTENT);
+    let sessions: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.scarlett_install_session WHERE org_id = $1 AND project_id = $2",
+    )
+    .bind(ORG)
+    .bind(PROJECT)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(sessions, 1);
+    let (status, _, body) =
+        request(&fixture.app, Method::GET, "/install/session", None, true).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["completed_steps"], json!(["server"]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn database_failure_during_admission_never_serves_install() -> TestResult {
+    let fixture = fixture().await?;
+    sqlx::query("DROP TABLE public.scarlett_install_session")
+        .execute(&fixture.pool)
+        .await?;
+    for (method, path) in [
+        (Method::GET, "/install/session"),
+        (Method::POST, "/install/finish"),
+        (Method::PUT, "/install/server"),
+    ] {
+        let (status, _, _) = request(&fixture.app, method, path, None, true).await?;
+        assert_eq!(
+            status,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{method} {path} must fail closed"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn empty_database_without_session_row_still_allows_install() -> TestResult {
     let fixture = fixture().await?;
     let (status, _, body) =

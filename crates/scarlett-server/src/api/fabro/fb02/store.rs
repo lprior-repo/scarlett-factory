@@ -18,6 +18,7 @@ pub(super) const ORG: &str = "local";
 pub(super) const PROJECT: &str = "local";
 const SESSION: &str = "default";
 const TOKEN_ENV: &str = "SCARLETT_INSTALL_TOKEN";
+const INSTALL_LOCK: i64 = 0x6662_3032_696e_7374;
 
 #[derive(Clone)]
 pub(super) struct InstallState {
@@ -175,6 +176,13 @@ pub(super) fn generated_bootstrap_url() -> Option<String> {
 }
 
 pub(crate) async fn existing_deployment(pool: &PgPool) -> Result<bool, StoreError> {
+    deployment_present(pool).await
+}
+
+async fn deployment_present<'e, E>(executor: E) -> Result<bool, StoreError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres> + Copy,
+{
     for table in [
         "factory_projects",
         "user_default_models",
@@ -186,14 +194,14 @@ pub(crate) async fn existing_deployment(pool: &PgPool) -> Result<bool, StoreErro
     ] {
         let relation: Option<String> = sqlx::query_scalar("SELECT to_regclass($1)")
             .bind(format!("public.{table}"))
-            .fetch_one(pool)
+            .fetch_one(executor)
             .await?;
         if relation.is_none() {
             continue;
         }
         let rows: bool =
             sqlx::query_scalar(&format!("SELECT EXISTS (SELECT 1 FROM public.{table})"))
-                .fetch_one(pool)
+                .fetch_one(executor)
                 .await?;
         if rows {
             return Ok(true);
@@ -231,6 +239,8 @@ pub(crate) enum StoreError {
     Decryption,
     #[error("install session is finished")]
     Finished,
+    #[error("install wizard is closed")]
+    Closed,
     #[error("invalid install token")]
     Unauthorized,
     #[error("install step '{0}' is incomplete")]
@@ -343,19 +353,46 @@ pub(super) async fn load(
     .transpose()
 }
 
-pub(super) async fn ensure(pool: &PgPool, state: &InstallState) -> Result<(), StoreError> {
+pub(super) async fn ensure(state: &InstallState) -> Result<(), StoreError> {
+    if !state.install_allowed {
+        return Err(StoreError::Closed);
+    }
+    let mut transaction = state.pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(INSTALL_LOCK)
+        .execute(&mut *transaction)
+        .await?;
+    if deployment_present(&mut *transaction).await? {
+        transaction.rollback().await?;
+        return Err(StoreError::Closed);
+    }
+    let finished = sqlx::query_scalar::<_, bool>(
+        "SELECT finished_at IS NOT NULL FROM public.scarlett_install_session
+         WHERE org_id = $1 AND project_id = $2 AND id = $3 FOR UPDATE",
+    )
+    .bind(ORG)
+    .bind(PROJECT)
+    .bind(SESSION)
+    .fetch_optional(&mut *transaction)
+    .await?;
+    if finished != Some(false) && finished.is_some() {
+        transaction.rollback().await?;
+        return Err(StoreError::Closed);
+    }
     sqlx::query(
         "INSERT INTO public.scarlett_install_session (org_id, project_id, id, token_hash)
          VALUES ($1, $2, $3, $4)
          ON CONFLICT (org_id, project_id, id) DO UPDATE SET token_hash = EXCLUDED.token_hash
-         WHERE public.scarlett_install_session.finished_at IS NULL",
+         WHERE public.scarlett_install_session.finished_at IS NULL
+           AND public.scarlett_install_session.finish_started_at IS NULL",
     )
     .bind(ORG)
     .bind(PROJECT)
     .bind(SESSION)
     .bind(token_hash(&state.token))
-    .execute(pool)
+    .execute(&mut *transaction)
     .await?;
+    transaction.commit().await?;
     Ok(())
 }
 
@@ -423,29 +460,84 @@ pub(super) async fn save_pending(pool: &PgPool, pending: &PendingApp) -> Result<
     Ok(())
 }
 
+pub(super) enum CompleteApp {
+    Completed,
+    Invalid,
+    Expired,
+}
+
 pub(super) async fn complete_app(
     pool: &PgPool,
     key: &SandboxEnvKey,
     expected_hash: &str,
-    state_value: Value,
-    secrets: &Value,
-) -> Result<bool, StoreError> {
-    let encrypted = key.encrypt(secrets).map_err(|_| StoreError::Encryption)?;
-    let result = sqlx::query(
+    selection: &Value,
+    github_secrets: &Value,
+) -> Result<CompleteApp, StoreError> {
+    let mut transaction = pool.begin().await?;
+    let row = sqlx::query_as::<_, (Value, Option<String>, Option<Value>, bool, bool)>(
+        "SELECT state, secrets, pending_github_app, finished_at IS NOT NULL,
+                finish_started_at IS NOT NULL
+         FROM public.scarlett_install_session
+         WHERE org_id = $1 AND project_id = $2 AND id = $3 FOR UPDATE",
+    )
+    .bind(ORG)
+    .bind(PROJECT)
+    .bind(SESSION)
+    .fetch_optional(&mut *transaction)
+    .await?;
+    let Some((mut state_value, encrypted, pending, finished, finishing)) = row else {
+        transaction.rollback().await?;
+        return Ok(CompleteApp::Invalid);
+    };
+    if finished || finishing {
+        transaction.rollback().await?;
+        return Ok(CompleteApp::Invalid);
+    }
+    let Some(pending) = pending else {
+        transaction.rollback().await?;
+        return Ok(CompleteApp::Invalid);
+    };
+    let stored_hash = pending
+        .get("state_hash")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if !tokens_equal(stored_hash, expected_hash) {
+        transaction.rollback().await?;
+        return Ok(CompleteApp::Invalid);
+    }
+    if pending
+        .get("expires_at")
+        .and_then(Value::as_u64)
+        .is_none_or(|expires| expires <= now_seconds())
+    {
+        transaction.rollback().await?;
+        return Ok(CompleteApp::Expired);
+    }
+    let mut secrets = match encrypted {
+        Some(secrets) => key.decrypt(&secrets).map_err(|_| StoreError::Decryption)?,
+        None => json!({}),
+    };
+    object_mut(&mut state_value)
+        .ok_or_else(|| StoreError::Invalid("install state is not an object".to_owned()))?
+        .insert("github".to_owned(), selection.clone());
+    object_mut(&mut secrets)
+        .ok_or_else(|| StoreError::Invalid("install secrets are not an object".to_owned()))?
+        .insert("github".to_owned(), github_secrets.clone());
+    let encrypted = key.encrypt(&secrets).map_err(|_| StoreError::Encryption)?;
+    sqlx::query(
         "UPDATE public.scarlett_install_session
          SET state = $4, secrets = $5, pending_github_app = NULL, updated_at = now()
-         WHERE org_id = $1 AND project_id = $2 AND id = $3 AND finished_at IS NULL
-           AND pending_github_app->>'state_hash' = $6 AND finish_started_at IS NULL",
+         WHERE org_id = $1 AND project_id = $2 AND id = $3",
     )
     .bind(ORG)
     .bind(PROJECT)
     .bind(SESSION)
     .bind(state_value)
     .bind(encrypted)
-    .bind(expected_hash)
-    .execute(pool)
+    .execute(&mut *transaction)
     .await?;
-    Ok(result.rows_affected() == 1)
+    transaction.commit().await?;
+    Ok(CompleteApp::Completed)
 }
 
 pub(super) struct FinishOutcome {

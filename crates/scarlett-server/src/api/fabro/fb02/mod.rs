@@ -213,7 +213,7 @@ fn store_error(error: StoreError) -> Response {
         StoreError::BadRequest(detail) => m::bad_request(detail),
         StoreError::Unsupported(detail) => m::bare_error(StatusCode::NOT_IMPLEMENTED, detail),
         StoreError::Unauthorized => m::unauthorized(),
-        StoreError::Finished => m::empty_not_found(),
+        StoreError::Finished | StoreError::Closed => m::empty_not_found(),
         other => m::internal(other.to_string()),
     }
 }
@@ -229,9 +229,7 @@ async fn guard(
     if !store::authorized(state, headers, query) {
         return Err(m::unauthorized());
     }
-    store::ensure(&state.pool, state)
-        .await
-        .map_err(store_error)?;
+    store::ensure(state).await.map_err(store_error)?;
     store::load(&state.pool, &state.key)
         .await
         .map_err(store_error)?
@@ -626,10 +624,8 @@ async fn app_redirect(
     State(state): State<InstallState>,
     Query(query): Query<m::RedirectQuery>,
 ) -> Response {
-    match store::closed(&state).await {
-        Ok(true) => return m::empty_not_found(),
-        Ok(false) => {}
-        Err(error) => return store_error(error),
+    if store::closed(&state).await.map_err(store_error)? {
+        return m::empty_not_found();
     }
     let Some(nonce) = query
         .state
@@ -680,23 +676,20 @@ async fn app_redirect(
         "webhook_secret": conversion.webhook_secret,
         "pem": conversion.pem,
     });
-    let mut current = session.state.clone();
-    store::object_mut(&mut current)
-        .map(|target| target.insert("github".to_owned(), selection.clone()));
-    let mut current_secrets = session.secrets.clone();
-    store::object_mut(&mut current_secrets)
-        .map(|target| target.insert("github".to_owned(), secrets.clone()));
     match store::complete_app(
         &state.pool,
         &state.key,
         &pending.state_hash,
-        current,
-        &current_secrets,
+        &selection,
+        &secrets,
     )
     .await
     {
-        Ok(true) => m::redirect(format!("/install/github/done?token={}", state.token)),
-        Ok(false) => redirect_error("invalid-install-github-app-state"),
+        Ok(store::CompleteApp::Completed) => {
+            m::redirect(format!("/install/github/done?token={}", state.token))
+        }
+        Ok(store::CompleteApp::Invalid) => redirect_error("invalid-install-github-app-state"),
+        Ok(store::CompleteApp::Expired) => redirect_error("expired-install-github-app-state"),
         Err(error) => store_error(error),
     }
 }
@@ -710,7 +703,10 @@ async fn finish(
         Some(candidate) => candidate.to_owned(),
         None => return m::unauthorized(),
     };
-    if let Err(error) = store::ensure(&state.pool, &state).await {
+    if store::closed(&state).await.map_err(store_error)? {
+        return m::empty_not_found();
+    }
+    if let Err(error) = store::ensure(&state).await {
         return store_error(error);
     }
     let outcome = match store::finish(&state, &candidate).await {
