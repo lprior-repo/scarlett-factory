@@ -32,6 +32,7 @@ indexmap = "2"
 log = "0.4"
 ort = { version = "=2.0.0-rc.9", default-features = false, features = ["load-dynamic"] }
 ort-sys = { version = "=2.0.0-rc.9", default-features = false }
+pty-process = { version = "0.5.4", features = ["async"] }
 regex = "=1.13.2"
 reqwest = { version = "=0.13.5", default-features = false, features = ["brotli", "deflate", "gzip", "rustls", "stream", "zstd"] }
 rig-core = { version = "=0.47.1", default-features = false, features = ["reqwest"] }
@@ -79,8 +80,7 @@ tower = { version = "0.5", features = ["util"] }
 url = "2"
 
 [build-dependencies]
-saphyr = "=0.0.6"
-serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+scarlett-build-assets = { path = "../scarlett-build-assets" }
 
 [lints]
 workspace = true

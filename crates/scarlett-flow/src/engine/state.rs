@@ -158,6 +158,7 @@ pub struct State {
     pub(super) entry: Option<NodeId>,
     pub(super) execution: u32,
     pub(super) max_executions: u32,
+    pub(super) rules: super::rules::Rules,
     pub(super) phase: Phase,
     pub(super) status: RunStatus,
     pub(super) root_cancel: bool,
@@ -202,6 +203,8 @@ pub(super) struct StoredState {
     entry: Option<NodeId>,
     execution: u32,
     max_executions: u32,
+    #[serde(default = "super::rules::Rules::original")]
+    rules: super::rules::Rules,
     phase: Phase,
     status: RunStatus,
     root_cancel: bool,
@@ -271,6 +274,7 @@ pub fn start(graph: CheckedGraph) -> State {
         entry: None,
         execution: 0,
         max_executions: 32,
+        rules: super::rules::Rules::original(),
         phase: Phase::New,
         status: RunStatus::Success,
         root_cancel: false,
@@ -376,7 +380,20 @@ impl State {
         self.status
     }
 
+    pub(super) fn is_run_entry_token(&self, node: NodeId, token: &super::protocol::Token) -> bool {
+        token.from.get() == 0
+            && token.edge.get() == u32::MAX.saturating_sub(node.get())
+            && self
+                .slots
+                .get(node.as_usize())
+                .is_some_and(|slot| slot.band.is_none() && slot.added_by.is_none())
+    }
+
     #[must_use]
+    pub fn rules(&self) -> super::rules::Rules {
+        self.rules
+    }
+
     pub fn finished(&self) -> bool {
         self.phase == Phase::Finished
     }
