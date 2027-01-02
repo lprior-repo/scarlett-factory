@@ -325,12 +325,21 @@ fn domain(kind: ChartKind, data: &ChartData<'_>) -> (f64, f64) {
     }
 }
 
-fn mark_title(category: &str, series: &str, value: f64) -> String {
-    format!("{category}, {series}: {}", format_value(value))
-}
-
-fn mark_title_exact(category: &str, series: &str, exact: u64) -> String {
-    format!("{category}, {series}: {}", format_exact_u64(exact))
+fn mark_title(series_data: &Series<'_>, index: usize, category: &str, value: f64) -> String {
+    series_data
+        .exact
+        .as_ref()
+        .and_then(|exact| exact.get(index).copied().flatten())
+        .map_or_else(
+            || format!("{category}, {}: {}", series_data.name, format_value(value)),
+            |exact| {
+                format!(
+                    "{category}, {}: {}",
+                    series_data.name,
+                    format_exact_u64(exact)
+                )
+            },
+        )
 }
 
 pub(super) fn plot(kind: ChartKind, data: &ChartData<'_>) -> Plot {
@@ -397,7 +406,7 @@ fn line_marks(data: &ChartData<'_>, frame: &Frame, band: f64) -> Vec<Mark> {
                         series: series_index,
                         x: point.0,
                         y: point.1,
-                        title: mark_title(category, series.name, *value),
+                        title: mark_title(series, index, category, *value),
                     });
                 }
                 None => flush_run(&mut marks, &mut run, series_index),
@@ -426,14 +435,7 @@ fn bar_marks(data: &ChartData<'_>, frame: &Frame, band: f64) -> Vec<Mark> {
         {
             let Some(value) = value else { continue };
             let x = LEFT + band * (usize_to_f64(index) + 0.1) + width * usize_to_f64(series_index);
-            let title = series
-                .exact
-                .as_ref()
-                .and_then(|e| e.get(index).copied().flatten())
-                .map_or_else(
-                    || mark_title(category, series.name, *value),
-                    |exact| mark_title_exact(category, series.name, exact),
-                );
+            let title = mark_title(series, index, category, *value);
             marks.push(bar(series_index, x, width, zero, frame.y(*value), title));
         }
     }
@@ -466,7 +468,7 @@ fn stacked_marks(data: &ChartData<'_>, frame: &Frame, band: f64) -> Vec<Mark> {
                 width,
                 frame.y(from),
                 frame.y(to),
-                mark_title(category, series.name, value),
+                mark_title(series, index, category, value),
             ));
         }
     }
@@ -670,14 +672,15 @@ mod tests {
     }
 
     #[test]
-    fn exact_u64_plot_mark_title_and_table_cell_are_exact() -> Result<(), ChartError> {
+    fn exact_u64_plot_mark_titles_and_table_cell_are_exact() -> Result<(), ChartError> {
         let data = ok_data(&["a"], &[exact_series("s", &[9007199254740993])])?;
-        let plot = plot(ChartKind::Bar, &data);
-        match plot.marks.first() {
-            Some(Mark::Bar { title, .. }) => {
-                assert_eq!(title, "a, s: 9007199254740993");
-            }
-            other => panic!("expected one bar, got {other:?}"),
+        for kind in [ChartKind::Line, ChartKind::Bar, ChartKind::StackedBar] {
+            let plot = plot(kind, &data);
+            let title = match plot.marks.first() {
+                Some(Mark::Dot { title, .. } | Mark::Bar { title, .. }) => title,
+                other => panic!("expected one marked value, got {other:?}"),
+            };
+            assert_eq!(title, "a, s: 9007199254740993");
         }
         let series = &data.series[0];
         assert_eq!(cell_text(series, 0), "9007199254740993");
