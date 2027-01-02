@@ -25,6 +25,7 @@ const SUBSCRIBER_BUFFER: usize = 256;
 const RUN_BATCH: usize = 32;
 const EVENT_BATCH: usize = 256;
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
+const REFRESH_INTERVAL: Duration = Duration::from_secs(2);
 
 static HUBS: LazyLock<Mutex<HashMap<(String, String), Arc<Hub>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -194,6 +195,7 @@ struct HubState {
     next_subscriber: u64,
     subscribers: HashMap<u64, Subscription>,
     scan_after: Option<Uuid>,
+    refreshed_at: tokio::time::Instant,
 }
 
 struct Hub {
@@ -282,6 +284,7 @@ fn shared_hub(pool: sqlx::PgPool, org: &str) -> Arc<Hub> {
                 next_subscriber: 0,
                 subscribers: HashMap::new(),
                 scan_after: None,
+                refreshed_at: tokio::time::Instant::now(),
             }),
             started: AtomicBool::new(false),
         })
@@ -341,13 +344,19 @@ impl Hub {
                 tokio::time::sleep(POLL_INTERVAL).await;
                 continue;
             }
-            if self.refresh().await.is_err() {
-                self.close_all(Close::VerificationFailed).await;
-            } else {
-                let _ = self.poll().await;
+            if self.refresh_due().await {
+                if self.refresh().await.is_err() {
+                    self.close_all(Close::VerificationFailed).await;
+                    continue;
+                }
             }
+            let _ = self.poll().await;
             tokio::time::sleep(POLL_INTERVAL).await;
         }
+    }
+
+    async fn refresh_due(&self) -> bool {
+        self.state.lock().await.refreshed_at.elapsed() >= REFRESH_INTERVAL
     }
 
     async fn subscribers(&self) -> Vec<Subscriber> {
@@ -385,6 +394,7 @@ impl Hub {
                 }
             }
         }
+        state.refreshed_at = tokio::time::Instant::now();
         Ok(())
     }
 
@@ -702,6 +712,7 @@ fn response(client: Client, redactor: Option<scarlett_scrub::Redactor>) -> Respo
         redactor,
         cursors: HashMap::new(),
         keepalive: tokio::time::Instant::now() + FABRO_KEEP_ALIVE_EVERY,
+        close: None,
         done: false,
     };
     let frames = futures_util::stream::unfold(state, |mut state| async move {
@@ -709,17 +720,25 @@ fn response(client: Client, redactor: Option<scarlett_scrub::Redactor>) -> Respo
             return None;
         }
         loop {
+            if state.close.is_some() {
+                match state.client.receiver.try_recv() {
+                    Ok(item) => return Some((Ok(buffer_frame(&mut state, item)), state)),
+                    Err(_) => {
+                        let close = state.close.take().unwrap_or(Close::VerificationFailed);
+                        state.done = true;
+                        return Some((Ok(error_bytes(close, &state.cursors)), state));
+                    }
+                }
+            }
             if let Some(close) = closed_now(&mut state.client.closed) {
-                state.done = true;
-                return Some((Ok(error_bytes(close, &state.cursors)), state));
+                state.close = Some(close);
+                continue;
             }
             let keepalive = tokio::time::sleep_until(state.keepalive);
             tokio::select! {
                 biased;
                 closed = &mut state.client.closed => {
-                    state.done = true;
-                    let close = closed.unwrap_or(Close::VerificationFailed);
-                    return Some((Ok(error_bytes(close, &state.cursors)), state));
+                    state.close = Some(closed.unwrap_or(Close::VerificationFailed));
                 }
                 () = keepalive => {
                     state.keepalive = tokio::time::Instant::now() + FABRO_KEEP_ALIVE_EVERY;
@@ -727,15 +746,7 @@ fn response(client: Client, redactor: Option<scarlett_scrub::Redactor>) -> Respo
                 }
                 received = state.client.receiver.recv() => {
                     match received {
-                        Some(item) => {
-                            if let Some(close) = closed_now(&mut state.client.closed) {
-                                state.done = true;
-                                return Some((Ok(error_bytes(close, &state.cursors)), state));
-                            }
-                            let cursor = state.cursors.entry(item.run).or_insert(0);
-                            *cursor = (*cursor).max(item.seq);
-                            return Some((Ok(fabro_frame(&item, state.redactor.as_ref())), state));
-                        }
+                        Some(item) => return Some((Ok(buffer_frame(&mut state, item)), state)),
                         None => {
                             state.done = true;
                             return None;
@@ -756,6 +767,12 @@ fn response(client: Client, redactor: Option<scarlett_scrub::Redactor>) -> Respo
     response
 }
 
+fn buffer_frame(state: &mut StreamState, item: Arc<StreamItem>) -> Bytes {
+    let cursor = state.cursors.entry(item.run).or_insert(0);
+    *cursor = (*cursor).max(item.seq);
+    fabro_frame(&item, state.redactor.as_ref())
+}
+
 fn closed_now(receiver: &mut oneshot::Receiver<Close>) -> Option<Close> {
     use tokio::sync::oneshot::error::TryRecvError;
     match receiver.try_recv() {
@@ -770,6 +787,7 @@ struct StreamState {
     redactor: Option<scarlett_scrub::Redactor>,
     cursors: HashMap<Uuid, u64>,
     keepalive: tokio::time::Instant,
+    close: Option<Close>,
     done: bool,
 }
 
@@ -892,6 +910,7 @@ mod tests {
             next_subscriber: 1,
             subscribers: HashMap::from([(1, subscriber)]),
             scan_after: None,
+            refreshed_at: tokio::time::Instant::now(),
         };
         assert_eq!(prepare_run(&mut state, project, run, 5), Some(0));
         publish(
@@ -922,6 +941,7 @@ mod tests {
             next_subscriber: 1,
             subscribers: HashMap::from([(1, subscriber)]),
             scan_after: None,
+            refreshed_at: tokio::time::Instant::now(),
         };
         assert_eq!(prepare_run(&mut state, project, run, 5), Some(2));
         publish(
@@ -952,6 +972,7 @@ mod tests {
             next_subscriber: 1,
             subscribers: HashMap::from([(1, subscription)]),
             scan_after: None,
+            refreshed_at: tokio::time::Instant::now(),
         };
         assert_eq!(prepare_run(&mut state, other_project, run, 9), None);
         assert_eq!(prepare_run(&mut state, project, other_run, 9), None);
@@ -968,6 +989,7 @@ mod tests {
             next_subscriber: 1,
             subscribers: HashMap::from([(1, subscription)]),
             scan_after: None,
+            refreshed_at: tokio::time::Instant::now(),
         };
         prepare_run(&mut state, project, run, 2);
         publish(&mut state, project, vec![item(run, 1)]);
@@ -993,6 +1015,7 @@ mod tests {
             next_subscriber: 1,
             subscribers: HashMap::from([(1, subscription)]),
             scan_after: None,
+            refreshed_at: tokio::time::Instant::now(),
         };
         prepare_run(&mut state, project, run, 4);
         publish(
@@ -1009,5 +1032,60 @@ mod tests {
         let body = String::from_utf8(error_bytes(Close::Slow, &resume).to_vec())
             .expect("UTF-8 error frame");
         assert!(body.contains("\"retryable\":true"));
+    }
+
+    #[tokio::test]
+    async fn buffered_frames_are_delivered_before_the_closing_error() {
+        use http_body_util::BodyExt;
+
+        let run = Uuid::new_v4();
+        let (sender, receiver) = mpsc::channel(4);
+        let (closed, close_receiver) = oneshot::channel();
+        let hub = Arc::new(Hub {
+            pool: sqlx::PgPoolOptions::new()
+                .connect_lazy("postgres://localhost/scarlett")
+                .unwrap(),
+            org: "test".to_owned(),
+            state: AsyncMutex::new(HubState {
+                next_subscriber: 1,
+                subscribers: HashMap::new(),
+                scan_after: None,
+                refreshed_at: tokio::time::Instant::now(),
+            }),
+            started: AtomicBool::new(false),
+        });
+        sender
+            .try_send(Arc::new(item(run, 1)))
+            .expect("buffered item");
+        sender
+            .try_send(Arc::new(item(run, 2)))
+            .expect("buffered item");
+        closed.send(Close::Slow).expect("close signal");
+        drop(sender);
+        let response = response(
+            Client {
+                hub,
+                id: 1,
+                receiver,
+                closed: close_receiver,
+            },
+            None,
+        );
+        let bytes = response
+            .into_body()
+            .collect()
+            .await
+            .expect("collect stream")
+            .to_bytes();
+        let text = String::from_utf8(bytes.to_vec()).expect("UTF-8 stream");
+        let frames = text
+            .split("\n\n")
+            .filter(|frame| !frame.is_empty())
+            .collect::<Vec<_>>();
+        assert_eq!(frames.len(), 3, "{text}");
+        assert!(frames[0].contains("\"stream_seq\":1"), "{text}");
+        assert!(frames[1].contains("\"stream_seq\":2"), "{text}");
+        assert!(frames[2].contains("\"retryable\":true"), "{text}");
+        assert!(frames[2].contains(":2"), "{text}");
     }
 }
