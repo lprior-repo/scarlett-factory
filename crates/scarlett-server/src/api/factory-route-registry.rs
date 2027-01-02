@@ -386,6 +386,7 @@ fn add_default_cors(request_headers: &HeaderMap, response_headers: &mut HeaderMa
 
 #[cfg(test)]
 mod tests {
+    use super::parity::route_index::{MatchRules, RouteIndex};
     use super::{DecodedPath, Route, is_registered, path_matches, registered_in};
     use axum::http::Method;
     use axum::{
@@ -466,14 +467,117 @@ mod tests {
                     let indexed = decoded.segments().is_some_and(|segments| {
                         super::ROUTE_INDEX.find(&method, segments).is_some()
                     });
-                    assert_eq!(
-                        indexed,
-                        registered_in(ROUTES, &[], false, &method, &path),
-                        "{method} {path}",
-                    );
+                    let linear = registered_in(ROUTES, &[], false, &method, &path);
+                    assert_eq!(indexed, linear, "{method} {path}");
                 }
             }
         }
+    }
+
+    #[test]
+    fn indexed_registry_resolves_conflicting_static_parameter_and_wildcard_routes() {
+        let routes = [
+            Route {
+                method: "GET",
+                path: "/api/items/:id",
+            },
+            Route {
+                method: "GET",
+                path: "/api/items/special",
+            },
+            Route {
+                method: "GET",
+                path: "/api/items/*",
+            },
+            Route {
+                method: "GET",
+                path: "/api/items/:id/detail",
+            },
+            Route {
+                method: "POST",
+                path: "/api/items/:id",
+            },
+            Route {
+                method: "GET",
+                path: "/api/anything",
+            },
+            Route {
+                method: "ALL",
+                path: "/api/fallback/*",
+            },
+        ];
+        let paths = [
+            "/api/items/special",
+            "/api/items/value",
+            "/api/items/special/detail",
+            "/api/items/value/detail",
+            "/api/items/value/deeper",
+            "/api/items/",
+            "/api/items",
+            "/api/items/value/",
+            "/api/items/a%2Fb",
+            "/api/items/a%20b",
+            "/api/items/special%2Fdetail",
+            "/api/items/a%zz",
+            "/api/items/a%",
+            "/api/fallback",
+            "/api/fallback/deeper",
+            "/api/fallback/deeper/more",
+            "/api/anything",
+            "/api/absent",
+        ];
+        for method in [
+            Method::GET,
+            Method::HEAD,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+        ] {
+            for path in &paths {
+                let decoded = DecodedPath::new(path.to_owned());
+                let index = RouteIndex::new(&routes, MatchRules::Registry, |_, _| {
+                    std::cmp::Ordering::Equal
+                });
+                let indexed = decoded.segments().is_some_and(|segments| {
+                    index.find(&method, segments).is_some()
+                });
+                let linear = routes.iter().any(|route| {
+                    (route.method == "ALL"
+                        || route.method.eq_ignore_ascii_case(method.as_str()))
+                        && path_matches(route.path, path)
+                });
+                assert_eq!(indexed, linear, "{method} {path}");
+            }
+        }
+        let index = RouteIndex::new(&routes, MatchRules::Registry, |_, _| {
+            std::cmp::Ordering::Equal
+        });
+        let finds = |method: &Method, path: &str| {
+            DecodedPath::new(path.to_owned())
+                .segments()
+                .and_then(|segments| index.find(method, segments))
+                .map(|route| route.path)
+        };
+        assert_eq!(
+            finds(&Method::GET, "/api/items/special"),
+            Some("/api/items/special")
+        );
+        assert_eq!(
+            finds(&Method::GET, "/api/items/value"),
+            Some("/api/items/:id")
+        );
+        assert_eq!(
+            finds(&Method::GET, "/api/items/value/deeper"),
+            Some("/api/items/*")
+        );
+        assert_eq!(
+            finds(&Method::GET, "/api/items/a%2Fb"),
+            Some("/api/items/:id")
+        );
+        assert_eq!(finds(&Method::POST, "/api/items/value"), None);
+        assert_eq!(finds(&Method::HEAD, "/api/items/special"), None);
+        assert!(finds(&Method::GET, "/api/items/a%zz").is_none());
     }
 
     #[test]
