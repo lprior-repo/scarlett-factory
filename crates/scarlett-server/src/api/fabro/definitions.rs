@@ -13,13 +13,15 @@ use scarlett_runtime::api_runs::definitions::{
     RunUsage, Ulid, WorkflowSummary,
 };
 use scarlett_runtime::api_runs::versions::{
-    self, MAX_VERSION_BYTES, ProjectScope, VersionError, WorkflowVersion, WorkflowVersionId,
+    self, MAX_VERSION_BYTES, ProjectScope, VersionError, WorkflowVersion,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+// Route metadata for an OpenAPI document; no production caller generates one yet.
+#[expect(dead_code, reason = "no production caller builds an OpenAPI document from ROUTES")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RouteMeta {
     pub method: &'static str,
@@ -27,6 +29,7 @@ pub struct RouteMeta {
     pub operation_id: &'static str,
 }
 
+#[expect(dead_code, reason = "no production caller builds an OpenAPI document from ROUTES")]
 pub const ROUTES: &[RouteMeta] = &[
     RouteMeta {
         method: "POST",
@@ -348,6 +351,8 @@ impl PageParams {
     }
 }
 
+// Reserved for a future `has_more`/`total` envelope; no handler builds it yet.
+#[expect(dead_code, reason = "no handler builds a PaginationMeta envelope yet")]
 #[derive(Serialize)]
 pub struct PaginationMeta {
     pub has_more: bool,
@@ -750,6 +755,8 @@ pub struct PreflightCheck {
     pub remediation: Option<String>,
 }
 
+// Detail rows are not yet populated by `run_preflight`; kept for the response contract.
+#[expect(dead_code, reason = "run_preflight does not populate detail rows yet")]
 #[derive(Serialize)]
 pub struct PreflightDetail {
     pub text: String,
@@ -974,6 +981,8 @@ fn graph_depths(graph: &scarlett_flow::graph::Graph) -> Vec<usize> {
     depths
 }
 
+// Public rendering helper; `render_workflow_graph` currently emits SVG only.
+#[expect(dead_code, reason = "render_workflow_graph emits SVG only; no DOT caller yet")]
 pub fn graph_dot(graph: &scarlett_flow::graph::Graph, name: &str, direction: &str) -> String {
     let rank = match direction {
         "TB" | "BT" | "RL" => direction,
@@ -1163,6 +1172,18 @@ async fn retrieve_run_graph_source(
         .into_response())
 }
 
+// SCAFFOLDING: this router has no production caller. Main must mount
+// `units::fabro_definitions::router(state)` in the dev server's router and build
+// `AppState { pool, runs, authority }` with a production `Authority` impl that
+// derives `RequestAuthority` from the request headers. One expectation here
+// covers the whole handler graph, because a dead root still counts as a use of
+// everything it calls. It is cfg_attr'd to the non-test profile: tests do call
+// `router`, so an unconditional `expect` would be unfulfilled under `--tests`,
+// while in the bin profile it turns into a hard error once Main mounts it.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no production caller mounts the Fabro router yet")
+)]
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/api/v1/workflow-versions", post(create_workflow_version))
@@ -1189,6 +1210,7 @@ mod tests {
     use axum::body::to_bytes;
     use axum::http::Request;
     use scarlett_runtime::api_runs::definitions::{AuthMethod, CreatedRun, PreparedDefinition};
+    use scarlett_runtime::api_runs::versions::WorkflowVersionId;
     use tower::ServiceExt;
 
     use super::*;
@@ -1268,11 +1290,23 @@ mod tests {
             .unwrap()
     }
 
-    fn db_pool() -> PgPool {
+    // Serializes the idempotent DDL so parallel tests cannot race each other.
+    static MIGRATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    async fn db_pool() -> PgPool {
+        let _migration = MIGRATION.lock().await;
         let url = std::env::var("SCARLETT_PG_TEST_URL").expect("SCARLETT_PG_TEST_URL is required");
-        sqlx::postgres::PgPoolOptions::new()
-            .connect_lazy(&url)
-            .unwrap()
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect(&url)
+            .await
+            .unwrap();
+        sqlx::raw_sql(include_str!(
+            "../../../../../migrations/0120-api-workflow-versions.sql"
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool
     }
 
     fn app(pool: PgPool) -> Router {
@@ -1487,7 +1521,7 @@ mod tests {
 
     #[tokio::test]
     async fn db_create_run_returns_created_with_submitted_status() {
-        let pool = db_pool();
+        let pool = db_pool().await;
         let authority = test_authority();
         let scope = authority.scope();
         let version = WorkflowVersion {
@@ -1517,7 +1551,7 @@ mod tests {
 
     #[tokio::test]
     async fn db_unknown_version_is_not_found() {
-        let pool = db_pool();
+        let pool = db_pool().await;
         let intent = RunIntent {
             workflow_version_id: WorkflowVersionId::from_bytes(b"unknown-version"),
             target: scarlett_runtime::api_runs::definitions::RunTarget::None {},
@@ -1541,7 +1575,7 @@ mod tests {
 
     #[tokio::test]
     async fn db_workflow_version_create_is_idempotent() {
-        let pool = db_pool();
+        let pool = db_pool().await;
         let version = json!({
             "entrypoint": "workflow.yaml",
             "files": { "workflow.yaml": valid_yaml() },

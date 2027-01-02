@@ -898,13 +898,20 @@ mod tests {
     use super::*;
     use crate::api_runs::versions::WorkflowVersion;
 
-    const YAML: &str = "version: scarlett/v1\nname: Test Workflow\nwhen:\n  manual: {}\nsteps:\n  - id: start\n    set:\n      output: result\n      value: hello\n  - id: finish\n    needs: [start]\n    finish:\n      result: $result\n";
+    // `set` lowers to a noop node whose config is the wrapped expression
+    // `${{ <value> }}`. A bare `hello` would be parsed as an identifier, which
+    // the expression validator rejects; quote it so the value is a string
+    // literal and the two-node set/finish graph stays valid.
+    const YAML: &str = "version: scarlett/v1\nname: Test Workflow\nwhen:\n  manual: {}\nsteps:\n  - id: start\n    set:\n      output: result\n      value: \"'hello'\"\n  - id: finish\n    needs: [start]\n    finish:\n      result: $result\n";
 
     fn scope(project: Uuid) -> ProjectScope {
         ProjectScope::new("org", project)
     }
 
+    static MIGRATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     async fn pool() -> PgPool {
+        let _migration = MIGRATION.lock().await;
         let url = std::env::var("SCARLETT_PG_TEST_URL").expect("SCARLETT_PG_TEST_URL is required");
         let pool = sqlx::postgres::PgPoolOptions::new()
             .max_connections(8)
