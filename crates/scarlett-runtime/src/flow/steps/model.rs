@@ -25,6 +25,8 @@ pub async fn install(pool: &PgPool) -> Result<(), Error> {
             input_tokens bigint CHECK (input_tokens >= 0),
             output_tokens bigint CHECK (output_tokens >= 0),
             cached_input_tokens bigint CHECK (cached_input_tokens >= 0),
+            cache_write_tokens bigint CHECK (cache_write_tokens >= 0),
+            long_cache_write_tokens bigint CHECK (long_cache_write_tokens >= 0),
             reasoning_tokens bigint CHECK (reasoning_tokens >= 0),
             started_at timestamptz,
             finished_at timestamptz,
@@ -42,6 +44,8 @@ pub async fn install(pool: &PgPool) -> Result<(), Error> {
         "input_tokens bigint CHECK (input_tokens >= 0)",
         "output_tokens bigint CHECK (output_tokens >= 0)",
         "cached_input_tokens bigint CHECK (cached_input_tokens >= 0)",
+        "cache_write_tokens bigint CHECK (cache_write_tokens >= 0)",
+        "long_cache_write_tokens bigint CHECK (long_cache_write_tokens >= 0)",
         "reasoning_tokens bigint CHECK (reasoning_tokens >= 0)",
         "started_at timestamptz",
         "finished_at timestamptz",
@@ -159,33 +163,34 @@ struct Usage {
     input_tokens: Option<i64>,
     output_tokens: Option<i64>,
     cached_input_tokens: Option<i64>,
+    cache_write_tokens: Option<i64>,
+    long_cache_write_tokens: Option<i64>,
     reasoning_tokens: Option<i64>,
     cost_microusd: Option<i64>,
 }
 
-fn nonnegative(usage: &Value, path: &str) -> Option<i64> {
-    i64::try_from(usage.pointer(path)?.as_u64()?).ok()
+fn nonnegative(value: Option<u64>) -> Option<i64> {
+    i64::try_from(value?).ok()
 }
 
 fn response_usage(response: &Value) -> Usage {
     let Some(usage) = response.get("usage") else {
         return Usage::default();
     };
-    let cached_input_tokens = nonnegative(usage, "/prompt_tokens_details/cached_tokens");
-    let reasoning_tokens = nonnegative(usage, "/completion_tokens_details/reasoning_tokens");
+    let counts = crate::providers::chat_usage::chat_token_counts(usage);
     Usage {
         model: response
             .get("model")
             .and_then(Value::as_str)
             .filter(|model| !model.is_empty() && model.len() <= 256)
             .map(str::to_owned),
-        input_tokens: nonnegative(usage, "/prompt_tokens")
-            .map(|input| input.saturating_sub(cached_input_tokens.unwrap_or(0))),
-        output_tokens: nonnegative(usage, "/completion_tokens")
-            .map(|output| output.saturating_sub(reasoning_tokens.unwrap_or(0))),
-        cached_input_tokens,
-        reasoning_tokens,
-        cost_microusd: nonnegative(usage, "/buyer_cost_micro"),
+        input_tokens: nonnegative(counts.input),
+        output_tokens: nonnegative(counts.output),
+        cached_input_tokens: nonnegative(counts.cache_read),
+        cache_write_tokens: nonnegative(counts.cache_write),
+        long_cache_write_tokens: nonnegative(counts.long_cache_write),
+        reasoning_tokens: nonnegative(counts.reasoning),
+        cost_microusd: nonnegative(usage.get("buyer_cost_micro").and_then(Value::as_u64)),
     }
 }
 
@@ -374,13 +379,13 @@ impl Model {
              )
              INSERT INTO flow.model_receipt AS r (
                  run_id,execution,firing,attempt,request_id,outcome,provider,model,
-                 input_tokens,output_tokens,cached_input_tokens,reasoning_tokens,
-                 started_at,finished_at,cost_microusd
+                 input_tokens,output_tokens,cached_input_tokens,cache_write_tokens,
+                 long_cache_write_tokens,reasoning_tokens,started_at,finished_at,cost_microusd
              )
              SELECT run_id,execution,firing,attempt,$6::text,$7::bytea,
                  CASE WHEN $8::text IS NULL THEN NULL ELSE 'embedded' END,$8::text,
-                 $9::bigint,$10::bigint,$11::bigint,$12::bigint,$13::timestamptz,
-                 $14::timestamptz,$15::bigint
+                 $9::bigint,$10::bigint,$11::bigint,$12::bigint,$13::bigint,$14::bigint,
+                 $15::timestamptz,$16::timestamptz,$17::bigint
              FROM claimed
              WHERE claim_until > clock_timestamp()
              ON CONFLICT (run_id,execution,firing,attempt) DO UPDATE
@@ -391,6 +396,8 @@ impl Model {
                    input_tokens=coalesce(excluded.input_tokens,r.input_tokens),
                    output_tokens=coalesce(excluded.output_tokens,r.output_tokens),
                    cached_input_tokens=coalesce(excluded.cached_input_tokens,r.cached_input_tokens),
+                   cache_write_tokens=coalesce(excluded.cache_write_tokens,r.cache_write_tokens),
+                   long_cache_write_tokens=coalesce(excluded.long_cache_write_tokens,r.long_cache_write_tokens),
                    reasoning_tokens=coalesce(excluded.reasoning_tokens,r.reasoning_tokens),
                    started_at=coalesce(excluded.started_at,r.started_at),
                    finished_at=coalesce(excluded.finished_at,r.finished_at),
@@ -410,6 +417,8 @@ impl Model {
         .bind(usage.and_then(|usage| usage.input_tokens))
         .bind(usage.and_then(|usage| usage.output_tokens))
         .bind(usage.and_then(|usage| usage.cached_input_tokens))
+        .bind(usage.and_then(|usage| usage.cache_write_tokens))
+        .bind(usage.and_then(|usage| usage.long_cache_write_tokens))
         .bind(usage.and_then(|usage| usage.reasoning_tokens))
         .bind(started_at)
         .bind(finished_at)
@@ -423,6 +432,33 @@ impl Model {
             "idempotent receipt upsert must affect at most one row"
         );
         Ok(updated)
+    }
+
+    async fn cancel(&self, key: StepKey, claim_no: i64) -> Result<(), &'static str> {
+        sqlx::query(
+            "WITH claimed AS MATERIALIZED (
+                 SELECT run_id,execution,firing,attempt FROM flow.step
+                 WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4 AND claim_no=$5
+                   AND queue='model' AND repeat='check_first' AND state='running'
+                 FOR UPDATE
+             )
+             INSERT INTO flow.model_receipt AS r (
+                 run_id,execution,firing,attempt,started_at,finished_at
+             )
+             SELECT run_id,execution,firing,attempt,NULL,clock_timestamp() FROM claimed
+             ON CONFLICT (run_id,execution,firing,attempt) DO UPDATE
+               SET finished_at=coalesce(r.finished_at,clock_timestamp())
+             WHERE r.outcome IS NULL",
+        )
+        .bind(key.run_id)
+        .bind(key.execution)
+        .bind(key.firing)
+        .bind(key.attempt)
+        .bind(claim_no)
+        .execute(&self.pool)
+        .await
+        .map_err(|_| UNCERTAIN)?;
+        Ok(())
     }
 
     async fn save(
@@ -592,10 +628,18 @@ impl StepKind for Model {
     const REPEAT: Repeat = Repeat::CheckFirst;
 
     async fn run(&self, input: StepInput, signals: Signals) -> Outcome {
+        let key = input.key;
+        let claim_no = input.claim_no;
         let result = tokio::select! {
             biased;
-            () = signals.kill.cancelled() => return Outcome::new(Status::Cancelled, Value::Null),
-            () = signals.cancel.cancelled() => return Outcome::new(Status::Cancelled, Value::Null),
+            () = signals.kill.cancelled() => {
+                let _ = self.cancel(key, claim_no).await;
+                return Outcome::new(Status::Cancelled, Value::Null);
+            }
+            () = signals.cancel.cancelled() => {
+                let _ = self.cancel(key, claim_no).await;
+                return Outcome::new(Status::Cancelled, Value::Null);
+            }
             result = self.execute(input) => result,
         };
         match result {
@@ -687,22 +731,90 @@ mod tests {
         let usage = response_usage(&json!({
             "model": "reported-model",
             "usage": {
-                "prompt_tokens": 11,
+                "prompt_tokens": 23,
                 "completion_tokens": 7,
-                "prompt_tokens_details": {"cached_tokens": 3},
+                "prompt_tokens_details": {"cached_tokens": 5, "cache_write_tokens": 7, "long_cache_write_tokens": 2},
                 "completion_tokens_details": {"reasoning_tokens": 2},
                 "buyer_cost_micro": 0
             }
         }));
         assert_eq!(usage.model.as_deref(), Some("reported-model"));
-        assert_eq!(usage.input_tokens, Some(8));
+        assert_eq!(usage.input_tokens, Some(11));
         assert_eq!(usage.output_tokens, Some(5));
-        assert_eq!(usage.cached_input_tokens, Some(3));
+        assert_eq!(usage.cached_input_tokens, Some(5));
+        assert_eq!(usage.cache_write_tokens, Some(7));
+        assert_eq!(usage.long_cache_write_tokens, Some(2));
         assert_eq!(usage.reasoning_tokens, Some(2));
         assert_eq!(usage.cost_microusd, Some(0));
         let missing = response_usage(&json!({"choices": []}));
         assert_eq!(missing.input_tokens, None);
         assert_eq!(missing.cost_microusd, None);
+    }
+
+    #[tokio::test]
+    async fn cancellation_saves_a_stable_finish_time() -> Result<(), Box<dyn std::error::Error>> {
+        let options: sqlx::postgres::PgConnectOptions =
+            std::env::var("SCARLETT_PG_TEST_URL")?.parse()?;
+        let admin = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with(options.clone())
+            .await?;
+        let name = format!("fb15_{}", uuid::Uuid::new_v4().simple());
+        sqlx::query(&format!("CREATE DATABASE {name}"))
+            .execute(&admin)
+            .await?;
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(2)
+            .connect_with(options.database(&name))
+            .await?;
+        crate::flow::owner::install(&pool).await?;
+        let key = StepKey {
+            run_id: uuid::Uuid::new_v4(),
+            execution: 0,
+            firing: 1,
+            attempt: 0,
+        };
+        sqlx::query(
+            "WITH fixture_shard AS (
+                 INSERT INTO flow.shard (shard, slot, engine_version) VALUES (900, 0, 990)
+                 RETURNING shard
+             ), fixture_graph AS (
+                 INSERT INTO flow.graph (digest, source, body)
+                 VALUES (decode(repeat('ab', 32), 'hex'), 'source', 'body') RETURNING digest
+             ), fixture_run AS (
+                 INSERT INTO flow.run (run_id, shard, project_id, start_key, graph_digest, engine_version)
+                 SELECT $1, 900, 'project', $1::text, digest, 990 FROM fixture_graph, fixture_shard
+                 RETURNING run_id
+             ), fixture_step AS (
+                 INSERT INTO flow.step (run_id, execution, firing, attempt, shard, queue, repeat, body, state, claim_no)
+                 SELECT $1, 0, 1, 0, 900, 'model', 'check_first', 'body', 'running', 7 FROM fixture_run
+                 RETURNING run_id
+             )
+             INSERT INTO flow.model_receipt (run_id, execution, firing, attempt, started_at)
+             SELECT $1, 0, 1, 0, clock_timestamp() FROM fixture_step",
+        )
+        .bind(key.run_id)
+        .execute(&pool)
+        .await?;
+        let model = Model::new("http://127.0.0.1:8888/v1", "local".into(), pool.clone())?;
+        model.cancel(key, 7).await?;
+        let first: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
+            "SELECT finished_at FROM flow.model_receipt
+             WHERE run_id=$1 AND execution=0 AND firing=1 AND attempt=0",
+        )
+        .bind(key.run_id)
+        .fetch_one(&pool)
+        .await?;
+        model.cancel(key, 7).await?;
+        let second: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
+            "SELECT finished_at FROM flow.model_receipt
+             WHERE run_id=$1 AND execution=0 AND firing=1 AND attempt=0",
+        )
+        .bind(key.run_id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(first, second);
+        Ok(())
     }
 
     #[tokio::test]
