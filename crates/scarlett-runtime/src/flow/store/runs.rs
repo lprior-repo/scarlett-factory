@@ -23,22 +23,6 @@ fn start_args_valid(project: &str, key: &str, source: &str, compiled: &[u8], ver
         && compiled.len() <= scarlett_flow::limits::MAX_WORKFLOW_BYTES
 }
 
-pub async fn start_compiled(
-    pool: &PgPool,
-    project: &str,
-    key: &str,
-    source: &str,
-    compiled: &[u8],
-    version: i32,
-    input: &str,
-    parent: Option<Uuid>,
-) -> Result<Uuid, sqlx::Error> {
-    start_compiled_with_id(
-        pool, project, key, source, compiled, version, input, parent, None,
-    )
-    .await
-}
-
 #[derive(Debug)]
 pub enum StartError {
     InvalidArguments,
@@ -86,6 +70,32 @@ pub struct Fresh {
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Requested {
+    pub run_id: Uuid,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+pub async fn start_compiled(
+    pool: &PgPool,
+    project: &str,
+    key: &str,
+    source: &str,
+    compiled: &[u8],
+    version: i32,
+    input: &str,
+    parent: Option<Uuid>,
+) -> Result<Uuid, sqlx::Error> {
+    match begin_compiled(pool, project, key, source, compiled, version, input, parent, None).await? {
+        Begun::Replayed(run_id) => Ok(run_id),
+        Begun::Fresh(fresh) => {
+            let Fresh { tx, run_id, .. } = *fresh;
+            tx.commit().await?;
+            Ok(run_id)
+        }
+    }
+}
+
 pub async fn start_compiled_with_id(
     pool: &PgPool,
     project: &str,
@@ -111,26 +121,21 @@ pub async fn start_compiled_with_id(
     }
 }
 
-async fn open_shard(
+pub async fn begin_compiled_with_id(
     pool: &PgPool,
     project: &str,
+    key: &str,
+    source: &str,
+    compiled: &[u8],
     version: i32,
-) -> Result<(Transaction<'static, Postgres>, i16, bool), sqlx::Error> {
-    let mut tx = pool.begin().await?;
-    let slot = shard::for_project(project);
-    let shard_id = shard::for_version(&mut tx, slot, version).await?;
-    let accepting: bool = sqlx::query_scalar(
-        "SELECT accepting FROM flow.shard
-         WHERE shard = $1 AND engine_version = $2 FOR NO KEY UPDATE",
-    )
-    .bind(shard_id)
-    .bind(version)
-    .fetch_one(&mut *tx)
-    .await?;
-    Ok((tx, shard_id, accepting))
+    input: &str,
+    parent: Option<Uuid>,
+    requested: Option<Requested>,
+) -> Result<Begun, StartError> {
+    begin_compiled(pool, project, key, source, compiled, version, input, parent, requested).await
 }
 
-pub async fn begin_compiled_with_id(
+pub async fn begin_compiled(
     pool: &PgPool,
     project: &str,
     key: &str,
@@ -149,7 +154,8 @@ pub async fn begin_compiled_with_id(
     if input.len() > MAX_PAYLOAD {
         return Err(StartError::ContextTooLarge);
     }
-    validate_json(input, MAX_PAYLOAD).map_err(|error| StartError::Context(error.to_string().into()))?;
+    validate_json(input, MAX_PAYLOAD)
+        .map_err(|error| StartError::Context(error.to_string().into()))?;
     let input_bytes = pack(input).map_err(|_| StartError::ContextTooLarge)?;
     let digest: [u8; 32] = Sha256::digest(compiled).into();
     let pins = Pins {
@@ -158,8 +164,19 @@ pub async fn begin_compiled_with_id(
         parent,
         input: &input_bytes,
     };
-    let (mut tx, shard_id, accepting) = open_shard(pool, project, version).await?;
-    if let Some(run_id) = replay(&mut tx, project, key, &pins).await? {
+    let mut tx = pool.begin().await?;
+    let slot = shard::for_project(project);
+    let shard_id = shard::for_version(&mut tx, slot, version).await?;
+    let accepting: bool = sqlx::query_scalar(
+        "SELECT accepting FROM flow.shard
+         WHERE shard = $1 AND engine_version = $2 FOR NO KEY UPDATE",
+    )
+    .bind(shard_id)
+    .bind(version)
+    .fetch_one(&mut *tx)
+    .await?;
+    if let Some(row) = fetch_existing(&mut tx, project, key).await? {
+        let run_id = check_pins(&row, &pins)?;
         tx.rollback().await?;
         return Ok(Begun::Replayed(run_id));
     }
@@ -178,10 +195,13 @@ pub async fn begin_compiled_with_id(
         key,
         requested,
     };
-    let Some((run_id, created_at)) = insert_run_with_id(&mut tx, &placement, &pins).await? else {
-        let replayed = replay(&mut tx, project, key, &pins).await?;
+    let Some((run_id, created_at)) = insert_run(&mut tx, &placement, &pins).await? else {
+        let row = fetch_existing(&mut tx, project, key)
+            .await?
+            .ok_or(StartError::RowVanished)?;
+        let run_id = check_pins(&row, &pins)?;
         tx.rollback().await?;
-        return replayed.map(Begun::Replayed).ok_or(StartError::RowVanished);
+        return Ok(Begun::Replayed(run_id));
     };
     insert_inbox(&mut tx, shard_id, run_id, input_bytes).await?;
     notify_shard(&mut tx, shard_id).await?;
@@ -206,25 +226,6 @@ struct Placement<'a> {
     requested: Option<Requested>,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct Requested {
-    pub run_id: Uuid,
-    pub created_at: chrono::DateTime<chrono::Utc>,
-}
-
-async fn replay(
-    tx: &mut Transaction<'_, Postgres>,
-    project: &str,
-    key: &str,
-    pins: &Pins<'_>,
-) -> Result<Option<Uuid>, StartError> {
-    let Some(row) = fetch_existing(tx, project, key).await? else {
-        return Ok(None);
-    };
-    let run_id = check_pins(&row, pins.digest, pins.version, pins.parent, pins.input)?;
-    Ok(Some(run_id))
-}
-
 async fn fetch_existing(
     tx: &mut Transaction<'_, Postgres>,
     project: &str,
@@ -246,19 +247,13 @@ async fn fetch_existing(
     Ok(row)
 }
 
-fn check_pins(
-    row: &sqlx::postgres::PgRow,
-    digest: &[u8; 32],
-    version: i32,
-    parent: Option<Uuid>,
-    input_bytes: &[u8],
-) -> Result<Uuid, StartError> {
-    assert!(version > 0);
-    assert!(digest.len() == 32);
-    if row.try_get::<&[u8], _>("graph_digest")? != digest.as_slice()
-        || row.try_get::<i32, _>("engine_version")? != version
-        || row.try_get::<Option<Uuid>, _>("parent_run")? != parent
-        || row.try_get::<Option<&[u8]>, _>("body")? != Some(input_bytes)
+fn check_pins(row: &sqlx::postgres::PgRow, pins: &Pins<'_>) -> Result<Uuid, StartError> {
+    assert!(pins.version > 0);
+    assert!(pins.digest.len() == 32);
+    if row.try_get::<&[u8], _>("graph_digest")? != pins.digest.as_slice()
+        || row.try_get::<i32, _>("engine_version")? != pins.version
+        || row.try_get::<Option<Uuid>, _>("parent_run")? != pins.parent
+        || row.try_get::<Option<&[u8]>, _>("body")? != Some(pins.input)
     {
         return Err(StartError::Conflict);
     }
@@ -328,7 +323,7 @@ async fn pin_graph(
     Ok(false)
 }
 
-async fn insert_run_with_id(
+async fn insert_run(
     tx: &mut Transaction<'_, Postgres>,
     placement: &Placement<'_>,
     pins: &Pins<'_>,

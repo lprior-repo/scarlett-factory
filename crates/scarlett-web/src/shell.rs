@@ -42,7 +42,12 @@ pub(crate) type FactoryShellData = Resource<Result<(Project, BoardCatalog), api:
 pub(crate) type ShellCatalog = Signal<Option<FactoryShellData>>;
 
 #[component]
-pub(crate) fn FactoryShell(project_id: String, active: String, child: Element) -> Element {
+pub(crate) fn FactoryShell(
+    project_id: String,
+    active: String,
+    #[props(default = true)] board_context: bool,
+    child: Element,
+) -> Element {
     let shell = use_resource(use_reactive!(|project_id| async move {
         futures::try_join!(api::project(&project_id), api::catalog(project_id.clone()))
     }));
@@ -59,7 +64,7 @@ pub(crate) fn FactoryShell(project_id: String, active: String, child: Element) -
     use_drop(move || shell_data_drop.set(None));
     match &*shell.read() {
         Some(Ok((project, catalog))) if project.id == project_id => {
-            if active.is_empty() {
+            if board_context && active.is_empty() {
                 if let Some(board) = catalog.boards.first() {
                     return rsx! { Redirect { to: board_route(&project.id, &board.id, None) } };
                 }
@@ -67,7 +72,7 @@ pub(crate) fn FactoryShell(project_id: String, active: String, child: Element) -
                     return rsx! { Redirect { to: Route::BoardSettings { project_id: project.id.clone(), board_id: "work".into(), phase_key: None } } };
                 }
             }
-            rsx! { FactoryFrame { key: "{project.id}", project_id: project.id.clone(), active, child } }
+            rsx! { FactoryFrame { key: "{project.id}", project_id: project.id.clone(), active, board_context, child } }
         }
         Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
         Some(Ok(_)) | None => rsx! { p { role: "status", "Loading factory..." } },
@@ -75,19 +80,24 @@ pub(crate) fn FactoryShell(project_id: String, active: String, child: Element) -
 }
 
 #[component]
-fn FactoryFrame(project_id: String, active: String, child: Element) -> Element {
+fn FactoryFrame(
+    project_id: String,
+    active: String,
+    board_context: bool,
+    child: Element,
+) -> Element {
     let feed = feed::use_project_feed(&project_id);
     use_context_provider(|| feed);
     rsx! {
         div { class: "app-frame",
-            Sidebar { active }
+            Sidebar { active, board_context }
             {child}
         }
     }
 }
 
 #[component]
-fn Sidebar(active: String) -> Element {
+fn Sidebar(active: String, board_context: bool) -> Element {
     let mut menu_open = use_signal(|| false);
     let Palette(mut palette) = use_context();
     let route = use_route::<Route>();
@@ -128,7 +138,7 @@ fn Sidebar(active: String) -> Element {
                     }
                     NavItem { to: Route::CreateBoard { project_id: project.id.clone() }, active: matches!(route, Route::CreateBoard { .. }), icon: Icon::Add, label: "New board" }
                 }
-                if !active.is_empty() {
+                if board_context && !active.is_empty() {
                     nav { aria_label: "Factory",
                         p { class: "nav-caption", "Factory" }
                         NavItem { to: intake_route(&project.id, &active), active: matches!(route, Route::WorkIntake { .. } | Route::CustomIntake { .. }), icon: Icon::Routing, label: "Routing" }

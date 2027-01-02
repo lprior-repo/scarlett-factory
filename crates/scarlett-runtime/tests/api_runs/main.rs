@@ -1,9 +1,5 @@
 mod atomic;
 mod create;
-mod follow;
-mod follow_bench;
-mod follow_store;
-mod follow_support;
 mod isolation;
 mod lifecycle;
 mod manage;
@@ -11,3 +7,4 @@ mod paging;
 mod plans;
 mod scoping;
 mod support;
+mod timing;

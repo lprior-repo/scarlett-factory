@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::status::from_flow;
 use super::{ApiRunError, MAX_TITLE_BYTES, Run, Scope, check_identity, store};
-use crate::flow::store::delete::{Removal, RemovalError, remove_run};
+use crate::flow::store::delete::{Removal, RemovalError, is_deadlock, remove_in_tx};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Deletion {
@@ -236,22 +236,96 @@ pub async fn delete(
     run: Uuid,
     force: bool,
 ) -> Result<Deletion, ApiRunError> {
-    let mut tx = pool.begin().await?;
-    match lock(&mut tx, scope, run).await {
-        Ok(_) => {}
-        Err(ApiRunError::NotFound) => return Ok(Deletion::AlreadyAbsent),
-        Err(other) => return Err(other),
-    }
-    tx.commit().await?;
-    match remove_run(pool, scope.project(), run, force).await {
-        Ok(Removal::Removed) => Ok(Deletion::Deleted),
-        Ok(Removal::Absent) => Ok(Deletion::AlreadyAbsent),
-        Err(RemovalError::HasChildren) => Err(ApiRunError::HasChildren),
-        Err(RemovalError::Active) => Err(ApiRunError::Active),
-        Err(RemovalError::Releasing) => Ok(Deletion::Releasing),
-        Err(RemovalError::Budget) => Err(ApiRunError::Active),
-        Err(RemovalError::Contended) => Err(ApiRunError::Active),
-        Err(RemovalError::Database(error)) => Err(error.into()),
+    let mut attempt = 0;
+    loop {
+        let mut tx = pool.begin().await?;
+        let status: Option<String> = sqlx::query_scalar(
+            "SELECT status FROM flow.run WHERE project_id = $1 AND run_id = $2 FOR UPDATE",
+        )
+        .bind(scope.project())
+        .bind(run)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if status.is_some() {
+            sqlx::query("SELECT run_id FROM flow.step WHERE run_id = $1 FOR UPDATE")
+                .bind(run)
+                .fetch_all(&mut *tx)
+                .await?;
+        }
+        let metadata: Option<Uuid> = sqlx::query_scalar(
+            "SELECT run_id FROM public.scarlett_api_runs
+             WHERE org = $1 AND project_id = $2 AND run_id = $3
+             FOR UPDATE",
+        )
+        .bind(scope.org())
+        .bind(scope.project())
+        .bind(run)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if metadata.is_none() {
+            let native_only = sqlx::query_scalar(
+                "SELECT EXISTS (
+                     SELECT 1 FROM flow.run f
+                     WHERE f.project_id = $1 AND f.run_id = $2
+                       AND NOT EXISTS (
+                           SELECT 1 FROM public.scarlett_api_runs m
+                           WHERE m.run_id = f.run_id
+                       )
+                 )",
+            )
+            .bind(scope.project())
+            .bind(run)
+            .fetch_one(&mut *tx)
+            .await?;
+            tx.rollback().await?;
+            return if native_only {
+                Err(ApiRunError::NotFound)
+            } else {
+                Ok(Deletion::AlreadyAbsent)
+            };
+        }
+        if status.is_none() {
+            tx.rollback().await?;
+            return Ok(Deletion::AlreadyAbsent);
+        }
+        sqlx::query(
+            "DELETE FROM public.scarlett_api_runs
+             WHERE org = $1 AND project_id = $2 AND run_id = $3",
+        )
+        .bind(scope.org())
+        .bind(scope.project())
+        .bind(run)
+        .execute(&mut *tx)
+        .await?;
+        let removal = match remove_in_tx(&mut tx, scope.project(), run, force).await {
+            Ok(removal) => removal,
+            Err(RemovalError::Database(error)) if is_deadlock(&error) && attempt < 3 => {
+                attempt += 1;
+                continue;
+            }
+            Err(RemovalError::Releasing) => {
+                tx.rollback().await?;
+                return Ok(Deletion::Releasing);
+            }
+            Err(RemovalError::HasChildren) => {
+                tx.rollback().await?;
+                return Err(ApiRunError::HasChildren);
+            }
+            Err(RemovalError::Active | RemovalError::Budget | RemovalError::Contended) => {
+                tx.rollback().await?;
+                return Err(ApiRunError::Active);
+            }
+            Err(RemovalError::Database(error)) => {
+                tx.rollback().await?;
+                return Err(error.into());
+            }
+        };
+        if removal == Removal::Absent {
+            tx.rollback().await?;
+            return Ok(Deletion::AlreadyAbsent);
+        }
+        tx.commit().await?;
+        return Ok(Deletion::Deleted);
     }
 }
 

@@ -1,9 +1,9 @@
 mod alias;
-mod control;
-mod follow;
+mod legacy;
 mod manage;
 mod status;
 mod store;
+mod timing;
 
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -12,17 +12,16 @@ use ulid::Ulid;
 use uuid::Uuid;
 
 pub use alias::{resolve, resolve_optional};
-pub use control::{Action, apply};
-pub use follow::{
-    CHANNEL, DEFAULT_BATCH, DEFAULT_BUFFER, DEFAULT_POLL, DEFAULT_STALL, FollowConfig, FollowEnd,
-    Following, FollowFrom, ItemBody, Page as StreamPage, STREAM_PAGE_MAX, Signals, StreamItem, follow,
-    head as stream_head, read_page,
-};
+pub use legacy::{Action, apply};
 pub use manage::{
     Deletion, archive, delete, link_parent, set_title, settings, unarchive, unlink_parent,
 };
 pub use status::{FailureReason, RunStatus};
-pub use store::{GET_SQL, LIST_AFTER_ACTIVE_SQL, LIST_AFTER_ALL_SQL, LIST_FIRST_ACTIVE_SQL, LIST_FIRST_ALL_SQL, get, list, run_exists, start};
+pub use store::{
+    GET_SQL, LIST_AFTER_ACTIVE_SQL, LIST_AFTER_ALL_SQL, LIST_FIRST_ACTIVE_SQL, LIST_FIRST_ALL_SQL,
+    get, list, list_workflow, run_exists, source, start,
+};
+pub use timing::{RunTiming, timing};
 
 pub const PAGE_MAX: usize = 100;
 pub const MAX_ORG_BYTES: usize = 256;
@@ -125,6 +124,18 @@ pub struct Run {
     pub labels: Value,
     pub settings: Value,
     pub created_at: DateTime<Utc>,
+    pub workflow: Option<String>,
+    pub source: Option<String>,
+    pub context: Option<Value>,
+    pub engine_version: Option<i32>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RunSource {
+    pub workflow: String,
+    pub source: String,
+    pub context: Value,
+    pub engine_version: i32,
 }
 
 impl Run {
@@ -138,6 +149,7 @@ pub struct PageRequest {
     pub after: Option<Cursor>,
     pub limit: usize,
     pub include_archived: bool,
+    pub workflow: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

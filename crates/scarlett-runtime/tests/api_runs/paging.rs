@@ -28,6 +28,7 @@ async fn keyset_pages_have_no_gaps_or_repeats_at_equal_timestamps() -> TestResul
                 after,
                 limit: 7,
                 include_archived: false,
+                workflow: None,
             },
         )
         .await?;
@@ -66,6 +67,7 @@ async fn archived_runs_are_hidden_unless_requested() -> TestResult {
             after: None,
             limit: 10,
             include_archived: true,
+            workflow: None,
         },
     )
     .await?;

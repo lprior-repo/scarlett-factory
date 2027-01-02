@@ -1,5 +1,5 @@
 use crate::support::{TestResult, pool, request, scope};
-use scarlett_runtime::api_runs::{GET_SQL, LIST_AFTER_ACTIVE_SQL, LIST_AFTER_ALL_SQL, LIST_FIRST_ACTIVE_SQL, LIST_FIRST_ALL_SQL, start};
+use scarlett_runtime::api_runs::{GET_SQL, LIST_AFTER_ACTIVE_SQL, LIST_FIRST_ACTIVE_SQL, start};
 use serde_json::Value;
 use sqlx::{PgConnection, Row};
 
@@ -117,9 +117,9 @@ async fn lookup_and_list_use_indexes_with_ten_thousand_rows() -> TestResult {
         let first = explain(
             &mut connection,
             "q_first",
-            "text, text, bigint",
+            "text, text, bigint, text",
             LIST_FIRST_ACTIVE_SQL,
-            "'acme', 'demo', 11",
+            "'acme', 'demo', 11, NULL",
         )
         .await?;
         assert_indexed(&first, &format!("list first/{mode}"));
@@ -130,10 +130,10 @@ async fn lookup_and_list_use_indexes_with_ten_thousand_rows() -> TestResult {
         let after = explain(
             &mut connection,
             "q_after",
-            "text, text, bigint, timestamptz, uuid",
+            "text, text, bigint, timestamptz, uuid, text",
             LIST_AFTER_ACTIVE_SQL,
             &format!(
-                "'acme', 'demo', 11, '{}', '{}'",
+                "'acme', 'demo', 11, '{}', '{}', NULL",
                 anchor.0.to_rfc3339(),
                 anchor.1
             ),

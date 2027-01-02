@@ -52,5 +52,6 @@ pub fn first_page(limit: usize) -> PageRequest {
         after: None,
         limit,
         include_archived: false,
+        workflow: None,
     }
 }

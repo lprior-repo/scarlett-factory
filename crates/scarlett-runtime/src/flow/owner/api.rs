@@ -73,7 +73,7 @@ fn max_executions_u32() -> Result<u32, sqlx::Error> {
     Ok(converted)
 }
 
-pub(super) fn definition(source: &str) -> Result<CheckedGraph, sqlx::Error> {
+pub fn definition(source: &str) -> Result<CheckedGraph, sqlx::Error> {
     checked_definition(source).map_err(|error| invalid(error.definition_message()))
 }
 
@@ -239,53 +239,16 @@ pub async fn start_yaml_with_id(
     .await
 }
 
-fn prepare_start(source: &str, context: Value) -> Result<(Vec<u8>, String), sqlx::Error> {
-    if !results::safe(&context) {
-        return Err(invalid("invalid flow start"));
-    }
-    let checked = definition(source)?;
-    let context = scarlett_flow::yaml::inputs::resolve(checked.graph(), context)
-        .map_err(|message| invalid(&message))?;
-    encode_start(checked, context)
-}
-
-fn encode_input(context: Value) -> Result<String, sqlx::Error> {
-    let max_executions = max_executions_u32()?;
-    assert!(max_executions > 0);
-    let input = encode(&Event::started(
-        scarlett_flow::Rules::newest(),
-        Rc::new(context),
-        None,
-        0,
-        max_executions,
-    ))?;
-    assert!(input.len() <= limits::MAX_PAYLOAD_BYTES);
-    assert!(input.len() > 0);
-    Ok(input)
-}
-
-fn encode_graph(checked: &CheckedGraph) -> Result<Vec<u8>, sqlx::Error> {
-    let mut graph = Vec::new();
-    serde_json::to_writer(&mut graph, checked.graph()).map_err(|_| invalid("invalid flow graph"))?;
-    if graph.len() > limits::MAX_WORKFLOW_BYTES {
-        return Err(invalid("flow graph exceeds limit"));
-    }
-    assert!(graph.len() <= limits::MAX_WORKFLOW_BYTES);
-    assert!(graph.len() > 0);
-    Ok(graph)
-}
-
-fn encode_start(checked: CheckedGraph, context: Value) -> Result<(Vec<u8>, String), sqlx::Error> {
-    let input = encode_input(context)?;
-    let graph = encode_graph(&checked)?;
-    Ok((graph, input))
-}
-
-fn prepare_typed(
+fn prepare_yaml(
+    project: &str,
+    key: &str,
     source: &str,
     context: Value,
 ) -> Result<(Vec<u8>, String), store::runs::StartError> {
     use store::runs::StartError;
+    if !valid_name(project) || !valid_name(key) {
+        return Err(StartError::InvalidArguments);
+    }
     if !results::safe(&context) {
         return Err(StartError::Context(std::borrow::Cow::Borrowed("invalid flow start")));
     }
@@ -293,9 +256,50 @@ fn prepare_typed(
         .map_err(|error| StartError::Source(error.definition_message()))?;
     let context = scarlett_flow::yaml::inputs::resolve(checked.graph(), context)
         .map_err(|message| StartError::Context(message.into()))?;
-    let input = encode_input(context).map_err(|_| StartError::ContextTooLarge)?;
-    let graph = encode_graph(&checked).map_err(|_| StartError::Source("invalid flow graph"))?;
+    let max_executions = max_executions_u32()
+        .map_err(|_| StartError::ContextTooLarge)?;
+    assert!(max_executions > 0);
+    let input = encode(&Event::Started {
+        context: Rc::new(context),
+        entry: None,
+        execution: 0,
+        max_executions,
+    })
+    .map_err(|_| StartError::ContextTooLarge)?;
+    assert!(input.len() <= limits::MAX_PAYLOAD_BYTES);
+    assert!(input.len() > 0);
+    let mut graph = Vec::new();
+    serde_json::to_writer(&mut graph, checked.graph())
+        .map_err(|_| StartError::Source("invalid flow graph"))?;
+    if graph.len() > limits::MAX_WORKFLOW_BYTES {
+        return Err(StartError::Source("flow graph exceeds limit"));
+    }
+    assert!(graph.len() <= limits::MAX_WORKFLOW_BYTES);
+    assert!(graph.len() > 0);
     Ok((graph, input))
+}
+
+pub async fn begin_yaml(
+    pool: &PgPool,
+    project: &str,
+    key: &str,
+    source: &str,
+    context: Value,
+    requested: Option<store::runs::Requested>,
+) -> Result<store::runs::Begun, store::runs::StartError> {
+    let (graph, input) = prepare_yaml(project, key, source, context)?;
+    store::runs::begin_compiled(
+        pool,
+        project,
+        key,
+        source,
+        &graph,
+        ENGINE_VERSION,
+        &input,
+        None,
+        requested,
+    )
+    .await
 }
 
 pub async fn begin_yaml_with_id(
@@ -306,10 +310,7 @@ pub async fn begin_yaml_with_id(
     context: Value,
     requested: store::runs::Requested,
 ) -> Result<store::runs::Begun, store::runs::StartError> {
-    if !valid_name(project) || !valid_name(key) {
-        return Err(store::runs::StartError::InvalidArguments);
-    }
-    let (graph, input) = prepare_typed(source, context)?;
+    let (graph, input) = prepare_yaml(project, key, source, context)?;
     store::runs::begin_compiled_with_id(
         pool,
         project,
@@ -322,6 +323,37 @@ pub async fn begin_yaml_with_id(
         Some(requested),
     )
     .await
+}
+
+fn prepare_start(source: &str, context: Value) -> Result<(Vec<u8>, String), sqlx::Error> {
+    if !results::safe(&context) {
+        return Err(invalid("invalid flow start"));
+    }
+    let checked = definition(source)?;
+    let context = scarlett_flow::yaml::inputs::resolve(checked.graph(), context)
+        .map_err(|message| invalid(&message))?;
+    encode_start(checked, context)
+}
+
+fn encode_start(checked: CheckedGraph, context: Value) -> Result<(Vec<u8>, String), sqlx::Error> {
+    let max_executions = max_executions_u32()?;
+    assert!(max_executions > 0);
+    let input = encode(&Event::started(
+        scarlett_flow::Rules::newest(),
+        Rc::new(context),
+        None,
+        0,
+        max_executions,
+    ))?;
+    assert!(input.len() <= limits::MAX_PAYLOAD_BYTES);
+    assert!(input.len() > 0);
+    let graph = serde_json::to_vec(checked.graph()).map_err(|_| invalid("invalid flow graph"))?;
+    if graph.len() > limits::MAX_WORKFLOW_BYTES {
+        return Err(invalid("flow graph exceeds limit"));
+    }
+    assert!(graph.len() <= limits::MAX_WORKFLOW_BYTES);
+    assert!(graph.len() > 0);
+    Ok((graph, input))
 }
 
 async fn live_step(
