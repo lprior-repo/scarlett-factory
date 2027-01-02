@@ -3,14 +3,14 @@ use scarlett_core::fleet::{
     ReservationRecord, ResourceBudget, ResourceCharge, Role, Timestamp, WorkId, WorkItem,
     WorkerRecord,
 };
-use sqlx::{PgPool, Postgres, Row, Transaction};
+use sqlx::{PgPool, Postgres, Row, Transaction, postgres::PgRow};
 
 use super::queue;
 use super::schema::{self, lock_fleet_state};
 use super::{
-    FleetError, FleetReceipt, FleetReservation, MAX_LEASE_MS, MIN_LEASE_MS, PromotionOutcome,
-    ReconcileRequest, ReconcileResult, ReservationFence, ReservationState, ReserveOutcome,
-    ReserveRequest, TerminalOutcome, model_tier_name, parse_model_tier,
+    FleetError, FleetReceipt, FleetReservation, MAX_LEASE_MS, MIN_LEASE_MS, ObservedWorker,
+    PromotionOutcome, ReconcileRequest, ReconcileResult, ReservationFence, ReservationState,
+    ReserveOutcome, ReserveRequest, TerminalOutcome, model_tier_name, parse_model_tier,
 };
 use crate::fleet_metrics::{FleetMetricEvent, FleetMetricKind, record_event_in_tx};
 
@@ -31,117 +31,135 @@ pub async fn reserve(
     let now = db_now(&mut tx).await?;
     let state_row = sqlx::query(&format!("SELECT global_cap, sol_low_auto_ratio, budget_builds, budget_gpu_slots, budget_memory_bytes::text AS memory_bytes, budget_disk_bytes::text AS disk_bytes, intake_paused, repo_cursor, role_cursor FROM {state} WHERE singleton_id=TRUE"))
         .fetch_one(&mut *tx).await?;
-    expire_one_id(
+    expire_for_reserve(&mut tx, schema_name, &reservations, &request, now).await?;
+    if let Some(outcome) =
+        existing_reservation_outcome(&mut tx, &reservations, &waiting, &request, now).await?
+    {
+        tx.commit().await?;
+        return Ok(outcome);
+    }
+    if let Some(outcome) = duplicate_outcome(&mut tx, &reservations, &waiting, &request).await? {
+        tx.commit().await?;
+        return Ok(outcome);
+    }
+    let generation = next_generation(&mut tx, &reservations, request.reservation_id).await?;
+    let pause: bool = state_row.try_get("intake_paused")?;
+    let first_seen = match prepare_waiter(&mut tx, &waiting, &request, now).await? {
+        WaiterPreparation::Ready(first_seen) => first_seen,
+        WaiterPreparation::Rejected(reason) => {
+            tx.commit().await?;
+            return Ok(ReserveOutcome::Rejected(reason));
+        }
+    };
+    upsert_waiter(&mut tx, &waiting, &request, first_seen, now).await?;
+    if pause {
+        let pos = queue::position(&mut tx, &waiting, request.work_id, now).await?;
+        tx.commit().await?;
+        return Ok(ReserveOutcome::Waiting(pos));
+    }
+    let outcome = apply_plan(
         &mut tx,
         schema_name,
         &reservations,
-        request.reservation_id,
+        &waiting,
+        &state_row,
+        &request,
+        generation,
         now,
     )
     .await?;
+    record_admission(&mut tx, schema_name, &request, &outcome, now).await?;
+    tx.commit().await?;
+    Ok(outcome)
+}
+
+enum WaiterPreparation {
+    Ready(i64),
+    Rejected(BlockReason),
+}
+
+async fn expire_for_reserve(
+    tx: &mut Transaction<'_, Postgres>,
+    schema_name: &str,
+    reservations: &str,
+    request: &ReserveRequest<'_>,
+    now: i64,
+) -> Result<(), FleetError> {
+    expire_one_id(tx, schema_name, reservations, request.reservation_id, now).await?;
     expire_matching_stale(
-        &mut tx,
+        tx,
         schema_name,
-        &reservations,
+        reservations,
         request.work_id,
         request.owner_id,
         now,
     )
-    .await?;
-    if let Some(existing) =
-        get_reservation_tx(&mut tx, &reservations, request.reservation_id).await?
-    {
-        if existing.state == ReservationState::Reserved
-            && existing.lease_expires_at_ms > now
-            && existing.fence.owner_id == request.owner_id
-            && existing.fence.work_id == request.work_id
-            && existing.fence.repo_id == request.repo_id
-            && existing.role == request.role
-            && existing.provider == request.provider
-            && existing.model == request.model
-            && existing.effort.as_deref() == request.effort
-            && existing.model_tier == request.model_tier
-            && existing.resources == request.resources
-            && existing.reserved_slots == request.reserved_slots
-        {
-            tx.commit().await?;
-            return Ok(ReserveOutcome::Granted(existing));
-        }
-        if matches!(
-            existing.state,
-            ReservationState::Reserved | ReservationState::Running
-        ) {
-            sqlx::query(&format!("DELETE FROM {waiting} WHERE work_id=$1"))
-                .bind(request.work_id)
-                .execute(&mut *tx)
-                .await?;
-            tx.commit().await?;
-            return Ok(ReserveOutcome::Rejected(BlockReason::DuplicateWork));
-        }
-    }
-    let duplicate: Option<String> = sqlx::query_scalar(&format!("SELECT CASE WHEN work_id=$1 THEN 'work' ELSE 'owner' END FROM {reservations} WHERE (status IN ('running','reserved')) AND (work_id=$1 OR owner_id=$2) LIMIT 1"))
-        .bind(request.work_id).bind(request.owner_id).fetch_optional(&mut *tx).await?;
-    if let Some(identity_kind) = duplicate {
-        let reason = if identity_kind == "work" {
-            BlockReason::DuplicateWork
-        } else {
-            BlockReason::DuplicateOwner
-        };
-        sqlx::query(&format!("DELETE FROM {waiting} WHERE work_id=$1"))
-            .bind(request.work_id)
-            .execute(&mut *tx)
-            .await?;
-        tx.commit().await?;
-        return Ok(ReserveOutcome::Rejected(reason));
-    }
-    let generation = next_generation(&mut tx, &reservations, request.reservation_id).await?;
-    let pause: bool = state_row.try_get("intake_paused")?;
+    .await
+}
+
+async fn prepare_waiter(
+    tx: &mut Transaction<'_, Postgres>,
+    waiting: &str,
+    request: &ReserveRequest<'_>,
+    now: i64,
+) -> Result<WaiterPreparation, FleetError> {
     sqlx::query(&format!("DELETE FROM {waiting} WHERE expires_at_ms <= $1"))
         .bind(now)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     let existing = sqlx::query(&format!("SELECT first_seen_ms,owner_id,repo_id,reservation_id,role,provider,model,effort,model_tier,resource_builds,resource_gpu_slots,resource_memory_bytes::text AS memory_bytes,resource_disk_bytes::text AS disk_bytes FROM {waiting} WHERE work_id=$1 FOR UPDATE"))
-        .bind(request.work_id).fetch_optional(&mut *tx).await?;
+        .bind(request.work_id).fetch_optional(&mut **tx).await?;
     let existing_waiter = existing.is_some();
-    let first_seen = if let Some(row) = existing {
-        let same = row.try_get::<String, _>("owner_id")? == request.owner_id
-            && row.try_get::<String, _>("repo_id")? == request.repo_id
-            && row.try_get::<String, _>("reservation_id")? == request.reservation_id
-            && row.try_get::<String, _>("role")? == request.role
-            && row.try_get::<String, _>("provider")? == request.provider
-            && row.try_get::<String, _>("model")? == request.model
-            && row.try_get::<Option<String>, _>("effort")?.as_deref() == request.effort
-            && row.try_get::<String, _>("model_tier")? == model_tier_name(request.model_tier)
-            && row.try_get::<i32, _>("resource_builds")? == i32::from(request.resources.builds)
-            && row.try_get::<i32, _>("resource_gpu_slots")?
-                == i32::from(request.resources.gpu_slots)
-            && row
-                .try_get::<String, _>("memory_bytes")?
-                .parse::<u64>()
-                .map_err(|_| FleetError::InvalidState)?
-                == request.resources.memory_bytes
-            && row
-                .try_get::<String, _>("disk_bytes")?
-                .parse::<u64>()
-                .map_err(|_| FleetError::InvalidState)?
-                == request.resources.disk_bytes;
-        if !same {
-            tx.commit().await?;
-            return Ok(ReserveOutcome::Rejected(BlockReason::DuplicateWork));
+    let first_seen = match existing {
+        Some(row) => {
+            if !same_waiter(&row, request)? {
+                return Ok(WaiterPreparation::Rejected(BlockReason::DuplicateWork));
+            }
+            row.try_get("first_seen_ms")?
         }
-        row.try_get("first_seen_ms")?
-    } else {
-        now
+        None => now,
     };
     let waiting_count: i64 =
         sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {waiting} WHERE work_id<>$1"))
             .bind(request.work_id)
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut **tx)
             .await?;
     if !existing_waiter && waiting_count >= MAX_QUEUE {
-        tx.commit().await?;
-        return Ok(ReserveOutcome::Rejected(BlockReason::Capacity));
+        return Ok(WaiterPreparation::Rejected(BlockReason::Capacity));
     }
+    Ok(WaiterPreparation::Ready(first_seen))
+}
+
+fn same_waiter(row: &PgRow, request: &ReserveRequest<'_>) -> Result<bool, FleetError> {
+    Ok(row.try_get::<String, _>("owner_id")? == request.owner_id
+        && row.try_get::<String, _>("repo_id")? == request.repo_id
+        && row.try_get::<String, _>("reservation_id")? == request.reservation_id
+        && row.try_get::<String, _>("role")? == request.role
+        && row.try_get::<String, _>("provider")? == request.provider
+        && row.try_get::<String, _>("model")? == request.model
+        && row.try_get::<Option<String>, _>("effort")?.as_deref() == request.effort
+        && row.try_get::<String, _>("model_tier")? == model_tier_name(request.model_tier)
+        && row.try_get::<i32, _>("resource_builds")? == i32::from(request.resources.builds)
+        && row.try_get::<i32, _>("resource_gpu_slots")? == i32::from(request.resources.gpu_slots)
+        && row
+            .try_get::<String, _>("memory_bytes")?
+            .parse::<u64>()
+            .map_err(|_| FleetError::InvalidState)?
+            == request.resources.memory_bytes
+        && row
+            .try_get::<String, _>("disk_bytes")?
+            .parse::<u64>()
+            .map_err(|_| FleetError::InvalidState)?
+            == request.resources.disk_bytes)
+}
+
+async fn upsert_waiter(
+    tx: &mut Transaction<'_, Postgres>,
+    waiting: &str,
+    request: &ReserveRequest<'_>,
+    first_seen: i64,
+    now: i64,
+) -> Result<(), FleetError> {
     sqlx::query(&format!("INSERT INTO {waiting}(work_id,reservation_id,owner_id,repo_id,role,provider,model,effort,model_tier,resource_builds,resource_gpu_slots,resource_memory_bytes,resource_disk_bytes,reserved_slots,first_seen_ms,last_seen_ms,expires_at_ms,work_state) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::text::numeric,$13::text::numeric,1,$14,$15,$16,'ready') ON CONFLICT(work_id) DO UPDATE SET reservation_id=EXCLUDED.reservation_id,owner_id=EXCLUDED.owner_id,repo_id=EXCLUDED.repo_id,role=EXCLUDED.role,provider=EXCLUDED.provider,model=EXCLUDED.model,effort=EXCLUDED.effort,model_tier=EXCLUDED.model_tier,resource_builds=EXCLUDED.resource_builds,resource_gpu_slots=EXCLUDED.resource_gpu_slots,resource_memory_bytes=EXCLUDED.resource_memory_bytes,resource_disk_bytes=EXCLUDED.resource_disk_bytes,last_seen_ms=EXCLUDED.last_seen_ms,expires_at_ms=EXCLUDED.expires_at_ms,work_state='ready'"))
         .bind(request.work_id).bind(request.reservation_id).bind(request.owner_id).bind(request.repo_id).bind(request.role)
         .bind(request.provider).bind(request.model).bind(request.effort).bind(model_tier_name(request.model_tier))
@@ -149,22 +167,30 @@ pub async fn reserve(
         .bind(request.resources.memory_bytes.to_string())
         .bind(request.resources.disk_bytes.to_string())
         .bind(first_seen).bind(now).bind(now.checked_add(request.lease_ms).ok_or(FleetError::InvalidLease)?)
-        .execute(&mut *tx).await?;
-    if pause {
-        let pos = queue::position(&mut tx, &waiting, request.work_id, now).await?;
-        tx.commit().await?;
-        return Ok(ReserveOutcome::Waiting(pos));
-    }
-    let policy = policy_from_state(&state_row)?;
-    let mut snapshot = active_snapshot(&mut tx, &reservations, &state_row, now).await?;
-    snapshot.backlog = queue::backlog(&mut tx, &waiting, now, request.work_id).await?;
+        .execute(&mut **tx).await?;
+    Ok(())
+}
+
+async fn apply_plan(
+    tx: &mut Transaction<'_, Postgres>,
+    schema_name: &str,
+    reservations: &str,
+    waiting: &str,
+    state_row: &PgRow,
+    request: &ReserveRequest<'_>,
+    generation: i64,
+    now: i64,
+) -> Result<ReserveOutcome, FleetError> {
+    let policy = policy_from_state(state_row)?;
+    let mut snapshot = active_snapshot(tx, reservations, state_row, now).await?;
+    snapshot.backlog = queue::backlog(tx, waiting, now, request.work_id).await?;
     let plan = FleetPlan::build(&snapshot, &policy)?;
     let selected = plan
         .decisions
         .iter()
         .find(|decision| decision.work_id.as_str() == request.work_id)
         .map(|decision| decision.result.clone());
-    let outcome = match selected {
+    match selected {
         Some(DecisionResult::Selected) => {
             let expires = now
                 .checked_add(request.lease_ms)
@@ -175,13 +201,13 @@ pub async fn reserve(
                 .bind(i32::from(request.resources.builds)).bind(i32::from(request.resources.gpu_slots))
                 .bind(request.resources.memory_bytes.to_string())
                 .bind(request.resources.disk_bytes.to_string())
-                .bind(expires).bind(now).execute(&mut *tx).await?;
+                .bind(expires).bind(now).execute(&mut **tx).await?;
             sqlx::query(&format!("DELETE FROM {waiting} WHERE work_id=$1"))
                 .bind(request.work_id)
-                .execute(&mut *tx)
+                .execute(&mut **tx)
                 .await?;
-            persist_cursors(&mut tx, schema_name, &plan, now).await?;
-            let reservation = get_reservation_tx(&mut tx, &reservations, request.reservation_id)
+            persist_cursors(tx, schema_name, &plan, now).await?;
+            let reservation = get_reservation_tx(tx, reservations, request.reservation_id)
                 .await?
                 .ok_or(FleetError::InvalidState)?;
             outcome_from_reservation(reservation)
@@ -189,15 +215,24 @@ pub async fn reserve(
         Some(DecisionResult::Blocked(reason)) => {
             sqlx::query(&format!("DELETE FROM {waiting} WHERE work_id=$1"))
                 .bind(request.work_id)
-                .execute(&mut *tx)
+                .execute(&mut **tx)
                 .await?;
-            ReserveOutcome::Rejected(reason)
+            Ok(ReserveOutcome::Rejected(reason))
         }
-        None => {
-            ReserveOutcome::Waiting(queue::position(&mut tx, &waiting, request.work_id, now).await?)
-        }
-    };
-    if let ReserveOutcome::Granted(reservation) = &outcome {
+        None => Ok(ReserveOutcome::Waiting(
+            queue::position(tx, waiting, request.work_id, now).await?,
+        )),
+    }
+}
+
+async fn record_admission(
+    tx: &mut Transaction<'_, Postgres>,
+    schema_name: &str,
+    request: &ReserveRequest<'_>,
+    outcome: &ReserveOutcome,
+    now: i64,
+) -> Result<(), FleetError> {
+    if let ReserveOutcome::Granted(reservation) = outcome {
         let event = FleetMetricEvent {
             event_id: metric_event_id(&reservation.fence, "admitted"),
             reservation_id: reservation.fence.reservation_id.clone(),
@@ -209,11 +244,71 @@ pub async fn reserve(
             worker_id: None,
             outcome: None,
         };
-        record_event_in_tx(&mut tx, schema_name, &event).await?;
-        persist_request_cursor(&mut tx, schema_name, request.repo_id, request.role).await?;
+        record_event_in_tx(tx, schema_name, &event).await?;
+        persist_request_cursor(tx, schema_name, request.repo_id, request.role).await?;
     }
-    tx.commit().await?;
-    Ok(outcome)
+    Ok(())
+}
+
+async fn existing_reservation_outcome(
+    tx: &mut Transaction<'_, Postgres>,
+    reservations: &str,
+    waiting: &str,
+    request: &ReserveRequest<'_>,
+    now: i64,
+) -> Result<Option<ReserveOutcome>, FleetError> {
+    let Some(existing) = get_reservation_tx(tx, reservations, request.reservation_id).await? else {
+        return Ok(None);
+    };
+    if existing.state == ReservationState::Reserved
+        && existing.lease_expires_at_ms > now
+        && existing.fence.owner_id == request.owner_id
+        && existing.fence.work_id == request.work_id
+        && existing.fence.repo_id == request.repo_id
+        && existing.role == request.role
+        && existing.provider == request.provider
+        && existing.model == request.model
+        && existing.effort.as_deref() == request.effort
+        && existing.model_tier == request.model_tier
+        && existing.resources == request.resources
+        && existing.reserved_slots == request.reserved_slots
+    {
+        return Ok(Some(ReserveOutcome::Granted(existing)));
+    }
+    if matches!(
+        existing.state,
+        ReservationState::Reserved | ReservationState::Running
+    ) {
+        sqlx::query(&format!("DELETE FROM {waiting} WHERE work_id=$1"))
+            .bind(request.work_id)
+            .execute(&mut **tx)
+            .await?;
+        return Ok(Some(ReserveOutcome::Rejected(BlockReason::DuplicateWork)));
+    }
+    Ok(None)
+}
+
+async fn duplicate_outcome(
+    tx: &mut Transaction<'_, Postgres>,
+    reservations: &str,
+    waiting: &str,
+    request: &ReserveRequest<'_>,
+) -> Result<Option<ReserveOutcome>, FleetError> {
+    let duplicate: Option<String> = sqlx::query_scalar(&format!("SELECT CASE WHEN work_id=$1 THEN 'work' ELSE 'owner' END FROM {reservations} WHERE (status IN ('running','reserved')) AND (work_id=$1 OR owner_id=$2) LIMIT 1"))
+        .bind(request.work_id).bind(request.owner_id).fetch_optional(&mut **tx).await?;
+    let Some(identity_kind) = duplicate else {
+        return Ok(None);
+    };
+    let reason = if identity_kind == "work" {
+        BlockReason::DuplicateWork
+    } else {
+        BlockReason::DuplicateOwner
+    };
+    sqlx::query(&format!("DELETE FROM {waiting} WHERE work_id=$1"))
+        .bind(request.work_id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(Some(ReserveOutcome::Rejected(reason)))
 }
 
 pub async fn promote(
@@ -265,22 +360,18 @@ pub async fn promote(
     let reservation = get_reservation_tx(&mut tx, &reservations, &fence.reservation_id)
         .await?
         .ok_or(FleetError::InvalidState)?;
-    record_event_in_tx(
-        &mut tx,
-        schema_name,
-        &FleetMetricEvent {
-            event_id: metric_event_id(&reservation.fence, "started"),
-            reservation_id: fence.reservation_id.clone(),
-            generation: fence.generation,
-            kind: FleetMetricKind::WorkerStarted,
-            occurred_at_ms: now,
-            model_tier: reservation.model_tier,
-            owner_id: fence.owner_id.clone(),
-            worker_id: Some(worker_id.to_owned()),
-            outcome: None,
-        },
-    )
-    .await?;
+    let event = FleetMetricEvent {
+        event_id: metric_event_id(&reservation.fence, "started"),
+        reservation_id: fence.reservation_id.clone(),
+        generation: fence.generation,
+        kind: FleetMetricKind::WorkerStarted,
+        occurred_at_ms: now,
+        model_tier: reservation.model_tier,
+        owner_id: fence.owner_id.clone(),
+        worker_id: Some(worker_id.to_owned()),
+        outcome: None,
+    };
+    record_event_in_tx(&mut tx, schema_name, &event).await?;
     tx.commit().await?;
     Ok(PromotionOutcome::Promoted(reservation))
 }
@@ -423,28 +514,24 @@ pub async fn recover_expired(
             repo_id: String::new(),
             worker_id: worker.clone(),
         };
-        record_event_in_tx(
-            &mut tx,
-            schema_name,
-            &FleetMetricEvent {
-                event_id: metric_event_id(&fence, "terminal"),
-                reservation_id: id,
-                generation,
-                kind: FleetMetricKind::LeaseExpired,
-                occurred_at_ms: now,
-                model_tier: tier,
-                owner_id: owner,
-                worker_id: worker,
-                outcome: Some(crate::fleet_metrics::FleetMetricOutcome::Expired),
-            },
-        )
-        .await?;
+        let event = FleetMetricEvent {
+            event_id: metric_event_id(&fence, "terminal"),
+            reservation_id: id,
+            generation,
+            kind: FleetMetricKind::LeaseExpired,
+            occurred_at_ms: now,
+            model_tier: tier,
+            owner_id: owner,
+            worker_id: worker,
+            outcome: Some(crate::fleet_metrics::FleetMetricOutcome::Expired),
+        };
+        record_event_in_tx(&mut tx, schema_name, &event).await?;
         let heartbeats = schema::heartbeat_table(schema_name)?;
         sqlx::query(&format!(
             "DELETE FROM {heartbeats} WHERE reservation_id=$1 AND generation=$2"
         ))
-        .bind(&fence.reservation_id)
-        .bind(fence.generation)
+        .bind(&event.reservation_id)
+        .bind(event.generation)
         .execute(&mut *tx)
         .await?;
     }
@@ -469,10 +556,27 @@ pub async fn reconcile(
     schema_name: &str,
     request: ReconcileRequest<'_>,
 ) -> Result<ReconcileResult, FleetError> {
+    validate_reconcile_request(&request)?;
+    let state = schema::state_table(schema_name)?;
+    let observations = schema::observations_table(schema_name)?;
+    let observation_runs = schema::observation_runs_table(schema_name)?;
+    let mut tx = pool.begin().await?;
+    if !prepare_observation_run(&mut tx, schema_name, &state, &observation_runs, &request).await? {
+        tx.commit().await?;
+        return reconcile_result(&request, false);
+    }
+    store_observations(&mut tx, &observations, &request).await?;
+    prune_observations(&mut tx, &observations, &observation_runs).await?;
+    sqlx::query(&format!("UPDATE {state} SET observed_at_ms=$1,observation_id=$2,observation_complete=$3 WHERE singleton_id=TRUE")).bind(request.observed_at_ms).bind(request.observation_id).bind(request.complete).execute(&mut *tx).await?;
+    tx.commit().await?;
+    reconcile_result(&request, true)
+}
+
+fn validate_reconcile_request(request: &ReconcileRequest<'_>) -> Result<(), FleetError> {
     validate_opaque(request.observation_id)?;
     if request.observed_at_ms < 0 || request.workers.len() > 400 {
         return Err(FleetError::InvalidRequest);
-    };
+    }
     let distinct_workers = request
         .workers
         .iter()
@@ -481,82 +585,113 @@ pub async fn reconcile(
     if distinct_workers.len() != request.workers.len() {
         return Err(FleetError::InvalidRequest);
     }
-    let state = schema::state_table(schema_name)?;
-    let observations = schema::observations_table(schema_name)?;
-    let observation_runs = schema::observation_runs_table(schema_name)?;
-    let mut tx = pool.begin().await?;
-    lock_fleet_state(&mut tx, schema_name).await?;
+    Ok(())
+}
+
+async fn prepare_observation_run(
+    tx: &mut Transaction<'_, Postgres>,
+    schema_name: &str,
+    state: &str,
+    observation_runs: &str,
+    request: &ReconcileRequest<'_>,
+) -> Result<bool, FleetError> {
+    lock_fleet_state(tx, schema_name).await?;
     let watermark: i64 = sqlx::query_scalar(&format!(
         "SELECT observed_at_ms FROM {state} WHERE singleton_id=TRUE"
     ))
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?;
-    let db_now = db_now(&mut tx).await?;
-    if request.observed_at_ms > db_now {
+    let now = db_now(tx).await?;
+    if request.observed_at_ms > now {
         return Err(FleetError::InvalidRequest);
     }
     if request.observed_at_ms <= watermark {
-        tx.commit().await?;
-        return Ok(ReconcileResult {
-            accepted: false,
-            workers_seen: u16::try_from(request.workers.len())
-                .map_err(|_| FleetError::InvalidRequest)?,
-            stale: true,
-        });
+        return Ok(false);
     }
     sqlx::query(&format!("INSERT INTO {observation_runs}(observation_id,observed_at_ms,complete) VALUES($1,$2,$3) ON CONFLICT(observation_id) DO NOTHING"))
-        .bind(request.observation_id).bind(request.observed_at_ms).bind(request.complete).execute(&mut *tx).await?;
+        .bind(request.observation_id).bind(request.observed_at_ms).bind(request.complete).execute(&mut **tx).await?;
     let run = sqlx::query(&format!(
         "SELECT observed_at_ms,complete FROM {observation_runs} WHERE observation_id=$1 FOR UPDATE"
     ))
     .bind(request.observation_id)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?;
     let recorded_at: i64 = run.try_get("observed_at_ms")?;
     let recorded_complete: bool = run.try_get("complete")?;
     if recorded_at != request.observed_at_ms || recorded_complete != request.complete {
         return Err(FleetError::InvalidRequest);
     }
+    Ok(true)
+}
+
+async fn store_observations(
+    tx: &mut Transaction<'_, Postgres>,
+    observations: &str,
+    request: &ReconcileRequest<'_>,
+) -> Result<(), FleetError> {
     for worker in request.workers {
-        validate_opaque(&worker.worker_id)?;
-        validate_opaque(&worker.owner_id)?;
-        validate_opaque(&worker.repo_id)?;
-        validate_text(&worker.role, 128)?;
-        if let Some(provider_run_id) = &worker.provider_run_id {
-            validate_opaque(provider_run_id)?;
-        }
-        if let Some(work_id) = &worker.work_id {
-            validate_opaque(work_id)?;
-        }
-        let recorded = sqlx::query(&format!("INSERT INTO {observations} AS existing(observation_id,observed_at_ms,complete,worker_id,provider_run_id,work_id,owner_id,repo_id,role,model_tier,resource_builds,resource_gpu_slots,resource_memory_bytes,resource_disk_bytes) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::text::numeric,$14::text::numeric) ON CONFLICT(observation_id,worker_id) DO UPDATE SET worker_id=EXCLUDED.worker_id WHERE existing.observed_at_ms=EXCLUDED.observed_at_ms AND existing.complete=EXCLUDED.complete AND existing.provider_run_id IS NOT DISTINCT FROM EXCLUDED.provider_run_id AND existing.work_id IS NOT DISTINCT FROM EXCLUDED.work_id AND existing.owner_id=EXCLUDED.owner_id AND existing.repo_id=EXCLUDED.repo_id AND existing.role=EXCLUDED.role AND existing.model_tier=EXCLUDED.model_tier AND existing.resource_builds=EXCLUDED.resource_builds AND existing.resource_gpu_slots=EXCLUDED.resource_gpu_slots AND existing.resource_memory_bytes=EXCLUDED.resource_memory_bytes AND existing.resource_disk_bytes=EXCLUDED.resource_disk_bytes"))
-            .bind(request.observation_id).bind(request.observed_at_ms).bind(request.complete).bind(&worker.worker_id).bind(&worker.provider_run_id).bind(&worker.work_id).bind(&worker.owner_id).bind(&worker.repo_id).bind(&worker.role).bind(model_tier_name(worker.model_tier)).bind(i32::from(worker.resources.builds)).bind(i32::from(worker.resources.gpu_slots)).bind(worker.resources.memory_bytes.to_string()).bind(worker.resources.disk_bytes.to_string()).execute(&mut *tx).await?;
-        if recorded.rows_affected() != 1 {
-            return Err(FleetError::InvalidRequest);
-        }
+        record_observation(tx, observations, request, worker).await?;
     }
     let stored_workers: i64 = sqlx::query_scalar(&format!(
         "SELECT COUNT(*) FROM {observations} WHERE observation_id=$1"
     ))
     .bind(request.observation_id)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?;
     if usize::try_from(stored_workers).map_err(|_| FleetError::InvalidState)?
         != request.workers.len()
     {
         return Err(FleetError::InvalidRequest);
     }
+    Ok(())
+}
+
+async fn prune_observations(
+    tx: &mut Transaction<'_, Postgres>,
+    observations: &str,
+    observation_runs: &str,
+) -> Result<(), FleetError> {
     sqlx::query(&format!("DELETE FROM {observations} WHERE observation_id IN (SELECT observation_id FROM {observation_runs} ORDER BY observed_at_ms DESC,observation_id OFFSET 400)"))
-        .execute(&mut *tx).await?;
+        .execute(&mut **tx).await?;
     sqlx::query(&format!("DELETE FROM {observation_runs} WHERE observation_id IN (SELECT observation_id FROM {observation_runs} ORDER BY observed_at_ms DESC,observation_id OFFSET 400)"))
-        .execute(&mut *tx).await?;
-    sqlx::query(&format!("UPDATE {state} SET observed_at_ms=$1,observation_id=$2,observation_complete=$3 WHERE singleton_id=TRUE")).bind(request.observed_at_ms).bind(request.observation_id).bind(request.complete).execute(&mut *tx).await?;
-    tx.commit().await?;
+        .execute(&mut **tx).await?;
+    Ok(())
+}
+
+fn reconcile_result(
+    request: &ReconcileRequest<'_>,
+    accepted: bool,
+) -> Result<ReconcileResult, FleetError> {
     Ok(ReconcileResult {
-        accepted: true,
+        accepted,
         workers_seen: u16::try_from(request.workers.len())
             .map_err(|_| FleetError::InvalidRequest)?,
-        stale: false,
+        stale: !accepted,
     })
+}
+
+async fn record_observation(
+    tx: &mut Transaction<'_, Postgres>,
+    observations: &str,
+    request: &ReconcileRequest<'_>,
+    worker: &ObservedWorker,
+) -> Result<(), FleetError> {
+    validate_opaque(&worker.worker_id)?;
+    validate_opaque(&worker.owner_id)?;
+    validate_opaque(&worker.repo_id)?;
+    validate_text(&worker.role, 128)?;
+    if let Some(provider_run_id) = &worker.provider_run_id {
+        validate_opaque(provider_run_id)?;
+    }
+    if let Some(work_id) = &worker.work_id {
+        validate_opaque(work_id)?;
+    }
+    let recorded = sqlx::query(&format!("INSERT INTO {observations} AS existing(observation_id,observed_at_ms,complete,worker_id,provider_run_id,work_id,owner_id,repo_id,role,model_tier,resource_builds,resource_gpu_slots,resource_memory_bytes,resource_disk_bytes) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::text::numeric,$14::text::numeric) ON CONFLICT(observation_id,worker_id) DO UPDATE SET worker_id=EXCLUDED.worker_id WHERE existing.observed_at_ms=EXCLUDED.observed_at_ms AND existing.complete=EXCLUDED.complete AND existing.provider_run_id IS NOT DISTINCT FROM EXCLUDED.provider_run_id AND existing.work_id IS NOT DISTINCT FROM EXCLUDED.work_id AND existing.owner_id=EXCLUDED.owner_id AND existing.repo_id=EXCLUDED.repo_id AND existing.role=EXCLUDED.role AND existing.model_tier=EXCLUDED.model_tier AND existing.resource_builds=EXCLUDED.resource_builds AND existing.resource_gpu_slots=EXCLUDED.resource_gpu_slots AND existing.resource_memory_bytes=EXCLUDED.resource_memory_bytes AND existing.resource_disk_bytes=EXCLUDED.resource_disk_bytes"))
+        .bind(request.observation_id).bind(request.observed_at_ms).bind(request.complete).bind(&worker.worker_id).bind(&worker.provider_run_id).bind(&worker.work_id).bind(&worker.owner_id).bind(&worker.repo_id).bind(&worker.role).bind(model_tier_name(worker.model_tier)).bind(i32::from(worker.resources.builds)).bind(i32::from(worker.resources.gpu_slots)).bind(worker.resources.memory_bytes.to_string()).bind(worker.resources.disk_bytes.to_string()).execute(&mut **tx).await?;
+    if recorded.rows_affected() != 1 {
+        return Err(FleetError::InvalidRequest);
+    }
+    Ok(())
 }
 
 fn validate_reserve_request(request: &ReserveRequest<'_>) -> Result<(), FleetError> {
@@ -646,28 +781,24 @@ async fn expire_one_id(
             repo_id: String::new(),
             worker_id: worker_id.clone(),
         };
-        record_event_in_tx(
-            tx,
-            schema_name,
-            &FleetMetricEvent {
-                event_id: metric_event_id(&fence, "terminal"),
-                reservation_id,
-                generation,
-                kind: FleetMetricKind::LeaseExpired,
-                occurred_at_ms: now,
-                model_tier: tier,
-                owner_id,
-                worker_id,
-                outcome: Some(crate::fleet_metrics::FleetMetricOutcome::Expired),
-            },
-        )
-        .await?;
+        let event = FleetMetricEvent {
+            event_id: metric_event_id(&fence, "terminal"),
+            reservation_id,
+            generation,
+            kind: FleetMetricKind::LeaseExpired,
+            occurred_at_ms: now,
+            model_tier: tier,
+            owner_id,
+            worker_id,
+            outcome: Some(crate::fleet_metrics::FleetMetricOutcome::Expired),
+        };
+        record_event_in_tx(tx, schema_name, &event).await?;
         let heartbeats = schema::heartbeat_table(schema_name)?;
         sqlx::query(&format!(
             "DELETE FROM {heartbeats} WHERE reservation_id=$1 AND generation=$2"
         ))
-        .bind(&fence.reservation_id)
-        .bind(fence.generation)
+        .bind(&event.reservation_id)
+        .bind(event.generation)
         .execute(&mut **tx)
         .await?;
     }
@@ -697,28 +828,24 @@ async fn expire_matching_stale(
             repo_id: String::new(),
             worker_id: worker_id.clone(),
         };
-        record_event_in_tx(
-            tx,
-            schema_name,
-            &FleetMetricEvent {
-                event_id: metric_event_id(&fence, "terminal"),
-                reservation_id,
-                generation,
-                kind: FleetMetricKind::LeaseExpired,
-                occurred_at_ms: now,
-                model_tier: tier,
-                owner_id,
-                worker_id,
-                outcome: Some(crate::fleet_metrics::FleetMetricOutcome::Expired),
-            },
-        )
-        .await?;
+        let event = FleetMetricEvent {
+            event_id: metric_event_id(&fence, "terminal"),
+            reservation_id,
+            generation,
+            kind: FleetMetricKind::LeaseExpired,
+            occurred_at_ms: now,
+            model_tier: tier,
+            owner_id,
+            worker_id,
+            outcome: Some(crate::fleet_metrics::FleetMetricOutcome::Expired),
+        };
+        record_event_in_tx(tx, schema_name, &event).await?;
         let heartbeats = schema::heartbeat_table(schema_name)?;
         sqlx::query(&format!(
             "DELETE FROM {heartbeats} WHERE reservation_id=$1 AND generation=$2"
         ))
-        .bind(&fence.reservation_id)
-        .bind(fence.generation)
+        .bind(&event.reservation_id)
+        .bind(event.generation)
         .execute(&mut **tx)
         .await?;
     }

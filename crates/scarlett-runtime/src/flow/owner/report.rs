@@ -11,10 +11,23 @@ use uuid::Uuid;
 mod questions;
 
 use super::{ENGINE_VERSION, wire};
-use crate::flow::{steps::results, store::{codec, rejections}};
+use crate::flow::{
+    steps::results,
+    store::{codec, rejections},
+};
 
 fn invalid() -> sqlx::Error {
     sqlx::Error::Protocol("invalid workflow history".into())
+}
+
+fn set_field(report: &mut Value, key: &str, value: Value) {
+    if report.is_null() {
+        *report = Value::Object(Default::default());
+    }
+    assert!(report.is_object());
+    if let Some(object) = report.as_object_mut() {
+        object.insert(String::from(key), value);
+    }
 }
 
 pub async fn inspect(pool: &PgPool, project: &str, run: Uuid) -> Result<Value, sqlx::Error> {
@@ -55,7 +68,7 @@ pub async fn inspect_execution(
     )?;
     if version != ENGINE_VERSION {
         tx.commit().await?;
-        report["history_error"] = json!("unsupported_version");
+        set_field(&mut report, "history_error", json!("unsupported_version"));
         return Ok(report);
     }
     let frames = fetch_frames(&mut tx, project, run, execution, bytes).await?;
@@ -74,7 +87,11 @@ pub async fn inspect_execution(
         .into_iter()
         .map(|(key, reason)| {
             let shown = json!(key);
-            let shown = if results::safe(&shown) { shown } else { json!("[redacted]") };
+            let shown = if results::safe(&shown) {
+                shown
+            } else {
+                json!("[redacted]")
+            };
             json!({"key": shown, "reason": reason})
         })
         .collect();
@@ -240,10 +257,10 @@ fn attach_result(
     }
     if let Some(bytes) = row.try_get::<Option<&[u8]>, _>("result")? {
         if let Some(value) = decode_result(bytes) {
-            report["result"] = value;
+            set_field(report, "result", value);
             return Ok(());
         }
-        report["result_error"] = json!("invalid_result");
+        set_field(report, "result_error", json!("invalid_result"));
     }
     Ok(())
 }
@@ -252,11 +269,17 @@ fn decode_result(bytes: &[u8]) -> Option<Value> {
     if bytes.is_empty() || bytes.len() > limits::MAX_LOG_BYTES {
         return None;
     }
-    let text = codec::unpack(bytes).ok()?;
+    let text = match codec::unpack(bytes) {
+        Ok(text) => text,
+        Err(_) => return None,
+    };
     if text.is_empty() || text.len() > limits::MAX_LOG_BYTES {
         return None;
     }
-    let value = serde_json::from_str::<Value>(&text).ok()?;
+    let value = match serde_json::from_str::<Value>(&text) {
+        Ok(value) => value,
+        Err(_) => return None,
+    };
     results::safe(&value).then_some(value)
 }
 
@@ -272,7 +295,7 @@ fn merge_projection(
             Ok(report)
         }
         Err(sqlx::Error::Protocol(_)) => {
-            report["history_error"] = json!("invalid_history");
+            set_field(&mut report, "history_error", json!("invalid_history"));
             Ok(report)
         }
         Err(error) => Err(error),
@@ -302,6 +325,34 @@ fn projection(
     {
         return Err(invalid());
     }
+    let (log, timeline, total) = decode_frames(frames, length)?;
+    let total_i64 = i64::try_from(total).map_err(|_| invalid())?;
+    if log.len() != length || total_i64 != expected_bytes {
+        return Err(invalid());
+    }
+    let state = replay(graph, &log).map_err(|_| invalid())?;
+    if state.unverified().next().is_some() {
+        return Err(invalid());
+    }
+    let commands = owed(&state);
+    let questions = questions::project(state.live().graph(), &commands, pending);
+    let (active, never_ran) = activity(&state, &log, commands)?;
+    let outcomes = outcome_values(&state)?;
+    let mut report = json!({"errors": state.errors()});
+    assert!(report.is_object());
+    assert!(report["errors"].is_array());
+    set_field(&mut report, "questions", Value::Array(questions));
+    set_field(&mut report, "active", Value::Array(active));
+    set_field(&mut report, "never_ran", Value::Array(never_ran));
+    set_field(&mut report, "timeline", Value::Array(timeline));
+    set_field(&mut report, "outcomes", Value::Array(outcomes));
+    Ok(report)
+}
+
+fn decode_frames(
+    frames: Vec<PgRow>,
+    length: usize,
+) -> Result<(Vec<Record>, Vec<Value>, usize), sqlx::Error> {
     let mut log = Vec::with_capacity(length);
     let mut timeline = Vec::with_capacity(frames.len());
     let mut total = 0_usize;
@@ -340,48 +391,33 @@ fn projection(
         }
         timeline.push(json!({"first_seq": first, "count": count, "at": at, "cost_microusd": cost, "events": events}));
     }
-    let total_i64 = i64::try_from(total).map_err(|_| invalid())?;
-    if log.len() != length || total_i64 != expected_bytes {
-        return Err(invalid());
-    }
-    let state = replay(graph, &log).map_err(|_| invalid())?;
-    if state.unverified().next().is_some() {
-        return Err(invalid());
-    }
-    let commands = owed(&state);
-    let questions = questions::project(state.live().graph(), &commands, pending);
-    let (active, never_ran) = activity(&state, &log, commands)?;
+    Ok((log, timeline, total))
+}
+
+fn outcome_values(state: &State) -> Result<Vec<Value>, sqlx::Error> {
     let mut outcomes = Vec::new();
     for (node, generation, attempts, outcome) in state.completions() {
         let name = node_name(state.live().graph(), node)?;
         let mut value = json!({"node": name, "generation": generation, "attempts": attempts, "status": status_value(outcome.status)?});
         if results::safe(&outcome.output) {
-            value["output"] = (*outcome.output).clone();
+            set_field(&mut value, "output", (*outcome.output).clone());
         }
         if let Some(class) = &outcome.class {
             let class_value = Value::String(class.clone());
             if results::safe(&class_value) {
-                value["class"] = class_value;
+                set_field(&mut value, "class", class_value);
             }
         }
         outcomes.push(value);
     }
-    let mut report = json!({"errors": state.errors()});
-    assert!(report.is_object());
-    assert!(report["errors"].is_array());
-    report["questions"] = Value::Array(questions);
-    report["active"] = Value::Array(active);
-    report["never_ran"] = Value::Array(never_ran);
-    report["timeline"] = Value::Array(timeline);
-    report["outcomes"] = Value::Array(outcomes);
-    Ok(report)
+    Ok(outcomes)
 }
 
-fn node_name(graph: &Graph, node: NodeId) -> Result<String, sqlx::Error> {
+fn node_name(graph: &Graph, node: NodeId) -> Result<&str, sqlx::Error> {
     assert!(graph.nodes.len() <= limits::MAX_GRAPH_NODES);
     let index = node.as_usize();
     match graph.nodes.get(index) {
-        Some(node) => Ok(node.name.clone()),
+        Some(node) => Ok(node.name.as_str()),
         None => Err(invalid()),
     }
 }
@@ -450,7 +486,7 @@ fn route_group(graph: &Graph, group: Proposal) -> Result<Value, sqlx::Error> {
     }
     assert!(candidates.len() <= limits::MAX_GRAPH_EDGES);
     assert!(candidates.len() == candidate_count);
-    value["candidates"] = Value::Array(candidates);
+    set_field(&mut value, "candidates", Value::Array(candidates));
     Ok(value)
 }
 
@@ -459,12 +495,20 @@ fn activity(
     log: &[Record],
     commands: Vec<Command>,
 ) -> Result<(Vec<Value>, Vec<Value>), sqlx::Error> {
-    let live = state.live();
-    let graph = live.graph();
+    let graph = state.live().graph();
     assert!(graph.nodes.len() <= limits::MAX_GRAPH_NODES);
     assert!(graph.edges.len() <= limits::MAX_GRAPH_EDGES);
+    let (active, busy) = active_values(state, graph, commands)?;
+    let never_ran = never_ran_values(state, graph, log, &busy)?;
+    Ok((active, never_ran))
+}
+
+fn active_values(
+    state: &State,
+    graph: &Graph,
+    commands: Vec<Command>,
+) -> Result<(Vec<Value>, Vec<bool>), sqlx::Error> {
     let node_count = graph.nodes.len();
-    let edge_count = graph.edges.len();
     let mut active = Vec::new();
     let mut busy = vec![false; node_count];
     for command in commands.into_iter().chain(state.pending_starts()) {
@@ -505,8 +549,8 @@ fn activity(
             }
             assert!(group_values.len() <= limits::MAX_GRAPH_EDGES);
             assert!(group_values.len() == group_count);
-            value["restart_allowed"] = json!(restart_allowed);
-            value["groups"] = Value::Array(group_values);
+            set_field(&mut value, "restart_allowed", json!(restart_allowed));
+            set_field(&mut value, "groups", Value::Array(group_values));
         }
         match busy.get_mut(node.as_usize()) {
             Some(slot) => {
@@ -516,6 +560,18 @@ fn activity(
         }
         active.push(value);
     }
+    Ok((active, busy))
+}
+
+fn never_ran_values(
+    state: &State,
+    graph: &Graph,
+    log: &[Record],
+    busy: &[bool],
+) -> Result<Vec<Value>, sqlx::Error> {
+    let live = state.live();
+    let node_count = graph.nodes.len();
+    let edge_count = graph.edges.len();
     let mut arrivals = vec![None; edge_count];
     let mut latest = vec![0; node_count];
     for record in log {
@@ -551,7 +607,7 @@ fn activity(
         if !edge.restart && !edge.back && live.edge_active(edge.id) && arrival != Some(latest_gen) {
             let from_name = node_name(graph, edge.from)?;
             if let Some(slot) = missing.get_mut(to) {
-                slot.push(from_name);
+                slot.push(from_name.to_owned());
             }
         }
     }
@@ -574,5 +630,5 @@ fn activity(
             never_ran.push(json!({"node": name, "waiting_on": Value::Array(waiting.into_iter().map(Value::String).collect())}));
         }
     }
-    Ok((active, never_ran))
+    Ok(never_ran)
 }
