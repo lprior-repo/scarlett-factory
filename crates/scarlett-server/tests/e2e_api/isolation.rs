@@ -92,6 +92,12 @@ fn families() -> Vec<Family> {
     ]
 }
 
+async fn member(stack: &Stack, name: &str) -> anyhow::Result<Caller> {
+    let project = stack.project(name).await?;
+    let token = stack.token(&[project]).await?;
+    Ok(Caller::token(&token, project))
+}
+
 fn masked(call: &Call, id: &str) -> (u16, String) {
     (call.status, call.text.replace(id, "<id>"))
 }
@@ -110,8 +116,8 @@ async fn call(
 #[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn another_project_sees_a_foreign_id_exactly_as_a_missing_one() -> anyhow::Result<()> {
     let stack = Stack::start().await?;
-    let a = Caller::project(stack.project("iso-a").await?);
-    let b = Caller::project(stack.project("iso-b").await?);
+    let a = member(&stack, "iso-a").await?;
+    let b = member(&stack, "iso-b").await?;
     let mut failures = Vec::new();
     for family in families() {
         let created = call(&stack, &a, "POST", family.create, Some(&family.body)).await?;
@@ -203,8 +209,8 @@ async fn register_provider(stack: &Stack, caller: &Caller) -> anyhow::Result<()>
 async fn workflow_runs_of_one_project_are_invisible_and_untouchable_from_another()
 -> anyhow::Result<()> {
     let stack = Stack::start().await?;
-    let a = Caller::project(stack.project("run-a").await?);
-    let b = Caller::project(stack.project("run-b").await?);
+    let a = member(&stack, "run-a").await?;
+    let b = member(&stack, "run-b").await?;
     let workflow = families().remove(1).body;
     let saved = stack.post(&a, "/api/stored/workflows", &workflow).await?;
     anyhow::ensure!(saved.status == 200, "{}", saved.text);
@@ -267,8 +273,8 @@ async fn workflow_runs_of_one_project_are_invisible_and_untouchable_from_another
 #[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn traces_threads_and_suspended_runs_do_not_cross_projects() -> anyhow::Result<()> {
     let stack = Stack::start().await?;
-    let a = Caller::project(stack.project("trace-a").await?);
-    let b = Caller::project(stack.project("trace-b").await?);
+    let a = member(&stack, "trace-a").await?;
+    let b = member(&stack, "trace-b").await?;
     register_provider(&stack, &a).await?;
     let agent = families().remove(0).body;
     let saved = stack.post(&a, "/api/stored/agents", &agent).await?;
@@ -573,8 +579,8 @@ async fn agent_controller_sessions_and_threads_belong_to_their_project() -> anyh
 #[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn a_schedule_cannot_target_another_projects_agent_or_workflow() -> anyhow::Result<()> {
     let stack = Stack::start().await?;
-    let a = Caller::project(stack.project("sched-a").await?);
-    let b = Caller::project(stack.project("sched-b").await?);
+    let a = member(&stack, "sched-a").await?;
+    let b = member(&stack, "sched-b").await?;
     register_provider(&stack, &a).await?;
     let agent = families().remove(0).body;
     anyhow::ensure!(stack.post(&a, "/api/stored/agents", &agent).await?.status == 200);

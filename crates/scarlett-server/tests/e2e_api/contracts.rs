@@ -265,7 +265,8 @@ fn stat(call: &Call, want: u16, what: &str, failures: &mut Vec<String>) -> bool 
 async fn create_read_update_delete_keeps_what_was_sent_and_matches_the_upstream_shape()
 -> anyhow::Result<()> {
     let stack = Stack::start().await?;
-    let owner = Caller::project(stack.project("contracts").await?);
+    let project = stack.project("contracts").await?;
+    let owner = Caller::token(&stack.token(&[project]).await?, project);
     let mut failures = Vec::new();
     for resource in resources() {
         let name = resource.name;
