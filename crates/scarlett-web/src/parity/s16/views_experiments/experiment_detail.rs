@@ -169,6 +169,7 @@ fn ResultEditor(
     let mut comment = use_signal(|| result.comment.clone().unwrap_or_default());
     let mut pending = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
+    let baseline = result.clone();
     let result_id = result.id.clone();
     let editor_project_id = project_id.clone();
     let result_label = result.id.clone();
@@ -184,7 +185,7 @@ fn ResultEditor(
                 let status = status.read().trim().to_owned();
                 let tags = tags.read().split(',').map(str::trim).filter(|tag| !tag.is_empty()).map(str::to_owned).collect::<Vec<_>>();
                 let comment = comment.read().trim().to_owned();
-                let body = result_patch(&result, &status, &tags, &comment);
+                let body = result_patch(&baseline, &status, &tags, &comment);
                 if body.as_object().is_some_and(Map::is_empty) {
                     on_changed.call(());
                     return;
