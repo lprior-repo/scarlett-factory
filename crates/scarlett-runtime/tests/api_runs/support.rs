@@ -10,6 +10,8 @@ pub const SOURCE: &str = "finish: done\nnodes:\n  done:\n    step: noop\n    con
 pub const MIGRATION: &str = include_str!("../../../../migrations/0100-api-runs.sql");
 const BLOBS: &str = include_str!("../../../../migrations/0130-api-blobs.sql");
 const CHANGES: &str = include_str!("../../../../migrations/0255-api-run-changes.sql");
+const LINEAGE: &str = include_str!("../../../../migrations/0485-fb09-run-lineage.sql");
+const COVERAGE: &str = include_str!("../../../../migrations/0486-fb07-capture-coverage.sql");
 
 pub async fn pool() -> Result<PgPool, Box<dyn std::error::Error>> {
     let url = std::env::var("SCARLETT_PG_TEST_URL")
@@ -28,7 +30,7 @@ pub async fn pool() -> Result<PgPool, Box<dyn std::error::Error>> {
         .connect_with(base.database(&database))
         .await?;
     scarlett_runtime::flow::owner::install(&pool).await?;
-    for migration in [MIGRATION, BLOBS, CHANGES] {
+    for migration in [MIGRATION, BLOBS, CHANGES, LINEAGE, COVERAGE] {
         sqlx::raw_sql(migration).execute(&pool).await?;
     }
     Ok(pool)

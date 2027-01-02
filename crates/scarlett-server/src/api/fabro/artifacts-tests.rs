@@ -990,6 +990,41 @@ async fn a_patch_cut_at_the_capture_budget_marks_the_last_file() {
 }
 
 #[tokio::test]
+async fn stored_final_patch_reports_ignored_content_without_a_cut() {
+    let fixture = Fixture::new();
+    *fixture.ports.base.lock().unwrap() = Some(BaseCommit::Captured("a".repeat(40)));
+    let patch = b"diff --git a/first.txt b/first.txt\nindex 1111111..2222222 100644\n--- a/first.txt\n+++ b/first.txt\n@@ -1 +1 @@\n-first\n+changed\n".to_vec();
+    let hash = fixture
+        .store
+        .write_blob(&caller(), run(), &patch)
+        .await
+        .unwrap();
+    *fixture.ports.final_diff.lock().unwrap() = Some(FinalDiffResult::Captured(FinalDiff {
+        patch: StoredPatch::Blob(hash),
+        final_sha: Some("b".repeat(40)),
+        concluded_at: jiff::Timestamp::now(),
+        truncated: false,
+        patch_cut: Some(false),
+        content_unavailable: Some(false),
+        ignored_content_present: Some(true),
+    }));
+    let response = fixture
+        .request(
+            Method::GET,
+            &format!("/runs/{RUN}/files"),
+            Some("user"),
+            Body::empty(),
+        )
+        .await;
+    let (status, body) = body_json(response).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["meta"]["truncated"], false);
+    assert_eq!(body["meta"]["ignored_content_present"], true);
+    assert!(body["data"][0].get("truncated").is_none());
+    assert_eq!(body["data"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn unavailable_base_and_final_changes_are_typed_conflicts() {
     let fixture = Fixture::new();
     *fixture.ports.base.lock().unwrap() = Some(BaseCommit::Unavailable);

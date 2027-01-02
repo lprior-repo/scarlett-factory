@@ -4,6 +4,8 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 const BLOBS: &str = include_str!("../../../../migrations/0130-api-blobs.sql");
 const RUNS: &str = include_str!("../../../../migrations/0100-api-runs.sql");
 const CHANGES: &str = include_str!("../../../../migrations/0255-api-run-changes.sql");
+const LINEAGE: &str = include_str!("../../../../migrations/0485-fb09-run-lineage.sql");
+const COVERAGE: &str = include_str!("../../../../migrations/0486-fb07-capture-coverage.sql");
 const ORG: &str = "org";
 const PROJECT: &str = "project";
 const OTHER_PROJECT: &str = "other-project";
@@ -56,7 +58,7 @@ impl Fixture {
         crate::flow::store::schema::install(&pool)
             .await
             .expect("install flow schema");
-        for migration in [RUNS, BLOBS, CHANGES] {
+        for migration in [RUNS, BLOBS, CHANGES, LINEAGE, COVERAGE] {
             sqlx::raw_sql(migration)
                 .execute(&pool)
                 .await

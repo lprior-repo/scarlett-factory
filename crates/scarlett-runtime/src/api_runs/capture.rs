@@ -36,9 +36,7 @@ fn detail(error: &CaptureError) -> String {
     }
 }
 
-fn concluded(
-    value: DateTime<Utc>,
-) -> Result<jiff::Timestamp, Error> {
+fn concluded(value: DateTime<Utc>) -> Result<jiff::Timestamp, Error> {
     jiff::Timestamp::from_millisecond(value.timestamp_millis())
         .map_err(|error| Error::Protocol(error.to_string()))
 }
@@ -89,10 +87,14 @@ pub async fn capture_final(pool: &PgPool, run_id: Uuid, workspace: &Path) -> Res
     .bind(run_id)
     .fetch_one(&mut *transaction)
     .await?;
-    let Some(change) =
-        run_changes::get_within(&mut transaction, &org, &project, run_id).await?
+    let Some(change) = run_changes::get_within(&mut transaction, &org, &project, run_id).await?
     else {
-        unavailable_final(&mut transaction, run_id, "Run change state was not initialized.").await?;
+        unavailable_final(
+            &mut transaction,
+            run_id,
+            "Run change state was not initialized.",
+        )
+        .await?;
         transaction.commit().await?;
         return Ok(true);
     };
@@ -116,7 +118,12 @@ pub async fn capture_final(pool: &PgPool, run_id: Uuid, workspace: &Path) -> Res
             return Ok(true);
         }
         ChangeState::Unavailable => {
-            unavailable_final(&mut transaction, run_id, "Run base commit is not available.").await?;
+            unavailable_final(
+                &mut transaction,
+                run_id,
+                "Run base commit is not available.",
+            )
+            .await?;
             transaction.commit().await?;
             return Ok(true);
         }
@@ -151,21 +158,32 @@ pub async fn capture_final(pool: &PgPool, run_id: Uuid, workspace: &Path) -> Res
                 ignored_content_present,
             };
             run_changes::record_final_within(&mut transaction, run_id, &capture).await?;
-            run_lineage::record_final(
-                &mut transaction,
-                org,
-                project,
-                run_id,
-                &FinalLineage {
-                    final_sha: sha,
-                    final_diff_hash: diff.as_str().to_owned(),
-                    final_state: ChangeState::Captured.as_str().to_owned(),
-                    final_truncated: truncated,
-                    concluded_at: concluded(concluded_at)?,
-                },
+            let has_base_lineage = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM public.scarlett_api_run_lineage
+                 WHERE org_id = $1 AND project_id = $2 AND run_id = $3)",
             )
-            .await
-            .map_err(lineage_error)?;
+            .bind(org)
+            .bind(project)
+            .bind(run_id)
+            .fetch_one(&mut *transaction)
+            .await?;
+            if has_base_lineage {
+                run_lineage::record_final(
+                    &mut transaction,
+                    org,
+                    project,
+                    run_id,
+                    &FinalLineage {
+                        final_sha: sha,
+                        final_diff_hash: diff.as_str().to_owned(),
+                        final_state: ChangeState::Captured.as_str().to_owned(),
+                        final_truncated: truncated,
+                        concluded_at: concluded(concluded_at)?,
+                    },
+                )
+                .await
+                .map_err(lineage_error)?;
+            }
         }
     }
     transaction.commit().await?;
