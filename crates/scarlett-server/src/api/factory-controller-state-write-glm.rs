@@ -10,7 +10,11 @@ use super::{
 };
 use crate::units::{
     factory_session_model_policy as model_context,
-    factory_session_reads::guarded_session_resource_with_live, hono_decode_component,
+    factory_session_reads::{
+        ProjectScope, guarded_session_resource_for_request, own_thread_for_request,
+        thread_row_for_request,
+    },
+    hono_decode_component,
 };
 
 const LOCAL: &str = "local";
@@ -27,9 +31,18 @@ const SUPPORTED_STATE_KEYS: &[&str] = &[
     "cavemanObservations",
     "observeAttachments",
 ];
-const WRITE_STATE_SQL: &str = r#"WITH stored AS MATERIALIZED (
+const WRITE_STATE_SCOPED_SQL: &str = r#"WITH stored AS MATERIALIZED (
     SELECT CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END AS previous
-    FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2 FOR UPDATE
+    FROM scarlett_threads
+    WHERE id = $1 AND "resourceId" = $2
+      AND ($4::text IS NULL OR (org_id = $4 AND project_id = $5) OR (org_id IS NULL AND EXISTS (
+        SELECT 1 FROM source_control_sessions s
+        LEFT JOIN factory_project_repositories pr ON pr.id = s.project_repository_id::uuid
+        LEFT JOIN factory_project_source_control_connections c
+            ON c.id = pr.connection_id::uuid
+        WHERE s.session_id = scarlett_threads.id AND s.org_id = $4
+            AND COALESCE(s.factory_project_id, c.factory_project_id)::uuid = $5)))
+    FOR UPDATE
 ), stamp AS (
     SELECT date_trunc('milliseconds', clock_timestamp()) AS at
 ), updated AS (
@@ -51,6 +64,7 @@ pub(super) async fn handle(
     session_id: &str,
     body: Option<&Value>,
     headers: &HeaderMap,
+    scope: Option<&ProjectScope>,
 ) -> Response {
     let integrations = storage.integrations;
     let controller = hono_decode_component(controller_id);
@@ -90,7 +104,7 @@ pub(super) async fn handle(
     let live_resource = match registry.resource_for(&session).await {
         Some(resource) => resource,
         None => {
-            return match thread_id(&storage.pool, &session).await {
+            return match thread_row_for_request(&storage.pool, &session, scope).await {
                 Ok(Some(_)) => native_json(
                     StatusCode::NOT_FOUND,
                     json!({"error":"Session not found"}),
@@ -106,11 +120,12 @@ pub(super) async fn handle(
         }
     };
     let live_thread = registry.thread_for(&session).await;
-    let resource = match guarded_session_resource_with_live(
+    let resource = match guarded_session_resource_for_request(
         &storage.pool,
         &session,
         integrations,
         Some(&live_resource),
+        scope,
     )
     .await
     {
@@ -124,19 +139,17 @@ pub(super) async fn handle(
         }
         Err(error) => return failed(error, headers),
     };
-    let thread = match live_thread {
-        Some(thread) => thread,
-        None => match thread_id(&storage.pool, &session).await {
-            Ok(Some(thread)) => thread,
-            Ok(None) => {
-                return native_json(
-                    StatusCode::NOT_FOUND,
-                    session_not_started(&session),
-                    headers,
-                );
-            }
-            Err(error) => return failed(error, headers),
-        },
+    let bound = live_thread.as_deref().unwrap_or(&session);
+    let thread = match own_thread_for_request(&storage.pool, bound, &resource, scope).await {
+        Ok(Some(thread)) => thread,
+        Ok(None) => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                session_not_started(&session),
+                headers,
+            );
+        }
+        Err(error) => return failed(error, headers),
     };
     match model_context::check_authority(
         &storage.pool,
@@ -161,7 +174,7 @@ pub(super) async fn handle(
         Err(error) => return failed(error, headers),
     }
     let persisted = persisted_state(updates);
-    match persist_state(&storage.pool, &thread, &resource, &persisted).await {
+    match persist_state(&storage.pool, &thread, &resource, &persisted, scope).await {
         Ok(Some(previous)) => {
             publish_state(registry, storage, &session, &previous, &persisted).await;
             native_json(StatusCode::OK, json!({"ok":true}), headers)
@@ -196,11 +209,14 @@ async fn persist_state(
     thread: &str,
     resource: &str,
     updates: &Map<String, Value>,
+    scope: Option<&ProjectScope>,
 ) -> Result<Option<Value>, sqlx::Error> {
-    let previous = sqlx::query_scalar::<_, Value>(WRITE_STATE_SQL)
+    let previous = sqlx::query_scalar::<_, Value>(WRITE_STATE_SCOPED_SQL)
         .bind(thread)
         .bind(resource)
         .bind(Value::Object(updates.clone()))
+        .bind(scope.map(ProjectScope::org_id))
+        .bind(scope.map(ProjectScope::project_id))
         .fetch_optional(pool)
         .await?;
     Ok(previous)
@@ -237,13 +253,6 @@ async fn publish_state(
         Ok(None) => {}
         Err(error) => tracing::debug!(%error, "controller state stream event not delivered"),
     }
-}
-
-async fn thread_id(pool: &PgPool, session: &str) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar::<_, String>("SELECT id FROM scarlett_threads WHERE id = $1")
-        .bind(session)
-        .fetch_optional(pool)
-        .await
 }
 
 fn invalid_body(field: &str, expected: &str, received: &str, headers: &HeaderMap) -> Response {

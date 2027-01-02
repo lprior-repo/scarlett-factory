@@ -517,7 +517,15 @@ pub(super) async fn handle(
             "threads",
         ] = segments.as_slice()
     {
-        return threads::handle(storage, &registry, controller_id, session_id, request).await;
+        return threads::handle(
+            storage,
+            &registry,
+            controller_id,
+            session_id,
+            request,
+            scope.as_ref(),
+        )
+        .await;
     }
     if matches!(*request.method(), Method::GET | Method::HEAD)
         && let [
@@ -539,6 +547,7 @@ pub(super) async fn handle(
             session_id,
             thread_id,
             request,
+            scope.as_ref(),
         )
         .await;
     }
@@ -573,6 +582,7 @@ pub(super) async fn handle(
             query.as_deref(),
             body,
             &parts.headers,
+            scope.as_ref(),
         )
         .await;
     }
@@ -604,6 +614,7 @@ pub(super) async fn handle(
             session,
             category,
             request.headers(),
+            scope.as_ref(),
         )
         .await;
     }
@@ -745,12 +756,20 @@ pub(super) async fn handle(
                 controller,
                 session,
                 request,
+                scope.as_ref(),
             )
             .await;
         }
         if *leaf == "permissions" {
-            return permissions_read::handle(storage, &registry, controller, session, request)
-                .await;
+            return permissions_read::handle(
+                storage,
+                &registry,
+                controller,
+                session,
+                request,
+                scope.as_ref(),
+            )
+            .await;
         }
         if *leaf == "active" {
             return active_run::handle(request).await;
@@ -767,6 +786,7 @@ pub(super) async fn handle(
                 controller,
                 session,
                 request,
+                scope.as_ref(),
             )
             .await;
         }
@@ -781,7 +801,15 @@ pub(super) async fn handle(
             session,
         ] = segments.as_slice()
     {
-        return om_read::handle_overview(&storage, &registry, controller, session, request).await;
+        return om_read::handle_overview(
+            &storage,
+            &registry,
+            controller,
+            session,
+            request,
+            scope.as_ref(),
+        )
+        .await;
     }
     if request.method() == Method::POST
         && let [
@@ -868,6 +896,7 @@ pub(super) async fn handle(
             session,
             Some(&raw_body),
             &parts.headers,
+            scope.as_ref(),
         )
         .await;
     }
@@ -890,6 +919,7 @@ pub(super) async fn handle(
             session,
             thread,
             &parts.headers,
+            scope.as_ref(),
             (
                 &live_runs,
                 parts
@@ -1020,6 +1050,7 @@ pub(super) async fn handle(
                 .as_deref()
                 .and_then(|bytes| resource_write::multipart_resource_target(&parts.headers, bytes)),
             &parts.headers,
+            scope.as_ref(),
         )
         .await;
     }
@@ -1083,6 +1114,7 @@ pub(super) async fn handle(
             session,
             parsed_body.as_ref(),
             &parts.headers,
+            scope.as_ref(),
         )
         .await;
     }
@@ -1210,6 +1242,7 @@ pub(super) async fn handle(
                 session,
                 parsed_body.as_ref(),
                 &parts.headers,
+                scope.as_ref(),
             )
             .await
         } else {
@@ -1234,6 +1267,7 @@ pub(super) async fn handle(
             session,
             parsed_body.as_ref(),
             &parts.headers,
+            scope.as_ref(),
         )
         .await;
     }
