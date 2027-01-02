@@ -51,7 +51,7 @@ mod versions;
 
 const BODY_LIMIT: usize = 4_718_592;
 const SCOPE_MIGRATION: &str = include_str!("../../../../migrations/0340-stored-resource-scope.sql");
-const CONFIG: [&str; 21] = [
+const CONFIG: [&str; 23] = [
     "name",
     "description",
     "instructions",
@@ -73,8 +73,10 @@ const CONFIG: [&str; 21] = [
     "browser",
     "durable",
     "requestContextSchema",
+    "knowledge",
+    "scopes",
 ];
-const VERSION_CONFIG: [&str; 22] = [
+const VERSION_CONFIG: [&str; 24] = [
     "name",
     "description",
     "instructions",
@@ -97,15 +99,22 @@ const VERSION_CONFIG: [&str; 22] = [
     "browser",
     "durable",
     "skillsFormat",
+    "knowledge",
+    "scopes",
 ];
 const CREATE_FAVORITES: &str = "CREATE TABLE IF NOT EXISTS scarlett_favorites (\"userId\" TEXT NOT NULL,\"entityType\" TEXT NOT NULL,\"entityId\" TEXT NOT NULL,\"createdAt\" TIMESTAMP WITHOUT TIME ZONE NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT now(),PRIMARY KEY (\"userId\",\"entityType\",\"entityId\"))";
 const CREATE_AGENTS: &str = "CREATE TABLE IF NOT EXISTS scarlett_agents (id TEXT PRIMARY KEY NOT NULL,status TEXT NOT NULL,\"activeVersionId\" TEXT,\"authorId\" TEXT,visibility TEXT,metadata JSONB,\"favoriteCount\" INTEGER DEFAULT 0,\"createdAt\" TIMESTAMP NOT NULL,\"updatedAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(),\"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW())";
-const CREATE_AGENT_VERSIONS: &str = "CREATE TABLE IF NOT EXISTS scarlett_agent_versions (id TEXT PRIMARY KEY NOT NULL,\"agentId\" TEXT NOT NULL,\"versionNumber\" INTEGER NOT NULL,name TEXT NOT NULL,description TEXT,instructions TEXT NOT NULL,model JSONB NOT NULL,\"modelList\" JSONB,tools JSONB,\"defaultOptions\" JSONB,workflows JSONB,agents JSONB,\"integrationTools\" JSONB,\"toolProviders\" JSONB,\"inputProcessors\" JSONB,\"outputProcessors\" JSONB,memory JSONB,scorers JSONB,\"mcpClients\" JSONB,\"requestContextSchema\" JSONB,workspace JSONB,skills JSONB,\"skillsFormat\" TEXT,durable JSONB,browser JSONB,\"changedFields\" JSONB,\"changeMessage\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW())";
+const CREATE_AGENT_VERSIONS: &str = "CREATE TABLE IF NOT EXISTS scarlett_agent_versions (id TEXT PRIMARY KEY NOT NULL,\"agentId\" TEXT NOT NULL,\"versionNumber\" INTEGER NOT NULL,name TEXT NOT NULL,description TEXT,instructions TEXT NOT NULL,model JSONB NOT NULL,\"modelList\" JSONB,tools JSONB,\"defaultOptions\" JSONB,workflows JSONB,agents JSONB,\"integrationTools\" JSONB,\"toolProviders\" JSONB,\"inputProcessors\" JSONB,\"outputProcessors\" JSONB,memory JSONB,scorers JSONB,\"mcpClients\" JSONB,\"requestContextSchema\" JSONB,workspace JSONB,skills JSONB,\"skillsFormat\" TEXT,durable JSONB,browser JSONB,knowledge JSONB,scopes JSONB,\"changedFields\" JSONB,\"changeMessage\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW())";
+const KNOWLEDGE_CONFIG_MIGRATION: &str =
+    include_str!("../../../../migrations/0468-agent-knowledge-config.sql");
 
 pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::query(CREATE_AGENTS).execute(pool).await?;
     sqlx::query(CREATE_AGENT_VERSIONS).execute(pool).await?;
     sqlx::query(CREATE_FAVORITES).execute(pool).await?;
+    sqlx::raw_sql(KNOWLEDGE_CONFIG_MIGRATION)
+        .execute(pool)
+        .await?;
     sqlx::query("CREATE INDEX IF NOT EXISTS idx_favorites_entity ON scarlett_favorites (\"entityType\", \"entityId\")").execute(pool).await?;
     scope_schema(pool).await
 }
@@ -434,7 +443,7 @@ pub(super) fn mark_editor_capabilities(agent: &mut Value) {
     }
 }
 
-const SNAPSHOT_CONFIG_FIELDS: [&str; 21] = [
+const SNAPSHOT_CONFIG_FIELDS: [&str; 23] = [
     "name",
     "description",
     "instructions",
@@ -456,6 +465,8 @@ const SNAPSHOT_CONFIG_FIELDS: [&str; 21] = [
     "workspace",
     "browser",
     "durable",
+    "knowledge",
+    "scopes",
 ];
 
 fn js_trim(value: &str) -> &str {

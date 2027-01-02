@@ -9,9 +9,9 @@ pub(super) fn get(request: &HeaderMap, mcp_enabled: bool) -> Response {
     let mut response = (
         [(header::CONTENT_TYPE, "application/json")],
         if mcp_enabled {
-            r#"{"knowledge":false,"mcp":true}"#
+            r#"{"knowledge":true,"mcp":true}"#
         } else {
-            r#"{"knowledge":false,"mcp":false}"#
+            r#"{"knowledge":true,"mcp":false}"#
         },
     )
         .into_response();

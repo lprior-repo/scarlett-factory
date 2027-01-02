@@ -14,11 +14,15 @@ use std::pin::Pin;
 use scarlett_core::contracts::v8_json_diagnostic::json_parse_error;
 
 use super::browser;
+use super::factory_agent_knowledge_context;
+use super::factory_knowledge_binding;
 use super::factory_agent_lifecycle_runtime::{Claim, Journal};
 use super::factory_request_auth::resolve_request_auth;
 use super::factory_scarlett_api_agents::{BuilderResolver, BuilderStore};
 use super::factory_scarlett_api_stored_agents::tool_policy::ToolPolicy;
 use super::{ProjectReads, native_json, native_raw_json};
+use scarlett_runtime::knowledge_context::KnowledgeExecutionContext;
+use scarlett_runtime::pg::memory_api::MemoryScope;
 
 #[path = "factory-scarlett-api-agent-generate/approval.rs"]
 pub(super) mod approval;
@@ -1201,6 +1205,52 @@ async fn execute(
                 .iter()
                 .filter_map(|tool| tool.get("name").and_then(Value::as_str))
                 .collect();
+            let active_refs: Vec<&str> = active.iter().map(String::as_str).collect();
+            let Some(scope) = browser_scope.as_ref() else {
+                journal.settle("failed").await;
+                thread_guard.finish("failed");
+                return native_json(
+                    StatusCode::BAD_REQUEST,
+                    json!({"error":super::parity::mastra::stored_scope::PROJECT_REQUIRED}),
+                    &headers,
+                );
+            };
+            let scope = MemoryScope::new(scope.org_id(), scope.project_id());
+            let mut knowledge = factory_agent_knowledge_context::verified_run(
+                &scope,
+                agent_id,
+                stored.as_ref().map(memory::Run::thread_scope),
+            );
+            match factory_knowledge_binding::bind(
+                &storage.pool,
+                scope.org_id(),
+                scope.project_id(),
+                &agent,
+                knowledge,
+            )
+            .await
+            {
+                Ok(bound) => knowledge = bound,
+                Err(factory_knowledge_binding::BindingError::Denied(error)) => {
+                    journal.settle("failed").await;
+                    thread_guard.finish("failed");
+                    return native_json(
+                        StatusCode::FORBIDDEN,
+                        json!({"error":error.0}),
+                        &headers,
+                    );
+                }
+                Err(factory_knowledge_binding::BindingError::Unavailable(error)) => {
+                    tracing::error!(%error, "knowledge binding lookup failed");
+                    journal.settle("failed").await;
+                    thread_guard.finish("failed");
+                    return native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"Knowledge binding lookup failed."}),
+                        &headers,
+                    );
+                }
+            }
             tool_run_result(
                 &http,
                 &wire,
@@ -1208,7 +1258,7 @@ async fn execute(
                 &provider_headers,
                 model_id,
                 &turns,
-                &active,
+                &active_refs,
                 &registered,
                 &BuilderStore {
                     pool: storage.pool.clone(),
@@ -1218,6 +1268,7 @@ async fn execute(
                 approval.as_ref(),
                 code_agent_generate,
                 stored.map(|run| (&storage.pool, run)),
+                &knowledge,
                 &headers,
                 &run_id,
             )
@@ -1363,6 +1414,7 @@ async fn tool_run_result(
     approval: Option<&approval::Gate>,
     code_agent_generate: bool,
     memory: Option<(&sqlx::PgPool, memory::Run)>,
+    knowledge: &KnowledgeExecutionContext,
     headers: &HeaderMap,
     run_id: &str,
 ) -> Result<Value, Response> {
@@ -1389,6 +1441,7 @@ async fn tool_run_result(
             task_tools: code_agent_generate,
             task_thread: memory.as_ref().and_then(|(_, run)| run.task_thread()),
             task_read_only: memory.as_ref().is_some_and(|(_, run)| run.read_only()),
+            knowledge,
         },
         active,
     )
