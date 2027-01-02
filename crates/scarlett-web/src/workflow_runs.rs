@@ -140,6 +140,7 @@ pub(super) fn WorkflowRun(workflow_id: WorkflowSegment, run_id: WorkflowSegment)
 
 #[component]
 fn RunDetails(workflow_id: WorkflowSegment, run_id: WorkflowSegment) -> Element {
+    let project_id = use_context::<crate::parity::SelectedProject>().get();
     rsx! {
         main { class: "workflow-history",
             nav { aria_label: "Workflow history",
@@ -155,7 +156,7 @@ fn RunDetails(workflow_id: WorkflowSegment, run_id: WorkflowSegment) -> Element 
             }
             nav { aria_label: "Run screens", class: "flex flex-wrap gap-3",
                 Link { to: Route::RunSandbox { workflow_id: workflow_id.clone(), run_id: run_id.clone(), mode: None }, "Sandbox" }
-                Link { to: Route::RunTerminal { workflow_id: workflow_id.clone(), run_id: run_id.clone() }, "Terminal" }
+                Link { to: Route::RunTerminal { workflow_id: workflow_id.clone(), run_id: run_id.clone(), project: project_id }, "Terminal" }
             }
             RunMonitor { workflow_id, run_id }
         }

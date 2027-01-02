@@ -235,15 +235,17 @@ pub(crate) enum Route {
         run_id: WorkflowSegment,
         mode: Option<String>,
     },
-    #[route("/workflows/:workflow_id/runs/:run_id/terminal")]
+    #[route("/workflows/:workflow_id/runs/:run_id/terminal?:project")]
     RunTerminal {
         workflow_id: WorkflowSegment,
         run_id: WorkflowSegment,
+        project: Option<String>,
     },
-    #[route("/workflows/:workflow_id/runs/:run_id/terminal/full")]
+    #[route("/workflows/:workflow_id/runs/:run_id/terminal/full?:project")]
     RunTerminalFull {
         workflow_id: WorkflowSegment,
         run_id: WorkflowSegment,
+        project: Option<String>,
     },
     #[route("/factories/:project_id/workspaces?:file")]
     RunWorkspaces {
@@ -460,12 +462,16 @@ mod tests {
     fn full_terminal_route_parses_without_becoming_the_normal_terminal() {
         assert!(matches!(
             route("/workflows/wf/runs/run/terminal/full"),
-            Route::RunTerminalFull { workflow_id, run_id }
+            Route::RunTerminalFull { workflow_id, run_id, project: None }
                 if workflow_id.as_str() == "wf" && run_id.as_str() == "run"
         ));
         assert!(matches!(
             route("/workflows/wf/runs/run/terminal"),
-            Route::RunTerminal { .. }
+            Route::RunTerminal { project: None, .. }
+        ));
+        assert!(matches!(
+            route("/workflows/wf/runs/run/terminal/full?project=project-one"),
+            Route::RunTerminalFull { project: Some(project), .. } if project == "project-one"
         ));
     }
 

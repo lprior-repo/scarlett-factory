@@ -86,6 +86,31 @@ fn terminal_url_has_no_project_or_token_query() {
 }
 
 #[test]
+fn terminal_new_tab_url_preserves_project_identity() {
+    assert_eq!(
+        routes::terminal_full_path("wf/one", "run one", Some("project/one")),
+        "/workflows/wf%2Fone/runs/run%20one/terminal/full?project=project%2Fone"
+    );
+    assert_eq!(
+        routes::terminal_full_path("wf", "run", None),
+        "/workflows/wf/runs/run/terminal/full"
+    );
+}
+
+#[test]
+fn terminal_waits_for_a_real_measurement_before_resizing() {
+    assert!(!should_send_resize(TerminalStatus::Connected, 0.0, 0.0));
+    assert!(!should_send_resize(TerminalStatus::Connected, 640.0, 0.0));
+    assert!(!should_send_resize(
+        TerminalStatus::Connecting,
+        640.0,
+        384.0
+    ));
+    assert!(should_send_resize(TerminalStatus::Connected, 640.0, 384.0));
+    assert_eq!(terminal_dimensions(640.0, 384.0), (80, 24));
+}
+
+#[test]
 fn workspace_page_and_permissions_cover_visible_states() {
     assert_eq!(page_state(None), WorkspacePage::Loading);
     let unauthorized = Err(ClientError::http(401, None));
