@@ -239,8 +239,6 @@ pub(super) fn queue_reserved(thread: &str) -> bool {
     thread.starts_with("scarlett-queue:")
 }
 
-const STABLE_UUID: &str = "00000000-0000-4000-8000-000000000000";
-
 fn request_run_id(input: &Value) -> Result<String, String> {
     match input.get("runId") {
         Some(Value::String(run_id)) => Ok(run_id.clone()),

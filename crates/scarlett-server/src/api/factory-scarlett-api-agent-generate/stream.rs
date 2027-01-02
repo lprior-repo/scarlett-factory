@@ -28,7 +28,7 @@ use super::openai::{
 use super::request::{Turn, turn_messages};
 use super::text_completion;
 use super::usage::js_numbers;
-use super::{STABLE_UUID, native_json, native_raw_json};
+use super::{native_json, native_raw_json};
 use scarlett_runtime::turn::turn_wire::WireKind;
 
 #[path = "task_stream.rs"]
@@ -41,8 +41,15 @@ pub(super) struct StreamContext {
     pub(super) timestamp: i64,
     pub(super) timestamp_string: String,
     pub(super) provider_headers: Value,
+    pub(super) message_id: String,
     input_messages: Vec<Value>,
     history_messages: Vec<Value>,
+}
+
+#[derive(Clone, Copy)]
+enum TextPartId<'a> {
+    Provider(&'a str),
+    Generated,
 }
 
 impl StreamContext {
@@ -114,7 +121,7 @@ impl Projection {
             self.started = true;
             event(
                 out,
-                json!({"type":"start","runId":self.run_id,"from":"AGENT","payload":{"id":self.agent_id,"messageId":STABLE_UUID}}),
+                json!({"type":"start","runId":self.run_id,"from":"AGENT","payload":{"id":self.agent_id,"messageId":self.ctx.message_id}}),
             );
         }
         if self.step_started {
@@ -141,34 +148,48 @@ impl Projection {
         }
         self.step_started = true;
         let provider = self.provider.name();
-        let step = json!({"runId":self.run_id,"from":"AGENT","type":"step-start","payload":{"warnings":[],"messageId":STABLE_UUID,"startedAt":self.ctx.timestamp,"modelId":self.ctx.model_id,"provider":provider,"request":{}}});
+        let step = json!({"runId":self.run_id,"from":"AGENT","type":"step-start","payload":{"warnings":[],"messageId":self.ctx.message_id,"startedAt":self.ctx.timestamp,"modelId":self.ctx.model_id,"provider":provider,"request":{}}});
         if std::mem::take(&mut self.attachment_retry) {
             event_ref(out, &step);
         }
         event(out, step);
     }
 
-    fn text(&mut self, out: &mut String, id: &str, text: &str) {
-        match self.text_id.as_deref() {
-            Some(current) if current != id => return,
-            Some(_) => {}
-            None => {
-                self.start(out);
-                with_item(
-                    self.run_id.as_str(),
-                    out,
-                    self.provider,
-                    "text-start",
-                    json!({"id":id}),
-                    id,
-                );
-                self.text_id = Some(id.to_owned());
-            }
+    fn text(&mut self, out: &mut String, id: TextPartId<'_>, text: &str) {
+        if self.text_id.is_none() {
+            let owned = match id {
+                TextPartId::Provider(id) => id.to_owned(),
+                TextPartId::Generated => self.ctx.message_id.clone(),
+            };
+            self.start(out);
+            with_item(
+                self.run_id.as_str(),
+                out,
+                self.provider,
+                "text-start",
+                json!({"id":&owned}),
+                &owned,
+            );
+            self.text_id = Some(owned);
+        } else if !self.text_matches(id) {
+            return;
         }
-        event(
-            out,
-            json!({"type":"text-delta","runId":self.run_id,"from":"AGENT","payload":{"id":id,"text":text}}),
-        );
+        if let Some(id) = self.text_id.as_deref() {
+            event(
+                out,
+                json!({"type":"text-delta","runId":self.run_id,"from":"AGENT","payload":{"id":id,"text":text}}),
+            );
+        }
+    }
+
+    fn text_matches(&self, id: TextPartId<'_>) -> bool {
+        let Some(current) = self.text_id.as_deref() else {
+            return false;
+        };
+        match id {
+            TextPartId::Provider(id) => current == id,
+            TextPartId::Generated => current == self.ctx.message_id.as_str(),
+        }
     }
 
     fn finish(
@@ -185,13 +206,18 @@ impl Projection {
             AgentProvider::Native(WireKind::OpenAi) => {
                 if self.text_id.is_none() {
                     let (text, id) = output_text_item(&response).unwrap_or_default();
-                    self.text(out, id.unwrap_or_default(), text);
+                    self.text(
+                        out,
+                        id.as_deref()
+                            .map_or(TextPartId::Generated, TextPartId::Provider),
+                        text,
+                    );
                 }
                 stream_payload(&self.ctx, &response)
             }
             AgentProvider::Native(WireKind::Anthropic) | AgentProvider::Chat(_) => {
                 if self.text_id.is_none() && !reply_text.is_empty() {
-                    self.text(out, STABLE_UUID, reply_text);
+                    self.text(out, TextPartId::Generated, reply_text);
                 }
                 text_completion::stream_payload(self.provider, &self.ctx, &response, reply_text)
             }
@@ -384,7 +410,9 @@ impl ProviderDecoder {
                     if projection.tool_frame(&event, out).is_err() {
                         return invalid();
                     }
-                    match state.event(event, |text| projection.text(out, STABLE_UUID, text)) {
+                    match state.event(event, |text| {
+                        projection.text(out, TextPartId::Generated, text)
+                    }) {
                         Ok(Some((response, text))) => {
                             ControlFlow::Break(End::Complete(Completion::Messages {
                                 response,
@@ -465,11 +493,12 @@ impl ChatState {
         }
         if self.text.len() > offset {
             let id = match projection.provider {
-                AgentProvider::Chat(super::ChatProvider::OpenRouter) => {
-                    self.id.as_str().unwrap_or(STABLE_UUID)
-                }
-                AgentProvider::Chat(super::ChatProvider::Mistral) => STABLE_UUID,
-                _ => "txt-0",
+                AgentProvider::Chat(super::ChatProvider::OpenRouter) => self
+                    .id
+                    .as_str()
+                    .map_or(TextPartId::Generated, TextPartId::Provider),
+                AgentProvider::Chat(super::ChatProvider::Mistral) => TextPartId::Generated,
+                _ => TextPartId::Provider("txt-0"),
             };
             projection.text(out, id, &self.text[offset..]);
         }
@@ -514,7 +543,7 @@ impl ResponsesState {
                                 .is_none_or(|current| current == id)
                         {
                             self.text.push_str(text);
-                            projection.text(out, id, text);
+                            projection.text(out, TextPartId::Provider(id), text);
                         }
                     }
                     "response.completed" | "response.incomplete"
@@ -922,6 +951,10 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
         run_id,
         ..
     } = input;
+    let message_id = memory.as_ref().map_or_else(
+        || uuid::Uuid::new_v4().to_string(),
+        |memory| memory.message_id().to_owned(),
+    );
     let now = memory
         .as_ref()
         .map_or_else(chrono::Utc::now, StreamTurn::started_at);
@@ -952,6 +985,7 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
                 timestamp: now.timestamp_millis(),
                 timestamp_string: now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
                 provider_headers,
+                message_id,
                 input_messages,
                 history_messages,
             },

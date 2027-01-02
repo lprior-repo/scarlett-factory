@@ -515,6 +515,11 @@ impl Relay {
         if let Some(memory) = &mut self.memory {
             memory.record_tools(parts, &results, turn.signal.as_ref());
         }
+        let tool_message_id = self
+            .memory
+            .as_ref()
+            .and_then(|memory| memory.tool_message_id())
+            .map(str::to_owned);
         let mut step = turn.steps.record(
             provider,
             &self.projection.ctx,
@@ -523,6 +528,9 @@ impl Relay {
             &results,
             text,
         );
+        if let Some(message_id) = tool_message_id {
+            step["messageId"] = json!(message_id);
+        }
         step["stepResult"]["isContinued"] = more.into();
         if more {
             super::prepend_boundary(&mut step, &self.projection.boundary);
