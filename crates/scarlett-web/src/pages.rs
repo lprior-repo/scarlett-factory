@@ -6,7 +6,7 @@ use crate::{
     board::BoardScreen,
     board_settings, card_page, create_board, datasets,
     features::{self, Availability, Feature},
-    fleet, intake, knowledge, overview, parity,
+    fleet, intake, knowledge, overview,
     parity::s9::{S9Page, ScreenKind},
     routes::{Route, config_route, return_to_route, skills_route},
     rule_decisions, s3, schedules, sessions, settings,
@@ -402,8 +402,43 @@ pub(crate) fn Datasets(project_id: String, dataset_id: Option<String>) -> Elemen
 
 #[component]
 pub(crate) fn Schedules(project_id: String) -> Element {
-    let child =
-        rsx! { schedules::SchedulesScreen { key: "{project_id}", project_id: project_id.clone() } };
+    let child = rsx! { parity::s8::SchedulesListScreen { key: "{project_id}", project_id: project_id.clone(), workflow_id: None } };
+    rsx! { FactoryShell { project_id, active: "schedules".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn Automations(project_id: String) -> Element {
+    let child = rsx! { parity::s8::AutomationsScreen { key: "{project_id}", project_id: project_id.clone() } };
+    rsx! { FactoryShell { project_id, active: "automations".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn AutomationNew(project_id: String) -> Element {
+    let child = rsx! { parity::s8::AutomationNewScreen { key: "{project_id}", project_id: project_id.clone() } };
+    rsx! { FactoryShell { project_id, active: "automations".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn AutomationEdit(project_id: String, id: String) -> Element {
+    let child = rsx! { parity::s8::AutomationEditScreen { key: "{project_id}/{id}", project_id: project_id.clone(), id } };
+    rsx! { FactoryShell { project_id, active: "automations".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn AutomationDetail(project_id: String, id: String) -> Element {
+    let child = rsx! { parity::s8::AutomationDetailScreen { key: "{project_id}/{id}", project_id: project_id.clone(), id } };
+    rsx! { FactoryShell { project_id, active: "automations".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn ScheduleDetail(project_id: String, schedule_id: String) -> Element {
+    let child = rsx! { parity::s8::ScheduleDetailScreen { key: "{project_id}/{schedule_id}", project_id: project_id.clone(), schedule_id } };
+    rsx! { FactoryShell { project_id, active: "schedules".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn WorkflowSchedules(project_id: String, workflow_id: String) -> Element {
+    let child = rsx! { parity::s8::SchedulesListScreen { key: "{project_id}/{workflow_id}", project_id: project_id.clone(), workflow_id: Some(workflow_id) } };
     rsx! { FactoryShell { project_id, active: "schedules".to_string(), child } }
 }
 
