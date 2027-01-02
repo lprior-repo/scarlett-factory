@@ -213,8 +213,15 @@ pub fn edit_load_message(error: &ClientError, resource: &str, fallback: &'static
     load_message(error, resource, fallback)
 }
 
+pub fn app_path(path: &str) -> String {
+    format!("/dioxus{path}")
+}
+
 pub fn secret_new_path(secret_path: &str, name: &str) -> String {
-    format!("{secret_path}/new?name={}", super::api::encode(name))
+    app_path(&format!(
+        "{secret_path}/new?name={}",
+        super::api::encode(name)
+    ))
 }
 
 pub fn open_secret_new_tab(secret_path: &str, name: &str) {
@@ -310,7 +317,7 @@ pub fn ConfirmDialog(props: ConfirmDialogProps) -> Element {
 pub fn Breadcrumb(section_label: &'static str, section_path: String, current: String) -> Element {
     rsx! {
         nav { aria_label: "Breadcrumb", class: "flex items-center gap-2 text-sm text-fg-3",
-            a { href: section_path, class: "hover:text-fg", "{section_label}" }
+            a { href: app_path(&section_path), class: "hover:text-fg", "{section_label}" }
             span { "›" }
             span { class: "font-mono text-fg", "{current}" }
         }
@@ -413,7 +420,7 @@ pub fn FormFooter(
     rsx! {
         div { class: "flex justify-end gap-2",
             a {
-                href: cancel_path,
+                href: app_path(&cancel_path),
                 class: if busy { "pointer-events-none rounded-md border border-line px-2.5 py-1 text-sm text-fg-muted" } else { "rounded-md border border-line px-2.5 py-1 text-sm" },
                 aria_disabled: busy,
                 "Cancel"
@@ -480,7 +487,7 @@ mod tests {
     fn secret_new_path_encodes_only_the_derived_name() {
         assert_eq!(
             secret_new_path("/factories/p/settings/secrets", "API KEY/1"),
-            "/factories/p/settings/secrets/new?name=API%20KEY%2F1"
+            "/dioxus/factories/p/settings/secrets/new?name=API%20KEY%2F1"
         );
     }
 }

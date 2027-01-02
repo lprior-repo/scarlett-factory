@@ -264,17 +264,7 @@ async fn load_version_items(
     dataset: &str,
     version: i64,
 ) -> Result<Vec<DatasetItem>, LoadError> {
-    let mut items = Vec::new();
-    let mut page = 0;
-    loop {
-        let next = api::list_items(project_id, dataset, page, Some(version), None).await?;
-        let more = next.pagination.has_more;
-        items.extend(next.items);
-        if !more {
-            return Ok(items);
-        }
-        page += 1;
-    }
+    api::all_items(project_id, dataset, Some(version)).await
 }
 
 #[component]

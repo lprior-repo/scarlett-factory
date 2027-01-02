@@ -14,6 +14,7 @@ fn ExperimentsList(context: ScreenContext) -> Element {
     let mut selected = use_signal(Vec::<String>::new);
     let mut delete_candidate = use_signal(|| None::<String>);
     let mut mutation_error = use_signal(|| None::<String>);
+    let mut delete_pending = use_signal(|| false);
     let resource_context = context.clone();
     let resource_project_id = context.project_id.clone();
     let experiments = use_resource({
@@ -325,17 +326,32 @@ fn ExperimentsList(context: ScreenContext) -> Element {
                     if let Some(message) = mutation_error.read().as_ref() {
                         p { class: "parity-error", role: "alert", "{message}" }
                     }
-                    button { r#type: "button", onclick: move |_| { delete_candidate.set(None); mutation_error.set(None); }, "Cancel" }
                     button {
                         r#type: "button",
+                        disabled: *delete_pending.read(),
+                        onclick: move |_| {
+                            delete_candidate.set(None);
+                            mutation_error.set(None);
+                        },
+                        "Cancel"
+                    }
+                    button {
+                        r#type: "button",
+                        disabled: *delete_pending.read(),
                         onclick: {
                             let project_id = context.project_id.clone();
                             move |_| {
+                            if *delete_pending.read() {
+                                return;
+                            }
+                            delete_pending.set(true);
                             let id = id.clone();
                             let project_id = project_id.clone();
                             mutation_error.set(None);
                             spawn(async move {
-                                match api::delete_experiment(&project_id, &id).await {
+                                let result = api::delete_experiment(&project_id, &id).await;
+                                delete_pending.set(false);
+                                match result {
                                     Ok(()) => {
                                         delete_candidate.set(None);
                                         selected.write().retain(|selected| selected != &id);
@@ -346,7 +362,13 @@ fn ExperimentsList(context: ScreenContext) -> Element {
                             });
                             }
                         },
-                        if mutation_error.read().is_some() { "Retry delete" } else { "Delete experiment" }
+                        if *delete_pending.read() {
+                            "Deleting…"
+                        } else if mutation_error.read().is_some() {
+                            "Retry delete"
+                        } else {
+                            "Delete experiment"
+                        }
                     }
                 }
             }

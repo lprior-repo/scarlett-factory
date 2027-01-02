@@ -22,6 +22,11 @@ pub(super) fn CsvImport(
                     import.write().error = Some("Choose a CSV file to import.".to_owned());
                     return;
                 };
+                if file.size() > super::super::csv::MAX_CSV_BYTES as u64 {
+                    table.set(None);
+                    import.write().error = Some(format!("CSV file must be at most {} bytes", super::super::csv::MAX_CSV_BYTES));
+                    return;
+                }
                 match file.read_string().await {
                     Ok(text) => match parse_csv(&text) {
                         Ok(parsed) => { fields.set(initial_csv_fields(&parsed)); table.set(Some(parsed)); },
@@ -60,12 +65,17 @@ pub(super) fn CsvImport(
                             match items {
                                 Err(message) => import.write().error = Some(message),
                                 Ok(items) => {
-                                    match batch_add_items(&project_id, &dataset_id, &items).await {
-                                        Ok(imported) => {
-                                            import.write().confirmed(imported);
+                                    let total_rows = items.len();
+                                    match import_items(&project_id, &dataset_id, &items).await {
+                                        ImportProgress::Complete { confirmed_rows } => {
+                                            import.write().confirmed(confirmed_rows);
                                             *refresh.write() += 1;
                                         },
-                                        Err(message) => import.write().unknown_outcome(&message),
+                                        ImportProgress::Invalid { message } => import.write().error = Some(message),
+                                        ImportProgress::Failed { chunk, confirmed_rows, message } => {
+                                            import.write().unknown_outcome(&message, confirmed_rows, total_rows, chunk);
+                                            *refresh.write() += 1;
+                                        },
                                     }
                                 },
                             }

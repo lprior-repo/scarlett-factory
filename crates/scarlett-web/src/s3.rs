@@ -238,7 +238,10 @@ impl Screen {
                 "The server routes for this screen currently return typed HTTP 501 responses from their owning slices. No local or scripted substitute is shown. Mounted run data remains available from {MOUNTED_RUN_UI}."
             ),
             operations,
-            escape: Route::Workflows {},
+            escape: Route::Workflows {
+                source: None,
+                workflow_id: None,
+            },
         }
     }
 }
