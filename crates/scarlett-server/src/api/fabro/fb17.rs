@@ -13,9 +13,12 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-mod store;
+pub(crate) mod store;
+
+mod platform;
 
 use crate::units::parity::{ApiError, ApiPrincipal, ProjectScope, RequestId};
+use platform::{PlatformRecord, PlatformRecordKind};
 use store::{
     BLOB_MAX, LogRecord, OpenAccess, RecordLeaseStore, StoreError, now_ms, valid_hash, valid_log,
     wire_log_record, wire_platform_record,
@@ -360,8 +363,14 @@ async fn list_platform_records(
     finish(request_id, async {
         principal.require_worker_run(run_id)?;
         let Query(query) = query.map_err(query_error)?;
+        let kind = match query.kind.as_deref() {
+            Some(kind) => Some(PlatformRecordKind::parse(kind).ok_or_else(|| {
+                ApiError::bad_request(format!("`{kind}` is not a platform record kind."))
+            })?),
+            None => None,
+        };
         let records = store
-            .list_platform_records(&scope, run_id, query.kind.as_deref())
+            .list_platform_records(&scope, run_id, kind.map(PlatformRecordKind::as_str))
             .await
             .map_err(store_error)?;
         let records = records.iter().map(wire_platform_record).collect::<Vec<_>>();
@@ -381,21 +390,10 @@ async fn append_platform_record(
     finish(request_id, async {
         principal.require_worker_run(run_id)?;
         let Json(request) = payload.map_err(json_error)?;
-        let kind = request
-            .record
-            .get("kind")
-            .and_then(Value::as_str)
-            .filter(|kind| !kind.is_empty())
-            .ok_or_else(|| {
-                ApiError::bad_request("Invalid platform record: `kind` must be a nonempty string.")
-            })?;
-        if !valid_platform_kind(kind) {
-            return Err(ApiError::bad_request(format!(
-                "`{kind}` is not a platform record kind."
-            )));
-        }
-        let kind = kind.to_owned();
         let record = Value::Object(request.record);
+        let parsed = <PlatformRecord as serde::Deserialize>::deserialize(&record)
+            .map_err(|error| ApiError::bad_request(format!("Invalid platform record: {error}")))?;
+        let kind = parsed.kind();
         let position = match (request.execution, request.firing) {
             (Some(execution), Some(firing)) => (Some(execution), Some(firing)),
             _ => (None, None),
@@ -405,7 +403,7 @@ async fn append_platform_record(
                 &scope,
                 run_id,
                 &record,
-                &kind,
+                kind.as_str(),
                 position.0,
                 position.1,
                 now_ms(),
@@ -415,27 +413,6 @@ async fn append_platform_record(
         Ok(Json(wire_platform_record(&stored)).into_response())
     })
     .await
-}
-
-fn valid_platform_kind(kind: &str) -> bool {
-    matches!(
-        kind,
-        "run.created"
-            | "run.lifecycle"
-            | "run.title"
-            | "run.parent"
-            | "run.archived"
-            | "run.unarchived"
-            | "run.superseded"
-            | "run.notice"
-            | "interview.answered"
-            | "run.branch"
-            | "git.identity"
-            | "checkpoint"
-            | "pull_request.created"
-            | "notification.sent"
-            | "run.paired"
-    )
 }
 
 fn stored_record(wire: RecordWire) -> Result<LogRecord, ApiError> {

@@ -39,7 +39,7 @@ pub(super) struct PlatformRecord {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum StoreError {
+pub(crate) enum StoreError {
     NotFound,
     Exists,
     Leased(String),
@@ -70,7 +70,7 @@ impl RecordLeaseStore {
             OpenAccess::Create(owner) => {
                 let base = lock_base_run(&mut transaction, scope, run_id).await?;
                 if !base {
-                    return Err(StoreError::Exists);
+                    return Err(StoreError::NotFound);
                 }
                 let inserted = sqlx::query(
                     "INSERT INTO public.scarlett_run_record_leases
@@ -150,18 +150,7 @@ impl RecordLeaseStore {
         if lock_lease(&mut transaction, scope, run_id).await?.is_none() {
             return Err(StoreError::NotFound);
         }
-        sqlx::query(
-            "UPDATE public.scarlett_run_record_leases
-             SET owner = NULL, acquired_at_ms = NULL
-             WHERE org = $1 AND project_id = $2 AND run_id = $3 AND owner = $4",
-        )
-        .bind(scope.org_id())
-        .bind(scope.project_id().to_string())
-        .bind(run_id)
-        .bind(owner)
-        .execute(&mut *transaction)
-        .await
-        .map_err(|_| StoreError::Database)?;
+        end_lease(&mut transaction, scope, run_id, owner).await?;
         transaction.commit().await.map_err(|_| StoreError::Database)
     }
 
@@ -570,6 +559,38 @@ async fn require_lease<'connection>(
     if found.is_none() {
         return Err(StoreError::NotFound);
     }
+    Ok(())
+}
+
+pub(crate) async fn end_lease(
+    transaction: &mut Transaction<'_, Postgres>,
+    scope: &ProjectScope,
+    run_id: Uuid,
+    owner: &str,
+) -> Result<(), StoreError> {
+    let Some(lease) = lock_lease(transaction, scope, run_id).await? else {
+        return Ok(());
+    };
+    let current: Option<String> = lease.try_get("owner").map_err(|_| StoreError::Database)?;
+    if current.as_deref() != Some(owner) {
+        return Ok(());
+    }
+    let fencing: i64 = lease.try_get("fencing").map_err(|_| StoreError::Database)?;
+    let next = fencing
+        .checked_add(1)
+        .ok_or(StoreError::InvalidNumber("fencing"))?;
+    sqlx::query(
+        "UPDATE public.scarlett_run_record_leases
+         SET owner = NULL, acquired_at_ms = NULL, fencing = $4
+         WHERE org = $1 AND project_id = $2 AND run_id = $3",
+    )
+    .bind(scope.org_id())
+    .bind(scope.project_id().to_string())
+    .bind(run_id)
+    .bind(next)
+    .execute(&mut **transaction)
+    .await
+    .map_err(|_| StoreError::Database)?;
     Ok(())
 }
 
