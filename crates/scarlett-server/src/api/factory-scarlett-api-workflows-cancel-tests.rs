@@ -359,13 +359,19 @@ async fn cancel_older_run_requires_explicit_import() -> Result<(), Box<dyn Error
     sqlx::raw_sql(r#"
         CREATE TABLE IF NOT EXISTS public.scarlett_workflow_snapshot (
             workflow_name text NOT NULL, run_id text NOT NULL, snapshot jsonb NOT NULL,
+            "resourceId" text,
             "createdAt" timestamp NOT NULL, "updatedAt" timestamp NOT NULL,
             PRIMARY KEY (workflow_name, run_id)
         );
-        INSERT INTO public.scarlett_workflow_snapshot (workflow_name, run_id, snapshot, "createdAt", "updatedAt")
+        INSERT INTO public.scarlett_workflow_snapshot (workflow_name, run_id, snapshot, "resourceId", "createdAt", "updatedAt")
         VALUES ('code-agent-input-processor', 'unimported-cancel', '{"status":"suspended","context":{"input":{"phase":"input"}}}',
-            '2024-01-01', '2024-01-01');
-    "#).execute(&pool).await?;
+            'legacy-cancel-owner', '2024-01-01', '2024-01-01');
+        INSERT INTO public.factory_run_bindings
+            (id, org_id, factory_project_id, work_item_id, role, thread_id, resource_id,
+             session_id, branch, status, created_at)
+        VALUES ('44444444-4444-4444-8444-444444444444', 'org', $1::uuid, 'legacy', 'legacy', '',
+                'legacy-cancel-owner', '', 'legacy', 'active', now())
+    "#).bind(PROJECT).execute(&pool).await?;
     let path = format!("/api/workflows/{WORKFLOW}/runs/{run_id}/cancel");
     let (status, body) = request(&router, Method::POST, &path, None).await?;
     assert_eq!(status, StatusCode::NOT_FOUND);

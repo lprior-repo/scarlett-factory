@@ -343,7 +343,13 @@ async fn import_one_in_transaction(
     )
     .await?;
     let snapshot_project = match older_data.project_id.as_deref().filter(|id| !id.is_empty()) {
-        Some(project_id) => Some(project_id.to_owned()),
+        Some(project_id) => workflow_legacy_project::resolve_snapshot_stored(
+            tx,
+            &older_data.snapshot,
+            older_data.resource_id.as_deref(),
+            project_id,
+        )
+        .await?,
         None => workflow_legacy_project::resolve_snapshot(
             tx,
             &older_data.snapshot,

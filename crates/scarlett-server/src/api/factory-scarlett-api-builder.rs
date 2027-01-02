@@ -43,7 +43,7 @@ const STORE_ERROR: Failure = Failure(
 );
 const PROJECT_CONFLICT: Failure = Failure(
     StatusCode::CONFLICT,
-    "Workflow run ID already exists in another project",
+    "Workflow run ID is unavailable",
 );
 
 #[derive(Debug, Clone, Copy)]

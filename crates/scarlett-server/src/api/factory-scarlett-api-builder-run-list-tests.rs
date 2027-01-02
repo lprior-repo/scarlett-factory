@@ -406,15 +406,20 @@ async fn runs_list_reads_older_text_rows_only_after_explicit_import() -> TestRes
         DROP TABLE IF EXISTS public.scarlett_workflow_snapshot;
         CREATE TABLE public.scarlett_workflow_snapshot (
             workflow_name text NOT NULL, run_id text NOT NULL, snapshot text NOT NULL,
-            project_id text,
+            project_id text, "resourceId" text,
             "createdAt" timestamp NOT NULL, "updatedAt" timestamp NOT NULL,
             PRIMARY KEY (workflow_name, run_id)
         );
         INSERT INTO public.scarlett_workflow_snapshot
-            (workflow_name, run_id, snapshot, project_id, "createdAt", "updatedAt") VALUES
+            (workflow_name, run_id, snapshot, project_id, "resourceId", "createdAt", "updatedAt") VALUES
             ('agent-builder-template', 'legacy', '{"status":"suspended","timestamp":99,"context":{"input":{"legacy":true}},"__scarlettTemplateOwner":"local"}',
-             '11111111-1111-1111-1111-111111111111', '1969-12-31 23:59:59.999600', '1970-01-01');
-    "#).execute(&pool).await?;
+             '11111111-1111-1111-1111-111111111111', 'legacy-list-owner', '1969-12-31 23:59:59.999600', '1970-01-01');
+        INSERT INTO public.factory_run_bindings
+            (id, org_id, factory_project_id, work_item_id, role, thread_id, resource_id,
+             session_id, branch, status, created_at)
+        VALUES ('33333333-3333-4333-8333-333333333333', 'org', $1::uuid, 'legacy', 'legacy', '',
+                'legacy-list-owner', '', 'legacy', 'active', now())
+    "#).bind(PROJECT).execute(&pool).await?;
     let query = format!("{TEMPLATE_PATH}?summary=true&status=suspended&toDate=1970-01-01");
     assert_eq!(get(&router, &query).await?, json!({"total":0,"runs":[]}));
     assert_eq!(

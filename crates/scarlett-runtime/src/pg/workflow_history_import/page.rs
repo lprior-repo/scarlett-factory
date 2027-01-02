@@ -70,7 +70,27 @@ pub async fn import_workflow_history_v1_page(
                 record_import_skip(&mut tx, workflow_name.as_deref(), run_id.as_deref(), reason)
                     .await?;
             }
-            Err(WorkflowHistoryImportError::Database(error)) => return Err(error.into()),
+            Err(WorkflowHistoryImportError::Database(error)) if abort_whole_page(&error) => {
+                return Err(error.into());
+            }
+            Err(WorkflowHistoryImportError::Database(error)) => {
+                rollback_row(&mut tx).await?;
+                skipped = skipped.saturating_add(1);
+                let reason = error
+                    .as_database_error()
+                    .and_then(|database| database.code())
+                    .map_or_else(
+                        || "row database error".to_owned(),
+                        |code| format!("row database error {code}"),
+                    );
+                record_import_skip(
+                    &mut tx,
+                    workflow_name.as_deref(),
+                    run_id.as_deref(),
+                    &reason,
+                )
+                .await?;
+            }
             Err(error @ WorkflowHistoryImportError::RetiredKeyReappeared { .. }) => {
                 return Err(error);
             }
@@ -99,6 +119,21 @@ pub async fn import_workflow_history_v1_page(
     let retired = NonZeroU32::new(retired).ok_or(WorkflowHistoryImportError::EntryLimit)?;
     tx.commit().await?;
     Ok(WorkflowHistoryImportPage::Progress { retired })
+}
+
+fn abort_whole_page(error: &sqlx::Error) -> bool {
+    match error {
+        sqlx::Error::Database(database) => database.code().is_some_and(|code| {
+            code.starts_with("08") || matches!(code.as_ref(), "40001" | "40P01" | "55P03")
+        }),
+        sqlx::Error::Io(_)
+        | sqlx::Error::Tls(_)
+        | sqlx::Error::Protocol(_)
+        | sqlx::Error::PoolTimedOut
+        | sqlx::Error::PoolClosed
+        | sqlx::Error::WorkerCrashed => true,
+        _ => false,
+    }
 }
 
 async fn rollback_row(tx: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {

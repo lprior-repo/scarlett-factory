@@ -689,7 +689,7 @@ async fn create_run_rejects_a_run_id_owned_by_another_project() -> Result<(), Bo
         (status, body),
         (
             StatusCode::CONFLICT,
-            json!({"error":"Workflow run ID already exists in another project"})
+            json!({"error":"Workflow run ID is unavailable"})
         )
     );
     assert_eq!(run_count(&pool, TEMPLATE_WORKFLOW).await?, 1);

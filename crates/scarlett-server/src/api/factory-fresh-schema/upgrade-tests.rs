@@ -319,10 +319,7 @@ async fn workflow_project_backfill_uses_only_unambiguous_stored_bindings() -> Te
                 Some("00000000-0000-4000-8000-000000000401".to_owned())
             ),
             ("null-org".to_owned(), None),
-            (
-                "partial".to_owned(),
-                Some("00000000-0000-4000-8000-000000000401".to_owned())
-            ),
+            ("partial".to_owned(), None),
             (
                 "proven".to_owned(),
                 Some("00000000-0000-4000-8000-000000000401".to_owned())

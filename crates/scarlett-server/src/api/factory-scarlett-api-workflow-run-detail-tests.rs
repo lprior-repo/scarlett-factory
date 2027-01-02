@@ -437,6 +437,21 @@ async fn seed_older(pool: &PgPool, workflow: &str, run: &str, stamp: &str) -> Te
     .bind(PROJECT)
     .execute(pool)
     .await?;
+    sqlx::query(
+        r#"
+        INSERT INTO public.factory_run_bindings
+            (id, org_id, factory_project_id, work_item_id, role, thread_id, resource_id,
+             session_id, branch, status, created_at)
+        VALUES (md5($1 || ':' || $2)::uuid, 'org', $3::uuid, 'legacy', 'legacy', '',
+                'legacy-owner', '', 'legacy', 'active', now())
+        ON CONFLICT (id) DO NOTHING
+        "#,
+    )
+    .bind(workflow)
+    .bind(run)
+    .bind(PROJECT)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
