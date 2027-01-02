@@ -14,6 +14,7 @@ use crate::units::{
 
 #[path = "factory-workspace-changes.rs"]
 mod changes;
+pub(crate) use changes::parse_numstat;
 #[path = "factory-workspace-rendered.rs"]
 mod rendered;
 #[path = "factory-workspace-tree.rs"]

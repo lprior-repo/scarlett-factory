@@ -7,10 +7,68 @@ use crate::{
     features::{self, Availability, Feature},
     fleet, intake, knowledge, overview,
     routes::{Route, config_route, return_to_route, skills_route},
-    rule_decisions, schedules, sessions, settings,
+    rule_decisions, s3, schedules, sessions, settings,
     shell::{ErrorNotice, FactoryShell, Redirect},
     stored_agents, ui,
 };
+
+#[component]
+pub(crate) fn FactoryHomePage(project_id: String) -> Element {
+    let child =
+        rsx! { s3::UnavailableScreen { screen: s3::Screen::Home, scope: project_id.clone() } };
+    rsx! { FactoryShell { project_id, active: "home".to_string(), board_context: false, child } }
+}
+
+#[component]
+pub(crate) fn Start(project_id: String, workflow_id: Option<String>) -> Element {
+    let scope = match workflow_id.clone() {
+        Some(workflow_id) => format!("{project_id} / {workflow_id}"),
+        None => project_id.clone(),
+    };
+    let child = rsx! { s3::UnavailableScreen { screen: s3::Screen::Start, scope } };
+    rsx! { FactoryShell { project_id, active: "start".to_string(), board_context: false, child } }
+}
+
+#[component]
+pub(crate) fn StartPrototype(project_id: String) -> Element {
+    let child = rsx! { s3::UnavailableScreen { screen: s3::Screen::StartPrototype, scope: project_id.clone() } };
+    rsx! { FactoryShell { project_id, active: "start".to_string(), board_context: false, child } }
+}
+
+#[component]
+pub(crate) fn ChatsNew(project_id: String) -> Element {
+    let child =
+        rsx! { s3::UnavailableScreen { screen: s3::Screen::ChatsNew, scope: project_id.clone() } };
+    rsx! { FactoryShell { project_id, active: "chats".to_string(), board_context: false, child } }
+}
+
+#[component]
+pub(crate) fn ChatsDetail(project_id: String, chat_id: String) -> Element {
+    let child = rsx! { s3::UnavailableScreen { screen: s3::Screen::Chat, scope: format!("{project_id} / {chat_id}") } };
+    rsx! { FactoryShell { project_id, active: "chats".to_string(), board_context: false, child } }
+}
+
+#[component]
+pub(crate) fn AskFabro(project_id: String, run_id: Option<String>) -> Element {
+    let scope = match run_id {
+        Some(run_id) => format!("{project_id} / {run_id}"),
+        None => project_id.clone(),
+    };
+    let child = rsx! { s3::UnavailableScreen { screen: s3::Screen::Ask, scope } };
+    rsx! { FactoryShell { project_id, active: "ask".to_string(), board_context: false, child } }
+}
+
+#[component]
+pub(crate) fn RunDetail(project_id: String, run_id: String) -> Element {
+    let child = rsx! { s3::UnavailableScreen { screen: s3::Screen::Run, scope: format!("{project_id} / {run_id}") } };
+    rsx! { FactoryShell { project_id, active: "home".to_string(), board_context: false, child } }
+}
+
+#[component]
+pub(crate) fn RunAskFabro(project_id: String, run_id: String) -> Element {
+    let child = rsx! { s3::UnavailableScreen { screen: s3::Screen::RunAsk, scope: format!("{project_id} / {run_id}") } };
+    rsx! { FactoryShell { project_id, active: "ask".to_string(), board_context: false, child } }
+}
 
 #[component]
 pub(crate) fn StoredAgents() -> Element {
@@ -188,16 +246,7 @@ fn FactoryWizard(cancel_project_id: Option<String>) -> Element {
 
 #[component]
 pub(crate) fn FactoryHome(project_id: String) -> Element {
-    let child = rsx! {
-        main { class: "center",
-            ui::EmptyState {
-                title: "No boards installed.".to_string(),
-                description: None,
-                child: Some(rsx! { Link { to: Route::CreateBoard { project_id: project_id.clone() }, "Create a board" } }),
-            }
-        }
-    };
-    rsx! { FactoryShell { project_id, active: String::new(), child } }
+    FactoryHomePage(project_id)
 }
 
 #[component]
@@ -432,6 +481,76 @@ pub(crate) fn SettingsFactoryMemory(project_id: String) -> Element {
 #[component]
 pub(crate) fn SettingsEnvironment(project_id: String) -> Element {
     rsx! { Redirect { to: Route::Settings { project_id, section: "repositories".into() } } }
+}
+
+#[component]
+pub(crate) fn SettingsEnvironmentsNew(project_id: String, provider: Option<String>) -> Element {
+    rsx! { crate::parity::s10::EnvironmentNewScreen {
+        key: "{project_id}/environments/new/{provider:?}",
+        project_id: project_id.clone(),
+        client: crate::parity::s10::Client::http(project_id.clone()),
+        provider,
+    } }
+}
+
+#[component]
+pub(crate) fn SettingsEnvironmentsEdit(project_id: String, environment_id: String) -> Element {
+    rsx! { crate::parity::s10::EnvironmentEditScreen {
+        key: "{project_id}/environments/{environment_id}/edit",
+        project_id: project_id.clone(),
+        client: crate::parity::s10::Client::http(project_id.clone()),
+        environment_id,
+    } }
+}
+
+#[component]
+pub(crate) fn SettingsMcpsNew(project_id: String, query: crate::routes::McpNewQuery) -> Element {
+    let transport = query.transport;
+    rsx! { crate::parity::s10::McpNewScreen {
+        key: "{project_id}/mcps/new/{transport:?}",
+        project_id: project_id.clone(),
+        client: crate::parity::s10::Client::http(project_id.clone()),
+        transport,
+    } }
+}
+
+#[component]
+pub(crate) fn SettingsMcpsEdit(project_id: String, mcp_id: String) -> Element {
+    rsx! { crate::parity::s10::McpEditScreen {
+        key: "{project_id}/mcps/{mcp_id}/edit",
+        project_id: project_id.clone(),
+        client: crate::parity::s10::Client::http(project_id.clone()),
+        mcp_id,
+    } }
+}
+
+#[component]
+pub(crate) fn SettingsVariablesNew(project_id: String) -> Element {
+    rsx! { crate::parity::s10::VariableNewScreen {
+        key: "{project_id}/variables/new",
+        project_id: project_id.clone(),
+        client: crate::parity::s10::Client::http(project_id.clone()),
+    } }
+}
+
+#[component]
+pub(crate) fn SettingsVariablesEdit(project_id: String, name: String) -> Element {
+    rsx! { crate::parity::s10::VariableEditScreen {
+        key: "{project_id}/variables/{name}/edit",
+        project_id: project_id.clone(),
+        client: crate::parity::s10::Client::http(project_id.clone()),
+        name,
+    } }
+}
+
+#[component]
+pub(crate) fn SettingsSecretsNew(project_id: String, name: Option<String>) -> Element {
+    rsx! { crate::parity::s10::SecretNewScreen {
+        key: "{project_id}/secrets/new/{name:?}",
+        project_id: project_id.clone(),
+        client: crate::parity::s10::Client::http(project_id.clone()),
+        name,
+    } }
 }
 
 #[component]

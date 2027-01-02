@@ -102,6 +102,7 @@ mod owner_scope_successor;
 mod owner_shadow;
 mod owner_snapshot;
 mod owner_timing;
+mod owner_timer_queue;
 mod owner_unstarted;
 mod owner_versions;
 mod owner_wait_id;

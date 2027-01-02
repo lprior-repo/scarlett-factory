@@ -123,7 +123,7 @@ RUSTUP_TOOLCHAIN=stable CARGO_NET_OFFLINE=true cargo run --offline --locked --ma
 Set `SCARLETT_DIOXUS_UI_DIST` to that absolute generated distribution directory. Screenshot retention is opt-in: pre-create a directory under this checkout's `target/` and set `SCARLETT_NATIVE_QA_SHOTS` to its absolute path. The reported run used `target/qa-native-final-shots/`; the harness captures screenshots through CDP. With those environment variables provisioned, reproduce the complete HTTP/browser suite or select either structured journey:
 
 ```sh
-cargo test --locked -p scarlett-server --test native_flow_reads -- --include-ignored --nocapture
+LAB_PORT=54502 SCARLETT_TEST_DISPOSABLE_DB=yes SCARLETT_PG_TEST_URL=<disposable-url> cargo test --locked -p scarlett-server --test native_flow_reads browser -- --include-ignored --nocapture
 cargo test --locked -p scarlett-server --test native_flow_reads browser::structured::structured_yaml_owner_http_ui_and_svg_replay -- --exact --ignored --nocapture
 cargo test --locked -p scarlett-server --test native_flow_reads browser::structured::start::native_yaml_ui_admission_and_production_owner -- --exact --ignored --nocapture
 ```
