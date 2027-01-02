@@ -91,9 +91,9 @@ const BEGIN_READ_COMMITTED: &str = "SET TRANSACTION ISOLATION LEVEL READ COMMITT
 
 const DISCOVER_MESSAGES: &str = r#"SELECT id, thread_id, "resourceId" FROM scarlett_messages WHERE id = ANY($1) AND org_id=$2 AND project_id=$3"#;
 
-const LOCK_THREADS: &str = r#"SELECT id, "resourceId" FROM scarlett_threads WHERE id = ANY($1) AND org_id=$2 AND project_id=$3 ORDER BY id FOR UPDATE"#;
+const LOCK_THREADS: &str = r#"SELECT id, "resourceId" FROM scarlett_threads WHERE id = ANY($1) AND org_id=$2 AND project_id=$3 ORDER BY id COLLATE "C" FOR UPDATE"#;
 
-const LOCK_MESSAGES: &str = r#"SELECT id, thread_id, "resourceId" FROM scarlett_messages WHERE id = ANY($1) AND org_id=$2 AND project_id=$3 ORDER BY id FOR UPDATE"#;
+const LOCK_MESSAGES: &str = r#"SELECT id, thread_id, "resourceId" FROM scarlett_messages WHERE id = ANY($1) AND org_id=$2 AND project_id=$3 ORDER BY id COLLATE "C" FOR UPDATE"#;
 
 const DELETE_MESSAGE_TUPLE: &str = r#"DELETE FROM scarlett_messages WHERE id = $1 AND thread_id = $2 AND "resourceId" IS NOT DISTINCT FROM $3 AND org_id=$4 AND project_id=$5"#;
 
@@ -119,7 +119,7 @@ JOIN scarlett_threads child ON child."parentThreadId"=parent.id AND child.org_id
 WHERE parent.id=ANY($1) AND parent.org_id=$2 AND parent.project_id=$3
 "#;
 
-const BRANCH_MESSAGE_STATES: &str = r#"SELECT u.ord,COALESCE(m."createdAtZ",m."createdAt" AT TIME ZONE 'UTC'),CASE WHEN m.id IS NULL THEN NULL ELSE m.content=u.content::jsonb AND m.role=u.role END,CASE WHEN m.id IS NULL THEN COALESCE(u.created_at::timestamptz,NOW()) ELSE COALESCE(m."createdAtZ",m."createdAt" AT TIME ZONE 'UTC',NOW()) END FROM unnest($1::text[],$2::text[],$3::text[],$4::text[],$5::text[],$6::bool[]) WITH ORDINALITY AS u(id,thread_id,content,role,created_at,discovered,ord) LEFT JOIN scarlett_messages m ON u.discovered AND m.id=u.id AND m.thread_id=u.thread_id AND m.org_id=$7 AND m.project_id=$8"#;
+const BRANCH_MESSAGE_STATES: &str = r#"SELECT u.ord,COALESCE(m."createdAtZ",m."createdAt" AT TIME ZONE 'UTC'),CASE WHEN m.id IS NULL THEN NULL ELSE public.scarlett_message_content(m.content)=public.scarlett_message_content(u.content) AND m.role=u.role END,CASE WHEN m.id IS NULL THEN COALESCE(u.created_at::timestamptz,NOW()) ELSE COALESCE(m."createdAtZ",m."createdAt" AT TIME ZONE 'UTC',NOW()) END FROM unnest($1::text[],$2::text[],$3::text[],$4::text[],$5::text[],$6::bool[]) WITH ORDINALITY AS u(id,thread_id,content,role,created_at,discovered,ord) LEFT JOIN scarlett_messages m ON u.discovered AND m.id=u.id AND m.thread_id=u.thread_id AND m.org_id=$7 AND m.project_id=$8"#;
 
 const STORED_MESSAGE_TIMES: &str = r#"SELECT id,COALESCE("createdAtZ","createdAt" AT TIME ZONE 'UTC') FROM scarlett_messages WHERE id=ANY($1) AND org_id=$2 AND project_id=$3"#;
 
@@ -497,7 +497,7 @@ async fn bump_threads(
         .fetch_all(&mut **tx)
         .await?;
     if bumped.len() != thread_ids.len() {
-        let bumped = bumped.into_iter().collect::<HashSet<_, _>>();
+        let bumped = bumped.into_iter().collect::<HashSet<_>>();
         if let Some(missing) = thread_ids
             .iter()
             .find(|thread_id| !bumped.contains(thread_id.as_str()))

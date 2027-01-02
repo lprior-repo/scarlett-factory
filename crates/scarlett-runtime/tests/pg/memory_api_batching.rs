@@ -194,6 +194,44 @@ async fn batched_branch_checks_reject_conflicts_across_multiple_messages() -> Te
 
 #[tokio::test]
 #[ignore = "requires the disposable PostgreSQL lab"]
+async fn saves_new_repeated_and_legacy_text_messages() -> TestResult<()> {
+    support::with_scratch_database(&ddl(), |pool| async move {
+        let scope = scope(project(PROJECT_A));
+        create_thread(&pool, &scope, "thread", "owner").await?;
+        let message = row("message", "thread", "owner");
+        save_messages(&pool, &scope, &[message]).await?;
+        save_messages(&pool, &scope, &[message]).await?;
+        sqlx::query(
+            "INSERT INTO public.scarlett_messages \
+             (id,thread_id,content,role,type,\"createdAt\",\"createdAtZ\",\"resourceId\",org_id,project_id) \
+             VALUES ('legacy','thread','legacy plain text','assistant','v2',NOW(),NOW(),'owner','local',$1)",
+        )
+        .bind(scope.project_id())
+        .execute(&pool)
+        .await?;
+        save_messages(
+            &pool,
+            &scope,
+            &[NewMessage {
+                content: BODY,
+                ..row("legacy", "thread", "owner")
+            }],
+        )
+        .await?;
+        let contents: Vec<String> = sqlx::query_scalar(
+            "SELECT content FROM public.scarlett_messages WHERE id = ANY($1) ORDER BY id",
+        )
+        .bind(vec!["legacy".to_owned(), "message".to_owned()])
+        .fetch_all(&pool)
+        .await?;
+        assert_eq!(contents, [BODY, BODY]);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable PostgreSQL lab"]
 async fn physical_messages_break_equal_timestamp_ties_by_id() -> TestResult<()> {
     support::with_scratch_database(&ddl(), |pool| async move {
         let scope = scope(project(PROJECT_A));
