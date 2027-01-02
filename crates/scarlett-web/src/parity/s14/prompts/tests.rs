@@ -476,17 +476,243 @@ fn prompt_schema_round_trip_preserves_all_original_constraints() {
 }
 
 #[test]
-fn string_rule_values_and_invalid_numbers_keep_their_input() {
+fn string_rule_values_keep_their_input() {
     assert_eq!(Entry::String.read("123"), json!("123"));
     assert_eq!(Entry::String.read("true"), json!("true"));
     assert_eq!(
         Entry::StringList.read("123,true,null"),
         json!(["123", "true", "null"])
     );
-    assert_eq!(Entry::Number.read("not-a-number"), json!("not-a-number"));
+}
+
+#[test]
+fn invalid_number_rule_values_block_the_save() {
+    let source = Source {
+        name: "block".into(),
+        description: None,
+        content: "content".into(),
+        request_context_schema: Some(json!({
+            "type": "object",
+            "properties": {"count": {"type": "integer"}}
+        })),
+        rules: Some(
+            serde_json::from_value(json!({
+                "operator": "AND",
+                "conditions": [{"field": "count", "operator": "equals", "value": "12abc"}]
+            }))
+            .unwrap(),
+        ),
+    };
+    let mut draft = Draft::new(&source);
+    assert!(draft.errors().rules.is_none());
+    assert!(draft.submit().is_none());
     assert_eq!(
-        Entry::Number.show(Some(&json!("not-a-number"))),
-        "not-a-number"
+        draft.errors().rules.as_deref(),
+        Some("Enter a valid number for count")
+    );
+
+    let mut draft = Draft::new(&Source {
+        rules: Some(
+            serde_json::from_value(json!({
+                "operator": "AND",
+                "conditions": [{"field": "count", "operator": "equals", "value": 12}]
+            }))
+            .unwrap(),
+        ),
+        ..source
+    });
+    let submitted = draft.submit().expect("a numeric value saves");
+    assert!(draft.errors().rules.is_none());
+    assert_eq!(submitted.rules, draft.form.rules);
+}
+
+#[test]
+fn changing_a_variable_kind_drops_constraints_that_no_longer_fit() {
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "count": {
+                "type": "string",
+                "description": "Retries",
+                "enum": ["one", "two"],
+                "minLength": 1,
+                "format": "enum",
+                "default": "one",
+                "x-internal": true
+            },
+            "reference": {"$ref": "#/$defs/count", "description": "Reference"}
+        }
+    });
+    let source = Source {
+        name: "block".into(),
+        description: None,
+        content: "content".into(),
+        request_context_schema: Some(schema),
+        rules: None,
+    };
+    let mut form = Form::from_source(&source);
+    let variables = form.variables.as_mut().unwrap();
+    assert_eq!(variables[0].name, "count");
+    schema::update(variables, &[0], |variable| {
+        variable.set_kind(FieldType::Number)
+    });
+    schema::update(variables, &[1], |variable| {
+        variable.set_kind(FieldType::Number)
+    });
+    let edited = form.params().request_context_schema.unwrap();
+    assert_eq!(edited["properties"]["count"]["type"], json!("number"));
+    assert_eq!(
+        edited["properties"]["count"]["description"],
+        json!("Retries")
+    );
+    assert_eq!(edited["properties"]["count"]["x-internal"], json!(true));
+    let count = edited["properties"]["count"].as_object().unwrap();
+    for key in ["enum", "minLength", "format", "default"] {
+        assert!(!count.contains_key(key), "stale {key} remained");
+    }
+    let reference = edited["properties"]["reference"].as_object().unwrap();
+    assert_eq!(reference.get("type"), Some(&json!("number")));
+    assert_eq!(reference.get("description"), Some(&json!("Reference")));
+    assert!(!reference.contains_key("$ref"));
+}
+
+#[test]
+fn schema_edits_merge_renames_removals_reordering_and_additions() {
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "first": {"type": "string", "description": "First", "minLength": 1},
+            "second": {"type": "integer", "minimum": 0},
+            "third": {"type": "boolean", "default": true}
+        },
+        "required": ["first", "second"]
+    });
+    let source = Source {
+        name: "block".into(),
+        description: None,
+        content: "content".into(),
+        request_context_schema: Some(schema),
+        rules: None,
+    };
+    let mut form = Form::from_source(&source);
+    let variables = form.variables.as_mut().unwrap();
+    variables[0].name = "renamed".into();
+    variables.swap(1, 2);
+    schema::remove(variables, &[2]);
+    variables.push(Variable {
+        name: "added".into(),
+        kind: FieldType::Text,
+        description: Some("Added".into()),
+        ..Variable::default()
+    });
+    let edited = form.params().request_context_schema.unwrap();
+    assert_eq!(
+        edited,
+        json!({
+            "type": "object",
+            "properties": {
+                "renamed": {"type": "string", "description": "First", "minLength": 1},
+                "third": {"type": "boolean", "default": true},
+                "added": {"type": "string", "description": "Added"}
+            },
+            "required": ["renamed", "added"]
+        })
+    );
+}
+
+#[test]
+fn nested_array_item_edits_and_reference_properties_keep_original_schema() {
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "users": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "name": {"type": "string", "default": "anonymous"},
+                        "tags": {"type": "array", "items": {"type": "string", "enum": ["a", "b"]}}
+                    },
+                    "required": ["name"]
+                }
+            },
+            "reference": {"$ref": "#/$defs/user", "description": "Before"}
+        }
+    });
+    let source = Source {
+        name: "block".into(),
+        description: None,
+        content: "content".into(),
+        request_context_schema: Some(schema.clone()),
+        rules: None,
+    };
+    let mut form = Form::from_source(&source);
+    let variables = form.variables.as_mut().unwrap();
+    let reference = variables
+        .iter()
+        .position(|v| v.name == "reference")
+        .unwrap();
+    let users = variables.iter().position(|v| v.name == "users").unwrap();
+    schema::update(variables, &[users, 0], |variable| {
+        assert_eq!(variable.name, "name");
+        variable.description = Some("Display name".into());
+    });
+    schema::update(variables, &[reference], |variable| {
+        variable.description = Some("After".into());
+    });
+    let edited = form.params().request_context_schema.unwrap();
+    assert_eq!(edited["properties"]["users"]["minItems"], json!(1));
+    assert_eq!(
+        edited["properties"]["users"]["items"]["additionalProperties"],
+        json!(false)
+    );
+    assert_eq!(
+        edited["properties"]["users"]["items"]["required"],
+        json!(["name"])
+    );
+    assert_eq!(
+        edited["properties"]["users"]["items"]["properties"]["tags"],
+        schema["properties"]["users"]["items"]["properties"]["tags"]
+    );
+    assert_eq!(
+        edited["properties"]["users"]["items"]["properties"]["name"],
+        json!({"type": "string", "default": "anonymous", "description": "Display name"})
+    );
+    assert_eq!(
+        edited["properties"]["reference"],
+        json!({"$ref": "#/$defs/user", "description": "After"})
+    );
+}
+
+#[test]
+fn a_clean_draft_rebase_carries_the_latest_original_schema() {
+    let original = Source {
+        name: "block".into(),
+        description: None,
+        content: "content".into(),
+        request_context_schema: Some(json!({
+            "type": "object",
+            "properties": {"before": {"type": "string", "minLength": 2}}
+        })),
+        rules: None,
+    };
+    let latest = Source {
+        description: Some("Latest description".into()),
+        request_context_schema: Some(json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {"after": {"type": "integer", "minimum": 1}}
+        })),
+        ..original.clone()
+    };
+    let mut draft = Draft::new(&original);
+    draft.refresh(&latest);
+    assert_eq!(draft.form.variables, Form::from_source(&latest).variables);
+    assert_eq!(
+        draft.form.params().request_context_schema,
+        latest.request_context_schema.clone()
     );
 }
 

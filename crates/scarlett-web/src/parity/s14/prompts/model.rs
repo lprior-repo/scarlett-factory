@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    rules::Group,
+    rules::{self, Group},
     schema::{self, Variable},
 };
 
@@ -202,7 +202,12 @@ impl Form {
     }
 
     pub(super) fn errors(&self) -> Errors {
+        let rules = self.rules.as_ref().and_then(|group| {
+            let schema = self.schema()?;
+            rules::invalid_rule(group, &schema)
+        });
         Errors {
+            rules,
             name: if self.name.trim().is_empty() {
                 Some("Name is required")
             } else if length(&self.name) > 100 {
@@ -229,16 +234,20 @@ fn length(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Errors {
     pub(super) name: Option<&'static str>,
     pub(super) description: Option<&'static str>,
     pub(super) content: Option<&'static str>,
+    pub(super) rules: Option<String>,
 }
 
 impl Errors {
-    pub(super) const fn is_empty(self) -> bool {
-        self.name.is_none() && self.description.is_none() && self.content.is_none()
+    pub(super) fn is_empty(&self) -> bool {
+        self.name.is_none()
+            && self.description.is_none()
+            && self.content.is_none()
+            && self.rules.is_none()
     }
 }
 

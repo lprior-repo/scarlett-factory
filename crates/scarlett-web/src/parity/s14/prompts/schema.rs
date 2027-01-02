@@ -101,6 +101,9 @@ impl Default for Variable {
 
 impl Variable {
     pub(super) fn set_kind(&mut self, kind: FieldType) {
+        if self.kind != kind {
+            self.drop_unfit_keys(self.kind, kind);
+        }
         self.kind = kind;
         match kind {
             FieldType::Object => {
@@ -130,6 +133,29 @@ impl Variable {
             _ => None,
         };
         properties.unwrap_or_default()
+    }
+
+    fn drop_unfit_keys(&mut self, previous: FieldType, kind: FieldType) {
+        let Some(original) = self.original.as_deref_mut().and_then(Value::as_object_mut) else {
+            return;
+        };
+        original.retain(|key, value| {
+            if matches!(
+                key.as_str(),
+                "type" | "title" | "description" | "deprecated" | "readOnly" | "writeOnly"
+            ) || key.starts_with("x-")
+            {
+                return true;
+            }
+            match key.as_str() {
+                "format" => previous.schema_type() == kind.schema_type(),
+                "default" | "const" => matches_kind(kind, value),
+                "enum" | "examples" => value
+                    .as_array()
+                    .is_some_and(|values| values.iter().all(|value| matches_kind(kind, value))),
+                key => keyword_fits(kind, key),
+            }
+        });
     }
 
     fn children_mut(&mut self) -> Option<&mut Vec<Self>> {
@@ -221,6 +247,44 @@ impl Variable {
         };
         variable.original_projection = Some(Box::new(variable.generated_schema()));
         variable
+    }
+}
+
+fn matches_kind(kind: FieldType, value: &Value) -> bool {
+    match kind {
+        FieldType::Number => value.is_number(),
+        FieldType::Boolean => value.is_boolean(),
+        FieldType::String | FieldType::Text => value.is_string(),
+        FieldType::Object => value.is_object(),
+        FieldType::Array => value.is_array(),
+    }
+}
+
+fn keyword_fits(kind: FieldType, key: &str) -> bool {
+    match kind {
+        FieldType::Number => matches!(
+            key,
+            "minimum" | "maximum" | "exclusiveMinimum" | "exclusiveMaximum" | "multipleOf"
+        ),
+        FieldType::String | FieldType::Text => matches!(
+            key,
+            "minLength" | "maxLength" | "pattern" | "contentEncoding" | "contentMediaType"
+        ),
+        FieldType::Array => matches!(
+            key,
+            "items" | "minItems" | "maxItems" | "uniqueItems" | "contains" | "prefixItems"
+        ),
+        FieldType::Object => matches!(
+            key,
+            "properties"
+                | "required"
+                | "additionalProperties"
+                | "patternProperties"
+                | "minProperties"
+                | "maxProperties"
+                | "propertyNames"
+        ),
+        FieldType::Boolean => false,
     }
 }
 

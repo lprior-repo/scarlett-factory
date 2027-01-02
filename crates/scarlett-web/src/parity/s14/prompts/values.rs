@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use super::rules::{
     Operator, parse_list, parse_number, parse_number_input, parse_string_list, parse_value,
-    show_value,
+    show_value, value_problem,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,7 +139,7 @@ pub(super) fn ValueField(
         };
         return rsx! {
             for entry in [entry] {
-                TypedValue { key: "{entry:?}", value: value.clone(), entry, onchange }
+                TypedValue { key: "{entry:?}", value: value.clone(), entry, kind: kind.clone(), onchange }
             }
         };
     }
@@ -190,9 +190,11 @@ pub(super) fn ValueField(
 fn TypedValue(
     value: Option<Value>,
     entry: Entry,
+    kind: String,
     onchange: EventHandler<Option<Value>>,
 ) -> Element {
     let mut typed = use_signal(|| entry.show(value.as_ref()));
+    let problem = value_problem(&kind, value.as_ref());
     let shown = {
         let typed = typed();
         if value.as_ref() == Some(&entry.read(&typed))
@@ -213,6 +215,7 @@ fn TypedValue(
             r#type: "text",
             inputmode: if entry == Entry::Number { "decimal" } else { "text" },
             aria_label: label,
+            aria_invalid: problem.is_some().to_string(),
             placeholder,
             value: shown,
             oninput: move |event| {
@@ -221,6 +224,9 @@ fn TypedValue(
                 typed.set(text);
                 onchange.call(Some(value));
             },
+        }
+        if let Some(problem) = problem {
+            span { class: "error", role: "alert", "{problem}" }
         }
     }
 }
