@@ -176,12 +176,14 @@ pub fn sse_data(frame: &str) -> Option<String> {
     }
     let mut found = false;
     let data = frame
-        .lines()
+        .split(|character| character == '\r' || character == '\n')
         .filter_map(|line| {
-            line.strip_prefix("data:").map(|line| {
-                found = true;
-                line.strip_prefix(' ').unwrap_or(line)
-            })
+            line.strip_prefix("data:")
+                .or_else(|| (line == "data").then_some(""))
+                .map(|line| {
+                    found = true;
+                    line.strip_prefix(' ').unwrap_or(line)
+                })
         })
         .collect::<Vec<_>>()
         .join("\n");
@@ -331,6 +333,9 @@ mod tests {
     fn empty_data_is_not_a_missing_data_field() {
         assert_eq!(sse_data("event: message"), None);
         assert_eq!(sse_data("data:"), Some(String::new()));
+        assert_eq!(sse_data("data"), Some(String::new()));
+        assert_eq!(sse_data("database: no"), None);
+        assert_eq!(sse_data("data: one\rdata: two"), Some("one\ntwo".into()));
     }
 
     #[test]

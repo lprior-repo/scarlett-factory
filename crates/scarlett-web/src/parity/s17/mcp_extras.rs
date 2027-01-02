@@ -410,6 +410,13 @@ fn latest_page_value(
     value(extras.last().unwrap_or(initial))
 }
 
+fn tasks_active(initial: &TaskPage, extras: &[TaskPage]) -> bool {
+    std::iter::once(initial)
+        .chain(extras)
+        .flat_map(|page| page.tasks.iter())
+        .any(|task| !task_terminal(task))
+}
+
 #[component]
 pub fn McpTasks(
     context: ScreenContext,
@@ -467,6 +474,28 @@ pub fn McpTasks(
     let find_server = server_id.clone();
     let mut find_id = use_signal(String::new);
     let mut find_result = use_signal(|| None::<Result<Option<Value>, ClientError>>);
+    let mut refresh_generation = use_signal(|| 0u64);
+    let task_resource = tasks;
+    use_effect(move || {
+        let active = match &*task_resource.read() {
+            Some(Ok(page)) => tasks_active(page, &extra_pages()),
+            _ => false,
+        };
+        refresh_generation += 1;
+        let current = refresh_generation.peek();
+        if active {
+            spawn(async move {
+                if super::common::sleep(2000).await && refresh_generation.peek() == current {
+                    task_resource.restart();
+                }
+            });
+        }
+    });
+    use_drop(move || {
+        refresh_generation += 1;
+        more_generation += 1;
+        find_generation += 1;
+    });
     let content = match tasks.read().as_ref() {
         None => rsx! { Loading { label: "tasks" } },
         Some(Err(error)) => {
@@ -617,6 +646,24 @@ fn McpTaskDrawer(
                 .await
                 .map_err(|error| error.to_string())
         }
+    });
+    let mut refresh_generation = use_signal(|| 0u64);
+    let task_resource = task;
+    use_effect(move || {
+        let active = matches!(&*task_resource.read(), Some(Ok(Some(task))) if !task_terminal(task));
+        refresh_generation += 1;
+        let current = refresh_generation.peek();
+        if active {
+            spawn(async move {
+                if super::common::sleep(2000).await && refresh_generation.peek() == current {
+                    task_resource.restart();
+                }
+            });
+        }
+    });
+    use_drop(move || {
+        refresh_generation += 1;
+        action_generation += 1;
     });
     let loaded = task.read().clone();
     let close = onclose.clone();
@@ -792,5 +839,22 @@ mod tests {
             latest_page_value(&initial, &[], |page| page.cursor.clone()).as_deref(),
             Some("first")
         );
+    }
+
+    #[test]
+    fn polling_stops_only_when_every_loaded_task_is_terminal() {
+        let mut initial = TaskPage {
+            tasks: vec![json!({"status": "completed"})],
+            ..Default::default()
+        };
+        assert!(!tasks_active(&initial, &[]));
+        initial.tasks.push(json!({"status": "input_required"}));
+        assert!(tasks_active(&initial, &[]));
+        initial.tasks.pop();
+        let extras = vec![TaskPage {
+            tasks: vec![json!({"status": "working"})],
+            ..Default::default()
+        }];
+        assert!(tasks_active(&initial, &extras));
     }
 }
