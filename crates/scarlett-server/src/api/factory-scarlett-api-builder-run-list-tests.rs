@@ -22,7 +22,7 @@ type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 const TEMPLATE_PATH: &str = "/api/agent-builder/merge-template/runs";
 
 async fn seed_journals(pool: &PgPool) -> TestResult {
-    sqlx::raw_sql(r#"
+    sqlx::query(r#"
         INSERT INTO public.scarlett_workflow_runs
             (workflow_name, run_id, "resourceId", project_id, status, header, "lastSeq", "startStateSeq", "stateShared",
              "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
@@ -338,7 +338,7 @@ async fn template_run_list_filters_foreign_owner_before_count_and_pagination() -
     let (db, router) = mounted_router().await?;
     let pool = PgPool::connect(&db.url()).await?;
     seed_journals(&pool).await?;
-    sqlx::raw_sql(r#"
+    sqlx::query(r#"
         INSERT INTO public.scarlett_workflow_runs
             (workflow_name, run_id, "resourceId", project_id, status, header, "lastSeq", "startStateSeq", "stateShared",
              "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
@@ -547,7 +547,7 @@ async fn runs_list_materializes_checkpoint_patches_and_referenced_draft() -> Tes
         })
     );
     let mut tx = pool.begin().await?;
-    sqlx::raw_sql(r#"
+    sqlx::query(r#"
         INSERT INTO public.scarlett_workflow_run_entries (workflow_name, run_id, seq, kind, payload)
         VALUES ('agent-builder-template', 'shared', 10, 'state-patch', '[{"op":"set","path":["count"],"value":3}]');
         UPDATE public.scarlett_workflow_runs
@@ -667,7 +667,7 @@ async fn runs_list_reads_older_text_rows_only_after_explicit_import() -> TestRes
     }
     let (db, router) = mounted_router().await?;
     let pool = PgPool::connect(&db.url()).await?;
-    sqlx::raw_sql(r#"
+    sqlx::query(r#"
         DROP TABLE IF EXISTS public.scarlett_workflow_snapshot;
         CREATE TABLE public.scarlett_workflow_snapshot (
             workflow_name text NOT NULL, run_id text NOT NULL, snapshot text NOT NULL,
@@ -768,7 +768,7 @@ async fn runs_list_uses_process_timezone_for_raw_timestamps() -> TestResult {
     let (db, router) = mounted_router().await?;
     let pool = PgPool::connect(&db.url()).await?;
     seed_journals(&pool).await?;
-    sqlx::raw_sql(r#"
+    sqlx::query(r#"
         UPDATE public.scarlett_workflow_runs SET "resourceId" = 'zone',
             "createdAt" = '2023-11-14 18:00:00', "updatedAt" = '2023-11-14 18:05:00'
         WHERE workflow_name = 'agent-builder-template' AND run_id = 'base-time';

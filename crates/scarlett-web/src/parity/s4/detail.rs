@@ -27,6 +27,9 @@ pub fn RunDetailScreen(
     let request_api = api.clone();
     let request_project = project.clone();
     let request_run_id = run_id.clone();
+    let poll_api = api.clone();
+    let poll_project = project.clone();
+    let poll_run_id = run_id.clone();
     let refresh = revision();
     let resource = use_resource(use_reactive!(|(
         request_api,
@@ -38,22 +41,23 @@ pub fn RunDetailScreen(
         async move { request_api.run(&request_project, &request_run_id).await }
     }));
     use_future(use_reactive!(|(
-        request_api,
-        request_project,
-        request_run_id,
+        poll_api,
+        poll_project,
+        poll_run_id,
     )| {
         async move {
             let mut seen_status: Option<String> = None;
             loop {
                 gloo_timers::future::TimeoutFuture::new(RUN_POLL_INTERVAL_MS).await;
-                let Ok(run) = request_api.run(&request_project, &request_run_id).await else {
+                let Ok(run) = poll_api.run(&poll_project, &poll_run_id).await else {
                     continue;
                 };
                 let status = run.status().to_owned();
                 let changed = seen_status.as_ref().is_some_and(|seen| seen != &status);
                 seen_status = Some(status);
                 if changed {
-                    revision.set(revision.peek().wrapping_add(1));
+                    let next = revision.peek().wrapping_add(1);
+                    revision.set(next);
                 }
                 if run.terminal() && !run.needs_approval() {
                     break;
@@ -147,7 +151,7 @@ pub fn RunDetailScreen(
                                         revision,
                                     ));
                                 }
-                            }, confirm_label }
+                            }, "{confirm_label}" }
                         }
                     }
                 }

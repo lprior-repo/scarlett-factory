@@ -2,6 +2,7 @@ use axum::{Router, extract::Request, http::StatusCode, response::Response, routi
 use serde_json::{Value, json};
 
 use super::super::{
+    ProjectReads,
     factory_scarlett_api_observability::{capabilities_snapshot, local_enabled},
     local_mutation_request, native_json, native_raw_json,
 };
@@ -178,17 +179,17 @@ mod tests {
 
     #[tokio::test]
     async fn packages_route_maps_cms_to_mounted_project_storage() -> TestResult {
-        let request = request(
+        let unmounted = request(
             Method::GET,
             "/api/system/packages",
             "localhost",
             Some("http://localhost"),
         )?;
-        let (status, body) = answer(inner(false), request).await?;
+        let (status, body) = answer(inner(false), unmounted).await?;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["cmsEnabled"], json!(false));
 
-        let request = request(
+        let mounted = request(
             Method::GET,
             "/api/system/packages",
             "localhost",
@@ -197,7 +198,7 @@ mod tests {
         let app = inner(false).layer(Extension(storage_at(
             "postgres://unused@127.0.0.1:1/unneeded",
         )));
-        let (status, body) = answer(app, request).await?;
+        let (status, body) = answer(app, mounted).await?;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["cmsEnabled"], json!(true));
         Ok(())

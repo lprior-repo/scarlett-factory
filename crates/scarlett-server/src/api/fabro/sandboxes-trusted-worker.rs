@@ -129,7 +129,7 @@ impl TrustedWorkerLauncher {
             firing,
             attempt,
             claim_no,
-            claim_until: Timestamp::from_second(until.timestamp(), until.timestamp_subsec_nanos())
+            claim_until: Timestamp::new(until.timestamp(), until.timestamp_subsec_nanos().cast_signed())
                 .map_err(|_| RemoteFailure::Permanent("active worker lease expiry is invalid"))?,
         })
     }
@@ -230,7 +230,7 @@ impl TrustedWorkerLauncher {
         let stream = TcpStream::connect((self.endpoint.host.as_str(), self.endpoint.port))
             .await
             .map_err(|_| RemoteFailure::Retry)?;
-        let (mut sender, conn) = handshake(stream)
+        let (mut sender, conn) = handshake(hyper_util::rt::TokioIo::new(stream))
             .await
             .map_err(|_| RemoteFailure::Retry)?;
         tokio::spawn(async move { let _ = conn.await; });
@@ -326,7 +326,7 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(bytes.len().saturating_div(4) * 3);
     let mut acc: u32 = 0;
     let mut bits = 0;
-    for &byte in bytes.iter().filter(|b| !byte.is_ascii_whitespace()) {
+    for &byte in bytes.iter().filter(|byte| !byte.is_ascii_whitespace()) {
         let value = match byte {
             b'A'..=b'Z' => (byte - b'A') as u32,
             b'a'..=b'z' => (byte - b'a' + 26) as u32,
@@ -376,7 +376,7 @@ mod tests {
             firing: 2,
             attempt: 3,
             claim_no: 4,
-            claim_until: Timestamp::from_second(10, 0).unwrap(),
+            claim_until: Timestamp::from_second(10).unwrap(),
         };
         let mut b = a.clone();
         b.claim_no += 1;

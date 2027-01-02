@@ -1042,7 +1042,7 @@ pub(super) async fn handle(
                         );
                     }
                 };
-                if route == "stream" {
+                if *route == "stream" {
                     let project = match project_scope::resolve(&storage.pool, headers).await {
                         Ok(project) => project,
                         Err(response) => return response,

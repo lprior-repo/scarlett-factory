@@ -19,7 +19,7 @@ fn draft_conditions(
                 option { value: "OR", selected: draft_condition_operator() == "OR", "OR" }
             }
             input { r#type: "hidden", name: "condition-count", value: "{draft_condition_rows.read().len()}" }
-            for (index, row) in draft_condition_rows().iter().enumerate() {
+            for (index, row) in draft_condition_rows().into_iter().enumerate() {
                 fieldset { key: "draft-condition-{index}",
                     select { name: "condition-{index}-field", aria_label: "Condition {index} field", disabled: busy(), value: "{row.field}",
                         oninput: move |event| draft_condition_rows.with_mut(|rows| rows[index].field = event.value()),
@@ -28,9 +28,8 @@ fn draft_conditions(
                         }
                     }
                     select { name: "condition-{index}-operator", aria_label: "Condition {index} operator", disabled: busy(), value: "{row.operator}",
-                        oninput: move |event| {
+                        oninput: { let was_list = matches!(row.operator.as_str(), "in" | "not_in"); move |event| {
                             let operator = event.value();
-                            let was_list = matches!(row.operator.as_str(), "in" | "not_in");
                             let is_list = matches!(operator.as_str(), "in" | "not_in");
                             draft_condition_rows.with_mut(|rows| {
                                 rows[index].operator = operator;
@@ -38,7 +37,7 @@ fn draft_conditions(
                                     rows[index].value = rows[index].value.trim_end_matches('\n').to_owned();
                                 }
                             });
-                        },
+                        } },
                         for operator in CONDITION_OPERATORS {
                             option { value: "{operator}", selected: row.operator == *operator, "{operator}" }
                         }

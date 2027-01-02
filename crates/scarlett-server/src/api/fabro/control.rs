@@ -189,10 +189,11 @@ impl ControlApi {
 }
 
 pub fn routes(api: ControlApi) -> Router {
+    let pool = api.pool.clone();
     let router = api
         .router()
         .layer(middleware::from_fn(crate::units::parity::request_id::layer));
-    let Some(pool) = api.pool.clone() else {
+    let Some(pool) = pool else {
         return router;
     };
     router.layer(middleware::from_fn(

@@ -45,6 +45,8 @@ pub(crate) enum InstallRuntimeError {
     Vault(#[from] VaultError),
     #[error("install runtime state is invalid")]
     InvalidState,
+    #[error("install runtime store failed")]
+    Store(#[from] fb02::store::StoreError),
 }
 
 fn apply_mode(decision: ModeDecision) {

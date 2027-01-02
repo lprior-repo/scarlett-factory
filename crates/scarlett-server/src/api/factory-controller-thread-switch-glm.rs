@@ -332,6 +332,7 @@ mod tests {
             "thread-switch-recovered-old",
             Some(&json!({"threadId":"thread-switch-recovered-next"})),
             &json_headers(),
+            None,
         )
         .await;
         assert_eq!(switched.status(), StatusCode::OK);
@@ -362,6 +363,7 @@ mod tests {
             "thread-switch-recovered-old",
             Some(&json!({"threadId":"thread-switch-recovered-next-foreign-session"})),
             &json_headers(),
+            None,
         )
         .await;
         assert_eq!(invalid_same_thread.status(), StatusCode::NOT_FOUND);
@@ -372,6 +374,7 @@ mod tests {
             "thread-switch-recovered-old",
             Some(&json!({"threadId":"thread-switch-recovered-next"})),
             &json_headers(),
+            None,
         )
         .await;
         assert_eq!(same_thread.status(), StatusCode::OK);
@@ -387,6 +390,7 @@ mod tests {
             "thread-switch-recovered-old",
             Some(&json!({"threadId":"thread-switch-recovered-old"})),
             &json_headers(),
+            None,
         )
         .await;
         assert_eq!(switched_back.status(), StatusCode::OK);
@@ -450,6 +454,7 @@ mod tests {
             session,
             Some(&json!({"threadId":target})),
             &json_headers(),
+            None,
         )
         .await;
 
@@ -523,6 +528,7 @@ mod tests {
             session,
             Some(&json!({"threadId":target})),
             &json_headers(),
+            None,
         )
         .await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
@@ -554,6 +560,7 @@ mod tests {
             session,
             Some(&json!({"threadId":target})),
             &json_headers(),
+            None,
         )
         .await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
@@ -566,6 +573,7 @@ mod tests {
             session,
             Some(&json!({"threadId":"thread-switch-unbound-foreign-session"})),
             &json_headers(),
+            None,
         )
         .await;
         assert_eq!(foreign_response.status(), StatusCode::NOT_FOUND);
@@ -607,6 +615,7 @@ mod tests {
             session,
             Some(&json!({"threadId":target})),
             &json_headers(),
+            None,
         )
         .await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
@@ -652,6 +661,7 @@ mod tests {
             session,
             Some(&json!({"threadId":target})),
             &json_headers(),
+            None,
         )
         .await;
         assert_eq!(switched.status(), StatusCode::OK);
@@ -720,6 +730,7 @@ mod tests {
             session,
             Some(&json!({"threadId":session})),
             &json_headers(),
+            None,
         )
         .await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);

@@ -28,7 +28,7 @@ pub(super) struct EventStreamSession {
 
 impl EventStreamSession {
     fn active(&self) -> bool {
-        **self.generation.peek() == self.current
+        *self.generation.peek() == self.current
     }
 
     fn publish(&mut self) {
@@ -54,7 +54,7 @@ impl EventStreamSession {
             body,
             controller.as_ref(),
             move |frame| {
-                if **generation.peek() != current {
+                if *generation.peek() != current {
                     return;
                 }
                 match text(frame, "type") {

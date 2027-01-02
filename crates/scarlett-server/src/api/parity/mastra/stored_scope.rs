@@ -108,33 +108,36 @@ impl StoredScope {
         extensions.get()
     }
 
-    pub(crate) async fn resolve_for(
+    pub(crate) fn resolve_for<'a>(
         request: &Request,
-        pool: &sqlx::PgPool,
-    ) -> Result<Self, Response> {
-        if let Some(scope) = Self::of(request.extensions()) {
-            return Ok(scope.clone());
+        pool: &'a sqlx::PgPool,
+    ) -> impl Future<Output = Result<Self, Response>> + Send + use<'a> {
+        let known = Self::of(request.extensions()).cloned();
+        let headers = request.headers().clone();
+        let auth = crate::units::factory_request_auth::resolve_request_auth(request);
+        async move {
+        if let Some(scope) = known {
+            return Ok(scope);
         }
-        let headers = request.headers();
         let Some(value) = headers.get(PROJECT_HEADER) else {
             return Err(native_json(
                 StatusCode::BAD_REQUEST,
                 json!({"error":PROJECT_REQUIRED}),
-                headers,
+                &headers,
             ));
         };
-        let Ok(project_id) = value
+        let Some(project_id) = value
             .to_str()
             .ok()
             .and_then(|value| Uuid::parse_str(value).ok())
         else {
-            return Err(project_not_found(headers));
+            return Err(project_not_found(&headers));
         };
-        let Ok(auth) = crate::units::factory_request_auth::resolve_request_auth(request) else {
+        let Ok(auth) = auth else {
             return Err(native_json(
                 StatusCode::UNAUTHORIZED,
                 json!({"error":"unauthorized"}),
-                headers,
+                &headers,
             ));
         };
         let project = sqlx::query_scalar::<_, bool>(
@@ -146,15 +149,16 @@ impl StoredScope {
         .await;
         match project {
             Ok(true) => Ok(Self::new(auth.org_id, project_id, auth.user_id)),
-            Ok(false) => Err(project_not_found(headers)),
+            Ok(false) => Err(project_not_found(&headers)),
             Err(error) => {
                 tracing::error!(%error, "project scope lookup failed");
                 Err(native_json(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     json!({"error":"Internal Server Error"}),
-                    headers,
+                    &headers,
                 ))
             }
+        }
         }
     }
 

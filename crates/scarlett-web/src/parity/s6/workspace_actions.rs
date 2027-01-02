@@ -2,8 +2,8 @@ use dioxus::prelude::*;
 
 use super::api::{WorkspaceSearchHit, merge_search_hits};
 use super::skills::{
-    REGISTRY_PAGE_SIZE, RegistrySkill, format_installs, installed_skill_id, is_installed,
-    parse_skill_source, searches_registry, skill_directory_name, skill_repository, update_summary,
+    REGISTRY_PAGE_SIZE, RegistrySkill, SkillInstallResult, format_installs, installed_skill_id,
+    is_installed, parse_skill_source, registry_source_error, searches_registry, skill_directory_name, skill_repository, update_summary,
 };
 use super::workspace::{mutation_error, normalize_folder_path, valid_workspace_mutation_path};
 use super::{ClientError, Registration, empty_state, loading_state};
@@ -365,19 +365,22 @@ pub fn AddSkillDialog(
                                             if let Some(error) = registry_source_error(&skill.top_source, Some(&skill.name)) {
                                                 p { role: "alert", class: "mt-2 text-xs text-coral", "{error}" }
                                             }
-                                            {
                                                 button {
                                                     r#type: "button",
                                                     class: "mt-2 rounded border px-2 py-1 text-xs",
                                                     disabled: *pending.read()
                                                         || is_installed(skill, &installed_items)
                                                         || registry_source_error(&skill.top_source, Some(&skill.name)).is_some(),
-                                                    onclick: move |_| {
+                                                    onclick: {
+                                                        let api = registration.workspace.clone();
+                                                        let id = workspace_id.clone();
+                                                        let skill = skill.clone();
+                                                        move |_| {
                                                         if *pending.peek() { return; }
                                                         pending.set(true);
                                                         notice.set(None);
-                                                        let api = registration.workspace.clone();
-                                                        let id = workspace_id.clone();
+                                                        let api = api.clone();
+                                                        let id = id.clone();
                                                         let requested_name = skill.name.clone();
                                                         let skill = skill.clone();
                                                         spawn(async move {
@@ -398,10 +401,9 @@ pub fn AddSkillDialog(
                                                                 }
                                                             }
                                                         });
-                                                        },
+                                                        } },
                                                     "Install"
                                                 }
-                                            }
                                         }
                                     }
                                 }

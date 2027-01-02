@@ -1115,7 +1115,7 @@ pub(crate) async fn handle(
             &run_id,
             &project_id,
             requested_resource_id.as_deref(),
-            headers,
+            &headers,
         )
         .await
         {

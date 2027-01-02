@@ -1,5 +1,6 @@
 use std::future::Future;
 use std::pin::Pin;
+use std::str::FromStr;
 
 use axum::body::to_bytes;
 use axum::http::Request;
@@ -7,6 +8,7 @@ use scarlett_runtime::api_runs::definitions::{AuthMethod, CreatedRun, PreparedDe
 use scarlett_runtime::api_runs::versions::WorkflowVersionId;
 use tower::ServiceExt;
 
+use super::configuration::{EnvironmentStore, McpServerStore};
 use super::*;
 
 fn test_principal() -> Principal {
@@ -192,18 +194,18 @@ fn environment_settings(marker: &str) -> super::configuration::EnvironmentSettin
 }
 
 async fn seed_environment(pool: &PgPool, scope: &ProjectScope, id: &str, marker: &str) {
-    PgConfigurationStore::new(pool.clone(), false)
-        .create(
-            configuration_scope(scope),
-            super::configuration::ConfigurationId::new(
-                super::configuration::ConfigurationKind::Environment,
-                id,
-            )
-            .unwrap(),
-            environment_settings(marker),
+    EnvironmentStore::create(
+        &PgConfigurationStore::new(pool.clone(), false),
+        configuration_scope(scope),
+        super::configuration::ConfigurationId::new(
+            super::configuration::ConfigurationKind::Environment,
+            id,
         )
-        .await
-        .unwrap();
+        .unwrap(),
+        environment_settings(marker),
+    )
+    .await
+    .unwrap();
 }
 
 fn run_intent(version: WorkflowVersionId, environment_id: Option<&str>) -> RunIntent {
@@ -634,7 +636,7 @@ async fn db_create_run_persists_references_without_secret_values() {
     assert_eq!(body["lifecycle"]["status"]["kind"], "submitted");
     assert_eq!(body["created_by"]["kind"], "user");
     assert_eq!(body["workflow"]["slug"], "example");
-    let run_id = Ulid::from_string(body["id"].as_str().unwrap()).unwrap();
+    let run_id = Ulid::from_str(body["id"].as_str().unwrap()).unwrap();
     let native_scope =
         scarlett_runtime::api_runs::Scope::new(scope.org(), scope.project().to_owned()).unwrap();
     let uuid = scarlett_runtime::api_runs::ulid_to_uuid(run_id.0);
@@ -676,26 +678,26 @@ async fn db_create_run_persists_references_without_secret_values() {
         Some(before)
     );
 
-    let environment = PgConfigurationStore::new(pool.clone(), false)
-        .get(
-            configuration_scope(&scope),
-            super::configuration::ConfigurationId::new(
-                super::configuration::ConfigurationKind::Environment,
-                "default",
-            )
-            .unwrap(),
+    let environment = EnvironmentStore::get(
+        &PgConfigurationStore::new(pool.clone(), false),
+        configuration_scope(&scope),
+        super::configuration::ConfigurationId::new(
+            super::configuration::ConfigurationKind::Environment,
+            "default",
         )
-        .await
-        .unwrap();
-    let replaced = PgConfigurationStore::new(pool.clone(), false)
-        .replace(
-            configuration_scope(&scope),
-            environment.id.clone(),
-            environment.revision.clone(),
-            environment_settings(after),
-        )
-        .await
-        .unwrap();
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+    let replaced = EnvironmentStore::replace(
+        &PgConfigurationStore::new(pool.clone(), false),
+        configuration_scope(&scope),
+        environment.id.clone(),
+        environment.revision.clone(),
+        environment_settings(after),
+    )
+    .await
+    .unwrap();
     assert_ne!(replaced.revision.as_str(), revision.as_str());
     let settings = scarlett_runtime::api_runs::run_settings::resolve(&pool, uuid)
         .await
@@ -713,14 +715,14 @@ async fn db_create_run_persists_references_without_secret_values() {
     assert!(!saved.contains(after));
     assert!(!saved.contains(before));
 
-    PgConfigurationStore::new(pool.clone(), false)
-        .delete(
-            configuration_scope(&scope),
-            environment.id,
-            replaced.revision,
-        )
-        .await
-        .unwrap();
+    EnvironmentStore::delete(
+        &PgConfigurationStore::new(pool.clone(), false),
+        configuration_scope(&scope),
+        environment.id,
+        replaced.revision,
+    )
+    .await
+    .unwrap();
     sqlx::query(
         "DELETE FROM public.scarlett_environment_revisions WHERE org_id = $1 AND project_id = $2 AND id = 'default'",
     )
@@ -756,7 +758,7 @@ async fn db_run_resolution_never_uses_a_foreign_project_revision() {
     let (status, _, bytes) = send(app, "POST", "/api/v1/runs", Some(body)).await;
     assert_eq!(status, StatusCode::CREATED);
     let body: Value = serde_json::from_slice(&bytes).unwrap();
-    let run_id = Ulid::from_string(body["id"].as_str().unwrap()).unwrap();
+    let run_id = Ulid::from_str(body["id"].as_str().unwrap()).unwrap();
     let uuid = scarlett_runtime::api_runs::ulid_to_uuid(run_id.0);
     sqlx::query(
         "DELETE FROM public.scarlett_environment_revisions WHERE org_id = $1 AND project_id = $2",
@@ -785,37 +787,37 @@ async fn db_run_pins_mcp_server_revision_without_saving_headers() {
     seed_environment(&pool, &scope, "default", "environment-secret").await;
     let secret = "**redacted**";
     let store = PgConfigurationStore::new(pool.clone(), false);
-    let server = store
-        .create(
-            configuration_scope(&scope),
-            super::configuration::ConfigurationId::new(
-                super::configuration::ConfigurationKind::McpServer,
-                "tools",
-            )
-            .unwrap(),
-            super::configuration::McpServerReplace {
-                display_name: "Tools".to_owned(),
-                description: None,
-                transport: super::configuration::McpTransport::Http {
-                    protocol: super::configuration::McpHttpProtocol::StreamableHttp,
-                    url: "https://mcp.example".to_owned(),
-                    headers: std::collections::HashMap::from([(
-                        "Authorization".to_owned(),
-                        secret.to_owned(),
-                    )]),
-                },
-                startup_timeout_secs: 10,
-                tool_timeout_secs: 60,
-            },
+    let server = McpServerStore::create(
+        &store,
+        configuration_scope(&scope),
+        super::configuration::ConfigurationId::new(
+            super::configuration::ConfigurationKind::McpServer,
+            "tools",
         )
-        .await
-        .unwrap();
+        .unwrap(),
+        super::configuration::McpServerReplace {
+            display_name: "Tools".to_owned(),
+            description: None,
+            transport: super::configuration::McpTransport::Http {
+                protocol: super::configuration::McpHttpProtocol::StreamableHttp,
+                url: "https://mcp.example".to_owned(),
+                headers: std::collections::HashMap::from([(
+                    "Authorization".to_owned(),
+                    secret.to_owned(),
+                )]),
+            },
+            startup_timeout_secs: 10,
+            tool_timeout_secs: 60,
+        },
+    )
+    .await
+    .unwrap();
     let stored = create_version_in(&pool, &scope).await;
     let body = serde_json::to_value(run_intent(stored.id, None)).unwrap();
     let (status, _, bytes) = send(app, "POST", "/api/v1/runs", Some(body)).await;
     assert_eq!(status, StatusCode::CREATED);
     let body: Value = serde_json::from_slice(&bytes).unwrap();
-    let run_id = Ulid::from_string(body["id"].as_str().unwrap()).unwrap();
+    let run_id = Ulid::from_str(body["id"].as_str().unwrap()).unwrap();
     let uuid = scarlett_runtime::api_runs::ulid_to_uuid(run_id.0);
     let saved = saved_run_text(&pool, &scope, run_id).await;
     assert!(!saved.contains(secret));
@@ -846,28 +848,28 @@ async fn db_run_pins_mcp_server_revision_without_saving_headers() {
     assert_eq!(settings.mcp_servers[0]["id"], "tools");
     assert_eq!(settings.mcp_servers[0]["revision"], revision.as_str());
 
-    let replaced = store
-        .replace(
-            configuration_scope(&scope),
-            server.id.clone(),
-            server.revision.clone(),
-            super::configuration::McpServerReplace {
-                display_name: "Tools".to_owned(),
-                description: None,
-                transport: super::configuration::McpTransport::Http {
-                    protocol: super::configuration::McpHttpProtocol::StreamableHttp,
-                    url: "https://mcp.example".to_owned(),
-                    headers: std::collections::HashMap::from([(
-                        "Authorization".to_owned(),
-                        "rotated-secret".to_owned(),
-                    )]),
-                },
-                startup_timeout_secs: 10,
-                tool_timeout_secs: 60,
+    let replaced = McpServerStore::replace(
+        &store,
+        configuration_scope(&scope),
+        server.id.clone(),
+        server.revision.clone(),
+        super::configuration::McpServerReplace {
+            display_name: "Tools".to_owned(),
+            description: None,
+            transport: super::configuration::McpTransport::Http {
+                protocol: super::configuration::McpHttpProtocol::StreamableHttp,
+                url: "https://mcp.example".to_owned(),
+                headers: std::collections::HashMap::from([(
+                    "Authorization".to_owned(),
+                    "rotated-secret".to_owned(),
+                )]),
             },
-        )
-        .await
-        .unwrap();
+            startup_timeout_secs: 10,
+            tool_timeout_secs: 60,
+        },
+    )
+    .await
+    .unwrap();
     let settings = scarlett_runtime::api_runs::run_settings::resolve(&pool, uuid)
         .await
         .unwrap();

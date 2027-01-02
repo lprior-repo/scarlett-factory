@@ -1718,6 +1718,7 @@ impl TurnRuntime {
         ),
         TurnStartError,
     > {
+        let turn_org = identity.org;
         let session_id = turn_session_id(address);
         let metadata = sqlx::query_scalar::<_, Option<Value>>(
             r#"SELECT metadata FROM scarlett_threads WHERE id=$1 AND "resourceId"=$2"#,
@@ -1808,7 +1809,7 @@ impl TurnRuntime {
             } else if fleet_custom {
                 let custom = super::super::factory_custom_providers::turn_provider_for(
                     storage,
-                    identity.org,
+                    turn_org,
                     provider,
                     None,
                 )
@@ -2895,7 +2896,13 @@ impl TurnRuntime {
                         storage.pool.clone(),
                         &org,
                         &project,
-                        scarlett_runtime::api_runs::ulid_to_uuid(run),
+                        run.to_string()
+                            .parse::<crate::units::fabro::sessions::Ulid>()
+                            .map_err(|_| {
+                                TurnStartError::Failed(
+                                    "Scarlett session turn is missing its run id".to_owned(),
+                                )
+                            })?,
                     )
                     .await
                     .map_err(TurnStartError::Failed)?,
@@ -3771,17 +3778,17 @@ pub(in crate::units) async fn abort_fabro_turn(
     if !bound {
         return Err(TurnStartError::MissingSession);
     }
-    model_context::check_fabro_authority_for(
+    policy::check_fabro_authority_for(
         &storage.pool,
         org,
         principal,
-        model_context::Address {
+        policy::Address {
             session: session_id,
             resource: project,
             thread: session_id,
         },
         storage.integrations,
-        model_context::BindingOwnership::FabroInteractive,
+        policy::BindingOwnership::FabroInteractive,
     )
     .await?
     .map_err(|error| TurnStartError::Failed(error.to_string()))?;

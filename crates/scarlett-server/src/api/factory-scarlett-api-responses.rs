@@ -132,14 +132,14 @@ async fn create(request: Request, project_id: Uuid) -> Response {
 
 async fn execute(
     project: &ProjectReads,
-    scope: Option<&super::parity::mastra::stored_scope::StoredScope>,
+    stored_scope: Option<&super::parity::mastra::stored_scope::StoredScope>,
     selections: Option<&Selections>,
     mut input: Create<'_>,
     caller: &str,
     project_id: Uuid,
     headers: &HeaderMap,
     query: Option<&str>,
-    scope: Option<&super::parity::ProjectScope>,
+    project_scope: Option<&super::parity::ProjectScope>,
 ) -> Result<Record, Response> {
     let pool = &project.pool;
     let (ancestors, history) = if let Some(id) = input.previous_response_id {
@@ -156,7 +156,7 @@ async fn execute(
         .or(input.agent_id)
         .ok_or_else(|| body_issue(headers, "root", "agent_id is required"))?;
     let agent = agent::resolve(
-        pool, scope, selections, agent_id, &input, caller, headers, query,
+        pool, stored_scope, selections, agent_id, &input, caller, headers, query,
     )
     .await?;
     storage::check_agent(pool, agent_id, &agent.version, caller)
@@ -197,7 +197,7 @@ async fn execute(
     let funding = agent.model.split_once('/').and_then(|(provider, model_id)| {
         super::factory_scarlett_api_agent_generate::call_funding::for_provider(
             &project.pool,
-            scope,
+            project_scope,
             provider,
             model_id,
             agent_id,

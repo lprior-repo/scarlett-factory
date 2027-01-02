@@ -76,7 +76,9 @@ impl Server {
             .map_err(|error| {
                 BenchError::Server(format!("cannot start {}: {error}", bin.display()))
             })?;
-        cluster::register_pid(child.id());
+        if let Some(pid) = child.id() {
+            cluster::register_pid(pid);
+        }
         let mut server = Self {
             child,
             port,
@@ -129,6 +131,8 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        cluster::unregister_pid(self.child.id());
+        if let Some(pid) = self.child.id() {
+            cluster::unregister_pid(pid);
+        }
     }
 }

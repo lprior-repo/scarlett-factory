@@ -18,6 +18,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
+use axum::extract::ws::Message as WsMessage;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -193,7 +194,7 @@ impl Server {
         let (stop, _) = watch::channel(false);
         let terminals = Terminals::new(stop.subscribe(), Some("/usr/bin:/bin".to_owned()));
         let app = router::<()>()
-            .layer(from_fn(parity::dispatch))
+            .layer(from_fn(|req, next| async move { parity::dispatch(req, next).await }))
             .layer(from_fn(factory_scarlett_api_gate::handle))
             .layer(Extension(Access(runs.clone())))
             .layer(Extension(terminals.clone()));
@@ -379,7 +380,7 @@ async fn read_until(client: &mut Client, wanted: &str) -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn typing_runs_in_the_run_directory_and_resize_reaches_the_shell() -> TestResult {
     let server = Server::start().await?;
     let origin = format!("http://{}", server.address);
@@ -399,7 +400,7 @@ async fn typing_runs_in_the_run_directory_and_resize_reaches_the_shell() -> Test
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn a_foreign_origin_is_refused_before_project_and_run_are_looked_up() -> TestResult {
     let server = Server::start().await?;
     for origin in ["http://evil.example", "http://127.0.0.1:1", "null"] {
@@ -422,7 +423,7 @@ async fn a_foreign_origin_is_refused_before_project_and_run_are_looked_up() -> T
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn project_then_run_are_checked_before_the_upgrade() -> TestResult {
     let server = Server::start().await?;
     let origin = format!("http://{}", server.address);
@@ -442,7 +443,7 @@ async fn project_then_run_are_checked_before_the_upgrade() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn sandboxes_without_a_terminal_answer_with_an_error_frame() -> TestResult {
     let server = Server::start().await?;
     for (run, message) in [
@@ -464,7 +465,7 @@ async fn sandboxes_without_a_terminal_answer_with_an_error_frame() -> TestResult
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn a_dropped_connection_leaves_no_process() -> TestResult {
     let server = Server::start().await?;
     let mut client = server.open().await?;
@@ -473,7 +474,7 @@ async fn a_dropped_connection_leaves_no_process() -> TestResult {
     all_dead(&pids).await
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn bad_control_frames_keep_the_terminal_and_close_ends_it() -> TestResult {
     let server = Server::start().await?;
     let mut client = server.open().await?;
@@ -501,7 +502,7 @@ async fn bad_control_frames_keep_the_terminal_and_close_ends_it() -> TestResult 
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn leaving_the_shell_sends_its_last_output_then_closed() -> TestResult {
     let server = Server::start().await?;
     let mut client = server.open().await?;
@@ -523,7 +524,7 @@ fn bytes_written(pid: i32) -> Option<u64> {
         .ok()
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn a_client_that_stops_reading_stops_the_flood() -> TestResult {
     const LIMIT: u64 = 32 * 1024 * 1024;
     let server = Server::start().await?;
@@ -562,7 +563,7 @@ async fn a_client_that_stops_reading_stops_the_flood() -> TestResult {
     all_dead(&[flood]).await
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn open_terminals_are_limited_and_closing_one_frees_its_place() -> TestResult {
     let server = Server::start().await?;
     let origin = format!("http://{}", server.address);
@@ -582,7 +583,7 @@ async fn open_terminals_are_limited_and_closing_one_frees_its_place() -> TestRes
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn stopping_the_server_ends_every_terminal() -> TestResult {
     let mut server = Server::start().await?;
     let mut client = server.open().await?;
@@ -633,7 +634,7 @@ fn ended_terminals_report_authorization_expiry_separately_from_a_normal_exit() {
         (End::Unauthorized, r#"{"type":"unauthorized"}"#),
         (End::Failed("failed".to_owned()), r#"{"type":"error","message":"failed"}"#),
     ] {
-        let Some(Message::Text(text)) = last_event(&end) else {
+        let Some(WsMessage::Text(text)) = last_event(&end) else {
             panic!("expected a final terminal frame");
         };
         assert_eq!(text.as_str(), expected);
@@ -666,7 +667,7 @@ async fn revoked_authorization_ends_the_terminal_as_unauthorized() -> TestResult
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
 async fn production_reauthorization_detects_revocation_and_lost_membership() -> TestResult {
     let Some(lab) = crate::fresh_schema::tests::Lab::open("terminal_reauthorization").await?
@@ -740,7 +741,7 @@ async fn production_reauthorization_detects_revocation_and_lost_membership() -> 
             project_id: project,
             principal,
         };
-        access.still_authorized(&terminal, run).await?;
+        access.still_authorized(&terminal, run).await.unwrap();
         sqlx::query("UPDATE scarlett_api_credentials SET project_ids = $2 WHERE id = $1")
             .bind(credential)
             .bind(vec![other_project])
@@ -759,7 +760,7 @@ async fn production_reauthorization_detects_revocation_and_lost_membership() -> 
             .bind(vec![project])
             .execute(&lab.pool)
             .await?;
-        access.still_authorized(&terminal, run).await?;
+        access.still_authorized(&terminal, run).await.unwrap();
         sqlx::query("DELETE FROM factory_projects WHERE id = $1")
             .bind(project)
             .execute(&lab.pool)
@@ -780,7 +781,7 @@ async fn production_reauthorization_detects_revocation_and_lost_membership() -> 
         .bind(project)
         .execute(&lab.pool)
         .await?;
-        access.still_authorized(&terminal, run).await?;
+        access.still_authorized(&terminal, run).await.unwrap();
         sqlx::query("UPDATE scarlett_api_credentials SET revoked_at = now() WHERE id = $1")
             .bind(credential)
             .execute(&lab.pool)
@@ -807,7 +808,7 @@ async fn production_reauthorization_detects_revocation_and_lost_membership() -> 
     result.and(cleanup)
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn preflight_authorizes_without_upgrading_or_opening_a_shell() -> TestResult {
     let directory = tempfile::tempdir()?;
     let path = directory.path().to_string_lossy().into_owned();
@@ -946,7 +947,7 @@ fn control_frames_are_limited_by_length_including_valid_ones() {
     assert!(parse_control(r#"{"type":"resize","cols":70000,"rows":5}"#).is_err());
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn the_mounted_server_routes_the_terminal_path() -> TestResult {
     let storage = storage_at("postgres://localhost/unused");
     let (stop, stopped) = watch::channel(false);

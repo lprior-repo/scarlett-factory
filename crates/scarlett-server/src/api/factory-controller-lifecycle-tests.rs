@@ -17,6 +17,7 @@ async fn invalid_create_body_precedes_resource_authorization()
         Some(&body),
         false,
         &json_headers(),
+        None,
     )
     .await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);

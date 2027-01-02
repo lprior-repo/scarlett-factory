@@ -621,6 +621,7 @@ impl RouteDraft {
             mut clear_conditions,
             ..
         } = self;
+        let was_list = matches!(row.operator.as_str(), "in" | "not_in");
         rsx! {
             fieldset { key: "condition-{index}",
                 input { r#type: "hidden", name: "condition-{index}-original-field", value: "{row.field}" }
@@ -638,7 +639,6 @@ impl RouteDraft {
                 select { name: "condition-{index}-operator", aria_label: "Condition {index} operator", disabled: busy(), value: "{row.operator}",
                     oninput: move |event| {
                         let operator = event.value();
-                        let was_list = matches!(row.operator.as_str(), "in" | "not_in");
                         let is_list = matches!(operator.as_str(), "in" | "not_in");
                         condition_rows.with_mut(|rows| {
                             rows[index].operator = operator;

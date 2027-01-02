@@ -1,4 +1,6 @@
 use super::*;
+
+const ANONYMOUS: &str = "anonymous";
 use axum::{
     Json,
     middleware::{Next, from_fn},

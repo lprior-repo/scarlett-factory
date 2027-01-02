@@ -31,12 +31,12 @@ struct Access {
 impl AccessControl for Access {
     async fn authorize(
         &self,
-        request: &axum::extract::Request,
+        request: crate::request_view::RequestView<'_>,
         kind: AccessKind,
     ) -> Result<Scope, ApiError> {
         self.kinds.lock().unwrap().push(kind);
         let Some(project) = request
-            .headers()
+            .headers
             .get(PROJECT_HEADER)
             .and_then(|value| value.to_str().ok())
         else {

@@ -58,6 +58,8 @@ pub(crate) fn FactorySwitcher(project_id: String, project_name: String) -> Eleme
                                             onclick: {
                                                 let target = project.id.clone();
                                                 let current = project_id.clone();
+                                                let route = route.clone();
+                                                let location = location.clone();
                                                 move |_| {
                                                     open.set(false);
                                                     if target == current {

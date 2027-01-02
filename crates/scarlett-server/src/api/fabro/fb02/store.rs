@@ -205,13 +205,11 @@ mod token_tests {
 }
 
 pub(crate) async fn existing_deployment(pool: &PgPool) -> Result<bool, StoreError> {
-    deployment_present(pool).await
+    let mut connection = pool.acquire().await?;
+    deployment_present(&mut connection).await
 }
 
-async fn deployment_present<'e, E>(executor: E) -> Result<bool, StoreError>
-where
-    E: sqlx::Executor<'e, Database = sqlx::Postgres> + Copy,
-{
+async fn deployment_present(connection: &mut sqlx::PgConnection) -> Result<bool, StoreError> {
     for table in [
         "factory_projects",
         "user_default_models",
@@ -223,14 +221,14 @@ where
     ] {
         let relation: Option<String> = sqlx::query_scalar("SELECT to_regclass($1)")
             .bind(format!("public.{table}"))
-            .fetch_one(executor)
+            .fetch_one(&mut *connection)
             .await?;
         if relation.is_none() {
             continue;
         }
         let rows: bool =
             sqlx::query_scalar(&format!("SELECT EXISTS (SELECT 1 FROM public.{table})"))
-                .fetch_one(executor)
+                .fetch_one(&mut *connection)
                 .await?;
         if rows {
             return Ok(true);

@@ -117,11 +117,15 @@ fn sandbox_source(
     object: &Map<String, Value>,
 ) -> Result<SandboxSource, EnvironmentResolutionError> {
     if let Some(reference) = optional_str(object, "image_docker")? {
-        return Ok(SandboxSource::Image { reference });
+        return Ok(SandboxSource::Image {
+            reference: reference.to_owned(),
+        });
     }
     let content = optional_str(object, "image_dockerfile_inline")?
         .ok_or(EnvironmentResolutionError::Invalid)?;
-    Ok(SandboxSource::Dockerfile { content })
+    Ok(SandboxSource::Dockerfile {
+        content: content.to_owned(),
+    })
 }
 
 fn sandbox_resources(object: &Map<String, Value>) -> Result<Resources, EnvironmentResolutionError> {

@@ -15,7 +15,7 @@ use super::metrics_state::{
     token_total,
 };
 use super::ports::*;
-use super::templates::NewInsight;
+use super::templates::{InsightsPlaceholder, NewInsight};
 
 struct TestInsightsApi;
 

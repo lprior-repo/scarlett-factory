@@ -367,7 +367,7 @@ mod tests {
             .body(axum::body::Body::empty())
             .unwrap();
 
-        let response = handle(storage, &registry, "code", "live-draft", request).await;
+        let response = handle(storage, &registry, "code", "live-draft", request, None).await;
         assert_eq!(response.status(), StatusCode::OK);
         let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await

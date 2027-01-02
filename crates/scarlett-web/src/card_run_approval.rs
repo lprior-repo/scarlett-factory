@@ -192,9 +192,10 @@ pub(super) fn CardRunApproval(
 pub(super) fn RunViewApproval(project_id: String, work_item_id: String, role: String) -> Element {
     let feed::ProjectFeed { revision, .. } = use_context();
     let project = project_id.clone();
-    let card = use_resource(use_reactive!(|(project, work_item_id)| {
+    let item = work_item_id.clone();
+    let card = use_resource(use_reactive!(|(project, item)| {
         revision();
-        async move { api::card_for_route(&project, &work_item_id).await }
+        async move { api::card_for_route(&project, &item).await }
     }));
     let loaded = card.read();
     let Some(Ok(card)) = loaded.as_ref() else {

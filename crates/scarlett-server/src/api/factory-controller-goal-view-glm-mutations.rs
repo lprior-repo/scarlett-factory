@@ -628,7 +628,9 @@ mod tests {
     use axum::http::{HeaderMap, Method};
     use serde_json::json;
 
-    use super::super::test_support::{ensure_schema, storage_at};
+    use crate::units::factory_scarlett_api_agent_controller::test_support::{
+        ensure_schema, storage_at,
+    };
     use super::{
         ProjectScope, apply_goal_update, delete_goal, set_goal, update_goal, validation_error,
     };
@@ -788,7 +790,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires the disposable PostgreSQL oracle"]
     async fn goal_writes_do_not_touch_another_projects_thread() {
-        super::super::test_support::assert_disposable_database_url(
+        crate::units::factory_scarlett_api_agent_controller::test_support::assert_disposable_database_url(
             "postgres://factory@127.0.0.1:54339/scarlett_test",
         );
         let storage = storage_at(&std::env::var("DATABASE_URL").expect("DATABASE_URL"));

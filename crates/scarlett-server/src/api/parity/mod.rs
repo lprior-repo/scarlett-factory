@@ -16,6 +16,8 @@ use super::{factory_request_gate, native_json};
 #[cfg_attr(not(test), allow(dead_code))]
 pub mod mastra;
 
+#[path = "../../parity/stream.rs"]
+pub mod stream;
 pub mod error;
 #[cfg(test)]
 #[path = "tests.rs"]
@@ -44,6 +46,29 @@ pub fn authorize_request<'a>(
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
     let headers = request.headers().clone();
+    authorize_with(pool, input, now, method, path, headers)
+}
+
+pub fn authorize_websocket_request<'a>(
+    pool: &'a sqlx::PgPool,
+    request: &Request,
+) -> impl Future<Output = Result<(ApiPrincipal, ProjectScope), ApiError>> + Send + 'a {
+    let input = principal::ResolveInput::extract(request);
+    let now = jiff::Timestamp::now();
+    let method = request.method().clone();
+    let path = request.uri().path().to_owned();
+    let headers = request.headers().clone();
+    authorize_websocket_with(pool, input, now, method, path, headers)
+}
+
+pub fn authorize_with<'a>(
+    pool: &'a sqlx::PgPool,
+    input: principal::ResolveInput,
+    now: jiff::Timestamp,
+    method: Method,
+    path: String,
+    headers: HeaderMap,
+) -> impl Future<Output = Result<(ApiPrincipal, ProjectScope), ApiError>> + Send + 'a {
     async move {
         let principal = ApiPrincipal::resolve_input(pool, input, now).await?;
         let scope = ProjectScope::from_headers(pool, &principal, &headers).await?;
@@ -52,17 +77,20 @@ pub fn authorize_request<'a>(
     }
 }
 
-pub async fn authorize_websocket_request(
-    pool: &sqlx::PgPool,
-    request: &Request,
-) -> Result<(ApiPrincipal, ProjectScope), ApiError> {
-    let method = request.method().clone();
-    let path = request.uri().path().to_owned();
-    let headers = request.headers().clone();
-    let principal = ApiPrincipal::resolve(pool, request, jiff::Timestamp::now()).await?;
-    let scope = ProjectScope::from_websocket_headers(pool, &principal, &headers).await?;
-    principal.confine_worker_dispatch(&method, &path)?;
-    Ok((principal, scope))
+pub fn authorize_websocket_with<'a>(
+    pool: &'a sqlx::PgPool,
+    input: principal::ResolveInput,
+    now: jiff::Timestamp,
+    method: Method,
+    path: String,
+    headers: HeaderMap,
+) -> impl Future<Output = Result<(ApiPrincipal, ProjectScope), ApiError>> + Send + 'a {
+    async move {
+        let principal = ApiPrincipal::resolve_input(pool, input, now).await?;
+        let scope = ProjectScope::from_websocket_headers(pool, &principal, &headers).await?;
+        principal.confine_worker_dispatch(&method, &path)?;
+        Ok((principal, scope))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -262,6 +290,23 @@ pub(crate) fn typed501_router_for(operations: &[Operation]) -> Router {
 }
 
 #[cfg(test)]
+pub(crate) fn existing_surface_router_for(operations: &[Operation]) -> Router {
+    let operations = operations.to_vec();
+    Router::new().fallback(any(move |request: Request| {
+        let operations = operations.clone();
+        async move {
+            let operation = find_in(request.method(), request.uri().path(), &operations);
+            match operation {
+                Some(operation) if operation.state == State::ExistingSurface => {
+                    StatusCode::NOT_FOUND.into_response()
+                }
+                _ => StatusCode::NOT_FOUND.into_response(),
+            }
+        }
+    }))
+}
+
+#[cfg(test)]
 fn find_in<'a>(method: &Method, path: &str, operations: &'a [Operation]) -> Option<&'a Operation> {
     let method = if method == Method::HEAD {
         &Method::GET
@@ -309,23 +354,22 @@ pub(crate) fn typed_not_implemented(operation: &Operation, headers: &HeaderMap) 
 }
 
 pub(crate) async fn dispatch(request: Request, next: Next) -> Response {
-    let decoded;
-    let path = match request.extensions().get::<DecodedPath<'static>>() {
-        Some(path) => path,
-        None => {
-            decoded = DecodedPath::new(
-                super::factory_scarlett_api_stored_agents::hono_routed_path(request.uri().path()),
-            );
-            &decoded
-        }
-    };
-    let Some(operation) = find_decoded(request.method(), path) else {
+    let method = request.method().clone();
+    let raw_path = request
+        .extensions()
+        .get::<DecodedPath<'static>>()
+        .map(|path| path.raw().to_owned())
+        .unwrap_or_else(|| {
+            super::factory_scarlett_api_stored_agents::hono_routed_path(request.uri().path())
+        });
+    let decoded = DecodedPath::new(raw_path);
+    let Some(operation) = find_decoded(&method, &decoded) else {
         return next.run(request).await;
     };
     match operation.state {
         State::Typed501 => typed_not_implemented(operation, request.headers()),
         State::ExplicitDispatch => {
-            let path = path.raw().to_owned();
+            let path = decoded.raw().to_owned();
             dispatch_explicit(request, operation, &path).await
         }
         State::Legacy | State::ExistingSurface => next.run(request).await,
@@ -373,9 +417,10 @@ pub(crate) async fn outside_api_dispatch(mut request: Request, next: Next) -> Re
     });
     let Some(operation) = operation else {
         if request.extensions().get::<DecodedPath<'static>>().is_none() {
-            request.extensions_mut().insert(DecodedPath::new(
+            let decoded = DecodedPath::new(
                 super::factory_scarlett_api_stored_agents::hono_routed_path(path),
-            ));
+            );
+            request.extensions_mut().insert(decoded);
         }
         return next.run(request).await;
     };

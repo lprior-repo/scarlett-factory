@@ -95,7 +95,7 @@ pub(super) fn approval_json(approval: &CostApproval) -> RouteResult<Value> {
     Ok(value)
 }
 
-pub(super) async fn recommendations(
+pub(crate) async fn recommendations(
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
@@ -130,7 +130,7 @@ pub(super) async fn recommendations(
     mutation_response(result, &headers)
 }
 
-pub(super) async fn approvals(
+pub(crate) async fn approvals(
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
@@ -178,7 +178,7 @@ fn routing_json(routing: &ProjectRouting) -> RouteResult<Value> {
     }))
 }
 
-pub(super) async fn project_routing(
+pub(crate) async fn project_routing(
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
@@ -312,7 +312,7 @@ fn proposed_model(input: &Map<String, Value>) -> RouteResult<(&str, &str)> {
     Ok((provider, name))
 }
 
-pub(super) async fn approve_recommendation(
+pub(crate) async fn approve_recommendation(
     Extension(storage): Extension<ProjectReads>,
     Extension(domain): Extension<Arc<CustomProviders>>,
     path: Result<Path<RecommendationPath>, PathRejection>,
@@ -393,7 +393,7 @@ pub(super) async fn approve_recommendation(
     mutation_response(result, &headers)
 }
 
-pub(super) async fn dismiss_recommendation(
+pub(crate) async fn dismiss_recommendation(
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<RecommendationPath>, PathRejection>,
     request: Request,
@@ -435,7 +435,7 @@ pub(super) async fn dismiss_recommendation(
     mutation_response(result, &headers)
 }
 
-pub(super) async fn approve_approval(
+pub(crate) async fn approve_approval(
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<ApprovalPath>, PathRejection>,
     request: Request,
@@ -443,7 +443,7 @@ pub(super) async fn approve_approval(
     approval_decision(storage, path, request, true).await
 }
 
-pub(super) async fn dismiss_approval(
+pub(crate) async fn dismiss_approval(
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<ApprovalPath>, PathRejection>,
     request: Request,

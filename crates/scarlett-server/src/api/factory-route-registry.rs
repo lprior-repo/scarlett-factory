@@ -404,8 +404,8 @@ fn add_default_cors(request_headers: &HeaderMap, response_headers: &mut HeaderMa
 
 #[cfg(test)]
 mod tests {
-    use super::parity::route_index::{MatchRules, RouteIndex};
-    use super::{DecodedPath, Route, is_registered, path_matches, registered_in};
+    use super::{DecodedPath, ROUTES, Route, is_registered, path_matches, registered_in};
+    use crate::units::parity::route_index::{MatchRules, RouteIndex};
     use axum::http::Method;
     use axum::{
         body::{Body, to_bytes},

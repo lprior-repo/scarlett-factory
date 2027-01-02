@@ -27,7 +27,7 @@ fn ScorerCreateContent(project_id: String) -> Element {
         let _ = package_reload();
         api::system_packages().await
     });
-    let providers = use_resource(use_reactive!(|project_id| {
+    let providers = use_resource(use_reactive((&project_id,), move |(project_id,)| {
         let _ = provider_reload();
         async move { api::providers(&project_id).await }
     }));
@@ -149,34 +149,39 @@ fn ScorerEditContent(project_id: String, scorer_id: String, version_id: Option<S
         let _ = package_reload();
         api::system_packages().await
     });
-    let data = use_resource(use_reactive!(|(scorer_id, version_id, project_id)| {
-        let revision = reload();
-        async move {
-            let selected_scorer_id = scorer_id.clone();
-            let selected_project_id = project_id.clone();
-            let selected = async move {
-                match version_id {
-                    Some(id) => api::scorer_version(&selected_project_id, &selected_scorer_id, &id)
-                        .await
-                        .map(Some),
-                    None => Ok(None),
-                }
-            };
-            let (scorer, versions, selected) = futures::future::join3(
-                api::stored_scorer(&project_id, &scorer_id),
-                api::scorer_versions(&project_id, &scorer_id),
-                selected,
-            )
-            .await;
-            Ok::<EditData, ClientError>(EditData {
-                scorer: scorer?,
-                versions: versions?.versions,
-                selected: selected?,
-                revision,
-            })
-        }
-    }));
-    let providers = use_resource(use_reactive!(|project_id| {
+    let data = use_resource(use_reactive(
+        (&scorer_id, &version_id, &project_id),
+        move |(scorer_id, version_id, project_id)| {
+            let revision = reload();
+            async move {
+                let selected_scorer_id = scorer_id.clone();
+                let selected_project_id = project_id.clone();
+                let selected = async move {
+                    match version_id {
+                        Some(id) => {
+                            api::scorer_version(&selected_project_id, &selected_scorer_id, &id)
+                                .await
+                                .map(Some)
+                        }
+                        None => Ok(None),
+                    }
+                };
+                let (scorer, versions, selected) = futures::future::join3(
+                    api::stored_scorer(&project_id, &scorer_id),
+                    api::scorer_versions(&project_id, &scorer_id),
+                    selected,
+                )
+                .await;
+                Ok::<EditData, ClientError>(EditData {
+                    scorer: scorer?,
+                    versions: versions?.versions,
+                    selected: selected?,
+                    revision,
+                })
+            }
+        },
+    ));
+    let providers = use_resource(use_reactive((&project_id,), move |(project_id,)| {
         let _ = provider_reload();
         async move { api::providers(&project_id).await }
     }));

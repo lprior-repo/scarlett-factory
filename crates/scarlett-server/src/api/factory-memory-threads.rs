@@ -817,7 +817,7 @@ pub(super) async fn clone_thread(
         .bind(json_string(body, "resourceId"))
         .bind(json_string(body, "title"))
         .bind(metadata.as_ref())
-        .bind(selected_ids.as_deref())
+        .bind(&selected_ids)
         .bind(scope.org_id())
         .bind(scope.project_id())
         .fetch_optional(&mut *transaction)

@@ -346,7 +346,7 @@ impl DriverProviders {
         let mut after = None;
         loop {
             let (page, page_errors, next) =
-                list_managed_page(self, &self.records(), scope, after).await;
+                list_managed_page(self, &self.records(), scope, after.clone()).await;
             data.extend(page);
             errors.extend(page_errors);
             match next {

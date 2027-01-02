@@ -30,6 +30,7 @@ fn replacement(environment_id: &str) -> AutomationReplace {
 fn environment_settings() -> super::super::configuration::EnvironmentSettings {
     super::super::configuration::EnvironmentSettings {
         provider: "docker".to_owned(),
+        allow_local: false,
         cwd: None,
         image: super::super::configuration::ImageSettings {
             docker: Some("alpine:3.20".to_owned()),

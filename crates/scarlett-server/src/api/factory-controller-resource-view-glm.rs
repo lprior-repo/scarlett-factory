@@ -19,6 +19,13 @@ use crate::units::{
     hono_decode_component,
 };
 
+const THREADS_SQL: &str = r#"
+    SELECT DISTINCT "resourceId"
+    FROM scarlett_threads
+    WHERE "resourceId" IS NOT NULL
+      AND metadata->'forkedSubagent' IS DISTINCT FROM 'true'::jsonb
+"#;
+
 const THREADS_SCOPED_SQL: &str = r#"
     SELECT DISTINCT t."resourceId"
     FROM scarlett_threads t

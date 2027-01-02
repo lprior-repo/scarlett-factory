@@ -1,6 +1,6 @@
 use std::{collections::VecDeque, sync::Arc};
 
-use dioxus::prelude::*;
+use dioxus::{core::Task, prelude::*};
 
 use super::super::{
     AccessContext, ClientError,
@@ -21,7 +21,7 @@ pub fn live_events_screen(events: Arc<dyn EventStreamClient>, access: AccessCont
     let run_ids = access.visible_run_ids.clone();
     let project_id = access.project_id.clone().unwrap_or_default();
     let stream_project_id = project_id.clone();
-    let generation = use_signal(|| 0_u64);
+    let mut generation = use_signal(|| 0_u64);
     let mut stream_task = use_signal(|| None::<Task>);
     use_effect(move || {
         let attempt = retry();

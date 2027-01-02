@@ -40,10 +40,9 @@ async fn drain_journal(
             let flag = flag.clone();
             Box::pin(async move {
                 if flag.swap(true, std::sync::atomic::Ordering::SeqCst) {
-                    return Err(turn_failure(
+                    return Err(
                         "Controller journal event produced multiple session events".to_owned(),
-                        None,
-                    ));
+                    );
                 }
                 (inner)(name, properties, Some(seq)).await
             })
@@ -295,12 +294,15 @@ mod tests {
         let (events, receiver) = tokio::sync::mpsc::channel(32);
         events
             .send(json!({"type":"message_start","message":{"id":"message-1","role":"assistant","content":{"parts":[],"metadata":{"modelId":"model-1","provider":"provider-1"}}}}))
+            .await
             .expect("send start");
         events
             .send(json!({"type":"message_update","id":"message-1","event":{"type":"text-delta","delta":"partial"}}))
+            .await
             .expect("send delta");
         events
             .send(json!({"type":"message_end","id":"message-1","usage":{"input":3,"output":2}}))
+            .await
             .expect("send end");
         drop(events);
         let (_outcome_sender, outcome) = tokio::sync::oneshot::channel();

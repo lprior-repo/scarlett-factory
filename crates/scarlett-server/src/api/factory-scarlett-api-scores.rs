@@ -96,7 +96,7 @@ pub(super) async fn handle(
     if path == "/api/scores/scorers" && method == Method::GET {
         return scores_registry::registry(
             &storage.pool,
-            &request,
+            crate::request_view::RequestView::from(&request),
             &headers,
             scope.as_ref(),
             &auth,
@@ -110,7 +110,7 @@ pub(super) async fn handle(
     {
         return scores_registry::registry(
             &storage.pool,
-            &request,
+            crate::request_view::RequestView::from(&request),
             &headers,
             scope.as_ref(),
             &auth,

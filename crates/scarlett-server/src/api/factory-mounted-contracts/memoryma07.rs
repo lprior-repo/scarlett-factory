@@ -767,6 +767,7 @@ async fn mounted_memory_concurrent_duplicate_clone_yields_one_conflict() -> Test
     };
     let first = clone_request(router.clone());
 
+    let pool = &fx.pool;
     let wait_for_blocked_inserts = |expected: i64| async move {
         tokio::time::timeout(std::time::Duration::from_secs(15), async move {
             loop {
@@ -775,7 +776,7 @@ async fn mounted_memory_concurrent_duplicate_clone_yields_one_conflict() -> Test
                 )
                 .bind(GATE_CLASS)
                 .bind(GATE_OBJECT)
-                .fetch_one(&fx.pool)
+                .fetch_one(pool)
                 .await?;
                 if blocked == expected {
                     break Ok::<(), sqlx::Error>(());

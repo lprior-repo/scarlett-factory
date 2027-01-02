@@ -147,7 +147,7 @@ struct SkillSignals {
 }
 
 async fn create_skill(
-    editor: super::widgets::Editor,
+    mut editor: super::widgets::Editor,
     title: String,
     about: String,
     text: String,

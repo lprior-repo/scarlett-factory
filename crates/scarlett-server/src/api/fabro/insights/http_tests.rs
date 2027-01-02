@@ -36,7 +36,7 @@ async fn mounted() -> (Router, Uuid, Uuid) {
     let first = add_project(&pool, "org-1").await;
     let second = add_project(&pool, "org-2").await;
     let app = routes(InsightsState::postgres(pool))
-        .layer(axum::middleware::from_fn(crate::units::parity::dispatch));
+        .layer(axum::middleware::from_fn(|req, next| async move { crate::units::parity::dispatch(req, next).await }));
     (app, first, second)
 }
 
@@ -109,7 +109,7 @@ async fn saved(app: &Router, project: &str) -> String {
     answer["id"].as_str().unwrap().to_owned()
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn create_saved_query_over_http() {
     let (app, first, _) = mounted().await;
     let first = first.to_string();
@@ -134,7 +134,7 @@ async fn create_saved_query_over_http() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn list_saved_queries_over_http() {
     let (app, first, second) = mounted().await;
     let (first, second) = (first.to_string(), second.to_string());
@@ -152,7 +152,7 @@ async fn list_saved_queries_over_http() {
     assert_project_rules(&app, "GET", QUERIES).await;
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn get_saved_query_over_http() {
     let (app, first, second) = mounted().await;
     let (first, second) = (first.to_string(), second.to_string());
@@ -164,7 +164,7 @@ async fn get_saved_query_over_http() {
     assert_project_rules(&app, "GET", &uri).await;
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn update_saved_query_over_http() {
     let (app, first, second) = mounted().await;
     let (first, second) = (first.to_string(), second.to_string());
@@ -188,7 +188,7 @@ async fn update_saved_query_over_http() {
     assert_project_rules(&app, "PUT", &uri).await;
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn delete_saved_query_over_http() {
     let (app, first, second) = mounted().await;
     let (first, second) = (first.to_string(), second.to_string());
@@ -202,7 +202,7 @@ async fn delete_saved_query_over_http() {
     assert_project_rules(&app, "DELETE", &uri).await;
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn execute_query_over_http() {
     let (app, first, _) = mounted().await;
     let first = first.to_string();
@@ -231,7 +231,7 @@ async fn execute_query_over_http() {
     assert_project_rules(&app, "POST", EXECUTE).await;
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn list_query_history_over_http() {
     let (app, first, second) = mounted().await;
     let (first, second) = (first.to_string(), second.to_string());
@@ -260,7 +260,7 @@ async fn list_query_history_over_http() {
     assert_project_rules(&app, "GET", HISTORY).await;
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn usage_operations_answer_not_implemented() {
     let (app, first, _) = mounted().await;
     for uri in [

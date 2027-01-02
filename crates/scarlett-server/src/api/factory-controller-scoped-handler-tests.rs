@@ -65,7 +65,7 @@ impl Fixture {
         );
         let fixture = Self {
             app,
-            pool,
+            pool: pool.clone(),
             registry,
             own,
             foreign,

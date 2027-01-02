@@ -28,8 +28,8 @@ fn ProviderRow(provider: Choice, selected: usize, on_open: EventHandler<Choice>)
     rsx! {
         li { key: "{provider.id}", class: "cms-entity",
             div { class: "cms-entity-text", strong { "{provider.name}" } span { class: "muted", "{provider.description}" } }
-            span { class: "cms-badge", {selection_label(selected)} }
-            Button { onclick: move |_| on_open.call(chosen), "Choose tools from {provider.name}" }
+            span { class: "cms-badge", "{selection_label(selected)}" }
+            Button { onclick: move |_| { let chosen = chosen.clone(); on_open.call(chosen); }, "Choose tools from {provider.name}" }
         }
     }
 }

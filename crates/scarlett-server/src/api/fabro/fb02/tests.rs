@@ -814,7 +814,7 @@ async fn existing_project_without_session_row_never_reopens_install() -> TestRes
         (Method::POST, "/install/finish"),
         (Method::PUT, "/install/server"),
     ] {
-        let (status, _, _) = request(&fixture.app, method, path, None, true).await?;
+        let (status, _, _) = request(&fixture.app, method.clone(), path, None, true).await?;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
     }
     let sessions: i64 = sqlx::query_scalar(
@@ -933,7 +933,7 @@ async fn database_failure_during_admission_never_serves_install() -> TestResult 
         (Method::POST, "/install/finish"),
         (Method::PUT, "/install/server"),
     ] {
-        let (status, _, _) = request(&fixture.app, method, path, None, true).await?;
+        let (status, _, _) = request(&fixture.app, method.clone(), path, None, true).await?;
         assert_eq!(
             status,
             StatusCode::INTERNAL_SERVER_ERROR,

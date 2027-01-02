@@ -8,13 +8,13 @@ use serde_json::Value;
 use sqlx::{PgPool, Postgres, QueryBuilder, Row, postgres::PgRow};
 use uuid::Uuid;
 
-use super::access::Scope;
-use super::codec::RunId;
-use super::port::{
+use super::runs::access::Scope;
+use super::runs::codec::RunId;
+use super::runs::port::{
     ArchiveOutcome, BoardColumn, Deletion, Direction, Identity, ListPage, ListQuery, Resolution,
     RunStore, RunView, Settings, Sort, StoreError,
 };
-use super::shape::{FailureReason, RunRecord, RunStatus};
+use super::runs::shape::{FailureReason, RunRecord, RunStatus};
 use crate::units::fabro_sandboxes_cleanup::{CleanupOutcome, RemoteCleanup};
 use crate::units::fabro_sandboxes_driver::DriverProviders;
 use crate::units::parity::ProjectScope;

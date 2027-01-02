@@ -358,7 +358,7 @@ async fn cancel_older_run_requires_explicit_import() -> Result<(), Box<dyn Error
     let (db, router) = mounted_router().await?;
     let pool = sqlx::PgPool::connect(&db.url()).await?;
     let run_id = "unimported-cancel";
-    sqlx::raw_sql(r#"
+    sqlx::query(r#"
         CREATE TABLE IF NOT EXISTS public.scarlett_workflow_snapshot (
             workflow_name text NOT NULL, run_id text NOT NULL, snapshot jsonb NOT NULL,
             "resourceId" text,
@@ -524,6 +524,7 @@ async fn cancel_owned_run_invalidates_the_owner_fence() -> Result<(), Box<dyn Er
             workflow_name: WORKFLOW,
             run_id: run,
             resource_id: None,
+            project_id: None,
             thread_id: None,
             header: &json!({"runId":run,"status":"running","timestamp":1}),
             steps: &Map::from_iter([("late".into(), json!({"owner":owner}))]),

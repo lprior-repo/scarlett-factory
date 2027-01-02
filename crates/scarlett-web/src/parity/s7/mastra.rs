@@ -617,6 +617,7 @@ fn RunActions(
         .is_some_and(|status| matches!(status, "pending" | "running" | "waiting" | "suspended"));
     let cancel_workflow_id = workflow_id.clone();
     let cancel_run_id = run_id.clone();
+    let cancel_project = project.clone();
     let resume_workflow_id = workflow_id.clone();
     rsx! {
         div { class: "s7-run-actions",
@@ -624,7 +625,7 @@ fn RunActions(
                 button { r#type: "button", onclick: move |_| {
                     let workflow_id = cancel_workflow_id.clone();
                     let run_id = cancel_run_id.clone();
-                    let project = project.clone();
+                    let project = cancel_project.clone();
                     spawn(async move {
                         match cancel_run(&workflow_id, &run_id, &project).await {
                             Ok(()) => on_reload.call(()),

@@ -6,13 +6,13 @@ use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use uuid::Uuid;
 
-use super::super::access::Scope;
-use super::super::codec::RunId;
-use super::super::port::{
+use crate::units::fabro::runs::access::Scope;
+use crate::units::fabro::runs::codec::RunId;
+use crate::units::fabro::runs::port::{
     ArchiveOutcome, BoardColumn, Deletion, Direction, ListQuery, Resolution, Settings, Sort,
     StoreError,
 };
-use super::super::shape::RunStatus;
+use crate::units::fabro::runs::shape::RunStatus;
 use super::{PgRunStore, RunStore as _};
 
 const SOURCE: &str = "finish: done\nnodes:\n  done:\n    step: noop\n    config: {}\n";

@@ -34,7 +34,8 @@ impl Query {
 
 fn timestamp(value: &str) -> Result<DateTime<Utc>, ()> {
     let value = Timestamp::from_str(value).map_err(|_| ())?;
-    DateTime::from_timestamp(value.as_second(), value.subsec_nanosecond()).ok_or(())
+    let nanoseconds = value.subsec_nanosecond().cast_unsigned();
+    DateTime::from_timestamp(value.as_second(), nanoseconds).ok_or(())
 }
 
 fn parse(uri: &Uri, kind: Kind) -> Result<Query, ()> {

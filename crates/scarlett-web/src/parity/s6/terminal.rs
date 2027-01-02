@@ -596,9 +596,9 @@ pub fn TerminalScreen(
     let mut generation = use_signal(|| 0_u64);
     let mut measured_size = use_signal(|| (0.0, 0.0));
     let input_active = active;
-    let mut input_status = status;
-    let mut input_failure = failure;
     let send_input = Rc::new(move |bytes: Vec<u8>| {
+        let mut input_status = status;
+        let mut input_failure = failure;
         if bytes.is_empty() || *input_status.peek() != TerminalStatus::Connected {
             return;
         }
@@ -624,12 +624,12 @@ pub fn TerminalScreen(
     let resize_active = active;
     let resize_status = status;
     let resize_failure = failure;
-    let mut resize_emulator = emulator;
-    let mut resize_frame = frame;
     let resize_dirty = dirty.clone();
     let sent_size = use_hook(|| Rc::new(StdCell::new(None::<(u16, u16)>)));
     let resize_sent_size = sent_size.clone();
     let send_resize = Rc::new(move |width: f64, height: f64| {
+        let mut resize_emulator = emulator;
+        let mut resize_frame = frame;
         if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
             return;
         }

@@ -887,3 +887,15 @@ async fn encoded_scorer_and_version_segments_round_trip_exactly_once() -> TestRe
     assert_eq!(status, StatusCode::OK, "{deleted}");
     Ok(())
 }
+
+#[tokio::test]
+async fn scorer_detail_without_version_returns_ok_not_500() -> TestResult {
+    let fixture = fixture().await?;
+    let router = mounted(&fixture).await?;
+    create(&router, SCORERS, json!({"id":"null-parent-scorer","name":"NullParent","type":"faithfulness","instructions":"x"})).await?;
+    sqlx::query("DELETE FROM scarlett_scorer_definition_versions WHERE \"scorerDefinitionId\"=$1").bind("null-parent-scorer").execute(&fixture.pool).await?;
+    let (status, detail) = send(&router, Method::GET, "/api/stored/scorers/null-parent-scorer", None).await?;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["id"], "null-parent-scorer");
+    Ok(())
+}

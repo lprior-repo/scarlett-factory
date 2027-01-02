@@ -47,7 +47,7 @@ pub fn CsvImport(
                             },
                                 for field in [CsvField::Ignore, CsvField::Input, CsvField::GroundTruth, CsvField::Metadata] {
                                     option {
-                                        key: field.value(),
+                                        key: "{field.value()}",
                                         value: field.value(),
                                         selected: fields.read().get(index).copied().unwrap_or(CsvField::Ignore) == field,
                                         "{field.label()}"

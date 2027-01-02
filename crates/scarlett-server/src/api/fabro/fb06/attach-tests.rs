@@ -66,7 +66,7 @@ fn hub(grace: Duration) -> Arc<Hub> {
 
 fn hub_named(org: &str, grace: Duration) -> Arc<Hub> {
     Arc::new(Hub {
-        pool: sqlx::PgPoolOptions::new()
+        pool: sqlx::postgres::PgPoolOptions::new()
             .connect_lazy("postgres://localhost/scarlett")
             .expect("lazy pool"),
         org: org.to_owned(),
@@ -77,7 +77,7 @@ fn hub_named(org: &str, grace: Duration) -> Arc<Hub> {
 
 fn reader_hub(reader: Option<u64>, generation: u64) -> Arc<Hub> {
     Arc::new(Hub {
-        pool: sqlx::PgPoolOptions::new()
+        pool: sqlx::postgres::PgPoolOptions::new()
             .connect_lazy("postgres://localhost/scarlett")
             .expect("lazy pool"),
         org: "test".to_owned(),

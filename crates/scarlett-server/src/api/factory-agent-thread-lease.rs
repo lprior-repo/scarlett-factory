@@ -622,14 +622,14 @@ fn start_guardian(id: usize, pool: &PgPool) {
     let mut state = pools()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let guardian = state.guardians.entry(id).or_insert_with(|| Guardian { spawned: false });
-    if guardian.spawned {
+    let entry = state.guardians.entry(id).or_insert_with(|| Guardian { spawned: false });
+    if entry.spawned {
         return;
     }
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         return;
     };
-    guardian.spawned = true;
+    entry.spawned = true;
     drop(state);
     runtime.spawn(guardian(id, pool.clone()));
 }

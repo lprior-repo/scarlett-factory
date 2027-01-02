@@ -462,7 +462,8 @@ impl ReadOnlyRunTools {
                 return false;
             }
             if action == "search"
-                && !serde_json::to_string(item).is_ok_and(|serialized| serialized.contains(query))
+                && !serde_json::to_string(&event_value(item))
+                    .is_ok_and(|serialized| serialized.contains(query))
             {
                 return false;
             }
@@ -555,7 +556,7 @@ fn event_id(item: &scarlett_runtime::api_runs::StreamItem) -> String {
     }
 }
 
-fn event_result(item: &scarlett_runtime::api_runs::StreamItem, max_content: usize) -> Value {
+fn event_value(item: &scarlett_runtime::api_runs::StreamItem) -> Value {
     let body = match &item.body {
         ItemBody::Record {
             execution,
@@ -574,12 +575,16 @@ fn event_result(item: &scarlett_runtime::api_runs::StreamItem, max_content: usiz
             "status":status_text(*status),
         }),
     };
-    let event = json!({
+    json!({
         "run_id":item.run.to_string(),
         "stream_seq":item.seq,
         "recorded_at":item.recorded_at,
         "event":body,
-    });
+    })
+}
+
+fn event_result(item: &scarlett_runtime::api_runs::StreamItem, max_content: usize) -> Value {
+    let event = event_value(item);
     let serialized = serde_json::to_string(&event).unwrap_or_default();
     let truncated = serialized.len() > max_content;
     let value = if truncated {

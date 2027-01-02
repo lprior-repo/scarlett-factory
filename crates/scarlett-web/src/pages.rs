@@ -387,7 +387,7 @@ pub(crate) fn Home() -> Element {
             }
             None => rsx! { Redirect { to: Route::Onboarding {} } },
         },
-        Some(Err(error)) => rsx! { ui::problem_notice(error) },
+        Some(Err(error)) => rsx! { {ui::problem_notice(error)} },
         None => rsx! { p { role: "status", "Loading factories…" } },
     }
 }
@@ -426,7 +426,7 @@ pub(crate) fn GlobalSettings(section: String) -> Element {
                 }
             }
         },
-        Some(Err(error)) => rsx! { ui::problem_notice(error) },
+        Some(Err(error)) => rsx! { {ui::problem_notice(error)} },
         None => rsx! { p { role: "status", "Loading factories…" } },
     }
 }
@@ -448,7 +448,7 @@ pub(crate) fn Signin(#[allow(non_snake_case)] returnTo: Option<String>) -> Eleme
                 a { href: "/auth/github/connect", rel: "noreferrer", "Sign in with GitHub" }
             }
         },
-        Some(Err(error)) => rsx! { ui::problem_notice(error) },
+        Some(Err(error)) => rsx! { {ui::problem_notice(error)} },
         None => rsx! { p { role: "status", "Loading…" } },
     }
 }
@@ -646,7 +646,7 @@ fn evidence_screen(
         async move { run.source().await }
     });
     let mut context =
-        parity::s5::ScreenContext::new(project_id, run_id, api).with_source_loader(loader);
+        parity::s5::ScreenContext::new(project_id, run_id.clone(), api).with_source_loader(loader);
     context.query = query
         .iter()
         .filter_map(|(key, value)| {
@@ -1018,7 +1018,7 @@ pub(crate) fn Knowledge(project_id: String) -> Element {
         Availability::Disabled => {
             rsx! { main { class: "knowledge", h1 { "Knowledge" } p { "Knowledge is not available in this version." } } }
         }
-        Availability::Failed(error) => rsx! { ui::problem_notice(error) },
+        Availability::Failed(error) => rsx! { {ui::problem_notice(error)} },
         Availability::Loading => rsx! { p { role: "status", "Loading Factory features…" } },
     };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
@@ -1063,7 +1063,7 @@ pub(crate) fn KnowledgeExplorer(
                 }
             }
         }
-        Some(Err(error)) => rsx! { ui::problem_notice(error) },
+        Some(Err(error)) => rsx! { {ui::problem_notice(error)} },
         None => rsx! { p { role: "status", "Loading factories…" } },
     }
 }
@@ -1462,7 +1462,7 @@ pub(crate) fn FirstFactoryConnections() -> Element {
             } } },
             None => rsx! { Redirect { to: Route::Onboarding {} } },
         },
-        Some(Err(error)) => rsx! { ui::problem_notice(error) },
+        Some(Err(error)) => rsx! { {ui::problem_notice(error)} },
         None => rsx! { p { role: "status", "Loading factories…" } },
     }
 }
@@ -1480,7 +1480,7 @@ pub(crate) fn ChannelThread(thread_id: String, sessionId: Option<String>) -> Ele
             } } },
             None => rsx! { Redirect { to: Route::Onboarding {} } },
         },
-        Some(Err(error)) => rsx! { ui::problem_notice(error) },
+        Some(Err(error)) => rsx! { {ui::problem_notice(error)} },
         None => rsx! { p { role: "status", "Loading factories…" } },
     }
 }
@@ -1717,7 +1717,7 @@ fn s19_screen(
                 }
             }
         }
-        (Some(Err(error)), _) => rsx! { ui::problem_notice(error) },
+        (Some(Err(error)), _) => rsx! { {ui::problem_notice(error)} },
         (_, Some(Err(error))) => rsx! { ErrorNotice { message: error.clone() } },
         _ => rsx! { p { role: "status", "Loading…" } },
     }
@@ -1866,7 +1866,7 @@ pub(crate) fn Review(project_id: String) -> Element {
             Redirect { to: Route::CustomBoard { project_id, board_id: "review".to_string(), item: None } }
         },
         Some(Ok(_)) => rsx! { Redirect { to: Route::Work { project_id, item: None } } },
-        Some(Err(err)) => rsx! { ui::problem_notice(err) },
+        Some(Err(err)) => rsx! { {ui::problem_notice(err)} },
     }
 }
 

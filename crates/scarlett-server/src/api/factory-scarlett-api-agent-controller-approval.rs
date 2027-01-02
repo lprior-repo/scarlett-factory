@@ -849,6 +849,7 @@ mod tests {
             "tool-suspension",
             Some(br#"{"toolCallId":"ts-glm-call-1","runId":"ts-glm-r1-run-1","resumeData":"yes"}"#),
             &headers,
+            None,
         )
         .await;
         assert_eq!(response.status(), StatusCode::OK);

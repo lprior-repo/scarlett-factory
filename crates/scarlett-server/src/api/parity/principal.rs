@@ -24,15 +24,22 @@ pub(crate) struct ResolveInput {
 
 impl ResolveInput {
     pub(crate) fn extract(request: &Request) -> Self {
-        let view = crate::request_view::RequestView::from(request);
+        Self::from_view(crate::request_view::RequestView::from(request))
+    }
+
+    pub(crate) fn extract_view(view: crate::request_view::RequestView<'_>) -> Self {
+        Self::from_view(view)
+    }
+
+    fn from_view(view: crate::request_view::RequestView<'_>) -> Self {
         let local_operator = crate::connection_metadata::local_operator(view);
         let local_flow = super::super::factory_request_gate::local_request(view)
-            || super::super::factory_request_gate::browser_api_read(request);
-        let bearer = bearer_token(request).map(str::to_owned);
-        let session = session_token(request).map(str::to_owned);
-        let malformed_credential = (request.headers().contains_key(AUTHORIZATION)
+            || super::super::factory_request_gate::browser_api_read_view(view.method, view);
+        let bearer = bearer_token(view.headers).map(str::to_owned);
+        let session = session_token(view.headers).map(str::to_owned);
+        let malformed_credential = (view.headers.contains_key(AUTHORIZATION)
             && bearer.is_none())
-            || (session_cookie_present(request) && session.is_none());
+            || (session_cookie_present(view.headers) && session.is_none());
         Self {
             bearer,
             session,
@@ -786,20 +793,25 @@ fn parse_run_id(value: &str) -> Option<Uuid> {
     Some(Uuid::from_u128(decoded))
 }
 
-fn bearer_token(request: &Request) -> Option<&str> {
-    let value = request.headers().get(AUTHORIZATION)?.to_str().ok()?;
+fn bearer_token(headers: &axum::http::HeaderMap) -> Option<&str> {
+    let value = headers.get(AUTHORIZATION)?.to_str().ok()?;
     value
         .strip_prefix("Bearer ")
         .filter(|token| !token.is_empty())
 }
 
 pub(crate) fn has_explicit_credential(request: &Request) -> bool {
-    request.headers().contains_key(AUTHORIZATION) || session_cookie_present(request)
+    has_explicit_credential_headers(request.headers())
 }
 
-fn session_cookie_present(request: &Request) -> bool {
-    request
-        .headers()
+pub(crate) fn has_explicit_credential_headers(
+    headers: &axum::http::HeaderMap,
+) -> bool {
+    headers.contains_key(AUTHORIZATION) || session_cookie_present(headers)
+}
+
+fn session_cookie_present(headers: &axum::http::HeaderMap) -> bool {
+    headers
         .get_all(COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
@@ -808,9 +820,8 @@ fn session_cookie_present(request: &Request) -> bool {
         .any(|(name, _)| name == SESSION_COOKIE)
 }
 
-fn session_token(request: &Request) -> Option<&str> {
-    request
-        .headers()
+fn session_token(headers: &axum::http::HeaderMap) -> Option<&str> {
+    headers
         .get_all(COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())

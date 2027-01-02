@@ -393,7 +393,7 @@ pub fn SandboxScreen(
         let run_id = run_id.clone();
         let project_id = project_id.clone();
         rsx! {
-            ModeToggle { selected, provider: provider.clone(), onchange: EventHandler::new(move |mode| {
+            ModeToggle { selected, provider: provider.clone(), onchange: EventHandler::new(move |mode: SandboxMode| {
                 let route = Route::RunSandbox {
                     workflow_id: WorkflowSegment(workflow_id.clone()),
                     run_id: WorkflowSegment(run_id.clone()),

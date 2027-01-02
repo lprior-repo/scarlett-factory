@@ -161,9 +161,7 @@ impl Fixture {
             crate::units::Original::Disabled,
             runtime,
         )
-        .layer(axum::middleware::from_fn(
-            crate::units::parity::mastra::stored_scope::StoredScope::resolve,
-        ))
+        .layer(axum::middleware::from_fn(|req, next| async move { crate::units::parity::mastra::stored_scope::StoredScope::resolve(req, next).await }))
         .layer(axum::Extension(storage));
         Ok(Self {
             router,
@@ -323,9 +321,9 @@ struct HeldRead {
 async fn hold_read(fixture: &Fixture, key: &str) -> TestResult<HeldRead> {
     let entry = fixture
         .sessions
-        .registered_workspace(key, &WorkspaceScope::of(fixture.binding()))
+        .registered_workspace(key, &WorkspaceScope::of(&fixture.binding))
         .ok_or("checkout not registered")?;
-    let scope = WorkspaceScope::of(entry.binding());
+    let scope = WorkspaceScope::of(&entry.binding());
     let escrow = entry
         .try_read(&fixture.pool, &["github"], &scope)?
         .ok_or("no read escrow")?;
@@ -493,7 +491,7 @@ async fn workspace_retirement_drains_admitted_reads_after_request_cancellation()
     assert!(
         fixture
             .sessions
-            .registered_workspace(KEY, &WorkspaceScope::of(fixture.binding()))
+            .registered_workspace(KEY, &WorkspaceScope::of(&fixture.binding))
             .is_some()
     );
     assert!(
@@ -506,7 +504,7 @@ async fn workspace_retirement_drains_admitted_reads_after_request_cancellation()
     assert!(
         fixture
             .sessions
-            .registered_workspace(KEY, &WorkspaceScope::of(fixture.binding()))
+            .registered_workspace(KEY, &WorkspaceScope::of(&fixture.binding))
             .is_none()
     );
     assert!(fixture.publish().await.is_err());

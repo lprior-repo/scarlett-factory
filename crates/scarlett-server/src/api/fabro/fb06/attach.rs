@@ -17,8 +17,8 @@ use uuid::Uuid;
 
 use super::events::query;
 use super::{database, internal, redactor, run_id};
-use crate::api::parity::{ApiError, ApiPrincipal, PrincipalKind, ProjectScope};
-use crate::parity::stream::{FABRO_KEEP_ALIVE, FABRO_KEEP_ALIVE_EVERY, fabro_frame};
+use crate::units::parity::stream::{FABRO_KEEP_ALIVE, FABRO_KEEP_ALIVE_EVERY, fabro_frame};
+use crate::units::parity::{ApiError, ApiPrincipal, PrincipalKind, ProjectScope};
 
 #[path = "attach-projects.rs"]
 mod projects;
@@ -72,7 +72,7 @@ struct Grants {
 
 fn access(principal: &ApiPrincipal) -> Access {
     match principal.kind() {
-        PrincipalKind::Local => Access::Local,
+        PrincipalKind::Local | PrincipalKind::Operator => Access::Local,
         PrincipalKind::Session { credential_id } => Access::Credential {
             id: *credential_id,
             kind: "session",
@@ -342,7 +342,7 @@ impl Hub {
     #[cfg(test)]
     async fn ensure_reader(self: &Arc<Self>) {
         let _hubs = HUBS.lock().await;
-        let generation = start_reader(&mut self.state.lock().await);
+        let generation = start_reader(&mut *self.state.lock().await);
         if let Some(generation) = generation {
             spawn_reader(self, generation);
         }

@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, sync::Arc};
 
-use dioxus::prelude::*;
+use dioxus::{core::Task, prelude::*};
 
 use super::super::{
     AccessContext,

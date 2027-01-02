@@ -450,7 +450,7 @@ mod tests {
             delegate_agent_id: None,
             label: "new".to_owned(),
             hosts: hosts(host_values),
-            values: super::VaultValues::new(Vec::new()),
+            values: super::super::VaultValues::new(Vec::new()),
             header: None,
             format: None,
         }

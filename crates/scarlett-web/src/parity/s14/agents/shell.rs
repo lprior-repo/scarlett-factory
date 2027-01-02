@@ -255,7 +255,7 @@ async fn perform_action(
     editor: Editor,
     place: Place,
     action: Action,
-    message: Signal<String>,
+    mut message: Signal<String>,
     mut busy: Signal<Busy>,
 ) {
     let agent = agent_name(&place);

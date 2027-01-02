@@ -115,22 +115,22 @@ pub(super) fn invoke_agent<'a>(
     })
 }
 
-pub(super) fn invoke_tool<'a>(
-    storage: &'a ProjectReads,
-    tool_id: &'a str,
-    input: &'a Value,
-    headers: &'a HeaderMap,
-) -> futures_util::future::BoxFuture<'a, Result<Value, InvokeError>> {
+pub(super) fn invoke_tool(
+    storage: ProjectReads,
+    tool_id: String,
+    input: Value,
+    headers: HeaderMap,
+) -> futures_util::future::BoxFuture<'static, Result<Value, InvokeError>> {
     Box::pin(async move {
         let request = request_with_body(
             Method::POST,
             &format!("/api/tools/{tool_id}/execute"),
             json!({"data": input}),
-            headers,
+            &headers,
         )?;
         let response = factory_scarlett_api_agents::execute_tool(
-            Extension(storage.clone()),
-            Path(tool_id.to_owned()),
+            Extension(storage),
+            Path(tool_id),
             request,
         )
         .await;

@@ -621,8 +621,10 @@ async fn app_redirect(
     State(state): State<InstallState>,
     Query(query): Query<m::RedirectQuery>,
 ) -> Response {
-    if store::closed(&state).await.map_err(store_error)? {
-        return m::empty_not_found();
+    match store::closed(&state).await {
+        Ok(true) => return m::empty_not_found(),
+        Ok(false) => {}
+        Err(error) => return store_error(error),
     }
     let Some(nonce) = query
         .state
@@ -700,8 +702,10 @@ async fn finish(
         Some(candidate) => candidate.to_owned(),
         None => return m::unauthorized(),
     };
-    if store::closed(&state).await.map_err(store_error)? {
-        return m::empty_not_found();
+    match store::closed(&state).await {
+        Ok(true) => return m::empty_not_found(),
+        Ok(false) => {}
+        Err(error) => return store_error(error),
     }
     if let Err(error) = store::ensure(&state).await {
         return store_error(error);

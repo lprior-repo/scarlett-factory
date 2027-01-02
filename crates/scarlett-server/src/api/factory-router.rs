@@ -1012,11 +1012,14 @@ pub(super) fn router_with_provider_registry(
         projects.provider_check_client.clone(),
     );
     let fabro_pool = projects.pool.clone();
-    let routes = Router::new()
-        .merge(install)
-        .merge(super::fabro_definitions::router(
-            super::fabro_definitions::production_state(fabro_pool),
-        ))
+    let routes = Router::<Original>::new()
+        .merge(install.with_state(()))
+        .merge(
+            super::fabro_definitions::router(super::fabro_definitions::production_state(
+                fabro_pool,
+            ))
+            .with_state(()),
+        )
         .merge(verification::routes())
         .merge(super::fabro::terminal::router())
         .merge(api_root_routes::router())
@@ -1057,33 +1060,40 @@ pub(super) fn router_with_provider_registry(
         .merge(factory_api_provider_routes::router(provider_registry))
         .merge(super::parity::mastra::ma21::routes().with_state(()))
         .merge(factory_web_source_control_routes::router())
-        .merge(super::fabro::insights::routes(
-            super::fabro::insights::InsightsState::postgres(projects.pool.clone()),
-        ))
+        .merge(
+            super::fabro::insights::routes(super::fabro::insights::InsightsState::postgres(
+                projects.pool.clone(),
+            ))
+            .with_state(()),
+        )
         .merge(super::fabro::fb14_mount::router(projects.clone()))
-        .merge(super::fabro::production::router(
-            projects.clone(),
-            runtime.registry.clone(),
-            runtime.turns.clone(),
-        ))
+        .merge(
+            super::fabro::production::router(
+                projects.clone(),
+                runtime.registry.clone(),
+                runtime.turns.clone(),
+            )
+            .with_state(()),
+        )
         .merge(super::fabro::fb07::router(projects.pool.clone()))
         .merge(super::fabro::fb16::router(&projects).with_state(()))
         .merge(super::fabro::fb08::production_router(projects.pool.clone()))
         .merge(super::fabro::fb11::router(projects.pool.clone()))
         .merge(super::fabro::fb17::router(projects.pool.clone()))
         .merge(vault.with_state(()))
-        .merge(crate::vault::production(&projects.pool))
+        .merge(crate::vault::production(&projects.pool).with_state(()))
         .merge(Router::new().nest(
             "/api/v1",
             super::fabro::runs::router(super::fabro::runs::RunsState {
                 access: Arc::new(factory_fabro_run_production::ProductionAccess),
-                store: Arc::new(super::fabro::runs::store::PgRunStore::new(
+                store: Arc::new(super::fabro::runs_store::PgRunStore::new(
                     projects.pool.clone(),
                 )),
-            }),
+            })
+            .with_state(()),
         ))
-        .merge(super::fabro::control::routes(
-            super::fabro::control::ControlApi::production(
+        .merge(
+            super::fabro::control::routes(super::fabro::control::ControlApi::production(
                 Arc::new(scarlett_runtime::api_runs::pg_control::PgControlStore::new(
                     projects.pool.clone(),
                 )),
@@ -1091,8 +1101,9 @@ pub(super) fn router_with_provider_registry(
                     projects.pool.clone(),
                 )),
                 projects.pool.clone(),
-            ),
-        ))
+            ))
+            .with_state(()),
+        )
         .fallback(factory_route_registry::fallback)
         .layer(from_fn(super::parity::dispatch))
         .layer(middleware::from_fn_with_state(

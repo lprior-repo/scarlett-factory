@@ -1,4 +1,5 @@
 use axum::extract::{FromRequest, Path, Query, Request, State};
+use crate::request_view::RequestView;
 use axum::response::{IntoResponse, Response, sse::Event};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -41,7 +42,7 @@ async fn session_method_not_found() -> Response {
 }
 
 async fn scope(
-    request: &Request,
+    request: RequestView<'_>,
     state: &AppState,
     kind: AccessKind,
 ) -> Result<super::Scope, Response> {
@@ -72,15 +73,15 @@ fn turn_id(value: &str) -> Result<Ulid, Response> {
 
 async fn list_sessions(
     State(state): State<AppState>,
-    request: Request,
     Path(id): Path<String>,
     params: Result<Query<ListParams>, axum::extract::rejection::QueryRejection>,
+    request: Request,
 ) -> Response {
     let params = match params {
         Ok(Query(params)) => params,
         Err(error) => return ApiError::bad_request(error.body_text()).into_response(),
     };
-    let scope = match scope(&request, &state, AccessKind::User).await {
+    let scope = match scope(RequestView::from(&request), &state, AccessKind::User).await {
         Ok(scope) => scope,
         Err(response) => return response,
     };
@@ -99,7 +100,7 @@ async fn create_session(
     Path(id): Path<String>,
     request: Request,
 ) -> Response {
-    let scope = match scope(&request, &state, AccessKind::User).await {
+    let scope = match scope(RequestView::from(&request), &state, AccessKind::User).await {
         Ok(scope) => scope,
         Err(response) => return response,
     };
@@ -119,10 +120,10 @@ async fn create_session(
 
 async fn get_session(
     State(state): State<AppState>,
-    request: Request,
     Path(id): Path<String>,
+    request: Request,
 ) -> Response {
-    let scope = match scope(&request, &state, AccessKind::User).await {
+    let scope = match scope(RequestView::from(&request), &state, AccessKind::User).await {
         Ok(scope) => scope,
         Err(response) => return response,
     };
@@ -138,15 +139,15 @@ async fn get_session(
 
 async fn list_events(
     State(state): State<AppState>,
-    request: Request,
     Path(id): Path<String>,
     params: Result<Query<EventParams>, axum::extract::rejection::QueryRejection>,
+    request: Request,
 ) -> Response {
     let params = match params {
         Ok(Query(params)) => params,
         Err(error) => return ApiError::bad_request(error.body_text()).into_response(),
     };
-    let scope = match scope(&request, &state, AccessKind::User).await {
+    let scope = match scope(RequestView::from(&request), &state, AccessKind::User).await {
         Ok(scope) => scope,
         Err(response) => return response,
     };
@@ -162,15 +163,15 @@ async fn list_events(
 
 async fn attach(
     State(state): State<AppState>,
-    request: Request,
     Path(id): Path<String>,
     params: Result<Query<EventParams>, axum::extract::rejection::QueryRejection>,
+    request: Request,
 ) -> Response {
     let params = match params {
         Ok(Query(params)) => params,
         Err(error) => return ApiError::bad_request(error.body_text()).into_response(),
     };
-    let scope = match scope(&request, &state, AccessKind::User).await {
+    let scope = match scope(RequestView::from(&request), &state, AccessKind::User).await {
         Ok(scope) => scope,
         Err(response) => return response,
     };
@@ -193,7 +194,7 @@ async fn submit(
     Path(id): Path<String>,
     request: Request,
 ) -> Response {
-    let scope = match scope(&request, &state, AccessKind::User).await {
+    let scope = match scope(RequestView::from(&request), &state, AccessKind::User).await {
         Ok(scope) => scope,
         Err(response) => return response,
     };
@@ -213,10 +214,10 @@ async fn submit(
 
 async fn interrupt(
     State(state): State<AppState>,
-    request: Request,
     Path((id, turn)): Path<(String, String)>,
+    request: Request,
 ) -> Response {
-    let scope = match scope(&request, &state, AccessKind::User).await {
+    let scope = match scope(RequestView::from(&request), &state, AccessKind::User).await {
         Ok(scope) => scope,
         Err(response) => return response,
     };

@@ -515,9 +515,8 @@ async fn insert_skill(
     let inserted = sqlx::query(
         r#"INSERT INTO scarlett_skills (id,status,"authorId",visibility,"favoriteCount","createdAt","updatedAt",org_id,project_id)
         VALUES ($1,'draft',$2,$3,0,now(),now(),$4,$5::uuid) ON CONFLICT DO NOTHING"#,
-    )
-    .bind(id)
-    .bind(scope.user_id())
+    ).bind(id)
+    .bind(config["authorId"].as_str().unwrap_or(scope.user_id()))
     .bind(visibility)
     .bind(scope.org_id())
     .bind(scope.project_key())
@@ -585,13 +584,13 @@ async fn write_update(
     let current = writable_skill(&mut tx, scope, id, StoredAction::Edit, headers).await?;
     let owner = changes
         .get("authorId")
-        .unwrap_or(&current["authorId"])
-        .as_str();
+        .and_then(Value::as_str)
+        .or_else(|| current["authorId"].as_str());
     let visibility = changes["visibility"]
         .as_str()
         .or_else(|| current["visibility"].as_str())
         .unwrap_or("public");
-    if owner.is_none() && visibility != "public" {
+    if owner.is_none() {
         return Err(err(
             StatusCode::BAD_REQUEST,
             "Invalid request body",

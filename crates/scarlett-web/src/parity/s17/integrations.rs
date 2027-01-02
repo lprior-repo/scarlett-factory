@@ -380,6 +380,10 @@ fn ConnectionRows(
             .as_ref()
             .filter(|disconnect| disconnect.connection_id == disconnect_id)
             .cloned();
+        let (confirm_title, confirm_description, confirm_label, confirm_force) = match &row_pinned {
+            Some(disconnect) => ("Disconnect pinned connection?".to_owned(), disconnect.description(), "Disconnect anyway", true),
+            None => ("Disconnect connection?".to_owned(), format!("Disconnect {}? Agents will no longer be able to use this connection.", display_name(item)), "Disconnect", false),
+        };
         rsx! { li { key: "{id}",
             span { "{connection_label(item)}" }
             if admin { span { "{owner}" } }
@@ -391,23 +395,9 @@ fn ConnectionRows(
                 confirming.set(Some(confirm_id.clone()));
             }, "Disconnect" }
             if confirming().as_deref() == Some(disconnect_id.as_str()) {
-                let (title, description, confirm_label, force) = match row_pinned {
-                    Some(disconnect) => (
-                        "Disconnect pinned connection?".to_owned(),
-                        disconnect.description(),
-                        "Disconnect anyway",
-                        true,
-                    ),
-                    None => (
-                        "Disconnect connection?".to_owned(),
-                        format!("Disconnect {}? Agents will no longer be able to use this connection.", display_name(item)),
-                        "Disconnect",
-                        false,
-                    ),
-                };
                 ConfirmAction {
-                    title,
-                    description,
+                    title: confirm_title.clone(),
+                    description: confirm_description.clone(),
                     confirm_label,
                     pending: disconnecting().is_some(),
                     oncancel: move |_| {
@@ -415,7 +405,7 @@ fn ConnectionRows(
                         pinned.set(None);
                     },
                     onconfirm: move |_| start_disconnect(
-                        client.clone(), provider.clone(), disconnect_id.clone(), force,
+                        client.clone(), provider.clone(), disconnect_id.clone(), confirm_force,
                         confirming, disconnecting, disconnect_generation, disconnect_error, pinned, onchanged,
                     ),
                 }

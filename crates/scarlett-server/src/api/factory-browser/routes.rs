@@ -384,11 +384,11 @@ mod tests {
         .await;
         assert_eq!(response.status(), StatusCode::OK);
         let issued = body(response).await?;
-        let ticket = issued["ticket"].as_str().ok_or("missing stream ticket")?;
+        let issued_ticket = issued["ticket"].as_str().ok_or("missing stream ticket")?;
         let shared_key = key(&runtime, &owner);
         assert!(shared_key.thread_id.is_none());
-        assert!(stream_allowed(&runtime, &shared_key, Some(ticket)).await);
-        assert!(!stream_allowed(&runtime, &shared_key, Some(ticket)).await);
+        assert!(stream_allowed(&runtime, &shared_key, Some(issued_ticket)).await);
+        assert!(!stream_allowed(&runtime, &shared_key, Some(issued_ticket)).await);
         let foreign = auth("org-a", shared_key.project_id, "user-b");
         let response = ticket(
             Path(AGENT.into()),

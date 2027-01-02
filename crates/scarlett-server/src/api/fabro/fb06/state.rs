@@ -8,7 +8,7 @@ use scarlett_runtime::api_runs::{self, Run, RunStatus, stages};
 use serde_json::{Map, Value, json};
 
 use super::{Context, database, internal, run_id, runtime};
-use crate::api::parity::{ApiError, ProjectScope};
+use crate::units::parity::{ApiError, ProjectScope};
 
 pub(super) async fn get(
     _request: &Request,
@@ -676,7 +676,7 @@ mod tests {
         project: Uuid,
         run: Uuid,
     ) -> Result<(), sqlx::Error> {
-        let digest = [run.as_bytes(), run.as_bytes()].concat();
+        let digest = [run.as_bytes().as_slice(), run.as_bytes().as_slice()].concat();
         let project = project.to_string();
         sqlx::query("INSERT INTO flow.graph (digest, source, body) VALUES ($1, 'test', $2)")
             .bind(&digest)

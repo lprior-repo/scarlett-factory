@@ -308,7 +308,7 @@ pub fn EventsScreen(context: ScreenContext) -> Element {
                     label { r#for: "s5-event-stage", "Stage" }
                     select { id: "s5-event-stage", value: stage().unwrap_or_default(), onchange: move |event| stage.set((!event.value().is_empty()).then(|| event.value())),
                         option { value: "", selected: stage().is_none(), "All stages" }
-                        for item in stages { option { value: "{item}", selected: stage().as_deref() == Some(item), "{item}" } }
+                        for item in stages { option { value: "{item}", selected: stage().as_deref() == Some(item.as_str()), "{item}" } }
                     }
                     button { r#type: "button", onclick: move |_| order.set(if order() == EventOrder::NewestFirst { EventOrder::OldestFirst } else { EventOrder::NewestFirst }),
                         if order() == EventOrder::NewestFirst { "Newest first" } else { "Oldest first" }

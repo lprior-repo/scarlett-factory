@@ -149,7 +149,7 @@ fn draft_boards<'a>(
         let mut target_rules = in_order(rules)
             .iter()
             .filter(|route| route.target.board_key == edit.target_board)
-            .map(draft_rule)
+            .map(|route| draft_rule(route))
             .collect::<Vec<_>>();
         if let Some(route) = rules.iter().find(|route| route.id == rule_id) {
             target_rules.push(draft_rule_for(route, edit));
@@ -219,12 +219,12 @@ pub(super) fn Comparison(project_id: String, subject: Subject, edit: Edit) -> El
 mod tests {
     use super::{Edit, IntakeRoute, draft_boards};
 
-    fn board_with_edit<'a>(
-        board_key: &'a str,
+    fn board_with_edit(
+        board_key: &str,
         rule_id: &str,
-        rules: &'a [IntakeRoute],
-        on: &'a [&'a str],
-    ) -> super::DraftBoard<'a> {
+        rules: &[IntakeRoute],
+        on: &[&str],
+    ) -> serde_json::Value {
         let edit = Edit::for_rule(
             &rules
                 .iter()
@@ -234,7 +234,8 @@ mod tests {
         );
         let mut boards = draft_boards(rules, &edit, rule_id);
         boards.retain(|board| board.board_key == board_key);
-        boards.into_iter().next().expect("target board")
+        serde_json::to_value(boards.into_iter().next().expect("target board"))
+            .expect("serialize the draft body")
     }
     use crate::intake::Target;
     use serde_json::json;
@@ -267,8 +268,7 @@ mod tests {
             route("target-first", "target", 1),
             route("other-second", "other", 3),
         ];
-        let draft = board_with_edit("target", "target-first", &rules, &["edited.event"]);
-        let request = serde_json::to_value(draft).expect("serialize the draft body");
+        let request = board_with_edit("target", "target-first", &rules, &["edited.event"]);
         assert_eq!(
             request,
             json!({

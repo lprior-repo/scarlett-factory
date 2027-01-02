@@ -1,8 +1,5 @@
-use axum::{
-    extract::Request,
-    http::{HeaderMap, StatusCode},
-    response::Response,
-};
+use axum::{http::{HeaderMap, StatusCode}, response::Response};
+use crate::request_view::RequestView;
 use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
@@ -74,11 +71,11 @@ pub(super) fn merge_stored(registry: &mut Map<String, Value>, row: StoredScorer)
 
 async fn scope(
     pool: &PgPool,
-    request: &Request,
+    request: RequestView<'_>,
     auth: &RequestAuth,
     existing: Option<&StoredScope>,
 ) -> Result<Option<StoredScope>, Response> {
-    let headers = request.headers();
+    let headers = request.headers;
     let Some(header) = headers.get("x-scarlett-project") else {
         return Ok(existing.cloned());
     };
@@ -158,7 +155,7 @@ async fn stored_rows(pool: &PgPool, scope: &StoredScope) -> Result<Vec<StoredSco
 
 pub(super) async fn registry(
     pool: &PgPool,
-    request: &Request,
+    request: RequestView<'_>,
     headers: &HeaderMap,
     existing_scope: Option<&StoredScope>,
     auth: &RequestAuth,

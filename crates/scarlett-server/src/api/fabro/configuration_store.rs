@@ -254,6 +254,7 @@ pub(crate) async fn seed_default_environment(
     };
     let settings = EnvironmentSettings {
         provider: provider.to_owned(),
+        allow_local: false,
         cwd: None,
         image,
         resources: ResourceSettings {

@@ -160,7 +160,7 @@ mod tests {
         );
         for tab in [None].into_iter().chain(shell::TABS.map(Some)) {
             let route = shell::evidence_route(&context, tab);
-            let target = NavigationTarget::from(route.clone());
+            let target: NavigationTarget = route.clone().into();
             let NavigationTarget::Internal(path) = target else {
                 panic!("evidence link for {route:?} must stay an in-app route");
             };

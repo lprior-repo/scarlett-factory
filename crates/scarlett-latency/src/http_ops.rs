@@ -55,7 +55,7 @@ fn write_headers(port: u16) -> [(&'static str, String); 3] {
     ]
 }
 
-fn refs(headers: &[(&str, String)]) -> Vec<(&str, &str)> {
+fn refs<'a>(headers: &'a [(&'a str, String)]) -> Vec<(&'a str, &'a str)> {
     headers
         .iter()
         .map(|(name, value)| (*name, value.as_str()))

@@ -772,6 +772,7 @@ pub(in crate::units) enum TurnAccess {
     FabroInteractive,
 }
 
+#[derive(Clone, Copy)]
 pub(in crate::units) struct TurnIdentity<'a> {
     pub(in crate::units) org: &'a str,
     pub(in crate::units) principal: &'a str,
@@ -1346,7 +1347,7 @@ async fn authorize(
 ) -> Result<Option<String>, CreateError> {
     let resolved = match addressed {
         Some(id) => Some(
-            super::factory_session_reads::guarded_session_resource_for_request(
+            crate::units::factory_session_reads::guarded_session_resource_for_request(
                 pool,
                 id,
                 integrations,
@@ -1359,7 +1360,7 @@ async fn authorize(
         None => None,
     };
     if let Some(resource) = resource
-        && !super::factory_session_reads::reaches_resource_for_request(
+        && !crate::units::factory_session_reads::reaches_resource_for_request(
             pool,
             resource,
             integrations,
@@ -1636,7 +1637,10 @@ pub(in crate::units) async fn bind_fabro_session(
         let mut metadata = thread_metadata(Map::new(), principal, &selected);
         metadata.insert("factorySessionId".to_owned(), json!(session));
         metadata.insert("factoryModelSelection".to_owned(), json!({"kind":"model"}));
-        insert_thread(&mut tx, Some(session), project, metadata)
+        let project_scope = uuid::Uuid::parse_str(project)
+            .map(|project_id| ProjectScope::new(org, project_id))
+            .map_err(|_| CreateError::ProjectNotFound)?;
+        insert_thread(&mut tx, Some(session), project, metadata, Some(&project_scope))
             .await
             .map_err(thread_error)?;
         sqlx::query(super::permissions_write::HYDRATE_THRESHOLDS_SQL)

@@ -166,6 +166,12 @@ impl TerminalAccess for DatabaseAccess {
                 PrincipalKind::Local => ApiPrincipal::local_for_request(&self.pool)
                     .await
                     .map_err(reauthorization_error)?,
+                PrincipalKind::Operator => {
+                    return Err(error_response(
+                        StatusCode::UNAUTHORIZED,
+                        "Authentication required.",
+                    ));
+                }
                 PrincipalKind::Session { credential_id }
                 | PrincipalKind::Token { credential_id }
                 | PrincipalKind::Worker { credential_id, .. } => {

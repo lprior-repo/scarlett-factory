@@ -181,7 +181,10 @@ pub fn use_polling_while<T: 'static>(
     mut resource: Resource<T>,
     should_poll: impl Fn(&T) -> bool + 'static,
 ) {
-    use_future(move || async move {
+    let should_poll = Rc::new(should_poll);
+    use_future(move || {
+        let should_poll = should_poll.clone();
+        async move {
         loop {
             sleep(POLL_INTERVAL_MS).await;
             if !resource.finished() {
@@ -193,6 +196,7 @@ pub fn use_polling_while<T: 'static>(
             } else {
                 return;
             }
+        }
         }
     });
 }
@@ -311,7 +315,7 @@ pub fn Tabs(items: Vec<TabItem>) -> Element {
                         aria_controls: "s7-panel-{item.id}",
                         tabindex: if item.selected { "0" } else { "-1" },
                         to: item.href,
-                        onclick: move |event| {
+                        onclick: move |event: MouseEvent| {
                             if let Some(on_select) = item.on_select {
                                 event.prevent_default();
                                 on_select.call(());

@@ -62,6 +62,7 @@ pub fn use_loaded<T: Clone + 'static>(
     if state.peek().key != key {
         state.set(Loaded::pending(key.clone()));
     }
+    let current_key = key.clone();
     let mut refresh = use_signal(|| 0_u64);
     let mut generation = use_signal(|| 0_u64);
     use_effect(use_reactive!(|(key, project_id, refresh)| {
@@ -109,7 +110,7 @@ pub fn use_loaded<T: Clone + 'static>(
         let next = refresh.peek().wrapping_add(1);
         refresh.set(next);
     });
-    (key, state, retry)
+    (current_key, state, retry)
 }
 
 pub fn client_for(project_id: &str, client: Client) -> Option<Client> {

@@ -430,7 +430,7 @@ mod tests {
         terminal.process(b"\x1b[2J\x1b[3J\x1b[H");
         let frame = terminal.frame();
         assert_eq!(frame.scrollback_len, 0);
-        assert!(frame.rows.iter().flatten().all(|cell| cell.text == " "));
+        assert!(frame.rows.iter().flat_map(|row| &row.cells).all(|cell| cell.text == " "));
     }
 
     #[test]

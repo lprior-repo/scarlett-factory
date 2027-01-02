@@ -22,8 +22,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use super::configuration::{
-    ConfigurationError, Environment, McpServer, PgConfigurationStore, RunDefaults, Scope,
+use super::fabro::configuration::{
+    self, ConfigurationError, Environment, McpServer, PgConfigurationStore, RunDefaults, Scope,
     SettingsHostProcessPolicy,
 };
 use crate::run_engine;
@@ -454,8 +454,8 @@ fn configuration_error(error: ConfigurationError) -> ApiError {
 
 #[derive(Serialize)]
 struct ManifestConfigurationRef<'a> {
-    id: &'a super::configuration::ConfigurationId,
-    revision: &'a super::configuration::ConfigurationRevision,
+    id: &'a configuration::ConfigurationId,
+    revision: &'a configuration::ConfigurationRevision,
 }
 
 #[derive(Serialize)]

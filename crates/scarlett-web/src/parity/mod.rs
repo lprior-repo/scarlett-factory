@@ -91,11 +91,13 @@ pub(crate) fn RunSandbox(
     mode: Option<String>,
 ) -> Element {
     let selected_project = use_context::<SelectedProject>();
-    RunSandboxPage {
-        workflow_id,
-        run_id,
-        mode,
-        project_id: selected_project.get(),
+    rsx! {
+        RunSandboxPage {
+            workflow_id,
+            run_id,
+            mode,
+            project_id: selected_project.get(),
+        }
     }
 }
 
@@ -106,11 +108,13 @@ pub(crate) fn ProjectRunSandbox(
     run_id: WorkflowSegment,
     mode: Option<String>,
 ) -> Element {
-    RunSandboxPage {
-        workflow_id,
-        run_id,
-        mode,
-        project_id: Some(project_id),
+    rsx! {
+        RunSandboxPage {
+            workflow_id,
+            run_id,
+            mode,
+            project_id: Some(project_id),
+        }
     }
 }
 
@@ -188,11 +192,13 @@ pub(crate) fn ProjectRunTerminal(
     run_id: WorkflowSegment,
     chromeless: bool,
 ) -> Element {
-    RunTerminalContent {
-        workflow_id,
-        run_id,
-        project_id: Some(project_id),
-        chromeless,
+    rsx! {
+        RunTerminalContent {
+            workflow_id,
+            run_id,
+            project_id: Some(project_id),
+            chromeless,
+        }
     }
 }
 
@@ -210,11 +216,13 @@ fn RunTerminalPage(
             selected_project.choose(reactive_project.clone());
         }
     }));
-    RunTerminalContent {
-        workflow_id,
-        run_id,
-        project_id: project.or_else(|| selected_project.get()),
-        chromeless,
+    rsx! {
+        RunTerminalContent {
+            workflow_id,
+            run_id,
+            project_id: project.or_else(|| selected_project.get()),
+            chromeless,
+        }
     }
 }
 
