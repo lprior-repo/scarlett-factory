@@ -1,4 +1,3 @@
-
 use super::MIN_LITERAL;
 use axum::http::HeaderMap;
 use base64::{Engine, engine::general_purpose::STANDARD};

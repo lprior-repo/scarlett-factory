@@ -1,4 +1,3 @@
-
 use super::{
     MARKER, Policy, Redactor,
     patterns::{PREFIXES, WORDLIKE},

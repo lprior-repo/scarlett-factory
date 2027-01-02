@@ -307,7 +307,7 @@ fn is_long_base64(payload: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{MARKER, Policy, Redactor};
+    use super::{MARKER, Policy, Redactor};
     use serde_json::{Value, json};
 
     const AWS: &str = "AKIAIOSFODNN7EXAMPLE";

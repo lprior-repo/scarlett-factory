@@ -2,7 +2,7 @@
 
 use axum::http::{HeaderMap, HeaderValue};
 use bytes::Bytes;
-use scarlett_router::scrub::{MARKER, Policy, Redactor, Stream};
+use scarlett_scrub::{MARKER, Policy, Redactor, Stream};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,

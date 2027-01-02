@@ -5,11 +5,11 @@ use std::time::Duration;
 use super::stream::{Encoding, fabro_frame, fabro_page, follow_response, mastra_frame};
 use chrono::{TimeZone, Utc};
 use http_body_util::BodyExt;
-use scarlett_router::scrub::{MARKER, Policy, Redactor};
 use scarlett_runtime::api_runs::{
     EventSource, EventSubscription, FailureReason, FollowConfig, FollowFrom, Following, ItemBody,
     Page, PageRequest, RunStatus, SourceError, StreamItem, follow,
 };
+use scarlett_scrub::{MARKER, Policy, Redactor};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -154,7 +154,7 @@ fn redactor_scrubs_secret_from_data_frames() {
     let frame = fabro_frame(&secret_record(1), Some(&redactor));
     let text = String::from_utf8_lossy(&frame).to_string();
     assert!(!text.contains(SECRET), "secret leaked: {text}");
-    assert!(text.contains(scarlett_router::scrub::MARKER));
+    assert!(text.contains(scarlett_scrub::MARKER));
     let body = text.trim_start_matches("data: ").trim_end().trim();
     let parsed: serde_json::Value = serde_json::from_str(body).expect("frame stays valid JSON");
     assert_eq!(parsed["stream_seq"], 1);

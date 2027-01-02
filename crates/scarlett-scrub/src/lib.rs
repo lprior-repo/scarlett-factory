@@ -244,7 +244,7 @@ pub fn log(message: fmt::Arguments<'_>) {
 #[macro_export]
 macro_rules! elog {
     ($($message:tt)*) => {
-        $crate::scrub::log(::std::format_args!($($message)*))
+        $crate::log(::std::format_args!($($message)*))
     };
 }
 
