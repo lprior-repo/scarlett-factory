@@ -5,6 +5,7 @@ use crate::units::ProjectReads;
 use scarlett_runtime::pg::mcp_server::ProjectRef;
 use sqlx::PgPool;
 
+use super::super::parity::principal::ApiPrincipal;
 use super::super::{factory_projects, factory_request_auth};
 
 pub(super) const PROJECT_HEADER: &str = "x-scarlett-project";
@@ -43,10 +44,7 @@ impl ScopeError {
 
     pub(in crate::units) fn rest_headers(self, headers: &axum::http::HeaderMap) -> Response {
         let (status, body) = match self {
-            Self::AuthRequired => (
-                StatusCode::UNAUTHORIZED,
-                json!({"error":UNAUTHORIZED}),
-            ),
+            Self::AuthRequired => (StatusCode::UNAUTHORIZED, json!({"error":UNAUTHORIZED})),
             Self::NoProject => (
                 StatusCode::BAD_REQUEST,
                 json!({"error":PROJECT_REQUIRED,"code":"project_required"}),
@@ -69,8 +67,9 @@ impl ScopeError {
             Self::NoProject => {
                 RpcError::new(-32602, PROJECT_REQUIRED).data(json!({"code":"project_required"}))
             }
-            Self::UnknownProject => RpcError::new(-32602, PROJECT_NOT_FOUND)
-                .data(json!({"code":"project_not_found"})),
+            Self::UnknownProject => {
+                RpcError::new(-32602, PROJECT_NOT_FOUND).data(json!({"code":"project_not_found"}))
+            }
             Self::NoDatabase => RpcError::new(-32603, NO_DATABASE),
         }
     }
@@ -80,32 +79,51 @@ impl ScopeError {
 pub(in crate::units) struct Scope {
     pub(super) pool: PgPool,
     pub(super) project: McpProject,
+    pub(super) principal: Option<ApiPrincipal>,
 }
 
 impl Scope {
-    /// Reads the project the caller named on *this* request. The header is the
-    /// only source of project identity; request extensions are never trusted.
+    pub(super) fn identity(&self) -> String {
+        self.principal
+            .as_ref()
+            .map(ApiPrincipal::identity_key)
+            .unwrap_or_else(|| "local".to_owned())
+    }
+
     pub(super) fn requested(request: &Request) -> Result<Self, ScopeError> {
         let auth = factory_request_auth::resolve_request_auth(request)
             .map_err(|_| ScopeError::AuthRequired)?;
+        let principal = request.extensions().get::<ApiPrincipal>().cloned();
         let mut values = request.headers().get_all(PROJECT_HEADER).iter();
-        let Some(value) = values.next() else {
-            return Err(ScopeError::NoProject);
-        };
+        let header = values.next();
         if values.next().is_some() {
             return Err(ScopeError::NoProject);
         }
-        let project_id = value
-            .to_str()
-            .map_err(|_| ScopeError::NoProject)?
-            .trim();
-        if project_id.is_empty() || project_id.len() > 128 || project_id.contains('\0') {
+        let project_id = match header {
+            Some(value) => {
+                let project_id = value.to_str().map_err(|_| ScopeError::NoProject)?;
+                let project_id = project_id.trim();
+                if project_id.is_empty() || project_id.len() > 128 || project_id.contains('\0') {
+                    return Err(ScopeError::NoProject);
+                }
+                project_id.to_owned()
+            }
+            None => principal
+                .as_ref()
+                .and_then(|principal| {
+                    principal
+                        .default_project_id()
+                        .or_else(|| principal.operator_project_id())
+                })
+                .map(|id| id.to_string()),
+        };
+        let Some(project_id) = project_id else {
             return Err(ScopeError::NoProject);
-        }
+        };
         Ok(Self {
             project: McpProject {
                 org_id: auth.org_id,
-                project_id: project_id.to_owned(),
+                project_id,
             },
             pool: request
                 .extensions()
@@ -113,6 +131,7 @@ impl Scope {
                 .ok_or(ScopeError::NoDatabase)?
                 .pool
                 .clone(),
+            principal,
         })
     }
 
@@ -120,6 +139,12 @@ impl Scope {
     /// Unknown and foreign projects are indistinguishable to the caller.
     pub(super) async fn verify(self) -> Result<Self, ScopeError> {
         if !factory_projects::is_uuid(&self.project.project_id) {
+            return Err(ScopeError::UnknownProject);
+        }
+        if let Some(principal) = &self.principal
+            && uuid::Uuid::parse_str(&self.project.project_id)
+                .is_ok_and(|id| !principal.allows_project(id))
+        {
             return Err(ScopeError::UnknownProject);
         }
         let member = sqlx::query_scalar::<_, bool>(

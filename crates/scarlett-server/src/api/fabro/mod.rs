@@ -45,6 +45,7 @@ fn config_from_environment() -> Result<AccessConfig, access::OpenApiError> {
 
 struct ScarlettCredentials {
     dev_token: Option<String>,
+    pool: sqlx::PgPool,
 }
 
 fn local_principal() -> AccessPrincipal {
@@ -80,6 +81,24 @@ fn bearer_token(request: &Request) -> Option<&str> {
     Some(token)
 }
 
+impl ScarlettCredentials {
+    fn principal(principal: &super::parity::principal::ApiPrincipal) -> AccessPrincipal {
+        let method = match principal.kind() {
+            super::parity::principal::PrincipalKind::Local => AuthMethod::Local,
+            _ => AuthMethod::Github,
+        };
+        AccessPrincipal {
+            identity: AccessIdentity::new("scarlett:api", principal.user_id()),
+            login: principal.user_id().to_owned(),
+            auth_method: method,
+            name: principal.user_id().to_owned(),
+            email: String::new(),
+            avatar_url: String::new(),
+            user_url: String::new(),
+        }
+    }
+}
+
 impl CredentialResolver for ScarlettCredentials {
     fn resolve<'a>(
         &'a self,
@@ -103,10 +122,25 @@ impl CredentialResolver for ScarlettCredentials {
             if unauthorized {
                 return Err(AuthError::Invalid);
             }
-            if local {
+            if !super::parity::principal::has_explicit_credential(request)
+                && crate::connection_metadata::local_operator(request)
+                && local
+            {
                 return Ok(local_principal());
             }
-            Err(AuthError::Missing)
+            match super::parity::principal::ApiPrincipal::resolve(
+                &self.pool,
+                request,
+                jiff::Timestamp::now(),
+            )
+            .await
+            {
+                Ok(principal) => Ok(Self::principal(&principal)),
+                Err(error) => Err(match error.status() {
+                    axum::http::StatusCode::UNAUTHORIZED => AuthError::Invalid,
+                    _ => AuthError::Store,
+                }),
+            }
         })
     }
 }
@@ -129,16 +163,19 @@ impl DiagnosticsProvider for StorageDiagnostics {
                     details: Vec::new(),
                     remediation: None,
                 },
-                Err(error) => access::DiagnosticsCheck {
-                    name: "storage".to_owned(),
-                    status: access::CheckStatus::Error,
-                    summary: "Storage is unavailable".to_owned(),
-                    details: vec![access::CheckDetail {
-                        text: error.to_string(),
-                        warn: false,
-                    }],
-                    remediation: Some("Check the configured database connection.".to_owned()),
-                },
+                Err(error) => {
+                    tracing::error!(%error, "storage diagnostics check failed");
+                    access::DiagnosticsCheck {
+                        name: "storage".to_owned(),
+                        status: access::CheckStatus::Error,
+                        summary: "Storage is unavailable".to_owned(),
+                        details: vec![access::CheckDetail {
+                            text: "storage query failed".to_owned(),
+                            warn: false,
+                        }],
+                        remediation: Some("Check the configured database connection.".to_owned()),
+                    }
+                }
             };
             DiagnosticsReport {
                 version: "1".to_owned(),
@@ -166,6 +203,7 @@ pub fn router(storage: &ProjectReads) -> Result<Router, access::AccessInitError>
         config.clone(),
         Arc::new(ScarlettCredentials {
             dev_token: config.dev_token.clone(),
+            pool: storage.pool.clone(),
         }),
         sessions,
         Arc::new(StorageDiagnostics {

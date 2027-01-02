@@ -1072,6 +1072,9 @@ pub(super) fn router_with_provider_registry(
         .layer(Extension(runtime.registry))
         .layer(Extension(runtime.turns))
         .layer(Extension(runtime.live_runs))
+        .layer(Extension(super::fabro::terminal::Access(Arc::new(
+            super::fabro::terminal::DatabaseAccess::new(projects.pool.clone()),
+        ))))
         .layer(Extension(feed))
         .layer(Extension(stage_wake))
         .layer(from_fn(request_gate))
