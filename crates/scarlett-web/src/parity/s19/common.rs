@@ -48,6 +48,9 @@ pub fn next_sse_frame(source: &str) -> Option<(usize, usize)> {
         if let Some((start, end)) = pending_break
             && end == index
         {
+            if index + delimiter == bytes.len() && delimiter == 1 && bytes[index] == b'\r' {
+                return None;
+            }
             return Some((start, index + delimiter - start));
         }
         pending_break = Some((index, index + delimiter));
@@ -307,45 +310,37 @@ pub fn retryable_stream_error(error: &ClientError) -> bool {
             .is_some_and(|status| status >= 500 && status != 501)
 }
 
-pub const STREAM_ENDED: &str = "The agent stream ended. Please retry.";
 pub const STREAM_RETRY_TEST_ID: &str = "agent-builder-stream-retry";
 
-pub async fn reconnect_subscribe(
+pub async fn subscribe_stream(
     client: super::BuilderClient,
     agent_id: String,
     mut input: super::SubscribeInput,
     mut on_event: impl FnMut(StreamEvent),
-) -> Result<(), ClientError> {
+) -> ClientError {
     let mut attempt = 0_u32;
-    let mut finished = false;
     loop {
         input.with_initial_history = true;
         let started = now_ms();
         let result = {
-            let mut forward = |event: StreamEvent| {
-                if matches!(&event, StreamEvent::Data(value) if value.get("type").and_then(Value::as_str) == Some("finish"))
-                {
-                    finished = true;
-                }
-                on_event(event);
-            };
+            let mut forward = |event: StreamEvent| on_event(event);
             client
                 .subscribe_live(&agent_id, input.clone(), &mut forward)
                 .await
         };
-        if finished {
-            return Ok(());
-        }
         if now_ms().saturating_sub(started) >= RECONNECT_RESET_MS {
             attempt = 0;
         }
         let error = match result {
-            Ok(()) => ClientError::new(None, STREAM_ENDED),
-            Err(error) if !retryable_stream_error(&error) => return Err(error),
+            Ok(()) => {
+                sleep_ms(super::model::reconnect_delay(1)).await;
+                continue;
+            }
+            Err(error) if !retryable_stream_error(&error) => return error,
             Err(error) => error,
         };
         if attempt >= MAX_RECONNECT_ATTEMPTS {
-            return Err(error);
+            return error;
         }
         attempt = attempt.saturating_add(1);
         sleep_ms(super::model::reconnect_delay(attempt)).await;
@@ -430,6 +425,13 @@ mod tests {
         assert_eq!(next_sse_frame("data: 1\r\rnext"), Some((7, 2)));
         assert_eq!(next_sse_frame("data: partial"), None);
         assert_eq!(next_sse_frame(""), None);
+    }
+
+    #[test]
+    fn a_split_crlf_after_a_break_stays_incomplete() {
+        assert_eq!(next_sse_frame("data: 1\r\n\r"), None);
+        assert_eq!(next_sse_frame("data: 1\r\n\r\n"), Some((7, 4)));
+        assert_eq!(next_sse_frame("data: 1\r\r"), None);
     }
 
     #[test]
@@ -524,13 +526,66 @@ mod tests {
     }
 
     #[test]
-    fn a_finished_reply_ends_reconnection_without_an_error() {
-        let (client, transport) = scripted(vec![Session::Events(vec![StreamEvent::Data(
-            serde_json::json!({"type": "finish"}),
-        )])]);
-        let result = subscribe(&client);
-        assert!(result.is_ok());
-        assert_eq!(transport.requests.lock().unwrap().len(), 1);
+    fn two_replies_and_a_clean_close_need_no_retry_click() {
+        let (client, transport) = scripted(vec![
+            Session::Events(vec![
+                StreamEvent::Data(serde_json::json!({
+                    "type": "text-delta",
+                    "payload": {"id": "first-reply", "text": "First reply"}
+                })),
+                StreamEvent::Data(serde_json::json!({"type": "finish"})),
+            ]),
+            Session::Events(Vec::new()),
+            Session::Events(vec![
+                StreamEvent::Data(serde_json::json!({
+                    "type": "text-delta",
+                    "payload": {"id": "second-reply", "text": "Second reply"}
+                })),
+                StreamEvent::Data(serde_json::json!({"type": "finish"})),
+            ]),
+            Session::Error(ClientError::new(Some(400), "stop")),
+        ]);
+        let received = std::sync::Mutex::new(Vec::new());
+        let error = block_on(subscribe_stream(
+            client,
+            "agent-1".into(),
+            subscribe_input(),
+            |event| {
+                if let StreamEvent::Data(value) = event
+                    && let Some(text) = value
+                        .get("payload")
+                        .and_then(|payload| payload.get("text"))
+                        .and_then(Value::as_str)
+                {
+                    received.lock().unwrap().push(text.to_owned());
+                }
+            },
+        ));
+        assert_eq!(error.status, Some(400));
+        assert_eq!(
+            *received.lock().unwrap(),
+            vec!["First reply".to_owned(), "Second reply".to_owned()]
+        );
+        assert_eq!(transport.requests.lock().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn clean_closes_do_not_spend_the_failure_budget() {
+        let clean_closes = MAX_RECONNECT_ATTEMPTS + 2;
+        let sessions = (0..clean_closes)
+            .map(|_| Session::Events(Vec::new()))
+            .chain(
+                (0..=MAX_RECONNECT_ATTEMPTS)
+                    .map(|_| Session::Error(ClientError::new(Some(503), "unavailable"))),
+            )
+            .collect::<Vec<_>>();
+        let (client, transport) = scripted(sessions);
+        let error = subscribe(&client);
+        assert_eq!(error.message, "unavailable");
+        assert_eq!(
+            transport.requests.lock().unwrap().len(),
+            (clean_closes + MAX_RECONNECT_ATTEMPTS + 1) as usize
+        );
     }
 
     #[test]
@@ -586,8 +641,8 @@ mod tests {
         )
     }
 
-    fn subscribe(client: &BuilderClient) -> Result<(), ClientError> {
-        block_on(reconnect_subscribe(
+    fn subscribe(client: &BuilderClient) -> ClientError {
+        block_on(subscribe_stream(
             client.clone(),
             "agent-1".into(),
             subscribe_input(),
@@ -601,13 +656,13 @@ mod tests {
             Some(403),
             "denied",
         ))]));
-        let result = block_on(reconnect_subscribe(
+        let error = block_on(subscribe_stream(
             BuilderClient::new(transport.clone(), "project-1"),
             "agent-1".into(),
             subscribe_input(),
             |_| {},
         ));
-        assert_eq!(result.unwrap_err().status, Some(403));
+        assert_eq!(error.status, Some(403));
         assert_eq!(transport.requests.lock().unwrap().len(), 1);
     }
 
@@ -617,8 +672,8 @@ mod tests {
             Session::Events(Vec::new()),
             Session::Error(ClientError::new(Some(400), "stop")),
         ]);
-        let result = subscribe(&client);
-        assert_eq!(result.unwrap_err().status, Some(400));
+        let error = subscribe(&client);
+        assert_eq!(error.status, Some(400));
         assert_eq!(transport.requests.lock().unwrap().len(), 2);
     }
 
@@ -628,8 +683,8 @@ mod tests {
             Some(501),
             "unsupported",
         ))]);
-        let result = subscribe(&client);
-        assert_eq!(result.unwrap_err().status, Some(501));
+        let error = subscribe(&client);
+        assert_eq!(error.status, Some(501));
         assert_eq!(transport.requests.lock().unwrap().len(), 1);
     }
 
@@ -645,8 +700,8 @@ mod tests {
             .collect::<Vec<_>>();
         sessions.push(Session::Error(ClientError::new(None, "dropped")));
         let (client, transport) = scripted(sessions);
-        let result = subscribe(&client);
-        assert_eq!(result.unwrap_err().message, "dropped");
+        let error = subscribe(&client);
+        assert_eq!(error.message, "dropped");
         assert_eq!(
             transport.requests.lock().unwrap().len(),
             MAX_RECONNECT_ATTEMPTS as usize + 1
@@ -659,32 +714,13 @@ mod tests {
             (0..=MAX_RECONNECT_ATTEMPTS)
                 .map(|_| Session::Error(ClientError::new(Some(503), "unavailable"))),
         ));
-        let result = block_on(reconnect_subscribe(
+        let error = block_on(subscribe_stream(
             BuilderClient::new(transport.clone(), "project-1"),
             "agent-1".into(),
             subscribe_input(),
             |_| {},
         ));
-        assert_eq!(result.unwrap_err().message, "unavailable");
-        assert_eq!(
-            transport.requests.lock().unwrap().len(),
-            MAX_RECONNECT_ATTEMPTS as usize + 1
-        );
-    }
-
-    #[test]
-    fn data_then_eof_sessions_cannot_reconnect_forever() {
-        let sessions = (0..MAX_RECONNECT_ATTEMPTS + 2)
-            .map(|_| {
-                Session::Events(vec![StreamEvent::Data(serde_json::json!({
-                    "type": "text-delta",
-                    "payload": {"id": "stable-id", "text": "Hi"}
-                }))])
-            })
-            .collect::<Vec<_>>();
-        let (client, transport) = scripted(sessions);
-        let result = subscribe(&client);
-        assert_eq!(result.unwrap_err().message, STREAM_ENDED);
+        assert_eq!(error.message, "unavailable");
         assert_eq!(
             transport.requests.lock().unwrap().len(),
             MAX_RECONNECT_ATTEMPTS as usize + 1

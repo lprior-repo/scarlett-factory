@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use super::api::StreamEvent;
 use super::api::{BuilderClient, ClientError, encode};
 use super::common::{
-    STREAM_ENDED, STREAM_RETRY_TEST_ID, can_use_favorites, can_write_agents, reconnect_subscribe,
-    send_blocked, sleep_ms, thread_id_for, update_thread_history, visible_error,
+    STREAM_RETRY_TEST_ID, can_use_favorites, can_write_agents, send_blocked, sleep_ms,
+    subscribe_stream, thread_id_for, update_thread_history, visible_error,
 };
 use super::model::*;
 use super::{AccessContext, ScreenContext};
@@ -644,7 +644,7 @@ pub fn edit_agent(client: BuilderClient, context: ScreenContext) -> Element {
     let key = context.id.clone().unwrap_or_default();
     rsx! {
         for id in [key] {
-            EditAgent { key: "{id}", client, context }
+            EditAgent { key: "{id}", client: client.clone(), context: context.clone() }
         }
     }
 }
@@ -770,7 +770,7 @@ fn EditAgent(client: BuilderClient, context: ScreenContext) -> Element {
         let task = spawn(async move {
             let event_project = project_id.clone();
             let input = subscribe_input(&access, &agent_id, true);
-            let result = reconnect_subscribe(client, agent_id, input, move |event| {
+            let error = subscribe_stream(client, agent_id, input, move |event| {
                 if !super::common::project_is_current(selected_project, &event_project) {
                     return;
                 }
@@ -783,12 +783,9 @@ fn EditAgent(client: BuilderClient, context: ScreenContext) -> Element {
             if !super::common::project_is_current(selected_project, &project_id) {
                 return;
             }
-            chat.write().subscribed = false;
             chat.write().running = false;
-            chat.write().error = Some(match result {
-                Ok(()) => STREAM_ENDED.to_owned(),
-                Err(error) => visible_error(&error),
-            });
+            chat.write().subscribed = false;
+            chat.write().error = Some(visible_error(&error));
         });
         subscription.borrow_mut().replace(task);
     });
@@ -884,14 +881,19 @@ fn EditAgent(client: BuilderClient, context: ScreenContext) -> Element {
         let client = client.clone();
         let id = id.clone();
         move |()| {
+            if deleting() {
+                return;
+            }
             deleting.set(true);
             action_error.set(None);
             let client = client.clone();
             let id = id.clone();
             let navigator = navigator.clone();
+            let pending = save_pending.clone();
             spawn(async move {
                 match client.delete_agent(&id).await {
                     Ok(_) => {
+                        pending.borrow_mut().take();
                         delete_open.set(false);
                         navigate(&navigator, AGENTS_PATH.into());
                     }
@@ -1116,7 +1118,7 @@ pub fn view_agent(client: BuilderClient, context: ScreenContext) -> Element {
     let key = context.id.clone().unwrap_or_default();
     rsx! {
         for id in [key] {
-            ViewAgent { key: "{id}", client, context }
+            ViewAgent { key: "{id}", client: client.clone(), context: context.clone() }
         }
     }
 }
@@ -1162,7 +1164,7 @@ fn ViewAgent(client: BuilderClient, context: ScreenContext) -> Element {
         let task = spawn(async move {
             let event_project = project_id.clone();
             let input = subscribe_input(&access, &agent_id, false);
-            let result = reconnect_subscribe(client, agent_id, input, move |event| {
+            let error = subscribe_stream(client, agent_id, input, move |event| {
                 if !super::common::project_is_current(selected_project, &event_project) {
                     return;
                 }
@@ -1175,12 +1177,9 @@ fn ViewAgent(client: BuilderClient, context: ScreenContext) -> Element {
             if !super::common::project_is_current(selected_project, &project_id) {
                 return;
             }
-            chat.write().subscribed = false;
             chat.write().running = false;
-            chat.write().error = Some(match result {
-                Ok(()) => STREAM_ENDED.to_owned(),
-                Err(error) => visible_error(&error),
-            });
+            chat.write().subscribed = false;
+            chat.write().error = Some(visible_error(&error));
         });
         subscription.borrow_mut().replace(task);
     });
@@ -1554,13 +1553,13 @@ mod tests {
             ),
         ]));
         let mut chat = ChatState::default();
-        let result = block_on(reconnect_subscribe(
+        let error = block_on(subscribe_stream(
             BuilderClient::new(transport.clone(), "project-1"),
             "agent-1".into(),
             subscribe_input(),
             |event| apply_stream(&mut chat, std::slice::from_ref(&event)),
         ));
-        assert_eq!(result.unwrap_err().status, Some(400));
+        assert_eq!(error.status, Some(400));
         assert_eq!(chat.messages.len(), 2);
         assert_eq!(message_text(&chat.messages[1]), "Hi there!");
         assert!(!chat.running);

@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 
 use super::api::{BuilderClient, ClientError, RequestSpec, encode};
 use super::common::{
-    STREAM_ENDED, STREAM_RETRY_TEST_ID, can_use_favorites, reconnect_subscribe, send_blocked,
-    sleep_ms, update_thread_history, visible_error,
+    STREAM_RETRY_TEST_ID, can_use_favorites, send_blocked, sleep_ms, subscribe_stream,
+    update_thread_history, visible_error,
 };
 use super::model::*;
 use super::{AccessContext, ScreenContext};
@@ -735,7 +735,7 @@ pub fn edit_skill(client: BuilderClient, context: ScreenContext) -> Element {
     let key = context.id.clone().unwrap_or_default();
     rsx! {
         for id in [key] {
-            EditSkill { key: "{id}", client, context }
+            EditSkill { key: "{id}", client: client.clone(), context: context.clone() }
         }
     }
 }
@@ -885,7 +885,7 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
         }
         let task = spawn(async move {
             let event_project = project_id.clone();
-            let result = reconnect_subscribe(
+            let error = subscribe_stream(
                 client,
                 "builder-agent".into(),
                 skill_subscribe_input(&access, &id),
@@ -903,12 +903,9 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
             if !super::common::project_is_current(selected_project, &project_id) {
                 return;
             }
-            chat.write().subscribed = false;
             chat.write().running = false;
-            chat.write().error = Some(match result {
-                Ok(()) => STREAM_ENDED.to_owned(),
-                Err(error) => visible_error(&error),
-            });
+            chat.write().subscribed = false;
+            chat.write().error = Some(visible_error(&error));
         });
         subscription.borrow_mut().replace(task);
     });
@@ -982,7 +979,7 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
                 ));
                 return;
             };
-            let current = revision.peek();
+            let current = *revision.peek();
             save_state.set(SaveState::Saving);
             save_error.set(None);
             let client = client.clone();
@@ -1066,7 +1063,10 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
             let navigator = navigator.clone();
             spawn(async move {
                 match client.delete_skill(&id).await {
-                    Ok(_) => navigate(&navigator, format!("{SKILLS_PATH}?deleted=1")),
+                    Ok(_) => {
+                        save_pending.borrow_mut().take();
+                        navigate(&navigator, format!("{SKILLS_PATH}?deleted=1"));
+                    }
                     Err(error) => action_error.set(Some(format!(
                         "Failed to delete skill: {}",
                         visible_error(&error)
@@ -1228,7 +1228,7 @@ pub fn view_skill(client: BuilderClient, context: ScreenContext) -> Element {
     let key = context.id.clone().unwrap_or_default();
     rsx! {
         for id in [key] {
-            ViewSkill { key: "{id}", client, context }
+            ViewSkill { key: "{id}", client: client.clone(), context: context.clone() }
         }
     }
 }

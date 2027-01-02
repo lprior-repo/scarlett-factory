@@ -513,7 +513,7 @@ pub fn template_detail(client: BuilderClient, context: ScreenContext) -> Element
     let key = format!("{slug}/{run_id}");
     rsx! {
         for key in [key] {
-            TemplateDetail { key: "{key}", client, context }
+            TemplateDetail { key: "{key}", client: client.clone(), context: context.clone() }
         }
     }
 }
