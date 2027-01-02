@@ -3,8 +3,6 @@ mod catalog_environment;
 mod connection_metadata;
 mod gitlab_group_review;
 mod gitlab_pacing;
-mod connection_metadata;
-mod request_view;
 mod server_process;
 mod health_mode;
 mod install_runtime;

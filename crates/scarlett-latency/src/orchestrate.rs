@@ -241,7 +241,7 @@ pub fn profile(args: &[String]) -> Result<u8> {
     build(&request.profile)?;
     let root = match std::env::var_os("LATENCY_PROFILE_OUT") {
         Some(path) => PathBuf::from(path),
-        None => PathBuf::from("/tmp/latency-profile"),
+        None => crate::server::work_root()?.join("latency-profile"),
     };
     let out = root.join(format!(
         "{}-{}-{}",
