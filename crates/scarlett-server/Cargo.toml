@@ -51,6 +51,7 @@ scarlett-runtime = { path = "../scarlett-runtime" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "raw_value", "float_roundtrip"] }
 sha2 = "0.10"
+subtle = "2.6"
 sqlx = { version = "0.8", default-features = false, features = ["chrono", "derive", "json", "postgres", "runtime-tokio"] }
 quote = "1"
 syn = { version = "2", features = ["full", "visit-mut"] }
