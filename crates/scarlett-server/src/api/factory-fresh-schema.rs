@@ -203,6 +203,11 @@ async fn initialize(
     sqlx::raw_sql(include_str!("../../../../migrations/0200-memory-branches.sql"))
         .execute(&mut *transaction)
         .await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/0201-memory-branch-columns.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
 
     scarlett_runtime::pg::responses_lineage::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::pg::controller_turn_budget::ensure_schema_in(&mut transaction).await?;

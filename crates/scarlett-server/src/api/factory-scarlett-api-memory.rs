@@ -31,6 +31,7 @@ const SESSION_NOT_FOUND: &str = "Session not found";
 const THREAD_NOT_FOUND: &str = "Thread not found";
 #[path = "factory-memory-scope.rs"]
 mod memory_scope;
+pub(super) use memory_scope::{MemoryPrincipal, production_principal};
 #[path = "factory-memory-clone-om.rs"]
 mod clone_om;
 #[path = "factory-memory-threads.rs"]
@@ -48,13 +49,16 @@ pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    if !plain_loopback_request(&request) {
-        return native_json(
-            StatusCode::UNAUTHORIZED,
-            json!({"error":"unauthorized"}),
-            request.headers(),
-        );
-    }
+    let auth = match super::factory_request_auth::resolve_request_auth(&request) {
+        Ok(auth) => auth,
+        Err(_) => {
+            return native_json(
+                StatusCode::UNAUTHORIZED,
+                json!({"error":"unauthorized"}),
+                request.headers(),
+            );
+        }
+    };
     let Some(query) = query_pairs(&request).map(|pairs| {
         pairs
             .into_iter()
@@ -67,10 +71,26 @@ pub(super) async fn handle(
             request.headers(),
         );
     };
-    let resolver = request.extensions().get::<std::sync::Arc<dyn memory_scope::MemoryPrincipal>>().cloned();
+    // An injected extension (mounted tests, future F2 resolver) wins; otherwise
+    // the authenticated principal must explicitly select an authorized project.
+    let resolver = request
+        .extensions()
+        .get::<std::sync::Arc<dyn memory_scope::MemoryPrincipal>>()
+        .cloned()
+        .unwrap_or_else(|| memory_scope::production_principal(storage.pool.clone(), auth.org_id));
     let headers = request.headers().clone();
-    let raw_path = request.uri().path().to_owned();
-    let path = if raw_path.starts_with("/api/memory/network/") { raw_path.replacen("/api/memory/network", "/api/memory", 1) } else { raw_path };
+    let raw_path = request.uri().path();
+    // Network aliases are dispatched per route, not by prefix rewriting: the
+    // status alias takes no resource/thread params and the alias query schemas
+    // differ from the plain routes (contract sections 20/21/23).
+    let path = match network_alias_path(raw_path) {
+        Some(path) => path,
+        None if raw_path.starts_with("/api/memory/network") => {
+            return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), &headers);
+        }
+        None => Cow::Borrowed(raw_path),
+    };
+    let path = path.as_ref();
     let method = request.method().clone();
     let scope = match memory_scope::resolve(resolver.as_ref(), &headers).await {
         Ok(scope) => scope,
@@ -115,6 +135,33 @@ pub(super) async fn handle(
         }
     };
     handle_mutation(&storage.pool, &scope, &path, &method, &query, body, &headers).await
+}
+
+/// Maps a `/api/memory/network/...` path onto the plain route it aliases.
+/// Returns `None` for non-network paths and for network paths with no alias.
+fn network_alias_path(raw_path: &str) -> Option<Cow<'_, str>> {
+    let rest = raw_path.strip_prefix("/api/memory/network/")?;
+    let plain = match rest {
+        "status" => "/api/memory/status",
+        "threads" => "/api/memory/threads",
+        "save-messages" => "/api/memory/save-messages",
+        "messages/delete" => "/api/memory/messages/delete",
+        _ => {
+            let thread = rest.strip_prefix("threads/")?;
+            let id = thread.strip_suffix("/messages").unwrap_or(thread);
+            // Only the thread itself and its /messages alias exist upstream;
+            // branch/clone/working-memory have no network alias.
+            if id.is_empty() || id.contains('/') {
+                return None;
+            }
+            return Some(Cow::Owned(raw_path.replacen(
+                "/api/memory/network",
+                "/api/memory",
+                1,
+            )));
+        }
+    };
+    Some(Cow::Borrowed(plain))
 }
 
 async fn handle_get(
@@ -592,35 +639,46 @@ async fn handle_mutation(
     if path == "/api/memory/observational-memory/buffer-status" {
         return observations::buffer(pool, scope, &body, headers).await;
     }
-    let optional_agent = path.ends_with("/transfer")
-        || path.ends_with("/branch")
-        || path.ends_with("/working-memory")
-        || path == "/api/memory/messages/delete";
     let agent_id = value(query, "agentId");
-    if agent_id.is_none() && !optional_agent {
-        return invalid_agent_id(headers);
+    // agentId is required per route (contract sections 20/21/23); only the
+    // branch and transfer routes accept an agent-less call (sections 15/19).
+    // Gate by the exact route shape, never by path suffix.
+    macro_rules! required_agent {
+        () => {
+            match agent_id {
+                Some(agent_id) => agent_id,
+                None => return invalid_agent_id(headers),
+            }
+        };
     }
     if path == "/api/memory/threads" && *method == axum::http::Method::POST {
-        return create_thread(pool, scope, agent_id.unwrap_or_default(), &body, headers).await;
+        return create_thread(pool, scope, required_agent!(), &body, headers).await;
     }
     if path == "/api/memory/save-messages" && *method == axum::http::Method::POST {
-        return save_messages(pool, scope, agent_id.unwrap_or_default(), &body, headers).await;
+        return save_messages(pool, scope, required_agent!(), &body, headers).await;
     }
     if path == "/api/memory/messages/delete" && *method == axum::http::Method::POST {
+        let agent_id = required_agent!();
+        if let Some(response) = agent_gate(pool, agent_id, headers).await {
+            return response;
+        }
         return delete_messages(pool, scope, &body, headers).await;
     }
-    if path.starts_with("/api/memory/threads/") {
-        let suffix = path.trim_start_matches("/api/memory/threads/");
+    if let Some(suffix) = path.strip_prefix("/api/memory/threads/") {
         if let Some(thread_id) = suffix.strip_suffix("/working-memory") {
-            let Some(agent_id) = agent_id else {
-                return invalid_agent_id(headers);
-            };
+            if thread_id.contains('/') {
+                return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers);
+            }
+            let agent_id = required_agent!();
             if let Some(response) = agent_gate(pool, agent_id, headers).await {
                 return response;
             }
             return update_working_memory(pool, scope, thread_id, agent_id, query, &body, headers).await;
         }
         if let Some(thread_id) = suffix.strip_suffix("/branch") {
+            if thread_id.contains('/') {
+                return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers);
+            }
             if let Some(agent_id) = agent_id
                 && let Some(response) = agent_gate(pool, agent_id, headers).await
             {
@@ -629,15 +687,19 @@ async fn handle_mutation(
             return branch_thread(pool, scope, thread_id, &body, headers).await;
         }
         if let Some(thread_id) = suffix.strip_suffix("/clone") {
-            let Some(agent_id) = agent_id else {
-                return invalid_agent_id(headers);
-            };
+            if thread_id.contains('/') {
+                return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers);
+            }
+            let agent_id = required_agent!();
             if let Some(response) = agent_gate(pool, agent_id, headers).await {
                 return response;
             }
             return clone_thread(pool, scope, thread_id, value(query, "resourceId"), &body, headers).await;
         }
         if let Some(thread_id) = suffix.strip_suffix("/transfer") {
+            if thread_id.contains('/') {
+                return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers);
+            }
             if let Some(agent_id) = agent_id
                 && let Some(response) = agent_gate(pool, agent_id, headers).await
             {
@@ -645,10 +707,17 @@ async fn handle_mutation(
             }
             return transfer_thread(pool, scope, thread_id, &body, headers).await;
         }
+        if suffix.contains('/') {
+            return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers);
+        }
         if *method == axum::http::Method::PATCH {
-            return update_thread(pool, scope, agent_id.unwrap_or_default(), suffix, query, &body, headers).await;
+            return update_thread(pool, scope, required_agent!(), suffix, query, &body, headers).await;
         }
         if *method == axum::http::Method::DELETE {
+            let agent_id = required_agent!();
+            if let Some(response) = agent_gate(pool, agent_id, headers).await {
+                return response;
+            }
             return delete_thread(pool, scope, suffix, value(query, "resourceId"), headers).await;
         }
     }
@@ -722,6 +791,28 @@ fn optional_record_issue(body: &Value, field: &str) -> Option<Value> {
         })
 }
 
+const RESERVED_THREAD_METADATA_KEYS: &[&str] = &[
+    "__mastra_thread_branch",
+    "__mastra_thread_branch_parent",
+    "__mastra_thread_branch_state",
+    "memoryTokenLimiter",
+    "parentThreadId",
+    "branchPointMessageId",
+    "branchPointCreatedAt",
+    "branchCreatedAt",
+    "workingMemory",
+];
+
+fn reserved_metadata_issues(body: &Value) -> Vec<Value> {
+    body.get("metadata")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(|metadata| metadata.keys())
+        .filter(|key| RESERVED_THREAD_METADATA_KEYS.contains(&key.as_str()))
+        .map(|key| issue(&format!("metadata.{key}"), "Reserved thread metadata key"))
+        .collect()
+}
+
 fn unexpected_keys(body: &Value, allowed: &[&str]) -> Vec<Value> {
     body.as_object()
         .into_iter()
@@ -742,6 +833,7 @@ fn update_thread_body_issues(body: &Value) -> Vec<Value> {
     optional_string_issue(body, "title")
         .into_iter()
         .chain(optional_record_issue(body, "metadata"))
+        .chain(reserved_metadata_issues(body))
         .chain(optional_string_issue(body, "resourceId"))
         .chain(unexpected_keys(body, &["title", "metadata", "resourceId"]))
         .collect()
@@ -766,6 +858,7 @@ fn create_thread_body_issues(body: &Value) -> Vec<Value> {
         .into_iter()
         .chain(optional_string_issue(body, "title"))
         .chain(optional_record_issue(body, "metadata"))
+        .chain(reserved_metadata_issues(body))
         .chain(optional_string_issue(body, "threadId"))
         .chain(unexpected_keys(
             body,

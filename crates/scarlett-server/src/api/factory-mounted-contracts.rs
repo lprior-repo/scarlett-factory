@@ -196,6 +196,8 @@ mod memoryclone;
 mod memorymessages;
 #[path = "factory-mounted-contracts/memoryobservation.rs"]
 mod memoryobservation;
+#[path = "factory-mounted-contracts/memoryreview.rs"]
+mod memoryreview;
 #[path = "factory-mounted-contracts/memorythreads.rs"]
 mod memorythreads;
 #[path = "factory-mounted-contracts/memoryworking.rs"]

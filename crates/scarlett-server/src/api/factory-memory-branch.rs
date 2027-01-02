@@ -3,10 +3,8 @@ use std::collections::HashSet;
 use super::*;
 use scarlett_runtime::pg::memory_api;
 
-const BRANCH_KEY: &str = "__mastra_thread_branch";
-const PARENT_KEY: &str = "__mastra_thread_branch_parent";
-const STATE_KEY: &str = "__mastra_thread_branch_state";
-const RESERVED_KEYS: [&str; 4] = [BRANCH_KEY, PARENT_KEY, STATE_KEY, "memoryTokenLimiter"];
+/// Branch lineage lives in the 0200 columns, never in metadata JSON. Migration
+/// 0201 backfills only rows written by the old metadata-based implementation.
 const MAX_DEPTH: usize = 100;
 
 #[derive(Debug)]
@@ -29,6 +27,10 @@ impl BranchError {
         Self { status: StatusCode::CONFLICT, code: "BRANCH_MUTATION_CONFLICT", message }
     }
 
+    fn internal() -> Self {
+        Self { status: StatusCode::INTERNAL_SERVER_ERROR, code: "INTERNAL_ERROR", message: "Internal Server Error" }
+    }
+
     fn response(self, headers: &axum::http::HeaderMap) -> Response {
         native_json(self.status, json!({"error":format!("{}: {}",self.code,self.message)}), headers)
     }
@@ -40,8 +42,6 @@ struct Branch {
     point: String,
     point_created: chrono::DateTime<chrono::Utc>,
     created: chrono::DateTime<chrono::Utc>,
-    observational_memory_thread: String,
-    state: String,
 }
 
 #[derive(Clone, Debug)]
@@ -50,63 +50,36 @@ struct Entry {
     branch: Option<Branch>,
 }
 
-fn timestamp(value: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
-    value.as_str().and_then(|raw| chrono::DateTime::parse_from_rfc3339(raw).ok()).map(|date| date.with_timezone(&chrono::Utc))
-}
-
 fn message_time(message: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
-    timestamp(&message["createdAt"])
+    message["createdAt"]
+        .as_str()
+        .and_then(|raw| chrono::DateTime::parse_from_rfc3339(raw).ok())
+        .map(|date| date.with_timezone(&chrono::Utc))
 }
 
 fn compare_messages(left: &Value, right: &Value) -> std::cmp::Ordering {
     message_time(left).cmp(&message_time(right)).then_with(|| left["id"].as_str().cmp(&right["id"].as_str()))
 }
 
-fn parse_branch(thread: &Value) -> Result<Option<Branch>, BranchError> {
-    let metadata = thread["metadata"].as_object();
-    let raw = metadata.and_then(|metadata| metadata.get(BRANCH_KEY));
-    let parent = metadata.and_then(|metadata| metadata.get(PARENT_KEY));
-    let state = metadata.and_then(|metadata| metadata.get(STATE_KEY));
-    let Some(raw) = raw else {
-        return if parent.is_some() || state.is_some() {
-            Err(BranchError::corrupt("Stored branch lineage is invalid."))
-        } else {
-            Ok(None)
-        };
-    };
-    let Some(raw) = raw.as_object() else {
-        return Err(BranchError::corrupt("Stored branch lineage is invalid."));
-    };
-    if raw.keys().any(|key| !["parentThreadId", "branchPointMessageId", "branchPointCreatedAt", "branchCreatedAt", "observationalMemoryThreadId", "state"].contains(&key.as_str())) {
-        return Err(BranchError::corrupt("Stored branch lineage is invalid."));
+/// Column projection paired with `memory_api::THREAD_JSON`. `THREAD_JSON`
+/// intentionally does not expose branch state; branch routes read it here.
+const BRANCH_COLUMNS: &str = r#""parentThreadId","branchPointMessageId","branchPointCreatedAt","branchCreatedAt""#;
+
+fn parse_branch(
+    parent: Option<String>,
+    point: Option<String>,
+    point_created: Option<chrono::DateTime<chrono::Utc>>,
+    created: Option<chrono::DateTime<chrono::Utc>>,
+) -> Result<Option<Branch>, BranchError> {
+    match (parent, point, point_created, created) {
+        (None, None, None, None) => Ok(None),
+        (Some(parent), Some(point), Some(point_created), Some(created))
+            if !parent.is_empty() && !point.is_empty() =>
+        {
+            Ok(Some(Branch { parent, point, point_created, created }))
+        }
+        _ => Err(BranchError::corrupt("Stored branch lineage is invalid.")),
     }
-    let string = |key| raw.get(key).and_then(Value::as_str).filter(|value| !value.is_empty());
-    let (Some(parent_id), Some(point), Some(observational), Some(branch_state)) = (
-        string("parentThreadId"),
-        string("branchPointMessageId"),
-        string("observationalMemoryThreadId"),
-        string("state"),
-    ) else {
-        return Err(BranchError::corrupt("Stored branch lineage is invalid."));
-    };
-    if !matches!(branch_state, "pending" | "ready")
-        || parent.and_then(Value::as_str) != Some(parent_id)
-        || state.and_then(Value::as_str) != Some(branch_state)
-        || observational != thread["id"].as_str().unwrap_or_default()
-    {
-        return Err(BranchError::corrupt("Stored branch lineage is invalid."));
-    }
-    let (Some(point_created), Some(created)) = (timestamp(&raw["branchPointCreatedAt"]), timestamp(&raw["branchCreatedAt"])) else {
-        return Err(BranchError::corrupt("Stored branch lineage is invalid."));
-    };
-    Ok(Some(Branch {
-        parent: parent_id.to_owned(),
-        point: point.to_owned(),
-        point_created,
-        created,
-        observational_memory_thread: observational.to_owned(),
-        state: branch_state.to_owned(),
-    }))
 }
 
 fn public_branch(branch: &Branch) -> Value {
@@ -124,47 +97,80 @@ fn public_thread(entry: &Entry) -> Value {
     thread
 }
 
+type BranchRow = (Value, Option<String>, Option<String>, Option<chrono::DateTime<chrono::Utc>>, Option<chrono::DateTime<chrono::Utc>>);
+
+fn entry_from_row(row: BranchRow) -> Result<Entry, BranchError> {
+    let (thread, parent, point, point_created, created) = row;
+    let branch = parse_branch(parent, point, point_created, created)?;
+    Ok(Entry { thread, branch })
+}
+
+async fn read_entry(
+    pool: &PgPool,
+    scope: &MemoryScope,
+    thread_id: &str,
+) -> Result<Entry, BranchError> {
+    let row = sqlx::query_as::<_, BranchRow>(&format!(
+        r#"SELECT {},{} FROM scarlett_threads WHERE id=$1 AND org_id=$2 AND project_id=$3"#,
+        memory_api::THREAD_JSON,
+        BRANCH_COLUMNS,
+    ))
+    .bind(thread_id)
+    .bind(scope.org_id())
+    .bind(scope.project_id())
+    .fetch_optional(pool)
+    .await
+    .map_err(|_| BranchError::internal())?
+    .ok_or_else(BranchError::not_found)?;
+    entry_from_row(row)
+}
+
+async fn read_entry_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    scope: &MemoryScope,
+    thread_id: &str,
+) -> Result<Entry, BranchError> {
+    let row = sqlx::query_as::<_, BranchRow>(&format!(
+        r#"SELECT {},{} FROM scarlett_threads WHERE id=$1 AND org_id=$2 AND project_id=$3"#,
+        memory_api::THREAD_JSON,
+        BRANCH_COLUMNS,
+    ))
+    .bind(thread_id)
+    .bind(scope.org_id())
+    .bind(scope.project_id())
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|_| BranchError::internal())?
+    .ok_or_else(BranchError::not_found)?;
+    entry_from_row(row)
+}
+
 async fn lineage(pool: &PgPool, scope: &MemoryScope, thread_id: &str) -> Result<Vec<Entry>, BranchError> {
+    let mut current = read_entry(pool, scope, thread_id).await?;
     let mut entries = Vec::new();
-    let mut visited = HashSet::new();
-    let mut current = thread_id.to_owned();
-    let mut resource = None;
+    let mut visited: HashSet<String> = HashSet::new();
+    let mut resource: Option<String> = None;
     loop {
-        if !visited.insert(current.clone()) {
+        let id = current.thread["id"].as_str().unwrap_or_default().to_owned();
+        if !visited.insert(id) {
             return Err(BranchError::corrupt("Stored thread branch lineage contains a cycle."));
         }
         if entries.len() > MAX_DEPTH {
             return Err(BranchError { status: StatusCode::BAD_REQUEST, code: "BRANCH_INVALID_REQUEST", message: "Thread branch ancestry exceeds the maximum depth of 100." });
         }
-        let thread = memory_api::get_thread(pool, scope, &current)
-            .await
-            .map_err(|_| BranchError { status: StatusCode::INTERNAL_SERVER_ERROR, code: "INTERNAL_ERROR", message: "Internal Server Error" })?
-            .ok_or_else(BranchError::not_found)?;
-        let branch = parse_branch(&thread)?;
-        if branch.as_ref().is_some_and(|branch| branch.state == "pending") {
-            return Err(BranchError::not_found());
-        }
-        let thread_resource = thread["resourceId"].as_str().unwrap_or_default();
+        let thread_resource = current.thread["resourceId"].as_str().unwrap_or_default();
         if resource.get_or_insert_with(|| thread_resource.to_owned()) != thread_resource {
             return Err(BranchError::corrupt("Stored thread branch lineage crosses resources."));
         }
-        current = branch.as_ref().map_or_else(String::new, |branch| branch.parent.clone());
-        entries.push(Entry { thread, branch });
-        if current.is_empty() {
-            break;
+        let parent = current.branch.as_ref().map(|branch| branch.parent.clone());
+        entries.push(current);
+        match parent {
+            Some(parent) => current = read_entry(pool, scope, &parent).await?,
+            None => break,
         }
     }
     entries.reverse();
     Ok(entries)
-}
-
-async fn reachable_messages_tx(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    scope: &MemoryScope,
-    thread_id: &str,
-) -> Result<Vec<Value>, BranchError> {
-    let entries = lineage_tx(tx, scope, thread_id).await?;
-    collect_reachable(tx, scope, &entries).await
 }
 
 async fn lineage_tx(
@@ -172,37 +178,61 @@ async fn lineage_tx(
     scope: &MemoryScope,
     thread_id: &str,
 ) -> Result<Vec<Entry>, BranchError> {
+    let mut current = read_entry_tx(tx, scope, thread_id).await?;
     let mut entries = Vec::new();
-    let mut visited = HashSet::new();
-    let mut current = thread_id.to_owned();
-    let mut resource = None;
+    let mut visited: HashSet<String> = HashSet::new();
+    let mut resource: Option<String> = None;
     loop {
-        if !visited.insert(current.clone()) {
+        let id = current.thread["id"].as_str().unwrap_or_default().to_owned();
+        if !visited.insert(id) {
             return Err(BranchError::corrupt("Stored thread branch lineage contains a cycle."));
         }
         if entries.len() > MAX_DEPTH {
             return Err(BranchError { status: StatusCode::BAD_REQUEST, code: "BRANCH_INVALID_REQUEST", message: "Thread branch ancestry exceeds the maximum depth of 100." });
         }
-        let thread = memory_api::get_thread_tx(tx, scope, &current)
-            .await
-            .map_err(|_| BranchError { status: StatusCode::INTERNAL_SERVER_ERROR, code: "INTERNAL_ERROR", message: "Internal Server Error" })?
-            .ok_or_else(BranchError::not_found)?;
-        let branch = parse_branch(&thread)?;
-        if branch.as_ref().is_some_and(|branch| branch.state == "pending") {
-            return Err(BranchError::not_found());
-        }
-        let thread_resource = thread["resourceId"].as_str().unwrap_or_default();
+        let thread_resource = current.thread["resourceId"].as_str().unwrap_or_default();
         if resource.get_or_insert_with(|| thread_resource.to_owned()) != thread_resource {
             return Err(BranchError::corrupt("Stored thread branch lineage crosses resources."));
         }
-        current = branch.as_ref().map_or_else(String::new, |branch| branch.parent.clone());
-        entries.push(Entry { thread, branch });
-        if current.is_empty() {
-            break;
+        let parent = current.branch.as_ref().map(|branch| branch.parent.clone());
+        entries.push(current);
+        match parent {
+            Some(parent) => current = read_entry_tx(tx, scope, &parent).await?,
+            None => break,
         }
     }
     entries.reverse();
     Ok(entries)
+}
+
+fn merge_segment(
+    reachable: &mut Vec<Value>,
+    physical: &mut Vec<Value>,
+    entry: &Entry,
+) -> Result<(), BranchError> {
+    physical.sort_by(compare_messages);
+    let Some(branch) = &entry.branch else {
+        *reachable = std::mem::take(physical);
+        return Ok(());
+    };
+    let point = reachable
+        .iter()
+        .find(|message| message["id"] == branch.point)
+        .cloned()
+        .ok_or_else(|| BranchError::corrupt("Stored thread branch point is not reachable."))?;
+    if message_time(&point) != Some(branch.point_created)
+        || point["resourceId"] != entry.thread["resourceId"]
+    {
+        return Err(BranchError::corrupt("Stored thread branch point is not reachable."));
+    }
+    if physical.iter().any(|message| compare_messages(message, &point) != std::cmp::Ordering::Greater) {
+        return Err(BranchError::corrupt("Stored thread branch contains a message outside its branch segment."));
+    }
+    reachable.retain(|message| compare_messages(message, &point) != std::cmp::Ordering::Greater);
+    reachable.append(physical);
+    reachable.sort_by(compare_messages);
+    reachable.dedup_by(|left, right| left["id"] == right["id"]);
+    Ok(())
 }
 
 async fn collect_reachable(
@@ -215,23 +245,8 @@ async fn collect_reachable(
         let resource = entry.thread["resourceId"].as_str().unwrap_or_default();
         let mut physical = memory_api::physical_messages_tx(tx, scope, entry.thread["id"].as_str().unwrap_or_default(), resource)
             .await
-            .map_err(|_| BranchError { status: StatusCode::INTERNAL_SERVER_ERROR, code: "INTERNAL_ERROR", message: "Internal Server Error" })?;
-        physical.sort_by(compare_messages);
-        let Some(branch) = &entry.branch else {
-            reachable = physical;
-            continue;
-        };
-        let point = reachable.iter().find(|message| message["id"] == branch.point).cloned().ok_or_else(|| BranchError::corrupt("Stored thread branch point is not reachable."))?;
-        if message_time(&point) != Some(branch.point_created) || point["resourceId"] != entry.thread["resourceId"] {
-            return Err(BranchError::corrupt("Stored thread branch point is not reachable."));
-        }
-        if physical.iter().any(|message| compare_messages(message, &point) != std::cmp::Ordering::Greater) {
-            return Err(BranchError::corrupt("Stored thread branch contains a message outside its branch segment."));
-        }
-        reachable.retain(|message| compare_messages(message, &point) != std::cmp::Ordering::Greater);
-        reachable.extend(physical);
-        reachable.sort_by(compare_messages);
-        reachable.dedup_by(|left, right| left["id"] == right["id"]);
+            .map_err(|_| BranchError::internal())?;
+        merge_segment(&mut reachable, &mut physical, entry)?;
     }
     Ok(reachable)
 }
@@ -247,23 +262,8 @@ pub(super) async fn reachable_messages(
         let resource = entry.thread["resourceId"].as_str().unwrap_or_default();
         let mut physical = memory_api::physical_messages(pool, scope, entry.thread["id"].as_str().unwrap_or_default(), resource)
             .await
-            .map_err(|_| BranchError { status: StatusCode::INTERNAL_SERVER_ERROR, code: "INTERNAL_ERROR", message: "Internal Server Error" })?;
-        physical.sort_by(compare_messages);
-        let Some(branch) = &entry.branch else {
-            reachable = physical;
-            continue;
-        };
-        let point = reachable.iter().find(|message| message["id"] == branch.point).cloned().ok_or_else(|| BranchError::corrupt("Stored thread branch point is not reachable."))?;
-        if message_time(&point) != Some(branch.point_created) || point["resourceId"] != entry.thread["resourceId"] {
-            return Err(BranchError::corrupt("Stored thread branch point is not reachable."));
-        }
-        if physical.iter().any(|message| compare_messages(message, &point) != std::cmp::Ordering::Greater) {
-            return Err(BranchError::corrupt("Stored thread branch contains a message outside its branch segment."));
-        }
-        reachable.retain(|message| compare_messages(message, &point) != std::cmp::Ordering::Greater);
-        reachable.extend(physical);
-        reachable.sort_by(compare_messages);
-        reachable.dedup_by(|left, right| left["id"] == right["id"]);
+            .map_err(|_| BranchError::internal())?;
+        merge_segment(&mut reachable, &mut physical, entry)?;
     }
     Ok(reachable)
 }
@@ -279,14 +279,11 @@ fn branch_body_issues(body: &Value) -> Vec<Value> {
         _ => issues.push(issue("branchPointMessageId", "Invalid input: expected string")),
     }
     if let Some(metadata) = body.get("metadata") {
-        if let Some(object) = metadata.as_object() {
-            for key in object.keys().filter(|key| RESERVED_KEYS.contains(&key.as_str()) || key.as_str() == "workingMemory") {
-                issues.push(issue(&format!("metadata.{key}"), "Reserved branch metadata key"));
-            }
-        } else {
+        if !metadata.is_object() {
             issues.push(issue("metadata", "Invalid input: expected record"));
         }
     }
+    issues.extend(reserved_metadata_issues(body));
     if body.get("title").is_some_and(|title| !title.is_string()) {
         issues.push(issue("title", "Invalid input: expected string"));
     }
@@ -306,31 +303,34 @@ pub(super) async fn branch_thread(
         return invalid_request_body(headers, issues);
     }
     let result: Result<Value, BranchError> = async {
-        let initial = reachable_messages(pool, scope, thread_id).await?;
-        let point_id = json_string(body, "branchPointMessageId").unwrap_or_default();
-        let point = initial.iter().find(|message| message["id"] == point_id).cloned().ok_or_else(BranchError::not_found)?;
-        let entries = lineage(pool, scope, thread_id).await?;
-        let source = entries.last().ok_or_else(BranchError::not_found)?;
-        let resource = source.thread["resourceId"].as_str().unwrap_or_default().to_owned();
-        let mut tx = pool.begin().await.map_err(|_| BranchError { status: StatusCode::INTERNAL_SERVER_ERROR, code: "INTERNAL_ERROR", message: "Internal Server Error" })?;
-        let locked = sqlx::query_scalar::<_, Value>(&format!(
-            r#"SELECT {} FROM scarlett_threads WHERE id=$1 AND org_id=$2 AND project_id=$3 FOR UPDATE"#,
-            memory_api::THREAD_JSON,
-        ))
+        // The source row is locked before the first read and every read of
+        // the source lineage happens inside this one transaction. A concurrent
+        // branch therefore serializes on the source row lock and observes the
+        // first branch's committed messages instead of branching off a stale
+        // snapshot (the previous implementation read reachable messages
+        // before taking the lock, so two concurrent branches could both
+        // succeed from the same stale history).
+        let mut tx = pool.begin().await.map_err(|_| BranchError::internal())?;
+        sqlx::query_scalar::<_, String>(
+            r#"SELECT id FROM scarlett_threads WHERE id=$1 AND org_id=$2 AND project_id=$3 FOR UPDATE"#,
+        )
         .bind(thread_id)
         .bind(scope.org_id())
         .bind(scope.project_id())
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|_| BranchError { status: StatusCode::INTERNAL_SERVER_ERROR, code: "INTERNAL_ERROR", message: "Internal Server Error" })?
+        .map_err(|_| BranchError::internal())?
         .ok_or_else(BranchError::not_found)?;
-        if locked["updatedAt"] != source.thread["updatedAt"] || locked["metadata"] != source.thread["metadata"] {
-            return Err(BranchError::conflict("The source thread changed while the branch was being created."));
-        }
-        let current = reachable_messages_tx(&mut tx, scope, thread_id).await?;
-        if current != initial {
-            return Err(BranchError::conflict("The source thread changed while the branch was being created."));
-        }
+        let entries = lineage_tx(&mut tx, scope, thread_id).await?;
+        let source = entries.last().ok_or_else(BranchError::not_found)?;
+        let resource = source.thread["resourceId"].as_str().unwrap_or_default().to_owned();
+        let current = collect_reachable(&mut tx, scope, &entries).await?;
+        let point_id = json_string(body, "branchPointMessageId").unwrap_or_default();
+        let point = current
+            .iter()
+            .find(|message| message["id"] == point_id)
+            .cloned()
+            .ok_or_else(BranchError::not_found)?;
         for attempt in 0..5 {
             let child_id = uuid::Uuid::new_v4().to_string();
             let created = chrono::Utc::now();
@@ -339,25 +339,15 @@ pub(super) async fn branch_thread(
                 point: point_id.to_owned(),
                 point_created: message_time(&point).ok_or_else(BranchError::not_found)?,
                 created,
-                observational_memory_thread: child_id.clone(),
-                state: "ready".to_owned(),
             };
-            let mut metadata = body.get("metadata").cloned().unwrap_or_else(|| json!({}));
-            let object = metadata.as_object_mut().ok_or_else(|| BranchError::conflict("Invalid branch metadata."))?;
-            object.insert(BRANCH_KEY.to_owned(), json!({
-                "parentThreadId":branch.parent,
-                "branchPointMessageId":branch.point,
-                "branchPointCreatedAt":branch.point_created.to_rfc3339_opts(chrono::SecondsFormat::Millis,true),
-                "branchCreatedAt":branch.created.to_rfc3339_opts(chrono::SecondsFormat::Millis,true),
-                "observationalMemoryThreadId":branch.observational_memory_thread,
-                "state":branch.state
-            }));
-            object.insert(PARENT_KEY.to_owned(), json!(thread_id));
-            object.insert(STATE_KEY.to_owned(), json!("ready"));
+            let metadata = body.get("metadata").cloned().unwrap_or_else(|| json!({}));
+            if !metadata.is_object() {
+                return Err(BranchError::conflict("Invalid branch metadata."));
+            }
             let title = json_string(body, "title").unwrap_or_else(|| source.thread["title"].as_str().unwrap_or_default());
             let inserted = sqlx::query_scalar::<_, Value>(&format!(
-                r#"INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","createdAtZ","updatedAt","updatedAtZ",org_id,project_id)
-                VALUES ($1,$2,$3,$4,NOW(),NOW(),NOW(),NOW(),$5,$6)
+                r#"INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","createdAtZ","updatedAt","updatedAtZ",org_id,project_id,"parentThreadId","branchPointMessageId","branchPointCreatedAt","branchCreatedAt")
+                VALUES ($1,$2,$3,$4,NOW(),NOW(),NOW(),NOW(),$5,$6,$7,$8,$9,$10)
                 RETURNING jsonb_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata,'createdAt',to_char("createdAtZ" AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'updatedAt',to_char("updatedAtZ" AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))"#
             ))
             .bind(&child_id)
@@ -366,17 +356,21 @@ pub(super) async fn branch_thread(
             .bind(&metadata)
             .bind(scope.org_id())
             .bind(scope.project_id())
+            .bind(&branch.parent)
+            .bind(&branch.point)
+            .bind(branch.point_created)
+            .bind(branch.created)
             .fetch_optional(&mut *tx)
             .await;
             match inserted {
                 Ok(Some(thread)) => {
-                    tx.commit().await.map_err(|_| BranchError { status: StatusCode::INTERNAL_SERVER_ERROR, code: "INTERNAL_ERROR", message: "Internal Server Error" })?;
+                    tx.commit().await.map_err(|_| BranchError::internal())?;
                     let entry = Entry { thread: thread.clone(), branch: Some(branch.clone()) };
                     return Ok(json!({"thread":public_thread(&entry),"branch":public_branch(&branch)}));
                 }
                 Ok(None) => return Err(BranchError::conflict("Unable to allocate a unique branch thread ID")),
                 Err(error) if attempt < 4 && error.as_database_error().is_some_and(|error| error.code().as_deref() == Some("23505")) => continue,
-                Err(_) => return Err(BranchError { status: StatusCode::INTERNAL_SERVER_ERROR, code: "INTERNAL_ERROR", message: "Internal Server Error" }),
+                Err(_) => return Err(BranchError::internal()),
             }
         }
         Err(BranchError::conflict("Could not generate a unique branch thread id."))
@@ -411,8 +405,10 @@ pub(super) async fn list_branches(pool: &PgPool, scope: &MemoryScope, thread_id:
         let entries = lineage(pool, scope, thread_id).await?;
         let parent = entries.last().ok_or_else(BranchError::not_found)?;
         let resource = parent.thread["resourceId"].as_str().unwrap_or_default();
-        let rows = sqlx::query_scalar::<_, Value>(&format!(
-            r#"SELECT jsonb_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata,'createdAt',to_char(COALESCE("createdAtZ","createdAt") AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'updatedAt',to_char(COALESCE("updatedAtZ","updatedAt") AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) FROM scarlett_threads WHERE org_id=$1 AND project_id=$2 AND "resourceId"=$3 AND metadata->>'__mastra_thread_branch_parent'=$4 AND metadata->>'__mastra_thread_branch_state'='ready' ORDER BY COALESCE("createdAtZ","createdAt"),id"#
+        let rows = sqlx::query_as::<_, BranchRow>(&format!(
+            r#"SELECT {},{} FROM scarlett_threads WHERE org_id=$1 AND project_id=$2 AND "resourceId"=$3 AND "parentThreadId"=$4 ORDER BY COALESCE("createdAtZ","createdAt"),id"#,
+            memory_api::THREAD_JSON,
+            BRANCH_COLUMNS,
         ))
         .bind(scope.org_id())
         .bind(scope.project_id())
@@ -420,13 +416,12 @@ pub(super) async fn list_branches(pool: &PgPool, scope: &MemoryScope, thread_id:
         .bind(thread_id)
         .fetch_all(pool)
         .await
-        .map_err(|_| BranchError { status: StatusCode::INTERNAL_SERVER_ERROR, code: "INTERNAL_ERROR", message: "Internal Server Error" })?;
+        .map_err(|_| BranchError::internal())?;
         let mut branches = Vec::new();
-        for thread in rows {
-            let branch = parse_branch(&thread)?;
-            let Some(branch) = branch else { continue };
-            lineage(pool, scope, thread["id"].as_str().unwrap_or_default()).await?;
-            let entry = Entry { thread, branch: Some(branch.clone()) };
+        for row in rows {
+            let entry = entry_from_row(row)?;
+            let Some(branch) = entry.branch.clone() else { continue };
+            lineage(pool, scope, entry.thread["id"].as_str().unwrap_or_default()).await?;
             branches.push(json!({"thread":public_thread(&entry),"branch":public_branch(&branch)}));
         }
         let total = branches.len();

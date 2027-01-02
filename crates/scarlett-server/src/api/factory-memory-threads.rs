@@ -278,6 +278,7 @@ fn clone_body_issues(body: &Value) -> Option<Vec<Value>> {
     if body.get("metadata").is_some_and(|value| !value.is_object()) {
         issues.push(json!({"field":"metadata","message":"Expected an object"}));
     }
+    issues.extend(reserved_metadata_issues(body));
     if json_string(body, "resourceId") == Some("") {
         issues.push(issue("resourceId", "Expected a non-empty string"));
     }
@@ -396,7 +397,7 @@ pub(super) async fn clone_thread(
         let Some(source_resource) = source_resource else {
             return Ok::<Option<Value>, ()>(None);
         };
-        let observation = if options["includeObservationalMemory"].as_bool() == Some(true) {
+        let observation = if options["includeObservationalMemory"].as_bool() != Some(false) {
             super::clone_om::active_thread_om_snapshot(
                 &mut transaction, scope, thread_id, &source_resource,
             ).await.map_err(|_| ())?

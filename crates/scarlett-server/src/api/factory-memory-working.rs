@@ -351,6 +351,7 @@ pub(super) async fn update_working_memory(
         .await
     };
     match result {
+        Ok(result) if result.rows_affected() == 0 => resource_forbidden(headers),
         Ok(_) => match transaction.commit().await {
             Ok(()) => native_json(StatusCode::OK, json!({"success":true}), headers),
             Err(_) => storage_failure(headers),
