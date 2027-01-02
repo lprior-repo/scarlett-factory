@@ -5757,7 +5757,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/api/vault/requests/submit",
         slice: "MA16",
-        state: State::Typed501,
+        state: State::ExistingSurface,
         public: false,
         body_limit: 4718592,
     },

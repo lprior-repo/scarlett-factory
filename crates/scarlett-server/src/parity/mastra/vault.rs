@@ -1,5 +1,4 @@
 use std::{
-    collections::BTreeMap,
     future::Future,
     sync::{Arc, LazyLock},
 };
@@ -14,25 +13,54 @@ use axum::{
 };
 use jiff::Timestamp;
 use regex::Regex;
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::units::add_cors;
+use crate::units::parity::{ApiPrincipal, ProjectScope};
+
+#[path = "vault-crypto.rs"]
+pub(crate) mod crypto;
+#[path = "vault-production.rs"]
+mod production;
 
 pub const SUBMIT_VAULT_REQUEST_PATH: &str = "/api/vault/requests/submit";
 pub const SUBMIT_VAULT_REQUEST_BODY_LIMIT: usize = 4_718_592;
-pub const SCARLETT_PROJECT_HEADER: &str = "x-scarlett-project";
 
-#[derive(Clone, PartialEq, Eq)]
-pub struct VaultCaller {
-    pub org_id: String,
-    pub project_id: String,
-    pub environment_id: Option<String>,
-    pub user_id: String,
-    pub agent_id: Option<String>,
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VaultValues {
+    entries: Vec<(String, String)>,
 }
 
-#[derive(Clone, PartialEq, Eq)]
+impl VaultValues {
+    pub fn new(entries: Vec<(String, String)>) -> Self {
+        Self { entries }
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn contains_key(&self, name: &str) -> bool {
+        self.entries.iter().any(|(entry, _)| entry == name)
+    }
+
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.entries
+            .iter()
+            .find(|(entry, _)| entry == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    pub fn entries(&self) -> &[(String, String)] {
+        &self.entries
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VaultCredentialRequest {
     pub id: String,
     pub org_id: String,
@@ -43,7 +71,7 @@ pub struct VaultCredentialRequest {
     pub label: String,
     pub hosts: Vec<String>,
     pub fields: Vec<String>,
-    pub expires_at: Timestamp,
+    pub expires_at: Option<Timestamp>,
     pub header: Option<String>,
     pub format: Option<String>,
 }
@@ -57,7 +85,7 @@ pub struct NewVaultGrant {
     pub delegate_agent_id: Option<String>,
     pub label: String,
     pub hosts: Vec<String>,
-    pub values: BTreeMap<String, String>,
+    pub values: VaultValues,
     pub header: Option<String>,
     pub format: Option<String>,
 }
@@ -109,10 +137,13 @@ pub fn router<V: VaultPort>(vault: Option<Arc<V>>) -> Router {
         .with_state(VaultState { vault })
 }
 
-#[derive(Deserialize)]
+pub fn production(pool: &sqlx::PgPool) -> Router {
+    router::<production::PostgresVault>(production::production_vault(pool))
+}
+
 struct SubmitBody {
     ticket: String,
-    values: BTreeMap<String, String>,
+    values: VaultValues,
     hosts: Option<Vec<String>>,
 }
 
@@ -158,13 +189,11 @@ fn utf16_len(value: &str) -> usize {
     value.encode_utf16().count()
 }
 
-fn string_issue(value: Option<&Value>, field: &str) -> Option<Value> {
-    (!matches!(value, Some(Value::String(_)))).then(|| {
-        issue(
-            field,
-            format!("Invalid input: expected string, received {}", kind(value)),
-        )
-    })
+fn string_issue(value: Option<&Value>, field: &str) -> Value {
+    issue(
+        field,
+        format!("Invalid input: expected string, received {}", kind(value)),
+    )
 }
 
 fn validate_value(body: &Value) -> Result<SubmitBody, Vec<Value>> {
@@ -178,46 +207,47 @@ fn validate_value(body: &Value) -> Result<SubmitBody, Vec<Value>> {
         )]);
     };
     let mut issues = Vec::new();
-    let ticket = object.get("ticket");
-    if let Some(issue) = string_issue(ticket, "ticket") {
-        issues.push(issue);
-    } else if let Some(ticket) = ticket.and_then(Value::as_str) {
-        if ticket.is_empty() {
-            issues.push(issue(
-                "ticket",
-                "Too small: expected string to have >=1 characters",
-            ));
+    let mut ticket = None;
+    match object.get("ticket") {
+        Some(Value::String(value)) => {
+            if value.is_empty() {
+                issues.push(issue(
+                    "ticket",
+                    "Too small: expected string to have >=1 characters",
+                ));
+            }
+            if utf16_len(value) > 32_768 {
+                issues.push(issue(
+                    "ticket",
+                    "Too big: expected string to have <=32768 characters",
+                ));
+            }
+            ticket = Some(value.clone());
         }
-        if utf16_len(ticket) > 32_768 {
-            issues.push(issue(
-                "ticket",
-                "Too big: expected string to have <=32768 characters",
-            ));
-        }
+        value => issues.push(string_issue(value, "ticket")),
     }
-    let values = object.get("values");
-    match values {
-        Some(Value::Object(values)) => {
-            for (name, value) in values {
+    let mut values = VaultValues::default();
+    match object.get("values") {
+        Some(Value::Object(map)) => {
+            for (name, value) in map {
                 let field = format!("values.{name}");
-                if let Some(issue) = string_issue(Some(value), &field) {
-                    issues.push(issue);
-                    continue;
-                }
-                let Some(value) = value.as_str() else {
-                    continue;
-                };
-                if value.is_empty() {
-                    issues.push(issue(
-                        &field,
-                        "Too small: expected string to have >=1 characters",
-                    ));
-                }
-                if utf16_len(value) > 16_384 {
-                    issues.push(issue(
-                        &field,
-                        "Too big: expected string to have <=16384 characters",
-                    ));
+                match value {
+                    Value::String(value) => {
+                        if value.is_empty() {
+                            issues.push(issue(
+                                &field,
+                                "Too small: expected string to have >=1 characters",
+                            ));
+                        }
+                        if utf16_len(value) > 16_384 {
+                            issues.push(issue(
+                                &field,
+                                "Too big: expected string to have <=16384 characters",
+                            ));
+                        }
+                        values.entries.push((name.clone(), value.clone()));
+                    }
+                    _ => issues.push(string_issue(Some(value), &field)),
                 }
             }
         }
@@ -226,23 +256,27 @@ fn validate_value(body: &Value) -> Result<SubmitBody, Vec<Value>> {
             format!("Invalid input: expected record, received {}", kind(value)),
         )),
     }
+    let mut hosts = None;
     match object.get("hosts") {
         None => {}
-        Some(Value::Array(hosts)) => {
-            if hosts.is_empty() {
+        Some(Value::Array(items)) => {
+            if items.is_empty() {
                 issues.push(issue(
                     "hosts",
                     "Too small: expected array to have >=1 items",
                 ));
             }
-            if hosts.len() > 10 {
+            if items.len() > 10 {
                 issues.push(issue("hosts", "Too big: expected array to have <=10 items"));
             }
-            for (index, host) in hosts.iter().enumerate() {
-                if let Some(issue) = string_issue(Some(host), &format!("hosts.{index}")) {
-                    issues.push(issue);
+            let mut parsed = Vec::with_capacity(items.len());
+            for (index, host) in items.iter().enumerate() {
+                match host {
+                    Value::String(host) => parsed.push(host.clone()),
+                    _ => issues.push(string_issue(Some(host), &format!("hosts.{index}"))),
                 }
             }
+            hosts = Some(parsed);
         }
         value => issues.push(issue(
             "hosts",
@@ -252,7 +286,14 @@ fn validate_value(body: &Value) -> Result<SubmitBody, Vec<Value>> {
     if !issues.is_empty() {
         return Err(issues);
     }
-    serde_json::from_value(body.clone()).map_err(|_| vec![issue("root", "Invalid request body")])
+    let Some(ticket) = ticket else {
+        return Err(vec![issue("root", "Invalid request body")]);
+    };
+    Ok(SubmitBody {
+        ticket,
+        values,
+        hosts,
+    })
 }
 
 fn host_regex() -> Option<&'static Regex> {
@@ -284,47 +325,25 @@ fn validate_hosts(hosts: &[String]) -> Result<(), SubmitError> {
     Ok(())
 }
 
-fn belongs_to(request: &VaultCredentialRequest, caller: &VaultCaller) -> bool {
-    request.org_id == caller.org_id
-        && request.project_id.as_deref() == Some(caller.project_id.as_str())
-        && request.environment_id == caller.environment_id
-        && request.user_id == caller.user_id
-        && request.agent_id == caller.agent_id
-}
-
-fn project_header_status(headers: &HeaderMap, caller: &VaultCaller) -> Result<(), StatusCode> {
-    let Some(value) = headers.get(SCARLETT_PROJECT_HEADER) else {
-        return Err(StatusCode::BAD_REQUEST);
-    };
-    let Ok(project_id) = value.to_str() else {
-        return Err(StatusCode::BAD_REQUEST);
-    };
-    if project_id.is_empty() {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-    if project_id != caller.project_id {
-        return Err(StatusCode::NOT_FOUND);
-    }
-    Ok(())
+fn belongs_to(request: &VaultCredentialRequest, principal: &ApiPrincipal, project: &str) -> bool {
+    request.org_id == principal.org_id()
+        && request.project_id.as_deref() == Some(project)
+        && request.user_id == principal.user_id()
 }
 
 async fn submit<V: VaultPort>(State(state): State<VaultState<V>>, request: Request) -> Response {
     let headers = request.headers().clone();
-    let caller = request.extensions().get::<VaultCaller>().cloned();
-    let Some(caller) = caller else {
+    let principal = request.extensions().get::<ApiPrincipal>().cloned();
+    let scope = request.extensions().get::<ProjectScope>().cloned();
+    let (Some(principal), Some(scope)) = (principal, scope) else {
         return response_error(
             StatusCode::UNAUTHORIZED,
             "Sign in to answer a credential request",
             &headers,
         );
     };
-    if let Err(status) = project_header_status(&headers, &caller) {
-        let message = if status == StatusCode::BAD_REQUEST {
-            "X-Scarlett-Project header is required"
-        } else {
-            "Credential request not found"
-        };
-        return response_error(status, message, &headers);
+    if principal.require_user().is_err() {
+        return response_error(StatusCode::FORBIDDEN, "Access denied.", &headers);
     }
     let Some(vault) = state.vault else {
         return response_error(
@@ -333,6 +352,7 @@ async fn submit<V: VaultPort>(State(state): State<VaultState<V>>, request: Reque
             &headers,
         );
     };
+    let project = scope.project_id().to_string();
     let (parts, body) = request.into_parts();
     let bytes = match to_bytes(body, SUBMIT_VAULT_REQUEST_BODY_LIMIT).await {
         Ok(bytes) => bytes,
@@ -357,7 +377,15 @@ async fn submit<V: VaultPort>(State(state): State<VaultState<V>>, request: Reque
         Ok(submission) => submission,
         Err(issues) => return validation_response(issues, &parts.headers),
     };
-    match submit_validated(vault.as_ref(), &caller, submission, Timestamp::now()).await {
+    let outcome = submit_validated(
+        vault.as_ref(),
+        &principal,
+        &project,
+        submission,
+        Timestamp::now(),
+    )
+    .await;
+    match outcome {
         Ok(grant) => response_json(
             StatusCode::OK,
             json!({"grantId": grant.id, "hosts": grant.hosts}),
@@ -371,7 +399,8 @@ async fn submit<V: VaultPort>(State(state): State<VaultState<V>>, request: Reque
 
 async fn submit_validated<V: VaultPort>(
     vault: &V,
-    caller: &VaultCaller,
+    principal: &ApiPrincipal,
+    project: &str,
     submission: SubmitBody,
     now: Timestamp,
 ) -> Result<VaultGrant, SubmitError> {
@@ -384,14 +413,14 @@ async fn submit_validated<V: VaultPort>(
                 "Credential request could not be verified; retry".to_owned(),
             )
         })?
-        .filter(|request| belongs_to(request, caller))
+        .filter(|request| belongs_to(request, principal, project))
         .ok_or_else(|| {
             SubmitError::Status(
                 StatusCode::NOT_FOUND,
                 "Credential request not found".to_owned(),
             )
         })?;
-    if request.expires_at <= now {
+    if !request.expires_at.is_some_and(|expires| expires > now) {
         return Err(SubmitError::Status(
             StatusCode::GONE,
             "Credential request has expired".to_owned(),
@@ -431,7 +460,11 @@ async fn submit_validated<V: VaultPort>(
         project_id: request.project_id.clone(),
         environment_id: request.environment_id.clone(),
         user_id: request.user_id.clone(),
-        delegate_agent_id: request.agent_id.clone(),
+        delegate_agent_id: request
+            .agent_id
+            .as_ref()
+            .filter(|agent| !agent.is_empty())
+            .cloned(),
         label: request.label.clone(),
         hosts: hosts.clone(),
         values: submission.values,
