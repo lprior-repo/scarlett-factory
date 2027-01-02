@@ -1,3 +1,4 @@
+pub mod s4;
 pub mod s10;
 pub mod s11;
 pub(crate) mod s14;
