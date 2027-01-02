@@ -483,6 +483,33 @@ async fn slow_reader_gets_visible_slow_reader_error() -> Result<(), sqlx::Error>
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn reconnect_inside_batch_skips_only_already_seen_events() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let run_id = seed(pool, "run_stream", "mid-batch").await?;
+    save_records(pool, run_id, "batch", 5).await?;
+    let source = source(pool, "run_stream").await?;
+    let page = read_page(
+        &source,
+        StreamPageRequest {
+            run: run_id,
+            after: 2,
+            limit: 10,
+        },
+    )
+    .await
+    .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+    assert_eq!(page.head, 5);
+    assert!(!page.has_more);
+    assert_eq!(
+        page.items.iter().map(|item| item.seq).collect::<Vec<_>>(),
+        vec![3, 4, 5]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn page_reads_dense_records_from_storage() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;

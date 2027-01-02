@@ -1,6 +1,7 @@
 use scarlett_scrub::{Policy, Redactor};
 use sqlx::{PgPool, Row};
 use std::sync::LazyLock;
+use std::time::Duration;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
@@ -35,11 +36,7 @@ static SENDER: LazyLock<mpsc::Sender<CaptureBatch>> = LazyLock::new(|| {
     sender
 });
 
-pub(crate) fn enqueue(
-    pool: &PgPool,
-    run_id: Uuid,
-    records: &[crate::flow::store::types::Record],
-) {
+pub(crate) fn enqueue(pool: &PgPool, run_id: Uuid, records: &[crate::flow::store::types::Record]) {
     if records.is_empty() {
         return;
     }
@@ -91,18 +88,38 @@ fn render(records: &[CaptureRecord], redactor: Option<&Redactor>) -> Rendered {
 }
 
 async fn append(pool: &PgPool, run_id: Uuid, rendered: Rendered) -> Result<(), sqlx::Error> {
+    append_inner(pool, run_id, rendered, None).await
+}
+
+#[cfg(test)]
+async fn append_delayed(
+    pool: &PgPool,
+    run_id: Uuid,
+    rendered: Rendered,
+) -> Result<(), sqlx::Error> {
+    append_inner(pool, run_id, rendered, Some(Duration::from_millis(100))).await
+}
+
+async fn append_inner(
+    pool: &PgPool,
+    run_id: Uuid,
+    rendered: Rendered,
+    delay: Option<Duration>,
+) -> Result<(), sqlx::Error> {
+    let mut transaction = pool.begin().await?;
     let scope = sqlx::query(
-        "SELECT org, project_id FROM public.scarlett_api_runs WHERE run_id = $1",
+        "SELECT org, project_id FROM public.scarlett_api_runs \
+         WHERE run_id = $1 FOR UPDATE",
     )
     .bind(run_id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *transaction)
     .await?;
     let Some(scope) = scope else {
+        transaction.rollback().await?;
         return Ok(());
     };
     let org: String = scope.try_get("org")?;
     let project: String = scope.try_get("project_id")?;
-    let mut transaction = pool.begin().await?;
     let state = sqlx::query(
         "SELECT COALESCE(MAX(chunk_seq), 0) AS next, \
          COALESCE(SUM(octet_length(bytes)), 0)::bigint AS used \
@@ -116,6 +133,9 @@ async fn append(pool: &PgPool, run_id: Uuid, rendered: Rendered) -> Result<(), s
     .await?;
     let next: i64 = state.try_get("next")?;
     let used: i64 = state.try_get("used")?;
+    if let Some(delay) = delay {
+        tokio::time::sleep(delay).await;
+    }
     let remaining = MAX_LOG_BYTES.saturating_sub(usize::try_from(used).unwrap_or(MAX_LOG_BYTES));
     let accepted = remaining.min(rendered.bytes.len());
     let mut dropped = rendered
@@ -205,4 +225,143 @@ pub async fn read(
         bytes.extend_from_slice(marker.as_bytes());
     }
     Ok(Some(bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::str::FromStr;
+
+    use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+
+    use super::*;
+
+    struct Fixture {
+        admin: PgPool,
+        pool: PgPool,
+        database: String,
+    }
+
+    impl Fixture {
+        async fn new() -> Self {
+            let url = std::env::var("SCARLETT_PG_TEST_URL")
+                .expect("SCARLETT_PG_TEST_URL must name the disposable PostgreSQL database");
+            let options = PgConnectOptions::from_str(&url).expect("valid PostgreSQL URL");
+            assert!(
+                options.get_socket().is_some()
+                    || matches!(options.get_host(), "127.0.0.1" | "localhost" | "::1")
+            );
+            let admin = PgPoolOptions::new()
+                .max_connections(1)
+                .connect_with(options.clone())
+                .await
+                .expect("connect PostgreSQL");
+            let database = format!("scarlett_logs_{}", Uuid::new_v4().simple());
+            sqlx::query(&format!("CREATE DATABASE {database}"))
+                .execute(&admin)
+                .await
+                .expect("create database");
+            let pool = PgPoolOptions::new()
+                .max_connections(16)
+                .connect_with(options.database(&database))
+                .await
+                .expect("connect database");
+            crate::flow::owner::install(&pool)
+                .await
+                .expect("install flow schema");
+            Self {
+                admin,
+                pool,
+                database,
+            }
+        }
+
+        async fn seed(&self) -> Uuid {
+            let run = Uuid::new_v4();
+            let project = Uuid::new_v4().to_string();
+            let digest = [7_u8; 32];
+            sqlx::query("INSERT INTO flow.graph (digest,source,body) VALUES ($1,'test',$2)")
+                .bind(digest.as_slice())
+                .bind(b"graph".as_slice())
+                .execute(&self.pool)
+                .await
+                .expect("insert graph");
+            sqlx::query(
+                "INSERT INTO flow.run \
+                 (run_id,shard,project_id,start_key,graph_digest,engine_version) \
+                 VALUES ($1,0,$2,'concurrent',$3,1)",
+            )
+            .bind(run)
+            .bind(&project)
+            .bind(digest.as_slice())
+            .execute(&self.pool)
+            .await
+            .expect("insert flow run");
+            sqlx::query(
+                "INSERT INTO public.scarlett_api_runs \
+                 (org,project_id,run_id,request_digest,title) \
+                 VALUES ('logs',$1,$2,$3,'concurrent')",
+            )
+            .bind(&project)
+            .bind(run)
+            .bind(digest.as_slice())
+            .execute(&self.pool)
+            .await
+            .expect("insert API run");
+            run
+        }
+        async fn close(self) {
+            self.pool.close().await;
+            sqlx::query(&format!("DROP DATABASE {} WITH (FORCE)", self.database))
+                .execute(&self.admin)
+                .await
+                .expect("drop database");
+            self.admin.close().await;
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_appends_preserve_every_batch() {
+        let fixture = Fixture::new().await;
+        let run = fixture.seed().await;
+        let first = append_delayed(
+            &fixture.pool,
+            run,
+            Rendered {
+                bytes: vec![1; 32 * 1024],
+                dropped: 0,
+            },
+        );
+        let second = append_delayed(
+            &fixture.pool,
+            run,
+            Rendered {
+                bytes: vec![2; 32 * 1024],
+                dropped: 0,
+            },
+        );
+        let (first, second) = tokio::join!(first, second);
+        first.expect("first log append");
+        second.expect("second log append");
+        let rows = sqlx::query(
+            "SELECT chunk_seq,bytes FROM public.scarlett_api_run_logs \
+             WHERE run_id = $1 ORDER BY chunk_seq",
+        )
+        .bind(run)
+        .fetch_all(&fixture.pool)
+        .await
+        .expect("read appended logs");
+        assert_eq!(rows.len(), 2);
+        let mut bodies = Vec::new();
+        for (index, row) in rows.iter().enumerate() {
+            let seq: i64 = row.try_get("chunk_seq").expect("chunk sequence");
+            assert_eq!(seq, index as i64 + 1);
+            let bytes: Vec<u8> = row.try_get("bytes").expect("chunk bytes");
+            assert_eq!(bytes.len(), 32 * 1024);
+            assert!(bytes.iter().all(|byte| *byte == bytes[0]));
+            bodies.push(bytes[0]);
+        }
+        bodies.sort_unstable();
+        assert_eq!(bodies, vec![1, 2]);
+        fixture.close().await;
+    }
 }
