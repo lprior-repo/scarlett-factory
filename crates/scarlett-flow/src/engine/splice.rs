@@ -111,6 +111,9 @@ pub(super) fn install(
         close_replaced(s, o, mode, first);
     }
     mark_new_slots(s, owner, cancelled, first);
+    if replacing && fan::empty_fan_rules(s) {
+        super::tokens::recheck_pending(s, o);
+    }
     if !entries.is_empty() {
         s.additions.push(Barrier {
             owner,
