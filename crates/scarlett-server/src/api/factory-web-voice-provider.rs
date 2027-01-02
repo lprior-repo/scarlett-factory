@@ -57,7 +57,7 @@ impl Failure {
     }
 }
 
-fn connection(error: &reqwest::Error) -> Failure {
+pub(super) fn connection(error: &reqwest::Error) -> Failure {
     Failure::connection(if error.is_timeout() {
         "Request timed out."
     } else {
@@ -88,7 +88,7 @@ pub(super) fn status_error(status: u16, body: &str, retry_header: Option<&str>) 
         .or_else(|| parsed.as_ref().map(Value::to_string))
         .filter(|message| !message.is_empty())
         .unwrap_or_else(|| format!("{status} status code (no body)"));
-    let mut object = json!({"name": "Error", "message": message, "status": status});
+    let mut object = json!({"name": "Error", "message": message, "statusCode": status});
     if let Some(error) = error {
         for key in ["code", "type"] {
             if let Some(value) = error.get(key).filter(|value| !value.is_null()) {
@@ -98,6 +98,10 @@ pub(super) fn status_error(status: u16, body: &str, retry_header: Option<&str>) 
         object["error"] = error;
     }
     Some(Failure(object))
+}
+
+pub(super) fn rejection(status: u16, body: &str) -> Failure {
+    status_error(status, body, Some("false")).unwrap_or_else(Failure::unknown)
 }
 
 fn transcript(result: &Value) -> Result<String, Failure> {
@@ -188,8 +192,7 @@ async fn transcribe_openai(
             if remaining == 0 {
                 return Err(body
                     .ok()
-                    .and_then(|body| status_error(status, &body, Some("false")))
-                    .unwrap_or_else(Failure::unknown));
+                    .map_or_else(Failure::unknown, |body| rejection(status, &body)));
             }
             remaining -= 1;
             tokio::time::sleep(retry_delay(&headers)).await;
@@ -238,7 +241,7 @@ pub(super) async fn transcribe_deepgram_at(
         return Err(Failure(json!({
             "name": "DeepgramApiError",
             "message": message,
-            "status": status,
+            "statusCode": status,
             "__dgError": true
         })));
     }

@@ -19,6 +19,7 @@ pub mod daily;
 pub mod dispatcher;
 pub mod embed;
 pub mod events;
+pub mod fabro;
 pub mod feed;
 pub mod fleet_config;
 pub mod fleet_identity;
