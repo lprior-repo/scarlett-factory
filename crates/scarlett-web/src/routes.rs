@@ -5,6 +5,7 @@ use crate::new_session::{CardNewSession, NewSession, UserNewSession, WorkspaceNe
 use crate::pages::*;
 use crate::parity::s14::agents::{CreateAgent, EditAgent};
 use crate::parity::s14::prompts::{CreatePrompt, EditPrompt, Prompts, PromptsWithoutProject};
+use crate::parity::{RunSandbox, RunTerminal, RunTerminalFull, RunWorkspace, RunWorkspaces};
 use crate::shell::AppShell;
 use crate::workflow_runs::{
     WorkflowDefinition, WorkflowRun, WorkflowRuns, WorkflowSegment, Workflows,
@@ -403,6 +404,33 @@ pub(crate) enum Route {
         project: Option<String>,
         versionId: Option<String>,
     },
+    #[route("/workflows/:workflow_id/runs/:run_id/sandbox?:mode")]
+    RunSandbox {
+        workflow_id: WorkflowSegment,
+        run_id: WorkflowSegment,
+        mode: Option<String>,
+    },
+    #[route("/workflows/:workflow_id/runs/:run_id/terminal")]
+    RunTerminal {
+        workflow_id: WorkflowSegment,
+        run_id: WorkflowSegment,
+    },
+    #[route("/workflows/:workflow_id/runs/:run_id/terminal/full")]
+    RunTerminalFull {
+        workflow_id: WorkflowSegment,
+        run_id: WorkflowSegment,
+    },
+    #[route("/factories/:project_id/workspaces?:file")]
+    RunWorkspaces {
+        project_id: String,
+        file: Option<String>,
+    },
+    #[route("/factories/:project_id/workspaces/:workspace_id?:file")]
+    RunWorkspace {
+        project_id: String,
+        workspace_id: String,
+        file: Option<String>,
+    },
     #[route("/:..segments")]
     NotFound { segments: Vec<String> },
 }
@@ -793,6 +821,19 @@ mod tests {
             route("/factories/f1/workspaces/ws1/new/draft1"),
             Route::WorkspaceNewSession { project_id, workspace_id, draft_session_id }
                 if project_id == "f1" && workspace_id == "ws1" && draft_session_id == "draft1"
+        ));
+    }
+
+    #[test]
+    fn full_terminal_route_parses_without_becoming_the_normal_terminal() {
+        assert!(matches!(
+            route("/workflows/wf/runs/run/terminal/full"),
+            Route::RunTerminalFull { workflow_id, run_id }
+                if workflow_id.as_str() == "wf" && run_id.as_str() == "run"
+        ));
+        assert!(matches!(
+            route("/workflows/wf/runs/run/terminal"),
+            Route::RunTerminal { .. }
         ));
     }
 
