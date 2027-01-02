@@ -284,6 +284,31 @@ async fn read_all(project: &str) -> Result<(), String> {
     Err("Read-all page limit reached. Try again to continue.".into())
 }
 
+fn attention_type_filters(
+    current: &Query,
+    summary: Option<&BTreeMap<Kind, KindCounts>>,
+    pending: bool,
+    on_toggle: EventHandler<Kind>,
+) -> Element {
+    rsx! {
+        details { class: "attention-filters",
+            summary { "Types" }
+            fieldset { class: "attention-kinds",
+                legend { "Kinds" }
+                for kind in Kind::ALL {
+                    label { key: "{kind.wire()}",
+                        input { r#type: "checkbox", checked: current.selected(kind), disabled: pending,
+                            onchange: move |_| on_toggle.call(kind),
+                        }
+                        " {kind.label()} "
+                        span { class: "count", "{summary_count(summary, kind)}" }
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[component]
 pub(super) fn AttentionPage(project_id: String) -> Element {
     let mut query = use_signal(Query::default);
@@ -463,21 +488,7 @@ pub(super) fn AttentionPage(project_id: String) -> Element {
                     option { value: "unread", "Unread" }
                     option { value: "archived", "Archived" }
                 }
-                details { class: "attention-filters",
-                    summary { "Types" }
-                    fieldset { class: "attention-kinds",
-                    legend { "Kinds" }
-                    for kind in Kind::ALL {
-                        label { key: "{kind.wire()}",
-                            input { r#type: "checkbox", checked: current.selected(kind), disabled: pending(),
-                                onchange: move |_| apply(query().toggled(kind)),
-                            }
-                            " {kind.label()} "
-                            span { class: "count", "{summary_count(summary.as_ref(), kind)}" }
-                        }
-                    }
-                }
-                }
+                {attention_type_filters(&current, summary.as_ref(), pending(), EventHandler::new(move |kind| apply(query().toggled(kind))))}
                 label { class: "visually-hidden", r#for: "attention-search", "Search attention" }
                 input {
                     id: "attention-search",
@@ -650,5 +661,105 @@ fn AttentionRow(
             }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod passive_filter_tests {
+    use super::{Kind, KindCounts, Query, attention_type_filters, summary_count};
+    use dioxus::core::{DynamicNode, NoOpMutations, TemplateNode};
+    use dioxus::prelude::*;
+    use std::collections::BTreeMap;
+
+    fn observe(component: fn() -> Element) -> (usize, String) {
+        let mut dom = VirtualDom::new(component);
+        dom.rebuild(&mut NoOpMutations);
+        let root = dom.base_scope().root_node();
+        let mut nodes = root
+            .template
+            .roots
+            .iter()
+            .rev()
+            .map(|node| (root, node))
+            .collect::<Vec<_>>();
+        let mut inputs = 0;
+        let mut text = String::new();
+        while let Some((vnode, node)) = nodes.pop() {
+            match node {
+                TemplateNode::Text { text: value } => text.push_str(value),
+                TemplateNode::Element { tag, children, .. } => {
+                    inputs += usize::from(*tag == "input");
+                    nodes.extend(children.iter().rev().map(|child| (vnode, child)));
+                }
+                TemplateNode::Dynamic { id } => match &vnode.dynamic_nodes[*id] {
+                    DynamicNode::Text(value) => text.push_str(&value.value),
+                    DynamicNode::Placeholder(_) => {}
+                    DynamicNode::Fragment(fragment) => {
+                        nodes.extend(fragment.iter().rev().flat_map(|child| {
+                            child
+                                .template
+                                .roots
+                                .iter()
+                                .rev()
+                                .map(move |node| (child, node))
+                        }))
+                    }
+                    DynamicNode::Component(component) => {
+                        if let Some(scope) = component.mounted_scope(*id, vnode, &dom) {
+                            let child = scope.root_node();
+                            nodes.extend(
+                                child.template.roots.iter().rev().map(|node| (child, node)),
+                            );
+                        }
+                    }
+                },
+            }
+        }
+        (inputs, text)
+    }
+
+    #[test]
+    fn filters_show_all_labels_without_inventing_counts() {
+        fn fixture() -> Element {
+            attention_type_filters(&Query::default(), None, false, EventHandler::new(|_| {}))
+        }
+        let (inputs, text) = observe(fixture);
+        assert_eq!(inputs, Kind::ALL.len());
+        assert_eq!(
+            text,
+            "TypesKinds Failed automation  Proposed automation  Agent waiting "
+        );
+    }
+
+    #[test]
+    fn filters_display_only_supplied_counts_in_kind_order() {
+        fn fixture() -> Element {
+            let summary = BTreeMap::from([
+                (Kind::AutomationFailed, KindCounts { open: 3, unread: 2 }),
+                (Kind::AgentWaiting, KindCounts { open: 0, unread: 0 }),
+            ]);
+            attention_type_filters(
+                &Query::default(),
+                Some(&summary),
+                true,
+                EventHandler::new(|_| {}),
+            )
+        }
+        let (inputs, text) = observe(fixture);
+        assert_eq!(inputs, Kind::ALL.len());
+        assert_eq!(
+            text,
+            "TypesKinds Failed automation 3 open · 2 unread Proposed automation  Agent waiting 0 open · 0 unread"
+        );
+    }
+
+    #[test]
+    fn known_zero_remains_distinct_from_unknown_count() {
+        let stats = BTreeMap::from([(Kind::AutomationFailed, KindCounts { open: 0, unread: 0 })]);
+        assert_eq!(
+            summary_count(Some(&stats), Kind::AutomationFailed),
+            "0 open · 0 unread"
+        );
+        assert_eq!(summary_count(Some(&stats), Kind::AgentWaiting), "");
     }
 }
