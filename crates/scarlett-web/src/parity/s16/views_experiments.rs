@@ -63,6 +63,7 @@ impl ExperimentDraft {
         }
         body.insert("targetType".to_owned(), json!(self.target_type));
         body.insert("targetId".to_owned(), json!(self.target_id));
+        body.insert("start".to_owned(), json!(true));
         if let Some(version) = self.version {
             body.insert("version".to_owned(), json!(version));
         }

@@ -8,9 +8,7 @@ use super::csv::{CsvTable, default_mapping, parse_csv};
 use super::dataset_edit::{DatasetEdits, scorer_options};
 use super::dataset_import::JsonImport;
 use super::dataset_items::{ItemActions, ItemRows, NewItemForm};
-use super::models::{
-    Dataset, DatasetItem, DatasetPage, DatasetVersion, ItemPage, NewItem, VersionPage,
-};
+use super::models::{Dataset, DatasetItem, DatasetVersion, NewItem, VersionPage};
 use super::url::{build_query, first, query_pairs};
 use super::{ScreenContext, project_path};
 
@@ -133,10 +131,10 @@ pub fn csv_items(table: &CsvTable, fields: &[CsvField]) -> Result<Vec<NewItem>, 
 /// blocks a blind re-import that could duplicate rows until the user starts
 /// over with a new file selection or dismisses the banner.
 #[derive(Clone, Debug, Default, PartialEq)]
-struct ImportState {
+pub(super) struct ImportState {
     error: Option<String>,
     message: Option<String>,
-    uncertain: bool,
+    pub(super) uncertain: bool,
 }
 
 impl ImportState {
@@ -146,7 +144,7 @@ impl ImportState {
         self.uncertain = false;
     }
 
-    fn confirmed(&mut self, imported: Option<usize>) {
+    pub(super) fn confirmed(&mut self, imported: Option<usize>) {
         self.uncertain = false;
         self.error = None;
         self.message = Some(match imported {
@@ -155,12 +153,127 @@ impl ImportState {
         });
     }
 
-    fn unknown_outcome(&mut self, message: &LoadError) {
+    pub(super) fn unknown_outcome(
+        &mut self,
+        message: &str,
+        confirmed_rows: Option<usize>,
+        total_rows: usize,
+        chunk: ImportChunk,
+    ) {
         self.uncertain = true;
+        let confirmed = confirmed_rows.map_or_else(
+            || "An earlier chunk was confirmed, but its exact row count is unavailable".to_owned(),
+            |confirmed| format!("{confirmed} of {total_rows} rows were confirmed"),
+        );
+        let attempted = if chunk.end > chunk.start {
+            format!(
+                " Rows {}–{} may also have been saved.",
+                chunk.start + 1,
+                chunk.end
+            )
+        } else {
+            String::new()
+        };
         self.error = Some(format!(
-            "Import failed: {message}. The result is unknown. Refresh the dataset and reconcile the rows manually before importing again."
+            "Import stopped after {confirmed}.{attempted} {message}. Refresh the dataset and reconcile the rows manually before importing again."
         ));
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct ImportChunk {
+    pub start: usize,
+    pub end: usize,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum ImportProgress {
+    Complete {
+        confirmed_rows: Option<usize>,
+    },
+    Invalid {
+        message: String,
+    },
+    Failed {
+        chunk: ImportChunk,
+        confirmed_rows: Option<usize>,
+        message: String,
+    },
+}
+
+const MAX_BATCH_BODY_BYTES: usize = 4_000_000;
+const BATCH_ENVELOPE_BYTES: usize = 12;
+
+pub(super) fn import_chunks(items: &[NewItem]) -> Result<Vec<ImportChunk>, String> {
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    let mut bytes = BATCH_ENVELOPE_BYTES;
+    for (index, item) in items.iter().enumerate() {
+        let size = serde_json::to_vec(item)
+            .map_err(|error| format!("Could not encode import items: {error}"))?
+            .len();
+        let separator = usize::from(index > start);
+        let next = bytes
+            .checked_add(size)
+            .and_then(|total| total.checked_add(separator))
+            .ok_or_else(|| "Import request size overflow".to_owned())?;
+        if next > MAX_BATCH_BODY_BYTES {
+            if index == start {
+                return Err(format!(
+                    "Import row {} exceeds the {MAX_BATCH_BODY_BYTES}-byte request limit",
+                    index + 1
+                ));
+            }
+            chunks.push(ImportChunk { start, end: index });
+            start = index;
+            bytes = BATCH_ENVELOPE_BYTES
+                .checked_add(size)
+                .ok_or_else(|| "Import request size overflow".to_owned())?;
+            if bytes > MAX_BATCH_BODY_BYTES {
+                return Err(format!(
+                    "Import row {} exceeds the {MAX_BATCH_BODY_BYTES}-byte request limit",
+                    index + 1
+                ));
+            }
+        } else {
+            bytes = next;
+        }
+    }
+    if start < items.len() {
+        chunks.push(ImportChunk {
+            start,
+            end: items.len(),
+        });
+    }
+    Ok(chunks)
+}
+
+pub(super) async fn import_items(
+    project_id: &str,
+    dataset_id: &str,
+    items: &[NewItem],
+) -> ImportProgress {
+    let chunks = match import_chunks(items) {
+        Ok(chunks) => chunks,
+        Err(message) => return ImportProgress::Invalid { message },
+    };
+    let mut confirmed_rows = Some(0);
+    for chunk in chunks {
+        match batch_add_items(project_id, dataset_id, &items[chunk.start..chunk.end]).await {
+            Ok(count) => {
+                confirmed_rows = confirmed_rows
+                    .and_then(|confirmed| count.and_then(|count| confirmed.checked_add(count)));
+            }
+            Err(error) => {
+                return ImportProgress::Failed {
+                    chunk,
+                    confirmed_rows,
+                    message: error.to_string(),
+                };
+            }
+        }
+    }
+    ImportProgress::Complete { confirmed_rows }
 }
 
 /// Reads the row count out of a confirmed batch-import response.
@@ -174,7 +287,6 @@ fn confirmed_import_count(body: &Value) -> Option<usize> {
     body.get("count")
         .and_then(Value::as_u64)
         .and_then(|count| usize::try_from(count).ok())
-        .or_else(|| body.get("items").and_then(Value::as_array).map(Vec::len))
 }
 
 pub(super) async fn batch_add_items(
@@ -303,18 +415,7 @@ pub fn datasets_list(ctx: ScreenContext) -> Element {
                         },
                     ));
                 }
-                let mut output = Vec::new();
-                let mut page = 0;
-                loop {
-                    let next = api::list_datasets(&project_id, page, 20, &filters).await?;
-                    let more = next.pagination.has_more;
-                    output.extend(next.datasets);
-                    if !more {
-                        break;
-                    }
-                    page += 1;
-                }
-                Ok::<_, LoadError>(output)
+                api::all_datasets_filtered(&project_id, filters).await
             }
         }
     });
@@ -503,7 +604,7 @@ pub fn datasets_list(ctx: ScreenContext) -> Element {
                                     td { "{dataset.tags.as_ref().map(|tags| tags.join(\", \")).unwrap_or_else(|| \"—\".to_owned())}" }
                                     td { "v{dataset.version}" }
                                     td { "{dataset.updated_at}" }
-                                    td { ExperimentSummary { dataset_id: dataset.id.clone(), experiments: experiments_loaded.clone() } }
+                                    td { ExperimentSummary { project_id: ctx.project_id.clone(), dataset_id: dataset.id.clone(), experiments: experiments_loaded.clone() } }
                                 }
                             }
                         }
@@ -526,6 +627,7 @@ fn api_transport_encode(value: &str) -> String {
 
 #[component]
 fn ExperimentSummary(
+    project_id: String,
     dataset_id: String,
     experiments: Option<Vec<super::models::Experiment>>,
 ) -> Element {
@@ -545,7 +647,11 @@ fn ExperimentSummary(
         .filter(|experiment| experiment.status == "completed")
         .count();
     let percent = (complete * 100 / relevant.len()) as i64;
-    let target = format!("/experiments?dataset={}", api_transport_encode(&dataset_id));
+    let target = format!(
+        "{}/experiments?dataset={}",
+        project_path(&project_id, ""),
+        api_transport_encode(&dataset_id)
+    );
     rsx! { Link { to: target, "{relevant.len()} ({percent}%)" } }
 }
 
@@ -570,17 +676,7 @@ pub fn dataset_detail(ctx: ScreenContext) -> Element {
             let project_id = project_id.clone();
             async move {
                 let dataset = api::get_dataset(&project_id, &id).await?;
-                let mut items = Vec::new();
-                let mut page = 0;
-                loop {
-                    let next = api::list_items(&project_id, &id, page, version, None).await?;
-                    let more = next.pagination.has_more;
-                    items.extend(next.items);
-                    if !more {
-                        break;
-                    }
-                    page += 1;
-                }
+                let items = api::all_items(&project_id, &id, version).await?;
                 Ok::<_, LoadError>((dataset, items))
             }
         }
@@ -722,9 +818,7 @@ mod tests {
     fn batch_import_count_comes_from_the_confirmed_response() {
         let body = json!({"count": 3, "items": [1, 2, 3]});
         assert_eq!(confirmed_import_count(&body), Some(3));
-        // A confirmed 200 without a numeric `count` still reports the rows it
-        // returned instead of claiming the outcome is unknown.
-        assert_eq!(confirmed_import_count(&json!({"items": [1, 2]})), Some(2));
+        assert_eq!(confirmed_import_count(&json!({"items": [1, 2]})), None);
         assert_eq!(confirmed_import_count(&json!({"count": null})), None);
         assert_eq!(confirmed_import_count(&json!({"count": "3"})), None);
     }
@@ -732,7 +826,12 @@ mod tests {
     #[test]
     fn new_selection_and_dismiss_rearm_import_after_an_unknown_outcome() {
         let mut state = ImportState::default();
-        state.unknown_outcome(&LoadError::Failed("connection reset".to_owned()));
+        state.unknown_outcome(
+            "connection reset",
+            Some(0),
+            1,
+            ImportChunk { start: 0, end: 1 },
+        );
         assert!(
             state.uncertain,
             "an unknown outcome must block a blind re-import"
@@ -744,7 +843,12 @@ mod tests {
         assert_eq!(state.error, None);
         assert_eq!(state.message, None);
 
-        state.unknown_outcome(&LoadError::Failed("connection reset".to_owned()));
+        state.unknown_outcome(
+            "connection reset",
+            Some(0),
+            1,
+            ImportChunk { start: 0, end: 1 },
+        );
         state.reset();
         assert!(!state.uncertain, "selecting a new file re-arms the import");
     }
@@ -752,7 +856,12 @@ mod tests {
     #[test]
     fn a_confirmed_import_reports_the_count_and_clears_the_latch() {
         let mut state = ImportState::default();
-        state.unknown_outcome(&LoadError::Failed("connection reset".to_owned()));
+        state.unknown_outcome(
+            "connection reset",
+            Some(0),
+            1,
+            ImportChunk { start: 0, end: 1 },
+        );
         state.confirmed(Some(4));
         assert!(!state.uncertain);
         assert_eq!(state.error, None);
@@ -763,6 +872,29 @@ mod tests {
             state.message.as_deref(),
             Some("Import committed; refresh the dataset to see the new rows")
         );
+    }
+
+    #[test]
+    fn import_chunks_cover_empty_small_split_and_oversized_inputs() {
+        let item = |size| NewItem {
+            input: json!("x".repeat(size)),
+            ground_truth: None,
+            metadata: None,
+        };
+        assert_eq!(import_chunks(&[]).unwrap(), []);
+        assert_eq!(
+            import_chunks(&[item(1), item(2)]).unwrap(),
+            [ImportChunk { start: 0, end: 2 }]
+        );
+        assert_eq!(
+            import_chunks(&[item(2_000_000), item(2_000_000)]).unwrap(),
+            [
+                ImportChunk { start: 0, end: 1 },
+                ImportChunk { start: 1, end: 2 }
+            ]
+        );
+        let error = import_chunks(&[item(MAX_BATCH_BODY_BYTES)]).unwrap_err();
+        assert!(error.contains("Import row 1 exceeds"), "{error}");
     }
 
     #[test]
