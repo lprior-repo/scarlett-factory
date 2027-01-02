@@ -9,6 +9,30 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
 use super::super::model::{ModelCatalog, SelectedModel};
+
+#[async_trait::async_trait]
+pub trait ModelDirectory: Send + Sync {
+    async fn resolve(&self, scope: &Scope) -> Result<(ModelCatalog, HashSet<String>), ApiError>;
+}
+
+#[derive(Clone)]
+pub struct StaticModels {
+    catalog: ModelCatalog,
+    eligible: HashSet<String>,
+}
+
+impl StaticModels {
+    pub fn new(catalog: ModelCatalog, eligible: HashSet<String>) -> Self {
+        Self { catalog, eligible }
+    }
+}
+
+#[async_trait::async_trait]
+impl ModelDirectory for StaticModels {
+    async fn resolve(&self, _scope: &Scope) -> Result<(ModelCatalog, HashSet<String>), ApiError> {
+        Ok((self.catalog.clone(), self.eligible.clone()))
+    }
+}
 use super::runtime::{ReserveTurnError, TurnRuntimes, event_sink, forward_turn_events, replay};
 use super::{
     ApiError, RunDirectory, Scope, SessionDetail, SessionEvent, SessionStore, Ulid,
@@ -58,8 +82,7 @@ pub trait TurnEngine: Send + Sync {
 pub struct SessionService {
     pub store: Arc<dyn SessionStore>,
     pub runs: Arc<dyn RunDirectory>,
-    pub catalog: Arc<ModelCatalog>,
-    pub eligible: Arc<HashSet<String>>,
+    pub models: Arc<dyn ModelDirectory>,
     pub runtimes: Arc<TurnRuntimes>,
     pub engine: Arc<dyn TurnEngine>,
 }
@@ -116,11 +139,15 @@ impl SessionService {
         Self {
             store,
             runs,
-            catalog: Arc::new(catalog),
-            eligible: Arc::new(eligible),
+            models: Arc::new(StaticModels::new(catalog, eligible)),
             runtimes: TurnRuntimes::new(),
             engine,
         }
+    }
+
+    pub fn with_models(mut self, models: Arc<dyn ModelDirectory>) -> Self {
+        self.models = models;
+        self
     }
 
     pub async fn ensure_run(&self, scope: &Scope, run_id: &Ulid) -> Result<(), ApiError> {
@@ -199,12 +226,12 @@ impl SessionService {
         request: CreateSessionRequest,
     ) -> Result<super::RunSessionMetadata, ApiError> {
         self.ensure_run(scope, run_id).await?;
-        let SelectedModel { provider, model } = self
-            .catalog
+        let (catalog, eligible) = self.models.resolve(scope).await?;
+        let SelectedModel { provider, model } = catalog
             .resolve(
                 request.model.as_deref(),
                 request.provider.as_deref(),
-                &self.eligible,
+                &eligible,
             )
             .map_err(|error| ApiError::bad_request(error.to_string()))?;
         let session_id = Ulid::new();

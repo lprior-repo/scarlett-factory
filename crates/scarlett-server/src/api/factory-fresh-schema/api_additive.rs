@@ -10,5 +10,8 @@ pub async fn install(
     sqlx::raw_sql(include_str!("../../../../../migrations/0130-api-blobs.sql"))
         .execute(&mut **transaction)
         .await?;
+    sqlx::raw_sql(include_str!("../../../../../migrations/0150-api-sessions.sql"))
+        .execute(&mut **transaction)
+        .await?;
     Ok(())
 }

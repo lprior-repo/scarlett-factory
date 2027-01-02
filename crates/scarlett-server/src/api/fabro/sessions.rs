@@ -8,7 +8,8 @@ mod types;
 
 pub use http::routes;
 pub use service::{
-    SessionService, TurnEngine, TurnEventSink, TurnFailure, TurnOutcome, TurnRequest, TurnRunFuture,
+    ModelDirectory, SessionService, StaticModels, TurnEngine, TurnEventSink, TurnFailure,
+    TurnOutcome, TurnRequest, TurnRunFuture,
 };
 pub use store::{
     LiveEvent, MemorySessionStore, PgSessionStore, SessionStore, StaticRuns, StoreError,
