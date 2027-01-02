@@ -186,6 +186,24 @@ struct UiRoutes {
     dioxus: Option<UiDist>,
 }
 
+fn dioxus_install_redirect(routes: &UiRoutes, request: &Request) -> Option<Response> {
+    if routes.dioxus.is_none()
+        || !matches!(*request.method(), Method::GET | Method::HEAD)
+        || !local_ui_request(request)
+        || !host_gate::is_bare_install_page(request.uri().path())
+    {
+        return None;
+    }
+    let path = request.uri().path();
+    let destination = match request.uri().query() {
+        Some(query) => format!("/dioxus{path}?{query}"),
+        None => format!("/dioxus{path}"),
+    };
+    let mut response = (StatusCode::FOUND, [(header::LOCATION, destination)]).into_response();
+    units::add_cors(request.headers(), response.headers_mut());
+    Some(response)
+}
+
 fn strip_dioxus_prefix(uri: &Uri) -> Option<Uri> {
     let rest = uri.path().strip_prefix("/dioxus")?;
     if !rest.is_empty() && !rest.starts_with('/') {
@@ -262,21 +280,16 @@ async fn serve_ui(
         )
             .into_response();
     }
-    let install_route = routes.dioxus.is_some()
-        && matches!(*request.method(), Method::GET | Method::HEAD)
-        && local_ui_request(&request)
-        && host_gate::is_install_page(request.uri().path());
+    if let Some(response) = dioxus_install_redirect(&routes, &request) {
+        return response;
+    }
     let dioxus_route = match &routes.dioxus {
-        Some(dist) => {
-            let uri = if install_route {
-                Some(request.uri().clone())
-            } else {
-                strip_dioxus_prefix(request.uri())
-            };
-            uri.map(|uri| (dist, uri))
-        }
+        Some(dist) => strip_dioxus_prefix(request.uri()).map(|uri| (dist, uri)),
         None => None,
     };
+    let install_route = dioxus_route.is_some()
+        && matches!(*request.method(), Method::GET | Method::HEAD)
+        && host_gate::is_install_page(request.uri().path());
     let (dist, uri) = match dioxus_route {
         Some(route) => route,
         None => match &routes.studio {
@@ -436,7 +449,8 @@ mod ui_entry_tests {
     }
 
     #[tokio::test]
-    async fn installer_token_url_serves_dioxus_without_intercepting_api() -> anyhow::Result<()> {
+    async fn installer_token_url_redirects_to_dioxus_without_intercepting_api() -> anyhow::Result<()>
+    {
         let temp = tempfile::tempdir()?;
         std::fs::write(temp.path().join("index.html"), "Dioxus bundle")?;
         let dioxus = UiDist::open(temp.path()).await?;
@@ -462,18 +476,40 @@ mod ui_entry_tests {
                 .header(header::ACCEPT, "text/html")
                 .body(Body::empty())
         };
-        for (path, expected) in [
-            ("/install?token=secret", "Dioxus bundle"),
-            ("/install/server?token=secret", "Dioxus bundle"),
-            ("/install/session", "API response"),
-            ("/install/other", "Studio fallback"),
+        for (path, destination, body) in [
+            (
+                "/install?token=secret",
+                Some("/dioxus/install?token=secret"),
+                None,
+            ),
+            (
+                "/install/server?token=secret",
+                Some("/dioxus/install/server?token=secret"),
+                None,
+            ),
+            ("/install/session", None, Some("API response")),
+            ("/install/other", None, Some("Studio fallback")),
+            ("/dioxus/install?token=secret", None, Some("Dioxus bundle")),
         ] {
             let response = app.clone().oneshot(request(path)?).await?;
-            assert_eq!(response.status(), StatusCode::OK, "{path}");
             assert_eq!(
-                axum::body::to_bytes(response.into_body(), 128).await?,
-                expected
+                response
+                    .headers()
+                    .get(header::LOCATION)
+                    .and_then(|header| header.to_str().ok()),
+                destination,
+                "{path}"
             );
+            match body {
+                Some(expected) => {
+                    assert_eq!(response.status(), StatusCode::OK, "{path}");
+                    assert_eq!(
+                        axum::body::to_bytes(response.into_body(), 128).await?,
+                        expected
+                    );
+                }
+                None => assert_eq!(response.status(), StatusCode::FOUND, "{path}"),
+            }
         }
         Ok(())
     }

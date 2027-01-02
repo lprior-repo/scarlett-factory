@@ -93,8 +93,15 @@ pub(crate) const INSTALL_PAGE_PATHS: &[&str] = &[
     "/install/finishing",
 ];
 
-pub(crate) fn is_install_page(path: &str) -> bool {
+pub(crate) fn is_bare_install_page(path: &str) -> bool {
     INSTALL_PAGE_PATHS.contains(&path)
+}
+
+pub(crate) fn is_install_page(path: &str) -> bool {
+    is_bare_install_page(path)
+        || path
+            .strip_prefix("/dioxus")
+            .is_some_and(is_bare_install_page)
 }
 
 pub(crate) fn installer_form_policy(policy: &HeaderValue) -> Option<HeaderValue> {

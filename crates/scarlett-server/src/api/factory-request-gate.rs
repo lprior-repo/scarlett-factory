@@ -137,7 +137,12 @@ fn install_path(raw: &str) -> bool {
         .unwrap_or_else(|| raw.to_owned());
     let normalized = decoded.trim_start_matches('/');
     let normalized = format!("/{normalized}");
-    normalized == "/install" || normalized.starts_with("/install/")
+    let bare = normalized
+        .strip_prefix("/dioxus")
+        .map_or(normalized.as_str(), |rest| {
+            if rest.is_empty() { "/" } else { rest }
+        });
+    bare == "/install" || bare.starts_with("/install/")
 }
 
 fn install_gate(request: &Request) -> Option<Response> {
@@ -1004,6 +1009,26 @@ mod tests {
         assert!(!install_path("/web/factory/projects"));
         assert!(install_path("/%69nstall/session"));
         assert!(install_path("//install/session"));
+    }
+
+    #[test]
+    fn install_gate_covers_dioxus_prefixed_installer_pages() {
+        for path in [
+            "/dioxus/install",
+            "/dioxus/install/server",
+            "/dioxus/%69nstall/session",
+            "//dioxus/install",
+        ] {
+            assert!(install_path(path), "{path} must reach the installer gate");
+        }
+        assert!(!install_path("/dioxus/web/factory/projects"));
+        assert!(!install_path("/dioxusx/install"));
+        let mut navigation = local("GET", "/dioxus/install?token=secret");
+        navigation.headers_mut().remove("origin");
+        assert!(
+            response(&navigation).is_none(),
+            "installer page navigations must not be redirected to signin"
+        );
     }
 
     #[test]
