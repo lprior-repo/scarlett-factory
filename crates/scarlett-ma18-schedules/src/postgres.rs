@@ -68,12 +68,26 @@ impl PostgresStore {
             return Ok(None);
         };
         let task = task_row(&row)?;
-        if !notification_matches(&notification.kind, task.status.as_str()) {
-            return Ok(None);
+        let kind = if notification_matches(&notification.kind, task.status.as_str()) {
+            notification.kind.as_str()
+        } else {
+            current_event_kind(task.status)
+        };
+        let mut event = task_event(&task, kind);
+        if kind == notification.kind {
+            apply_notification_time(&mut event, notification);
         }
-        let mut event = task_event(&task, &notification.kind);
-        apply_notification_time(&mut event, notification);
         Ok(Some(event))
+    }
+}
+
+fn current_event_kind(status: BackgroundStatus) -> &'static str {
+    match status {
+        BackgroundStatus::Pending | BackgroundStatus::Running => "background-task-running",
+        BackgroundStatus::Suspended => "background-task-suspended",
+        BackgroundStatus::Completed => "background-task-completed",
+        BackgroundStatus::Failed | BackgroundStatus::TimedOut => "background-task-failed",
+        BackgroundStatus::Cancelled => "background-task-cancelled",
     }
 }
 

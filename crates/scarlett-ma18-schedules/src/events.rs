@@ -145,13 +145,16 @@ static REGISTRY: LazyLock<tokio::sync::Mutex<HashMap<DatabaseKey, Weak<Broker>>>
 
 async fn broker(pool: &PgPool) -> Result<Arc<Broker>, PortError> {
     let key = DatabaseKey::new(pool);
+    if let Some(broker) = REGISTRY.lock().await.get(&key).and_then(Weak::upgrade) {
+        return Ok(broker);
+    }
+    let connected = Broker::connect(pool).await?;
     let mut registry = REGISTRY.lock().await;
     if let Some(broker) = registry.get(&key).and_then(Weak::upgrade) {
         return Ok(broker);
     }
-    let broker = Broker::connect(pool).await?;
-    registry.insert(key, Arc::downgrade(&broker));
-    Ok(broker)
+    registry.insert(key, Arc::downgrade(&connected));
+    Ok(connected)
 }
 
 fn internal(error: impl std::fmt::Display) -> PortError {
