@@ -148,26 +148,21 @@ async fn performance_query_indexes_are_installed_idempotently() -> Result<(), Bo
         return Ok(());
     };
     ensure_public_schema(&mut *lab.pool.acquire().await?).await?;
-    sqlx::query(
-        "INSERT INTO public.factory_projects \
-         (id, org_id, created_by, name, created_at, updated_at) VALUES \
-         (gen_random_uuid(), 'local', 'local', 'duplicate a', now(), now()), \
-         (gen_random_uuid(), 'local', 'local', 'duplicate b', now(), now())",
-    )
-    .execute(&lab.pool)
-    .await?;
+    sqlx::query("CREATE TABLE public.performance_index_interruption_probe (key text NOT NULL)")
+        .execute(&lab.pool)
+        .await?;
+    sqlx::query("INSERT INTO public.performance_index_interruption_probe (key) VALUES ('a'), ('a')")
+        .execute(&lab.pool)
+        .await?;
     let mut interrupted = lab.pool.acquire().await?;
     let invalid = sqlx::query(
         "CREATE UNIQUE INDEX CONCURRENTLY factory_projects_org_updated_id_idx \
-         ON public.factory_projects (org_id)",
+         ON public.performance_index_interruption_probe (key)",
     )
     .execute(&mut *interrupted)
     .await;
     assert!(invalid.is_err());
     drop(interrupted);
-    sqlx::query("DELETE FROM public.factory_projects WHERE org_id = 'local'")
-        .execute(&lab.pool)
-        .await?;
     let invalid: bool = sqlx::query_scalar(
         "SELECT NOT i.indisvalid FROM pg_index i \
          JOIN pg_class c ON c.oid = i.indexrelid \
@@ -219,6 +214,9 @@ async fn performance_query_indexes_are_installed_idempotently() -> Result<(), Bo
     .fetch_one(&lab.pool)
     .await?;
     assert!(!redundant);
+    sqlx::query("DROP TABLE public.performance_index_interruption_probe")
+        .execute(&lab.pool)
+        .await?;
     lab.finish().await
 }
 
