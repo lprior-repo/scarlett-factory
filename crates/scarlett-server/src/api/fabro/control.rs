@@ -93,20 +93,23 @@ impl ControlApi {
 
     pub fn router(self) -> Router {
         Router::new()
-            .route("/runs/{id}/cancel", post(cancel))
-            .route("/runs/{id}/steer", post(steer))
-            .route("/runs/{id}/interrupt", post(interrupt))
-            .route("/runs/{id}/start", post(start))
-            .route("/runs/{id}/approve", post(approve))
-            .route("/runs/{id}/deny", post(deny))
-            .route("/runs/{id}/pause", post(pause))
-            .route("/runs/{id}/unpause", post(unpause))
-            .route("/runs/{id}/retry", post(retry))
-            .route("/runs/{id}/rewind", post(rewind))
-            .route("/runs/{id}/fork", post(fork))
-            .route("/runs/{id}/timeline", get(timeline))
-            .route("/runs/{id}/questions", get(questions))
-            .route("/runs/{id}/questions/{qid}/answer", post(answer))
+            .route("/api/v1/runs/{id}/cancel", post(cancel))
+            .route("/api/v1/runs/{id}/steer", post(steer))
+            .route("/api/v1/runs/{id}/interrupt", post(interrupt))
+            .route("/api/v1/runs/{id}/start", post(start))
+            .route("/api/v1/runs/{id}/approve", post(approve))
+            .route("/api/v1/runs/{id}/deny", post(deny))
+            .route("/api/v1/runs/{id}/pause", post(pause))
+            .route("/api/v1/runs/{id}/unpause", post(unpause))
+            .route("/api/v1/runs/{id}/retry", post(retry))
+            .route("/api/v1/runs/{id}/rewind", post(rewind))
+            .route("/api/v1/runs/{id}/fork", post(fork))
+            .route("/api/v1/runs/{id}/timeline", get(timeline))
+            .route("/api/v1/runs/{id}/questions", get(questions))
+            .route(
+                "/api/v1/runs/{id}/questions/{qid}/answer",
+                post(answer),
+            )
             .with_state(self)
     }
 }
@@ -259,6 +262,11 @@ impl From<ControlError> for ApiError {
                 detail,
                 code,
             },
+            ControlError::Unsupported { detail, code } => Self {
+                status: StatusCode::NOT_IMPLEMENTED,
+                detail,
+                code,
+            },
             ControlError::RevisionConflict => Self::new(
                 StatusCode::CONFLICT,
                 "run changed during control; retry the request",
@@ -308,6 +316,21 @@ fn context(api: &ControlApi, headers: &HeaderMap, id: &RunId) -> Result<(Scope, 
     Ok((scope, actor))
 }
 
+fn expected_revision(headers: &HeaderMap) -> Result<Option<u64>, ApiError> {
+    let Some(value) = headers.get(header::IF_MATCH) else {
+        return Ok(None);
+    };
+    let text = value
+        .to_str()
+        .map_err(|_| ApiError::invalid("Invalid If-Match header"))?;
+    let revision = text
+        .trim()
+        .trim_matches('"')
+        .parse::<u64>()
+        .map_err(|_| ApiError::invalid("Invalid If-Match header"))?;
+    Ok(Some(revision))
+}
+
 async fn apply(
     api: &ControlApi,
     headers: &HeaderMap,
@@ -315,9 +338,17 @@ async fn apply(
     command: Command,
 ) -> Result<Applied, ApiError> {
     let (scope, actor) = context(api, headers, id)?;
-    execute(api.store.as_ref(), &scope, id, &actor, command)
-        .await
-        .map_err(ApiError::from)
+    let expected_revision = expected_revision(headers)?;
+    execute(
+        api.store.as_ref(),
+        &scope,
+        id,
+        &actor,
+        command,
+        expected_revision,
+    )
+    .await
+    .map_err(ApiError::from)
 }
 
 async fn present(api: &ControlApi, headers: &HeaderMap, run: &Run) -> Result<Value, ApiError> {
@@ -593,7 +624,16 @@ async fn lineage(
             Command::Fork { new_id, target }
         };
         let (scope, actor) = context(&api, &headers, &id)?;
-        match execute(api.store.as_ref(), &scope, &id, &actor, command).await {
+        match execute(
+            api.store.as_ref(),
+            &scope,
+            &id,
+            &actor,
+            command,
+            expected_revision(&headers)?,
+        )
+        .await
+        {
             Ok(applied) => lineage_response(applied, rewind),
             Err(ControlError::ArchiveFailed {
                 mut applied,

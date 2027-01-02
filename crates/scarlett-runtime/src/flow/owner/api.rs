@@ -14,10 +14,13 @@ pub use answer::{answer_execution, answer_execution_in};
 pub use calculation::PreparedCalculation;
 pub use control::{ControlQuestion, ControlSnapshot, control_snapshot, control_snapshot_in};
 pub use diagnostic::SourceDiagnostic;
-pub use hold::{Discarded, HoldChange, HoldReason, discard, hold, holds, release};
+pub use hold::{
+    Discarded, HoldChange, HoldReason, deny_api, discard, discard_api, hold, holds, release,
+};
 pub use restart::{Restarted, Stop, restart};
 pub use start::{
-    begin_yaml, begin_yaml_with_id, start_calculation, start_yaml, start_yaml_with_id,
+    begin_yaml, begin_yaml_in, begin_yaml_with_id, start_calculation, start_yaml,
+    start_yaml_with_id,
 };
 pub use suspend::{
     Listing, Resumed, Suspension, resume, resume_only, suspension_listing, suspensions,

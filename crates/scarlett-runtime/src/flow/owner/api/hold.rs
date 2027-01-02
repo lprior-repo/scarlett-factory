@@ -23,6 +23,9 @@ pub enum Discarded {
 struct Locked {
     running: bool,
     begun: bool,
+    execution: i32,
+    next_seq: i64,
+    parent: Option<Uuid>,
 }
 
 async fn lock(
@@ -42,6 +45,9 @@ async fn lock(
     Ok(row.map(|(status, execution, next_seq, parent)| Locked {
         running: status == "running",
         begun: execution > 0 || next_seq > 0 || parent.is_some(),
+        execution,
+        next_seq,
+        parent,
     }))
 }
 
@@ -86,6 +92,60 @@ async fn change(
     } else {
         HoldChange::Unchanged
     })
+}
+
+pub async fn discard_api(
+    tx: &mut Transaction<'_, Postgres>,
+    project: &str,
+    run: Uuid,
+) -> Result<Discarded, sqlx::Error> {
+    let Some(locked) = lock(tx, project, run).await? else {
+        return Ok(Discarded::Missing);
+    };
+    if !locked.running {
+        return Ok(Discarded::Ended);
+    }
+    if locked.execution != 0 || locked.next_seq != 0 {
+        return Ok(Discarded::Started);
+    }
+    let held = holds::placed(tx, run, HoldReason::Submitted).await?
+        || holds::placed(tx, run, HoldReason::Approval).await?;
+    if locked.parent.is_some() && !held {
+        return Ok(Discarded::Released);
+    }
+    if holds::finish(tx, run, Some(locked.parent), "cancelled", "null").await? {
+        Ok(Discarded::Discarded)
+    } else {
+        Ok(Discarded::Started)
+    }
+}
+
+pub async fn deny_api(
+    tx: &mut Transaction<'_, Postgres>,
+    project: &str,
+    run: Uuid,
+    reason: &str,
+) -> Result<Discarded, sqlx::Error> {
+    let Some(locked) = lock(tx, project, run).await? else {
+        return Ok(Discarded::Missing);
+    };
+    if !locked.running {
+        return Ok(Discarded::Ended);
+    }
+    if !holds::placed(tx, run, HoldReason::Approval).await? {
+        return Ok(Discarded::Released);
+    }
+    let result = serde_json::to_string(&serde_json::json!({
+        "status": "failed",
+        "reason": "approval_denied",
+        "message": reason,
+    }))
+    .map_err(|_| super::invalid("invalid denial result"))?;
+    if holds::finish(tx, run, Some(locked.parent), "failed", &result).await? {
+        Ok(Discarded::Discarded)
+    } else {
+        Ok(Discarded::Started)
+    }
 }
 
 pub async fn discard(

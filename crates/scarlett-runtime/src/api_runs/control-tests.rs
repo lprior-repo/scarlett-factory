@@ -52,6 +52,7 @@ impl FakeStore {
         id: &RunId,
         actor: &Actor,
         command: Command,
+        expected_revision: Option<u64>,
     ) -> Result<Applied, ControlError> {
         let mut runs = self.runs.lock().unwrap();
         let key = (
@@ -60,7 +61,7 @@ impl FakeStore {
             id.to_string(),
         );
         let run = runs.get(&key).cloned().ok_or(ControlError::NotFound)?;
-        let applied = transition(&run, actor, &command)?;
+        let applied = transition(&run, actor, &command, expected_revision)?;
         let rewinding = matches!(command, Command::Rewind { .. });
         let archive_error = if rewinding {
             self.archive_error.lock().unwrap().take()
@@ -115,8 +116,17 @@ impl ControlStore for FakeStore {
         id: &'a RunId,
         actor: &'a Actor,
         command: Command,
+        expected_revision: Option<u64>,
     ) -> Pin<Box<dyn Future<Output = Result<Applied, ControlError>> + Send + 'a>> {
-        Box::pin(async move { self.apply_sync(scope, id, actor, command) })
+        Box::pin(async move { self.apply_sync(scope, id, actor, command, expected_revision) })
+    }
+
+    fn timeline<'a>(
+        &'a self,
+        scope: &'a Scope,
+        id: &'a RunId,
+    ) -> Pin<Box<dyn Future<Output = Result<Timeline, ControlError>> + Send + 'a>> {
+        Box::pin(async move { self.get_sync(scope, id).map(|run| run.timeline) })
     }
 }
 
@@ -219,7 +229,7 @@ fn code(error: &ControlError) -> Option<&'static str> {
 }
 
 async fn apply(store: &FakeStore, run: &RunId, command: Command) -> Result<Applied, ControlError> {
-    execute(store, &scope(), run, &actor(), command).await
+    execute(store, &scope(), run, &actor(), command, None).await
 }
 
 #[test]
@@ -271,7 +281,7 @@ async fn unknown_and_foreign_runs_are_not_found_without_mutation() {
         .unwrap_err();
     assert_eq!(error, ControlError::NotFound);
     let foreign = Scope::new("org", "other").unwrap();
-    let error = execute(&store, &foreign, &id(RUN_A), &actor(), Command::Cancel)
+    let error = execute(&store, &foreign, &id(RUN_A), &actor(), Command::Cancel, None)
         .await
         .unwrap_err();
     assert_eq!(error, ControlError::NotFound);
@@ -509,6 +519,7 @@ async fn start_approve_and_deny_enforce_state_and_actor_rules() {
         &id(RUN_B),
         &worker,
         Command::Start { resume: false },
+        None,
     )
     .await
     .unwrap();
@@ -827,7 +838,7 @@ async fn worker_tokens_cannot_control_an_unrelated_run() {
     store.seed(&scope(), live(RUN_A));
     store.seed(&scope(), live(RUN_B));
     let worker = Actor::Worker { run_id: id(RUN_A) };
-    let error = execute(&store, &scope(), &id(RUN_B), &worker, Command::Cancel)
+    let error = execute(&store, &scope(), &id(RUN_B), &worker, Command::Cancel, None)
         .await
         .unwrap_err();
     assert_eq!(error, ControlError::NotFound);
@@ -845,6 +856,7 @@ async fn worker_tokens_cannot_control_an_unrelated_run() {
         &id(RUN_C),
         &worker,
         Command::Start { resume: false },
+        None,
     )
     .await
     .unwrap();
@@ -888,7 +900,7 @@ async fn worker_tokens_cannot_use_user_only_operations_on_their_own_run() {
     for (status, command) in cases {
         let store = FakeStore::default();
         store.seed(&scope(), run(RUN_A, status.clone()));
-        let error = execute(&store, &scope(), &id(RUN_A), &worker, command.clone())
+        let error = execute(&store, &scope(), &id(RUN_A), &worker, command.clone(), None)
             .await
             .unwrap_err();
         assert_eq!(error, ControlError::UserRequired, "{command:?}");

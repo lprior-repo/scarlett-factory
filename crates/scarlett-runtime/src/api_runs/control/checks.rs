@@ -13,8 +13,18 @@ fn check(value: &str, max_chars: usize, field: &str) -> Result<(), ControlError>
     Err(ControlError::Invalid { detail })
 }
 
+pub fn denial_reason(reason: Option<&str>) -> Result<String, ControlError> {
+    let reason = reason
+        .map(str::trim)
+        .filter(|reason| !reason.is_empty())
+        .unwrap_or("Not approved for execution");
+    check(reason, MAX_TEXT_CHARS, "Deny reason")?;
+    Ok(reason.to_owned())
+}
+
 pub fn validate_command(command: &Command) -> Result<(), ControlError> {
     match command {
+        Command::Deny { reason } => denial_reason(reason.as_deref()).map(|_| ()),
         Command::Steer { text, stage, .. } => {
             check(text, MAX_TEXT_CHARS, "Steer text")?;
             stage

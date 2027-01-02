@@ -147,8 +147,7 @@ fn deny(run: &Run, reason: Option<&str>) -> Result<Applied, ControlError> {
     if !matches!(run.status, Status::PendingApproval) {
         return Err(conflict("Run is not pending approval."));
     }
-    let reason = reason.map(str::trim).filter(|reason| !reason.is_empty());
-    let message = reason.unwrap_or("Not approved for execution").to_owned();
+    let message = super::denial_reason(reason)?;
     let mut next = run.clone();
     next.revision = next.revision.saturating_add(1);
     next.status = Status::Failed {
@@ -419,7 +418,17 @@ fn fork_like(
     })
 }
 
-pub fn transition(run: &Run, actor: &Actor, command: &Command) -> Result<Applied, ControlError> {
+pub fn transition(
+    run: &Run,
+    actor: &Actor,
+    command: &Command,
+    expected_revision: Option<u64>,
+) -> Result<Applied, ControlError> {
+    if let Some(expected) = expected_revision {
+        if run.revision != expected {
+            return Err(ControlError::RevisionConflict);
+        }
+    }
     if command.user_only() {
         require_user(actor)?;
     }

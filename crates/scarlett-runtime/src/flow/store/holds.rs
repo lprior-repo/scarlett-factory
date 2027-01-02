@@ -212,15 +212,43 @@ pub(crate) async fn discard(
     tx: &mut Transaction<'_, Postgres>,
     run: Uuid,
 ) -> Result<bool, sqlx::Error> {
-    let changed = sqlx::query(
-        "UPDATE flow.run SET status = 'cancelled', result = $2, finished_at = clock_timestamp()
-         WHERE run_id = $1 AND status = 'running' AND execution = 0 AND next_seq = 0
-           AND parent_run IS NULL",
-    )
-    .bind(run)
-    .bind(pack("null")?)
-    .execute(&mut **tx)
-    .await?
+    finish(tx, run, None, "cancelled", "null").await
+}
+
+pub(crate) async fn finish(
+    tx: &mut Transaction<'_, Postgres>,
+    run: Uuid,
+    parent: Option<Option<Uuid>>,
+    status: &str,
+    result: &str,
+) -> Result<bool, sqlx::Error> {
+    let changed = match parent {
+        None => {
+            sqlx::query(
+                "UPDATE flow.run SET status = $2, result = $3, finished_at = clock_timestamp()
+                 WHERE run_id = $1 AND status = 'running' AND execution = 0 AND next_seq = 0
+                   AND parent_run IS NULL",
+            )
+            .bind(run)
+            .bind(status)
+            .bind(pack(result)?)
+            .execute(&mut **tx)
+            .await?
+        }
+        Some(parent) => {
+            sqlx::query(
+                "UPDATE flow.run SET status = $2, result = $3, finished_at = clock_timestamp()
+                 WHERE run_id = $1 AND status = 'running' AND execution = 0 AND next_seq = 0
+                   AND parent_run IS NOT DISTINCT FROM $4",
+            )
+            .bind(run)
+            .bind(status)
+            .bind(pack(result)?)
+            .bind(parent)
+            .execute(&mut **tx)
+            .await?
+        }
+    }
     .rows_affected()
         == 1;
     if changed {

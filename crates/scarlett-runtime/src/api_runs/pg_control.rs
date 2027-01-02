@@ -2,7 +2,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::str::FromStr;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
@@ -10,7 +10,7 @@ use super::control::{
     Actor, Answer, Applied, Command, ControlChannel, ControlError, ControlKind, ControlStore,
     Question, QuestionId, QuestionType, ResultKind, Run, RunId, Scope, Status, Timeline,
 };
-use super::{ApiRunError, Identity, Start, ulid_to_uuid, uuid_to_ulid};
+use super::{ApiRunError, ulid_to_uuid, uuid_to_ulid};
 use crate::flow::owner::{self, Discarded, HoldChange, HoldReason};
 use crate::flow::store::types::StepKey;
 
@@ -47,7 +47,7 @@ fn conflict(detail: impl Into<String>) -> ControlError {
 }
 
 fn unsupported(operation: &str) -> ControlError {
-    ControlError::Conflict {
+    ControlError::Unsupported {
         detail: format!("{operation} is not supported by the flow engine."),
         code: Some("engine_operation_unsupported"),
     }
@@ -97,11 +97,23 @@ fn project(
     snapshot: owner::ControlSnapshot,
     id: &RunId,
 ) -> Result<Run, ControlError> {
-    let mut status = match snapshot.status.as_str() {
+    let status = match snapshot.status.as_str() {
         "success" => Status::Succeeded,
-        "failed" => Status::Failed {
-            reason: Some("workflow_error".to_owned()),
-        },
+        "failed" => {
+            let denial = snapshot.result.as_deref().and_then(|bytes| {
+                let result = crate::flow::store::codec::unpack(bytes).ok()?;
+                let value: Value = serde_json::from_str(&result).ok()?;
+                (value.get("reason")?.as_str()? == "approval_denied").then(|| value)
+            });
+            Status::Failed {
+                reason: Some(
+                    denial
+                        .as_ref()
+                        .map(|_| "approval_denied".to_owned())
+                        .unwrap_or_else(|| "workflow_error".to_owned()),
+                ),
+            }
+        }
         "cancelled" => Status::Failed {
             reason: Some("cancelled".to_owned()),
         },
@@ -144,6 +156,13 @@ fn project(
         other => return Err(store_error(format!("unknown flow status {other}"))),
     };
     let failure_reason = match &status {
+        Status::Failed { reason } if reason.as_deref() == Some("approval_denied") => snapshot
+            .result
+            .as_deref()
+            .and_then(|bytes| crate::flow::store::codec::unpack(bytes).ok())
+            .and_then(|result| serde_json::from_str::<Value>(&result).ok())
+            .and_then(|value| value.get("message")?.as_str().map(str::to_owned))
+            .or_else(|| reason.clone()),
         Status::Failed { reason } => reason.clone(),
         _ => None,
     };
@@ -182,12 +201,11 @@ fn project(
 }
 
 async fn get_in(
-    pool: &PgPool,
     tx: &mut Transaction<'_, Postgres>,
     scope: &Scope,
     id: &RunId,
 ) -> Result<Run, ControlError> {
-    let metadata = super::store::get_control(pool, scope, decode_id(id)?)
+    let metadata = super::store::get_control_in(&mut **tx, scope, decode_id(id)?)
         .await
         .map_err(api_error)?;
     let snapshot = owner::control_snapshot_in(tx, scope.project(), decode_id(id)?)
@@ -238,7 +256,8 @@ fn authorize(run: &Run, actor: &Actor, command: &Command) -> Result<(), ControlE
 
 fn hold_result(change: HoldChange) -> Result<(), ControlError> {
     match change {
-        HoldChange::Changed | HoldChange::Unchanged => Ok(()),
+        HoldChange::Changed => Ok(()),
+        HoldChange::Unchanged => Err(ControlError::RevisionConflict),
         HoldChange::Missing => Err(ControlError::NotFound),
         HoldChange::Ended => Err(conflict("Run is already terminal.")),
     }
@@ -249,32 +268,46 @@ async fn cancel(
     scope: &Scope,
     id: &RunId,
 ) -> Result<Applied, ControlError> {
-    let run = get_in(&self.pool, tx, scope, id).await?;
+    let run = get_in(tx, scope, id).await?;
     unarchived(&run)?;
     if run.status.is_terminal() {
         return Err(conflict("Run is already terminal and cannot be cancelled."));
     }
     let run_id = decode_id(id)?;
-    if run.status == Status::Submitted || run.status == Status::PendingApproval {
-        match owner::discard(tx, scope.project(), run_id, None)
+    if matches!(
+        run.status,
+        Status::Submitted | Status::PendingApproval | Status::Runnable
+    ) && run.revision == 0
+    {
+        match owner::discard_api(tx, scope.project(), run_id)
             .await
             .map_err(store_error)?
         {
-            Discarded::Discarded | Discarded::Ended => {}
+            Discarded::Discarded => {}
+            Discarded::Ended => {
+                return Err(conflict("Run is already terminal and cannot be cancelled."));
+            }
             Discarded::Released | Discarded::Started => {
                 return Err(ControlError::RevisionConflict);
             }
             Discarded::Missing => return Err(ControlError::NotFound),
         }
-        return Ok(completed(get_in(&self.pool, tx, scope, id).await?));
+        return Ok(completed(get_in(tx, scope, id).await?));
     }
-    let accepted = owner::cancel_execution_in(tx, scope.project(), run_id, run.revision as i32)
+    let execution = owner::control_snapshot_in(tx, scope.project(), run_id)
+        .await
+        .map_err(store_error)?
+        .ok_or(ControlError::NotFound)?
+        .execution;
+    let execution = i32::try_from(execution)
+        .map_err(|_| conflict("run execution cannot be represented by the control fence"))?;
+    let accepted = owner::cancel_execution_in(tx, scope.project(), run_id, execution)
         .await
         .map_err(store_error)?;
     if !accepted {
         return Err(ControlError::RevisionConflict);
     }
-    let mut applied = completed(get_in(&self.pool, tx, scope, id).await?);
+    let mut applied = completed(get_in(tx, scope, id).await?);
     applied.run.pending_control = Some(ControlKind::Cancel);
     applied.result = ResultKind::Accepted;
     Ok(applied)
@@ -288,10 +321,10 @@ async fn start(
     resume: bool,
 ) -> Result<Applied, ControlError> {
     if resume {
-        let _ = get_in(&self.pool, tx, scope, id).await?;
+        let _ = get_in(tx, scope, id).await?;
         return Err(unsupported("Checkpoint resume"));
     }
-    let run = get_in(&self.pool, tx, scope, id).await?;
+    let run = get_in(tx, scope, id).await?;
     unarchived(&run)?;
     if run.status != Status::Submitted {
         return Err(conflict(format!(
@@ -311,17 +344,17 @@ async fn start(
             .await
             .map_err(store_error)?,
     )?;
-    Ok(completed(get_in(&self.pool, tx, scope, id).await?))
+    Ok(completed(get_in(tx, scope, id).await?))
 }
 
-async fn answer(
+async fn answer_question(
     tx: &mut Transaction<'_, Postgres>,
     scope: &Scope,
     id: &RunId,
     question_id: &QuestionId,
     answer: &Answer,
 ) -> Result<Applied, ControlError> {
-    let run = get_in(&self.pool, tx, scope, id).await?;
+    let run = get_in(tx, scope, id).await?;
     unarchived(&run)?;
     let question = run
         .questions
@@ -354,14 +387,14 @@ async fn answer(
         return Err(ControlError::RevisionConflict);
     }
     Ok(Applied {
-        run: get_in(&self.pool, tx, scope, id).await?,
+        run: get_in(tx, scope, id).await?,
         inserted: None,
         result: ResultKind::Answered,
     })
 }
 
 async fn retry(
-    pool: &PgPool,
+    tx: &mut Transaction<'_, Postgres>,
     scope: &Scope,
     id: &RunId,
     new_id: &RunId,
@@ -371,65 +404,20 @@ async fn retry(
             detail: "new run id must differ from source run id".to_owned(),
         });
     }
-    let source = super::store::get_control(pool, scope, decode_id(id)?)
+    let source_id = decode_id(id)?;
+    let inserted_id = decode_id(new_id)?;
+    super::store::retry_in(tx, scope, source_id, inserted_id)
         .await
-        .map_err(api_error)?;
-    let run = get_in(
-        &pool,
-        &mut pool.begin().await.map_err(store_error)?,
-        scope,
-        id,
-    )
-    .await?;
-    unarchived(&run)?;
-    if !run.status.is_terminal() {
-        return Err(conflict(format!(
-            "run {} must be terminal to retry; current status is {}",
-            run.id, run.status
-        )));
-    }
-    if source.superseded_by.is_some() {
-        return Err(conflict("Run has already been retried."));
-    }
-    let metadata = super::store::get_control(pool, scope, decode_id(id)?)
-        .await
-        .map_err(api_error)?;
-    let source = super::store::source(pool, scope, decode_id(id)?)
-        .await
-        .map_err(api_error)?;
-    let mut start = Start {
-        identity: Identity::Ulid(uuid_to_ulid(decode_id(new_id)?)),
-        source: source.source,
-        context: source.context,
-        title: metadata.run.title.clone(),
-        parent: metadata
-            .run
-            .parent
-            .map(|parent| super::Parent::Ulid(uuid_to_ulid(parent))),
-        labels: metadata.run.labels.clone(),
-        settings: metadata.run.settings.clone(),
-        alias: metadata.run.alias.clone(),
-    };
-    let _inserted = super::store::start_retry(pool, scope, start, decode_id(id)?)
-        .await
-        .map_err(api_error)?;
-    let inserted_run = get_in(
-        &pool,
-        &mut pool.begin().await.map_err(store_error)?,
-        scope,
-        new_id,
-    )
-    .await?;
-    let source_run = get_in(
-        &pool,
-        &mut pool.begin().await.map_err(store_error)?,
-        scope,
-        id,
-    )
-    .await?;
+        .map_err(|error| match error {
+            ApiRunError::Active => conflict(format!("run {} must be terminal to retry", id)),
+            ApiRunError::Conflict => {
+                conflict("Run has already been retried or the new id conflicts.")
+            }
+            other => api_error(other),
+        })?;
     Ok(Applied {
-        run: source_run,
-        inserted: Some(inserted_run),
+        run: get_in(tx, scope, id).await?,
+        inserted: Some(get_in(tx, scope, new_id).await?),
         result: ResultKind::Completed,
     })
 }
@@ -441,14 +429,10 @@ impl ControlStore for PgControlStore {
         id: &'a RunId,
     ) -> Pin<Box<dyn Future<Output = Result<Run, ControlError>> + Send + 'a>> {
         Box::pin(async move {
-            let metadata = super::store::get_control(&self.pool, scope, decode_id(id)?)
-                .await
-                .map_err(api_error)?;
-            let snapshot = owner::control_snapshot(&self.pool, scope.project(), decode_id(id)?)
-                .await
-                .map_err(store_error)?
-                .ok_or(ControlError::NotFound)?;
-            project(metadata, snapshot, id)
+            let mut tx = self.pool.begin().await.map_err(store_error)?;
+            let run = get_in(&mut tx, scope, id).await?;
+            tx.commit().await.map_err(store_error)?;
+            Ok(run)
         })
     }
 
@@ -458,25 +442,24 @@ impl ControlStore for PgControlStore {
         id: &'a RunId,
         actor: &'a Actor,
         command: Command,
+        expected_revision: Option<u64>,
     ) -> Pin<Box<dyn Future<Output = Result<Applied, ControlError>> + Send + 'a>> {
         Box::pin(async move {
-            if matches!(command, Command::Retry { .. }) {
-                let run = self.get(scope, id).await?;
-                authorize(&run, actor, &command)?;
-                let Command::Retry { new_id } = command else {
-                    unreachable!()
-                };
-                return retry(&self.pool, scope, id, &new_id).await;
-            }
             let mut tx = self.pool.begin().await.map_err(store_error)?;
             let result = async {
-                let run = get_in(&self.pool, &mut tx, scope, id).await?;
+                let run = get_in(&mut tx, scope, id).await?;
+                if let Some(expected) = expected_revision {
+                    if run.revision != expected {
+                        return Err(ControlError::RevisionConflict);
+                    }
+                }
                 authorize(&run, actor, &command)?;
                 match command {
                     Command::Cancel => cancel(&mut tx, scope, id).await,
+                    Command::Retry { new_id } => retry(&mut tx, scope, id, &new_id).await,
                     Command::Start { resume } => start(&mut tx, scope, id, actor, resume).await,
                     Command::Approve => {
-                        let run = get_in(&self.pool, &mut tx, scope, id).await?;
+                        let run = get_in(&mut tx, scope, id).await?;
                         if run.status != Status::PendingApproval {
                             return Err(conflict("Run is not pending approval."));
                         }
@@ -490,28 +473,40 @@ impl ControlStore for PgControlStore {
                             .await
                             .map_err(store_error)?,
                         )?;
-                        Ok(completed(get_in(&self.pool, &mut tx, scope, id).await?))
+                        Ok(completed(get_in(&mut tx, scope, id).await?))
                     }
-                    Command::Deny { .. } => {
-                        let run = get_in(&self.pool, &mut tx, scope, id).await?;
+                    Command::Deny { reason } => {
+                        let run = get_in(&mut tx, scope, id).await?;
+                        unarchived(&run)?;
                         if run.status != Status::PendingApproval {
                             return Err(conflict("Run is not pending approval."));
                         }
-                        let accepted = owner::cancel_execution_in(
-                            &mut tx,
-                            scope.project(),
-                            decode_id(id)?,
-                            run.revision as i32,
-                        )
-                        .await
-                        .map_err(store_error)?;
-                        if !accepted {
-                            return Err(ControlError::RevisionConflict);
+                        let reason = super::control::denial_reason(reason.as_deref())?;
+                        match owner::deny_api(&mut tx, scope.project(), decode_id(id)?, &reason)
+                            .await
+                            .map_err(store_error)?
+                        {
+                            Discarded::Discarded => {}
+                            Discarded::Missing => return Err(ControlError::NotFound),
+                            Discarded::Ended => {
+                                return Err(conflict("Run is already terminal."));
+                            }
+                            Discarded::Released | Discarded::Started => {
+                                return Err(ControlError::RevisionConflict);
+                            }
                         }
-                        Ok(completed(get_in(&self.pool, &mut tx, scope, id).await?))
+                        let applied = completed(get_in(&mut tx, scope, id).await?);
+                        if applied.run.status
+                            != (Status::Failed {
+                                reason: Some("approval_denied".to_owned()),
+                            })
+                        {
+                            return Err(store_error("approval denial was not durably applied"));
+                        }
+                        Ok(applied)
                     }
                     Command::Pause => {
-                        let run = get_in(&self.pool, &mut tx, scope, id).await?;
+                        let run = get_in(&mut tx, scope, id).await?;
                         if !matches!(run.status, Status::Running | Status::Blocked) {
                             return Err(conflict("Run is not pausable."));
                         }
@@ -525,10 +520,10 @@ impl ControlStore for PgControlStore {
                             .await
                             .map_err(store_error)?,
                         )?;
-                        Ok(completed(get_in(&self.pool, &mut tx, scope, id).await?))
+                        Ok(completed(get_in(&mut tx, scope, id).await?))
                     }
                     Command::Unpause => {
-                        let run = get_in(&self.pool, &mut tx, scope, id).await?;
+                        let run = get_in(&mut tx, scope, id).await?;
                         if !matches!(run.status, Status::Paused { .. }) {
                             return Err(conflict("Run is not paused."));
                         }
@@ -542,14 +537,14 @@ impl ControlStore for PgControlStore {
                             .await
                             .map_err(store_error)?,
                         )?;
-                        Ok(completed(get_in(&self.pool, &mut tx, scope, id).await?))
+                        Ok(completed(get_in(&mut tx, scope, id).await?))
                     }
                     Command::Steer { .. } => Err(unsupported("Steering")),
                     Command::Interrupt { .. } => Err(unsupported("Interrupting")),
                     Command::Answer { question, answer } => {
-                        answer(&mut tx, scope, id, &question, &answer).await
+                        answer_question(&mut tx, scope, id, &question, &answer).await
                     }
-                    Command::Retry { .. } | Command::Fork { .. } | Command::Rewind { .. } => {
+                    Command::Fork { .. } | Command::Rewind { .. } => {
                         Err(unsupported("Checkpoint lineage"))
                     }
                 }

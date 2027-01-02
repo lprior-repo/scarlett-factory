@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 mod checks;
 mod decide;
 
-pub use checks::{validate_answer, validate_command};
+pub use checks::{denial_reason, validate_answer, validate_command};
 pub use decide::transition;
 
 pub const MAX_TEXT_CHARS: usize = 8192;
@@ -119,35 +119,7 @@ impl FromStr for QuestionId {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Scope {
-    org: String,
-    project: String,
-}
-
-impl Scope {
-    pub fn new(org: impl Into<String>, project: impl Into<String>) -> Result<Self, ControlError> {
-        let org = org.into();
-        let project = project.into();
-        for (value, name) in [(&org, "org"), (&project, "project")] {
-            if value.is_empty() || value.len() > MAX_ID_BYTES || value.chars().any(char::is_control)
-            {
-                return Err(ControlError::Invalid {
-                    detail: format!("invalid {name}"),
-                });
-            }
-        }
-        Ok(Self { org, project })
-    }
-
-    pub fn org(&self) -> &str {
-        &self.org
-    }
-
-    pub fn project(&self) -> &str {
-        &self.project
-    }
-}
+pub use super::Scope;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Actor {
@@ -515,6 +487,10 @@ pub enum ControlError {
         detail: String,
         code: Option<&'static str>,
     },
+    Unsupported {
+        detail: String,
+        code: Option<&'static str>,
+    },
     RevisionConflict,
     ArchiveFailed {
         applied: Applied,
@@ -530,9 +506,9 @@ impl fmt::Display for ControlError {
             Self::NotFound => formatter.write_str("Run not found."),
             Self::InvalidRunId => formatter.write_str("invalid run id"),
             Self::Invalid { detail } => formatter.write_str(detail),
-            Self::Conflict { detail, .. } | Self::Unavailable { detail, .. } => {
-                formatter.write_str(detail)
-            }
+            Self::Conflict { detail, .. }
+            | Self::Unavailable { detail, .. }
+            | Self::Unsupported { detail, .. } => formatter.write_str(detail),
             Self::RevisionConflict => {
                 formatter.write_str("run changed during control; retry the request")
             }
@@ -543,6 +519,24 @@ impl fmt::Display for ControlError {
 }
 
 impl std::error::Error for ControlError {}
+
+impl From<super::ApiRunError> for ControlError {
+    fn from(error: super::ApiRunError) -> Self {
+        match error {
+            super::ApiRunError::Invalid(name) => ControlError::Invalid {
+                detail: format!("invalid {name}"),
+            },
+            super::ApiRunError::TooLarge(name) => ControlError::Invalid {
+                detail: format!("{name} too large"),
+            },
+            super::ApiRunError::NotFound => ControlError::NotFound,
+            super::ApiRunError::Conflict | super::ApiRunError::Active => {
+                ControlError::RevisionConflict
+            }
+            other => ControlError::Store(other.to_string()),
+        }
+    }
+}
 
 pub trait ControlStore: Send + Sync + 'static {
     fn get<'a>(
@@ -557,6 +551,7 @@ pub trait ControlStore: Send + Sync + 'static {
         id: &'a RunId,
         actor: &'a Actor,
         command: Command,
+        expected_revision: Option<u64>,
     ) -> Pin<Box<dyn Future<Output = Result<Applied, ControlError>> + Send + 'a>>;
 
     fn timeline<'a>(
@@ -572,12 +567,15 @@ pub async fn execute(
     id: &RunId,
     actor: &Actor,
     command: Command,
+    expected_revision: Option<u64>,
 ) -> Result<Applied, ControlError> {
     if command.user_only() {
         require_user(actor)?;
     }
     validate_command(&command)?;
-    store.apply(scope, id, actor, command).await
+    store
+        .apply(scope, id, actor, command, expected_revision)
+        .await
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -64,6 +64,14 @@ pub enum Begun {
     Fresh(Box<Fresh>),
 }
 
+pub enum BegunIn {
+    Replayed(Uuid),
+    Fresh {
+        run_id: Uuid,
+        created_at: chrono::DateTime<chrono::Utc>,
+    },
+}
+
 pub struct Fresh {
     pub tx: Transaction<'static, Postgres>,
     pub run_id: Uuid,
@@ -86,7 +94,11 @@ pub async fn start_compiled(
     input: &str,
     parent: Option<Uuid>,
 ) -> Result<Uuid, sqlx::Error> {
-    match begin_compiled(pool, project, key, source, compiled, version, input, parent, None).await? {
+    match begin_compiled(
+        pool, project, key, source, compiled, version, input, parent, None,
+    )
+    .await?
+    {
         Begun::Replayed(run_id) => Ok(run_id),
         Begun::Fresh(fresh) => {
             let Fresh { tx, run_id, .. } = *fresh;
@@ -132,7 +144,10 @@ pub async fn begin_compiled_with_id(
     parent: Option<Uuid>,
     requested: Option<Requested>,
 ) -> Result<Begun, StartError> {
-    begin_compiled(pool, project, key, source, compiled, version, input, parent, requested).await
+    begin_compiled(
+        pool, project, key, source, compiled, version, input, parent, requested,
+    )
+    .await
 }
 
 pub async fn begin_compiled(
@@ -146,6 +161,35 @@ pub async fn begin_compiled(
     parent: Option<Uuid>,
     requested: Option<Requested>,
 ) -> Result<Begun, StartError> {
+    let mut tx = pool.begin().await?;
+    match begin_compiled_in(
+        &mut tx, project, key, source, compiled, version, input, parent, requested,
+    )
+    .await?
+    {
+        BegunIn::Replayed(run_id) => {
+            tx.rollback().await?;
+            Ok(Begun::Replayed(run_id))
+        }
+        BegunIn::Fresh { run_id, created_at } => Ok(Begun::Fresh(Box::new(Fresh {
+            tx,
+            run_id,
+            created_at,
+        }))),
+    }
+}
+
+pub async fn begin_compiled_in(
+    tx: &mut Transaction<'_, Postgres>,
+    project: &str,
+    key: &str,
+    source: &str,
+    compiled: &[u8],
+    version: i32,
+    input: &str,
+    parent: Option<Uuid>,
+    requested: Option<Requested>,
+) -> Result<BegunIn, StartError> {
     if !start_args_valid(project, key, source, compiled, version) {
         return Err(StartError::InvalidArguments);
     }
@@ -164,29 +208,27 @@ pub async fn begin_compiled(
         parent,
         input: &input_bytes,
     };
-    let mut tx = pool.begin().await?;
     let slot = shard::for_project(project);
-    let shard_id = shard::for_version(&mut tx, slot, version).await?;
+    let shard_id = shard::for_version(tx, slot, version).await?;
     let accepting: bool = sqlx::query_scalar(
         "SELECT accepting FROM flow.shard
          WHERE shard = $1 AND engine_version = $2 FOR NO KEY UPDATE",
     )
     .bind(shard_id)
     .bind(version)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?;
-    if let Some(row) = fetch_existing(&mut tx, project, key).await? {
+    if let Some(row) = fetch_existing(tx, project, key).await? {
         let run_id = check_pins(&row, &pins)?;
-        tx.rollback().await?;
-        return Ok(Begun::Replayed(run_id));
+        return Ok(BegunIn::Replayed(run_id));
     }
     if !accepting {
         return Err(StartError::Retired);
     }
     if let Some(parent_id) = parent {
-        assert_parent_child(&mut tx, parent_id, project).await?;
+        assert_parent_child(tx, parent_id, project).await?;
     }
-    if !pin_graph(&mut tx, &digest, source, compiled).await? {
+    if !pin_graph(tx, &digest, source, compiled).await? {
         return Err(StartError::GraphUnavailable);
     }
     let placement = Placement {
@@ -195,21 +237,16 @@ pub async fn begin_compiled(
         key,
         requested,
     };
-    let Some((run_id, created_at)) = insert_run(&mut tx, &placement, &pins).await? else {
-        let row = fetch_existing(&mut tx, project, key)
+    let Some((run_id, created_at)) = insert_run(tx, &placement, &pins).await? else {
+        let row = fetch_existing(tx, project, key)
             .await?
             .ok_or(StartError::RowVanished)?;
         let run_id = check_pins(&row, &pins)?;
-        tx.rollback().await?;
-        return Ok(Begun::Replayed(run_id));
+        return Ok(BegunIn::Replayed(run_id));
     };
-    insert_inbox(&mut tx, shard_id, run_id, input_bytes).await?;
-    notify_shard(&mut tx, shard_id).await?;
-    Ok(Begun::Fresh(Box::new(Fresh {
-        tx,
-        run_id,
-        created_at,
-    })))
+    insert_inbox(tx, shard_id, run_id, input_bytes).await?;
+    notify_shard(tx, shard_id).await?;
+    Ok(BegunIn::Fresh { run_id, created_at })
 }
 
 struct Pins<'a> {

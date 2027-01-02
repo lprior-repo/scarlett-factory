@@ -1,4 +1,5 @@
-use super::{ENGINE_VERSION, PgPool, Postgres, Transaction, Uuid, store};
+use super::{ENGINE_VERSION, PgPool, Postgres, Transaction, Uuid};
+use sqlx::Row;
 use crate::flow::steps::Job;
 use crate::flow::store::codec;
 use crate::flow::store::types::StepKey;
@@ -15,8 +16,9 @@ pub struct ControlQuestion {
 #[derive(Clone, Debug)]
 pub struct ControlSnapshot {
     pub status: String,
-    pub execution: i32,
+    pub execution: i64,
     pub next_seq: i64,
+    pub result: Option<Vec<u8>>,
     pub holds: Vec<HoldReason>,
     pub questions: Vec<ControlQuestion>,
 }
@@ -37,8 +39,8 @@ pub async fn control_snapshot_in(
     project: &str,
     run: Uuid,
 ) -> Result<Option<ControlSnapshot>, sqlx::Error> {
-    let row = sqlx::query_as::<_, (String, i32, i64)>(
-        "SELECT status, execution, next_seq FROM flow.run
+    let row = sqlx::query_as::<_, (String, i64, i64, Option<Vec<u8>>)>(
+        "SELECT status, execution::bigint, next_seq, result FROM flow.run
          WHERE project_id = $1 AND run_id = $2 AND engine_version = $3 FOR NO KEY UPDATE",
     )
     .bind(project)
@@ -46,7 +48,7 @@ pub async fn control_snapshot_in(
     .bind(ENGINE_VERSION)
     .fetch_optional(&mut **tx)
     .await?;
-    let Some((status, execution, next_seq)) = row else {
+    let Some((status, execution, next_seq, result)) = row else {
         return Ok(None);
     };
     let holds = sqlx::query_scalar::<_, String>(
@@ -65,6 +67,7 @@ pub async fn control_snapshot_in(
         status,
         execution,
         next_seq,
+        result,
         holds,
         questions,
     }))
@@ -74,8 +77,10 @@ async fn pending_questions(
     tx: &mut Transaction<'_, Postgres>,
     project: &str,
     run: Uuid,
-    execution: i32,
+    execution: i64,
 ) -> Result<Vec<ControlQuestion>, sqlx::Error> {
+    let execution =
+        i32::try_from(execution).map_err(|_| super::invalid("invalid execution width"))?;
     let rows = sqlx::query(
         "SELECT s.firing, s.attempt, s.body FROM flow.step s
          JOIN flow.run r ON r.run_id = s.run_id AND r.execution = s.execution AND r.shard = s.shard

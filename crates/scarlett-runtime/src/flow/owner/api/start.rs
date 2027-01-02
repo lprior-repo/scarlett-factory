@@ -1,8 +1,9 @@
 use std::rc::Rc;
 
 use super::{
-    ENGINE_VERSION, Event, PgPool, PreparedCalculation, Uuid, Value, checked_definition,
-    definition, encode, invalid, limits, max_executions_u32, results, store, valid_name,
+    ENGINE_VERSION, Event, PgPool, Postgres, PreparedCalculation, Transaction, Uuid, Value,
+    checked_definition, definition, encode, invalid, limits, max_executions_u32, results, store,
+    valid_name,
 };
 use scarlett_flow::CheckedGraph;
 
@@ -90,14 +91,15 @@ fn prepare_yaml(
         return Err(StartError::InvalidArguments);
     }
     if !results::safe(&context) {
-        return Err(StartError::Context(std::borrow::Cow::Borrowed("invalid flow start")));
+        return Err(StartError::Context(std::borrow::Cow::Borrowed(
+            "invalid flow start",
+        )));
     }
     let checked = checked_definition(source)
         .map_err(|error| StartError::Source(error.definition_message()))?;
     let context = scarlett_flow::yaml::inputs::resolve(checked.graph(), context)
         .map_err(|message| StartError::Context(message.into()))?;
-    let max_executions = max_executions_u32()
-        .map_err(|_| StartError::ContextTooLarge)?;
+    let max_executions = max_executions_u32().map_err(|_| StartError::ContextTooLarge)?;
     assert!(max_executions > 0);
     let input = encode(&Event::Started {
         context: Rc::new(context),
@@ -130,6 +132,29 @@ pub async fn begin_yaml(
     let (graph, input) = prepare_yaml(project, key, source, context)?;
     store::runs::begin_compiled(
         pool,
+        project,
+        key,
+        source,
+        &graph,
+        ENGINE_VERSION,
+        &input,
+        None,
+        requested,
+    )
+    .await
+}
+
+pub async fn begin_yaml_in(
+    tx: &mut Transaction<'_, Postgres>,
+    project: &str,
+    key: &str,
+    source: &str,
+    context: Value,
+    requested: Option<store::runs::Requested>,
+) -> Result<store::runs::BegunIn, store::runs::StartError> {
+    let (graph, input) = prepare_yaml(project, key, source, context)?;
+    store::runs::begin_compiled_in(
+        tx,
         project,
         key,
         source,
@@ -175,7 +200,10 @@ fn prepare_start(source: &str, context: Value) -> Result<(Vec<u8>, String), sqlx
     encode_start(checked, context)
 }
 
-pub(super) fn encode_start(checked: CheckedGraph, context: Value) -> Result<(Vec<u8>, String), sqlx::Error> {
+pub(super) fn encode_start(
+    checked: CheckedGraph,
+    context: Value,
+) -> Result<(Vec<u8>, String), sqlx::Error> {
     let max_executions = max_executions_u32()?;
     assert!(max_executions > 0);
     let input = encode(&Event::Started {
