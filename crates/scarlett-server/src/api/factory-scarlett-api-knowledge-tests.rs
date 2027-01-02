@@ -1,6 +1,6 @@
+use super::Original;
 use super::factory_scarlett_api_agent_controller::test_support::storage_at;
 use super::factory_scarlett_api_knowledge::handle;
-use super::Original;
 use axum::{Extension, Router, body::Body, http::Request as AxumRequest};
 use http_body_util::BodyExt;
 use replay_db_rs::{ReplayDb, ToolPaths};
@@ -21,13 +21,16 @@ async fn fixture() -> TestResult<Fixture> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let pool = PgPool::connect(&db.url()).await?;
     sqlx::raw_sql("CREATE TABLE factory_projects (id uuid PRIMARY KEY, org_id text NOT NULL)")
-        .execute(&pool).await?;
+        .execute(&pool)
+        .await?;
     sqlx::raw_sql(include_str!("../../../../migrations/0210-knowledge.sql"))
         .execute(&pool)
         .await?;
     let project = uuid::Uuid::new_v4().to_string();
     sqlx::query("INSERT INTO factory_projects (id,org_id) VALUES ($1,'local')")
-        .bind(uuid::Uuid::parse_str(&project)?).execute(&pool).await?;
+        .bind(uuid::Uuid::parse_str(&project)?)
+        .execute(&pool)
+        .await?;
     sqlx::query("INSERT INTO scarlett_knowledge_instances (org_id,project_id,knowledge_key,id) VALUES ('local',$1,'main','kb')")
         .bind(&project)
         .execute(&pool)
@@ -37,10 +40,21 @@ async fn fixture() -> TestResult<Fixture> {
         .route("/api/knowledge/{*path}", axum::routing::any(handle))
         .layer(Extension(storage_at(&db.url())))
         .with_state(Original::Disabled);
-    Ok(Fixture { _db: db, pool, router, project })
+    Ok(Fixture {
+        _db: db,
+        pool,
+        router,
+        project,
+    })
 }
 
-async fn page(fixture: &Fixture, id: &str, parent: Option<&str>, scope: &str, name: &str) -> TestResult {
+async fn page(
+    fixture: &Fixture,
+    id: &str,
+    parent: Option<&str>,
+    scope: &str,
+    name: &str,
+) -> TestResult {
     sqlx::query("INSERT INTO scarlett_knowledge_pages (org_id,project_id,instance_key,id,scope_id,parent_id,is_scope,name,position) VALUES ('local',$1,'main',$2,$3,$4,FALSE,$5,'10')")
         .bind(&fixture.project)
         .bind(id)
@@ -78,7 +92,12 @@ async fn request(fixture: &Fixture, uri: &str) -> TestResult<(u16, Value)> {
 }
 
 fn names(body: &Value) -> Vec<&str> {
-    body["pages"].as_array().into_iter().flatten().filter_map(|page| page["name"].as_str()).collect()
+    body["pages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|page| page["name"].as_str())
+        .collect()
 }
 
 #[tokio::test]
@@ -87,13 +106,19 @@ async fn knowledge_instances_are_tenant_scoped() -> TestResult {
     let (status, body) = request(&fixture, "/api/knowledge").await?;
     assert_eq!(status, 200);
     assert_eq!(body, json!({"instances":[{"key":"main","id":"kb"}]}));
-    let other = AxumRequest::builder().uri("/api/knowledge/main/tree")
-        .header("Host", "localhost").header("Origin", "http://localhost").header("X-Scarlett-Project", "other")
+    let other = AxumRequest::builder()
+        .uri("/api/knowledge/main/tree")
+        .header("Host", "localhost")
+        .header("Origin", "http://localhost")
+        .header("X-Scarlett-Project", "other")
         .body(Body::empty())?;
     let response = fixture.router.clone().oneshot(other).await?;
     assert_eq!(response.status().as_u16(), 404);
-    let missing = AxumRequest::builder().uri("/api/knowledge")
-        .header("Host", "localhost").header("Origin", "http://localhost").body(Body::empty())?;
+    let missing = AxumRequest::builder()
+        .uri("/api/knowledge")
+        .header("Host", "localhost")
+        .header("Origin", "http://localhost")
+        .body(Body::empty())?;
     let response = fixture.router.clone().oneshot(missing).await?;
     assert_eq!(response.status().as_u16(), 400);
     Ok(())
@@ -130,7 +155,11 @@ async fn knowledge_links_and_graph_follow_readable_pages() -> TestResult {
         .bind(&fixture.project).execute(&fixture.pool).await?;
     sqlx::query("INSERT INTO scarlett_knowledge_links (org_id,project_id,instance_key,source_page_id,kind,to_page_id,count) VALUES ('local',$1,'main','refunds','body','roadmap',2)")
         .bind(&fixture.project).execute(&fixture.pool).await?;
-    let (status, body) = request(&fixture, "/api/knowledge/main/pages/refunds/links?direction=out").await?;
+    let (status, body) = request(
+        &fixture,
+        "/api/knowledge/main/pages/refunds/links?direction=out",
+    )
+    .await?;
     assert_eq!(status, 200);
     let edges = body["edges"].as_array().unwrap();
     let body_edge = edges.iter().find(|edge| edge["kind"] == "body").unwrap();
@@ -138,17 +167,40 @@ async fn knowledge_links_and_graph_follow_readable_pages() -> TestResult {
     assert_eq!(body_edge["fromPageId"], "refunds");
     assert_eq!(body_edge["toPageId"], "roadmap");
     assert_eq!(edges.len(), 2);
-    assert!(edges.iter().any(|edge| edge["kind"] == "note" && edge["fromPageId"] == "refunds" && edge["toPageId"] == "roadmap" && edge["count"] == 1));
-    let (_, counts) = request(&fixture, "/api/knowledge/main/link-counts?pageId=refunds&pageId=roadmap&pageId=missing").await?;
+    assert!(edges.iter().any(|edge| edge["kind"] == "note"
+        && edge["fromPageId"] == "refunds"
+        && edge["toPageId"] == "roadmap"
+        && edge["count"] == 1));
+    let (_, counts) = request(
+        &fixture,
+        "/api/knowledge/main/link-counts?pageId=refunds&pageId=roadmap&pageId=missing",
+    )
+    .await?;
     assert_eq!(counts["counts"]["refunds"]["out"], 1);
     assert_eq!(counts["counts"]["roadmap"]["in"], 1);
     assert_eq!(counts["counts"]["missing"], json!({"in":0,"out":0}));
     let (status, body) = request(&fixture, "/api/knowledge/main/graph?rootId=support").await?;
     assert_eq!(status, 200);
     assert_eq!(body["pinnedIds"], json!(["roadmap"]));
-    assert!(body["edges"].as_array().unwrap().iter().any(|edge| edge["kind"] == "mention" && edge["target"] == "roadmap"));
-    assert!(!body["outsideIds"].as_array().unwrap().iter().any(|id| id == "missing"));
-    let (status, body) = request(&fixture, "/api/knowledge/main/graph?rootId=support&maxPages=2").await?;
+    assert!(
+        body["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|edge| edge["kind"] == "mention" && edge["target"] == "roadmap")
+    );
+    assert!(
+        !body["outsideIds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|id| id == "missing")
+    );
+    let (status, body) = request(
+        &fixture,
+        "/api/knowledge/main/graph?rootId=support&maxPages=2",
+    )
+    .await?;
     assert_eq!(status, 200);
     assert_eq!(body["truncated"], true);
     assert!(body["pages"].as_array().unwrap().len() <= 3);
@@ -163,25 +215,58 @@ async fn knowledge_sequence_paginates_and_validates_cursor() -> TestResult {
     page(&fixture, "channel", None, "channel", "Channel").await?;
     sqlx::query("INSERT INTO scarlett_knowledge_sequences (org_id,project_id,instance_key,page_id,order_by) VALUES ('local',$1,'main','channel','timeline')")
         .bind(&fixture.project).execute(&fixture.pool).await?;
-    for (id, at) in [("m1", "2026-01-01T00:00:00Z"), ("m2", "2026-01-02T00:00:00Z"), ("m3", "2026-01-03T00:00:00Z"), ("m4", "2026-01-04T00:00:00Z")] {
+    for (id, at) in [
+        ("m1", "2026-01-01T00:00:00Z"),
+        ("m2", "2026-01-02T00:00:00Z"),
+        ("m3", "2026-01-03T00:00:00Z"),
+        ("m4", "2026-01-04T00:00:00Z"),
+    ] {
         sqlx::query("INSERT INTO scarlett_knowledge_sequence_items (org_id,project_id,instance_key,id,sequence_id,external_id,occurred_at) VALUES ('local',$1,'main',$2,'channel',$2,$3)")
             .bind(&fixture.project).bind(id).bind(at).execute(&fixture.pool).await?;
     }
-    let (status, body) = request(&fixture, "/api/knowledge/main/pages/channel/sequence?limit=3").await?;
+    let (status, body) = request(
+        &fixture,
+        "/api/knowledge/main/pages/channel/sequence?limit=3",
+    )
+    .await?;
     assert_eq!(status, 200);
-    assert_eq!(body["items"].as_array().unwrap().iter().map(|item| item["id"].as_str().unwrap()).collect::<Vec<_>>(), vec!["m4", "m3", "m2"]);
+    assert_eq!(
+        body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["m4", "m3", "m2"]
+    );
     let cursor = body["nextCursor"].as_str().unwrap();
-    let (status, body) = request(&fixture, &format!("/api/knowledge/main/pages/channel/sequence?limit=3&cursor={cursor}")).await?;
+    let (status, body) = request(
+        &fixture,
+        &format!("/api/knowledge/main/pages/channel/sequence?limit=3&cursor={cursor}"),
+    )
+    .await?;
     assert_eq!(status, 200);
     assert_eq!(body["items"].as_array().unwrap().len(), 1);
     assert_eq!(body["nextCursor"], Value::Null);
-    let (status, body) = request(&fixture, "/api/knowledge/main/pages/channel/sequence?itemId=m2").await?;
+    let (status, body) = request(
+        &fixture,
+        "/api/knowledge/main/pages/channel/sequence?itemId=m2",
+    )
+    .await?;
     assert_eq!(status, 200);
     assert_eq!(body["items"][0]["id"], "m2");
-    let (status, body) = request(&fixture, "/api/knowledge/main/pages/channel/sequence?itemId=m2&limit=1").await?;
+    let (status, body) = request(
+        &fixture,
+        "/api/knowledge/main/pages/channel/sequence?itemId=m2&limit=1",
+    )
+    .await?;
     assert_eq!(status, 400);
     assert_eq!(body["issues"][0]["field"], "root");
-    let (status, body) = request(&fixture, "/api/knowledge/main/pages/channel/sequence?cursor=bad").await?;
+    let (status, body) = request(
+        &fixture,
+        "/api/knowledge/main/pages/channel/sequence?cursor=bad",
+    )
+    .await?;
     assert_eq!(status, 400);
     assert_eq!(body["error"], "Invalid sequence cursor");
     Ok(())
@@ -202,22 +287,75 @@ async fn knowledge_item_links_split_limits_and_summarize_returned_edges() -> Tes
         .bind(&fixture.project).execute(&fixture.pool).await?;
     sqlx::query("UPDATE scarlett_knowledge_links SET to_item_id='m1' WHERE org_id='local' AND project_id=$1 AND instance_key='main' AND source_page_id='refunds'")
         .bind(&fixture.project).execute(&fixture.pool).await?;
-    let (status, body) = request(&fixture, "/api/knowledge/main/pages/channel/item-links?itemId=m1&itemId=m3&limit=2").await?;
+    let (status, body) = request(
+        &fixture,
+        "/api/knowledge/main/pages/channel/item-links?itemId=m1&itemId=m3&limit=2",
+    )
+    .await?;
     assert_eq!(status, 200);
     assert_eq!(body["items"].as_array().unwrap().len(), 2);
     assert_eq!(body["items"][0]["itemId"], "m1");
-    assert_eq!(body["items"][0]["out"]["edges"].as_array().unwrap().len(), 1);
-    assert_eq!(body["items"][0]["out"]["edges"][0]["to"]["pageId"], "refunds");
+    assert_eq!(
+        body["items"][0]["out"]["edges"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(
+        body["items"][0]["out"]["edges"][0]["to"]["pageId"],
+        "refunds"
+    );
     assert_eq!(body["items"][0]["out"]["more"], false);
     assert_eq!(body["items"][0]["in"]["edges"].as_array().unwrap().len(), 1);
-    assert_eq!(body["items"][0]["in"]["edges"][0]["from"]["pageId"], "refunds");
+    assert_eq!(
+        body["items"][0]["in"]["edges"][0]["from"]["pageId"],
+        "refunds"
+    );
     assert_eq!(body["items"][0]["in"]["more"], false);
     assert_eq!(body["pages"].as_array().unwrap().len(), 1);
     assert_eq!(body["pages"][0]["id"], "refunds");
     let (status, _) = request(&fixture, "/api/knowledge/main/pages/channel/item-links").await?;
     assert_eq!(status, 400);
-    let (status, _) = request(&fixture, "/api/knowledge/main/pages/refunds/item-links?itemId=m1").await?;
+    let (status, _) = request(
+        &fixture,
+        "/api/knowledge/main/pages/refunds/item-links?itemId=m1",
+    )
+    .await?;
     assert_eq!(status, 404);
+    Ok(())
+}
+
+#[tokio::test]
+async fn knowledge_item_links_skip_requested_item_ends() -> TestResult {
+    let fixture = fixture().await?;
+    page(&fixture, "channel", None, "channel", "Channel").await?;
+    page(&fixture, "refunds", None, "channel", "Refunds").await?;
+    sqlx::query("INSERT INTO scarlett_knowledge_sequences (org_id,project_id,instance_key,page_id) VALUES ('local',$1,'main','channel')")
+        .bind(&fixture.project).execute(&fixture.pool).await?;
+    for id in ["m1", "m2", "m3"] {
+        sqlx::query("INSERT INTO scarlett_knowledge_sequence_items (org_id,project_id,instance_key,id,sequence_id,external_id,occurred_at,title,type) VALUES ('local',$1,'main',$2,'channel',$2,now(),$2,'deploy')")
+            .bind(&fixture.project).bind(id).execute(&fixture.pool).await?;
+    }
+    sqlx::query("INSERT INTO scarlett_knowledge_sequence_items (org_id,project_id,instance_key,id,sequence_id,external_id,occurred_at,title,type) VALUES ('local',$1,'main','r1','refunds','r1',now(),'Refund','ticket')")
+        .bind(&fixture.project).execute(&fixture.pool).await?;
+    sqlx::query("INSERT INTO scarlett_knowledge_links (org_id,project_id,instance_key,source_page_id,source_item_id,kind,to_page_id,to_item_id) VALUES ('local',$1,'main','channel','m1','body','channel','m1'),('local',$1,'main','channel','m1','body','channel','m2'),('local',$1,'main','channel','m1','body','channel','m3'),('local',$1,'main','channel','m1','body','refunds','r1')")
+        .bind(&fixture.project).execute(&fixture.pool).await?;
+    let (status, body) = request(
+        &fixture,
+        "/api/knowledge/main/pages/channel/item-links?itemId=m1&itemId=m2",
+    )
+    .await?;
+    assert_eq!(status, 200);
+    assert_eq!(body["items"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        body["items"][0]["out"]["edges"].as_array().unwrap().len(),
+        4
+    );
+    assert_eq!(
+        body["endItems"],
+        json!([
+            {"pageId":"channel","itemId":"m3","title":"m3","type":"deploy"},
+            {"pageId":"refunds","itemId":"r1","title":"Refund","type":"ticket"}
+        ])
+    );
     Ok(())
 }
 
@@ -225,19 +363,36 @@ async fn knowledge_item_links_split_limits_and_summarize_returned_edges() -> Tes
 async fn knowledge_events_begin_live_and_filter_unknown_pages() -> TestResult {
     let fixture = fixture().await?;
     page(&fixture, "refunds", None, "refunds", "Refunds").await?;
-    let request = AxumRequest::builder().uri("/api/knowledge/main/events")
-        .header("Host", "localhost").header("Origin", "http://localhost").header("X-Scarlett-Project", &fixture.project)
+    let request = AxumRequest::builder()
+        .uri("/api/knowledge/main/events")
+        .header("Host", "localhost")
+        .header("Origin", "http://localhost")
+        .header("X-Scarlett-Project", &fixture.project)
         .body(Body::empty())?;
     let response = fixture.router.clone().oneshot(request).await?;
     assert_eq!(response.status().as_u16(), 200);
     let mut body = response.into_body();
-    let first = tokio::time::timeout(std::time::Duration::from_secs(2), body.frame()).await?.ok_or("stream ended before connected frame")??;
-    let text = String::from_utf8(first.into_data().map_err(|_| "connected frame was not data")?.to_vec())?;
+    let first = tokio::time::timeout(std::time::Duration::from_secs(2), body.frame())
+        .await?
+        .ok_or("stream ended before connected frame")??;
+    let text = String::from_utf8(
+        first
+            .into_data()
+            .map_err(|_| "connected frame was not data")?
+            .to_vec(),
+    )?;
     assert!(text.contains(": connected"), "{text}");
     sqlx::query("INSERT INTO scarlett_knowledge_changes (org_id,project_id,instance_key,kind,op,page_id) VALUES ('local',$1,'main','page','create','refunds'),('local',$1,'main','page','update','missing')")
         .bind(&fixture.project).execute(&fixture.pool).await?;
-    let second = tokio::time::timeout(std::time::Duration::from_secs(3), body.frame()).await?.ok_or("stream ended before event frame")??;
-    let text = String::from_utf8(second.into_data().map_err(|_| "event frame was not data")?.to_vec())?;
+    let second = tokio::time::timeout(std::time::Duration::from_secs(3), body.frame())
+        .await?
+        .ok_or("stream ended before event frame")??;
+    let text = String::from_utf8(
+        second
+            .into_data()
+            .map_err(|_| "event frame was not data")?
+            .to_vec(),
+    )?;
     let payload: Value = serde_json::from_str(text.trim().trim_start_matches("data: "))?;
     assert_eq!(payload["kind"], "page");
     assert_eq!(payload["pageId"], "refunds");

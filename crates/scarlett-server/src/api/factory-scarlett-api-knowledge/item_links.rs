@@ -5,7 +5,7 @@ use super::{
 use axum::{http::StatusCode, response::Response};
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct LinkEnd {
@@ -152,7 +152,10 @@ pub(super) async fn item_links_result(
                     other_pages.insert(other.page_id.clone());
                 }
                 if let Some(end_item) = other.item_id.clone() {
-                    let key = (other.page_id.clone(), end_item.clone());
+                    if other.page_id == id && requested_set.contains(&end_item) {
+                        continue;
+                    }
+                    let key = (other.page_id.clone(), end_item);
                     if end_seen.insert(key.clone()) {
                         end_items.push(key);
                     }
@@ -171,8 +174,6 @@ pub(super) async fn item_links_result(
         }
     }
     page_values.sort_by(|left, right| left["id"].as_str().cmp(&right["id"].as_str()));
-    end_items.sort();
-    end_items.dedup();
     end_items.truncate(40);
     let mut titles = Vec::new();
     for (page_id, item_id) in end_items {
