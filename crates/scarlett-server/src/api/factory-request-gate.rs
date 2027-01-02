@@ -81,7 +81,7 @@ pub(super) fn board_query(request: &mut Request) -> Option<Response> {
     if !browser_mutation_allowed(request) || request.body().size_hint().exact() != Some(0) {
         return Some(bad_request(request.headers()));
     }
-    if !local_request(request) {
+    if !production_local_request(&*request) {
         return Some(unauthorized(RouteAuth::Standard, request.headers()));
     }
     *request.method_mut() = Method::GET;
@@ -105,7 +105,7 @@ pub(super) fn response(request: &Request) -> Option<Response> {
         return Some(bad_request(request.headers()));
     }
     let mode = auth_mode(allowed.unwrap_or(first).path, method);
-    if !matches!(mode, RouteAuth::PublicReadOnly) && !local_request(request) {
+    if !matches!(mode, RouteAuth::PublicReadOnly) && !production_local_request(request) {
         return Some(unauthorized(mode, request.headers()));
     }
     if allowed.is_some() {
@@ -183,7 +183,7 @@ fn unmatched(request: &Request) -> Option<Response> {
                     | "/favicon-session-awaiting.svg"
                     | "/favicon-session-error.svg"
             );
-    if exempt || local_request(request) {
+    if exempt || production_local_request(request) {
         return None;
     }
     let navigation = request
@@ -264,16 +264,111 @@ fn auth_mode(path: &str, method: &str) -> RouteAuth {
         {
             RouteAuth::PublicReadOnly
         }
-        _ if matches!(method, "GET" | "HEAD") => RouteAuth::PublicReadOnly,
         _ => RouteAuth::Standard,
     }
 }
 
-pub(super) fn local_host(request: &Request) -> bool {
-    let Some(request_origin) = request_origin(request) else {
+pub(super) fn local_host<'a>(view: impl Into<crate::request_view::RequestView<'a>>) -> bool {
+    let Some(request_origin) = request_origin(view) else {
         return false;
     };
     request_origin.host_str().is_some_and(loopback)
+}
+
+const BROWSER_READ_PATHS: &[&str] = &[
+    "/web/factory/projects/{id}/run-queue",
+    "/web/factory/projects/{id}/session-rows",
+    "/web/factory/projects/{id}/work-items",
+];
+const FORWARDED_HEADERS: &[&str] = &["forwarded", "x-forwarded-host", "x-forwarded-proto"];
+
+pub(super) fn local_read(request: &Request) -> bool {
+    if FORWARDED_HEADERS
+        .iter()
+        .any(|name| request.headers().contains_key(*name))
+    {
+        return false;
+    }
+    if browser_read_route(request) && request.headers().contains_key("sec-fetch-site") {
+        browser_read(request)
+    } else {
+        local_request(request)
+    }
+}
+
+pub(super) fn browser_read(request: &Request) -> bool {
+    if !browser_read_route(request) || !browser_fetch_proof(request) {
+        return false;
+    }
+    if request.headers().contains_key(header::ORIGIN) {
+        return local_request(request);
+    }
+    direct_loopback_read(request)
+}
+
+fn browser_read_route(request: &Request) -> bool {
+    matches!(request.method(), &Method::GET | &Method::HEAD)
+        && BROWSER_READ_PATHS
+            .iter()
+            .any(|pattern| raw_route_matches(pattern, request.uri().path()))
+}
+
+fn browser_fetch_proof(request: &Request) -> bool {
+    let mut sites = request.headers().get_all("sec-fetch-site").iter();
+    matches!(sites.next(), Some(site) if site.as_bytes() == b"same-origin")
+        && sites.next().is_none()
+        && !FORWARDED_HEADERS
+            .iter()
+            .any(|name| request.headers().contains_key(*name))
+}
+
+fn raw_route_matches(pattern: &str, path: &str) -> bool {
+    let mut patterns = pattern.split('/');
+    let mut paths = path.split('/');
+    loop {
+        match (patterns.next(), paths.next()) {
+            (None, None) => return true,
+            (Some(pattern), Some(path)) if pattern.starts_with('{') && pattern.ends_with('}') => {
+                if path.is_empty() {
+                    return false;
+                }
+            }
+            (Some(pattern), Some(path)) if pattern == path => (),
+            _ => return false,
+        }
+    }
+}
+
+fn direct_loopback_read(request: &Request) -> bool {
+    let mut hosts = request.headers().get_all(header::HOST).iter();
+    let Some(host) = hosts.next().and_then(|host| host.to_str().ok()) else {
+        return false;
+    };
+    if hosts.next().is_some()
+        || request
+            .uri()
+            .scheme_str()
+            .is_some_and(|scheme| scheme != "http")
+    {
+        return false;
+    }
+    let Some(authority) = http_authority(host) else {
+        return false;
+    };
+    if request
+        .uri()
+        .authority()
+        .is_some_and(|uri| uri != &authority)
+    {
+        return false;
+    }
+    authority.host().is_some_and(loopback)
+}
+
+fn http_authority(host: &str) -> Option<axum::http::uri::Authority> {
+    let authority = host.parse::<axum::http::uri::Authority>().ok()?;
+    let url = url::Url::parse(&format!("http://{authority}")).ok()?;
+    valid_origin(&url).then_some(authority)
 }
 
 pub(super) fn native_flow_read(request: &Request) -> bool {
@@ -321,11 +416,36 @@ fn native_flow_path(path: &str) -> bool {
     }
 }
 
-pub(super) fn local_request(request: &Request) -> bool {
-    if !local_host(request) {
+fn production_local_request(request: &Request) -> bool {
+    request
+        .extensions()
+        .get::<super::parity::principal::ApiPrincipal>()
+        .is_some()
+        || crate::connection_metadata::local_operator(request) && local_request(request)
+}
+
+pub(super) fn rejects_remote_loopback_impersonation(request: &Request) -> bool {
+    request
+        .extensions()
+        .get::<super::parity::principal::ApiPrincipal>()
+        .is_none()
+        && local_host(request)
+        && !crate::connection_metadata::local_operator(request)
+}
+
+pub(super) fn local_request<'a>(view: impl Into<crate::request_view::RequestView<'a>>) -> bool {
+    let view = view.into();
+    if view
+        .extensions
+        .get::<super::parity::principal::ApiPrincipal>()
+        .is_some()
+    {
+        return true;
+    }
+    if !local_host(view) {
         return false;
     }
-    let mut origins = request.headers().get_all(header::ORIGIN).iter();
+    let mut origins = view.headers.get_all(header::ORIGIN).iter();
     let Some(origin) = origins.next() else {
         return false;
     };
@@ -340,7 +460,7 @@ pub(super) fn local_request(request: &Request) -> bool {
     else {
         return false;
     };
-    let Some(request_origin) = request_origin(request) else {
+    let Some(request_origin) = request_origin(view) else {
         return false;
     };
     origin.scheme() == request_origin.scheme()
@@ -363,11 +483,12 @@ fn valid_origin(origin: &url::Url) -> bool {
         && origin.fragment().is_none()
 }
 
-fn request_origin(request: &Request) -> Option<url::Url> {
-    let scheme = match request.uri().scheme_str() {
+fn request_origin<'a>(view: impl Into<crate::request_view::RequestView<'a>>) -> Option<url::Url> {
+    let view = view.into();
+    let scheme = match view.uri.scheme_str() {
         Some(scheme @ ("http" | "https")) => scheme,
         Some(_) => return None,
-        None => match request.headers().get("x-forwarded-proto") {
+        None => match view.headers.get("x-forwarded-proto") {
             Some(value) => {
                 let value = value.to_str().ok()?.trim();
                 if !matches!(value, "http" | "https") {
@@ -378,11 +499,11 @@ fn request_origin(request: &Request) -> Option<url::Url> {
             None => "http",
         },
     };
-    let authority = request
-        .uri()
+    let authority = view
+        .uri
         .authority()
         .map(|authority| authority.as_str())
-        .or_else(|| request.headers().get(header::HOST)?.to_str().ok())?;
+        .or_else(|| view.headers.get(header::HOST)?.to_str().ok())?;
     let origin = url::Url::parse(&format!("{scheme}://{authority}")).ok()?;
     valid_origin(&origin).then_some(origin)
 }
@@ -480,30 +601,36 @@ pub(super) fn not_found(request: &Request) -> Response {
 }
 
 #[cfg(test)]
+#[path = "factory-request-gate-browser-tests.rs"]
+mod browser_read_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{matching_routes, response};
     use axum::body::Body;
     use axum::extract::Request;
     use axum::http::StatusCode;
+    use std::net::{IpAddr, SocketAddr};
+
+    use crate::connection_metadata::ConnectionMetadata;
 
     fn local(method: &str, path: &str) -> Request {
-        Request::builder()
-            .method(method)
-            .uri(path)
-            .header("host", "127.0.0.1:4111")
-            .header("origin", "http://127.0.0.1:4111")
-            .body(Body::empty())
-            .expect("valid request")
+        request(method, path, "127.0.0.1:4111", "http://127.0.0.1:4111")
     }
 
     fn request(method: &str, path: &str, host: &str, origin: &str) -> Request {
-        Request::builder()
+        let mut request = Request::builder()
             .method(method)
             .uri(path)
             .header("host", host)
             .header("origin", origin)
             .body(Body::empty())
-            .expect("valid request")
+            .expect("valid request");
+        request.extensions_mut().insert(ConnectionMetadata::new(
+            SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 12345),
+            SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 4111),
+        ));
+        request
     }
 
     const PROJECT: &str = "/web/factory/projects/a1000000-0000-4000-8000-000000000001";
@@ -685,10 +812,45 @@ mod tests {
             .header("origin", "https://127.0.0.1:4111")
             .body(Body::empty())
             .expect("valid forwarded request");
-        assert!(
-            response(&forwarded_https).is_none(),
-            "a trusted forwarded HTTPS scheme must be compared to Origin"
+        assert_eq!(
+            response(&forwarded_https)
+                .expect("forwarded HTTPS must be refused")
+                .status(),
+            StatusCode::UNAUTHORIZED,
+            "forwarded headers must never authorize a login-free local request"
         );
+    }
+
+    #[test]
+    fn remote_peer_cannot_spoof_a_loopback_host_and_origin() {
+        let mut request = local("POST", "/web/config/custom-providers");
+        request.extensions_mut().insert(ConnectionMetadata::new(
+            SocketAddr::new(IpAddr::from([192, 0, 2, 1]), 12345),
+            SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 4111),
+        ));
+        assert_eq!(
+            response(&request)
+                .expect("remote peer must be rejected")
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+
+    #[test]
+    fn remote_loopback_host_is_rejected_before_public_non_api_dispatch() {
+        let mut request = local("GET", "/");
+        request.extensions_mut().insert(ConnectionMetadata::new(
+            SocketAddr::new(IpAddr::from([192, 0, 2, 1]), 12345),
+            SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 4111),
+        ));
+        assert!(super::rejects_remote_loopback_impersonation(&request));
+        request
+            .extensions_mut()
+            .insert(super::super::parity::principal::ApiPrincipal::local(
+                Vec::new(),
+                None,
+            ));
+        assert!(!super::rejects_remote_loopback_impersonation(&request));
     }
 
     #[test]
