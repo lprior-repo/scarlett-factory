@@ -408,7 +408,9 @@ pub(super) async fn dispatch(
         return native_json(
             StatusCode::NOT_FOUND,
             json!({"error":"Session not found"}),
-    );
+            &headers,
+        );
+    };
     let invalid_body = || {
         native_json(
             StatusCode::PAYLOAD_TOO_LARGE,
