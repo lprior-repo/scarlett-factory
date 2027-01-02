@@ -185,8 +185,8 @@ fn NotRoutedList(project_id: String, expanded: bool, on_test: EventHandler<Strin
                     let mut visible = initial.iter().chain(more.iter()).flat_map(|page| &page.not_routed)
                         .filter(|item| !queued.contains(&item.id)).peekable();
                     rsx! {
-                        if visible.peek().is_none() && next.is_none() {
-                            p { "No items are waiting to be routed." }
+                        if let Some(message) = not_routed_empty_message(visible.peek().is_some(), next.is_some()) {
+                            p { role: "status", "{message}" }
                         } else {
                             ul { class: "intake-history-list", aria_label: "Items not routed",
                                 for item in visible {
@@ -284,6 +284,14 @@ fn SkippedList(project_id: String) -> Element {
     }
 }
 
+fn not_routed_empty_message(has_visible: bool, has_next: bool) -> Option<&'static str> {
+    match (has_visible, has_next) {
+        (true, _) => None,
+        (false, true) => Some("No items on the loaded pages. Load more to check remaining items."),
+        (false, false) => Some("No items are waiting to be routed."),
+    }
+}
+
 fn decision(item: &Decision, skipped: bool) -> Element {
     let url = item.url.as_deref().filter(|url| {
         url.split_once("://").is_some_and(|(scheme, _)| {
@@ -326,7 +334,21 @@ fn decision_reason(reason: Option<&str>, skipped: bool) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::decision_reason;
+    use super::{decision_reason, not_routed_empty_message};
+
+    #[test]
+    fn empty_loaded_pages_distinguish_more_results() {
+        assert_eq!(not_routed_empty_message(true, false), None);
+        assert_eq!(not_routed_empty_message(true, true), None);
+        assert_eq!(
+            not_routed_empty_message(false, false),
+            Some("No items are waiting to be routed.")
+        );
+        assert_eq!(
+            not_routed_empty_message(false, true),
+            Some("No items on the loaded pages. Load more to check remaining items.")
+        );
+    }
 
     #[test]
     fn blank_reasons_use_the_display_fallback() {
