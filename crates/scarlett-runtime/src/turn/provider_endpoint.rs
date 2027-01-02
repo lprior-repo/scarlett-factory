@@ -49,7 +49,10 @@ impl WireEndpoint for WireKind {
             Self::OpenAi => "OPENAI_API_KEY",
             Self::Anthropic => "ANTHROPIC_API_KEY",
         };
-        std::env::var(key_var).unwrap_or_default()
+        match std::env::var(key_var) {
+            Ok(key) => key,
+            Err(_) => String::new(),
+        }
     }
 
     fn configured_base(self) -> Result<String, FactoryError> {
@@ -65,7 +68,7 @@ impl WireEndpoint for WireKind {
         if !is_safe_provider_base(&base) {
             return None;
         }
-        base = base.trim_end_matches('/').to_owned();
+        base.truncate(base.trim_end_matches('/').len());
         if matches!(self, Self::Anthropic) && base == "https://api.anthropic.com" {
             base.push_str("/v1");
         }
@@ -162,14 +165,17 @@ fn provider_http_with_scope(
 }
 
 pub fn loopback_http(base: &str, wire: &mut WireRequest) -> Result<RigHttp, FactoryError> {
-    let url = reqwest::Url::parse(base)
-        .ok()
-        .filter(|url| {
-            url.scheme() == "http" && matches!(url.host_str(), Some("127.0.0.1" | "[::1]"))
-        })
-        .filter(|_| is_safe_provider_base(base))
-        .ok_or_else(|| FactoryError::new("Invalid loopback provider base"))?;
-    configure_http(wire, url.as_str().trim_end_matches('/').to_owned(), None)
+    let parsed = match reqwest::Url::parse(base) {
+        Ok(url) => url,
+        Err(_) => return Err(FactoryError::new("Invalid loopback provider base")),
+    };
+    if parsed.scheme() != "http"
+        || !matches!(parsed.host_str(), Some("127.0.0.1" | "[::1]"))
+        || !is_safe_provider_base(base)
+    {
+        return Err(FactoryError::new("Invalid loopback provider base"));
+    }
+    configure_http(wire, parsed.as_str().trim_end_matches('/').to_owned(), None)
 }
 
 pub fn chat_http_scoped(
@@ -213,7 +219,7 @@ fn configure_http(
     let Some((tenant, policy)) = scope else {
         return RigHttp::new(base);
     };
-    RigHttp::with_pool_scope(base, tenant, &credential_scope(wire), policy)
+    RigHttp::with_pool_scope(base, tenant, &credential_scope(wire)?, policy)
 }
 
 /// Client for an endpoint a user saved. `headers` carry its secrets under names
@@ -237,20 +243,24 @@ pub fn custom_http_scoped(
     RigHttp::with_pool_scope_no_redirects(
         base.trim_end_matches('/'),
         tenant,
-        &credential_scope(wire),
+        &credential_scope(wire)?,
         policy,
     )
 }
 
-fn credential_scope(wire: &WireRequest) -> String {
+fn credential_scope(wire: &WireRequest) -> Result<String, FactoryError> {
     let mut credential_hasher = blake3::Hasher::new();
     for (name, value) in &wire.headers {
-        credential_hasher.update(&(name.len() as u64).to_be_bytes());
+        let name_len = u64::try_from(name.len())
+            .map_err(|_| FactoryError::new("Provider header name is too long"))?;
+        let value_len = u64::try_from(value.len())
+            .map_err(|_| FactoryError::new("Provider header value is too long"))?;
+        credential_hasher.update(&name_len.to_be_bytes());
         credential_hasher.update(name.as_bytes());
-        credential_hasher.update(&(value.len() as u64).to_be_bytes());
+        credential_hasher.update(&value_len.to_be_bytes());
         credential_hasher.update(value.as_bytes());
     }
-    credential_hasher.finalize().to_hex().to_string()
+    Ok(credential_hasher.finalize().to_hex().to_string())
 }
 
 fn configure_wire(wire: &mut WireRequest) {

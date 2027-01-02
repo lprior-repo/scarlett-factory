@@ -96,23 +96,36 @@ pub(crate) fn object_schema(fields: &[Variable]) -> Value {
     Value::Object(schema)
 }
 
+static NULL: Value = Value::Null;
+
+fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
+    match value.get(key) {
+        Some(value) => value,
+        None => &NULL,
+    }
+}
+
 pub(crate) fn read_fields(schema: &Value, next: &mut u64) -> Vec<Variable> {
-    let required = schema["required"].as_array();
-    schema["properties"]
-        .as_object()
+    let required = schema.get("required").and_then(Value::as_array);
+    schema
+        .get("properties")
+        .and_then(Value::as_object)
         .into_iter()
         .flatten()
         .map(|(name, property)| {
             let (kind, nullable) = kind_of(property);
             let nested = if kind == "array" {
-                &property["items"]
+                field(property, "items")
             } else {
                 property
             };
             *next += 1;
             let key = *next;
             let children = read_fields(nested, next);
-            let mut extra = property.as_object().cloned().unwrap_or_default();
+            let mut extra = match property.as_object() {
+                Some(object) => object.clone(),
+                None => Map::new(),
+            };
             extra.remove("type");
             extra.remove("required");
             extra.remove("properties");
@@ -134,17 +147,19 @@ pub(crate) fn read_fields(schema: &Value, next: &mut u64) -> Vec<Variable> {
 }
 
 fn kind_of(property: &Value) -> (String, bool) {
-    match &property["type"] {
-        Value::Array(kinds) => (
-            kinds
+    match property.get("type") {
+        Some(Value::Array(kinds)) => {
+            let kind = match kinds
                 .iter()
                 .filter_map(Value::as_str)
                 .find(|kind| *kind != "null")
-                .map_or("string", normal_kind)
-                .to_owned(),
-            kinds.iter().any(|kind| kind == "null"),
-        ),
-        Value::String(kind) => (normal_kind(kind).to_owned(), false),
+            {
+                Some(kind) => normal_kind(kind),
+                None => "string",
+            };
+            (kind.to_owned(), kinds.iter().any(|kind| kind == "null"))
+        }
+        Some(Value::String(kind)) => (normal_kind(kind).to_owned(), false),
         _ => ("string".to_owned(), false),
     }
 }
@@ -157,9 +172,9 @@ pub(crate) fn problem(fields: &[Variable]) -> Option<String> {
     fields.iter().enumerate().find_map(|(index, field)| {
         let name = field.name.trim();
         if !name.is_empty()
-            && fields[..index]
-                .iter()
-                .any(|earlier| earlier.name.trim() == name)
+            && fields
+                .get(..index)
+                .is_some_and(|earlier| earlier.iter().any(|field| field.name.trim() == name))
         {
             return Some(format!("Variable \"{name}\" is defined more than once"));
         }
@@ -185,7 +200,12 @@ pub(crate) fn choices(schema: &Value) -> Vec<Choice> {
 }
 
 fn collect(schema: &Value, prefix: &str, found: &mut Vec<Choice>) {
-    for (name, property) in schema["properties"].as_object().into_iter().flatten() {
+    for (name, property) in schema
+        .get("properties")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
         let path = if prefix.is_empty() {
             name.clone()
         } else {
@@ -198,8 +218,11 @@ fn collect(schema: &Value, prefix: &str, found: &mut Vec<Choice>) {
         found.push(Choice {
             path,
             kind,
-            options: property["enum"].as_array().cloned().unwrap_or_default(),
-            items: property["items"].clone(),
+            options: match property.get("enum").and_then(Value::as_array) {
+                Some(options) => options.clone(),
+                None => Vec::new(),
+            },
+            items: field(property, "items").clone(),
         });
     }
 }

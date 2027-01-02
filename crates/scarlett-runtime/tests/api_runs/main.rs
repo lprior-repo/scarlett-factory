@@ -1,11 +1,14 @@
 mod atomic;
-mod capture;
+mod control;
 mod create;
 mod isolation;
 mod lifecycle;
 mod manage;
 mod paging;
 mod plans;
+mod prune;
+mod schema_install;
 mod scoping;
+mod settings;
 mod support;
 mod timing;

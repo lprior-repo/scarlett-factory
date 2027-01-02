@@ -166,7 +166,13 @@ fn write_object(entries: &IndexMap<JsStr, JsValue>, out: &mut String) {
 }
 
 fn array_index(key: &[u16]) -> Option<u32> {
-    let text = String::from_utf16(key).ok()?;
-    let index: u32 = text.parse().ok()?;
+    let text = match String::from_utf16(key) {
+        Ok(text) => text,
+        Err(_) => return None,
+    };
+    let index: u32 = match text.parse() {
+        Ok(index) => index,
+        Err(_) => return None,
+    };
     (index != u32::MAX && index.to_string() == text).then_some(index)
 }

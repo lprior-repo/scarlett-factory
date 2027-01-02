@@ -27,14 +27,20 @@ pub fn valid_id(id: &str) -> bool {
 
 impl Receipt {
     pub fn sent_to_cloud(&mut self) {
-        self.0.push(Sent::default());
+        self.0.push(Sent {
+            local: false,
+            id: None,
+            refused: false,
+            charged: None,
+        });
     }
 
     pub fn sent_to_local(&mut self) {
         self.0.push(Sent {
             local: true,
+            id: None,
+            refused: false,
             charged: Some(Spend::new(0)),
-            ..Sent::default()
         });
     }
 

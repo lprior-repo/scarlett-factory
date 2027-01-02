@@ -12,7 +12,9 @@ use super::super::{
         self as runs, ThreadRunError, ThreadRunGuard, ThreadWorkAdmission,
     },
     factory_stored_judge_runtime::StoredJudgeConfig,
+    parity::mastra::stored_scope::StoredScope,
 };
+use super::super::parity::ProjectScope;
 use super::{ProjectReads, ToolPolicy, memory, native_json};
 
 #[path = "signal_route.rs"]
@@ -25,6 +27,7 @@ const TURN_LIMIT: Duration = Duration::from_secs(180);
 pub(super) struct Generation {
     pub storage: ProjectReads,
     pub browser: Option<std::sync::Arc<crate::units::browser::Runtime>>,
+    pub browser_scope: Option<StoredScope>,
     pub auth: RequestAuth,
     pub judge: StoredJudgeConfig,
     #[cfg(test)]
@@ -38,6 +41,7 @@ pub(super) struct Generation {
     pub run_id: String,
     pub is_stream: bool,
     pub resume: Option<super::approval::Cursor>,
+    pub scope: Option<ProjectScope>,
 }
 
 pub(super) struct Pending {

@@ -7,7 +7,7 @@ use chrono::{TimeZone, Utc};
 use http_body_util::BodyExt;
 use scarlett_runtime::api_runs::{
     EventSource, EventSubscription, FailureReason, FollowConfig, FollowFrom, Following, ItemBody,
-    Page, PageRequest, RunStatus, SourceError, StreamItem, follow,
+    RunStatus, SourceError, StreamItem, StreamPage, StreamPageRequest, follow,
 };
 use scarlett_scrub::{MARKER, Policy, Redactor};
 use serde_json::json;
@@ -274,15 +274,15 @@ async fn closed_following() -> Following {
 
         fn read_page(
             &self,
-            request: PageRequest,
-        ) -> Pin<Box<dyn Future<Output = Result<Page, SourceError>> + Send + '_>> {
+            request: StreamPageRequest,
+        ) -> Pin<Box<dyn Future<Output = Result<StreamPage, SourceError>> + Send + '_>> {
             Box::pin(async move {
                 let items = if request.after == 0 {
                     vec![lifecycle(1, RunStatus::Succeeded)]
                 } else {
                     Vec::new()
                 };
-                Ok(Page {
+                Ok(StreamPage {
                     items,
                     head: 1,
                     status: RunStatus::Succeeded,
@@ -303,13 +303,13 @@ async fn head_started_follower_closes_without_delivering_replayed_items() {
         Fixture {
             fail_after_pages: false,
             pages: std::sync::Mutex::new(vec![
-                Page {
+                StreamPage {
                     items: vec![record(1)],
                     head: 1,
                     status: RunStatus::Succeeded,
                     has_more: false,
                 },
-                Page {
+                StreamPage {
                     items: Vec::new(),
                     head: 1,
                     status: RunStatus::Succeeded,
@@ -326,8 +326,10 @@ async fn head_started_follower_closes_without_delivering_replayed_items() {
     let response = follow_response(following, Encoding::FabroSse, None);
     let collected = response.into_body().collect().await.unwrap().to_bytes();
     let text = String::from_utf8_lossy(&collected).to_string();
-    assert!(!text.contains("\"stream_seq\":1"), "{text}");
-    assert!(text.contains("terminal item never arrived"), "{text}");
+    assert!(
+        text.is_empty(),
+        "head-started finished run must close cleanly: {text}"
+    );
 }
 
 #[tokio::test]
@@ -341,7 +343,7 @@ async fn terminal_item_is_delivered_before_the_stream_closes() {
 }
 
 struct Fixture {
-    pages: std::sync::Mutex<Vec<Page>>,
+    pages: std::sync::Mutex<Vec<StreamPage>>,
     fail_after_pages: bool,
 }
 
@@ -367,13 +369,13 @@ impl EventSource for Failing {
 
     fn read_page(
         &self,
-        request: PageRequest,
-    ) -> Pin<Box<dyn Future<Output = Result<Page, SourceError>> + Send + '_>> {
+        request: StreamPageRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<StreamPage, SourceError>> + Send + '_>> {
         let mut served = self.pages.lock().unwrap();
         if *served == 0 {
             *served = 1;
             return Box::pin(async move {
-                Ok(Page {
+                Ok(StreamPage {
                     items: vec![record(1)],
                     head: 1,
                     status: RunStatus::Running,
@@ -398,8 +400,8 @@ impl EventSource for Fixture {
 
     fn read_page(
         &self,
-        request: PageRequest,
-    ) -> Pin<Box<dyn Future<Output = Result<Page, SourceError>> + Send + '_>> {
+        request: StreamPageRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<StreamPage, SourceError>> + Send + '_>> {
         Box::pin(async move {
             let mut pages = self.pages.lock().unwrap();
             if pages.is_empty() {
@@ -410,7 +412,7 @@ impl EventSource for Fixture {
                 });
             }
             if request.after >= pages[0].head {
-                return Ok(Page {
+                return Ok(StreamPage {
                     items: Vec::new(),
                     head: request.after,
                     status: RunStatus::Succeeded,
@@ -427,13 +429,13 @@ async fn response_streams_replay_then_live_then_completes() {
     let source = Fixture {
         fail_after_pages: false,
         pages: std::sync::Mutex::new(vec![
-            Page {
+            StreamPage {
                 items: vec![record(1), record(2)],
                 head: 4,
                 status: RunStatus::Running,
                 has_more: true,
             },
-            Page {
+            StreamPage {
                 items: vec![record(3), lifecycle(4, RunStatus::Succeeded)],
                 head: 4,
                 status: RunStatus::Succeeded,
@@ -463,7 +465,7 @@ async fn response_streams_replay_then_live_then_completes() {
 async fn response_makes_source_failure_visible_and_retryable() {
     let source = Fixture {
         fail_after_pages: true,
-        pages: std::sync::Mutex::new(vec![Page {
+        pages: std::sync::Mutex::new(vec![StreamPage {
             items: vec![record(1)],
             head: 2,
             status: RunStatus::Running,
@@ -486,17 +488,17 @@ async fn response_makes_source_failure_visible_and_retryable() {
 }
 
 #[tokio::test]
-async fn terminal_status_without_item_surfaces_visible_error_frame() {
+async fn terminal_status_without_item_surfaces_non_retryable_error_frame() {
     let source = Fixture {
         fail_after_pages: false,
         pages: std::sync::Mutex::new(vec![
-            Page {
+            StreamPage {
                 items: vec![record(1)],
                 head: 1,
                 status: RunStatus::Succeeded,
                 has_more: false,
             },
-            Page {
+            StreamPage {
                 items: Vec::new(),
                 head: 1,
                 status: RunStatus::Succeeded,
@@ -513,8 +515,11 @@ async fn terminal_status_without_item_surfaces_visible_error_frame() {
     let mut frames = text.split("\n\n").filter(|frame| !frame.is_empty());
     assert!(frames.next().unwrap().contains("\"stream_seq\":1"));
     let error = frames.next().unwrap();
-    assert!(error.contains("terminal item never arrived"), "{error}");
-    assert!(error.contains("\"retryable\":true"));
+    assert!(
+        error.contains("run finished before its terminal event was published"),
+        "{error}"
+    );
+    assert!(error.contains("\"retryable\":false"));
     assert!(frames.next().is_none());
 }
 
@@ -522,7 +527,7 @@ async fn terminal_status_without_item_surfaces_visible_error_frame() {
 async fn mastra_response_emits_record_and_lifecycle_chunks() {
     let source = Fixture {
         fail_after_pages: false,
-        pages: std::sync::Mutex::new(vec![Page {
+        pages: std::sync::Mutex::new(vec![StreamPage {
             items: vec![record(1), lifecycle(2, RunStatus::Succeeded)],
             head: 2,
             status: RunStatus::Succeeded,

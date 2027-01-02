@@ -1,11 +1,12 @@
 use crate::contracts::js_whitespace;
 
 pub fn normalize_subscription_host(host: &str) -> String {
-    let trimmed = host.trim_matches(js_whitespace).to_lowercase();
-    match trimmed.strip_suffix('.') {
-        Some(host) => host.to_owned(),
-        None => trimmed,
+    let mut normalized = host.trim_matches(js_whitespace).to_lowercase();
+    if normalized.ends_with('.') {
+        let new_len = normalized.len() - 1;
+        normalized.truncate(new_len);
     }
+    normalized
 }
 
 pub fn merge_request_target_key(host: &str, project_id: &str, change_request_id: &str) -> String {

@@ -37,12 +37,13 @@ pub fn is_draft(merge_request: &Value) -> Value {
             .filter(|value| !value.is_null())
             .cloned()
     };
-    present("draft")
-        .or_else(|| present("work_in_progress"))
-        .unwrap_or_else(|| {
+    match present("draft").or_else(|| present("work_in_progress")) {
+        Some(present) => present,
+        None => {
             let title = merge_request.get("title").and_then(Value::as_str);
             Value::Bool(title.is_some_and(has_draft_prefix))
-        })
+        }
+    }
 }
 
 fn mergeable_state(status: Option<&Value>) -> Value {
@@ -67,7 +68,10 @@ fn usernames(users: Option<&Value>) -> Option<Value> {
     Some(Value::Array(
         users
             .iter()
-            .map(|user| user.get("username").cloned().unwrap_or(Value::Null))
+            .map(|user| match user.get("username") {
+                Some(username) => username.clone(),
+                None => Value::Null,
+            })
             .collect(),
     ))
 }

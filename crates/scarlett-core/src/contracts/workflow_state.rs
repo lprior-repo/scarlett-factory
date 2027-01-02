@@ -66,9 +66,15 @@ impl std::error::Error for PatchApplyError {}
 impl OwnedSegment {
     fn array_index(&self) -> Option<usize> {
         match self {
-            Self::Index(index) => (*index < u32::MAX as usize).then_some(*index),
+            Self::Index(index) => match usize::try_from(u32::MAX) {
+                Ok(max) if *index < max => Some(*index),
+                _ => None,
+            },
             Self::Key(key) => {
-                canonical_array_index(key).and_then(|index| usize::try_from(index).ok())
+                canonical_array_index(key).and_then(|index| match usize::try_from(index) {
+                    Ok(index) => Some(index),
+                    Err(_) => None,
+                })
             }
         }
     }
@@ -141,7 +147,10 @@ fn apply_one(root: &mut Value, op: OwnedPatchOp) -> Result<(), PatchApplyError> 
     let mut container = root;
     let mut path = path.peekable();
     while let Some(segment) = path.next() {
-        let next = path.peek().unwrap_or(&leaf);
+        let next = match path.peek() {
+            Some(next) => next,
+            None => &leaf,
+        };
         let Some(child) = child_mut_or_create(container, segment, next, replacement.is_some())?
         else {
             return Ok(());

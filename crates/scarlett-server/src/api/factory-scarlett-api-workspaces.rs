@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use super::factory_js_text::{
-    self, JsValue, js_number_string, js_units, json_stringify,
+    self, JsValue, js_number_string, js_units, json_string_literal, json_stringify,
 };
 use super::factory_request_auth::{RequestAuth, RequestAuthError, resolve_request_auth};
 use super::{ProjectReads, native_json, native_raw_json};
@@ -118,7 +118,10 @@ fn integer_issues(name: &str, value: &str, minimum: f64, maximum: Option<f64>) -
     }
     if number.fract() == 0.0 && number.abs() > 9_007_199_254_740_991.0 {
         let message = if number.is_sign_negative() {
-            format!("Too small: expected int to be >=-{}", 9_007_199_254_740_991u64)
+            format!(
+                "Too small: expected int to be >=-{}",
+                9_007_199_254_740_991u64
+            )
         } else {
             format!("Too big: expected int to be <={}", 9_007_199_254_740_991u64)
         };
@@ -512,12 +515,13 @@ pub(super) struct SkillsRegistryGitHub {
 }
 
 pub(super) fn skills_registry_github(request: &Request) -> (&str, &str) {
-    request
-        .extensions()
-        .get::<SkillsRegistryGitHub>()
-        .map_or(("https://api.github.com", "https://raw.githubusercontent.com"), |base| {
-            (base.api.as_str(), base.raw.as_str())
-        })
+    request.extensions().get::<SkillsRegistryGitHub>().map_or(
+        (
+            "https://api.github.com",
+            "https://raw.githubusercontent.com",
+        ),
+        |base| (base.api.as_str(), base.raw.as_str()),
+    )
 }
 
 pub(in crate::units) async fn skills_sh_search(request: Request) -> Response {
@@ -547,7 +551,12 @@ pub(in crate::units) async fn skills_sh_search_with_limit(
             .map_err(|message| UpstreamError::Failed(js_units(&message)));
         return match body {
             Ok(body) => native_raw_json(StatusCode::OK, body, request.headers()),
-            Err(error) => upstream_error(error, &request),
+            Err(UpstreamError::Failed(message)) => native_raw_json(
+                StatusCode::BAD_GATEWAY,
+                format!(r#"{{"error":{}}}"#, json_string_literal(&message)),
+                request.headers(),
+            ),
+            Err(error) => upstream_error_timeout(error, SKILLS_SH_TIMEOUT, &request),
         };
     }
     let url = format!(
@@ -600,6 +609,13 @@ async fn popular_window(base: &str, limit: f64, offset: f64) -> Result<String, U
     let end = skip as f64 + limit.min(PAGE_SIZE);
     let data = popular_page(base, page).await?;
     let count = response_count(&data, "total").map_err(invalid_registry_response)?;
+    let has_more = data
+        .get("hasMore")
+        .and_then(|value| match value {
+            JsValue::Bool(value) => Some(*value),
+            _ => None,
+        })
+        .ok_or_else(|| invalid_registry_response("Invalid hasMore".to_owned()))?;
     let JsValue::Number(total) = count else {
         return Err(invalid_registry_response("Invalid total".to_owned()));
     };
@@ -619,7 +635,7 @@ async fn popular_window(base: &str, limit: f64, offset: f64) -> Result<String, U
 
 async fn popular_page(base: &str, page: f64) -> Result<JsValue, UpstreamError> {
     let url = format!("{base}/api/skills/all-time/{}", js_number_string(page));
-    fetch_skills_sh(&url, Duration::from_secs(30)).await
+    fetch_skills_sh(&url, POPULAR_SKILLS_SH_TIMEOUT).await
 }
 
 fn invalid_registry_response(message: String) -> UpstreamError {
@@ -658,13 +674,17 @@ pub(in crate::units) async fn skills_sh_preview(request: Request) -> Response {
                 &request,
             ),
             skill_bundle::PreviewError::Upstream(failure) => {
-                upstream_error_timeout(failure, Duration::from_secs(10), &request)
+                upstream_error_timeout(failure, SKILLS_SH_TIMEOUT, &request)
             }
         },
     }
 }
 
 const SKILLS_SH_API_URL: &str = "https://skills.sh";
+const GITHUB_API_URL: &str = "https://api.github.com";
+const GITHUB_RAW_URL: &str = "https://raw.githubusercontent.com";
+const SKILLS_SH_TIMEOUT: Duration = Duration::from_secs(10);
+const POPULAR_SKILLS_SH_TIMEOUT: Duration = Duration::from_secs(30);
 static SKILLS_SH_CLIENT: LazyLock<Result<reqwest::Client, ()>> = LazyLock::new(|| {
     reqwest::Client::builder()
         .user_agent("scarlett-factory/1.0")
@@ -729,7 +749,10 @@ pub(in crate::units) fn upstream_message(failure: &UpstreamError, timeout: Durat
         ),
         UpstreamError::Missing => "Skills API error: 404 Not Found".to_owned(),
         UpstreamError::Failed(message) => {
-            format!("Skills API request failed: {}", String::from_utf16_lossy(message))
+            format!(
+                "Skills API request failed: {}",
+                String::from_utf16_lossy(message)
+            )
         }
     }
 }

@@ -111,11 +111,7 @@ fn check_entry(rules: &Rules, key: &str, value: &Value) -> Check {
 }
 
 fn drain(rules: &Rules, stack: &mut Vec<Work>) -> Check {
-    while !stack.is_empty() {
-        let work = match stack.pop() {
-            Some(work) => work,
-            None => break,
-        };
+    while let Some(work) = stack.pop() {
         match work {
             Work::Text(text) => rules.text(text)?,
             Work::Entry(key, value, depth) => {

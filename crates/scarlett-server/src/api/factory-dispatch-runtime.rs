@@ -721,6 +721,32 @@ impl Effects {
                     Err(error) => settlement_failure(attempt.record, error),
                 };
             }
+            Err(FleetPrepareError::Setup(super::factory_scarlett_api_agent_controller::TurnStartError::CostApprovalRequired)) => {
+                let code = FailureCode::CostApprovalRequired;
+                return match attempt.refuse_before_provider(
+                    pool, SystemClock::now_ms(), code, code.metadata().label,
+                ).await {
+                    Ok(()) => Ok(PendingStartDisposition::Settled),
+                    Err(error) => settlement_failure(attempt.record, error),
+                };
+            }
+            Err(FleetPrepareError::Setup(super::factory_scarlett_api_agent_controller::TurnStartError::CredentialUnavailable(message))) => {
+                return match attempt.refuse_before_provider(
+                    pool, SystemClock::now_ms(), FailureCode::RunCredentialsUnavailable, message,
+                ).await {
+                    Ok(()) => Ok(PendingStartDisposition::Settled),
+                    Err(error) => settlement_failure(attempt.record, error),
+                };
+            }
+            Err(FleetPrepareError::Setup(super::factory_scarlett_api_agent_controller::TurnStartError::ModelUnavailable)) => {
+                return Ok(defer_kickoff(attempt.record, "setup_model_unavailable"));
+            }
+            Err(FleetPrepareError::Setup(super::factory_scarlett_api_agent_controller::TurnStartError::CustomProviderUnavailable)) => {
+                return Ok(defer_kickoff(attempt.record, "setup_custom_provider_unavailable"));
+            }
+            Err(FleetPrepareError::Setup(super::factory_scarlett_api_agent_controller::TurnStartError::ChatRouteUnavailable(_))) => {
+                return Ok(defer_kickoff(attempt.record, "setup_chat_route_unavailable"));
+            }
             Err(FleetPrepareError::Setup(error @ (
                 super::factory_scarlett_api_agent_controller::TurnStartError::SpendingPolicyRequired(_)
                 | super::factory_scarlett_api_agent_controller::TurnStartError::RunConfigurationInvalid(_)
@@ -869,7 +895,12 @@ fn settlement_failure(
 ) -> Result<PendingStartDisposition, StartError> {
     match error {
         kickoff_settlement::Error::OwnershipLost => Err(StartError::Stopped),
+        kickoff_settlement::Error::PublicationConflict => Err(StartError::failed(
+            FailureCode::PublicationConflict,
+            error.to_string(),
+        )),
         kickoff_settlement::Error::Database(_)
+        | kickoff_settlement::Error::PublicationUnreachable
         | kickoff_settlement::Error::ReceiptCommit(_)
         | kickoff_settlement::Error::Runs(_)
         | kickoff_settlement::Error::Audit(scarlett_runtime::events::EventError::Store(_)) => {

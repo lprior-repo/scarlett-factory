@@ -9,6 +9,7 @@ use sandbox_driver::{
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
+pub(crate) use super::fabro::run_environment::RemoteProvider;
 use super::fabro_sandboxes::{
     PortError, ProviderError, SandboxInfo, SandboxState, SandboxStatus, SandboxWorkspaceOwnership,
 };
@@ -17,31 +18,6 @@ use crate::units::parity::ProjectScope;
 const PROVIDER_TIMEOUT: Duration = Duration::from_secs(30);
 const DAYTONA_KEY: &str = "DAYTONA_API_KEY";
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) enum RemoteProvider {
-    Docker,
-    Daytona,
-}
-
-impl RemoteProvider {
-    pub(crate) const ALL: [Self; 2] = [Self::Docker, Self::Daytona];
-
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Docker => "docker",
-            Self::Daytona => "daytona",
-        }
-    }
-
-    fn parse(value: &str) -> Option<Self> {
-        match value {
-            "docker" => Some(Self::Docker),
-            "daytona" => Some(Self::Daytona),
-            _ => None,
-        }
-    }
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct RemoteRecord {
     pub provider: RemoteProvider,
@@ -49,6 +25,7 @@ pub(crate) struct RemoteRecord {
     pub org_id: String,
     pub project_id: Uuid,
     pub run_id: Uuid,
+    pub machine: Option<String>,
     pub working_directory: String,
     pub image: Option<String>,
     pub snapshot: Option<String>,
@@ -61,8 +38,7 @@ pub(crate) enum RecordError {
 }
 
 #[async_trait]
-trait RemoteRecordStore: Send + Sync {
-    async fn insert(&self, record: &RemoteRecord) -> Result<(), RecordError>;
+pub(crate) trait RemoteRecordStore: Send + Sync {
     async fn list_page(
         &self,
         scope: &ProjectScope,
@@ -81,63 +57,58 @@ trait RemoteRecordStore: Send + Sync {
 }
 
 #[derive(Clone)]
-struct PgRemoteRecords {
+pub(crate) struct PgRemoteRecords {
     pool: PgPool,
+}
+
+impl PgRemoteRecords {
+    pub(crate) fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
 }
 
 fn decode_record(row: &sqlx::postgres::PgRow) -> Result<RemoteRecord, RecordError> {
     let provider: String = row.try_get("provider").map_err(|_| RecordError::Invalid)?;
+    let native_id: Option<String> = row.try_get("native_id").map_err(|_| RecordError::Invalid)?;
+    let working_directory: Option<String> = row
+        .try_get("working_directory")
+        .map_err(|_| RecordError::Invalid)?;
     Ok(RemoteRecord {
         provider: RemoteProvider::parse(&provider).ok_or(RecordError::Invalid)?,
-        native_id: row.try_get("native_id").map_err(|_| RecordError::Invalid)?,
+        native_id: native_id.ok_or(RecordError::Invalid)?,
         org_id: row.try_get("org_id").map_err(|_| RecordError::Invalid)?,
         project_id: row
             .try_get("project_id")
             .map_err(|_| RecordError::Invalid)?,
         run_id: row.try_get("run_id").map_err(|_| RecordError::Invalid)?,
-        working_directory: row
-            .try_get("working_directory")
-            .map_err(|_| RecordError::Invalid)?,
+        machine: row.try_get("machine").map_err(|_| RecordError::Invalid)?,
+        working_directory: working_directory.ok_or(RecordError::Invalid)?,
         image: row.try_get("image").map_err(|_| RecordError::Invalid)?,
         snapshot: row.try_get("snapshot").map_err(|_| RecordError::Invalid)?,
     })
 }
 
+pub(crate) const RECORD_COLUMNS: &str =
+    "provider,native_id,org_id,project_id,run_id,machine,working_directory,image,snapshot";
+
+pub(crate) const READY_ROWS: &str =
+    "deleted_at IS NULL AND delete_requested_at IS NULL AND state='ready'";
+
 #[async_trait]
 impl RemoteRecordStore for PgRemoteRecords {
-    async fn insert(&self, record: &RemoteRecord) -> Result<(), RecordError> {
-        sqlx::query(
-            "INSERT INTO public.scarlett_remote_sandboxes
-             (provider,native_id,org_id,project_id,run_id,working_directory,image,snapshot)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
-        )
-        .bind(record.provider.as_str())
-        .bind(&record.native_id)
-        .bind(&record.org_id)
-        .bind(record.project_id)
-        .bind(record.run_id)
-        .bind(&record.working_directory)
-        .bind(&record.image)
-        .bind(&record.snapshot)
-        .execute(&self.pool)
-        .await
-        .map_err(|_| RecordError::Database)?;
-        Ok(())
-    }
-
     async fn list_page(
         &self,
         scope: &ProjectScope,
         after: Option<(String, String)>,
     ) -> Result<Vec<RemoteRecord>, RecordError> {
         let rows = match after {
-            Some((provider, native_id)) => sqlx::query(
-                "SELECT provider,native_id,org_id,project_id,run_id,working_directory,image,snapshot
+            Some((provider, native_id)) => sqlx::query(&format!(
+                "SELECT {RECORD_COLUMNS}
                  FROM public.scarlett_remote_sandboxes
-                 WHERE org_id=$1 AND project_id=$2 AND deleted_at IS NULL AND delete_requested_at IS NULL
+                 WHERE org_id=$1 AND project_id=$2 AND {READY_ROWS}
                    AND (provider,native_id)>($3,$4)
                  ORDER BY provider,native_id LIMIT 1024",
-            )
+            ))
             .bind(scope.org_id())
             .bind(scope.project_id())
             .bind(provider)
@@ -145,12 +116,12 @@ impl RemoteRecordStore for PgRemoteRecords {
             .fetch_all(&self.pool)
             .await
             .map_err(|_| RecordError::Database)?,
-            None => sqlx::query(
-                "SELECT provider,native_id,org_id,project_id,run_id,working_directory,image,snapshot
+            None => sqlx::query(&format!(
+                "SELECT {RECORD_COLUMNS}
                  FROM public.scarlett_remote_sandboxes
-                 WHERE org_id=$1 AND project_id=$2 AND deleted_at IS NULL AND delete_requested_at IS NULL
+                 WHERE org_id=$1 AND project_id=$2 AND {READY_ROWS}
                  ORDER BY provider,native_id LIMIT 1024",
-            )
+            ))
             .bind(scope.org_id())
             .bind(scope.project_id())
             .fetch_all(&self.pool)
@@ -165,12 +136,12 @@ impl RemoteRecordStore for PgRemoteRecords {
         scope: &ProjectScope,
         run_id: Uuid,
     ) -> Result<Vec<RemoteRecord>, RecordError> {
-        let rows = sqlx::query(
-            "SELECT provider,native_id,org_id,project_id,run_id,working_directory,image,snapshot
+        let rows = sqlx::query(&format!(
+            "SELECT {RECORD_COLUMNS}
              FROM public.scarlett_remote_sandboxes
-             WHERE org_id=$1 AND project_id=$2 AND run_id=$3 AND deleted_at IS NULL AND delete_requested_at IS NULL
+             WHERE org_id=$1 AND project_id=$2 AND run_id=$3 AND {READY_ROWS}
             ORDER BY created_at,native_id LIMIT 2",
-        )
+        ))
         .bind(scope.org_id())
         .bind(scope.project_id())
         .bind(run_id)
@@ -185,12 +156,12 @@ impl RemoteRecordStore for PgRemoteRecords {
         scope: &ProjectScope,
         native_id: &str,
     ) -> Result<Vec<RemoteRecord>, RecordError> {
-        let rows = sqlx::query(
-            "SELECT provider,native_id,org_id,project_id,run_id,working_directory,image,snapshot
+        let rows = sqlx::query(&format!(
+            "SELECT {RECORD_COLUMNS}
              FROM public.scarlett_remote_sandboxes
-             WHERE org_id=$1 AND project_id=$2 AND native_id=$3 AND deleted_at IS NULL AND delete_requested_at IS NULL
+             WHERE org_id=$1 AND project_id=$2 AND native_id=$3 AND {READY_ROWS}
              ORDER BY provider LIMIT 3",
-        )
+        ))
         .bind(scope.org_id())
         .bind(scope.project_id())
         .bind(native_id)
@@ -202,20 +173,28 @@ impl RemoteRecordStore for PgRemoteRecords {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ClientError {
+pub(crate) enum ClientError {
     NotFound,
     Unavailable,
+    NameConflict,
+    Rejected,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct CreatedSandbox {
-    native_id: String,
-    working_directory: String,
+pub(crate) struct CreatedSandbox {
+    pub native_id: String,
+    pub working_directory: String,
 }
 
 #[async_trait]
-trait ProviderClient: Send + Sync {
+pub(crate) trait ProviderClient: Send + Sync {
     async fn create(&self, spec: &SandboxSpec) -> Result<CreatedSandbox, ClientError>;
+    async fn find(&self, reference: &str, owner: &str) -> Result<Option<String>, ClientError>;
+    async fn recover(
+        &self,
+        reference: &str,
+        owner: &str,
+    ) -> Result<Option<CreatedSandbox>, ClientError>;
     async fn attach(&self, native_id: &str) -> Result<Arc<dyn Sandbox>, ClientError>;
     async fn describe(&self, native_id: &str) -> Result<DriverStatus, ClientError>;
     async fn delete(&self, native_id: &str) -> Result<(), ClientError>;
@@ -236,6 +215,41 @@ impl ProviderClient for DriverClient {
             native_id: sandbox.id().as_str().to_string(),
             working_directory: sandbox.working_directory().to_string(),
         })
+    }
+
+    async fn find(&self, reference: &str, owner: &str) -> Result<Option<String>, ClientError> {
+        let mut filter = sandbox_driver::SandboxFilter::default();
+        filter
+            .labels
+            .insert(OWNER_LABEL.to_string(), owner.to_string());
+        let statuses = tokio::time::timeout(PROVIDER_TIMEOUT, self.provider.list(&filter))
+            .await
+            .map_err(|_| ClientError::Unavailable)?
+            .map_err(client_error)?;
+        Ok(statuses
+            .iter()
+            .find(|status| {
+                status.id.as_str() == reference || status.name.as_deref() == Some(reference)
+            })
+            .map(|status| status.id.as_str().to_string()))
+    }
+
+    async fn recover(
+        &self,
+        reference: &str,
+        owner: &str,
+    ) -> Result<Option<CreatedSandbox>, ClientError> {
+        let Some(native_id) = self.find(reference, owner).await? else {
+            return Ok(None);
+        };
+        match self.attach(&native_id).await {
+            Ok(sandbox) => Ok(Some(CreatedSandbox {
+                native_id,
+                working_directory: sandbox.working_directory().to_string(),
+            })),
+            Err(ClientError::NotFound) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     async fn attach(&self, native_id: &str) -> Result<Arc<dyn Sandbox>, ClientError> {
@@ -263,8 +277,10 @@ impl ProviderClient for DriverClient {
     }
 }
 
+pub(crate) const OWNER_LABEL: &str = "dev.scarlett.sandbox-owner";
+
 #[async_trait]
-trait ProviderConnector: Send + Sync {
+pub(crate) trait ProviderConnector: Send + Sync {
     async fn connect(
         &self,
         scope: &ProjectScope,
@@ -277,32 +293,17 @@ pub(crate) struct DriverProviders {
     pool: PgPool,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum CreateError {
-    Provider,
-    Record,
-    Cleanup,
-}
-
 impl DriverProviders {
     pub(crate) fn new(pool: PgPool) -> Self {
         Self { pool }
     }
 
-    fn records(&self) -> PgRemoteRecords {
-        PgRemoteRecords {
-            pool: self.pool.clone(),
-        }
+    pub(crate) fn pool(&self) -> &PgPool {
+        &self.pool
     }
 
-    pub(crate) async fn create_recorded(
-        &self,
-        scope: &ProjectScope,
-        run_id: Uuid,
-        provider: RemoteProvider,
-        spec: &SandboxSpec,
-    ) -> Result<RemoteRecord, CreateError> {
-        create_recorded(self, &self.records(), scope, run_id, provider, spec).await
+    fn records(&self) -> PgRemoteRecords {
+        PgRemoteRecords::new(self.pool.clone())
     }
 
     pub(crate) async fn attach(
@@ -317,26 +318,22 @@ impl DriverProviders {
         client
             .attach(&record.native_id)
             .await
-            .map_err(|error| match error {
-                ClientError::NotFound => {
-                    PortError::Reconnect("sandbox is no longer available".into())
-                }
-                ClientError::Unavailable => unavailable(record.provider),
-            })
+            .map_err(|error| client_failure(record.provider, error))
     }
 
     pub(crate) async fn delete(
         &self,
         scope: &ProjectScope,
-        record: &RemoteRecord,
+        provider: RemoteProvider,
+        reference: &str,
     ) -> Result<(), PortError> {
         let client = self
-            .connect(scope, record.provider)
+            .connect(scope, provider)
             .await?
-            .ok_or_else(|| unavailable(record.provider))?;
-        match client.delete(&record.native_id).await {
+            .ok_or_else(|| unavailable(provider))?;
+        match client.delete(reference).await {
             Ok(()) | Err(ClientError::NotFound) => Ok(()),
-            Err(ClientError::Unavailable) => Err(unavailable(record.provider)),
+            Err(error) => Err(client_failure(provider, error)),
         }
     }
 
@@ -449,43 +446,6 @@ impl DriverProviders {
     }
 }
 
-async fn create_recorded<C: ProviderConnector, R: RemoteRecordStore>(
-    connector: &C,
-    records: &R,
-    scope: &ProjectScope,
-    run_id: Uuid,
-    provider: RemoteProvider,
-    spec: &SandboxSpec,
-) -> Result<RemoteRecord, CreateError> {
-    let client = connector
-        .connect(scope, provider)
-        .await
-        .map_err(|_| CreateError::Provider)?
-        .ok_or(CreateError::Provider)?;
-    let mut spec = spec.clone();
-    let sandbox = client
-        .create(&spec)
-        .await
-        .map_err(|_| CreateError::Provider)?;
-    let record = RemoteRecord {
-        provider,
-        native_id: sandbox.native_id,
-        org_id: scope.org_id().to_string(),
-        project_id: scope.project_id(),
-        run_id,
-        working_directory: sandbox.working_directory,
-        image: None,
-        snapshot: None,
-    };
-    if records.insert(&record).await.is_err() {
-        return match client.delete(&record.native_id).await {
-            Ok(()) | Err(ClientError::NotFound) => Err(CreateError::Record),
-            Err(ClientError::Unavailable) => Err(CreateError::Cleanup),
-        };
-    }
-    Ok(record)
-}
-
 async fn list_managed_page<C: ProviderConnector, R: RemoteRecordStore>(
     connector: &C,
     records: &R,
@@ -528,7 +488,7 @@ async fn list_managed_page<C: ProviderConnector, R: RemoteRecordStore>(
                 record.provider,
                 "recorded sandbox is no longer available",
             )),
-            Err(ClientError::Unavailable) => errors.push(provider_error(
+            Err(_) => errors.push(provider_error(
                 record.provider,
                 "provider lookup failed or timed out",
             )),
@@ -561,7 +521,7 @@ async fn lookup_managed<C: ProviderConnector, R: RemoteRecordStore>(
         match describe_record(connector, scope, record).await {
             Ok(info) => data.push(info),
             Err(ClientError::NotFound) => {}
-            Err(ClientError::Unavailable) => errors.push(provider_error(
+            Err(_) => errors.push(provider_error(
                 record.provider,
                 "provider lookup failed or timed out",
             )),
@@ -574,7 +534,7 @@ async fn lookup_managed<C: ProviderConnector, R: RemoteRecordStore>(
         match connector.connect(scope, provider).await {
             Ok(Some(client)) => match client.describe(native_id).await {
                 Ok(_) | Err(ClientError::NotFound) => {}
-                Err(ClientError::Unavailable) => errors.push(provider_error(
+                Err(_) => errors.push(provider_error(
                     provider,
                     "provider lookup failed or timed out",
                 )),
@@ -605,11 +565,24 @@ async fn describe_record<C: ProviderConnector>(
 }
 
 fn client_error(error: sandbox_driver::Error) -> ClientError {
+    use sandbox_driver::Error;
     match error {
-        sandbox_driver::Error::NotFound { .. } | sandbox_driver::Error::NotOwned { .. } => {
-            ClientError::NotFound
-        }
+        Error::NotFound { .. } | Error::NotOwned { .. } => ClientError::NotFound,
+        Error::InvalidSpec { field, .. } if field == "name" => ClientError::NameConflict,
+        Error::InvalidSpec { .. }
+        | Error::Unsupported { .. }
+        | Error::Auth(_)
+        | Error::ReadOnly { .. }
+        | Error::InvalidState { .. } => ClientError::Rejected,
+        Error::Provider(provider) if !provider.retryable => ClientError::Rejected,
         _ => ClientError::Unavailable,
+    }
+}
+
+fn client_failure(provider: RemoteProvider, error: ClientError) -> PortError {
+    match error {
+        ClientError::NotFound => PortError::Reconnect("sandbox is no longer available".into()),
+        _ => unavailable(provider),
     }
 }
 
@@ -693,18 +666,29 @@ mod tests {
     use super::*;
 
     struct FakeClient {
-        deleted: Arc<Mutex<Vec<String>>>,
-        fail_delete: bool,
         describe_error: ClientError,
     }
 
     #[async_trait]
     impl ProviderClient for FakeClient {
         async fn create(&self, _spec: &SandboxSpec) -> Result<CreatedSandbox, ClientError> {
-            Ok(CreatedSandbox {
-                native_id: "native".to_string(),
-                working_directory: "/workspace".to_string(),
-            })
+            Err(ClientError::Unavailable)
+        }
+
+        async fn find(
+            &self,
+            _reference: &str,
+            _owner: &str,
+        ) -> Result<Option<String>, ClientError> {
+            Ok(None)
+        }
+
+        async fn recover(
+            &self,
+            _reference: &str,
+            _owner: &str,
+        ) -> Result<Option<CreatedSandbox>, ClientError> {
+            Ok(None)
         }
 
         async fn attach(&self, _native_id: &str) -> Result<Arc<dyn Sandbox>, ClientError> {
@@ -715,16 +699,8 @@ mod tests {
             Err(self.describe_error)
         }
 
-        async fn delete(&self, native_id: &str) -> Result<(), ClientError> {
-            self.deleted
-                .lock()
-                .map_err(|_| ClientError::Unavailable)?
-                .push(native_id.to_string());
-            if self.fail_delete {
-                Err(ClientError::Unavailable)
-            } else {
-                Ok(())
-            }
+        async fn delete(&self, _native_id: &str) -> Result<(), ClientError> {
+            Ok(())
         }
     }
 
@@ -744,24 +720,10 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct FakeRecords {
-        inserted: Mutex<Vec<RemoteRecord>>,
-        fail_insert: bool,
-    }
+    struct FakeRecords;
 
     #[async_trait]
     impl RemoteRecordStore for FakeRecords {
-        async fn insert(&self, record: &RemoteRecord) -> Result<(), RecordError> {
-            if self.fail_insert {
-                return Err(RecordError::Database);
-            }
-            self.inserted
-                .lock()
-                .map_err(|_| RecordError::Database)?
-                .push(record.clone());
-            Ok(())
-        }
-
         async fn list_page(
             &self,
             _scope: &ProjectScope,
@@ -787,109 +749,16 @@ mod tests {
         }
     }
 
-    fn fixture(
-        fail_insert: bool,
-        fail_delete: bool,
-    ) -> (FakeConnector, FakeRecords, Arc<Mutex<Vec<String>>>) {
-        let deleted = Arc::new(Mutex::new(Vec::new()));
-        (
-            FakeConnector {
-                client: Arc::new(FakeClient {
-                    deleted: deleted.clone(),
-                    fail_delete,
-                    describe_error: ClientError::NotFound,
-                }),
-            },
-            FakeRecords {
-                inserted: Mutex::new(Vec::new()),
-                fail_insert,
-            },
-            deleted,
-        )
-    }
-
-    #[tokio::test]
-    async fn creation_saves_the_native_id_and_scope() {
-        let (connector, records, deleted) = fixture(false, false);
-        let scope = ProjectScope::new("org", Uuid::new_v4());
-        let run = Uuid::new_v4();
-        let spec = SandboxSpec::new(SandboxSource::Image {
-            reference: "ubuntu:24.04".into(),
-        });
-        let record = create_recorded(
-            &connector,
-            &records,
-            &scope,
-            run,
-            RemoteProvider::Docker,
-            &spec,
-        )
-        .await
-        .unwrap_or_else(|error| panic!("create: {error:?}"));
-        assert_eq!(record.native_id, "native");
-        assert_eq!(record.run_id, run);
-        assert_eq!(
-            records.inserted.lock().map(|records| records.len()).ok(),
-            Some(1)
-        );
-        assert!(
-            deleted
-                .lock()
-                .map(|deleted| deleted.is_empty())
-                .unwrap_or(false)
-        );
-    }
-
-    #[tokio::test]
-    async fn failed_record_save_compensates_provider_creation() {
-        let (connector, records, deleted) = fixture(true, false);
-        let result = create_recorded(
-            &connector,
-            &records,
-            &ProjectScope::new("org", Uuid::new_v4()),
-            Uuid::new_v4(),
-            RemoteProvider::Docker,
-            &SandboxSpec::new(SandboxSource::Image {
-                reference: "ubuntu:24.04".into(),
-            }),
-        )
-        .await;
-        assert_eq!(result.err(), Some(CreateError::Record));
-        assert_eq!(
-            deleted.lock().map(|deleted| deleted.as_slice()),
-            Ok(&["native".to_string()][..])
-        );
-    }
-
-    #[tokio::test]
-    async fn failed_compensation_is_not_reported_as_a_clean_save_failure() {
-        let (connector, records, _) = fixture(true, true);
-        let result = create_recorded(
-            &connector,
-            &records,
-            &ProjectScope::new("org", Uuid::new_v4()),
-            Uuid::new_v4(),
-            RemoteProvider::Docker,
-            &SandboxSpec::new(SandboxSource::Image {
-                reference: "ubuntu:24.04".into(),
-            }),
-        )
-        .await;
-        assert_eq!(result.err(), Some(CreateError::Cleanup));
-    }
-
     #[tokio::test]
     async fn lookup_without_a_record_reports_provider_outages() {
         let connector = FakeConnector {
             client: Arc::new(FakeClient {
-                deleted: Arc::new(Mutex::new(Vec::new())),
-                fail_delete: false,
                 describe_error: ClientError::Unavailable,
             }),
         };
         let (data, errors) = lookup_managed(
             &connector,
-            &FakeRecords::default(),
+            &FakeRecords,
             &ProjectScope::new("org", Uuid::new_v4()),
             "missing",
         )

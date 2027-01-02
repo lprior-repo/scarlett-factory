@@ -72,7 +72,7 @@ pub(in crate::units) async fn list_agents(
                 request.extensions(),
                 request.uri(),
                 auth.as_ref(),
-                super::factory_scarlett_api_stored_resources::requested_project(request.headers()),
+                super::super::factory_scarlett_api_stored_resources::requested_project(request.headers()),
             )
             .await
             {

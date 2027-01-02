@@ -27,10 +27,10 @@ pub fn effective_model_scope(scope: CredentialScope, context: ScopeContext) -> C
 }
 
 pub fn tenant_org_id(tenant: &Tenant) -> String {
-    tenant
-        .org_id
-        .clone()
-        .unwrap_or_else(|| format!("user:{}", tenant.user_id))
+    match &tenant.org_id {
+        Some(org_id) => org_id.clone(),
+        None => format!("user:{}", tenant.user_id),
+    }
 }
 
 pub fn is_factory_project_uuid(value: &str) -> bool {

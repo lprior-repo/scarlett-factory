@@ -6,6 +6,7 @@ use scarlett_runtime::session_runtime::{
     workspace_registration::{
         ReadError, WorkspaceReadIdentity, WorkspaceReadLease, WorkspaceRegistration,
     },
+    workspace_scope::WorkspaceScope,
 };
 use serde_json::{Value, json};
 
@@ -18,10 +19,17 @@ pub(in crate::units) async fn read<T: Send + 'static>(
     id: &str,
     operation: impl FnOnce(&Checkout) -> T + Send + 'static,
 ) -> Result<Option<T>, ReadError> {
-    let Some(entry) = storage.sessions.registered_workspace(id) else {
+    let Some(scope) = request_scope(auth) else {
         return Ok(None);
     };
-    read_entry(storage, auth, entry, operation).await
+    let Some(entry) = storage.sessions.registered_workspace(id, &scope) else {
+        return Ok(None);
+    };
+    read_entry(storage, &scope, entry, operation).await
+}
+
+fn request_scope(auth: &RequestAuth) -> Option<WorkspaceScope> {
+    auth.workspace_scope()
 }
 
 #[cfg(target_os = "linux")]
@@ -32,13 +40,11 @@ pub(in crate::units) async fn read_scoped<T: Send + 'static>(
     id: &str,
     operation: impl FnOnce(&Checkout) -> T + Send + 'static,
 ) -> Result<Option<T>, ReadError> {
-    let Some(entry) = storage.sessions.registered_workspace(id) else {
+    let scope = WorkspaceScope::new(scope.org_id(), scope.project_id(), scope.user_id());
+    let Some(entry) = storage.sessions.registered_workspace(id, &scope) else {
         return Ok(None);
     };
-    if entry.binding().project_id != scope.project_id() {
-        return Ok(None);
-    }
-    read_entry(storage, auth, entry, operation).await
+    read_entry(storage, &scope, entry, operation).await
 }
 
 #[cfg_attr(
@@ -54,19 +60,16 @@ pub(in crate::units) async fn publication_lease(
     id: &str,
     expected: &WorkspaceReadIdentity,
 ) -> Result<Option<WorkspaceReadLease>, ReadError> {
-    let Some(entry) = storage.sessions.registered_workspace(id) else {
+    let Some(scope) = request_scope(auth) else {
+        return Ok(None);
+    };
+    let Some(entry) = storage.sessions.registered_workspace(id, &scope) else {
         return Ok(None);
     };
     if entry.binding().pinned_revision.as_deref() != Some(expected.pinned_revision()) {
         return Ok(None);
     }
-    let Some(escrow) = entry.try_read(
-        &storage.pool,
-        storage.integrations,
-        &auth.org_id,
-        &auth.user_id,
-    )?
-    else {
+    let Some(escrow) = entry.try_read(&storage.pool, storage.integrations, &scope)? else {
         return Ok(None);
     };
     escrow.verify_identity(expected).await
@@ -74,17 +77,14 @@ pub(in crate::units) async fn publication_lease(
 
 pub(in crate::units) async fn read_entry<T: Send + 'static>(
     storage: &ProjectReads,
-    auth: &RequestAuth,
+    scope: &WorkspaceScope,
     entry: Arc<WorkspaceRegistration>,
     operation: impl FnOnce(&Checkout) -> T + Send + 'static,
 ) -> Result<Option<T>, ReadError> {
-    let Some(escrow) = entry.try_read(
-        &storage.pool,
-        storage.integrations,
-        &auth.org_id,
-        &auth.user_id,
-    )?
-    else {
+    if !scope.permits(entry.binding()) {
+        return Ok(None);
+    }
+    let Some(escrow) = entry.try_read(&storage.pool, storage.integrations, scope)? else {
         return Ok(None);
     };
     escrow.run(operation).await
@@ -103,16 +103,13 @@ pub(in crate::units) async fn read_with_identity<T: Send + 'static>(
     id: &str,
     operation: impl FnOnce(&Checkout, &str) -> T + Send + 'static,
 ) -> Result<Option<(T, WorkspaceReadIdentity)>, ReadError> {
-    let Some(entry) = storage.sessions.registered_workspace(id) else {
+    let Some(scope) = request_scope(auth) else {
         return Ok(None);
     };
-    let Some(escrow) = entry.try_read(
-        &storage.pool,
-        storage.integrations,
-        &auth.org_id,
-        &auth.user_id,
-    )?
-    else {
+    let Some(entry) = storage.sessions.registered_workspace(id, &scope) else {
+        return Ok(None);
+    };
+    let Some(escrow) = entry.try_read(&storage.pool, storage.integrations, &scope)? else {
         return Ok(None);
     };
     escrow.run_with_identity(operation).await
@@ -181,13 +178,16 @@ pub(super) async fn discovery(
     auth: &RequestAuth,
     headers: &HeaderMap,
 ) -> axum::response::Response {
-    let mut entries = storage.sessions.registered_workspaces();
+    let Some(scope) = request_scope(auth) else {
+        return native_json(StatusCode::OK, json!({"workspaces": []}), headers);
+    };
+    let mut entries = storage.sessions.registered_workspaces(&scope);
     entries.sort_unstable_by_key(|entry| (entry.binding().link_id, entry.binding().row_id));
     let mut visible = Vec::with_capacity(entries.len());
     for entry in entries {
         let id = entry.binding().key();
         let read_only = !entry.can_write(&auth.user_id);
-        match read_entry(storage, auth, entry, super::workspace_skills::configured).await {
+        match read_entry(storage, &scope, entry, super::workspace_skills::configured).await {
             Ok(Some(skills)) => {
                 visible.push(info(&id, false, storage.bm25_search, skills, read_only))
             }

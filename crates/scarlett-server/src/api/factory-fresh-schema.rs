@@ -1,9 +1,13 @@
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
+use std::time::Duration;
+
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
 use thiserror::Error;
 
 const STARTUP_SCHEMA_LOCK: i64 = 7_214_013_107;
+const PERFORMANCE_INDEX_LOCK: i64 = 7_214_013_111;
+const PERFORMANCE_INDEX_RETRY: Duration = Duration::from_secs(5);
 /// How long one startup statement waits for a lock another session holds.
 const LOCK_TIMEOUT: &str = "30s";
 const EXPECTED_TABLES: &str = include_str!("../../assets/original-tables.txt");
@@ -27,7 +31,7 @@ const MESSAGE_METADATA_DECODER: &str = r#"
 /// which filters on `kickoff_key` alone and so cannot use the tenant-unique
 /// `(org_id, factory_project_id, kickoff_key)` index. The same key stays legal in different
 /// scopes at the storage layer; run start rejects that reuse itself.
-const ADDITIVE_INDEXES: [(&str, &str); 2] = [
+const ADDITIVE_INDEXES: [(&str, &str); 3] = [
     (
         "idx_scarlett_schedule_triggers_native_agent_outstanding",
         "public.scarlett_schedule_triggers (actual_fire_at, id) \
@@ -36,6 +40,47 @@ const ADDITIVE_INDEXES: [(&str, &str); 2] = [
     (
         "factory_pending_starts_kickoff_key_idx",
         "public.factory_pending_starts (kickoff_key)",
+    ),
+    (
+        "factory_work_item_funding_tickets_cost_read_idx",
+        "public.factory_work_item_funding_tickets \
+         (org_id, factory_project_id, created_at, ticket_id)",
+    ),
+];
+
+const PERFORMANCE_INDEXES: [(&str, &str); 8] = [
+    (
+        "factory_projects_org_updated_id_idx",
+        "public.factory_projects (org_id, updated_at DESC, id ASC)",
+    ),
+    (
+        "factory_work_items_id_text_idx",
+        "public.factory_work_items ((id::text))",
+    ),
+    (
+        "factory_project_repositories_id_text_idx",
+        "public.factory_project_repositories ((id::text))",
+    ),
+    (
+        "factory_project_source_control_connections_id_text_idx",
+        "public.factory_project_source_control_connections ((id::text))",
+    ),
+    (
+        "source_control_sessions_org_project_idx",
+        "public.source_control_sessions (org_id, factory_project_id)",
+    ),
+    (
+        "factory_open_runs_org_project_open_idx",
+        "public.factory_open_runs (org_id, factory_project_id) WHERE closed_at IS NULL",
+    ),
+    (
+        "scarlett_api_run_alias_run_alias",
+        "public.scarlett_api_run_alias (org, project_id, run_id, alias)",
+    ),
+    (
+        "scarlett_messages_physical_order_idx",
+        "public.scarlett_messages (thread_id, \"resourceId\", org_id, project_id, \
+         (COALESCE(\"createdAtZ\", \"createdAt\" AT TIME ZONE 'UTC')), id)",
     ),
 ];
 
@@ -181,6 +226,21 @@ async fn initialize(
     scarlett_runtime::pg::factory_attempt_archive::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::api_vault::VaultStore::ensure_schema_in(&mut transaction).await?;
     sqlx::raw_sql(include_str!(
+        "../../../../migrations/0451-cost-controls.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/0462-cost-dispatch-approval.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/0463-agent-call-costs.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::raw_sql(include_str!(
         "../../../../migrations/gitlab-notification-deliveries.sql"
     ))
     .execute(&mut *transaction)
@@ -196,17 +256,17 @@ async fn initialize(
     .execute(&mut *transaction)
     .await?;
     sqlx::raw_sql(include_str!(
+        "../../../../migrations/factory-publication-receipts.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::raw_sql(include_str!(
         "../../../../migrations/factory-manual-run-consent.sql"
     ))
     .execute(&mut *transaction)
     .await?;
-    for migration in api_additive::ADDITIVE_MIGRATIONS {
-        sqlx::raw_sql(migration)
-            .execute(&mut *transaction)
-            .await?;
-    }
     sqlx::raw_sql(include_str!(
-        "../../../../migrations/0120-api-workflow-versions.sql"
+        "../../../../migrations/0110-install-session.sql"
     ))
     .execute(&mut *transaction)
     .await?;
@@ -236,13 +296,32 @@ async fn initialize(
     ))
     .execute(&mut *transaction)
     .await?;
+    sqlx::raw_sql(include_str!("../../../../migrations/0170-fb12-catalog.sql"))
+        .execute(&mut *transaction)
+        .await?;
+    for migration in api_additive::ADDITIVE_MIGRATIONS {
+        sqlx::raw_sql(migration)
+            .execute(&mut *transaction)
+            .await?;
+    }
 
     sqlx::raw_sql(include_str!("../../migrations/0230-thread-project.sql"))
         .execute(&mut *transaction)
         .await?;
     scarlett_runtime::pg::responses_lineage::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::pg::controller_turn_budget::ensure_schema_in(&mut transaction).await?;
-    api_additive::install(&mut transaction).await?;
+    let unassigned_runs = api_additive::install(&mut transaction).await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/0120-api-workflow-versions.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::raw_sql(include_str!("../../../../migrations/0170-fb12-catalog.sql"))
+        .execute(&mut *transaction)
+        .await?;
+    sqlx::raw_sql(include_str!("../../../../migrations/0490-knowledge.sql"))
+        .execute(&mut *transaction)
+        .await?;
     sqlx::query(
         r#"CREATE TABLE IF NOT EXISTS public.scarlett_provider_accounts (
             "authorId" text NOT NULL, "providerId" text NOT NULL, "connectionId" text NOT NULL,
@@ -304,6 +383,14 @@ async fn initialize(
     }
     if rewritten > 0 {
         tracing::error!("renamed old keys and values inside {rewritten} stored row(s)");
+    }
+    if unassigned_runs > 0 {
+        tracing::warn!(
+            unassigned_runs,
+            "workflow runs have no unambiguous project assignment"
+        );
+    } else {
+        tracing::info!("all workflow runs have a project assignment");
     }
     Ok(outcome)
 }
@@ -484,6 +571,163 @@ async fn ensure_workspace_operation_timeout_numeric(
     Ok(())
 }
 
+pub async fn performance_index_pool(pool: &sqlx::PgPool) -> Result<sqlx::PgPool, sqlx::Error> {
+    sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .after_connect(|connection, _| {
+            Box::pin(async move {
+                sqlx::query(
+                    "SELECT set_config('lock_timeout', '0', false), \
+                     set_config('statement_timeout', '0', false)",
+                )
+                .execute(connection)
+                .await?;
+                Ok(())
+            })
+        })
+        .connect_with(pool.connect_options().as_ref().clone())
+        .await
+}
+
+pub async fn ensure_performance_indexes(pool: sqlx::PgPool) {
+    install_performance_indexes(&pool).await;
+    pool.close().await;
+}
+
+async fn install_performance_indexes(pool: &sqlx::PgPool) {
+    let mut connection = match pool.acquire().await {
+        Ok(connection) => connection,
+        Err(error) => {
+            eprintln!("could not acquire a connection for performance indexes: {error}");
+            return;
+        }
+    };
+    if !claim_performance_index_lock(&mut connection).await {
+        return;
+    }
+    for (name, definition) in PERFORMANCE_INDEXES {
+        install_performance_index(&mut connection, name, definition).await;
+    }
+    if index_is_valid(&mut connection, "scarlett_api_run_alias_run_alias").await {
+        drop_index_concurrently(&mut connection, "scarlett_api_run_alias_run").await;
+    }
+    if let Err(error) = sqlx::query("SELECT pg_advisory_unlock($1)")
+        .bind(PERFORMANCE_INDEX_LOCK)
+        .execute(&mut *connection)
+        .await
+    {
+        eprintln!("could not release performance index maintenance: {error}");
+    }
+}
+
+async fn claim_performance_index_lock(connection: &mut PgConnection) -> bool {
+    let mut announced = false;
+    loop {
+        match sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
+            .bind(PERFORMANCE_INDEX_LOCK)
+            .fetch_one(&mut *connection)
+            .await
+        {
+            Ok(true) => return true,
+            Ok(false) => {
+                if !announced {
+                    eprintln!(
+                        "another server is building the performance indexes; waiting for it to finish"
+                    );
+                    announced = true;
+                }
+                tokio::time::sleep(PERFORMANCE_INDEX_RETRY).await;
+            }
+            Err(error) => {
+                eprintln!("could not claim performance index maintenance: {error}");
+                return false;
+            }
+        }
+    }
+}
+
+async fn install_performance_index(
+    connection: &mut PgConnection,
+    name: &str,
+    definition: &str,
+) {
+    let valid: Option<bool> = match index_validity(connection, name).await {
+        Ok(valid) => valid,
+        Err(error) => {
+            eprintln!("could not inspect performance index {name}: {error}");
+            return;
+        }
+    };
+    if valid == Some(true) {
+        return;
+    }
+    if valid == Some(false)
+        && !drop_index_concurrently(connection, name).await
+    {
+        return;
+    }
+    if let Err(error) = sqlx::query(&format!(
+        "CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} ON {definition}"
+    ))
+    .execute(connection)
+    .await
+    {
+        eprintln!("performance index {name} was not installed: {error}");
+    }
+}
+
+async fn index_validity(
+    connection: &mut PgConnection,
+    name: &str,
+) -> Result<Option<bool>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT i.indisvalid FROM pg_index i \
+         JOIN pg_class c ON c.oid = i.indexrelid \
+         JOIN pg_namespace n ON n.oid = c.relnamespace \
+         WHERE n.nspname = 'public' AND c.relname = $1",
+    )
+    .bind(name)
+    .fetch_optional(connection)
+    .await
+}
+
+async fn index_is_valid(connection: &mut PgConnection, name: &str) -> bool {
+    match index_validity(connection, name).await {
+        Ok(valid) => valid == Some(true),
+        Err(error) => {
+            eprintln!("could not inspect performance index {name}: {error}");
+            false
+        }
+    }
+}
+
+async fn drop_index_concurrently(connection: &mut PgConnection, name: &str) -> bool {
+    let exists: bool = match sqlx::query_scalar("SELECT to_regclass('public.' || $1::text) IS NOT NULL")
+        .bind(name)
+        .fetch_one(&mut *connection)
+        .await
+    {
+        Ok(exists) => exists,
+        Err(error) => {
+            eprintln!("could not inspect index {name}: {error}");
+            return false;
+        }
+    };
+    if !exists {
+        return true;
+    }
+    match sqlx::query(&format!("DROP INDEX CONCURRENTLY IF EXISTS public.{name}"))
+        .execute(connection)
+        .await
+    {
+        Ok(_) => true,
+        Err(error) => {
+            eprintln!("could not drop index {name}: {error}");
+            false
+        }
+    }
+}
+
 async fn ensure_index(
     tx: &mut Transaction<'_, Postgres>,
     name: &str,
@@ -586,7 +830,7 @@ mod stored_values;
 use scarlett_runtime::pg::collection as pg_collection;
 use scarlett_runtime::pg::scarlett_schemas;
 
-pub const FRESH_SCHEMA_STATEMENT_COUNT: usize = 275;
+pub const FRESH_SCHEMA_STATEMENT_COUNT: usize = 302;
 
 #[cfg(test)]
 #[path = "factory-fresh-schema/tests.rs"]

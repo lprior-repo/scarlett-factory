@@ -6,12 +6,55 @@ use uuid::Uuid;
 
 use super::{LineageError, PullRequestLineage, VerifiedLineage, pull_request_lineage, record_base};
 
-const RUNS: &str = include_str!("../../../../migrations/0100-api-runs.sql");
-const BLOBS: &str = include_str!("../../../../migrations/0130-api-blobs.sql");
-const CHANGES: &str = include_str!("../../../../migrations/0255-api-run-changes.sql");
-const LINEAGE: &str = include_str!("../../../../migrations/0485-fb09-run-lineage.sql");
+const LINEAGE_MIGRATION: &str = include_str!("../../../../migrations/0485-fb09-run-lineage.sql");
 const ORG: &str = "org";
 const PROJECT: &str = "project";
+
+const PREREQUISITE: &str = r#"
+CREATE TABLE public.scarlett_api_runs (
+    org text NOT NULL, project_id text NOT NULL, run_id uuid NOT NULL,
+    PRIMARY KEY (org, project_id, run_id));
+CREATE TABLE public.scarlett_api_blobs (
+    hash text PRIMARY KEY, content bytea NOT NULL, size bigint NOT NULL);
+CREATE TABLE public.scarlett_api_blob_owners (
+    org text NOT NULL, project_id text NOT NULL, run_id uuid NOT NULL,
+    hash text NOT NULL REFERENCES public.scarlett_api_blobs (hash),
+    PRIMARY KEY (run_id, hash));
+CREATE INDEX scarlett_api_blob_owners_scope
+    ON public.scarlett_api_blob_owners (org, project_id, run_id, hash);
+CREATE TABLE public.scarlett_api_run_changes (
+    org text NOT NULL,
+    project_id text NOT NULL,
+    run_id uuid NOT NULL,
+    base_commit text,
+    base_state text NOT NULL DEFAULT 'pending'
+        CHECK (base_state IN ('pending', 'captured', 'unavailable')),
+    base_detail text,
+    final_sha text,
+    final_diff_hash text,
+    final_state text NOT NULL DEFAULT 'pending'
+        CHECK (final_state IN ('pending', 'captured', 'unavailable')),
+    final_detail text,
+    concluded_at timestamptz,
+    final_truncated boolean NOT NULL DEFAULT false,
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (org, project_id, run_id),
+    CONSTRAINT scarlett_api_run_changes_run_fk
+        FOREIGN KEY (org, project_id, run_id)
+        REFERENCES public.scarlett_api_runs (org, project_id, run_id) ON DELETE CASCADE,
+    CHECK (base_commit IS NULL OR octet_length(base_commit) BETWEEN 4 AND 128),
+    CHECK (final_sha IS NULL OR octet_length(final_sha) BETWEEN 4 AND 128),
+    CHECK (final_diff_hash IS NULL OR final_diff_hash ~ '^[0-9a-f]{64}$'),
+    CHECK (base_state <> 'captured' OR base_commit IS NOT NULL),
+    CHECK (base_state <> 'unavailable' OR base_detail IS NOT NULL),
+    CHECK (final_state <> 'captured'
+        OR (final_sha IS NOT NULL AND final_diff_hash IS NOT NULL AND concluded_at IS NOT NULL)),
+    CHECK (final_state <> 'unavailable' OR final_detail IS NOT NULL),
+    CHECK (final_diff_hash IS NULL OR final_state = 'captured')
+);
+CREATE INDEX scarlett_api_run_changes_run
+    ON public.scarlett_api_run_changes (run_id);
+"#;
 
 struct Fixture {
     admin: PgPool,
@@ -40,15 +83,14 @@ impl Fixture {
             .connect_with(options)
             .await
             .expect("connect database");
-        crate::flow::store::schema::install(&pool)
+        sqlx::raw_sql(PREREQUISITE)
+            .execute(&pool)
             .await
-            .expect("install flow schema");
-        for migration in [RUNS, BLOBS, CHANGES, LINEAGE] {
-            sqlx::raw_sql(migration)
-                .execute(&pool)
-                .await
-                .expect("install migration");
-        }
+            .expect("install 0255 prerequisite tables");
+        sqlx::raw_sql(LINEAGE_MIGRATION)
+            .execute(&pool)
+            .await
+            .expect("install lineage migration");
         Self {
             admin,
             pool,
@@ -58,37 +100,11 @@ impl Fixture {
 
     async fn add_run(&self, run_id: Uuid) {
         sqlx::query(
-            "INSERT INTO flow.graph (digest, source, body) VALUES ($1, '', $1) ON CONFLICT DO NOTHING",
-        )
-        .bind([0_u8; 32].as_slice())
-        .execute(&self.pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO flow.shard (shard, slot, engine_version) VALUES (0, 0, 1) ON CONFLICT DO NOTHING",
-        )
-        .execute(&self.pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO flow.run (run_id, shard, project_id, start_key, graph_digest, engine_version)
-             VALUES ($1, 0, $2, $3, $4, 1)",
-        )
-        .bind(run_id)
-        .bind(PROJECT)
-        .bind(run_id.to_string())
-        .bind([0_u8; 32].as_slice())
-        .execute(&self.pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO public.scarlett_api_runs
-             (org,project_id,run_id,request_digest,title) VALUES ($1,$2,$3,$4,'run')",
+            "INSERT INTO public.scarlett_api_runs (org,project_id,run_id) VALUES ($1,$2,$3)",
         )
         .bind(ORG)
         .bind(PROJECT)
         .bind(run_id)
-        .bind([0_u8; 32].as_slice())
         .execute(&self.pool)
         .await
         .unwrap();
@@ -190,17 +206,10 @@ async fn identical_base_retry_is_idempotent() {
     let fixture = Fixture::new().await;
     let run_id = Uuid::new_v4();
     fixture.add_run(run_id).await;
-    fixture
-        .record_verified_base(run_id, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-        .await;
-    fixture
-        .record_verified_base(run_id, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-        .await;
+    fixture.record_verified_base(run_id, "b1").await;
+    fixture.record_verified_base(run_id, "b1").await;
     let stored = row(&fixture.pool, run_id).await;
-    assert_eq!(
-        stored.base_commit,
-        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    );
+    assert_eq!(stored.base_commit, "b1");
     assert_eq!(stored.repository, "https://github.com/owner/repo");
     fixture.close().await;
 }
@@ -210,28 +219,17 @@ async fn conflicting_base_is_rejected_without_changes() {
     let fixture = Fixture::new().await;
     let run_id = Uuid::new_v4();
     fixture.add_run(run_id).await;
-    fixture
-        .record_verified_base(run_id, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-        .await;
+    fixture.record_verified_base(run_id, "b1").await;
 
     let mut transaction = fixture.pool.begin().await.unwrap();
-    let error = record_base(
-        &mut transaction,
-        ORG,
-        PROJECT,
-        run_id,
-        &base("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
-    )
-    .await
-    .unwrap_err();
+    let error = record_base(&mut transaction, ORG, PROJECT, run_id, &base("b2"))
+        .await
+        .unwrap_err();
     assert!(matches!(error, LineageError::ConflictingBase { run_id: id } if id == run_id));
     transaction.rollback().await.unwrap();
 
     let stored = row(&fixture.pool, run_id).await;
-    assert_eq!(
-        stored.base_commit,
-        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    );
+    assert_eq!(stored.base_commit, "b1");
     fixture.close().await;
 }
 
@@ -259,18 +257,11 @@ async fn concurrent_conflicting_bases_have_exactly_one_winner() {
             }
         }
     };
-    let (first_won, second_won) = tokio::join!(
-        attempt("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
-        attempt("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
-    );
+    let (first_won, second_won) = tokio::join!(attempt("b1"), attempt("b2"));
     assert_ne!(first_won, second_won);
 
     let stored = row(&fixture.pool, run_id).await;
-    let expected = if first_won {
-        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    } else {
-        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-    };
+    let expected = if first_won { "b1" } else { "b2" };
     assert_eq!(stored.base_commit, expected);
     fixture.close().await;
 }
@@ -280,15 +271,9 @@ async fn base_for_missing_run_is_rejected() {
     let fixture = Fixture::new().await;
     let run_id = Uuid::new_v4();
     let mut transaction = fixture.pool.begin().await.unwrap();
-    let error = record_base(
-        &mut transaction,
-        ORG,
-        PROJECT,
-        run_id,
-        &base("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
-    )
-    .await
-    .unwrap_err();
+    let error = record_base(&mut transaction, ORG, PROJECT, run_id, &base("b1"))
+        .await
+        .unwrap_err();
     assert!(matches!(error, LineageError::RunNotFound { run_id: id, .. } if id == run_id));
     transaction.rollback().await.unwrap();
     fixture.close().await;
@@ -300,15 +285,9 @@ async fn foreign_scoped_base_is_rejected() {
     let run_id = Uuid::new_v4();
     fixture.add_run(run_id).await;
     let mut transaction = fixture.pool.begin().await.unwrap();
-    let error = record_base(
-        &mut transaction,
-        "other-org",
-        PROJECT,
-        run_id,
-        &base("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
-    )
-    .await
-    .unwrap_err();
+    let error = record_base(&mut transaction, "other-org", PROJECT, run_id, &base("b1"))
+        .await
+        .unwrap_err();
     assert!(matches!(error, LineageError::RunNotFound { .. }));
     transaction.rollback().await.unwrap();
     fixture.close().await;
@@ -325,9 +304,7 @@ async fn projection_requires_verified_base_and_captured_final() {
         .unwrap();
     assert!(absent.is_none());
 
-    fixture
-        .record_verified_base(run_id, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-        .await;
+    fixture.record_verified_base(run_id, "b1").await;
     let pending = pull_request_lineage(&fixture.pool, ORG, PROJECT, run_id)
         .await
         .unwrap();
@@ -340,9 +317,7 @@ async fn projection_reads_scoped_metadata_and_owned_diff() {
     let fixture = Fixture::new().await;
     let run_id = Uuid::new_v4();
     fixture.add_run(run_id).await;
-    fixture
-        .record_verified_base(run_id, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-        .await;
+    fixture.record_verified_base(run_id, "b1").await;
     let hash = "a".repeat(64);
     let diff = b"diff --git a/f b/f\n".to_vec();
     fixture.capture_final(run_id, &hash, &diff).await;
@@ -359,7 +334,7 @@ async fn projection_reads_scoped_metadata_and_owned_diff() {
         final_truncated,
         concluded_at,
     } = projected;
-    assert_eq!(lineage, base("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+    assert_eq!(lineage, base("b1"));
     assert_eq!(final_sha, "f".repeat(40));
     assert_eq!(projected_diff, diff);
     assert_eq!(final_state, "captured");
@@ -378,13 +353,11 @@ async fn projection_ignores_final_without_owned_diff_blob() {
     let fixture = Fixture::new().await;
     let run_id = Uuid::new_v4();
     fixture.add_run(run_id).await;
-    fixture
-        .record_verified_base(run_id, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-        .await;
+    fixture.record_verified_base(run_id, "b1").await;
     let hash = "c".repeat(64);
     sqlx::query("INSERT INTO public.scarlett_api_blobs (hash,content,size) VALUES ($1,$2,0)")
         .bind(&hash)
-        .bind(&[][..])
+        .bind(&[] as &[u8])
         .execute(&fixture.pool)
         .await
         .unwrap();

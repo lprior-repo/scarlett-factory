@@ -65,8 +65,12 @@ async fn materialize_in_snapshot(
     else {
         return Ok(None);
     };
+    let header = match header {
+        Some(header) => header,
+        None => run.header.header,
+    };
     Ok(Some(materialize_workflow_snapshot(
-        header.unwrap_or(run.header.header),
+        header,
         &run.entries,
         run.state_base.as_ref(),
     )?))

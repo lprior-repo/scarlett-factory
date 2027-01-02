@@ -1,13 +1,13 @@
 use super::*;
-use crate::units::factory_scarlett_api_workspaces::{SkillsRegistry, SkillsRegistryGitHub};
-use axum::{Json, routing::get};
+use crate::units::factory_scarlett_api_workspaces::SkillsRegistry;
+use axum::response::{IntoResponse, Response};
 
 const EDITOR: &str = "/api/editor/builder/registries/skills-sh";
 const WORKSPACE: &str = "/api/workspaces/workspace-fixture/skills-sh";
-const SHA: &str = "0123456789012345678901234567890123456789";
 
-async fn skills_api(uri: axum::http::Uri) -> (StatusCode, Json<Value>) {
-    let body = match uri.to_string().as_str() {
+async fn skills_api(uri: axum::http::Uri) -> Response {
+    let path = uri.to_string();
+    let body = match path.as_str() {
         "/api/search?q=code%20%26%20review&limit=3" => json!({
             "count":1,"skills":[{"id":"audit","source":"demo/reviews","skillId":"audit","name":"Code Review","installs":32}]
         }),
@@ -22,110 +22,51 @@ async fn skills_api(uri: axum::http::Uri) -> (StatusCode, Json<Value>) {
                 {"source":"demo/reviews","skillId":"audit","name":"Code Review","installs":32}
             ]
         }),
-        _ => return github_api(uri).await,
+        "/api/download/demo/reviews/audit" => json!({"files":[
+            {"path":"SKILL.md","contents":"---\nname: Code Review\ndescription: Review output\n---\nCheck generated output."},
+            {"path":"references/readme.txt","contents":"read me"}
+        ]}),
+        "/api/download/demo/reviews/skills%2Fpdf" => json!({"files":[
+            {"path":"SKILL.md","contents":"---\nname: pdf\ndescription: PDF tools\n---\nExtract text."}
+        ]}),
+        "/api/download/demo/reviews/empty" => json!({"files":[]}),
+        "/api/download/demo/reviews/blank" => json!({"files":[{"path":"SKILL.md","contents":""}]}),
+        "/api/download/demo/reviews/bad.name" => {
+            json!({"files":[{"path":"SKILL.md","contents":"Instructions"}]})
+        },
+        "/api/download/demo/reviews/traversal" => {
+            json!({"files":[{"path":"../secret","contents":"secret"}]})
+        }
+        "/api/download/demo/reviews/absolute" => {
+            json!({"files":[{"path":"/tmp/secret","contents":"secret"}]})
+        }
+        "/api/download/demo/unavailable/audit" => {
+            return (StatusCode::SERVICE_UNAVAILABLE, "unavailable").into_response();
+        }
+        _ => return (StatusCode::NOT_FOUND, "not found").into_response(),
     };
-    (StatusCode::OK, Json(body))
+    (StatusCode::OK, axum::Json(body)).into_response()
 }
 
-async fn github_api(uri: axum::http::Uri) -> (StatusCode, Json<Value>) {
-    if uri.path().starts_with("/repos/demo/unavailable/") || uri.path() == "/repos/demo/unavailable"
-    {
-        return (StatusCode::SERVICE_UNAVAILABLE, Json(Value::Null));
-    }
-    if uri.path() == "/repos/demo/binary" {
-        return (StatusCode::OK, Json(json!({"default_branch":"main"})));
-    }
-    if uri.path() == "/repos/demo/binary/commits/main" {
-        return (StatusCode::OK, Json(json!({"sha":SHA})));
-    }
-    if uri.path() == "/repos/demo/binary/git/trees/0123456789012345678901234567890123456789" {
-        return (
-            StatusCode::OK,
-            Json(json!({"truncated":false,"tree":[
-                {"path":"SKILL.md","mode":"100644","type":"blob","size":45},
-                {"path":"icon.bin","mode":"100644","type":"blob","size":2}
-            ]})),
-        );
-    }
-    let body = match uri.to_string().as_str() {
-        "/repos/demo/reviews" => json!({"default_branch":"main"}),
-        "/repos/demo/reviews/commits/main" => json!({"sha":SHA}),
-        "/repos/demo/reviews/git/trees/0123456789012345678901234567890123456789?recursive=1" => {
-            json!({
-                "truncated":false,"tree":[
-                    {"path":"skills/audit/SKILL.md","mode":"100644","type":"blob","size":94},
-                    {"path":"skills/audit/references/readme.txt","mode":"100644","type":"blob","size":7},
-                    {"path":"skills/pdf/SKILL.md","mode":"100644","type":"blob","size":45}
-                ]
-            })
-        }
-        _ => return (StatusCode::NOT_FOUND, Json(Value::Null)),
-    };
-    (StatusCode::OK, Json(body))
-}
-
-async fn github_raw(uri: axum::http::Uri) -> axum::response::Response {
-    use axum::response::IntoResponse;
-    if uri.path() == format!("/demo/binary/{SHA}/SKILL.md") {
-        return "---\nname: binary\ndescription: Binary payload\n---\nDo not store binary."
-            .into_response();
-    }
-    if uri.path() == format!("/demo/binary/{SHA}/icon.bin") {
-        return vec![0xff, 0x00].into_response();
-    }
-    match uri.path() {
-        "/demo/reviews/0123456789012345678901234567890123456789/skills/audit/SKILL.md" => {
-            "---\nname: Code Review\ndescription: Review output\n---\nCheck generated output."
-                .into_response()
-        }
-        "/demo/reviews/0123456789012345678901234567890123456789/skills/audit/references/readme.txt" => {
-            "read me".into_response()
-        }
-        "/demo/reviews/0123456789012345678901234567890123456789/skills/pdf/SKILL.md" => {
-            "---\nname: pdf\ndescription: PDF tools\n---\nExtract text.".into_response()
-        }
-        _ => (StatusCode::NOT_FOUND, "not found").into_response(),
-    }
+async fn skill_counts(fx: &Fixture) -> TestResult<(i64, i64)> {
+    Ok(sqlx::query_as::<_, (i64, i64)>(
+        "SELECT (SELECT count(*) FROM scarlett_skills), (SELECT count(*) FROM scarlett_skill_versions)",
+    )
+    .fetch_one(&fx.pool)
+    .await?)
 }
 
 #[tokio::test]
-async fn enabled_registry_browses_and_imports_one_complete_draft() -> TestResult {
+async fn enabled_registry_downloads_previews_and_imports_one_complete_draft() -> TestResult {
     let fx = fixture().await?;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let api = format!("http://{}", listener.local_addr()?);
-    let raw_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let raw = format!("http://{}", raw_listener.local_addr()?);
-    let service = Router::new()
-        .route("/api/search", get(skills_api))
-        .route("/api/skills/all-time/0", get(skills_api))
-        .route("/repos/demo/reviews", get(github_api))
-        .route("/repos/demo/reviews/commits/main", get(github_api))
-        .route("/repos/demo/reviews/git/trees/{sha}", get(github_api))
-        .route("/repos/demo/binary", get(github_api))
-        .route("/repos/demo/binary/commits/main", get(github_api))
-        .route("/repos/demo/binary/git/trees/{sha}", get(github_api))
-        .route("/repos/demo/unavailable", get(github_api))
-        .route("/repos/demo/unavailable/commits/main", get(github_api))
-        .route("/repos/{owner}/{repo}/commits/{branch}", get(github_api))
-        .route("/repos/{owner}/{repo}/git/trees/{sha}", get(github_api));
+    let service = Router::new().fallback(axum::routing::get(skills_api));
     let server = tokio::spawn(async move { axum::serve(listener, service).await });
-    let raw_requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-    let raw_log = raw_requests.clone();
-    let raw_service = Router::new().fallback(get(move |uri: axum::http::Uri| {
-        let log = raw_log.clone();
-        async move {
-            log.lock().unwrap().push(uri.path().to_owned());
-            github_raw(uri).await
-        }
-    }));
-    let raw_server = tokio::spawn(async move { axum::serve(raw_listener, raw_service).await });
     let router = router_for(&fx)
         .await?
-        .layer(axum::Extension(SkillsRegistry(api.clone())))
-        .layer(axum::Extension(SkillsRegistryGitHub {
-            api: api.clone(),
-            raw,
-        }));
+        .layer(axum::Extension(SkillsRegistry(api)));
+
     let (_, infrastructure) = send(
         &router,
         Method::GET,
@@ -137,8 +78,8 @@ async fn enabled_registry_browses_and_imports_one_complete_draft() -> TestResult
     let (_, registries) =
         send(&router, Method::GET, "/api/editor/builder/registries", None).await?;
     assert_eq!(registries["registries"][0]["enabled"], true);
+
     for root in [EDITOR, WORKSPACE] {
-        let raw_start = raw_requests.lock().unwrap().len();
         let (status, search) = send(
             &router,
             Method::GET,
@@ -154,6 +95,7 @@ async fn enabled_registry_browses_and_imports_one_complete_draft() -> TestResult
             search["skills"],
             json!([{"id":"audit","name":"audit","installs":32,"topSource":"demo/reviews"}])
         );
+
         let (status, popular) = send(
             &router,
             Method::GET,
@@ -164,36 +106,51 @@ async fn enabled_registry_browses_and_imports_one_complete_draft() -> TestResult
         assert_eq!(status, StatusCode::OK, "{popular}");
         assert_eq!(
             popular,
-            json!({"count":9,"limit":3,"offset":6,"skills":[{"id":"audit","name":"audit","installs":32,"topSource":"demo/reviews"}]}),
+            json!({"count":9,"limit":3,"offset":6,"skills":[{"id":"audit","name":"audit","installs":32,"topSource":"demo/reviews"}]})
         );
-        let (status, path_preview) = send(
+
+        for (path, expected) in [
+            ("audit", "Check generated output."),
+            ("skills%2Fpdf", "Extract text."),
+        ] {
+            let (status, preview) = send(
+                &router,
+                Method::GET,
+                &format!("{root}/preview?owner=demo&repo=reviews&path={path}"),
+                None,
+            )
+            .await?;
+            assert_eq!(status, StatusCode::OK, "{preview}");
+            assert_eq!(preview, json!({"content":expected}));
+        }
+
+        let (status, missing) = send(
             &router,
             Method::GET,
-            &format!("{root}/preview?owner=demo&repo=reviews&path=skills%2Fpdf"),
+            &format!("{root}/preview?owner=demo&repo=reviews&path=missing"),
             None,
         )
         .await?;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(path_preview, json!({"content":"Extract text."}));
-        let (status, preview) = send(
-            &router,
-            Method::GET,
-            &format!("{root}/preview?owner=demo&repo=reviews&path=audit"),
-            None,
-        )
-        .await?;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(preview, json!({"content":"Check generated output."}));
-        let expected_raw_paths = [
-            format!("/demo/reviews/{SHA}/skills/pdf/SKILL.md"),
-            format!("/demo/reviews/{SHA}/skills/audit/SKILL.md"),
-        ];
+        assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(
-            raw_requests.lock().unwrap()[raw_start..],
-            expected_raw_paths,
-            "preview must fetch only the pinned skill markdown files"
+            missing,
+            json!({"error":"Could not find skill \"missing\" for demo/reviews"})
         );
-        let (status, _) = send(
+
+        let (status, blank) = send(
+            &router,
+            Method::GET,
+            &format!("{root}/preview?owner=demo&repo=reviews&path=blank"),
+            None,
+        )
+        .await?;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(
+            blank,
+            json!({"error":"No content available for skill \"blank\""})
+        );
+
+        let (status, unavailable) = send(
             &router,
             Method::GET,
             &format!("{root}/preview?owner=demo&repo=unavailable&path=audit"),
@@ -201,30 +158,48 @@ async fn enabled_registry_browses_and_imports_one_complete_draft() -> TestResult
         )
         .await?;
         assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert_eq!(
+            unavailable,
+            json!({"error":"Skills API error: 503 Service Unavailable"})
+        );
     }
-    let binary_before = sqlx::query_as::<_, (i64, i64)>(
-        "SELECT (SELECT count(*) FROM scarlett_skills), (SELECT count(*) FROM scarlett_skill_versions)",
-    )
-    .fetch_one(&fx.pool)
-    .await?;
-    let (binary_status, _) = send(
-        &router,
-        Method::POST,
-        &format!("{EDITOR}/install"),
-        Some(json!({"owner":"demo","repo":"binary","skillName":"binary"})),
-    )
-    .await?;
-    assert_eq!(binary_status, StatusCode::BAD_REQUEST);
-    let binary_after = sqlx::query_as::<_, (i64, i64)>(
-        "SELECT (SELECT count(*) FROM scarlett_skills), (SELECT count(*) FROM scarlett_skill_versions)",
-    )
-    .fetch_one(&fx.pool)
-    .await?;
-    assert_eq!(binary_after, binary_before);
+
     let install = format!("{EDITOR}/install");
     let input = |name| Some(json!({"owner":"demo","repo":"reviews","skillName":name}));
-    let (status, _) = send(&router, Method::POST, &install, input("invalid")).await?;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    let before = skill_counts(&fx).await?;
+    for (name, expected) in [
+        (
+            "missing",
+            "Could not find skill \"missing\" in demo/reviews.",
+        ),
+        ("empty", "Could not find skill \"empty\" in demo/reviews."),
+        (
+            "bad.name",
+            "Invalid skill name \"bad.name\". Names must start with alphanumeric and contain only letters, numbers, hyphens, and underscores.",
+        ),
+        (
+            "traversal",
+            "Invalid file path \"../secret\". Path traversal is not allowed.",
+        ),
+        (
+            "absolute",
+            "Invalid file path \"/tmp/secret\". Absolute paths are not allowed.",
+        ),
+    ] {
+        let (status, response) = send(&router, Method::POST, &install, input(name)).await?;
+        assert_eq!(
+            status,
+            if name == "missing" || name == "empty" {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::BAD_REQUEST
+            },
+            "{name}: {response}"
+        );
+        assert_eq!(response, json!({"error":expected}), "{name}");
+    }
+    assert_eq!(skill_counts(&fx).await?, before);
+
     let (a, b) = tokio::try_join!(
         send(&router, Method::POST, &install, input("audit")),
         send(&router, Method::POST, &install, input("audit"))
@@ -240,8 +215,12 @@ async fn enabled_registry_browses_and_imports_one_complete_draft() -> TestResult
         json!({"storedSkillId":"code-review","name":"Code Review","filesWritten":2})
     );
     assert_eq!(conflict.0, StatusCode::CONFLICT, "{conflict:?}");
+    assert_eq!(
+        conflict.1,
+        json!({"error":"Skill with id \"code-review\" already exists."})
+    );
+
     server.abort();
-    raw_server.abort();
     let reloaded = router_for(&fx).await?;
     let (status, draft) = send(
         &reloaded,
@@ -261,11 +240,6 @@ async fn enabled_registry_browses_and_imports_one_complete_draft() -> TestResult
         draft["metadata"]["origin"],
         json!({"type":"skills-sh","owner":"demo","repo":"reviews","skillName":"audit"})
     );
-    let counts = sqlx::query_as::<_, (i64, i64)>(
-        "SELECT (SELECT count(*) FROM scarlett_skills), (SELECT count(*) FROM scarlett_skill_versions)",
-    )
-    .fetch_one(&fx.pool)
-    .await?;
-    assert_eq!(counts, (1, 1));
+    assert_eq!(skill_counts(&fx).await?, (1, 1));
     Ok(())
 }

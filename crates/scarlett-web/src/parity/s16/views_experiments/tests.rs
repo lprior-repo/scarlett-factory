@@ -49,6 +49,22 @@ fn result_patch_sends_only_changed_fields() {
 }
 
 #[test]
+fn result_patch_against_the_shown_baseline_does_not_clobber_a_newer_value() {
+    let shown = ExperimentResult {
+        status: Some("reviewed".to_owned()),
+        tags: Some(vec!["one".to_owned()]),
+        comment: Some("note".to_owned()),
+        ..ExperimentResult::default()
+    };
+    let body = result_patch(&shown, "reviewed", &["two".to_owned()], "note");
+    assert_eq!(
+        body,
+        json!({"tags":["two"]}),
+        "only the field the user edited is sent; a concurrent refresh of status is untouched"
+    );
+}
+
+#[test]
 fn result_patch_clears_status_comment_and_tags() {
     let result = ExperimentResult {
         status: Some("reviewed".to_owned()),

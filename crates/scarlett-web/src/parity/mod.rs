@@ -1,15 +1,18 @@
-pub mod s4;
 pub mod s10;
 pub mod s11;
 pub(crate) mod s14;
 pub mod s15;
+pub mod s16;
+pub mod s17;
 pub mod s18;
+pub mod s19;
 pub mod s2;
+pub mod s4;
 pub mod s5;
 pub mod s6;
+pub mod s7;
 pub mod s8;
 pub mod s9;
-pub mod s16;
 
 use std::sync::Arc;
 
@@ -27,11 +30,15 @@ use s6::{BrowserTerminal, HttpSandboxApi, HttpWorkspaceApi, Registration, regist
 pub(crate) struct SelectedProject(pub Signal<Option<String>>);
 
 impl SelectedProject {
-    fn get(self) -> Option<String> {
+    pub(crate) fn current() -> Option<String> {
+        try_consume_context::<Self>().and_then(Self::get)
+    }
+
+    pub(crate) fn get(self) -> Option<String> {
         self.0.read().clone()
     }
 
-    fn choose(mut self, project_id: Option<String>) {
+    pub(crate) fn choose(mut self, project_id: Option<String>) {
         if self.0.peek().as_ref() != project_id.as_ref() {
             self.0.set(project_id);
         }
@@ -83,9 +90,38 @@ pub(crate) fn RunSandbox(
     run_id: WorkflowSegment,
     mode: Option<String>,
 ) -> Element {
-    let screens = use_context::<RunScreens>();
     let selected_project = use_context::<SelectedProject>();
-    let project_id = selected_project.get();
+    RunSandboxPage {
+        workflow_id,
+        run_id,
+        mode,
+        project_id: selected_project.get(),
+    }
+}
+
+#[component]
+pub(crate) fn ProjectRunSandbox(
+    project_id: String,
+    workflow_id: WorkflowSegment,
+    run_id: WorkflowSegment,
+    mode: Option<String>,
+) -> Element {
+    RunSandboxPage {
+        workflow_id,
+        run_id,
+        mode,
+        project_id: Some(project_id),
+    }
+}
+
+#[component]
+fn RunSandboxPage(
+    workflow_id: WorkflowSegment,
+    run_id: WorkflowSegment,
+    mode: Option<String>,
+    project_id: Option<String>,
+) -> Element {
+    let screens = use_context::<RunScreens>();
     let workflow = workflow_id.as_str().to_owned();
     let run = run_id.as_str().to_owned();
     rsx! {
@@ -114,20 +150,49 @@ pub(crate) fn RunSandbox(
 }
 
 #[component]
-pub(crate) fn RunTerminal(workflow_id: WorkflowSegment, run_id: WorkflowSegment) -> Element {
-    RunTerminalPage {
-        workflow_id,
-        run_id,
-        chromeless: false,
+pub(crate) fn RunTerminal(
+    workflow_id: WorkflowSegment,
+    run_id: WorkflowSegment,
+    project: Option<String>,
+) -> Element {
+    rsx! {
+        RunTerminalPage {
+            workflow_id,
+            run_id,
+            project,
+            chromeless: false,
+        }
     }
 }
 
 #[component]
-pub(crate) fn RunTerminalFull(workflow_id: WorkflowSegment, run_id: WorkflowSegment) -> Element {
-    RunTerminalPage {
+pub(crate) fn RunTerminalFull(
+    workflow_id: WorkflowSegment,
+    run_id: WorkflowSegment,
+    project: Option<String>,
+) -> Element {
+    rsx! {
+        RunTerminalPage {
+            workflow_id,
+            run_id,
+            project,
+            chromeless: true,
+        }
+    }
+}
+
+#[component]
+pub(crate) fn ProjectRunTerminal(
+    project_id: String,
+    workflow_id: WorkflowSegment,
+    run_id: WorkflowSegment,
+    chromeless: bool,
+) -> Element {
+    RunTerminalContent {
         workflow_id,
         run_id,
-        chromeless: true,
+        project_id: Some(project_id),
+        chromeless,
     }
 }
 
@@ -135,11 +200,32 @@ pub(crate) fn RunTerminalFull(workflow_id: WorkflowSegment, run_id: WorkflowSegm
 fn RunTerminalPage(
     workflow_id: WorkflowSegment,
     run_id: WorkflowSegment,
+    project: Option<String>,
+    chromeless: bool,
+) -> Element {
+    let selected_project = use_context::<SelectedProject>();
+    let reactive_project = project.clone();
+    use_effect(use_reactive!(|reactive_project| {
+        if reactive_project.is_some() {
+            selected_project.choose(reactive_project.clone());
+        }
+    }));
+    RunTerminalContent {
+        workflow_id,
+        run_id,
+        project_id: project.or_else(|| selected_project.get()),
+        chromeless,
+    }
+}
+
+#[component]
+fn RunTerminalContent(
+    workflow_id: WorkflowSegment,
+    run_id: WorkflowSegment,
+    project_id: Option<String>,
     chromeless: bool,
 ) -> Element {
     let screens = use_context::<RunScreens>();
-    let selected_project = use_context::<SelectedProject>();
-    let project_id = selected_project.get();
     let workflow = workflow_id.as_str().to_owned();
     let run = run_id.as_str().to_owned();
     if chromeless {
@@ -225,9 +311,16 @@ fn RunNav(
     run_id: WorkflowSegment,
     project_id: Option<String>,
 ) -> Element {
-    let details = crate::Route::WorkflowRun {
-        workflow_id: workflow_id.clone(),
-        run_id: run_id.clone(),
+    let details = match &project_id {
+        Some(project_id) => crate::Route::FactoryWorkflowRun {
+            project_id: project_id.clone(),
+            workflow_id: workflow_id.clone(),
+            run_id: run_id.clone(),
+        },
+        None => crate::Route::WorkflowRun {
+            workflow_id: workflow_id.clone(),
+            run_id: run_id.clone(),
+        },
     };
     let sandbox = crate::Route::RunSandbox {
         workflow_id: workflow_id.clone(),
@@ -237,12 +330,17 @@ fn RunNav(
     let terminal = crate::Route::RunTerminal {
         workflow_id,
         run_id,
+        project: project_id.clone(),
+    };
+    let scope = |route: crate::Route| match project_id.as_deref() {
+        Some(project_id) => route.in_project(project_id),
+        None => route,
     };
     rsx! {
         nav { aria_label: "Run screens", class: "flex flex-wrap gap-3",
-            Link { to: details, "Run details" }
-            Link { to: sandbox, "Sandbox" }
-            Link { to: terminal, "Terminal" }
+            Link { to: scope(details), "Run details" }
+            Link { to: scope(sandbox), "Sandbox" }
+            Link { to: scope(terminal), "Terminal" }
             if let Some(project_id) = project_id {
                 Link { to: crate::Route::RunWorkspaces { project_id, file: None }, "Run workspaces" }
             }
@@ -635,12 +733,12 @@ mod tests {
         ));
         FIXTURE_HISTORY.with(|slot| *slot.borrow_mut() = Some(history.clone()));
         dioxus::history::provide_history_context(history);
-        let workflow_id = WorkflowSegment::from("wf".to_owned());
-        let run_id = WorkflowSegment::from("run-one".to_owned());
+        let workflow_id = WorkflowSegment::try_from("wf".to_owned()).unwrap();
+        let run_id = WorkflowSegment::try_from("run-one".to_owned()).unwrap();
         if props.sandbox {
             rsx! { RunSandbox { workflow_id, run_id, mode: None } }
         } else {
-            rsx! { RunTerminal { workflow_id, run_id } }
+            rsx! { RunTerminal { workflow_id, run_id, project: None } }
         }
     }
 
@@ -659,13 +757,10 @@ mod tests {
         (dom, apis)
     }
 
-    fn change_event(value: &str) -> Rc<dyn std::any::Any> {
-        Rc::new(Event::new(
-            dioxus::html::FormData::new(TestFormData {
-                value: value.to_owned(),
-            }),
-            true,
-        ))
+    fn change_event(value: &str) -> Rc<dioxus::html::FormData> {
+        Rc::new(dioxus::html::FormData::new(TestFormData {
+            value: value.to_owned(),
+        }))
     }
 
     struct TestFormData {
@@ -691,14 +786,12 @@ mod tests {
     }
 
     impl dioxus::html::HasFileData for TestFormData {
-        fn files(&self) -> Option<Vec<dioxus::html::FileData>> {
-            None
+        fn files(&self) -> Vec<dioxus::html::FileData> {
+            Vec::new()
         }
     }
 
     fn select_project(dom: &VirtualDom, value: &str) {
-        let mut nodes = dom.base_scope().child_views();
-        let _ = &mut nodes;
         dom.handle_event(
             "onchange",
             change_event(value),

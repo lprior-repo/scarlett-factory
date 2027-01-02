@@ -46,6 +46,7 @@ ryu-js = "=1.0.4"
 scarlett-core = { path = "../scarlett-core" }
 scarlett-durable = { path = "../scarlett-durable" }
 scarlett-flow = { path = "../scarlett-flow" }
+scarlett-scrub = { path = "../scarlett-scrub" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision", "float_roundtrip", "preserve_order", "raw_value"] }
 sha1 = "0.10"
@@ -55,7 +56,6 @@ sqlx = { version = "0.8", default-features = false, features = ["chrono", "deriv
 tar = { version = "0.4.46", default-features = false }
 tempfile = "3"
 thiserror = "2"
-ulid = { version = "1.2.1", default-features = false, features = ["std"] }
 tokio = { version = "1.54.1", features = ["fs", "io-util", "macros", "net", "process", "rt", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["io", "rt"] }
 tracing = { version = "0.1", features = ["attributes"] }
@@ -64,7 +64,6 @@ unicode-normalization-alignments = "=0.1.12"
 unicode_categories = "=0.1.1"
 url = "2.5.9"
 uuid = { version = "1", features = ["v4"] }
-ulid = "1"
 xxhash-rust = { version = "0.8.21", features = ["xxh32", "xxh64"] }
 
 [dev-dependencies]

@@ -72,6 +72,7 @@ pub fn JsonImport(
     let mut pending = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     let mut message = use_signal(|| None::<String>);
+    let placeholder = r#"[{"input":{"question":"..."},"groundTruth":{"answer":"..."}}]"#;
     rsx! {
         section { class: "parity-panel", aria_labelledby: "json-import-title",
             h2 { id: "json-import-title", "Import JSON" }
@@ -86,6 +87,10 @@ pub fn JsonImport(
                     let Some(file) = event.files().into_iter().next() else {
                         return;
                     };
+                    if file.size() > MAX_IMPORT_BYTES as u64 {
+                        error.set(Some(format!("JSON import must be at most {MAX_IMPORT_BYTES} bytes")));
+                        return;
+                    }
                     match file.read_string().await {
                         Ok(text) => source.set(text),
                         Err(failure) => error.set(Some(format!("Could not read the file: {failure}"))),
@@ -95,7 +100,7 @@ pub fn JsonImport(
             label { r#for: "dataset-json-source", "JSON items" }
             textarea {
                 id: "dataset-json-source",
-                placeholder: "[{\"input\":{\"question\":\"...\"},\"groundTruth\":{\"answer\":\"...\"}}]",
+                placeholder: "{placeholder}",
                 value: source.read().clone(),
                 oninput: move |event| {
                     source.set(event.value());
@@ -157,7 +162,8 @@ mod tests {
     fn json_import_accepts_arrays_and_item_envelopes() {
         let items = parse_json_items(
             r#"{"items":[{"input":{"question":"q"},"groundTruth":"a","metadata":{"source":"test"}}]}"#,
-        );
+        )
+        .unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].input, json!({"question":"q"}));
         assert_eq!(items[0].ground_truth, Some(json!("a")));

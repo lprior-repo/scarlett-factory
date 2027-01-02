@@ -91,18 +91,24 @@ pub(crate) async fn remove_locked(
         }
         return Err(RemovalError::Active);
     }
-    if status == "running" && !force {
-        return Err(RemovalError::Active);
-    }
-    let has_reservations: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM flow.record WHERE run_id = $1 AND reserved_microusd > 0)",
-    )
-    .bind(run)
-    .fetch_one(&mut **tx)
-    .await?;
-    if has_reservations {
-        let granted = reserve_batch(tx, &[run], &[0], &[run]).await?;
-        if !granted {
+    if status == "running" {
+        if !force {
+            return Err(RemovalError::Active);
+        }
+        let cancelled = sqlx::query(
+            "UPDATE flow.run SET status = 'cancelled', finished_at = clock_timestamp()
+             WHERE project_id = $1 AND run_id = $2 AND status = 'running'",
+        )
+        .bind(project)
+        .bind(run)
+        .execute(&mut **tx)
+        .await?
+        .rows_affected()
+            == 1;
+        if !cancelled {
+            return Err(RemovalError::Contended);
+        }
+        if !reserve_batch(tx, &[run], &[0], &[run]).await? {
             return Err(RemovalError::Budget);
         }
     }
@@ -120,18 +126,27 @@ pub async fn remove_run(
     run: Uuid,
     force: bool,
 ) -> Result<Removal, RemovalError> {
-    let mut attempt = 0;
-    loop {
-        let mut tx = pool.begin().await?;
-        match remove_in_tx(&mut tx, project, run, force).await {
-            Ok(removal) => {
-                tx.commit().await?;
-                return Ok(removal);
-            }
-            Err(RemovalError::Database(error)) if is_deadlock(&error) && attempt < 3 => {
-                attempt += 1;
-            }
-            Err(error) => return Err(error),
+    for _ in 0..3 {
+        match remove_once(pool, project, run, force).await? {
+            Err(RemovalError::Database(error)) if is_deadlock(&error) => {}
+            result => return result,
         }
+    }
+    remove_once(pool, project, run, force).await?
+}
+
+async fn remove_once(
+    pool: &PgPool,
+    project: &str,
+    run: Uuid,
+    force: bool,
+) -> Result<Result<Removal, RemovalError>, RemovalError> {
+    let mut tx = pool.begin().await?;
+    match remove_in_tx(&mut tx, project, run, force).await {
+        Ok(removal) => {
+            tx.commit().await?;
+            Ok(Ok(removal))
+        }
+        Err(error) => Ok(Err(error)),
     }
 }

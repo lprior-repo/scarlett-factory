@@ -11,46 +11,54 @@ const MAX_DEPTH: usize = 100;
 pub(super) struct BranchError {
     status: StatusCode,
     code: &'static str,
-    message: &'static str,
+    message: String,
 }
 
 impl BranchError {
-    fn not_found() -> Self {
+    fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
         Self {
-            status: StatusCode::NOT_FOUND,
-            code: "BRANCH_NOT_FOUND",
-            message: "The requested thread branch is unavailable.",
+            status,
+            code,
+            message: message.into(),
         }
+    }
+
+    fn missing_thread() -> Self {
+        Self::new(
+            StatusCode::NOT_FOUND,
+            "BRANCH_NOT_FOUND",
+            "Thread branch was not found or is not accessible.",
+        )
+    }
+
+    fn point_not_found() -> Self {
+        Self::new(
+            StatusCode::NOT_FOUND,
+            "BRANCH_NOT_FOUND",
+            "The requested thread branch is unavailable.",
+        )
     }
 
     fn corrupt(message: &'static str) -> Self {
-        Self {
-            status: StatusCode::UNPROCESSABLE_ENTITY,
-            code: "BRANCH_LINEAGE_CORRUPT",
-            message,
-        }
+        Self::new(StatusCode::CONFLICT, "BRANCH_LINEAGE_CORRUPT", message)
     }
 
-    fn conflict(message: &'static str) -> Self {
-        Self {
-            status: StatusCode::CONFLICT,
-            code: "BRANCH_MUTATION_CONFLICT",
-            message,
-        }
+    fn conflict(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::CONFLICT, "BRANCH_MUTATION_CONFLICT", message)
     }
 
     fn internal() -> Self {
-        Self {
-            status: StatusCode::INTERNAL_SERVER_ERROR,
-            code: "INTERNAL_ERROR",
-            message: "Internal Server Error",
-        }
+        Self::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+            "Internal Server Error",
+        )
     }
 
     fn response(self, headers: &axum::http::HeaderMap) -> Response {
         native_json(
             self.status,
-            json!({"error":format!("{}: {}",self.code,self.message)}),
+            json!({"error":{"code":self.code,"message":self.message}}),
             headers,
         )
     }
@@ -155,7 +163,7 @@ async fn read_entry(
     .fetch_optional(pool)
     .await
     .map_err(|_| BranchError::internal())?
-    .ok_or_else(BranchError::not_found)?;
+    .ok_or_else(BranchError::missing_thread)?;
     entry_from_row(row)
 }
 
@@ -175,7 +183,7 @@ async fn read_entry_tx(
     .fetch_optional(&mut **tx)
     .await
     .map_err(|_| BranchError::internal())?
-    .ok_or_else(BranchError::not_found)?;
+    .ok_or_else(BranchError::missing_thread)?;
     entry_from_row(row)
 }
 
@@ -196,11 +204,11 @@ async fn lineage(
             ));
         }
         if entries.len() > MAX_DEPTH {
-            return Err(BranchError {
-                status: StatusCode::BAD_REQUEST,
-                code: "BRANCH_INVALID_REQUEST",
-                message: "Thread branch ancestry exceeds the maximum depth of 100.",
-            });
+            return Err(BranchError::new(
+                StatusCode::BAD_REQUEST,
+                "BRANCH_INVALID_REQUEST",
+                "Thread branch ancestry exceeds the maximum depth of 100.",
+            ));
         }
         let thread_resource = current.thread["resourceId"].as_str().unwrap_or_default();
         if resource.get_or_insert_with(|| thread_resource.to_owned()) != thread_resource {
@@ -236,11 +244,11 @@ async fn lineage_tx(
             ));
         }
         if entries.len() > MAX_DEPTH {
-            return Err(BranchError {
-                status: StatusCode::BAD_REQUEST,
-                code: "BRANCH_INVALID_REQUEST",
-                message: "Thread branch ancestry exceeds the maximum depth of 100.",
-            });
+            return Err(BranchError::new(
+                StatusCode::BAD_REQUEST,
+                "BRANCH_INVALID_REQUEST",
+                "Thread branch ancestry exceeds the maximum depth of 100.",
+            ));
         }
         let thread_resource = current.thread["resourceId"].as_str().unwrap_or_default();
         if resource.get_or_insert_with(|| thread_resource.to_owned()) != thread_resource {
@@ -348,6 +356,13 @@ pub(super) async fn reachable_messages(
     Ok(reachable)
 }
 
+const BRANCH_SCHEMA_RESERVED_KEYS: &[&str] = &[
+    "__mastra_thread_branch",
+    "__mastra_thread_branch_parent",
+    "__mastra_thread_branch_state",
+    "workingMemory",
+];
+
 fn branch_body_issues(body: &Value) -> Vec<Value> {
     if !body.is_object() {
         return vec![issue("root", "Invalid input: expected object")];
@@ -367,9 +382,19 @@ fn branch_body_issues(body: &Value) -> Vec<Value> {
     if let Some(metadata) = body.get("metadata") {
         if !metadata.is_object() {
             issues.push(issue("metadata", "Invalid input: expected record"));
+        } else if let Some(metadata) = metadata.as_object() {
+            for key in metadata.keys() {
+                if BRANCH_SCHEMA_RESERVED_KEYS.contains(&key.as_str()) {
+                    issues.push(issue(
+                        &format!("metadata.{key}"),
+                        &format!(
+                            "Thread metadata key \"{key}\" cannot be set when creating a branch."
+                        ),
+                    ));
+                }
+            }
         }
     }
-    issues.extend(reserved_metadata_issues(body));
     if body.get("title").is_some_and(|title| !title.is_string()) {
         issues.push(issue("title", "Invalid input: expected string"));
     }
@@ -378,6 +403,24 @@ fn branch_body_issues(body: &Value) -> Vec<Value> {
         &["branchPointMessageId", "title", "metadata"],
     ));
     issues
+}
+
+fn branch_metadata(body: &Value) -> Result<Value, BranchError> {
+    if let Some(key) = body
+        .get("metadata")
+        .and_then(|value| reserved_metadata_key(value, None))
+    {
+        return Err(BranchError::conflict(format!(
+            "Thread metadata key \"{key}\" is reserved for Mastra-managed memory state."
+        )));
+    }
+    prepared_metadata(body.get("metadata"), None)
+        .map(|metadata| metadata.unwrap_or_else(|| json!({})))
+        .map_err(|key| {
+            BranchError::conflict(format!(
+                "Thread metadata key \"{key}\" is reserved for Mastra-managed memory state."
+            ))
+        })
 }
 
 pub(super) async fn branch_thread(
@@ -409,9 +452,9 @@ pub(super) async fn branch_thread(
         .fetch_optional(&mut *tx)
         .await
         .map_err(|_| BranchError::internal())?
-        .ok_or_else(BranchError::not_found)?;
+        .ok_or_else(BranchError::missing_thread)?;
         let entries = lineage_tx(&mut tx, scope, thread_id).await?;
-        let source = entries.last().ok_or_else(BranchError::not_found)?;
+        let source = entries.last().ok_or_else(BranchError::missing_thread)?;
         let resource = source.thread["resourceId"].as_str().unwrap_or_default().to_owned();
         let current = collect_reachable(&mut tx, scope, &entries).await?;
         let point_id = json_string(body, "branchPointMessageId").unwrap_or_default();
@@ -419,20 +462,23 @@ pub(super) async fn branch_thread(
             .iter()
             .find(|message| message["id"] == point_id)
             .cloned()
-            .ok_or_else(BranchError::not_found)?;
+            .ok_or_else(BranchError::point_not_found)?;
+        let mut metadata = branch_metadata(body)?;
+        if let Some(working_memory) = source.thread["metadata"].get("workingMemory")
+            && working_memory.is_string()
+            && let Some(object) = metadata.as_object_mut()
+        {
+            object.insert("workingMemory".to_owned(), working_memory.clone());
+        }
         for attempt in 0..5 {
             let child_id = uuid::Uuid::new_v4().to_string();
             let created = chrono::Utc::now();
             let branch = Branch {
                 parent: thread_id.to_owned(),
                 point: point_id.to_owned(),
-                point_created: message_time(&point).ok_or_else(BranchError::not_found)?,
+                point_created: message_time(&point).ok_or_else(BranchError::point_not_found)?,
                 created,
             };
-            let metadata = body.get("metadata").cloned().unwrap_or_else(|| json!({}));
-            if !metadata.is_object() {
-                return Err(BranchError::conflict("Invalid branch metadata."));
-            }
             let title = json_string(body, "title").unwrap_or_else(|| source.thread["title"].as_str().unwrap_or_default());
             let inserted = sqlx::query_scalar::<_, Value>(&format!(
                 r#"INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","createdAtZ","updatedAt","updatedAtZ",org_id,project_id,"parentThreadId","branchPointMessageId","branchPointCreatedAt","branchCreatedAt")
@@ -513,7 +559,7 @@ pub(super) async fn list_branches(
 ) -> Response {
     let result: Result<Value, BranchError> = async {
         let entries = lineage(pool, scope, thread_id).await?;
-        let parent = entries.last().ok_or_else(BranchError::not_found)?;
+        let parent = entries.last().ok_or_else(BranchError::missing_thread)?;
         let resource = parent.thread["resourceId"].as_str().unwrap_or_default();
         let rows = sqlx::query_as::<_, BranchRow>(&format!(
             r#"SELECT {},{} FROM scarlett_threads WHERE org_id=$1 AND project_id=$2 AND "resourceId"=$3 AND "parentThreadId"=$4 ORDER BY COALESCE("createdAtZ","createdAt"),id"#,
