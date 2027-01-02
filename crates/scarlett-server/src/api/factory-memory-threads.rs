@@ -16,7 +16,29 @@ pub(super) async fn create_thread(
     }
     let thread_id = json_string(body, "threadId").map_or_else(generated_thread_id, str::to_owned);
     let title = json_string(body, "title").map_or("", |title| title);
-    let metadata = body.get("metadata").unwrap_or(&Value::Null);
+    let existing = if json_string(body, "threadId").is_some() {
+        match memory_api::get_thread(pool, scope, &thread_id).await {
+            Ok(existing) => existing,
+            Err(_) => return storage_failure(headers),
+        }
+    } else {
+        None
+    };
+    if existing
+        .as_ref()
+        .is_some_and(|thread| thread["resourceId"].as_str() != Some(resource_id))
+    {
+        return resource_forbidden(headers);
+    }
+    let metadata = match prepared_metadata(
+        body.get("metadata"),
+        existing.as_ref().and_then(|thread| thread.get("metadata")),
+    ) {
+        Ok(metadata) => metadata,
+        Err(key) => return reserved_metadata(headers, &key),
+    };
+    let empty = Value::Null;
+    let metadata = metadata.as_ref().unwrap_or(&empty);
     let result = memory_api::create_thread(
         pool,
         scope,
@@ -31,6 +53,7 @@ pub(super) async fn create_thread(
     match result {
         Ok(Some(mut thread)) => {
             if body.get("metadata").is_none()
+                && existing.is_none()
                 && let Some(object) = thread.as_object_mut()
             {
                 object.remove("metadata");
@@ -73,8 +96,8 @@ pub(super) async fn update_thread(
         Ok(transaction) => transaction,
         Err(_) => return storage_failure(headers),
     };
-    let existing_resource = match sqlx::query_scalar::<_, String>(
-        r#"SELECT "resourceId" FROM scarlett_threads WHERE id=$1 AND org_id=$2 AND project_id=$3 FOR UPDATE"#,
+    let existing = match sqlx::query_scalar::<_, Value>(
+        r#"SELECT jsonb_build_object('resourceId',"resourceId",'metadata',metadata) FROM scarlett_threads WHERE id=$1 AND org_id=$2 AND project_id=$3 FOR UPDATE"#,
     )
     .bind(thread_id)
     .bind(scope.org_id())
@@ -82,15 +105,20 @@ pub(super) async fn update_thread(
     .fetch_optional(&mut *transaction)
     .await
     {
-        Ok(Some(owner)) => owner,
+        Ok(Some(thread)) => thread,
         Ok(None) => return thread_not_found(headers),
         Err(_) => return storage_failure(headers),
     };
+    let existing_resource = existing["resourceId"].as_str().unwrap_or_default();
     if query_resource.is_some_and(|resource| resource != existing_resource)
         || body_resource.is_some_and(|resource| resource != existing_resource)
     {
         return resource_forbidden(headers);
     }
+    let metadata = match prepared_metadata(metadata, existing.get("metadata")) {
+        Ok(metadata) => metadata,
+        Err(key) => return reserved_metadata(headers, &key),
+    };
     let result = sqlx::query_scalar::<_, Value>(
         r#"UPDATE scarlett_threads SET title=COALESCE($2,title), metadata=CASE WHEN $3::boolean THEN $4::jsonb ELSE metadata END,
              "updatedAt"=NOW(), "updatedAtZ"=NOW()
@@ -99,9 +127,9 @@ pub(super) async fn update_thread(
     )
     .bind(thread_id)
     .bind(title)
-    .bind(body.get("metadata").is_some())
-    .bind(metadata)
-    .bind(&existing_resource)
+    .bind(metadata.is_some())
+    .bind(metadata.as_ref())
+    .bind(existing_resource)
     .bind(scope.org_id())
     .bind(scope.project_id())
     .fetch_optional(&mut *transaction)
@@ -360,7 +388,6 @@ fn clone_body_issues(body: &Value) -> Option<Vec<Value>> {
     if body.get("metadata").is_some_and(|value| !value.is_object()) {
         issues.push(json!({"field":"metadata","message":"Expected an object"}));
     }
-    issues.extend(reserved_metadata_issues(body));
     if json_string(body, "resourceId") == Some("") {
         issues.push(issue("resourceId", "Expected a non-empty string"));
     }
@@ -473,6 +500,10 @@ pub(super) async fn clone_thread(
     // newThreadId is this route's request key: a repeat with it cannot make a second copy. Without
     // it every call is a new clone, since cloning one thread twice on purpose looks the same.
     let new_id = json_string(body, "newThreadId").map_or_else(generated_thread_id, str::to_owned);
+    let metadata = match prepared_metadata(body.get("metadata"), None) {
+        Ok(metadata) => metadata,
+        Err(key) => return reserved_metadata(headers, &key),
+    };
     let result = async {
         let mut transaction = pool.begin().await.map_err(|_| ())?;
         let source_resource = sqlx::query_scalar::<_, String>(
@@ -589,7 +620,7 @@ pub(super) async fn clone_thread(
         .bind(&new_id)
         .bind(json_string(body, "resourceId"))
         .bind(json_string(body, "title"))
-        .bind(body.get("metadata"))
+        .bind(metadata.as_ref())
         .bind(selected_ids.as_deref())
         .bind(scope.org_id())
         .bind(scope.project_id())
