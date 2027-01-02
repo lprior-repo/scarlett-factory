@@ -102,6 +102,7 @@ fn McpEventDrawer(
     let mut payload = use_signal(|| "{}".to_string());
     let mut emitting = use_signal(|| false);
     let mut emit_result = use_signal(|| None::<Result<(), String>>);
+    let mut emit_validation = use_signal(|| None::<String>);
     let mut last_emit = use_signal(|| None::<Value>);
     use_drop(move || {
         generation += 1;
@@ -122,6 +123,7 @@ fn McpEventDrawer(
     let emit_event = use_callback(move |data: Value| {
         emitting.set(true);
         emit_result.set(None);
+        emit_validation.set(None);
         last_emit.set(Some(data.clone()));
         emit_generation += 1;
         let current = emit_generation();
@@ -282,10 +284,11 @@ fn McpEventDrawer(
                 label { r#for: "event-payload", "Payload (JSON object)" }
                 textarea { id: "event-payload", value: "{payload()}", oninput: move |event| payload.set(event.value()) }
                 button { r#type: "button", disabled: emitting(), onclick: move |_| {
-                    let data = match parse_object(&payload()) { Ok(value) => value, Err(error) => { last_emit.set(None); emit_result.set(Some(Err(error))); return; } };
+                    let data = match parse_object(&payload()) { Ok(value) => value, Err(error) => { last_emit.set(None); emit_validation.set(Some(error)); return; } };
                     emit_event.call(data);
                 }, if emitting() { "Sending…" } else { "Send test event" } }
                 match emit_result() { Some(Ok(())) => rsx! { p { role: "status", "Test event sent." } }, Some(Err(error)) => rsx! { ErrorNotice { message: error, onretry: retry_emit } }, None => rsx! {} }
+                if let Some(error) = emit_validation() { p { role: "alert", "{error}" } }
             }
         }
         section { h3 { "Occurrences" } p { role: "status", "Feed status: {feed_status}" }
@@ -729,6 +732,7 @@ fn TaskInputRequest(
     let mut answer = use_signal(|| "{}".to_owned());
     let mut confirm_decline = use_signal(|| false);
     let mut answer_error = use_signal(|| None::<String>);
+    let mut answer_validation = use_signal(|| None::<String>);
     let mut last_answer = use_signal(|| None::<(String, Value)>);
     let client = context.client.clone();
     let key = request_key;
@@ -743,6 +747,7 @@ fn TaskInputRequest(
         pending.set(true);
         action_error.set(None);
         answer_error.set(None);
+        answer_validation.set(None);
         confirm_decline.set(false);
         action_generation += 1;
         let generation = action_generation();
@@ -781,7 +786,7 @@ fn TaskInputRequest(
             if can_edit {
                 button { r#type: "button", disabled: pending(), onclick: move |_| {
                     if pending.peek() { return; }
-                    let value = match parse_object(&answer()) { Ok(value) => value, Err(error) => { answer_error.set(Some(error)); return; } };
+                    let value = match parse_object(&answer()) { Ok(value) => value, Err(error) => { answer_validation.set(Some(error)); return; } };
                     submit_answer.call((text(&accept_task, "taskKey").to_owned(), json!({(accept_key.clone()): {"action": "accept", "content": value}})));
                 }, "Accept" }
                 button { r#type: "button", disabled: pending(), onclick: move |_| {
@@ -806,6 +811,7 @@ fn TaskInputRequest(
             p { "Studio can't answer a {text(&request, \"method\")} request; the client that started the task has to." }
         }
         if let Some(error) = answer_error() { ErrorNotice { message: error, onretry: retry_answer } }
+        if let Some(error) = answer_validation() { p { role: "alert", "{error}" } }
         JsonView { value: request }
     } }
 }

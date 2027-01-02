@@ -115,6 +115,7 @@ pub fn ProcessorScreen(context: ScreenContext, processor_id: String) -> Element 
     let mut message = use_signal(|| "Hello, this is a test message.".to_string());
     let mut request_context = use_signal(String::new);
     let mut result = use_signal(|| None::<Result<Value, String>>);
+    let mut validation_error = use_signal(|| None::<String>);
     let mut running = use_signal(|| false);
     let mut execution_generation = use_signal(|| 0u64);
     let mut last_execution = use_signal(|| None::<ProcessorRunRequest>);
@@ -133,6 +134,7 @@ pub fn ProcessorScreen(context: ScreenContext, processor_id: String) -> Element 
     let run_processor = use_callback(move |request: ProcessorRunRequest| {
         running.set(true);
         result.set(None);
+        validation_error.set(None);
         last_execution.set(Some(request.clone()));
         execution_generation += 1;
         let current = execution_generation();
@@ -218,10 +220,11 @@ pub fn ProcessorScreen(context: ScreenContext, processor_id: String) -> Element 
                 textarea { id: "processor-context", value: "{request_context()}", oninput: move |event| request_context.set(event.value()) }
                 button { r#type: "button", disabled: running() || warning.is_some() || unsupported, onclick: move |_| {
                     let context_value = if request_context().trim().is_empty() { Ok(Value::Null) } else { super::common::parse_object(&request_context()) };
-                    let context_value = match context_value { Ok(value) => value, Err(error) => { last_execution.set(None); result.set(Some(Err(error))); return; } };
+                    let context_value = match context_value { Ok(value) => value, Err(error) => { last_execution.set(None); validation_error.set(Some(error)); return; } };
                     let execution = ProcessorExecution { phase: selected_phase.clone(), messages: vec![json!({"id": request_id(), "role": message_role(&selected_phase), "content": message()})], agent_id: (!selected_configuration.is_empty()).then_some(selected_configuration.clone()), request_context: (!context_value.is_null()).then_some(context_value) };
                     run_processor.call(ProcessorRunRequest { processor_id: text(&processor, "id").to_owned(), execution });
                 }, if running() { "Running…" } else { "Run processor" } }
+                if let Some(error) = validation_error() { p { role: "alert", "{error}" } }
                 if let Some(response) = result() {
                     match response {
                         Err(error) => rsx! { ErrorNotice { message: error, onretry: retry_execution } },

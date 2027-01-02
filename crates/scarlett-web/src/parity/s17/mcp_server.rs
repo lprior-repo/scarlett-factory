@@ -52,6 +52,7 @@ enum Run {
     Idle,
     Running,
     Done(Result<Value, String>),
+    Invalid(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -369,7 +370,7 @@ fn McpToolDrawer(
                     label { r#for: "mcp-tool-input", "Input (JSON object)" }
                     textarea { id: "mcp-tool-input", value: "{input()}", oninput: move |event| input.set(event.value()) }
                     button { r#type: "button", disabled: matches!(result(), Run::Running), onclick: move |_| {
-                        let data = match parse_object(&input()) { Ok(value) => value, Err(error) => { last_run.set(None); result.set(Run::Done(Err(error))); return; } };
+                        let data = match parse_object(&input()) { Ok(value) => value, Err(error) => { last_run.set(None); result.set(Run::Invalid(error)); return; } };
                         run_tool.call(McpToolRunRequest {
                             server: action_server.clone(),
                             name: text(&tool, "name").to_owned(),
@@ -377,6 +378,7 @@ fn McpToolDrawer(
                         });
                     }, if matches!(result(), Run::Running) { "Running…" } else { "Run tool" } }
                     if let Run::Done(Err(error)) = result() { ErrorNotice { message: error, onretry: retry_run } }
+                    if let Run::Invalid(error) = result() { p { role: "alert", "{error}" } }
                     if let Run::Done(Ok(value)) = result() {
                         if value.get("status").and_then(Value::as_str) == Some("suspended") { p { role: "alert", "This tool asked for more input. The suspend payload below shows what it needs; call it from an MCP client with an inputRequests handler to finish the request." } }
                         JsonView { value: value.clone() } CopyButton { value: value.to_string(), label: "Copy result", success: "Copied" }

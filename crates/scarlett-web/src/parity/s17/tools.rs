@@ -14,6 +14,7 @@ enum RunState {
     Running,
     Success(Value, String),
     Failed(String),
+    Invalid(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -164,8 +165,8 @@ fn ToolDrawer(context: ScreenContext, id: String, onclose: EventHandler<()>) -> 
                         }
                         if !has_input { p { "This tool takes no input. Run it as is." } }
                         button { r#type: "button", disabled: matches!(run(), RunState::Running), onclick: move |_| {
-                            let data = match parse_object(&input()) { Ok(value) => value, Err(error) => { last_run.set(None); run.set(RunState::Failed(error)); return; } };
-                            let context = match parse_object(&request_context()) { Ok(value) => value, Err(error) => { last_run.set(None); run.set(RunState::Failed(error)); return; } };
+                            let data = match parse_object(&input()) { Ok(value) => value, Err(error) => { last_run.set(None); run.set(RunState::Invalid(error)); return; } };
+                            let context = match parse_object(&request_context()) { Ok(value) => value, Err(error) => { last_run.set(None); run.set(RunState::Invalid(error)); return; } };
                             run_tool.call(ToolRunRequest { tool_id: text(&tool, "id").to_owned(), data, context });
                         }, "Run" }
                         match run() {
@@ -180,6 +181,10 @@ fn ToolDrawer(context: ScreenContext, id: String, onclose: EventHandler<()>) -> 
                                 span { class: "parity-badge", "Error" }
                                 JsonView { value: json!({"error": error}) }
                                 ErrorNotice { message: "Tool execution failed".to_owned(), onretry: retry_run }
+                            } },
+                            RunState::Invalid(error) => rsx! { section {
+                                span { class: "parity-badge", "Error" }
+                                JsonView { value: json!({"error": error}) }
                             } },
                         }
                     }
