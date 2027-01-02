@@ -799,7 +799,7 @@ async fn concurrent_retries_with_distinct_ids_both_succeed() -> TestResult {
         }
     }
     retried.sort();
-    let mut expected = vec![first, second];
+    let mut expected = vec![id(first)?, id(second)?];
     expected.sort();
     assert_eq!(retried, expected);
     let children: i64 =
