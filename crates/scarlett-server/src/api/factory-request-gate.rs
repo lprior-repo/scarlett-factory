@@ -95,8 +95,7 @@ pub(super) fn response(request: &Request) -> Option<Response> {
     if request.headers().get_all(header::ORIGIN).iter().count() > 1 {
         return Some(bad_request(request.headers()));
     }
-    let path = request.uri().path();
-    if path == "/install" || path.starts_with("/install/") {
+    if install_path(request.uri().path()) {
         return install_gate(request);
     }
     let method = request.method().as_str();
@@ -130,6 +129,15 @@ pub(super) fn response(request: &Request) -> Option<Response> {
         return None;
     }
     Some(not_found(request))
+}
+
+fn install_path(raw: &str) -> bool {
+    let decoded = crate::factory_spa::percent_decode(raw)
+        .map(|path| path.into_owned())
+        .unwrap_or_else(|| raw.to_owned());
+    let normalized = decoded.trim_start_matches('/');
+    let normalized = format!("/{normalized}");
+    normalized == "/install" || normalized.starts_with("/install/")
 }
 
 fn install_gate(request: &Request) -> Option<Response> {
@@ -167,11 +175,9 @@ fn install_gate(request: &Request) -> Option<Response> {
         if !same_origin {
             return denied();
         }
-        if !read
-            && (!crate::connection_metadata::local_operator(request)
-                || !local_host(request)
-                || !loopback(origin.host_str().unwrap_or_default()))
-        {
+        // A loopback Host reached over a remote connection is DNS rebinding, and a
+        // proxied deployment must present x-forwarded-proto so the Origin matches.
+        if !read && local_host(request) && !crate::connection_metadata::local_operator(request) {
             return denied();
         }
     } else if !read {
@@ -979,6 +985,25 @@ mod tests {
             "https://install.example.com",
         );
         assert!(response(&public).is_none());
+    }
+
+    #[test]
+    fn install_gate_covers_encoded_duplicate_slash_and_dot_segment_paths() {
+        for path in [
+            "/%69nstall/session",
+            "//install/session",
+            "/install/session/",
+            "/install/../web/factory/projects",
+        ] {
+            let request = request("PUT", path, "127.0.0.1:4111", "https://attacker.example");
+            assert!(
+                response(&request).is_some(),
+                "{path} must not bypass the installer gate"
+            );
+        }
+        assert!(!install_path("/web/factory/projects"));
+        assert!(install_path("/%69nstall/session"));
+        assert!(install_path("//install/session"));
     }
 
     #[test]
