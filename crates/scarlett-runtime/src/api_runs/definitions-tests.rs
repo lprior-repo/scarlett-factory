@@ -37,6 +37,12 @@ async fn pool_with(connections: u32) -> PgPool {
     .execute(&pool)
     .await
     .unwrap();
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/0456-run-admission.sql"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
     drop(migration);
     pool
 }
@@ -922,3 +928,5 @@ async fn startup_reconciliation_preserves_native_runs_and_grace_period_orphans()
         0
     );
 }
+
+include!("definitions-reconcile-extra-tests.rs");

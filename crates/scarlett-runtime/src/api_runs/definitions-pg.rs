@@ -290,6 +290,22 @@ pub(crate) async fn reconcile_scoped(
     pool: &PgPool,
     org: Option<&str>,
 ) -> Result<u64, DefinitionError> {
+    let malformed: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.scarlett_api_run_definitions d
+         WHERE d.started_at IS NULL
+           AND ($1::text IS NULL OR d.org = $1)
+           AND d.run_id !~* '^[0-9A-HJKMNP-TV-Z]{26}$'",
+    )
+    .bind(org)
+    .fetch_one(pool)
+    .await?;
+    if malformed > 0 {
+        tracing::warn!(
+            malformed,
+            org = org.unwrap_or("*"),
+            "skipping malformed API run definition ids during reconciliation"
+        );
+    }
     let mut resolved = 0_u64;
     loop {
         let mut transaction = pool.begin().await?;
@@ -303,10 +319,17 @@ pub(crate) async fn reconcile_scoped(
                  FROM public.scarlett_api_run_definitions d
                  WHERE d.started_at IS NULL
                    AND ($2::text IS NULL OR d.org = $2)
+                   AND CASE
+                       WHEN d.run_id ~* '^[0-9A-HJKMNP-TV-Z]{26}$'
+                       THEN public.scarlett_api_run_admission_ulid_uuid(d.run_id)
+                   END IS NOT NULL
                    AND EXISTS (
                        SELECT 1 FROM public.scarlett_api_runs n
                        WHERE n.org = d.org AND n.project_id = d.project_id::text
-                         AND n.run_id = public.scarlett_api_run_admission_ulid_uuid(d.run_id)
+                         AND n.run_id = CASE
+                             WHEN d.run_id ~* '^[0-9A-HJKMNP-TV-Z]{26}$'
+                             THEN public.scarlett_api_run_admission_ulid_uuid(d.run_id)
+                         END
                    )
                  ORDER BY d.created_at, d.run_id
                  LIMIT $1
@@ -319,7 +342,10 @@ pub(crate) async fn reconcile_scoped(
                  FROM public.scarlett_api_runs n, candidates c
                  WHERE d.org = c.org AND d.project_id = c.project_id AND d.run_id = c.run_id
                    AND n.org = d.org AND n.project_id = d.project_id::text
-                   AND n.run_id = public.scarlett_api_run_admission_ulid_uuid(d.run_id)
+                   AND n.run_id = CASE
+                       WHEN c.run_id ~* '^[0-9A-HJKMNP-TV-Z]{26}$'
+                       THEN public.scarlett_api_run_admission_ulid_uuid(c.run_id)
+                   END
                  RETURNING d.run_id,
                            d.request_digest IS DISTINCT FROM n.request_digest AS digest_mismatch
              )
@@ -343,10 +369,17 @@ pub(crate) async fn reconcile_scoped(
                  WHERE d.started_at IS NULL
                    AND d.created_at < now() - interval '1 hour'
                    AND ($2::text IS NULL OR d.org = $2)
+                   AND CASE
+                       WHEN d.run_id ~* '^[0-9A-HJKMNP-TV-Z]{26}$'
+                       THEN public.scarlett_api_run_admission_ulid_uuid(d.run_id)
+                   END IS NOT NULL
                    AND NOT EXISTS (
                        SELECT 1 FROM public.scarlett_api_runs n
                        WHERE n.org = d.org AND n.project_id = d.project_id::text
-                         AND n.run_id = public.scarlett_api_run_admission_ulid_uuid(d.run_id)
+                         AND n.run_id = CASE
+                             WHEN d.run_id ~* '^[0-9A-HJKMNP-TV-Z]{26}$'
+                             THEN public.scarlett_api_run_admission_ulid_uuid(d.run_id)
+                         END
                    )
                  ORDER BY d.created_at, d.run_id
                  LIMIT $1
