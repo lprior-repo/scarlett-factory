@@ -194,18 +194,31 @@ pub(crate) fn ErrorNotice(message: String) -> Element {
 mod tests {
     use super::*;
 
-    #[test]
-    fn catalog_is_published_only_for_the_current_project() -> Result<(), serde_json::Error> {
-        let project: Project = serde_json::from_str(r#"{"id":"a","name":"Alpha"}"#)?;
+    fn loaded_project(
+        id: &str,
+    ) -> Result<Option<Result<(Project, BoardCatalog), api::ApiError>>, serde_json::Error> {
+        let project: Project = serde_json::from_str(&format!(r#"{{"id":"{id}","name":"{id}"}}"#))?;
         let catalog: BoardCatalog = serde_json::from_str(r#"{"boards":[]}"#)?;
-        let loaded_a = Some(Ok((project, catalog)));
+        Ok(Some(Ok((project, catalog))))
+    }
+
+    #[test]
+    fn switching_to_a_loading_project_hides_the_previous_catalog() -> Result<(), serde_json::Error>
+    {
+        let loaded_a = loaded_project("a")?;
         assert!(catalog_matches_project(&loaded_a, "a"));
-        assert!(!catalog_matches_project(&loaded_a, "b"));
         assert!(!catalog_matches_project(&None, "b"));
         assert!(!catalog_matches_project(&loaded_a, "b"));
-        let project: Project = serde_json::from_str(r#"{"id":"b","name":"Beta"}"#)?;
-        let catalog: BoardCatalog = serde_json::from_str(r#"{"boards":[]}"#)?;
-        assert!(catalog_matches_project(&Some(Ok((project, catalog))), "b"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_late_response_from_the_previous_project_is_not_published() -> Result<(), serde_json::Error>
+    {
+        let late_a = loaded_project("a")?;
+        assert!(!catalog_matches_project(&late_a, "b"));
+        let loaded_b = loaded_project("b")?;
+        assert!(catalog_matches_project(&loaded_b, "b"));
         Ok(())
     }
 }
