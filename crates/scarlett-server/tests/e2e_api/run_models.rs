@@ -39,7 +39,7 @@ async fn the_model_catalog_lists_and_completions_refuse_bad_requests() -> anyhow
             &caller,
             "/api/v1/completions",
             &json!({"provider":"missing-provider","model":"m","stream":false,
-                "messages":[{"role":"user","content":[{"kind":"text","data":"hi"}]}]}),
+                "messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}]}),
         )
         .await?;
     if unknown.status != 400 || !unknown.text.contains("unknown model provider 'missing-provider'") {
