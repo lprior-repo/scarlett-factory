@@ -2,6 +2,45 @@ use sqlx::{PgPool, Postgres, Row, Transaction};
 
 use uuid::Uuid;
 
+pub const WAITING_FOR_BUDGET: &str = "waiting-budget";
+
+/// Provision the flow.budget row for a project in the same transaction as its
+/// first run, so a new project always has its budget row. Idempotent.
+pub async fn provision_project(
+    tx: &mut Transaction<'_, Postgres>,
+    project: &str,
+    ceiling: i64,
+) -> Result<(), sqlx::Error> {
+    assert!(!project.is_empty());
+    assert!(ceiling >= 0);
+    sqlx::query(
+        "INSERT INTO flow.budget (project_id, ceiling, reserved, spent)
+         VALUES ($1, $2, 0, 0) ON CONFLICT (project_id) DO NOTHING",
+    )
+    .bind(project)
+    .bind(ceiling)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Mark a run held for budget, so a run waiting on budget is distinguishable
+/// from a running or halted run.
+pub async fn mark_waiting_for_budget(
+    tx: &mut Transaction<'_, Postgres>,
+    run: Uuid,
+) -> Result<bool, sqlx::Error> {
+    Ok(sqlx::query(
+        "UPDATE flow.run SET status = $1 WHERE run_id = $2 AND status = 'running'",
+    )
+    .bind(WAITING_FOR_BUDGET)
+    .bind(run)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected()
+        == 1)
+}
+
 pub(super) async fn reserve_batch(
     tx: &mut Transaction<'_, Postgres>,
     run_ids: &[Uuid],

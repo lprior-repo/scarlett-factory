@@ -239,19 +239,40 @@ async fn renew_update(
     Ok(row)
 }
 
+/// Lock the run row first, with the strongest row lock, before any step lock.
+/// Every complete/delete path takes run then step, so a complete and a delete
+/// serialize on the run row instead of deadlocking on the step row.
 async fn lock_run_before_step(
     tx: &mut Transaction<'_, Postgres>,
     run: Uuid,
-) -> Result<(), sqlx::Error> {
+) -> Result<bool, sqlx::Error> {
     assert!(run != Uuid::nil());
-    sqlx::query("SELECT 1 FROM flow.run WHERE run_id = $1 FOR NO KEY UPDATE")
+    Ok(sqlx::query("SELECT 1 FROM flow.run WHERE run_id = $1 FOR UPDATE")
         .bind(run)
         .fetch_optional(&mut **tx)
-        .await?;
-    Ok(())
+        .await?
+        .is_some())
 }
 
+fn is_retryable_deadlock(error: &sqlx::Error) -> bool {
+    matches!(error, sqlx::Error::Database(db)
+        if matches!(db.code().as_deref(), Some("40P01") | Some("40001")))
+}
+
+/// Retry only on 40P01/40001: the whole transaction is re-run from scratch,
+/// and lease fencing (claim_no/claimed_by) makes a second attempt safe.
 pub async fn complete(pool: &PgPool, claim: &StepClaim, body: &str) -> Result<bool, sqlx::Error> {
+    let mut attempt = 0;
+    loop {
+        match complete_once(pool, claim, body).await {
+            Ok(done) => return Ok(done),
+            Err(error) if is_retryable_deadlock(&error) && attempt < 3 => attempt += 1,
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+async fn complete_once(pool: &PgPool, claim: &StepClaim, body: &str) -> Result<bool, sqlx::Error> {
     validate_json(body, super::types::MAX_PAYLOAD)?;
     assert!(body.len() > 0);
     if claim.claim_no < 1 || claim.owner.is_empty() {
@@ -259,7 +280,10 @@ pub async fn complete(pool: &PgPool, claim: &StepClaim, body: &str) -> Result<bo
     }
     assert!(claim.claim_no >= 1);
     let mut tx: Transaction<'_, Postgres> = pool.begin().await?;
-    lock_run_before_step(&mut tx, claim.key.run_id).await?;
+    if !lock_run_before_step(&mut tx, claim.key.run_id).await? {
+        tx.rollback().await?;
+        return Ok(false);
+    }
     let locked = lock_complete(&mut tx, claim).await?;
     let Some(locked) = locked else {
         tx.rollback().await?;
@@ -412,6 +436,22 @@ async fn acknowledge_signal(
     expected: &str,
     class: &str,
 ) -> Result<bool, sqlx::Error> {
+    let mut attempt = 0;
+    loop {
+        match acknowledge_signal_once(pool, claim, expected, class).await {
+            Ok(done) => return Ok(done),
+            Err(error) if is_retryable_deadlock(&error) && attempt < 3 => attempt += 1,
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+async fn acknowledge_signal_once(
+    pool: &PgPool,
+    claim: &StepClaim,
+    expected: &str,
+    class: &str,
+) -> Result<bool, sqlx::Error> {
     assert!(!expected.is_empty());
     assert!(!class.is_empty());
     if claim.claim_no < 1 || claim.owner.is_empty() {
@@ -419,7 +459,10 @@ async fn acknowledge_signal(
     }
     assert!(claim.claim_no >= 1);
     let mut tx = pool.begin().await?;
-    lock_run_before_step(&mut tx, claim.key.run_id).await?;
+    if !lock_run_before_step(&mut tx, claim.key.run_id).await? {
+        tx.rollback().await?;
+        return Ok(false);
+    }
     let locked = lock_signal(&mut tx, claim).await?;
     let Some(locked) = locked else {
         tx.rollback().await?;

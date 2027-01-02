@@ -71,7 +71,7 @@ CREATE TABLE IF NOT EXISTS flow.run (
     next_seq bigint NOT NULL DEFAULT 0 CHECK (next_seq >= 0),
     log_bytes bigint NOT NULL DEFAULT 0 CHECK (log_bytes >= 0 AND log_bytes <= 67108864),
     status text NOT NULL DEFAULT 'running'
-        CHECK (status IN ('running', 'success', 'failed', 'cancelled', 'halted')),
+        CHECK (status IN ('running', 'success', 'failed', 'cancelled', 'halted', 'waiting-budget')),
     result bytea,
     created_at timestamptz NOT NULL DEFAULT now(),
     finished_at timestamptz,

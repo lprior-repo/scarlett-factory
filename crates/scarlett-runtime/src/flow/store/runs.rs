@@ -2,6 +2,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
+use super::budget;
 use super::codec::pack;
 use super::shard;
 use super::types::{Lease, MAX_PAYLOAD, ShardLease, validate_json};
@@ -234,6 +235,7 @@ pub async fn begin_compiled_in(
         key,
         requested,
     };
+    budget::provision_project(tx, project, 1_000_000_000_000).await?;
     let Some((run_id, created_at)) = insert_run(tx, &placement, &pins).await? else {
         let row = fetch_existing(tx, project, key)
             .await?

@@ -27,7 +27,8 @@ pub enum RemovalError {
 }
 
 pub(crate) fn is_deadlock(error: &sqlx::Error) -> bool {
-    matches!(error, sqlx::Error::Database(db) if db.code().as_deref() == Some("40P01"))
+    matches!(error, sqlx::Error::Database(db)
+        if matches!(db.code().as_deref(), Some("40P01") | Some("40001")))
 }
 
 pub(crate) async fn remove_in_tx(
