@@ -352,6 +352,14 @@ struct TaskPage {
     unavailable: Option<String>,
 }
 
+fn latest_page_value(
+    initial: &TaskPage,
+    extras: &[TaskPage],
+    value: impl Fn(&TaskPage) -> Option<String>,
+) -> Option<String> {
+    value(extras.last().unwrap_or(initial))
+}
+
 #[component]
 pub fn McpTasks(
     context: ScreenContext,
@@ -412,7 +420,15 @@ pub fn McpTasks(
     let content = match tasks.read().as_ref() {
         None => rsx! { Loading { label: "tasks" } },
         Some(Err(error)) => {
-            rsx! { ResourceError { error: error.clone(), resource: "tasks", onretry: move |_| { retry += 1; extra_pages.set(Vec::new()); more_error.set(None); } } }
+            rsx! { ResourceError { error: error.clone(), resource: "tasks", onretry: move |_| {
+                retry += 1;
+                extra_pages.set(Vec::new());
+                more_error.set(None);
+                more_generation += 1;
+                loading_more.set(false);
+                find_generation += 1;
+                find_result.set(None);
+            } } }
         }
         Some(Ok(page)) => {
             let extras = extra_pages();
@@ -420,15 +436,8 @@ pub fn McpTasks(
                 .chain(extras.iter())
                 .flat_map(|page| page.tasks.clone())
                 .collect::<Vec<_>>();
-            let cursor = extras
-                .last()
-                .and_then(|page| page.cursor.clone())
-                .or_else(|| page.cursor.clone());
-            let unavailable = extras
-                .iter()
-                .rev()
-                .find_map(|page| page.unavailable.clone())
-                .or_else(|| page.unavailable.clone());
+            let cursor = latest_page_value(page, &extras, |page| page.cursor.clone());
+            let unavailable = latest_page_value(page, &extras, |page| page.unavailable.clone());
             let rows = page_tasks.iter().map(|task| {
                 let key = text(task, "taskKey").to_owned();
                 let open = onselected.clone();
@@ -705,5 +714,33 @@ mod tests {
     fn task_errors_distinguish_authentication_from_permission() {
         assert!(event_error(ClientError::new(Some(401), "no")).contains("Session Expired"));
         assert!(event_error(ClientError::new(Some(403), "no")).contains("Permission Denied"));
+    }
+
+    #[test]
+    fn terminal_extra_page_does_not_restore_the_initial_cursor() {
+        let initial = TaskPage {
+            cursor: Some("first".into()),
+            unavailable: Some("initial".into()),
+            ..Default::default()
+        };
+        let extras = vec![
+            TaskPage {
+                cursor: Some("second".into()),
+                ..Default::default()
+            },
+            TaskPage::default(),
+        ];
+        assert_eq!(
+            latest_page_value(&initial, &extras, |page| page.cursor.clone()),
+            None
+        );
+        assert_eq!(
+            latest_page_value(&initial, &extras, |page| page.unavailable.clone()),
+            None
+        );
+        assert_eq!(
+            latest_page_value(&initial, &[], |page| page.cursor.clone()).as_deref(),
+            Some("first")
+        );
     }
 }
