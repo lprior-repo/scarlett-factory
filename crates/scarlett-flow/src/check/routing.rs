@@ -19,11 +19,18 @@ pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>, _warnings: &mut Ve
         single_group: false,
     };
     for (index, node) in graph.nodes.iter().enumerate() {
-        let id = NodeId::new(u32::try_from(index).unwrap_or(u32::MAX));
+        let raw_id = match u32::try_from(index) {
+            Ok(value) => value,
+            Err(_) => u32::MAX,
+        };
+        let id = NodeId::new(raw_id);
         check_node(&mut scan, id, node);
     }
     for (edge_index, edge) in scan.graph.edges.iter().enumerate() {
-        let claimed = scan.owned.get(edge_index).copied().unwrap_or(true);
+        let claimed = match scan.owned.get(edge_index) {
+            Some(value) => *value,
+            None => true,
+        };
         if !claimed {
             push_once(scan.errors, "InvalidEdge", Some(edge.from));
         }
@@ -50,7 +57,9 @@ fn check_group(scan: &mut Scan<'_>, node_id: NodeId, group: &crate::graph::Group
     }
     let mut first_seen = false;
     for (tier_index, tier) in group.tiers.iter().enumerate() {
-        let has_later = tier_index.checked_add(1).is_some_and(|next| next < group.tiers.len());
+        let has_later = tier_index
+            .checked_add(1)
+            .is_some_and(|next| next < group.tiers.len());
         check_tier(scan, node_id, tier, has_later, &mut first_seen);
     }
 }
@@ -106,7 +115,10 @@ fn check_edge(
         push_once(scan.errors, "InvalidEdge", Some(node_id));
     }
     let index = edge_id.as_usize();
-    let seen = scan.owned.get(index).copied().unwrap_or(false);
+    let seen = match scan.owned.get(index) {
+        Some(value) => *value,
+        None => false,
+    };
     if seen {
         push_once(scan.errors, "DuplicateEdge", Some(node_id));
     } else if let Some(slot) = scan.owned.get_mut(index) {
@@ -128,7 +140,10 @@ fn weight_rule(rule: Rule) -> bool {
 }
 
 fn push_once(errors: &mut Vec<Issue>, code: &'static str, node: Option<NodeId>) {
-    if !errors.iter().any(|issue| issue.code == code && issue.node == node) {
+    if !errors
+        .iter()
+        .any(|issue| issue.code == code && issue.node == node)
+    {
         errors.push(Issue::new(code, node));
     }
 }
