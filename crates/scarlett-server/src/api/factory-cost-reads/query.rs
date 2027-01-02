@@ -17,6 +17,7 @@ pub(super) struct Query {
     pub(super) to: DateTime<Utc>,
     pub(super) provider: Option<String>,
     pub(super) status: Option<String>,
+    pub(super) run_kind: Option<String>,
     pub(super) before: Option<String>,
     pub(super) limit: usize,
 }
@@ -47,7 +48,7 @@ fn parse(uri: &Uri, kind: Kind) -> Result<Query, ()> {
     let allowed: &[&str] = match kind {
         Kind::Summary => &["from", "to"],
         Kind::Models => &["from", "to", "provider", "before", "limit"],
-        Kind::Runs => &["from", "to", "status", "before", "limit"],
+        Kind::Runs => &["from", "to", "status", "runKind", "before", "limit"],
     };
     if values.iter().any(|(key, _)| !allowed.contains(&key.as_str())) {
         return Err(());
@@ -80,6 +81,13 @@ fn parse(uri: &Uri, kind: Kind) -> Result<Query, ()> {
     }) {
         return Err(());
     }
+    let run_kind = get("runKind")?;
+    if run_kind
+        .as_ref()
+        .is_some_and(|value| !matches!(value.as_str(), "factory" | "workflow"))
+    {
+        return Err(());
+    }
     let limit = match get("limit")? {
         Some(value) => {
             if value.len() > 3 || !value.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -98,6 +106,7 @@ fn parse(uri: &Uri, kind: Kind) -> Result<Query, ()> {
         to,
         provider,
         status,
+        run_kind,
         before: get("before")?,
         limit,
     })

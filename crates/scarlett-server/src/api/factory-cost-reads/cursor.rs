@@ -11,21 +11,28 @@ struct Cursor {
     from: String,
     to: String,
     filter: Option<String>,
+    run_kind: Option<String>,
     after: Value,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ModelKey {
-    pub(super) provider: String,
-    pub(super) model: String,
+    pub(super) provider: Option<String>,
+    pub(super) model: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RunKey {
     pub(super) created_at: String,
+    #[serde(default = "factory_run_kind")]
+    pub(super) run_kind: String,
     pub(super) run_id: String,
+}
+
+fn factory_run_kind() -> String {
+    "factory".to_owned()
 }
 
 struct Binding<'a> {
@@ -34,6 +41,7 @@ struct Binding<'a> {
     from: &'a str,
     to: &'a str,
     filter: Option<&'a str>,
+    run_kind: Option<&'a str>,
 }
 
 fn encode(cursor: &Cursor) -> Result<String, ()> {
@@ -59,6 +67,7 @@ fn decode(value: &str, binding: Binding<'_>) -> Result<Cursor, ()> {
         || cursor.from != binding.from
         || cursor.to != binding.to
         || cursor.filter.as_deref() != binding.filter
+        || cursor.run_kind.as_deref() != binding.run_kind
     {
         return Err(());
     }
@@ -79,6 +88,7 @@ pub(super) fn model(
         from: from.to_owned(),
         to: to.to_owned(),
         filter: provider.map(str::to_owned),
+        run_kind: None,
         after: serde_json::to_value(key).map_err(|_| ())?,
     })
 }
@@ -88,6 +98,7 @@ pub(super) fn run(
     from: &str,
     to: &str,
     status: Option<&str>,
+    run_kind: Option<&str>,
     key: &RunKey,
 ) -> Result<String, ()> {
     encode(&Cursor {
@@ -97,6 +108,7 @@ pub(super) fn run(
         from: from.to_owned(),
         to: to.to_owned(),
         filter: status.map(str::to_owned),
+        run_kind: run_kind.map(str::to_owned),
         after: serde_json::to_value(key).map_err(|_| ())?,
     })
 }
@@ -118,6 +130,7 @@ pub(super) fn model_before(
                     from,
                     to,
                     filter: provider,
+                    run_kind: None,
                 },
             )?;
             serde_json::from_value(cursor.after).map_err(|_| ())
@@ -131,6 +144,7 @@ pub(super) fn run_before(
     from: &str,
     to: &str,
     status: Option<&str>,
+    run_kind: Option<&str>,
 ) -> Result<Option<RunKey>, ()> {
     value
         .map(|value| {
@@ -142,6 +156,7 @@ pub(super) fn run_before(
                     from,
                     to,
                     filter: status,
+                    run_kind,
                 },
             )?;
             serde_json::from_value(cursor.after).map_err(|_| ())
