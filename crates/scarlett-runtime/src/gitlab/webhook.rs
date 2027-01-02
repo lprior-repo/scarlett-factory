@@ -99,7 +99,7 @@ where
         options.source_connection_id,
     )
     .map_err(ProcessError::Dispatch)?;
-    report_outcome(webhook.console, &parsed.delivery_id, outcome);
+    report_outcome(&*webhook.console, &parsed.delivery_id, outcome);
     Ok(processed(json!({ "ok": true })))
 }
 
