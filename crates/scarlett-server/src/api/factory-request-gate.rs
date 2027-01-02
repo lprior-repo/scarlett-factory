@@ -283,6 +283,12 @@ const BROWSER_READ_PATHS: &[&str] = &[
 const FORWARDED_HEADERS: &[&str] = &["forwarded", "x-forwarded-host", "x-forwarded-proto"];
 
 pub(super) fn local_read(request: &Request) -> bool {
+    if FORWARDED_HEADERS
+        .iter()
+        .any(|name| request.headers().contains_key(*name))
+    {
+        return false;
+    }
     if browser_read_route(request) && request.headers().contains_key("sec-fetch-site") {
         browser_read(request)
     } else {
@@ -778,9 +784,12 @@ mod tests {
             .header("origin", "https://127.0.0.1:4111")
             .body(Body::empty())
             .expect("valid forwarded request");
-        assert!(
-            response(&forwarded_https).is_none(),
-            "a trusted forwarded HTTPS scheme must be compared to Origin"
+        assert_eq!(
+            response(&forwarded_https)
+                .expect("forwarded HTTPS must be refused")
+                .status(),
+            StatusCode::UNAUTHORIZED,
+            "forwarded headers must never authorize a login-free local request"
         );
     }
 
