@@ -17,6 +17,8 @@ use url::{Host, Url};
 use super::*;
 #[path = "factory-agent-api-routes.rs"]
 mod agent_api_routes;
+#[path = "factory-agent-mutations.rs"]
+mod agent_mutations;
 #[path = "factory-agent-objective.rs"]
 mod agent_objective;
 #[path = "factory-agent-reads.rs"]
