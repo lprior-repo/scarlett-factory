@@ -22,7 +22,14 @@ pub enum Period {
 }
 
 impl Period {
-    pub const ALL: [Self; 6] = [Self::TwentyFourHours, Self::ThreeDays, Self::SevenDays, Self::FourteenDays, Self::ThirtyDays, Self::Custom];
+    pub const ALL: [Self; 6] = [
+        Self::TwentyFourHours,
+        Self::ThreeDays,
+        Self::SevenDays,
+        Self::FourteenDays,
+        Self::ThirtyDays,
+        Self::Custom,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -47,7 +54,9 @@ impl Period {
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|period| period.as_str() == value)
+        Self::ALL
+            .into_iter()
+            .find(|period| period.as_str() == value)
     }
 
     pub fn milliseconds(self) -> Option<i64> {
@@ -91,8 +100,14 @@ impl MetricsUrlState {
                 "dateFrom" => state.date_from = nonempty(value),
                 "dateTo" => state.date_to = nonempty(value),
                 _ => {
-                    if let Some(field) = key.strip_prefix("filter").filter(|field| !field.is_empty()) {
-                        state.filters.entry(field.to_owned()).or_default().push(value);
+                    if let Some(field) =
+                        key.strip_prefix("filter").filter(|field| !field.is_empty())
+                    {
+                        state
+                            .filters
+                            .entry(field.to_owned())
+                            .or_default()
+                            .push(value);
                     }
                 }
             }
@@ -122,7 +137,11 @@ impl MetricsUrlState {
                 fields.push((format!("filter{key}"), value.clone()));
             }
         }
-        fields.iter().map(|(key, value)| format!("{}={}", super::encode(key), super::encode(value))).collect::<Vec<_>>().join("&")
+        fields
+            .iter()
+            .map(|(key, value)| format!("{}={}", super::encode(key), super::encode(value)))
+            .collect::<Vec<_>>()
+            .join("&")
     }
 
     pub fn has_filters(&self) -> bool {
@@ -134,14 +153,23 @@ impl MetricsUrlState {
     }
 
     pub fn validation(&self) -> Option<&'static str> {
+        if self.filters.keys().any(|key| !supported_filter(key)) {
+            return Some("One or more metric filters are not supported");
+        }
         if self.period != Period::Custom {
             return None;
         }
         if self.date_from.is_none() && self.date_to.is_none() {
             return Some("Choose a start or end date for the custom range");
         }
-        if self.date_from.as_deref().is_some_and(|value| parse_datetime(value).is_none())
-            || self.date_to.as_deref().is_some_and(|value| parse_datetime(value).is_none())
+        if self
+            .date_from
+            .as_deref()
+            .is_some_and(|value| parse_datetime(value).is_none())
+            || self
+                .date_to
+                .as_deref()
+                .is_some_and(|value| parse_datetime(value).is_none())
         {
             return Some("Enter valid custom range dates");
         }
@@ -152,11 +180,23 @@ impl MetricsUrlState {
     }
 
     pub fn timestamp(&self, anchor_ms: i64) -> TimestampFilter {
-        let start = self.date_from.as_deref().and_then(parse_datetime).unwrap_or_else(|| {
-            anchor_ms - self.period.milliseconds().unwrap_or(24 * 60 * 60 * 1000)
-        });
-        let end = self.date_to.as_deref().and_then(parse_datetime).unwrap_or(anchor_ms);
-        TimestampFilter { start, end, end_exclusive: Some(true) }
+        let start = self
+            .date_from
+            .as_deref()
+            .and_then(parse_datetime)
+            .unwrap_or_else(|| {
+                anchor_ms - self.period.milliseconds().unwrap_or(24 * 60 * 60 * 1000)
+            });
+        let end = self
+            .date_to
+            .as_deref()
+            .and_then(parse_datetime)
+            .unwrap_or(anchor_ms);
+        TimestampFilter {
+            start,
+            end,
+            end_exclusive: Some(true),
+        }
     }
 
     pub fn api_filters(&self, anchor_ms: i64) -> MetricFilters {
@@ -167,8 +207,8 @@ impl MetricsUrlState {
         for (key, values) in &self.filters {
             let value = values.first().cloned();
             match key.as_str() {
-                "RootEntityType" | "PrimitiveType" => filters.root_entity_type = value,
-                "RootEntityName" | "PrimitiveName" => filters.root_entity_name = value,
+                "RootEntityType" => filters.root_entity_type = value,
+                "RootEntityName" => filters.root_entity_name = value,
                 "EntityType" => filters.entity_type = value,
                 "EntityName" => filters.entity_name = value,
                 "ServiceName" => filters.service_name = value,
@@ -194,6 +234,28 @@ impl MetricsUrlState {
     }
 }
 
+pub fn supported_filter(key: &str) -> bool {
+    matches!(
+        key,
+        "RootEntityType"
+            | "RootEntityName"
+            | "EntityType"
+            | "EntityName"
+            | "ServiceName"
+            | "ThreadId"
+            | "ResourceId"
+            | "UserId"
+            | "OrganizationId"
+            | "RunId"
+            | "SessionId"
+            | "RequestId"
+            | "Environment"
+            | "Provider"
+            | "Model"
+            | "Tags"
+    )
+}
+
 fn nonempty(value: String) -> Option<String> {
     (!value.is_empty()).then_some(value)
 }
@@ -210,11 +272,19 @@ pub fn parse_datetime(value: &str) -> Option<i64> {
     if parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return None;
     }
-    let (clock, zone) = time.split_once(['Z', '+', '-']).map_or((time, ""), |(clock, zone)| (clock, zone));
+    let (clock, zone) = time
+        .split_once(['Z', '+', '-'])
+        .map_or((time, ""), |(clock, zone)| (clock, zone));
     let mut parts = clock.split(':');
     let hour = parts.next()?.parse::<i64>().ok()?;
     let minute = parts.next().unwrap_or("0").parse::<i64>().ok()?;
-    let second = parts.next().unwrap_or("0").split('.').next()?.parse::<i64>().ok()?;
+    let second = parts
+        .next()
+        .unwrap_or("0")
+        .split('.')
+        .next()?
+        .parse::<i64>()
+        .ok()?;
     if parts.next().is_some() || hour > 23 || minute > 59 || second > 59 {
         return None;
     }
@@ -232,7 +302,24 @@ pub fn parse_datetime(value: &str) -> Option<i64> {
 }
 
 fn days_from_civil(year: i64, month: i64, day: i64) -> Option<i64> {
-    let month_days = [31, if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    let month_days = [
+        31,
+        if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) {
+            29
+        } else {
+            28
+        },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
     if day > month_days[(month - 1) as usize] {
         return None;
     }
@@ -270,7 +357,11 @@ struct StoredFilters {
 }
 
 pub fn storage_value(project_id: &str, state: &MetricsUrlState) -> String {
-    serde_json::to_string(&StoredFilters { project_id: project_id.to_owned(), filters: state.filters.clone() }).unwrap_or_else(|_| "{}".to_owned())
+    serde_json::to_string(&StoredFilters {
+        project_id: project_id.to_owned(),
+        filters: state.filters.clone(),
+    })
+    .unwrap_or_else(|_| "{}".to_owned())
 }
 
 pub fn format_count(value: f64) -> String {
@@ -289,25 +380,39 @@ pub fn format_count(value: f64) -> String {
 }
 
 pub fn token_total(series: &[super::ports::MetricSeries]) -> f64 {
-    series.iter().flat_map(|series| &series.points).filter_map(|point| point.value).sum()
+    series
+        .iter()
+        .flat_map(|series| &series.points)
+        .filter_map(|point| point.value)
+        .sum()
 }
 
 pub fn token_cost(series: &[super::ports::MetricSeries]) -> Option<f64> {
     let mut known = false;
-    let total = series.iter().flat_map(|series| &series.points).fold(0.0, |total, point| {
-        if let Some(cost) = point.estimated_cost {
-            known = true;
-            total + cost
-        } else {
-            total
-        }
-    });
+    let total = series
+        .iter()
+        .flat_map(|series| &series.points)
+        .fold(0.0, |total, point| {
+            if let Some(cost) = point.estimated_cost {
+                known = true;
+                total + cost
+            } else {
+                total
+            }
+        });
     known.then_some(total)
 }
 
 pub fn latency_p95(response: &super::ports::PercentilesResponse) -> Option<f64> {
-    let points = &response.series.iter().find(|series| series.percentile == 0.95)?.points;
-    let values = points.iter().filter_map(|point| point.value).collect::<Vec<_>>();
+    let points = &response
+        .series
+        .iter()
+        .find(|series| series.percentile == 0.95)?
+        .points;
+    let values = points
+        .iter()
+        .filter_map(|point| point.value)
+        .collect::<Vec<_>>();
     (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len() as f64)
 }
 

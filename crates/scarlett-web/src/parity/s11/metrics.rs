@@ -1,12 +1,15 @@
+use std::collections::BTreeMap;
+
 use dioxus::prelude::*;
 
 use super::metrics_state::{
-    AGENT_DURATION_METRIC, MetricsUrlState, Period, TOKEN_METRICS, WORKFLOW_DURATION_METRIC, format_count, latency_p95, rehydrate,
-    storage_value, token_cost, token_total,
+    AGENT_DURATION_METRIC, MetricsUrlState, Period, TOKEN_METRICS, WORKFLOW_DURATION_METRIC,
+    format_count, latency_p95, rehydrate, storage_value, token_cost, token_total,
 };
 use super::ports::{
-    AggregateRequest, Aggregation, ApiError, BreakdownRequest, BreakdownResponse, MetricsPort, PercentilesRequest, ScorePage,
-    SortDirection, StorageCapabilities, TimeSeriesRequest, TimeSeriesResponse,
+    AggregateRequest, Aggregation, ApiError, BreakdownRequest, BreakdownResponse, MetricsPort,
+    PercentilesRequest, ScorePage, SortDirection, StorageCapabilities, TimeSeriesRequest,
+    TimeSeriesResponse,
 };
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -17,13 +20,27 @@ pub struct DashboardSnapshot {
     pub workflow_latency: Option<f64>,
     pub breakdown: Option<BreakdownResponse>,
     pub scores: Option<ScorePage>,
+    pub errors: BTreeMap<&'static str, ApiError>,
 }
 
 impl DashboardSnapshot {
     pub fn is_empty(&self) -> bool {
         self.runs.unwrap_or(0.0) == 0.0
-            && self.tokens.as_ref().is_none_or(|tokens| token_total(&tokens.series) == 0.0)
-            && self.breakdown.as_ref().is_none_or(|breakdown| breakdown.groups.is_empty())
+            && self
+                .tokens
+                .as_ref()
+                .is_none_or(|tokens| token_total(&tokens.series) == 0.0)
+            && self.agent_latency.is_none()
+            && self.workflow_latency.is_none()
+            && self
+                .breakdown
+                .as_ref()
+                .is_none_or(|breakdown| breakdown.groups.is_empty())
+            && self.scores.as_ref().and_then(ScorePage::average).is_none()
+    }
+
+    pub fn has_data(&self) -> bool {
+        !self.is_empty() || !self.errors.is_empty()
     }
 }
 
@@ -35,7 +52,9 @@ pub enum MetricsLoadState {
     Failed(ApiError),
 }
 
-pub fn reduce_capabilities(result: Result<StorageCapabilities, ApiError>) -> Result<StorageCapabilities, MetricsLoadState> {
+pub fn reduce_capabilities(
+    result: Result<StorageCapabilities, ApiError>,
+) -> Result<StorageCapabilities, MetricsLoadState> {
     match result {
         Ok(capabilities) if capabilities.supports_metrics() => Ok(capabilities),
         Ok(_) => Err(MetricsLoadState::Unsupported),
@@ -49,12 +68,21 @@ pub fn reduce_capabilities(result: Result<StorageCapabilities, ApiError>) -> Res
 pub fn MetricsScreen(project_id: String, query: String) -> Element {
     let api = use_hook(|| super::http::HttpApi::new("").metrics_port());
     rsx! {
-        MetricsDashboard { project_id, api, initial_query: query.clone(), route_query: query }
+        if project_id.trim().is_empty() {
+            super::Unconfigured { screen: super::Screen::Metrics }
+        } else {
+            MetricsDashboard { project_id, api, initial_query: query.clone(), route_query: query }
+        }
     }
 }
 
 #[component]
-pub fn MetricsDashboard(project_id: String, api: MetricsPort, initial_query: String, route_query: String) -> Element {
+pub fn MetricsDashboard(
+    project_id: String,
+    api: MetricsPort,
+    initial_query: String,
+    route_query: String,
+) -> Element {
     // Storage gate first (Screen 4 §3): the URL wins, otherwise the filters saved
     // by the previous visit are rehydrated exactly once on first mount.
     let initial = use_hook(|| {
@@ -117,25 +145,27 @@ pub fn MetricsDashboard(project_id: String, api: MetricsPort, initial_query: Str
     let gate = capability_snapshot.clone();
     let data_api = api.clone();
     let data_project_id = project_id.clone();
-    let data = use_resource(use_reactive!(|revision_value, query, gate, anchor_value| {
-        let api = data_api.clone();
-        let project_id = data_project_id.clone();
-        let state = MetricsUrlState::parse(&query);
-        async move {
-            let _ = revision_value;
-            let supported = gate
-                .as_ref()
-                .and_then(|result| result.as_ref().ok())
-                .is_some_and(StorageCapabilities::supports_metrics);
-            if !supported || state.validation().is_some() {
-                return Ok(DashboardSnapshot::default());
+    let data = use_resource(use_reactive!(
+        |revision_value, query, gate, anchor_value| {
+            let api = data_api.clone();
+            let project_id = data_project_id.clone();
+            let state = MetricsUrlState::parse(&query);
+            async move {
+                let _ = revision_value;
+                let supported = gate
+                    .as_ref()
+                    .and_then(|result| result.as_ref().ok())
+                    .is_some_and(StorageCapabilities::supports_metrics);
+                if !supported || state.validation().is_some() {
+                    return Ok(DashboardSnapshot::default());
+                }
+                load_dashboard(&api, &project_id, &state, anchor_value).await
             }
-            load_dashboard(&api, &project_id, &state, anchor_value).await
         }
-    }));
+    ));
     rsx! {
         section { class: "metrics-dashboard", aria_labelledby: "metrics-heading",
-            nav { aria_label: "Breadcrumb", a { href: format!("/factories/{}", super::encode(&project_id)), "Factory" } span { "Metrics" } }
+            nav { aria_label: "Breadcrumb", a { href: format!("/dioxus/factories/{}", super::encode(&project_id)), "Factory" } span { "Metrics" } }
             h1 { id: "metrics-heading", tabindex: -1, "Metrics" }
             form {
                 aria_label: "Metrics filters",
@@ -157,9 +187,9 @@ pub fn MetricsDashboard(project_id: String, api: MetricsPort, initial_query: Str
                     for period in Period::ALL { option { key: "{period:?}", value: period.as_str(), "{period.label()}" } }
                 }
                 if current.period == Period::Custom {
-                    label { r#for: "metrics-from", "From" }
+                    label { r#for: "metrics-from", "From (UTC)" }
                     input { id: "metrics-from", r#type: "datetime-local", value: current.date_from.clone().unwrap_or_default(), oninput: move |event| url.write().date_from = Some(event.value()) }
-                    label { r#for: "metrics-to", "To" }
+                    label { r#for: "metrics-to", "To (UTC)" }
                     input { id: "metrics-to", r#type: "datetime-local", value: current.date_to.clone().unwrap_or_default(), oninput: move |event| url.write().date_to = Some(event.value()) }
                 }
                 label { r#for: "metrics-environment", "Environment" }
@@ -193,7 +223,7 @@ pub fn MetricsDashboard(project_id: String, api: MetricsPort, initial_query: Str
                     match &*data.read() {
                         None => rsx! { MetricsSkeleton {} },
                         Some(Err(error)) => rsx! { LoadError { title: "Failed to load metrics", error: error.clone(), retry: move |_| revision += 1 } },
-                        Some(Ok(snapshot)) if snapshot.is_empty() => rsx! {
+                        Some(Ok(snapshot)) if !snapshot.has_data() => rsx! {
                             div { class: "metrics-empty",
                                 if current.has_filters() { p { "No metrics match these filters" } } else { p { "No metrics yet" } }
                             }
@@ -214,7 +244,12 @@ fn set_filter(url: &mut Signal<MetricsUrlState>, key: &str, value: String) {
     }
 }
 
-async fn load_dashboard(api: &MetricsPort, project_id: &str, state: &MetricsUrlState, anchor: i64) -> Result<DashboardSnapshot, ApiError> {
+async fn load_dashboard(
+    api: &MetricsPort,
+    project_id: &str,
+    state: &MetricsUrlState,
+    anchor: i64,
+) -> Result<DashboardSnapshot, ApiError> {
     let filters = state.api_filters(anchor);
     let interval = state.period.interval();
     let runs = AggregateRequest {
@@ -224,14 +259,27 @@ async fn load_dashboard(api: &MetricsPort, project_id: &str, state: &MetricsUrlS
         filters: Some(filters.clone()),
     };
     let tokens = TimeSeriesRequest {
-        name: TOKEN_METRICS.iter().map(|(_, name)| (*name).to_owned()).collect(),
+        name: TOKEN_METRICS
+            .iter()
+            .map(|(_, name)| (*name).to_owned())
+            .collect(),
         interval,
         aggregation: Aggregation::Sum,
         filters: Some(filters.clone()),
         group_by: None,
     };
-    let agent = PercentilesRequest { name: AGENT_DURATION_METRIC.to_owned(), percentiles: vec![0.5, 0.95, 0.99], interval, filters: Some(filters.clone()) };
-    let workflow = PercentilesRequest { name: WORKFLOW_DURATION_METRIC.to_owned(), percentiles: vec![0.5, 0.95, 0.99], interval, filters: Some(filters.clone()) };
+    let agent = PercentilesRequest {
+        name: AGENT_DURATION_METRIC.to_owned(),
+        percentiles: vec![0.5, 0.95, 0.99],
+        interval,
+        filters: Some(filters.clone()),
+    };
+    let workflow = PercentilesRequest {
+        name: WORKFLOW_DURATION_METRIC.to_owned(),
+        percentiles: vec![0.5, 0.95, 0.99],
+        interval,
+        filters: Some(filters.clone()),
+    };
     let breakdown = BreakdownRequest {
         name: vec![AGENT_DURATION_METRIC.to_owned()],
         group_by: vec!["status".to_owned()],
@@ -248,14 +296,44 @@ async fn load_dashboard(api: &MetricsPort, project_id: &str, state: &MetricsUrlS
         api.0.breakdown(project_id, breakdown),
         api.0.scores(project_id),
     );
-    Ok(DashboardSnapshot {
-        runs: Some(runs?.value.unwrap_or(0.0)),
-        tokens: Some(tokens?),
-        agent_latency: latency_p95(&agent?),
-        workflow_latency: latency_p95(&workflow?),
-        breakdown: Some(breakdown?),
-        scores: Some(scores?),
-    })
+    let mut snapshot = DashboardSnapshot::default();
+    match runs {
+        Ok(response) => snapshot.runs = Some(response.value.unwrap_or(0.0)),
+        Err(error) => {
+            snapshot.errors.insert("Agent runs", error);
+        }
+    }
+    match tokens {
+        Ok(response) => snapshot.tokens = Some(response),
+        Err(error) => {
+            snapshot.errors.insert("Token usage", error);
+        }
+    }
+    match agent {
+        Ok(response) => snapshot.agent_latency = latency_p95(&response),
+        Err(error) => {
+            snapshot.errors.insert("Agent latency p95", error);
+        }
+    }
+    match workflow {
+        Ok(response) => snapshot.workflow_latency = latency_p95(&response),
+        Err(error) => {
+            snapshot.errors.insert("Workflow latency p95", error);
+        }
+    }
+    match breakdown {
+        Ok(response) => snapshot.breakdown = Some(response),
+        Err(error) => {
+            snapshot.errors.insert("Breakdown", error);
+        }
+    }
+    match scores {
+        Ok(response) => snapshot.scores = Some(response),
+        Err(error) => {
+            snapshot.errors.insert("Scores", error);
+        }
+    }
+    Ok(snapshot)
 }
 
 #[component]
@@ -263,28 +341,58 @@ fn DashboardCards(snapshot: DashboardSnapshot) -> Element {
     let tokens = snapshot.tokens.as_ref();
     rsx! {
         div { class: "metrics-grid",
-            article { class: "metric-card", h2 { "Agent runs" } p { "{format_count(snapshot.runs.unwrap_or(0.0))}" } }
-            article { class: "metric-card", h2 { "Token usage" },
-                p { "{format_count(tokens.map_or(0.0, |tokens| token_total(&tokens.series)))}" }
+            MetricCard { title: "Agent runs", error: snapshot.errors.get("Agent runs").cloned(),
+                p { "{snapshot.runs.map_or_else(no_data, format_count)}" }
+            }
+            MetricCard { title: "Token usage", error: snapshot.errors.get("Token usage").cloned(),
+                p { "{tokens.map_or_else(no_data, |tokens| format_count(token_total(&tokens.series)))}" }
                 if let Some(cost) = tokens.and_then(|tokens| token_cost(&tokens.series)) { p { "Estimated cost: {cost:.2}" } }
             }
-            article { class: "metric-card", h2 { "Agent latency p95" } p { "{format_latency(snapshot.agent_latency)}" } }
-            article { class: "metric-card", h2 { "Workflow latency p95" } p { "{format_latency(snapshot.workflow_latency)}" } }
-            article { class: "metric-card", h2 { "Scores" },
+            MetricCard { title: "Agent latency p95", error: snapshot.errors.get("Agent latency p95").cloned(),
+                p { "{format_latency(snapshot.agent_latency)}" }
+            }
+            MetricCard { title: "Workflow latency p95", error: snapshot.errors.get("Workflow latency p95").cloned(),
+                p { "{format_latency(snapshot.workflow_latency)}" }
+            }
+            MetricCard { title: "Scores", error: snapshot.errors.get("Scores").cloned(),
                 p { "{format_average(snapshot.scores.as_ref().and_then(ScorePage::average))}" }
             }
-            article { class: "metric-card", h2 { "Breakdown" },
-                if snapshot.breakdown.as_ref().is_some_and(|breakdown| breakdown.groups.is_empty()) { p { "No data" } }
-                ul { for group in snapshot.breakdown.iter().flat_map(|breakdown| &breakdown.groups) {
-                    li { key: "{group:?}", "{group.dimensions:?} {format_count(group.value)}" }
+            MetricCard { title: "Breakdown", error: snapshot.errors.get("Breakdown").cloned(),
+                if snapshot.breakdown.as_ref().is_none_or(|breakdown| breakdown.groups.is_empty()) { p { "No data" } }
+                ul { for (index, group) in snapshot.breakdown.iter().flat_map(|breakdown| &breakdown.groups).enumerate() {
+                    li { key: "{index}",
+                        span { for (key, value) in &group.dimensions { "{key}: {super::chart::display_cell(value)} " } }
+                        "{format_count(group.value)}"
+                    }
                 } }
             }
         }
     }
 }
 
+#[component]
+fn MetricCard(title: &'static str, error: Option<ApiError>, children: Element) -> Element {
+    rsx! {
+        article { class: "metric-card",
+            h2 { "{title}" }
+            if let Some(error) = error {
+                div { role: "alert", p { "Could not load {title}: {error.message}" } }
+            } else {
+                {children}
+            }
+        }
+    }
+}
+
+fn no_data() -> String {
+    "No data".to_owned()
+}
+
 fn format_latency(value: Option<f64>) -> String {
-    value.map_or_else(|| "No data".to_owned(), |value| format!("{} ms", format_count(value)))
+    value.map_or_else(
+        || "No data".to_owned(),
+        |value| format!("{} ms", format_count(value)),
+    )
 }
 
 fn format_average(value: Option<f64>) -> String {
@@ -293,7 +401,13 @@ fn format_average(value: Option<f64>) -> String {
 
 #[cfg(target_arch = "wasm32")]
 fn stored_filters(key: &str) -> Option<String> {
-    web_sys::window()?.local_storage().ok().flatten()?.get_item(key).ok().flatten()
+    web_sys::window()?
+        .local_storage()
+        .ok()
+        .flatten()?
+        .get_item(key)
+        .ok()
+        .flatten()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -303,7 +417,9 @@ fn stored_filters(_key: &str) -> Option<String> {
 
 #[cfg(target_arch = "wasm32")]
 fn persist_filters(key: &str, value: &str) {
-    if let Some(storage) = web_sys::window().and_then(|window| window.local_storage().ok().flatten()) {
+    if let Some(storage) =
+        web_sys::window().and_then(|window| window.local_storage().ok().flatten())
+    {
         let _ = storage.set_item(key, value);
     }
 }
@@ -338,5 +454,7 @@ fn now_millis() -> i64 {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn now_millis() -> i64 {
-    0
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_millis() as i64)
 }

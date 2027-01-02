@@ -19,11 +19,21 @@ pub struct ApiError {
 
 impl ApiError {
     pub fn permanent(message: impl Into<String>) -> Self {
-        Self { message: message.into(), retryable: false, outcome_unknown: false, status: None }
+        Self {
+            message: message.into(),
+            retryable: false,
+            outcome_unknown: false,
+            status: None,
+        }
     }
 
     pub fn transport(message: impl Into<String>) -> Self {
-        Self { message: message.into(), retryable: true, outcome_unknown: true, status: None }
+        Self {
+            message: message.into(),
+            retryable: true,
+            outcome_unknown: true,
+            status: None,
+        }
     }
 
     pub fn http(status: u16, message: impl Into<String>) -> Self {
@@ -53,7 +63,9 @@ struct ErrorDetail {
     title: Option<String>,
 }
 
-pub async fn decode_response<T: for<'de> Deserialize<'de>>(response: gloo_net::http::Response) -> Result<T, ApiError> {
+pub async fn decode_response<T: for<'de> Deserialize<'de>>(
+    response: gloo_net::http::Response,
+) -> Result<T, ApiError> {
     let status = response.status();
     if response.ok() {
         return response.json().await.map_err(ApiError::from_gloo);
@@ -65,14 +77,24 @@ pub async fn decode_response<T: for<'de> Deserialize<'de>>(response: gloo_net::h
 pub async fn decode_error_message(response: gloo_net::http::Response, status: u16) -> String {
     let body = response.json::<ErrorBody>().await.ok();
     body.and_then(|body| {
-        body.message
-            .or(body.error)
-            .or_else(|| body.errors.and_then(|errors| errors.into_iter().find_map(|error| error.detail.or(error.title))))
-    }).unwrap_or_else(|| format!("The server returned HTTP {status}"))
+        body.message.or(body.error).or_else(|| {
+            body.errors.and_then(|errors| {
+                errors
+                    .into_iter()
+                    .find_map(|error| error.detail.or(error.title))
+            })
+        })
+    })
+    .unwrap_or_else(|| format!("The server returned HTTP {status}"))
 }
 
-pub fn scoped(builder: gloo_net::http::RequestBuilder, project_id: &str) -> gloo_net::http::RequestBuilder {
-    builder.header("accept", "application/json").header("x-scarlett-project", project_id)
+pub fn scoped(
+    builder: gloo_net::http::RequestBuilder,
+    project_id: &str,
+) -> gloo_net::http::RequestBuilder {
+    builder
+        .header("accept", "application/json")
+        .header("x-scarlett-project", project_id)
 }
 
 impl std::fmt::Display for ApiError {
@@ -146,12 +168,39 @@ pub struct HistoryPage {
 }
 
 pub trait InsightsApi: 'static {
-    fn list_queries<'a>(&'a self, project_id: &'a str, limit: u32, offset: u32) -> PortFuture<'a, Result<SavedQueryPage, ApiError>>;
-    fn get_query<'a>(&'a self, project_id: &'a str, id: &'a str) -> PortFuture<'a, Result<SavedQuery, ApiError>>;
-    fn save_query<'a>(&'a self, project_id: &'a str, id: Option<&'a str>, request: SaveQueryRequest) -> PortFuture<'a, Result<SavedQuery, ApiError>>;
-    fn delete_query<'a>(&'a self, project_id: &'a str, id: &'a str) -> PortFuture<'a, Result<(), ApiError>>;
-    fn execute_query<'a>(&'a self, project_id: &'a str, sql: &'a str) -> PortFuture<'a, Result<QueryResult, ApiError>>;
-    fn list_history<'a>(&'a self, project_id: &'a str, limit: u32, offset: u32) -> PortFuture<'a, Result<HistoryPage, ApiError>>;
+    fn list_queries<'a>(
+        &'a self,
+        project_id: &'a str,
+        limit: u32,
+        offset: u32,
+    ) -> PortFuture<'a, Result<SavedQueryPage, ApiError>>;
+    fn get_query<'a>(
+        &'a self,
+        project_id: &'a str,
+        id: &'a str,
+    ) -> PortFuture<'a, Result<SavedQuery, ApiError>>;
+    fn save_query<'a>(
+        &'a self,
+        project_id: &'a str,
+        id: Option<&'a str>,
+        request: SaveQueryRequest,
+    ) -> PortFuture<'a, Result<SavedQuery, ApiError>>;
+    fn delete_query<'a>(
+        &'a self,
+        project_id: &'a str,
+        id: &'a str,
+    ) -> PortFuture<'a, Result<(), ApiError>>;
+    fn execute_query<'a>(
+        &'a self,
+        project_id: &'a str,
+        sql: &'a str,
+    ) -> PortFuture<'a, Result<QueryResult, ApiError>>;
+    fn list_history<'a>(
+        &'a self,
+        project_id: &'a str,
+        limit: u32,
+        offset: u32,
+    ) -> PortFuture<'a, Result<HistoryPage, ApiError>>;
 }
 
 #[derive(Clone)]
@@ -176,8 +225,14 @@ impl InsightsPort {
         self.0.list_history(project_id, 50, 0).await
     }
 
-    pub async fn save(&self, project_id: &str, request: SaveQueryRequest) -> Result<SavedQuery, ApiError> {
-        self.0.save_query(project_id, request.id.as_deref(), request).await
+    pub async fn save(
+        &self,
+        project_id: &str,
+        request: SaveQueryRequest,
+    ) -> Result<SavedQuery, ApiError> {
+        self.0
+            .save_query(project_id, request.id.as_deref(), request)
+            .await
     }
 
     pub async fn execute(&self, project_id: &str, sql: &str) -> Result<QueryResult, ApiError> {
@@ -395,20 +450,35 @@ pub struct CapabilityFlags {
 
 impl StorageCapabilities {
     pub fn supports_metrics(&self) -> bool {
-        let kind = self.observability_storage_type.as_ref().and_then(Value::as_str);
+        let kind = self
+            .observability_storage_type
+            .as_ref()
+            .and_then(Value::as_str);
         let explicit = self.capabilities.as_ref().and_then(|flags| flags.metrics);
         if kind == Some("pg") {
             // Scarlett's pg handlers are enabled by storage presence; its
             // compatibility `metrics` flag remains false and is not a gate.
             return true;
         }
-        explicit.unwrap_or_else(|| kind.is_some_and(|kind| {
-            matches!(kind, "ObservabilityStorageClickhouseVNext" | "ObservabilityStorageDuckDB" | "ObservabilityInMemory" | "ObservabilitySpanner" | "ObservabilityStoragePostgresVNext")
-        }))
+        explicit.unwrap_or_else(|| {
+            kind.is_some_and(|kind| {
+                matches!(
+                    kind,
+                    "ObservabilityStorageClickhouseVNext"
+                        | "ObservabilityStorageDuckDB"
+                        | "ObservabilityInMemory"
+                        | "ObservabilitySpanner"
+                        | "ObservabilityStoragePostgresVNext"
+                )
+            })
+        })
     }
 
     pub fn in_memory(&self) -> bool {
-        self.observability_storage_type.as_ref().and_then(Value::as_str) == Some("ObservabilityInMemory")
+        self.observability_storage_type
+            .as_ref()
+            .and_then(Value::as_str)
+            == Some("ObservabilityInMemory")
     }
 }
 
@@ -433,18 +503,41 @@ pub struct ScorePage {
 
 impl ScorePage {
     pub fn average(&self) -> Option<f64> {
-        let values = self.scores.iter().filter_map(|score| score.score).collect::<Vec<_>>();
+        let values = self
+            .scores
+            .iter()
+            .filter_map(|score| score.score)
+            .collect::<Vec<_>>();
         (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len() as f64)
     }
 }
 
 pub trait MetricsApi: 'static {
-    fn capabilities<'a>(&'a self, project_id: &'a str) -> PortFuture<'a, Result<StorageCapabilities, ApiError>>;
+    fn capabilities<'a>(
+        &'a self,
+        project_id: &'a str,
+    ) -> PortFuture<'a, Result<StorageCapabilities, ApiError>>;
     fn scores<'a>(&'a self, project_id: &'a str) -> PortFuture<'a, Result<ScorePage, ApiError>>;
-    fn aggregate<'a>(&'a self, project_id: &'a str, request: AggregateRequest) -> PortFuture<'a, Result<AggregateResponse, ApiError>>;
-    fn breakdown<'a>(&'a self, project_id: &'a str, request: BreakdownRequest) -> PortFuture<'a, Result<BreakdownResponse, ApiError>>;
-    fn time_series<'a>(&'a self, project_id: &'a str, request: TimeSeriesRequest) -> PortFuture<'a, Result<TimeSeriesResponse, ApiError>>;
-    fn percentiles<'a>(&'a self, project_id: &'a str, request: PercentilesRequest) -> PortFuture<'a, Result<PercentilesResponse, ApiError>>;
+    fn aggregate<'a>(
+        &'a self,
+        project_id: &'a str,
+        request: AggregateRequest,
+    ) -> PortFuture<'a, Result<AggregateResponse, ApiError>>;
+    fn breakdown<'a>(
+        &'a self,
+        project_id: &'a str,
+        request: BreakdownRequest,
+    ) -> PortFuture<'a, Result<BreakdownResponse, ApiError>>;
+    fn time_series<'a>(
+        &'a self,
+        project_id: &'a str,
+        request: TimeSeriesRequest,
+    ) -> PortFuture<'a, Result<TimeSeriesResponse, ApiError>>;
+    fn percentiles<'a>(
+        &'a self,
+        project_id: &'a str,
+        request: PercentilesRequest,
+    ) -> PortFuture<'a, Result<PercentilesResponse, ApiError>>;
 }
 
 #[derive(Clone)]

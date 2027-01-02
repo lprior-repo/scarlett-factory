@@ -16,7 +16,13 @@ impl HttpApi {
     }
 
     fn observability(&self, operation: &str, project_id: &str) -> RequestBuilder {
-        scoped(Request::post(&format!("{}/api/observability/metrics/{operation}", self.root)), project_id)
+        scoped(
+            Request::post(&format!(
+                "{}/api/observability/metrics/{operation}",
+                self.root
+            )),
+            project_id,
+        )
     }
 
     /// Contract FB15 roots. Project scoping and query limits are server duties;
@@ -35,29 +41,56 @@ impl HttpApi {
 }
 
 impl InsightsApi for HttpApi {
-    fn list_queries<'a>(&'a self, project_id: &'a str, limit: u32, offset: u32) -> PortFuture<'a, Result<SavedQueryPage, ApiError>> {
+    fn list_queries<'a>(
+        &'a self,
+        project_id: &'a str,
+        limit: u32,
+        offset: u32,
+    ) -> PortFuture<'a, Result<SavedQueryPage, ApiError>> {
         Box::pin(async move {
-            let url = format!("{}?projectId={}&limit={limit}&offset={offset}", self.insights("/queries"), urlencode(project_id));
+            let url = format!(
+                "{}?projectId={}&limit={limit}&offset={offset}",
+                self.insights("/queries"),
+                urlencode(project_id)
+            );
             send(scoped(Request::get(&url), project_id), None).await
         })
     }
 
-    fn get_query<'a>(&'a self, project_id: &'a str, id: &'a str) -> PortFuture<'a, Result<SavedQuery, ApiError>> {
+    fn get_query<'a>(
+        &'a self,
+        project_id: &'a str,
+        id: &'a str,
+    ) -> PortFuture<'a, Result<SavedQuery, ApiError>> {
         Box::pin(async move {
-            let url = format!("{}?projectId={}", self.insights(&format!("/queries/{}", urlencode(id))), urlencode(project_id));
+            let url = format!(
+                "{}?projectId={}",
+                self.insights(&format!("/queries/{}", urlencode(id))),
+                urlencode(project_id)
+            );
             send(scoped(Request::get(&url), project_id), None).await
         })
     }
 
-    fn save_query<'a>(&'a self, project_id: &'a str, id: Option<&'a str>, request: SaveQueryRequest) -> PortFuture<'a, Result<SavedQuery, ApiError>> {
+    fn save_query<'a>(
+        &'a self,
+        project_id: &'a str,
+        id: Option<&'a str>,
+        request: SaveQueryRequest,
+    ) -> PortFuture<'a, Result<SavedQuery, ApiError>> {
         Box::pin(async move {
             let id = request.id.clone();
-            let body = serde_json::to_value(request).map_err(|error| ApiError::permanent(error.to_string()))?;
+            let body = serde_json::to_value(request)
+                .map_err(|error| ApiError::permanent(error.to_string()))?;
             let path = match id.as_deref() {
                 Some(id) => format!("/queries/{}", urlencode(id)),
                 None => "/queries".to_owned(),
             };
-            let url = format!("{}?projectId={}", self.insights(&path), urlencode(project_id));
+            let url = format!(
+                "{}?projectId={}",
+                self.insights(&path),
+                urlencode(project_id)
+            );
             let builder = match id.as_deref() {
                 Some(_) => Request::put(&url),
                 None => Request::post(&url),
@@ -66,14 +99,26 @@ impl InsightsApi for HttpApi {
         })
     }
 
-    fn delete_query<'a>(&'a self, project_id: &'a str, id: &'a str) -> PortFuture<'a, Result<(), ApiError>> {
+    fn delete_query<'a>(
+        &'a self,
+        project_id: &'a str,
+        id: &'a str,
+    ) -> PortFuture<'a, Result<(), ApiError>> {
         Box::pin(async move {
-            let url = format!("{}?projectId={}", self.insights(&format!("/queries/{}", urlencode(id))), urlencode(project_id));
+            let url = format!(
+                "{}?projectId={}",
+                self.insights(&format!("/queries/{}", urlencode(id))),
+                urlencode(project_id)
+            );
             send_unit(scoped(Request::delete(&url), project_id)).await
         })
     }
 
-    fn execute_query<'a>(&'a self, project_id: &'a str, sql: &'a str) -> PortFuture<'a, Result<QueryResult, ApiError>> {
+    fn execute_query<'a>(
+        &'a self,
+        project_id: &'a str,
+        sql: &'a str,
+    ) -> PortFuture<'a, Result<QueryResult, ApiError>> {
         Box::pin(async move {
             let url = self.insights("/execute");
             let body = serde_json::json!({ "sql": sql });
@@ -81,9 +126,18 @@ impl InsightsApi for HttpApi {
         })
     }
 
-    fn list_history<'a>(&'a self, project_id: &'a str, limit: u32, offset: u32) -> PortFuture<'a, Result<HistoryPage, ApiError>> {
+    fn list_history<'a>(
+        &'a self,
+        project_id: &'a str,
+        limit: u32,
+        offset: u32,
+    ) -> PortFuture<'a, Result<HistoryPage, ApiError>> {
         Box::pin(async move {
-            let url = format!("{}?projectId={}&limit={limit}&offset={offset}", self.insights("/history"), urlencode(project_id));
+            let url = format!(
+                "{}?projectId={}&limit={limit}&offset={offset}",
+                self.insights("/history"),
+                urlencode(project_id)
+            );
             send(scoped(Request::get(&url), project_id), None).await
         })
     }
@@ -93,16 +147,24 @@ fn urlencode(value: &str) -> String {
     let mut encoded = String::with_capacity(value.len());
     for byte in value.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => encoded.push(byte as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                encoded.push(byte as char)
+            }
             _ => encoded.push_str(&format!("%{byte:02X}")),
         }
     }
     encoded
 }
 
-async fn send<T: DeserializeOwned>(request: RequestBuilder, body: Option<serde_json::Value>) -> Result<T, ApiError> {
+async fn send<T: DeserializeOwned>(
+    request: RequestBuilder,
+    body: Option<serde_json::Value>,
+) -> Result<T, ApiError> {
     let request = match body {
-        Some(body) => request.header("content-type", "application/json").json(&body).map_err(ApiError::from_gloo)?,
+        Some(body) => request
+            .header("content-type", "application/json")
+            .json(&body)
+            .map_err(ApiError::from_gloo)?,
         None => request.build().map_err(ApiError::from_gloo)?,
     };
     decode_response(request.send().await.map_err(ApiError::from_gloo)?).await
@@ -120,7 +182,10 @@ async fn send_unit(request: RequestBuilder) -> Result<(), ApiError> {
 }
 
 impl MetricsApi for HttpApi {
-    fn capabilities<'a>(&'a self, project_id: &'a str) -> PortFuture<'a, Result<StorageCapabilities, ApiError>> {
+    fn capabilities<'a>(
+        &'a self,
+        project_id: &'a str,
+    ) -> PortFuture<'a, Result<StorageCapabilities, ApiError>> {
         Box::pin(async move {
             let url = format!("{}/api/observability/capabilities", self.root);
             send(scoped(Request::get(&url), project_id), None).await
@@ -134,30 +199,50 @@ impl MetricsApi for HttpApi {
         })
     }
 
-    fn aggregate<'a>(&'a self, project_id: &'a str, request: AggregateRequest) -> PortFuture<'a, Result<AggregateResponse, ApiError>> {
+    fn aggregate<'a>(
+        &'a self,
+        project_id: &'a str,
+        request: AggregateRequest,
+    ) -> PortFuture<'a, Result<AggregateResponse, ApiError>> {
         Box::pin(async move {
-            let body = serde_json::to_value(request).map_err(|error| ApiError::permanent(error.to_string()))?;
+            let body = serde_json::to_value(request)
+                .map_err(|error| ApiError::permanent(error.to_string()))?;
             send(self.observability("aggregate", project_id), Some(body)).await
         })
     }
 
-    fn breakdown<'a>(&'a self, project_id: &'a str, request: BreakdownRequest) -> PortFuture<'a, Result<BreakdownResponse, ApiError>> {
+    fn breakdown<'a>(
+        &'a self,
+        project_id: &'a str,
+        request: BreakdownRequest,
+    ) -> PortFuture<'a, Result<BreakdownResponse, ApiError>> {
         Box::pin(async move {
-            let body = serde_json::to_value(request).map_err(|error| ApiError::permanent(error.to_string()))?;
+            let body = serde_json::to_value(request)
+                .map_err(|error| ApiError::permanent(error.to_string()))?;
             send(self.observability("breakdown", project_id), Some(body)).await
         })
     }
 
-    fn time_series<'a>(&'a self, project_id: &'a str, request: TimeSeriesRequest) -> PortFuture<'a, Result<TimeSeriesResponse, ApiError>> {
+    fn time_series<'a>(
+        &'a self,
+        project_id: &'a str,
+        request: TimeSeriesRequest,
+    ) -> PortFuture<'a, Result<TimeSeriesResponse, ApiError>> {
         Box::pin(async move {
-            let body = serde_json::to_value(request).map_err(|error| ApiError::permanent(error.to_string()))?;
+            let body = serde_json::to_value(request)
+                .map_err(|error| ApiError::permanent(error.to_string()))?;
             send(self.observability("timeseries", project_id), Some(body)).await
         })
     }
 
-    fn percentiles<'a>(&'a self, project_id: &'a str, request: PercentilesRequest) -> PortFuture<'a, Result<PercentilesResponse, ApiError>> {
+    fn percentiles<'a>(
+        &'a self,
+        project_id: &'a str,
+        request: PercentilesRequest,
+    ) -> PortFuture<'a, Result<PercentilesResponse, ApiError>> {
         Box::pin(async move {
-            let body = serde_json::to_value(request).map_err(|error| ApiError::permanent(error.to_string()))?;
+            let body = serde_json::to_value(request)
+                .map_err(|error| ApiError::permanent(error.to_string()))?;
             send(self.observability("percentiles", project_id), Some(body)).await
         })
     }

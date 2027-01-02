@@ -1,3 +1,4 @@
+pub mod chart;
 pub mod editor;
 pub mod http;
 pub mod metrics;
@@ -36,10 +37,26 @@ pub struct Registration {
 }
 
 pub const SCREENS: &[ScreenMetadata] = &[
-    ScreenMetadata { screen: Screen::InsightsEditor, title: "Insights", path: "/factories/:project_id/insights?:sql&:name&:query" },
-    ScreenMetadata { screen: Screen::NewInsight, title: "New Query", path: "/factories/:project_id/insights/new" },
-    ScreenMetadata { screen: Screen::V2InsightsPlaceholder, title: "Insights", path: "/v2/factories/:project_id/insights (hash-route parity: /v2/#/insights)" },
-    ScreenMetadata { screen: Screen::Metrics, title: "Metrics", path: "/factories/:project_id/observe/metrics?:..query" },
+    ScreenMetadata {
+        screen: Screen::InsightsEditor,
+        title: "Insights",
+        path: "/factories/:project_id/insights?:sql&:name&:query",
+    },
+    ScreenMetadata {
+        screen: Screen::NewInsight,
+        title: "New Query",
+        path: "/factories/:project_id/insights/new",
+    },
+    ScreenMetadata {
+        screen: Screen::V2InsightsPlaceholder,
+        title: "Insights",
+        path: "/v2/factories/:project_id/insights (hash-route parity: /v2/#/insights)",
+    },
+    ScreenMetadata {
+        screen: Screen::Metrics,
+        title: "Metrics",
+        path: "/factories/:project_id/observe/metrics?:..query",
+    },
 ];
 
 pub const fn registration() -> Registration {
@@ -50,7 +67,9 @@ pub fn encode(value: &str) -> String {
     let mut encoded = String::new();
     for byte in value.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => encoded.push(byte as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                encoded.push(byte as char)
+            }
             b' ' => encoded.push_str("%20"),
             _ => encoded.push_str(&format!("%{byte:02X}")),
         }
@@ -91,15 +110,23 @@ pub fn decode(value: &str) -> String {
 }
 
 pub fn decode_query(query: &str) -> Vec<(String, String)> {
-    query.trim_start_matches('?').split('&').filter(|part| !part.is_empty()).map(|part| {
-        let (key, value) = part.split_once('=').unwrap_or((part, ""));
-        (decode(key), decode(value))
-    }).collect()
+    query
+        .trim_start_matches('?')
+        .split('&')
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let (key, value) = part.split_once('=').unwrap_or((part, ""));
+            (decode(key), decode(value))
+        })
+        .collect()
 }
 
 #[component]
 pub fn Unconfigured(screen: Screen) -> Element {
-    let title = SCREENS.iter().find(|metadata| metadata.screen == screen).map_or("Screen", |metadata| metadata.title);
+    let title = SCREENS
+        .iter()
+        .find(|metadata| metadata.screen == screen)
+        .map_or("Screen", |metadata| metadata.title);
     rsx! {
         section { aria_labelledby: "unconfigured-heading",
             h1 { id: "unconfigured-heading", "{title}" }

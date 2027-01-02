@@ -5,7 +5,10 @@ use dioxus::core::{AttributeValue, DynamicNode, NoOpMutations, TemplateAttribute
 use dioxus::prelude::*;
 use serde_json::json;
 
-use super::editor::{EditorDraft, EditorModel, ResultView, insert_tab, numeric_column};
+use super::chart::ChartGeometry;
+use super::editor::{
+    EditorDraft, EditorModel, EditorRetry, ResultView, insert_tab, numeric_column,
+};
 use super::metrics_state::{MetricsUrlState, Period, parse_datetime, rehydrate, storage_value};
 use super::ports::*;
 use super::templates::{InsightsPlaceholder, NewInsight};
@@ -13,15 +16,34 @@ use super::templates::{InsightsPlaceholder, NewInsight};
 struct TestInsightsApi;
 
 impl InsightsApi for TestInsightsApi {
-    fn list_queries<'a>(&'a self, _: &'a str, _: u32, _: u32) -> PortFuture<'a, Result<SavedQueryPage, ApiError>> {
-        Box::pin(async { Ok(SavedQueryPage { data: Vec::new(), meta: PageMeta::default() }) })
+    fn list_queries<'a>(
+        &'a self,
+        _: &'a str,
+        _: u32,
+        _: u32,
+    ) -> PortFuture<'a, Result<SavedQueryPage, ApiError>> {
+        Box::pin(async {
+            Ok(SavedQueryPage {
+                data: Vec::new(),
+                meta: PageMeta::default(),
+            })
+        })
     }
 
-    fn get_query<'a>(&'a self, _: &'a str, _: &'a str) -> PortFuture<'a, Result<SavedQuery, ApiError>> {
+    fn get_query<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a str,
+    ) -> PortFuture<'a, Result<SavedQuery, ApiError>> {
         Box::pin(async { Err(ApiError::http(404, "Query not found")) })
     }
 
-    fn save_query<'a>(&'a self, _: &'a str, _: Option<&'a str>, _: SaveQueryRequest) -> PortFuture<'a, Result<SavedQuery, ApiError>> {
+    fn save_query<'a>(
+        &'a self,
+        _: &'a str,
+        _: Option<&'a str>,
+        _: SaveQueryRequest,
+    ) -> PortFuture<'a, Result<SavedQuery, ApiError>> {
         Box::pin(async { Err(ApiError::permanent("Not implemented in fixture")) })
     }
 
@@ -29,12 +51,26 @@ impl InsightsApi for TestInsightsApi {
         Box::pin(async { Ok(()) })
     }
 
-    fn execute_query<'a>(&'a self, _: &'a str, _: &'a str) -> PortFuture<'a, Result<QueryResult, ApiError>> {
+    fn execute_query<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a str,
+    ) -> PortFuture<'a, Result<QueryResult, ApiError>> {
         Box::pin(async { Ok(QueryResult::default()) })
     }
 
-    fn list_history<'a>(&'a self, _: &'a str, _: u32, _: u32) -> PortFuture<'a, Result<HistoryPage, ApiError>> {
-        Box::pin(async { Ok(HistoryPage { data: Vec::new(), meta: PageMeta::default() }) })
+    fn list_history<'a>(
+        &'a self,
+        _: &'a str,
+        _: u32,
+        _: u32,
+    ) -> PortFuture<'a, Result<HistoryPage, ApiError>> {
+        Box::pin(async {
+            Ok(HistoryPage {
+                data: Vec::new(),
+                meta: PageMeta::default(),
+            })
+        })
     }
 }
 
@@ -46,9 +82,23 @@ fn port() -> InsightsPort {
 fn registration_exposes_four_distinct_destinations() {
     let registration = super::registration();
     assert_eq!(registration.screens.len(), 4);
-    assert!(registration.screens.iter().any(|screen| screen.path == "/factories/:project_id/insights?:sql&:name&:query"));
-    assert!(registration.screens.iter().any(|screen| screen.path == "/factories/:project_id/observe/metrics?:..query"));
-    assert!(registration.screens.iter().any(|screen| screen.path.starts_with("/v2/factories/:project_id/insights")));
+    assert!(
+        registration
+            .screens
+            .iter()
+            .any(|screen| screen.path == "/factories/:project_id/insights?:sql&:name&:query")
+    );
+    assert!(
+        registration
+            .screens
+            .iter()
+            .any(|screen| screen.path == "/factories/:project_id/observe/metrics?:..query")
+    );
+    assert!(registration.screens.iter().any(|screen| {
+        screen
+            .path
+            .starts_with("/v2/factories/:project_id/insights")
+    }));
 }
 
 #[test]
@@ -84,6 +134,51 @@ fn editor_preserves_results_and_marks_unknown_outcomes() {
 }
 
 #[test]
+fn editor_retries_the_captured_request_not_the_edited_draft() {
+    let mut model = EditorModel::new(EditorDraft::default());
+    let request = model.begin_save().unwrap();
+    model.finish_save(Err(ApiError::transport("connection lost")));
+    model.draft.name = "Changed after failure".to_owned();
+    assert_eq!(model.retry(), Some(EditorRetry::Save(request.clone())));
+    assert_eq!(model.begin_retry(), Ok(EditorRetry::Save(request)));
+    assert!(model.saving);
+
+    let mut model = EditorModel::new(EditorDraft::default());
+    let sql = model.begin_run().unwrap();
+    model.finish_run(Err(ApiError::transport("connection lost")));
+    model.draft.sql = "SELECT 2".to_owned();
+    assert_eq!(model.begin_retry(), Ok(EditorRetry::Run(sql)));
+    assert!(model.running);
+
+    let mut model = EditorModel::new(EditorDraft::default());
+    model.query_id = Some("query-a".to_owned());
+    model.failed_delete = Some("query-a".to_owned());
+    model.failed_operation = Some(super::editor::EditorOperation::Delete);
+    model.error = Some(ApiError::transport("connection lost"));
+    assert_eq!(
+        model.begin_retry(),
+        Ok(EditorRetry::Delete("query-a".to_owned()))
+    );
+}
+
+#[test]
+fn chart_scales_all_rows_and_signed_values() {
+    let result = QueryResult {
+        columns: vec!["name".to_owned(), "value".to_owned()],
+        rows: (0..20)
+            .map(|index| vec![json!(index.to_string()), json!(index as f64 - 10.0)])
+            .collect(),
+        ..QueryResult::default()
+    };
+    let geometry = ChartGeometry::new(&result, 1);
+    assert!(geometry.width >= 1000.0);
+    assert_eq!(geometry.minimum, -10.0);
+    assert_eq!(geometry.maximum, 10.0);
+    assert!(geometry.bar(-10.0).1 > 0.0);
+    assert_eq!(geometry.ticks().len(), 5);
+}
+
+#[test]
 fn editor_supports_table_chart_and_tab_insertion() {
     let result = QueryResult {
         columns: vec!["name".to_owned(), "duration".to_owned()],
@@ -113,15 +208,34 @@ fn metrics_url_round_trips_period_dates_and_repeated_filters() {
 
 #[test]
 fn metrics_validation_and_storage_rehydration_are_scoped() {
-    let mut state = MetricsUrlState { period: Period::Custom, ..MetricsUrlState::default() };
-    assert_eq!(state.validation(), Some("Choose a start or end date for the custom range"));
+    let mut state = MetricsUrlState {
+        period: Period::Custom,
+        ..MetricsUrlState::default()
+    };
+    assert_eq!(
+        state.validation(),
+        Some("Choose a start or end date for the custom range")
+    );
     state.date_from = Some("2027-01-03T00:00".to_owned());
     state.date_to = Some("2027-01-02T00:00".to_owned());
-    assert_eq!(state.validation(), Some("The start date must be before the end date"));
+    assert_eq!(
+        state.validation(),
+        Some("The start date must be before the end date")
+    );
     state.date_from = Some("not-a-date".to_owned());
     assert_eq!(state.validation(), Some("Enter valid custom range dates"));
     state.date_from = Some("2027-01-01T00:00".to_owned());
-    state.filters.insert("Environment".to_owned(), vec!["production".to_owned()]);
+    state
+        .filters
+        .insert("Unsupported".to_owned(), vec!["value".to_owned()]);
+    assert_eq!(
+        state.validation(),
+        Some("One or more metric filters are not supported")
+    );
+    state.filters.clear();
+    state
+        .filters
+        .insert("Environment".to_owned(), vec!["production".to_owned()]);
     let stored = storage_value("project-a", &state);
     let restored = rehydrate(&MetricsUrlState::default(), Some(&stored), "project-a");
     assert_eq!(restored.filters, state.filters);
@@ -150,13 +264,17 @@ fn unsupported_capabilities_do_not_fall_back_to_metrics() {
 fn local_postgres_capabilities_enable_metrics() {
     let capabilities = StorageCapabilities {
         observability_storage_type: Some(json!("pg")),
-        capabilities: Some(CapabilityFlags { metrics: Some(false) }),
+        capabilities: Some(CapabilityFlags {
+            metrics: Some(false),
+        }),
     };
     assert!(capabilities.supports_metrics());
 
     let disabled = StorageCapabilities {
         observability_storage_type: Some(json!(null)),
-        capabilities: Some(CapabilityFlags { metrics: Some(false) }),
+        capabilities: Some(CapabilityFlags {
+            metrics: Some(false),
+        }),
     };
     assert!(!disabled.supports_metrics());
 }
@@ -198,45 +316,123 @@ fn editor_vdom_renders_accessible_controls() {
     dom.rebuild(&mut NoOpMutations);
     let (text, elements) = observe_dom(&dom);
     let text = text.join(" ");
-    for expected in ["Insights", "Saved Queries", "History", "Run duration by workflow", "SQL AI", "Save", "Run", "New Query"] {
+    for expected in [
+        "Insights",
+        "Saved Queries",
+        "History",
+        "Run duration by workflow",
+        "SQL AI",
+        "Save",
+        "Run",
+        "New Query",
+    ] {
         assert!(text.contains(expected), "missing {expected} in {text}");
     }
-    assert!(elements.iter().any(|element| element.get("tag").is_some_and(|tag| tag == "textarea") && element.get("aria-label").is_some_and(|label| label == "SQL query")));
-    assert!(elements.iter().any(|element| element.get("href").is_some_and(|href| href == "/factories/project-a/insights/new")));
+    assert!(elements.iter().any(|element| {
+        element.get("tag").is_some_and(|tag| tag == "textarea")
+            && element
+                .get("aria-label")
+                .is_some_and(|label| label == "SQL query")
+    }));
+    assert!(elements.iter().any(|element| {
+        element
+            .get("href")
+            .is_some_and(|href| href == "/dioxus/factories/project-a/insights/new")
+    }));
 }
 
 #[test]
 fn new_query_vdom_links_every_template_to_real_editor() {
-    let mut dom = VirtualDom::new_with_props(NewFixture, NewFixtureProps { project_id: "project/a".to_owned(), api: port() });
+    let mut dom = VirtualDom::new_with_props(
+        NewFixture,
+        NewFixtureProps {
+            project_id: "project/a".to_owned(),
+            api: port(),
+        },
+    );
     dom.rebuild(&mut NoOpMutations);
     let (text, elements) = observe_dom(&dom);
     let text = text.join(" ");
-    for expected in ["New Query", "Start from a template", "Daily failure rate", "Top repos by activity", "Write my own report with SQL"] {
+    for expected in [
+        "New Query",
+        "Start from a template",
+        "Daily failure rate",
+        "Top repos by activity",
+        "Write my own report with SQL",
+    ] {
         assert!(text.contains(expected), "missing {expected}");
     }
-    assert!(elements.iter().any(|element| element.get("href").is_some_and(|href| href.starts_with("/factories/project%2Fa/insights?name=Daily%20failure%20rate&sql="))));
+    assert!(
+        elements.iter().any(
+            |element| element.get("href").is_some_and(|href| href.starts_with(
+                "/dioxus/factories/project%2Fa/insights?name=Daily%20failure%20rate&sql="
+            ))
+        )
+    );
 }
 
 #[test]
 fn placeholder_vdom_links_to_local_insights() {
-    let mut dom = VirtualDom::new_with_props(PlaceholderFixture, PlaceholderFixtureProps { project_id: "project-a".to_owned() });
+    let mut dom = VirtualDom::new_with_props(
+        PlaceholderFixture,
+        PlaceholderFixtureProps {
+            project_id: "project-a".to_owned(),
+        },
+    );
     dom.rebuild(&mut NoOpMutations);
     let (text, elements) = observe_dom(&dom);
     let text = text.join(" ");
     assert!(text.contains("Not available yet"));
     assert!(text.contains("Insights is on the map but not built yet."));
-    assert!(elements.iter().any(|element| element.get("href").is_some_and(|href| href == "/factories/project-a/insights")));
+    assert!(elements.iter().any(|element| {
+        element
+            .get("href")
+            .is_some_and(|href| href == "/dioxus/factories/project-a/insights")
+    }));
+}
+
+#[test]
+fn dashboard_empty_state_includes_latency_scores_and_errors() {
+    let mut snapshot = super::metrics::DashboardSnapshot::default();
+    assert!(snapshot.is_empty());
+    assert!(!snapshot.has_data());
+    snapshot
+        .errors
+        .insert("Agent runs", ApiError::transport("offline"));
+    assert!(snapshot.is_empty());
+    assert!(snapshot.has_data());
+    snapshot.errors.clear();
+    snapshot.agent_latency = Some(12.0);
+    assert!(!snapshot.is_empty());
+    snapshot.agent_latency = None;
+    snapshot.scores = Some(ScorePage {
+        scores: vec![Score {
+            score: Some(0.8),
+            ..Score::default()
+        }],
+    });
+    assert!(!snapshot.is_empty());
 }
 
 fn observe_dom(dom: &VirtualDom) -> (Vec<String>, Vec<HashMap<String, String>>) {
     let root = dom.base_scope().root_node();
-    let mut nodes = root.template.roots.iter().map(|node| (root, node)).collect::<Vec<_>>();
+    let mut nodes = root
+        .template
+        .roots
+        .iter()
+        .map(|node| (root, node))
+        .collect::<Vec<_>>();
     let mut text = Vec::new();
     let mut elements = Vec::new();
     while let Some((vnode, template)) = nodes.pop() {
         match template {
             TemplateNode::Text { text: value } => text.push((*value).to_owned()),
-            TemplateNode::Element { tag, attrs, children, .. } => {
+            TemplateNode::Element {
+                tag,
+                attrs,
+                children,
+                ..
+            } => {
                 let mut attributes = HashMap::new();
                 attributes.insert("tag".to_owned(), (*tag).to_owned());
                 for attribute in *attrs {
@@ -265,7 +461,9 @@ fn observe_dom(dom: &VirtualDom) -> (Vec<String>, Vec<HashMap<String, String>>) 
                 DynamicNode::Text(value) => text.push(value.value.clone()),
                 DynamicNode::Placeholder(_) => {}
                 DynamicNode::Fragment(fragment) => {
-                    nodes.extend(fragment.iter().flat_map(|child| child.template.roots.iter().map(move |node| (child, node))));
+                    nodes.extend(fragment.iter().flat_map(|child| {
+                        child.template.roots.iter().map(move |node| (child, node))
+                    }));
                 }
                 DynamicNode::Component(component) => {
                     if let Some(child) = component.mounted_scope(*id, vnode, dom) {
