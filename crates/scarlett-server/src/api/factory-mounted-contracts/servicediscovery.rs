@@ -12,7 +12,7 @@ async fn health_and_readiness_return_json_contracts() -> TestResult {
     assert_eq!(headers[header::CONTENT_TYPE], "application/json");
     assert_eq!(
         serde_json::from_slice::<Value>(&health)?,
-        json!({"success":true})
+        json!({"success":true,"status":"ok","mode":"normal"})
     );
 
     assert_dispatcher_inactive(&router).await?;
@@ -94,7 +94,7 @@ async fn health_reflects_origin_in_cors_headers() -> TestResult {
     let body = to_bytes(response.into_body(), 1024).await?;
     assert_eq!(
         serde_json::from_slice::<Value>(&body)?,
-        json!({"success":true})
+        json!({"success":true,"status":"ok","mode":"normal"})
     );
     Ok(())
 }

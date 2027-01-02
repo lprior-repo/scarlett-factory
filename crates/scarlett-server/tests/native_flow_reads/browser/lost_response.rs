@@ -1,6 +1,4 @@
 use super::*;
-use anyhow::Context as _;
-use base64::Engine as _;
 use futures_util::{SinkExt as _, StreamExt as _};
 use serde::{Deserialize, de::DeserializeOwned};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
@@ -68,15 +66,15 @@ struct Interceptor {
 }
 
 impl Interceptor {
-    async fn attach(browser: &Browser<'_>, base: &str, project: Uuid) -> anyhow::Result<Self> {
-        let info = std::fs::read_to_string(browser._profile.path().join("DevToolsActivePort"))?;
+    async fn attach(browser: &Support, base: &str, project: Uuid) -> anyhow::Result<Self> {
+        let info = std::fs::read_to_string(browser.profile().join("DevToolsActivePort"))?;
         let port = info
             .lines()
             .next()
             .context("missing DevTools port")?
             .parse::<u16>()?;
-        let targets: Vec<Target> = browser
-            .client
+        let http = browser.client();
+        let targets: Vec<Target> = http
             .get(format!("http://127.0.0.1:{port}/json/list"))
             .send()
             .await?
@@ -159,7 +157,7 @@ impl Interceptor {
 }
 
 pub(super) async fn confirm_and_retry(
-    browser: &Browser<'_>,
+    browser: &Support,
     base: &str,
     pool: &PgPool,
     project: Uuid,

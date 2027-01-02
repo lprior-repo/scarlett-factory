@@ -118,7 +118,7 @@ fn parse_name_status(output: &[u8]) -> Option<Vec<Change>> {
     Some(result)
 }
 
-fn parse_numstat(output: &[u8]) -> HashMap<String, (Option<u64>, Option<u64>, bool)> {
+pub(crate) fn parse_numstat(output: &[u8]) -> HashMap<String, (Option<u64>, Option<u64>, bool)> {
     let records = output.split(|byte| *byte == 0).collect::<Vec<_>>();
     let mut stats = HashMap::new();
     let mut index = 0;

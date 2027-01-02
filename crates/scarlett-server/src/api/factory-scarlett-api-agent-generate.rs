@@ -1,9 +1,11 @@
 #![forbid(unsafe_code)]
 
+use axum::Router;
 use axum::body::{HttpBody, to_bytes};
 use axum::extract::{Extension, Request};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use axum::routing::{any, post};
 
 use serde_json::{Value, json};
 use std::future::Future;
@@ -153,7 +155,83 @@ impl AgentProvider {
     }
 }
 
-const BODY_LIMIT: usize = 4 * 1024 * 1024;
+const BODY_LIMIT: usize = 4_718_592;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::units) struct RouteMetadata {
+    pub(in crate::units) method: &'static str,
+    pub(in crate::units) path: &'static str,
+}
+
+pub(in crate::units) const ROUTES: &[RouteMetadata] = &[
+    RouteMetadata {
+        method: "POST",
+        path: "/api/agents/{agent_id}/generate",
+    },
+    RouteMetadata {
+        method: "POST",
+        path: "/api/agents/{agent_id}/stream",
+    },
+    RouteMetadata {
+        method: "POST",
+        path: "/api/agents/{agent_id}/observe",
+    },
+    RouteMetadata {
+        method: "POST",
+        path: "/api/agents/{agent_id}/recover",
+    },
+    RouteMetadata {
+        method: "POST",
+        path: "/api/agents/{agent_id}/approve-tool-call",
+    },
+    RouteMetadata {
+        method: "POST",
+        path: "/api/agents/{agent_id}/decline-tool-call",
+    },
+    RouteMetadata {
+        method: "POST",
+        path: "/api/agents/{agent_id}/approve-tool-call-generate",
+    },
+    RouteMetadata {
+        method: "POST",
+        path: "/api/agents/{agent_id}/decline-tool-call-generate",
+    },
+    RouteMetadata {
+        method: "POST",
+        path: "/api/agents/{agent_id}/network",
+    },
+];
+
+pub(in crate::units) fn registration() -> Router<super::Original> {
+    Router::new()
+        .route("/api/agents/{agent_id}/generate", any(handle))
+        .route("/api/agents/{agent_id}/stream", any(handle))
+        .route(
+            "/api/agents/{agent_id}/observe",
+            post(super::factory_agent_lifecycle_routes::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/recover",
+            post(super::factory_agent_lifecycle_routes::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/approve-tool-call",
+            post(approval::decide_native),
+        )
+        .route(
+            "/api/agents/{agent_id}/decline-tool-call",
+            post(approval::decide_native),
+        )
+        .route(
+            "/api/agents/{agent_id}/approve-tool-call-generate",
+            post(approval::decide_native),
+        )
+        .route(
+            "/api/agents/{agent_id}/decline-tool-call-generate",
+            post(approval::decide_native),
+        )
+        .route("/api/agents/{agent_id}/network", any(network::handle))
+}
 
 pub(super) const RESERVED_QUEUE_THREAD_ERROR: &str = "Thread is reserved for queued turns";
 
@@ -954,7 +1032,12 @@ async fn execute(
             ),
             AgentProvider::Chat(_) => Vec::new(),
         };
-        let scoring = scoring::Selection::new(&input, &judge, thread_scope);
+        let scoring = scoring::Selection::new(
+            &input,
+            &judge,
+            super::factory_scarlett_api_stored_resources::requested_project(&headers),
+            thread_scope,
+        );
         let (provider_headers, provider_response) = if let Some(state) = resume.as_mut() {
             wire.body = state.wire.take();
             (HeaderMap::new(), state.response.take())
@@ -1264,7 +1347,8 @@ fn parse_path(path: &str) -> Option<(&str, &str)> {
     if agent_id.contains('/') {
         return None;
     }
-    (!action.contains('/') || action == "stream/ui").then_some((agent_id, action))
+    (!action.contains('/') || action == "stream/ui" || action == "network/approval")
+        .then_some((agent_id, action))
 }
 
 fn plain_not_found(headers: &HeaderMap) -> Response {
