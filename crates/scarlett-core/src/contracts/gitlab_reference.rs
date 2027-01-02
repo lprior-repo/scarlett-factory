@@ -210,7 +210,10 @@ pub(super) fn decode_prefixed(value: &str, prefix: &str) -> Option<Value> {
     let encoded = value.strip_prefix(prefix)?;
     let bytes = decode_base64url(encoded);
     let json = String::from_utf8_lossy(&bytes);
-    serde_json::from_str(&json).ok()
+    match serde_json::from_str(&json) {
+        Ok(payload) => Some(payload),
+        Err(_) => None,
+    }
 }
 
 fn decode_base64url(value: &str) -> Vec<u8> {
@@ -287,8 +290,13 @@ fn source_from_payload(raw_payload: Value) -> Option<SourceReference> {
 
 fn positive_safe_integer(value: &Value) -> Option<u64> {
     let number = value.as_number()?.as_f64()?;
-    (number.is_finite() && number > 0.0 && number.fract() == 0.0 && number <= MAX_SAFE_INTEGER)
-        .then_some(number as u64)
+    if !number.is_finite() || number <= 0.0 || number.fract() != 0.0 || number > MAX_SAFE_INTEGER {
+        return None;
+    }
+    match u64::try_from(number) {
+        Ok(integer) => Some(integer),
+        Err(_) => None,
+    }
 }
 
 fn is_js_number_equal(value: &Value, expected: f64) -> bool {

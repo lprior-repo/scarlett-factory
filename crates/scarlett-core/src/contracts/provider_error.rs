@@ -287,7 +287,6 @@ fn is_provider_call_error_name(name: &str) -> bool {
     name == "APICallError" || name == "AI_APICallError"
 }
 
-#[derive(Default)]
 struct Facts {
     codes: Vec<String>,
     texts: Vec<String>,
@@ -295,6 +294,13 @@ struct Facts {
 }
 
 impl Facts {
+    fn empty() -> Self {
+        Self {
+            codes: Vec::new(),
+            texts: Vec::new(),
+            status_code: None,
+        }
+    }
     fn append(self, other: Self) -> Self {
         Self {
             codes: self.codes.into_iter().chain(other.codes).collect(),
@@ -306,24 +312,22 @@ impl Facts {
 
 fn collect_facts(value: &Value, depth: usize) -> Facts {
     if depth > MAX_OBJECT_DEPTH || value.is_null() {
-        return Facts::default();
+        return Facts::empty();
     }
     match value {
-        Value::String(text) => parse_json_object(text).map_or_else(
-            || Facts {
+        Value::String(text) => {
+            let local = Facts {
+                codes: Vec::new(),
                 texts: vec![text.clone()],
-                ..Facts::default()
-            },
-            |parsed| {
-                Facts {
-                    texts: vec![text.clone()],
-                    ..Facts::default()
-                }
-                .append(collect_facts(&parsed, depth + 1))
-            },
-        ),
+                status_code: None,
+            };
+            match parse_json_object(text) {
+                Some(parsed) => local.append(collect_facts(&parsed, depth + 1)),
+                None => local,
+            }
+        }
         Value::Object(fields) => collect_object_facts(fields, depth),
-        _ => Facts::default(),
+        _ => Facts::empty(),
     }
 }
 
@@ -386,7 +390,10 @@ fn parse_json_object(text: &str) -> Option<Value> {
     if !trimmed.starts_with('{') {
         return None;
     }
-    serde_json::from_str(trimmed).ok().filter(Value::is_object)
+    match serde_json::from_str(trimmed) {
+        Ok(value) if value.is_object() => Some(value),
+        _ => None,
+    }
 }
 
 fn integer_number(value: &Value) -> Option<f64> {

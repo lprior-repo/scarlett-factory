@@ -48,7 +48,16 @@ pub struct Registry {
 }
 
 pub fn merge(gateways: Vec<Gateway>) -> Registry {
-    let mut registry = Registry::default();
+    let mut registry = Registry {
+        providers: Map::new(),
+        models: Map::new(),
+        capabilities: Capabilities {
+            attachment: Map::new(),
+            temperature: Map::new(),
+            structured_output: Map::new(),
+            reasoning: Map::new(),
+        },
+    };
     for gateway in gateways {
         for (provider_id, mut config) in gateway.providers {
             let type_id = if gateway.id == "models.dev" {

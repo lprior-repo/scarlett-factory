@@ -1,10 +1,12 @@
 pub fn optional_positive_integer(value: Option<&str>) -> Option<u64> {
     let text = value?.trim_matches(crate::contracts::js_whitespace);
     let number = crate::domain::js_text::js_number(Some(text));
-    if crate::contracts::is_safe_integer(number) && number > 0.0 {
-        Some(number as u64)
-    } else {
-        None
+    if !crate::contracts::is_safe_integer(number) || number <= 0.0 {
+        return None;
+    }
+    match u64::try_from(number) {
+        Ok(integer) => Some(integer),
+        Err(_) => None,
     }
 }
 
