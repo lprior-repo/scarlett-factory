@@ -632,7 +632,21 @@ async fn load_messages(
             .collect(),
     };
     if let Some(include) = include {
-        messages = include_filter::apply_include_to_page(messages, &all, &include, matches!(order, Order::Desc));
+        let (mut included, elsewhere) = include_filter::lineage_windows(&all, include);
+        if !elsewhere.is_empty() {
+            let mut lineage_threads = vec![thread_id.to_owned()];
+            for id in all.iter().filter_map(|message| message["threadId"].as_str()) {
+                if !lineage_threads.iter().any(|known| known == id) {
+                    lineage_threads.push(id.to_owned());
+                }
+            }
+            included.extend(
+                memory_api::include_messages(pool, scope, &owner, &elsewhere, &lineage_threads)
+                    .await
+                    .map_err(|_| MessageLoadError::Storage)?,
+            );
+        }
+        messages = include_filter::apply_include_to_page(messages, included, matches!(order, Order::Desc));
     }
     Ok(Some(json!({
         "messages":messages,

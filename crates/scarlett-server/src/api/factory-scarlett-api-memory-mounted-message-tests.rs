@@ -1349,3 +1349,252 @@ async fn thread_and_message_lifecycle_persists_through_mounted_routes()
     );
     Ok(())
 }
+
+async fn seed_other_project_thread(
+    pool: &PgPool,
+    id: &str,
+    resource: &str,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    sqlx::query(
+        r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ", org_id, project_id)
+           VALUES ($1, $2, 'other project fixture', '{}'::jsonb, NOW(), NOW(), NOW(), NOW(), $3, $4)"#,
+    )
+    .bind(id)
+    .bind(resource)
+    .bind(OTHER_ORG)
+    .bind(uuid::Uuid::parse_str(OTHER_PROJECT).unwrap())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn seed_other_project_message(
+    pool: &PgPool,
+    id: &str,
+    thread_id: &str,
+    resource: &str,
+    role: &str,
+    content: &str,
+    created_at: &str,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    sqlx::query(
+        r#"INSERT INTO scarlett_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId", org_id, project_id)
+           VALUES ($1, $2, $3, $4, 'v2', $5::timestamptz AT TIME ZONE 'UTC', $5::timestamptz, $6, $7, $8)"#,
+    )
+    .bind(id)
+    .bind(thread_id)
+    .bind(content)
+    .bind(role)
+    .bind(created_at)
+    .bind(resource)
+    .bind(OTHER_ORG)
+    .bind(uuid::Uuid::parse_str(OTHER_PROJECT).unwrap())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+fn url_encode(value: &str) -> String {
+    value
+        .chars()
+        .map(|c| match c {
+            'A'..='Z' | 'a'..='z' | '0'..='9' | '-' | '_' | '.' | '~' => c.to_string(),
+            c => format!("%{:02X}", c as u32),
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn messages_include_pulls_neighbours_deduplicated_and_in_order()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    let fx = fixture().await?;
+    seed_thread(&fx.pool, "include-thread", "local").await?;
+    for (id, at) in [
+        ("inc-1", "2026-01-01T00:00:00Z"),
+        ("inc-2", "2026-01-02T00:00:00Z"),
+        ("inc-3", "2026-01-03T00:00:00Z"),
+        ("inc-4", "2026-01-04T00:00:00Z"),
+    ] {
+        seed_message(&fx.pool, id, "include-thread", "local", "user", r#""hello""#, at).await?;
+    }
+    let include = url_encode(r#"[{"id":"inc-2","withPreviousMessages":1,"withNextMessages":2},{"id":"inc-3"}]"#);
+    let (status, body) = join_bounded(request(
+        &fx.router,
+        Method::GET,
+        &format!("/api/memory/threads/include-thread/messages?perPage=1&include={include}"),
+        Body::empty(),
+    ))
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["total"], 4);
+    let ids: Vec<&str> = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec!["inc-1", "inc-2", "inc-3", "inc-4"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn messages_include_from_other_project_returns_nothing()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    let fx = fixture().await?;
+    seed_thread(&fx.pool, "include-main-thread", "local").await?;
+    seed_other_project_thread(&fx.pool, "include-other-thread", "local").await?;
+    seed_message(&fx.pool, "main-1", "include-main-thread", "local", "user", r#""main""#, "2026-01-01T00:00:00Z").await?;
+    seed_other_project_message(&fx.pool, "other-1", "include-other-thread", "local", "user", r#""other""#, "2026-01-02T00:00:00Z").await?;
+    let include = url_encode(r#"[{"id":"other-1"}]"#);
+    let (status, body) = join_bounded(request(
+        &fx.router,
+        Method::GET,
+        &format!("/api/memory/threads/include-main-thread/messages?include={include}"),
+        Body::empty(),
+    ))
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    let ids: Vec<&str> = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec!["main-1"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn messages_filter_applies_exclusive_date_range()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    let fx = fixture().await?;
+    seed_thread(&fx.pool, "filter-thread", "local").await?;
+    for (id, at) in [
+        ("flt-1", "2026-01-01T00:00:00Z"),
+        ("flt-2", "2026-01-02T00:00:00Z"),
+        ("flt-3", "2026-01-03T00:00:00Z"),
+    ] {
+        seed_message(&fx.pool, id, "filter-thread", "local", "user", r#""hello""#, at).await?;
+    }
+    let filter = url_encode(r#"{"dateRange":{"start":"2026-01-01T00:00:00Z","startExclusive":true,"end":"2026-01-03T00:00:00Z","endExclusive":true}}"#);
+    let (status, body) = join_bounded(request(
+        &fx.router,
+        Method::GET,
+        &format!("/api/memory/threads/filter-thread/messages?filter={filter}"),
+        Body::empty(),
+    ))
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    let ids: Vec<&str> = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec!["flt-2"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn messages_include_invalid_shape_is_400()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    let fx = fixture().await?;
+    seed_thread(&fx.pool, "include-bad-thread", "local").await?;
+    let include = url_encode(r#"{"id":"x"}"#);
+    let (status, body) = join_bounded(request(
+        &fx.router,
+        Method::GET,
+        &format!("/api/memory/threads/include-bad-thread/messages?include={include}"),
+        Body::empty(),
+    ))
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["issues"][0]["field"], "include");
+    Ok(())
+}
+
+#[tokio::test]
+async fn transfer_of_pending_branch_answers_404()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    let fx = fixture().await?;
+    seed_thread(&fx.pool, "branch-parent", "local").await?;
+    sqlx::query(
+        r#"INSERT INTO scarlett_threads (id, "resourceId", "parentThreadId", "branchPointMessageId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ", org_id, project_id)
+           VALUES ('branch-child', 'local', 'branch-parent', 'branch-point', 'branch', '{}'::jsonb, NOW(), NOW(), NOW(), NOW(), $1, $2)"#,
+    )
+    .bind(ORG)
+    .bind(uuid::Uuid::parse_str(PROJECT).unwrap())
+    .execute(&fx.pool)
+    .await?;
+    let (status, body) = join_bounded(post(
+        &fx.router,
+        "/api/memory/threads/branch-child/transfer",
+        json!({"resourceId":"other-resource"}),
+    ))
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"], "Thread not found");
+    Ok(())
+}
+
+#[tokio::test]
+async fn messages_include_across_resources_keeps_only_the_owning_resource()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    let fx = fixture().await?;
+    seed_thread(&fx.pool, "res-main-thread", "local").await?;
+    seed_thread(&fx.pool, "res-other-thread", "other-resource").await?;
+    seed_message(&fx.pool, "res-main-1", "res-main-thread", "local", "user", r#""main""#, "2026-01-01T00:00:00Z").await?;
+    seed_message(&fx.pool, "res-other-1", "res-other-thread", "other-resource", "user", r#""other""#, "2026-01-02T00:00:00Z").await?;
+    seed_thread(&fx.pool, "res-sibling-thread", "local").await?;
+    for (id, at) in [
+        ("res-sib-1", "2026-01-03T00:00:00Z"),
+        ("res-sib-2", "2026-01-04T00:00:00Z"),
+        ("res-sib-3", "2026-01-05T00:00:00Z"),
+        ("res-sib-4", "2026-01-06T00:00:00Z"),
+    ] {
+        seed_message(&fx.pool, id, "res-sibling-thread", "local", "user", r#""sibling""#, at).await?;
+    }
+    let include = url_encode(
+        r#"[{"id":"res-other-1","withPreviousMessages":5},{"id":"res-sib-3","threadId":"res-sibling-thread","withPreviousMessages":1,"withNextMessages":1}]"#,
+    );
+    let (status, body) = join_bounded(request(
+        &fx.router,
+        Method::GET,
+        &format!("/api/memory/threads/res-main-thread/messages?include={include}"),
+        Body::empty(),
+    ))
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    let ids: Vec<&str> = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec!["res-main-1", "res-sib-2", "res-sib-3", "res-sib-4"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn transfer_of_completed_branch_keeps_conflict()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    let fx = fixture().await?;
+    seed_thread(&fx.pool, "full-parent", "local").await?;
+    sqlx::query(
+        r#"INSERT INTO scarlett_threads (id, "resourceId", "parentThreadId", "branchPointMessageId", "branchPointCreatedAt", "branchCreatedAt", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ", org_id, project_id)
+           VALUES ('full-branch-child', 'local', 'full-parent', 'branch-point', '2026-01-01T00:00:00Z'::timestamptz, '2026-01-01T00:00:00Z'::timestamptz, 'branch', '{}'::jsonb, NOW(), NOW(), NOW(), NOW(), $1, $2)"#,
+    )
+    .bind(ORG)
+    .bind(uuid::Uuid::parse_str(PROJECT).unwrap())
+    .execute(&fx.pool)
+    .await?;
+    let (status, body) = join_bounded(post(
+        &fx.router,
+        "/api/memory/threads/full-branch-child/transfer",
+        json!({"resourceId":"other-resource"}),
+    ))
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["error"]["code"], "BRANCH_MUTATION_CONFLICT");
+    Ok(())
+}

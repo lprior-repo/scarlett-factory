@@ -471,11 +471,6 @@ pub(super) async fn transfer_thread(
         let Some((source_resource, parent, branch_point, branch_point_created, branch_created, current)) = source else {
             return Ok::<Option<Value>, ThreadMutationError>(None);
         };
-        // A pending branch is one whose four branch columns are only partly
-        // populated: branch_thread writes all four in one INSERT and the 0201
-        // backfill sets all four from one metadata blob, so a partial row can
-        // only be a half-written branch. It is invisible to the parent/children
-        // checks below, so answer 404 before it can break lineage.
         let branch_fields = [parent.is_some(), branch_point.is_some(), branch_point_created.is_some(), branch_created.is_some()];
         if branch_fields.iter().any(|set| *set) && !branch_fields.iter().all(|set| *set) {
             return Ok::<Option<Value>, ThreadMutationError>(None);

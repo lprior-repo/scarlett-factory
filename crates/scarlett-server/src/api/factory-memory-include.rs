@@ -1,16 +1,8 @@
 use std::collections::HashSet;
 
 use chrono::{DateTime, Utc};
+use scarlett_runtime::pg::memory_api::{IncludeSpec as Include, MAX_INCLUDE_WINDOW};
 use serde_json::{Map, Value};
-
-
-#[derive(Clone, Debug)]
-pub(super) struct Include {
-    pub id: String,
-    pub thread_id: Option<String>,
-    pub previous: usize,
-    pub next: usize,
-}
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Filter {
@@ -35,6 +27,9 @@ fn parse_date(raw: &str) -> Option<DateTime<Utc>> {
 
 fn parse_include(raw: &str) -> Result<Vec<Include>, ()> {
     let array = serde_json::from_str::<Vec<Value>>(raw).map_err(|_| ())?;
+    if array.len() > 100 {
+        return Err(());
+    }
     let mut includes = Vec::with_capacity(array.len());
     for entry in array {
         let Some(object) = entry.as_object() else {
@@ -197,39 +192,35 @@ fn apply_filter(messages: Vec<Value>, filter: &Filter) -> Vec<Value> {
         .collect()
 }
 
-fn apply_include(all: &[Value], includes: &[Include]) -> Vec<Value> {
+pub(super) fn lineage_windows(
+    reachable: &[Value],
+    includes: Vec<Include>,
+) -> (Vec<Value>, Vec<Include>) {
     let mut included = Vec::new();
-    let mut seen: HashSet<&str> = HashSet::new();
+    let mut elsewhere = Vec::new();
     for include in includes {
-        let Some(target) = all.iter().position(|message| {
+        let named_thread = include.thread_id.as_deref().filter(|id| !id.is_empty());
+        let anchor = reachable.iter().find(|message| {
             message["id"].as_str() == Some(include.id.as_str())
-                && include.thread_id.as_ref().map_or(true, |thread_id| {
-                    message["threadId"].as_str() == Some(thread_id.as_str())
-                })
-        }) else {
-            continue;
-        };
-        let thread_id = all[target]["threadId"].as_str().unwrap_or_default();
-        let mut window: Vec<&Value> = all
-            .iter()
-            .filter(|message| message["threadId"].as_str() == Some(thread_id))
-            .collect();
-        window.sort_by(compare_messages);
-        let position = window.iter().position(|message| {
-            message["id"].as_str() == Some(include.id.as_str())
+                && named_thread.is_none_or(|id| message["threadId"].as_str() == Some(id))
         });
-        let Some(position) = position else {
+        let Some(anchor) = anchor else {
+            elsewhere.push(include);
             continue;
         };
-        let start = position.saturating_sub(include.previous);
-        let end = (position + 1 + include.next).min(window.len());
-        for message in &window[start..end] {
-            if seen.insert(message["id"].as_str().unwrap_or_default()) {
-                included.push((*message).clone());
-            }
-        }
+        let segment: Vec<&Value> = reachable
+            .iter()
+            .filter(|message| message["threadId"] == anchor["threadId"])
+            .collect();
+        let position = segment
+            .iter()
+            .position(|message| message["id"] == anchor["id"])
+            .unwrap_or_default();
+        let start = position.saturating_sub(include.previous.min(MAX_INCLUDE_WINDOW));
+        let end = (position + 1 + include.next.min(MAX_INCLUDE_WINDOW)).min(segment.len());
+        included.extend(segment[start..end].iter().map(|message| (*message).clone()));
     }
-    included
+    (included, elsewhere)
 }
 
 pub(super) fn parse_include_query(raw: &str) -> Result<Option<Vec<Include>>, ()> {
@@ -242,8 +233,7 @@ pub(super) fn parse_filter_query(raw: &str) -> Result<Option<Filter>, ()> {
 
 pub(super) fn apply_include_to_page(
     page: Vec<Value>,
-    all: &[Value],
-    includes: &[Include],
+    included: Vec<Value>,
     descending: bool,
 ) -> Vec<Value> {
     let mut messages = page;
@@ -251,7 +241,7 @@ pub(super) fn apply_include_to_page(
         .iter()
         .filter_map(|message| message["id"].as_str().map(str::to_owned))
         .collect();
-    for message in apply_include(all, includes) {
+    for message in included {
         if seen.insert(message["id"].as_str().unwrap_or_default().to_owned()) {
             messages.push(message);
         }
@@ -297,20 +287,48 @@ mod tests {
         assert_eq!(filtered[0]["id"], "b");
     }
 
+    fn lineage() -> Vec<Value> {
+        [("p1", "parent"), ("p2", "parent"), ("c1", "child"), ("c2", "child")]
+            .iter()
+            .enumerate()
+            .map(|(index, (id, thread))| {
+                let mut entry = message(id, &format!("2026-01-0{}T00:00:00.000Z", index + 1), "user", json!({}));
+                entry["threadId"] = json!(thread);
+                entry
+            })
+            .collect()
+    }
+
+    fn include(id: &str, thread_id: Option<&str>, previous: usize, next: usize) -> Include {
+        Include { id: id.into(), thread_id: thread_id.map(str::to_owned), previous, next }
+    }
+
+    fn ids(messages: &[Value]) -> Vec<&str> {
+        messages.iter().filter_map(|message| message["id"].as_str()).collect()
+    }
+
     #[test]
-    fn include_window_includes_surrounding_messages() {
-        let all: Vec<Value> = (0..5)
-            .map(|index| message(&format!("m{index}"), &format!("2026-01-0{}T00:00:00.000Z", index + 1), "user", json!({})))
-            .collect();
-        let includes = vec![Include {
-            id: "m2".into(),
-            thread_id: None,
-            previous: 1,
-            next: 2,
-        }];
-        let included = apply_include(&all, &includes);
-        assert_eq!(included.len(), 4);
-        assert_eq!(included[0]["id"], "m1");
-        assert_eq!(included[3]["id"], "m4");
+    fn lineage_window_stays_in_the_anchor_thread_and_stops_at_the_branch_point() {
+        let (included, elsewhere) = lineage_windows(&lineage(), vec![include("p1", None, 5, usize::MAX)]);
+        assert_eq!(ids(&included), ["p1", "p2"]);
+        assert!(elsewhere.is_empty());
+    }
+
+    #[test]
+    fn anchors_outside_the_lineage_are_left_for_the_database() {
+        let (included, elsewhere) = lineage_windows(
+            &lineage(),
+            vec![include("c1", Some("child"), 0, 1), include("p1", Some("child"), 1, 1), include("zz", None, 0, 0)],
+        );
+        assert_eq!(ids(&included), ["c1", "c2"]);
+        assert_eq!(elsewhere.iter().map(|spec| spec.id.as_str()).collect::<Vec<_>>(), ["p1", "zz"]);
+    }
+
+    #[test]
+    fn include_parses_up_to_100_specs_and_rejects_101() {
+        let hundred: Vec<Value> = (0..100).map(|index| json!({"id": format!("m{index}"), "withPreviousMessages": 1})).collect();
+        assert!(parse_include(&serde_json::to_string(&hundred).unwrap()).is_ok());
+        let hundred_one: Vec<Value> = (0..101).map(|index| json!({"id": format!("m{index}"), "withPreviousMessages": 1})).collect();
+        assert!(parse_include(&serde_json::to_string(&hundred_one).unwrap()).is_err());
     }
 }
