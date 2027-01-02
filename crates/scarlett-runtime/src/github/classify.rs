@@ -44,11 +44,10 @@ pub struct Notification<'a> {
 }
 
 fn notification_summary(metadata: &Metadata, target: &Target, label: &str) -> String {
-    let sender = metadata
-        .sender
-        .as_deref()
-        .map(|sender| format!("{sender} "))
-        .unwrap_or_default();
+    let sender = match metadata.sender.as_deref() {
+        Some(sender) => format!("{sender} "),
+        None => String::new(),
+    };
     format!(
         "{sender}{label} on {}#{}",
         target.repository,
