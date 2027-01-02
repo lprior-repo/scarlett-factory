@@ -30,7 +30,10 @@ pub(super) fn submit(mut draft: Signal<Draft>) -> Option<Form> {
 }
 
 pub(super) fn use_schema(draft: Signal<Draft>) -> Memo<Value> {
-    use_memo(move || draft.read().form.schema().unwrap_or_default())
+    use_memo(move || match draft.read().form.schema() {
+        Some(schema) => schema,
+        None => Value::Null,
+    })
 }
 
 #[component]
