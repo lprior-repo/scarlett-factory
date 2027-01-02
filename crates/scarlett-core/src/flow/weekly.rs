@@ -34,9 +34,15 @@ pub fn waits(
         let Some(board) = boards.iter().find(|b| b.key == card.board) else {
             continue;
         };
-        let runs = by_card.get(card.id.as_str()).map_or(&[][..], Vec::as_slice);
+        let runs = match by_card.get(card.id.as_str()) {
+            Some(runs) => runs.as_slice(),
+            None => &[],
+        };
         let mut covered = BTreeMap::new();
-        let cutoff = lost_at.get(card.id.as_str()).copied().unwrap_or(to);
+        let cutoff = match lost_at.get(card.id.as_str()) {
+            Some(cutoff) => *cutoff,
+            None => to,
+        };
         let mut incomplete = false;
         for stay in prepared.resolve_card(card_index, to) {
             let Some(phase) = board.phases.get(stay.phase) else {
@@ -56,7 +62,10 @@ pub fn waits(
                 continue;
             }
             covered.insert(stay.phase, end);
-            let active = active_time(runs, start, end).unwrap_or_default();
+            let active = match active_time(runs, start, end) {
+                Some(active) => active,
+                None => 0,
+            };
             let idle = end.saturating_sub(start).saturating_sub(active);
             if idle > 0 {
                 let entry = totals.entry((&board.key, &phase.key)).or_default();
