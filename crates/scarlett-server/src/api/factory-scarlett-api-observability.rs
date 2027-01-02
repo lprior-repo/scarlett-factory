@@ -373,6 +373,7 @@ pub(crate) fn capabilities_snapshot(request: &Request) -> Value {
         let flags = &mut info["capabilities"];
         flags["logs"] = json!(true);
         flags["metrics"] = json!(true);
+        flags["scores"] = json!({"list": true, "aggregate": true, "breakdown": true, "timeseries": true, "percentiles": true});
         flags["feedback"] = json!(true);
         flags["feedbackReplacement"] = json!(true);
         flags["threadQuery"] = json!(true);
@@ -661,7 +662,10 @@ mod capabilities_snapshot_tests {
         assert_eq!(enabled_snapshot["observabilityStorageType"], json!("pg"));
         assert_eq!(enabled_snapshot["capabilities"]["logs"], json!(true));
         assert_eq!(enabled_snapshot["capabilities"]["metrics"], json!(true));
-        assert_eq!(enabled_snapshot["capabilities"].get("scores"), None);
+        assert_eq!(
+            enabled_snapshot["capabilities"]["scores"],
+            json!({"list":true,"aggregate":true,"breakdown":true,"timeseries":true,"percentiles":true})
+        );
         assert_eq!(
             enabled_snapshot["capabilities"]["traceScores"],
             json!(false)

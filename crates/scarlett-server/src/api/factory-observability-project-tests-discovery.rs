@@ -175,41 +175,80 @@ async fn metric_label_values_are_sorted_and_scoped() -> TestResult {
 }
 
 #[tokio::test]
-async fn discovery_excludes_null_empty_and_foreign_values_before_the_limit() -> TestResult {
+async fn every_signal_discovery_excludes_null_empty_and_foreign_values_before_the_limit()
+-> TestResult {
     let lab = Lab::start().await?;
-    sqlx::query(
-        "INSERT INTO scarlett_observability_events (kind, id, payload, timestamp, project_id)
-         SELECT 'log', 'empty-' || n,
-                jsonb_build_object('serviceName', CASE n WHEN 1 THEN NULL WHEN 2 THEN '' ELSE 'service-' || lpad(n::text, 4, '0') END),
-                now(), $1
-         FROM generate_series(1, 1002) n",
-    )
-    .bind(PROJECT_A)
-    .execute(lab.pool())
-    .await?;
-    sqlx::query(
-        "INSERT INTO scarlett_observability_events (kind, id, payload, timestamp, project_id)
-         VALUES ('log', 'foreign-empty', '{\"serviceName\":\"foreign\"}', now(), $1)",
-    )
-    .bind(PROJECT_B)
-    .execute(lab.pool())
-    .await?;
-    let body = lab
-        .get(PROJECT_A, "/api/observability/discovery/service-names")
+    for kind in ["metric", "log", "score", "feedback"] {
+        sqlx::query(
+            "INSERT INTO scarlett_observability_events (kind, id, payload, timestamp, project_id)
+             SELECT $1, 'empty-' || n,
+                    jsonb_build_object('entityType', value, 'entityName', value,
+                                       'serviceName', value, 'environment', value,
+                                       'tags', jsonb_build_array(value)),
+                    now(), $2
+             FROM (SELECT n, CASE n WHEN 1 THEN NULL WHEN 2 THEN ''
+                              ELSE 'dimension-' || lpad(n::text, 4, '0') END AS value
+                   FROM generate_series(1, 1002) n) seeded",
+        )
+        .bind(kind)
+        .bind(PROJECT_A)
+        .execute(lab.pool())
         .await?;
-    let names = body["serviceNames"]
-        .as_array()
-        .ok_or("missing serviceNames")?;
-    assert_eq!(names.len(), 1000);
-    assert_eq!(names.first(), Some(&json!("service-0003")));
-    assert_eq!(names.last(), Some(&json!("service-1002")));
-    assert!(!names.iter().any(|name| name == "foreign"));
+        sqlx::query(
+            "INSERT INTO scarlett_observability_events (kind, id, payload, timestamp, project_id)
+             VALUES ($1, 'foreign-empty',
+                     '{\"entityType\":\"foreign\",\"entityName\":\"foreign\",\"serviceName\":\"foreign\",\"environment\":\"foreign\",\"tags\":[\"foreign\"]}',
+                     now(), $2)",
+        )
+        .bind(kind)
+        .bind(PROJECT_B)
+        .execute(lab.pool())
+        .await?;
+        for (dimension, key) in [
+            ("entity-types", "entityTypes"),
+            ("entity-names", "names"),
+            ("service-names", "serviceNames"),
+            ("environments", "environments"),
+            ("tags", "tags"),
+        ] {
+            let body = lab
+                .get(
+                    PROJECT_A,
+                    &format!("/api/observability/discovery/{dimension}"),
+                )
+                .await?;
+            let values = body[key].as_array().ok_or("missing discovery values")?;
+            assert_eq!(values.len(), 1000, "{kind} {dimension}");
+            assert_eq!(
+                values.first(),
+                Some(&json!("dimension-0003")),
+                "{kind} {dimension}"
+            );
+            assert_eq!(
+                values.last(),
+                Some(&json!("dimension-1002")),
+                "{kind} {dimension}"
+            );
+            assert!(
+                !values.iter().any(|value| value == "foreign"),
+                "{kind} {dimension}"
+            );
+        }
+        sqlx::query("DELETE FROM scarlett_observability_events WHERE kind=$1")
+            .bind(kind)
+            .execute(lab.pool())
+            .await?;
+    }
     Ok(())
 }
 
 #[tokio::test]
-async fn entity_types_come_from_spans_metrics_and_logs() -> TestResult {
-    discovers(&[("entity-types", json!({"entityTypes":["agent","tool"]}))]).await
+async fn entity_types_come_from_spans_and_every_signal() -> TestResult {
+    discovers(&[(
+        "entity-types",
+        json!({"entityTypes":["agent","tool","workflow_run","workflow_step"]}),
+    )])
+    .await
 }
 
 #[tokio::test]
@@ -217,7 +256,7 @@ async fn entity_names_apply_the_entity_type() -> TestResult {
     discovers(&[
         (
             "entity-names",
-            json!({"names":["log-entity","metric-entity","span-entity"]}),
+            json!({"names":["feedback-entity","log-entity","metric-entity","score-entity","span-entity"]}),
         ),
         (
             "entity-names?entityType=agent",
@@ -226,6 +265,14 @@ async fn entity_names_apply_the_entity_type() -> TestResult {
         (
             "entity-names?entityType=tool",
             json!({"names":["log-entity"]}),
+        ),
+        (
+            "entity-names?entityType=workflow_run",
+            json!({"names":["score-entity"]}),
+        ),
+        (
+            "entity-names?entityType=workflow_step",
+            json!({"names":["feedback-entity"]}),
         ),
     ])
     .await
@@ -252,11 +299,22 @@ async fn environments_come_from_every_signal() -> TestResult {
 #[tokio::test]
 async fn tags_are_single_values_filtered_by_entity_type() -> TestResult {
     discovers(&[
-        ("tags", json!({"tags":["alpha","beta","delta","gamma"]})),
+        (
+            "tags",
+            json!({"tags":["alpha","beta","delta","feedback-tag","gamma","score-tag"]}),
+        ),
         ("tags?entityType=tool", json!({"tags":["gamma"]})),
         (
             "tags?entityType=agent",
             json!({"tags":["alpha","beta","delta"]}),
+        ),
+        (
+            "tags?entityType=workflow_run",
+            json!({"tags":["score-tag"]}),
+        ),
+        (
+            "tags?entityType=workflow_step",
+            json!({"tags":["feedback-tag"]}),
         ),
     ])
     .await

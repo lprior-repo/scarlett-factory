@@ -95,6 +95,10 @@ async fn capabilities_advertise_the_served_signals() -> TestResult {
         assert_eq!(body["capabilities"][flag], true, "{flag}");
     }
     assert_eq!(
+        body["capabilities"]["scores"],
+        json!({"list":true,"aggregate":true,"breakdown":true,"timeseries":true,"percentiles":true})
+    );
+    assert_eq!(
         body["capabilities"]["discovery"],
         json!({"entityNames":true,"entityTypes":true,"environments":true,"metrics":true,"serviceNames":true,"tags":true})
     );

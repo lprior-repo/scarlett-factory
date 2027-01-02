@@ -22,6 +22,7 @@ const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 const SET_LOCAL_STATEMENT_TIMEOUT: &str = "SELECT set_config('statement_timeout', LEAST(COALESCE(NULLIF(setting::int, 0), 4000), 4000)::text, true) FROM pg_settings WHERE name = 'statement_timeout'";
 const LOOKBACK_SECONDS: u32 = 2_592_000;
 const DIMENSION_LIMIT: u32 = 1000;
+const DISCOVERY_EVENT_KINDS: &str = "'metric','log','score','feedback'";
 const MAX_RESPONSE_ITEMS: usize = 100_000;
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 const BUDGET_EXCEEDED: &str = "Metric discovery response exceeded budget";
@@ -442,13 +443,6 @@ impl Dimension {
         }
     }
 
-    fn event_kinds(self) -> &'static str {
-        match self {
-            Self::EntityTypes | Self::EntityNames | Self::Tags => "'metric','log'",
-            Self::ServiceNames | Self::Environments => "'metric','log','score','feedback'",
-        }
-    }
-
     fn accepts_entity_type(self) -> bool {
         matches!(self, Self::EntityNames | Self::Tags)
     }
@@ -479,7 +473,7 @@ fn dimension_sql(dimension: Dimension, scope: &ObservabilityScope, by_type: bool
         "SELECT v FROM (SELECT DISTINCT {span_value} AS v FROM scarlett_ai_spans{span_tags} WHERE {span_owner} AND COALESCE(\"endedAt\",\"startedAt\") >= (now() AT TIME ZONE 'UTC') - INTERVAL '{LOOKBACK_SECONDS} seconds' AND {span_value} IS NOT NULL AND {span_value} <> ''{span_type} UNION SELECT DISTINCT {event_value} FROM scarlett_observability_events{event_tags} WHERE {event_owner} AND kind IN ({kinds}) AND timestamp >= now() - INTERVAL '{LOOKBACK_SECONDS} seconds' AND {event_value} IS NOT NULL AND {event_value} <> ''{event_type}) found ORDER BY v COLLATE \"C\" LIMIT {DIMENSION_LIMIT}",
         span_owner = scope.span_predicate(""),
         event_owner = scope.event_predicate(""),
-        kinds = dimension.event_kinds(),
+        kinds = DISCOVERY_EVENT_KINDS,
     )
 }
 
