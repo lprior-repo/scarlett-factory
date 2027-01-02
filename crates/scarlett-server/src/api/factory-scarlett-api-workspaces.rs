@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use super::factory_js_text::{
-    self, JsValue, js_number_string, js_units, json_stringify,
+    self, JsValue, js_number_string, js_units, json_string_literal, json_stringify,
 };
 use super::factory_request_auth::{RequestAuth, RequestAuthError, resolve_request_auth};
 use super::{ProjectReads, native_json, native_raw_json};
@@ -547,7 +547,12 @@ pub(in crate::units) async fn skills_sh_search_with_limit(
             .map_err(|message| UpstreamError::Failed(js_units(&message)));
         return match body {
             Ok(body) => native_raw_json(StatusCode::OK, body, request.headers()),
-            Err(error) => upstream_error(error, &request),
+            Err(UpstreamError::Failed(message)) => native_raw_json(
+                StatusCode::BAD_GATEWAY,
+                format!(r#"{{"error":{}}}"#, json_string_literal(&message)),
+                request.headers(),
+            ),
+            Err(error) => upstream_error_timeout(error, Duration::from_secs(10), &request),
         };
     }
     let url = format!(
