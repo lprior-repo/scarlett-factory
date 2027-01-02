@@ -502,6 +502,16 @@ pub(super) async fn skills_sh_search(request: Request) -> Response {
             return invalid_query(issues, &request);
         }
     }
+    if search.trim().chars().count() < 2 {
+        let mut data = IndexMap::new();
+        data.insert(js_units("count"), JsValue::Number(0.0));
+        let body = search_body(&search, Vec::new(), &JsValue::Object(data))
+            .map_err(|message| UpstreamError::Failed(js_units(&message)));
+        return match body {
+            Ok(body) => native_raw_json(StatusCode::OK, body, request.headers()),
+            Err(error) => upstream_error(error, &request),
+        };
+    }
     let url = format!(
         "{}/api/search?q={}&limit={}",
         skills_base(&request),
@@ -719,7 +729,7 @@ fn skill_entry(entry: &JsValue) -> Result<JsValue, String> {
     let mut skill = IndexMap::new();
     for (output, input) in [
         ("id", "skillId"),
-        ("name", "name"),
+        ("name", "skillId"),
         ("installs", "installs"),
         ("topSource", "source"),
     ] {
@@ -736,7 +746,19 @@ fn skill_entry(entry: &JsValue) -> Result<JsValue, String> {
         if !valid {
             return Err(format!("Skills API skill has invalid {input}"));
         }
-        skill.insert(js_units(output), value.clone());
+        let value = if matches!(output, "id" | "name")
+            && let JsValue::String(text) = value
+        {
+            JsValue::String(
+                text.iter()
+                    .copied()
+                    .filter(|unit| *unit != u16::from(b':'))
+                    .collect(),
+            )
+        } else {
+            value.clone()
+        };
+        skill.insert(js_units(output), value);
     }
     Ok(JsValue::Object(skill))
 }
