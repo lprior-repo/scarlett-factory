@@ -249,7 +249,11 @@ async fn mounted_permission_patterns_and_roles_require_loopback() -> TestResult 
         let response = timeout(Duration::from_secs(30), router.clone().oneshot(request))
             .await
             .map_err(|error| format!("{path}: request timed out: {error}"))??;
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{method} {path}");
+        assert_eq!(
+            response.status(),
+            StatusCode::UNAUTHORIZED,
+            "{method} {path}"
+        );
         let bytes = to_bytes(response.into_body(), 16 * 1024 * 1024).await?;
         assert_eq!(
             serde_json::from_slice::<Value>(&bytes)?,
@@ -641,10 +645,22 @@ async fn mounted_responses_keep_the_upstream_parser_text() -> TestResult {
 #[tokio::test]
 async fn inner_loopback_gate_precedes_auth_route_matching_g6_d4_u4() -> TestResult {
     for (method, path, expected_status) in [
-        (Method::POST, "/api/auth/permission-patterns", StatusCode::UNAUTHORIZED),
-        (Method::GET, "/api/auth/permission-patterns", StatusCode::UNAUTHORIZED),
+        (
+            Method::POST,
+            "/api/auth/permission-patterns",
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            Method::GET,
+            "/api/auth/permission-patterns",
+            StatusCode::UNAUTHORIZED,
+        ),
         (Method::GET, "/api/auth/nope", StatusCode::NOT_FOUND),
-        (Method::GET, "/api/auth/roles/admin/permissions/extra", StatusCode::UNAUTHORIZED),
+        (
+            Method::GET,
+            "/api/auth/roles/admin/permissions/extra",
+            StatusCode::UNAUTHORIZED,
+        ),
     ] {
         let request = Request::builder()
             .method(method.clone())

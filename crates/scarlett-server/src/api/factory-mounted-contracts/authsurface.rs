@@ -155,31 +155,140 @@ async fn mounted_me_is_public_and_null_without_session() -> TestResult {
 async fn mounted_auth_dispatch_returns_exact_scarlett_json_errors() -> TestResult {
     let router = databaseless_app();
     for (method, path, expected_status, expected_body) in [
-        (Method::GET, "/api/auth/nope", StatusCode::NOT_FOUND, json!({"error":"Not found"})),
-        (Method::POST, "/api/auth/nope", StatusCode::NOT_FOUND, json!({"error":"Not found"})),
-        (Method::GET, "/api/auth/sso", StatusCode::NOT_FOUND, json!({"error":"Not found"})),
-        (Method::POST, "/api/auth/sso/unknown", StatusCode::NOT_FOUND, json!({"error":"Not found"})),
-        (Method::GET, "/api/auth/sso/callback/extra", StatusCode::NOT_FOUND, json!({"error":"Not found"})),
-        (Method::GET, "/api/auth/credentials", StatusCode::NOT_FOUND, json!({"error":"Not found"})),
-        (Method::GET, "/api/auth/roles", StatusCode::NOT_FOUND, json!({"error":"Not found"})),
-        (Method::GET, "/api/auth/roles/admin", StatusCode::NOT_FOUND, json!({"error":"Not found"})),
-        (Method::GET, "/api/auth/roles/admin/permissions/extra", StatusCode::NOT_FOUND, json!({"error":"Not found"})),
-        (Method::GET, "/api/auth/roles//permissions", StatusCode::NOT_FOUND, json!({"error":"Not found"})),
-        (Method::GET, "/api/auth/credentials/sign-in", StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Method not allowed"})),
-        (Method::GET, "/api/auth/credentials/sign-up", StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Method not allowed"})),
-        (Method::POST, "/api/auth/sso/login", StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Method not allowed"})),
-        (Method::POST, "/api/auth/sso/callback", StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Method not allowed"})),
-        (Method::POST, "/api/auth/permission-patterns", StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Method not allowed"})),
-        (Method::GET, "/api/auth/logout", StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Method not allowed"})),
-        (Method::GET, "/api/auth/refresh", StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Method not allowed"})),
-        (Method::POST, "/api/auth/roles/admin/permissions", StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Method not allowed"})),
-        (Method::POST, "/api/auth/capabilities", StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Method not allowed"})),
-        (Method::POST, "/api/auth/me", StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Method not allowed"})),
-        (Method::DELETE, "/api/auth/me", StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Method not allowed"})),
+        (
+            Method::GET,
+            "/api/auth/nope",
+            StatusCode::NOT_FOUND,
+            json!({"error":"Not found"}),
+        ),
+        (
+            Method::POST,
+            "/api/auth/nope",
+            StatusCode::NOT_FOUND,
+            json!({"error":"Not found"}),
+        ),
+        (
+            Method::GET,
+            "/api/auth/sso",
+            StatusCode::NOT_FOUND,
+            json!({"error":"Not found"}),
+        ),
+        (
+            Method::POST,
+            "/api/auth/sso/unknown",
+            StatusCode::NOT_FOUND,
+            json!({"error":"Not found"}),
+        ),
+        (
+            Method::GET,
+            "/api/auth/sso/callback/extra",
+            StatusCode::NOT_FOUND,
+            json!({"error":"Not found"}),
+        ),
+        (
+            Method::GET,
+            "/api/auth/credentials",
+            StatusCode::NOT_FOUND,
+            json!({"error":"Not found"}),
+        ),
+        (
+            Method::GET,
+            "/api/auth/roles",
+            StatusCode::NOT_FOUND,
+            json!({"error":"Not found"}),
+        ),
+        (
+            Method::GET,
+            "/api/auth/roles/admin",
+            StatusCode::NOT_FOUND,
+            json!({"error":"Not found"}),
+        ),
+        (
+            Method::GET,
+            "/api/auth/roles/admin/permissions/extra",
+            StatusCode::NOT_FOUND,
+            json!({"error":"Not found"}),
+        ),
+        (
+            Method::GET,
+            "/api/auth/roles//permissions",
+            StatusCode::NOT_FOUND,
+            json!({"error":"Not found"}),
+        ),
+        (
+            Method::GET,
+            "/api/auth/credentials/sign-in",
+            StatusCode::METHOD_NOT_ALLOWED,
+            json!({"error":"Method not allowed"}),
+        ),
+        (
+            Method::GET,
+            "/api/auth/credentials/sign-up",
+            StatusCode::METHOD_NOT_ALLOWED,
+            json!({"error":"Method not allowed"}),
+        ),
+        (
+            Method::POST,
+            "/api/auth/sso/login",
+            StatusCode::METHOD_NOT_ALLOWED,
+            json!({"error":"Method not allowed"}),
+        ),
+        (
+            Method::POST,
+            "/api/auth/sso/callback",
+            StatusCode::METHOD_NOT_ALLOWED,
+            json!({"error":"Method not allowed"}),
+        ),
+        (
+            Method::POST,
+            "/api/auth/permission-patterns",
+            StatusCode::METHOD_NOT_ALLOWED,
+            json!({"error":"Method not allowed"}),
+        ),
+        (
+            Method::GET,
+            "/api/auth/logout",
+            StatusCode::METHOD_NOT_ALLOWED,
+            json!({"error":"Method not allowed"}),
+        ),
+        (
+            Method::GET,
+            "/api/auth/refresh",
+            StatusCode::METHOD_NOT_ALLOWED,
+            json!({"error":"Method not allowed"}),
+        ),
+        (
+            Method::POST,
+            "/api/auth/roles/admin/permissions",
+            StatusCode::METHOD_NOT_ALLOWED,
+            json!({"error":"Method not allowed"}),
+        ),
+        (
+            Method::POST,
+            "/api/auth/capabilities",
+            StatusCode::METHOD_NOT_ALLOWED,
+            json!({"error":"Method not allowed"}),
+        ),
+        (
+            Method::POST,
+            "/api/auth/me",
+            StatusCode::METHOD_NOT_ALLOWED,
+            json!({"error":"Method not allowed"}),
+        ),
+        (
+            Method::DELETE,
+            "/api/auth/me",
+            StatusCode::METHOD_NOT_ALLOWED,
+            json!({"error":"Method not allowed"}),
+        ),
     ] {
         let (status, headers, bytes) = raw(&router, method.clone(), path, None).await?;
         assert_eq!(status, expected_status, "{method} {path}: {bytes:?}");
-        assert_eq!(serde_json::from_slice::<Value>(&bytes)?, expected_body, "{method} {path}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes)?,
+            expected_body,
+            "{method} {path}"
+        );
         assert!(
             headers.get(axum::http::header::LOCATION).is_none(),
             "{method} {path} unexpectedly redirected"
@@ -192,15 +301,60 @@ async fn mounted_auth_dispatch_returns_exact_scarlett_json_errors() -> TestResul
 async fn mounted_non_loopback_auth_dispatch_preserves_handler_and_loopback_errors() -> TestResult {
     let router = databaseless_app();
     for (method, path, expected_status, expected_body) in [
-        (Method::POST, "/api/auth/capabilities", StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Method not allowed"})),
-        (Method::DELETE, "/api/auth/me", StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Method not allowed"})),
-        (Method::GET, "/api/auth/credentials/sign-in", StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Method not allowed"})),
-        (Method::GET, "/api/auth/nope", StatusCode::NOT_FOUND, json!({"error":"Not found"})),
-        (Method::GET, "/api/auth/sso/callback/extra", StatusCode::NOT_FOUND, json!({"error":"Not found"})),
-        (Method::GET, "/api/auth/permission-patterns", StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"})),
-        (Method::POST, "/api/auth/permission-patterns", StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"})),
-        (Method::POST, "/api/auth/roles/admin/permissions", StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"})),
-        (Method::GET, "/api/auth/roles/admin/permissions/extra", StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"})),
+        (
+            Method::POST,
+            "/api/auth/capabilities",
+            StatusCode::METHOD_NOT_ALLOWED,
+            json!({"error":"Method not allowed"}),
+        ),
+        (
+            Method::DELETE,
+            "/api/auth/me",
+            StatusCode::METHOD_NOT_ALLOWED,
+            json!({"error":"Method not allowed"}),
+        ),
+        (
+            Method::GET,
+            "/api/auth/credentials/sign-in",
+            StatusCode::METHOD_NOT_ALLOWED,
+            json!({"error":"Method not allowed"}),
+        ),
+        (
+            Method::GET,
+            "/api/auth/nope",
+            StatusCode::NOT_FOUND,
+            json!({"error":"Not found"}),
+        ),
+        (
+            Method::GET,
+            "/api/auth/sso/callback/extra",
+            StatusCode::NOT_FOUND,
+            json!({"error":"Not found"}),
+        ),
+        (
+            Method::GET,
+            "/api/auth/permission-patterns",
+            StatusCode::UNAUTHORIZED,
+            json!({"error":"unauthorized"}),
+        ),
+        (
+            Method::POST,
+            "/api/auth/permission-patterns",
+            StatusCode::UNAUTHORIZED,
+            json!({"error":"unauthorized"}),
+        ),
+        (
+            Method::POST,
+            "/api/auth/roles/admin/permissions",
+            StatusCode::UNAUTHORIZED,
+            json!({"error":"unauthorized"}),
+        ),
+        (
+            Method::GET,
+            "/api/auth/roles/admin/permissions/extra",
+            StatusCode::UNAUTHORIZED,
+            json!({"error":"unauthorized"}),
+        ),
     ] {
         let request = Request::builder()
             .method(method.clone())
