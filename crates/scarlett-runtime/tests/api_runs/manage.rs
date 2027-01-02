@@ -4,8 +4,8 @@ use scarlett_runtime::api_runs::blobs::{
 };
 use scarlett_runtime::api_runs::{
     ApiRunError, Deletion, FailureReason, Identity, Run, RunStatus, Scope, StoredSettings, archive,
-    delete, get, link_parent, list, set_title, settings, start, ulid_to_uuid, unarchive,
-    unlink_parent,
+    delete, delete_with_hooks, get, link_parent, list, set_title, settings, start, ulid_to_uuid,
+    unarchive, unlink_parent,
 };
 use scarlett_runtime::flow::owner;
 use scarlett_runtime::flow::store::runs::Requested;
@@ -346,7 +346,7 @@ async fn delete_refuses_engine_children_and_active_runs() -> TestResult {
 }
 
 #[tokio::test]
-async fn delete_removes_run_artifacts_and_preserves_shared_blob_content() -> TestResult {
+async fn delete_removes_run_artifacts_and_blob_content() -> TestResult {
     let pool = pool().await?;
     let scope = scope("demo")?;
     let run = make(&pool, &scope, "delete-artifacts").await?;
@@ -382,7 +382,7 @@ async fn delete_removes_run_artifacts_and_preserves_shared_blob_content() -> Tes
         .await?;
 
     assert_eq!(
-        delete(&pool, &scope, run.id, true).await?,
+        delete_with_hooks(&pool, &scope, run.id, true, &[]).await?,
         Deletion::Deleted
     );
     for table in [
@@ -411,12 +411,12 @@ async fn delete_removes_run_artifacts_and_preserves_shared_blob_content() -> Tes
     .fetch_one(&pool)
     .await?;
     assert_eq!(tombstones, 1);
-    let shared: i64 =
+    let content: i64 =
         sqlx::query_scalar("SELECT count(*) FROM public.scarlett_api_blobs WHERE hash = $1")
             .bind(hash.as_str())
             .fetch_one(&pool)
             .await?;
-    assert_eq!(shared, 1);
+    assert_eq!(content, 0);
     Ok(())
 }
 

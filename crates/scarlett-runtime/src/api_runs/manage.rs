@@ -310,7 +310,6 @@ pub async fn delete_with_hooks(
             tx.rollback().await?;
             return Ok(Deletion::AlreadyAbsent);
         }
-        blobs::delete_for_run(&mut tx, RunScope::new(scope.org(), scope.project(), run)).await?;
         sqlx::query(
             "DELETE FROM public.scarlett_api_runs
              WHERE org = $1 AND project_id = $2 AND run_id = $3",
@@ -361,6 +360,7 @@ pub async fn delete_with_hooks(
                 return Err(error);
             }
         }
+        blobs::delete_for_run(&mut tx, RunScope::new(scope.org(), scope.project(), run)).await?;
         tx.commit().await?;
         return Ok(Deletion::Deleted);
     }

@@ -121,15 +121,8 @@ impl BlobStore {
         let hash = BlobHash::of(bytes);
         let size = stored_usize(bytes.len())?;
         let mut transaction = self.begin_write(run).await?;
-        sqlx::query(
-            "INSERT INTO public.scarlett_api_blobs (hash, content, size) VALUES ($1, $2, $3) ON CONFLICT (hash) DO NOTHING",
-        )
-        .bind(hash.as_str())
-        .bind(bytes)
-        .bind(size)
-        .execute(&mut *transaction)
-        .await?;
-        own(&mut transaction, run, &hash).await?;
+        store_blob(&mut transaction, &hash, bytes, size).await?;
+        insert_owner(&mut transaction, run, &hash).await?;
         transaction.commit().await?;
         Ok(hash)
     }
@@ -371,7 +364,8 @@ impl BlobStore {
         }
         let deleted: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM public.scarlett_api_artifact_deleted_runs
-             WHERE org = $1 AND project_id = $2 AND run_id = $3)",
+             WHERE run_id = $3
+               AND ((org = $1 AND project_id = $2) OR (org = '' AND project_id = '')))",
         )
         .bind(run.org)
         .bind(run.project)
@@ -393,6 +387,24 @@ pub async fn delete_for_run(
         .bind(run.run_id.to_string())
         .execute(&mut **transaction)
         .await?;
+    let hashes: Vec<String> = sqlx::query_scalar(
+        "SELECT hash FROM public.scarlett_api_blob_owners
+         WHERE org = $1 AND project_id = $2 AND run_id = $3
+         ORDER BY hash",
+    )
+    .bind(run.org)
+    .bind(run.project)
+    .bind(run.run_id)
+    .fetch_all(&mut **transaction)
+    .await?;
+    for hash in &hashes {
+        let _: Option<String> = sqlx::query_scalar(
+            "SELECT hash FROM public.scarlett_api_blobs WHERE hash = $1 FOR UPDATE",
+        )
+        .bind(hash.as_str())
+        .fetch_optional(&mut **transaction)
+        .await?;
+    }
     for statement in [
         "INSERT INTO public.scarlett_api_artifact_deleted_runs (org, project_id, run_id) VALUES ($1, $2, $3) ON CONFLICT (run_id) DO NOTHING",
         "DELETE FROM public.scarlett_api_blob_captures WHERE org = $1 AND project_id = $2 AND run_id = $3",
@@ -407,14 +419,46 @@ pub async fn delete_for_run(
             .execute(&mut **transaction)
             .await?;
     }
+    if !hashes.is_empty() {
+        sqlx::query(
+            "DELETE FROM public.scarlett_api_blobs blob
+             WHERE blob.hash = ANY($1)
+               AND NOT EXISTS (
+                   SELECT 1 FROM public.scarlett_api_blob_owners owner
+                   WHERE owner.hash = blob.hash
+               )",
+        )
+        .bind(hashes)
+        .execute(&mut **transaction)
+        .await?;
+    }
     Ok(())
 }
 
-async fn own(
+async fn store_blob(
+    transaction: &mut Transaction<'_, Postgres>,
+    hash: &BlobHash,
+    bytes: &[u8],
+    size: i64,
+) -> Result<(), BlobError> {
+    let _: String = sqlx::query_scalar(
+        "INSERT INTO public.scarlett_api_blobs (hash, content, size) VALUES ($1, $2, $3)
+         ON CONFLICT (hash) DO UPDATE SET hash = EXCLUDED.hash
+         RETURNING hash",
+    )
+    .bind(hash.as_str())
+    .bind(bytes)
+    .bind(size)
+    .fetch_one(&mut **transaction)
+    .await?;
+    Ok(())
+}
+
+async fn insert_owner(
     transaction: &mut Transaction<'_, Postgres>,
     run: RunScope<'_>,
     hash: &BlobHash,
-) -> Result<(), BlobError> {
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO public.scarlett_api_blob_owners (org, project_id, run_id, hash)
          VALUES ($1, $2, $3, $4) ON CONFLICT (run_id, hash) DO NOTHING",
@@ -425,6 +469,23 @@ async fn own(
     .bind(hash.as_str())
     .execute(&mut **transaction)
     .await?;
+    Ok(())
+}
+
+async fn own(
+    transaction: &mut Transaction<'_, Postgres>,
+    run: RunScope<'_>,
+    hash: &BlobHash,
+) -> Result<(), BlobError> {
+    let locked: Option<String> =
+        sqlx::query_scalar("SELECT hash FROM public.scarlett_api_blobs WHERE hash = $1 FOR UPDATE")
+            .bind(hash.as_str())
+            .fetch_optional(&mut **transaction)
+            .await?;
+    if locked.is_none() {
+        return Err(BlobError::NotOwned);
+    }
+    insert_owner(transaction, run, hash).await?;
     Ok(())
 }
 

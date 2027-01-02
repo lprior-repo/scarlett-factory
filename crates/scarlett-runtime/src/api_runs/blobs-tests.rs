@@ -117,7 +117,7 @@ impl Fixture {
         .expect("register run");
     }
 
-    fn scope(&self, run: Uuid) -> RunScope<'_> {
+    fn scope(&self, run: Uuid) -> RunScope<'static> {
         RunScope::new(ORG, PROJECT, run)
     }
 
@@ -285,7 +285,7 @@ async fn a_foreign_project_cannot_read_or_write_the_runs_blobs() {
 }
 
 #[tokio::test]
-async fn deleting_one_run_keeps_shared_content_for_the_other() {
+async fn deleting_runs_removes_only_unshared_content() {
     let fixture = Fixture::new().await;
     let store = BlobStore::new(fixture.pool.clone());
     let (deleted, kept) = (Uuid::new_v4(), Uuid::new_v4());
@@ -307,6 +307,13 @@ async fn deleting_one_run_keeps_shared_content_for_the_other() {
     }
     fixture.delete(deleted).await;
     assert_eq!(fixture.rows(deleted).await, 0);
+    let content: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM public.scarlett_api_blobs WHERE hash = $1")
+            .bind(hash.as_str())
+            .fetch_one(&fixture.pool)
+            .await
+            .unwrap();
+    assert_eq!(content, 1);
     assert_eq!(
         store.read(fixture.scope(deleted), &hash).await.unwrap(),
         None
@@ -322,11 +329,83 @@ async fn deleting_one_run_keeps_shared_content_for_the_other() {
     );
     fixture.delete(kept).await;
     assert_eq!(store.read(fixture.scope(kept), &hash).await.unwrap(), None);
-    let content: i64 = sqlx::query_scalar("SELECT count(*) FROM public.scarlett_api_blobs")
+    let content: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM public.scarlett_api_blobs WHERE hash = $1")
+            .bind(hash.as_str())
+            .fetch_one(&fixture.pool)
+            .await
+            .unwrap();
+    assert_eq!(content, 0);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn an_upload_to_another_run_recreates_content_after_a_racing_delete() {
+    let fixture = Fixture::new().await;
+    let store = BlobStore::new(fixture.pool.clone());
+    let (deleted, uploading) = (Uuid::new_v4(), Uuid::new_v4());
+    fixture.register(deleted).await;
+    fixture.register(uploading).await;
+    let deleted_scope = fixture.scope(deleted);
+    let uploading_scope = fixture.scope(uploading);
+    let hash = store.write(deleted_scope, b"shared").await.unwrap();
+    let mut transaction = fixture.pool.begin().await.unwrap();
+    delete_for_run(&mut transaction, deleted_scope)
+        .await
+        .unwrap();
+    let upload = tokio::spawn({
+        let store = store.clone();
+        async move { store.write(uploading_scope, b"shared").await }
+    });
+    loop {
+        let waiting: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1 FROM pg_locks
+                 WHERE NOT granted
+                   AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+             )",
+        )
         .fetch_one(&fixture.pool)
         .await
         .unwrap();
+        if waiting {
+            break;
+        }
+        assert!(!upload.is_finished());
+        tokio::task::yield_now().await;
+    }
+    transaction.commit().await.unwrap();
+    assert_eq!(upload.await.unwrap().unwrap(), hash);
+    assert_eq!(fixture.rows(deleted).await, 0);
+    assert_eq!(
+        store.read(uploading_scope, &hash).await.unwrap().as_deref(),
+        Some(b"shared".as_slice())
+    );
+    let content: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM public.scarlett_api_blobs WHERE hash = $1")
+            .bind(hash.as_str())
+            .fetch_one(&fixture.pool)
+            .await
+            .unwrap();
     assert_eq!(content, 1);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn a_legacy_blank_scope_tombstone_blocks_run_id_reuse() {
+    let fixture = Fixture::new().await;
+    let store = BlobStore::new(fixture.pool.clone());
+    let run = Uuid::new_v4();
+    fixture.register(run).await;
+    sqlx::query("INSERT INTO public.scarlett_api_artifact_deleted_runs (run_id) VALUES ($1)")
+        .bind(run)
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.write(fixture.scope(run), b"late").await,
+        Err(BlobError::RunDeleted)
+    ));
     fixture.close().await;
 }
 
