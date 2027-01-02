@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 
 use crate::{
-    api, card_metadata, command_palette, factory_switcher, features, feed, nav,
+    api, card_metadata, command_palette, factory_switcher, features, feed, nav, parity,
     routes::{Route, board_route, intake_route},
     sessions,
     ui::{Icon, NavItem},
@@ -12,6 +12,8 @@ pub(crate) fn App() -> Element {
     features::provide();
     use_context_provider(|| Signal::new(card_metadata::Drafts::default()));
     let install_css = crate::parity::s2::ui::INSTALL_CSS;
+    use_context_provider(|| parity::SelectedProject(Signal::new(None)));
+    use_context_provider(parity::RunScreens::production);
     rsx! {
         document::Stylesheet { href: asset!("/assets/factory.css") }
         document::Stylesheet { href: asset!("/assets/insights.css") }
@@ -53,6 +55,11 @@ pub(crate) fn FactoryShell(
 ) -> Element {
     let shell = use_resource(use_reactive!(|project_id| async move {
         futures::try_join!(api::project(&project_id), api::catalog(project_id.clone()))
+    }));
+    let selected_project = use_context::<parity::SelectedProject>();
+    let reactive_project = project_id.clone();
+    use_effect(use_reactive!(|reactive_project| {
+        selected_project.choose(Some(reactive_project.clone()));
     }));
     use_context_provider(|| shell);
     let mut shell_data = use_context::<ShellCatalog>();

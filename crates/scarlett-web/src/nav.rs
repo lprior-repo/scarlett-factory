@@ -192,6 +192,30 @@ pub(crate) static NAV: &[NavEntry] = &[
         },
     ),
     entry(
+        Group::Run,
+        "Runs",
+        Some(Icon::List),
+        |project_id| Route::ParityRuns {
+            project_id,
+            query: "status=all".to_owned(),
+        },
+        |route| {
+            matches!(
+                route,
+                Route::ParityRuns { .. }
+                    | Route::ParityRun { .. }
+                    | Route::ParityRunStages { .. }
+                    | Route::ParityRunStage { .. }
+                    | Route::ParityRunChildren { .. }
+                    | Route::ParityRunUsage { .. }
+                    | Route::ParityPreviewRuns { .. }
+                    | Route::ParityPreviewRun { .. }
+                    | Route::ParityPreviewStep { .. }
+                    | Route::ParityRunPair { .. }
+            )
+        },
+    ),
+    entry(
         Group::Build,
         "Stored agents",
         Some(Icon::Agent),
@@ -230,11 +254,34 @@ pub(crate) static NAV: &[NavEntry] = &[
         Group::Evaluate,
         "Datasets",
         Some(Icon::Data),
-        |project_id| Route::Datasets {
-            project_id,
-            dataset_id: None,
+        |project_id| Route::Datasets { project_id },
+        |route| {
+            matches!(
+                route,
+                Route::Datasets { .. }
+                    | Route::Dataset { .. }
+                    | Route::DatasetItem { .. }
+                    | Route::DatasetEdit { .. }
+                    | Route::DatasetItemVersions { .. }
+                    | Route::DatasetVersions { .. }
+            )
         },
-        |route| matches!(route, Route::Datasets { .. }),
+    ),
+    entry(
+        Group::Evaluate,
+        "Experiments",
+        Some(Icon::Operations),
+        |project_id| Route::Experiments { project_id },
+        |route| {
+            matches!(
+                route,
+                Route::Experiments { .. }
+                    | Route::CompareExperiments { .. }
+                    | Route::ExperimentReviewQueue { .. }
+                    | Route::Experiment { .. }
+                    | Route::ExperimentItem { .. }
+            )
+        },
     ),
     palette(
         entry(

@@ -180,6 +180,7 @@ async fn initialize(
     scarlett_runtime::pg::work_item_funding::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::run_start::lineage::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::pg::factory_attempt_archive::ensure_schema_in(&mut transaction).await?;
+    scarlett_runtime::api_vault::VaultStore::ensure_schema_in(&mut transaction).await?;
     sqlx::raw_sql(include_str!(
         "../../../../migrations/gitlab-notification-deliveries.sql"
     ))
@@ -202,6 +203,11 @@ async fn initialize(
     .await?;
     sqlx::raw_sql(include_str!(
         "../../../../migrations/0120-api-workflow-versions.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/0170-fb12-catalog.sql"
     ))
     .execute(&mut *transaction)
     .await?;
@@ -232,6 +238,9 @@ async fn initialize(
     .execute(&mut *transaction)
     .await?;
 
+    sqlx::raw_sql(include_str!("../../migrations/0230-thread-project.sql"))
+        .execute(&mut *transaction)
+        .await?;
     scarlett_runtime::pg::responses_lineage::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::pg::controller_turn_budget::ensure_schema_in(&mut transaction).await?;
     api_additive::install(&mut transaction).await?;

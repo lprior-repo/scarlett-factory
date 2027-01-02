@@ -38,7 +38,8 @@ icu_collator = "=2.4.0"
 icu_locale = "=2.4.0"
 ignore = "0.4"
 indexmap = "2"
-jiff = { version = "1.1.1", default-features = false, features = ["std", "serde"] }
+ipnet = "2"
+jiff = { version = "1.1.1", features = ["serde"] }
 multer = "3"
 regex = "1"
 rig-core = { version = "=0.47.1", default-features = false }
@@ -57,7 +58,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "raw_value", "float_roundtrip"] }
 sha2 = "0.10"
 subtle = "2.6"
-sqlx = { version = "0.8", default-features = false, features = ["chrono", "derive", "json", "postgres", "runtime-tokio"] }
+sqlx = { version = "0.8", default-features = false, features = ["chrono", "derive", "json", "postgres", "runtime-tokio", "uuid"] }
 quote = "1"
 syn = { version = "2", features = ["full", "visit-mut"] }
 tempfile = "3"
@@ -68,14 +69,13 @@ tokio-tungstenite = "0.29"
 tokio-stream = "0.1"
 tokio-util = { version = "0.7", features = ["io", "rt"] }
 toml = "1"
+toml_edit = "0.25"
 tower = { version = "0.5", default-features = false, features = ["util"] }
 tracing = { version = "0.1", features = ["attributes"] }
 tracing-subscriber = { workspace = true }
 ulid = "1"
 url = "2.5.9"
 uuid = { version = "1", features = ["v4"] }
-ulid = "1"
-jiff = { version = "1", default-features = false, features = ["std"] }
 
 [build-dependencies]
 scarlett-build-assets = { path = "../scarlett-build-assets" }

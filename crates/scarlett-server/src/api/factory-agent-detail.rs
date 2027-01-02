@@ -141,7 +141,7 @@ pub(in crate::units) async fn get_agent_plan(
         );
     };
     match agent_detail(&storage, &scope, &agent_id, &query).await {
-        Ok(Some(agent)) => agent_plan_file::read(&storage, &agent, path, request).await,
+        Ok(Some(agent)) => agent_plan_file::read(&storage, &scope, &agent, path, request).await,
         Ok(None) => not_found(format!("Agent with id {agent_id} not found"), &request),
         Err(_) => snapshot_unavailable(&request),
     }
