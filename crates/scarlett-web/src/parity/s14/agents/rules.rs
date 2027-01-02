@@ -100,7 +100,10 @@ impl Rule {
                 (true, Value::Array(items)) => Value::Array(items),
                 (true, value) if value == "" => json!([]),
                 (true, value) => json!([value]),
-                (false, Value::Array(items)) => items.into_iter().next().unwrap_or(json!("")),
+                (false, Value::Array(items)) => match items.into_iter().next() {
+                    Some(value) => value,
+                    None => json!(""),
+                },
                 (false, value) => value,
             })
         };
@@ -108,14 +111,21 @@ impl Rule {
     }
 
     pub(crate) fn items(&self) -> Option<RuleGroup> {
-        self.value
+        let value = self
+            .value
             .as_ref()
-            .filter(|_| is_quantifier(&self.operator))
-            .and_then(|value| RuleGroup::deserialize(value).ok())
+            .filter(|_| is_quantifier(&self.operator))?;
+        match RuleGroup::deserialize(value) {
+            Ok(group) => Some(group),
+            Err(_) => None,
+        }
     }
 
     pub(crate) fn set_items(&mut self, items: &RuleGroup) {
-        self.value = serde_json::to_value(items).ok();
+        self.value = match serde_json::to_value(items) {
+            Ok(value) => Some(value),
+            Err(_) => None,
+        };
     }
 }
 
@@ -124,16 +134,13 @@ pub(crate) fn parse_scalar(text: &str) -> Value {
         "true" => json!(true),
         "false" => json!(false),
         "null" => Value::Null,
-        _ if !text.is_empty() && text.trim() == text => text
-            .parse::<i64>()
-            .map(Value::from)
-            .or_else(|_| {
-                text.parse::<f64>()
-                    .ok()
-                    .filter(|number| number.is_finite())
-                    .map_or(Err(()), |number| Ok(json!(number)))
-            })
-            .unwrap_or_else(|()| json!(text)),
+        _ if !text.is_empty() && text.trim() == text => match text.parse::<i64>() {
+            Ok(number) => Value::from(number),
+            Err(_) => match text.parse::<f64>() {
+                Ok(number) if number.is_finite() => json!(number),
+                _ => json!(text),
+            },
+        },
         _ => json!(text),
     }
 }
@@ -207,7 +214,13 @@ impl RuleNode {
     fn depth(&self) -> usize {
         match self {
             Self::Rule(_) => 0,
-            Self::Group(group) => 1 + group.conditions.iter().map(Self::depth).max().unwrap_or(0),
+            Self::Group(group) => {
+                let deepest = match group.conditions.iter().map(Self::depth).max() {
+                    Some(depth) => depth,
+                    None => 0,
+                };
+                1 + deepest
+            }
         }
     }
 }
@@ -275,7 +288,9 @@ impl RuleGroup {
                 .conditions
                 .insert(index + 1, RuleNode::Rule(Rule::default())),
             Move::Duplicate => {
-                let copy = group.conditions[index].clone();
+                let Some(copy) = group.conditions.get(index).cloned() else {
+                    return false;
+                };
                 group.conditions.insert(index + 1, copy);
             }
             Move::Up if index > 0 => group.conditions.swap(index, index - 1),
@@ -283,12 +298,15 @@ impl RuleGroup {
                 group.conditions.swap(index, index + 1);
             }
             Move::IntoGroupAbove if index > 0 => {
-                let fits = parent.len() + 2 + group.conditions[index].depth() <= MAX_DEPTH;
-                if !fits || !matches!(group.conditions[index - 1], RuleNode::Group(_)) {
+                let Some(node) = group.conditions.get(index) else {
+                    return false;
+                };
+                let fits = parent.len() + 2 + node.depth() <= MAX_DEPTH;
+                if !fits || !matches!(group.conditions.get(index - 1), Some(RuleNode::Group(_))) {
                     return false;
                 }
                 let node = group.conditions.remove(index);
-                if let RuleNode::Group(above) = &mut group.conditions[index - 1] {
+                if let Some(RuleNode::Group(above)) = group.conditions.get_mut(index - 1) {
                     above.conditions.push(node);
                 }
             }

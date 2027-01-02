@@ -14,16 +14,20 @@ impl Entry {
     fn read(self, text: &str) -> Value {
         match self {
             Self::Text => parse_value(text),
-            Self::Number => parse_number(text).unwrap_or_else(|| Value::String(String::new())),
+            Self::Number => match parse_number(text) {
+                Some(value) => value,
+                None => Value::String(String::new()),
+            },
             Self::List => parse_list(text),
         }
     }
 
     fn show(self, value: Option<&Value>) -> String {
         match (self, value) {
-            (Self::Number, Some(value)) => parse_number(&show_value(Some(value)))
-                .map(|number| number.to_string())
-                .unwrap_or_default(),
+            (Self::Number, Some(value)) => match parse_number(&show_value(Some(value))) {
+                Some(number) => number.to_string(),
+                None => String::new(),
+            },
             (_, value) => show_value(value),
         }
     }
@@ -164,7 +168,10 @@ pub(super) fn ValueField(
         select {
             aria_label: "Value",
             onchange: move |event| {
-                let choice = event.value().parse::<usize>().ok().and_then(|index| picked.get(index));
+                let choice = match event.value().parse::<usize>() {
+                    Ok(index) => picked.get(index),
+                    Err(_) => None,
+                };
                 onchange.call(choice.map(|choice| choice.value.clone()));
             },
             option { value: "", disabled: true, selected: !shown.iter().any(|choice| choice.selected), "Select value" }
