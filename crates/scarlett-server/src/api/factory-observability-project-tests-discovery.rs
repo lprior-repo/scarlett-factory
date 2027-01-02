@@ -175,6 +175,39 @@ async fn metric_label_values_are_sorted_and_scoped() -> TestResult {
 }
 
 #[tokio::test]
+async fn discovery_excludes_null_empty_and_foreign_values_before_the_limit() -> TestResult {
+    let lab = Lab::start().await?;
+    sqlx::query(
+        "INSERT INTO scarlett_observability_events (kind, id, payload, timestamp, project_id)
+         SELECT 'log', 'empty-' || n,
+                jsonb_build_object('serviceName', CASE n WHEN 1 THEN NULL WHEN 2 THEN '' ELSE 'service-' || lpad(n::text, 4, '0') END),
+                now(), $1
+         FROM generate_series(1, 1002) n",
+    )
+    .bind(PROJECT_A)
+    .execute(lab.pool())
+    .await?;
+    sqlx::query(
+        "INSERT INTO scarlett_observability_events (kind, id, payload, timestamp, project_id)
+         VALUES ('log', 'foreign-empty', '{\"serviceName\":\"foreign\"}', now(), $1)",
+    )
+    .bind(PROJECT_B)
+    .execute(lab.pool())
+    .await?;
+    let body = lab
+        .get(PROJECT_A, "/api/observability/discovery/service-names")
+        .await?;
+    let names = body["serviceNames"]
+        .as_array()
+        .ok_or("missing serviceNames")?;
+    assert_eq!(names.len(), 1000);
+    assert_eq!(names.first(), Some(&json!("service-0003")));
+    assert_eq!(names.last(), Some(&json!("service-1002")));
+    assert!(!names.iter().any(|name| name == "foreign"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn entity_types_come_from_spans_metrics_and_logs() -> TestResult {
     discovers(&[("entity-types", json!({"entityTypes":["agent","tool"]}))]).await
 }

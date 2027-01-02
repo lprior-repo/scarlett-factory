@@ -476,7 +476,7 @@ fn dimension_sql(dimension: Dimension, scope: &ObservabilityScope, by_type: bool
         ("", "")
     };
     format!(
-        "SELECT v FROM (SELECT DISTINCT {span_value} AS v FROM scarlett_ai_spans{span_tags} WHERE {span_owner} AND COALESCE(\"endedAt\",\"startedAt\") >= (now() AT TIME ZONE 'UTC') - INTERVAL '{LOOKBACK_SECONDS} seconds' AND {span_value} <> ''{span_type} UNION SELECT DISTINCT {event_value} FROM scarlett_observability_events{event_tags} WHERE {event_owner} AND kind IN ({kinds}) AND timestamp >= now() - INTERVAL '{LOOKBACK_SECONDS} seconds' AND {event_value} <> ''{event_type}) found ORDER BY v COLLATE \"C\" LIMIT {DIMENSION_LIMIT}",
+        "SELECT v FROM (SELECT DISTINCT {span_value} AS v FROM scarlett_ai_spans{span_tags} WHERE {span_owner} AND COALESCE(\"endedAt\",\"startedAt\") >= (now() AT TIME ZONE 'UTC') - INTERVAL '{LOOKBACK_SECONDS} seconds' AND {span_value} IS NOT NULL AND {span_value} <> ''{span_type} UNION SELECT DISTINCT {event_value} FROM scarlett_observability_events{event_tags} WHERE {event_owner} AND kind IN ({kinds}) AND timestamp >= now() - INTERVAL '{LOOKBACK_SECONDS} seconds' AND {event_value} IS NOT NULL AND {event_value} <> ''{event_type}) found ORDER BY v COLLATE \"C\" LIMIT {DIMENSION_LIMIT}",
         span_owner = scope.span_predicate(""),
         event_owner = scope.event_predicate(""),
         kinds = dimension.event_kinds(),

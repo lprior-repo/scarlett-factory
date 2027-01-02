@@ -1,4 +1,9 @@
+#[cfg(test)]
+use axum::Router;
+
 use crate::units::parity::Operation;
+#[cfg(test)]
+use crate::units::parity::typed501_router_for;
 
 pub(crate) const OPERATIONS: &[Operation] = &[
     Operation {
@@ -364,6 +369,11 @@ pub(crate) const OPERATIONS: &[Operation] = &[
 ];
 
 #[cfg(test)]
+pub(crate) fn router() -> Router {
+    typed501_router_for(OPERATIONS)
+}
+
+#[cfg(test)]
 mod tests {
     use axum::{
         Router,
@@ -399,6 +409,31 @@ mod tests {
                 StatusCode::IM_A_TEAPOT,
                 "{}",
                 operation.operation
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn non_typed_ma10_operations_are_left_to_their_existing_handlers()
+    -> Result<(), Box<dyn std::error::Error>> {
+        assert_eq!(OPERATIONS.len(), 36);
+        let app = super::router();
+        for operation in OPERATIONS
+            .iter()
+            .filter(|operation| operation.state != State::Typed501)
+        {
+            let request = Request::builder()
+                .method(operation.method)
+                .uri(sample_path(operation.path))
+                .body(Body::empty())?;
+            let response = app.clone().oneshot(request).await?;
+            assert_eq!(
+                response.status(),
+                StatusCode::NOT_FOUND,
+                "{} {}",
+                operation.method,
+                operation.path
             );
         }
         Ok(())
