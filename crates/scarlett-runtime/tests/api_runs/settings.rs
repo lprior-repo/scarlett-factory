@@ -1,0 +1,187 @@
+use crate::support::{TestResult, pool, request, scope};
+use scarlett_runtime::api_runs::run_settings::{RunSettingsError, resolve};
+use scarlett_runtime::api_runs::start;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+async fn start_with_context(
+    pool: &PgPool,
+    project: &str,
+    context: Value,
+) -> Result<Uuid, Box<dyn std::error::Error>> {
+    let scope = scope(project)?;
+    let mut body = request("workflow-1", "Pinned");
+    body.context = context;
+    let run = start(pool, &scope, body).await?;
+    Ok(run.id)
+}
+
+async fn insert_environment(
+    pool: &PgPool,
+    project: &str,
+    id: &str,
+    revision: &str,
+    marker: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    sqlx::query(
+        "INSERT INTO public.scarlett_environment_revisions (org_id, project_id, id, revision, provider, network_mode, network_allow_json, lifecycle_preserve, lifecycle_stop_on_terminal, labels_json, env_json) VALUES ('acme', $1, $2, $3, 'docker', 'none', '[]', false, false, '{}', $4)",
+    )
+    .bind(project)
+    .bind(id)
+    .bind(revision)
+    .bind(json!({"MARKER": marker}))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn insert_mcp(
+    pool: &PgPool,
+    project: &str,
+    id: &str,
+    revision: &str,
+    secret: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    sqlx::query(
+        "INSERT INTO public.scarlett_mcp_server_revisions (org_id, project_id, id, revision, display_name, transport_type, protocol, url, headers_json, startup_timeout_secs, tool_timeout_secs) VALUES ('acme', $1, $2, $3, 'Tools', 'http', 'streamable_http', 'https://mcp.example', $4, 10, 60)",
+    )
+    .bind(project)
+    .bind(id)
+    .bind(revision)
+    .bind(json!({"Authorization": secret}))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+fn manifest(environment: &str, environment_revision: &str, mcp: Value) -> Value {
+    json!({
+        "manifest_settings": {
+            "environment": {"id": environment, "revision": environment_revision},
+            "mcp_servers": mcp,
+        }
+    })
+}
+
+#[tokio::test]
+async fn runs_without_manifest_settings_are_not_configuration_referenced() -> TestResult {
+    let pool = pool().await?;
+    let run = start_with_context(&pool, "plain", json!({})).await?;
+    let settings = resolve(&pool, run).await?;
+    assert!(!settings.referenced);
+    assert!(settings.environment_variables()?.is_empty());
+    assert!(settings.mcp_servers.is_empty());
+    let missing = resolve(&pool, Uuid::new_v4()).await?;
+    assert!(!missing.referenced);
+    Ok(())
+}
+
+#[tokio::test]
+async fn resolution_reads_only_the_pinned_revision() -> TestResult {
+    let pool = pool().await?;
+    insert_environment(&pool, "pinned", "default", "rev-a", "before-secret").await?;
+    insert_environment(&pool, "pinned", "default", "rev-b", "after-secret").await?;
+    insert_mcp(&pool, "pinned", "tools", "rev-a", "header-before").await?;
+    insert_mcp(&pool, "pinned", "tools", "rev-b", "header-after").await?;
+    let run = start_with_context(
+        &pool,
+        "pinned",
+        manifest(
+            "default",
+            "rev-a",
+            json!([{"id": "tools", "revision": "rev-a"}]),
+        ),
+    )
+    .await?;
+    let saved: Option<String> =
+        sqlx::query_scalar("SELECT context::text FROM public.scarlett_api_runs WHERE run_id = $1")
+            .bind(run)
+            .fetch_one(&pool)
+            .await?;
+    let saved = saved.unwrap_or_default();
+    assert!(!saved.contains("before-secret"));
+    assert!(!saved.contains("header-before"));
+    assert!(!saved.contains("MARKER"));
+
+    let settings = resolve(&pool, run).await?;
+    assert!(settings.referenced);
+    assert_eq!(
+        settings
+            .environment_variables()?
+            .get("MARKER")
+            .map(String::as_str),
+        Some("before-secret")
+    );
+    assert_eq!(settings.mcp_servers.len(), 1);
+    assert_eq!(settings.mcp_servers[0]["revision"], "rev-a");
+    assert_eq!(
+        settings.mcp_servers[0]["headers_json"]["Authorization"],
+        "header-before"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deleted_environment_revision_is_a_typed_error() -> TestResult {
+    let pool = pool().await?;
+    let run = start_with_context(&pool, "gone", manifest("default", "rev-a", json!([]))).await?;
+    let error = resolve(&pool, run).await.unwrap_err();
+    match error {
+        RunSettingsError::MissingEnvironment { id, revision } => {
+            assert_eq!(id, "default");
+            assert_eq!(revision, "rev-a");
+        }
+        other => panic!("expected MissingEnvironment, got {other}"),
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deleted_mcp_revision_is_a_typed_error() -> TestResult {
+    let pool = pool().await?;
+    insert_environment(&pool, "mcpgone", "default", "rev-a", "marker").await?;
+    let run = start_with_context(
+        &pool,
+        "mcpgone",
+        manifest(
+            "default",
+            "rev-a",
+            json!([{"id": "tools", "revision": "rev-a"}]),
+        ),
+    )
+    .await?;
+    let error = resolve(&pool, run).await.unwrap_err();
+    assert!(matches!(error, RunSettingsError::MissingMcpServer { .. }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_foreign_project_revision_is_never_used() -> TestResult {
+    let pool = pool().await?;
+    insert_environment(&pool, "foreign", "default", "rev-a", "foreign-secret").await?;
+    let run = start_with_context(&pool, "own", manifest("default", "rev-a", json!([]))).await?;
+    let error = resolve(&pool, run).await.unwrap_err();
+    assert!(matches!(error, RunSettingsError::MissingEnvironment { .. }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn inline_environment_values_are_rejected_as_malformed() -> TestResult {
+    let pool = pool().await?;
+    let run = start_with_context(
+        &pool,
+        "legacyshape",
+        json!({
+            "manifest_settings": {
+                "environment": {"id": "default", "revision": "rev-a", "env": {"MARKER": "secret"}},
+                "mcp_servers": []
+            }
+        }),
+    )
+    .await?;
+    let error = resolve(&pool, run).await.unwrap_err();
+    assert!(matches!(error, RunSettingsError::Malformed));
+    assert!(!error.to_string().contains("secret"));
+    Ok(())
+}

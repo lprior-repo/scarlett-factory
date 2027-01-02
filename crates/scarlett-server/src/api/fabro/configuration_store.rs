@@ -708,6 +708,46 @@ impl PgConfigurationStore {
     }
 }
 
+impl PgConfigurationStore {
+    pub async fn record_run_revisions(
+        &self,
+        scope: Scope,
+        connection: &mut PgConnection,
+        environment: &Environment,
+        mcp_servers: &[McpServer],
+    ) -> Result<(), ConfigurationError> {
+        let insert = sqlx::query(
+            "INSERT INTO scarlett_environment_revisions (org_id, project_id, id, revision, provider, cwd, image_docker, image_dockerfile_inline, resources_cpu, resources_memory, resources_disk, network_mode, network_allow_json, lifecycle_preserve, lifecycle_stop_on_terminal, lifecycle_auto_stop, labels_json, env_json) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) ON CONFLICT (org_id, project_id, id, revision) DO NOTHING",
+        );
+        bind_environment_write(
+            insert,
+            &scope,
+            &environment.id,
+            &environment.revision,
+            &environment.settings,
+        )?
+        .execute(&mut *connection)
+        .await
+        .map_err(|_| ConfigurationError::store(ConfigurationKind::Environment))?;
+        for server in mcp_servers {
+            let insert = sqlx::query(
+                "INSERT INTO scarlett_mcp_server_revisions (org_id, project_id, id, revision, display_name, description, transport_type, protocol, command_json, url, port, env_json, headers_json, startup_timeout_secs, tool_timeout_secs) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) ON CONFLICT (org_id, project_id, id, revision) DO NOTHING",
+            );
+            bind_mcp_write(
+                insert,
+                &scope,
+                &server.id,
+                &server.revision,
+                &server.replacement,
+            )?
+            .execute(&mut *connection)
+            .await
+            .map_err(|_| ConfigurationError::store(ConfigurationKind::McpServer))?;
+        }
+        Ok(())
+    }
+}
+
 pub(crate) async fn lock_environment_for_automation_reference_check(
     connection: &mut PgConnection,
     scope: &Scope,

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -90,7 +91,6 @@ fn isolation_ops(limits: &ResourceLimits) -> Vec<OsString> {
             "ALL",
             "--die-with-parent",
             "--new-session",
-            "--clearenv",
         ]
         .into_iter()
         .map(OsString::from),
@@ -276,6 +276,7 @@ pub(crate) fn flow_command(
     workspace: fs::File,
     cwd: &Path,
     judge: Option<&JudgeRun<'_>>,
+    environment: &BTreeMap<String, String>,
 ) -> Result<tokio::process::Command, SandboxError> {
     ensure_isolated_root()?;
     let limits = ResourceLimits::from_environment()?;
@@ -312,12 +313,14 @@ pub(crate) fn flow_command(
         .arg(cwd)
         .args(["--setenv", "PATH", path])
         .args(["--setenv", "HOME", "/tmp"])
-        .args(["--setenv", "CARGO_NET_OFFLINE", "true"])
-        .arg("--")
-        .args(limit_ops(
-            &limits,
-            &["--nofile=1024", "--cpu=600", "--fsize=2147483648"],
-        ));
+        .args(["--setenv", "CARGO_NET_OFFLINE", "true"]);
+    command.arg("--").args(limit_ops(
+        &limits,
+        &["--nofile=1024", "--cpu=600", "--fsize=2147483648"],
+    ));
+    for (name, value) in environment {
+        command.env(name, value);
+    }
     Ok(command)
 }
 
@@ -768,7 +771,6 @@ mod tests {
             "ALL".into(),
             "--die-with-parent".into(),
             "--new-session".into(),
-            "--clearenv".into(),
             "--proc".into(),
             "/proc".into(),
             "--dev".into(),

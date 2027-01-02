@@ -164,7 +164,9 @@ impl Invocation {
             "Build" => &["cargo", "build", "--workspace", "--release", "--frozen"],
             _ => return false,
         };
-        self.argv.get(..prefix.len()).is_some_and(|args| args == prefix)
+        self.argv
+            .get(..prefix.len())
+            .is_some_and(|args| args == prefix)
     }
 }
 

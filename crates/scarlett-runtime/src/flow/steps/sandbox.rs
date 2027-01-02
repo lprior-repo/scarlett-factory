@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::{Component, Path, PathBuf};
 use std::process::Output;
@@ -18,6 +19,8 @@ mod verdict;
 
 const ROOT: &str = "/workspace";
 const PROCESS_DEADLINE: Duration = Duration::from_secs(900);
+const MAX_ENVIRONMENT_VARIABLES: usize = 256;
+const MAX_ENVIRONMENT_BYTES: usize = 64 * 1024;
 const DIRECTORY: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
     .union(OFlags::CLOEXEC);
@@ -65,7 +68,18 @@ impl StepKind for Process {
     const REPEAT: Repeat = Repeat::Safe;
 
     async fn run(&self, input: StepInput, signals: Signals) -> Outcome {
-        outcome(process(&input.job, &signals).await)
+        outcome(process(&input.job, &signals, &BTreeMap::new()).await)
+    }
+}
+
+impl Process {
+    pub async fn run_with_environment(
+        &self,
+        input: StepInput,
+        signals: Signals,
+        environment: &BTreeMap<String, String>,
+    ) -> Outcome {
+        outcome(process(&input.job, &signals, environment).await)
     }
 }
 
@@ -146,10 +160,11 @@ fn command(
     workspace: &File,
     cwd: &Path,
     tools: Option<&bwrap::JudgeRun<'_>>,
+    environment: &BTreeMap<String, String>,
 ) -> StepResult<Command> {
     assert!(cwd.is_absolute());
     let pinned = workspace.try_clone().map_err(|_| "workspace")?;
-    let built = bwrap::flow_command(pinned, cwd, tools).map_err(|_| "sandbox")?;
+    let built = bwrap::flow_command(pinned, cwd, tools, environment).map_err(|_| "sandbox")?;
     assert!(!built.as_std().get_program().is_empty());
     Ok(built)
 }
@@ -163,6 +178,91 @@ fn text(value: &Value) -> StepResult<&str> {
     Ok(result)
 }
 
+fn process_environment(
+    config: &Value,
+    environment: &BTreeMap<String, String>,
+) -> StepResult<BTreeMap<String, String>> {
+    let mut variables = BTreeMap::new();
+    let mut bytes = 0_usize;
+    if let Some(env) = config.get("env") {
+        for (name, value) in env.as_object().ok_or("process_config")? {
+            insert_environment(&mut variables, &mut bytes, name, text(value)?)?;
+        }
+    }
+    for (name, value) in environment {
+        insert_environment(&mut variables, &mut bytes, name, value)?;
+    }
+    Ok(variables)
+}
+
+fn insert_environment(
+    variables: &mut BTreeMap<String, String>,
+    bytes: &mut usize,
+    name: &str,
+    value: &str,
+) -> StepResult<()> {
+    const OVERHEAD: usize = b"=\0".len();
+    if !valid_environment_name(name)
+        || name.len() > 255
+        || name.contains('\0')
+        || runner_environment_name(name)
+        || value.contains('\0')
+    {
+        return Err("process_config");
+    }
+    assert!(valid_environment_name(name));
+    assert!(!runner_environment_name(name));
+    assert!(!value.contains('\0'));
+    let length = name
+        .len()
+        .saturating_add(value.len())
+        .saturating_add(OVERHEAD);
+    let previous = variables
+        .get(name)
+        .map(|old| {
+            name.len()
+                .saturating_add(old.len())
+                .saturating_add(OVERHEAD)
+        })
+        .unwrap_or(0);
+    let next = (*bytes).saturating_sub(previous).saturating_add(length);
+    if (!variables.contains_key(name) && variables.len() >= MAX_ENVIRONMENT_VARIABLES)
+        || next > MAX_ENVIRONMENT_BYTES
+    {
+        return Err("process_config");
+    }
+    assert!(next <= MAX_ENVIRONMENT_BYTES);
+    variables.insert(name.to_owned(), value.to_owned());
+    *bytes = next;
+    Ok(())
+}
+
+fn valid_environment_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    matches!(bytes.next(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_'))
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+fn runner_environment_name(name: &str) -> bool {
+    matches!(
+        name,
+        "PATH"
+            | "HOME"
+            | "TMPDIR"
+            | "LD_PRELOAD"
+            | "LD_LIBRARY_PATH"
+            | "BASH_ENV"
+            | "ENV"
+            | "SHELLOPTS"
+            | "BASHOPTS"
+            | "IFS"
+    ) || name.starts_with("LD_")
+        || name.starts_with("CARGO")
+        || name.starts_with("RUSTC")
+        || name.starts_with("RUSTUP_")
+        || name == "RUSTDOC"
+}
+
 fn process_args(child: &mut Command, config: &Value) -> StepResult<()> {
     let program = text(config.get("command").ok_or("process_config")?)?;
     if program.trim().is_empty() || !results::safe(config) {
@@ -170,15 +270,6 @@ fn process_args(child: &mut Command, config: &Value) -> StepResult<()> {
     }
     assert!(!program.trim().is_empty());
     assert!(results::safe(config));
-    if let Some(env) = config.get("env") {
-        child.args(["/usr/bin/env", "--"]);
-        for (name, value) in env.as_object().ok_or("process_config")? {
-            if name.is_empty() || name.contains(['=', '\0']) {
-                return Err("process_config");
-            }
-            child.arg(format!("{name}={}", text(value)?));
-        }
-    }
     let args = config.get("args");
     if let Some(shell) = config.get("shell") {
         let shell = text(shell)?;
@@ -203,7 +294,11 @@ fn process_args(child: &mut Command, config: &Value) -> StepResult<()> {
     Ok(())
 }
 
-async fn process(job: &Job, signals: &Signals) -> StepResult<Output> {
+async fn process(
+    job: &Job,
+    signals: &Signals,
+    environment: &BTreeMap<String, String>,
+) -> StepResult<Output> {
     let workspace = lock_workspace(
         workspace_path(job)?,
         FlockOperation::NonBlockingLockShared,
@@ -214,7 +309,8 @@ async fn process(job: &Job, signals: &Signals) -> StepResult<Output> {
         Some(value) => sandbox_cwd(&workspace, text(value)?)?,
         None => PathBuf::from(ROOT),
     };
-    let mut child = command(&workspace, &cwd, None)?;
+    let variables = process_environment(&job.config, environment)?;
+    let mut child = command(&workspace, &cwd, None, &variables)?;
     process_args(&mut child, &job.config)?;
     execute(child, signals, MAX_PAYLOAD_BYTES, PROCESS_DEADLINE).await
 }
@@ -243,7 +339,7 @@ fn exact_commit(config: &Value) -> StepResult<&str> {
 
 async fn check_head(workspace: &File, expected: &str, signals: &Signals) -> StepResult<()> {
     assert!(scarlett_flow::check::is_commit_id(expected));
-    let mut git = command(workspace, Path::new(ROOT), None)?;
+    let mut git = command(workspace, Path::new(ROOT), None, &BTreeMap::new())?;
     git.args([
         "/usr/bin/git",
         "--no-replace-objects",
@@ -274,7 +370,7 @@ async fn judge(service: &Judge, job: &Job, signals: &Signals) -> StepResult<Outc
     let workspace = lock_workspace(path, FlockOperation::NonBlockingLockExclusive, signals).await?;
     let run = service.tools.prepare(path)?;
     check_head(&workspace, commit, signals).await?;
-    let mut child = command(&workspace, Path::new(ROOT), Some(&run))?;
+    let mut child = command(&workspace, Path::new(ROOT), Some(&run), &BTreeMap::new())?;
     child.args([
         "/titania-check",
         "judge",
@@ -424,12 +520,39 @@ mod tests {
             json!({"command":"echo", "args":"wrong"}),
             json!({"command":"echo", "args":[1]}),
             json!({"command":"echo", "args":["a\0b"]}),
+            json!({"command":"bad\0command"}),
+        ] {
+            let mut child = Command::new("/usr/bin/bwrap");
+            assert!(process_args(&mut child, &config).is_err());
+        }
+        for config in [
             json!({"command":"echo", "env":["A=B"]}),
             json!({"command":"echo", "env":{"A=B":"C"}}),
             json!({"command":"echo", "env":{"A":false}}),
+            json!({"command":"echo", "env":{"1BAD":"C"}}),
+            json!({"command":"echo", "env":{"LD_PRELOAD":"C"}}),
+            json!({"command":"echo", "env":{"PATH":"/host/bin"}}),
+            json!({"command":"echo", "env":{"BAD\0NAME":"C"}}),
+            json!({"command":"echo", "env":{"GOOD":"a\0b"}}),
         ] {
-            assert!(process_args(&mut Command::new("/usr/bin/bwrap"), &config).is_err());
+            assert!(process_environment(&config, &BTreeMap::new()).is_err());
         }
+        let mut variables = BTreeMap::new();
+        for index in 0..=MAX_ENVIRONMENT_VARIABLES {
+            variables.insert(format!("VAR_{index}"), "value".to_owned());
+        }
+        let config = json!({"command":"echo", "env":{}});
+        assert!(process_environment(&config, &variables).is_err());
+        let mut variables = BTreeMap::new();
+        variables.insert("HUGE".to_owned(), "x".repeat(MAX_ENVIRONMENT_BYTES));
+        assert!(process_environment(&config, &variables).is_err());
+        let mut variables = BTreeMap::new();
+        variables.insert("PATH".to_owned(), "/host/bin".to_owned());
+        assert!(process_environment(&config, &variables).is_err());
+        assert!(
+            process_environment(&config, &BTreeMap::from([("A".to_owned(), "b".to_owned())]))
+                .is_ok()
+        );
     }
 
     #[test]
@@ -456,7 +579,7 @@ mod tests {
             }),
         );
         let signals = Signals::default();
-        let output = process(&init, &signals).await?;
+        let output = process(&init, &signals, &BTreeMap::new()).await?;
         assert!(output.status.success());
         let head = std::str::from_utf8(&output.stdout)?.trim_end();
         let workspace = File::open(root.path())?;
@@ -501,11 +624,80 @@ mod tests {
             root.path(),
             json!({"command":"head -c 300000 /dev/zero >&2"}),
         );
-        let result =
-            tokio::time::timeout(Duration::from_secs(5), process(&flood, &Signals::default()))
-                .await?;
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            process(&flood, &Signals::default(), &BTreeMap::new()),
+        )
+        .await?;
         assert!(matches!(result, Err("output_limit")));
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn environment_values_stay_out_of_every_process_cmdline() -> Result<(), Box<dyn Error>> {
+        if bwrap::ensure_isolated_root().is_err() {
+            return Ok(());
+        }
+        let root = tempfile::tempdir()?;
+        let marker = "fb03-environment-marker-7f3c9a";
+        let step = job(
+            root.path(),
+            json!({
+                "command": "/usr/bin/sh",
+                "args": ["-c", "printf '%s' \"$FB03_PROBE\"; sleep 0.3"],
+                "env": {"FB03_PROBE": marker}
+            }),
+        );
+        let running =
+            tokio::spawn(
+                async move { process(&step, &Signals::default(), &BTreeMap::new()).await },
+            );
+        let mut observed_sandbox = false;
+        let mut leaked = false;
+        while !running.is_finished() {
+            for command in process_cmdlines() {
+                leaked |= contains(&command, marker.as_bytes());
+                observed_sandbox |= contains(&command, b"/usr/bin/bwrap");
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let output = running.await??;
+        assert!(observed_sandbox);
+        assert!(!leaked);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, marker.as_bytes());
+        Ok(())
+    }
+
+    fn process_cmdlines() -> Vec<Vec<u8>> {
+        let mut cmdlines = Vec::new();
+        let Ok(entries) = std::fs::read_dir("/proc") else {
+            return cmdlines;
+        };
+        for entry in entries.flatten() {
+            if !entry
+                .file_name()
+                .to_string_lossy()
+                .bytes()
+                .all(|byte| byte.is_ascii_digit())
+            {
+                continue;
+            }
+            if let Ok(command) = std::fs::read(entry.path().join("cmdline")) {
+                cmdlines.push(command);
+            }
+        }
+        cmdlines
+    }
+
+    fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+        haystack
+            .windows(needle.len())
+            .any(|window| window == needle)
     }
 
     #[tokio::test]
@@ -526,12 +718,17 @@ mod tests {
             }),
         );
         let signals = Signals::default();
-        assert!(process(&step, &signals).await?.status.success());
+        assert!(
+            process(&step, &signals, &BTreeMap::new())
+                .await?
+                .status
+                .success()
+        );
         let next = job(
             root.path(),
             json!({"command":"test -z \"$MY_VAR\" && cat sub/out"}),
         );
-        let output = process(&next, &signals).await?;
+        let output = process(&next, &signals, &BTreeMap::new()).await?;
         assert!(output.status.success());
         assert_eq!(output.stdout, b"a b:$(false)");
         Ok(())

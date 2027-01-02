@@ -39,6 +39,39 @@ impl Authority for FakeAuthority {
     }
 }
 
+struct ProjectAuthority {
+    project_id: Uuid,
+}
+
+impl Authority for ProjectAuthority {
+    fn authorize<'a>(
+        &'a self,
+        _headers: &'a HeaderMap,
+    ) -> Pin<Box<dyn Future<Output = Result<RequestAuthority, ApiError>> + Send + 'a>> {
+        Box::pin(async move {
+            Ok(RequestAuthority {
+                organization_id: "org-1".to_owned(),
+                project_id: self.project_id,
+                principal: test_principal(),
+                can_register_versions: true,
+                can_manage_runs: true,
+            })
+        })
+    }
+}
+
+fn isolated_app(pool: PgPool) -> (Router, ProjectScope) {
+    let project_id = Uuid::new_v4();
+    let scope = ProjectScope::new("org-1".to_owned(), project_id);
+    let state = AppState {
+        configuration: Arc::new(PgConfigurationStore::new(pool.clone(), false)),
+        runs: Arc::new(PgRunDefinitions::new(pool.clone())),
+        pool,
+        authority: Arc::new(ProjectAuthority { project_id }),
+    };
+    (router(state), scope)
+}
+
 struct FakeRuns {
     created: std::sync::Mutex<Vec<CreatedRun>>,
     intents: std::sync::Mutex<Vec<RunIntent>>,
@@ -115,6 +148,12 @@ async fn db_pool() -> PgPool {
     .execute(&pool)
     .await
     .unwrap();
+    sqlx::raw_sql(include_str!(
+        "../../../../../migrations/0472-run-configuration-revisions.sql"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
     pool
 }
 
@@ -180,10 +219,13 @@ fn run_intent(version: WorkflowVersionId, environment_id: Option<&str>) -> RunIn
 }
 
 async fn create_version(pool: &PgPool) -> versions::StoredVersion {
-    let scope = test_authority().scope();
+    create_version_in(pool, &test_authority().scope()).await
+}
+
+async fn create_version_in(pool: &PgPool, scope: &ProjectScope) -> versions::StoredVersion {
     versions::create(
         pool,
-        &scope,
+        scope,
         &WorkflowVersion {
             entrypoint: "workflow.yaml".to_owned(),
             files: BTreeMap::from([("workflow.yaml".to_owned(), valid_yaml().to_owned())]),
@@ -234,6 +276,85 @@ fn manifest(source: &str) -> serde_json::Value {
         "title": null,
         "goal": null
     })
+}
+
+#[tokio::test]
+async fn manifest_accepts_pinned_git_args_configs_and_files() {
+    let mut request = manifest(valid_yaml());
+    request["git"] = json!({
+        "origin_url": "https://example.invalid/repository.git",
+        "branch": "feature/manifest",
+        "sha": null,
+        "dirty": "unknown"
+    });
+    request["args"] = json!({
+        "model": "model",
+        "provider": "provider",
+        "environment": "default",
+        "verbose": true,
+        "dry_run": false,
+        "auto_approve": true,
+        "preserve_sandbox": false,
+        "label": ["one", "two"],
+        "input": ["KEY=VALUE"]
+    });
+    request["configs"] = json!([
+        {"type": "project", "path": ".fabro/config.yaml", "source": "enabled: true"},
+        {"type": "user", "path": null, "source": null}
+    ]);
+    request["workflows"]["workflow.yaml"]["config"] = json!({
+        "path": "workflow.config.yaml",
+        "source": "enabled: true"
+    });
+    request["workflows"]["workflow.yaml"]["files"] = json!({
+        "Dockerfile": {
+            "content": "FROM scratch",
+            "ref": {"type": "dockerfile", "original": "Dockerfile", "from": null}
+        },
+        "imported.yaml": {
+            "content": "imported: true",
+            "ref": {"type": "import", "original": "imported.yaml"}
+        }
+    });
+    let (status, _, bytes) =
+        send(app(lazy_pool()), "POST", "/api/v1/validate", Some(request)).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["ok"], true);
+}
+
+#[tokio::test]
+async fn manifest_rejects_fields_outside_pinned_shapes() {
+    for (path, value) in [
+        (
+            "git",
+            json!({"origin_url": "url", "branch": "main", "dirty": "sometimes"}),
+        ),
+        ("args", json!({"unknown": true})),
+        ("configs", json!([{"type": "global"}])),
+    ] {
+        let mut request = manifest(valid_yaml());
+        request[path] = value;
+        let (status, _, _) =
+            send(app(lazy_pool()), "POST", "/api/v1/validate", Some(request)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "field {path}");
+    }
+    for files in [
+        json!({"Dockerfile": {"content": "FROM scratch"}}),
+        json!({"Dockerfile": {"ref": {"type": "file_inline", "original": "Dockerfile"}}}),
+        json!({"Dockerfile": {"content": "FROM scratch", "ref": {"type": "url", "original": "Dockerfile"}}}),
+    ] {
+        let mut request = manifest(valid_yaml());
+        request["workflows"]["workflow.yaml"]["files"] = files;
+        let (status, _, _) =
+            send(app(lazy_pool()), "POST", "/api/v1/validate", Some(request)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
 }
 
 #[tokio::test]
@@ -371,6 +492,54 @@ async fn graph_source_rejects_malformed_run_id() {
 }
 
 #[tokio::test]
+async fn db_run_graph_source_returns_compiled_dot() {
+    let pool = db_pool().await;
+    let scope = test_authority().scope();
+    seed_environment(&pool, &scope, "default", "marker").await;
+    let stored = create_version(&pool).await;
+    let state = AppState {
+        configuration: Arc::new(PgConfigurationStore::new(pool.clone(), false)),
+        pool: pool.clone(),
+        runs: Arc::new(PgRunDefinitions::new(pool.clone())),
+        authority: Arc::new(FakeAuthority),
+    };
+    let (status, _, bytes) = send(
+        router(state),
+        "POST",
+        "/api/v1/runs",
+        Some(serde_json::to_value(run_intent(stored.id, None)).unwrap()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let created: Value = serde_json::from_slice(&bytes).unwrap();
+    let (status, headers, bytes) = send(
+        router(AppState {
+            configuration: Arc::new(PgConfigurationStore::new(pool.clone(), false)),
+            pool,
+            runs: Arc::new(FakeRuns::new()),
+            authority: Arc::new(FakeAuthority),
+        }),
+        "GET",
+        &format!(
+            "/api/v1/runs/{}/graph/source",
+            created["id"].as_str().unwrap()
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers.get(header::CONTENT_TYPE).unwrap(),
+        "text/vnd.graphviz; charset=utf-8"
+    );
+    let dot = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(dot.starts_with("digraph \"example\" {"));
+    assert!(dot.contains("rankdir=LR;"));
+    assert!(dot.contains("\"start\" [label=\"start\"];"));
+    assert!(!dot.contains("version: scarlett/v1"));
+}
+
+#[tokio::test]
 async fn run_response_serializes_fabro_shape() {
     let definition = PreparedDefinition {
         run_id: Ulid(ulid::Ulid::new()),
@@ -405,20 +574,59 @@ async fn run_response_serializes_fabro_shape() {
     assert_eq!(body["size"], "S");
 }
 
+async fn saved_run_text(pool: &PgPool, scope: &ProjectScope, run_id: Ulid) -> String {
+    let uuid = scarlett_runtime::api_runs::ulid_to_uuid(run_id.0);
+    let mut stored = String::new();
+    let context: Option<String> = sqlx::query_scalar(
+        "SELECT context::text FROM public.scarlett_api_runs WHERE org = $1 AND project_id = $2 AND run_id = $3",
+    )
+    .bind(scope.org())
+    .bind(scope.project().to_string())
+    .bind(uuid)
+    .fetch_optional(pool)
+    .await
+    .unwrap();
+    stored.push_str(&context.unwrap_or_default());
+    let pending: Option<String> = sqlx::query_scalar(
+        "SELECT row_to_json(d)::text FROM public.scarlett_api_run_definitions d WHERE d.org = $1 AND d.project_id = $2 AND d.run_id = $3",
+    )
+    .bind(scope.org())
+    .bind(scope.project().to_string())
+    .bind(uuid)
+    .fetch_optional(pool)
+    .await
+    .unwrap();
+    stored.push_str(&pending.unwrap_or_default());
+    let inbox: Vec<Vec<u8>> = sqlx::query_scalar("SELECT body FROM flow.inbox WHERE run_id = $1")
+        .bind(uuid)
+        .fetch_all(pool)
+        .await
+        .unwrap();
+    for body in inbox {
+        stored.push_str(&String::from_utf8_lossy(&body));
+    }
+    let records: Vec<Vec<u8>> =
+        sqlx::query_scalar("SELECT body FROM flow.record WHERE run_id = $1")
+            .bind(uuid)
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    for body in records {
+        stored.push_str(&String::from_utf8_lossy(&body));
+    }
+    stored
+}
+
 #[tokio::test]
-async fn db_create_run_persists_resolved_snapshot_before_environment_changes() {
+async fn db_create_run_persists_references_without_secret_values() {
     let pool = db_pool().await;
-    let scope = test_authority().scope();
-    seed_environment(&pool, &scope, "default", "before").await;
-    let stored = create_version(&pool).await;
-    let state = AppState {
-        configuration: Arc::new(PgConfigurationStore::new(pool.clone(), false)),
-        pool: pool.clone(),
-        runs: Arc::new(PgRunDefinitions::new(pool.clone())),
-        authority: Arc::new(FakeAuthority),
-    };
+    let (app, scope) = isolated_app(pool.clone());
+    let before = "before-secret-marker";
+    let after = "after-secret-marker";
+    seed_environment(&pool, &scope, "default", before).await;
+    let stored = create_version_in(&pool, &scope).await;
     let body = serde_json::to_value(run_intent(stored.id, None)).unwrap();
-    let (status, _, bytes) = send(router(state), "POST", "/api/v1/runs", Some(body)).await;
+    let (status, _, bytes) = send(app, "POST", "/api/v1/runs", Some(body)).await;
     assert_eq!(status, StatusCode::CREATED);
     let body: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(body["title"], "Deploy service");
@@ -428,16 +636,44 @@ async fn db_create_run_persists_resolved_snapshot_before_environment_changes() {
     let run_id = Ulid::from_string(body["id"].as_str().unwrap()).unwrap();
     let native_scope =
         scarlett_runtime::api_runs::Scope::new(scope.org(), scope.project().to_owned()).unwrap();
-    let native = scarlett_runtime::api_runs::get(
-        &pool,
-        &native_scope,
-        scarlett_runtime::api_runs::ulid_to_uuid(run_id.0),
-    )
-    .await
-    .unwrap();
-    let snapshot = &native.context.unwrap()["manifest_settings"];
+    let uuid = scarlett_runtime::api_runs::ulid_to_uuid(run_id.0);
+    let native = scarlett_runtime::api_runs::get(&pool, &native_scope, uuid)
+        .await
+        .unwrap();
+    let snapshot = native.context.clone().unwrap()["manifest_settings"].clone();
     assert_eq!(snapshot["environment"]["id"], "default");
-    assert_eq!(snapshot["environment"]["env"]["MARKER"], "before");
+    let revision = snapshot["environment"]["revision"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(!revision.is_empty());
+    assert_eq!(
+        snapshot["environment"].as_object().unwrap().len(),
+        2,
+        "environment reference must hold only id and revision"
+    );
+    assert!(snapshot["mcp_servers"].as_array().unwrap().is_empty());
+    let saved = saved_run_text(&pool, &scope, run_id).await;
+    assert!(
+        !saved.contains(before),
+        "saved run rows must not contain environment values"
+    );
+    assert!(
+        !saved.contains("MARKER"),
+        "saved run rows must not contain environment variable names"
+    );
+    let settings = scarlett_runtime::api_runs::run_settings::resolve(&pool, uuid)
+        .await
+        .unwrap();
+    assert!(settings.referenced);
+    assert_eq!(
+        settings
+            .environment_variables()
+            .unwrap()
+            .get("MARKER")
+            .map(String::as_str),
+        Some(before)
+    );
 
     let environment = PgConfigurationStore::new(pool.clone(), false)
         .get(
@@ -450,26 +686,229 @@ async fn db_create_run_persists_resolved_snapshot_before_environment_changes() {
         )
         .await
         .unwrap();
-    PgConfigurationStore::new(pool.clone(), false)
+    let replaced = PgConfigurationStore::new(pool.clone(), false)
         .replace(
             configuration_scope(&scope),
-            environment.id,
-            environment.revision,
-            environment_settings("after"),
+            environment.id.clone(),
+            environment.revision.clone(),
+            environment_settings(after),
         )
         .await
         .unwrap();
-    let native = scarlett_runtime::api_runs::get(
-        &pool,
-        &native_scope,
-        scarlett_runtime::api_runs::ulid_to_uuid(run_id.0),
+    assert_ne!(replaced.revision.as_str(), revision.as_str());
+    let settings = scarlett_runtime::api_runs::run_settings::resolve(&pool, uuid)
+        .await
+        .unwrap();
+    assert_eq!(
+        settings
+            .environment_variables()
+            .unwrap()
+            .get("MARKER")
+            .map(String::as_str),
+        Some(before),
+        "a run keeps the revision it started with"
+    );
+    let saved = saved_run_text(&pool, &scope, run_id).await;
+    assert!(!saved.contains(after));
+    assert!(!saved.contains(before));
+
+    PgConfigurationStore::new(pool.clone(), false)
+        .delete(
+            configuration_scope(&scope),
+            environment.id,
+            replaced.revision,
+        )
+        .await
+        .unwrap();
+    sqlx::query(
+        "DELETE FROM public.scarlett_environment_revisions WHERE org_id = $1 AND project_id = $2 AND id = 'default'",
     )
+    .bind(scope.org())
+    .bind(scope.project().to_string())
+    .execute(&pool)
     .await
     .unwrap();
+    let error = scarlett_runtime::api_runs::run_settings::resolve(&pool, uuid)
+        .await
+        .unwrap_err();
+    match error {
+        scarlett_runtime::api_runs::run_settings::RunSettingsError::MissingEnvironment {
+            id,
+            revision: missing,
+        } => {
+            assert_eq!(id, "default");
+            assert_eq!(missing, revision);
+        }
+        other => panic!("expected a missing environment revision, got {other}"),
+    }
+}
+
+#[tokio::test]
+async fn db_run_resolution_never_uses_a_foreign_project_revision() {
+    let pool = db_pool().await;
+    let (app, scope) = isolated_app(pool.clone());
+    seed_environment(&pool, &scope, "default", "own-secret").await;
+    let foreign = ProjectScope::new(scope.org().to_owned(), Uuid::new_v4());
+    seed_environment(&pool, &foreign, "default", "foreign-secret").await;
+    let stored = create_version_in(&pool, &scope).await;
+    let body = serde_json::to_value(run_intent(stored.id, None)).unwrap();
+    let (status, _, bytes) = send(app, "POST", "/api/v1/runs", Some(body)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    let run_id = Ulid::from_string(body["id"].as_str().unwrap()).unwrap();
+    let uuid = scarlett_runtime::api_runs::ulid_to_uuid(run_id.0);
+    sqlx::query(
+        "DELETE FROM public.scarlett_environment_revisions WHERE org_id = $1 AND project_id = $2",
+    )
+    .bind(scope.org())
+    .bind(scope.project().to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let error = scarlett_runtime::api_runs::run_settings::resolve(&pool, uuid)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        scarlett_runtime::api_runs::run_settings::RunSettingsError::MissingEnvironment { .. }
+    ));
+    let saved = saved_run_text(&pool, &scope, run_id).await;
+    assert!(!saved.contains("foreign-secret"));
+    assert!(!saved.contains("own-secret"));
+}
+
+#[tokio::test]
+async fn db_run_pins_mcp_server_revision_without_saving_headers() {
+    let pool = db_pool().await;
+    let (app, scope) = isolated_app(pool.clone());
+    seed_environment(&pool, &scope, "default", "environment-secret").await;
+    let secret = "**redacted**";
+    let store = PgConfigurationStore::new(pool.clone(), false);
+    let server = store
+        .create(
+            configuration_scope(&scope),
+            super::configuration::ConfigurationId::new(
+                super::configuration::ConfigurationKind::McpServer,
+                "tools",
+            )
+            .unwrap(),
+            super::configuration::McpServerReplace {
+                display_name: "Tools".to_owned(),
+                description: None,
+                transport: super::configuration::McpTransport::Http {
+                    protocol: super::configuration::McpHttpProtocol::StreamableHttp,
+                    url: "https://mcp.example".to_owned(),
+                    headers: std::collections::HashMap::from([(
+                        "Authorization".to_owned(),
+                        secret.to_owned(),
+                    )]),
+                },
+                startup_timeout_secs: 10,
+                tool_timeout_secs: 60,
+            },
+        )
+        .await
+        .unwrap();
+    let stored = create_version_in(&pool, &scope).await;
+    let body = serde_json::to_value(run_intent(stored.id, None)).unwrap();
+    let (status, _, bytes) = send(app, "POST", "/api/v1/runs", Some(body)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    let run_id = Ulid::from_string(body["id"].as_str().unwrap()).unwrap();
+    let uuid = scarlett_runtime::api_runs::ulid_to_uuid(run_id.0);
+    let saved = saved_run_text(&pool, &scope, run_id).await;
+    assert!(!saved.contains(secret));
+    assert!(!saved.contains("environment-secret"));
+    assert!(!saved.contains("Authorization"));
+
+    let native_scope =
+        scarlett_runtime::api_runs::Scope::new(scope.org(), scope.project().to_owned()).unwrap();
+    let native = scarlett_runtime::api_runs::get(&pool, &native_scope, uuid)
+        .await
+        .unwrap();
+    let snapshot = native.context.unwrap()["manifest_settings"].clone();
+    assert_eq!(snapshot["mcp_servers"].as_array().unwrap().len(), 1);
+    assert_eq!(snapshot["mcp_servers"][0]["id"], "tools");
     assert_eq!(
-        native.context.unwrap()["manifest_settings"]["environment"]["env"]["MARKER"],
-        "before"
+        snapshot["mcp_servers"][0].as_object().unwrap().len(),
+        2,
+        "mcp reference must hold only id and revision"
     );
+    let revision = snapshot["mcp_servers"][0]["revision"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let settings = scarlett_runtime::api_runs::run_settings::resolve(&pool, uuid)
+        .await
+        .unwrap();
+    assert_eq!(settings.mcp_servers.len(), 1);
+    assert_eq!(settings.mcp_servers[0]["id"], "tools");
+    assert_eq!(settings.mcp_servers[0]["revision"], revision.as_str());
+
+    let replaced = store
+        .replace(
+            configuration_scope(&scope),
+            server.id.clone(),
+            server.revision.clone(),
+            super::configuration::McpServerReplace {
+                display_name: "Tools".to_owned(),
+                description: None,
+                transport: super::configuration::McpTransport::Http {
+                    protocol: super::configuration::McpHttpProtocol::StreamableHttp,
+                    url: "https://mcp.example".to_owned(),
+                    headers: std::collections::HashMap::from([(
+                        "Authorization".to_owned(),
+                        "rotated-secret".to_owned(),
+                    )]),
+                },
+                startup_timeout_secs: 10,
+                tool_timeout_secs: 60,
+            },
+        )
+        .await
+        .unwrap();
+    let settings = scarlett_runtime::api_runs::run_settings::resolve(&pool, uuid)
+        .await
+        .unwrap();
+    assert_eq!(
+        settings.mcp_servers[0]["headers_json"]["Authorization"], secret,
+        "a run keeps the MCP revision it started with"
+    );
+    assert_ne!(replaced.revision.as_str(), revision.as_str());
+
+    sqlx::query(
+        "DELETE FROM public.scarlett_mcp_server_revisions WHERE org_id = $1 AND project_id = $2 AND id = 'tools'",
+    )
+    .bind(scope.org())
+    .bind(scope.project().to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let error = scarlett_runtime::api_runs::run_settings::resolve(&pool, uuid)
+        .await
+        .unwrap_err();
+    match error {
+        scarlett_runtime::api_runs::run_settings::RunSettingsError::MissingMcpServer {
+            id,
+            revision: missing,
+        } => {
+            assert_eq!(id, "tools");
+            assert_eq!(missing, revision);
+        }
+        other => panic!("expected a missing MCP revision, got {other}"),
+    }
+}
+
+#[tokio::test]
+async fn unavailable_run_integration_uses_service_unavailable() {
+    let response = definition_error(DefinitionError::IntegrationUnavailable(
+        "workflow graph".to_owned(),
+    ))
+    .into_response();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["errors"][0]["code"], "integration_unavailable");
 }
 
 #[tokio::test]
@@ -491,23 +930,20 @@ async fn db_missing_and_foreign_environments_are_indistinguishable() {
             Some(serde_json::to_value(run_intent(stored.id, Some(id))).unwrap()),
         )
         .await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(status, StatusCode::NOT_FOUND);
         assert!(runs.created.lock().unwrap().is_empty());
         let pending: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM scarlett_api_run_definitions WHERE org = $1 AND project_id = $2",
         )
         .bind(scope.org())
-        .bind(scope.project())
+        .bind(scope.project().to_string())
         .fetch_one(&pool)
         .await
         .unwrap();
         assert_eq!(pending, 0);
         let body: Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(body["errors"][0]["code"], "run_compile_invalid");
-        assert_eq!(
-            body["errors"][0]["detail"],
-            "run intent could not be compiled: failed to resolve manifest settings"
-        );
+        assert_eq!(body["errors"][0]["code"], "environment_not_found");
+        assert_eq!(body["errors"][0]["detail"], "Environment not found.");
         responses.push((
             body["errors"][0]["code"].clone(),
             body["errors"][0]["detail"].clone(),

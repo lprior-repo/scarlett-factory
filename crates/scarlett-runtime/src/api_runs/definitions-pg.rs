@@ -108,7 +108,7 @@ fn run_error(error: ApiRunError, definition: &PreparedDefinition) -> DefinitionE
         }
         ApiRunError::Database(reason) => DefinitionError::Database(sqlx::Error::Protocol(reason)),
         ApiRunError::Unavailable(reason) => {
-            DefinitionError::RunPort(format!("run start unavailable: {reason}"))
+            DefinitionError::IntegrationUnavailable(reason.to_owned())
         }
         other => DefinitionError::RunPort(format!("run start failed: {other}")),
     }
