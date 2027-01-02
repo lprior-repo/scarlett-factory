@@ -15,7 +15,11 @@ pub fn seed_session_org(
     session: &mut dyn SessionState,
     org_id: Option<&str>,
 ) -> Option<FactoryError> {
-    let resolved = org_id.unwrap_or("").trim_matches(js_is_space);
+    let org_id = match org_id {
+        Some(org_id) => org_id,
+        None => "",
+    };
+    let resolved = org_id.trim_matches(js_is_space);
     let values = session.values();
     let mut updates = Vec::new();
     if resolved.is_empty() {
