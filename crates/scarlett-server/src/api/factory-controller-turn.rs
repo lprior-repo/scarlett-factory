@@ -3601,6 +3601,8 @@ pub(in crate::units) enum TurnStartError {
     #[error("controller model storage failed: {0}")]
     Storage(#[from] sqlx::Error),
     #[error(transparent)]
+    Grant(#[from] tool_grants::GrantError),
+    #[error(transparent)]
     Provider(#[from] FactoryError),
     #[error("controller session not found")]
     MissingSession,
@@ -3641,6 +3643,7 @@ impl TurnStartError {
     pub(in crate::units) fn log_text(&self) -> String {
         match self {
             Self::Storage(error) => FactoryError::database(error).0,
+            Self::Grant(tool_grants::GrantError::Storage(error)) => FactoryError::database(error).0,
             error => error.to_string(),
         }
     }
@@ -3649,6 +3652,7 @@ impl TurnStartError {
         matches!(
             self,
             TurnStartError::Storage(_)
+                | TurnStartError::Grant(tool_grants::GrantError::Storage(_))
                 | TurnStartError::ModelUnavailable
                 | TurnStartError::CustomProviderUnavailable
                 | TurnStartError::ChatRouteUnavailable(_)
@@ -4187,7 +4191,7 @@ struct ReportOutcome {
 #[path = "factory-controller-interactive.rs"]
 mod interactive;
 #[path = "factory-controller-tool-grants.rs"]
-pub(super) mod tool_grants;
+pub(in crate::units) mod tool_grants;
 #[cfg(test)]
 #[path = "factory-controller-tool-grants-tests.rs"]
 mod tool_grants_tests;

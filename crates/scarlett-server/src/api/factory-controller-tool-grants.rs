@@ -1,5 +1,22 @@
 use scarlett_runtime::turn::approval_park::ApprovalHub;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
+
+#[derive(Debug, thiserror::Error)]
+pub(in crate::units) enum GrantError {
+    #[error(transparent)]
+    Storage(#[from] sqlx::Error),
+    #[error("controller tool grant resource scope conflict")]
+    ScopeConflict,
+}
+
+impl From<GrantError> for sqlx::Error {
+    fn from(error: GrantError) -> Self {
+        match error {
+            GrantError::Storage(error) => error,
+            GrantError::ScopeConflict => sqlx::Error::Protocol(error.to_string()),
+        }
+    }
+}
 
 const SCHEMA: &str = include_str!("../../../../migrations/0290-tool-grants.sql");
 
@@ -21,6 +38,14 @@ pub(in crate::units::factory_scarlett_api_agent_controller) async fn list(
     resource: &str,
     thread: &str,
 ) -> Result<Vec<Grant>, sqlx::Error> {
+    list_on(pool, resource, thread).await
+}
+
+async fn list_on<'a>(
+    executor: impl sqlx::PgExecutor<'a>,
+    resource: &str,
+    thread: &str,
+) -> Result<Vec<Grant>, sqlx::Error> {
     sqlx::query_as::<_, (String, String)>(
         r#"SELECT grants.category, grants.tool_name
         FROM controller_thread_category_grants grants
@@ -30,7 +55,7 @@ pub(in crate::units::factory_scarlett_api_agent_controller) async fn list(
     )
     .bind(thread)
     .bind(resource)
-    .fetch_all(pool)
+    .fetch_all(executor)
     .await
     .map(|rows| {
         rows.into_iter()
@@ -48,8 +73,10 @@ pub(in crate::units::factory_scarlett_api_agent_controller) async fn save(
     thread: &str,
     category: &str,
     tool: &str,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
+) -> Result<(), GrantError> {
+    let mut transaction = pool.begin().await?;
+    lock(&mut *transaction, thread).await?;
+    let affected = sqlx::query(
         r#"INSERT INTO controller_thread_category_grants (thread_id, resource_id, category, tool_name)
         SELECT threads.id, threads."resourceId", $3, $4 FROM scarlett_threads threads
         WHERE threads.id = $1 AND threads."resourceId" = $2
@@ -62,13 +89,42 @@ pub(in crate::units::factory_scarlett_api_agent_controller) async fn save(
     .bind(resource)
     .bind(category)
     .bind(tool)
-    .execute(pool)
-    .await?;
+    .execute(&mut *transaction)
+    .await?
+    .rows_affected();
+    if affected != 1 {
+        return Err(GrantError::ScopeConflict);
+    }
+    transaction.commit().await?;
     Ok(())
 }
 
-pub(in crate::units::factory_scarlett_api_agent_controller) async fn revoke(
-    pool: &PgPool,
+async fn lock<'a>(executor: impl sqlx::PgExecutor<'a>, thread: &str) -> Result<(), sqlx::Error> {
+    sqlx::query_scalar::<_, String>("SELECT id FROM scarlett_threads WHERE id = $1 FOR UPDATE")
+        .bind(thread)
+        .fetch_one(executor)
+        .await?;
+    Ok(())
+}
+
+pub(in crate::units) async fn delete_for_transfer(
+    transaction: &mut PgConnection,
+    resource: &str,
+    thread: &str,
+) -> Result<u64, sqlx::Error> {
+    lock(&mut *transaction, thread).await?;
+    Ok(sqlx::query(
+        "DELETE FROM controller_thread_category_grants WHERE resource_id = $1 AND thread_id = $2",
+    )
+    .bind(resource)
+    .bind(thread)
+    .execute(&mut *transaction)
+    .await?
+    .rows_affected())
+}
+
+async fn revoke_on<'a>(
+    executor: impl sqlx::PgExecutor<'a>,
     resource: &str,
     thread: &str,
     category: &str,
@@ -84,8 +140,33 @@ pub(in crate::units::factory_scarlett_api_agent_controller) async fn revoke(
     .bind(thread)
     .bind(resource)
     .bind(category)
-    .fetch_optional(pool)
+    .fetch_optional(executor)
     .await
+}
+
+pub(in crate::units::factory_scarlett_api_agent_controller) async fn revoke_live(
+    pool: &PgPool,
+    hub: Option<&ApprovalHub>,
+    resource: &str,
+    thread: &str,
+    category: &str,
+) -> Result<bool, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    #[cfg(test)]
+    if let Ok(hook) = RESTORE_HOOK.try_with(std::sync::Arc::clone) {
+        hook.revoke_started.notify_one();
+    }
+    lock(&mut *transaction, thread).await?;
+    let saved = revoke_on(&mut *transaction, resource, thread, category)
+        .await?
+        .is_some();
+    let live = match hub {
+        Some(hub) => remove_live(hub, thread, category)
+            .map_err(|error| sqlx::Error::Protocol(error.to_string()))?,
+        None => false,
+    };
+    transaction.commit().await?;
+    Ok(saved || live)
 }
 
 pub(in crate::units::factory_scarlett_api_agent_controller) async fn restore(
@@ -94,13 +175,34 @@ pub(in crate::units::factory_scarlett_api_agent_controller) async fn restore(
     resource: &str,
     thread: &str,
 ) -> Result<(), sqlx::Error> {
-    let grants = list(pool, resource, thread).await?;
+    let mut transaction = pool.begin().await?;
+    lock(&mut *transaction, thread).await?;
+    let grants = list_on(&mut *transaction, resource, thread).await?;
+    #[cfg(test)]
+    if let Ok(hook) = RESTORE_HOOK.try_with(std::sync::Arc::clone) {
+        hook.snapshot.notify_one();
+        hook.resume.notified().await;
+    }
     hub.with_state(|state| {
         for grant in grants {
             state.grant_category(&grant.tool_name, thread);
         }
     })
-    .map_err(|error| sqlx::Error::Protocol(error.to_string()))
+    .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+    transaction.commit().await?;
+    Ok(())
+}
+
+#[cfg(test)]
+pub(super) struct RestoreHook {
+    pub(super) snapshot: tokio::sync::Notify,
+    pub(super) resume: tokio::sync::Notify,
+    pub(super) revoke_started: tokio::sync::Notify,
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    pub(super) static RESTORE_HOOK: std::sync::Arc<RestoreHook>;
 }
 
 pub(in crate::units::factory_scarlett_api_agent_controller) fn remove_live(
@@ -129,7 +231,7 @@ pub(in crate::units::factory_scarlett_api_agent_controller) async fn persist_app
     thread: &str,
     tool: &str,
     always: bool,
-) -> Result<bool, sqlx::Error> {
+) -> Result<bool, GrantError> {
     let Some(category) = super::tool_permissions::category(tool) else {
         return Ok(false);
     };
