@@ -723,13 +723,38 @@ async fn mounted_memory_concurrent_duplicate_clone_yields_one_conflict() -> Test
     )
     .await?;
 
-    let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(3));
-    let mut tasks = Vec::new();
-    for _ in 0..2 {
-        let router = router.clone();
-        let barrier = barrier.clone();
-        tasks.push(tokio::spawn(async move {
-            barrier.wait().await;
+    const GATE_CLASS: i32 = 1_297_304_632;
+    const GATE_OBJECT: i32 = 1_111_065_346;
+    sqlx::query(
+        r#"CREATE OR REPLACE FUNCTION memory_ma07_clone_gate() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NEW.id = 'memory-ma07-clone-race-destination' THEN
+                PERFORM pg_advisory_xact_lock(1297304632, 1111065346);
+            END IF;
+            RETURN NEW;
+        END
+        $$"#,
+    )
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query("DROP TRIGGER IF EXISTS memory_ma07_clone_gate ON scarlett_threads")
+        .execute(&fx.pool)
+        .await?;
+    sqlx::query(
+        "CREATE TRIGGER memory_ma07_clone_gate BEFORE INSERT ON scarlett_threads FOR EACH ROW EXECUTE FUNCTION memory_ma07_clone_gate()",
+    )
+    .execute(&fx.pool)
+    .await?;
+
+    let mut gate = fx.pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1,$2)")
+        .bind(GATE_CLASS)
+        .bind(GATE_OBJECT)
+        .execute(&mut *gate)
+        .await?;
+
+    let clone_request = |router: axum::Router| {
+        tokio::spawn(async move {
             send(
                 &router,
                 Method::POST,
@@ -738,9 +763,38 @@ async fn mounted_memory_concurrent_duplicate_clone_yields_one_conflict() -> Test
             )
             .await
             .map_err(|error| std::io::Error::other(error.to_string()))
-        }));
-    }
-    barrier.wait().await;
+        })
+    };
+    let first = clone_request(router.clone());
+
+    let wait_for_blocked_inserts = |expected: i64| async move {
+        tokio::time::timeout(std::time::Duration::from_secs(15), async move {
+            loop {
+                let blocked: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM pg_locks l JOIN pg_stat_activity a ON l.pid=a.pid WHERE l.locktype='advisory' AND NOT l.granted AND l.classid=$1 AND l.objid=$2 AND a.query LIKE '%INSERT INTO scarlett_threads%'",
+                )
+                .bind(GATE_CLASS)
+                .bind(GATE_OBJECT)
+                .fetch_one(&fx.pool)
+                .await?;
+                if blocked == expected {
+                    break Ok::<(), sqlx::Error>(());
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+    };
+    wait_for_blocked_inserts(1)
+        .await
+        .map_err(|_| "first clone never reached the insert gate")??;
+    let second = clone_request(router);
+    wait_for_blocked_inserts(2)
+        .await
+        .map_err(|_| "second clone never reached the insert gate")??;
+    gate.commit().await?;
+
+    let tasks = vec![first, second];
     let mut statuses = Vec::new();
     for task in tasks {
         let (status, body) = task.await??;
