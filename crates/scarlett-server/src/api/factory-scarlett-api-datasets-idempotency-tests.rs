@@ -1082,13 +1082,7 @@ async fn matched_scope_delete_succeeds_and_neighbor_dataset_is_isolated()
         .bind(FOREIGN_PROJECT_ID)
         .execute(&pool)
         .await?;
-    let (status, body) = send_request(
-        &router,
-        "/api/datasets/ds",
-        Method::DELETE,
-        "{}",
-    )
-    .await?;
+    let (status, body) = send_request(&router, "/api/datasets/ds", Method::DELETE, "{}").await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     let ds_count: i64 = sqlx::query_scalar("SELECT count(*) FROM scarlett_datasets WHERE id='ds'")
         .fetch_one(&pool)

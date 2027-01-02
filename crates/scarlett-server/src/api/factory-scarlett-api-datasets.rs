@@ -482,10 +482,17 @@ pub(super) async fn handle(
             submit_result(&storage.pool, &scope, request, dataset_id, experiment_id).await
         }
         (Method::POST, [dataset_id, "experiments", experiment_id, "finalize"]) => {
-            finalize_experiment(&storage.pool, request.headers(), dataset_id, experiment_id).await
+            finalize_experiment(
+                &storage.pool,
+                &scope,
+                request.headers(),
+                dataset_id,
+                experiment_id,
+            )
+            .await
         }
         (Method::PATCH, [dataset_id, "experiments", experiment_id]) => {
-            update_experiment(&storage.pool, request, dataset_id, experiment_id).await
+            update_experiment(&storage.pool, &scope, request, dataset_id, experiment_id).await
         }
         (Method::DELETE, [dataset_id, "experiments", experiment_id]) => {
             delete_experiment(

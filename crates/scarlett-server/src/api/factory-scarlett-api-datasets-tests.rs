@@ -900,8 +900,7 @@ mod targeted_run_tests;
 mod tenancy_tests;
 
 #[tokio::test]
-async fn add_item_missing_dataset_is_404_before_body_validation()
--> Result<(), Box<dyn Error>> {
+async fn add_item_missing_dataset_is_404_before_body_validation() -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, _) = fixture(&db).await?;
     // Scope is checked before body parsing: even a malformed body for a
@@ -928,8 +927,7 @@ async fn add_item_missing_dataset_is_404_before_body_validation()
 }
 
 #[tokio::test]
-async fn batch_add_missing_dataset_is_404_before_body_validation()
--> Result<(), Box<dyn Error>> {
+async fn batch_add_missing_dataset_is_404_before_body_validation() -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, _) = fixture(&db).await?;
     let (status, body) = request_dataset(
@@ -966,10 +964,7 @@ async fn cross_project_item_post_malformed_body_is_404_and_does_not_mutate()
     // Malformed and well-formed bodies alike are rejected by scope first.
     for (uri, body) in [
         ("/api/datasets/foreign-ds/items", json!({})),
-        (
-            "/api/datasets/foreign-ds/items",
-            json!({"input":{"q":1}}),
-        ),
+        ("/api/datasets/foreign-ds/items", json!({"input":{"q":1}})),
         ("/api/datasets/foreign-ds/items/batch", json!({})),
         (
             "/api/datasets/foreign-ds/items/batch",
@@ -994,8 +989,13 @@ async fn delete_dataset_scoped_miss_is_404_without_leak_and_managed_is_conflict(
 -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
-    let missing = request_dataset(&router, Method::DELETE, "/api/datasets/missing-ds", Value::Null)
-        .await?;
+    let missing = request_dataset(
+        &router,
+        Method::DELETE,
+        "/api/datasets/missing-ds",
+        Value::Null,
+    )
+    .await?;
     assert_eq!(
         missing,
         (StatusCode::NOT_FOUND, json!({"error":"Dataset not found"}))
@@ -1006,8 +1006,13 @@ async fn delete_dataset_scoped_miss_is_404_without_leak_and_managed_is_conflict(
         .await?;
     // Identical response for a real foreign dataset: no existence leak,
     // and the foreign dataset is not deleted.
-    let foreign = request_dataset(&router, Method::DELETE, "/api/datasets/foreign-ds", Value::Null)
-        .await?;
+    let foreign = request_dataset(
+        &router,
+        Method::DELETE,
+        "/api/datasets/foreign-ds",
+        Value::Null,
+    )
+    .await?;
     assert_eq!(foreign, missing);
     let foreign_count: i64 =
         sqlx::query_scalar("SELECT count(*) FROM scarlett_datasets WHERE id='foreign-ds'")
@@ -1025,8 +1030,13 @@ async fn delete_dataset_scoped_miss_is_404_without_leak_and_managed_is_conflict(
     sqlx::query(r#"INSERT INTO scarlett_dataset_run_jobs("experimentId","datasetId","itemId","itemDatasetVersion",input,status,"claimToken","leaseUntil") VALUES('managed-exp','managed-ds','managed-item',0,'{"q":1}','running','token',now()+interval '1 hour')"#)
         .execute(&pool)
         .await?;
-    let (status, body) =
-        request_dataset(&router, Method::DELETE, "/api/datasets/managed-ds", Value::Null).await?;
+    let (status, body) = request_dataset(
+        &router,
+        Method::DELETE,
+        "/api/datasets/managed-ds",
+        Value::Null,
+    )
+    .await?;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(
         body["error"],

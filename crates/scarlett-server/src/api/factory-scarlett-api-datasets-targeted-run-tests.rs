@@ -462,10 +462,7 @@ async fn targeted_run_rejects_bad_requests_and_records_processor_failure() -> Te
             None
         )
         .await?,
-        (
-            StatusCode::NOT_FOUND,
-            json!({"error":"Dataset not found"})
-        )
+        (StatusCode::NOT_FOUND, json!({"error":"Dataset not found"}))
     );
     assert_eq!(
         send(&router, Method::POST, &item_run(&future), "{}", None).await?,
@@ -496,7 +493,11 @@ async fn targeted_run_rejects_bad_requests_and_records_processor_failure() -> Te
         );
     }
     for (target_id, status, error) in [
-        ("code", StatusCode::NOT_IMPLEMENTED, "native_route_unavailable"),
+        (
+            "code",
+            StatusCode::NOT_IMPLEMENTED,
+            "native_route_unavailable",
+        ),
         (
             "missing-controller",
             StatusCode::NOT_FOUND,

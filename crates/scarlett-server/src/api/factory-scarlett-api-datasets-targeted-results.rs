@@ -2,8 +2,7 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use sqlx::{Postgres, Transaction, types::Json};
 
 use super::super::super::{
-    factory_request_auth::RequestAuth,
-    factory_scarlett_eval_scope::EvalScope,
+    factory_request_auth::RequestAuth, factory_scarlett_eval_scope::EvalScope,
     factory_stored_judge_runtime::resolve_experiment_judges,
 };
 use super::super::lock_dataset;

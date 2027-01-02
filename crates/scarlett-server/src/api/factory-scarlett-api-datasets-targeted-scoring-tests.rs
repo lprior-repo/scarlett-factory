@@ -65,10 +65,7 @@ async fn judge(
     Json(request): Json<Value>,
 ) -> Json<Value> {
     assert_eq!(headers["authorization"], "Bearer fixture-key");
-    let session = headers["x-ai-deals-session"]
-        .to_str()
-        .unwrap()
-        .to_owned();
+    let session = headers["x-ai-deals-session"].to_str().unwrap().to_owned();
     let (reply, wait) = oneshot::channel();
     send.send(Call {
         request,

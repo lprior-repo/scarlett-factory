@@ -396,7 +396,12 @@ async fn claim(pool: &PgPool, token: &str) -> sqlx::Result<Option<Claimed>> {
              j."scorerIds" AS scorer_ids,j."scorerVersions" AS scorer_versions,
              r.input,r.output,j."leaseUntil" AS expires_at
            FROM claimed j JOIN scarlett_experiment_results r ON r.id=j."resultId""#,
-    ).bind(token).bind(MAX_AGE_SECONDS).bind(LEASE_SECONDS).fetch_optional(&mut *tx).await?;
+    )
+    .bind(token)
+    .bind(MAX_AGE_SECONDS)
+    .bind(LEASE_SECONDS)
+    .fetch_optional(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(job)
 }

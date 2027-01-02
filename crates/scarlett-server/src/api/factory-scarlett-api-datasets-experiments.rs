@@ -448,19 +448,18 @@ pub(super) async fn create_experiment(
             == (
                 Some("workflow"),
                 Some(super::analysis::output_processor::TARGET_ID),
-            )
-    {
-            match published_experiment_pins(pool, scope, &missing).await {
-                Ok(pins) => pins,
-                Err(error) => {
-                    tracing::error!(%error, "Could not resolve stored scorer versions");
-                    return native_json(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        json!({"error":"Error creating experiment"}),
-                        &headers,
-                    );
-                }
+            ) {
+        match published_experiment_pins(pool, scope, &missing).await {
+            Ok(pins) => pins,
+            Err(error) => {
+                tracing::error!(%error, "Could not resolve stored scorer versions");
+                return native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"Error creating experiment"}),
+                    &headers,
+                );
             }
+        }
     } else {
         serde_json::Map::new()
     };

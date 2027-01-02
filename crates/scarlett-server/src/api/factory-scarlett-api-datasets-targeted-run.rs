@@ -2,8 +2,7 @@ use chrono::Utc;
 use serde_json::Map;
 
 use super::super::super::{
-    factory_request_auth::RequestAuth,
-    factory_scarlett_api_agents::agent_is_registered,
+    factory_request_auth::RequestAuth, factory_scarlett_api_agents::agent_is_registered,
     factory_scarlett_api_scores::scorer_is_registered,
     factory_scarlett_api_workflows::workflow_is_registered,
 };
@@ -70,7 +69,9 @@ pub(in super::super) async fn run_experiment_item(
         hook.captured.notify_one();
         hook.resume.notified().await;
     }
-    match targeted_results::settle(pool, key, attempt, capture, execution, scope, auth.as_ref()).await {
+    match targeted_results::settle(pool, key, attempt, capture, execution, scope, auth.as_ref())
+        .await
+    {
         Ok(Ok(settled)) => respond(pool, &headers, scoring.as_ref(), settled).await,
         Ok(Err(rejection)) => rejected(&headers, key, rejection),
         Err(error) => storage_error(&headers, error),
@@ -203,9 +204,7 @@ fn admit(
     let registered = match target_type {
         "workflow" => workflow_is_registered(target_id),
         "agent" => agent_is_registered(target_id),
-        "agent-controller" => {
-            super::experiments::input::agent_controller_is_registered(target_id)
-        }
+        "agent-controller" => super::experiments::input::agent_controller_is_registered(target_id),
         "scorer" => scorer_is_registered(target_id),
         _ => false,
     };
