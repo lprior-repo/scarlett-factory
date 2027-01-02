@@ -117,25 +117,6 @@ impl TurnEngine for Panicking {
     }
 }
 
-struct Racing(Arc<tokio::sync::Notify>);
-
-impl TurnEngine for Racing {
-    fn run(
-        &self,
-        _request: TurnRequest,
-        _events: TurnEventSink,
-        _cancel: tokio_util::sync::CancellationToken,
-    ) -> TurnRunFuture {
-        let release = self.0.clone();
-        Box::pin(async move {
-            release.notified().await;
-            TurnOutcome::Succeeded {
-                output: Some("done".to_owned()),
-            }
-        })
-    }
-}
-
 struct Failing;
 
 impl TurnEngine for Failing {
@@ -1188,7 +1169,7 @@ async fn terminal_event_racing_an_interrupt_is_persisted_exactly_once() {
         let release = Arc::new(tokio::sync::Notify::new());
         let store = MemorySessionStore::new();
         let app = router(
-            service(store.clone(), Arc::new(Racing(release.clone()))),
+            service(store.clone(), Arc::new(Gated(release.clone()))),
             access("project"),
         );
         let id = create(app.clone()).await;
