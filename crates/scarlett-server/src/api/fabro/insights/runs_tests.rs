@@ -10,13 +10,6 @@ const RUN_RECORDS: &str = include_str!("../../../../../../migrations/0100-api-ru
 
 pub(super) async fn install_api_runs(pool: &PgPool) {
     sqlx::raw_sql(RUN_RECORDS).execute(pool).await.unwrap();
-    sqlx::raw_sql(
-        "ALTER TABLE flow.step ADD COLUMN IF NOT EXISTS started_at timestamptz;
-         ALTER TABLE flow.step ADD COLUMN IF NOT EXISTS finished_at timestamptz;",
-    )
-    .execute(pool)
-    .await
-    .unwrap();
 }
 
 async fn with_run_records() -> PgPool {
