@@ -190,6 +190,13 @@ mod tests {
     }
 
     #[test]
+    fn process_steps_never_replay_after_uncertain_effect() {
+        assert_eq!(repeat("process").unwrap(), Repeat::Never);
+        assert_eq!(repeat("judge").unwrap(), Repeat::Safe);
+        assert_eq!(repeat("noop").unwrap(), Repeat::Safe);
+    }
+
+    #[test]
     fn effect_key_separates_every_execution_coordinate() {
         let run_id = Uuid::from_u128(1);
         let base = input(run_id, 2, 3, 4, Value::Null);

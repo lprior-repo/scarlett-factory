@@ -62,7 +62,7 @@ impl Judge {
 
 impl StepKind for Process {
     const NAME: &'static str = "process";
-    const REPEAT: Repeat = Repeat::Safe;
+    const REPEAT: Repeat = Repeat::Never;
 
     async fn run(&self, input: StepInput, signals: Signals) -> Outcome {
         outcome(process(&input.job, &signals).await)
