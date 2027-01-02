@@ -13,6 +13,7 @@ use super::super::{
     },
     factory_stored_judge_runtime::StoredJudgeConfig,
 };
+use super::super::parity::ProjectScope;
 use super::{ProjectReads, ToolPolicy, memory, native_json};
 
 #[path = "signal_route.rs"]
@@ -38,6 +39,7 @@ pub(super) struct Generation {
     pub run_id: String,
     pub is_stream: bool,
     pub resume: Option<super::approval::Cursor>,
+    pub scope: Option<ProjectScope>,
 }
 
 pub(super) struct Pending {
