@@ -17,11 +17,7 @@ const BASENAME_GLOBS: &[&str] = &[
     "*.keystore",
     "*.key",
 ];
-const PATH_GLOBS: &[&str] = &[
-    "**/.aws/credentials",
-    "**/.git/config",
-    "**/.ssh/**",
-];
+const PATH_GLOBS: &[&str] = &["**/.aws/credentials", "**/.git/config", "**/.ssh/**"];
 
 static BASENAMES: LazyLock<Option<GlobSet>> = LazyLock::new(|| glob_set(BASENAME_GLOBS));
 static PATHS: LazyLock<Option<GlobSet>> = LazyLock::new(|| glob_set(PATH_GLOBS));
@@ -116,9 +112,15 @@ pub(super) fn parse_section(text: &str) -> PatchEntry<'_> {
         } else if let Some(name) = line.strip_prefix("rename to ") {
             new_name = unquote(name).into_owned();
             renamed_to = true;
-        } else if let Some(name) = line.strip_prefix("--- ").and_then(|name| marker(name, "a/")) {
+        } else if let Some(name) = line
+            .strip_prefix("--- ")
+            .and_then(|name| marker(name, "a/"))
+        {
             old_name = name;
-        } else if let Some(name) = line.strip_prefix("+++ ").and_then(|name| marker(name, "b/")) {
+        } else if let Some(name) = line
+            .strip_prefix("+++ ")
+            .and_then(|name| marker(name, "b/"))
+        {
             new_name = name;
         }
     }
@@ -180,7 +182,9 @@ fn header_names(header: &str) -> (String, String) {
     let split = if header.starts_with('"') {
         quoted_end(header).map(|end| (&header[..end], header[end..].trim_start()))
     } else if header.ends_with('"') {
-        header.split_once(" \"").map(|(old, _)| (old, &header[old.len() + 1..]))
+        header
+            .split_once(" \"")
+            .map(|(old, _)| (old, &header[old.len() + 1..]))
     } else {
         header
             .match_indices(" b/")
