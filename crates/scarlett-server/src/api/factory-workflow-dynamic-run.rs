@@ -4,7 +4,7 @@ use super::{
 };
 use crate::units::{
     ProjectReads, factory_json_schema::matches_schema, factory_scarlett_api_workflow_stream,
-    factory_workflow_live_catalog, native_json,
+    factory_workflow_live_catalog, native_json, parity::mastra::stored_scope::StoredScope,
 };
 use axum::{
     extract::Request,
@@ -347,13 +347,14 @@ mod tests {
 
 pub(in crate::units) async fn lookup(
     storage: &ProjectReads,
+    scope: &StoredScope,
     id: &str,
     headers: &HeaderMap,
 ) -> Result<Value, Response> {
     if super::super::reserved_workflow_id(id) {
         return Err(error(StatusCode::NOT_FOUND, "Workflow not found", headers));
     }
-    match factory_workflow_live_catalog::get_active(&storage.pool, id).await {
+    match factory_workflow_live_catalog::get_active(&storage.pool, scope, id).await {
         Ok(Some(definition)) => Ok(definition),
         Ok(None) => Err(error(StatusCode::NOT_FOUND, "Workflow not found", headers)),
         Err(cause) => {
@@ -369,17 +370,14 @@ pub(in crate::units) async fn lookup(
 
 pub(in crate::units) fn run_new<'a>(
     services: &'a Services<'_>,
+    scope: &'a StoredScope,
     workflow_id: &'a str,
     body: &'a Value,
 ) -> BoxFuture<'a, Result<Value, Response>> {
     Box::pin(async move {
-        let workflow = lookup(services.storage, workflow_id, services.headers).await?;
+        let workflow = lookup(services.storage, scope, workflow_id, services.headers).await?;
         let run_id = uuid::Uuid::new_v4().to_string();
-        let project_id =
-            super::super::project_scope::resolve(&services.storage.pool, services.headers)
-                .await?
-                .project_id
-                .to_string();
+        let project_id = scope.project_key().to_owned();
         let run = MountedRun {
             pool: &services.storage.pool,
             workflow_id,
@@ -393,11 +391,11 @@ pub(in crate::units) fn run_new<'a>(
 
 pub(in crate::units::factory_scarlett_api_workflows) async fn handle(
     storage: &ProjectReads,
+    scope: &StoredScope,
     workflow_id: &str,
     workflow: &Value,
     requested: Option<&str>,
     route: &str,
-    project_id: &str,
     request: Request,
     headers: &HeaderMap,
 ) -> Response {
@@ -410,12 +408,13 @@ pub(in crate::units::factory_scarlett_api_workflows) async fn handle(
             headers,
         );
     };
+    let project_id = scope.project_key().to_owned();
     let run = MountedRun {
         pool: &storage.pool,
         workflow_id,
         workflow,
         run_id,
-        project_id: Some(project_id),
+        project_id: Some(&project_id),
     };
     let extensions = request.extensions().clone();
     let services = Services {

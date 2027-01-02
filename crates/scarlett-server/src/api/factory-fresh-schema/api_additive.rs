@@ -4,6 +4,7 @@ pub const ADDITIVE_MIGRATIONS: &[&str] = &[
     include_str!("../../../../../migrations/0390-agent-model-selection-scope.sql"),
     include_str!("../../../../../migrations/0430-agent-run-tools.sql"),
     include_str!("../../../../../migrations/0440-agent-run-tools-scope.sql"),
+    include_str!("../../../../../migrations/0474-stored-workflow-scope.sql"),
 ];
 use sqlx::{Postgres, Transaction};
 

@@ -2,6 +2,7 @@ use super::super::{
     ProjectReads, factory_request_auth::resolve_request_auth,
     factory_scarlett_api_workflow_stream as stream,
     factory_scarlett_api_workflows::dynamic::Services, native_json,
+    parity::mastra::stored_scope::StoredScope,
 };
 use super::{
     Failure, MARKER, MISSING, STORE_ERROR, builder_graph, duplicate_run_id_issue, invalid_query,
@@ -99,6 +100,7 @@ struct Job {
     extensions: Extensions,
     owner: String,
     project_id: String,
+    scope: StoredScope,
     id: String,
     context: Value,
     data: Value,
@@ -367,6 +369,7 @@ impl Job {
                 extensions: &self.extensions,
                 headers: &self.headers,
             },
+            scope: &self.scope,
             run_id: &self.id,
             context: &run["requestContext"],
         };
@@ -806,15 +809,11 @@ pub(super) async fn handle(
     let Ok(auth) = resolve_request_auth(&request) else {
         return Failure(StatusCode::UNAUTHORIZED, "unauthorized").response(&headers);
     };
-    let project_id = match super::super::factory_scarlett_api_workflows::project_scope::resolve(
-        &storage.pool,
-        &headers,
-    )
-    .await
-    {
-        Ok(project) => project.project_id.to_string(),
+    let scope = match StoredScope::resolve_for(&request, &storage.pool).await {
+        Ok(scope) => scope,
         Err(response) => return response,
     };
+    let project_id = scope.project_key().to_owned();
     let mut ids = form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes())
         .filter(|(key, _)| key == "runId")
         .map(|(_, id)| id.into_owned());
@@ -930,6 +929,7 @@ pub(super) async fn handle(
         id: id.clone(),
         owner: auth.user_id,
         project_id,
+        scope,
         context,
         data,
         resume_step: body.remove("step"),
