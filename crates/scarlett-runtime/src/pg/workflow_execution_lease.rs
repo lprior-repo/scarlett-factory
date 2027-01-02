@@ -179,8 +179,7 @@ async fn renew_until_lost(
     let interval = Duration::from_millis(renew_interval_ms(lease_ms).unsigned_abs());
     let lease_duration = Duration::from_millis(lease_ms.unsigned_abs());
     let mut failing = false;
-    let mut lease_lost = false;
-    while !lease_lost {
+    loop {
         sleep(interval).await;
         let sent_at = Instant::now();
         if !failing && sent_at.duration_since(renewed_at) >= lease_duration {
@@ -211,7 +210,7 @@ async fn renew_until_lost(
                 }) {
                     log::warn!("Lost the ownership lease of workflow run {}", fence.run_id);
                 }
-                lease_lost = true;
+                return;
             }
             Err(error) => {
                 failing = true;
