@@ -272,7 +272,7 @@ async fn mounted_workspace_index_rejects_readonly_writes() -> TestResult {
         publish_readonly_checkout(&fixture, "0123456789abcdef0123456789abcdef01234567").await?;
     let entry = fixture
         .sessions
-        .registered_workspace(&key)
+        .registered_workspace(&key, &WorkspaceScope::of(fixture.binding()))
         .ok_or("checkout not registered")?;
     assert!(!entry.can_write("local"));
     let content = "readonlyindexmustnotchange";

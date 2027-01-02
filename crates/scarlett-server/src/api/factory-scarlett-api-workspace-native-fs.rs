@@ -289,10 +289,13 @@ async fn mutation(
     parts: &axum::http::request::Parts,
     operation: impl FnOnce(WorkspaceWriter<'_>) -> Result<Value, FsError> + Send + 'static,
 ) -> axum::response::Response {
-    let Some(entry) = storage.sessions.registered_workspace(id) else {
+    let Some(scope) = auth.workspace_scope() else {
         return missing_workspace(parts, false);
     };
-    match registrations::read_entry(storage, auth, entry.clone(), |_| ()).await {
+    let Some(entry) = storage.sessions.registered_workspace(id, &scope) else {
+        return missing_workspace(parts, false);
+    };
+    match registrations::read_entry(storage, &scope, entry.clone(), |_| ()).await {
         Ok(Some(())) => {}
         Ok(None) => return missing_workspace(parts, false),
         Err(cause) => return registrations::unavailable(&parts.headers, cause),
@@ -305,13 +308,7 @@ async fn mutation(
         );
     }
     match entry
-        .run_mutation(
-            &storage.pool,
-            storage.integrations,
-            &auth.org_id,
-            &auth.user_id,
-            operation,
-        )
+        .run_mutation(&storage.pool, storage.integrations, &scope, operation)
         .await
     {
         Ok(Some(Ok(body))) => ok_parts(body, parts),
@@ -505,7 +502,14 @@ pub(in super::super) async fn detail(
     id: &str,
     headers: &HeaderMap,
 ) -> axum::response::Response {
-    let Some(entry) = storage.sessions.registered_workspace(id) else {
+    let Some(scope) = auth.workspace_scope() else {
+        return native_json(
+            StatusCode::OK,
+            json!({"isWorkspaceConfigured": false}),
+            headers,
+        );
+    };
+    let Some(entry) = storage.sessions.registered_workspace(id, &scope) else {
         return native_json(
             StatusCode::OK,
             json!({"isWorkspaceConfigured": false}),
@@ -515,7 +519,7 @@ pub(in super::super) async fn detail(
     let read_only = !entry.can_write(&auth.user_id);
     match registrations::read_entry(
         storage,
-        auth,
+        &scope,
         entry,
         super::super::workspace_skills::configured,
     )

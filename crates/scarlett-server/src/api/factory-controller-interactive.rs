@@ -6,6 +6,8 @@ use serde_json::{Value, json};
 use scarlett_runtime::session_runtime::workspace_fs::{
     PLAN_LIMIT, WorkspacePath, read_checkout_file, write_checkout_plan,
 };
+#[cfg(target_os = "linux")]
+use scarlett_runtime::session_runtime::workspace_scope::WorkspaceScope;
 
 #[cfg(target_os = "linux")]
 #[allow(
@@ -21,6 +23,7 @@ pub(super) enum PlanWorkspace {
             scarlett_runtime::session_runtime::workspace_registration::WorkspaceRegistration,
         >,
         user: String,
+        scope: WorkspaceScope,
     },
 }
 
@@ -29,6 +32,22 @@ pub(super) enum PlanWorkspace {}
 
 #[cfg(target_os = "linux")]
 impl PlanWorkspace {
+    pub(super) fn registered(
+        storage: super::ProjectReads,
+        entry: std::sync::Arc<
+            scarlett_runtime::session_runtime::workspace_registration::WorkspaceRegistration,
+        >,
+        user: String,
+    ) -> Self {
+        let scope = WorkspaceScope::of(entry.binding());
+        Self::Registered {
+            storage,
+            entry,
+            user,
+            scope,
+        }
+    }
+
     pub(super) fn resume_scope(&self) -> Value {
         match self {
             Self::Root(root) => json!({"root":root}),
@@ -61,11 +80,12 @@ impl PlanWorkspace {
         let bytes = if let Self::Registered {
             storage,
             entry,
-            user,
+            scope,
+            ..
         } = self
         {
             let checkout = std::sync::Arc::clone(entry)
-                .try_read(&storage.pool, storage.integrations, "local", user)
+                .try_read(&storage.pool, storage.integrations, scope)
                 .ok()??;
             checkout
                 .run(move |checkout| checkout.read_bounded(&relative, limit))
@@ -87,17 +107,14 @@ impl PlanWorkspace {
         if let Self::Registered {
             storage,
             entry,
-            user,
+            scope,
+            ..
         } = self
         {
             std::sync::Arc::clone(entry)
-                .run_mutation(
-                    &storage.pool,
-                    storage.integrations,
-                    "local",
-                    user,
-                    move |writer| writer.write_plan(&path, content.as_bytes(), stopped),
-                )
+                .run_mutation(&storage.pool, storage.integrations, scope, move |writer| {
+                    writer.write_plan(&path, content.as_bytes(), stopped)
+                })
                 .await
                 .ok()??
                 .ok()

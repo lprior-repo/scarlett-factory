@@ -2474,10 +2474,12 @@ impl TurnRuntime {
                 storage.integrations,
             )
             .await?
-            .map(|authority| interactive::PlanWorkspace::Registered {
-                storage: storage.clone(),
-                entry,
-                user: authority.owner().to_owned(),
+            .map(|authority| {
+                interactive::PlanWorkspace::registered(
+                    storage.clone(),
+                    entry,
+                    authority.owner().to_owned(),
+                )
             })
         } else {
             roots.map(|roots| interactive::PlanWorkspace::Root(roots.worktree.clone()))
