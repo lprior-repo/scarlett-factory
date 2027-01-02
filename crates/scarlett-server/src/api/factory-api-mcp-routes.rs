@@ -16,6 +16,10 @@ pub(super) fn router() -> Router<Original> {
             "/.well-known/oauth-protected-resource/api/mcp",
             get(super::builtin_mcp::handle),
         )
+        .route(
+            "/api/mcp/server-card",
+            any(super::builtin_mcp::card::handle),
+        )
         .route("/api/mcp/builtin", get(factory_scarlett_api_mcp::handle))
         .route("/api/mcp/v0/servers", any(factory_scarlett_api_mcp::handle))
         .route(

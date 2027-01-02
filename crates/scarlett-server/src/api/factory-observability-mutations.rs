@@ -8,10 +8,11 @@ use serde_json::json;
 use sqlx::PgPool;
 
 use super::super::{
+    factory_request_auth::resolve_request_auth,
     factory_scarlett_api_gate::DEFAULT_BODY_LIMIT,
     factory_scarlett_eval_scope::EvalScope,
     factory_stored_judge_runtime::StoredJudgeConfig,
-    hono_decode_component, native_json,
+    hono_decode_component, native_json, observability_scope,
     observability_signal_delete::{self, Kind},
     observability_signal_write, observability_trace_delete, observability_trace_score,
 };
@@ -44,13 +45,15 @@ impl<'a> Mutation<'a> {
 
     pub(super) async fn execute(self, pool: &PgPool, request: Request) -> Response {
         let local = local_enabled(&request);
-        let scope = if matches!(self, Self::DeleteTraces | Self::ScoreTraces) {
-            match EvalScope::resolve(pool, &request).await {
-                Ok(scope) => Some(scope),
-                Err(response) => return response,
-            }
-        } else {
+        let evaluation = matches!(self, Self::DeleteTraces | Self::ScoreTraces);
+        let auth = resolve_request_auth(&request);
+        let scope = if evaluation {
             None
+        } else {
+            match observability_scope::resolve(pool, &request).await {
+                Ok(scope) => local.then_some(scope),
+                Err((status, error)) => return native_json(status, error, request.headers()),
+            }
         };
         let limit = match self {
             Self::DeleteTraces => QUERY_BODY_LIMIT,
@@ -72,11 +75,11 @@ impl<'a> Mutation<'a> {
         };
         let (result, failure) = match self {
             Self::Delete(kind) => (
-                observability_signal_delete::handle(pool, parsed, local, kind).await,
+                observability_signal_delete::handle(pool, parsed, scope.as_ref(), kind).await,
                 "Error deleting signals",
             ),
             Self::Create(kind) => (
-                observability_signal_write::handle(pool, parsed, local, kind, None).await,
+                observability_signal_write::handle(pool, parsed, scope.as_ref(), kind, None).await,
                 "Error saving signal",
             ),
             Self::ReplaceFeedback(raw) => {
@@ -85,7 +88,7 @@ impl<'a> Mutation<'a> {
                     observability_signal_write::handle(
                         pool,
                         parsed,
-                        local,
+                        scope.as_ref(),
                         Kind::Feedback,
                         Some(&id),
                     )
@@ -93,31 +96,48 @@ impl<'a> Mutation<'a> {
                     "Error replacing feedback",
                 )
             }
-            Self::DeleteTraces => (
-                observability_trace_delete::handle(
-                    pool,
-                    scope.as_ref().expect("project scope resolved for project mutation"),
-                    parsed,
-                    local,
+            Self::DeleteTraces => {
+                let auth = match auth.clone() {
+                    Ok(auth) => auth,
+                    Err(_) => {
+                        return native_json(
+                            StatusCode::UNAUTHORIZED,
+                            json!({"error":"unauthorized"}),
+                            headers,
+                        );
+                    }
+                };
+                let scope = match EvalScope::resolve_owned(pool, auth, headers.clone()).await {
+                    Ok(scope) => scope,
+                    Err(response) => return response,
+                };
+                (
+                    observability_trace_delete::handle(pool, &scope, parsed, local).await,
+                    "Error deleting traces",
                 )
-                .await,
-                "Error deleting traces",
-            ),
+            }
             Self::ScoreTraces => {
+                let auth = match auth.clone() {
+                    Ok(auth) => auth,
+                    Err(_) => {
+                        return native_json(
+                            StatusCode::UNAUTHORIZED,
+                            json!({"error":"unauthorized"}),
+                            headers,
+                        );
+                    }
+                };
+                let scope = match EvalScope::resolve_owned(pool, auth, headers.clone()).await {
+                    Ok(scope) => scope,
+                    Err(response) => return response,
+                };
                 let config = parts
                     .extensions
                     .get::<StoredJudgeConfig>()
                     .cloned()
                     .unwrap_or_default();
                 (
-                    observability_trace_score::handle(
-                        pool,
-                        parsed,
-                        local,
-                        scope.as_ref().expect("project scope resolved for project mutation"),
-                        &config,
-                    )
-                    .await,
+                    observability_trace_score::handle(pool, parsed, local, &scope, &config).await,
                     "Error scoring traces",
                 )
             }

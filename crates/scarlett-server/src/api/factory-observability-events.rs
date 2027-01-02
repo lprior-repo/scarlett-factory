@@ -4,6 +4,8 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::types::PgRange;
 
+use super::observability_scope::ObservabilityScope;
+
 const MODE_ENUM: &str = "Invalid option: expected one of \"page\"|\"delta\"";
 pub(super) const SIGNAL_STATEMENT_TIMEOUT: &str = "SET LOCAL statement_timeout = '4s'";
 const DIRECTION_ENUM: &str = "Invalid option: expected one of \"ASC\"|\"DESC\"";
@@ -117,8 +119,9 @@ pub(super) struct ParsedQuery {
 /// list routes dispatch `mode=delta` to
 /// `observability_signal_delta::read_delta`; `after`/`limit` without delta and
 /// unknown modes/directions are rejected here with pinned issues.
-pub(super) async fn read(
+pub(super) async fn read_scoped(
     client: &PgPool,
+    scope: &ObservabilityScope,
     path: &str,
     query: &str,
 ) -> Result<(StatusCode, Value), String> {
@@ -160,11 +163,12 @@ pub(super) async fn read(
         Err(issue) => return Ok((StatusCode::BAD_REQUEST, issue)),
     }
 
-    read_page(client, kind, id, &parsed, offset).await
+    read_page(client, scope, kind, id, &parsed, offset).await
 }
 
 pub(super) async fn transport_logs(
     client: &PgPool,
+    scope: &ObservabilityScope,
     page: i64,
     per_page: i64,
     from: Option<DateTime<Utc>>,
@@ -186,11 +190,27 @@ pub(super) async fn transport_logs(
         levels: None,
         feedback_review_status: None,
     };
-    read_page(client, "log", None, &parsed, (page - 1) * per_page).await
+    read_page(client, scope, "log", None, &parsed, (page - 1) * per_page).await
+}
+
+#[cfg(test)]
+pub(super) async fn read(
+    client: &PgPool,
+    path: &str,
+    query: &str,
+) -> Result<(StatusCode, Value), String> {
+    read_scoped(
+        client,
+        &ObservabilityScope::unscoped_for_test(),
+        path,
+        query,
+    )
+    .await
 }
 
 async fn read_page(
     client: &PgPool,
+    scope: &ObservabilityScope,
     kind: &str,
     id: Option<&str>,
     parsed: &ParsedQuery,
@@ -201,7 +221,7 @@ async fn read_page(
         .execute(&mut *transaction)
         .await
         .map_err(db_error)?;
-    let result = fetch(&mut transaction, kind, id, parsed, offset).await;
+    let result = fetch(&mut transaction, scope, kind, id, parsed, offset).await;
     let finalized = transaction.rollback().await.map_err(db_error);
     match result {
         Ok(response) => {
@@ -223,13 +243,14 @@ fn db_error(error: sqlx::Error) -> String {
 
 async fn fetch(
     transaction: &mut sqlx::PgConnection,
+    scope: &ObservabilityScope,
     kind: &str,
     id: Option<&str>,
     parsed: &ParsedQuery,
     offset: i64,
 ) -> Result<(StatusCode, Value), String> {
     if let Some(id) = id {
-        let (sql, binds) = build_detail_sql(kind, id, parsed);
+        let (sql, binds) = build_detail_sql(scope, kind, id, parsed);
         let mut detail_query = sqlx::query_scalar::<_, Value>(&sql);
         apply_binds!(detail_query, binds);
         let record: Option<Value> = detail_query
@@ -239,7 +260,7 @@ async fn fetch(
         return Ok((StatusCode::OK, detail_response(kind, record)));
     }
 
-    let (sql, binds) = build_list_sql(kind, parsed, offset);
+    let (sql, binds) = build_list_sql(scope, kind, parsed, offset);
     let mut list_query = sqlx::query_as::<_, (i64, Value, String)>(&sql);
     apply_binds!(list_query, binds);
     let (count, data, horizon) = list_query.fetch_one(transaction).await.map_err(db_error)?;
@@ -450,6 +471,7 @@ pub(super) fn parse_timestamps(
 /// occupy start..start+2); variable filters continue from start+3. `col` prefixes
 /// the events columns.
 pub(super) fn signal_conditions(
+    scope: &ObservabilityScope,
     parsed: &ParsedQuery,
     start: i32,
     col: &str,
@@ -458,8 +480,7 @@ pub(super) fn signal_conditions(
     let to_ph = start + 1;
     let range_ph = start + 2;
     let mut conditions = vec![
-        format!("COALESCE({col}payload->>'organizationId','local')='local'"),
-        format!("COALESCE({col}payload->>'userId','local')='local'"),
+        scope.event_predicate(col),
         format!("(${from_ph}::timestamptz IS NULL OR {col}timestamp >= ${from_ph})"),
         format!("(${to_ph}::timestamptz IS NULL OR {col}timestamp <= ${to_ph})"),
         format!("(${range_ph}::tstzrange IS NULL OR ${range_ph} @> {col}timestamp)"),
@@ -513,10 +534,15 @@ pub(super) fn signal_conditions(
     (conditions, binds, next)
 }
 
-fn build_list_sql(kind: &str, parsed: &ParsedQuery, offset: i64) -> (String, Vec<Bind>) {
+fn build_list_sql(
+    scope: &ObservabilityScope,
+    kind: &str,
+    parsed: &ParsedQuery,
+    offset: i64,
+) -> (String, Vec<Bind>) {
     let mut conditions: Vec<String> = vec!["kind=$1".to_owned()];
     let mut binds: Vec<Bind> = vec![Bind::Text(kind.to_owned())];
-    let (shared, shared_binds, next) = signal_conditions(parsed, 2, "");
+    let (shared, shared_binds, next) = signal_conditions(scope, parsed, 2, "");
     conditions.extend(shared);
     binds.extend(shared_binds);
     let projection = if kind == "feedback" {
@@ -535,12 +561,16 @@ fn build_list_sql(kind: &str, parsed: &ParsedQuery, offset: i64) -> (String, Vec
     (sql, binds)
 }
 
-fn build_detail_sql(kind: &str, id: &str, parsed: &ParsedQuery) -> (String, Vec<Bind>) {
+fn build_detail_sql(
+    scope: &ObservabilityScope,
+    kind: &str,
+    id: &str,
+    parsed: &ParsedQuery,
+) -> (String, Vec<Bind>) {
     let mut conditions: Vec<String> = vec![
         "kind=$1".to_owned(),
         "id=$2".to_owned(),
-        "COALESCE(payload->>'organizationId','local')='local'".to_owned(),
-        "COALESCE(payload->>'userId','local')='local'".to_owned(),
+        scope.event_predicate(""),
     ];
     let mut binds: Vec<Bind> = vec![Bind::Text(kind.to_owned()), Bind::Text(id.to_owned())];
     for (next, (key, value)) in (3_i32..).zip(&parsed.scope) {

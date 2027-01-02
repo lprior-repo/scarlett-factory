@@ -1,21 +1,23 @@
+use super::agentvoiceparity::{PROJECT, seed_project, voice};
 use super::*;
 
 const VOICE_FIXTURES: &str = include_str!("voice-fixtures.sql");
-const NO_MODEL_ERROR: &str = "No model available: this run started without a controller session context, so no model selection could be resolved.";
 
 #[tokio::test]
 async fn mounted_voice_reads_and_speak_listen_variants_resolve_without_a_provider() -> TestResult {
     let fx = fixture().await?;
+    seed_project(&fx).await?;
     let router = router_for(&fx).await?;
-    let unavailable = json!({"error": NO_MODEL_ERROR});
-
-    for path in [
-        "/api/agents/code-agent/voice/speakers",
-        "/api/agents/code-agent/voice/listener",
+    for (path, expected) in [
+        ("/api/agents/code-agent/voice/speakers", json!([])),
+        (
+            "/api/agents/code-agent/voice/listener",
+            json!({"enabled": false}),
+        ),
     ] {
-        let (status, body) = send(&router, Method::GET, path, None).await?;
-        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{path}: {body}");
-        assert_eq!(body, unavailable, "{path}");
+        let (status, body) = voice(&router, Some(PROJECT), Method::GET, path, None).await?;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        assert_eq!(body, expected, "{path}");
     }
 
     for (path, body) in [
@@ -40,20 +42,26 @@ async fn mounted_voice_reads_and_speak_listen_variants_resolve_without_a_provide
             json!({"audio": "aGVsbG8="}),
         ),
     ] {
-        let (status, response) = send(&router, Method::POST, path, Some(body)).await?;
+        let (status, response) =
+            voice(&router, Some(PROJECT), Method::POST, path, Some(body)).await?;
+        let expected = if path.ends_with("/speak") {
+            StatusCode::BAD_REQUEST
+        } else {
+            StatusCode::INTERNAL_SERVER_ERROR
+        };
+        assert_eq!(status, expected, "{path}: {response}");
         assert_eq!(
-            status,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "{path}: {response}"
+            response,
+            json!({"error": "No voice provider configured"}),
+            "{path}"
         );
-        assert_eq!(response, unavailable, "{path}");
     }
 
     for path in [
         "/api/agents/no-such-agent/voice/speakers",
         "/api/agents/no-such-agent/voice/listener",
     ] {
-        let (status, body) = send(&router, Method::GET, path, None).await?;
+        let (status, body) = voice(&router, Some(PROJECT), Method::GET, path, None).await?;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {body}");
         assert_eq!(
             body,
@@ -181,8 +189,9 @@ async fn configured_voice_listener_get_does_not_initialize_voice_settings_schema
         .await?;
     let router = router_for(&fx).await?;
 
-    let (status, response) = send(
+    let (status, response) = voice(
         &router,
+        Some(PROJECT),
         Method::GET,
         "/api/agents/code-agent/voice/listener",
         None,
@@ -202,6 +211,7 @@ async fn configured_voice_listener_get_does_not_initialize_voice_settings_schema
 #[tokio::test]
 async fn mounted_voice_speak_and_listen_validate_bodies_before_provider_resolution() -> TestResult {
     let fx = fixture().await?;
+    seed_project(&fx).await?;
     let router = router_for(&fx).await?;
     let invalid = |field: &str, message: &str| json!({"error": "Invalid request body", "issues": [{"field": field, "message": message}]});
 
@@ -251,13 +261,15 @@ async fn mounted_voice_speak_and_listen_validate_bodies_before_provider_resoluti
             invalid("options", "Invalid input: expected record, received array"),
         ),
     ] {
-        let (status, response) = send(&router, Method::POST, path, Some(body)).await?;
+        let (status, response) =
+            voice(&router, Some(PROJECT), Method::POST, path, Some(body)).await?;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {response}");
         assert_eq!(response, expected, "{path}");
     }
 
-    let (status, response) = send(
+    let (status, response) = voice(
         &router,
+        Some(PROJECT),
         Method::POST,
         "/api/agents/code-agent/voice/speak",
         Some(json!({"text": ""})),
@@ -267,8 +279,9 @@ async fn mounted_voice_speak_and_listen_validate_bodies_before_provider_resoluti
     assert_eq!(response, json!({"error": "text is required"}));
 
     for audio in [json!(null), json!(false), json!(0), json!("")] {
-        let (status, response) = send(
+        let (status, response) = voice(
             &router,
+            Some(PROJECT),
             Method::POST,
             "/api/agents/code-agent/voice/listen",
             Some(json!({"audio": audio})),
@@ -278,8 +291,9 @@ async fn mounted_voice_speak_and_listen_validate_bodies_before_provider_resoluti
         assert_eq!(response, json!({"error": "Audio data is required"}));
     }
 
-    let (status, missing_agent) = send(
+    let (status, missing_agent) = voice(
         &router,
+        Some(PROJECT),
         Method::POST,
         "/api/agents/no-such-agent/voice/speak",
         Some(json!({"text": "hello"})),
@@ -296,6 +310,7 @@ async fn mounted_voice_speak_and_listen_validate_bodies_before_provider_resoluti
 #[tokio::test]
 async fn mounted_voice_malformed_audio_is_rejected_before_model_selection() -> TestResult {
     let fx = fixture().await?;
+    seed_project(&fx).await?;
     let router = router_for(&fx).await?;
 
     for (body, message) in [
@@ -311,8 +326,9 @@ async fn mounted_voice_malformed_audio_is_rejected_before_model_selection() -> T
             "Unsupported audio file type.",
         ),
     ] {
-        let (status, response) = send(
+        let (status, response) = voice(
             &router,
+            Some(PROJECT),
             Method::POST,
             "/api/agents/code-agent/voice/listen",
             Some(body),

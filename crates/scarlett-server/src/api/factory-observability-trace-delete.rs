@@ -115,8 +115,6 @@ pub(super) async fn cascade(
     trace_ids: &[String],
 ) -> Result<(StatusCode, Value), String> {
     let mut connection = pool.acquire().await.map_err(db)?;
-    // SQLx may send BEGIN before installing its rollback depth. Do not return
-    // a connection cancelled in that interval to the shared pool.
     connection.close_on_drop();
     let mut transaction = connection.begin().await.map_err(db)?;
     sqlx::query(SET_DEADLINE)

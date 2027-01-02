@@ -2,10 +2,12 @@ use dioxus::prelude::*;
 
 use crate::{
     api, attention, audit,
+    parity,
     board::BoardScreen,
     board_settings, card_page, create_board, datasets,
     features::{self, Availability, Feature},
     fleet, intake, knowledge, overview, parity,
+    parity::s9::{S9Page, ScreenKind},
     routes::{Route, config_route, return_to_route, skills_route},
     rule_decisions, s3, schedules, sessions, settings,
     shell::{ErrorNotice, FactoryShell, Redirect},
@@ -309,6 +311,78 @@ pub(crate) fn CreateBoard(project_id: String) -> Element {
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
+fn evidence_screen(
+    kind: parity::s5::ScreenKind,
+    project_id: String,
+    run_id: String,
+    query: &[(&str, Option<String>)],
+) -> Element {
+    let api = parity::s5::client::Api::new(project_id.clone());
+    let run = api.run(run_id.clone());
+    let loader_run = run.clone();
+    let loader = parity::s5::model::source::SourceLoader::new(move || {
+        let run = loader_run.clone();
+        async move { run.source().await }
+    });
+    let mut context = parity::s5::ScreenContext::new(project_id, run_id, api)
+        .with_source_loader(loader);
+    context.query = query
+        .iter()
+        .filter_map(|(key, value)| value.as_ref().map(|value| ((*key).to_owned(), value.clone())))
+        .collect();
+    parity::s5::render(kind, context)
+}
+
+#[component]
+pub(crate) fn RunFiles(
+    project_id: String,
+    run_id: String,
+    scope: Option<String>,
+    commit: Option<String>,
+) -> Element {
+    evidence_screen(
+        parity::s5::ScreenKind::Files,
+        project_id,
+        run_id,
+        &[("scope", scope), ("commit", commit)],
+    )
+}
+
+#[component]
+pub(crate) fn RunArtifacts(project_id: String, run_id: String) -> Element {
+    evidence_screen(parity::s5::ScreenKind::Artifacts, project_id, run_id, &[])
+}
+
+#[component]
+pub(crate) fn RunLogs(project_id: String, run_id: String) -> Element {
+    evidence_screen(parity::s5::ScreenKind::Logs, project_id, run_id, &[])
+}
+
+#[component]
+pub(crate) fn RunEvents(project_id: String, run_id: String, view: Option<String>) -> Element {
+    evidence_screen(
+        parity::s5::ScreenKind::Events,
+        project_id,
+        run_id,
+        &[("view", view)],
+    )
+}
+
+#[component]
+pub(crate) fn RunSource(project_id: String, run_id: String) -> Element {
+    evidence_screen(parity::s5::ScreenKind::Source, project_id, run_id, &[])
+}
+
+#[component]
+pub(crate) fn RunSettings(project_id: String, run_id: String, view: Option<String>) -> Element {
+    evidence_screen(
+        parity::s5::ScreenKind::Settings,
+        project_id,
+        run_id,
+        &[("view", view)],
+    )
+}
+
 #[component]
 pub(crate) fn Overview(project_id: String) -> Element {
     rsx! { Redirect { to: Route::Metrics { project_id } } }
@@ -347,6 +421,47 @@ pub(crate) fn Knowledge(project_id: String) -> Element {
         Availability::Loading => rsx! { p { role: "status", "Loading Factory features…" } },
     };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn KnowledgeExplorer(
+    instance: Option<String>,
+    page: Option<String>,
+    item: Option<String>,
+    view: Option<String>,
+) -> Element {
+    let projects = use_resource(api::projects);
+    match &*projects.read() {
+        Some(Ok(list)) => {
+            let Some(project) = list.first() else {
+                return rsx! { Redirect { to: Route::Onboarding {} } };
+            };
+            let query = [
+                ("instance", instance),
+                ("page", page),
+                ("item", item),
+                ("view", view),
+            ]
+            .into_iter()
+            .filter_map(|(key, value)| {
+                value
+                    .filter(|value| !value.is_empty())
+                    .map(|value| format!("{key}={}", api::encode(&value)))
+            })
+            .collect::<Vec<_>>()
+            .join("&");
+            rsx! {
+                parity::s18::screen::KnowledgeScreen {
+                    key: "{project.id}",
+                    project_id: project.id.clone(),
+                    organization: project.name.clone(),
+                    initial_query: query,
+                }
+            }
+        }
+        Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+        None => rsx! { p { role: "status", "Loading factories…" } },
+    }
 }
 
 #[component]
@@ -461,6 +576,63 @@ pub(crate) fn WorkNewSkill(project_id: String) -> Element {
 pub(crate) fn BoardNewSkill(project_id: String, board_id: String) -> Element {
     let _ = board_id;
     rsx! { Redirect { to: Route::Settings { project_id, section: "new-skill".into() } } }
+}
+
+pub(crate) fn platform_screen(section: &str) -> Option<ScreenKind> {
+    Some(match section {
+        "server" => ScreenKind::Server,
+        "models" => ScreenKind::Models,
+        "integrations" => ScreenKind::Integrations,
+        "sandboxes" => ScreenKind::Sandboxes,
+        "security" => ScreenKind::Security,
+        "storage" => ScreenKind::Storage,
+        "monitoring" => ScreenKind::Monitoring,
+        "live-events" => ScreenKind::LiveEvents,
+        _ => return None,
+    })
+}
+
+#[component]
+pub(crate) fn PlatformSettings(project_id: String) -> Element {
+    platform_page(project_id, ScreenKind::SettingsIndex)
+}
+
+#[component]
+pub(crate) fn PlatformSettingsSection(project_id: String, section: String) -> Element {
+    match platform_screen(&section) {
+        Some(kind) => platform_page(project_id, kind),
+        None if crate::parity::s9::platform::is_project_settings(&section) => {
+            rsx! { Redirect { to: Route::Settings { project_id, section } } }
+        }
+        None => {
+            let child = rsx! { ui::ErrorPage {
+                title: "Settings section not found".to_string(),
+                message: format!("No platform settings section named “{section}”."),
+                child: None,
+            } };
+            rsx! { FactoryShell { project_id, active: "settings".to_string(), child } }
+        }
+    }
+}
+
+#[component]
+pub(crate) fn V2Settings(project_id: String) -> Element {
+    platform_page(project_id, ScreenKind::V2Settings)
+}
+
+#[component]
+pub(crate) fn StudioSettings(project_id: String) -> Element {
+    platform_page(project_id, ScreenKind::MastraSettings)
+}
+
+#[component]
+pub(crate) fn StudioResources(project_id: String) -> Element {
+    platform_page(project_id, ScreenKind::MastraResources)
+}
+
+fn platform_page(project_id: String, kind: ScreenKind) -> Element {
+    let child = rsx! { S9Page { project_id: project_id.clone(), kind } };
+    rsx! { FactoryShell { project_id, active: "settings".to_string(), child } }
 }
 
 #[component]
