@@ -12,7 +12,11 @@ const WORKFLOW_REFERENCE_KEYS: [&str; 4] = ["workflow", "name", "graph_digest", 
 
 pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>, accepts: fn(&Node) -> bool) {
     for (index, node) in graph.nodes.iter().enumerate() {
-        let id = crate::ids::NodeId::new(u32::try_from(index).unwrap_or(u32::MAX));
+        let raw_id = match u32::try_from(index) {
+            Ok(value) => value,
+            Err(_) => u32::MAX,
+        };
+        let id = crate::ids::NodeId::new(raw_id);
         let mut skip_remaining = false;
         if known_kind(&node.kind) {
             if !valid_settings(node) {
@@ -71,8 +75,7 @@ fn valid_settings(node: &Node) -> bool {
                     "model" => valid_required(settings, &["prompt", "input"], &["model", "system"]),
                     "ask" => valid_required(settings, &["question"], &["prompt", "label"]),
                     "judge" => {
-                        settings.len() == 1
-                            && settings.get("commit").is_some_and(valid_commit)
+                        settings.len() == 1 && settings.get("commit").is_some_and(valid_commit)
                     }
                     "publish" => {
                         valid_required(settings, &["branch"], &["repository", "title", "body"])
@@ -232,7 +235,10 @@ fn valid_retry(retry: &crate::graph::Retry) -> bool {
 }
 
 fn payload_size(value: &Value) -> Option<usize> {
-    serde_json::to_vec(value).ok().map(|bytes| bytes.len())
+    match serde_json::to_vec(value) {
+        Ok(bytes) => Some(bytes.len()),
+        Err(_) => None,
+    }
 }
 
 #[cfg(test)]

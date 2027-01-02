@@ -116,8 +116,9 @@ impl ReplayDb {
         if let Some(mut tempdir) = self.tempdir.take() {
             tempdir.disable_cleanup(true);
         }
-        fs::remove_dir_all(&self.root).map_err(|error| ReplayDbError::Removal {
-            path: self.root.clone(),
+        let root = std::mem::take(&mut self.root);
+        fs::remove_dir_all(&root).map_err(|error| ReplayDbError::Removal {
+            path: root,
             message: error.to_string(),
             error: Box::new(error),
         })?;
