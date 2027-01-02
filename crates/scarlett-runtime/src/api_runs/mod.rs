@@ -2,9 +2,8 @@ pub mod definitions;
 #[path = "definitions-pg.rs"]
 mod definitions_pg;
 pub use definitions_pg::PgRunDefinitions;
-pub mod versions;
-pub mod blobs;
 mod alias;
+pub mod blobs;
 mod follow;
 mod legacy;
 mod manage;
@@ -12,6 +11,7 @@ mod pg_source;
 mod status;
 mod store;
 mod timing;
+pub mod versions;
 
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -27,7 +27,8 @@ pub use follow::{
 };
 pub use legacy::{Action, apply};
 pub use manage::{
-    Deletion, archive, delete, link_parent, set_title, settings, unarchive, unlink_parent,
+    DeleteHook, Deletion, archive, delete, delete_with_hooks, link_parent, set_title, settings,
+    unarchive, unlink_parent,
 };
 pub use pg_source::PgEventSource;
 pub use status::{FailureReason, RunStatus};

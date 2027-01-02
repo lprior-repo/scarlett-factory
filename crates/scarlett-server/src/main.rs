@@ -960,6 +960,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // Scarlett request gate: the Fabro handlers own their own authentication and
     // error bodies (matching upstream), instead of the gate's catch-all 401/404.
     // `/health` stays with the existing health router.
+    let remote_cleanup = tokio::spawn(
+        std::sync::Arc::new(units::fabro_sandboxes_cleanup::RemoteCleanup::new(
+            projects.pool.clone(),
+            units::fabro_sandboxes_driver::DriverProviders::new(projects.pool.clone()),
+        ))
+        .run(stop.subscribe()),
+    );
     let fabro_access = units::fabro::router(&projects)?;
     let terminals =
         units::fabro::terminal::Terminals::new(stop.subscribe(), launch_environment::var("PATH"));
@@ -1018,6 +1025,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         managed_dataset_result,
         custom_provider_result,
         dispatch_result,
+        cleanup_result,
         terminal_result,
     ) = tokio::join!(
         drain_dispatch_worker("notification", notifications, Duration::from_secs(5)),
@@ -1048,6 +1056,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         ),
         tokio::time::timeout(Duration::from_secs(5), custom_providers.drain()),
         drain_dispatch_worker("dispatch", Some(dispatcher), Duration::from_secs(5)),
+        drain_dispatch_worker(
+            "remote sandbox cleanup",
+            Some(remote_cleanup),
+            Duration::from_secs(5)
+        ),
         terminals.drain(),
     );
     // Turns call the router, so it stops after the workers.
@@ -1069,6 +1082,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     custom_provider_result??;
     dispatch_result?;
     terminal_result?;
+    cleanup_result?;
     router_result?;
     Ok(())
 }

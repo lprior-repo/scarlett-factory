@@ -84,6 +84,9 @@ fn store_error(error: StoreError) -> ApiError {
         StoreError::Active(_) => ApiError::conflict("run is not in a terminal state"),
         StoreError::HasChildren => ApiError::conflict("run has engine children"),
         StoreError::Releasing => ApiError::conflict("run sandbox is still being released"),
+        StoreError::CleanupPending => ApiError::conflict(
+            "Run deleted, but remote sandbox cleanup is pending; retry deletion to check cleanup.",
+        ),
         StoreError::Budget => {
             ApiError::conflict("run budget could not be settled; retry the request")
                 .with_code("run_budget_unsettled")
