@@ -1,6 +1,11 @@
 mod provenance;
+mod resolve;
 
 pub use provenance::{PinnedProvenance, WorkflowSourcePin, get_provenance, record_provenance_in};
+pub use resolve::{
+    AuthorizedRepository, MirrorSource, TrustedMirror, authorize_repository, trusted_mirror,
+    trusted_mirror_for_pin,
+};
 
 use thiserror::Error;
 use uuid::Uuid;
@@ -15,6 +20,8 @@ pub enum MaterializeError {
     RepositoryNotLinked(String),
     #[error("trusted repository mapping is unavailable: {0}")]
     Mapping(String),
+    #[error("no trusted repository mapping is configured: {0}")]
+    NoMapping(String),
     #[error("repository clone URL is not configured for the authorized repository")]
     CloneUrlUnavailable,
     #[error("invalid Git {field} `{value}`")]
@@ -35,6 +42,8 @@ pub enum MaterializeError {
     Database(#[from] sqlx::Error),
     #[error("materializer worker failed")]
     Worker,
+    #[error("repository credentials are unavailable")]
+    CredentialsUnavailable,
 }
 
 #[must_use]

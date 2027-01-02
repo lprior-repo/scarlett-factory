@@ -150,7 +150,7 @@ fn decode_provenance(row: sqlx::postgres::PgRow) -> Result<PinnedProvenance, Mat
     Ok(provenance)
 }
 
-fn validate_repository_url(value: &str) -> Result<(), MaterializeError> {
+pub(crate) fn validate_repository_url(value: &str) -> Result<(), MaterializeError> {
     let url = url::Url::parse(value).map_err(|_| invalid("repository URL", value))?;
     let valid = url.as_str() == value
         && url.username().is_empty()
