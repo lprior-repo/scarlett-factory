@@ -141,6 +141,32 @@ fn workspace_page_and_permissions_cover_visible_states() {
 }
 
 #[test]
+fn workspace_capabilities_decode_exact_server_keys() {
+    let info: WorkspaceInfo = serde_json::from_value(serde_json::json!({
+        "id": "workspace-a",
+        "name": "Workspace",
+        "isWorkspaceConfigured": true,
+        "status": "ready",
+        "capabilities": {
+            "hasFilesystem": true,
+            "hasDynamicFilesystem": false,
+            "hasSandbox": true,
+            "canBM25": true,
+            "canVector": true,
+            "canHybrid": false,
+            "hasSkills": true
+        },
+        "safety": {"readOnly": false}
+    }))
+    .unwrap();
+    assert!(info.capabilities.has_filesystem);
+    assert!(!info.capabilities.has_dynamic_filesystem);
+    assert!(info.capabilities.has_skills);
+    assert!(info.capabilities.can_bm25);
+    assert!(info.capabilities.can_vector);
+}
+
+#[test]
 fn workspace_file_formats_and_tree_keys_follow_contract() {
     assert_eq!(file_kind("photo.PNG", None, ""), FileKind::Image);
     assert_eq!(file_kind("movie.mp4", None, ""), FileKind::Video);
