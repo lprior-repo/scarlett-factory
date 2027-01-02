@@ -190,6 +190,10 @@ impl Utf8Decoder {
 pub const TERMINAL_CELL_WIDTH: f64 = 8.0;
 pub const TERMINAL_CELL_HEIGHT: f64 = 16.0;
 
+pub fn should_send_resize(status: TerminalStatus, width_px: f64, height_px: f64) -> bool {
+    status == TerminalStatus::Connected && width_px > 0.0 && height_px > 0.0
+}
+
 pub fn terminal_dimensions(width_px: f64, height_px: f64) -> (u16, u16) {
     fn cells(pixels: f64, cell: f64) -> u16 {
         if !pixels.is_finite() || pixels <= 0.0 {
@@ -285,6 +289,12 @@ impl Drop for BrowserSocket {
     }
 }
 
+fn detach_handlers(socket: &JsValue) {
+    for key in ["onmessage", "onopen", "onerror", "onclose"] {
+        let _ = js_sys::Reflect::set(socket, &JsValue::from_str(key), &JsValue::NULL);
+    }
+}
+
 fn js_error(error: JsValue) -> String {
     error.as_string().unwrap_or_else(|| format!("{error:?}"))
 }
@@ -346,6 +356,7 @@ impl TerminalSocket for BrowserSocket {
     }
 
     fn close(&mut self) {
+        detach_handlers(&self.socket);
         if let Ok(close) = function(&self.socket, "close") {
             let _ = close.call0(&self.socket);
         }
@@ -584,7 +595,7 @@ pub fn TerminalScreen(
     let resize_status = status;
     let mut resize_failure = failure;
     let send_resize = Rc::new(move |width: f64, height: f64| {
-        if *resize_status.peek() != TerminalStatus::Connected {
+        if !should_send_resize(*resize_status.peek(), width, height) {
             return;
         }
         let (cols, rows) = terminal_dimensions(width, height);
@@ -678,9 +689,9 @@ pub fn TerminalScreen(
             }
         });
     }));
-    let terminal_path = workflow_id
-        .as_deref()
-        .map(|workflow| super::routes::terminal_full_path(workflow, &run_id));
+    let terminal_path = workflow_id.as_deref().map(|workflow| {
+        super::routes::terminal_full_path(workflow, &run_id, selected_project.as_deref())
+    });
     let connected_resize = send_resize.clone();
     use_effect(move || {
         if *status.read() == TerminalStatus::Connected {

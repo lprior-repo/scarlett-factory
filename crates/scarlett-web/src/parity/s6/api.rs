@@ -275,6 +275,7 @@ struct Data<T> {
 #[derive(Deserialize)]
 struct Entries {
     entries: Vec<WorkspaceItem>,
+    error: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -498,6 +499,7 @@ impl HttpWorkspaceApi {
     }
 
     async fn directory(&self, id: &str, path: &str) -> Result<Vec<WorkspaceItem>, ClientError> {
+        let path = if path.is_empty() { "/" } else { path };
         get::<Entries>(
             &workspace_url(
                 id,
@@ -506,7 +508,10 @@ impl HttpWorkspaceApi {
             &self.project_id,
         )
         .await
-        .map(|list| list.entries)
+        .and_then(|list| match list.error {
+            Some(message) => Err(ClientError::http(404, Some(message))),
+            None => Ok(list.entries),
+        })
     }
 
     async fn read(
