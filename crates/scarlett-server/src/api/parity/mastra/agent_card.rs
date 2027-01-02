@@ -222,7 +222,7 @@ mod tests {
                 .execute(&pool)
                 .await?;
             sqlx::raw_sql(include_str!(
-                "../../../../../migrations/0310-api-credentials.sql"
+                "../../../../../../migrations/0310-api-credentials.sql"
             ))
             .execute(&pool)
             .await?;
