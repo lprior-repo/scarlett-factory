@@ -29,6 +29,7 @@ pub mod runs;
 pub mod schema;
 pub mod shard;
 pub mod snapshots;
+pub mod stream;
 pub mod steps;
 pub mod stream;
 pub mod takeover;

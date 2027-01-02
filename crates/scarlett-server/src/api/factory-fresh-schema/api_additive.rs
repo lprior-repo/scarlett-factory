@@ -5,6 +5,7 @@ pub const ADDITIVE_MIGRATIONS: &[&str] = &[
     include_str!("../../../../../migrations/0430-agent-run-tools.sql"),
     include_str!("../../../../../migrations/0440-agent-run-tools-scope.sql"),
     include_str!("../../../../../migrations/0482-agent-thread-leases.sql"),
+    include_str!("../../../../../migrations/0452-a2a-tasks.sql"),
 ];
 use sqlx::{Postgres, Transaction};
 
@@ -22,6 +23,7 @@ pub async fn install(transaction: &mut Transaction<'_, Postgres>) -> Result<(), 
         include_str!("../../../../../migrations/0454-fb11-automations.sql"),
         include_str!("../../../../../migrations/0482-agent-thread-leases.sql"),
         include_str!("../../../../../migrations/0493-agent-queue-work.sql"),
+        include_str!("../../../../../migrations/0452-a2a-tasks.sql"),
     ] {
         sqlx::raw_sql(migration).execute(&mut **transaction).await?;
     }

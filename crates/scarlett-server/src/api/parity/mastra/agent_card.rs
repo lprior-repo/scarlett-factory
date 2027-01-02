@@ -5,12 +5,11 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use crate::units::{
     ProjectReads,
-    parity::{ApiError, ApiPrincipal, ProjectScope},
+    parity::{ApiError, ApiPrincipal, ProjectScope, mastra::stored_scope::StoredScope},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,15 +30,14 @@ async fn agent_card(
     Path(agent_id): Path<String>,
     request: Request,
 ) -> Response {
-    let principal = match ApiPrincipal::resolve(&storage.pool, &request, Timestamp::now()).await {
-        Ok(principal) => principal,
-        Err(error) => return card_response(error.status(), error.encode_mastra()),
-    };
-    if let Err(error) =
-        ProjectScope::from_headers(&storage.pool, &principal, request.headers()).await
-    {
+    let Some(principal) = request.extensions().get::<ApiPrincipal>() else {
+        let error = ApiError::unauthorized();
         return card_response(error.status(), error.encode_mastra());
-    }
+    };
+    let Some(project) = request.extensions().get::<ProjectScope>() else {
+        let error = ApiError::unauthorized();
+        return card_response(error.status(), error.encode_mastra());
+    };
     let version = match protocol_version(request.headers()) {
         Ok(version) => version,
         Err(error) => {
@@ -61,11 +59,22 @@ async fn agent_card(
             ApiError::not_found(format!("Agent with id {agent_id} not found")).encode_mastra(),
         );
     }
-    let Some(agent) = built_in_agent(&agent_id) else {
-        return card_response(
-            StatusCode::NOT_FOUND,
-            ApiError::not_found(format!("Agent with id {agent_id} not found")).encode_mastra(),
-        );
+    let stored_scope =
+        StoredScope::new(project.org_id(), project.project_id(), principal.user_id());
+    let agent = match published_agent(&storage, &stored_scope, principal.user_id(), &agent_id).await
+    {
+        Ok(Some(agent)) => agent,
+        Ok(None) => {
+            return card_response(
+                StatusCode::NOT_FOUND,
+                ApiError::not_found(format!("Agent with id {agent_id} not found")).encode_mastra(),
+            );
+        }
+        Err(error) => {
+            tracing::warn!(%error, "A2A agent card lookup failed");
+            let error = ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "Agent lookup failed");
+            return card_response(error.status(), error.encode_mastra());
+        }
     };
     let origin = crate::units::factory_public_origin::trusted_origin(request.headers());
     let url = origin.map_or_else(
@@ -75,6 +84,34 @@ async fn agent_card(
     card_response(
         StatusCode::OK,
         Json(make_card(&agent, &agent_id, url, version)).into_response(),
+    )
+}
+
+async fn published_agent(
+    storage: &ProjectReads,
+    scope: &StoredScope,
+    caller: &str,
+    agent_id: &str,
+) -> Result<Option<Value>, sqlx::Error> {
+    if let Some(agent) = built_in_agent(agent_id) {
+        return Ok(Some(agent));
+    }
+    Ok(
+        crate::units::factory_scarlett_api_stored_agents::get_resolved_in(
+            &storage.pool,
+            Some(scope),
+            agent_id,
+            "published",
+        )
+        .await?
+        .filter(|agent| {
+            agent["status"] == "published"
+                && crate::units::factory_scarlett_api_agent_generate::visible(
+                    agent["authorId"].as_str(),
+                    agent["visibility"].as_str(),
+                    caller,
+                )
+        }),
     )
 }
 
@@ -148,7 +185,7 @@ fn make_card(agent: &Value, agent_id: &str, url: String, version: ProtocolVersio
                 {"url":url,"protocolBinding":"JSONRPC","protocolVersion":"1.0"}
             ],
             "capabilities": {
-                "streaming":false,
+                "streaming":true,
                 "pushNotifications":false,
                 "extensions":[],
                 "extendedAgentCard":false
@@ -170,7 +207,7 @@ fn make_card(agent: &Value, agent_id: &str, url: String, version: ProtocolVersio
         "security":[],
         "securitySchemes":{},
         "capabilities": {
-            "streaming":false,
+            "streaming":true,
             "pushNotifications":false,
             "stateTransitionHistory":false,
             "extensions":[]
@@ -183,10 +220,173 @@ fn make_card(agent: &Value, agent_id: &str, url: String, version: ProtocolVersio
 
 #[cfg(test)]
 mod tests {
-    use axum::http::{HeaderMap, HeaderValue};
-    use serde_json::json;
+    use std::{
+        error::Error,
+        net::{IpAddr, SocketAddr},
+    };
 
-    use super::{ProtocolVersion, built_in_agent, make_card, protocol_version};
+    use axum::{
+        body::Body,
+        extract::Request,
+        http::{HeaderMap, HeaderValue, StatusCode, header},
+    };
+    use jiff::{Timestamp, ToSpan as _};
+    use sqlx::PgPool;
+    use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+    use tower::ServiceExt as _;
+    use uuid::Uuid;
+
+    use super::{ProtocolVersion, built_in_agent, make_card, protocol_version, routes};
+    use crate::{
+        connection_metadata::ConnectionMetadata,
+        units::{
+            factory_scarlett_api_agent_controller::test_support,
+            factory_scarlett_api_gate,
+            parity::{CredentialKind, CredentialStore, NewCredential, ProjectScope},
+        },
+    };
+
+    struct Fixture {
+        pool: PgPool,
+        schema: String,
+        project: Uuid,
+        foreign_project: Uuid,
+    }
+
+    impl Fixture {
+        async fn new() -> Result<Self, Box<dyn Error>> {
+            let url = std::env::var("DATABASE_URL")?;
+            if std::env::var("SCARLETT_PG_TEST_URL").is_err() {
+                return Err("SCARLETT_PG_TEST_URL is required".into());
+            }
+            let schema = format!("ma21_{}", Uuid::new_v4().simple());
+            let options = url
+                .parse::<PgConnectOptions>()?
+                .options([("search_path", schema.as_str())]);
+            let pool = PgPoolOptions::new()
+                .max_connections(2)
+                .connect_with(options)
+                .await?;
+            sqlx::query(&format!("CREATE SCHEMA {schema}"))
+                .execute(&pool)
+                .await?;
+            sqlx::raw_sql(include_str!(
+                "../../../../../../migrations/0310-api-credentials.sql"
+            ))
+            .execute(&pool)
+            .await?;
+            sqlx::query(
+                "CREATE TABLE factory_projects (\
+                 id uuid PRIMARY KEY, org_id text NOT NULL, created_by text NOT NULL, \
+                 name text NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL)",
+            )
+            .execute(&pool)
+            .await?;
+            let project = Uuid::new_v4();
+            let foreign_project = Uuid::new_v4();
+            for (id, org) in [(project, "local"), (foreign_project, "foreign")] {
+                sqlx::query(
+                    "INSERT INTO factory_projects \
+                     (id, org_id, created_by, name, created_at, updated_at) \
+                     VALUES ($1, $2, 'fixture', 'fixture', now(), now())",
+                )
+                .bind(id)
+                .bind(org)
+                .execute(&pool)
+                .await?;
+            }
+            Ok(Self {
+                pool,
+                schema,
+                project,
+                foreign_project,
+            })
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let schema = self.schema.clone();
+            let pool = self.pool.clone();
+            tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(async move {
+                    let _ = sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+                        .execute(&pool)
+                        .await;
+                });
+            });
+        }
+    }
+
+    async fn mounted(
+        fixture: &Fixture,
+        project: Uuid,
+        peer: IpAddr,
+        token: Option<&str>,
+    ) -> Result<axum::response::Response, Box<dyn Error>> {
+        let host = if peer.is_loopback() {
+            "localhost:4111"
+        } else {
+            "api.example.com"
+        };
+        let mut builder = Request::builder()
+            .method("GET")
+            .uri("/api/.well-known/code-agent/agent-card.json")
+            .header(header::HOST, host)
+            .header(header::ORIGIN, format!("http://{host}"))
+            .header(ProjectScope::HEADER, project.to_string());
+        if let Some(token) = token {
+            builder = builder.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        let mut request = builder.body(Body::empty())?;
+        request.extensions_mut().insert(ConnectionMetadata::new(
+            SocketAddr::new(peer, 12345),
+            SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 4111),
+        ));
+        let mut storage = test_support::storage_at("postgres://factory@localhost/scarlett_test");
+        storage.pool = fixture.pool.clone();
+        let app = routes()
+            .layer(axum::middleware::from_fn(factory_scarlett_api_gate::handle))
+            .layer(axum::Extension(storage));
+        Ok(app.oneshot(request).await?)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mounted_card_enforces_loopback_project_and_remote_credentials()
+    -> Result<(), Box<dyn Error>> {
+        let fixture = Fixture::new().await?;
+        let local = IpAddr::from([127, 0, 0, 1]);
+        let remote = IpAddr::from([192, 0, 2, 1]);
+
+        let response = mounted(&fixture, fixture.project, local, None).await?;
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let response = mounted(&fixture, fixture.foreign_project, local, None).await?;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+        let response = mounted(&fixture, fixture.project, remote, None).await?;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+        let token = ["card", "token"].join("-");
+        CredentialStore::new(fixture.pool.clone())
+            .insert(NewCredential {
+                id: Uuid::new_v4(),
+                token: &token,
+                kind: CredentialKind::Token,
+                org_id: "local",
+                user_id: "remote-user",
+                project_ids: &[fixture.project],
+                default_project_id: None,
+                run_id: None,
+                sandbox_inventory: false,
+                expires_at: Timestamp::now().checked_add(1.hours()).ok_or("timestamp")?,
+                created_at: Timestamp::now(),
+            })
+            .await?;
+        let response = mounted(&fixture, fixture.project, remote, Some(&token)).await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        Ok(())
+    }
 
     #[test]
     fn protocol_versions_are_strict() {
@@ -201,7 +401,7 @@ mod tests {
     }
 
     #[test]
-    fn built_in_card_does_not_advertise_deferred_execution() {
+    fn built_in_card_advertises_mounted_execution() {
         let agent = built_in_agent("code-agent").unwrap_or_else(|| panic!("code agent"));
         let card = make_card(
             &agent,
@@ -210,7 +410,7 @@ mod tests {
             ProtocolVersion::V03,
         );
         assert_eq!(card["name"], "code-agent");
-        assert_eq!(card["capabilities"]["streaming"], false);
+        assert_eq!(card["capabilities"]["streaming"], true);
         assert_eq!(card["capabilities"]["pushNotifications"], false);
         assert!(
             card["skills"]
@@ -222,7 +422,7 @@ mod tests {
 
     #[test]
     fn v1_card_has_two_interfaces_and_no_legacy_url() {
-        let agent = json!({"instructions":"test instructions","tools":{}});
+        let agent = serde_json::json!({"instructions":"test instructions","tools":{}});
         let card = make_card(
             &agent,
             "code-agent",
