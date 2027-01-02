@@ -239,18 +239,11 @@ impl<T: Transport> Client<T> {
         self.write(Verb::Post, BLOCKS.into(), params).await
     }
 
-    pub(super) async fn save(
-        &self,
-        id: &str,
-        params: &Params,
-    ) -> Result<PromptBlock, Failure> {
+    pub(super) async fn save(&self, id: &str, params: &Params) -> Result<PromptBlock, Failure> {
         self.write(Verb::Patch, Self::block_url(id), params).await
     }
 
-    pub(super) async fn all_blocks(
-        &self,
-        sort: Option<Direction>,
-    ) -> Result<PromptPage, Failure> {
+    pub(super) async fn all_blocks(&self, sort: Option<Direction>) -> Result<PromptPage, Failure> {
         let first = self.blocks(0, sort).await?;
         let total = first.total;
         let mut blocks = first.prompt_blocks;

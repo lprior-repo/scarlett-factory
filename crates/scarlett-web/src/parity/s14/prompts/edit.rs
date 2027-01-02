@@ -387,10 +387,8 @@ fn Editor(page: Page, source: Source, block: Rc<PromptBlock>, previous: Option<S
                         if let Ok(mut draft) = draft.try_write() {
                             draft.mark_saved(form);
                         }
-                        page.saved.set(Some((
-                            page.block.revision(),
-                            Rc::new(saved),
-                        )));
+                        page.saved
+                            .set(Some((page.block.revision(), Rc::new(saved))));
                         toast_success("Draft saved");
                         page.reload();
                     }

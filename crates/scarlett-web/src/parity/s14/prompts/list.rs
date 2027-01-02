@@ -141,9 +141,7 @@ pub(super) fn PromptList(project_id: String, direction: Option<Direction>) -> El
 }
 
 pub(super) fn empty_collection(page: usize, query: &str, data: Option<&PromptPage>) -> bool {
-    page == 0
-        && query.trim().is_empty()
-        && data.is_some_and(|data| data.prompt_blocks.is_empty())
+    page == 0 && query.trim().is_empty() && data.is_some_and(|data| data.prompt_blocks.is_empty())
 }
 
 fn visible<'a>(data: &'a PromptPage, search: &'a str) -> impl Iterator<Item = &'a PromptBlock> {

@@ -646,13 +646,8 @@ fn saved_response_survives_failed_reload_without_clobbering_later_edits() {
     draft.mark_saved(submitted);
     draft.form.content = "Typed during save".into();
 
-    let selected = selected_block(
-        Some((7, Rc::new(saved))),
-        7,
-        Some(Rc::new(original)),
-        true,
-    )
-    .unwrap();
+    let selected =
+        selected_block(Some((7, Rc::new(saved))), 7, Some(Rc::new(original)), true).unwrap();
     assert_eq!(selected.source.name, "Saved name");
     assert_eq!(selected.updated_at, "2026-12-02T10:00:00Z");
     draft.refresh(&selected.source);
@@ -664,13 +659,8 @@ fn saved_response_survives_failed_reload_without_clobbering_later_edits() {
 fn a_newer_successful_reload_replaces_the_saved_response() {
     let fetched: PromptBlock = serde_json::from_value(stored("fetched")).unwrap();
     let saved: PromptBlock = serde_json::from_value(stored("saved")).unwrap();
-    let selected = selected_block(
-        Some((7, Rc::new(saved))),
-        8,
-        Some(Rc::new(fetched)),
-        false,
-    )
-    .unwrap();
+    let selected =
+        selected_block(Some((7, Rc::new(saved))), 8, Some(Rc::new(fetched)), false).unwrap();
     assert_eq!(selected.id, "fetched");
 }
 
