@@ -713,6 +713,9 @@ fn run_proposal_mutations(
     });
 }
 
+#[path = "views_review/trace.rs"]
+mod trace;
+
 #[path = "views_review/queue.rs"]
 mod queue;
 

@@ -312,6 +312,14 @@ pub async fn all_experiments(
     .await
 }
 
+pub async fn get_trace(project_id: &str, id: &str) -> Result<Trace, LoadError> {
+    get(
+        project_id,
+        &format!("/api/observability/traces/{}", encode(id)),
+    )
+    .await
+}
+
 pub async fn get_experiment(project_id: &str, id: &str) -> Result<Experiment, LoadError> {
     get(project_id, &format!("/api/experiments/{}", encode(id))).await
 }

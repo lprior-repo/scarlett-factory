@@ -94,6 +94,13 @@ impl Experiment {
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
+pub struct Trace {
+    pub trace_id: String,
+    pub spans: Vec<Value>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
 pub struct ExperimentResult {
     pub id: String,
     pub experiment_id: String,

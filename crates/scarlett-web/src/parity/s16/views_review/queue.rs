@@ -29,6 +29,7 @@ fn ReviewQueue(context: ScreenContext) -> Element {
     let mut detail_tag = use_signal(String::new);
     let mut close_detail = use_signal(|| false);
     let mut confirm_remove = use_signal(|| false);
+    let mut open_trace = use_signal(|| None::<String>);
     let effect_context = context.clone();
     let effect_navigator = navigator.clone();
     use_effect(move || {
@@ -110,7 +111,9 @@ fn ReviewQueue(context: ScreenContext) -> Element {
             class: "review-queue-page",
             onkeydown: move |event| {
                 if event.key() == Key::Escape {
-                    if show_proposals() {
+                    if open_trace().is_some() {
+                        open_trace.set(None);
+                    } else if show_proposals() {
                         if !proposal_pending() {
                             show_proposals.set(false);
                         }
@@ -697,11 +700,7 @@ fn ReviewQueue(context: ScreenContext) -> Element {
                                     title: "See trace",
                                     onclick: {
                                         let trace_id = trace_id.to_owned();
-                                        move |_| {
-                                            if let Some(window) = web_sys::window() {
-                                                let _ = window.open_with_url(&format!("/traces?traceId={}", encode(&trace_id)));
-                                            }
-                                        }
+                                        move |_| open_trace.set(Some(trace_id.clone()))
                                     },
                                     "See trace"
                                 }
@@ -812,6 +811,14 @@ fn ReviewQueue(context: ScreenContext) -> Element {
                                     "Mark as reviewed"
                                 }
                             }
+                        }
+                    }
+                    if let Some(trace_id) = open_trace.read().clone() {
+                        super::trace::TraceDetail {
+                            key: "{trace_id}",
+                            project_id: context.project_id.clone(),
+                            trace_id,
+                            on_close: move |_| open_trace.set(None),
                         }
                     }
                 }
