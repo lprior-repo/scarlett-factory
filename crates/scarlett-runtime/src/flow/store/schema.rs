@@ -5,22 +5,25 @@ use super::awakeable::{FLOW_AWAKEABLES_DDL, FLOW_PROMISES_DDL};
 const SCHEMA_LOCK_KEY: i64 = 7_383_917_204_611;
 const SCHEMA_SQL: &str = include_str!("schema.sql");
 const RUN_STREAM_SQL: &str = include_str!("../../../../../migrations/0320-run-stream.sql");
+const RUN_STREAM_RECORD_FK_SQL: &str =
+    include_str!("../../../../../migrations/0321-run-stream-record-fk.sql");
 
-fn migrations() -> [&'static str; 4] {
+fn migrations() -> [&'static str; 5] {
     let migrations = [
         SCHEMA_SQL,
         FLOW_AWAKEABLES_DDL,
         FLOW_PROMISES_DDL,
         RUN_STREAM_SQL,
+        RUN_STREAM_RECORD_FK_SQL,
     ];
-    assert!(migrations.len() == 4);
+    assert!(migrations.len() == 5);
     assert!(migrations.iter().all(|migration| !migration.is_empty()));
     migrations
 }
 
 pub async fn install(pool: &PgPool) -> Result<(), sqlx::Error> {
     let migrations = migrations();
-    assert!(migrations.len() == 4);
+    assert!(migrations.len() == 5);
     assert!(migrations.iter().all(|migration| !migration.is_empty()));
     let mut tx: Transaction<'_, Postgres> = pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
@@ -45,5 +48,7 @@ mod tests {
         assert!(FLOW_PROMISES_DDL.contains("CREATE TABLE IF NOT EXISTS flow.promises"));
         assert!(migrations().contains(&RUN_STREAM_SQL));
         assert!(RUN_STREAM_SQL.contains("CREATE TABLE IF NOT EXISTS flow.run_stream"));
+        assert!(migrations().contains(&RUN_STREAM_RECORD_FK_SQL));
+        assert!(RUN_STREAM_RECORD_FK_SQL.contains("ON UPDATE CASCADE"));
     }
 }

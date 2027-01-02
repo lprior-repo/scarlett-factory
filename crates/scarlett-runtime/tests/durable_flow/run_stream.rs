@@ -5,7 +5,7 @@ use scarlett_runtime::api_runs::{
     FollowConfig, FollowFrom, ItemBody, PageRequest, PgEventSource, RunStatus, follow, read_page,
 };
 use scarlett_runtime::flow::store::{
-    turn,
+    inbox, turn,
     types::{Record, Save},
 };
 use sqlx::{PgPool, Row};
@@ -29,7 +29,16 @@ async fn save_records(
     count: usize,
 ) -> Result<(), sqlx::Error> {
     let lease = super::lease(pool, run_id, OWNER).await?;
+    // The turn consumes the inbox messages the lease was granted for. Leaving the
+    // seeded `start` message (or a `restart` message) unapplied makes the next
+    // restart or terminal save fail its unapplied-inbox guard.
+    let applied = inbox::pending(pool, &lease)
+        .await?
+        .iter()
+        .map(|message| message.id)
+        .collect();
     let save = Save {
+        applied,
         records: records(count, tag),
         ..Save::default()
     };
@@ -451,15 +460,21 @@ async fn slow_reader_gets_visible_slow_reader_error() -> Result<(), sqlx::Error>
     let mut following = follow(source, run_id, FollowFrom::After(0), config)
         .await
         .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+    // Backpressure only appears if the reader stops draining: park the reader for
+    // longer than `stall` so the producer cannot place the next item in the
+    // one-slot buffer. A reader that keeps draining is never slow, and the
+    // producer correctly keeps tailing the still-running run instead.
+    tokio::time::sleep(Duration::from_millis(500)).await;
     let mut end = None;
     for _ in 0..8 {
-        match following.next().await {
-            Ok(Some(_)) => continue,
-            Ok(None) => break,
-            Err(error) => {
+        match tokio::time::timeout(Duration::from_secs(5), following.next()).await {
+            Ok(Ok(Some(_))) => continue,
+            Ok(Ok(None)) => break,
+            Ok(Err(error)) => {
                 end = Some(error);
                 break;
             }
+            Err(_) => panic!("follower parked instead of reporting a slow reader"),
         }
     }
     let end = end.expect("slow reader must surface an error");

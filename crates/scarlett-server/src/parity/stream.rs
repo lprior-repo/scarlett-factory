@@ -383,7 +383,7 @@ pub fn follow_response(
         |phase| async move {
             match phase {
                 Phase::Done => None,
-                Phase::Open(mut following, redactor, encoding) => loop {
+                Phase::Open(mut following, redactor, encoding) => {
                     let keep_alive = tokio::time::sleep(FABRO_KEEP_ALIVE_EVERY);
                     tokio::select! {
                         next = following.next() => match next {
@@ -407,7 +407,7 @@ pub fn follow_response(
                             ));
                         }
                     }
-                },
+                }
             }
         },
     );
