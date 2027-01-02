@@ -1,6 +1,6 @@
 use crate::fence::Selection;
 use crate::model::{
-    ApiError, DailyCost, FlowRun, Goal, Project, decode_daily, decode_goals,
+    ApiError, DailyCost, FlowRun, Goal, Project, RunFilter, decode_daily, decode_goals,
     decode_project_list, decode_run_detail, decode_runs,
 };
 use crate::transport::LoopbackUrl;
@@ -23,6 +23,13 @@ pub enum Command {
         project: String,
         run: String,
     },
+    RunPage {
+        selection: Selection,
+        request: u64,
+        project: String,
+        filter: RunFilter,
+        before: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -41,13 +48,19 @@ pub enum Message {
         request: u64,
         result: Result<String, ApiError>,
     },
+    RunPage {
+        selection: Selection,
+        request: u64,
+        filter: RunFilter,
+        before: Option<String>,
+        result: Result<(Vec<FlowRun>, Option<String>), ApiError>,
+    },
 }
 
 #[derive(Clone, Debug)]
 pub struct ProjectData {
     pub goals: Result<Vec<Goal>, ApiError>,
     pub daily: Result<DailyCost, ApiError>,
-    pub runs: Result<(Vec<FlowRun>, Option<String>), ApiError>,
 }
 
 pub struct Worker {
@@ -109,6 +122,22 @@ fn run(
                     result,
                 }
             }
+            Command::RunPage {
+                selection,
+                request,
+                project,
+                filter,
+                before,
+            } => {
+                let result = read_run_page(&url, &project, &filter, before.as_deref());
+                Message::RunPage {
+                    selection,
+                    request,
+                    filter,
+                    before,
+                    result,
+                }
+            }
             Command::RunDetail {
                 selection,
                 request,
@@ -147,19 +176,45 @@ fn read_project(url: &LoopbackUrl, project: &str, date: &str) -> ProjectData {
             } else {
                 format!("/web/factory/projects/{project}/daily?date={date}")
             };
-            let runs_path = format!("/api/flow/{project}/runs");
             ProjectData {
                 goals: get(url, &goals_path, false, decode_goals),
                 daily: get(url, &daily_path, false, decode_daily),
-                runs: get(url, &runs_path, true, decode_runs),
             }
         }
         Err(error) => ProjectData {
             goals: Err(error.clone()),
-            daily: Err(error.clone()),
-            runs: Err(error),
+            daily: Err(error),
         },
     }
+}
+
+fn run_page_path(project: &str, filter: &RunFilter, before: Option<&str>) -> Result<String, ApiError> {
+    let project = encode_segment(project)?;
+    let mut path = format!("/api/flow/{project}/runs?");
+    if let Some(before) = before {
+        path.push_str("before=");
+        path.push_str(&encode_segment(before)?);
+        path.push('&');
+    }
+    if let Some(status) = &filter.status {
+        encode_status(status)?;
+        path.push_str("status=");
+        path.push_str(status);
+    }
+    if path.ends_with('?') || path.ends_with('&') {
+        path.pop();
+    }
+    Ok(path)
+}
+
+fn read_run_page(
+    url: &LoopbackUrl,
+    project: &str,
+    filter: &RunFilter,
+    before: Option<&str>,
+) -> Result<(Vec<FlowRun>, Option<String>), ApiError> {
+    let path = run_page_path(project, filter, before)?;
+    get(url, &path, true, decode_runs)
 }
 
 fn get<T>(
@@ -203,6 +258,17 @@ fn encode_segment(value: &str) -> Result<String, ApiError> {
     Ok(value.to_owned())
 }
 
+fn encode_status(value: &str) -> Result<(), ApiError> {
+    if matches!(value, "running" | "success" | "failed" | "halted" | "cancelled") {
+        Ok(())
+    } else {
+        Err(ApiError {
+            code: "invalid_status".into(),
+            message: "Unsupported run status".into(),
+        })
+    }
+}
+
 fn encode_date(value: &str) -> Result<(), ApiError> {
     let valid = value.len() == 10
         && value
@@ -237,5 +303,16 @@ mod tests {
     fn date_shape_is_checked_before_sending() {
         assert!(encode_date("2027-01-01").is_ok());
         assert!(encode_date("2027-01-01&x=1").is_err());
+    }
+
+    #[test]
+    fn run_page_uses_only_settled_cursor_and_status_fields() {
+        let filter = RunFilter { status: Some("failed".into()) };
+        assert_eq!(
+            run_page_path("p1", &filter, Some("00000000-0000-0000-0000-000000000001")).unwrap(),
+            "/api/flow/p1/runs?before=00000000-0000-0000-0000-000000000001&status=failed"
+        );
+        assert_eq!(run_page_path("p1", &RunFilter::default(), None).unwrap(), "/api/flow/p1/runs");
+        assert!(run_page_path("p1", &RunFilter { status: Some("unknown".into()) }, None).is_err());
     }
 }

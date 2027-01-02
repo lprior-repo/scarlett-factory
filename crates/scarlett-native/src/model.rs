@@ -40,6 +40,17 @@ pub struct DailyCost {
     pub runs_with_tokens: u64,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunFilter {
+    pub status: Option<String>,
+}
+
+impl RunFilter {
+    pub fn matches(&self, other: &Self) -> bool {
+        self.status == other.status
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FlowRun {
     pub id: String,

@@ -1,6 +1,6 @@
 use crate::fence::{Selection, SelectionFence};
-use crate::model::{DailyCost, FlowRun, Goal, Project};
-use crate::remote::{ReadState, RemoteData};
+use crate::model::{DailyCost, FlowRun, Goal, Project, RunFilter};
+use crate::remote::{ReadState, RemoteData, RunPages};
 use crate::transport::{LoopbackUrl, format_measure};
 use crate::worker::{Command, Message, ProjectData, Worker};
 use makepad_widgets::*;
@@ -81,6 +81,12 @@ script_mod! {
                                 empty_text: "Latest (or YYYY-MM-DD)"
                             }
                             refresh := Button { text: "Refresh" }
+                            run_status := DropDown {
+                                width: 150
+                                height: Fit
+                                labels: ["All runs", "Running", "Success", "Failed", "Halted", "Cancelled"]
+                            }
+                            more_runs := Button { text: "Load more runs" visible: false }
                         }
                         status := Label {
                             width: Fill
@@ -99,7 +105,7 @@ script_mod! {
                             flow: Down
                             spacing: 8
                             section_label := Label {
-                                text: "Goals, daily measures, and first 20 flow runs"
+                                text: "Goals, daily measures, and flow runs"
                                 draw_text.color: #xffffff
                                 draw_text.text_style: theme.font_bold { font_size: 14 }
                             }
@@ -145,11 +151,13 @@ pub struct App {
     #[rust]
     latest_detail_request: u64,
     #[rust]
+    latest_run_page_request: u64,
+    #[rust]
+    run_pages: RunPages,
+    #[rust]
     projects: Vec<Project>,
     #[rust]
     rows: Vec<RowData>,
-    #[rust]
-    next_cursor: Option<String>,
     #[rust]
     started: bool,
 }
@@ -283,14 +291,11 @@ impl App {
         if previous.project_id != self.selection.project_id {
             self.state.goals = RemoteData::Idle;
             self.state.daily = RemoteData::Idle;
-            self.state.runs = RemoteData::Idle;
             self.state.run_detail = RemoteData::Idle;
-            self.next_cursor = None;
         }
         self.latest_request = self.fence.next_request();
         self.state.goals.begin_loading();
         self.state.daily.begin_loading();
-        self.state.runs.begin_loading();
         let command = Command::Project {
             selection: self.selection.clone(),
             request: self.latest_request,
@@ -300,8 +305,52 @@ impl App {
         if let Some(worker) = &self.worker {
             if let Err(error) = worker.send(command) {
                 self.state.goals.failed(error.clone());
-                self.state.daily.failed(error.clone());
-                self.state.runs.failed(error);
+                self.state.daily.failed(error);
+            }
+        }
+        self.latest_run_page_request = self.fence.next_request();
+        self.run_pages = RunPages::default();
+        self.rebuild_rows();
+        self.sync_labels(cx);
+        self.request_run_page(cx, None);
+    }
+
+    fn selected_run_filter(&self, cx: &mut Cx) -> RunFilter {
+        let status = match self.ui.drop_down(cx, ids!(run_status)).selected_item() {
+            1 => Some("running"),
+            2 => Some("success"),
+            3 => Some("failed"),
+            4 => Some("halted"),
+            5 => Some("cancelled"),
+            _ => None,
+        };
+        RunFilter { status: status.map(str::to_owned) }
+    }
+
+    fn request_run_page(&mut self, cx: &mut Cx, mut before: Option<String>) {
+        let Some(project) = self.current_project_id(cx) else {
+            return;
+        };
+        let filter = self.selected_run_filter(cx);
+        if self.run_pages.selection_project != project || !self.run_pages.filter.matches(&filter) {
+            self.run_pages.reset(&project, filter.clone());
+            self.latest_run_page_request = self.fence.next_request();
+            before = None;
+        }
+        if self.run_pages.loading || (before.is_some() && before != self.run_pages.next_cursor) {
+            return;
+        }
+        self.latest_run_page_request = self.fence.next_request();
+        self.run_pages.begin_page();
+        if let Some(worker) = &self.worker {
+            if let Err(error) = worker.send(Command::RunPage {
+                selection: self.selection.clone(),
+                request: self.latest_run_page_request,
+                project,
+                filter,
+                before,
+            }) {
+                self.run_pages.fail_page(error);
             }
         }
         self.rebuild_rows();
@@ -335,9 +384,9 @@ impl App {
                                 self.latest_detail_request = self.fence.next_request();
                                 self.state.goals = RemoteData::Idle;
                                 self.state.daily = RemoteData::Idle;
-                                self.state.runs = RemoteData::Idle;
                                 self.state.run_detail = RemoteData::Idle;
-                                self.next_cursor = None;
+                                self.run_pages = RunPages::default();
+                                self.latest_run_page_request = self.fence.next_request();
                                 self.rows = vec![RowData::Message("No projects are available".into())];
                             } else {
                                 self.request_project(cx);
@@ -355,6 +404,25 @@ impl App {
                         continue;
                     }
                     self.apply_project(result);
+                    self.rebuild_rows();
+                }
+                Message::RunPage {
+                    selection,
+                    request,
+                    filter,
+                    before,
+                    result,
+                } => {
+                    if selection != self.selection
+                        || request != self.latest_run_page_request
+                        || !self.run_pages.accepts(&selection.project_id, &filter, before.as_deref())
+                    {
+                        continue;
+                    }
+                    match result {
+                        Ok((runs, cursor)) => self.run_pages.apply_page(before.as_deref(), runs, cursor),
+                        Err(error) => self.run_pages.fail_page(format!("{}: {}", error.code, error.message)),
+                    }
                     self.rebuild_rows();
                 }
                 Message::RunDetail {
@@ -381,16 +449,6 @@ impl App {
     fn apply_project(&mut self, data: ProjectData) {
         apply_result(&mut self.state.goals, data.goals);
         apply_result(&mut self.state.daily, data.daily);
-        match data.runs {
-            Ok((runs, cursor)) => {
-                self.next_cursor = cursor;
-                self.state.runs.loaded(runs);
-            }
-            Err(error) => {
-                self.next_cursor = None;
-                self.state.runs.failed(format!("{}: {}", error.code, error.message));
-            }
-        }
     }
 
     fn rebuild_rows(&mut self) {
@@ -403,18 +461,17 @@ impl App {
         if let Some(daily) = self.state.daily.value() {
             rows.push(RowData::Daily(daily.clone()));
         }
-        match self.state.runs.value() {
-            Some(runs) if runs.is_empty() => rows.push(RowData::Message("No flow runs".into())),
-            Some(runs) => {
-                let project = self.selection.project_id.clone();
-                rows.extend(runs.iter().cloned().map(|run| RowData::Run { project: project.clone(), run }));
-            }
-            None => rows.push(RowData::Message("Flow runs have not loaded".into())),
+        if self.run_pages.rows.is_empty() && !self.run_pages.loading && self.run_pages.error.is_none() && !self.run_pages.selection_project.is_empty() {
+            rows.push(RowData::Message("No flow runs".into()));
+        } else {
+            let project = self.selection.project_id.clone();
+            rows.extend(self.run_pages.rows.iter().cloned().map(|run| RowData::Run { project: project.clone(), run }));
         }
-        if self.next_cursor.is_some() {
-            rows.push(RowData::Message(
-                "More runs are available; pagination is not implemented in this slice".into(),
-            ));
+        if self.run_pages.loading {
+            rows.push(RowData::Message("Loading flow runs".into()));
+        }
+        if let Some(error) = &self.run_pages.error {
+            rows.push(RowData::Message(format!("Run page failed: {error}; loaded runs retained")));
         }
         self.rows = rows;
     }
@@ -431,13 +488,13 @@ impl App {
             .error()
             .or_else(|| self.state.goals.error())
             .or_else(|| self.state.daily.error())
-            .or_else(|| self.state.runs.error())
+            .or_else(|| self.run_pages.error.as_deref())
             .map(str::to_owned)
             .unwrap_or_else(|| {
                 if self.state.projects.is_loading()
                     || self.state.goals.is_loading()
                     || self.state.daily.is_loading()
-                    || self.state.runs.is_loading()
+                    || self.run_pages.loading
                 {
                     "Loading; previous values remain visible".into()
                 } else {
@@ -460,6 +517,9 @@ impl App {
             .or_else(|| self.state.run_detail.value().cloned())
             .unwrap_or_else(|| "Select Inspect run to load its server report.".into());
         self.ui.label(cx, ids!(run_detail)).set_text(cx, &detail);
+        let more = self.ui.button(cx, ids!(more_runs));
+        more.set_visible(cx, self.run_pages.next_cursor.is_some());
+        more.set_enabled(cx, !self.run_pages.loading);
         if let Some(mut rows) = self.ui.widget(cx, ids!(rows)).borrow_mut::<CostRows>() {
             rows.set_rows(cx, self.rows.clone());
         }
@@ -520,6 +580,13 @@ impl MatchEvent for App {
         if let Some((date, _)) = self.ui.text_input(cx, ids!(date)).returned(actions) {
             self.ui.text_input(cx, ids!(date)).set_text(cx, &date);
             self.request_project(cx);
+        }
+        if self.ui.drop_down(cx, ids!(run_status)).selected(actions).is_some() {
+            self.request_run_page(cx, None);
+        }
+        if self.ui.button(cx, ids!(more_runs)).clicked(actions) {
+            let cursor = self.run_pages.next_cursor.clone();
+            self.request_run_page(cx, cursor);
         }
         self.inspect_runs(cx, actions);
     }
