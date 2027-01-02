@@ -21,8 +21,14 @@ pub fn summarize(mut samples: Vec<u64>) -> Option<Summary> {
 }
 
 fn rank(sorted: &[u64], percent: usize) -> Option<u64> {
-    assert!((1..=100).contains(&percent));
-    let index = (sorted.len() * percent).div_ceil(100).checked_sub(1)?;
+    if !(1..=100).contains(&percent) {
+        return None;
+    }
+    let index = sorted
+        .len()
+        .checked_mul(percent)?
+        .div_ceil(100)
+        .checked_sub(1)?;
     sorted.get(index).copied()
 }
 

@@ -30,8 +30,10 @@ static LIVE: Mutex<Live> = Mutex::new(Live {
 });
 
 fn live() -> std::sync::MutexGuard<'static, Live> {
-    LIVE.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    match LIVE.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
 }
 
 pub fn register_pid(pid: u32) {
@@ -300,6 +302,7 @@ impl Cluster {
         cluster.spawn(spec, &vector, instrument)?;
         cluster.wait_ready()?;
         cluster.verify_identity()?;
+        cluster.verify_durability()?;
         Ok(cluster)
     }
 
@@ -316,6 +319,19 @@ impl Cluster {
                 expected.display()
             )))
         }
+    }
+
+    fn verify_durability(&self) -> Result<()> {
+        for (key, value) in durability::REQUIRED {
+            let found = self.psql(&format!("SELECT current_setting('{key}')"))?;
+            if found.trim() != value {
+                return Err(missing(format!(
+                    "{key} is {} but the benchmark requires {value}",
+                    found.trim()
+                )));
+            }
+        }
+        Ok(())
     }
 
     fn init(&self) -> Result<()> {

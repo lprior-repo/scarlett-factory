@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command};
 
 use crate::cluster::{self, Cluster, Spec, Storage, lab_port, require_tool};
 use crate::error::{BenchError, Result};
@@ -108,6 +108,18 @@ fn exit_code(status: std::process::ExitStatus) -> u8 {
         .map_or(2, |code| u8::try_from(code).map_or(2, |byte| byte))
 }
 
+fn wait_registered(child: &mut Child) -> Result<std::process::ExitStatus> {
+    let pid = child.id();
+    cluster::register_pid(pid);
+    let waited = child.wait();
+    if waited.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    cluster::unregister_pid(pid);
+    waited.map_err(Into::into)
+}
+
 fn measure_command(binary: &Path, profile: &str, storage: Storage, cluster: &Cluster) -> Command {
     let dir = binary.parent().map_or_else(PathBuf::new, PathBuf::from);
     let mut command = Command::new(binary);
@@ -144,9 +156,7 @@ pub fn bench(args: &[String]) -> Result<u8> {
         let mut child = measure_command(&binary, profile, bench.storage, &cluster)
             .args(&bench.forward)
             .spawn()?;
-        cluster::register_pid(child.id());
-        let status = child.wait()?;
-        cluster::unregister_pid(child.id());
+        let status = wait_registered(&mut child)?;
         worst = worst.max(exit_code(status));
     }
     Ok(worst)
@@ -262,9 +272,7 @@ pub fn profile(args: &[String]) -> Result<u8> {
         .stdout(result)
         .stderr(errors)
         .spawn()?;
-    cluster::register_pid(child.id());
-    let status = child.wait()?;
-    cluster::unregister_pid(child.id());
+    let status = wait_registered(&mut child)?;
     let code = exit_code(status);
     let later = (|| -> Result<()> {
         write_query(&cluster, STATEMENTS_SQL, &out.join("statements.txt"))?;

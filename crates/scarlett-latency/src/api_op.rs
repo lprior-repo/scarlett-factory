@@ -12,6 +12,7 @@ use tokio::process::{Child, Command};
 use uuid::Uuid;
 
 use crate::clock::{Stopwatch, nanos};
+use crate::cluster;
 use crate::durable::connect;
 use crate::error::{BenchError, Result};
 use crate::sampler::Operation;
@@ -152,6 +153,7 @@ impl ApiRead {
         let mut server = spawn_server(bin, home, url, port, seed)?;
         let stream = connect_when_ready(&mut server, port).await?;
         let (project, run) = seed_run(url, label).await?;
+        cluster::register_pid(server.id());
         let mut api = Self {
             _server: server,
             stream,
@@ -224,7 +226,9 @@ impl ApiRead {
 
     async fn read_body(&mut self, head: &Head, head_len: usize) -> Result<usize> {
         if let Some(length) = head.length {
-            let end = head_len + length;
+            let end = head_len
+                .checked_add(length)
+                .ok_or_else(|| http("response length overflows the buffer range"))?;
             return self
                 .read_until(|buffer| (buffer.len() >= end).then_some(end))
                 .await;
@@ -234,6 +238,12 @@ impl ApiRead {
         }
         self.read_until(|buffer| buffer.ends_with(CHUNKED_END).then_some(buffer.len()))
             .await
+    }
+}
+
+impl Drop for ApiRead {
+    fn drop(&mut self) {
+        cluster::unregister_pid(self._server.id());
     }
 }
 

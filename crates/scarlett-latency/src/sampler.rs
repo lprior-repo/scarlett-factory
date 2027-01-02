@@ -30,7 +30,9 @@ pub async fn measure(
     seed: &mut Seed,
     operation: &mut impl Operation,
 ) -> Result<Measured> {
-    assert!(plan.samples > 0);
+    if plan.samples == 0 {
+        return Err(BenchError::Engine(String::from("no samples requested")));
+    }
     for index in 0..plan.warmup {
         operation.once(index, seed.next()).await?;
     }
