@@ -13,6 +13,134 @@ use crate::{
     stored_agents, ui,
 };
 
+fn parity_context(
+    project_id: String,
+    run_id: Option<String>,
+    tab: Option<String>,
+    stage_id: Option<String>,
+    query: &str,
+) -> parity::s4::ScreenContext {
+    let mut values = std::collections::BTreeMap::<String, Vec<String>>::new();
+    for (key, value) in query.split('&').filter_map(|part| part.split_once('=')) {
+        let key = percent_encoding::percent_decode_str(key)
+            .decode_utf8_lossy()
+            .into_owned();
+        let value = percent_encoding::percent_decode_str(value)
+            .decode_utf8_lossy()
+            .into_owned();
+        values.entry(key).or_default().push(value);
+    }
+    parity::s4::ScreenContext {
+        project_id,
+        run_id,
+        tab,
+        stage_id,
+        query: values,
+        api: parity::s4::client::Api::http(),
+    }
+}
+
+#[component]
+pub(crate) fn ParityRuns(project_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunsList,
+        parity_context(project_id, None, None, None, &query),
+    )
+}
+
+#[component]
+pub(crate) fn ParityRun(project_id: String, run_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunOverview,
+        parity_context(project_id, Some(run_id), None, None, &query),
+    )
+}
+
+#[component]
+pub(crate) fn ParityRunStages(project_id: String, run_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunStages,
+        parity_context(project_id, Some(run_id), None, None, &query),
+    )
+}
+
+#[component]
+pub(crate) fn ParityRunStage(
+    project_id: String,
+    run_id: String,
+    stage_id: String,
+    query: String,
+) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunStages,
+        parity_context(project_id, Some(run_id), None, Some(stage_id), &query),
+    )
+}
+
+#[component]
+pub(crate) fn ParityRunChildren(project_id: String, run_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunChildren,
+        parity_context(project_id, Some(run_id), None, None, &query),
+    )
+}
+
+#[component]
+pub(crate) fn ParityRunUsage(project_id: String, run_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunUsage,
+        parity_context(project_id, Some(run_id), None, None, &query),
+    )
+}
+
+#[component]
+pub(crate) fn ParityPreviewRuns(project_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::PreviewRunsList,
+        parity_context(project_id, None, None, None, &query),
+    )
+}
+
+#[component]
+pub(crate) fn ParityPreviewRun(
+    project_id: String,
+    run_id: String,
+    tab: String,
+    query: String,
+) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::PreviewRun,
+        parity_context(project_id, Some(run_id), Some(tab), None, &query),
+    )
+}
+
+#[component]
+pub(crate) fn ParityPreviewStep(
+    project_id: String,
+    run_id: String,
+    step_id: String,
+    query: String,
+) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::PreviewRun,
+        parity_context(
+            project_id,
+            Some(run_id),
+            Some("steps".to_owned()),
+            Some(step_id),
+            &query,
+        ),
+    )
+}
+
+#[component]
+pub(crate) fn ParityRunPair(project_id: String, run_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunPair,
+        parity_context(project_id, Some(run_id), None, None, &query),
+    )
+}
+
 #[component]
 pub(crate) fn FactoryHomePage(project_id: String) -> Element {
     let child =
@@ -443,6 +571,62 @@ pub(crate) fn ScheduleDetail(project_id: String, schedule_id: String) -> Element
 pub(crate) fn WorkflowSchedules(project_id: String, workflow_id: String) -> Element {
     let child = rsx! { parity::s8::SchedulesListScreen { key: "{project_id}/{workflow_id}", project_id: project_id.clone(), workflow_id: Some(workflow_id) } };
     rsx! { FactoryShell { project_id, active: "schedules".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn ScorersList(
+    project_id: String,
+    q: Option<String>,
+    source: Option<String>,
+    sort: Option<String>,
+    dir: Option<String>,
+) -> Element {
+    let child = rsx! { parity::s15::list::ScorersListPage { project_id: project_id.clone(), q, source, sort, dir } };
+    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn ScorerCreate(project_id: String) -> Element {
+    let child = rsx! { parity::s15::editor::ScorerCreatePage { project_id: project_id.clone() } };
+    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn ScorerEdit(
+    project_id: String,
+    scorer_id: String,
+    #[allow(non_snake_case)] versionId: Option<String>,
+) -> Element {
+    let child = rsx! {
+        parity::s15::editor::ScorerEditPage {
+            project_id: project_id.clone(),
+            scorer_id,
+            version_id: versionId,
+        }
+    };
+    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn ScorerDetail(
+    project_id: String,
+    scorer_id: String,
+    #[allow(non_snake_case)] scoreId: Option<String>,
+    entity: Option<String>,
+    sort: Option<String>,
+    dir: Option<String>,
+) -> Element {
+    let child = rsx! {
+        parity::s15::detail::ScorerDetailPage {
+            project_id: project_id.clone(),
+            scorer_id,
+            score_id: scoreId,
+            entity,
+            sort,
+            dir,
+        }
+    };
+    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
 #[component]

@@ -766,6 +766,8 @@ pub(crate) mod builtin_mcp;
 pub(crate) mod mcp_metadata;
 #[path = "fabro/sandboxes.rs"]
 pub(crate) mod fabro_sandboxes;
+#[path = "fabro/sandboxes-production.rs"]
+pub(crate) mod fabro_sandboxes_production;
 #[cfg(test)]
 #[path = "fabro/sandboxes-tests.rs"]
 mod fabro_sandboxes_tests;

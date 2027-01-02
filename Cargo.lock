@@ -5221,6 +5221,8 @@ dependencies = [
 name = "scarlett-web"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "chrono",
  "dioxus",
  "dioxus-ssr",
  "dioxus-web",
@@ -5232,6 +5234,7 @@ dependencies = [
  "js-sys",
  "percent-encoding",
  "scarlett-core",
+ "scarlett-flow",
  "serde",
  "serde_json",
  "tracing",

@@ -121,12 +121,13 @@ pub(super) fn normalize_browser(config: &mut Value) {
 pub(super) async fn check_prompt_references(
     db: impl Executor<'_, Database = Postgres>,
     prompt_scope: &str,
+    project: Option<&str>,
     instructions: Option<&Value>,
 ) -> Result<(), WriteError> {
     let Some(blocks) = instructions.and_then(Value::as_array) else {
         return Ok(());
     };
-    match compose::check_references(db, blocks, prompt_scope).await {
+    match compose::check_references(db, blocks, prompt_scope, project).await {
         Ok(()) => Ok(()),
         Err(compose::Error::Storage(error)) => Err(error.into()),
         Err(error) => Err(rejected(error.to_string())),
