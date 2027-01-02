@@ -64,11 +64,42 @@ pub trait EnvironmentStore: Send + Sync {
 #[derive(Clone)]
 pub struct PgConfigurationStore {
     pool: PgPool,
+    local_enabled: bool,
 }
 
 impl PgConfigurationStore {
-    pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub fn new(pool: PgPool, local_enabled: bool) -> Self {
+        Self {
+            pool,
+            local_enabled,
+        }
+    }
+
+    fn add_local_environment(
+        &self,
+        environments: &mut Vec<Environment>,
+    ) -> Result<(), ConfigurationError> {
+        if self.local_enabled {
+            environments.push(local_environment()?);
+            environments.sort_by(|left, right| left.id.cmp(&right.id));
+        }
+        Ok(())
+    }
+
+    fn require_run_environment(
+        &self,
+        environments: &[Environment],
+        requested_id: Option<&str>,
+    ) -> Result<(), ConfigurationError> {
+        let id = requested_id.unwrap_or("default");
+        if environments
+            .iter()
+            .any(|environment| environment.id.as_str() == id)
+        {
+            Ok(())
+        } else {
+            Err(ConfigurationError::RunEnvironment(id.to_owned()))
+        }
     }
 }
 
@@ -202,32 +233,6 @@ fn local_environment() -> Result<Environment, ConfigurationError> {
     let revision = environment_revision(&settings)?;
     Ok(Environment {
         id: ConfigurationId::new(ConfigurationKind::Environment, "local")?,
-        revision,
-        settings,
-    })
-}
-
-fn default_environment() -> Result<Environment, ConfigurationError> {
-    let settings = EnvironmentSettings {
-        provider: "docker".to_owned(),
-        cwd: None,
-        image: ImageSettings {
-            docker: Some("buildpack-deps:noble".to_owned()),
-            dockerfile: None,
-        },
-        resources: ResourceSettings {
-            cpu: Some(2),
-            memory: Some("4GB".parse()?),
-            disk: None,
-        },
-        network: NetworkSettings::default(),
-        lifecycle: LifecycleSettings::default(),
-        labels: HashMap::new(),
-        env: HashMap::new(),
-    };
-    let revision = environment_revision(&settings)?;
-    Ok(Environment {
-        id: ConfigurationId::new(ConfigurationKind::Environment, "default")?,
         revision,
         settings,
     })
@@ -659,14 +664,15 @@ impl PgConfigurationStore {
         scope: Scope,
         connection: &mut PgConnection,
     ) -> Result<RunDefaults, ConfigurationError> {
-        let seeded: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM scarlett_api_environment_seed WHERE org_id = $1 AND project_id = $2)",
-        )
-        .bind(scope.org_id())
-        .bind(scope.project_id().to_string())
-        .fetch_one(&mut *connection)
-        .await
-        .map_err(|_| ConfigurationError::store(ConfigurationKind::Environment))?;
+        self.resolve_run_defaults_for(scope, connection, None).await
+    }
+
+    pub async fn resolve_run_defaults_for(
+        &self,
+        scope: Scope,
+        connection: &mut PgConnection,
+        requested_id: Option<&str>,
+    ) -> Result<RunDefaults, ConfigurationError> {
         let environment_rows = sqlx::query(&format!(
             "SELECT {} FROM scarlett_api_environments WHERE org_id = $1 AND project_id = $2 ORDER BY id",
             environment_columns()
@@ -680,15 +686,8 @@ impl PgConfigurationStore {
             .iter()
             .map(environment_from_row)
             .collect::<Result<Vec<_>, _>>()?;
-        if !seeded
-            && !environments
-                .iter()
-                .any(|environment| environment.id.as_str() == "default")
-        {
-            environments.push(default_environment()?);
-        }
-        environments.push(local_environment()?);
-        environments.sort_by(|left, right| left.id.cmp(&right.id));
+        self.add_local_environment(&mut environments)?;
+        self.require_run_environment(&environments, requested_id)?;
         let mcp_rows = sqlx::query(&format!(
             "SELECT {MCP_COLUMNS} FROM scarlett_api_mcp_servers WHERE org_id = $1 AND project_id = $2 ORDER BY id"
         ))
@@ -705,41 +704,6 @@ impl PgConfigurationStore {
             environments,
             mcp_servers,
         })
-    }
-
-    async fn ensure_default_seeded(&self, scope: &Scope) -> Result<(), ConfigurationError> {
-        let mut transaction = self
-            .pool
-            .begin()
-            .await
-            .map_err(|_| ConfigurationError::store(ConfigurationKind::Environment))?;
-        let inserted = sqlx::query(
-            "INSERT INTO scarlett_api_environment_seed (org_id, project_id) VALUES ($1, $2) ON CONFLICT (org_id, project_id) DO NOTHING RETURNING org_id",
-        )
-        .bind(scope.org_id())
-        .bind(scope.project_id().to_string())
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(|_| ConfigurationError::store(ConfigurationKind::Environment))?;
-        if inserted.is_some() {
-            let default = default_environment()?;
-            bind_environment_write(
-                sqlx::query(
-                    "INSERT INTO scarlett_api_environments (org_id, project_id, id, revision, provider, cwd, image_docker, image_dockerfile_inline, resources_cpu, resources_memory, resources_disk, network_mode, network_allow_json, lifecycle_preserve, lifecycle_stop_on_terminal, lifecycle_auto_stop, labels_json, env_json) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) ON CONFLICT (org_id, project_id, id) DO NOTHING",
-                ),
-                scope,
-                &default.id,
-                &default.revision,
-                &default.settings,
-            )?
-            .execute(&mut *transaction)
-            .await
-            .map_err(|_| ConfigurationError::store(ConfigurationKind::Environment))?;
-        }
-        transaction
-            .commit()
-            .await
-            .map_err(|_| ConfigurationError::store(ConfigurationKind::Environment))
     }
 }
 
@@ -763,7 +727,6 @@ impl EnvironmentStore for PgConfigurationStore {
     fn list(&self, scope: Scope) -> BoxFuture<Result<Vec<Environment>, ConfigurationError>> {
         let store = self.clone();
         Box::pin(async move {
-            store.ensure_default_seeded(&scope).await?;
             let rows = sqlx::query(&format!(
                 "SELECT {} FROM scarlett_api_environments WHERE org_id = $1 AND project_id = $2 ORDER BY id",
                 environment_columns()
@@ -777,8 +740,7 @@ impl EnvironmentStore for PgConfigurationStore {
                 .iter()
                 .map(environment_from_row)
                 .collect::<Result<Vec<_>, _>>()?;
-            environments.push(local_environment()?);
-            environments.sort_by(|left, right| left.id.cmp(&right.id));
+            store.add_local_environment(&mut environments)?;
             Ok(environments)
         })
     }
@@ -790,10 +752,9 @@ impl EnvironmentStore for PgConfigurationStore {
     ) -> BoxFuture<Result<Environment, ConfigurationError>> {
         let store = self.clone();
         Box::pin(async move {
-            if id.as_str() == "local" {
+            if id.as_str() == "local" && store.local_enabled {
                 return local_environment();
             }
-            store.ensure_default_seeded(&scope).await?;
             let row = sqlx::query(&format!(
                 "SELECT {} FROM scarlett_api_environments WHERE org_id = $1 AND project_id = $2 AND id = $3",
                 environment_columns()

@@ -40,9 +40,3 @@ CREATE TABLE IF NOT EXISTS scarlett_api_environments (
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (org_id, project_id, id)
 );
-
-CREATE TABLE IF NOT EXISTS scarlett_api_environment_seed (
-    org_id text NOT NULL,
-    project_id text NOT NULL,
-    PRIMARY KEY (org_id, project_id)
-);
