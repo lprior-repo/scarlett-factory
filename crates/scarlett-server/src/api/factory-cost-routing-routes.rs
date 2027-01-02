@@ -665,6 +665,8 @@ mod tests {
         assert_eq!(row.recommendation_id, "ab100000-0000-4000-8000-000000000501");
         assert_eq!(row.current.tier.as_deref(), Some("standard"));
         assert_eq!(row.proposed.model.as_deref(), Some("proposed-model"));
+        assert_eq!(row.evidence.from.as_deref(), Some("2026-01-01T00:00:00Z"));
+        assert_eq!(row.evidence.to.as_deref(), Some("2026-01-02T00:00:00Z"));
         assert_eq!(row.evidence.samples, 12);
         assert_eq!(row.evidence.escalation_rate, Some(0.25));
         assert_eq!(
@@ -673,6 +675,20 @@ mod tests {
         );
         assert!(row.evidence.cost_per_outcome_point.is_none());
         assert_eq!(decoded.next_cursor, None);
+    }
+
+    #[test]
+    fn known_charge_without_outcome_points_has_no_derived_cost() {
+        let mut recommendation = recommendation();
+        recommendation.evidence.spend_micro_usd = Some(2_400);
+        recommendation.evidence.cost_per_outcome_point = Some("2.5".into());
+        let response = recommendation_json(&recommendation).expect("recommendation");
+        assert_eq!(response["evidence"]["spend"]["microUsd"], "2400");
+        assert_eq!(response["evidence"]["costPerOutcomePoint"], Value::Null);
+        let decoded: RecommendationDto =
+            serde_json::from_value(response).expect("native evidence without outcome points");
+        assert_eq!(decoded.evidence.spend.expect("spend").micro_usd, "2400");
+        assert!(decoded.evidence.cost_per_outcome_point.is_none());
     }
 
     #[test]
