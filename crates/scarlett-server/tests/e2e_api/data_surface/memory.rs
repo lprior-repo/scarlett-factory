@@ -433,6 +433,16 @@ async fn memory_branches_lineage_working_memory_and_deletes() -> anyhow::Result<
         "resource working memory requires resourceId",
     )?;
 
+    expect(
+        &stack.get(&owner, "/api/memory/threads/never-existed/branch-history?agentId=code-agent").await?,
+        404,
+        "missing branch history",
+    )?;
+    expect(
+        &stack.get(&owner, "/api/memory/threads/never-existed/working-memory?agentId=code-agent&resourceId=surface-resource").await?,
+        200,
+        "missing thread working memory",
+    )?;
     let deleted_branch = stack
         .delete(&owner, &format!("{branch_path}?agentId=code-agent"))
         .await?;
