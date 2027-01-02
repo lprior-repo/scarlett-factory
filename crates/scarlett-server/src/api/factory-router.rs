@@ -1083,7 +1083,7 @@ pub(super) fn router_with_provider_registry(
             "/api/v1",
             super::fabro::runs::router(super::fabro::runs::RunsState {
                 access: Arc::new(factory_fabro_run_production::ProductionAccess),
-                store: Arc::new(super::fabro::runs::store::PgRunStore::new(
+                store: Arc::new(super::fabro::runs_store::PgRunStore::new(
                     projects.pool.clone(),
                 )),
             }),

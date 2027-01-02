@@ -529,44 +529,44 @@ async fn run_changes_are_scoped_and_capture_only_once() {
     let run = Uuid::new_v4();
     fixture.register(run).await;
     let sha = "0123456789abcdef0123456789abcdef01234567";
-    run_changes::record_base(
+    super::super::run_changes::record_base(
         &fixture.pool,
         run,
-        &run_changes::BaseCapture::Captured(sha.to_owned()),
+        &super::super::run_changes::BaseCapture::Captured(sha.to_owned()),
     )
     .await
     .unwrap();
-    run_changes::record_base(
+    super::super::run_changes::record_base(
         &fixture.pool,
         run,
-        &run_changes::BaseCapture::Unavailable("replacement".to_owned()),
+        &super::super::run_changes::BaseCapture::Unavailable("replacement".to_owned()),
     )
     .await
     .unwrap();
-    let stored = run_changes::get(&fixture.pool, ORG, PROJECT, run)
+    let stored = super::super::run_changes::get(&fixture.pool, ORG, PROJECT, run)
         .await
         .unwrap()
         .unwrap();
     assert_eq!(stored.base_commit.as_deref(), Some(sha));
-    assert_eq!(stored.base_state, run_changes::ChangeState::Captured);
+    assert_eq!(stored.base_state, super::super::run_changes::ChangeState::Captured);
     assert_eq!(
-        run_changes::get(&fixture.pool, ORG, OTHER_PROJECT, run)
+        super::super::run_changes::get(&fixture.pool, ORG, OTHER_PROJECT, run)
             .await
             .unwrap(),
         None
     );
-    run_changes::record_final(
+    super::super::run_changes::record_final(
         &fixture.pool,
         run,
-        &run_changes::FinalCapture::Unavailable("workspace gone".to_owned()),
+        &super::super::run_changes::FinalCapture::Unavailable("workspace gone".to_owned()),
     )
     .await
     .unwrap();
-    let stored = run_changes::get(&fixture.pool, ORG, PROJECT, run)
+    let stored = super::super::run_changes::get(&fixture.pool, ORG, PROJECT, run)
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(stored.final_state, run_changes::ChangeState::Unavailable);
+    assert_eq!(stored.final_state, super::super::run_changes::ChangeState::Unavailable);
     assert_eq!(stored.final_sha, None);
     assert_eq!(stored.concluded_at, None);
     fixture.close().await;
@@ -580,10 +580,10 @@ async fn record_captured(
     content_unavailable: bool,
     ignored_content_present: bool,
 ) {
-    run_changes::record_final(
+    super::super::run_changes::record_final(
         &fixture.pool,
         run,
-        &run_changes::FinalCapture::Captured {
+        &super::super::run_changes::FinalCapture::Captured {
             sha: "0123456789abcdef0123456789abcdef01234567".to_owned(),
             diff: BlobHash::of(b"patch"),
             concluded_at: chrono::Utc::now(),
@@ -603,7 +603,7 @@ async fn run_changes_persist_explicit_capture_coverage() {
     let ordinary = Uuid::new_v4();
     fixture.register(ordinary).await;
     record_captured(&fixture, ordinary, false, false, false, false).await;
-    let stored = run_changes::get(&fixture.pool, ORG, PROJECT, ordinary)
+    let stored = super::super::run_changes::get(&fixture.pool, ORG, PROJECT, ordinary)
         .await
         .unwrap()
         .unwrap();
@@ -614,7 +614,7 @@ async fn run_changes_persist_explicit_capture_coverage() {
     let covered = Uuid::new_v4();
     fixture.register(covered).await;
     record_captured(&fixture, covered, true, true, true, true).await;
-    let stored = run_changes::get(&fixture.pool, ORG, PROJECT, covered)
+    let stored = super::super::run_changes::get(&fixture.pool, ORG, PROJECT, covered)
         .await
         .unwrap()
         .unwrap();
@@ -644,7 +644,7 @@ async fn run_changes_preserve_legacy_null_coverage_and_finalized_capture() {
     .await
     .unwrap();
     record_captured(&fixture, run, false, false, true, false).await;
-    let stored = run_changes::get(&fixture.pool, ORG, PROJECT, run)
+    let stored = super::super::run_changes::get(&fixture.pool, ORG, PROJECT, run)
         .await
         .unwrap()
         .unwrap();

@@ -136,3 +136,7 @@ pub(super) async fn handle(
     });
     Ok((StatusCode::OK, response))
 }
+
+pub(crate) async fn recover_interrupted(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    trace_score_jobs::recover_expired(pool).await
+}

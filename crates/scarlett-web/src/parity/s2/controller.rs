@@ -17,6 +17,10 @@ impl Drop for PollingGuard {
     }
 }
 
+fn spawn_forever(future: impl std::future::Future<Output = ()> + 'static) {
+    spawn(future);
+}
+
 pub trait InstallNav {
     fn push(&self, path: &'static str);
     fn replace(&self, path: &'static str);

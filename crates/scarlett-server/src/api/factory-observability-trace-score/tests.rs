@@ -473,7 +473,7 @@ async fn mounted_trace_scoring_isolates_shared_trace_by_project() -> TestResult 
     .fetch_one(&fixture.pool)
     .await?;
     assert!(other_links.is_none_or(|links| links == json!([])));
-    Ok(})
+    Ok(())
 }
 
 #[tokio::test]

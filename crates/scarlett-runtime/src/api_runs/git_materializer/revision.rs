@@ -65,7 +65,8 @@ impl GitSource {
     }
 
     pub fn open(mirror: TrustedMirror) -> Result<Self, MaterializeError> {
-        match mirror.source()? {
+        let mirror_for_source = mirror.clone();
+        match mirror_for_source.source()? {
             MirrorSource::Mirror(path) => Ok(Self {
                 mirror,
                 root: SourceRoot::Mirror(path.to_path_buf()),
@@ -472,13 +473,10 @@ mod tests {
             ".fabro/workflows/release/workflow.yaml",
         ]);
         assert_eq!(
-            select_entrypoint(&tree, "release").as_deref(),
-            Ok(".fabro/workflows/release/workflow.yaml")
+            select_entrypoint(&tree, "release").unwrap(),
+            ".fabro/workflows/release/workflow.yaml"
         );
-        assert_eq!(
-            select_entrypoint(&tree, "release.yaml").as_deref(),
-            Ok("release.yaml")
-        );
+        assert_eq!(select_entrypoint(&tree, "release.yaml").unwrap(), "release.yaml");
     }
 
     #[test]

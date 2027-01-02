@@ -126,7 +126,7 @@ pub struct Artifact {
     pub relative_path: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Cost {
     pub idem_key: String,
     pub run_id: String,

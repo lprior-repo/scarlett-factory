@@ -45,7 +45,7 @@ pub enum Order {
 }
 
 impl Order {
-    const fn sql(self) -> &'static str {
+    pub const fn sql(self) -> &'static str {
         match self {
             Self::Asc => "ASC",
             Self::Desc => "DESC",

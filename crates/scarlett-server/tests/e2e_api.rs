@@ -1,31 +1,85 @@
+#[path = "e2e_api/agent_streams.rs"]
 mod agent_streams;
+
+#[path = "e2e_api/agent_surface/mod.rs"]
 mod agent_surface;
+
+#[path = "e2e_api/bodies.rs"]
 mod bodies;
+
+#[path = "e2e_api/cases.rs"]
 mod cases;
+
+#[path = "e2e_api/contracts.rs"]
 mod contracts;
+
+#[path = "e2e_api/coverage.rs"]
 mod coverage;
+
+#[path = "e2e_api/costs.rs"]
 mod costs;
+
+#[path = "e2e_api/data_surface/mod.rs"]
 mod data_surface;
+
+#[path = "e2e_api/body_assertions.rs"]
 mod body_assertions;
+
 #[allow(dead_code)]
+#[path = "e2e_support/mod.rs"]
 mod e2e_support;
+
+#[path = "e2e_api/fabro.rs"]
 mod fabro;
+
+#[path = "e2e_api/fire_crash.rs"]
 mod fire_crash;
+
+#[path = "e2e_api/flows/mod.rs"]
 mod flows;
+
+#[path = "e2e_api/isolation.rs"]
 mod isolation;
+
+#[path = "e2e_api/journeys.rs"]
 mod journeys;
+
+#[path = "e2e_api/run_artifacts.rs"]
 mod run_artifacts;
+
+#[path = "e2e_api/run_controls.rs"]
 mod run_controls;
+
+#[path = "e2e_api/run_petri.rs"]
 mod run_petri;
+
+#[path = "e2e_api/run_lineage.rs"]
 mod run_lineage;
+
+#[path = "e2e_api/run_models.rs"]
 mod run_models;
+
+#[path = "e2e_api/run_reads.rs"]
 mod run_reads;
+
+#[path = "e2e_api/safety.rs"]
 mod safety;
+
+#[path = "e2e_api/schedules.rs"]
 mod schedules;
+
+#[path = "e2e_api/sockets.rs"]
 mod sockets;
+
+#[path = "e2e_api/v1_misc/mod.rs"]
 mod v1_misc;
+
+#[path = "e2e_api/web_surface/mod.rs"]
 mod web_surface;
+
+#[path = "e2e_api/webfs.rs"]
 mod webfs;
+
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -183,7 +237,7 @@ fn every_write_has_a_real_body_or_an_explicit_empty_body_step() {
         .into_iter()
         .filter(|label| {
             let (method, path) = label.split_once(' ').unwrap_or_default();
-            !no_body(method, path) && !flows::empty_json(method, path)
+            !flows::no_body(method, path) && !flows::empty_json(method, path)
         })
         .collect();
     assert!(

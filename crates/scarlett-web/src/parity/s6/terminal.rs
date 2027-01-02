@@ -598,7 +598,7 @@ pub fn TerminalScreen(
     let input_active = active;
     let mut input_status = status;
     let mut input_failure = failure;
-    let send_input = Rc::new(move |bytes: Vec<u8>| {
+    let send_input = Rc::new(RefCell::new(move |bytes: Vec<u8>| {
         if bytes.is_empty() || *input_status.peek() != TerminalStatus::Connected {
             return;
         }
@@ -620,7 +620,7 @@ pub fn TerminalScreen(
                 input_failure.set(Some(socket_error()));
             }
         }
-    });
+    }));
     let resize_active = active;
     let resize_status = status;
     let resize_failure = failure;
@@ -629,7 +629,7 @@ pub fn TerminalScreen(
     let resize_dirty = dirty.clone();
     let sent_size = use_hook(|| Rc::new(StdCell::new(None::<(u16, u16)>)));
     let resize_sent_size = sent_size.clone();
-    let send_resize = Rc::new(move |width: f64, height: f64| {
+    let send_resize = Rc::new(RefCell::new(move |width: f64, height: f64| {
         if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
             return;
         }
@@ -655,7 +655,7 @@ pub fn TerminalScreen(
         }
         let mut failure = resize_failure;
         record_resize(result, &mut failure);
-    });
+    }));
     #[cfg(target_arch = "wasm32")]
     use_hook(move || {
         let scheduled_emulator = emulator;
@@ -789,7 +789,7 @@ pub fn TerminalScreen(
     use_effect(move || {
         if *status.read() == TerminalStatus::Connected {
             let (width, height) = *measured_size.read();
-            connected_resize(width, height);
+            (*connected_resize.borrow_mut())(width, height);
         }
     });
     let key_emulator = emulator;
@@ -870,7 +870,7 @@ pub fn TerminalScreen(
                 onresize: move |event| {
                     if let Ok(size) = event.get_content_box_size() {
                         measured_size.set((size.width, size.height));
-                        send_resize(size.width, size.height);
+                        (*send_resize.borrow_mut())(size.width, size.height);
                     }
                 },
                 onkeydown: move |event| {
@@ -882,13 +882,13 @@ pub fn TerminalScreen(
                         return;
                     };
                     event.prevent_default();
-                    key_input(bytes);
+                    (*key_input.borrow_mut())(bytes);
                 },
                 onpaste: move |event| {
                     let Some(text) = paste_text(&event) else { return };
                     event.prevent_default();
                     let bytes = paste_emulator.peek().paste_bytes(&text);
-                    paste_input(bytes);
+                    (*paste_input.borrow_mut())(bytes);
                 },
                 onwheel: move |event| {
                     let lines = wheel_lines(&event);

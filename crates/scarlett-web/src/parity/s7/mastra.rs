@@ -618,6 +618,7 @@ fn RunActions(
     let cancel_workflow_id = workflow_id.clone();
     let cancel_run_id = run_id.clone();
     let resume_workflow_id = workflow_id.clone();
+    let resume_on_error = on_error.clone();
     rsx! {
         div { class: "s7-run-actions",
             if active {
@@ -634,7 +635,7 @@ fn RunActions(
                 }, "Cancel run" }
             }
             if let Some(step) = detail.suspended_steps().into_iter().next() {
-                ResumeForm { project: project.clone(), workflow_id: resume_workflow_id.clone(), step, on_error }
+                ResumeForm { project: project.clone(), workflow_id: resume_workflow_id.clone(), step: step.clone(), on_error: resume_on_error.clone() }
             }
         }
     }

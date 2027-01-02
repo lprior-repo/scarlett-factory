@@ -465,10 +465,10 @@ pub fn McpTasks(
             _ => false,
         };
         refresh_generation += 1;
-        let current = **refresh_generation.peek();
+        let current = *refresh_generation.peek();
         if active {
             spawn(async move {
-                if super::common::sleep(2000).await && **refresh_generation.peek() == current {
+                if super::common::sleep(2000).await && *refresh_generation.peek() == current {
                     task_resource.restart();
                 }
             });
@@ -612,10 +612,10 @@ fn McpTaskDrawer(
     use_effect(move || {
         let active = matches!(&*task_resource.read(), Some(Ok(Some(task))) if !task_terminal(task));
         refresh_generation += 1;
-        let current = **refresh_generation.peek();
+        let current = *refresh_generation.peek();
         if active {
             spawn(async move {
-                if super::common::sleep(2000).await && **refresh_generation.peek() == current {
+                if super::common::sleep(2000).await && *refresh_generation.peek() == current {
                     task_resource.restart();
                 }
             });
@@ -700,7 +700,7 @@ fn McpTaskDrawer(
                     }
                     if !task_terminal(&task) && context.can_edit_mcp() {
                         button { r#type: "button", disabled: pending(), onclick: move |_| {
-                            if **pending.peek() { return; }
+                            if *pending.peek() { return; }
                             confirm_cancel.set(true);
                         }, "Cancel task" }
                         if confirm_cancel() {
@@ -710,9 +710,13 @@ fn McpTaskDrawer(
                                 confirm_label: "Cancel task",
                                 pending: pending(),
                                 oncancel: move |_| confirm_cancel.set(false),
-                                onconfirm: move |_| {
-                                    if **pending.peek() { return; }
-                                    cancel_task_action.call((server_id.clone(), text(&task, "taskKey").to_owned()));
+                                onconfirm: {
+                                    let confirm_task = task.clone();
+                                    let confirm_server_id = server_id.clone();
+                                    move |_| {
+                                        if *pending.peek() { return; }
+                                        cancel_task_action.call((confirm_server_id.clone(), text(&confirm_task, "taskKey").to_owned()));
+                                    }
                                 },
                             }
                         }
@@ -795,12 +799,12 @@ fn TaskInputRequest(
             textarea { id: "{answer_id}", value: "{answer()}", oninput: move |event| answer.set(event.value()) }
             if can_edit {
                 button { r#type: "button", disabled: pending(), onclick: move |_| {
-                    if **pending.peek() { return; }
+                    if *pending.peek() { return; }
                     let value = match parse_object(&answer()) { Ok(value) => value, Err(error) => { answer_validation.set(Some(error)); return; } };
                     submit_answer.call((text(&accept_task, "taskKey").to_owned(), json!({(accept_key.clone()): {"action": "accept", "content": value}})));
                 }, "Accept" }
                 button { r#type: "button", disabled: pending(), onclick: move |_| {
-                    if **pending.peek() { return; }
+                    if *pending.peek() { return; }
                     confirm_decline.set(true);
                 }, "Decline" }
                 if confirm_decline() {
@@ -811,7 +815,7 @@ fn TaskInputRequest(
                         pending: pending(),
                         oncancel: move |_| confirm_decline.set(false),
                         onconfirm: move |_| {
-                            if **pending.peek() { return; }
+                            if *pending.peek() { return; }
                             submit_answer.call((text(&task, "taskKey").to_owned(), json!({(decline_key.clone()): {"action": "decline"}})));
                         },
                     }

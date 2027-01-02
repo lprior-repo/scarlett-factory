@@ -92,7 +92,7 @@ async fn settle_model(pool: &PgPool, project: &str, charge: Option<i64>) -> Resu
         .bind(project)
         .fetch_one(pool)
         .await?;
-    assert_eq!(delete::remove_run(pool, project, run, false).await?, delete::Removal::Removed);
+    assert!(matches!(delete::remove_run(pool, project, run, false).await, Ok(delete::Removal::Removed)));
     assert_eq!(sqlx::query_as::<_, (i64, i64)>("SELECT reserved,spent FROM flow.budget WHERE project_id=$1")
         .bind(project)
         .fetch_one(pool)

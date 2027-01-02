@@ -373,6 +373,20 @@ pub(crate) mod production;
 pub(crate) mod run_environment;
 #[path = "runs.rs"]
 pub(crate) mod runs;
+#[path = "runs/production.rs"]
+mod runs_production;
+#[cfg(test)]
+#[path = "runs/production-router-tests.rs"]
+mod runs_production_router_tests;
+#[path = "runs/store.rs"]
+pub(crate) mod runs_store;
+
+pub fn runs_production_state(pool: sqlx::PgPool) -> runs::RunsState {
+    runs::RunsState {
+        access: Arc::new(runs_production::ProductionAccess),
+        store: Arc::new(runs_store::PgRunStore::new(pool)),
+    }
+}
 pub(crate) mod system;
 pub(crate) mod terminal;
 pub(crate) mod vault;

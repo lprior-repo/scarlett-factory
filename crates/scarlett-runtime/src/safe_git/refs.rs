@@ -25,7 +25,7 @@ pub(super) fn repository_git_dir(root: &Path) -> Result<PathBuf, CaptureError> {
         return Err(CaptureError::NotRepository);
     }
     let git_dir = fs::canonicalize(&dotgit).map_err(|_| CaptureError::NotRepository)?;
-    if git_dir.parent() != Some(root.as_path()) {
+    if git_dir.parent() != Some(root) {
         return Err(CaptureError::NotRepository);
     }
     for name in [

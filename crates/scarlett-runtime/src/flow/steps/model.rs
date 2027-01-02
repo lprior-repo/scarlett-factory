@@ -39,7 +39,7 @@ pub async fn install_in(tx: &mut Transaction<'_, Postgres>) -> Result<(), Error>
     )
     .execute(&mut **tx)
     .await?;
-    session::install(pool).await?;
+    session::install_in(tx).await?;
     for column in [
         "provider text",
         "model text",
@@ -293,7 +293,7 @@ async fn read_body(mut response: Response) -> Result<Value, &'static str> {
 }
 
 fn detail_charge(detail: &Value) -> Option<i64> {
-    let charge = nonnegative(detail, "/buyer_cost_micro");
+    let charge = nonnegative(detail.get("buyer_cost_micro").and_then(Value::as_u64));
     match detail.get("settlement_group").and_then(Value::as_str) {
         Some("settled") => charge,
         Some("not_charged") if charge.is_none_or(|charge| charge == 0) => Some(0),

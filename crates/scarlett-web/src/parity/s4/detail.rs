@@ -29,9 +29,9 @@ pub fn RunDetailScreen(
     let request_run_id = run_id.clone();
     let refresh = revision();
     let resource = use_resource(use_reactive!(|(
-        request_api,
-        request_project,
-        request_run_id,
+        request_api.clone(),
+        request_project.clone(),
+        request_run_id.clone(),
         refresh,
     )| {
         let _ = refresh;
@@ -53,7 +53,8 @@ pub fn RunDetailScreen(
                 let changed = seen_status.as_ref().is_some_and(|seen| seen != &status);
                 seen_status = Some(status);
                 if changed {
-                    revision.set(revision.peek().wrapping_add(1));
+                    let next = revision.peek().wrapping_add(1);
+                    revision.set(next);
                 }
                 if run.terminal() && !run.needs_approval() {
                     break;
@@ -147,7 +148,7 @@ pub fn RunDetailScreen(
                                         revision,
                                     ));
                                 }
-                            }, confirm_label }
+                            }, {confirm_label} }
                         }
                     }
                 }
@@ -392,9 +393,9 @@ pub fn StagesScreen(
     let request_run_id = run_id.clone();
     let refresh = revision();
     let resource = use_resource(use_reactive!(|(
-        request_api,
-        request_project,
-        request_run_id,
+        request_api.clone(),
+        request_project.clone(),
+        request_run_id.clone(),
         refresh,
     )| {
         let _ = refresh;

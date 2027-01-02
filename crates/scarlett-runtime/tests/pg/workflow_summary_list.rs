@@ -127,7 +127,7 @@ async fn summary_scope_rejects_missing_project_and_hides_legacy_and_foreign_rows
         .await;
         assert!(matches!(
             public,
-            Err(WorkflowRunListError::InvalidArgument(_))
+            Err(WorkflowRunListError::InvalidArgument)
         ));
 
         let background = list_v2_workflow_run_summaries(

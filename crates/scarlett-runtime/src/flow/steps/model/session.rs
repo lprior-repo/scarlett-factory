@@ -188,8 +188,14 @@ impl Delivery {
 
 }
 
-pub(crate) async fn install(pool: &PgPool) -> Result<(), sqlx::Error> {
-    for statement in [
+pub(crate) async fn install_in(tx: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
+    for statement in SESSION_STATEMENTS {
+        sqlx::query(statement).execute(&mut **tx).await?;
+    }
+    Ok(())
+}
+
+const SESSION_STATEMENTS: [&str; 3] = [
         "CREATE TABLE IF NOT EXISTS flow.model_session (
             run_id uuid NOT NULL REFERENCES flow.run ON DELETE CASCADE,
             execution integer NOT NULL CHECK (execution >= 0),
@@ -223,7 +229,10 @@ pub(crate) async fn install(pool: &PgPool) -> Result<(), sqlx::Error> {
             FOREIGN KEY (run_id,execution,firing)
                 REFERENCES flow.model_turn (run_id,execution,firing) ON DELETE CASCADE
         )",
-    ] {
+];
+
+pub(crate) async fn install(pool: &PgPool) -> Result<(), sqlx::Error> {
+    for statement in SESSION_STATEMENTS {
         sqlx::query(statement).execute(pool).await?;
     }
     Ok(())

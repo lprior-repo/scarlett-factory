@@ -252,8 +252,8 @@ pub fn ToolsScreen(context: ScreenContext, tool: Option<String>) -> Element {
     rsx! {
         section { class: "parity-screen parity-tools", {content} }
         if let Some(id) = selected_tool {
-            for key in [id.clone()] {
-                ToolDrawer { key: "{key}", context: context.clone(), id: key.clone(), onclose: move |_| close_navigation.push("/tools") }
+            for row_key in [id.clone()] {
+                ToolDrawer { key: "{row_key}", context: context.clone(), id: row_key.clone(), onclose: { let navigation = close_navigation.clone(); move |_| navigation.push("/tools") } }
             }
         }
     }

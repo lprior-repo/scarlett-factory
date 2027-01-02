@@ -132,6 +132,16 @@ fn NativeWorkflows() -> Element {
     }
 }
 
+fn definition_route(project: &Option<String>, workflow_id: WorkflowSegment) -> Route {
+    match project {
+        Some(project_id) => Route::FactoryWorkflowDefinition {
+            project_id: project_id.clone(),
+            workflow_id,
+        },
+        None => Route::WorkflowDefinition { workflow_id },
+    }
+}
+
 fn runs_route(project: &str, workflow_id: WorkflowSegment, page: u32) -> Route {
     Route::WorkflowRuns {
         workflow_id,
@@ -394,6 +404,29 @@ mod tests {
                 format!("/factories/project/workflows/{workflow}/runs?page=2")
             );
         }
+    }
+
+    #[test]
+    fn factory_workflow_links_keep_the_project_scope() {
+        let project = Some("factory-one".to_owned());
+        let workflow: WorkflowSegment = "team/workflow".parse().unwrap();
+        let run: WorkflowSegment = "batch/build".parse().unwrap();
+        assert_eq!(
+            definition_route(&project, workflow.clone()).to_string(),
+            "/factories/factory-one/workflows/team%2Fworkflow"
+        );
+        assert_eq!(
+            runs_route("factory-one", workflow.clone(), 3).to_string(),
+            "/factories/factory-one/workflows/team%2Fworkflow/runs?page=3"
+        );
+        let target = Route::FactoryWorkflowRun {
+            project_id: "factory-one".to_owned(),
+            workflow_id: workflow,
+            run_id: run,
+        };
+        let direct = "/factories/factory-one/workflows/team%2Fworkflow/runs/batch%2Fbuild";
+        assert_eq!(target.to_string(), direct);
+        assert_eq!(direct.parse::<Route>().unwrap(), target);
     }
 
     #[test]

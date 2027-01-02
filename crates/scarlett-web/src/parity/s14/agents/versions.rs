@@ -34,8 +34,8 @@ pub(super) fn VersionPanel(place: Place) -> Element {
                 for version in state.versions.versions.iter().cloned() {
                     VersionRow {
                         key: "{version.id}",
-                        place,
-                        version,
+                        place: place.clone(),
+                        version: version.clone(),
                         latest: latest.clone(),
                         current: current.clone(),
                         published: state.active.as_ref() == Some(&version.id),

@@ -18,6 +18,7 @@ pub(crate) fn FactorySwitcher(project_id: String, project_name: String) -> Eleme
     let route = use_route::<Route>();
     let location = use_router().full_route_string();
     let panel_id = format!("factory-switcher-{project_id}");
+    let current_id = project_id.clone();
     let expanded = if open() { "true" } else { "false" };
 
     rsx! {
@@ -55,10 +56,12 @@ pub(crate) fn FactorySwitcher(project_id: String, project_name: String) -> Eleme
                                             "data-testid": "factory-option",
                                             "data-project-id": "{project.id}",
                                             aria_current: if project.id == project_id { "true" } else { "false" },
-                                            onclick: {
+                                                onclick: {
                                                 let target = project.id.clone();
-                                                let current = project_id.clone();
+                                                let current = current_id.clone();
                                                 move |_| {
+                                                    let target = target.clone();
+                                                    let current = current.clone();
                                                     open.set(false);
                                                     if target == current {
                                                         return;

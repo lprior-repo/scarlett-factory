@@ -161,6 +161,13 @@ impl<'a> From<Option<&'a str>> for ParentAddress<'a> {
         }
     }
 }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParentParams {
+    Unknown,
+    Missing,
+    Null,
+    Bound(BTreeMap<String, String>),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScopeDenial {
@@ -833,7 +840,7 @@ impl CompiledScopes {
         let kind = &address[..colon];
         let extra = self.concrete.get(address);
         for candidate in self.by_type.get(kind).into_iter().flatten() {
-            let declaration = &self.declarations[*candidate];
+            let declaration = &self.declarations[candidate.as_str()];
             let Some(params) = match_pattern(&declaration.pattern, address) else {
                 continue;
             };
@@ -891,7 +898,7 @@ impl CompiledScopes {
         &self,
         declaration_key: &str,
         parent_address: ParentAddress<'a>,
-    ) -> ParentParams<'a> {
+    ) -> ParentParams {
         let declaration = &self.declarations[declaration_key];
         let owner = declaration
             .child
@@ -947,16 +954,13 @@ impl CompiledScopes {
         sources
     }
 
-    fn denials_for(
+    fn denials_for<'a>(
         &self,
         denials: impl Iterator<Item = &'a AccessDenial>,
         principals: &[String],
         params: &BTreeMap<String, String>,
-        parent_params: ParentParams<'a>,
-    ) -> Vec<MatchedDenial>
-    where
-        'a: 'b,
-    {
+        parent_params: ParentParams,
+    ) -> Vec<MatchedDenial> {
         let mut found = Vec::new();
         for denial in denials {
             for principal in principals {
@@ -1143,7 +1147,7 @@ impl CompiledScopes {
     pub fn assert_exclusive(&self, principals: &[String]) -> Result<(), ExclusiveConflict> {
         let reach = self.held_reach(principals);
         let mut groups: BTreeMap<String, (Vec<String>, BTreeMap<String, String>)> = BTreeMap::new();
-        let mut count = |declaration: &Declaration, params: &BTreeMap<String, String>, address: String| {
+        let mut count = |declaration: &Declaration, params: &BTreeMap<String, String>, address: &str| {
             for group in &declaration.exclusive {
                 let values: Vec<&str> = group
                     .params
@@ -1151,14 +1155,14 @@ impl CompiledScopes {
                     .map(|param| params.get(param).map(String::as_str))
                     .collect::<Option<Vec<_>>>()
                     .unwrap_or_default();
-                if values.len() != group.params.len() || values.iter().any(|value| value.is_none()) {
+                if values.len() != group.params.len() {
                     continue;
                 }
                 let key = serde_json::to_string(&values).unwrap_or_default();
                 let entry = groups
                     .entry(group.id.clone())
                     .or_insert_with(|| (group.params.clone(), BTreeMap::new()));
-                entry.1.entry(key).or_insert(address);
+                entry.1.entry(key).or_insert_with(|| address.to_owned());
             }
         };
         for address in principals.iter().chain(reach.addresses.iter()) {
@@ -1166,7 +1170,7 @@ impl CompiledScopes {
                 count(
                     &self.declarations[&matched.declaration],
                     &matched.params,
-                    address.clone(),
+                    address,
                 );
             }
         }
@@ -1174,7 +1178,7 @@ impl CompiledScopes {
             count(
                 &self.declarations[&prefix.declaration],
                 &prefix.params,
-                format!("{}*", prefix.prefix),
+                &format!("{}*", prefix.prefix),
             );
         }
         for (_, (params, by_key)) in groups {
@@ -1270,7 +1274,7 @@ impl CompiledScopes {
         principals: Option<&BTreeSet<String>>,
         matched: &ScopeMatch,
         address: &str,
-        parent_params: ParentParams<'_>,
+        parent_params: ParentParams,
         rules: Option<(&[AccessRule], &[AccessRule])>,
     ) -> Vec<AccessGrant> {
         let held = principals;
@@ -1955,7 +1959,7 @@ mod tests {
         compiled.role_on(
             &principals.iter().map(|value| value.to_string()).collect::<Vec<_>>(),
             address,
-            parent,
+            ParentAddress::from(parent),
         )
     }
 
@@ -2140,7 +2144,7 @@ mod tests {
             role(&compiled, &["audience:acme:public"], "team:acme:eng", None),
             None
         );
-        let denials = compiled.denials_on(&held(&["audience:acme:public"]), "team:acme:eng", None);
+        let denials = compiled.denials_on(&held(&["audience:acme:public"]), "team:acme:eng", ParentAddress::Unknown);
         assert_eq!(denials[0].rule, "audience:$orgId:public");
         assert_eq!(denials[0].principal, "audience:acme:public");
     }

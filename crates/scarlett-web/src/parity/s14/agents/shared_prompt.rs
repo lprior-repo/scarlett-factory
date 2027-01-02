@@ -94,17 +94,17 @@ fn prompt_flags(details: &Value, edited: bool) -> (Option<&str>, bool) {
 
 async fn save_edit(editor: Editor, id: String, mut signals: PromptSignals, turn: u64) {
     pause(500).await;
-    if signals.edit() != turn {
+    if (signals.edit)() != turn {
         return;
     }
-    let Some(content) = signals.pending.take() else {
+    let Some(content) = (signals.pending).take() else {
         return;
     };
     match store(editor, id, &content).await {
-        Ok(_) => signals.edited.set(true),
+        Ok(_) => (signals.edited).set(true),
         Err(failure) => {
-            if signals.pending.peek().is_none() {
-                signals.pending.set(Some(content));
+            if (signals.pending).peek().is_none() {
+                (signals.pending).set(Some(content));
             }
             editor.fail(format!("Failed to save prompt block: {failure}"));
         }
@@ -112,10 +112,10 @@ async fn save_edit(editor: Editor, id: String, mut signals: PromptSignals, turn:
 }
 
 fn change_content(editor: Editor, target: String, content: String, mut signals: PromptSignals) {
-    signals.shown.set(Some(content.clone()));
-    signals.pending.set(Some(content));
-    signals.edit += 1;
-    let turn = signals.edit();
+    (signals.shown).set(Some(content.clone()));
+    (signals.pending).set(Some(content));
+    (signals.edit) += 1;
+    let turn = (signals.edit)();
     spawn(save_edit(editor, target, signals, turn));
 }
 
@@ -213,14 +213,14 @@ pub(super) fn SharedPrompt(
         Some(name) => name,
         None => id.as_str(),
     };
-    let content = match signals.shown() {
+    let content = match (signals.shown)() {
         Some(content) => content,
         None => match details.get("content").and_then(Value::as_str) {
             Some(content) => content.to_owned(),
             None => String::new(),
         },
     };
-    let (active, ahead) = prompt_flags(details, signals.edited());
+    let (active, ahead) = prompt_flags(details, (signals.edited)());
     let open_url = {
         let state = session.read();
         format!(
@@ -230,10 +230,11 @@ pub(super) fn SharedPrompt(
         )
     };
     let copied = content.clone();
+    let id_for_editor = id.clone();
     rsx! {
         {prompt_header(name, number, active, ahead, has_rules, conditions, on_conditions, session, block, open_url, copied)}
         {prompt_notices(active, ahead, &content)}
-        {prompt_editor(editor, id, name, content, signals)}
+        {prompt_editor(editor, id_for_editor, name, content.clone(), signals)}
         if !used_by.is_empty() { p { class: "muted", {format!("Used by {}", used_by.join(", "))} } }
     }
 }

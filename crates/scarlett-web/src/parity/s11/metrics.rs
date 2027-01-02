@@ -229,7 +229,7 @@ pub fn MetricsDashboard(
             }
             if let Some(message) = validation { p { role: "alert", "{message}" } }
             if capabilities_pending || capability_snapshot.is_none() {
-                rsx! { p { role: "status", aria_label: "Loading storage capabilities", "Loading storage capabilities" } }
+                p { role: "status", aria_label: "Loading storage capabilities", "Loading storage capabilities" }
             } else {
                 match &capability_snapshot {
                     Some(Err(error)) => rsx! { LoadError { title: "Failed to load metrics", error: error.clone(), retry: move |_| revision += 1 } },
@@ -248,7 +248,7 @@ pub fn MetricsDashboard(
                             }
                         }
                         if data_pending {
-                            rsx! { MetricsSkeleton {} }
+                            MetricsSkeleton {}
                         } else {
                             match &*data.read() {
                                 None => rsx! { MetricsSkeleton {} },

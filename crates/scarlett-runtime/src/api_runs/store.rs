@@ -382,8 +382,8 @@ async fn insert_accepted(
     )
     .bind(scope.org())
     .bind(scope.project())
-    .bind(run_id)
-    .execute(&mut *tx)
+    .bind(accepted.run_id)
+    .execute(&mut **tx)
     .await?;
     if let Some(name) = &start.alias {
         alias::attach_in(&mut **tx, scope, name, accepted.run_id).await?;

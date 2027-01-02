@@ -368,7 +368,7 @@ async fn prepare_write(
 ) -> Result<(), BlobError> {
         sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 130))")
             .bind(run.run_id.to_string())
-            .execute(&mut *transaction)
+            .execute(&mut **transaction)
             .await?;
         let present: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM public.scarlett_api_runs
@@ -377,7 +377,7 @@ async fn prepare_write(
         .bind(run.org)
         .bind(run.project)
         .bind(run.run_id)
-        .fetch_one(&mut *transaction)
+        .fetch_one(&mut **transaction)
         .await?;
         if !present {
             return Err(BlobError::RunNotFound);
@@ -390,7 +390,7 @@ async fn prepare_write(
         .bind(run.org)
         .bind(run.project)
         .bind(run.run_id)
-        .fetch_one(&mut *transaction)
+        .fetch_one(&mut **transaction)
         .await?;
         if deleted {
             return Err(BlobError::RunDeleted);

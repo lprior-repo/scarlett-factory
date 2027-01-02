@@ -240,6 +240,66 @@ async fn projects_cannot_read_or_mutate_each_others_threads()
     Ok(())
 }
 
+async fn child_count(pool: &PgPool, parent: &str) -> Result<i64, Box<dyn Error + Send + Sync>> {
+    Ok(sqlx::query_scalar::<_, i64>(
+        r#"SELECT COUNT(*) FROM scarlett_threads WHERE "parentThreadId"=$1 AND org_id=$2 AND project_id=$3"#,
+    )
+    .bind(parent)
+    .bind(ORG)
+    .bind(uuid::Uuid::parse_str(PROJECT)?)
+    .fetch_one(pool)
+    .await?)
+}
+
+#[tokio::test]
+async fn successful_branch_leaves_exactly_one_child_thread()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    let fx = fixture().await?;
+    seed_thread(&fx.pool, "t1", "r1").await?;
+    seed_message(&fx.pool, "m1", "t1", "r1", "2026-01-01T00:00:00Z").await?;
+    let (status, body) = request(
+        &fx.router,
+        Method::POST,
+        "/api/memory/threads/t1/branch?agentId=code-agent",
+        json!({"branchPointMessageId":"m1"}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_ne!(body["thread"]["id"], json!("t1"));
+    assert_eq!(child_count(&fx.pool, "t1").await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn insert_branch_retries_after_forced_id_collision()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    let fx = fixture().await?;
+    seed_thread(&fx.pool, "t1", "r1").await?;
+    seed_message(&fx.pool, "m1", "t1", "r1", "2026-01-01T00:00:00Z").await?;
+    let scope = scarlett_runtime::pg::memory_api::MemoryScope {
+        org_id: ORG.to_owned(),
+        project_id: uuid::Uuid::parse_str(PROJECT)?,
+    };
+    let point = json!({"id":"m1"});
+    let tx = fx.pool.begin().await?;
+    let (thread, _branch) = super::branch::insert_branch(
+        tx,
+        &scope,
+        "t1",
+        &point,
+        chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")?.with_timezone(&chrono::Utc),
+        "r1",
+        "fixture",
+        &json!({}),
+        ["t1".to_owned(), "child-after-collision".to_owned()].into_iter(),
+    )
+    .await
+    .map_err(|error| format!("insert_branch failed: {error:?}"))?;
+    assert_eq!(thread["id"], json!("child-after-collision"));
+    assert_eq!(child_count(&fx.pool, "t1").await?, 1);
+    Ok(())
+}
+
 #[tokio::test]
 async fn network_alias_threads_list() -> Result<(), Box<dyn Error + Send + Sync>> {
     let fx = fixture().await?;

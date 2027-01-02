@@ -89,7 +89,7 @@ fn text_body(
     conditions: bool,
     has_rules: bool,
     mut session: Signal<super::session::Session>,
-    open: Signal<Open>,
+    mut open: Signal<Open>,
 ) -> Element {
     let can_save = !content.trim().is_empty();
     rsx! {
@@ -123,7 +123,7 @@ fn shared_body(
     has_rules: bool,
     own: Option<&str>,
     agents: Listing,
-    open: Signal<Open>,
+    mut open: Signal<Open>,
 ) -> Element {
     let loaded = agents.read();
     let used_by = match loaded.as_ref() {
@@ -146,8 +146,8 @@ fn instruction_row(
     agents: Listing,
     mut session: Signal<super::session::Session>,
     own: Option<&str>,
-    open: Signal<Open>,
-    dragging: Signal<Option<u64>>,
+    mut open: Signal<Open>,
+    mut dragging: Signal<Option<u64>>,
 ) -> Element {
     let key = block.key;
     let number = index + 1;

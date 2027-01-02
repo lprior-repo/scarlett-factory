@@ -423,6 +423,86 @@ fn branch_metadata(body: &Value) -> Result<Value, BranchError> {
         })
 }
 
+pub(super) async fn insert_branch(
+    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    scope: &MemoryScope,
+    thread_id: &str,
+    point: &Value,
+    point_created: chrono::DateTime<chrono::Utc>,
+    resource: &str,
+    title: &str,
+    metadata: &Value,
+    mut ids: impl Iterator<Item = String>,
+) -> Result<(Value, Branch), BranchError> {
+    for attempt in 0..5 {
+        let Some(child_id) = ids.next() else {
+            return Err(BranchError::conflict(
+                "Could not generate a unique branch thread id.",
+            ));
+        };
+        let created = chrono::Utc::now();
+        let branch = Branch {
+            parent: thread_id.to_owned(),
+            point: point["id"].as_str().unwrap_or_default().to_owned(),
+            point_created,
+            created,
+        };
+        let mut savepoint = tx.begin().await.map_err(|_| BranchError::internal())?;
+        let inserted = sqlx::query_scalar::<_, Value>(&format!(
+            r#"INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","createdAtZ","updatedAt","updatedAtZ",org_id,project_id,"parentThreadId","branchPointMessageId","branchPointCreatedAt","branchCreatedAt")
+                VALUES ($1,$2,$3,$4,NOW(),NOW(),NOW(),NOW(),$5,$6,$7,$8,$9,$10)
+                RETURNING jsonb_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata,'createdAt',to_char("createdAtZ" AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'updatedAt',to_char("updatedAtZ" AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))"#
+        ))
+        .bind(&child_id)
+        .bind(resource)
+        .bind(title)
+        .bind(metadata)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
+        .bind(&branch.parent)
+        .bind(&branch.point)
+        .bind(branch.point_created)
+        .bind(branch.created)
+        .fetch_optional(&mut *savepoint)
+        .await;
+        match inserted {
+            Ok(Some(thread)) => {
+                savepoint
+                    .commit()
+                    .await
+                    .map_err(|_| BranchError::internal())?;
+                tx.commit().await.map_err(|_| BranchError::internal())?;
+                return Ok((thread, branch));
+            }
+            Ok(None) => {
+                savepoint
+                    .rollback()
+                    .await
+                    .map_err(|_| BranchError::internal())?;
+                return Err(BranchError::conflict(
+                    "Unable to allocate a unique branch thread ID",
+                ));
+            }
+            Err(error)
+                if attempt < 4
+                    && error
+                        .as_database_error()
+                        .is_some_and(|error| error.code().as_deref() == Some("23505")) =>
+            {
+                savepoint
+                    .rollback()
+                    .await
+                    .map_err(|_| BranchError::internal())?;
+                continue;
+            }
+            Err(_) => return Err(BranchError::internal()),
+        }
+    }
+    Err(BranchError::conflict(
+        "Could not generate a unique branch thread id.",
+    ))
+}
+
 pub(super) async fn branch_thread(
     pool: &PgPool,
     scope: &MemoryScope,
@@ -470,45 +550,22 @@ pub(super) async fn branch_thread(
         {
             object.insert("workingMemory".to_owned(), working_memory.clone());
         }
-        for attempt in 0..5 {
-            let child_id = uuid::Uuid::new_v4().to_string();
-            let created = chrono::Utc::now();
-            let branch = Branch {
-                parent: thread_id.to_owned(),
-                point: point_id.to_owned(),
-                point_created: message_time(&point).ok_or_else(BranchError::point_not_found)?,
-                created,
-            };
-            let title = json_string(body, "title").unwrap_or_else(|| source.thread["title"].as_str().unwrap_or_default());
-            let inserted = sqlx::query_scalar::<_, Value>(&format!(
-                r#"INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","createdAtZ","updatedAt","updatedAtZ",org_id,project_id,"parentThreadId","branchPointMessageId","branchPointCreatedAt","branchCreatedAt")
-                VALUES ($1,$2,$3,$4,NOW(),NOW(),NOW(),NOW(),$5,$6,$7,$8,$9,$10)
-                RETURNING jsonb_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata,'createdAt',to_char("createdAtZ" AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'updatedAt',to_char("updatedAtZ" AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))"#
-            ))
-            .bind(&child_id)
-            .bind(&resource)
-            .bind(title)
-            .bind(&metadata)
-            .bind(scope.org_id())
-            .bind(scope.project_id())
-            .bind(&branch.parent)
-            .bind(&branch.point)
-            .bind(branch.point_created)
-            .bind(branch.created)
-            .fetch_optional(&mut *tx)
-            .await;
-            match inserted {
-                Ok(Some(thread)) => {
-                    tx.commit().await.map_err(|_| BranchError::internal())?;
-                    let entry = Entry { thread: thread.clone(), branch: Some(branch.clone()) };
-                    return Ok(json!({"thread":public_thread(&entry),"branch":public_branch(&branch)}));
-                }
-                Ok(None) => return Err(BranchError::conflict("Unable to allocate a unique branch thread ID")),
-                Err(error) if attempt < 4 && error.as_database_error().is_some_and(|error| error.code().as_deref() == Some("23505")) => continue,
-                Err(_) => return Err(BranchError::internal()),
-            }
-        }
-        Err(BranchError::conflict("Could not generate a unique branch thread id."))
+        let point_created = message_time(&point).ok_or_else(BranchError::point_not_found)?;
+        let title = json_string(body, "title").unwrap_or_else(|| source.thread["title"].as_str().unwrap_or_default());
+        let (thread, branch) = insert_branch(
+            tx,
+            scope,
+            thread_id,
+            &point,
+            point_created,
+            &resource,
+            &title,
+            &metadata,
+            std::iter::repeat_with(|| uuid::Uuid::new_v4().to_string()),
+        )
+        .await?;
+        let entry = Entry { thread: thread.clone(), branch: Some(branch.clone()) };
+        Ok(json!({"thread":public_thread(&entry),"branch":public_branch(&branch)}))
     }
     .await;
     match result {

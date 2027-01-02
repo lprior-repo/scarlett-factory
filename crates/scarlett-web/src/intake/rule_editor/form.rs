@@ -6,6 +6,7 @@ fn draft_conditions(
     mut draft_condition_rows: Signal<Vec<super::super::conditions::ConditionDraft>>,
     mut draft_condition_operator: Signal<String>,
 ) -> Element {
+    let rows = draft_condition_rows.read();
     rsx! {
         label { input { r#type: "checkbox", name: "conditions-enabled", checked: draft_conditions_enabled(), disabled: busy(),
             onchange: move |event| draft_conditions_enabled.set(event.checked()) }
@@ -19,7 +20,7 @@ fn draft_conditions(
                 option { value: "OR", selected: draft_condition_operator() == "OR", "OR" }
             }
             input { r#type: "hidden", name: "condition-count", value: "{draft_condition_rows.read().len()}" }
-            for (index, row) in draft_condition_rows().iter().enumerate() {
+            for (index, row) in rows.iter().enumerate() {
                 fieldset { key: "draft-condition-{index}",
                     select { name: "condition-{index}-field", aria_label: "Condition {index} field", disabled: busy(), value: "{row.field}",
                         oninput: move |event| draft_condition_rows.with_mut(|rows| rows[index].field = event.value()),
@@ -28,9 +29,11 @@ fn draft_conditions(
                         }
                     }
                     select { name: "condition-{index}-operator", aria_label: "Condition {index} operator", disabled: busy(), value: "{row.operator}",
-                        oninput: move |event| {
+                        oninput: {
+                            let row_operator = row.operator.clone();
+                            move |event| {
                             let operator = event.value();
-                            let was_list = matches!(row.operator.as_str(), "in" | "not_in");
+                            let was_list = matches!(row_operator.as_str(), "in" | "not_in");
                             let is_list = matches!(operator.as_str(), "in" | "not_in");
                             draft_condition_rows.with_mut(|rows| {
                                 rows[index].operator = operator;
@@ -39,6 +42,7 @@ fn draft_conditions(
                                 }
                             });
                         },
+                        }
                         for operator in CONDITION_OPERATORS {
                             option { value: "{operator}", selected: row.operator == *operator, "{operator}" }
                         }
