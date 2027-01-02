@@ -531,7 +531,12 @@ impl SseDecoder {
         if !self.content.is_empty() {
             content.push(json!({"type": "text", "text": self.content}));
         }
-        content.extend(self.tool_calls.iter().map(tool_call_content));
+        content.extend(
+            self.tool_calls
+                .iter()
+                .filter(|call| !call.is_null())
+                .map(tool_call_content),
+        );
         json!({
             "type": "ended",
             "response": {
@@ -570,11 +575,14 @@ impl SseDecoder {
                 .and_then(Value::as_u64)
                 .and_then(|index| usize::try_from(index).ok())
                 .unwrap_or(0);
+            if index >= 64 {
+                continue;
+            }
             if index >= self.tool_calls.len() {
-                self.tool_calls.resize(index + 1, json!({}));
+                self.tool_calls.resize(index + 1, Value::Null);
             }
             let stored = &mut self.tool_calls[index];
-            if !stored.is_object() {
+            if stored.is_null() {
                 *stored = json!({});
             }
             let Some(object) = stored.as_object_mut() else {

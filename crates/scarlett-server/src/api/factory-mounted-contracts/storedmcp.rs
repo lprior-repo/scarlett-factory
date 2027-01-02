@@ -28,7 +28,7 @@ async fn listed_mcp_version_id(
 #[tokio::test]
 async fn stored_mcp_clients_create_list_resolve_update_and_delete() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = stored_router(&fx).await?;
     let id = "mounted-oracle-mcp";
 
     let (status, created) = send(
@@ -50,7 +50,7 @@ async fn stored_mcp_clients_create_list_resolve_update_and_delete() -> TestResul
     assert_eq!(status, StatusCode::OK, "{created}");
     assert_eq!(created["id"], id);
     assert_eq!(created["status"], "draft");
-    assert!(created.get("resolvedVersionId").is_none());
+    assert!(created["resolvedVersionId"].is_string());
     assert!(created.get("activeVersionId").is_none());
     assert!(created["createdAt"].as_str().is_some());
     assert!(created["updatedAt"].as_str().is_some());
@@ -76,7 +76,7 @@ async fn stored_mcp_clients_create_list_resolve_update_and_delete() -> TestResul
     assert_eq!(status, StatusCode::OK, "{drafts}");
     assert_eq!(drafts["total"], 1);
     assert_eq!(drafts["mcpClients"][0]["id"], id);
-    assert!(drafts["mcpClients"][0].get("resolvedVersionId").is_none());
+    assert!(drafts["mcpClients"][0]["resolvedVersionId"].is_string());
     assert!(drafts["mcpClients"][0].get("activeVersionId").is_none());
     assert_eq!(drafts["mcpClients"][0]["name"], "Mounted Oracle MCP");
 
@@ -89,7 +89,7 @@ async fn stored_mcp_clients_create_list_resolve_update_and_delete() -> TestResul
     .await?;
     assert_eq!(status, StatusCode::OK, "{detail}");
     assert_eq!(detail["servers"]["local"]["timeout"], 2500);
-    assert!(detail.get("resolvedVersionId").is_none());
+    assert!(detail["resolvedVersionId"].is_string());
     assert!(detail.get("activeVersionId").is_none());
     let initial_version_id = listed_mcp_version_id(&router, id, 1).await?;
     let (status, initial_version) = send(
@@ -119,7 +119,7 @@ async fn stored_mcp_clients_create_list_resolve_update_and_delete() -> TestResul
     .await?;
     assert_eq!(status, StatusCode::OK, "{updated}");
     assert_eq!(updated["name"], "Mounted Oracle MCP");
-    assert!(updated.get("resolvedVersionId").is_none());
+    assert!(updated["resolvedVersionId"].is_string());
     assert!(updated.get("activeVersionId").is_none());
     assert!(updated["createdAt"].as_str().is_some());
     assert!(updated["updatedAt"].as_str().is_some());
@@ -191,7 +191,7 @@ async fn stored_mcp_clients_create_list_resolve_update_and_delete() -> TestResul
 #[tokio::test]
 async fn stored_mcp_client_delete_atomically_removes_only_owned_versions() -> TestResult<()> {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = stored_router(&fx).await?;
     let create_client = |id: &str, owner: &str| {
         json!({
             "id": id,
@@ -348,7 +348,7 @@ async fn stored_mcp_client_delete_atomically_removes_only_owned_versions() -> Te
 #[tokio::test]
 async fn inactive_draft_mcp_version_can_be_deleted_without_active_pointer() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = stored_router(&fx).await?;
     let base = "/api/stored/mcp-clients/mcp-delete-inactive";
     let (status, created) = send(
         &router,
@@ -386,7 +386,7 @@ async fn inactive_draft_mcp_version_can_be_deleted_without_active_pointer() -> T
 #[tokio::test]
 async fn concurrent_mcp_parent_delete_and_version_delete_return_missing_parent() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = stored_router(&fx).await?;
     let (status, created) = send(
         &router,
         Method::POST,
@@ -456,7 +456,7 @@ async fn concurrent_mcp_parent_delete_and_version_delete_return_missing_parent()
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             let waiting: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%SELECT id FROM scarlett_mcp_clients%FOR UPDATE%')",
+                "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%FROM scarlett_mcp_clients p%FOR UPDATE%')",
             )
             .fetch_one(&fx.pool)
             .await?;
@@ -475,7 +475,7 @@ async fn concurrent_mcp_parent_delete_and_version_delete_return_missing_parent()
     assert_eq!(version_status, StatusCode::NOT_FOUND, "{version_body}");
     assert_eq!(
         version_body["error"],
-        "Stored MCP client with id mcp-version-delete-parent-race not found"
+        "MCP client with id mcp-version-delete-parent-race not found"
     );
     let parent_exists: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM scarlett_mcp_clients WHERE id=$1)")
@@ -503,7 +503,7 @@ async fn concurrent_mcp_parent_delete_and_version_delete_return_missing_parent()
 #[tokio::test]
 async fn concurrent_mcp_version_create_and_delete_leave_no_orphan_rows() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = stored_router(&fx).await?;
     let (status, created) = send(
         &router,
         Method::POST,
@@ -570,7 +570,7 @@ async fn concurrent_mcp_version_create_and_delete_leave_no_orphan_rows() -> Test
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             let waiting: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%SELECT id FROM scarlett_mcp_clients%FOR UPDATE%')",
+                "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%FROM scarlett_mcp_clients p%FOR UPDATE%')",
             )
             .fetch_one(&fx.pool)
             .await?;
@@ -589,7 +589,7 @@ async fn concurrent_mcp_version_create_and_delete_leave_no_orphan_rows() -> Test
     assert_eq!(create_status, StatusCode::NOT_FOUND, "{create_body}");
     assert_eq!(
         create_body["error"],
-        "Stored MCP client with id mcp-concurrent-delete not found"
+        "MCP client with id mcp-concurrent-delete not found"
     );
 
     let parent_exists: bool =
@@ -618,7 +618,7 @@ async fn concurrent_mcp_version_create_and_delete_leave_no_orphan_rows() -> Test
 async fn concurrent_mcp_version_activate_and_delete_never_leave_a_dangling_active_id() -> TestResult
 {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = stored_router(&fx).await?;
     let base = "/api/stored/mcp-clients/mcp-concurrent-active";
     let (status, created) = send(
         &router,
@@ -693,7 +693,7 @@ async fn concurrent_mcp_version_activate_and_delete_never_leave_a_dangling_activ
 #[tokio::test]
 async fn stored_mcp_clients_reject_duplicates_and_filter_list_by_author() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = stored_router(&fx).await?;
     for (id, name, author_id) in [
         ("mcp-list-owned", "Owned MCP", "owner-a"),
         ("mcp-list-other", "Other MCP", "owner-b"),

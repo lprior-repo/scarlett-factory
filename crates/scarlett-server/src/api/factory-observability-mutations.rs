@@ -98,9 +98,18 @@ impl<'a> Mutation<'a> {
                     .get::<StoredJudgeConfig>()
                     .cloned()
                     .unwrap_or_default();
+                let project =
+                    crate::units::factory_scarlett_api_stored_resources::requested_project(headers);
                 (
-                    observability_trace_score::handle(pool, parsed, local, auth.as_ref(), &config)
-                        .await,
+                    observability_trace_score::handle(
+                        pool,
+                        parsed,
+                        local,
+                        auth.as_ref(),
+                        project.as_deref(),
+                        &config,
+                    )
+                    .await,
                     "Error scoring traces",
                 )
             }

@@ -1,4 +1,6 @@
-use super::observability_traces::delta_tests::{Fixture, fixture, router_for};
+use super::observability_traces::delta_tests::{
+    Fixture, fixture, router_for, router_without_local_store,
+};
 use axum::{
     Router,
     body::{Body, Bytes, to_bytes},
@@ -10,6 +12,16 @@ use tokio::time::timeout;
 use tower::ServiceExt as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+async fn stored_router(fx: &Fixture) -> TestResult<Router> {
+    Ok(
+        crate::units::factory_scarlett_api_stored_resources::test_support::mount(
+            &fx.pool,
+            router_for(fx).await?,
+        )
+        .await?,
+    )
+}
 
 fn catalog_router(fx: &Fixture) -> Router {
     let mut storage =
@@ -116,6 +128,8 @@ mod agentstreamformats;
 mod agenttasktools;
 #[path = "factory-mounted-contracts/agentvoice.rs"]
 mod agentvoice;
+#[path = "parity/mastra/voice-tests.rs"]
+mod agentvoiceparity;
 #[path = "factory-mounted-contracts/agentworkflowmanagement.rs"]
 mod agentworkflowmanagement;
 #[path = "factory-mounted-contracts/apidiscovery.rs"]
@@ -124,6 +138,8 @@ mod apidiscovery;
 mod authpolicies;
 #[path = "factory-mounted-contracts/authsurface.rs"]
 mod authsurface;
+#[path = "factory-mounted-contracts/browserreads.rs"]
+mod browserreads;
 #[path = "factory-mounted-contracts/browserstream.rs"]
 mod browserstream;
 #[path = "factory-mounted-contracts/controllergoals.rs"]

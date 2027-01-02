@@ -244,8 +244,6 @@ mod factory_scarlett_api_agent_controller;
 mod factory_scarlett_api_agent_generate;
 #[path = "factory-scarlett-api-agent-subscribe.rs"]
 mod factory_scarlett_api_agent_subscribe;
-#[path = "factory-scarlett-api-agent-voice.rs"]
-mod factory_scarlett_api_agent_voice;
 #[path = "factory-scarlett-api-agents.rs"]
 mod factory_scarlett_api_agents;
 #[path = "factory-scarlett-api-background-tasks.rs"]
@@ -804,7 +802,7 @@ fn local_auth_host(request: &Request) -> bool {
 fn plain_loopback_request(request: &Request) -> bool {
     let path = request.uri().path();
     matches!(path, "/web/config/features" | "/web/linear/status")
-        || factory_request_gate::local_request(request)
+        || factory_request_gate::local_read(request)
 }
 
 fn local_mutation_request(request: &Request) -> bool {
