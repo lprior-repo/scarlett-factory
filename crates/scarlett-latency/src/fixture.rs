@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 pub const PROJECT_COUNT: usize = 4;
 pub const ROWS_PER_TABLE: usize = 10_000;
-pub const ORG_ID: &str = "latency-fixture";
+pub const ORG_ID: &str = "local";
 const BATCH_SIZE: usize = 500;
 const GRAPH_SOURCE: &str = "nodes: {only: {step: noop}}\n";
 const GRAPH_DIGEST: [u8; 32] = [7; 32];
@@ -212,6 +212,7 @@ async fn install(pool: &PgPool) -> Result<i16, sqlx::Error> {
         include_str!("../../../migrations/0240-schedules-project-scope.sql"),
         include_str!("../../../migrations/0340-stored-resource-scope.sql"),
         include_str!("../../../migrations/0410-observability-project-scope.sql"),
+        include_str!("../../../migrations/0320-run-stream.sql"),
     ] {
         sqlx::raw_sql(sql).execute(&mut *tx).await?;
     }
@@ -492,8 +493,8 @@ async fn seed_runs(
         let titles = (0..batch.len()).map(|index| format!("Fixture run {index}")).collect::<Vec<_>>();
         sqlx::query(
             "INSERT INTO flow.run \
-             (run_id,shard,project_id,start_key,graph_digest,engine_version,status,created_at,finished_at,stream_head) \
-             SELECT id,$1,project,start_key,$2,1,'success',now(),now(),0 \
+             (run_id,shard,project_id,start_key,graph_digest,engine_version,status,created_at,finished_at) \
+             SELECT id,$1,project,start_key,$2,1,'success',now(),now() \
              FROM UNNEST($3::uuid[],$4::text[],$5::text[]) AS r(id,project,start_key) \
              ON CONFLICT (run_id) DO NOTHING",
         )
@@ -679,9 +680,9 @@ async fn seed_scores(
         sqlx::query(
             "INSERT INTO public.scarlett_scorers \
              (id,\"scorerId\",\"traceId\",\"spanId\",\"runId\",scorer,score,reason,metadata,input,output,\
-             source,\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\",\"createdAtZ\",\"updatedAtZ\") \
+             source,\"organizationId\",\"userId\",\"projectId\",\"createdAt\",\"updatedAt\",\"createdAtZ\",\"updatedAtZ\") \
              SELECT id,scorer_id,trace_id,span_id,run_id,'{\"type\":\"fixture\"}',0.5,'fixture','{}',\
-             '{}','{}','fixture',org,project,now(),now(),now(),now() \
+             '{}','{}','fixture',org,'local',project,now(),now(),now(),now() \
              FROM UNNEST($1::text[],$2::text[],$3::text[],$4::text[],$5::text[],$6::text[],$7::text[]) \
              AS s(id,scorer_id,trace_id,span_id,run_id,org,project) ON CONFLICT (id) DO NOTHING",
         )
