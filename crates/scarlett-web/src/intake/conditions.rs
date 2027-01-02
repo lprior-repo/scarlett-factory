@@ -2,7 +2,7 @@ use dioxus::prelude::*;
 use serde_json::Value;
 use std::str::FromStr;
 
-use crate::form_text;
+use crate::ui::form_text;
 
 pub(super) const CONDITION_FIELDS: &[&str] = &[
     "item.labels",

@@ -2,8 +2,8 @@ use dioxus::prelude::*;
 use scarlett_core::goals::{GoalReport, GoalsReport, KeyResultReport, Metric};
 
 use crate::{
-    ErrorNotice,
     api::{self, PROJECTS, encode},
+    shell::ErrorNotice,
 };
 
 fn metric_label(metric: Metric) -> &'static str {

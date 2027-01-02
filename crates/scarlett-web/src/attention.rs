@@ -5,9 +5,11 @@ use serde::{Deserialize, de::DeserializeOwned, de::IgnoredAny};
 use std::collections::BTreeMap;
 
 use crate::{
-    ErrorNotice, Route,
     api::{self, ApiError},
-    board_route, feed,
+    feed,
+    routes::Route,
+    routes::board_route,
+    shell::ErrorNotice,
 };
 
 const UNCURRENT: &str = "This attention item changed. Refresh the inbox and try again.";
@@ -436,8 +438,8 @@ pub(super) fn AttentionPage(project_id: String) -> Element {
                 div { h1 { "Needs Attention" } p { "Decisions and blockers waiting for you" } }
                 crate::ui::LiveStatus { connected: connected() }
             }
-            form { class: "attention-toolbar",
-                onsubmit: move |event| {
+            crate::ui::FilterBar { label: "Attention filters", class: "attention-toolbar",
+                onsubmit: move |event: FormEvent| {
                     event.prevent_default();
                     let mut next = query();
                     next.search = search_draft()

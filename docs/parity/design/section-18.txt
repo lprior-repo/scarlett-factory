@@ -1,0 +1,141 @@
+design:18.0.1 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:745 | Permanent: what defines truth, measures outcomes and allocates resources; everything that generates solutions is replaceable. | - | -
+design:18.0.2 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:747 | Design test: a far better or cheaper model needs a config change and one measured experiment, not a rewrite. | - | -
+design:18.0.3 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:749 | Build order: event log, open decisions, holdout tests, protected core, typed failure responses come first; the rest waits. | - | -
+design:18.1.1 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:755 | Desired state: clauses, key result targets, budgets. | - | -
+design:18.1.10 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:769 | Stability: one factory change at a time, as an experiment with a rollback. | - | -
+design:18.1.11 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:770 | Overreaction: act only on signals outside control limits from the last 20 samples. | - | -
+design:18.1.12 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:771 | Observability: every clause has a sensor; one without counts as unverified. | - | -
+design:18.1.13 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:772 | Controllability: every failure class has a typed response. | - | -
+design:18.1.14 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:773 | Saturation: priority classes and preemption. | - | -
+design:18.1.2 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:756 | Controlled system: the product's code on `main`. | - | -
+design:18.1.3 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:757 | Sensors: gate, holdout tests, outcome samples. | - | -
+design:18.1.4 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:758 | Actuators: agents working in lanes. | - | -
+design:18.1.5 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:759 | Controller: feeder, merger and their policies. | - | -
+design:18.1.6 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:760 | Error signal: failing clause, missed key result, budget overrun. | - | -
+design:18.1.7 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:761 | Controller update: the improvement loop. | - | -
+design:18.1.8 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:767 | Feedback latency: cheapest check first; time to first machine signal is tracked. | - | -
+design:18.1.9 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:768 | Oscillation: a test that flips pass/fail twice across attempts stops retries and escalates. | - | -
+design:18.10.1 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:970 | Explicit probability scoring for value of information. | - | -
+design:18.10.2 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:971 | Proofs that compose across modules. | - | -
+design:18.10.3 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:972 | Trade-off reports across candidates. | - | -
+design:18.10.4 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:973 | Unsupervised promotion of changes to Scarlett itself. | - | -
+design:18.10.5 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:974 | New abstraction layers for storage, scheduling or orchestration before a second implementation exists. | - | -
+design:18.11.1 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:982 | Output to Outcome: steer by outcomes through closed loops. | - | -
+design:18.11.10 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:991 | Value of information: cheapest decisive check first. | - | -
+design:18.11.11 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:992 | Set-based design and real options: keep alternatives alive while learning is cheap. | - | -
+design:18.11.12 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:993 | Multi-objective optimization: hard constraints, then trade-offs, no blended score. | - | -
+design:18.11.13 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:994 | Queueing theory: waits explode near full load. | - | -
+design:18.11.14 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:995 | High-reliability organizations: near misses are data. | - | -
+design:18.11.15 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:996 | Antifragility: every failure leaves an asset. | - | -
+design:18.11.16 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:997 | Requisite variety: as many responses as kinds of failure. | - | -
+design:18.11.17 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:998 | Systems safety (STAMP): nested invariants, assumptions and guarantees. | - | -
+design:18.11.18 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:999 | Double-loop learning: three authority levels. | - | -
+design:18.11.19 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1000 | First principles and inversion: derive from the requirement, design from failure modes. | - | -
+design:18.11.2 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:983 | Toyota Production System: flow, built-in quality, waste removal. | - | -
+design:18.11.20 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1006 | Gall's law: grow from a simple working system; five mechanisms first. | - | -
+design:18.11.21 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1007 | Amdahl's law: the serial share caps speed-up. | - | -
+design:18.11.22 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1008 | Statistical process control: react to signals, not noise. | - | -
+design:18.11.23 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1009 | Test oracle theory: differential and round-trip checks. | - | -
+design:18.11.24 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1010 | Swiss cheese model: layers must fail for different reasons. | - | -
+design:18.11.25 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1011 | Explore and exploit: a small exploring share finds cheaper setups. | - | -
+design:18.11.26 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1012 | Crash-only design and event sourcing: stations can die and restart. | - | -
+design:18.11.27 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1013 | Information hiding and Conway's law: coupling limits parallelism. | - | -
+design:18.11.3 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:984 | Theory of Constraints: improve only the constraint. | - | -
+design:18.11.4 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:985 | Scientific method: hypotheses and reproducible experiments. | - | -
+design:18.11.5 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:986 | Formal methods and Rust: types, invariants, proofs, machine feedback. | - | -
+design:18.11.6 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:987 | Cybernetics: feedback, stability, the control loop. | - | -
+design:18.11.7 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:988 | The Bitter Lesson: permanent evaluation, replaceable generation. | - | -
+design:18.11.8 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:989 | Goodhart's law: every metric is gameable. | - | -
+design:18.11.9 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:990 | Information theory: constraints remove uncertainty; the rest is listed. | - | -
+design:18.2.1 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:781 | Permanent: spec clauses and contracts. Temporary: prompts and agent personas. | - | -
+design:18.2.10 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:793 | Permanent items never depend on a specific model, prompt or agent layout. | - | -
+design:18.2.11 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:795 | A contract may fix behavior, budgets, evidence and language, but not architecture unless a clause needs it. | - | -
+design:18.2.12 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:801 | Model intelligence grows: larger contracts through one generator interface plus removal experiments. | - | -
+design:18.2.13 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:802 | Compute grows: candidate count and verification depth scale with the budget. | - | -
+design:18.2.14 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:803 | Experience grows: counterexamples, replay suite and routing data stored independently of any model. | - | -
+design:18.2.2 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:782 | Permanent: locked and holdout tests. Temporary: tier map and fixed routing. | - | -
+design:18.2.3 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:783 | Permanent: the gate and its verification tools. Temporary: decomposition depth and bead size limit. | - | -
+design:18.2.4 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:784 | Permanent: event log and outcome samples. Temporary: retry counts and the escalation ladder. | - | -
+design:18.2.5 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:785 | Permanent: counterexamples, regression cases, benchmarks. Temporary: model review stations. | - | -
+design:18.2.6 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:786 | Permanent: budget ledger. Temporary: skills that patch a model weakness. | - | -
+design:18.2.7 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:790 | Temporary items live in one config file (`factory.yaml`), never in code paths. | - | -
+design:18.2.8 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:791 | Each temporary item records why it exists and the metric that justifies it. | - | -
+design:18.2.9 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:792 | Each temporary item is re-tested when a new model arrives. | - | -
+design:18.3.0 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:807 | Search core: generate candidates, evaluate them, learn from the results, allocate compute, keep the best. | - | -
+design:18.3.1 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:809 | One generator interface: contract in, candidate diff plus evidence out. | - | -
+design:18.3.2 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:810 | Evaluation is deterministic and never part of the generator. | - | -
+design:18.3.3 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:811 | One candidate by default; two or three only when flagged hard or after a failed first attempt, each counted against WIP and budget. | - | -
+design:18.3.4 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:812 | Candidates that disagree on an input expose a bug. | - | -
+design:18.3.5 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:813 | Selection: hard constraints first, then measured trade-offs, no blended score. | - | -
+design:18.3.6 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:817 | Failed checks return to the generator as counterexamples; outcome checks on merged code return as spec amendments. | - | -
+design:18.4.1 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:825 | Visible environment: locked contract tests and gate output, readable by agents, run every attempt. | - | -
+design:18.4.10 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:842 | Holdout author and implementer are different models where possible. | - | -
+design:18.4.11 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:843 | Cheap oracles first: round-trip properties and candidate comparison. | - | -
+design:18.4.12 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:844 | Every target metric keeps its counterweight. | - | -
+design:18.4.2 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:826 | Holdout environment: extra scenarios from the same spec by a spec-only context, unreadable by agents, run by the merger only. | - | -
+design:18.4.3 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:827 | Reality environment: key result checks on merged code with real inputs, by the outcome runner. | - | -
+design:18.4.4 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:833 | Visible passes, holdout fails: return the bead with the clause named and log a near miss. | - | -
+design:18.4.5 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:834 | Holdout passes, reality misses: a spec amendment decided by Lewis. | - | -
+design:18.4.6 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:835 | Rising holdout failures for a model or lane feed routing. | - | -
+design:18.4.7 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:839 | Holdout tests live outside the agents' folder; only the merger runs them. | - | -
+design:18.4.8 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:840 | A holdout failure reports the clause id, never the failing input. | - | -
+design:18.4.9 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:841 | A failing holdout case is promoted to the visible tests and a new one is written. | - | -
+design:18.5.0 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:848 | Before work fans out, the contract lists what the spec leaves undecided; Lewis reviews those decisions. | - | -
+design:18.5.1 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:879 | Consequential if it changes observable behavior, public API or budget, or is costly to reverse; otherwise harmless. | - | -
+design:18.5.2 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:880 | Harmless decisions take the default and are logged. | - | -
+design:18.5.3 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:881 | A consequential decision puts the bead in needs-owner; nothing fans out until Lewis answers. | - | -
+design:18.5.4 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:882 | Each answer becomes a spec clause, so the same question is never asked twice. | - | -
+design:18.5.5 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:883 | Track open decisions per contract and decisions discovered after merge (an escape). | - | -
+design:18.5.k1 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:870 | Kind `assumption`. | - | -
+design:18.5.k2 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:871 | Kind `unspecified`. | - | -
+design:18.5.k3 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:872 | Kind `ambiguity`. | - | -
+design:18.5.k4 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:873 | Kind `env_dependency`. | - | -
+design:18.5.k5 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:874 | Kind `unverified`. | - | -
+design:18.5.k6 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:875 | Kind `conflict`. | - | -
+design:18.5.r | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:853 | Record shape: id, kind, question, default, impact, status, attached to bead and clause. | - | -
+design:18.6.0 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:887 | A small core enforces the rules; Scarlett may propose core changes but never applies them. | - | -
+design:18.6.1 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:893 | Core files live outside the agents' sandbox root. | - | -
+design:18.6.2 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:894 | The merger refuses changes to a protected path without Lewis's sign-off. | - | -
+design:18.6.3 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:895 | The event log is append-only. | - | -
+design:18.6.4 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:896 | Gate configuration is hashed when the contract is written and re-checked at merge. | - | -
+design:18.6.a1 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:900 | Level 1, product code: agents decide. | - | -
+design:18.6.a2 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:901 | Level 2, production methods: agents propose, a replay experiment decides, Lewis is told. | - | -
+design:18.6.a3 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:902 | Level 3, definition of success: Lewis only. | - | -
+design:18.6.c | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:889 | Core contents: goals files, budgets and ledger, gate configuration, locked and holdout tests, event log, merge rules, authority table. | - | -
+design:18.6.n | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:904 | Invariants nest from factory to function; workspace-level tests run in the merge gate; contracts state assumptions and guarantees. | - | -
+design:18.7.1 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:912 | Ambiguous or conflicting spec: back to the contract, raise an open decision; leaves a spec amendment. | - | -
+design:18.7.10 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:921 | Lewis steps in repeatedly: propose a deterministic rule. | - | -
+design:18.7.2 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:913 | Clause test fails: retry with the counterexample, then escalate; keep it as a test. | - | -
+design:18.7.3 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:914 | Attempts oscillate: stop, shrink the bead or change approach; log a cause code. | - | -
+design:18.7.4 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:915 | Verification tool fails or times out: switch strategy and record the weaker evidence level. | - | -
+design:18.7.5 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:916 | Environment failure: retry on another lane without blaming the bead; leaves an environment check. | - | -
+design:18.7.6 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:917 | Budget exhausted: needs-owner; leaves cost per clause for that work. | - | -
+design:18.7.7 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:918 | Holdout disagreement: promote the case and return the bead. | - | -
+design:18.7.8 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:919 | Defect after merge: stop the line for the area, regression test first. | - | -
+design:18.7.9 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:920 | Performance regression: revert or fix forward within budget. | - | -
+design:18.7.e | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:927 | Record the strongest evidence level per clause; never merge levels into one flag. | - | -
+design:18.7.i | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:929 | Layers should fail for different reasons; track correlated misses. | - | -
+design:18.7.n | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:923 | Near misses: log that the check worked and a dangerous change was produced; count weekly by cause; repeated causes get an implementation fix. | - | -
+design:18.7.r | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:925 | A recurring defect means the last fix was incomplete. | - | -
+design:18.8.0 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:933 | Test what can be deleted when a better model or large price drop arrives, and at least once a quarter. | - | -
+design:18.8.1 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:950 | Gate, holdouts and protected core stay on in every configuration. | - | -
+design:18.8.2 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:951 | Metric and minimum bead count are fixed before the run; differences within normal variation are no result. | - | -
+design:18.8.3 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:952 | The simplest configuration that meets every guarantee and is no worse on cost per verified clause wins. | - | -
+design:18.8.4 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:953 | Adoption is a level 2 change; keep the previous configuration for rollback. | - | -
+design:18.8.5 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:954 | Read the recorded reason before removing a piece. | - | -
+design:18.8.c1 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:939 | Configuration: current pipeline as baseline. | - | -
+design:18.8.c2 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:940 | Configuration: no planner. | - | -
+design:18.8.c3 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:941 | Configuration: no decomposition. | - | -
+design:18.8.c4 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:942 | Configuration: no model review station. | - | -
+design:18.8.c5 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:943 | Configuration: no specialized skills. | - | -
+design:18.8.c6 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:944 | Configuration: one agent end to end. | - | -
+design:18.8.m | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:946 | Measure verified clauses per dollar and hour, post-merge defects, holdout disagreement, Lewis's minutes and guarantees held. | - | -
+design:18.8.s | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:935 | Replay suite of past beads with contracts and holdouts, never used for tuning. | - | -
+design:18.8.x | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:956 | Continuous exploration: a small share (default 5%) goes to a cheaper or newer configuration. | - | -
+design:18.9.1 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:960 | Fill idle GPUs only with useful, budgeted work that yields promptly. | - | -
+design:18.9.2 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:961 | Three priority classes: verify and merge, planned, speculative; speculative is preempted at once. | - | -
+design:18.9.3 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:962 | Slack sits at the constraint; measure queueing before assigning capacity. | - | -
+design:18.9.4 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:963 | The serial share of work caps total speed-up. | - | -
+design:18.9.5 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:964 | Cut beads along crate and module seams; same-file beads run one after the other; track files touched by several beads in flight. | - | -
+design:18.9.6 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:965 | Cheapest decisive check first; ask Lewis on consequential decisions; stop when nothing could change the decision; mandatory checks exempt. | - | -
+design:18.9.7 | pending | section-18 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:966 | Restartable stations: kill and restart without losing or repeating work; rebuild from the event log; actions keyed by bead and attempt. | - | -

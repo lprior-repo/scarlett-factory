@@ -1,0 +1,268 @@
+{
+  "name": "retry",
+  "graph": {
+    "nodes": [
+      {
+        "name": "r",
+        "scope": 0,
+        "kind": "noop",
+        "budget_explicit": false,
+        "retry": {
+          "attempts": 2,
+          "initial_ms": 10,
+          "max_ms": 20
+        },
+        "groups": [
+          {
+            "tiers": [
+              {
+                "edges": [
+                  0
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "after",
+        "scope": 0,
+        "kind": "noop",
+        "config": {
+          "v": "${{ input }}"
+        },
+        "budget_explicit": false
+      }
+    ],
+    "edges": [
+      {
+        "id": 0,
+        "from": 0,
+        "to": 1
+      }
+    ],
+    "scopes": [
+      {
+        "name": "root"
+      }
+    ],
+    "entries": [
+      0
+    ],
+    "finish": 1,
+    "params": {},
+    "env": {}
+  },
+  "log": [
+    {
+      "Host": {
+        "Started": {
+          "context": {
+            "input": "RUNCTX",
+            "params": {
+              "items": [
+                1,
+                2,
+                3
+              ]
+            }
+          },
+          "entry": null,
+          "execution": 0,
+          "max_executions": 32
+        }
+      }
+    },
+    {
+      "Host": {
+        "Admitted": {
+          "firing": null,
+          "attempt": 0,
+          "decision": "Admit"
+        }
+      }
+    },
+    {
+      "Emitted": {
+        "to": 0,
+        "token": {
+          "edge": 4294967295,
+          "from": 0,
+          "generation": 0,
+          "payload": null
+        }
+      }
+    },
+    {
+      "Host": {
+        "Admitted": {
+          "firing": 1,
+          "attempt": 1,
+          "decision": "Admit"
+        }
+      }
+    },
+    {
+      "Host": {
+        "StepStarted": {
+          "firing": 1,
+          "attempt": 1
+        }
+      }
+    },
+    {
+      "Host": {
+        "Finished": {
+          "firing": 1,
+          "attempt": 1,
+          "outcome": {
+            "status": "failure",
+            "output": {
+              "why": "first"
+            },
+            "class": null,
+            "kv": {},
+            "original": null
+          }
+        }
+      }
+    },
+    {
+      "Host": {
+        "Elapsed": {
+          "firing": 1,
+          "attempt": 1
+        }
+      }
+    },
+    {
+      "Host": {
+        "Admitted": {
+          "firing": 1,
+          "attempt": 2,
+          "decision": "Admit"
+        }
+      }
+    },
+    {
+      "Host": {
+        "StepStarted": {
+          "firing": 1,
+          "attempt": 2
+        }
+      }
+    },
+    {
+      "Host": {
+        "Finished": {
+          "firing": 1,
+          "attempt": 2,
+          "outcome": {
+            "status": "success",
+            "output": "second",
+            "class": null,
+            "kv": {},
+            "original": null
+          }
+        }
+      }
+    },
+    {
+      "Host": {
+        "Routed": {
+          "firing": 1,
+          "attempt": 2,
+          "choices": [
+            {
+              "group": 0,
+              "edge": 0,
+              "draw": null,
+              "reason": null,
+              "blocked": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "Applied": {
+        "firing": 1,
+        "group": 0,
+        "edge": 0
+      }
+    },
+    {
+      "Emitted": {
+        "to": 1,
+        "token": {
+          "edge": 0,
+          "from": 1,
+          "generation": 0,
+          "payload": "second"
+        }
+      }
+    },
+    {
+      "Host": {
+        "Admitted": {
+          "firing": 2,
+          "attempt": 1,
+          "decision": "Admit"
+        }
+      }
+    },
+    {
+      "Host": {
+        "StepStarted": {
+          "firing": 2,
+          "attempt": 1
+        }
+      }
+    },
+    {
+      "Host": {
+        "Finished": {
+          "firing": 2,
+          "attempt": 1,
+          "outcome": {
+            "status": "success",
+            "output": null,
+            "class": null,
+            "kv": {},
+            "original": null
+          }
+        }
+      }
+    },
+    {
+      "Host": {
+        "Routed": {
+          "firing": 2,
+          "attempt": 1,
+          "choices": []
+        }
+      }
+    }
+  ],
+  "summary": {
+    "run": "Success",
+    "finished": true,
+    "errors": [],
+    "records": 17,
+    "results": [
+      {
+        "node": "r",
+        "status": "Success",
+        "output": "second",
+        "attempts": 2
+      },
+      {
+        "node": "after",
+        "status": "Success",
+        "output": null,
+        "attempts": 1
+      }
+    ]
+  },
+  "snapshot": "534341524c4554542d464c4f57012f0d531d19a764b43600824be8bcd278646809542f91243f4658c4bacc30362f7b226c697665223a7b226772617068223a7b226e6f646573223a5b7b226e616d65223a2272222c2273636f7065223a302c226b696e64223a226e6f6f70222c226275646765745f6578706c69636974223a66616c73652c227265747279223a7b22617474656d707473223a322c22696e697469616c5f6d73223a31302c226d61785f6d73223a32307d2c2267726f757073223a5b7b227469657273223a5b7b226564676573223a5b305d7d5d7d5d7d2c7b226e616d65223a226166746572222c2273636f7065223a302c226b696e64223a226e6f6f70222c22636f6e666967223a7b2276223a22247b7b20696e707574207d7d227d2c226275646765745f6578706c69636974223a66616c73657d5d2c226564676573223a5b7b226964223a302c2266726f6d223a302c22746f223a317d5d2c2273636f706573223a5b7b226e616d65223a22726f6f74227d5d2c22656e7472696573223a5b305d2c2266696e697368223a312c22706172616d73223a7b7d2c22656e76223a7b7d7d2c2277697468647261776e5f6e6f646573223a5b66616c73652c66616c73655d2c2277697468647261776e5f6564676573223a5b66616c73655d7d2c227265706c61795f70656e64696e67223a5b5d2c22636f6e74657874223a7b22696e707574223a2252554e435458222c22706172616d73223a7b226974656d73223a5b312c322c335d7d7d2c22656e747279223a6e756c6c2c22657865637574696f6e223a302c226d61785f657865637574696f6e73223a33322c227068617365223a2246696e6973686564222c22737461747573223a2273756363657373222c22726f6f745f63616e63656c223a66616c73652c22726f6f745f6b696c6c223a66616c73652c2272657374617274223a6e756c6c2c226572726f7273223a5b5d2c22736c6f7473223a5b7b226f70656e223a302c2270656e64696e67223a7b7d2c226669726564223a7b22696e6c696e65223a312c22657874656e646564223a5b5d7d2c22636f756e74223a312c226c6173745f66696e616c223a312c2263616e63656c6c6564223a66616c73652c226b696c6c6564223a66616c73652c2262616e64223a6e756c6c2c22636f7079223a302c2261646465645f6279223a6e756c6c7d2c7b226f70656e223a302c2270656e64696e67223a7b7d2c226669726564223a7b22696e6c696e65223a312c22657874656e646564223a5b5d7d2c22636f756e74223a312c226c6173745f66696e616c223a322c2263616e63656c6c6564223a66616c73652c226b696c6c6564223a66616c73652c2262616e64223a6e756c6c2c22636f7079223a302c2261646465645f6279223a6e756c6c7d5d2c22666972696e6773223a5b7b226964223a312c226e6f6465223a302c2267656e65726174696f6e223a302c22617474656d7074223a322c22696e70757473223a5b5d2c22636f6e666967223a6e756c6c2c227374616765223a22446f6e65222c2263616e63656c6c6564223a66616c73652c226b696c6c6564223a66616c73652c2273746172746564223a747275652c226c6174655f74696d6572223a6e756c6c2c226f7574636f6d65223a7b22737461747573223a2273756363657373222c226f7574707574223a227365636f6e64222c22636c617373223a6e756c6c2c226b76223a7b7d2c226f726967696e616c223a6e756c6c7d2c2267726f757073223a5b5d7d2c7b226964223a322c226e6f6465223a312c2267656e65726174696f6e223a302c22617474656d7074223a312c22696e70757473223a5b5d2c22636f6e666967223a6e756c6c2c227374616765223a22446f6e65222c2263616e63656c6c6564223a66616c73652c226b696c6c6564223a66616c73652c2273746172746564223a747275652c226c6174655f74696d6572223a6e756c6c2c226f7574636f6d65223a7b22737461747573223a2273756363657373222c226f7574707574223a6e756c6c2c22636c617373223a6e756c6c2c226b76223a7b7d2c226f726967696e616c223a6e756c6c7d2c2267726f757073223a5b5d7d5d2c22636f6d706c65746564223a5b312c325d2c2268656c64223a5b66616c73655d2c2273636f70655f64656d616e64223a5b305d2c226b76223a7b7d2c227061726b6564223a5b5d2c2262616e6473223a5b5d2c226164646974696f6e73223a5b5d2c226973737565645f67726f757073223a7b7d2c226f70656e223a302c2272756e6e696e67223a302c2270656e64696e675f726f75746573223a302c22756e746f6c657261746564223a66616c73652c226c6f675f636f756e74223a31372c226c6f675f6279746573223a313336377dc2462e38728473e429d4848fa278bb61ddaceb34ed3f09e687d1bc64eff05966"
+}
