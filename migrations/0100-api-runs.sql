@@ -34,6 +34,20 @@ CREATE TABLE IF NOT EXISTS public.scarlett_api_runs (
     CHECK (public.scarlett_api_jsonb_key_count(settings) <= 64)
 );
 
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'public.scarlett_api_runs'::regclass
+          AND conname = 'scarlett_api_runs_flow_run_fk'
+    ) THEN
+        ALTER TABLE public.scarlett_api_runs
+            ADD CONSTRAINT scarlett_api_runs_flow_run_fk
+            FOREIGN KEY (run_id) REFERENCES flow.run (run_id) ON DELETE CASCADE;
+    END IF;
+END
+$$;
+
 CREATE UNIQUE INDEX IF NOT EXISTS scarlett_api_runs_run_id
     ON public.scarlett_api_runs (run_id);
 CREATE INDEX IF NOT EXISTS scarlett_api_runs_page

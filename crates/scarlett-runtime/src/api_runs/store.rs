@@ -13,14 +13,6 @@ use super::{
 use crate::flow::owner;
 use crate::flow::store::runs::{BegunIn, Requested, StartError};
 
-const RUN_COLUMNS: &str = "m.run_id, m.title, m.parent_run, m.archived_at, m.labels,
-    m.settings, m.created_at, f.status, m.workflow, m.source, m.context, m.engine_version,
-    (SELECT a.alias FROM public.scarlett_api_run_alias a
-      WHERE a.org = m.org AND a.project_id = m.project_id AND a.run_id = m.run_id
-      ORDER BY a.alias LIMIT 1) AS alias";
-const RUN_FROM: &str = "FROM public.scarlett_api_runs m
-  JOIN flow.run f ON f.run_id = m.run_id AND f.project_id = m.project_id";
-
 pub const GET_SQL: &str = "SELECT m.run_id, m.title, m.parent_run, m.archived_at, m.labels,
     m.settings, m.created_at, f.status, m.workflow, m.source, m.context, m.engine_version,
     (SELECT a.alias FROM public.scarlett_api_run_alias a
@@ -135,21 +127,21 @@ fn start_error(error: StartError) -> ApiRunError {
     }
 }
 
-pub(crate) fn flow_key(scope: &Scope, kind: &str, identity: &str) -> String {
+pub(crate) fn flow_key(scope: &Scope, kind: &str, identity: &str) -> Result<String, ApiRunError> {
+    use std::fmt::Write;
+
     let mut hasher = Sha256::new();
     for part in [scope.org(), scope.project(), kind, identity] {
         hasher.update(part.len().to_string());
         hasher.update(":");
         hasher.update(part.as_bytes());
     }
-    let digest = hasher.finalize();
-    let mut key = String::with_capacity(4 + digest.len() * 2);
+    let mut key = String::with_capacity(68);
     key.push_str("api:");
-    for byte in digest {
-        use std::fmt::Write;
-        write!(key, "{byte:02x}").expect("writing to a string cannot fail");
+    for byte in hasher.finalize() {
+        write!(key, "{byte:02x}").map_err(|error| ApiRunError::Database(error.to_string()))?;
     }
-    key
+    Ok(key)
 }
 
 fn canonical(value: &Value, out: &mut String) {
@@ -254,10 +246,15 @@ async fn check_ulid(pool: &PgPool, ulid: Ulid) -> Result<(), ApiRunError> {
 
 fn workflow_name(source: &str) -> Result<String, ApiRunError> {
     let definition = owner::definition(source).map_err(|_| ApiRunError::Invalid("source"))?;
-    definition
+    let finish = definition
         .graph()
         .finish
-        .map(|finish| definition.graph().nodes[finish.get() as usize].name.clone())
+        .ok_or(ApiRunError::Invalid("source"))?;
+    definition
+        .graph()
+        .nodes
+        .get(finish.as_usize())
+        .map(|node| node.name.clone())
         .ok_or(ApiRunError::Invalid("source"))
 }
 
@@ -274,7 +271,7 @@ pub async fn start(pool: &PgPool, scope: &Scope, mut start: Start) -> Result<Run
             ("ulid", ulid_text.as_str(), *ulid)
         }
     };
-    let key = flow_key(scope, kind, identity);
+    let key = flow_key(scope, kind, identity)?;
     let digest = request_digest(&start, kind, identity);
     if let Some(run) = replayed(pool, scope, &key, &digest).await? {
         return get(pool, scope, run).await;

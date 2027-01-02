@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::{Duration, Instant as StdInstant};
+use std::time::{Duration, Instant as StdInstant, SystemTime};
 
+use scarlett_durable::timer_queue::TimerQueue;
 use scarlett_flow::{Event, State, ids::FiringId, limits::MAX_RUNNING_STEPS};
 use serde_json::Value;
 use sqlx::PgPool;
@@ -38,6 +39,8 @@ pub use report::{inspect, inspect_execution};
 pub const ENGINE_VERSION: i32 = 1;
 const BATCH: usize = 512;
 const BATCH_I64: i64 = 512;
+pub(super) const TIMER_QUEUE_CAPACITY: usize = 4096;
+pub(super) const TIMER_FALLBACK: Duration = Duration::from_secs(5);
 pub(super) const TTL: Duration = Duration::from_secs(30);
 const TTL_MS: i64 = 30_000;
 const _: () = assert!(TTL.as_millis() == 30_000 && TTL_MS == 30_000);
@@ -81,6 +84,9 @@ struct Inputs {
 struct Partition {
     lease: ShardLease,
     renewed: Instant,
+    timers: TimerQueue<Instant>,
+    timer_poll: Instant,
+    timer_refresh: bool,
     cold: BTreeMap<Uuid, Lease>,
     active: BTreeMap<Uuid, Active>,
     local: BTreeMap<Uuid, Vec<(StepKey, Event)>>,
@@ -182,26 +188,47 @@ impl<P: Policy> Owner<P> {
             return Ok(false);
         };
         self.shards.remove(&id);
-        let cold = shard::live(&self.pool, &lease)
-            .await?
-            .into_iter()
-            .map(|run| (run.run_id, run))
-            .collect();
-        self.shards.insert(
-            id,
-            Partition {
-                lease,
-                renewed,
-                cold,
-                active: BTreeMap::new(),
-                local: BTreeMap::new(),
-            },
-        );
+        let cold = match shard::live(&self.pool, &lease).await {
+            Ok(runs) => runs.into_iter().map(|run| (run.run_id, run)).collect(),
+            Err(error) => {
+                self.release_entries(&[(lease.shard, lease.lease_no)])
+                    .await?;
+                return Err(error);
+            }
+        };
+        let mut part = Partition {
+            lease,
+            renewed,
+            timers: TimerQueue::with_capacity(TIMER_QUEUE_CAPACITY),
+            timer_poll: Instant::now(),
+            timer_refresh: false,
+            cold,
+            active: BTreeMap::new(),
+            local: BTreeMap::new(),
+        };
+        match self.refill_timers(&mut part).await {
+            Ok(true) => {}
+            Ok(false) => return Ok(false),
+            Err(error) => {
+                self.release_entries(&[(part.lease.shard, part.lease.lease_no)])
+                    .await?;
+                return Err(error);
+            }
+        }
+        self.shards.insert(id, part);
         assert!(self.shards.contains_key(&id));
         Ok(true)
     }
 
     pub async fn tick(&mut self) -> Result<usize, sqlx::Error> {
+        self.tick_inner(false).await
+    }
+
+    pub(super) async fn tick_scheduled(&mut self) -> Result<usize, sqlx::Error> {
+        self.tick_inner(true).await
+    }
+
+    async fn tick_inner(&mut self, scheduled: bool) -> Result<usize, sqlx::Error> {
         let mut remaining = BATCH;
         assert_eq!(remaining, BATCH);
         let mut saved = 0;
@@ -213,7 +240,7 @@ impl<P: Policy> Owner<P> {
                 continue;
             };
             self.cursor = id;
-            let result = self.batch(&mut part, &mut remaining).await;
+            let result = self.batch(&mut part, &mut remaining, scheduled).await;
             if !matches!(result, Ok((_, false))) {
                 self.shards.insert(id, part);
             }
@@ -231,9 +258,18 @@ impl<P: Policy> Owner<P> {
         &mut self,
         part: &mut Partition,
         remaining: &mut usize,
+        scheduled: bool,
     ) -> Result<(usize, bool), sqlx::Error> {
         assert!(*remaining <= BATCH);
-        let inputs = self.gather(part, *remaining).await?;
+        let check_timers = if scheduled {
+            let Some(check) = self.prepare_timers(part).await? else {
+                return Ok((0, false));
+            };
+            check
+        } else {
+            true
+        };
+        let inputs = self.gather(part, *remaining, check_timers).await?;
         let runs: Vec<Uuid> = inputs.keys().take(*remaining).copied().collect();
         let held = holds::among(&self.pool, &runs).await?;
         let mut views = BTreeMap::<String, PolicyView>::new();
@@ -267,9 +303,19 @@ impl<P: Policy> Owner<P> {
             ready.held = held.contains(&run);
             self.settle(part, run, active, ready, &mut views, &mut pending).await?;
         }
+        let refresh_timers = pending.iter().any(|item| {
+            !item.save.timers.is_empty()
+                || item.save.finish.is_some()
+                || item.save.restart.is_some()
+        });
         let (saved, owned) = self.commit_pending(part, pending).await?;
         if !owned {
             return Ok((saved, false));
+        }
+        if scheduled && (check_timers || (saved > 0 && refresh_timers)) {
+            if !self.refill_timers(part).await? {
+                return Ok((saved, false));
+            }
         }
         if part.cold.is_empty() {
             children::pump(&self.pool, &part.lease).await?;
@@ -281,17 +327,21 @@ impl<P: Policy> Owner<P> {
         &self,
         part: &mut Partition,
         remaining: usize,
+        check_timers: bool,
     ) -> Result<BTreeMap<Uuid, Inputs>, sqlx::Error> {
         let mut inputs = BTreeMap::<Uuid, Inputs>::new();
         for (run, key, msg) in inbox::gather_keyed(&self.pool, &part.lease, BATCH_I64).await? {
             inputs.entry(run).or_default().inbox.push((key, msg));
         }
-        for (key, kind) in timers::due(&self.pool, &part.lease, BATCH_I64).await? {
-            inputs
-                .entry(key.run_id)
-                .or_default()
-                .timers
-                .push((key, kind));
+        if check_timers {
+            let due = timers::due(&self.pool, &part.lease, BATCH_I64).await?;
+            for (key, kind) in due {
+                inputs
+                    .entry(key.run_id)
+                    .or_default()
+                    .timers
+                    .push((key, kind));
+            }
         }
         let again = part
             .active
@@ -314,6 +364,42 @@ impl<P: Policy> Owner<P> {
             recovery::prefetch_starts(&self.pool, part, &fresh).await?;
         }
         Ok(inputs)
+    }
+
+    async fn prepare_timers(&self, part: &mut Partition) -> Result<Option<bool>, sqlx::Error> {
+        let now = Instant::now();
+        let due = part
+            .timers
+            .next_payload()
+            .is_some_and(|deadline| *deadline <= now);
+        let refresh = part.timer_refresh
+            || due
+            || (part.timers.is_empty() && now >= part.timer_poll);
+        if refresh {
+            if !self.refill_timers(part).await? {
+                return Ok(None);
+            }
+        }
+        let now = Instant::now();
+        Ok(Some(
+            part.timers
+                .next_payload()
+                .is_some_and(|deadline| *deadline <= now),
+        ))
+    }
+
+    async fn refill_timers(&self, part: &mut Partition) -> Result<bool, sqlx::Error> {
+        let Some(delays) = timers::delays(&self.pool, &part.lease, TIMER_QUEUE_CAPACITY).await?
+        else {
+            return Ok(false);
+        };
+        let now = Instant::now();
+        let wall_now = SystemTime::now();
+        let hints = timer_hints(delays, now, wall_now);
+        part.timer_poll = next_timer_poll(&hints, now);
+        part.timers = hints;
+        part.timer_refresh = false;
+        Ok(true)
     }
 
     async fn settle(
@@ -645,6 +731,31 @@ fn run_token(run_id: Uuid) -> u64 {
     u64::from_be_bytes(tail)
 }
 
+fn next_timer_poll(timers: &TimerQueue<Instant>, now: Instant) -> Instant {
+    timers
+        .next_payload()
+        .copied()
+        .unwrap_or(now + TIMER_FALLBACK)
+}
+
+fn timer_hints(delays: Vec<i64>, now: Instant, wall_now: SystemTime) -> TimerQueue<Instant> {
+    let mut hints = TimerQueue::with_capacity(TIMER_QUEUE_CAPACITY);
+    for delay in delays {
+        let millis = u64::try_from(delay.max(0)).unwrap_or(u64::MAX);
+        let delay = Duration::from_millis(millis);
+        let Some(deadline) = now.checked_add(delay) else {
+            break;
+        };
+        let Some(key) = wall_now.checked_add(delay) else {
+            break;
+        };
+        if !hints.try_sleep_until(key, deadline) {
+            break;
+        }
+    }
+    hints
+}
+
 fn current(active: &Active, key: StepKey) -> bool {
     key.run_id == active.lease.run_id
         && key.execution == active.lease.execution
@@ -774,6 +885,35 @@ mod tests {
 
     use super::*;
     use crate::flow::owner::concurrency::ConcurrencyStrategy;
+
+    #[test]
+    fn populated_queue_poll_uses_earliest_hint_and_empty_queue_is_bounded() {
+        let now = Instant::now();
+        let mut timers = TimerQueue::new();
+        assert_eq!(next_timer_poll(&timers, now), now + TIMER_FALLBACK);
+        let earliest = now + Duration::from_secs(30);
+        assert!(timers.try_sleep_until(SystemTime::UNIX_EPOCH, earliest));
+        assert!(timers.try_sleep_until(
+            SystemTime::UNIX_EPOCH + Duration::from_secs(1),
+            now + Duration::from_secs(60)
+        ));
+        assert_eq!(next_timer_poll(&timers, now), earliest);
+    }
+
+    #[test]
+    fn hints_use_the_post_fetch_clocks_and_wall_clock_keys() {
+        let now = Instant::now();
+        let wall_now = SystemTime::UNIX_EPOCH + Duration::from_secs(100);
+        let delay = Duration::from_millis(1500);
+        let mut timers = timer_hints(vec![1500], now, wall_now);
+        assert_eq!(timers.next_payload(), Some(&(now + delay)));
+        assert_eq!(next_timer_poll(&timers, now), now + delay);
+        assert!(timers.pop_ready(wall_now + delay - Duration::from_millis(1)).is_none());
+        let entry = timers
+            .pop_ready(wall_now + delay)
+            .expect("hint is ready at its wall-clock deadline");
+        assert_eq!(entry.into_inner(), now + delay);
+    }
 
     struct TestPolicy;
 

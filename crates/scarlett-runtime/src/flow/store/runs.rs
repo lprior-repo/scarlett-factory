@@ -203,6 +203,7 @@ pub async fn begin_compiled_in(
     let input_bytes = pack(input).map_err(|_| StartError::ContextTooLarge)?;
     let digest: [u8; 32] = Sha256::digest(compiled).into();
     let pins = Pins {
+        source,
         digest: &digest,
         version,
         parent,
@@ -250,6 +251,7 @@ pub async fn begin_compiled_in(
 }
 
 struct Pins<'a> {
+    source: &'a str,
     digest: &'a [u8; 32],
     version: i32,
     parent: Option<Uuid>,
@@ -271,8 +273,9 @@ async fn fetch_existing(
     assert!(!project.is_empty());
     assert!(!key.is_empty());
     let row = sqlx::query(
-        "SELECT r.run_id, r.graph_digest, r.engine_version, r.parent_run, i.body
+        "SELECT r.run_id, r.graph_digest, g.source, r.engine_version, r.parent_run, i.body
          FROM flow.run r
+         JOIN flow.graph g ON g.digest = r.graph_digest
          LEFT JOIN flow.inbox i ON i.run_id = r.run_id AND i.dedupe_key = 'start'
          WHERE r.project_id = $1 AND r.start_key = $2 FOR SHARE OF r",
     )
@@ -287,7 +290,8 @@ async fn fetch_existing(
 fn check_pins(row: &sqlx::postgres::PgRow, pins: &Pins<'_>) -> Result<Uuid, StartError> {
     assert!(pins.version > 0);
     assert!(pins.digest.len() == 32);
-    if row.try_get::<&[u8], _>("graph_digest")? != pins.digest.as_slice()
+    if row.try_get::<&str, _>("source")? != pins.source
+        || row.try_get::<&[u8], _>("graph_digest")? != pins.digest.as_slice()
         || row.try_get::<i32, _>("engine_version")? != pins.version
         || row.try_get::<Option<Uuid>, _>("parent_run")? != pins.parent
         || row.try_get::<Option<&[u8]>, _>("body")? != Some(pins.input)
