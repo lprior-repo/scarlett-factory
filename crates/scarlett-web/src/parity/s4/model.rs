@@ -110,7 +110,7 @@ fn named(value: &Value) -> String {
         .to_owned()
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Phase {
     Running,
     Blocked,

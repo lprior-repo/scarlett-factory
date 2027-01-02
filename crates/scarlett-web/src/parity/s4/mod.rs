@@ -35,7 +35,6 @@ pub struct ScreenContext {
     pub stage_id: Option<String>,
     pub query: BTreeMap<String, Vec<String>>,
     pub api: client::Api,
-    pub graph: Option<scarlett_flow::graph::Graph>,
 }
 
 impl std::fmt::Debug for ScreenContext {
@@ -47,7 +46,6 @@ impl std::fmt::Debug for ScreenContext {
             .field("tab", &self.tab)
             .field("stage_id", &self.stage_id)
             .field("query", &self.query)
-            .field("graph", &self.graph)
             .finish_non_exhaustive()
     }
 }
@@ -59,7 +57,6 @@ impl PartialEq for ScreenContext {
             && self.tab == other.tab
             && self.stage_id == other.stage_id
             && self.query == other.query
-            && self.graph == other.graph
     }
 }
 

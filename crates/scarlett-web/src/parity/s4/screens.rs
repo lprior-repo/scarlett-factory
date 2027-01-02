@@ -6,11 +6,11 @@ use super::list::{ListMode, RunsListScreen};
 use super::{ScreenContext, ScreenKind};
 
 pub fn runs_list(context: ScreenContext) -> Element {
-    rsx! { RunsListScreen { project: context.project_id, api: context.api, mode: ListMode::Project, parent_id: None } }
+    rsx! { RunsListScreen { project: context.project_id, api: context.api, mode: ListMode::Project, parent_id: None, context: context.query } }
 }
 
 pub fn preview_runs_list(context: ScreenContext) -> Element {
-    rsx! { RunsListScreen { project: context.project_id, api: context.api, mode: ListMode::Preview, parent_id: None } }
+    rsx! { RunsListScreen { project: context.project_id, api: context.api, mode: ListMode::Preview, parent_id: None, context: context.query } }
 }
 
 pub fn run_overview(context: ScreenContext) -> Element {
@@ -78,12 +78,11 @@ fn detail(context: ScreenContext, tab: RunTab) -> Element {
         run_id,
         stage_id,
         api,
-        graph,
         ..
     } = context;
     match run_id {
         Some(run_id) => {
-            rsx! { RunDetailScreen { project: project_id, api, run_id, tab, stage_id, graph } }
+            rsx! { RunDetailScreen { project: project_id, api, run_id, tab, stage_id } }
         }
         None => {
             let back = runs_path(&project_id);

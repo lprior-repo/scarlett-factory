@@ -23,10 +23,13 @@ fn parity_context(
 ) -> parity::s4::ScreenContext {
     let mut values = std::collections::BTreeMap::<String, Vec<String>>::new();
     for (key, value) in query.split('&').filter_map(|part| part.split_once('=')) {
-        values
-            .entry(key.to_owned())
-            .or_default()
-            .push(value.to_owned());
+        let key = percent_encoding::percent_decode_str(key)
+            .decode_utf8_lossy()
+            .into_owned();
+        let value = percent_encoding::percent_decode_str(value)
+            .decode_utf8_lossy()
+            .into_owned();
+        values.entry(key).or_default().push(value);
     }
     parity::s4::ScreenContext {
         project_id,
@@ -35,7 +38,6 @@ fn parity_context(
         stage_id,
         query: values,
         api: parity::s4::client::Api::http(),
-        graph: None,
     }
 }
 

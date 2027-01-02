@@ -5,7 +5,7 @@ use super::common::{
     Empty, Failure, Loading, Notice, RunLoadError, RunShell, Steering, TitleEditor, action_message,
     run_path, runs_path,
 };
-use super::graph::{Direction, native_dot, native_svg, native_svg_linked, zoom};
+use super::graph::{Direction, zoom};
 use super::list::{ListMode, RunsListScreen};
 use super::logs::CommandLogs;
 use super::model::{ActionResult, EventPage, Page, Run, Stage, selected_stage, timeline_entry};
@@ -20,7 +20,6 @@ pub fn RunDetailScreen(
     run_id: String,
     tab: RunTab,
     stage_id: Option<String>,
-    graph: Option<scarlett_flow::graph::Graph>,
 ) -> Element {
     let mut revision = use_signal(|| 0u64);
     let request_api = api.clone();
@@ -54,6 +53,7 @@ pub fn RunDetailScreen(
                     project: project.clone(),
                     run: run.clone(),
                     notice: notice(),
+                    active: tab.path_suffix().to_owned(),
                     on_action: move |action: String| {
                         if action == "delete-confirm" {
                             confirm_delete.set(true);
@@ -86,7 +86,7 @@ pub fn RunDetailScreen(
                         });
                     },
                     TitleEditor { project: project.clone(), api: api.clone(), run: run.clone(), on_saved: move |_| revision += 1 }
-                    RunTabContent { project: project.clone(), api: api.clone(), run: run.clone(), tab, stage_id: stage_id.clone(), graph: graph.clone() }
+                    RunTabContent { project: project.clone(), api: api.clone(), run: run.clone(), tab, stage_id: stage_id.clone() }
                     if run.status() == "running" || run.current_question.is_some() {
                         Steering { project: project.clone(), api: api.clone(), run_id: run.id.clone(), enabled: run.status() == "running", on_sent: move |result| notice.set(Some(result)) }
                     }
@@ -131,6 +131,19 @@ pub enum RunTab {
     PreviewTimeline,
 }
 
+impl RunTab {
+    fn path_suffix(self) -> &'static str {
+        match self {
+            Self::Overview | Self::PreviewGraph => "",
+            Self::Stages | Self::PreviewSteps => "stages",
+            Self::Children => "children",
+            Self::Usage => "usage",
+            Self::PreviewChanges => "files",
+            Self::PreviewTimeline => "timeline",
+        }
+    }
+}
+
 #[component]
 fn RunTabContent(
     project: String,
@@ -138,11 +151,10 @@ fn RunTabContent(
     run: Run,
     tab: RunTab,
     stage_id: Option<String>,
-    graph: Option<scarlett_flow::graph::Graph>,
 ) -> Element {
     match tab {
         RunTab::Overview | RunTab::PreviewGraph => {
-            rsx! { GraphScreen { project, api, run_id: run.id, graph } }
+            rsx! { GraphScreen { project, api, run_id: run.id } }
         }
         RunTab::Stages | RunTab::PreviewSteps => {
             rsx! { StagesScreen { project, api, run_id: run.id, stage_id, preview: tab == RunTab::PreviewSteps } }
@@ -159,30 +171,31 @@ fn RunTabContent(
 }
 
 #[component]
-pub fn GraphScreen(
-    project: String,
-    api: Api,
-    run_id: String,
-    graph: Option<scarlett_flow::graph::Graph>,
-) -> Element {
+pub fn GraphScreen(project: String, api: Api, run_id: String) -> Element {
     let mut revision = use_signal(|| 0u64);
+    let mut direction = use_signal(|| Direction::LeftRight);
     let request_api = api.clone();
     let request_project = project.clone();
     let request_run_id = run_id.clone();
     let refresh = revision();
+    let selected_direction = direction();
     let resource = use_resource(use_reactive!(|(
         request_api,
         request_project,
         request_run_id,
         refresh,
+        selected_direction,
     )| {
         let _ = refresh;
-        async move { request_api.stages(&request_project, &request_run_id).await }
+        async move {
+            let stages = request_api.stages(&request_project, &request_run_id).await?;
+            let svg = request_api.graph_svg(&request_project, &request_run_id, selected_direction.as_str()).await?;
+            let dot = request_api.graph_source(&request_project, &request_run_id).await?;
+            Ok::<_, ApiError>((stages, svg, dot))
+        }
     }));
-    let mut direction = use_signal(|| Direction::LeftRight);
     let mut scale = use_signal(|| 100u16);
     let loaded = resource.read();
-    let base = format!("{}/stages", run_path(&project, &run_id));
     rsx! {
         section { class: "s4-graph-screen", aria_label: "Workflow graph",
             div { class: "s4-graph-toolbar", role: "toolbar", aria_label: "Graph controls", onkeydown: move |event| {
@@ -206,41 +219,31 @@ pub fn GraphScreen(
             match &*loaded {
                 None => rsx! { Loading { label: "Loading workflow graph…" } },
                 Some(Err(error)) => rsx! { Failure { title: "Couldn't render workflow graph", message: error.to_string(), on_retry: move |_| revision += 1 } },
-                Some(Ok(page)) => {
-                    let stages = page.data.clone();
-                    match &graph {
-                        None => rsx! { Empty { title: "No workflow graph", description: "This run doesn't have a renderable graph yet." } },
-                        Some(graph) if graph.nodes.is_empty() => rsx! { Empty { title: "No workflow graph", description: "This run doesn't have a renderable graph yet." } },
-                        Some(graph) => match native_svg_linked(graph, &stages, direction(), &base) {
-                            Err(error) => rsx! { Failure { title: "Couldn't render workflow graph", message: error.to_string(), on_retry: move |_| revision += 1 } },
-                            Ok(svg) => rsx! {
-                                ExportLinks { dot: native_dot(graph, direction()), svg: native_svg(graph, &stages, direction()) }
-                                div { class: "s4-graph-canvas", style: format!("overflow:auto; width:{}%; max-width:none;", scale()),
-                                    div { class: "s4-native-svg", dangerous_inner_html: "{svg}" }
-                                }
-                                StageSidebar { project: project.clone(), run_id: run_id.clone(), stages }
-                            },
-                        },
+                Some(Ok((page, svg, dot))) => rsx! {
+                    ExportLinks { dot: dot.clone(), svg: svg.clone() }
+                    if svg.trim().is_empty() {
+                        Empty { title: "No workflow graph", description: "This run doesn't have a renderable graph yet." }
+                    } else {
+                        div { class: "s4-graph-canvas", style: format!("overflow:auto; width:{}%; max-width:none;", scale()),
+                            img {
+                                class: "s4-native-svg",
+                                src: "data:image/svg+xml;charset=utf-8,{data_url(svg)}",
+                                alt: "Workflow dependency graph; use the stage list for keyboard navigation",
+                            }
+                        }
                     }
-                }
+                    StageSidebar { project: project.clone(), run_id: run_id.clone(), stages: page.data.clone() }
+                },
             }
         }
     }
 }
 
 #[component]
-fn ExportLinks(
-    dot: Result<String, super::graph::GraphError>,
-    svg: Result<String, super::graph::GraphError>,
-) -> Element {
+fn ExportLinks(dot: String, svg: String) -> Element {
     rsx! {
-        match (dot, svg) {
-            (Ok(dot), Ok(svg)) => rsx! {
-                a { href: "data:text/vnd.graphviz;charset=utf-8,{data_url(&dot)}", download: "workflow.dot", "Download DOT" }
-                a { href: "data:image/svg+xml;charset=utf-8,{data_url(&svg)}", download: "workflow.svg", "Download SVG" }
-            },
-            (Err(error), _) | (_, Err(error)) => rsx! { span { role: "alert", "Export unavailable: {error}" } },
-        }
+        a { href: "data:text/vnd.graphviz;charset=utf-8,{data_url(&dot)}", download: "workflow.dot", "Download DOT" }
+        a { href: "data:image/svg+xml;charset=utf-8,{data_url(&svg)}", download: "workflow.svg", "Download SVG" }
     }
 }
 
@@ -356,7 +359,7 @@ pub fn StageActivity(
         let _ = tab();
         async move {
             request_api
-                .events(&request_project, &request_run_id, None, 100)
+                .events_all(&request_project, &request_run_id, 1000)
                 .await
         }
     }));
@@ -531,6 +534,23 @@ mod tests {
             event_contract_version: 6,
         };
         rsx! { StageEvents { events: Some(Ok(page)), on_retry: move |_| {} } }
+    }
+
+    #[test]
+    fn stage_sidebar_keeps_mounted_and_existing_destinations_separate() {
+        let stage: Stage = serde_json::from_value(json!({
+            "id": "build@1", "name": "build", "handler": "command", "status": "running", "usage": {}
+        }))
+        .unwrap();
+        let fixture = |stage: Stage| -> Element {
+            rsx! { StageSidebar { project: "project", run_id: "run@1", stages: vec![stage] } }
+        };
+        let mut dom = VirtualDom::new_with_props(fixture, stage);
+        dom.rebuild_in_place();
+        let html = dioxus_ssr::render(&dom);
+        assert!(html.contains("/dioxus/factories/project/fabro/runs/run%401/stages/build%401"), "{html}");
+        assert!(html.contains("/dioxus/factories/project/runs/run%401/files") == false, "{html}");
+        assert!(html.contains("/dioxus/factories/project/runs/run%401/source"), "{html}");
     }
 
     #[test]

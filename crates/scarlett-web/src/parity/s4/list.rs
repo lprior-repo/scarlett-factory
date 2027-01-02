@@ -1,7 +1,9 @@
+use std::collections::BTreeMap;
+
 use dioxus::prelude::*;
 
 use super::client::Api;
-use super::common::{Empty, Failure, Loading, Notice, run_path, runs_path};
+use super::common::{Empty, Failure, Loading, Notice, action_message, copy_text, run_path, runs_path};
 use super::model::{ActionResult, ListQuery, Page, Phase, Run, filter_runs};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -17,12 +19,16 @@ pub fn RunsListScreen(
     api: Api,
     mode: ListMode,
     parent_id: Option<String>,
+    #[props(default)] context: BTreeMap<String, Vec<String>>,
 ) -> Element {
-    let mut query = use_signal(|| ListQuery {
-        include_archived: mode == ListMode::Preview,
-        parent_id: parent_id.clone(),
-        ..ListQuery::default()
-    });
+    let InitialView {
+        mut query,
+        search,
+        phase,
+        grouped,
+    } = initial_view(&context, mode);
+    query.parent_id = parent_id.clone();
+    let mut query = use_signal(|| query);
     let mut revision = use_signal(|| 0u64);
     let request_project = project.clone();
     let refresh = revision();
@@ -31,9 +37,9 @@ pub fn RunsListScreen(
         let query = query();
         async move { api.list_runs(&request_project, &query).await }
     }));
-    let mut search = use_signal(String::new);
-    let mut phase = use_signal(|| None::<Phase>);
-    let mut grouped = use_signal(|| mode == ListMode::Preview);
+    let mut search = use_signal(|| search);
+    let mut phase = use_signal(|| phase);
+    let mut grouped = use_signal(|| grouped);
     let mut notice = use_signal(|| None::<ActionResult>);
     let loaded = resource.read();
     let project_path = runs_path(&project);
@@ -58,26 +64,42 @@ pub fn RunsListScreen(
                     placeholder: if mode == ListMode::Preview { "Search runs, repos, branches, PRs" } else if mode == ListMode::Children { "Search child runs…" } else { "Search runs…" },
                     r#type: "search",
                     value: search(),
-                    oninput: move |event| search.set(event.value()),
+                    oninput: move |event| {
+                        let value = event.value();
+                        store_value("s4.search", &value);
+                        search.set(value);
+                    },
                 }
                 if mode == ListMode::Preview {
                     label { r#for: "s4-phase-filter", "Status" }
                     select { id: "s4-phase-filter", value: phase().map_or("".to_owned(), |phase| format!("{phase:?}")), onchange: move |event| {
-                        phase.set(match event.value().as_str() {
+                        let next = match event.value().as_str() {
                             "Running" => Some(Phase::Running),
                             "Blocked" => Some(Phase::Blocked),
                             "Failed" => Some(Phase::Failed),
                             "Complete" => Some(Phase::Complete),
                             "Merged" => Some(Phase::Merged),
                             _ => None,
-                        });
+                        };
+                        store_value("s4.phase", next.map_or("", |phase| match phase {
+                            Phase::Running => "Running",
+                            Phase::Blocked => "Blocked",
+                            Phase::Failed => "Failed",
+                            Phase::Complete => "Complete",
+                            Phase::Merged => "Merged",
+                        }));
+                        phase.set(next);
                     },
                         option { value: "", "All statuses" }
                         for item in Phase::ALL {
                             option { key: "{item:?}", value: format!("{item:?}"), "{item.label()}" }
                         }
                     }
-                    button { r#type: "button", aria_pressed: grouped(), onclick: move |_| grouped.toggle(), "Group" }
+                    button { r#type: "button", aria_pressed: grouped(), onclick: move |_| {
+                        let next = !grouped();
+                        store_value("s4.grouped", if next { "true" } else { "false" });
+                        grouped.set(next);
+                    }, "Group" }
                 }
                 if mode != ListMode::Preview {
                     button { r#type: "button", aria_pressed: query().include_archived, title: if query().include_archived { "Hide archived runs" } else { "Show archived runs" }, onclick: move |_| {
@@ -104,12 +126,16 @@ pub fn RunsListScreen(
                 Some(Ok(page)) => rsx! { RunListView {
                     project: project.clone(),
                     page: page.clone(),
+                    api: api.clone(),
+                    on_refresh: move |_| revision += 1,
                     query: query(),
                     search: search(),
                     phase: phase(),
                     grouped: grouped(),
                     mode,
                     on_clear: move |_| {
+                        store_value("s4.search", "");
+                        store_value("s4.phase", "");
                         search.set(String::new());
                         phase.set(None);
                     },
@@ -128,6 +154,8 @@ pub fn RunsListScreen(
 pub struct RunListViewProps {
     pub project: String,
     pub page: Page<Run>,
+    pub api: Api,
+    pub on_refresh: EventHandler<()>,
     pub query: ListQuery,
     pub search: String,
     pub phase: Option<Phase>,
@@ -186,12 +214,12 @@ pub fn RunListView(props: RunListViewProps) -> Element {
                     if !group.is_empty() {
                         section { key: "{item:?}", aria_label: format!("{} runs", item.label()),
                             h2 { "{item.label()}" }
-                            RunCards { project: props.project.clone(), runs: group, on_notice: props.on_notice }
+                            RunCards { project: props.project.clone(), api: props.api.clone(), runs: group, on_notice: props.on_notice, on_refresh: props.on_refresh }
                         }
                     }
                 }
             } else {
-                RunTable { project: props.project.clone(), runs, query: props.query.clone(), on_query: props.on_query, on_notice: props.on_notice }
+                RunTable { project: props.project.clone(), api: props.api.clone(), runs, query: props.query.clone(), on_query: props.on_query, on_notice: props.on_notice, on_refresh: props.on_refresh }
             }
             if props.mode != ListMode::Preview {
                 nav { class: "s4-pagination", aria_label: "Pagination",
@@ -240,7 +268,7 @@ pub fn RunListView(props: RunListViewProps) -> Element {
 }
 
 #[component]
-fn RunCards(project: String, runs: Vec<Run>, on_notice: EventHandler<ActionResult>) -> Element {
+fn RunCards(project: String, api: Api, runs: Vec<Run>, on_notice: EventHandler<ActionResult>, on_refresh: EventHandler<()>) -> Element {
     rsx! {
         ul { class: "s4-run-cards",
             for run in runs {
@@ -252,7 +280,7 @@ fn RunCards(project: String, runs: Vec<Run>, on_notice: EventHandler<ActionResul
                         a { href: "{run_path(&project, &run.id)}", "Answer Question" }
                     }
                     if run.needs_approval() {
-                        button { r#type: "button", onclick: move |_| on_notice.call(ActionResult::failure("approve", "Open the run to approve it after its details load.")), "Approve" }
+                        ListActionButton { project: project.clone(), api: api.clone(), id: run.id.clone(), action: "approve", label: "Approve", on_notice, on_refresh }
                     }
                 }
             }
@@ -279,7 +307,9 @@ fn SortButton(
 #[component]
 fn RunTable(
     project: String,
+    api: Api,
     runs: Vec<Run>,
+    on_refresh: EventHandler<()>,
     query: ListQuery,
     on_query: EventHandler<ListQuery>,
     on_notice: EventHandler<ActionResult>,
@@ -313,13 +343,13 @@ fn RunTable(
                             td {
                                 details { class: "s4-row-actions",
                                     summary { aria_label: format!("Actions for {}", run.title), "Actions" }
-                                    a { href: "{run_path(&project, &run.id)}?copy=true", "Copy run ID" }
-                                    if run.can_retry() { button { r#type: "button", onclick: move |_| on_notice.call(ActionResult::failure("retry", "Open the run to retry it.")), "Retry" } }
-                                    if run.can_archive() { button { r#type: "button", onclick: move |_| on_notice.call(ActionResult::failure("archive", "Open the run to archive it.")), "Archive" } }
-                                    if run.can_unarchive() { button { r#type: "button", onclick: move |_| on_notice.call(ActionResult::failure("unarchive", "Open the run to unarchive it.")), "Unarchive" } }
-                                    if run.needs_approval() { button { r#type: "button", onclick: move |_| on_notice.call(ActionResult::failure("approve", "Open the run to approve it after its details load.")), "Approve" } }
-                                    if run.can_cancel() { button { r#type: "button", onclick: move |_| on_notice.call(ActionResult::failure("cancel", "Open the run to cancel it.")), "Cancel" } }
-                                    if run.can_delete() { button { r#type: "button", onclick: move |_| on_notice.call(ActionResult::failure("delete", "Open the run to confirm permanent deletion.")), "Delete" } }
+                                    CopyRunId { id: run.id.clone(), on_notice }
+                                    if run.can_retry() { ListActionButton { project: project.clone(), api: api.clone(), id: run.id.clone(), action: "retry", label: "Retry", on_notice, on_refresh } }
+                                    if run.can_archive() { ListActionButton { project: project.clone(), api: api.clone(), id: run.id.clone(), action: "archive", label: "Archive", on_notice, on_refresh } }
+                                    if run.can_unarchive() { ListActionButton { project: project.clone(), api: api.clone(), id: run.id.clone(), action: "unarchive", label: "Unarchive", on_notice, on_refresh } }
+                                    if run.needs_approval() { ListActionButton { project: project.clone(), api: api.clone(), id: run.id.clone(), action: "approve", label: "Approve", on_notice, on_refresh } }
+                                    if run.can_cancel() { ListActionButton { project: project.clone(), api: api.clone(), id: run.id.clone(), action: "cancel", label: "Cancel", on_notice, on_refresh } }
+                                    if run.can_delete() { a { href: "{run_path(&project, &run.id)}", "Delete" } }
                                 }
                             }
                         }
@@ -327,5 +357,167 @@ fn RunTable(
                 }
             }
         }
+    }
+}
+
+#[component]
+fn CopyRunId(id: String, on_notice: EventHandler<ActionResult>) -> Element {
+    rsx! {
+        button { r#type: "button", onclick: move |_| {
+            let id = id.clone();
+            spawn(async move {
+                let result = copy_text(&id).await;
+                on_notice.call(match result {
+                    Ok(()) => ActionResult::success("copy", "Run ID copied."),
+                    Err(error) => ActionResult::failure("copy", error),
+                });
+            });
+        }, "Copy run ID" }
+    }
+}
+
+#[component]
+fn ListActionButton(
+    project: String,
+    api: Api,
+    id: String,
+    action: &'static str,
+    label: &'static str,
+    on_notice: EventHandler<ActionResult>,
+    on_refresh: EventHandler<()>,
+) -> Element {
+    rsx! {
+        button { r#type: "button", onclick: move |_| {
+            on_notice.call(ActionResult::pending(action));
+            let api = api.clone();
+            let project = project.clone();
+            let id = id.clone();
+            spawn(async move {
+                let result = perform_list_action(&api, &project, &id, action).await;
+                on_notice.call(match result {
+                    Ok(message) => ActionResult::success(action, message),
+                    Err(error) => ActionResult::failure(action, action_message(&error, action)),
+                });
+                on_refresh.call(());
+            });
+        }, "{label}" }
+    }
+}
+
+async fn perform_list_action(api: &Api, project: &str, id: &str, action: &str) -> Result<String, super::client::ApiError> {
+    match action {
+        "retry" => api.retry(project, id).await.map(|_| "Run retried.".to_owned()),
+        "archive" => api.archive(project, id).await.map(|_| "Run archived.".to_owned()),
+        "unarchive" => api.unarchive(project, id).await.map(|_| "Run restored.".to_owned()),
+        "approve" => api.approve(project, id).await.map(|_| "Run approved.".to_owned()),
+        "cancel" => api.cancel(project, id).await.map(|_| "Cancellation requested.".to_owned()),
+        _ => Err(super::client::ApiError::transport("Unknown run action.")),
+    }
+}
+
+struct InitialView {
+    query: ListQuery,
+    search: String,
+    phase: Option<Phase>,
+    grouped: bool,
+}
+
+fn initial_view(context: &BTreeMap<String, Vec<String>>, mode: ListMode) -> InitialView {
+    let first = |key: &str| {
+        context
+            .get(key)
+            .and_then(|values| values.first())
+            .map(String::as_str)
+    };
+    let search = first("search")
+        .map(str::to_owned)
+        .unwrap_or_else(|| stored_string("s4.search", ""));
+    let phase = first("phase").map_or_else(stored_phase, |value| match value {
+        "Running" => Some(Phase::Running),
+        "Blocked" => Some(Phase::Blocked),
+        "Failed" => Some(Phase::Failed),
+        "Complete" => Some(Phase::Complete),
+        "Merged" => Some(Phase::Merged),
+        _ => None,
+    });
+    let grouped = first("grouped").map_or_else(
+        || stored_bool("s4.grouped", mode == ListMode::Preview),
+        |value| value == "true",
+    );
+    let mut query = ListQuery::default();
+    query.include_archived = mode == ListMode::Preview || first("archived").is_some_and(|value| value == "true");
+    query.limit = first("limit")
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(25)
+        .clamp(1, 100);
+    query.offset = first("offset")
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0);
+    query.sort = first("sort").map(str::to_owned);
+    if first("direction") == Some("asc") {
+        query.direction = super::model::Direction::Asc;
+    }
+    InitialView {
+        query,
+        search,
+        phase,
+        grouped,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initial_view_uses_decoded_url_before_storage_and_bounds_paging() {
+        let context = BTreeMap::from([
+            ("search".to_owned(), vec!["repo branch".to_owned()]),
+            ("phase".to_owned(), vec!["Blocked".to_owned()]),
+            ("grouped".to_owned(), vec!["true".to_owned()]),
+            ("archived".to_owned(), vec!["true".to_owned()]),
+            ("limit".to_owned(), vec!["1000".to_owned()]),
+            ("offset".to_owned(), vec!["50".to_owned()]),
+            ("direction".to_owned(), vec!["asc".to_owned()]),
+        ]);
+        let initial = initial_view(&context, ListMode::Project);
+        assert_eq!(initial.search, "repo branch");
+        assert_eq!(initial.phase, Some(Phase::Blocked));
+        assert!(initial.grouped);
+        assert!(initial.query.include_archived);
+        assert_eq!(initial.query.limit, 100);
+        assert_eq!(initial.query.offset, 50);
+        assert_eq!(initial.query.direction, super::model::Direction::Asc);
+    }
+}
+
+fn storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.local_storage().ok()?
+}
+
+fn stored_string(key: &str, fallback: &str) -> String {
+    storage()
+        .and_then(|storage| storage.get_item(key).ok().flatten())
+        .unwrap_or_else(|| fallback.to_owned())
+}
+
+fn stored_bool(key: &str, fallback: bool) -> bool {
+    stored_string(key, if fallback { "true" } else { "false" }) == "true"
+}
+
+fn stored_phase() -> Option<Phase> {
+    match stored_string("s4.phase", "").as_str() {
+        "Running" => Some(Phase::Running),
+        "Blocked" => Some(Phase::Blocked),
+        "Failed" => Some(Phase::Failed),
+        "Complete" => Some(Phase::Complete),
+        "Merged" => Some(Phase::Merged),
+        _ => None,
+    }
+}
+
+fn store_value(key: &str, value: &str) {
+    if let Some(storage) = storage() {
+        let _ = storage.set_item(key, value);
     }
 }

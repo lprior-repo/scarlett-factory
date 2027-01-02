@@ -10,8 +10,8 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::model::{
-    Answer, CommandLog, ControlAcknowledgement, ListQuery, Page, Question, Run, RunFile, RunUsage,
-    Stage,
+    Answer, CommandLog, ControlAcknowledgement, EventPage, ListQuery, Page, PageMeta, Question, Run,
+    RunFile, RunUsage, Stage,
 };
 
 const COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
@@ -220,13 +220,56 @@ impl Api {
         .await
     }
 
-    pub async fn stages(&self, project: &str, id: &str) -> Result<Page<Stage>, ApiError> {
-        self.json(RequestSpec::new(
+    pub async fn graph_svg(
+        &self,
+        project: &str,
+        id: &str,
+        direction: &str,
+    ) -> Result<String, ApiError> {
+        let mut request = RequestSpec::new(
             RequestMethod::Get,
-            run_url(id, "/stages?page[limit]=100"),
+            run_url(id, &format!("/graph?direction={direction}")),
             project,
-        ))
-        .await
+        );
+        request.accept = "image/svg+xml".to_owned();
+        let response = self.send(request).await?;
+        decode_text(response, "image/svg+xml")
+    }
+
+    pub async fn graph_source(&self, project: &str, id: &str) -> Result<String, ApiError> {
+        let mut request = RequestSpec::new(RequestMethod::Get, run_url(id, "/graph/source"), project);
+        request.accept = "text/vnd.graphviz".to_owned();
+        let response = self.send(request).await?;
+        decode_text(response, "text/vnd.graphviz")
+    }
+
+    pub async fn stages(&self, project: &str, id: &str) -> Result<Page<Stage>, ApiError> {
+        let mut offset = 0;
+        let mut data = Vec::new();
+        let mut meta = PageMeta::default();
+        for _ in 0..100 {
+            let page: Page<Stage> = self
+                .json(RequestSpec::new(
+                    RequestMethod::Get,
+                    run_url(id, &format!("/stages?page[limit]=100&page[offset]={offset}")),
+                    project,
+                ))
+                .await?;
+            let empty = page.data.is_empty();
+            let count = page.data.len() as u64;
+            meta = page.meta;
+            data.extend(page.data);
+            if !meta.has_more || empty {
+                break;
+            }
+            offset = offset.saturating_add(count);
+        }
+        if meta.has_more {
+            return Err(ApiError::transport(
+                "The run has too many stages to load safely.",
+            ));
+        }
+        Ok(Page { data, meta })
     }
 
     pub async fn questions(&self, project: &str, id: &str) -> Result<Page<Question>, ApiError> {
@@ -263,13 +306,46 @@ impl Api {
         after: Option<u64>,
         limit: u64,
     ) -> Result<super::model::EventPage, ApiError> {
-        let after = after.map_or_else(String::new, |after| format!("&after={after}"));
+        let after = format!("&after={}", after.unwrap_or(0));
         self.json(RequestSpec::new(
             RequestMethod::Get,
             run_url(id, &format!("/events?limit={limit}{after}")),
             project,
         ))
         .await
+    }
+
+    pub async fn events_all(
+        &self,
+        project: &str,
+        id: &str,
+        limit: u64,
+    ) -> Result<EventPage, ApiError> {
+        let limit = limit.clamp(1, 1000);
+        let mut after = None;
+        let mut data = Vec::new();
+        let mut meta = PageMeta::default();
+        let mut event_contract_version = 0;
+        let mut remaining = limit;
+        while remaining > 0 {
+            let page_limit = remaining.min(100);
+            let page = self.events(project, id, after, page_limit).await?;
+            let empty = page.data.is_empty();
+            let count = page.data.len() as u64;
+            after = page.next_after();
+            meta = page.meta;
+            event_contract_version = page.event_contract_version;
+            data.extend(page.data);
+            remaining = remaining.saturating_sub(count);
+            if !meta.has_more || empty || count == 0 {
+                break;
+            }
+        }
+        Ok(EventPage {
+            data,
+            meta,
+            event_contract_version,
+        })
     }
 
     pub async fn command_log(

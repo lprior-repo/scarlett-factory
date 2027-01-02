@@ -2,8 +2,6 @@ use base64::Engine;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use scarlett_flow::graph::{Edge, Graph, Node};
-use scarlett_flow::ids::{EdgeId, NodeId};
 use serde_json::json;
 
 use super::client::{self, Api, ApiError, RequestMethod, RequestSpec, ResponseSpec, Transport};
@@ -30,6 +28,58 @@ impl Transport for Recorder {
 fn api_recording() -> (Api, Rc<RefCell<Vec<RequestSpec>>>) {
     let recorded = Rc::new(RefCell::new(Vec::new()));
     (Api::new_mounted_for_tests(Rc::new(Recorder(recorded.clone()))), recorded)
+}
+
+#[derive(Clone)]
+struct PagedTransport(Rc<RefCell<Vec<RequestSpec>>>);
+
+impl Transport for PagedTransport {
+    fn execute<'a>(
+        &'a self,
+        request: RequestSpec,
+    ) -> client::BoxFuture<'a, Result<ResponseSpec, ApiError>> {
+        Box::pin(async move {
+            self.0.borrow_mut().push(request.clone());
+            if request.url.contains("/events?") {
+                let first = !request.url.contains("after=1");
+                let event = |seq: u64| {
+                    json!({
+                        "run_id": "run", "stream_seq": seq, "kind": "platform", "id": seq.to_string(),
+                        "recorded_at": 0, "item": {"record": {"kind": "flow.record", "body": {}}}
+                    })
+                };
+                return Ok(ResponseSpec::json(
+                    200,
+                    json!({
+                        "data": [if first { event(1) } else { event(2) }],
+                        "meta": {"has_more": first},
+                        "event_contract_version": 6
+                    })
+                    .to_string(),
+                ));
+            }
+            let first = request.url.contains("page[offset]=0");
+            Ok(ResponseSpec::json(
+                200,
+                json!({
+                    "data": [{
+                        "id": if first { "one@1" } else { "two@1" },
+                        "name": "stage", "handler": "command", "status": "succeeded", "usage": {}
+                    }],
+                    "meta": {"has_more": first}
+                })
+                .to_string(),
+            ))
+        })
+    }
+}
+
+fn paged_api() -> (Api, Rc<RefCell<Vec<RequestSpec>>>) {
+    let recorded = Rc::new(RefCell::new(Vec::new()));
+    (
+        Api::new_mounted_for_tests(Rc::new(PagedTransport(recorded.clone()))),
+        recorded,
+    )
 }
 
 fn json_run(id: &str) -> String {
@@ -160,66 +210,61 @@ async fn list_url_uses_page_limit_offset_and_archived_flag() {
     );
 }
 
-fn graph() -> Graph {
-    let mut graph = Graph::default();
-    graph.nodes = vec![Node::new("start"), Node::new("build"), Node::new("verify")];
-    graph.edges = vec![
-        Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),
-        Edge::new(EdgeId::new(1), NodeId::new(1), NodeId::new(2)),
-    ];
-    graph
+#[tokio::test]
+async fn stages_and_events_follow_bounded_cursor_pagination() {
+    let (api, recorded) = paged_api();
+    let stages = api.stages("proj", "run").await.unwrap();
+    assert_eq!(stages.data.len(), 2);
+    assert!(!stages.meta.has_more);
+    let events = api.events_all("proj", "run", 2).await.unwrap();
+    assert_eq!(events.data.len(), 2);
+    assert!(!events.meta.has_more);
+    let requests = recorded.borrow();
+    assert!(requests.iter().any(|request| request.url.contains("page[offset]=1")));
+    assert!(requests.iter().any(|request| request.url.contains("limit=2&after=0")));
+    assert!(requests.iter().any(|request| request.url.contains("limit=1&after=1")));
+    assert!(requests.iter().all(|request| request.header("x-scarlett-project") == Some("proj")));
 }
 
-#[test]
-fn native_dot_escapes_labels_and_orders_edges() {
-    let mut graph = graph();
-    graph.nodes[1].name = "bu\"ild\n".to_owned();
-    let dot = super::graph::native_dot(&graph, super::graph::Direction::LeftRight).unwrap();
-    assert!(dot.contains("rankdir=LR;"));
-    assert!(dot.contains("\"bu\\\"ild\\n\""));
-    assert!(dot.contains("n0 -> n1;"));
-    assert!(dot.contains("n1 -> n2;"));
+#[derive(Clone)]
+struct GraphTransport(Rc<RefCell<Vec<RequestSpec>>>);
+
+impl Transport for GraphTransport {
+    fn execute<'a>(
+        &'a self,
+        request: RequestSpec,
+    ) -> client::BoxFuture<'a, Result<ResponseSpec, ApiError>> {
+        Box::pin(async move {
+            self.0.borrow_mut().push(request.clone());
+            if request.url.ends_with("/graph/source") {
+                Ok(ResponseSpec::text(200, "text/vnd.graphviz", "digraph run {}"))
+            } else {
+                Ok(ResponseSpec::text(200, "image/svg+xml", "<svg></svg>"))
+            }
+        })
+    }
 }
 
-#[test]
-fn native_svg_is_keyboard_focusable_and_links_stages() {
-    let stages: Vec<Stage> = vec![decode(
-        r#"{"id": "build@1", "name": "build", "handler": "command", "status": "running", "visit": 1, "usage": {}}"#,
-    )];
-    let svg = super::graph::native_svg_linked(
-        &graph(),
-        &stages,
-        super::graph::Direction::TopBottom,
-        "/dioxus/factories/p/fabro/runs/r/stages",
-    )
-    .unwrap();
-    assert!(svg.contains("viewBox=\"0 0"));
-    assert!(svg.contains("tabindex=\"0\""));
-    assert!(svg.contains("role=\"link\""));
-    assert!(svg.contains("aria-label=\"build@1 — Running\""));
-    assert!(svg.contains("<a href=\"/dioxus/factories/p/fabro/runs/r/stages/build%401\">"));
-    assert!(!svg.contains("<script"));
-}
-
-#[test]
-fn native_svg_rejects_cycles_and_huge_graphs() {
-    let mut cyclic = Graph::default();
-    cyclic.nodes = vec![Node::new("a"), Node::new("b")];
-    cyclic.edges = vec![
-        Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),
-        Edge::new(EdgeId::new(1), NodeId::new(1), NodeId::new(0)),
-    ];
-    assert!(super::graph::native_dot(&cyclic, super::graph::Direction::LeftRight).is_err());
-    let mut huge = Graph::default();
-    huge.nodes = (0..super::graph::MAX_GRAPH_NODES + 1)
-        .map(|index| Node::new(format!("n{index}")))
-        .collect();
+#[tokio::test]
+async fn graph_requests_use_documented_direction_and_content_types() {
+    let recorded = Rc::new(RefCell::new(Vec::new()));
+    let api = Api::new_mounted_for_tests(Rc::new(GraphTransport(recorded.clone())));
     assert_eq!(
-        super::graph::native_dot(&huge, super::graph::Direction::LeftRight)
-            .unwrap_err()
-            .to_string(),
-        "The workflow graph is too large to render."
+        api.graph_svg("proj", "run", "TB").await.unwrap(),
+        "<svg></svg>"
     );
+    assert_eq!(
+        api.graph_source("proj", "run").await.unwrap(),
+        "digraph run {}"
+    );
+    let requests = recorded.borrow();
+    assert!(requests[0].url.ends_with("/graph?direction=TB"));
+    assert_eq!(requests[0].header("accept"), Some("image/svg+xml"));
+    assert!(requests[1].url.ends_with("/graph/source"));
+    assert_eq!(requests[1].header("accept"), Some("text/vnd.graphviz"));
+    assert!(requests
+        .iter()
+        .all(|request| request.header("x-scarlett-project") == Some("proj")));
 }
 
 #[test]

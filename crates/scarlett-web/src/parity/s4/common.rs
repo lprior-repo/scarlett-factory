@@ -144,6 +144,28 @@ pub fn existing_run_path(project: &str, id: &str, suffix: &str) -> String {
     )
 }
 
+pub async fn copy_text(text: &str) -> Result<(), String> {
+    copy_text_impl(text).await
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn copy_text_impl(text: &str) -> Result<(), String> {
+    let promise = web_sys::window()
+        .ok_or_else(|| "Clipboard is unavailable.".to_owned())?
+        .navigator()
+        .clipboard()
+        .write_text(text);
+    wasm_bindgen_futures::JsFuture::from(promise)
+        .await
+        .map(|_| ())
+        .map_err(|error| format!("{error:?}"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn copy_text_impl(_text: &str) -> Result<(), String> {
+    Err("Clipboard is available in the browser build.".to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -157,6 +179,18 @@ mod tests {
                 on_retry: move |_| {},
             }
         }
+    }
+
+    #[test]
+    fn mounted_run_paths_stay_separate_from_existing_run_detail() {
+        assert_eq!(
+            run_path("project", "run@1"),
+            "/dioxus/factories/project/fabro/runs/run%401"
+        );
+        assert_eq!(
+            existing_run_path("project", "run@1", "/files"),
+            "/dioxus/factories/project/runs/run%401/files"
+        );
     }
 
     #[test]
@@ -187,6 +221,7 @@ pub fn RunShell(
     run: Run,
     children: Element,
     notice: Option<ActionResult>,
+    active: String,
     on_action: EventHandler<String>,
 ) -> Element {
     let base = run_path(&project, &run.id);
@@ -230,11 +265,11 @@ pub fn RunShell(
                 p { class: "s4-run-reason", "Reason: {reason}" }
             }
             nav { class: "s4-tabs", aria_label: "Run views",
-                a { href: "{base}", aria_current: "page", "Overview" }
-                a { href: "{base}/stages", "Stages" }
-                a { href: existing_run_path(&project, &run.id, "/files"), "Files Changed" if changes > 0 { span { class: "s4-badge", "{changes}" } } }
-                a { href: "{base}/children", "Children" if run.children_count > 0 { span { class: "s4-badge", "{run.children_count}" } } }
-                a { href: "{base}/usage", "Usage" }
+                a { href: "{base}", aria_current: if active.is_empty() { "page" } else { "false" }, "Overview" }
+                a { href: "{base}/stages", aria_current: if active == "stages" { "page" } else { "false" }, "Stages" }
+                a { href: existing_run_path(&project, &run.id, "/files"), aria_current: if active == "files" { "page" } else { "false" }, "Files Changed" if changes > 0 { span { class: "s4-badge", "{changes}" } } }
+                a { href: "{base}/children", aria_current: if active == "children" { "page" } else { "false" }, "Children" if run.children_count > 0 { span { class: "s4-badge", "{run.children_count}" } } }
+                a { href: "{base}/usage", aria_current: if active == "usage" { "page" } else { "false" }, "Usage" }
             }
             RunActions { project: project.clone(), run: run.clone(), notice: notice.clone(), on_action }
             if let Some(notice) = notice {
@@ -335,7 +370,26 @@ fn RunActions(
                     {label("delete", "Delete", "Deleting…")}
                 }
             }
-            a { href: "{run_path(&project, &run.id)}?copy=true", "Copy run ID" }
+            CopyRunIdButton { id: run.id.clone() }
+        }
+    }
+}
+
+#[component]
+fn CopyRunIdButton(id: String) -> Element {
+    let mut message = use_signal(|| None::<String>);
+    rsx! {
+        button { r#type: "button", onclick: move |_| {
+            let id = id.clone();
+            spawn(async move {
+                message.set(Some(match copy_text(&id).await {
+                    Ok(()) => "Run ID copied.".to_owned(),
+                    Err(error) => error,
+                }));
+            });
+        }, "Copy run ID" }
+        if let Some(message) = message() {
+            span { role: "status", "{message}" }
         }
     }
 }
