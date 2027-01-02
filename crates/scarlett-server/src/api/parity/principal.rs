@@ -480,6 +480,24 @@ impl CredentialStore {
         Ok(result.rows_affected() == 1)
     }
 
+    pub async fn revoke(
+        &self,
+        credential_id: Uuid,
+        org_id: &str,
+        now: Timestamp,
+    ) -> Result<bool, CredentialError> {
+        let result = sqlx::query(
+            "UPDATE scarlett_api_credentials SET revoked_at = $3 \
+             WHERE id = $1 AND org_id = $2 AND revoked_at IS NULL",
+        )
+        .bind(credential_id)
+        .bind(org_id)
+        .bind(PgTimestamp(now))
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() == 1)
+    }
+
     async fn lookup(&self, token: &str) -> Result<CredentialRecord, ApiError> {
         sqlx::query_as::<_, PgCredentialRecord>(
             "SELECT id, kind, org_id, user_id, project_ids, default_project_id, run_id, sandbox_inventory, run_tools, expires_at, revoked_at, created_at \
