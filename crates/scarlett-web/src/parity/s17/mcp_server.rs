@@ -54,6 +54,13 @@ enum Run {
     Done(Result<Value, String>),
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct McpToolRunRequest {
+    server: String,
+    name: String,
+    execution: McpToolExecution,
+}
+
 #[component]
 pub fn McpServerScreen(
     context: ScreenContext,
@@ -295,6 +302,7 @@ fn McpToolDrawer(
     let mut result = use_signal(|| Run::Idle);
     let mut retry = use_signal(|| 0usize);
     let mut generation = use_signal(|| 0u64);
+    let mut last_run = use_signal(|| None::<McpToolRunRequest>);
     use_drop(move || generation += 1);
     let resource_client = context.client.clone();
     let resource_server = server_id.clone();
@@ -316,6 +324,31 @@ fn McpToolDrawer(
     let missing_id = id.clone();
     let action_client = context.client.clone();
     let action_server = server_id.clone();
+    let run_tool = use_callback(move |request: McpToolRunRequest| {
+        result.set(Run::Running);
+        last_run.set(Some(request.clone()));
+        generation += 1;
+        let current = generation();
+        let client = action_client.clone();
+        spawn(async move {
+            let response = client
+                .execute_mcp_tool(&request.server, &request.name, request.execution)
+                .await
+                .map_err(|error| error.to_string());
+            if generation() == current {
+                result.set(Run::Done(response));
+            }
+        });
+    });
+    let run_tool_retry = run_tool.clone();
+    let retry_run = move |_: ()| {
+        let request = last_run.peek().clone();
+        if let Some(request) = request {
+            run_tool_retry.call(request);
+        } else {
+            result.set(Run::Idle);
+        }
+    };
     rsx! { aside { class: "parity-drawer", role: "dialog", aria_label: "Tool details", tabindex: "0",
         onkeydown: move |event: Event<KeyboardData>| match event.key() {
             Key::Escape => { event.prevent_default(); close.call(()); }
@@ -336,19 +369,14 @@ fn McpToolDrawer(
                     label { r#for: "mcp-tool-input", "Input (JSON object)" }
                     textarea { id: "mcp-tool-input", value: "{input()}", oninput: move |event| input.set(event.value()) }
                     button { r#type: "button", disabled: matches!(result(), Run::Running), onclick: move |_| {
-                        let data = match parse_object(&input()) { Ok(value) => value, Err(error) => { result.set(Run::Done(Err(error))); return; } };
-                        result.set(Run::Running);
-                        generation += 1;
-                        let current = generation();
-                        let client = action_client.clone();
-                        let server = action_server.clone();
-                        let name = text(&tool, "name").to_owned();
-                        spawn(async move {
-                            let response = client.execute_mcp_tool(&server, &name, McpToolExecution { data: Some(data), ..Default::default() }).await.map_err(|error| error.to_string());
-                            if generation() == current { result.set(Run::Done(response)); }
+                        let data = match parse_object(&input()) { Ok(value) => value, Err(error) => { last_run.set(None); result.set(Run::Done(Err(error))); return; } };
+                        run_tool.call(McpToolRunRequest {
+                            server: action_server.clone(),
+                            name: text(&tool, "name").to_owned(),
+                            execution: McpToolExecution { data: Some(data), ..Default::default() },
                         });
                     }, if matches!(result(), Run::Running) { "Running…" } else { "Run tool" } }
-                    if let Run::Done(Err(error)) = result() { ErrorNotice { message: error, onretry: move |_| result.set(Run::Idle) } }
+                    if let Run::Done(Err(error)) = result() { ErrorNotice { message: error, onretry: retry_run } }
                     if let Run::Done(Ok(value)) = result() {
                         if value.get("status").and_then(Value::as_str) == Some("suspended") { p { role: "alert", "This tool asked for more input. The suspend payload below shows what it needs; call it from an MCP client with an inputRequests handler to finish the request." } }
                         JsonView { value: value.clone() } CopyButton { value: value.to_string(), label: "Copy result", success: "Copied" }
