@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::{Component, Path, PathBuf};
 use std::process::Output;
+use std::sync::Arc;
 use std::time::Duration;
 
 use rustix::fs::{self, CWD, FlockOperation, Mode, OFlags, ResolveFlags};
@@ -12,15 +13,14 @@ use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
 
-use super::{Job, Repeat, Signals, StepInput, StepKind, failure, results};
+use super::remote::{RemoteFailure, RemoteLauncher, RemoteOutcome};
+use super::{Job, Repeat, Signals, StepInput, StepKind, failure, remote, results};
 use crate::sandbox::bwrap;
 
 mod verdict;
 
 const ROOT: &str = "/workspace";
-const PROCESS_DEADLINE: Duration = Duration::from_secs(900);
-const MAX_ENVIRONMENT_VARIABLES: usize = 256;
-const MAX_ENVIRONMENT_BYTES: usize = 64 * 1024;
+pub(super) const PROCESS_DEADLINE: Duration = Duration::from_secs(900);
 const DIRECTORY: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
     .union(OFlags::CLOEXEC);
@@ -28,7 +28,15 @@ type StepResult<T> = Result<T, &'static str>;
 
 const MAX_FLOCK_RETRIES: u32 = 120_000;
 
-pub struct Process;
+pub struct Process {
+    launcher: Option<Arc<dyn RemoteLauncher>>,
+}
+
+impl Process {
+    pub fn new(launcher: Option<Arc<dyn RemoteLauncher>>) -> Self {
+        Self { launcher }
+    }
+}
 
 pub struct Judge {
     base: String,
@@ -68,7 +76,8 @@ impl StepKind for Process {
     const REPEAT: Repeat = Repeat::Never;
 
     async fn run(&self, input: StepInput, signals: Signals) -> Outcome {
-        outcome(process(&input.job, &signals, &BTreeMap::new()).await)
+        self.run_with_environment(input, signals, &BTreeMap::new())
+            .await
     }
 }
 
@@ -79,7 +88,33 @@ impl Process {
         signals: Signals,
         environment: &BTreeMap<String, String>,
     ) -> Outcome {
+        if let Some(launcher) = &self.launcher {
+            match launch(launcher, &input, &signals, environment).await {
+                Ok(output) => return remote_outcome(output),
+                Err(RemoteFailure::LocalSelected) => {}
+                Err(error) => return failure(error.class()),
+            }
+        }
         outcome(process(&input.job, &signals, environment).await)
+    }
+}
+
+async fn launch(
+    launcher: &Arc<dyn RemoteLauncher>,
+    input: &StepInput,
+    signals: &Signals,
+    environment: &BTreeMap<String, String>,
+) -> Result<RemoteOutcome, RemoteFailure> {
+    let mut command = remote::command(input.key.run_id, &input.job.config, environment)
+        .map_err(RemoteFailure::Permanent)?;
+    command.cancel = signals.cancel.clone();
+    command.kill = signals.kill.clone();
+    let mut work = launcher.launch(command);
+    tokio::select! {
+        biased;
+        () = signals.kill.cancelled() => Err(RemoteFailure::Killed),
+        () = signals.cancel.cancelled() => Err(RemoteFailure::Cancelled),
+        result = &mut work => result,
     }
 }
 
@@ -169,7 +204,7 @@ fn command(
     Ok(built)
 }
 
-fn text(value: &Value) -> StepResult<&str> {
+pub(super) fn text(value: &Value) -> StepResult<&str> {
     let result = value
         .as_str()
         .filter(|s| !s.contains('\0'))
@@ -182,87 +217,8 @@ fn process_environment(
     config: &Value,
     environment: &BTreeMap<String, String>,
 ) -> StepResult<BTreeMap<String, String>> {
-    let mut variables = BTreeMap::new();
-    let mut bytes = 0_usize;
-    if let Some(env) = config.get("env") {
-        for (name, value) in env.as_object().ok_or("process_config")? {
-            insert_environment(&mut variables, &mut bytes, name, text(value)?)?;
-        }
-    }
-    for (name, value) in environment {
-        insert_environment(&mut variables, &mut bytes, name, value)?;
-    }
-    Ok(variables)
+    remote::environment(config, environment)
 }
-
-fn insert_environment(
-    variables: &mut BTreeMap<String, String>,
-    bytes: &mut usize,
-    name: &str,
-    value: &str,
-) -> StepResult<()> {
-    const OVERHEAD: usize = b"=\0".len();
-    if !valid_environment_name(name)
-        || name.len() > 255
-        || name.contains('\0')
-        || runner_environment_name(name)
-        || value.contains('\0')
-    {
-        return Err("process_config");
-    }
-    assert!(valid_environment_name(name));
-    assert!(!runner_environment_name(name));
-    assert!(!value.contains('\0'));
-    let length = name
-        .len()
-        .saturating_add(value.len())
-        .saturating_add(OVERHEAD);
-    let previous = variables
-        .get(name)
-        .map(|old| {
-            name.len()
-                .saturating_add(old.len())
-                .saturating_add(OVERHEAD)
-        })
-        .unwrap_or(0);
-    let next = (*bytes).saturating_sub(previous).saturating_add(length);
-    if (!variables.contains_key(name) && variables.len() >= MAX_ENVIRONMENT_VARIABLES)
-        || next > MAX_ENVIRONMENT_BYTES
-    {
-        return Err("process_config");
-    }
-    assert!(next <= MAX_ENVIRONMENT_BYTES);
-    variables.insert(name.to_owned(), value.to_owned());
-    *bytes = next;
-    Ok(())
-}
-
-fn valid_environment_name(name: &str) -> bool {
-    let mut bytes = name.bytes();
-    matches!(bytes.next(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_'))
-        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-}
-
-fn runner_environment_name(name: &str) -> bool {
-    matches!(
-        name,
-        "PATH"
-            | "HOME"
-            | "TMPDIR"
-            | "LD_PRELOAD"
-            | "LD_LIBRARY_PATH"
-            | "BASH_ENV"
-            | "ENV"
-            | "SHELLOPTS"
-            | "BASHOPTS"
-            | "IFS"
-    ) || name.starts_with("LD_")
-        || name.starts_with("CARGO")
-        || name.starts_with("RUSTC")
-        || name.starts_with("RUSTUP_")
-        || name == "RUSTDOC"
-}
-
 fn process_args(child: &mut Command, config: &Value) -> StepResult<()> {
     let program = text(config.get("command").ok_or("process_config")?)?;
     if program.trim().is_empty() || !results::safe(config) {
@@ -452,6 +408,27 @@ async fn capture(child: &mut Child, limit: usize) -> StepResult<Output> {
     })
 }
 
+fn remote_outcome(output: RemoteOutcome) -> Outcome {
+    let succeeded = output.exit_code == Some(0);
+    let status = if succeeded {
+        Status::Success
+    } else {
+        Status::Failure
+    };
+    let mut outcome = Outcome::new(
+        status,
+        json!({
+            "stdout": String::from_utf8_lossy(&output.stdout),
+            "stderr": String::from_utf8_lossy(&output.stderr),
+            "code": output.exit_code,
+        }),
+    );
+    if !succeeded {
+        outcome.class = Some(Process::NAME.to_owned());
+    }
+    outcome
+}
+
 fn outcome(result: StepResult<Output>) -> Outcome {
     let output = match result {
         Ok(output) => output,
@@ -538,13 +515,16 @@ mod tests {
             assert!(process_environment(&config, &BTreeMap::new()).is_err());
         }
         let mut variables = BTreeMap::new();
-        for index in 0..=MAX_ENVIRONMENT_VARIABLES {
+        for index in 0..=remote::MAX_ENVIRONMENT_VARIABLES {
             variables.insert(format!("VAR_{index}"), "value".to_owned());
         }
         let config = json!({"command":"echo", "env":{}});
         assert!(process_environment(&config, &variables).is_err());
         let mut variables = BTreeMap::new();
-        variables.insert("HUGE".to_owned(), "x".repeat(MAX_ENVIRONMENT_BYTES));
+        variables.insert(
+            "HUGE".to_owned(),
+            "x".repeat(remote::MAX_ENVIRONMENT_BYTES),
+        );
         assert!(process_environment(&config, &variables).is_err());
         let mut variables = BTreeMap::new();
         variables.insert("PATH".to_owned(), "/host/bin".to_owned());

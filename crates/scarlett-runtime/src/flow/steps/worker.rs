@@ -1,4 +1,5 @@
 use std::num::NonZeroU8;
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures::{StreamExt, stream};
@@ -9,6 +10,7 @@ use tokio::time::{Instant, MissedTickBehavior, interval_at};
 
 use super::model::Model;
 use super::publish::Publish;
+use super::remote::RemoteLauncher;
 use super::sandbox::{Judge, Process};
 use super::{Job, Noop, Repeat, Signals, StepInput, StepKind, failure, queue, repeat, results};
 use crate::api_runs::run_settings::{RunSettingsError, resolve};
@@ -33,6 +35,7 @@ pub struct Worker {
     pub model: Option<Model>,
     pub judge: Option<Judge>,
     pub publish: Option<Publish>,
+    pub remote: Option<Arc<dyn RemoteLauncher>>,
 }
 
 impl Worker {
@@ -235,7 +238,7 @@ impl Worker {
             Process::NAME => match resolve(&self.pool, claim.key.run_id).await {
                 Ok(settings) => match settings.environment_variables() {
                     Ok(environment) => {
-                        Process
+                        Process::new(self.remote.clone())
                             .run_with_environment(input, signals, &environment)
                             .await
                     }

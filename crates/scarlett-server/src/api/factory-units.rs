@@ -772,6 +772,8 @@ pub(crate) mod fabro_sandboxes_production;
 pub(crate) mod fabro_sandboxes_cleanup;
 #[path = "fabro/sandboxes-driver.rs"]
 pub(crate) mod fabro_sandboxes_driver;
+#[path = "fabro/sandboxes-launch.rs"]
+pub(crate) mod fabro_sandboxes_launch;
 #[path = "fabro/sandboxes-provision.rs"]
 pub(crate) mod fabro_sandboxes_provision;
 #[path = "fabro/sandboxes-remote.rs"]
