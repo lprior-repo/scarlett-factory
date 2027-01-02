@@ -479,6 +479,8 @@ pub(super) async fn dispatch(
     let job = queue::Generation {
         storage,
         browser: browser::runtime(&parts.extensions, agent_id).cloned(),
+        browser_scope: super::parity::mastra::stored_scope::StoredScope::of(&parts.extensions)
+            .cloned(),
         auth,
         judge,
         #[cfg(test)]
@@ -510,6 +512,7 @@ async fn execute(
     let queue::Generation {
         storage,
         browser,
+        browser_scope,
         auth,
         judge,
         #[cfg(test)]
@@ -697,13 +700,24 @@ async fn execute(
         }
     };
     let instructions: Vec<&str> = system.iter().map(|entry| entry.text.as_ref()).collect();
-    let browser = browser
-        .filter(|_| {
-            tools
-                .iter()
-                .any(|tool| tool["name"].as_str().and_then(browser::tool_name).is_some())
-        })
-        .map(|runtime| runtime.tools(&auth, thread_target.and_then(Value::as_str)));
+    let browser_runtime = browser.filter(|_| {
+        tools
+            .iter()
+            .any(|tool| tool["name"].as_str().and_then(browser::tool_name).is_some())
+    });
+    let browser = match (browser_runtime, browser_scope.as_ref()) {
+        (Some(runtime), Some(scope)) => {
+            Some(runtime.tools(scope, thread_target.and_then(Value::as_str)))
+        }
+        (Some(_), None) => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":super::parity::mastra::stored_scope::PROJECT_REQUIRED}),
+                &headers,
+            );
+        }
+        (None, _) => None,
+    };
     let browser_only = browser.is_some()
         && tools
             .iter()
