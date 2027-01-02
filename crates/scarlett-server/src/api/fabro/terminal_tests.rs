@@ -22,10 +22,15 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 use tower::ServiceExt;
 use uuid::Uuid;
 
-use super::session::{Control, parse_control};
+use super::session::{Control, End, last_event, parse_control, reauthorize};
 use super::{
-    Access, MAX_TERMINALS, RunSandbox, TerminalAccess, TerminalProject, Terminals, origin_allowed,
-    router,
+    Access, DatabaseAccess, MAX_TERMINALS, RunSandbox, TerminalAccess, TerminalProject, Terminals,
+    origin_allowed, preflight, router,
+};
+use jiff::ToSpan as _;
+
+use crate::units::parity::{
+    ApiPrincipal, CredentialKind, CredentialStore, NewCredential, PrincipalKind,
 };
 use crate::units::factory_scarlett_api_agent_controller::test_support::storage_at;
 use crate::units::{DispatchRuntime, Original, factory_scarlett_api_gate, parity};
@@ -46,6 +51,7 @@ const BROKEN_RUN: Uuid = Uuid::from_u128(14);
 struct Runs {
     directories: HashMap<(Uuid, Uuid), String>,
     calls: Mutex<Vec<&'static str>>,
+    revoked: Mutex<Vec<(Uuid, Uuid)>>,
 }
 
 impl Runs {
@@ -86,19 +92,35 @@ impl TerminalAccess for Runs {
         self.record("project");
         let named = parts
             .headers
-            .get(header::SEC_WEBSOCKET_PROTOCOL)
+            .get("x-scarlett-project")
             .and_then(|value| value.to_str().ok())
-            .and_then(|value| {
-                value
-                    .split(", ")
-                    .find_map(|item| item.strip_prefix("scarlett.project."))
+            .map(str::to_owned)
+            .or_else(|| {
+                parts
+                    .headers
+                    .get(header::SEC_WEBSOCKET_PROTOCOL)
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| {
+                        value
+                            .split(", ")
+                            .find_map(|item| item.strip_prefix("scarlett.project."))
+                            .map(str::to_owned)
+                    })
             });
+        let named = named.as_deref();
         let project = match named.map(Uuid::parse_str) {
             None => Err(StatusCode::BAD_REQUEST.into_response()),
             Some(Ok(project_id)) if [PROJECT, OTHER_PROJECT].contains(&project_id) => {
                 Ok(TerminalProject {
                     org_id: "org".to_owned(),
                     project_id,
+                    principal: ApiPrincipal::new(
+                        "org",
+                        "user",
+                        vec![project_id],
+                        None,
+                        PrincipalKind::Local,
+                    ),
                 })
             }
             Some(_) => Err(StatusCode::NOT_FOUND.into_response()),
@@ -122,8 +144,15 @@ impl TerminalAccess for Runs {
         run: Uuid,
     ) -> BoxFuture<'a, Result<(), Response>> {
         self.record("reauthorize");
+        let revoked = self
+            .revoked
+            .lock()
+            .is_ok_and(|revoked| revoked.contains(&(project.project_id, run)));
         let allowed = self.sandbox(project.project_id, run);
         async move {
+            if revoked {
+                return Err(StatusCode::UNAUTHORIZED.into_response());
+            }
             match allowed {
                 RunSandbox::UnknownRun => Err(StatusCode::UNAUTHORIZED.into_response()),
                 _ => Ok(()),
@@ -159,6 +188,7 @@ impl Server {
                 ((PROJECT, BROKEN_RUN), "/nonexistent/terminal".to_owned()),
             ]),
             calls: Mutex::default(),
+            revoked: Mutex::default(),
         });
         let (stop, _) = watch::channel(false);
         let terminals = Terminals::new(stop.subscribe(), Some("/usr/bin:/bin".to_owned()));
@@ -567,6 +597,312 @@ async fn stopping_the_server_ends_every_terminal() -> TestResult {
         server.terminals.reserve().map(drop).map_err(|r| r.status()),
         Err(StatusCode::SERVICE_UNAVAILABLE)
     );
+    Ok(())
+}
+
+fn preflight_parts(
+    run: &str,
+    origin: Option<&str>,
+    project: Option<Uuid>,
+    runs: &Arc<Runs>,
+) -> Result<Parts, Box<dyn Error>> {
+    let mut request = axum::http::Request::builder()
+        .method("GET")
+        .uri(format!("/api/v1/runs/{run}/terminal?preflight"))
+        .header(header::HOST, "localhost");
+    if let Some(origin) = origin {
+        request = request.header(header::ORIGIN, origin);
+    }
+    if let Some(project) = project {
+        request = request.header("x-scarlett-project", project.to_string());
+    }
+    let (mut parts, _) = request.body(())?.into_parts();
+    parts.extensions.insert(Access(runs.clone()));
+    let (stop, _) = watch::channel(false);
+    parts
+        .extensions
+        .insert(Terminals::new(stop.subscribe(), None));
+    Ok(parts)
+}
+
+#[test]
+fn ended_terminals_report_authorization_expiry_separately_from_a_normal_exit() {
+    for (end, expected) in [
+        (End::Closed, r#"{"type":"closed"}"#),
+        (End::Exited, r#"{"type":"closed"}"#),
+        (End::Unauthorized, r#"{"type":"unauthorized"}"#),
+        (End::Failed("failed".to_owned()), r#"{"type":"error","message":"failed"}"#),
+    ] {
+        let Some(Message::Text(text)) = last_event(&end) else {
+            panic!("expected a final terminal frame");
+        };
+        assert_eq!(text.as_str(), expected);
+    }
+    assert!(last_event(&End::Gone).is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn revoked_authorization_ends_the_terminal_as_unauthorized() -> TestResult {
+    let runs = Arc::new(Runs {
+        directories: HashMap::from([((PROJECT, RUN), "/unused".to_owned())]),
+        calls: Mutex::default(),
+        revoked: Mutex::new(vec![(PROJECT, RUN)]),
+    });
+    let project = TerminalProject {
+        org_id: "org".to_owned(),
+        project_id: PROJECT,
+        principal: ApiPrincipal::new(
+            "org",
+            "user",
+            vec![PROJECT],
+            None,
+            PrincipalKind::Local,
+        ),
+    };
+    assert!(matches!(
+        reauthorize(runs, project, RUN).await,
+        End::Unauthorized
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
+async fn production_reauthorization_detects_revocation_and_lost_membership() -> TestResult {
+    let Some(lab) = crate::fresh_schema::tests::Lab::open("terminal_reauthorization").await?
+    else {
+        return Ok(());
+    };
+    let result = async {
+        let project = Uuid::new_v4();
+        let other_project = Uuid::new_v4();
+        let run = Uuid::new_v4();
+        for id in [project, other_project] {
+            sqlx::query(
+                "INSERT INTO factory_projects \
+                 (id, org_id, created_by, name, created_at, updated_at) \
+                 VALUES ($1, 'org', 'user', 'terminal', now(), now())",
+            )
+            .bind(id)
+            .execute(&lab.pool)
+            .await?;
+        }
+        sqlx::query("INSERT INTO flow.graph (digest, source, body) VALUES ($1, $2, $3)")
+            .bind(vec![7_u8; 32])
+            .bind("finish: done\nnodes:\n  done:\n    step: noop\n")
+            .bind(vec![1_u8])
+            .execute(&lab.pool)
+            .await?;
+        sqlx::query(
+            "INSERT INTO flow.run \
+             (run_id, shard, project_id, start_key, graph_digest, engine_version) \
+             VALUES ($1, 0, $2, 'terminal-reauthorization', $3, 1)",
+        )
+        .bind(run)
+        .bind(project.to_string())
+        .bind(vec![7_u8; 32])
+        .execute(&lab.pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO public.scarlett_api_runs \
+             (org, project_id, run_id, request_digest, title) \
+             VALUES ('org', $1, $2, $3, 'terminal reauthorization')",
+        )
+        .bind(project.to_string())
+        .bind(run)
+        .bind(vec![8_u8; 32])
+        .execute(&lab.pool)
+        .await?;
+        let credential = Uuid::new_v4();
+        let token = format!("terminal-reauthorization-{credential}");
+        CredentialStore::new(lab.pool.clone())
+            .insert(NewCredential {
+                id: credential,
+                token: &token,
+                kind: CredentialKind::Session,
+                org_id: "org",
+                user_id: "user",
+                project_ids: &[project],
+                default_project_id: None,
+                run_id: None,
+                sandbox_inventory: false,
+                run_tools: false,
+                expires_at: jiff::Timestamp::now().checked_add(1.hours())?,
+                created_at: jiff::Timestamp::now(),
+            })
+            .await?;
+        let access = DatabaseAccess::new(lab.pool.clone());
+        let principal = CredentialStore::new(lab.pool.clone())
+            .authenticate_session(&token, jiff::Timestamp::now())
+            .await?;
+        let terminal = TerminalProject {
+            org_id: "org".to_owned(),
+            project_id: project,
+            principal,
+        };
+        access.still_authorized(&terminal, run).await?;
+        sqlx::query("UPDATE scarlett_api_credentials SET project_ids = $2 WHERE id = $1")
+            .bind(credential)
+            .bind(vec![other_project])
+            .execute(&lab.pool)
+            .await?;
+        assert_eq!(
+            access
+                .still_authorized(&terminal, run)
+                .await
+                .unwrap_err()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        sqlx::query("UPDATE scarlett_api_credentials SET project_ids = $2 WHERE id = $1")
+            .bind(credential)
+            .bind(vec![project])
+            .execute(&lab.pool)
+            .await?;
+        access.still_authorized(&terminal, run).await?;
+        sqlx::query("DELETE FROM factory_projects WHERE id = $1")
+            .bind(project)
+            .execute(&lab.pool)
+            .await?;
+        assert_eq!(
+            access
+                .still_authorized(&terminal, run)
+                .await
+                .unwrap_err()
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+        sqlx::query(
+            "INSERT INTO factory_projects \
+             (id, org_id, created_by, name, created_at, updated_at) \
+             VALUES ($1, 'org', 'user', 'terminal', now(), now())",
+        )
+        .bind(project)
+        .execute(&lab.pool)
+        .await?;
+        access.still_authorized(&terminal, run).await?;
+        sqlx::query("UPDATE scarlett_api_credentials SET revoked_at = now() WHERE id = $1")
+            .bind(credential)
+            .execute(&lab.pool)
+            .await?;
+        assert_eq!(
+            access
+                .still_authorized(&terminal, run)
+                .await
+                .unwrap_err()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM public.scarlett_api_runs WHERE run_id = $1)",
+        )
+        .bind(run)
+        .fetch_one(&lab.pool)
+        .await?;
+        assert!(exists);
+        Ok::<_, Box<dyn Error>>(())
+    }
+    .await;
+    let cleanup = lab.finish().await;
+    result.and(cleanup)
+}
+
+#[tokio::test]
+async fn preflight_authorizes_without_upgrading_or_opening_a_shell() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().to_string_lossy().into_owned();
+    let runs = Arc::new(Runs {
+        directories: HashMap::from([((PROJECT, RUN), path)]),
+        calls: Mutex::default(),
+        revoked: Mutex::default(),
+    });
+    for (run, origin, project, status, calls) in [
+        (
+            RUN.to_string(),
+            Some("http://localhost"),
+            Some(PROJECT),
+            StatusCode::NO_CONTENT,
+            &["project", "run"][..],
+        ),
+        (
+            GONE_RUN.to_string(),
+            Some("http://localhost"),
+            Some(PROJECT),
+            StatusCode::CONFLICT,
+            &["project", "run"],
+        ),
+        (
+            REMOTE_RUN.to_string(),
+            Some("http://localhost"),
+            Some(PROJECT),
+            StatusCode::NOT_IMPLEMENTED,
+            &["project", "run"],
+        ),
+        (
+            BROKEN_RUN.to_string(),
+            Some("http://localhost"),
+            Some(PROJECT),
+            StatusCode::CONFLICT,
+            &["project", "run"],
+        ),
+        (
+            OTHER_RUN.to_string(),
+            Some("http://localhost"),
+            Some(PROJECT),
+            StatusCode::NOT_FOUND,
+            &["project", "run"],
+        ),
+        (
+            "not-a-run".to_owned(),
+            Some("http://localhost"),
+            Some(PROJECT),
+            StatusCode::BAD_REQUEST,
+            &["project"],
+        ),
+        (
+            RUN.to_string(),
+            Some("http://localhost"),
+            None,
+            StatusCode::BAD_REQUEST,
+            &["project"],
+        ),
+        (
+            RUN.to_string(),
+            Some("http://evil.example"),
+            Some(PROJECT),
+            StatusCode::FORBIDDEN,
+            &[],
+        ),
+    ] {
+        let mut parts = preflight_parts(&run, origin, project, &runs)?;
+        let response = match super::admit(&run, &mut parts).await {
+            Ok(response) | Err(response) => response,
+        };
+        assert_eq!(response.status(), status, "{run} {origin:?} {project:?}");
+        assert_eq!(runs.take_calls(), calls, "{run}");
+    }
+    Ok(())
+}
+
+#[test]
+fn preflight_is_an_exact_query_key() -> Result<(), Box<dyn Error>> {
+    for (query, expected) in [
+        (None, false),
+        (Some(""), false),
+        (Some("preflight"), true),
+        (Some("preflight=1"), true),
+        (Some("mode=full&preflight"), true),
+        (Some("preflighted"), false),
+        (Some("mode=preflight"), false),
+    ] {
+        let mut request = axum::http::Request::builder().method("GET");
+        request = match query {
+            Some(query) => request.uri(format!("/api/v1/runs/{RUN}/terminal?{query}")),
+            None => request.uri(format!("/api/v1/runs/{RUN}/terminal")),
+        };
+        let request = request.body(axum::body::Body::empty())?;
+        assert_eq!(preflight(&request), expected, "{query:?}");
+    }
     Ok(())
 }
 

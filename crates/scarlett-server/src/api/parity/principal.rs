@@ -372,6 +372,31 @@ impl CredentialStore {
         self.principal(record, now, true)
     }
 
+    pub async fn reauthorize(
+        &self,
+        credential_id: Uuid,
+        now: Timestamp,
+    ) -> Result<ApiPrincipal, ApiError> {
+        let record = sqlx::query_as::<_, PgCredentialRecord>(
+            "SELECT id, kind, org_id, user_id, project_ids, default_project_id, run_id, sandbox_inventory, run_tools, expires_at, revoked_at, created_at \
+             FROM scarlett_api_credentials WHERE id = $1",
+        )
+        .bind(credential_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|_| {
+            ApiError::new(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "Credential lookup failed",
+            )
+        })?
+        .map(CredentialRecord::from)
+        .ok_or_else(|| ApiError::unauthorized_with_code("access_token_invalid"))?;
+        let kind = CredentialKind::from_str(&record.kind)
+            .ok_or_else(|| ApiError::unauthorized_with_code("access_token_invalid"))?;
+        self.principal_for(record, kind, now)
+    }
+
     pub async fn list_sessions(
         &self,
         org_id: &str,
@@ -428,18 +453,27 @@ impl CredentialStore {
         now: Timestamp,
         session_only: bool,
     ) -> Result<ApiPrincipal, ApiError> {
-        if record.revoked_at.is_some() {
-            return Err(ApiError::unauthorized_with_code("access_token_invalid"));
-        }
-        if record.expires_at <= now {
-            return Err(ApiError::unauthorized_with_code("access_token_expired"));
-        }
         let kind = CredentialKind::from_str(&record.kind)
             .ok_or_else(|| ApiError::unauthorized_with_code("access_token_invalid"))?;
         if (session_only && kind != CredentialKind::Session)
             || (!session_only && kind == CredentialKind::Session)
         {
             return Err(ApiError::unauthorized_with_code("access_token_invalid"));
+        }
+        self.principal_for(record, kind, now)
+    }
+
+    fn principal_for(
+        &self,
+        record: CredentialRecord,
+        kind: CredentialKind,
+        now: Timestamp,
+    ) -> Result<ApiPrincipal, ApiError> {
+        if record.revoked_at.is_some() {
+            return Err(ApiError::unauthorized_with_code("access_token_invalid"));
+        }
+        if record.expires_at <= now {
+            return Err(ApiError::unauthorized_with_code("access_token_expired"));
         }
         let principal_kind = match kind {
             CredentialKind::Session => PrincipalKind::Session {
