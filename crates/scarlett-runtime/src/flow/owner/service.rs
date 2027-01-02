@@ -117,19 +117,26 @@ impl<P: Policy> Owner<P> {
                 retention::purge_version(&self.pool, batch_limit, ENGINE_VERSION).await?;
                 purge = now + Duration::from_secs(3600);
             }
-            if self.tick().await? > 0 {
+            if self.tick_scheduled().await? > 0 {
                 continue;
             }
             let deadline = self
                 .shards
                 .values()
-                .map(|part| part.renewed + RENEW)
-                .fold(discover.min(sweep), Instant::min);
+                .fold(discover.min(sweep), |deadline, part| {
+                    let deadline = deadline.min(part.renewed + RENEW).min(part.timer_poll);
+                    part.timers
+                        .next_payload()
+                        .map_or(deadline, |timer| deadline.min(*timer))
+                });
             tokio::select! {
                 _ = shutdown.cancelled() => break,
                 notified = inbox::wait(&mut listener, deadline.saturating_duration_since(Instant::now())) => {
                     if notified? {
                         discover = Instant::now();
+                        for part in self.shards.values_mut() {
+                            part.timer_refresh = true;
+                        }
                     }
                 }
             }
@@ -161,7 +168,7 @@ impl<P: Policy> Owner<P> {
         self.release_entries(&entries).await
     }
 
-    async fn release_entries(&self, entries: &[(i16, i64)]) -> Result<(), sqlx::Error> {
+    pub(super) async fn release_entries(&self, entries: &[(i16, i64)]) -> Result<(), sqlx::Error> {
         if entries.is_empty() {
             return Ok(());
         }

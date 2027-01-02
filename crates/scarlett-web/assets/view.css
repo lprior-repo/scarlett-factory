@@ -1,0 +1,43 @@
+.view-code { display: grid; gap: 6px; }
+.view-code-tools { display: flex; gap: 12px; align-items: center; }
+.view-code-pre { margin: 0; max-width: 100%; overflow-x: auto; }
+.view-code-line { display: inline; }
+.view-code-pre.is-numbered .view-code-line { display: inline-block; min-width: 100%; }
+.view-code-no { display: inline-block; min-width: 4ch; margin-right: 12px; text-align: right; color: var(--muted, #667085); cursor: pointer; user-select: none; }
+.view-code-no::before { content: attr(data-line); }
+.view-code-line.is-selected { background: light-dark(#fff3bf, #4a3f10); }
+.view-log { display: grid; gap: 6px; }
+.view-log-notices { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.view-log-scroll { height: 25rem; max-width: 100%; overflow: auto; border-radius: 10px; background: #0f172a; color: #e2e8f0; font: 0.85rem/18px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.view-log-inner { box-sizing: border-box; min-width: max-content; }
+.view-log-row { height: 18px; white-space: pre; padding: 0 12px; }
+.view-log-no { display: inline-block; min-width: 6ch; margin-right: 12px; text-align: right; color: #94a3b8; user-select: none; }
+.view-log-cut { color: #94a3b8; }
+.ansi-bold { font-weight: 700; }
+.ansi-dim { opacity: 0.7; }
+.ansi-italic { font-style: italic; }
+.ansi-underline { text-decoration: underline; }
+.ansi-fg-0 { color: #94a3b8; } .ansi-fg-1 { color: #f87171; } .ansi-fg-2 { color: #4ade80; } .ansi-fg-3 { color: #facc15; }
+.ansi-fg-4 { color: #60a5fa; } .ansi-fg-5 { color: #e879f9; } .ansi-fg-6 { color: #22d3ee; } .ansi-fg-7 { color: #e2e8f0; }
+.ansi-fg-bright-0 { color: #cbd5e1; } .ansi-fg-bright-1 { color: #fca5a5; } .ansi-fg-bright-2 { color: #86efac; } .ansi-fg-bright-3 { color: #fde047; }
+.ansi-fg-bright-4 { color: #93c5fd; } .ansi-fg-bright-5 { color: #f0abfc; } .ansi-fg-bright-6 { color: #67e8f9; } .ansi-fg-bright-7 { color: #fff; }
+.ansi-bg-0 { background: #334155; } .ansi-bg-1 { background: #7f1d1d; } .ansi-bg-2 { background: #14532d; } .ansi-bg-3 { background: #713f12; }
+.ansi-bg-4 { background: #1e3a8a; } .ansi-bg-5 { background: #701a75; } .ansi-bg-6 { background: #164e63; } .ansi-bg-7 { background: #cbd5e1; color: #0f172a; }
+.ansi-bg-bright-0 { background: #64748b; } .ansi-bg-bright-1 { background: #b91c1c; } .ansi-bg-bright-2 { background: #15803d; } .ansi-bg-bright-3 { background: #a16207; }
+.ansi-bg-bright-4 { background: #1d4ed8; } .ansi-bg-bright-5 { background: #a21caf; } .ansi-bg-bright-6 { background: #0e7490; } .ansi-bg-bright-7 { background: #f1f5f9; color: #0f172a; }
+.view-chart { margin: 0; display: grid; gap: 8px; }
+.view-chart-svg { width: 100%; max-width: 720px; height: auto; }
+.view-chart-grid { stroke: light-dark(#d9dee8, #3a4256); stroke-width: 1; }
+.view-chart-zero { stroke: light-dark(#8a93a8, #8a93a8); stroke-width: 1.5; }
+.view-chart-axis { fill: var(--muted); font-size: 11px; }
+.view-chart-line { stroke-width: 2.5; }
+.view-chart-s0 { --series: #3b63c9; } .view-chart-s1 { --series: #d9731a; } .view-chart-s2 { --series: #2a9d6f; } .view-chart-s3 { --series: #b84a9a; }
+.view-chart-s4 { --series: #8a6d1d; } .view-chart-s5 { --series: #2a8fb5; } .view-chart-s6 { --series: #c24545; } .view-chart-s7 { --series: #6b7280; }
+.view-chart-line { stroke: var(--series); }
+.view-chart-s1.view-chart-line { stroke-dasharray: 6 3; } .view-chart-s2.view-chart-line { stroke-dasharray: 2 3; } .view-chart-s3.view-chart-line { stroke-dasharray: 8 3 2 3; }
+.view-chart-dot, .view-chart-bar, .view-chart-swatch { fill: var(--series); }
+.view-chart-swatch { display: inline-block; width: 12px; height: 12px; margin-right: 6px; background: var(--series); }
+.view-chart-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; padding: 0; list-style: none; }
+.view-chart-table-wrap { overflow-x: auto; }
+.view-chart-table { border-collapse: collapse; }
+.view-chart-table th, .view-chart-table td { padding: 4px 10px; text-align: left; border-bottom: 1px solid light-dark(#d9dee8, #3a4256); font-variant-numeric: tabular-nums; }
