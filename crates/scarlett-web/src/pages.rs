@@ -7,10 +7,68 @@ use crate::{
     features::{self, Availability, Feature},
     fleet, intake, knowledge, overview,
     routes::{Route, config_route, return_to_route, skills_route},
-    parity, rule_decisions, schedules, sessions, settings,
+    parity, rule_decisions, s3, schedules, sessions, settings,
     shell::{ErrorNotice, FactoryShell, Redirect},
     stored_agents, ui,
 };
+
+#[component]
+pub(crate) fn FactoryHomePage(project_id: String) -> Element {
+    let child =
+        rsx! { s3::UnavailableScreen { screen: s3::Screen::Home, scope: project_id.clone() } };
+    rsx! { FactoryShell { project_id, active: "home".to_string(), board_context: false, child } }
+}
+
+#[component]
+pub(crate) fn Start(project_id: String, workflow_id: Option<String>) -> Element {
+    let scope = match workflow_id.clone() {
+        Some(workflow_id) => format!("{project_id} / {workflow_id}"),
+        None => project_id.clone(),
+    };
+    let child = rsx! { s3::UnavailableScreen { screen: s3::Screen::Start, scope } };
+    rsx! { FactoryShell { project_id, active: "start".to_string(), board_context: false, child } }
+}
+
+#[component]
+pub(crate) fn StartPrototype(project_id: String) -> Element {
+    let child = rsx! { s3::UnavailableScreen { screen: s3::Screen::StartPrototype, scope: project_id.clone() } };
+    rsx! { FactoryShell { project_id, active: "start".to_string(), board_context: false, child } }
+}
+
+#[component]
+pub(crate) fn ChatsNew(project_id: String) -> Element {
+    let child =
+        rsx! { s3::UnavailableScreen { screen: s3::Screen::ChatsNew, scope: project_id.clone() } };
+    rsx! { FactoryShell { project_id, active: "chats".to_string(), board_context: false, child } }
+}
+
+#[component]
+pub(crate) fn ChatsDetail(project_id: String, chat_id: String) -> Element {
+    let child = rsx! { s3::UnavailableScreen { screen: s3::Screen::Chat, scope: format!("{project_id} / {chat_id}") } };
+    rsx! { FactoryShell { project_id, active: "chats".to_string(), board_context: false, child } }
+}
+
+#[component]
+pub(crate) fn AskFabro(project_id: String, run_id: Option<String>) -> Element {
+    let scope = match run_id {
+        Some(run_id) => format!("{project_id} / {run_id}"),
+        None => project_id.clone(),
+    };
+    let child = rsx! { s3::UnavailableScreen { screen: s3::Screen::Ask, scope } };
+    rsx! { FactoryShell { project_id, active: "ask".to_string(), board_context: false, child } }
+}
+
+#[component]
+pub(crate) fn RunDetail(project_id: String, run_id: String) -> Element {
+    let child = rsx! { s3::UnavailableScreen { screen: s3::Screen::Run, scope: format!("{project_id} / {run_id}") } };
+    rsx! { FactoryShell { project_id, active: "home".to_string(), board_context: false, child } }
+}
+
+#[component]
+pub(crate) fn RunAskFabro(project_id: String, run_id: String) -> Element {
+    let child = rsx! { s3::UnavailableScreen { screen: s3::Screen::RunAsk, scope: format!("{project_id} / {run_id}") } };
+    rsx! { FactoryShell { project_id, active: "ask".to_string(), board_context: false, child } }
+}
 
 #[component]
 pub(crate) fn StoredAgents() -> Element {
@@ -188,16 +246,7 @@ fn FactoryWizard(cancel_project_id: Option<String>) -> Element {
 
 #[component]
 pub(crate) fn FactoryHome(project_id: String) -> Element {
-    let child = rsx! {
-        main { class: "center",
-            ui::EmptyState {
-                title: "No boards installed.".to_string(),
-                description: None,
-                child: Some(rsx! { Link { to: Route::CreateBoard { project_id: project_id.clone() }, "Create a board" } }),
-            }
-        }
-    };
-    rsx! { FactoryShell { project_id, active: String::new(), child } }
+    FactoryHomePage(project_id)
 }
 
 #[component]

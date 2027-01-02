@@ -1,7 +1,8 @@
 use super::*;
-use base64::Engine as _;
 
-async fn execute(browser: &Browser<'_>, command: &str, params: Value) -> anyhow::Result<Value> {
+const MAX_AX_NODES: usize = 20_000;
+
+async fn execute(browser: &Support, command: &str, params: Value) -> anyhow::Result<Value> {
     browser
         .command(
             Method::POST,
@@ -11,7 +12,7 @@ async fn execute(browser: &Browser<'_>, command: &str, params: Value) -> anyhow:
         .await
 }
 
-async fn reveal(browser: &Browser<'_>, selector: &str) -> anyhow::Result<()> {
+async fn reveal(browser: &Support, selector: &str) -> anyhow::Result<()> {
     let document = execute(browser, "DOM.getDocument", json!({"depth": 0})).await?;
     let root = document["root"]["nodeId"]
         .as_i64()
@@ -35,13 +36,13 @@ async fn reveal(browser: &Browser<'_>, selector: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn accessible_heading(browser: &Browser<'_>, heading: &str) -> anyhow::Result<()> {
+async fn accessible_heading(browser: &Support, heading: &str) -> anyhow::Result<()> {
     let tree = execute(browser, "Accessibility.getFullAXTree", json!({})).await?;
     let nodes = tree["nodes"]
         .as_array()
         .ok_or_else(|| anyhow::anyhow!("DevTools accessibility tree missing"))?;
     anyhow::ensure!(
-        !nodes.is_empty() && nodes.len() <= 20_000,
+        !nodes.is_empty() && nodes.len() <= MAX_AX_NODES,
         "invalid accessibility tree size"
     );
     anyhow::ensure!(
@@ -56,7 +57,7 @@ async fn accessible_heading(browser: &Browser<'_>, heading: &str) -> anyhow::Res
 }
 
 pub(super) async fn capture(
-    browser: &Browser<'_>,
+    browser: &Support,
     label: &str,
     selector: &str,
     heading: &str,
