@@ -5,7 +5,12 @@ use crate::e2e_support::{Call, Caller, Stack};
 
 use super::expect;
 
-async fn insert_legacy_task(stack: &Stack, id: &str, status: &str, suspended: bool) -> anyhow::Result<()> {
+async fn insert_legacy_task(
+    stack: &Stack,
+    id: &str,
+    status: &str,
+    suspended: bool,
+) -> anyhow::Result<()> {
     sqlx::query(
         "INSERT INTO public.scarlett_background_tasks
          (id, tool_call_id, tool_name, agent_id, run_id, thread_id, resource_id, status,
@@ -27,10 +32,23 @@ async fn insert_legacy_task(stack: &Stack, id: &str, status: &str, suspended: bo
 }
 
 fn scoped_id(project: Uuid, id: &str) -> String {
-    format!("ma18:{}:{}:{id}", "local".as_bytes().iter().map(|byte| format!("{byte:02x}")).collect::<String>(), project.simple())
+    format!(
+        "ma18:{}:{}:{id}",
+        "local"
+            .as_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>(),
+        project.simple()
+    )
 }
 
-async fn insert_scoped_task(stack: &Stack, project: Uuid, id: &str, status: &str) -> anyhow::Result<()> {
+async fn insert_scoped_task(
+    stack: &Stack,
+    project: Uuid,
+    id: &str,
+    status: &str,
+) -> anyhow::Result<()> {
     sqlx::query(
         "INSERT INTO public.scarlett_background_tasks
          (id, org_id, project_id, tool_call_id, tool_name, agent_id, run_id, thread_id,
@@ -77,13 +95,14 @@ async fn background_task_legacy_reads_are_opt_in() -> anyhow::Result<()> {
     let listed = stack.get(&caller, "/api/background-tasks").await?;
     expect(&listed, 200, "list without opt in")?;
     anyhow::ensure!(
-        listed.json["tasks"].as_array().is_some_and(Vec::is_empty)
-            && listed.json["total"] == 0,
+        listed.json["tasks"].as_array().is_some_and(Vec::is_empty) && listed.json["total"] == 0,
         "unconfigured reads must not expose stored tasks: {}",
         listed.text
     );
     expect(
-        &stack.get(&caller, "/api/background-tasks/surface-hidden").await?,
+        &stack
+            .get(&caller, "/api/background-tasks/surface-hidden")
+            .await?,
         404,
         "get without opt in",
     )?;
@@ -106,12 +125,16 @@ async fn background_task_legacy_list_get_filters_and_stream() -> anyhow::Result<
     expect(&listed, 200, "list tasks")?;
     anyhow::ensure!(
         listed.json["total"] == 2
-            && listed.json["tasks"].as_array().is_some_and(|tasks| tasks.len() == 2),
+            && listed.json["tasks"]
+                .as_array()
+                .is_some_and(|tasks| tasks.len() == 2),
         "stored tasks missing from list: {}",
         listed.text
     );
 
-    let filtered = stack.get(&caller, "/api/background-tasks?status=suspended").await?;
+    let filtered = stack
+        .get(&caller, "/api/background-tasks?status=suspended")
+        .await?;
     expect(&filtered, 200, "filter by status")?;
     anyhow::ensure!(
         filtered.json["total"] == 1 && filtered.json["tasks"][0]["id"] == "surface-suspended",
@@ -120,19 +143,44 @@ async fn background_task_legacy_list_get_filters_and_stream() -> anyhow::Result<
     );
 
     let agent = stack
-        .get(&caller, "/api/background-tasks?agentId=surface-agent&page=1&perPage=1")
+        .get(
+            &caller,
+            "/api/background-tasks?agentId=surface-agent&page=1&perPage=1",
+        )
         .await?;
     expect(&agent, 200, "filter by agent with pagination")?;
     anyhow::ensure!(
-        agent.json["total"] == 2 && agent.json["tasks"].as_array().is_some_and(|tasks| tasks.len() == 1),
+        agent.json["total"] == 2
+            && agent.json["tasks"]
+                .as_array()
+                .is_some_and(|tasks| tasks.len() == 1),
         "pagination did not apply: {}",
         agent.text
     );
-    expect(&stack.get(&caller, "/api/background-tasks?status=not-a-status").await?, 400, "invalid status filter")?;
-    expect(&stack.get(&caller, "/api/background-tasks?page=invalid").await?, 400, "invalid page")?;
+    expect(
+        &stack
+            .get(&caller, "/api/background-tasks?status=not-a-status")
+            .await?,
+        400,
+        "invalid status filter",
+    )?;
+    expect(
+        &stack
+            .get(&caller, "/api/background-tasks?page=invalid")
+            .await?,
+        400,
+        "invalid page",
+    )?;
 
-    let task = stack.get(&caller, "/api/background-tasks/surface-suspended").await?;
+    let task = stack
+        .get(&caller, "/api/background-tasks/surface-suspended")
+        .await?;
     task_fields(&task)?;
+    anyhow::ensure!(
+        task.json["id"] == "surface-suspended" && task.json["args"]["city"] == "Paris",
+        "seeded task id/value missing: {}",
+        task.text
+    );
     anyhow::ensure!(
         task.json["id"] == "surface-suspended"
             && task.json["status"] == "suspended"
@@ -153,14 +201,26 @@ async fn background_task_legacy_list_get_filters_and_stream() -> anyhow::Result<
         "task fields did not round trip: {}",
         task.text
     );
-    expect(&stack.get(&caller, "/api/background-tasks/never-existed").await?, 404, "missing task")?;
+    expect(
+        &stack
+            .get(&caller, "/api/background-tasks/never-existed")
+            .await?,
+        404,
+        "missing task",
+    )?;
 
     let resumed = stack
-        .post(&caller, "/api/background-tasks/surface-suspended/resume", &json!({"resumeData":{"answer":"Paris"}}))
+        .post(
+            &caller,
+            "/api/background-tasks/surface-suspended/resume",
+            &json!({"resumeData":{"answer":"Paris"}}),
+        )
         .await?;
     expect(&resumed, 404, "legacy resume remains disabled")?;
     expect(
-        &stack.get(&caller, "/api/background-tasks/surface-suspended").await?,
+        &stack
+            .get(&caller, "/api/background-tasks/surface-suspended")
+            .await?,
         200,
         "legacy failed resume read",
     )?;
@@ -174,12 +234,19 @@ async fn background_task_legacy_list_get_filters_and_stream() -> anyhow::Result<
         .await?;
     anyhow::ensure!(
         response.status() == 200
-            && response.headers().get("content-type").and_then(|value| value.to_str().ok()) == Some("text/event-stream"),
+            && response
+                .headers()
+                .get("content-type")
+                .and_then(|value| value.to_str().ok())
+                == Some("text/event-stream"),
         "stream did not answer as SSE: {:?}",
         response.headers()
     );
     let stalled = response.bytes().await;
-    anyhow::ensure!(stalled.is_err_and(|error| error.is_timeout()), "legacy stream must stay open: {stalled:?}");
+    anyhow::ensure!(
+        stalled.is_err_and(|error| error.is_timeout()),
+        "legacy stream must stay open: {stalled:?}"
+    );
     Ok(())
 }
 
@@ -206,8 +273,15 @@ async fn background_task_project_list_get_resume_and_isolation() -> anyhow::Resu
         listed.text
     );
 
-    let task = stack.get(&owner, "/api/background-tasks/surface-suspended").await?;
+    let task = stack
+        .get(&owner, "/api/background-tasks/surface-suspended")
+        .await?;
     task_fields(&task)?;
+    anyhow::ensure!(
+        task.json["id"] == "surface-suspended" && task.json["args"]["city"] == "Paris",
+        "seeded task id/value missing: {}",
+        task.text
+    );
     anyhow::ensure!(
         task.json["id"] == "surface-suspended"
             && task.json["status"] == "suspended"
@@ -218,10 +292,28 @@ async fn background_task_project_list_get_resume_and_isolation() -> anyhow::Resu
         "scoped task did not round trip: {}",
         task.text
     );
-    expect(&stack.get(&stranger, "/api/background-tasks/surface-suspended").await?, 404, "other project task")?;
-    expect(&stack.get(&owner, "/api/background-tasks/never-existed").await?, 404, "missing scoped task")?;
+    expect(
+        &stack
+            .get(&stranger, "/api/background-tasks/surface-suspended")
+            .await?,
+        404,
+        "other project task",
+    )?;
+    expect(
+        &stack
+            .get(&owner, "/api/background-tasks/never-existed")
+            .await?,
+        404,
+        "missing scoped task",
+    )?;
 
-    let invalid = stack.post(&owner, "/api/background-tasks/surface-suspended/resume", &json!({})).await?;
+    let invalid = stack
+        .post(
+            &owner,
+            "/api/background-tasks/surface-suspended/resume",
+            &json!({}),
+        )
+        .await?;
     expect(&invalid, 400, "resume without resumeData")?;
     let stale = stack
         .post(
@@ -232,7 +324,11 @@ async fn background_task_project_list_get_resume_and_isolation() -> anyhow::Resu
         .await?;
     expect(&stale, 409, "stale resume token")?;
     let running = stack
-        .post(&owner, "/api/background-tasks/surface-running/resume", &json!({"resumeData":{"answer":"Paris"}}))
+        .post(
+            &owner,
+            "/api/background-tasks/surface-running/resume",
+            &json!({"resumeData":{"answer":"Paris"}}),
+        )
         .await?;
     expect(&running, 409, "resume a running task")?;
 
@@ -260,9 +356,14 @@ async fn background_task_project_list_get_resume_and_isolation() -> anyhow::Resu
     .bind(scoped_id(project, "surface-suspended"))
     .fetch_one(stack.pool())
     .await?;
-    anyhow::ensure!(stored == json!({"answer":"Paris"}), "resume data was not stored: {stored}");
+    anyhow::ensure!(
+        stored == json!({"answer":"Paris"}),
+        "resume data was not stored: {stored}"
+    );
 
-    let read_back = stack.get(&owner, "/api/background-tasks/surface-suspended").await?;
+    let read_back = stack
+        .get(&owner, "/api/background-tasks/surface-suspended")
+        .await?;
     expect(&read_back, 200, "read resumed task")?;
     anyhow::ensure!(
         read_back.json["status"] == "running" && read_back.json.get("suspendedAt").is_none(),
@@ -270,7 +371,11 @@ async fn background_task_project_list_get_resume_and_isolation() -> anyhow::Resu
         read_back.text
     );
     let repeated = stack
-        .post(&owner, "/api/background-tasks/surface-suspended/resume", &json!({"resumeData":{"answer":"Again"}}))
+        .post(
+            &owner,
+            "/api/background-tasks/surface-suspended/resume",
+            &json!({"resumeData":{"answer":"Again"}}),
+        )
         .await?;
     expect(&repeated, 409, "resume an already running task")?;
     Ok(())
@@ -291,12 +396,19 @@ async fn background_task_project_stream_sends_snapshot_and_resume_event() -> any
         .header("accept", "text/event-stream")
         .send()
         .await?;
-    anyhow::ensure!(response.status() == 200, "scoped stream status: {}", response.status());
+    anyhow::ensure!(
+        response.status() == 200,
+        "scoped stream status: {}",
+        response.status()
+    );
     let mut stream = response.bytes_stream();
     let mut received = String::new();
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
     while !received.contains("background-task-suspended") {
-        anyhow::ensure!(tokio::time::Instant::now() < deadline, "snapshot event missing: {received}");
+        anyhow::ensure!(
+            tokio::time::Instant::now() < deadline,
+            "snapshot event missing: {received}"
+        );
         let chunk = tokio::time::timeout_at(deadline, futures_util::StreamExt::next(&mut stream))
             .await?
             .ok_or_else(|| anyhow::anyhow!("stream ended: {received}"))??;
@@ -308,11 +420,18 @@ async fn background_task_project_stream_sends_snapshot_and_resume_event() -> any
     );
 
     let resumed = stack
-        .post(&caller, "/api/background-tasks/surface-suspended/resume", &json!({"resumeData":{"answer":"Paris"}}))
+        .post(
+            &caller,
+            "/api/background-tasks/surface-suspended/resume",
+            &json!({"resumeData":{"answer":"Paris"}}),
+        )
         .await?;
     expect(&resumed, 200, "resume for stream")?;
     while !received.contains("background-task-resumed") {
-        anyhow::ensure!(tokio::time::Instant::now() < deadline, "resume event missing: {received}");
+        anyhow::ensure!(
+            tokio::time::Instant::now() < deadline,
+            "resume event missing: {received}"
+        );
         let chunk = tokio::time::timeout_at(deadline, futures_util::StreamExt::next(&mut stream))
             .await?
             .ok_or_else(|| anyhow::anyhow!("stream ended: {received}"))??;

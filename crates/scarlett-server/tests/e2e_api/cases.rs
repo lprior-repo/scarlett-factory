@@ -1327,12 +1327,12 @@ pub const CASES: &[(&str, &str, Kind)] = &[
     (
         "GET",
         "/api/v1/runs/{id}/sandbox/services",
-        Kind::Upstream501("sandbox.rs:471/606"),
+        Kind::Upstream501("sandbox:404"),
     ),
     (
         "POST",
         "/api/v1/runs/{id}/sandbox/vnc",
-        Kind::Upstream501("sandbox.rs:471/606"),
+        Kind::Upstream501("sandbox:404"),
     ),
     ("GET", "/api/v1/runs/{id}/sessions", Kind::Read),
     ("POST", "/api/v1/runs/{id}/sessions", Kind::Write),

@@ -322,7 +322,7 @@ impl Stack {
             .await
     }
 
-    pub async fn send(
+    fn build_request(
         &self,
         caller: &Caller,
         method: &str,
@@ -330,9 +330,8 @@ impl Stack {
         body: Option<Vec<u8>>,
         content_type: &str,
         extra: &[(&str, &str)],
-    ) -> anyhow::Result<Call> {
+    ) -> anyhow::Result<reqwest::RequestBuilder> {
         let base = self.base();
-        let method_name = method.to_owned();
         let method: Method = method.parse()?;
         let mut request = self
             .client
@@ -366,6 +365,34 @@ impl Stack {
         if let Some(body) = body {
             request = request.header("content-type", content_type).body(body);
         }
+        Ok(request)
+    }
+
+    pub async fn probe_headers(
+        &self,
+        caller: &Caller,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+    ) -> anyhow::Result<(u16, rig_reqwest::reqwest::header::HeaderMap)> {
+        let bytes = body.map(|body| body.to_string().into_bytes());
+        let request = self.build_request(caller, method, path, bytes, "application/json", &[])?;
+        let response = request.send().await?;
+        Ok((response.status().as_u16(), response.headers().clone()))
+    }
+
+    pub async fn send(
+        &self,
+        caller: &Caller,
+        method: &str,
+        path: &str,
+        body: Option<Vec<u8>>,
+        content_type: &str,
+        extra: &[(&str, &str)],
+    ) -> anyhow::Result<Call> {
+        let method_name = method.to_owned();
+        let path_owned = path.to_owned();
+        let request = self.build_request(caller, method, path, body, content_type, extra)?;
         let response = request.send().await?;
         let status = response.status().as_u16();
         let headers = response.headers().clone();
@@ -379,7 +406,7 @@ impl Stack {
             text,
             json,
             method: method_name,
-            path: path.to_owned(),
+            path: path_owned,
             recorder: self.recorder.clone(),
         })
     }
