@@ -5,6 +5,9 @@ use super::api;
 use super::api_transport::LoadError;
 use super::components::{EmptyState, LoadErrorView, status_class};
 use super::csv::{CsvTable, default_mapping, parse_csv};
+use super::dataset_edit::{DatasetEdits, scorer_options};
+use super::dataset_import::JsonImport;
+use super::dataset_items::{ItemActions, ItemRows, NewItemForm};
 use super::models::{
     Dataset, DatasetItem, DatasetPage, DatasetVersion, ItemPage, NewItem, VersionPage,
 };
@@ -174,7 +177,7 @@ fn confirmed_import_count(body: &Value) -> Option<usize> {
         .or_else(|| body.get("items").and_then(Value::as_array).map(Vec::len))
 }
 
-async fn batch_add_items(
+pub(super) async fn batch_add_items(
     project_id: &str,
     dataset_id: &str,
     items: &[NewItem],
@@ -550,6 +553,7 @@ pub fn dataset_detail(ctx: ScreenContext) -> Element {
     let dataset_id = ctx.dataset_id.clone().unwrap_or_default();
     let version = positive(ctx.first("version"));
     let mut refresh = use_signal(|| 0_u64);
+    let mut show_create = use_signal(|| false);
     let mut search = use_signal(|| ctx.first("q").unwrap_or_default().to_owned());
     let mut csv_table = use_signal(|| None::<CsvTable>);
     let mut csv_fields = use_signal(Vec::<CsvField>::new);
@@ -626,10 +630,32 @@ pub fn dataset_detail(ctx: ScreenContext) -> Element {
                             p { role: "status", "You are seeing v{selected}, which is an older version of the dataset" }
                             Link { to: detail_path.clone(), "Return to latest" }
                         }
-                        ItemRows { ctx: ctx.clone(), items: items.clone(), search: search() }
+                        ItemRows {
+                            ctx: ctx.clone(),
+                            items: items.clone(),
+                            search: search(),
+                            latest: version.is_none() || version == Some(dataset.version),
+                            refresh,
+                        }
                     }
                     if version.is_none() || version == Some(dataset.version) {
+                        button { r#type: "button", onclick: move |_| show_create.set(!show_create()), "New item" }
+                        if *show_create.read() {
+                            NewItemForm {
+                                project_id: ctx.project_id.clone(),
+                                dataset_id: dataset.id.clone(),
+                                on_created: move |()| {
+                                    show_create.set(false);
+                                    *refresh.write() += 1;
+                                },
+                            }
+                        }
                         CsvImport { project_id: ctx.project_id.clone(), dataset_id: dataset.id.clone(), table: csv_table, fields: csv_fields, import, refresh }
+                        JsonImport {
+                            project_id: ctx.project_id.clone(),
+                            dataset_id: dataset.id.clone(),
+                            on_imported: move |()| *refresh.write() += 1,
+                        }
                     }
                 },
                 Some(Err(error)) => rsx! { ErrorView { error: error.clone(), title: "Failed to load dataset".to_owned(), retry: { let mut refresh = refresh; move |_| refresh += 1 } } },
@@ -642,6 +668,12 @@ pub fn dataset_detail(ctx: ScreenContext) -> Element {
                     JsonValue { label: "Input", value: item.input.clone() }
                     JsonValue { label: "Ground Truth", value: item.ground_truth.clone().unwrap_or(Value::Null) }
                     JsonValue { label: "Metadata", value: item.metadata.clone().map(|value| json!(value)).unwrap_or(Value::Null) }
+                    ItemActions {
+                        context: ctx.clone(),
+                        item,
+                        latest: version.is_none(),
+                        on_deleted: move |()| *refresh.write() += 1,
+                    }
                     Link { to: detail_path.clone(), "Close" }
                 }
             }
@@ -652,31 +684,6 @@ pub fn dataset_detail(ctx: ScreenContext) -> Element {
 #[component]
 fn JsonValue(label: String, value: Value) -> Element {
     rsx! { section { h3 { "{label}" }, pre { "{serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string())}" } } }
-}
-
-#[component]
-fn ItemRows(ctx: ScreenContext, items: Vec<DatasetItem>, search: String) -> Element {
-    let filtered = items
-        .iter()
-        .filter(|item| search_matches(&item.input.to_string(), &search))
-        .collect::<Vec<_>>();
-    if filtered.is_empty() {
-        return rsx! { EmptyState { message: if search.is_empty() { "No items yet".to_owned() } else { "No items match your search".to_owned() } } };
-    }
-    rsx! {
-        table { class: "parity-table",
-            thead { tr { th { "ID" }, th { "Input" }, th { "Ground Truth" }, th { "Trajectory" }, th { "Created" } } }
-            tbody { for item in filtered {
-                tr { key: "{item.id}",
-                    td { Link { to: href(&ctx, &format!("/datasets/{}/items/{}", api_transport_encode(&item.dataset_id), api_transport_encode(&item.id))), "{item.id}" } }
-                    td { "{item.input}" }
-                    td { "{item.ground_truth.as_ref().unwrap_or(&Value::Null)}" }
-                    td { "{item.expected_trajectory.as_ref().unwrap_or(&Value::Null)}" }
-                    td { "{item.created_at}" }
-                }
-            } }
-        }
-    }
 }
 
 #[component]
@@ -768,9 +775,15 @@ fn CsvImport(
 pub fn dataset_edit(ctx: ScreenContext) -> Element {
     let dataset_id = ctx.dataset_id.clone().unwrap_or_default();
     let mut refresh = use_signal(|| 0_u64);
-    let mut name = use_signal(String::new);
-    let mut description = use_signal(String::new);
+    let mut edits = use_signal(|| DatasetEdits::default());
     let mut initialized_for = use_signal(|| None::<String>);
+    let scorers = use_resource({
+        let project_id = ctx.project_id.clone();
+        move || {
+            let project_id = project_id.clone();
+            async move { api::scorers(&project_id).await }
+        }
+    });
     let mut saving = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     let navigator = use_navigator();
@@ -788,8 +801,7 @@ pub fn dataset_edit(ctx: ScreenContext) -> Element {
     });
     if let Some(Ok(dataset)) = &*dataset.read() {
         if initialized_for() != Some(dataset.id.clone()) {
-            name.set(dataset.name.clone());
-            description.set(dataset.description.clone().unwrap_or_default());
+            edits.set(DatasetEdits::from_dataset(dataset));
             initialized_for.set(Some(dataset.id.clone()));
         }
     }
@@ -809,20 +821,26 @@ pub fn dataset_edit(ctx: ScreenContext) -> Element {
                         let project_id = ctx.project_id.clone();
                         move |event| {
                         event.prevent_default();
-                        if name().trim().is_empty() {
-                            error.set(Some("Dataset name is required".to_owned()));
+                        let body = edits.read().patch(dataset);
+                        let body = match body {
+                            Ok(body) => body,
+                            Err(message) => {
+                                error.set(Some(message));
+                                return;
+                            }
+                        };
+                        if body.as_object().is_some_and(Map::is_empty) {
+                            navigator.push(destination.clone());
                             return;
                         }
                         saving.set(true);
                         error.set(None);
                         let id = dataset_id.clone();
-                        let name = name().trim().to_owned();
-                        let description = description();
                         let navigator = navigator.clone();
                         let destination = destination.clone();
                         let project_id = project_id.clone();
                         spawn(async move {
-                            match api::update_dataset(&project_id, &id, &json!({"name":name,"description":description})).await {
+                            match api::update_dataset(&project_id, &id, &body).await {
                                 Ok(_) => { navigator.push(destination); }
                                 Err(message) => { error.set(Some(format!("Failed to update dataset: {message}"))); }
                             }
@@ -830,9 +848,68 @@ pub fn dataset_edit(ctx: ScreenContext) -> Element {
                         });
                     } },
                         label { r#for: "edit-dataset-name", "Name" }
-                        input { id: "edit-dataset-name", required: true, placeholder: "Enter dataset name", value: "{name}", oninput: move |event| name.set(event.value()) }
+                        input {
+                            id: "edit-dataset-name",
+                            required: true,
+                            placeholder: "Enter dataset name",
+                            value: edits.read().name.clone(),
+                            oninput: move |event| edits.write().name = event.value(),
+                        }
                         label { r#for: "edit-dataset-description", "Description" }
-                        textarea { id: "edit-dataset-description", placeholder: "Enter dataset description (optional)", value: "{description}", oninput: move |event| description.set(event.value()) }
+                        textarea {
+                            id: "edit-dataset-description",
+                            placeholder: "Enter dataset description (optional)",
+                            value: edits.read().description.clone(),
+                            oninput: move |event| edits.write().description = event.value(),
+                        }
+                        SchemaEditor {
+                            id: "edit-dataset-input-schema",
+                            label: "Input schema",
+                            value: edits.read().input_schema.clone(),
+                            oninput: move |value| edits.write().input_schema = value,
+                        }
+                        SchemaEditor {
+                            id: "edit-dataset-ground-truth-schema",
+                            label: "Ground truth schema",
+                            value: edits.read().ground_truth_schema.clone(),
+                            oninput: move |value| edits.write().ground_truth_schema = value,
+                        }
+                        SchemaEditor {
+                            id: "edit-dataset-request-context-schema",
+                            label: "Request context schema",
+                            value: edits.read().request_context_schema.clone(),
+                            oninput: move |value| edits.write().request_context_schema = value,
+                        }
+                        fieldset {
+                            legend { "Scorers" }
+                            match &*scorers.read() {
+                                Some(Ok(registry)) => rsx! {
+                                    for (id, label) in scorer_options(registry) {
+                                        label { r#for: "dataset-scorer-{id}",
+                                            input {
+                                                id: "dataset-scorer-{id}",
+                                                r#type: "checkbox",
+                                                checked: edits.read().scorer_ids.contains(&id),
+                                                onchange: move |_| {
+                                                    let mut edits = edits.write();
+                                                    if edits.scorer_ids.contains(&id) {
+                                                        edits.scorer_ids.retain(|candidate| candidate != &id);
+                                                    } else {
+                                                        edits.scorer_ids.push(id.clone());
+                                                    }
+                                                },
+                                            }
+                                            "{label}"
+                                        }
+                                    }
+                                },
+                                Some(Err(failure)) => rsx! {
+                                    p { class: "parity-error", role: "alert", "Failed to load scorers: {failure}" }
+                                    button { r#type: "button", onclick: move |_| scorers.restart(), "Retry scorers" }
+                                },
+                                None => rsx! { p { role: "status", "Loading scorers…" } },
+                            }
+                        }
                         button { r#type: "submit", disabled: saving(), "Save changes" }
                     }
                 },
@@ -840,6 +917,23 @@ pub fn dataset_edit(ctx: ScreenContext) -> Element {
                 None => rsx! { Loading { label: "Loading dataset".to_owned() } },
             }
             if let Some(message) = error() { p { role: "alert", "{message}" } }
+        }
+    }
+}
+
+#[component]
+fn SchemaEditor(
+    id: String,
+    label: String,
+    value: String,
+    oninput: EventHandler<String>,
+) -> Element {
+    rsx! {
+        label { r#for: "{id}", "{label} (JSON object; leave empty to clear)" }
+        textarea {
+            id: "{id}",
+            value: "{value}",
+            oninput: move |event| oninput.call(event.value()),
         }
     }
 }
