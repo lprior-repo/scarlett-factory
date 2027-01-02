@@ -485,6 +485,7 @@ async fn run(
         &run_id,
         &auth.user_id,
         Some((resource.as_str(), thread.as_str())),
+        Some(&scope),
         headers,
     )
     .await;
@@ -998,6 +999,7 @@ impl Network {
         let job = queue::Generation {
             storage: self.storage.clone(),
             browser: None,
+            browser_scope: None,
             auth: self.auth.clone(),
             scope: self.scope.clone(),
             judge: self.parts.extensions.get().cloned().unwrap_or_default(),

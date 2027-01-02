@@ -319,9 +319,16 @@ async fn run_record(
     sqlx::query_scalar::<_, Value>(
         r#"SELECT snapshot FROM public.scarlett_workflow_snapshot
         WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'agentId'=$3 AND snapshot->>'owner'=$4
-        AND EXISTS (
-            SELECT 1 FROM public.scarlett_threads thread
-            WHERE thread.id=snapshot->>'threadId' AND thread.org_id=$5 AND thread.project_id=$6
+        AND (
+            EXISTS (
+                SELECT 1 FROM public.scarlett_threads thread
+                WHERE thread.id=snapshot->>'threadId' AND thread.org_id=$5 AND thread.project_id=$6
+            )
+            OR (
+                snapshot->>'threadId' IS NULL
+                AND snapshot->>'orgId'=$5
+                AND snapshot->>'projectId'=$6::text
+            )
         )"#,
     )
     .bind(NATIVE_AGENT_STREAM)
