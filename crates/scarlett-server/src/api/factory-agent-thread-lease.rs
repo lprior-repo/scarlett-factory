@@ -655,3 +655,178 @@ pub(crate) fn tracked_fence(lease: &ThreadLease) -> Option<i64> {
         .get(&key_for(lease))
         .map(|tracked| tracked.lease.fence)
 }
+#[cfg(test)]
+mod tests {
+    use super::{LeaseError, acquire, acquire_scoped, request_abort};
+    use replay_db_rs::{ReplayDb, ToolPaths};
+    use sqlx::PgPool;
+    use std::error::Error;
+    use uuid::Uuid;
+
+    type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
+
+    const AGENT: &str = "code";
+    const ORG: &str = "lease-org";
+    const OTHER_ORG: &str = "other-lease-org";
+
+    async fn fixture() -> TestResult<(ReplayDb, PgPool)> {
+        let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+        let pool = PgPool::connect(&db.url()).await?;
+        sqlx::raw_sql(include_str!("../../../../migrations/0482-agent-thread-leases.sql"))
+            .execute(&pool)
+            .await?;
+        sqlx::raw_sql(
+            "CREATE TABLE IF NOT EXISTS public.scarlett_threads (\
+             id text PRIMARY KEY, org_id text, project_id uuid)",
+        )
+        .execute(&pool)
+        .await?;
+        Ok((db, pool))
+    }
+
+    async fn seed_thread(
+        pool: &PgPool,
+        thread_id: &str,
+        org_id: &str,
+        project_id: Uuid,
+    ) -> TestResult {
+        sqlx::query(
+            "INSERT INTO public.scarlett_threads (id, org_id, project_id) VALUES ($1,$2,$3) \
+             ON CONFLICT (id) DO UPDATE SET org_id=EXCLUDED.org_id, project_id=EXCLUDED.project_id",
+        )
+        .bind(thread_id)
+        .bind(org_id)
+        .bind(project_id)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn scoped_acquire_stamps_run_org_and_project_on_lease_row() -> TestResult {
+        let (_db, pool) = fixture().await?;
+        let project_id = Uuid::new_v4();
+        seed_thread(&pool, "scoped-thread", ORG, project_id).await?;
+        let _lease = acquire_scoped(
+            &pool,
+            Some((ORG, project_id)),
+            AGENT,
+            Some("local"),
+            "scoped-thread",
+            "scoped-run",
+        )
+        .await
+        .map_err(|_| "scoped lease acquisition failed")?;
+        let row: (Option<String>, Option<Uuid>) = sqlx::query_as(
+            "SELECT org_id, project_id FROM public.scarlett_agent_thread_leases \
+             WHERE agent_id=$1 AND thread_id=$2 AND run_id=$3",
+        )
+        .bind(AGENT)
+        .bind("scoped-thread")
+        .bind("scoped-run")
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(row, (Some(ORG.to_owned()), Some(project_id)));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn same_thread_id_in_two_projects_holds_independent_leases() -> TestResult {
+        let (_db, pool) = fixture().await?;
+        let first_project = Uuid::new_v4();
+        let second_project = Uuid::new_v4();
+        seed_thread(&pool, "shared-id", ORG, first_project).await?;
+        let _first = acquire_scoped(
+            &pool,
+            Some((ORG, first_project)),
+            AGENT,
+            Some("local"),
+            "shared-id",
+            "first-run",
+        )
+        .await
+        .map_err(|_| "first scoped lease acquisition failed")?;
+        let _second = acquire_scoped(
+            &pool,
+            Some((ORG, second_project)),
+            AGENT,
+            Some("local"),
+            "shared-id",
+            "second-run",
+        )
+        .await
+        .map_err(|_| "second project lease was blocked by the first")?;
+        let unscoped = acquire(&pool, AGENT, Some("local"), "shared-id", "third-run").await;
+        assert!(matches!(unscoped, Err(LeaseError::Conflict)));
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM public.scarlett_agent_thread_leases WHERE thread_id=$1",
+        )
+        .bind("shared-id")
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(count, 2);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn abort_request_only_flags_the_callers_project_lease() -> TestResult {
+        let (_db, pool) = fixture().await?;
+        let first_project = Uuid::new_v4();
+        let second_project = Uuid::new_v4();
+        seed_thread(&pool, "abort-shared", ORG, first_project).await?;
+        seed_thread(&pool, "abort-shared-other", ORG, second_project).await?;
+        let _first = acquire_scoped(
+            &pool,
+            Some((ORG, first_project)),
+            AGENT,
+            Some("local"),
+            "abort-shared",
+            "abort-first-run",
+        )
+        .await
+        .map_err(|_| "first scoped lease acquisition failed")?;
+        let _second = acquire_scoped(
+            &pool,
+            Some((ORG, second_project)),
+            AGENT,
+            Some("local"),
+            "abort-shared-other",
+            "abort-second-run",
+        )
+        .await
+        .map_err(|_| "second scoped lease acquisition failed")?;
+        let flagged = request_abort(
+            &pool,
+            AGENT,
+            Some("local"),
+            "abort-shared",
+            Some("abort-first-run"),
+        )
+        .await?;
+        assert!(flagged);
+        let rows: Vec<(String, bool)> = sqlx::query_as(
+            "SELECT run_id, abort_requested FROM public.scarlett_agent_thread_leases \
+             WHERE thread_id IN ('abort-shared','abort-shared-other') ORDER BY run_id",
+        )
+        .fetch_all(&pool)
+        .await?;
+        assert_eq!(
+            rows,
+            vec![
+                ("abort-first-run".to_owned(), true),
+                ("abort-second-run".to_owned(), false),
+            ]
+        );
+        seed_thread(&pool, "abort-shared", OTHER_ORG, first_project).await?;
+        let foreign = request_abort(
+            &pool,
+            AGENT,
+            Some("local"),
+            "abort-shared",
+            Some("abort-first-run"),
+        )
+        .await?;
+        assert!(!foreign);
+        Ok(())
+    }
+}

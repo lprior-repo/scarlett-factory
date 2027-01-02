@@ -2667,8 +2667,14 @@ impl TurnRuntime {
             )
         }
         .map_err(|error| TurnStartError::Conflict(format!("thread run rejected: {error:?}")))?;
-        let thread_lease = match runs::lease::acquire(
+        let lease_scope = dispatch.as_ref().and_then(|job| {
+            uuid::Uuid::parse_str(&job.run.factory_project_id)
+                .ok()
+                .map(|project_id| (job.run.org_id.as_str(), project_id))
+        });
+        let thread_lease = match runs::lease::acquire_scoped(
             &self.pool,
+            lease_scope,
             "code",
             Some(&resource),
             &thread,
