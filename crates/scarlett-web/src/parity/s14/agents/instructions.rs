@@ -91,6 +91,7 @@ fn text_body(
     mut session: Signal<super::session::Session>,
     open: Signal<Open>,
 ) -> Element {
+    let can_save = !content.trim().is_empty();
     rsx! {
         div { class: "cms-block-head",
             strong { "Block {number}" }
@@ -99,7 +100,7 @@ fn text_body(
                 if conditions {
                     MenuItem { onclick: move |()| open.set(Open::Conditions(key)), "Display conditions" }
                 }
-                if !content.trim().is_empty() {
+                if can_save {
                     MenuItem { onclick: move |()| open.set(Open::SaveAs(key)), "Save as prompt block" }
                 }
                 MenuItem { danger: true, onclick: move |()| session.write().draft.blocks.retain(|block| block.key != key), "Delete block" }

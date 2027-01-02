@@ -27,7 +27,10 @@ enum Phase {
 
 #[component]
 pub(super) fn AgentEditor(place: Place) -> Element {
-    let shown = place.agent.clone().unwrap_or_default();
+    let shown = match &place.agent {
+        Some(agent) => agent.clone(),
+        None => String::new(),
+    };
     rsx! {
         for agent in [shown] {
             Workbench { key: "{agent}", place: place.clone() }
@@ -184,7 +187,10 @@ fn Editing(
             return;
         }
         let place = current.clone();
-        let agent = place.agent.clone().unwrap_or_default();
+        let agent = match &place.agent {
+            Some(agent) => agent.clone(),
+            None => String::new(),
+        };
         busy.set(match action {
             Action::Create | Action::Save { .. } => Busy::Saving,
             Action::Publish => Busy::Publishing,

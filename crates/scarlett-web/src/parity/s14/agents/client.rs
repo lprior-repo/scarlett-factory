@@ -137,7 +137,7 @@ impl Transport for Http {
         .map_err(Failure::offline)?;
         let text = response.text().await.map_err(Failure::offline)?;
         let body = serde_json::from_str(&text);
-        if response.status().is_success() {
+        if response.ok() {
             if text.is_empty() {
                 return Ok(Value::Null);
             }

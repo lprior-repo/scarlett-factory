@@ -50,7 +50,7 @@ async fn call(url: &str, session: Option<&str>, body: Value) -> Result<Response,
         .send()
         .await
         .map_err(|error| error.to_string())?;
-    if (200..300).contains(&response.status()) {
+    if response.ok() {
         Ok(response)
     } else {
         Err(format!("The server returned HTTP {}", response.status()))

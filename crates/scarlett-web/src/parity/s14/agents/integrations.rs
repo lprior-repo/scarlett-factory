@@ -156,13 +156,14 @@ fn ToolOption(
     mut picked: Signal<BTreeMap<String, EntityConfig>>,
 ) -> Element {
     let checked = picked.read().contains_key(&tool_key);
+    let changed = tool.clone();
     rsx! {
         li { key: "{tool.id}",
             label {
                 input { r#type: "checkbox", checked,
                     onchange: move |event: FormEvent| {
                         if event.checked() {
-                            picked.write().entry(tool_key.clone()).or_insert_with(|| starting(&tool));
+                            picked.write().entry(tool_key.clone()).or_insert_with(|| starting(&changed));
                         } else {
                             picked.write().remove(&tool_key);
                         }

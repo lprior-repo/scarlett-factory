@@ -41,13 +41,14 @@ pub(super) fn ContentEditor(draft: Signal<Draft>, schema: Memo<Value>) -> Elemen
     let content = form.form.content.as_str();
     let error = form.errors().content;
     let Completion { caret, active } = completion();
-    let before = caret
-        .and_then(|caret| content.get(..caret))
-        .unwrap_or_default();
-    let found: Vec<Suggestion> = caret
-        .and_then(|_| typed_prefix(before))
-        .map(|prefix| matching(&all.read(), prefix).into_iter().cloned().collect())
-        .unwrap_or_default();
+    let before = match caret.and_then(|caret| content.get(..caret)) {
+        Some(before) => before,
+        None => "",
+    };
+    let found: Vec<Suggestion> = match caret.and_then(|_| typed_prefix(before)) {
+        Some(prefix) => matching(&all.read(), prefix).into_iter().cloned().collect(),
+        None => Vec::new(),
+    };
     let active = active.min(found.len().saturating_sub(1));
     let choices = found.len();
     let is_open = choices > 0;

@@ -205,7 +205,7 @@ pub(super) fn SharedPrompt(
     let flushed = id.clone();
     use_drop(move || flush(editor, &flushed, signals.pending));
     let loaded = listing.read();
-    let details = match prompt_details(loaded.as_ref(), &id, number, listing, session, block) {
+    let details = match prompt_details(&loaded, &id, number, listing, session, block) {
         Ok(details) => details,
         Err(element) => return element,
     };

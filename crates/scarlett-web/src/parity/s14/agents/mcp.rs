@@ -209,7 +209,10 @@ fn Prefill(form: Signal<McpForm>) -> Element {
         Field { id: "mcp-prefill", label: "Pre-fill from server",
             select { id: "mcp-prefill",
                 onchange: move |event| if let Some(server) = listed.iter().find(|server| server.id == event.value()) {
-                    let origin = web_sys::window().and_then(|window| window.location().origin().ok()).unwrap_or_default();
+                    let origin = match web_sys::window().and_then(|window| window.location().origin()) {
+                        Ok(origin) => origin,
+                        Err(_) => String::new(),
+                    };
                     let mut form = form.write();
                     form.name.clone_from(&server.name);
                     form.description.clone_from(&server.description);
