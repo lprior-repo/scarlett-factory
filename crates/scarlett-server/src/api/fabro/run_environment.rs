@@ -3,11 +3,10 @@ use std::str::FromStr;
 
 use async_trait::async_trait;
 use sandbox_driver::{LifecycleTimers, NetworkPolicy, Resources, SandboxSource, SandboxSpec};
+use scarlett_runtime::api_runs::run_settings::{self, RunSettingsError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
-
-use scarlett_runtime::api_runs::run_settings::{self, RunSettingsError};
 
 use super::configuration::{Duration, PgConfigurationStore, Size};
 use crate::units::parity::ProjectScope;
