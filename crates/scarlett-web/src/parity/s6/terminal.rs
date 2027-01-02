@@ -1,11 +1,13 @@
 use dioxus::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::cell::RefCell;
+use std::cell::{Cell as StdCell, RefCell};
 use std::rc::Rc;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 
+use super::terminal_emulator::{CELL_HEIGHT, TerminalEmulator, dimensions};
 use super::{ClientError, Registration, error_state, loading_state, status_pill};
 use crate::{routes::Route, workflow_runs::WorkflowSegment};
+use dioxus::html::geometry::WheelDelta;
 
 pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn Future<Output = T> + 'a>>;
 
@@ -150,62 +152,34 @@ pub fn initialization_error(message: Option<&str>) -> TerminalFailure {
     }
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct Utf8Decoder {
-    pending: Vec<u8>,
-}
-
-impl Utf8Decoder {
-    pub fn push(&mut self, bytes: &[u8]) -> String {
-        self.pending.extend_from_slice(bytes);
-        let mut text = String::new();
-        loop {
-            match std::str::from_utf8(&self.pending) {
-                Ok(valid) => {
-                    text.push_str(valid);
-                    self.pending.clear();
-                    break;
-                }
-                Err(error) => {
-                    let valid_up_to = error.valid_up_to();
-                    if valid_up_to > 0 {
-                        let valid =
-                            std::str::from_utf8(&self.pending[..valid_up_to]).unwrap_or_default();
-                        text.push_str(valid);
-                        self.pending.drain(..valid_up_to);
-                    }
-                    match error.error_len() {
-                        Some(invalid) => {
-                            text.push('\u{FFFD}');
-                            self.pending.drain(..invalid);
-                        }
-                        None => break,
-                    }
-                }
-            }
-        }
-        text
-    }
-}
-
-pub const TERMINAL_CELL_WIDTH: f64 = 8.0;
-pub const TERMINAL_CELL_HEIGHT: f64 = 16.0;
-
-pub fn should_send_resize(status: TerminalStatus, width_px: f64, height_px: f64) -> bool {
-    status == TerminalStatus::Connected && width_px > 0.0 && height_px > 0.0
+pub fn should_send_resize(
+    status: TerminalStatus,
+    previous: Option<(u16, u16)>,
+    next: (u16, u16),
+) -> bool {
+    status == TerminalStatus::Connected && previous != Some(next)
 }
 
 pub fn terminal_dimensions(width_px: f64, height_px: f64) -> (u16, u16) {
-    fn cells(pixels: f64, cell: f64) -> u16 {
-        if !pixels.is_finite() || pixels <= 0.0 {
-            return 1;
-        }
-        (pixels / cell).floor().clamp(1.0, f64::from(u16::MAX)) as u16
+    dimensions(width_px, height_px)
+}
+
+fn paste_text(event: &Event<ClipboardData>) -> Option<String> {
+    event
+        .data
+        .downcast::<web_sys::Event>()
+        .cloned()
+        .map(|event| event.unchecked_into::<web_sys::ClipboardEvent>())
+        .and_then(|event| event.clipboard_data())
+        .and_then(|data| data.get_data("text/plain").ok())
+}
+
+fn wheel_lines(event: &Event<WheelData>) -> isize {
+    match event.data.delta() {
+        WheelDelta::Pixels(delta) => (delta.y / CELL_HEIGHT).round() as isize,
+        WheelDelta::Lines(delta) => delta.y.round() as isize,
+        WheelDelta::Pages(delta) => (delta.y * 24.0).round() as isize,
     }
-    (
-        cells(width_px, TERMINAL_CELL_WIDTH),
-        cells(height_px, TERMINAL_CELL_HEIGHT),
-    )
 }
 
 pub fn close_socket(socket: &TerminalSocketBox) -> Result<(), ClientError> {
@@ -234,24 +208,6 @@ pub fn set_document_title(title: &str) -> Result<(), ClientError> {
         .ok_or_else(|| ClientError::transport("Browser document is unavailable.".to_owned()))?;
     document.set_title(title);
     Ok(())
-}
-
-pub fn key_bytes(key: &str) -> Option<Vec<u8>> {
-    match key {
-        "Enter" => Some(vec![b'\r']),
-        "Backspace" => Some(vec![0x7f]),
-        "Tab" => Some(vec![b'\t']),
-        "Escape" => Some(vec![0x1b]),
-        "ArrowUp" => Some(b"\x1b[A".to_vec()),
-        "ArrowDown" => Some(b"\x1b[B".to_vec()),
-        "ArrowRight" => Some(b"\x1b[C".to_vec()),
-        "ArrowLeft" => Some(b"\x1b[D".to_vec()),
-        "Home" => Some(b"\x1b[H".to_vec()),
-        "End" => Some(b"\x1b[F".to_vec()),
-        "Delete" => Some(b"\x1b[3~".to_vec()),
-        _ if key.chars().count() == 1 => Some(key.as_bytes().to_vec()),
-        _ => None,
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -470,19 +426,6 @@ impl TerminalApi for BrowserTerminal {
                     }
                     return;
                 }
-                let resized = function(&socket_for_open, "send").and_then(|send| {
-                    send.call1(
-                        &socket_for_open,
-                        &JsValue::from_str(&resize_message(80, 24)),
-                    )
-                    .map(|_| ())
-                    .map_err(js_error)
-                });
-                if let Err(error) = resized {
-                    if let Some(callback) = open_callback.borrow_mut().as_mut() {
-                        callback(TerminalEvent::Error(ClientError::transport(error)));
-                    }
-                }
             }));
             set_handler(&socket, "onopen", &onopen, &callbacks).map_err(|message| {
                 TerminalConnectError {
@@ -556,7 +499,11 @@ pub fn TerminalScreen(
 ) -> Element {
     let mut status = use_signal(|| TerminalStatus::Connecting);
     let mut failure = use_signal(|| None::<TerminalFailure>);
-    let mut output = use_signal(String::new);
+    let mut emulator = use_signal(TerminalEmulator::default);
+    let initial_frame = emulator.peek().frame();
+    let mut frame = use_signal(|| initial_frame);
+    let dirty = use_hook(|| Rc::new(StdCell::new(false)));
+    let scheduler = use_hook(|| Rc::new(RefCell::new(None::<gloo_timers::callback::Interval>)));
     let mut connection = use_signal(|| 0_u64);
     let mut active = use_signal(|| None::<TerminalSocketBox>);
     let detail = registration.sandbox.clone();
@@ -590,23 +537,86 @@ pub fn TerminalScreen(
     let api = registration.terminal.clone();
     let selected_project = project_id.or_else(|| registration.project_id.clone());
     let mut generation = use_signal(|| 0_u64);
-    let mut decoder = use_signal(Utf8Decoder::default);
     let mut measured_size = use_signal(|| (0.0, 0.0));
-    let resize_active = active;
-    let resize_status = status;
-    let mut resize_failure = failure;
-    let send_resize = Rc::new(move |width: f64, height: f64| {
-        if !should_send_resize(*resize_status.peek(), width, height) {
+    let input_active = active;
+    let mut input_status = status;
+    let mut input_failure = failure;
+    let send_input = Rc::new(move |bytes: Vec<u8>| {
+        if bytes.is_empty() || *input_status.peek() != TerminalStatus::Connected {
             return;
         }
-        let (cols, rows) = terminal_dimensions(width, height);
+        let result = input_active
+            .read()
+            .as_ref()
+            .map(|socket| socket.0.borrow_mut().send(TerminalFrame::Input(bytes)));
+        match result {
+            Some(Ok(())) => {}
+            Some(Err(error)) => {
+                input_status.set(TerminalStatus::Error);
+                input_failure.set(Some(TerminalFailure {
+                    message: error.description("Terminal WebSocket connection failed."),
+                    recoverable: true,
+                }));
+            }
+            None => {
+                input_status.set(TerminalStatus::Error);
+                input_failure.set(Some(socket_error()));
+            }
+        }
+    });
+    let resize_active = active;
+    let resize_status = status;
+    let resize_failure = failure;
+    let mut resize_emulator = emulator;
+    let mut resize_frame = frame;
+    let resize_dirty = dirty.clone();
+    let sent_size = use_hook(|| Rc::new(StdCell::new(None::<(u16, u16)>)));
+    let resize_sent_size = sent_size.clone();
+    let send_resize = Rc::new(move |width: f64, height: f64| {
+        if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+            return;
+        }
+        let (requested_cols, requested_rows) = terminal_dimensions(width, height);
+        let size = (requested_cols, requested_rows);
+        let (cols, rows) = resize_emulator
+            .write()
+            .resize(requested_rows, requested_cols);
+        let snapshot = resize_emulator.peek().frame();
+        resize_frame.set(snapshot);
+        resize_dirty.set(false);
+        if !should_send_resize(*resize_status.peek(), resize_sent_size.get(), size) {
+            return;
+        }
         let result = resize_active.read().as_ref().map(|socket| {
             socket
                 .0
                 .borrow_mut()
                 .send(TerminalFrame::Resize { cols, rows })
         });
-        record_resize(result, &mut resize_failure);
+        if matches!(result, Some(Ok(()))) {
+            resize_sent_size.set(Some(size));
+        }
+        let mut failure = resize_failure;
+        record_resize(result, &mut failure);
+    });
+    #[cfg(target_arch = "wasm32")]
+    {
+        let scheduled_emulator = emulator;
+        let mut scheduled_frame = frame;
+        let scheduled_dirty = dirty.clone();
+        *scheduler.borrow_mut() = Some(gloo_timers::callback::Interval::new(
+            16,
+            std::panic::AssertUnwindSafe(move || {
+                if scheduled_dirty.replace(false) {
+                    let snapshot = scheduled_emulator.peek().frame();
+                    scheduled_frame.set(snapshot);
+                }
+            }),
+        ));
+    }
+    let mut scheduler_drop = scheduler.clone();
+    use_drop(move || {
+        scheduler_drop.borrow_mut().take();
     });
     let mut active_drop = active;
     use_drop(move || {
@@ -616,6 +626,7 @@ pub fn TerminalScreen(
     });
     let reactive_project = selected_project.clone();
     let reactive_run_id = run_id.clone();
+    let event_dirty = dirty.clone();
     use_effect(use_reactive!(|reactive_project, reactive_run_id| {
         connection.read();
         let current_generation = {
@@ -629,8 +640,12 @@ pub fn TerminalScreen(
         if let Some(socket) = active.write().take() {
             let _ = close_socket(&socket);
         }
-        output.set(String::new());
-        decoder.set(Utf8Decoder::default());
+        let reset = TerminalEmulator::default();
+        let snapshot = reset.frame();
+        emulator.set(reset);
+        frame.set(snapshot);
+        event_dirty.set(false);
+        sent_size.set(None);
         failure.set(None);
         if super::api::required_project(project_id.as_deref()).is_err() {
             status.set(TerminalStatus::Error);
@@ -638,14 +653,15 @@ pub fn TerminalScreen(
             return;
         }
         status.set(TerminalStatus::Connecting);
+        let message_dirty = event_dirty.clone();
         let events = TerminalEvents(Rc::new(RefCell::new(Some(Box::new(move |message| {
             if *generation.peek() != current_generation {
                 return;
             }
             match message {
                 TerminalEvent::Binary(bytes) => {
-                    let text = decoder.write().push(&bytes);
-                    output.write().push_str(&text);
+                    emulator.write().process(&bytes);
+                    message_dirty.set(true);
                 }
                 TerminalEvent::Text(text) => {
                     if let Some(message) = parse_server_message(&text) {
@@ -708,6 +724,14 @@ pub fn TerminalScreen(
             connected_resize(width, height);
         }
     });
+    let key_emulator = emulator;
+    let key_input = send_input.clone();
+    let paste_emulator = emulator;
+    let paste_input = send_input.clone();
+    let mut wheel_emulator = emulator;
+    let mut wheel_frame = frame;
+    let wheel_dirty = dirty.clone();
+    let snapshot = frame.read().clone();
     rsx! {
         section { class: if chromeless { "h-screen w-screen overflow-hidden bg-[#05080F]" } else { "flex min-h-0 flex-1 flex-col" }, aria_label: "Terminal",
             h2 { class: "sr-only", "Terminal" }
@@ -772,7 +796,7 @@ pub fn TerminalScreen(
                 {loading_state("Connecting to terminal…")}
             }
             div {
-                class: if chromeless { "h-full w-full overflow-auto bg-[#05080F] p-3 font-mono text-sm whitespace-pre-wrap text-fg" } else { "min-h-64 flex-1 overflow-auto rounded border border-line bg-[#05080F] p-3 font-mono text-sm whitespace-pre-wrap text-fg" },
+                class: if chromeless { "h-full w-full overflow-hidden bg-[#05080F] p-3 font-mono text-sm outline-none focus:ring-1 focus:ring-teal-500" } else { "min-h-64 flex-1 overflow-hidden rounded border border-line bg-[#05080F] p-3 font-mono text-sm outline-none focus:ring-1 focus:ring-teal-500" },
                 role: "log",
                 aria_label: "Terminal output",
                 tabindex: 0,
@@ -783,25 +807,34 @@ pub fn TerminalScreen(
                     }
                 },
                 onkeydown: move |event| {
-                    if *status.read() != TerminalStatus::Connected {
+                    if event.is_composing() {
                         return;
                     }
-                    let Some(bytes) = key_bytes(&event.key().to_string()) else { return };
+                    let Some(bytes) = key_emulator.peek().key_bytes(&event.key(), event.modifiers())
+                    else {
+                        return;
+                    };
                     event.prevent_default();
-                    let result = active.read().as_ref().map(|socket| socket.0.borrow_mut().send(TerminalFrame::Input(bytes)));
-                    match result {
-                        Some(Ok(())) => {}
-                        Some(Err(error)) => {
-                            status.set(TerminalStatus::Error);
-                            failure.set(Some(TerminalFailure { message: error.description("Terminal WebSocket connection failed."), recoverable: true }));
-                        }
-                        None => {
-                            status.set(TerminalStatus::Error);
-                            failure.set(Some(socket_error()));
-                        }
-                    }
+                    key_input(bytes);
                 },
-                "{output.read()}"
+                onpaste: move |event| {
+                    let Some(text) = paste_text(&event) else { return };
+                    event.prevent_default();
+                    let bytes = paste_emulator.peek().paste_bytes(&text);
+                    paste_input(bytes);
+                },
+                onwheel: move |event| {
+                    let lines = wheel_lines(&event);
+                    if lines == 0 {
+                        return;
+                    }
+                    event.prevent_default();
+                    wheel_emulator.write().scroll_by(-lines);
+                    let snapshot = wheel_emulator.peek().frame();
+                    wheel_frame.set(snapshot);
+                    wheel_dirty.set(false);
+                },
+                {super::terminal_view::terminal_grid(&snapshot)}
             }
         }
     }

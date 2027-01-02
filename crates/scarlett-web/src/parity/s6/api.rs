@@ -78,7 +78,7 @@ pub trait WorkspaceApi: Send + Sync {
         id: &'a str,
         owner: &'a str,
         repo: &'a str,
-        path: &'a str,
+        skill_name: &'a str,
     ) -> BoxFuture<'a, Result<String, ClientError>>;
     fn skills_sh_install<'a>(
         &'a self,
@@ -622,7 +622,7 @@ impl HttpWorkspaceApi {
         id: &str,
         owner: &str,
         repo: &str,
-        path: &str,
+        skill_name: &str,
     ) -> Result<String, ClientError> {
         get::<PreviewContent>(
             &workspace_url(
@@ -631,7 +631,7 @@ impl HttpWorkspaceApi {
                     "/skills-sh/preview?owner={}&repo={}&path={}",
                     encode(owner),
                     encode(repo),
-                    encode(path)
+                    encode(skill_name)
                 ),
             ),
             &self.project_id,
