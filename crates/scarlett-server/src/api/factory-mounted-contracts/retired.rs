@@ -38,14 +38,10 @@ async fn retired_endpoints_are_not_mounted() -> TestResult {
         (Method::POST, "/api/agents/example/listen"),
         (Method::POST, "/api/agents/example/queue-message"),
         (Method::POST, "/api/agents/example/queue-signal"),
-        (Method::POST, "/api/agents/example/resume-stream"),
-        (Method::POST, "/api/agents/example/resume-stream-until-idle"),
         (Method::POST, "/api/agents/example/runs/example/abort"),
         (Method::POST, "/api/agents/example/send-message"),
-        (Method::POST, "/api/agents/example/send-tool-approval"),
         (Method::POST, "/api/agents/example/speak"),
         (Method::POST, "/api/agents/example/stream-legacy"),
-        (Method::POST, "/api/agents/example/stream-until-idle"),
         (Method::POST, "/api/agents/example/stream/vnext"),
         (Method::POST, "/api/agents/example/stream/vnext/ui"),
         (Method::POST, "/api/agents/example/streamVNext"),
@@ -56,14 +52,6 @@ async fn retired_endpoints_are_not_mounted() -> TestResult {
         (Method::POST, "/api/memory/network/save-messages"),
         (Method::POST, "/api/memory/network/threads"),
         (Method::POST, "/api/workflows/example/observe-stream-legacy"),
-        (
-            Method::POST,
-            "/api/workflows/example/restart-all-active-workflow-runs",
-        ),
-        (
-            Method::POST,
-            "/api/workflows/example/restart-all-active-workflow-runs-async",
-        ),
         (Method::POST, "/api/workflows/example/restart-async"),
         (Method::POST, "/api/workflows/example/resume-async"),
         (Method::POST, "/api/workflows/example/resume-no-wait"),
@@ -71,16 +59,75 @@ async fn retired_endpoints_are_not_mounted() -> TestResult {
         (Method::POST, "/api/workflows/example/start-async"),
         (Method::POST, "/api/workflows/example/stream-legacy"),
         (Method::POST, "/api/workflows/example/time-travel-async"),
-        (Method::POST, "/api/workflows/example/time-travel-stream"),
         (Method::POST, "/api/workspaces/example/fs/mkdir"),
         (Method::POST, "/api/workspaces/example/fs/write"),
         (Method::POST, "/api/workspaces/example/index"),
         (Method::POST, "/web/config/providers/scarlett/connect"),
         (Method::POST, "/web/github/projects/example/sessions"),
     ] {
+<<<<<<< HEAD
         let (status, _, _) = raw(&router, method.clone(), path, None).await?;
         assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
+=======
+        let (status, _, body) = raw(&router, method.clone(), path, None).await?;
+        let Some(operation) = crate::units::parity::find(&method, path) else {
+            assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
+            continue;
+        };
+        assert_eq!(
+            operation.state,
+            crate::units::parity::State::Typed501,
+            "{method} {path} is still mounted"
+        );
+        assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{method} {path}");
+        let body: Value = serde_json::from_slice(&body)?;
+        let expected = match operation.family {
+            crate::units::parity::Family::Mastra => json!({
+                "error": "Not implemented",
+                "operation": operation.operation,
+                "slice": operation.slice
+            }),
+            crate::units::parity::Family::Fabro => json!({
+                "errors": [{
+                    "status": StatusCode::NOT_IMPLEMENTED.as_u16(),
+                    "title": "Not Implemented",
+                    "detail": format!("{} is not implemented", operation.operation),
+                    "code": "not_implemented",
+                    "meta": {
+                        "operation": operation.operation,
+                        "slice": operation.slice
+                    }
+                }]
+            }),
+        };
+        assert_eq!(body, expected, "{method} {path}");
+>>>>>>> b86dfadfd (test(api): distinguish active workflow routes from retired routes)
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn time_travel_stream_requires_run_id_on_native_workflow() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let (status, body) = send(
+        &router,
+        Method::POST,
+        "/api/workflows/code-agent-input-processor/time-travel-stream",
+        Some(json!({})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body,
+        json!({
+            "error": "Invalid query parameters",
+            "issues": [{
+                "field": "runId",
+                "message": "Invalid input: expected string, received undefined"
+            }]
+        })
+    );
     Ok(())
 }
 
