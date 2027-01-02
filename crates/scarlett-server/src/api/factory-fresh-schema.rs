@@ -211,7 +211,7 @@ async fn initialize(
 
     scarlett_runtime::pg::responses_lineage::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::pg::controller_turn_budget::ensure_schema_in(&mut transaction).await?;
-    api_additive::install(&mut transaction).await?;
+    let unassigned_runs = api_additive::install(&mut transaction).await?;
     sqlx::query(
         r#"CREATE TABLE IF NOT EXISTS public.scarlett_provider_accounts (
             "authorId" text NOT NULL, "providerId" text NOT NULL, "connectionId" text NOT NULL,
@@ -284,6 +284,14 @@ async fn initialize(
     }
     if rewritten > 0 {
         tracing::error!("renamed old keys and values inside {rewritten} stored row(s)");
+    }
+    if unassigned_runs > 0 {
+        tracing::warn!(
+            unassigned_runs,
+            "workflow runs have no unambiguous project assignment"
+        );
+    } else {
+        tracing::info!("all workflow runs have a project assignment");
     }
     Ok(outcome)
 }
@@ -559,7 +567,7 @@ mod stored_values;
 use scarlett_runtime::pg::collection as pg_collection;
 use scarlett_runtime::pg::scarlett_schemas;
 
-pub const FRESH_SCHEMA_STATEMENT_COUNT: usize = 276;
+pub const FRESH_SCHEMA_STATEMENT_COUNT: usize = 273;
 
 #[cfg(test)]
 #[path = "factory-fresh-schema/tests.rs"]

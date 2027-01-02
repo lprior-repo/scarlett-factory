@@ -1,6 +1,6 @@
 use sqlx::{Postgres, Transaction};
 
-pub async fn install(transaction: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
+pub async fn install(transaction: &mut Transaction<'_, Postgres>) -> Result<i64, sqlx::Error> {
     scarlett_runtime::flow::store::schema::install_in(transaction).await?;
     for migration in [
         include_str!("../../../../../migrations/0100-api-runs.sql"),
@@ -8,9 +8,14 @@ pub async fn install(transaction: &mut Transaction<'_, Postgres>) -> Result<(), 
         include_str!("../../../../../migrations/0310-api-credentials.sql"),
         include_str!("../../../../../migrations/0330-mcp-tasks.sql"),
         include_str!("../../../../../migrations/0350-stored-mcp-prompt-isolation.sql"),
+        include_str!("../../../../../migrations/0400-workflow-run-project.sql"),
         include_str!("../../../../../migrations/0430-agent-run-tools.sql"),
     ] {
         sqlx::raw_sql(migration).execute(&mut **transaction).await?;
     }
-    Ok(())
+    sqlx::query_scalar(
+        "SELECT count(*) FROM public.scarlett_workflow_runs WHERE project_id IS NULL",
+    )
+    .fetch_one(&mut **transaction)
+    .await
 }
