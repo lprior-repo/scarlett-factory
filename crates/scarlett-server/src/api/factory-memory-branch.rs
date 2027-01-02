@@ -463,7 +463,13 @@ pub(super) async fn branch_thread(
             .find(|message| message["id"] == point_id)
             .cloned()
             .ok_or_else(BranchError::point_not_found)?;
-        let metadata = branch_metadata(body)?;
+        let mut metadata = branch_metadata(body)?;
+        if let Some(working_memory) = source.thread["metadata"].get("workingMemory")
+            && working_memory.is_string()
+            && let Some(object) = metadata.as_object_mut()
+        {
+            object.insert("workingMemory".to_owned(), working_memory.clone());
+        }
         for attempt in 0..5 {
             let child_id = uuid::Uuid::new_v4().to_string();
             let created = chrono::Utc::now();
