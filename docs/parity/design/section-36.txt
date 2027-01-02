@@ -1,0 +1,4 @@
+design:36.1 | pending | section-36 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1485 | Partition by shared effects and dependencies; weight edges by conflicts, invalidation, recompilation, shared context and critical path | - | -
+design:36.2 | pending | section-36 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1485 | Compare simple ownership rules with coloring, minimum cuts and hypergraph partitioning | - | -
+design:36.3 | pending | section-36 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1487 | A split keeps one accountable owner per change and exposes dependencies | - | -
+design:36.4 | pending | section-36 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1487 | Repartition only if the benefit exceeds handoff cost; compare on the same backlog and count rework, blocked time and integration failures | - | -

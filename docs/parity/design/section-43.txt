@@ -1,0 +1,10 @@
+design:43.1 | pending | section-43 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1555 | A board card opens a resizable side panel that expands to a full workspace | - | -
+design:43.10 | pending | section-43 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1559 | If that boundary is missing, show the terminal as unavailable, not a log as an interactive session | - | -
+design:43.2 | pending | section-43 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1555 | Show goal, bead, attempt, model, elapsed time, cost and blocker | - | -
+design:43.3 | pending | section-43 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1555 | Keep proposals, queued, running, completed, verified and integrated states visibly distinct | - | -
+design:43.4 | pending | section-43 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1557 | The timeline shows assistant text and compact tool steps that expand to arguments, output, changes, tests and evidence | - | -
+design:43.5 | pending | section-43 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1557 | Follow live, inspect older attempts, answer questions, approve, stop and queue a follow-up | - | -
+design:43.6 | pending | section-43 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1557 | Reconnect from a durable cursor without duplicating effects | - | -
+design:43.7 | pending | section-43 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1557 | Label replay and distinguish operator actions from agent actions | - | -
+design:43.8 | pending | section-43 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1559 | Keep the no-shell rule; a real terminal needs a separately authorized sandbox service | - | -
+design:43.9 | pending | section-43 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1559 | Bind the terminal to workspace and operator, enforce expiry and record changes that invalidate agent assumptions | - | -

@@ -137,7 +137,7 @@ pub async fn install(pool: &PgPool) -> Result<Vec<i16>, sqlx::Error> {
     Ok(shards)
 }
 
-const REQUIRED_TABLES: [&str; 15] = [
+const REQUIRED_TABLES: [&str; 16] = [
     "graph",
     "run",
     "record",
@@ -151,6 +151,7 @@ const REQUIRED_TABLES: [&str; 15] = [
     "awakeables",
     "promises",
     "model_receipt",
+    "effect_receipt",
     "rejection",
     "rejection_overflow",
 ];
@@ -224,12 +225,13 @@ fn prepare_start(source: &str, context: Value) -> Result<(Vec<u8>, String), sqlx
 fn encode_start(checked: CheckedGraph, context: Value) -> Result<(Vec<u8>, String), sqlx::Error> {
     let max_executions = max_executions_u32()?;
     assert!(max_executions > 0);
-    let input = encode(&Event::Started {
-        context: Rc::new(context),
-        entry: None,
-        execution: 0,
+    let input = encode(&Event::started(
+        scarlett_flow::Rules::newest(),
+        Rc::new(context),
+        None,
+        0,
         max_executions,
-    })?;
+    ))?;
     assert!(input.len() <= limits::MAX_PAYLOAD_BYTES);
     assert!(input.len() > 0);
     let graph = serde_json::to_vec(checked.graph()).map_err(|_| invalid("invalid flow graph"))?;
@@ -384,10 +386,10 @@ fn check_first_record(log: &[Record], execution: i32) -> Result<(), sqlx::Error>
         };
         assert!(matches!(
             event,
-            Event::Started { .. } | Event::StartedWithCounts { .. }
+            Event::Started { .. } | Event::StartedUnder { .. } | Event::StartedWithCounts { .. }
         ));
         let execution_id = match event {
-            Event::Started { execution, .. } => *execution,
+            Event::Started { execution, .. } | Event::StartedUnder { execution, .. } => *execution,
             Event::StartedWithCounts { execution, .. } => *execution,
             _ => return Err(invalid("invalid flow execution")),
         };

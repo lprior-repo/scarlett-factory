@@ -1,5 +1,5 @@
-mastra-routes:GET /editor/builder/registries | pending | builder-registry | packages/server/src/server/handlers/builder-registry.ts:194 | - | - | -
-mastra-routes:GET /editor/builder/registries/:registryId/popular | pending | builder-registry | packages/server/src/server/handlers/builder-registry.ts:248 | - | - | -
-mastra-routes:GET /editor/builder/registries/:registryId/preview | pending | builder-registry | packages/server/src/server/handlers/builder-registry.ts:276 | - | - | -
-mastra-routes:GET /editor/builder/registries/:registryId/search | pending | builder-registry | packages/server/src/server/handlers/builder-registry.ts:220 | - | - | -
-mastra-routes:POST /editor/builder/registries/:registryId/install | pending | builder-registry | packages/server/src/server/handlers/builder-registry.ts:312 | - | - | -
+mastra-routes:GET /editor/builder/registries | pending | builder-registry | packages/server/src/server/handlers/builder-registry.ts:194 | MA05 LIST_BUILDER_REGISTRIES_ROUTE | - | -
+mastra-routes:GET /editor/builder/registries/:registryId/popular | pending | builder-registry | packages/server/src/server/handlers/builder-registry.ts:248 | MA05 BUILDER_REGISTRY_POPULAR_ROUTE | - | -
+mastra-routes:GET /editor/builder/registries/:registryId/preview | pending | builder-registry | packages/server/src/server/handlers/builder-registry.ts:276 | MA05 BUILDER_REGISTRY_PREVIEW_ROUTE | - | -
+mastra-routes:GET /editor/builder/registries/:registryId/search | pending | builder-registry | packages/server/src/server/handlers/builder-registry.ts:220 | MA05 BUILDER_REGISTRY_SEARCH_ROUTE | - | -
+mastra-routes:POST /editor/builder/registries/:registryId/install | pending | builder-registry | packages/server/src/server/handlers/builder-registry.ts:312 | MA05 BUILDER_REGISTRY_INSTALL_ROUTE | - | -

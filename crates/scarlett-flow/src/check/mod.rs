@@ -24,10 +24,7 @@ const MAX_STACK_ENTRIES: usize = 1_000_000;
 pub fn is_commit_id(text: &str) -> bool {
     let length_is_valid = text.len() == 40 || text.len() == 64;
     let body_is_hex = text.bytes().all(|byte| byte.is_ascii_hexdigit());
-    let valid = length_is_valid && body_is_hex;
-    assert!(!valid || length_is_valid);
-    assert!(!valid || text.is_ascii());
-    valid
+    length_is_valid && body_is_hex
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,12 +123,10 @@ fn value_size(value: &Value, parent_size: usize) -> Option<usize> {
 }
 
 fn node_id_from_index(index: usize) -> Option<NodeId> {
-    assert!(u32::try_from(index).is_ok());
     u32::try_from(index).ok().map(NodeId::new)
 }
 
 fn push_node_error(errors: &mut Vec<Issue>, code: &'static str, index: usize) {
-    assert!(u32::try_from(index).is_ok());
     let node_id = node_id_from_index(index);
     let before_len = errors.len();
     errors.push(Issue::new(code, node_id));
@@ -210,21 +205,11 @@ fn inspect_config_entry<'a>(
 }
 
 fn inspect_config_stack<'a>(node_index: usize, root: &'a Value, errors: &mut Vec<Issue>) {
-    assert!(u32::try_from(node_index).is_ok());
     let mut stack = Vec::new();
     stack.push((root, 0usize, 0usize));
-    let mut visited = 0usize;
-    while visited < MAX_STACK_ENTRIES {
-        if stack.is_empty() {
+    for _ in 0..MAX_STACK_ENTRIES {
+        let Some((value, depth, size)) = stack.pop() else {
             break;
-        }
-        let (value, depth, size) = match stack.pop() {
-            Some(entry) => entry,
-            None => break,
-        };
-        visited = match checked_add(visited, 1) {
-            Some(next_visited) => next_visited,
-            None => break,
         };
         let start_errors = errors.len();
         inspect_config_entry(&mut stack, value, depth, size, node_index, errors);
@@ -232,23 +217,15 @@ fn inspect_config_stack<'a>(node_index: usize, root: &'a Value, errors: &mut Vec
             break;
         }
     }
-    assert!(visited <= MAX_STACK_ENTRIES);
 }
 
 pub(crate) fn bound_configs(nodes: &mut [crate::graph::Node]) -> Result<(), Vec<Issue>> {
-    assert!(u32::try_from(nodes.len()).is_ok());
     let mut errors = Vec::new();
-    let mut index = 0usize;
-    while index < nodes.len() {
-        let node = match nodes.get(index) {
-            Some(node) => node,
-            None => break,
+    for index in 0..nodes.len() {
+        let Some(node) = nodes.get(index) else {
+            break;
         };
         inspect_config_stack(index, &node.config, &mut errors);
-        index = match checked_add(index, 1) {
-            Some(next_index) => next_index,
-            None => break,
-        };
     }
     if errors.is_empty() {
         return Ok(());
