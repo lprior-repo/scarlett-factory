@@ -1,6 +1,5 @@
 use axum::{
-    Extension,
-    Router,
+    Extension, Router,
     body::{Body, to_bytes},
     http::{Method, StatusCode},
 };
@@ -293,7 +292,8 @@ fn delete_path(alias: &str) -> String {
 }
 
 #[tokio::test]
-async fn delete_does_not_sweep_another_projects_orphans() -> Result<(), Box<dyn Error + Send + Sync>> {
+async fn delete_does_not_sweep_another_projects_orphans() -> Result<(), Box<dyn Error + Send + Sync>>
+{
     let fx = fixture().await?;
     sqlx::query(r#"INSERT INTO scarlett_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId", org_id, project_id) VALUES ('other-orphan', 'missing-parent', '"keep"', 'user', 'v2', NOW(), NOW(), 'local', $1, $2)"#)
         .bind(OTHER_ORG)

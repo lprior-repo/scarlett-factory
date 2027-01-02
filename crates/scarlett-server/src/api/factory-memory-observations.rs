@@ -9,8 +9,8 @@ use axum::{
     response::Response,
 };
 use chrono::{DateTime, Utc};
-use serde_json::{Value, json};
 use scarlett_runtime::pg::memory_api::MemoryScope;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::time::Duration;
 
@@ -122,7 +122,12 @@ async fn records(
     rows.iter().map(project).collect()
 }
 
-pub(super) async fn get(pool: &PgPool, memory: &MemoryScope, query: &Query, headers: &HeaderMap) -> Response {
+pub(super) async fn get(
+    pool: &PgPool,
+    memory: &MemoryScope,
+    query: &Query,
+    headers: &HeaderMap,
+) -> Response {
     let scope = match scope(
         memory,
         value(query, "agentId"),
@@ -154,7 +159,12 @@ pub(super) async fn get(pool: &PgPool, memory: &MemoryScope, query: &Query, head
     native_json(StatusCode::OK, result, headers)
 }
 
-pub(super) async fn buffer(pool: &PgPool, memory: &MemoryScope, body: &Value, headers: &HeaderMap) -> Response {
+pub(super) async fn buffer(
+    pool: &PgPool,
+    memory: &MemoryScope,
+    body: &Value,
+    headers: &HeaderMap,
+) -> Response {
     for field in ["agentId", "resourceId", "threadId"] {
         if body.get(field).is_some_and(|value| !value.is_string())
             || field == "agentId" && body.get(field).is_none()
@@ -221,7 +231,12 @@ const SEARCH: &str = r#"WITH message_docs AS MATERIALIZED (
     'before',COALESCE(before_items,'[]'::jsonb),'after',COALESCE(after_items,'[]'::jsonb)))
     FROM ranked WHERE strpos(lower(content),lower($3))>0 ORDER BY stamp DESC,id DESC LIMIT $4"#;
 
-pub(super) async fn search(pool: &PgPool, memory: &MemoryScope, query: &Query, headers: &HeaderMap) -> Response {
+pub(super) async fn search(
+    pool: &PgPool,
+    memory: &MemoryScope,
+    query: &Query,
+    headers: &HeaderMap,
+) -> Response {
     let Some(text) = value(query, "searchQuery").filter(|s| !s.is_empty() && s.len() <= 4096)
     else {
         return invalid_query_field(headers, "searchQuery");

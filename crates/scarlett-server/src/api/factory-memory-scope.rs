@@ -78,7 +78,10 @@ async fn resolve_project_scope(
     if !exists {
         return Err(project_not_found(headers));
     }
-    Ok(MemoryScope { org_id: org_id.to_owned(), project_id })
+    Ok(MemoryScope {
+        org_id: org_id.to_owned(),
+        project_id,
+    })
 }
 
 fn project_not_found(headers: &HeaderMap) -> Response {

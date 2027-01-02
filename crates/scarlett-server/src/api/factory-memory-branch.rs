@@ -16,23 +16,43 @@ pub(super) struct BranchError {
 
 impl BranchError {
     fn not_found() -> Self {
-        Self { status: StatusCode::NOT_FOUND, code: "BRANCH_NOT_FOUND", message: "The requested thread branch is unavailable." }
+        Self {
+            status: StatusCode::NOT_FOUND,
+            code: "BRANCH_NOT_FOUND",
+            message: "The requested thread branch is unavailable.",
+        }
     }
 
     fn corrupt(message: &'static str) -> Self {
-        Self { status: StatusCode::UNPROCESSABLE_ENTITY, code: "BRANCH_LINEAGE_CORRUPT", message }
+        Self {
+            status: StatusCode::UNPROCESSABLE_ENTITY,
+            code: "BRANCH_LINEAGE_CORRUPT",
+            message,
+        }
     }
 
     fn conflict(message: &'static str) -> Self {
-        Self { status: StatusCode::CONFLICT, code: "BRANCH_MUTATION_CONFLICT", message }
+        Self {
+            status: StatusCode::CONFLICT,
+            code: "BRANCH_MUTATION_CONFLICT",
+            message,
+        }
     }
 
     fn internal() -> Self {
-        Self { status: StatusCode::INTERNAL_SERVER_ERROR, code: "INTERNAL_ERROR", message: "Internal Server Error" }
+        Self {
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            code: "INTERNAL_ERROR",
+            message: "Internal Server Error",
+        }
     }
 
     fn response(self, headers: &axum::http::HeaderMap) -> Response {
-        native_json(self.status, json!({"error":format!("{}: {}",self.code,self.message)}), headers)
+        native_json(
+            self.status,
+            json!({"error":format!("{}: {}",self.code,self.message)}),
+            headers,
+        )
     }
 }
 
@@ -58,12 +78,15 @@ fn message_time(message: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
 }
 
 fn compare_messages(left: &Value, right: &Value) -> std::cmp::Ordering {
-    message_time(left).cmp(&message_time(right)).then_with(|| left["id"].as_str().cmp(&right["id"].as_str()))
+    message_time(left)
+        .cmp(&message_time(right))
+        .then_with(|| left["id"].as_str().cmp(&right["id"].as_str()))
 }
 
 /// Column projection paired with `memory_api::THREAD_JSON`. `THREAD_JSON`
 /// intentionally does not expose branch state; branch routes read it here.
-const BRANCH_COLUMNS: &str = r#""parentThreadId","branchPointMessageId","branchPointCreatedAt","branchCreatedAt""#;
+const BRANCH_COLUMNS: &str =
+    r#""parentThreadId","branchPointMessageId","branchPointCreatedAt","branchCreatedAt""#;
 
 fn parse_branch(
     parent: Option<String>,
@@ -76,7 +99,12 @@ fn parse_branch(
         (Some(parent), Some(point), Some(point_created), Some(created))
             if !parent.is_empty() && !point.is_empty() =>
         {
-            Ok(Some(Branch { parent, point, point_created, created }))
+            Ok(Some(Branch {
+                parent,
+                point,
+                point_created,
+                created,
+            }))
         }
         _ => Err(BranchError::corrupt("Stored branch lineage is invalid.")),
     }
@@ -97,7 +125,13 @@ fn public_thread(entry: &Entry) -> Value {
     thread
 }
 
-type BranchRow = (Value, Option<String>, Option<String>, Option<chrono::DateTime<chrono::Utc>>, Option<chrono::DateTime<chrono::Utc>>);
+type BranchRow = (
+    Value,
+    Option<String>,
+    Option<String>,
+    Option<chrono::DateTime<chrono::Utc>>,
+    Option<chrono::DateTime<chrono::Utc>>,
+);
 
 fn entry_from_row(row: BranchRow) -> Result<Entry, BranchError> {
     let (thread, parent, point, point_created, created) = row;
@@ -145,7 +179,11 @@ async fn read_entry_tx(
     entry_from_row(row)
 }
 
-async fn lineage(pool: &PgPool, scope: &MemoryScope, thread_id: &str) -> Result<Vec<Entry>, BranchError> {
+async fn lineage(
+    pool: &PgPool,
+    scope: &MemoryScope,
+    thread_id: &str,
+) -> Result<Vec<Entry>, BranchError> {
     let mut current = read_entry(pool, scope, thread_id).await?;
     let mut entries = Vec::new();
     let mut visited: HashSet<String> = HashSet::new();
@@ -153,14 +191,22 @@ async fn lineage(pool: &PgPool, scope: &MemoryScope, thread_id: &str) -> Result<
     loop {
         let id = current.thread["id"].as_str().unwrap_or_default().to_owned();
         if !visited.insert(id) {
-            return Err(BranchError::corrupt("Stored thread branch lineage contains a cycle."));
+            return Err(BranchError::corrupt(
+                "Stored thread branch lineage contains a cycle.",
+            ));
         }
         if entries.len() > MAX_DEPTH {
-            return Err(BranchError { status: StatusCode::BAD_REQUEST, code: "BRANCH_INVALID_REQUEST", message: "Thread branch ancestry exceeds the maximum depth of 100." });
+            return Err(BranchError {
+                status: StatusCode::BAD_REQUEST,
+                code: "BRANCH_INVALID_REQUEST",
+                message: "Thread branch ancestry exceeds the maximum depth of 100.",
+            });
         }
         let thread_resource = current.thread["resourceId"].as_str().unwrap_or_default();
         if resource.get_or_insert_with(|| thread_resource.to_owned()) != thread_resource {
-            return Err(BranchError::corrupt("Stored thread branch lineage crosses resources."));
+            return Err(BranchError::corrupt(
+                "Stored thread branch lineage crosses resources.",
+            ));
         }
         let parent = current.branch.as_ref().map(|branch| branch.parent.clone());
         entries.push(current);
@@ -185,14 +231,22 @@ async fn lineage_tx(
     loop {
         let id = current.thread["id"].as_str().unwrap_or_default().to_owned();
         if !visited.insert(id) {
-            return Err(BranchError::corrupt("Stored thread branch lineage contains a cycle."));
+            return Err(BranchError::corrupt(
+                "Stored thread branch lineage contains a cycle.",
+            ));
         }
         if entries.len() > MAX_DEPTH {
-            return Err(BranchError { status: StatusCode::BAD_REQUEST, code: "BRANCH_INVALID_REQUEST", message: "Thread branch ancestry exceeds the maximum depth of 100." });
+            return Err(BranchError {
+                status: StatusCode::BAD_REQUEST,
+                code: "BRANCH_INVALID_REQUEST",
+                message: "Thread branch ancestry exceeds the maximum depth of 100.",
+            });
         }
         let thread_resource = current.thread["resourceId"].as_str().unwrap_or_default();
         if resource.get_or_insert_with(|| thread_resource.to_owned()) != thread_resource {
-            return Err(BranchError::corrupt("Stored thread branch lineage crosses resources."));
+            return Err(BranchError::corrupt(
+                "Stored thread branch lineage crosses resources.",
+            ));
         }
         let parent = current.branch.as_ref().map(|branch| branch.parent.clone());
         entries.push(current);
@@ -223,10 +277,17 @@ fn merge_segment(
     if message_time(&point) != Some(branch.point_created)
         || point["resourceId"] != entry.thread["resourceId"]
     {
-        return Err(BranchError::corrupt("Stored thread branch point is not reachable."));
+        return Err(BranchError::corrupt(
+            "Stored thread branch point is not reachable.",
+        ));
     }
-    if physical.iter().any(|message| compare_messages(message, &point) != std::cmp::Ordering::Greater) {
-        return Err(BranchError::corrupt("Stored thread branch contains a message outside its branch segment."));
+    if physical
+        .iter()
+        .any(|message| compare_messages(message, &point) != std::cmp::Ordering::Greater)
+    {
+        return Err(BranchError::corrupt(
+            "Stored thread branch contains a message outside its branch segment.",
+        ));
     }
     reachable.retain(|message| compare_messages(message, &point) != std::cmp::Ordering::Greater);
     reachable.append(physical);
@@ -243,12 +304,26 @@ async fn collect_reachable(
     let mut reachable = Vec::new();
     for entry in entries {
         let resource = entry.thread["resourceId"].as_str().unwrap_or_default();
-        let mut physical = memory_api::physical_messages_tx(tx, scope, entry.thread["id"].as_str().unwrap_or_default(), resource)
-            .await
-            .map_err(|_| BranchError::internal())?;
+        let mut physical = memory_api::physical_messages_tx(
+            tx,
+            scope,
+            entry.thread["id"].as_str().unwrap_or_default(),
+            resource,
+        )
+        .await
+        .map_err(|_| BranchError::internal())?;
         merge_segment(&mut reachable, &mut physical, entry)?;
     }
     Ok(reachable)
+}
+
+pub(super) async fn reachable_messages_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    scope: &MemoryScope,
+    thread_id: &str,
+) -> Result<Vec<Value>, BranchError> {
+    let entries = lineage_tx(tx, scope, thread_id).await?;
+    collect_reachable(tx, scope, &entries).await
 }
 
 pub(super) async fn reachable_messages(
@@ -260,9 +335,14 @@ pub(super) async fn reachable_messages(
     let mut reachable = Vec::new();
     for entry in &entries {
         let resource = entry.thread["resourceId"].as_str().unwrap_or_default();
-        let mut physical = memory_api::physical_messages(pool, scope, entry.thread["id"].as_str().unwrap_or_default(), resource)
-            .await
-            .map_err(|_| BranchError::internal())?;
+        let mut physical = memory_api::physical_messages(
+            pool,
+            scope,
+            entry.thread["id"].as_str().unwrap_or_default(),
+            resource,
+        )
+        .await
+        .map_err(|_| BranchError::internal())?;
         merge_segment(&mut reachable, &mut physical, entry)?;
     }
     Ok(reachable)
@@ -275,8 +355,14 @@ fn branch_body_issues(body: &Value) -> Vec<Value> {
     let mut issues = Vec::new();
     match body.get("branchPointMessageId") {
         Some(Value::String(value)) if !value.is_empty() => {}
-        Some(Value::String(_)) => issues.push(issue("branchPointMessageId", "String must contain at least 1 character(s)")),
-        _ => issues.push(issue("branchPointMessageId", "Invalid input: expected string")),
+        Some(Value::String(_)) => issues.push(issue(
+            "branchPointMessageId",
+            "String must contain at least 1 character(s)",
+        )),
+        _ => issues.push(issue(
+            "branchPointMessageId",
+            "Invalid input: expected string",
+        )),
     }
     if let Some(metadata) = body.get("metadata") {
         if !metadata.is_object() {
@@ -287,7 +373,10 @@ fn branch_body_issues(body: &Value) -> Vec<Value> {
     if body.get("title").is_some_and(|title| !title.is_string()) {
         issues.push(issue("title", "Invalid input: expected string"));
     }
-    issues.extend(unexpected_keys(body, &["branchPointMessageId", "title", "metadata"]));
+    issues.extend(unexpected_keys(
+        body,
+        &["branchPointMessageId", "title", "metadata"],
+    ));
     issues
 }
 
@@ -382,15 +471,29 @@ pub(super) async fn branch_thread(
     }
 }
 
-pub(super) async fn parent_thread(pool: &PgPool, scope: &MemoryScope, thread_id: &str, headers: &axum::http::HeaderMap) -> Response {
+pub(super) async fn parent_thread(
+    pool: &PgPool,
+    scope: &MemoryScope,
+    thread_id: &str,
+    headers: &axum::http::HeaderMap,
+) -> Response {
     match lineage(pool, scope, thread_id).await {
-        Ok(entries) if entries.len() > 1 => native_json(StatusCode::OK, public_thread(&entries[entries.len() - 2]), headers),
+        Ok(entries) if entries.len() > 1 => native_json(
+            StatusCode::OK,
+            public_thread(&entries[entries.len() - 2]),
+            headers,
+        ),
         Ok(_) => native_json(StatusCode::OK, Value::Null, headers),
         Err(error) => error.response(headers),
     }
 }
 
-pub(super) async fn branch_history(pool: &PgPool, scope: &MemoryScope, thread_id: &str, headers: &axum::http::HeaderMap) -> Response {
+pub(super) async fn branch_history(
+    pool: &PgPool,
+    scope: &MemoryScope,
+    thread_id: &str,
+    headers: &axum::http::HeaderMap,
+) -> Response {
     match lineage(pool, scope, thread_id).await {
         Ok(entries) => {
             let history = entries.iter().map(|entry| json!({"thread":public_thread(entry),"branch":entry.branch.as_ref().map(public_branch)})).collect::<Vec<_>>();
@@ -400,7 +503,14 @@ pub(super) async fn branch_history(pool: &PgPool, scope: &MemoryScope, thread_id
     }
 }
 
-pub(super) async fn list_branches(pool: &PgPool, scope: &MemoryScope, thread_id: &str, page: i64, per_page: Option<i64>, headers: &axum::http::HeaderMap) -> Response {
+pub(super) async fn list_branches(
+    pool: &PgPool,
+    scope: &MemoryScope,
+    thread_id: &str,
+    page: i64,
+    per_page: Option<i64>,
+    headers: &axum::http::HeaderMap,
+) -> Response {
     let result: Result<Value, BranchError> = async {
         let entries = lineage(pool, scope, thread_id).await?;
         let parent = entries.last().ok_or_else(BranchError::not_found)?;

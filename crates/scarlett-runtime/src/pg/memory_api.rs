@@ -108,6 +108,23 @@ const INSERT_MESSAGE: &str = concat!(
     "ON CONFLICT (id) DO NOTHING",
 );
 
+const BRANCH_POINTS: &str = r#"
+SELECT owner.id,owner."branchPointMessageId",owner."branchPointCreatedAt",TRUE
+FROM scarlett_threads owner
+WHERE owner.id=ANY($1) AND owner.org_id=$2 AND owner.project_id=$3 AND owner."parentThreadId" IS NOT NULL
+UNION ALL
+SELECT parent.id,child."branchPointMessageId",child."branchPointCreatedAt",FALSE
+FROM scarlett_threads parent
+JOIN scarlett_threads child ON child."parentThreadId"=parent.id AND child.org_id=parent.org_id AND child.project_id=parent.project_id
+WHERE parent.id=ANY($1) AND parent.org_id=$2 AND parent.project_id=$3
+"#;
+
+const STORED_MESSAGE_STATE: &str = r#"SELECT COALESCE("createdAtZ","createdAt" AT TIME ZONE 'UTC'),content=$2::jsonb AND role=$3 FROM scarlett_messages WHERE id=$1 AND thread_id=$4 AND org_id=$5 AND project_id=$6"#;
+
+const STORED_MESSAGE_TIME: &str = r#"SELECT COALESCE("createdAtZ","createdAt" AT TIME ZONE 'UTC') FROM scarlett_messages WHERE id=$1 AND thread_id=$2 AND org_id=$3 AND project_id=$4"#;
+
+const NEW_MESSAGE_TIME: &str = r#"SELECT COALESCE($1::timestamptz,NOW())"#;
+
 const UPDATE_MESSAGE: &str = concat!(
     "UPDATE scarlett_messages SET content=$3, role=$4, type=",
     "CASE WHEN $4 = 'signal' THEN COALESCE($3::text::json #>> '{metadata,signal,tagName}', 'v2') ",
@@ -158,6 +175,7 @@ async fn save_in_tx(
     let destinations = revalidate_destinations(&locked, messages)?;
     revalidate_sources(tx, scope, &discovered, &locked).await?;
     verify_sources_match_destinations(messages, &discovered)?;
+    validate_save_branches(tx, scope, messages, &discovered, &parents).await?;
     let thread_ids = destinations
         .iter()
         .map(|(thread_id, _)| (*thread_id).to_owned())
@@ -186,6 +204,7 @@ async fn delete_in_tx(
     parents.dedup();
     let locked = lock_threads(tx, scope, &parents).await?;
     revalidate_sources(tx, scope, &discovered, &locked).await?;
+    validate_delete_branches(tx, scope, &discovered, &parents).await?;
     for (id, (_, thread_id, resource)) in discovered {
         let deleted = sqlx::query(DELETE_MESSAGE_TUPLE)
             .bind(id)
@@ -197,6 +216,116 @@ async fn delete_in_tx(
             .await?;
         if deleted.rows_affected() != 1 {
             return Err(MemoryError::MessageScope);
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone)]
+struct BranchPoint {
+    message_id: String,
+    created_at: chrono::DateTime<chrono::Utc>,
+    own: bool,
+}
+
+fn at_or_before(id: &str, created_at: chrono::DateTime<chrono::Utc>, point: &BranchPoint) -> bool {
+    created_at < point.created_at || (created_at == point.created_at && id <= point.message_id)
+}
+
+async fn branch_points(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    scope: &MemoryScope,
+    thread_ids: &[String],
+) -> Result<HashMap<String, Vec<BranchPoint>>, MemoryError> {
+    let rows =
+        sqlx::query_as::<_, (String, String, chrono::DateTime<chrono::Utc>, bool)>(BRANCH_POINTS)
+            .bind(thread_ids)
+            .bind(scope.org_id())
+            .bind(scope.project_id())
+            .fetch_all(&mut **tx)
+            .await?;
+    let mut points: HashMap<String, Vec<BranchPoint>> = HashMap::new();
+    for (thread_id, message_id, created_at, own) in rows {
+        points.entry(thread_id).or_default().push(BranchPoint {
+            message_id,
+            created_at,
+            own,
+        });
+    }
+    Ok(points)
+}
+
+async fn validate_save_branches(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    scope: &MemoryScope,
+    messages: &[NewMessage<'_>],
+    discovered: &BTreeMap<String, Discovered>,
+    thread_ids: &[String],
+) -> Result<(), MemoryError> {
+    let points = branch_points(tx, scope, thread_ids).await?;
+    for message in messages {
+        let stored = if discovered.contains_key(message.id) {
+            sqlx::query_as::<_, (chrono::DateTime<chrono::Utc>, bool)>(STORED_MESSAGE_STATE)
+                .bind(message.id)
+                .bind(message.content)
+                .bind(message.role)
+                .bind(message.thread_id)
+                .bind(scope.org_id())
+                .bind(scope.project_id())
+                .fetch_optional(&mut **tx)
+                .await?
+        } else {
+            None
+        };
+        let (created_at, unchanged) = match &stored {
+            Some((created_at, unchanged)) => (*created_at, *unchanged),
+            None => (
+                sqlx::query_scalar::<_, chrono::DateTime<chrono::Utc>>(NEW_MESSAGE_TIME)
+                    .bind(message.created_at)
+                    .fetch_one(&mut **tx)
+                    .await?,
+                false,
+            ),
+        };
+        for point in points.get(message.thread_id).into_iter().flatten() {
+            let stored_at_or_before = stored
+                .as_ref()
+                .is_some_and(|(stored_at, _)| at_or_before(message.id, *stored_at, point));
+            let result_at_or_before = at_or_before(message.id, created_at, point);
+            if (point.own && result_at_or_before)
+                || (result_at_or_before && (!stored_at_or_before || !unchanged))
+            {
+                return Err(MemoryError::BranchConflict);
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn validate_delete_branches(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    scope: &MemoryScope,
+    discovered: &BTreeMap<String, Discovered>,
+    thread_ids: &[String],
+) -> Result<(), MemoryError> {
+    let points = branch_points(tx, scope, thread_ids).await?;
+    for (id, (_, thread_id, _)) in discovered {
+        let created_at =
+            sqlx::query_scalar::<_, chrono::DateTime<chrono::Utc>>(STORED_MESSAGE_TIME)
+                .bind(id)
+                .bind(thread_id)
+                .bind(scope.org_id())
+                .bind(scope.project_id())
+                .fetch_one(&mut **tx)
+                .await?;
+        if points
+            .get(thread_id)
+            .into_iter()
+            .flatten()
+            .filter(|point| !point.own)
+            .any(|point| at_or_before(id, created_at, point))
+        {
+            return Err(MemoryError::BranchConflict);
         }
     }
     Ok(())

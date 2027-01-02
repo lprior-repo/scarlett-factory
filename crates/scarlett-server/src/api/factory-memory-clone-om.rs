@@ -1,6 +1,6 @@
+use scarlett_runtime::pg::memory_api::MemoryScope;
 use serde_json::Value;
 use sqlx::{Postgres, Row, Transaction};
-use scarlett_runtime::pg::memory_api::MemoryScope;
 
 const OM_TABLE: &str = "\"public\".\"scarlett_observational_memory\"";
 

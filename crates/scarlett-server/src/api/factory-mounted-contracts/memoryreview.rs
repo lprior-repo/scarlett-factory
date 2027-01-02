@@ -216,9 +216,14 @@ async fn mounted_memory_concurrent_branches_share_one_locked_read() -> TestResul
         .iter()
         .filter(|status| status.is_success())
         .count() as i64;
-    assert_eq!(children, successes, "every committed branch has a column-backed row");
+    assert_eq!(
+        children, successes,
+        "every committed branch has a column-backed row"
+    );
     for child in [first_body, second_body] {
-        let Some(child_id) = child["thread"]["id"].as_str() else { continue };
+        let Some(child_id) = child["thread"]["id"].as_str() else {
+            continue;
+        };
         let (status, history) = send(
             &router,
             Method::GET,
@@ -227,7 +232,11 @@ async fn mounted_memory_concurrent_branches_share_one_locked_read() -> TestResul
         )
         .await?;
         assert_eq!(status, StatusCode::OK, "{history}");
-        assert_eq!(history["history"].as_array().map(Vec::len), Some(2), "{history}");
+        assert_eq!(
+            history["history"].as_array().map(Vec::len),
+            Some(2),
+            "{history}"
+        );
     }
     Ok(())
 }
@@ -319,12 +328,23 @@ async fn mounted_memory_branch_columns_drive_lineage_reads() -> TestResult {
     .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     let child = body["thread"]["id"].as_str().expect("child id").to_owned();
-    assert_eq!(body["branch"]["parentThreadId"], json!("memory-branch-columns-source"));
-    assert_eq!(body["branch"]["branchPointMessageId"], json!("memory-branch-columns-m1"));
+    assert_eq!(
+        body["branch"]["parentThreadId"],
+        json!("memory-branch-columns-source")
+    );
+    assert_eq!(
+        body["branch"]["branchPointMessageId"],
+        json!("memory-branch-columns-m1")
+    );
     assert!(body["branch"]["branchPointCreatedAt"].is_string(), "{body}");
     assert!(body["branch"]["branchCreatedAt"].is_string(), "{body}");
     // No lineage in metadata: the columns are the only source of truth.
-    assert!(body["thread"]["metadata"].get("__mastra_thread_branch").is_none(), "{body}");
+    assert!(
+        body["thread"]["metadata"]
+            .get("__mastra_thread_branch")
+            .is_none(),
+        "{body}"
+    );
     assert_eq!(body["thread"]["metadata"]["owner"], json!("mounted"));
     let columns: (Option<String>, Option<String>, Option<chrono::DateTime<chrono::Utc>>, Option<chrono::DateTime<chrono::Utc>>) =
         sqlx::query_as(
@@ -368,7 +388,11 @@ async fn mounted_memory_branch_columns_drive_lineage_reads() -> TestResult {
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{history}");
-    assert_eq!(history["history"].as_array().map(Vec::len), Some(2), "{history}");
+    assert_eq!(
+        history["history"].as_array().map(Vec::len),
+        Some(2),
+        "{history}"
+    );
     assert_eq!(history["history"][0]["branch"], Value::Null);
     assert_eq!(
         history["history"][1]["branch"]["parentThreadId"],
@@ -390,5 +414,170 @@ async fn mounted_memory_branch_columns_drive_lineage_reads() -> TestResult {
     .await?;
     assert_eq!(status, StatusCode::OK, "{parent}");
     assert_eq!(parent["id"], json!("memory-branch-columns-source"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_memory_branch_mutations_preserve_prefix_and_clone_reachable_history() -> TestResult
+{
+    let fx = fixture().await?;
+    let router = memory_router(&fx).await?;
+    let resource_id = "memory-branch-safety-resource";
+    let parent_id = "memory-branch-safety-parent";
+    seed_thread(&fx.pool, parent_id, resource_id).await?;
+    for (id, created_at) in [
+        ("memory-branch-safety-point", "2026-01-01T00:00:00Z"),
+        ("memory-branch-safety-tail", "2026-01-01T00:02:00Z"),
+    ] {
+        seed_message(&fx.pool, id, parent_id, resource_id, created_at).await?;
+    }
+    let (status, branch) = send(
+        &router,
+        Method::POST,
+        &format!("/api/memory/threads/{parent_id}/branch"),
+        Some(json!({"branchPointMessageId":"memory-branch-safety-point"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{branch}");
+    let child_id = branch["thread"]["id"]
+        .as_str()
+        .ok_or("missing child id")?
+        .to_owned();
+    let reply = json!({
+        "id":"memory-branch-safety-reply",
+        "threadId":child_id,
+        "resourceId":resource_id,
+        "role":"user",
+        "content":{"format":2,"parts":[{"type":"text","text":"child reply"}]},
+        "createdAt":"2026-01-01T00:03:00Z"
+    });
+    let (status, saved) = send(
+        &router,
+        Method::POST,
+        "/api/memory/save-messages?agentId=code-agent",
+        Some(json!({"messages":[reply]})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let allowed_tail_update = json!({
+        "id":"memory-branch-safety-tail",
+        "threadId":parent_id,
+        "resourceId":resource_id,
+        "role":"user",
+        "content":{"format":2,"parts":[{"type":"text","text":"allowed tail update"}]},
+        "createdAt":"2026-01-01T00:02:00Z"
+    });
+    let (status, saved) = send(
+        &router,
+        Method::POST,
+        "/api/memory/save-messages?agentId=code-agent",
+        Some(json!({"messages":[allowed_tail_update]})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let clone_id = "memory-branch-safety-clone";
+    let (status, cloned) = send(
+        &router,
+        Method::POST,
+        &format!("/api/memory/threads/{child_id}/clone?agentId=code-agent"),
+        Some(json!({"newThreadId":clone_id})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{cloned}");
+    let messages = cloned["clonedMessages"]
+        .as_array()
+        .ok_or("missing cloned messages")?;
+    assert_eq!(messages.len(), 2, "{cloned}");
+    assert_eq!(
+        messages[0]["content"]["parts"][0]["text"],
+        json!("memory-branch-safety-point")
+    );
+    assert_eq!(
+        messages[1]["content"]["parts"][0]["text"],
+        json!("child reply")
+    );
+    assert_ne!(messages[0]["id"], json!("memory-branch-safety-point"));
+    assert_ne!(messages[1]["id"], json!("memory-branch-safety-reply"));
+    let prefix_rewrite = json!({
+        "id":"memory-branch-safety-point",
+        "threadId":parent_id,
+        "resourceId":resource_id,
+        "role":"user",
+        "content":{"format":2,"parts":[{"type":"text","text":"rewritten"}]},
+        "createdAt":"2026-01-01T00:00:00Z"
+    });
+    let (status, conflict) = send(
+        &router,
+        Method::POST,
+        "/api/memory/save-messages?agentId=code-agent",
+        Some(json!({"messages":[prefix_rewrite]})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
+    let (status, conflict) = send(
+        &router,
+        Method::POST,
+        "/api/memory/messages/delete?agentId=code-agent",
+        Some(json!({"messageIds":["memory-branch-safety-point"]})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
+    let (status, conflict) = send(
+        &router,
+        Method::DELETE,
+        &format!("/api/memory/threads/{parent_id}?agentId=code-agent"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
+    for thread_id in [parent_id, child_id.as_str()] {
+        let (status, conflict) = send(
+            &router,
+            Method::POST,
+            &format!("/api/memory/threads/{thread_id}/transfer"),
+            Some(json!({"resourceId":"memory-branch-safety-other"})),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
+    }
+    let before: String =
+        sqlx::query_scalar(r#"SELECT "updatedAtZ"::text FROM scarlett_threads WHERE id=$1"#)
+            .bind(&child_id)
+            .fetch_one(&fx.pool)
+            .await?;
+    let (status, unchanged) = send(
+        &router,
+        Method::POST,
+        &format!("/api/memory/threads/{child_id}/transfer"),
+        Some(json!({"resourceId":resource_id})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{unchanged}");
+    let after: String =
+        sqlx::query_scalar(r#"SELECT "updatedAtZ"::text FROM scarlett_threads WHERE id=$1"#)
+            .bind(&child_id)
+            .fetch_one(&fx.pool)
+            .await?;
+    assert_eq!(after, before);
+    let (status, deleted) = send(
+        &router,
+        Method::DELETE,
+        &format!("/api/memory/threads/{child_id}?agentId=code-agent"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    let remaining: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM scarlett_messages WHERE thread_id=$1")
+            .bind(&child_id)
+            .fetch_one(&fx.pool)
+            .await?;
+    assert_eq!(remaining, 0);
+    let stored: String = sqlx::query_scalar(
+        "SELECT content::text FROM scarlett_messages WHERE id='memory-branch-safety-point'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert!(stored.contains("memory-branch-safety-point"), "{stored}");
     Ok(())
 }

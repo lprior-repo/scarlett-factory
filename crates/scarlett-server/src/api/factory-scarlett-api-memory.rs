@@ -1,7 +1,10 @@
 use std::borrow::Cow;
 
 use axum::{Extension, extract::Request, http::StatusCode, response::Response};
-use scarlett_runtime::pg::{memory_api::{self, MemoryScope}, scarlett_memory::{MemoryError, NewMessage, NewThread, Order}};
+use scarlett_runtime::pg::{
+    memory_api::{self, MemoryScope},
+    scarlett_memory::{MemoryError, NewMessage, NewThread, Order},
+};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -32,18 +35,18 @@ const THREAD_NOT_FOUND: &str = "Thread not found";
 #[path = "factory-memory-scope.rs"]
 mod memory_scope;
 pub(super) use memory_scope::{MemoryPrincipal, production_principal};
+#[path = "factory-memory-branch.rs"]
+mod branch;
 #[path = "factory-memory-clone-om.rs"]
 mod clone_om;
 #[path = "factory-memory-threads.rs"]
 mod mutations;
-#[path = "factory-memory-branch.rs"]
-mod branch;
 #[path = "factory-memory-observations.rs"]
 mod observations;
 #[path = "factory-memory-working.rs"]
 mod working;
-use mutations::{clone_thread, create_thread, delete_thread, transfer_thread, update_thread};
 use branch::{branch_history, branch_thread, list_branches, parent_thread};
+use mutations::{clone_thread, create_thread, delete_thread, transfer_thread, update_thread};
 use working::{update_working_memory, working_memory};
 pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
@@ -86,7 +89,11 @@ pub(super) async fn handle(
     let path = match network_alias_path(raw_path) {
         Some(path) => path,
         None if raw_path.starts_with("/api/memory/network") => {
-            return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), &headers);
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":"Not found"}),
+                &headers,
+            );
         }
         None => Cow::Borrowed(raw_path),
     };
@@ -134,7 +141,16 @@ pub(super) async fn handle(
             }
         }
     };
-    handle_mutation(&storage.pool, &scope, &path, &method, &query, body, &headers).await
+    handle_mutation(
+        &storage.pool,
+        &scope,
+        &path,
+        &method,
+        &query,
+        body,
+        &headers,
+    )
+    .await
 }
 
 /// Maps a `/api/memory/network/...` path onto the plain route it aliases.
@@ -192,13 +208,31 @@ async fn handle_get(
         return observations::search(pool, &scope, query, headers).await;
     }
     if path.starts_with("/api/memory/threads/") {
-        if let Some(thread_id) = path.strip_prefix("/api/memory/threads/").and_then(|p| p.strip_suffix("/parent")) {
+        if let Some(thread_id) = path
+            .strip_prefix("/api/memory/threads/")
+            .and_then(|p| p.strip_suffix("/parent"))
+        {
+            if thread_id.is_empty() || thread_id.contains('/') {
+                return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers);
+            }
             return parent_thread(pool, scope, thread_id, headers).await;
         }
-        if let Some(thread_id) = path.strip_prefix("/api/memory/threads/").and_then(|p| p.strip_suffix("/branch-history")) {
+        if let Some(thread_id) = path
+            .strip_prefix("/api/memory/threads/")
+            .and_then(|p| p.strip_suffix("/branch-history"))
+        {
+            if thread_id.is_empty() || thread_id.contains('/') {
+                return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers);
+            }
             return branch_history(pool, scope, thread_id, headers).await;
         }
-        if let Some(thread_id) = path.strip_prefix("/api/memory/threads/").and_then(|p| p.strip_suffix("/branches")) {
+        if let Some(thread_id) = path
+            .strip_prefix("/api/memory/threads/")
+            .and_then(|p| p.strip_suffix("/branches"))
+        {
+            if thread_id.is_empty() || thread_id.contains('/') {
+                return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers);
+            }
             let page = match parse_number(value(query, "page"), 0) {
                 Ok(number) => number,
                 Err(message) => return invalid_pagination(query, headers, message),
@@ -314,7 +348,11 @@ async fn read_threads(
     direction: &str,
 ) -> Result<Value, ()> {
     let offset = page.saturating_mul(per_page);
-    let order = if direction == "ASC" { Order::Asc } else { Order::Desc };
+    let order = if direction == "ASC" {
+        Order::Asc
+    } else {
+        Order::Desc
+    };
     let (mut threads, total) = memory_api::list_threads(
         pool,
         scope,
@@ -354,9 +392,15 @@ async fn thread_read(
         return thread_not_found(headers);
     }
     if let Some(thread_id) = thread_path.strip_suffix("/working-memory") {
+        if thread_id.is_empty() || thread_id.contains('/') {
+            return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers);
+        }
         return working_memory(pool, scope, Some(thread_id), agent_id, query, headers).await;
     }
     if let Some(thread_id) = thread_path.strip_suffix("/messages") {
+        if thread_id.is_empty() || thread_id.contains('/') {
+            return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers);
+        }
         return read_messages(pool, scope, thread_id, query, headers).await;
     }
     if let Some(agent_id) = agent_id
@@ -364,7 +408,17 @@ async fn thread_read(
     {
         return response;
     }
-    read_thread(pool, scope, thread_path, value(query, "resourceId"), headers).await
+    if thread_path.contains('/') {
+        return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers);
+    }
+    read_thread(
+        pool,
+        scope,
+        thread_path,
+        value(query, "resourceId"),
+        headers,
+    )
+    .await
 }
 
 async fn read_thread(
@@ -395,11 +449,18 @@ async fn read_thread(
 fn sanitize_thread(thread: &mut Value) {
     omit_invalid_metadata(thread);
     if let Some(metadata) = thread.get_mut("metadata").and_then(Value::as_object_mut) {
-        for key in ["__mastra_thread_branch", "__mastra_thread_branch_parent", "__mastra_thread_branch_state"] {
+        for key in [
+            "__mastra_thread_branch",
+            "__mastra_thread_branch_parent",
+            "__mastra_thread_branch_state",
+        ] {
             metadata.remove(key);
         }
         if metadata.is_empty() {
-            thread.as_object_mut().expect("thread object").remove("metadata");
+            thread
+                .as_object_mut()
+                .expect("thread object")
+                .remove("metadata");
         }
     }
 }
@@ -412,8 +473,14 @@ fn omit_invalid_metadata(thread: &mut Value) {
     }
 }
 
-async fn read_thread_by_id(pool: &PgPool, scope: &MemoryScope, thread_id: &str) -> Result<Option<Value>, ()> {
-    memory_api::get_thread(pool, scope, thread_id).await.map_err(|_| ())
+async fn read_thread_by_id(
+    pool: &PgPool,
+    scope: &MemoryScope,
+    thread_id: &str,
+) -> Result<Option<Value>, ()> {
+    memory_api::get_thread(pool, scope, thread_id)
+        .await
+        .map_err(|_| ())
 }
 
 async fn threads_table_exists(pool: &PgPool) -> Result<bool, ()> {
@@ -524,8 +591,17 @@ async fn load_messages(
     let offset = per_page.map_or(0, |per_page| page.saturating_mul(per_page).max(0));
     let messages = match (order, per_page) {
         (_, None) => messages,
-        (Order::Asc, Some(per_page)) => messages.into_iter().skip(offset as usize).take(per_page as usize).collect(),
-        (Order::Desc, Some(per_page)) => messages.into_iter().rev().skip(offset as usize).take(per_page as usize).collect(),
+        (Order::Asc, Some(per_page)) => messages
+            .into_iter()
+            .skip(offset as usize)
+            .take(per_page as usize)
+            .collect(),
+        (Order::Desc, Some(per_page)) => messages
+            .into_iter()
+            .rev()
+            .skip(offset as usize)
+            .take(per_page as usize)
+            .collect(),
     };
     Ok(Some(json!({
         "messages":messages,
@@ -636,7 +712,9 @@ async fn handle_mutation(
     body: Value,
     headers: &axum::http::HeaderMap,
 ) -> Response {
-    if path == "/api/memory/observational-memory/buffer-status" {
+    if path == "/api/memory/observational-memory/buffer-status"
+        && *method == axum::http::Method::POST
+    {
         return observations::buffer(pool, scope, &body, headers).await;
     }
     let agent_id = value(query, "agentId");
@@ -665,18 +743,23 @@ async fn handle_mutation(
         return delete_messages(pool, scope, &body, headers).await;
     }
     if let Some(suffix) = path.strip_prefix("/api/memory/threads/") {
-        if let Some(thread_id) = suffix.strip_suffix("/working-memory") {
-            if thread_id.contains('/') {
+        if let Some(thread_id) = suffix.strip_suffix("/working-memory")
+            && *method == axum::http::Method::POST
+        {
+            if thread_id.is_empty() || thread_id.contains('/') {
                 return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers);
             }
             let agent_id = required_agent!();
             if let Some(response) = agent_gate(pool, agent_id, headers).await {
                 return response;
             }
-            return update_working_memory(pool, scope, thread_id, agent_id, query, &body, headers).await;
+            return update_working_memory(pool, scope, thread_id, agent_id, query, &body, headers)
+                .await;
         }
-        if let Some(thread_id) = suffix.strip_suffix("/branch") {
-            if thread_id.contains('/') {
+        if let Some(thread_id) = suffix.strip_suffix("/branch")
+            && *method == axum::http::Method::POST
+        {
+            if thread_id.is_empty() || thread_id.contains('/') {
                 return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers);
             }
             if let Some(agent_id) = agent_id
@@ -686,18 +769,30 @@ async fn handle_mutation(
             }
             return branch_thread(pool, scope, thread_id, &body, headers).await;
         }
-        if let Some(thread_id) = suffix.strip_suffix("/clone") {
-            if thread_id.contains('/') {
+        if let Some(thread_id) = suffix.strip_suffix("/clone")
+            && *method == axum::http::Method::POST
+        {
+            if thread_id.is_empty() || thread_id.contains('/') {
                 return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers);
             }
             let agent_id = required_agent!();
             if let Some(response) = agent_gate(pool, agent_id, headers).await {
                 return response;
             }
-            return clone_thread(pool, scope, thread_id, value(query, "resourceId"), &body, headers).await;
+            return clone_thread(
+                pool,
+                scope,
+                thread_id,
+                value(query, "resourceId"),
+                &body,
+                headers,
+            )
+            .await;
         }
-        if let Some(thread_id) = suffix.strip_suffix("/transfer") {
-            if thread_id.contains('/') {
+        if let Some(thread_id) = suffix.strip_suffix("/transfer")
+            && *method == axum::http::Method::POST
+        {
+            if thread_id.is_empty() || thread_id.contains('/') {
                 return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers);
             }
             if let Some(agent_id) = agent_id
@@ -711,7 +806,16 @@ async fn handle_mutation(
             return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers);
         }
         if *method == axum::http::Method::PATCH {
-            return update_thread(pool, scope, required_agent!(), suffix, query, &body, headers).await;
+            return update_thread(
+                pool,
+                scope,
+                required_agent!(),
+                suffix,
+                query,
+                &body,
+                headers,
+            )
+            .await;
         }
         if *method == axum::http::Method::DELETE {
             let agent_id = required_agent!();
@@ -961,6 +1065,11 @@ async fn save_messages(
             headers,
         ),
         Err(MemoryError::MessageScope) => session_not_found(headers),
+        Err(MemoryError::BranchConflict) => native_json(
+            StatusCode::CONFLICT,
+            json!({"error":"BRANCH_MUTATION_CONFLICT: A message mutation cannot rewrite a referenced branch prefix."}),
+            headers,
+        ),
         Err(MemoryError::TranscriptFormat(_)) => storage_failure(headers),
         Err(MemoryError::Database(_)) => storage_failure(headers),
     }
@@ -980,7 +1089,12 @@ fn valid_message_ids(value: &Value) -> bool {
     }
 }
 
-async fn delete_messages(pool: &PgPool, scope: &MemoryScope, body: &Value, headers: &axum::http::HeaderMap) -> Response {
+async fn delete_messages(
+    pool: &PgPool,
+    scope: &MemoryScope,
+    body: &Value,
+    headers: &axum::http::HeaderMap,
+) -> Response {
     let Some(object) = body.as_object() else {
         return invalid_request_body(
             headers,
@@ -1029,6 +1143,11 @@ async fn delete_messages(pool: &PgPool, scope: &MemoryScope, body: &Value, heade
             headers,
         ),
         Err(MemoryError::MessageScope) => session_not_found(headers),
+        Err(MemoryError::BranchConflict) => native_json(
+            StatusCode::CONFLICT,
+            json!({"error":"BRANCH_MUTATION_CONFLICT: Referenced branch-prefix messages cannot be deleted."}),
+            headers,
+        ),
         Err(MemoryError::ThreadNotFound(_)) => thread_not_found(headers),
         Err(MemoryError::TranscriptFormat(_)) => storage_failure(headers),
         Err(MemoryError::Database(_)) => storage_failure(headers),
@@ -1072,11 +1191,11 @@ mod memory_content_tests {
 }
 
 #[cfg(test)]
-#[path = "factory-scarlett-api-memory-mounted-message-tests.rs"]
-mod mounted_message_tests;
-#[cfg(test)]
 #[path = "factory-scarlett-api-memory-branch-tests.rs"]
 mod branch_tests;
+#[cfg(test)]
+#[path = "factory-scarlett-api-memory-mounted-message-tests.rs"]
+mod mounted_message_tests;
 
 #[cfg(test)]
 pub(crate) mod scope_testing {
