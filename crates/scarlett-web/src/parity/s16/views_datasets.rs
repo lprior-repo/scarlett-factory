@@ -124,6 +124,65 @@ pub fn csv_items(table: &CsvTable, fields: &[CsvField]) -> Result<Vec<NewItem>, 
         .collect()
 }
 
+/// Tracks one CSV batch import attempt.
+///
+/// `uncertain` means the request may already have reached the server, so it
+/// blocks a blind re-import that could duplicate rows until the user starts
+/// over with a new file selection or dismisses the banner.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct ImportState {
+    error: Option<String>,
+    message: Option<String>,
+    uncertain: bool,
+}
+
+impl ImportState {
+    fn reset(&mut self) {
+        self.error = None;
+        self.message = None;
+        self.uncertain = false;
+    }
+
+    fn confirmed(&mut self, imported: Option<usize>) {
+        self.uncertain = false;
+        self.error = None;
+        self.message = Some(match imported {
+            Some(imported) => format!("Imported {imported} rows"),
+            None => "Import committed; refresh the dataset to see the new rows".to_owned(),
+        });
+    }
+
+    fn unknown_outcome(&mut self, message: &LoadError) {
+        self.uncertain = true;
+        self.error = Some(format!(
+            "Import failed: {message}. The result is unknown. Refresh the dataset and reconcile the rows manually before importing again."
+        ));
+    }
+}
+
+/// Reads the row count out of a confirmed batch-import response.
+///
+/// The server answers `POST /api/datasets/{id}/items/batch` with
+/// `{"count":N,"items":[...]}` (`BatchResponse` in
+/// `factory-scarlett-api-datasets-item-writes.rs`), where `count` covers every
+/// row the batch resolved, including idempotent replays. `None` means the 2xx
+/// body could not be read, which is still a confirmed commit.
+fn confirmed_import_count(body: &Value) -> Option<usize> {
+    body.get("count")
+        .and_then(Value::as_u64)
+        .and_then(|count| usize::try_from(count).ok())
+        .or_else(|| body.get("items").and_then(Value::as_array).map(Vec::len))
+}
+
+async fn batch_add_items(project_id: &str, dataset_id: &str, items: &[NewItem]) -> Result<Option<usize>, LoadError> {
+    let body = super::api_transport::post_accepted(
+        project_id,
+        &format!("/api/datasets/{}/items/batch", api_transport_encode(dataset_id)),
+        &json!({"items": items}),
+    ).await?;
+    Ok(body.as_ref().and_then(confirmed_import_count))
+}
+
 fn context_path(ctx: &ScreenContext, suffix: &str) -> String {
     project_path(&ctx.project_id, suffix)
 }
@@ -486,9 +545,7 @@ pub fn dataset_detail(ctx: ScreenContext) -> Element {
     let mut search = use_signal(|| ctx.first("q").unwrap_or_default().to_owned());
     let mut csv_table = use_signal(|| None::<CsvTable>);
     let mut csv_fields = use_signal(Vec::<CsvField>::new);
-    let mut csv_error = use_signal(|| None::<String>);
-    let mut importing = use_signal(|| false);
-    let mut import_message = use_signal(|| None::<String>);
+    let mut import = use_signal(ImportState::default);
     let navigator = use_navigator();
     let id = dataset_id.clone();
     let project_id = ctx.project_id.clone();
@@ -564,7 +621,7 @@ pub fn dataset_detail(ctx: ScreenContext) -> Element {
                         ItemRows { ctx: ctx.clone(), items: items.clone(), search: search() }
                     }
                     if version.is_none() || version == Some(dataset.version) {
-                        CsvImport { project_id: ctx.project_id.clone(), dataset_id: dataset.id.clone(), table: csv_table, fields: csv_fields, error: csv_error, importing: importing, message: import_message, refresh: refresh }
+                        CsvImport { project_id: ctx.project_id.clone(), dataset_id: dataset.id.clone(), table: csv_table, fields: csv_fields, import, refresh }
                     }
                 },
                 Some(Err(error)) => rsx! { ErrorView { error: error.clone(), title: "Failed to load dataset".to_owned(), retry: { let mut refresh = refresh; move |_| refresh += 1 } } },
@@ -618,13 +675,12 @@ fn ItemRows(ctx: ScreenContext, items: Vec<DatasetItem>, search: String) -> Elem
 fn CsvImport(
     project_id: String,
     dataset_id: String,
-    table: Signal<Option<CsvTable>>,
-    fields: Signal<Vec<CsvField>>,
-    error: Signal<Option<String>>,
-    importing: Signal<bool>,
-    message: Signal<Option<String>>,
+    mut table: Signal<Option<CsvTable>>,
+    mut fields: Signal<Vec<CsvField>>,
+    mut import: Signal<ImportState>,
     mut refresh: Signal<u64>,
 ) -> Element {
+    let mut importing = use_signal(|| false);
     let parsed = table.read().clone();
     rsx! {
         section { class: "parity-panel", aria_labelledby: "csv-import-title",
@@ -632,19 +688,18 @@ fn CsvImport(
             p { id: "csv-map-help", "Map each column using its keyboard-accessible select. Multiple Input or Ground Truth columns become objects keyed by column name." }
             label { r#for: "dataset-csv-file", "CSV file" }
             input { id: "dataset-csv-file", r#type: "file", accept: ".csv,text/csv", aria_describedby: "csv-map-help", onchange: move |event: FormEvent| async move {
-                error.set(None);
-                message.set(None);
+                import.write().reset();
                 let Some(file) = event.files().into_iter().next() else {
                     table.set(None);
-                    error.set(Some("Choose a CSV file to import.".to_owned()));
+                    import.write().error = Some("Choose a CSV file to import.".to_owned());
                     return;
                 };
                 match file.read_string().await {
                     Ok(text) => match parse_csv(&text) {
                         Ok(parsed) => { fields.set(initial_csv_fields(&parsed)); table.set(Some(parsed)); },
-                        Err(message) => { table.set(None); error.set(Some(message)); },
+                        Err(message) => { table.set(None); import.write().error = Some(message); },
                     },
-                    Err(message) => { table.set(None); error.set(Some(format!("Could not read the file: {message}"))); },
+                    Err(message) => { table.set(None); import.write().error = Some(format!("Could not read the file: {message}")); },
                 }
             } }
             if let Some(parsed) = parsed {
@@ -654,7 +709,7 @@ fn CsvImport(
                             label { r#for: "csv-map-{index}", "{header}" }
                             select { id: "csv-map-{index}", value: fields.read().get(index).copied().unwrap_or(CsvField::Ignore).value(), onchange: move |event| {
                                 fields.write()[index] = CsvField::parse(&event.value());
-                                error.set(None);
+                                import.write().error = None;
                             },
                                 option { value: "ignore", "Ignore" }
                                 option { value: "input", "Input" }
@@ -665,29 +720,24 @@ fn CsvImport(
                     }
                 }
                 p { role: "status", "Preview Data: {parsed.rows.len()} rows" }
-                button { r#type: "button", disabled: importing(), onclick: {
+                button { r#type: "button", disabled: importing() || import.read().uncertain, onclick: {
                     let parsed = parsed.clone();
                     move |_| {
                         importing.set(true);
-                        error.set(None);
-                        message.set(None);
+                        import.write().reset();
                         let items = csv_items(&parsed, &fields());
                         let project_id = project_id.clone();
                         let dataset_id = dataset_id.clone();
                         spawn(async move {
                             match items {
-                                Err(message) => error.set(Some(message)),
+                                Err(message) => import.write().error = Some(message),
                                 Ok(items) => {
-                                    let mut imported = 0;
-                                    for item in &items {
-                                        match api::add_item(&project_id, &dataset_id, item).await {
-                                            Ok(_) => imported += 1,
-                                            Err(message) => { error.set(Some(format!("Failed to import CSV: {message}"))); break; },
-                                        }
-                                    }
-                                    if imported > 0 {
-                                        message.set(Some(format!("Imported {imported} rows")));
-                                        *refresh.write() += 1;
+                                    match batch_add_items(&project_id, &dataset_id, &items).await {
+                                        Ok(imported) => {
+                                            import.write().confirmed(imported);
+                                            *refresh.write() += 1;
+                                        },
+                                        Err(message) => import.write().unknown_outcome(&message),
                                     }
                                 },
                             }
@@ -696,8 +746,13 @@ fn CsvImport(
                     }
                 }, "Import {parsed.rows.len()} rows" }
             }
-            if let Some(message) = error() { p { role: "alert", "{message}" } }
-            if let Some(message) = message() { p { role: "status", "{message}" } }
+            if let Some(message) = import.read().error.clone() {
+                div { role: "alert",
+                    p { "{message}" }
+                    button { r#type: "button", disabled: importing(), onclick: move |_| import.write().reset(), "Dismiss" }
+                }
+            }
+            if let Some(message) = import.read().message.clone() { p { role: "status", "{message}" } }
         }
     }
 }
@@ -823,6 +878,7 @@ pub fn item_versions(ctx: ScreenContext) -> Element {
         let right_item = right_item.clone();
         let right_project_id = right_project_id.clone();
         move || {
+            let _ = refresh();
             let compare = compare;
             let right_dataset = right_dataset.clone();
             let right_item = right_item.clone();
@@ -978,6 +1034,7 @@ pub fn dataset_versions(ctx: ScreenContext) -> Element {
         let left_id = left_id.clone();
         let left_project_id = left_project_id.clone();
         move || {
+            let _ = refresh();
             let version = left_version;
             let left_id = left_id.clone();
             let left_project_id = left_project_id.clone();
@@ -995,6 +1052,7 @@ pub fn dataset_versions(ctx: ScreenContext) -> Element {
         let right_id = right_id.clone();
         let right_project_id = right_project_id.clone();
         move || {
+            let _ = refresh();
             let version = right_version;
             let right_id = right_id.clone();
             let right_project_id = right_project_id.clone();
@@ -1027,7 +1085,7 @@ pub fn dataset_versions(ctx: ScreenContext) -> Element {
                     if ids.len() < 2 {
                         EmptyState { message: "Select at least two versions to compare.".to_owned() }
                     } else {
-                        VersionComparison { ctx: ctx.clone(), left: left_version.unwrap(), right: right_version.unwrap(), left_items: left.read().as_ref().and_then(|result| result.as_ref().ok()).cloned().flatten(), right_items: right.read().as_ref().and_then(|result| result.as_ref().ok()).cloned().flatten() }
+                        VersionComparison { ctx: ctx.clone(), left: left_version.unwrap(), right: right_version.unwrap(), left_items: left.read().clone(), right_items: right.read().clone(), retry: move |_| refresh += 1 }
                     }
                 },
                 Some(Err(message)) => rsx! { ErrorView { error: message.clone(), title: "Could not load the versions.".to_owned(), retry: { let mut refresh = refresh; move |_| refresh += 1 } } },
@@ -1088,10 +1146,17 @@ fn VersionComparison(
     ctx: ScreenContext,
     left: i64,
     right: i64,
-    left_items: Option<Vec<DatasetItem>>,
-    right_items: Option<Vec<DatasetItem>>,
+    left_items: Option<Result<Option<Vec<DatasetItem>>, LoadError>>,
+    right_items: Option<Result<Option<Vec<DatasetItem>>, LoadError>>,
+    retry: EventHandler<()>,
 ) -> Element {
-    let (Some(left_items), Some(right_items)) = (left_items, right_items) else {
+    if let Some(Err(error)) = left_items.as_ref().or(right_items.as_ref()) {
+        return rsx! { ErrorView { error: error.clone(), title: "Failed to load items".to_owned(), retry } };
+    }
+    if let Some(Err(error)) = right_items.as_ref() {
+        return rsx! { ErrorView { error: error.clone(), title: "Failed to load items".to_owned(), retry } };
+    }
+    let (Some(Ok(Some(left_items))), Some(Ok(Some(right_items)))) = (left_items, right_items) else {
         return rsx! { Loading { label: "Loading items".to_owned() } };
     };
     let mut ids = left_items
@@ -1144,7 +1209,7 @@ mod tests {
         let items = csv_items(&table, &fields).unwrap();
         assert_eq!(items[0].input, json!({"question":"q","context":"c"}));
         assert_eq!(items[0].ground_truth, Some(json!("a")));
-        assert_eq!(items[0].metadata.unwrap().get("source"), Some(&json!("s")));
+        assert_eq!(items[0].metadata.as_ref().unwrap().get("source"), Some(&json!("s")));
     }
 
     #[test]
@@ -1152,6 +1217,50 @@ mod tests {
         let table = parse_csv("a,b\n1,2\n").unwrap();
         assert!(csv_items(&table, &[CsvField::Ignore, CsvField::Ignore]).is_err());
         assert!(csv_items(&table, &[CsvField::Input]).is_err());
+    }
+
+    #[test]
+    fn batch_import_count_comes_from_the_confirmed_response() {
+        let body = json!({"count": 3, "items": [1, 2, 3]});
+        assert_eq!(confirmed_import_count(&body), Some(3));
+        // A confirmed 200 without a numeric `count` still reports the rows it
+        // returned instead of claiming the outcome is unknown.
+        assert_eq!(confirmed_import_count(&json!({"items": [1, 2]})), Some(2));
+        assert_eq!(confirmed_import_count(&json!({"count": null})), None);
+        assert_eq!(confirmed_import_count(&json!({"count": "3"})), None);
+    }
+
+    #[test]
+    fn new_selection_and_dismiss_rearm_import_after_an_unknown_outcome() {
+        let mut state = ImportState::default();
+        state.unknown_outcome(&LoadError::Failed("connection reset".to_owned()));
+        assert!(state.uncertain, "an unknown outcome must block a blind re-import");
+        assert!(state.error.is_some());
+
+        state.reset();
+        assert!(!state.uncertain, "dismissing the banner re-arms the import");
+        assert_eq!(state.error, None);
+        assert_eq!(state.message, None);
+
+        state.unknown_outcome(&LoadError::Failed("connection reset".to_owned()));
+        state.reset();
+        assert!(!state.uncertain, "selecting a new file re-arms the import");
+    }
+
+    #[test]
+    fn a_confirmed_import_reports_the_count_and_clears_the_latch() {
+        let mut state = ImportState::default();
+        state.unknown_outcome(&LoadError::Failed("connection reset".to_owned()));
+        state.confirmed(Some(4));
+        assert!(!state.uncertain);
+        assert_eq!(state.error, None);
+        assert_eq!(state.message.as_deref(), Some("Imported 4 rows"));
+
+        state.confirmed(None);
+        assert_eq!(
+            state.message.as_deref(),
+            Some("Import committed; refresh the dataset to see the new rows")
+        );
     }
 
     #[test]

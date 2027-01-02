@@ -126,7 +126,14 @@ pub fn registration() -> Registration {
     }
 }
 
+pub use url::query_pairs;
 pub use views_datasets::{CsvField, csv_items, initial_csv_fields};
+
+#[component]
+pub fn Screen(kind: ScreenKind, context: ScreenContext) -> Element {
+    render(kind, context)
+}
+
 pub fn render(kind: ScreenKind, context: ScreenContext) -> Element {
     registration()
         .screens

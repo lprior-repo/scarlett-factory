@@ -1,14 +1,14 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use dioxus::prelude::*;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::ScreenContext;
 use super::api;
-use super::api_transport::{LoadError, encode};
+use super::api_transport::{LoadError, encode, patch, post};
 use super::components::{EmptyState, LoadErrorView, status_class};
 use super::models::{
-    Comparison, Dataset, Experiment, ExperimentPage, ExperimentResult, NewExperiment, ResultPage,
+    Comparison, Dataset, Experiment, ExperimentPage, ExperimentResult, ExperimentSummary, ResultPage,
     ReviewSummary, Score,
 };
 use super::url::build_query;
@@ -31,13 +31,124 @@ struct ListData {
 struct CompareData {
     experiments: Vec<Experiment>,
     comparison: Comparison,
+    results: BTreeMap<String, Vec<ExperimentResult>>,
+    scores: BTreeMap<String, Vec<Score>>,
 }
 
 #[derive(Clone, Debug)]
-struct DetailData {
-    experiment: Experiment,
+struct ResultsData {
     results: ResultPage,
     scores: Vec<Score>,
+    scores_error: Option<LoadError>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct ExperimentDraft {
+    name: String,
+    description: String,
+    target_type: String,
+    target_id: String,
+    version: Option<i64>,
+    request_context: Option<Value>,
+    agent_version: String,
+    scorer_ids: Vec<String>,
+}
+
+impl ExperimentDraft {
+    fn body(&self) -> Value {
+        let mut body = Map::new();
+        body.insert("name".to_owned(), json!(self.name));
+        if !self.description.is_empty() {
+            body.insert("description".to_owned(), json!(self.description));
+        }
+        body.insert("targetType".to_owned(), json!(self.target_type));
+        body.insert("targetId".to_owned(), json!(self.target_id));
+        if let Some(version) = self.version {
+            body.insert("version".to_owned(), json!(version));
+        }
+        if let Some(request_context) = &self.request_context {
+            body.insert("requestContext".to_owned(), request_context.clone());
+        }
+        if !self.agent_version.is_empty() {
+            body.insert("agentVersion".to_owned(), json!(self.agent_version));
+        }
+        if !self.scorer_ids.is_empty() {
+            body.insert("scorerIds".to_owned(), json!(self.scorer_ids));
+        }
+        Value::Object(body)
+    }
+}
+
+fn experiment_patch(
+    name: &str,
+    original_name: Option<&str>,
+    description: &str,
+    original_description: Option<&str>,
+) -> Value {
+    let mut body = Map::new();
+    if name != original_name.unwrap_or_default() {
+        body.insert("name".to_owned(), json!(name));
+    }
+    let description = (!description.is_empty()).then_some(description);
+    if description != original_description {
+        body.insert(
+            "description".to_owned(),
+            description.map_or(Value::Null, |value| json!(value)),
+        );
+    }
+    Value::Object(body)
+}
+
+fn result_patch(result: &ExperimentResult, status: &str, tags: &[String], comment: &str) -> Value {
+    let mut body = Map::new();
+    let status = (!status.is_empty()).then_some(status);
+    if status != result.status.as_deref() {
+        body.insert("status".to_owned(), status.map_or(Value::Null, |value| json!(value)));
+    }
+    let tags = (!tags.is_empty()).then_some(tags);
+    if tags != result.tags.as_deref() {
+        body.insert("tags".to_owned(), tags.map_or(Value::Null, |value| json!(value)));
+    }
+    let comment = (!comment.is_empty()).then_some(comment);
+    if comment != result.comment.as_deref() {
+        body.insert("comment".to_owned(), comment.map_or(Value::Null, |value| json!(value)));
+    }
+    Value::Object(body)
+}
+
+fn experiment_request_key(context: &ScreenContext) -> String {
+    format!(
+        "{}:{}:{}:{}",
+        context.project_id,
+        context.dataset_id.as_deref().unwrap_or_default(),
+        context.experiment_id.as_deref().unwrap_or_default(),
+        build_query(&context.query)
+    )
+}
+
+fn result_item_path(context: &ScreenContext, experiment: &str, item: &str) -> String {
+    experiments_path(
+        &context.project_id,
+        &format!("/{}/items/{}", encode(experiment), encode(item)),
+        build_query(&context.query),
+    )
+}
+
+fn average_score(scores: &[Score]) -> Option<f64> {
+    let values = scores.iter().filter_map(|score| score.score).collect::<Vec<_>>();
+    (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len() as f64)
+}
+
+fn metric_visible(hidden: &BTreeSet<String>, metric: &str) -> bool {
+    !hidden.contains(metric)
+}
+
+fn toggle_metric(hidden: &mut BTreeSet<String>, metric: &str, visible: bool) {
+    if visible {
+        hidden.remove(metric);
+    } else {
+        hidden.insert(metric.to_owned());
+    }
 }
 
 fn experiments_path(project_id: &str, suffix: &str, query: String) -> String {
@@ -192,37 +303,59 @@ fn parse_request_context(source: &str) -> Result<Option<Value>, String> {
 fn NewExperimentForm(
     context: ScreenContext,
     datasets: Vec<Dataset>,
+    initial: Option<Experiment>,
     on_cancel: EventHandler<()>,
     on_created: EventHandler<String>,
 ) -> Element {
-    let initial_dataset = context
-        .first("dataset")
-        .or(context.dataset_id.as_deref())
-        .unwrap_or_default()
-        .to_owned();
+    let initial_dataset = initial
+        .as_ref()
+        .and_then(|experiment| experiment.dataset_id.clone())
+        .or_else(|| context.first("dataset").map(str::to_owned))
+        .or_else(|| context.dataset_id.clone())
+        .unwrap_or_default();
     let mut dataset = use_signal(|| initial_dataset);
-    let mut name = use_signal(String::new);
-    let mut description = use_signal(String::new);
-    let mut target_type = use_signal(|| "agent".to_owned());
-    let mut target_id = use_signal(String::new);
-    let mut version = use_signal(String::new);
+    let mut name = use_signal(|| {
+        initial.as_ref().map_or_else(String::new, |experiment| {
+            format!("{} (rerun)", experiment.display_name())
+        })
+    });
+    let mut description = use_signal(|| {
+        initial.as_ref().and_then(|experiment| experiment.description.clone()).unwrap_or_default()
+    });
+    let mut target_type = use_signal(|| {
+        initial.as_ref().and_then(|experiment| experiment.target_type.clone()).unwrap_or_else(|| "agent".to_owned())
+    });
+    let mut target_id = use_signal(|| {
+        initial.as_ref().and_then(|experiment| experiment.target_id.clone()).unwrap_or_default()
+    });
+    let mut version = use_signal(|| {
+        initial.as_ref().and_then(|experiment| experiment.dataset_version).map(|value| value.to_string()).unwrap_or_default()
+    });
     let mut request_context = use_signal(String::new);
+    let mut agent_version = use_signal(|| {
+        initial.as_ref().and_then(|experiment| experiment.agent_version.clone()).unwrap_or_default()
+    });
+    let mut scorer_ids = use_signal(|| {
+        initial.as_ref().and_then(|experiment| experiment.scorer_ids.clone()).unwrap_or_default().join(", ")
+    });
+    let active = initial.as_ref().is_some_and(|experiment| !experiment.settled());
     let mut pending = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
-    let can_submit = !dataset.read().is_empty()
+    let can_submit = !active
+        && !dataset.read().is_empty()
         && !name.read().trim().is_empty()
         && !target_id.read().trim().is_empty()
         && !*pending.read();
     rsx! {
         form {
             class: "experiment-create-form",
-            aria_label: "New experiment",
+            aria_label: if initial.is_some() { "Rerun experiment" } else { "New experiment" },
             onsubmit: move |event| {
                 event.prevent_default();
                 if !can_submit {
                     return;
                 }
-                let version = match version.read().trim() {
+                let parsed_version = match version.read().trim() {
                     "" => None,
                     value => match value.parse::<i64>() {
                         Ok(value) if value > 0 => Some(value),
@@ -239,21 +372,24 @@ fn NewExperimentForm(
                         return;
                     }
                 };
-                let description = description.read().trim().to_owned();
-                let body = NewExperiment {
+                let draft = ExperimentDraft {
                     name: name.read().trim().to_owned(),
-                    description: (!description.is_empty()).then_some(description),
+                    description: description.read().trim().to_owned(),
                     target_type: target_type.read().clone(),
                     target_id: target_id.read().trim().to_owned(),
-                    version,
+                    version: parsed_version,
                     request_context,
+                    agent_version: agent_version.read().trim().to_owned(),
+                    scorer_ids: scorer_ids.read().split(',').map(str::trim).filter(|id| !id.is_empty()).map(str::to_owned).collect(),
                 };
+                let body = draft.body();
                 let dataset = dataset.read().clone();
                 let project_id = context.project_id.clone();
                 pending.set(true);
                 error.set(None);
                 spawn(async move {
-                    let result = api::create_experiment(&project_id, &dataset, &body).await;
+                    let path = format!("/api/datasets/{}/experiments", encode(&dataset));
+                    let result = post::<ExperimentSummary>(&project_id, &path, &body).await;
                     pending.set(false);
                     match result {
                         Ok(summary) => on_created.call(summary.experiment_id),
@@ -261,12 +397,16 @@ fn NewExperimentForm(
                     }
                 });
             },
-            h2 { "New experiment" }
+            h2 { if initial.is_some() { "Rerun experiment" } else { "New experiment" } }
             p { "Run every item in a dataset through an agent, workflow or scorer." }
+            if active {
+                p { class: "parity-error", role: "status", "This experiment is still running or pending. Rerun is available after it settles." }
+            }
             label { r#for: "experiment-dataset", "Dataset" }
             select {
                 id: "experiment-dataset",
                 required: true,
+                disabled: initial.is_some(),
                 value: dataset.read().clone(),
                 onchange: move |event| dataset.set(event.value()),
                 option { value: "", "Select a dataset" }
@@ -275,19 +415,9 @@ fn NewExperimentForm(
                 }
             }
             label { r#for: "experiment-name", "Experiment name" }
-            input {
-                id: "experiment-name",
-                required: true,
-                value: name.read().clone(),
-                oninput: move |event| name.set(event.value()),
-            }
+            input { id: "experiment-name", required: true, value: name.read().clone(), oninput: move |event| name.set(event.value()) }
             label { r#for: "experiment-description", "Description" }
-            textarea {
-                id: "experiment-description",
-                placeholder: "Optional",
-                value: description.read().clone(),
-                oninput: move |event| description.set(event.value()),
-            }
+            textarea { id: "experiment-description", placeholder: "Optional", value: description.read().clone(), oninput: move |event| description.set(event.value()) }
             label { r#for: "experiment-target-type", "Target type" }
             select {
                 id: "experiment-target-type",
@@ -298,38 +428,25 @@ fn NewExperimentForm(
                 }
             }
             label { r#for: "experiment-target-id", "Target ID" }
-            input {
-                id: "experiment-target-id",
-                required: true,
-                placeholder: "Pick an agent, workflow or scorer",
-                value: target_id.read().clone(),
-                oninput: move |event| target_id.set(event.value()),
-            }
+            input { id: "experiment-target-id", required: true, placeholder: "Pick an agent, workflow or scorer", value: target_id.read().clone(), oninput: move |event| target_id.set(event.value()) }
             label { r#for: "experiment-version", "Dataset version" }
-            input {
-                id: "experiment-version",
-                r#type: "number",
-                min: "1",
-                value: version.read().clone(),
-                oninput: move |event| version.set(event.value()),
-            }
+            input { id: "experiment-version", r#type: "number", min: "1", value: version.read().clone(), oninput: move |event| version.set(event.value()) }
+            label { r#for: "experiment-agent-version", "Agent version" }
+            input { id: "experiment-agent-version", value: agent_version.read().clone(), oninput: move |event| agent_version.set(event.value()) }
+            label { r#for: "experiment-scorers", "Scorer IDs" }
+            input { id: "experiment-scorers", placeholder: "scorer-one, scorer-two", value: scorer_ids.read().clone(), oninput: move |event| scorer_ids.set(event.value()) }
             label { r#for: "experiment-request-context", "Request context (JSON)" }
-            textarea {
-                id: "experiment-request-context",
-                aria_label: "Request context JSON",
-                value: request_context.read().clone(),
-                oninput: move |event| request_context.set(event.value()),
-            }
+            textarea { id: "experiment-request-context", aria_label: "Request context JSON", value: request_context.read().clone(), oninput: move |event| request_context.set(event.value()) }
             if let Some(message) = error.read().as_ref() {
                 div { class: "parity-error", role: "alert",
                     p { "{message}" }
-                    button { r#type: "button", onclick: move |_| error.set(None), "Dismiss" }
+                    button { r#type: "submit", disabled: !can_submit, "Retry" }
                 }
             }
             div { class: "form-actions",
                 button { r#type: "button", disabled: *pending.read(), onclick: move |_| on_cancel.call(()), "Cancel" }
                 button { r#type: "submit", disabled: !can_submit,
-                    if *pending.read() { "Starting…" } else { "Run experiment" }
+                    if *pending.read() { "Starting…" } else if initial.is_some() { "Rerun experiment" } else { "Run experiment" }
                 }
             }
         }
@@ -337,6 +454,12 @@ fn NewExperimentForm(
 }
 
 pub fn experiments_list(context: ScreenContext) -> Element {
+    let key = experiment_request_key(&context);
+    rsx! { ExperimentsList { key: "{key}", context } }
+}
+
+#[component]
+fn ExperimentsList(context: ScreenContext) -> Element {
     let navigator = use_navigator();
     let mut refresh = use_signal(|| 0_u64);
     let mut creating = use_signal(|| false);
@@ -395,7 +518,9 @@ pub fn experiments_list(context: ScreenContext) -> Element {
             }
             if *creating.read() {
                 NewExperimentForm {
+                    key: "new-experiment-{context.project_id}",
                     context: context.clone(),
+                    initial: None,
                     datasets: experiments_snapshot.as_ref().and_then(|result| result.as_ref().ok()).map(|data| data.datasets.clone()).unwrap_or_default(),
                     on_cancel: move |_| creating.set(false),
                     on_created: {
@@ -607,7 +732,7 @@ pub fn experiments_list(context: ScreenContext) -> Element {
                                                         aria_label: "Delete experiment {experiment.id}",
                                                         onclick: {
                                                             let id = experiment.id.clone();
-                                                            move |_| delete_candidate.set(Some(id.clone())),
+                                                            move |_| delete_candidate.set(Some(id.clone()))
                                                         },
                                                         "Delete"
                                                     }
@@ -650,7 +775,10 @@ pub fn experiments_list(context: ScreenContext) -> Element {
                 section { class: "confirm-dialog", role: "alertdialog", aria_label: "Delete Experiment",
                     h2 { "Delete Experiment" }
                     p { "Its results and traces will be deleted too. This can't be undone." }
-                    button { r#type: "button", onclick: move |_| delete_candidate.set(None), "Cancel" }
+                    if let Some(message) = mutation_error.read().as_ref() {
+                        p { class: "parity-error", role: "alert", "{message}" }
+                    }
+                    button { r#type: "button", onclick: move |_| { delete_candidate.set(None); mutation_error.set(None); }, "Cancel" }
                     button {
                         r#type: "button",
                         onclick: {
@@ -658,19 +786,20 @@ pub fn experiments_list(context: ScreenContext) -> Element {
                             move |_| {
                             let id = id.clone();
                             let project_id = project_id.clone();
-                            delete_candidate.set(None);
+                            mutation_error.set(None);
                             spawn(async move {
                                 match api::delete_experiment(&project_id, &id).await {
                                     Ok(()) => {
+                                        delete_candidate.set(None);
                                         selected.write().retain(|selected| selected != &id);
                                         refresh += 1;
                                     }
-                                    Err(error) => mutation_error.set(Some(format!("Failed to delete experiment: {error}"))),
+                                    Err(error) => mutation_error.set(Some(format!("Failed to delete experiment: {error}. Retry or cancel."))),
                                 }
                             });
                             }
                         },
-                        "Delete experiment"
+                        if mutation_error.read().is_some() { "Retry delete" } else { "Delete experiment" }
                     }
                 }
             }
@@ -679,13 +808,127 @@ pub fn experiments_list(context: ScreenContext) -> Element {
 }
 
 pub fn compare_experiments(context: ScreenContext) -> Element {
+    let key = experiment_request_key(&context);
+    rsx! { CompareExperiments { key: "{key}", context } }
+}
+
+fn stored_hidden_metrics() -> BTreeSet<String> {
+    web_sys::window()
+        .and_then(|window| window.local_storage().ok().flatten())
+        .and_then(|storage| storage.get_item("scarlett.experiment.hiddenMetrics").ok().flatten())
+        .map(|value| value.split(',').filter(|value| !value.is_empty()).map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+fn store_hidden_metrics(hidden: &BTreeSet<String>) {
+    if let Some(storage) = web_sys::window().and_then(|window| window.local_storage().ok().flatten()) {
+        let _ = storage.set_item(
+            "scarlett.experiment.hiddenMetrics",
+            &hidden.iter().cloned().collect::<Vec<_>>().join(","),
+        );
+    }
+}
+
+fn timestamp_millis(value: &str) -> Option<f64> {
+    let value = js_sys::Date::parse(value);
+    value.is_finite().then_some(value)
+}
+
+fn result_duration(results: &[ExperimentResult]) -> Option<String> {
+    let durations = results
+        .iter()
+        .filter_map(|result| {
+            Some(
+                timestamp_millis(result.completed_at.as_deref()?)?
+                    - timestamp_millis(result.started_at.as_deref()?)?,
+            )
+        })
+        .filter(|duration| *duration >= 0.0)
+        .collect::<Vec<_>>();
+    (!durations.is_empty()).then(|| {
+        let milliseconds = durations.iter().sum::<f64>() / durations.len() as f64;
+        format!("{:.2}s", milliseconds / 1000.0)
+    })
+}
+
+fn score_delta(value: Option<f64>, baseline: Option<f64>) -> String {
+    match (value, baseline) {
+        (Some(value), Some(baseline)) => format!("{value:.3} ({:+.3})", value - baseline),
+        (Some(value), None) => format!("{value:.3}"),
+        _ => "—".to_owned(),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct MetricRow {
+    key: String,
+    label: String,
+    values: Vec<String>,
+}
+
+fn comparison_metric_rows(data: &CompareData, hidden: &BTreeSet<String>) -> Vec<MetricRow> {
+    let mut rows = vec![MetricRow {
+        key: "status".to_owned(),
+        label: "Status".to_owned(),
+        values: data.experiments.iter().map(|experiment| status_label(&experiment.status).to_owned()).collect(),
+    }];
+    if metric_visible(hidden, "average") {
+        let averages = data.experiments.iter().map(|experiment| {
+            average_score(data.scores.get(&experiment.id).map(Vec::as_slice).unwrap_or_default())
+        }).collect::<Vec<_>>();
+        rows.push(MetricRow {
+            key: "average".to_owned(),
+            label: "Average score".to_owned(),
+            values: averages.iter().enumerate().map(|(index, value)| {
+                if index == 0 { score_delta(*value, None) } else { score_delta(*value, averages[0]) }
+            }).collect(),
+        });
+    }
+    if metric_visible(hidden, "errors") {
+        rows.push(MetricRow {
+            key: "errors".to_owned(),
+            label: "Errors".to_owned(),
+            values: data.experiments.iter().map(|experiment| experiment.failed_count.to_string()).collect(),
+        });
+    }
+    if metric_visible(hidden, "duration") {
+        rows.push(MetricRow {
+            key: "duration".to_owned(),
+            label: "Average duration".to_owned(),
+            values: data.experiments.iter().map(|experiment| {
+                result_duration(data.results.get(&experiment.id).map(Vec::as_slice).unwrap_or_default()).unwrap_or_else(|| "—".to_owned())
+            }).collect(),
+        });
+    }
+    let scorers = data.scores.values().flatten().filter_map(|score| score.scorer_id.clone()).collect::<BTreeSet<_>>();
+    for scorer in scorers {
+        let key = format!("scorer:{scorer}");
+        if !metric_visible(hidden, &key) {
+            continue;
+        }
+        let averages = data.experiments.iter().map(|experiment| {
+            let scores = data.scores.get(&experiment.id).map(Vec::as_slice).unwrap_or_default();
+            let matching = scores.iter().filter(|score| score.scorer_id.as_deref() == Some(&scorer)).cloned().collect::<Vec<_>>();
+            average_score(&matching)
+        }).collect::<Vec<_>>();
+        rows.push(MetricRow {
+            key,
+            label: format!("Scorer {scorer}"),
+            values: averages.iter().enumerate().map(|(index, value)| {
+                if index == 0 { score_delta(*value, None) } else { score_delta(*value, averages[0]) }
+            }).collect(),
+        });
+    }
+    rows
+}
+
+#[component]
+fn CompareExperiments(context: ScreenContext) -> Element {
     let navigator = use_navigator();
     let mut refresh = use_signal(|| 0_u64);
-    let dataset = context
-        .first("dataset")
-        .or(context.dataset_id.as_deref())
-        .unwrap_or_default()
-        .to_owned();
+    let mut hidden_metrics = use_signal(stored_hidden_metrics);
+    let mut rename_candidate = use_signal(|| None::<Experiment>);
+    let dataset = context.first("dataset").or(context.dataset_id.as_deref()).unwrap_or_default().to_owned();
     let baseline = context.first("baseline").unwrap_or_default().to_owned();
     let mut contenders = Vec::<String>::new();
     for id in context.all("contender") {
@@ -699,46 +942,48 @@ pub fn compare_experiments(context: ScreenContext) -> Element {
     let resource_dataset = dataset.clone();
     let resource_baseline = baseline.clone();
     let resource_contenders = contenders.clone();
-    let comparison = use_resource({
+    let comparison = use_resource(move || {
+        let _ = refresh();
+        let resource_context = resource_context.clone();
+        let resource_project_id = resource_project_id.clone();
         let resource_dataset = resource_dataset.clone();
         let resource_baseline = resource_baseline.clone();
         let resource_contenders = resource_contenders.clone();
-        let resource_project_id = resource_project_id.clone();
-        move || {
-            let _ = refresh();
-            let resource_dataset = resource_dataset.clone();
-            let resource_baseline = resource_baseline.clone();
-            let resource_contenders = resource_contenders.clone();
-            let resource_project_id = resource_project_id.clone();
-            async move {
-                if resource_dataset.is_empty()
-                    || resource_baseline.is_empty()
-                    || resource_contenders.is_empty()
-                {
-                    return Ok::<_, LoadError>(None);
-                }
-                let mut ids = vec![resource_baseline.clone()];
-                ids.extend(resource_contenders.iter().cloned());
-                let loaded = futures::future::join_all(ids.iter().map(|id| {
-                    api::get_dataset_experiment(&resource_project_id, &resource_dataset, id)
-                }))
-                .await;
-                let mut experiments = Vec::with_capacity(ids.len());
-                for experiment in loaded {
-                    experiments.push(experiment?);
-                }
-                let result = api::compare(
-                    &resource_project_id,
-                    &resource_dataset,
-                    &ids,
-                    &resource_baseline,
-                )
-                .await?;
-                Ok(Some(CompareData {
-                    experiments,
-                    comparison: result,
-                }))
+        async move {
+            if resource_dataset.is_empty() || resource_baseline.is_empty() || resource_contenders.is_empty() {
+                return Ok::<_, LoadError>(None);
             }
+            let mut ids = vec![resource_baseline.clone()];
+            ids.extend(resource_contenders.iter().cloned());
+            let loaded = futures::future::join_all(ids.iter().map(|id| {
+                api::get_dataset_experiment(&resource_project_id, &resource_dataset, id)
+            })).await;
+            let mut experiments = Vec::with_capacity(ids.len());
+            for experiment in loaded {
+                experiments.push(experiment?);
+            }
+            let result = api::compare(&resource_project_id, &resource_dataset, &ids, &resource_baseline).await?;
+            let loaded = futures::future::join_all(ids.iter().map(|id| {
+                let project_id = resource_project_id.clone();
+                let dataset = resource_dataset.clone();
+                let id = id.clone();
+                async move {
+                    let (results, scores) = futures::join!(
+                        api::all_experiment_results(&project_id, &dataset, &id),
+                        api::run_scores(&project_id, &id)
+                    );
+                    Ok::<_, LoadError>((id, results?, scores?))
+                }
+            })).await;
+            let mut results = BTreeMap::new();
+            let mut scores = BTreeMap::new();
+            for loaded in loaded {
+                let (id, experiment_results, experiment_scores) = loaded?;
+                results.insert(id.clone(), experiment_results);
+                scores.insert(id, experiment_scores);
+            }
+            let _ = resource_context;
+            Ok(Some(CompareData { experiments, comparison: result, results, scores }))
         }
     });
     let comparison_snapshot = comparison.read().clone();
@@ -750,81 +995,120 @@ pub fn compare_experiments(context: ScreenContext) -> Element {
             }
             if !complete {
                 EmptyState { message: "Select two to ten experiments to compare.".to_owned() }
-                p { "Use the URL format: /experiments/compare?dataset=<datasetId>&baseline=<experimentId>&contender=<experimentId>" }
             } else {
                 match &comparison_snapshot {
-                    Some(Ok(Some(data))) => rsx! {
-                        p { "Comparing ", "{data.experiments.len()}", " experiments" }
-                        div { class: "table-scroll",
-                            table { class: "comparison-table",
-                                thead {
-                                    tr {
-                                        th { "Items" }
-                                        for (index, experiment) in data.experiments.iter().enumerate() {
-                                            th { key: "{experiment.id}",
-                                                div { "{experiment.display_name()}" }
-                                                div { if index == 0 { "Baseline" } else { "Contender {index}" } }
-                                                if index > 0 {
-                                                    button {
-                                                        r#type: "button",
-                                                        onclick: {
+                    Some(Ok(Some(data))) => {
+                        let rows = comparison_metric_rows(data, &hidden_metrics.read());
+                        let metric_keys = std::iter::once("average".to_owned())
+                            .chain(std::iter::once("errors".to_owned()))
+                            .chain(std::iter::once("duration".to_owned()))
+                            .chain(data.scores.values().flatten().filter_map(|score| score.scorer_id.clone()).map(|id| format!("scorer:{id}"))).collect::<BTreeSet<_>>();
+                        rsx! {
+                            p { "Comparing {data.experiments.len()} experiments" }
+                            details { class: "comparison-metrics",
+                                summary { "Metrics" }
+                                for key in metric_keys {
+                                    label { key: "{key}",
+                                        input {
+                                            r#type: "checkbox",
+                                            checked: metric_visible(&hidden_metrics.read(), &key),
+                                            onchange: move |event| {
+                                                let mut next = hidden_metrics.read().clone();
+                                                toggle_metric(&mut next, &key, event.checked());
+                                                store_hidden_metrics(&next);
+                                                hidden_metrics.set(next);
+                                            },
+                                        }
+                                        if key == "average" { "Average score" } else if key == "errors" { "Errors" } else if key == "duration" { "Average duration" } else { "{key}" }
+                                    }
+                                }
+                            }
+                            div { class: "table-scroll",
+                                table { class: "comparison-table",
+                                    thead {
+                                        tr {
+                                            th { "Items" }
+                                            for (index, experiment) in data.experiments.iter().enumerate() {
+                                                th { key: "{experiment.id}",
+                                                    div { "{experiment.display_name()}" }
+                                                    div { if data.comparison.baseline_id == experiment.id { "Baseline" } else { "Contender {index}" } }
+                                                    button { r#type: "button", onclick: {
+                                                        let experiment = experiment.clone();
+                                                        move |_| rename_candidate.set(Some(experiment.clone()))
+                                                    }, "Rename" }
+                                                    if data.comparison.baseline_id != experiment.id {
+                                                        button { r#type: "button", onclick: {
                                                             let context = context.clone();
                                                             let dataset = dataset.clone();
                                                             let navigator = navigator.clone();
                                                             let experiment_id = experiment.id.clone();
                                                             let experiments = data.experiments.clone();
                                                             move |_| {
-                                                            let context = context.clone();
-                                                            let dataset = dataset.clone();
-                                                            let next_baseline = experiment_id.clone();
-                                                            let mut next_contenders = vec![experiments[0].id.clone()];
-                                                            next_contenders.extend(experiments.iter().skip(1).filter(|item| item.id != next_baseline).map(|item| item.id.clone()));
-                                                            navigator.push(comparison_path(&context, &dataset, &next_baseline, &next_contenders));
-                                                        } },
-                                                        "Set as baseline"
+                                                                let next_baseline = experiment_id.clone();
+                                                                let mut next_contenders = experiments.iter().filter(|item| item.id != next_baseline).map(|item| item.id.clone()).collect::<Vec<_>>();
+                                                                navigator.push(comparison_path(&context, &dataset, &next_baseline, &next_contenders));
+                                                            }
+                                                        }, "Set as baseline" }
                                                     }
                                                 }
                                             }
                                         }
-                                    }
-                                    tr { aria_label: "Summary",
-                                        th { "Status" }
-                                        for experiment in &data.experiments {
-                                            td { key: "{experiment.id}", "{status_label(&experiment.status)}" }
-                                        }
-                                    }
-                                }
-                                tbody {
-                                    for item in &data.comparison.items {
-                                        tr { key: "{item.item_id}", aria_label: "{item.item_id}",
-                                            th {
-                                                div { "Item ID: {item.item_id}" }
-                                                details {
-                                                    summary { "Input" }
-                                                    pre { "{payload(&item.input)}" }
-                                                }
-                                                details {
-                                                    summary { "Ground truth" }
-                                                    pre { "{payload(&item.ground_truth)}" }
+                                        for row in rows {
+                                            tr { key: "{row.key}", aria_label: "Summary {row.label}",
+                                                th { "{row.label}" }
+                                                for (index, value) in row.values.iter().enumerate() {
+                                                    td { key: "{data.experiments[index].id}", "{value}" }
                                                 }
                                             }
-                                            for experiment in &data.experiments {
-                                                td { key: "{experiment.id}",
-                                                    match item.results.get(&experiment.id) {
-                                                        Some(Some(result)) => rsx! {
-                                                            details { open: true,
-                                                                summary { "Output" }
-                                                                pre { "{payload(&result.output)}" }
-                                                            }
-                                                            if !result.scores.is_empty() {
-                                                                ul { aria_label: "Scores",
-                                                                    for (scorer, score) in &result.scores {
-                                                                        li { key: "{scorer}", "{scorer}: {score.map(|score| score.to_string()).unwrap_or_default()}" }
+                                        }
+                                    }
+                                    tbody {
+                                        for item in &data.comparison.items {
+                                            tr { key: "{item.item_id}", aria_label: "{item.item_id}",
+                                                th {
+                                                    div { "Item ID: {item.item_id}" }
+                                                    details { summary { "Input" } pre { "{payload(&item.input)}" } }
+                                                    details { summary { "Ground truth" } pre { "{payload(&item.ground_truth)}" } }
+                                                }
+                                                for experiment in &data.experiments {
+                                                    td { key: "{experiment.id}",
+                                                        match item.results.get(&experiment.id) {
+                                                            Some(Some(result)) => rsx! {
+                                                                details { open: true, summary { "Output" } pre { "{payload(&result.output)}" } }
+                                                                if !result.scores.is_empty() {
+                                                                    ul { aria_label: "Scores",
+                                                                        for (scorer, score) in &result.scores {
+                                                                            li { key: "{scorer}",
+                                                                                "{scorer}: {score.map(|score| score.to_string()).unwrap_or_else(|| \"—\".to_owned())}"
+                                                                                {
+                                                                                    let reason = data.scores.get(&experiment.id).map(Vec::as_slice).unwrap_or_default().iter().find(|candidate| {
+                                                                                        candidate.scorer_id.as_deref() == Some(scorer)
+                                                                                            && (candidate.entity_id.as_deref() == Some(item.item_id.as_str()) || candidate.dataset_item_id.as_deref() == Some(item.item_id.as_str()))
+                                                                                    });
+                                                                                    if let Some(score) = reason {
+                                                                                        rsx! {
+                                                                                            if let Some(reason) = &score.reason { span { " — {reason}" } }
+                                                                                            if let Some(error) = &score.error { span { class: "parity-error", " — {error}" } }
+                                                                                        }
+                                                                                    } else {
+                                                                                        rsx! {}
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
                                                                     }
                                                                 }
-                                                            }
-                                                        },
-                                                        _ => rsx! { span { "—" } },
+                                                                {
+                                                                    let review = data.results.get(&experiment.id).map(Vec::as_slice).unwrap_or_default().iter().find(|candidate| candidate.item_id == item.item_id);
+                                                                    if let Some(review) = review {
+                                                                        rsx! { p { "Review: {review.status.as_deref().unwrap_or(\"—\")}; Tags: {review.tags.as_deref().unwrap_or_default().join(\", \")}" } }
+                                                                    } else {
+                                                                        rsx! {}
+                                                                    }
+                                                                }
+                                                            },
+                                                            _ => rsx! { span { "—" } },
+                                                        }
                                                     }
                                                 }
                                             }
@@ -835,10 +1119,74 @@ pub fn compare_experiments(context: ScreenContext) -> Element {
                         }
                     },
                     Some(Ok(None)) => rsx! { EmptyState { message: "Select two to ten experiments to compare.".to_owned() } },
-                    Some(Err(error)) => rsx! {
-                        LoadErrorView { message: format!("Failed to load experiments: {error}"), retry: { let mut refresh = refresh; move |_| refresh += 1 } }
-                    },
+                    Some(Err(error)) => rsx! { LoadErrorView { message: format!("Failed to load comparison, results, or scores: {error}"), retry: { let mut refresh = refresh; move |_| refresh += 1 } } },
                     None => rsx! { p { class: "parity-loading", role: "status", "Loading comparison…" } },
+                }
+            }
+            if let Some(experiment) = rename_candidate.read().clone() {
+                RenameExperimentDialog {
+                    key: "{experiment.id}",
+                    project_id: context.project_id.clone(),
+                    dataset: dataset.clone(),
+                    experiment,
+                    on_cancel: move |_| rename_candidate.set(None),
+                    on_renamed: move |_| { rename_candidate.set(None); refresh += 1; },
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn RenameExperimentDialog(
+    project_id: String,
+    dataset: String,
+    experiment: Experiment,
+    on_cancel: EventHandler<()>,
+    on_renamed: EventHandler<()>,
+) -> Element {
+    let mut name = use_signal(|| experiment.display_name().to_owned());
+    let mut description = use_signal(|| experiment.description.clone().unwrap_or_default());
+    let mut pending = use_signal(|| false);
+    let mut error = use_signal(|| None::<String>);
+    rsx! {
+        section { class: "confirm-dialog", role: "dialog", aria_label: "Rename experiment",
+            h2 { "Rename experiment" }
+            form { onsubmit: move |event| {
+                event.prevent_default();
+                if name.read().trim().is_empty() || *pending.read() {
+                    return;
+                }
+                let body = experiment_patch(name.read().trim(), experiment.name.as_deref(), description.read().trim(), experiment.description.as_deref());
+                let project_id = project_id.clone();
+                let dataset = dataset.clone();
+                let experiment_id = experiment.id.clone();
+                let clear_description = description.read().trim().is_empty() && experiment.description.is_some();
+                pending.set(true);
+                error.set(None);
+                spawn(async move {
+                    let path = format!("/api/datasets/{}/experiments/{}", encode(&dataset), encode(&experiment_id));
+                    let result = patch::<Experiment>(&project_id, &path, &body).await;
+                    pending.set(false);
+                    match result {
+                        Ok(updated) if clear_description && updated.description.is_some() => {
+                            error.set(Some("The server did not clear the description. Retry or leave the dialog open; the change was not confirmed.".to_owned()));
+                        }
+                        Ok(_) => on_renamed.call(()),
+                        Err(failure) => error.set(Some(format!("Failed to rename experiment: {failure}. Retry or cancel."))),
+                    }
+                });
+            },
+                label { r#for: "compare-rename-name", "Name" }
+                input { id: "compare-rename-name", required: true, value: name.read().clone(), oninput: move |event| name.set(event.value()) }
+                label { r#for: "compare-rename-description", "Description" }
+                textarea { id: "compare-rename-description", value: description.read().clone(), oninput: move |event| description.set(event.value()) }
+                if let Some(message) = error.read().as_ref() {
+                    p { class: "parity-error", role: "alert", "{message}" }
+                }
+                div { class: "form-actions",
+                    button { r#type: "button", disabled: *pending.read(), onclick: move |_| on_cancel.call(()), "Cancel" }
+                    button { r#type: "submit", disabled: *pending.read() || name.read().trim().is_empty(), if error.read().is_some() { "Retry save" } else { "Save changes" } }
                 }
             }
         }
@@ -861,6 +1209,9 @@ fn ExperimentSettings(
     let experiment_id = experiment.id.clone();
     let submit_experiment_id = experiment_id.clone();
     let delete_project_id = project_id.clone();
+    let submit_project_id = project_id.clone();
+    let original_name = experiment.name.clone();
+    let original_description = experiment.description.clone();
     rsx! {
         section { class: "experiment-settings", aria_label: "Experiment actions",
             h2 { "Experiment settings" }
@@ -872,17 +1223,23 @@ fn ExperimentSettings(
                     }
                     let name = name.read().trim().to_owned();
                     let description = description.read().trim().to_owned();
-                    let description = (!description.is_empty()).then_some(description);
+                    let body = experiment_patch(&name, original_name.as_deref(), &description, original_description.as_deref());
+                    let clear_description = description.is_empty() && original_description.is_some();
                     let dataset = dataset.clone();
                     let experiment_id = submit_experiment_id.clone();
+                    let project_id = submit_project_id.clone();
                     pending.set(true);
                     error.set(None);
                     spawn(async move {
-                        let result = api::update_experiment(&project_id, &dataset, &experiment_id, &name, description.as_deref()).await;
+                        let path = format!("/api/datasets/{}/experiments/{}", encode(&dataset), encode(&experiment_id));
+                        let result = patch::<Experiment>(&project_id, &path, &body).await;
                         pending.set(false);
                         match result {
+                            Ok(updated) if clear_description && updated.description.is_some() => {
+                                error.set(Some("The server did not clear the description; the change was not confirmed. Retry or edit the form.".to_owned()));
+                            }
                             Ok(_) => on_changed.call(()),
-                            Err(failure) => error.set(Some(format!("Failed to rename experiment: {failure}"))),
+                            Err(failure) => error.set(Some(format!("Failed to rename experiment: {failure}. Retry or edit the form."))),
                         }
                     });
                 },
@@ -900,7 +1257,7 @@ fn ExperimentSettings(
                     value: description.read().clone(),
                     oninput: move |event| description.set(event.value()),
                 }
-                button { r#type: "submit", disabled: *pending.read() || name.read().trim().is_empty(), "Save changes" }
+                button { r#type: "submit", disabled: *pending.read() || name.read().trim().is_empty(), if error.read().is_some() { "Retry save" } else { "Save changes" } }
             }
             if !*confirming_delete.read() {
                 button { r#type: "button", onclick: move |_| confirming_delete.set(true), "Delete experiment" }
@@ -961,14 +1318,16 @@ fn ResultEditor(
                 if *pending.read() {
                     return;
                 }
-                let status = status.read().clone();
+                let status = status.read().trim().to_owned();
                 let tags = tags.read().split(',').map(str::trim).filter(|tag| !tag.is_empty()).map(str::to_owned).collect::<Vec<_>>();
                 let comment = comment.read().trim().to_owned();
-                let body = json!({
-                    "status": if status.is_empty() { Value::Null } else { Value::String(status) },
-                    "tags": tags,
-                    "comment": if comment.is_empty() { Value::Null } else { Value::String(comment) },
-                });
+                let body = result_patch(&result, &status, &tags, &comment);
+                if body.as_object().is_some_and(Map::is_empty) {
+                    on_changed.call(());
+                    return;
+                }
+                let clear_status = status.is_empty() && result.status.is_some();
+                let clear_comment = comment.is_empty() && result.comment.is_some();
                 let dataset = dataset.clone();
                 let experiment = experiment.clone();
                 let result_id = result_id.clone();
@@ -976,11 +1335,17 @@ fn ResultEditor(
                 pending.set(true);
                 error.set(None);
                 spawn(async move {
-                    let result = api::update_result(&project_id, &dataset, &experiment, &result_id, &body).await;
+                    let updated = api::update_result(&project_id, &dataset, &experiment, &result_id, &body).await;
                     pending.set(false);
-                    match result {
+                    match updated {
+                        Ok(updated) if clear_status && updated.status.is_some() => {
+                            error.set(Some("The server did not clear the review status; the change was not confirmed. Retry or choose a status.".to_owned()));
+                        }
+                        Ok(updated) if clear_comment && updated.comment.is_some() => {
+                            error.set(Some("The server did not clear the comment; the change was not confirmed. Retry or edit the comment.".to_owned()));
+                        }
                         Ok(_) => on_changed.call(()),
-                        Err(failure) => error.set(Some(format!("Failed to update result: {failure}"))),
+                        Err(failure) => error.set(Some(format!("Failed to update result: {failure}. Retry or edit the form."))),
                     }
                 });
             },
@@ -995,19 +1360,10 @@ fn ResultEditor(
                 option { value: "complete", "Complete" }
             }
             label { r#for: "result-tags-{result_label}", "Tags" }
-            input {
-                id: "result-tags-{result_label}",
-                placeholder: "tag, another-tag",
-                value: tags.read().clone(),
-                oninput: move |event| tags.set(event.value()),
-            }
+            input { id: "result-tags-{result_label}", placeholder: "tag, another-tag", value: tags.read().clone(), oninput: move |event| tags.set(event.value()) }
             label { r#for: "result-comment-{result_label}", "Comment" }
-            textarea {
-                id: "result-comment-{result_label}",
-                value: comment.read().clone(),
-                oninput: move |event| comment.set(event.value()),
-            }
-            button { r#type: "submit", disabled: *pending.read(), if *pending.read() { "Saving…" } else { "Save review" } }
+            textarea { id: "result-comment-{result_label}", value: comment.read().clone(), oninput: move |event| comment.set(event.value()) }
+            button { r#type: "submit", disabled: *pending.read(), if *pending.read() { "Saving…" } else if error.read().is_some() { "Retry save" } else { "Save review" } }
             if let Some(message) = error.read().as_ref() {
                 p { class: "parity-error", role: "alert", "{message}" }
             }
@@ -1016,83 +1372,153 @@ fn ResultEditor(
 }
 
 pub fn experiment_detail(context: ScreenContext) -> Element {
+    let key = experiment_request_key(&context);
+    rsx! { ExperimentDetail { key: "{key}", context } }
+}
+
+#[component]
+fn ExperimentDetail(context: ScreenContext) -> Element {
     let navigator = use_navigator();
     let mut refresh = use_signal(|| 0_u64);
+    let mut results_refresh = use_signal(|| 0_u64);
+    let mut rerunning = use_signal(|| false);
     let experiment_id = context.experiment_id.clone().unwrap_or_default();
     let resource_context = context.clone();
     let resource_project_id = context.project_id.clone();
-    let detail = use_resource({
+    let detail = use_resource(move || {
+        let _ = refresh();
         let resource_context = resource_context.clone();
         let resource_project_id = resource_project_id.clone();
-        move || {
-            let _ = refresh();
-            let resource_context = resource_context.clone();
-            let resource_project_id = resource_project_id.clone();
-            async move {
-                let id = resource_context.experiment_id.clone().unwrap_or_default();
-                if id.is_empty() {
-                    return Err(LoadError::NotFound);
+        async move {
+            let id = resource_context.experiment_id.clone().unwrap_or_default();
+            if id.is_empty() {
+                return Err(LoadError::NotFound);
+            }
+            let summary = api::get_experiment(&resource_project_id, &id).await?;
+            let dataset = summary.dataset_id.clone()
+                .or_else(|| resource_context.dataset_id.clone())
+                .ok_or(LoadError::NotFound)?;
+            let experiment = api::get_dataset_experiment(&resource_project_id, &dataset, &id).await?;
+            Ok::<_, LoadError>((experiment, dataset))
+        }
+    });
+    let results_resource_context = context.clone();
+    let results_resource_project_id = context.project_id.clone();
+    let results = use_resource(move || {
+        let _ = results_refresh();
+        let loaded = detail.read().clone();
+        let resource_context = results_resource_context.clone();
+        let resource_project_id = results_resource_project_id.clone();
+        async move {
+            let Some(Ok((experiment, dataset))) = loaded else {
+                return None;
+            };
+            let id = experiment.id.clone();
+            let status = result_status(&resource_context).map(str::to_owned);
+            let page = page_number(&resource_context);
+            let (result_page, scores) = futures::join!(
+                api::experiment_results(&resource_project_id, &dataset, &id, page, status.as_deref()),
+                api::run_scores(&resource_project_id, &id)
+            );
+            Some(match result_page {
+                Ok(results) => {
+                    let (scores, scores_error) = match scores {
+                        Ok(scores) => (scores, None),
+                        Err(error) => (Vec::new(), Some(error)),
+                    };
+                    Ok(ResultsData { results, scores, scores_error })
                 }
-                let summary = api::get_experiment(&resource_project_id, &id).await?;
-                let dataset = summary
-                    .dataset_id
-                    .clone()
-                    .or_else(|| resource_context.dataset_id.clone())
-                    .ok_or(LoadError::NotFound)?;
-                let experiment =
-                    api::get_dataset_experiment(&resource_project_id, &dataset, &id).await?;
-                let status = result_status(&resource_context);
-                let page = page_number(&resource_context);
-                let (results, scores) = futures::join!(
-                    api::experiment_results(&resource_project_id, &dataset, &id, page, status),
-                    api::run_scores(&resource_project_id, &id)
-                );
-                Ok::<_, LoadError>(DetailData {
-                    experiment,
-                    results: results?,
-                    scores: scores.unwrap_or_default(),
-                })
+                Err(error) => Err(error),
+            })
+        }
+    });
+    let mut polling_detail = detail;
+    let mut polling_results = results;
+    use_future(move || async move {
+        loop {
+            let promise = js_sys::Promise::new(&mut |resolve, _| {
+                let _ = web_sys::window().map(|window| {
+                    window.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 2_000)
+                });
+            });
+            let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
+            let snapshot = polling_detail.read().clone();
+            match snapshot {
+                Some(Ok((experiment, _))) if experiment.settled() => break,
+                Some(Err(_)) => break,
+                _ => {
+                    polling_detail.restart();
+                    polling_results.restart();
+                }
             }
         }
     });
+    let detail_snapshot = detail.read().clone();
+    let results_snapshot = results.read().clone();
     let status_filter = result_status(&context).unwrap_or_default().to_owned();
     rsx! {
         main { class: "experiment-detail-page",
             header { class: "page-header",
                 Link { to: experiments_path(&context.project_id, "", String::new()), "Back to experiments" }
-                match &*detail.read() {
-                    Some(Ok(data)) => rsx! {
-                        h1 { "{data.experiment.display_name()}" }
-                        p { span { class: status_class(&data.experiment.status), "{status_label(&data.experiment.status)}" } }
+                match &detail_snapshot {
+                    Some(Ok((experiment, _))) => rsx! {
+                        h1 { "{experiment.display_name()}" }
+                        p { span { class: status_class(&experiment.status), "{status_label(&experiment.status)}" } }
                     },
                     _ => rsx! { h1 { "Experiment" } },
                 }
             }
-            match &*detail.read() {
-                Some(Ok(data)) => {
-                    let dataset = data.experiment.dataset_id.clone().or_else(|| context.dataset_id.clone()).unwrap_or_default();
-                    let selected = context.item_id.as_ref().and_then(|item_id| {
-                        data.results.results.iter().find(|result| &result.item_id == item_id).cloned()
-                    });
+            match &detail_snapshot {
+                Some(Ok((experiment, dataset))) => {
+                    let active = !experiment.settled();
                     rsx! {
                         dl { class: "experiment-summary",
-                            div { dt { "Experiment ID" } dd { "{data.experiment.id}" } }
-                            div { dt { "Target" } dd { "{target_label(data.experiment.target_type.as_deref())}" } dd { "{data.experiment.target_id.as_deref().unwrap_or_default()}" } }
-                            div { dt { "Items" } dd { "{data.experiment.total_items}" } }
-                            div { dt { "Processed" } dd { "{data.experiment.succeeded_count}" } }
-                            div { dt { "Errored" } dd { "{data.experiment.failed_count}" } }
-                            div { dt { "Created" } dd { "{data.experiment.created_at}" } }
+                            div { dt { "Experiment ID" } dd { "{experiment.id}" } }
+                            div { dt { "Target" } dd { "{target_label(experiment.target_type.as_deref())}" } dd { "{experiment.target_id.as_deref().unwrap_or_default()}" } }
+                            div { dt { "Items" } dd { "{experiment.total_items}" } }
+                            div { dt { "Processed" } dd { "{experiment.succeeded_count}" } }
+                            div { dt { "Errored" } dd { "{experiment.failed_count}" } }
+                            div { dt { "Created" } dd { "{experiment.created_at}" } }
+                        }
+                        if active {
+                            p { class: "parity-loading", role: "status", "Run in progress: {experiment.succeeded_count + experiment.failed_count} of {experiment.total_items} items processed. Refreshing every 2 seconds." }
+                        }
+                        div { class: "form-actions",
+                            button {
+                                r#type: "button",
+                                disabled: active,
+                                title: if active { "Rerun is available after the run settles" } else { "Rerun with this experiment's configuration" },
+                                onclick: move |_| rerunning.set(true),
+                                "Rerun experiment"
+                            }
+                        }
+                        if *rerunning.read() {
+                            NewExperimentForm {
+                                key: "rerun-{experiment.id}",
+                                context: context.clone(),
+                                datasets: Vec::new(),
+                                initial: Some(experiment.clone()),
+                                on_cancel: move |_| rerunning.set(false),
+                                on_created: {
+                                    let context = context.clone();
+                                    let navigator = navigator.clone();
+                                    move |id: String| {
+                                        rerunning.set(false);
+                                        navigator.push(experiment_path(&context.project_id, &id));
+                                    }
+                                },
+                            }
                         }
                         ExperimentSettings {
-                            key: "{data.experiment.id}",
+                            key: "{experiment.id}",
                             project_id: context.project_id.clone(),
-                            experiment: data.experiment.clone(),
+                            experiment: experiment.clone(),
                             dataset: dataset.clone(),
-                            on_changed: { let mut refresh = refresh; move |_| refresh += 1 },
+                            on_changed: move |()| { refresh += 1; results_refresh += 1; },
                             on_deleted: {
                                 let context = context.clone();
                                 let navigator = navigator.clone();
-                                move |_| {
+                                move |()| {
                                     navigator.push(experiments_path(&context.project_id, "", String::new()));
                                 }
                             },
@@ -1108,137 +1534,152 @@ pub fn experiment_detail(context: ScreenContext) -> Element {
                                         let navigator = navigator.clone();
                                         let experiment_id = experiment_id.clone();
                                         move |event| {
-                                        let query = changed_query(&context, &[("status", Some(event.value())), ("page", None)]);
-                                        navigator.push(experiments_path(&context.project_id, &format!("/{}", encode(&experiment_id)), query));
-                                    } },
+                                            let query = changed_query(&context, &[("status", Some(event.value())), ("page", None)]);
+                                            navigator.push(experiments_path(&context.project_id, &format!("/{}", encode(&experiment_id)), query));
+                                        }
+                                    },
                                     option { value: "", "All statuses" }
                                     option { value: "needs-review", "Needs review" }
                                     option { value: "reviewed", "Reviewed" }
                                     option { value: "complete", "Complete" }
                                 }
                             }
-                            if data.results.results.is_empty() {
-                                EmptyState { message: "No results yet".to_owned() }
-                            } else {
-                                div { class: "table-scroll",
-                                    table { class: "experiment-results-table",
-                                        thead { tr {
-                                            th { "Item ID" }
-                                            th { "Input" }
-                                            th { "Output" }
-                                            th { "Error" }
-                                            th { "Status" }
-                                            th { "Tags" }
-                                            th { "Duration" }
-                                        }}
-                                        tbody {
-                                            for result in &data.results.results {
-                                                tr { key: "{result.id}",
-                                                    td {
-                                                        Link {
-                                                            to: experiments_path(&context.project_id, &format!("/{}/items/{}", encode(&data.experiment.id), encode(&result.item_id)), String::new()),
-                                                            "{result.item_id}"
+                            match &results_snapshot {
+                                Some(Some(Ok(data))) => {
+                                    let selected = context.item_id.as_ref().and_then(|item_id| {
+                                        data.results.results.iter().find(|result| &result.item_id == item_id).cloned()
+                                    });
+                                    rsx! {
+                                        if let Some(error) = &data.scores_error {
+                                            LoadErrorView {
+                                                message: format!("Results loaded, but scores failed to load: {error}"),
+                                                retry: move |_| results_refresh += 1,
+                                            }
+                                        }
+                                        if data.results.results.is_empty() {
+                                            EmptyState { message: "No results yet".to_owned() }
+                                        } else {
+                                            div { class: "table-scroll",
+                                                table { class: "experiment-results-table",
+                                                    thead { tr {
+                                                        th { "Item ID" }
+                                                        th { "Input" }
+                                                        th { "Output" }
+                                                        th { "Error" }
+                                                        th { "Status" }
+                                                        th { "Tags" }
+                                                        th { "Duration" }
+                                                    }}
+                                                    tbody {
+                                                        for result in &data.results.results {
+                                                            tr { key: "{result.id}",
+                                                                td { Link { to: result_item_path(&context, &experiment.id, &result.item_id), "{result.item_id}" } }
+                                                                td { pre { "{payload(&result.input)}" } }
+                                                                td { pre { "{payload(&result.output)}" } }
+                                                                td { pre { "{payload(&result.error)}" } }
+                                                                td { "{result.status.as_deref().unwrap_or_default()}" }
+                                                                td { "{result.tags.as_deref().unwrap_or_default().join(\", \")}" }
+                                                                td { "{result_duration(std::slice::from_ref(result)).unwrap_or_else(|| result.completed_at.as_deref().or(result.started_at.as_deref()).unwrap_or_default().to_owned())}" }
+                                                            }
                                                         }
                                                     }
-                                                    td { pre { "{payload(&result.input)}" } }
-                                                    td { pre { "{payload(&result.output)}" } }
-                                                    td { pre { "{payload(&result.error)}" } }
-                                                    td { "{result.status.as_deref().unwrap_or_default()}" }
-                                                    td { "{result.tags.as_deref().unwrap_or_default().join(\", \")}" }
-                                                    td { "{result.completed_at.as_deref().or(result.started_at.as_deref()).unwrap_or_default()}" }
+                                                }
+                                            }
+                                        }
+                                        nav { class: "pagination", aria_label: "Result pages",
+                                            if page_number(&context) > 0 {
+                                                button { r#type: "button", onclick: {
+                                                    let context = context.clone();
+                                                    let navigator = navigator.clone();
+                                                    let experiment_id = experiment_id.clone();
+                                                    move |_| {
+                                                        let query = changed_query(&context, &[("page", Some((page_number(&context) - 1).to_string()))]);
+                                                        navigator.push(experiments_path(&context.project_id, &format!("/{}", encode(&experiment_id)), query));
+                                                    }
+                                                }, "Previous" }
+                                            }
+                                            span { "Page {data.results.pagination.page} of {data.results.pagination.total} results" }
+                                            if data.results.pagination.has_more {
+                                                button { r#type: "button", onclick: {
+                                                    let context = context.clone();
+                                                    let navigator = navigator.clone();
+                                                    let experiment_id = experiment_id.clone();
+                                                    move |_| {
+                                                        let query = changed_query(&context, &[("page", Some((page_number(&context) + 1).to_string()))]);
+                                                        navigator.push(experiments_path(&context.project_id, &format!("/{}", encode(&experiment_id)), query));
+                                                    }
+                                                }, "Next" }
+                                            }
+                                        }
+                                        if context.item_id.is_some() {
+                                            aside { class: "experiment-result-panel", aria_label: "Experiment result",
+                                                div { class: "panel-header",
+                                                    h2 { "Experiment result" }
+                                                    Link { to: {
+                                                        let query = changed_query(&context, &[("item", None)]);
+                                                        experiments_path(&context.project_id, &format!("/{}", encode(&experiment.id)), query)
+                                                    }, "Close" }
+                                                }
+                                                if let Some(result) = selected {
+                                                    h3 { "Item {result.item_id}" }
+                                                    dl {
+                                                        div { dt { "Result ID" } dd { "{result.id}" } }
+                                                        div { dt { "Created" } dd { "{result.created_at}" } }
+                                                        div { dt { "Status" } dd { "{result.status.as_deref().unwrap_or_default()}" } }
+                                                        div { dt { "Tags" } dd { "{result.tags.as_deref().unwrap_or_default().join(\", \")}" } }
+                                                        div { dt { "Comment" } dd { "{result.comment.as_deref().unwrap_or_default()}" } }
+                                                        if let Some(trace_id) = &result.trace_id {
+                                                            div { dt { "Trace ID" } dd { "{trace_id}" } }
+                                                        }
+                                                    }
+                                                    section { h3 { "Input" } pre { "{payload(&result.input)}" } }
+                                                    section { h3 { "Output" } pre { "{payload(&result.output)}" } }
+                                                    if !result.error.is_null() {
+                                                        section { h3 { "Error" } pre { "{payload(&result.error)}" } }
+                                                    }
+                                                    section { h3 { "Ground truth" } pre { "{payload(&result.ground_truth.clone().unwrap_or(Value::Null))}" } }
+                                                    section {
+                                                        h3 { "Scores" }
+                                                        {
+                                                            let item_id = result.item_id.clone();
+                                                            let scores = data.scores.iter().filter(|score| {
+                                                                score.entity_id.as_deref() == Some(item_id.as_str()) || score.dataset_item_id.as_deref() == Some(item_id.as_str())
+                                                            }).cloned().collect::<Vec<_>>();
+                                                            if scores.is_empty() {
+                                                                rsx! { p { "—" } }
+                                                            } else {
+                                                                rsx! { ul {
+                                                                    for score in scores {
+                                                                        li { key: "{score.id}",
+                                                                            "{score.scorer_id.as_deref().unwrap_or_default()}: {score.score.map(|score| score.to_string()).unwrap_or_else(|| \"—\".to_owned())}"
+                                                                            if let Some(reason) = score.reason { " — {reason}" }
+                                                                            if let Some(error) = score.error { span { class: "parity-error", " — {error}" } }
+                                                                        }
+                                                                    }
+                                                                }}
+                                                            }
+                                                        }
+                                                    }
+                                                    ResultEditor {
+                                                        key: "{result.id}",
+                                                        project_id: context.project_id.clone(),
+                                                        dataset: dataset.clone(),
+                                                        experiment: experiment.id.clone(),
+                                                        result,
+                                                        on_changed: move |()| { refresh += 1; results_refresh += 1; },
+                                                    }
+                                                } else {
+                                                    EmptyState { message: format!("No loaded result for item \"{}\". It may be on another page or excluded by the status filter.", context.item_id.as_deref().unwrap_or_default()) }
+                                                    button { r#type: "button", onclick: move |_| results_refresh += 1, "Retry loading results" }
                                                 }
                                             }
                                         }
                                     }
                                 }
-                            }
-                            nav { class: "pagination", aria_label: "Result pages",
-                                if page_number(&context) > 0 {
-                                    button { r#type: "button", onclick: {
-                                        let context = context.clone();
-                                        let navigator = navigator.clone();
-                                        let experiment_id = experiment_id.clone();
-                                        move |_| {
-                                        let query = changed_query(&context, &[("page", Some((page_number(&context) - 1).to_string()))]);
-                                        navigator.push(experiments_path(&context.project_id, &format!("/{}", encode(&experiment_id)), query));
-                                    } }, "Previous" }
-                                }
-                                span { "Page ", "{data.results.pagination.page}", " of ", "{data.results.pagination.total}", " results" }
-                                if data.results.pagination.has_more {
-                                    button { r#type: "button", onclick: {
-                                        let context = context.clone();
-                                        let navigator = navigator.clone();
-                                        let experiment_id = experiment_id.clone();
-                                        move |_| {
-                                        let query = changed_query(&context, &[("page", Some((page_number(&context) + 1).to_string()))]);
-                                        navigator.push(experiments_path(&context.project_id, &format!("/{}", encode(&experiment_id)), query));
-                                    } }, "Next" }
-                                }
-                            }
-                        }
-                        if context.item_id.is_some() {
-                            aside { class: "experiment-result-panel", aria_label: "Experiment result",
-                                div { class: "panel-header",
-                                    h2 { "Experiment result" }
-                                    Link { to: experiment_path(&context.project_id, &data.experiment.id), "Close" }
-                                }
-                                if let Some(result) = selected {
-                                    h3 { "Item {result.item_id}" }
-                                    dl {
-                                        div { dt { "Result ID" } dd { "{result.id}" } }
-                                        div { dt { "Created" } dd { "{result.created_at}" } }
-                                        div { dt { "Status" } dd { "{result.status.as_deref().unwrap_or_default()}" } }
-                                    }
-                                    section {
-                                        h3 { "Input" }
-                                        pre { "{payload(&result.input)}" }
-                                    }
-                                    section {
-                                        h3 { "Output" }
-                                        pre { "{payload(&result.output)}" }
-                                    }
-                                    if !result.error.is_null() {
-                                        section {
-                                            h3 { "Error" }
-                                            pre { "{payload(&result.error)}" }
-                                        }
-                                    }
-                                    section {
-                                        h3 { "Ground truth" }
-                                        pre { "{payload(&result.ground_truth.clone().unwrap_or(Value::Null))}" }
-                                    }
-                                    section {
-                                        h3 { "Scores" }
-                                        {
-                                            let scores: Vec<Score> = data.scores.iter().filter(|score| {
-                                                score.entity_id.as_deref() == Some(result.item_id.as_str())
-                                            }).cloned().collect();
-                                            if scores.is_empty() {
-                                                rsx! { p { "—" } }
-                                            } else {
-                                                rsx! { ul {
-                                                    for score in scores {
-                                                        li { key: "{score.id}",
-                                                            "{score.scorer_id.as_deref().unwrap_or_default()}: {score.score.map(|score| score.to_string()).unwrap_or_default()}"
-                                                            if let Some(reason) = score.reason { " — {reason}" }
-                                                            if let Some(error) = score.error { " — {error}" }
-                                                        }
-                                                    }
-                                                }}
-                                            }
-                                        }
-                                    }
-                                    ResultEditor {
-                                        key: "{result.id}",
-                                        project_id: context.project_id.clone(),
-                                        dataset: dataset.clone(),
-                                        experiment: data.experiment.id.clone(),
-                                        result,
-                                        on_changed: { let mut refresh = refresh; move |_| refresh += 1 },
-                                    }
-                                } else {
-                                    EmptyState { message: format!("No loaded result for item \"{}\".", context.item_id.as_deref().unwrap_or_default()) }
-                                }
+                                Some(Some(Err(error))) => rsx! {
+                                    LoadErrorView { message: format!("Failed to load experiment results: {error}"), retry: move |_| results_refresh += 1 }
+                                },
+                                Some(None) | None => rsx! { p { class: "parity-loading", role: "status", "Loading experiment results…" } },
                             }
                         }
                     }
@@ -1251,10 +1692,93 @@ pub fn experiment_detail(context: ScreenContext) -> Element {
                     }
                 },
                 Some(Err(error)) => rsx! {
-                    LoadErrorView { message: format!("Failed to load experiment: {error}"), retry: { let mut refresh = refresh; move |_| refresh += 1 } }
+                    LoadErrorView { message: format!("Failed to load experiment: {error}"), retry: move |_| refresh += 1 }
                 },
                 None => rsx! { p { class: "parity-loading", role: "status", "Loading experiment…" } },
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn draft() -> ExperimentDraft {
+        ExperimentDraft {
+            name: "run".to_owned(),
+            description: String::new(),
+            target_type: "agent".to_owned(),
+            target_id: "agent-1".to_owned(),
+            version: None,
+            request_context: None,
+            agent_version: String::new(),
+            scorer_ids: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn new_experiment_omits_unset_optional_fields() {
+        let body = draft().body();
+        let object = body.as_object().unwrap();
+        assert!(!object.contains_key("description"));
+        assert!(!object.contains_key("version"));
+        assert!(!object.contains_key("requestContext"));
+        assert!(!object.contains_key("agentVersion"));
+        assert!(!object.contains_key("scorerIds"));
+    }
+
+    #[test]
+    fn result_patch_omits_all_unchanged_fields() {
+        let result = ExperimentResult {
+            status: Some("reviewed".to_owned()),
+            tags: Some(vec!["one".to_owned()]),
+            comment: Some("note".to_owned()),
+            ..ExperimentResult::default()
+        };
+        let body = result_patch(&result, "reviewed", &["one".to_owned()], "note");
+        assert_eq!(body, json!({}));
+    }
+
+    #[test]
+    fn result_patch_sends_only_changed_fields() {
+        let result = ExperimentResult {
+            status: Some("reviewed".to_owned()),
+            tags: Some(vec!["one".to_owned()]),
+            comment: Some("note".to_owned()),
+            ..ExperimentResult::default()
+        };
+        let body = result_patch(&result, "complete", &["one".to_owned()], "note");
+        assert_eq!(body, json!({"status":"complete"}));
+    }
+
+    #[test]
+    fn result_patch_distinguishes_explicit_clear_from_unchanged() {
+        let result = ExperimentResult {
+            status: Some("reviewed".to_owned()),
+            comment: Some("note".to_owned()),
+            ..ExperimentResult::default()
+        };
+        let body = result_patch(&result, "", &[], "");
+        assert_eq!(body, json!({"status":null,"tags":null,"comment":null}));
+    }
+
+    #[test]
+    fn experiment_patch_omits_unchanged_values_and_preserves_clear() {
+        let unchanged = experiment_patch("run", Some("run"), "note", Some("note"));
+        assert_eq!(unchanged, json!({}));
+        let cleared = experiment_patch("run", Some("run"), "", Some("note"));
+        assert_eq!(cleared, json!({"description":null}));
+    }
+
+    #[test]
+    fn metric_visibility_can_be_changed_without_losing_other_metrics() {
+        let mut hidden = BTreeSet::from(["errors".to_owned()]);
+        toggle_metric(&mut hidden, "average", false);
+        assert!(!metric_visible(&hidden, "average"));
+        assert!(!metric_visible(&hidden, "errors"));
+        toggle_metric(&mut hidden, "average", true);
+        assert!(metric_visible(&hidden, "average"));
+        assert!(!metric_visible(&hidden, "errors"));
     }
 }

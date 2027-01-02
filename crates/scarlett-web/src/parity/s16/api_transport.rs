@@ -2,6 +2,7 @@ use std::fmt::{self, Display};
 
 use dioxus::prelude::*;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LoadError {
@@ -43,13 +44,17 @@ pub async fn decode<T: DeserializeOwned>(
             .await
             .map_err(|error| LoadError::Failed(error.to_string()));
     }
+    Err(failure(response).await)
+}
+
+async fn failure(response: gloo_net::http::Response) -> LoadError {
     let status = response.status();
     let message = response
         .json::<Failure>()
         .await
         .ok()
         .and_then(|failure| failure.message.or(failure.error));
-    Err(classify(status, message))
+    classify(status, message)
 }
 
 fn classify(status: u16, message: Option<String>) -> LoadError {
@@ -105,6 +110,30 @@ async fn request<T: DeserializeOwned>(
     decode(response).await
 }
 
+/// Posts a mutation and reports any 2xx as a confirmed commit.
+///
+/// Unlike [`post`], an unreadable success body is not an error: the server has
+/// already committed, so the caller gets `Ok(None)` and decides how to report
+/// the outcome instead of warning the user that the result is unknown.
+pub async fn post_accepted(
+    project_id: &str,
+    url: &str,
+    data: &impl Serialize,
+) -> Result<Option<Value>, LoadError> {
+    let response = gloo_net::http::Request::post(url)
+        .header("accept", "application/json")
+        .header("x-scarlett-project", project_id)
+        .json(data)
+        .map_err(|error| LoadError::Failed(error.to_string()))?
+        .send()
+        .await
+        .map_err(|error| LoadError::Failed(error.to_string()))?;
+    if response.ok() {
+        return Ok(response.json::<Value>().await.ok());
+    }
+    Err(failure(response).await)
+}
+
 pub async fn delete(project_id: &str, url: &str) -> Result<(), LoadError> {
     let response = gloo_net::http::Request::delete(url)
         .header("accept", "application/json")
@@ -115,13 +144,26 @@ pub async fn delete(project_id: &str, url: &str) -> Result<(), LoadError> {
     if response.ok() {
         return Ok(());
     }
-    let status = response.status();
-    let message = response
-        .json::<Failure>()
+    Err(failure(response).await)
+}
+
+pub async fn delete_with_body(
+    project_id: &str,
+    url: &str,
+    data: &impl Serialize,
+) -> Result<(), LoadError> {
+    let response = gloo_net::http::Request::delete(url)
+        .header("accept", "application/json")
+        .header("x-scarlett-project", project_id)
+        .json(data)
+        .map_err(|error| LoadError::Failed(error.to_string()))?
+        .send()
         .await
-        .ok()
-        .and_then(|failure| failure.message.or(failure.error));
-    Err(classify(status, message))
+        .map_err(|error| LoadError::Failed(error.to_string()))?;
+    if response.ok() {
+        return Ok(());
+    }
+    Err(failure(response).await)
 }
 
 pub fn encode(value: &str) -> String {

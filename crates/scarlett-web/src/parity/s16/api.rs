@@ -1,4 +1,4 @@
-use super::api_transport::{LoadError, delete, encode, get, patch, post};
+use super::api_transport::{LoadError, delete, delete_with_body, encode, get, patch, post};
 use super::models::*;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -170,23 +170,12 @@ pub async fn delete_items(
     struct Body<'a> {
         item_ids: &'a [String],
     }
-    let response =
-        gloo_net::http::Request::delete(&format!("{}/items/batch", dataset_root(dataset)))
-            .header("accept", "application/json")
-            .header("x-scarlett-project", project_id)
-            .json(&Body { item_ids: items })
-            .map_err(|error| LoadError::Failed(error.to_string()))?
-            .send()
-            .await
-            .map_err(|error| LoadError::Failed(error.to_string()))?;
-    if response.ok() {
-        Ok(())
-    } else {
-        Err(LoadError::Failed(format!(
-            "Request failed with status {}",
-            response.status()
-        )))
-    }
+    delete_with_body(
+        project_id,
+        &format!("{}/items/batch", dataset_root(dataset)),
+        &Body { item_ids: items },
+    )
+    .await
 }
 
 pub async fn item_history(
@@ -457,6 +446,11 @@ where
 {
     let mut output = Vec::new();
     loop {
+        if page >= MAX_LIST_PAGES {
+            return Err(LoadError::Failed(format!(
+                "Loading exceeded {MAX_LIST_PAGES} pages; refine the filters"
+            )));
+        }
         let next = fetch(page).await?;
         let has_more = more(&next);
         output.extend(items(next));
@@ -466,3 +460,5 @@ where
         page += 1;
     }
 }
+
+pub const MAX_LIST_PAGES: i64 = 100;

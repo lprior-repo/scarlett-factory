@@ -14,7 +14,6 @@ mod card_timeline;
 mod command_palette;
 mod create_board;
 mod daily;
-mod datasets;
 mod dates;
 mod factory_switcher;
 mod feed;
@@ -30,6 +29,7 @@ mod knowledge;
 mod models;
 mod new_session;
 mod operations;
+mod parity;
 mod overview;
 mod rule_decisions;
 mod schedules;
@@ -152,11 +152,28 @@ enum Route {
     Overview { project_id: String },
     #[route("/factories/:project_id/attention")]
     Attention { project_id: String },
-    #[route("/factories/:project_id/datasets?:dataset_id")]
-    Datasets {
-        project_id: String,
-        dataset_id: Option<String>,
-    },
+    #[route("/factories/:project_id/datasets")]
+    Datasets { project_id: String },
+    #[route("/factories/:project_id/datasets/:dataset_id/edit")]
+    DatasetEdit { project_id: String, dataset_id: String },
+    #[route("/factories/:project_id/datasets/:dataset_id/items/:item_id/versions")]
+    DatasetItemVersions { project_id: String, dataset_id: String, item_id: String },
+    #[route("/factories/:project_id/datasets/:dataset_id/items/:item_id")]
+    DatasetItem { project_id: String, dataset_id: String, item_id: String },
+    #[route("/factories/:project_id/datasets/:dataset_id/versions")]
+    DatasetVersions { project_id: String, dataset_id: String },
+    #[route("/factories/:project_id/datasets/:dataset_id")]
+    Dataset { project_id: String, dataset_id: String },
+    #[route("/factories/:project_id/experiments")]
+    Experiments { project_id: String },
+    #[route("/factories/:project_id/experiments/compare")]
+    CompareExperiments { project_id: String },
+    #[route("/factories/:project_id/experiments/review-queue")]
+    ExperimentReviewQueue { project_id: String },
+    #[route("/factories/:project_id/experiments/:experiment_id/items/:item_id")]
+    ExperimentItem { project_id: String, experiment_id: String, item_id: String },
+    #[route("/factories/:project_id/experiments/:experiment_id")]
+    Experiment { project_id: String, experiment_id: String },
     #[route("/factories/:project_id/schedules")]
     Schedules { project_id: String },
     #[route("/factories/:project_id/knowledge")]
@@ -639,10 +656,93 @@ fn Attention(project_id: String) -> Element {
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
+fn raw_query(location: &str) -> &str {
+    location
+        .split_once('?')
+        .map_or("", |(_, query)| query.split('#').next().unwrap_or(query))
+}
+
+fn parity_screen(
+    project_id: String,
+    kind: parity::s16::ScreenKind,
+    dataset_id: Option<String>,
+    item_id: Option<String>,
+    experiment_id: Option<String>,
+) -> Element {
+    let location = use_router().full_route_string();
+    let query = raw_query(&location);
+    let key = format!("{project_id}/{kind:?}/{query}/{dataset_id:?}/{item_id:?}/{experiment_id:?}");
+    let context = parity::s16::ScreenContext {
+        project_id: project_id.clone(),
+        dataset_id,
+        item_id,
+        experiment_id,
+        query: parity::s16::query_pairs(query),
+    };
+    let active = match kind {
+        parity::s16::ScreenKind::Experiments
+        | parity::s16::ScreenKind::CompareExperiments
+        | parity::s16::ScreenKind::ReviewQueue
+        | parity::s16::ScreenKind::Experiment => "experiments",
+        _ => "datasets",
+    };
+    let child = rsx! { parity::s16::Screen { key: "{key}", kind, context } };
+    rsx! { FactoryShell { project_id, active: active.to_string(), child } }
+}
+
 #[component]
-fn Datasets(project_id: String, dataset_id: Option<String>) -> Element {
-    let child = rsx! { datasets::DatasetsPage { project_id: project_id.clone(), dataset_id } };
-    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+fn Datasets(project_id: String) -> Element {
+    parity_screen(project_id, parity::s16::ScreenKind::Datasets, None, None, None)
+}
+
+#[component]
+fn Dataset(project_id: String, dataset_id: String) -> Element {
+    parity_screen(project_id, parity::s16::ScreenKind::Dataset, Some(dataset_id), None, None)
+}
+
+#[component]
+fn DatasetItem(project_id: String, dataset_id: String, item_id: String) -> Element {
+    parity_screen(project_id, parity::s16::ScreenKind::Dataset, Some(dataset_id), Some(item_id), None)
+}
+
+#[component]
+fn DatasetEdit(project_id: String, dataset_id: String) -> Element {
+    parity_screen(project_id, parity::s16::ScreenKind::DatasetEdit, Some(dataset_id), None, None)
+}
+
+#[component]
+fn DatasetItemVersions(project_id: String, dataset_id: String, item_id: String) -> Element {
+    parity_screen(project_id, parity::s16::ScreenKind::ItemVersions, Some(dataset_id), Some(item_id), None)
+}
+
+#[component]
+fn DatasetVersions(project_id: String, dataset_id: String) -> Element {
+    parity_screen(project_id, parity::s16::ScreenKind::DatasetVersions, Some(dataset_id), None, None)
+}
+
+#[component]
+fn Experiments(project_id: String) -> Element {
+    parity_screen(project_id, parity::s16::ScreenKind::Experiments, None, None, None)
+}
+
+#[component]
+fn CompareExperiments(project_id: String) -> Element {
+    parity_screen(project_id, parity::s16::ScreenKind::CompareExperiments, None, None, None)
+}
+
+#[component]
+fn ExperimentReviewQueue(project_id: String) -> Element {
+    parity_screen(project_id, parity::s16::ScreenKind::ReviewQueue, None, None, None)
+}
+
+#[component]
+fn Experiment(project_id: String, experiment_id: String) -> Element {
+    parity_screen(project_id, parity::s16::ScreenKind::Experiment, None, None, Some(experiment_id))
+}
+
+#[component]
+fn ExperimentItem(project_id: String, experiment_id: String, item_id: String) -> Element {
+    parity_screen(project_id, parity::s16::ScreenKind::Experiment, None, Some(item_id), Some(experiment_id))
 }
 
 #[component]
@@ -996,7 +1096,8 @@ fn Sidebar(active: String) -> Element {
                     if knowledge_enabled {
                         NavItem { to: Route::Knowledge { project_id: project.id.clone() }, active: matches!(route, Route::Knowledge { .. }), icon: Icon::Book, label: "Knowledge" }
                     }
-                    NavItem { to: Route::Datasets { project_id: project.id.clone(), dataset_id: None }, active: matches!(route, Route::Datasets { .. }), icon: Icon::Data, label: "Datasets" }
+                    NavItem { to: Route::Datasets { project_id: project.id.clone() }, active: matches!(route, Route::Datasets { .. } | Route::Dataset { .. } | Route::DatasetItem { .. } | Route::DatasetEdit { .. } | Route::DatasetItemVersions { .. } | Route::DatasetVersions { .. }), icon: Icon::Data, label: "Datasets" }
+                    NavItem { to: Route::Experiments { project_id: project.id.clone() }, active: matches!(route, Route::Experiments { .. } | Route::CompareExperiments { .. } | Route::ExperimentReviewQueue { .. } | Route::Experiment { .. } | Route::ExperimentItem { .. }), icon: Icon::Operations, label: "Experiments" }
                     NavItem { to: Route::Workflows {}, icon: Icon::Workflow, label: "Workflows" }
                     NavItem { to: Route::StoredAgents {}, icon: Icon::Agent, label: "Stored agents" }
                     NavItem { to: Route::Settings { project_id: project.id.clone(), section: "preferences".into() }, active: matches!(route, Route::Settings { .. }), icon: Icon::Settings, label: "Settings" }
@@ -1154,6 +1255,26 @@ mod tests {
             route("/factories/f1/boards/ops/config")
         );
         assert!(matches!(route("/nowhere/at/all"), Route::NotFound { .. }));
+    }
+
+    #[test]
+    fn all_s16_routes_and_drawers_parse_before_dynamic_experiment_routes() {
+        assert!(matches!(route("/factories/f1/datasets?q=alpha&tag=prod"), Route::Datasets { project_id } if project_id == "f1"));
+        assert!(matches!(route("/factories/f1/datasets/d1"), Route::Dataset { dataset_id, .. } if dataset_id == "d1"));
+        assert!(matches!(route("/factories/f1/datasets/d1/edit"), Route::DatasetEdit { dataset_id, .. } if dataset_id == "d1"));
+        assert!(matches!(route("/factories/f1/datasets/d1/items/i1"), Route::DatasetItem { item_id, .. } if item_id == "i1"));
+        assert!(matches!(route("/factories/f1/datasets/d1/items/i1/versions?version=2&compare=1&view=diff"), Route::DatasetItemVersions { item_id, .. } if item_id == "i1"));
+        assert!(matches!(route("/factories/f1/datasets/d1/versions?ids=1,2"), Route::DatasetVersions { .. }));
+        assert!(matches!(route("/factories/f1/experiments?dataset=d1"), Route::Experiments { .. }));
+        assert!(matches!(route("/factories/f1/experiments/compare?dataset=d1&baseline=e1&contender=e2"), Route::CompareExperiments { .. }));
+        assert!(matches!(route("/factories/f1/experiments/review-queue?experiment=e1&review=r1"), Route::ExperimentReviewQueue { .. }));
+        assert!(matches!(route("/factories/f1/experiments/e1"), Route::Experiment { experiment_id, .. } if experiment_id == "e1"));
+        assert!(matches!(route("/factories/f1/experiments/e1/items/i1"), Route::ExperimentItem { experiment_id, item_id, .. } if experiment_id == "e1" && item_id == "i1"));
+        let raw = "search=a%2Fb+c&contender=one&contender=two%26three";
+        let pairs = parity::s16::query_pairs(super::raw_query(&format!("/factories/f1/experiments/compare?{raw}")));
+        assert_eq!(parity::s16::first(&pairs, "search"), Some("a/b c"));
+        assert_eq!(parity::s16::first(&pairs, "contender"), Some("one"));
+        assert_eq!(pairs["contender"][1], "two&three");
     }
 
     #[test]
