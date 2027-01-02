@@ -14,6 +14,7 @@ mod run_artifacts;
 mod run_controls;
 mod run_petri;
 mod run_lineage;
+mod run_models;
 mod run_reads;
 mod safety;
 mod schedules;

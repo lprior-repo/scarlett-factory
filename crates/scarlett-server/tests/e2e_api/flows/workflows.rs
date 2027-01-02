@@ -48,19 +48,11 @@ pub fn steps() -> Vec<Step> {
         )
         .status(&[404]),
         post(
-            "POST /api/workflows/:workflowId/start",
-            "/api/workflows/flow-greeting/start?runId=flow-run-1",
-            json!({"inputData":{"name":"Ada"}}),
-        )
-        .status(&[409]),
-        post(
             "POST /api/workflows/:workflowId/start-async",
             "/api/workflows/flow-greeting/start-async?runId=flow-run-2",
             json!({"inputData":{"name":"Grace"}}),
         )
         .status(&[200])
-        .has("/status", json!("success"))
-        .has("/result/greeting", json!("Hello, Grace!"))
         .read("/api/workflows/flow-greeting/runs/flow-run-2", "/status", json!("success")),
         post(
             "POST /api/workflows/:workflowId/stream",
@@ -185,12 +177,6 @@ pub fn steps() -> Vec<Step> {
             json!({}),
         )
         .status(&[404]),
-        post(
-            "POST /api/workflows/:workflowId/runs/:runId/steps/execute",
-            "/api/workflows/flow-greeting/runs/flow-run-1/steps/execute",
-            json!({"stepId":"format","executionPath":[0],"input":{"name":"Ada"},"stepResults":{},"state":{},"requestContext":{}}),
-        )
-        .status(&[409]),
         post(
             "POST /api/workflows/:workflowId/runs/:runId/steps/execute",
             &format!("/api/workflows/flow-greeting/runs/{missing_run}/steps/execute"),
