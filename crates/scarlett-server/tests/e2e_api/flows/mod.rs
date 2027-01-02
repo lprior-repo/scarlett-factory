@@ -181,3 +181,29 @@ async fn write_flows_return_real_bodies_and_read_back() -> anyhow::Result<()> {
     anyhow::ensure!(failures.is_empty(), "{}", failures.join("\n"));
     Ok(())
 }
+
+#[test]
+fn every_flow_step_pins_one_exact_status() {
+    let loose: Vec<String> = all_steps()
+        .iter()
+        .filter(|step| step.status.len() != 1)
+        .map(|step| format!("{} {} {:?}", step.method(), step.path, step.status))
+        .collect();
+    assert!(
+        loose.is_empty(),
+        "{} flow steps accept a status range:\n{}",
+        loose.len(),
+        loose.join("\n")
+    );
+    let hiding: Vec<String> = all_steps()
+        .iter()
+        .filter(|step| step.status == [404] && !step.path.contains("00000000-0000"))
+        .map(|step| format!("{} {}", step.method(), step.path))
+        .collect();
+    assert!(
+        hiding.is_empty(),
+        "{} flow steps expect 404 without naming a missing id:\n{}",
+        hiding.len(),
+        hiding.join("\n")
+    );
+}
