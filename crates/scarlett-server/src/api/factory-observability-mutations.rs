@@ -8,12 +8,12 @@ use serde_json::json;
 use sqlx::PgPool;
 
 use super::super::{
-    factory_request_auth::resolve_request_auth,
     factory_scarlett_api_gate::DEFAULT_BODY_LIMIT,
     factory_stored_judge_runtime::StoredJudgeConfig,
     hono_decode_component, native_json, observability_scope,
     observability_signal_delete::{self, Kind},
     observability_signal_write, observability_trace_delete, observability_trace_score,
+    parity::mastra::stored_scope::StoredScope,
 };
 use super::{QUERY_BODY_LIMIT, local_enabled, media};
 
@@ -44,12 +44,14 @@ impl<'a> Mutation<'a> {
 
     pub(super) async fn execute(self, pool: &PgPool, request: Request) -> Response {
         let local = local_enabled(&request);
-        let auth = matches!(self, Self::ScoreTraces)
-            .then(|| resolve_request_auth(&request).ok())
-            .flatten();
-        let scope = match observability_scope::resolve(pool, &request).await {
-            Ok(scope) => local.then_some(scope),
-            Err((status, error)) => return native_json(status, error, request.headers()),
+        let evaluation = matches!(self, Self::DeleteTraces | Self::ScoreTraces);
+        let scope = if evaluation {
+            None
+        } else {
+            match observability_scope::resolve(pool, &request).await {
+                Ok(scope) => local.then_some(scope),
+                Err((status, error)) => return native_json(status, error, request.headers()),
+            }
         };
         let limit = match self {
             Self::DeleteTraces => QUERY_BODY_LIMIT,
@@ -92,28 +94,28 @@ impl<'a> Mutation<'a> {
                     "Error replacing feedback",
                 )
             }
-            Self::DeleteTraces => (
-                observability_trace_delete::handle(pool, parsed, local).await,
-                "Error deleting traces",
-            ),
+            Self::DeleteTraces => {
+                let scope = match StoredScope::require(&parts.extensions, headers) {
+                    Ok(scope) => scope,
+                    Err(response) => return *response,
+                };
+                (
+                    observability_trace_delete::handle(pool, &scope, parsed, local).await,
+                    "Error deleting traces",
+                )
+            }
             Self::ScoreTraces => {
+                let scope = match StoredScope::require(&parts.extensions, headers) {
+                    Ok(scope) => scope,
+                    Err(response) => return *response,
+                };
                 let config = parts
                     .extensions
                     .get::<StoredJudgeConfig>()
                     .cloned()
                     .unwrap_or_default();
-                let project =
-                    crate::units::factory_scarlett_api_stored_resources::requested_project(headers);
                 (
-                    observability_trace_score::handle(
-                        pool,
-                        parsed,
-                        local,
-                        auth.as_ref(),
-                        project.as_deref(),
-                        &config,
-                    )
-                    .await,
+                    observability_trace_score::handle(pool, parsed, local, &scope, &config).await,
                     "Error scoring traces",
                 )
             }

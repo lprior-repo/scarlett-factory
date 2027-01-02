@@ -12,6 +12,8 @@ use uuid::Uuid;
 
 const LOCAL_USER: &str = "local";
 const LOCAL_ORG: &str = "local";
+const LOCAL_PROJECT_ID: &str = "a1000000-0000-4000-8000-000000000011";
+const OTHER_PROJECT_ID: &str = "a1000000-0000-4000-8000-000000000012";
 const SCORE_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
 
 #[path = "factory-stored-judge-mounted-tests.rs"]
@@ -20,16 +22,196 @@ mod stored_judge;
 #[path = "factory-stored-version-parent-tests.rs"]
 mod stored_version_parent;
 
+#[tokio::test]
+async fn scorer_registry_lists_only_registered_and_agent_or_workflow_attached_stored_scorers()
+-> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    sqlx::raw_sql(r#"
+        INSERT INTO scarlett_scorer_definitions
+            (id,status,"activeVersionId","authorId","organizationId","projectId","createdAt","updatedAt")
+        VALUES
+            ('judge-standalone','published','version-standalone','local','local','a1000000-0000-4000-8000-000000000011',now(),now()),
+            ('judge-attached','published','version-attached','local','local','a1000000-0000-4000-8000-000000000011',now(),now()),
+            ('judge-workflow','published','version-workflow','local','local','a1000000-0000-4000-8000-000000000011',now(),now());
+        INSERT INTO scarlett_scorer_definition_versions
+            (id,"scorerDefinitionId","versionNumber",name,description,type,model,instructions,"createdAt")
+        VALUES
+            ('version-standalone','judge-standalone',1,'Standalone','Standalone judge','llm-judge','{"provider":"openai","name":"gpt-4o-mini"}','Score standalone',now()),
+            ('version-attached','judge-attached',1,'Attached','Attached judge','llm-judge','{"provider":"openai","name":"gpt-4o-mini"}','Score attached',now()),
+            ('version-workflow','judge-workflow',1,'Workflow','Workflow judge','llm-judge','{"provider":"openai","name":"gpt-4o-mini"}','Score workflow',now());
+        INSERT INTO scarlett_agents
+            (id,status,"activeVersionId","authorId",visibility,"createdAt","updatedAt")
+        VALUES ('attached-agent','published','attached-agent-version','local','private',now(),now());
+        INSERT INTO scarlett_agent_versions
+            (id,"agentId","versionNumber",name,instructions,model,scorers,"createdAt")
+        VALUES
+            ('attached-agent-version','attached-agent',1,'Attached Agent','Use the judge','{}',
+             '{"quality":{"scorer":"judge-attached","sampling":{"type":"ratio","rate":1}}}',now());
+        ALTER TABLE public.scarlett_workflow_definitions
+            ADD COLUMN IF NOT EXISTS "organizationId" text,
+            ADD COLUMN IF NOT EXISTS "projectId" text;
+        INSERT INTO scarlett_workflow_definitions
+            (id,"inputSchema","outputSchema",graph,status,source,"organizationId","projectId","createdAt","updatedAt")
+        VALUES
+            ('attached-workflow','{}','{}',
+             '[{"type":"step","step":{"id":"score","scorers":{"quality":{"scorer":"judge-workflow","sampling":{"type":"ratio","rate":1}}}}}]',
+             'active','dynamic','local','a1000000-0000-4000-8000-000000000011',now(),now());
+    "#)
+    .execute(&pool)
+    .await?;
+    let (status, body) = send(&router, Method::GET, "/api/scores/scorers", None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.get("judge-standalone").is_none(), "{body}");
+    let attached = &body["judge-attached"];
+    assert_eq!(attached["scorer"]["config"]["id"], "judge-attached");
+    assert_eq!(attached["agentIds"], json!(["attached-agent"]));
+    assert_eq!(attached["agentNames"], json!(["Attached Agent"]));
+    assert_eq!(attached["workflowIds"], json!([]));
+    assert_eq!(attached["isRegistered"], false);
+    assert_eq!(attached["source"], "stored");
+    assert_eq!(attached["sampling"], json!({"type":"ratio","rate":1}));
+    let workflow = &body["judge-workflow"];
+    assert_eq!(workflow["scorer"]["config"]["id"], "judge-workflow");
+    assert_eq!(workflow["agentIds"], json!([]));
+    assert_eq!(workflow["agentNames"], json!([]));
+    assert_eq!(workflow["workflowIds"], json!(["attached-workflow"]));
+    assert_eq!(workflow["isRegistered"], false);
+    assert_eq!(workflow["source"], "stored");
+    assert_eq!(workflow["sampling"], json!({"type":"ratio","rate":1}));
+    let (status, standalone) = send(
+        &router,
+        Method::GET,
+        "/api/scores/scorers/judge-standalone",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(standalone, Value::Null);
+    Ok(())
+}
+
+#[tokio::test]
+async fn scorer_registry_isolates_stored_definitions_and_workflow_ids_by_project()
+-> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    // Project A owns judge-a via wf-a; project B owns judge-b via wf-b.
+    // judge-null (NULL project) and judge-other-org (different org) must
+    // never surface for either project, and wf-a's cross-reference to
+    // judge-b must not leak judge-b into project A's response.
+    sqlx::raw_sql(r#"
+        ALTER TABLE public.scarlett_workflow_definitions
+            ADD COLUMN IF NOT EXISTS "organizationId" text,
+            ADD COLUMN IF NOT EXISTS "projectId" text;
+        INSERT INTO scarlett_scorer_definitions
+            (id,status,"activeVersionId","authorId","organizationId","projectId","createdAt","updatedAt")
+        VALUES
+            ('judge-a','published','version-a','local','local','a1000000-0000-4000-8000-000000000011',now(),now()),
+            ('judge-b','published','version-b','local','local','a1000000-0000-4000-8000-000000000012',now(),now()),
+            ('judge-null','published','version-null','local','local',NULL,now(),now()),
+            ('judge-other-org','published','version-other-org','local','other','a1000000-0000-4000-8000-000000000011',now(),now());
+        INSERT INTO scarlett_scorer_definition_versions
+            (id,"scorerDefinitionId","versionNumber",name,description,type,model,instructions,"createdAt")
+        VALUES
+            ('version-a','judge-a',1,'A','A judge','llm-judge','{"provider":"openai","name":"gpt-4o-mini"}','Score A',now()),
+            ('version-b','judge-b',1,'B','B judge','llm-judge','{"provider":"openai","name":"gpt-4o-mini"}','Score B',now()),
+            ('version-null','judge-null',1,'Null','Null judge','llm-judge','{"provider":"openai","name":"gpt-4o-mini"}','Score null',now()),
+            ('version-other-org','judge-other-org',1,'Other','Other judge','llm-judge','{"provider":"openai","name":"gpt-4o-mini"}','Score other',now());
+        INSERT INTO scarlett_workflow_definitions
+            (id,"inputSchema","outputSchema",graph,status,source,"organizationId","projectId","createdAt","updatedAt")
+        VALUES
+            ('wf-a','{}','{}',
+             '[{"type":"step","step":{"id":"score","scorers":{"quality":{"scorer":"judge-a"},"cross":{"scorer":"judge-b"}}}}]',
+             'active','dynamic','local','a1000000-0000-4000-8000-000000000011',now(),now()),
+            ('wf-b','{}','{}',
+             '[{"type":"step","step":{"id":"score","scorers":{"quality":{"scorer":"judge-b"}}}}]',
+             'active','dynamic','local','a1000000-0000-4000-8000-000000000012',now(),now()),
+            ('wf-null','{}','{}',
+             '[{"type":"step","step":{"id":"score","scorers":{"quality":{"scorer":"judge-null"}}}}]',
+             'active','dynamic',NULL,NULL,now(),now());
+    "#)
+    .execute(&pool)
+    .await?;
+
+    let (status, body) = send_for_project(
+        &router,
+        Method::GET,
+        "/api/scores/scorers",
+        None,
+        LOCAL_PROJECT_ID,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["judge-a"]["workflowIds"], json!(["wf-a"]), "{body}");
+    assert!(body.get("judge-b").is_none(), "{body}");
+    assert!(body.get("judge-null").is_none(), "{body}");
+    assert!(body.get("judge-other-org").is_none(), "{body}");
+
+    let (status, body) = send_for_project(
+        &router,
+        Method::GET,
+        "/api/scores/scorers/judge-b",
+        None,
+        LOCAL_PROJECT_ID,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, Value::Null);
+
+    let (status, body) = send_for_project(
+        &router,
+        Method::GET,
+        "/api/scores/scorers",
+        None,
+        OTHER_PROJECT_ID,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["judge-b"]["workflowIds"], json!(["wf-b"]), "{body}");
+    assert!(body.get("judge-a").is_none(), "{body}");
+    assert!(body.get("judge-null").is_none(), "{body}");
+
+    let (status, body) = send_for_project(
+        &router,
+        Method::GET,
+        "/api/scores/scorers/judge-a",
+        None,
+        OTHER_PROJECT_ID,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, Value::Null);
+    Ok(())
+}
+
 async fn fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn Error>> {
     let storage =
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     let router = crate::units::test_app(storage);
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-    let router =
-        crate::units::factory_scarlett_api_stored_resources::test_support::mount(&pool, router)
-            .await?;
+    seed_projects(&pool).await?;
     Ok((router, pool))
+}
+
+async fn seed_projects(pool: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS public.factory_projects (id uuid PRIMARY KEY, org_id text NOT NULL, created_by text NOT NULL, name text NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL)",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO public.factory_projects (id,org_id,created_by,name,created_at,updated_at)
+           VALUES ($1::uuid,'local','local','Local score fixture',now(),now()),
+                  ($2::uuid,'local','local','Other score fixture',now(),now())
+           ON CONFLICT (id) DO NOTHING"#,
+    )
+    .bind(LOCAL_PROJECT_ID)
+    .bind(OTHER_PROJECT_ID)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 async fn send(
@@ -38,11 +220,44 @@ async fn send(
     uri: &str,
     body: Option<Value>,
 ) -> Result<(StatusCode, Value), Box<dyn Error>> {
+    send_inner(router, method, uri, body, Some(LOCAL_PROJECT_ID)).await
+}
+
+async fn send_for_project(
+    router: &Router,
+    method: Method,
+    uri: &str,
+    body: Option<Value>,
+    project_id: &str,
+) -> Result<(StatusCode, Value), Box<dyn Error>> {
+    send_inner(router, method, uri, body, Some(project_id)).await
+}
+
+async fn send_without_project(
+    router: &Router,
+    method: Method,
+    uri: &str,
+    body: Option<Value>,
+) -> Result<(StatusCode, Value), Box<dyn Error>> {
+    send_inner(router, method, uri, body, None).await
+}
+
+async fn send_inner(
+    router: &Router,
+    method: Method,
+    uri: &str,
+    body: Option<Value>,
+    project_id: Option<&str>,
+) -> Result<(StatusCode, Value), Box<dyn Error>> {
     let builder = Request::builder()
         .method(method)
         .uri(uri)
         .header("origin", "http://localhost")
         .header(header::HOST, "localhost");
+    let builder = match project_id {
+        Some(project_id) => builder.header("x-scarlett-project", project_id),
+        None => builder,
+    };
     let request = if let Some(body) = body {
         builder
             .header(header::CONTENT_TYPE, "application/json")
@@ -50,11 +265,7 @@ async fn send(
     } else {
         builder.body(Body::empty())?
     };
-    let response = router.clone().oneshot(request).await?;
-    let status = response.status();
-    let bytes = to_bytes(response.into_body(), 4_194_304).await?;
-    let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-    Ok((status, value))
+    send_request(router, request).await
 }
 
 async fn send_raw(
@@ -69,7 +280,15 @@ async fn send_raw(
         .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, "application/json")
+        .header("x-scarlett-project", LOCAL_PROJECT_ID)
         .body(Body::from(raw_body.to_string()))?;
+    send_request(router, request).await
+}
+
+async fn send_request(
+    router: &Router,
+    request: Request<Body>,
+) -> Result<(StatusCode, Value), Box<dyn Error>> {
     let response = router.clone().oneshot(request).await?;
     let status = response.status();
     let bytes = to_bytes(response.into_body(), 4_194_304).await?;
@@ -105,9 +324,38 @@ async fn insert_score(
     trace_id: Option<&str>,
     span_id: Option<&str>,
 ) -> Result<(), sqlx::Error> {
+    insert_score_in_project(
+        pool,
+        id,
+        run_id,
+        user_id,
+        org_id,
+        score,
+        scorer_id,
+        entity_id,
+        trace_id,
+        span_id,
+        LOCAL_PROJECT_ID,
+    )
+    .await
+}
+
+async fn insert_score_in_project(
+    pool: &PgPool,
+    id: &str,
+    run_id: &str,
+    user_id: Option<&str>,
+    org_id: Option<&str>,
+    score: f64,
+    scorer_id: &str,
+    entity_id: &str,
+    trace_id: Option<&str>,
+    span_id: Option<&str>,
+    project_id: &str,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"INSERT INTO scarlett_scorers ("id","userId","organizationId","scorerId","entityId","entityType","runId","traceId","spanId",scorer,"preprocessStepResult","extractStepResult","analyzeStepResult",score,reason,metadata,"preprocessPrompt","extractPrompt","generateScorePrompt","generateReasonPrompt","analyzePrompt","reasonPrompt",input,output,"additionalContext","requestContext",entity,source,"resourceId","threadId","projectId","batchId","datasetId","datasetItemId","createdAt","updatedAt","createdAtZ","updatedAtZ")
-VALUES ($1,$2,$3,$4,$5,'EXTERNAL',$6,$7,$8,'{"name":"accuracy"}',NULL,NULL,NULL,$9,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,'{}',$10::jsonb,NULL,NULL,'{"kind":"external"}','LIVE',NULL,NULL,NULL,NULL,NULL,NULL,now(),now(),now(),now())"#,
+VALUES ($1,$2,$3,$4,$5,'EXTERNAL',$6,$7,$8,'{"name":"accuracy"}',NULL,NULL,NULL,$9,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,'{}',$10::jsonb,NULL,NULL,'{"kind":"external"}','LIVE',NULL,NULL,$11,NULL,NULL,NULL,now(),now(),now(),now())"#,
     )
     .bind(id)
     .bind(user_id)
@@ -119,6 +367,7 @@ VALUES ($1,$2,$3,$4,$5,'EXTERNAL',$6,$7,$8,'{"name":"accuracy"}',NULL,NULL,NULL,
     .bind(span_id)
     .bind(score)
     .bind(sqlx::types::Json(json!({"ok": true})))
+    .bind(project_id)
     .execute(pool)
     .await?;
     Ok(())
@@ -187,127 +436,59 @@ async fn span_scores_read_scoped_scorer_rows_with_and_without_telemetry()
 }
 
 #[tokio::test]
-async fn trace_scores_include_every_span_and_get_matches_only_the_requested_trace()
--> Result<(), Box<dyn Error>> {
+async fn span_scores_require_project_header() -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let (router, pool) = fixture(&db).await?;
-    let local_router = router.layer(axum::Extension(
-        crate::units::observability_store::LocalObservabilityForTest,
-    ));
-    for (id, user, org, trace, span) in [
-        ("trace-root", LOCAL_USER, LOCAL_ORG, "trace-x", "root"),
-        ("trace-child", LOCAL_USER, LOCAL_ORG, "trace-x", "child"),
-        ("trace-null-span", LOCAL_USER, LOCAL_ORG, "trace-x", ""),
-        ("trace-other", LOCAL_USER, LOCAL_ORG, "trace-y", "root"),
-        ("trace-foreign-user", "other", LOCAL_ORG, "trace-x", "child"),
-        ("trace-foreign-org", LOCAL_USER, "other", "trace-x", "child"),
-    ] {
-        insert_score(
-            &pool,
-            id,
-            "trace-run",
-            Some(user),
-            Some(org),
-            7.5,
-            "judge",
-            "entity",
-            Some(trace),
-            (!span.is_empty()).then_some(span),
-        )
-        .await?;
-    }
-    sqlx::query(r#"UPDATE scarlett_scorers SET "createdAt"='2025-01-01' WHERE id='trace-root'"#)
-        .execute(&pool)
-        .await?;
-    sqlx::query(r#"UPDATE scarlett_scorers SET "createdAt"='2025-01-03' WHERE id='trace-child'"#)
-        .execute(&pool)
-        .await?;
-
-    let (status, body) = send(
-        &local_router,
+    let (router, _) = fixture(&db).await?;
+    let (status, body) = send_without_project(
+        &router,
         Method::GET,
-        "/api/observability/traces/trace-x/scores?page=0&perPage=2",
+        "/api/observability/traces/trace-a/span-a/scores",
         None,
     )
     .await?;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(
-        body["pagination"],
-        json!({"page":0,"perPage":2,"total":3,"hasMore":true})
-    );
-    let scores = body["scores"].as_array().ok_or("missing scores")?;
-    assert_eq!(scores.len(), 2, "{body}");
-    assert_eq!(scores[0]["id"], "trace-child");
-    assert_eq!(scores[0]["spanId"], "child");
-    assert_eq!(scores[1]["id"], "trace-null-span");
-    assert!(scores[1].get("spanId").is_none());
-
-    let (status, body) = send(
-        &local_router,
-        Method::GET,
-        "/api/observability/traces/trace-x/scores?page=1&perPage=2",
-        None,
-    )
-    .await?;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["pagination"]["hasMore"], false);
-    assert_eq!(body["scores"][0]["id"], "trace-root");
-    assert_eq!(body["scores"][0]["spanId"], "root");
-
-    for (score_id, expected) in [
-        ("trace-child", Some("trace-child")),
-        ("trace-other", None),
-        ("trace-foreign-user", None),
-        ("missing", None),
-    ] {
-        let (status, body) = send(
-            &local_router,
-            Method::GET,
-            &format!("/api/observability/traces/trace-x/scores/{score_id}"),
-            None,
-        )
-        .await?;
-        assert_eq!(status, StatusCode::OK, "{score_id}: {body}");
-        match expected {
-            Some(expected) => {
-                assert_eq!(body["score"]["id"], expected, "{score_id}: {body}");
-                assert_eq!(body["score"]["spanId"], "child");
-            }
-            None => assert_eq!(body, json!({"score":null}), "{score_id}: {body}"),
-        }
-    }
-
-    let (status, body) = send(
-        &local_router,
-        Method::GET,
-        "/api/observability/traces/unknown/scores",
-        None,
-    )
-    .await?;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(
         body,
-        json!({"pagination":{"page":0,"perPage":10,"total":0,"hasMore":false},"scores":[]})
+        json!({"error":"Select a project with X-Scarlett-Project.","code":"project_required"})
     );
     Ok(())
 }
 
 #[tokio::test]
-async fn score_trace_reads_require_the_local_observability_store() -> Result<(), Box<dyn Error>> {
+async fn span_scores_list_only_the_header_project_for_shared_trace_and_span()
+-> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let (router, _) = fixture(&db).await?;
-    for uri in [
-        "/api/observability/traces/trace-x/scores",
-        "/api/observability/traces/trace-x/root/scores",
-        "/api/observability/traces/trace-x/scores/score-x",
+    let (router, pool) = fixture(&db).await?;
+    for (id, project_id) in [
+        ("local-project-score", LOCAL_PROJECT_ID),
+        ("other-project-score", OTHER_PROJECT_ID),
     ] {
-        let (status, body) = send(&router, Method::GET, uri, None).await?;
-        assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{uri}: {body}");
-        assert_eq!(
-            body,
-            json!({"error":"Observability storage domain is not available"}),
-            "{uri}: {body}"
-        );
+        insert_score_in_project(
+            &pool,
+            id,
+            "shared-run",
+            Some(LOCAL_USER),
+            Some(LOCAL_ORG),
+            7.5,
+            "judge",
+            "entity",
+            Some("shared-trace"),
+            Some("shared-span"),
+            project_id,
+        )
+        .await?;
+    }
+    let uri = "/api/observability/traces/shared-trace/shared-span/scores";
+    for (project_id, expected_id) in [
+        (LOCAL_PROJECT_ID, "local-project-score"),
+        (OTHER_PROJECT_ID, "other-project-score"),
+    ] {
+        let (status, body) = send_for_project(&router, Method::GET, uri, None, project_id).await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["pagination"]["total"], json!(1), "{body}");
+        let scores = body["scores"].as_array().ok_or("missing scores")?;
+        assert_eq!(scores.len(), 1, "{body}");
+        assert_eq!(scores[0]["id"], json!(expected_id), "{body}");
     }
     Ok(())
 }
@@ -377,25 +558,25 @@ async fn local_post_persists_and_readback_all_selectors() -> Result<(), Box<dyn 
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
     let run_id = "run-readback";
-    let (status, body) = send(
-        &router,
-        Method::POST,
-        "/api/scores",
-        Some(score_body(SCORE_ID, run_id, 91.5, "entity-1", "EXTERNAL")),
-    )
-    .await?;
+    let mut post_body = score_body(SCORE_ID, run_id, 91.5, "entity-1", "EXTERNAL");
+    post_body["score"]["resourceId"] = json!(OTHER_PROJECT_ID);
+    post_body["score"]["projectId"] = json!(OTHER_PROJECT_ID);
+    let (status, body) = send(&router, Method::POST, "/api/scores", Some(post_body)).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["score"]["id"], json!(SCORE_ID));
     assert_eq!(body["score"]["organizationId"], json!(LOCAL_ORG));
     assert_eq!(body["score"]["score"], json!(91.5));
 
-    let row: (Option<String>, Option<String>) =
-        sqlx::query_as(r#"SELECT "userId","organizationId" FROM scarlett_scorers WHERE "id"=$1"#)
-            .bind(SCORE_ID)
-            .fetch_one(&pool)
-            .await?;
+    let row: (Option<String>, Option<String>, Option<String>, Option<String>) = sqlx::query_as(
+        r#"SELECT "userId","organizationId","projectId","resourceId" FROM scarlett_scorers WHERE "id"=$1"#,
+    )
+    .bind(SCORE_ID)
+    .fetch_one(&pool)
+    .await?;
     assert_eq!(row.0.as_deref(), Some(LOCAL_USER));
     assert_eq!(row.1.as_deref(), Some(LOCAL_ORG));
+    assert_eq!(row.2.as_deref(), Some(LOCAL_PROJECT_ID));
+    assert_eq!(row.3.as_deref(), Some(OTHER_PROJECT_ID));
 
     // The outer registry mounts only POST /api/scores; GET there is 404, not the handler branch.
     let (status, body) = send(&router, Method::GET, "/api/scores", None).await?;
@@ -514,36 +695,47 @@ async fn compare_preserves_pairwise_scorer_sets_and_excludes_foreign_scores()
     let storage =
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
-    sqlx::query(r#"CREATE TABLE scarlett_scorers (id TEXT PRIMARY KEY,"runId" TEXT,"userId" TEXT,"organizationId" TEXT,"scorerId" TEXT,"entityId" TEXT,score DOUBLE PRECISION,"createdAt" TIMESTAMP)"#).execute(&pool).await?;
-    sqlx::query(r#"CREATE TABLE scarlett_datasets (id TEXT PRIMARY KEY)"#)
+    seed_projects(&pool).await?;
+    sqlx::query(r#"CREATE TABLE scarlett_scorers (id TEXT PRIMARY KEY,"runId" TEXT,"userId" TEXT,"organizationId" TEXT,"projectId" TEXT,"scorerId" TEXT,"entityId" TEXT,entity JSONB,score DOUBLE PRECISION,"createdAt" TIMESTAMP)"#).execute(&pool).await?;
+    sqlx::query(r#"CREATE TABLE scarlett_datasets (id TEXT PRIMARY KEY,"organizationId" TEXT,"projectId" TEXT)"#)
         .execute(&pool)
         .await?;
-    sqlx::query(r#"INSERT INTO scarlett_datasets (id) VALUES ('ds-1')"#)
+    sqlx::query(r#"INSERT INTO scarlett_datasets (id,"organizationId","projectId") VALUES ('ds-1','local',$1)"#)
+        .bind(LOCAL_PROJECT_ID)
         .execute(&pool)
         .await?;
     sqlx::query(
         r#"CREATE TABLE scarlett_experiments (
             id TEXT PRIMARY KEY,
             "datasetId" TEXT NOT NULL REFERENCES scarlett_datasets(id),
-            "datasetVersion" INTEGER
+            "datasetVersion" INTEGER,
+            "organizationId" TEXT,
+            "projectId" TEXT
         )"#,
     )
     .execute(&pool)
     .await?;
-    sqlx::query(r#"CREATE TABLE scarlett_experiment_results ("experimentId" TEXT,"itemId" TEXT,input JSONB,output JSONB,"groundTruth" JSONB,"startedAt" TIMESTAMP,id TEXT,attempt INTEGER)"#).execute(&pool).await?;
+    sqlx::query(r#"CREATE TABLE scarlett_experiment_results ("experimentId" TEXT,"itemId" TEXT,input JSONB,output JSONB,"groundTruth" JSONB,"startedAt" TIMESTAMP,id TEXT,attempt INTEGER,error JSONB,"organizationId" TEXT,"projectId" TEXT)"#).execute(&pool).await?;
     sqlx::query(
-        r#"INSERT INTO scarlett_experiments (id,"datasetId","datasetVersion") VALUES
-            ('exp-local','ds-1',1),('exp-other','ds-1',1),('exp-third','ds-1',1)"#,
+        r#"INSERT INTO scarlett_experiments (id,"datasetId","datasetVersion","organizationId","projectId") VALUES
+            ('exp-local','ds-1',1,'local',$1),('exp-other','ds-1',1,'local',$1),('exp-third','ds-1',1,'local',$1)"#,
     )
+    .bind(LOCAL_PROJECT_ID)
     .execute(&pool)
     .await?;
-    sqlx::query(r#"INSERT INTO scarlett_experiment_results ("experimentId","itemId",input,output,"groundTruth","startedAt",id) VALUES ('exp-local','item-1','{}','{}',NULL,now(),'res-1'),('exp-other','item-1','{}','{}',NULL,now(),'res-2'),('exp-third','item-1','{}','{}',NULL,now(),'res-3')"#).execute(&pool).await?;
+    sqlx::query(r#"INSERT INTO scarlett_experiment_results ("experimentId","itemId",input,output,"groundTruth","startedAt",id,"organizationId","projectId") VALUES ('exp-local','item-1','{}','{}',NULL,now(),'res-1','local',$1),('exp-other','item-1','{}','{}',NULL,now(),'res-2','local',$1),('exp-third','item-1','{}','{}',NULL,now(),'res-3','local',$1)"#)
+        .bind(LOCAL_PROJECT_ID)
+        .execute(&pool)
+        .await?;
     // Score entity IDs align with the result item IDs so the compare projection can resolve them.
-    sqlx::query(r#"INSERT INTO scarlett_scorers ("id","runId","userId","organizationId","scorerId","entityId",score,"createdAt") VALUES
-        ('s-local','exp-local','local','local','scorer-1','item-1',91.5,now()),
-        ('s-foreign-attempt','exp-local','other-user','local','scorer-1','item-1',12.5,now()),
-        ('s-foreign-only','exp-local','other-user','local','scorer-2','item-1',5.0,now()),
-        ('s-third','exp-third','local','local','scorer-2','item-1',75.0,now())"#).execute(&pool).await?;
+    sqlx::query(r#"INSERT INTO scarlett_scorers ("id","runId","userId","organizationId","projectId","scorerId","entityId",entity,score,"createdAt") VALUES
+        ('s-local','exp-local','local','local',$1,'scorer-1','item-1','{}',91.5,now()),
+        ('s-foreign-attempt','exp-local','other-user','local',$1,'scorer-1','item-1','{}',12.5,now()),
+        ('s-foreign-only','exp-local','other-user','local',$1,'scorer-2','item-1','{}',5.0,now()),
+        ('s-third','exp-third','local','local',$1,'scorer-2','item-1','{}',75.0,now())"#)
+        .bind(LOCAL_PROJECT_ID)
+        .execute(&pool)
+        .await?;
 
     let router = crate::units::test_app(storage);
     let (status, body) = send(
@@ -694,6 +886,7 @@ async fn missing_scorers_table_is_isomorphic_500() -> Result<(), Box<dyn Error>>
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let storage =
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
+    seed_projects(&storage.pool).await?;
     let router = crate::units::test_app(storage);
     let (status, body) = send(&router, Method::GET, "/api/scores/run/run-1", None).await?;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
@@ -796,7 +989,8 @@ async fn nonfinite_numbers_and_unrepresentable_strings_are_rejected_without_writ
     }
 
     // A rejected upsert must leave an existing same-key row untouched.
-    sqlx::query(r#"INSERT INTO scarlett_scorers (id,"userId","organizationId","scorerId","entityId","entityType","runId",scorer,score,input,output,source,"createdAt","updatedAt") VALUES ('nul-repl','local','local','scorer-1','entity-1','EXTERNAL','run-nul-repl','{}',1.0,'{}','{}','LIVE',now(),now())"#)
+    sqlx::query(r#"INSERT INTO scarlett_scorers (id,"userId","organizationId","projectId","scorerId","entityId","entityType","runId",scorer,score,input,output,source,"createdAt","updatedAt") VALUES ('nul-repl','local','local',$1,'scorer-1','entity-1','EXTERNAL','run-nul-repl','{}',1.0,'{}','{}','LIVE',now(),now())"#)
+        .bind(LOCAL_PROJECT_ID)
         .execute(&pool)
         .await?;
     let raw = r#"{"score":{"id":"nul-repl","scorerId":"scorer-1","entityId":"entity-1","runId":"run-nul-repl","source":"LIVE","score":1,"output":{"z":"a\u0000b"},"scorer":{"name":"a"},"entity":{"kind":"e"}}}"#;
@@ -1105,5 +1299,69 @@ async fn encoded_entity_ids_round_trip_and_lists_overlay_trace_fields() -> Resul
     assert_eq!(updated["score"], json!(8.0), "{body}");
     assert!(updated.get("traceId").is_none(), "{body}");
     assert!(updated.get("spanId").is_none(), "{body}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn every_score_selector_and_trace_read_isolated_by_project() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    for (id, project_id, value) in [
+        ("project-a-score", LOCAL_PROJECT_ID, 1.0),
+        ("project-b-score", OTHER_PROJECT_ID, 2.0),
+    ] {
+        insert_score_in_project(
+            &pool,
+            id,
+            "shared-run",
+            Some(LOCAL_USER),
+            Some(LOCAL_ORG),
+            value,
+            "shared-scorer",
+            "shared-entity",
+            Some("shared-trace"),
+            Some("shared-span"),
+            project_id,
+        )
+        .await?;
+    }
+    for uri in [
+        "/api/scores/run/shared-run",
+        "/api/scores/scorer/shared-scorer",
+        "/api/scores/entity/EXTERNAL/shared-entity",
+        "/api/observability/traces/shared-trace/scores",
+    ] {
+        for (project_id, expected_id) in [
+            (LOCAL_PROJECT_ID, "project-a-score"),
+            (OTHER_PROJECT_ID, "project-b-score"),
+        ] {
+            let (status, body) =
+                send_for_project(&router, Method::GET, uri, None, project_id).await?;
+            assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+            assert_eq!(body["pagination"]["total"], json!(1), "{uri}: {body}");
+            assert_eq!(body["scores"][0]["id"], json!(expected_id), "{uri}: {body}");
+        }
+    }
+    for score_id in ["project-a-score", "project-b-score", "missing-score"] {
+        let (status, body) = send_for_project(
+            &router,
+            Method::GET,
+            &format!("/api/observability/traces/shared-trace/scores/{score_id}"),
+            None,
+            LOCAL_PROJECT_ID,
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{score_id}: {body}");
+        if score_id == "project-a-score" {
+            assert_eq!(body["score"]["id"], json!(score_id));
+        } else {
+            assert_eq!(body["score"], Value::Null, "{score_id}: {body}");
+        }
+    }
+    let unchanged: f64 =
+        sqlx::query_scalar("SELECT score FROM scarlett_scorers WHERE id='project-b-score'")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(unchanged, 2.0);
     Ok(())
 }

@@ -787,8 +787,30 @@ pub(crate) fn test_app(storage: ProjectReads) -> axum::Router {
         Original::Disabled,
         runtime,
     )
-    .layer(axum::Extension(
-        parity::mastra::stored_scope::test_support::scope(),
+    .layer(axum::middleware::from_fn(
+        async |mut request: axum::extract::Request, next: axum::middleware::Next| {
+            if parity::mastra::stored_scope::StoredScope::of(request.extensions()).is_none() {
+                let project = request
+                    .headers()
+                    .get("x-scarlett-project")
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| uuid::Uuid::parse_str(value).ok());
+                let (org, user, project) = match project {
+                    Some(project) => ("local", "local", project),
+                    None => (
+                        parity::mastra::stored_scope::test_support::ORG,
+                        crate::units::factory_request_auth::LOCAL_USER_ID,
+                        parity::mastra::stored_scope::test_support::PROJECT,
+                    ),
+                };
+                request
+                    .extensions_mut()
+                    .insert(parity::mastra::stored_scope::StoredScope::new(
+                        org, project, user,
+                    ));
+            }
+            next.run(request).await
+        },
     ))
 }
 pub(crate) fn native_request_gate(request: &Request) -> Option<Response> {

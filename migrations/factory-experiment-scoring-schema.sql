@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS scarlett_experiment_scorer_jobs (
     "scorerIds" JSONB NOT NULL CHECK (jsonb_typeof("scorerIds") = 'array'),
     "scorerVersions" JSONB,
     "organizationId" TEXT NOT NULL,
+    "projectId" TEXT,
     "userId" TEXT NOT NULL,
     fingerprint TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending',
@@ -28,6 +29,8 @@ CREATE TABLE IF NOT EXISTS scarlett_experiment_scorer_jobs (
         OR (status = 'running' AND "claimToken" IS NOT NULL AND "leaseUntil" IS NOT NULL AND scores IS NULL)
         OR (status IN ('completed','failed') AND "claimToken" IS NULL AND "leaseUntil" IS NULL AND scores IS NOT NULL))
 );
+
+ALTER TABLE scarlett_experiment_scorer_jobs ADD COLUMN IF NOT EXISTS "projectId" TEXT;
 
 CREATE INDEX IF NOT EXISTS scarlett_experiment_scorer_jobs_claim_idx
     ON scarlett_experiment_scorer_jobs ("createdAt",id) WHERE status IN ('pending','running');

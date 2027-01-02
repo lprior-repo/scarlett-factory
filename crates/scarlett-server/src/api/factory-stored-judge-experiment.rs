@@ -4,8 +4,8 @@ use super::*;
 
 pub(in super::super) struct ExperimentScore<'a> {
     pub org_id: &'a str,
-    pub project_id: Option<&'a str>,
     pub user_id: &'a str,
+    pub project_id: &'a str,
     pub experiment_id: &'a str,
     pub item_id: &'a str,
     pub dataset_id: &'a str,
@@ -31,8 +31,7 @@ enum Outcome {
 
 pub(in super::super) async fn published_experiment_pins(
     pool: &PgPool,
-    org_id: &str,
-    project: Option<&str>,
+    scope: &StoredScope,
     ids: &[&str],
 ) -> sqlx::Result<serde_json::Map<String, Value>> {
     let deadline = Instant::now() + TOTAL_BUDGET;
@@ -48,8 +47,8 @@ pub(in super::super) async fn published_experiment_pins(
                 .run(async |conn| {
                     resolve(
                         conn,
-                        org_id,
-                        project,
+                        &scope.org_id(),
+                        &scope.project_key(),
                         id,
                         VersionSelection::ActiveOrPinned(None),
                     )
@@ -77,8 +76,7 @@ pub(in super::super) struct ExperimentJudges {
 
 pub(in super::super) async fn resolve_experiment_judges(
     connection: &mut PgConnection,
-    org_id: &str,
-    project: Option<&str>,
+    scope: &StoredScope,
     references: &Value,
     pins: Option<&Value>,
 ) -> sqlx::Result<Option<ExperimentJudges>> {
@@ -101,8 +99,8 @@ pub(in super::super) async fn resolve_experiment_judges(
         };
         let definition = resolve(
             connection,
-            org_id,
-            project,
+            &scope.org_id(),
+            &scope.project_key(),
             reference,
             VersionSelection::ActiveOrPinned(pins),
         )
@@ -200,6 +198,8 @@ pub(in super::super) async fn judge_experiment(
                     &definition.id,
                     definition.instructions.trim(),
                     prompt,
+                    run.org_id,
+                    run.project_id,
                     range,
                 )
                 .await
@@ -211,6 +211,87 @@ pub(in super::super) async fn judge_experiment(
     }
     ExperimentJudgment(Some(outcomes))
 }
+
+pub(in super::super) async fn run_scorer_target(
+    pool: &PgPool,
+    config: &StoredJudgeConfig,
+    scope: &StoredScope,
+    auth: &RequestAuth,
+    experiment_id: &str,
+    dataset_id: &str,
+    item_id: &str,
+    attempt: i32,
+    reference: &str,
+    input: &Value,
+) -> Result<Value, String> {
+    if !valid_reference(reference) || input.is_null() {
+        return Err(SCORER_INPUT_HELP.to_owned());
+    }
+    let Some(gateway) = &config.0 else {
+        return Err(SCORER_UNAVAILABLE.to_owned());
+    };
+    let deadline = Instant::now() + TOTAL_BUDGET;
+    let Ok(_permit) = ADMISSION.acquire().await else {
+        return Err(SCORER_UNAVAILABLE.to_owned());
+    };
+    let db = Database { pool, deadline };
+    let definition = match db
+        .run(async |conn| {
+            resolve(
+                conn,
+                scope.org_id(),
+                scope.project_key(),
+                reference,
+                VersionSelection::ActiveOrPinned(None),
+            )
+            .await
+        })
+        .await
+    {
+        Ok(Some(definition)) => definition,
+        Ok(None) => return Err(SCORER_MISSING.to_owned()),
+        Err(error) => {
+            tracing::warn!(%error, "scorer target lookup failed");
+            return Err(SCORER_UNAVAILABLE.to_owned());
+        }
+    };
+    let (Some(model), Some(range)) = (definition.model(), definition.range()) else {
+        return Err(SCORER_UNSUPPORTED.to_owned());
+    };
+    let prompt =
+        scoring_prompt(input, &Value::Null).map_err(|_| SCORER_INPUT_HELP.to_owned())?;
+    let sampling_key = format!("scorer-target:{experiment_id}:{item_id}:{attempt}");
+    if !sampled(None, definition.default_sampling.as_ref(), &sampling_key) {
+        return Ok(json!({"scorerId":definition.id,"scorerName":definition.name,"score":null,"reason":null,"sampled":false}));
+    }
+    match evaluate(
+        gateway,
+        model,
+        &definition.id,
+        definition.instructions.trim(),
+        prompt,
+        &auth.user_id,
+        scope.org_id(),
+        scope.project_key(),
+        range,
+    )
+    .await
+    {
+        Ok((judged, _usage)) => Ok(json!({
+            "scorerId":definition.id,
+            "scorerName":definition.name,
+            "score":judged.score,
+            "reason":judged.reason.trim(),
+            "datasetId":dataset_id,
+        })),
+        Err(error) => Err(error.to_owned()),
+    }
+}
+
+const SCORER_INPUT_HELP: &str = "A scorer item needs a non-null input and a valid scorer id";
+const SCORER_UNAVAILABLE: &str = "Native scorer targets require a configured stored judge";
+const SCORER_MISSING: &str = "The stored scorer is not published in this project";
+const SCORER_UNSUPPORTED: &str = "The stored scorer has no usable judge model or score range";
 
 pub(in super::super) struct SettledJudgment {
     pub status: &'static str,
@@ -316,9 +397,10 @@ async fn persist_experiment(
     sqlx::query(
         r#"INSERT INTO public.scarlett_scorers
            (id,"userId","organizationId","scorerId","entityId","entityType","runId",scorer,score,reason,
-            input,output,entity,source,"datasetId","datasetItemId","analyzeStepResult",metadata,
+            input,output,entity,source,"datasetId","datasetItemId","analyzeStepResult",metadata,"projectId",
             "createdAt","updatedAt","createdAtZ","updatedAtZ")
-           VALUES ($1,$2,$3,$4,$5,'DATASET_ITEM',$6,$7,$8,$9,$10,$11,$12,'EVAL',$13,$5,$14,$15,$16,$16,$17,$17)"#,
+           VALUES ($1,$2,$3,$4,$5,'DATASET_ITEM',$6,$7,$8,$9,$10,$11,$12,'EVAL',$13,$5,$14,$15,
+            $16,$17,$17,$18,$18)"#,
     )
     .bind(id)
     .bind(run.user_id)
@@ -335,6 +417,7 @@ async fn persist_experiment(
     .bind(run.dataset_id)
     .bind(json!({"score":judged.score,"reason":reason}))
     .bind(usage.map(|usage| json!({"judgeUsage":usage})))
+    .bind(run.project_id)
     .bind(now.naive_utc())
     .bind(now)
     .execute(connection)

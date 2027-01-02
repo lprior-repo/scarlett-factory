@@ -9,17 +9,16 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Row};
 
 use super::factory_hono_query;
-use super::factory_request_auth::{RequestAuth, RequestAuthError, resolve_request_auth};
 use super::factory_scarlett_api_agents;
 use super::factory_scarlett_api_stored_agents::get_resolved_in;
 use super::factory_scarlett_api_workflows::workflow_is_registered;
 use super::parity::mastra::stored_scope::StoredScope;
 use super::{Original, ProjectReads, hono_decode_component, native_json};
 
+#[path = "factory-scarlett-api-scores-registry.rs"]
+mod registry;
 #[path = "factory-scarlett-api-scores-save.rs"]
 mod score_save;
-#[path = "factory-scarlett-api-scores-registry.rs"]
-mod scores_registry;
 const SCORERS: &str = include_str!(concat!(
     env!("OUT_DIR"),
     "/factory-scarlett-api-scores-registry.json"
@@ -31,6 +30,7 @@ const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
 
 const ENTITY_TYPES: &[&str] = &[
     "AGENT",
+    "AGENT-CONTROLLER",
     "WORKFLOW",
     "TRAJECTORY",
     "STEP",
@@ -38,6 +38,7 @@ const ENTITY_TYPES: &[&str] = &[
     "PROCESSOR",
     "EXTERNAL",
     "CUSTOM",
+    "agent_signal",
     "agent_run",
     "scorer_run",
     "classifier_evaluation",
@@ -88,39 +89,25 @@ pub(super) async fn handle(
     let query = request.uri().query().map(str::to_owned);
     let method = request.method().clone();
     let headers = request.headers().clone();
-    let scope = StoredScope::of(request.extensions()).cloned();
-    let auth = match resolve_request_auth(&request) {
-        Ok(auth) => auth,
-        Err(error) => return auth_failure(&headers, error),
+    let scope = match StoredScope::require(request.extensions(), request.headers()) {
+        Ok(scope) => scope,
+        Err(response) => return *response,
     };
-    if path == "/api/scores/scorers" && method == Method::GET {
-        return scores_registry::registry(
-            &storage.pool,
-            &request,
-            &headers,
-            scope.as_ref(),
-            &auth,
-            None,
-        )
-        .await;
+    if path == "/api/scores/scorers" {
+        return registry::list(&storage.pool, &scope, &headers, None).await;
     }
-    if let Some(id) = path
-        .strip_prefix("/api/scores/scorers/")
-        .filter(|_| method == Method::GET)
-    {
-        return scores_registry::registry(
+    if let Some(id) = path.strip_prefix("/api/scores/scorers/") {
+        return registry::list(
             &storage.pool,
-            &request,
+            &scope,
             &headers,
-            scope.as_ref(),
-            &auth,
             Some(&hono_decode_component(id)),
         )
         .await;
-    }
+    };
     if path == "/api/scores" {
         if method == Method::POST {
-            return score_save::save(&storage.pool, &auth, request).await;
+            return score_save::save(&storage.pool, &scope, request).await;
         }
         return not_found();
     }
@@ -132,7 +119,7 @@ pub(super) async fn handle(
         let run_id = hono_decode_component(run_id).into_owned();
         return list_scoped(
             &storage.pool,
-            &auth,
+            &Owner::from(&scope),
             &headers,
             pagination,
             query.as_deref(),
@@ -144,7 +131,7 @@ pub(super) async fn handle(
         let scorer_id = hono_decode_component(scorer_id).into_owned();
         return list_scoped(
             &storage.pool,
-            &auth,
+            &Owner::from(&scope),
             &headers,
             pagination,
             query.as_deref(),
@@ -166,8 +153,7 @@ pub(super) async fn handle(
         }
         return list_entity(
             &storage.pool,
-            scope.as_ref(),
-            &auth,
+            &scope,
             &headers,
             pagination,
             query.as_deref(),
@@ -177,14 +163,6 @@ pub(super) async fn handle(
         .await;
     }
     not_found()
-}
-
-fn auth_failure(headers: &HeaderMap, error: RequestAuthError) -> Response {
-    let (status, message) = match error {
-        RequestAuthError::AuthRequired => (StatusCode::UNAUTHORIZED, "unauthorized"),
-        RequestAuthError::OrgRequired => (StatusCode::FORBIDDEN, "organization_required"),
-    };
-    native_json(status, json!({"error": message}), headers)
 }
 
 fn not_found() -> Response {
@@ -410,13 +388,13 @@ pub(super) async fn list_span(
     trace: &str,
     span: &str,
 ) -> Response {
-    let auth = match resolve_request_auth(&request) {
-        Ok(auth) => auth,
-        Err(error) => return auth_failure(request.headers(), error),
+    let scope = match StoredScope::require(request.extensions(), request.headers()) {
+        Ok(scope) => scope,
+        Err(response) => return *response,
     };
     list_scoped(
         pool,
-        &auth,
+        &Owner::from(&scope),
         request.headers(),
         parse_pagination(request.uri().query(), PagePolicy::Observability),
         None,
@@ -429,13 +407,13 @@ pub(super) async fn list_span(
 }
 
 pub(super) async fn list_trace(pool: &PgPool, request: Request, trace: &str) -> Response {
-    let auth = match resolve_request_auth(&request) {
-        Ok(auth) => auth,
-        Err(error) => return auth_failure(request.headers(), error),
+    let scope = match StoredScope::require(request.extensions(), request.headers()) {
+        Ok(scope) => scope,
+        Err(response) => return *response,
     };
     list_scoped(
         pool,
-        &auth,
+        &Owner::from(&scope),
         request.headers(),
         parse_pagination(request.uri().query(), PagePolicy::Observability),
         None,
@@ -450,37 +428,28 @@ pub(super) async fn get_trace_score(
     trace: &str,
     score_id: &str,
 ) -> Response {
-    let auth = match resolve_request_auth(&request) {
-        Ok(auth) => auth,
-        Err(error) => return auth_failure(request.headers(), error),
+    let scope = match StoredScope::require(request.extensions(), request.headers()) {
+        Ok(scope) => scope,
+        Err(response) => return *response,
     };
-    let headers = request.headers().clone();
-    let trace_id = hono_decode_component(trace).into_owned();
-    let score_id = hono_decode_component(score_id).into_owned();
-    let mut tx = match pool.begin().await {
-        Ok(tx) => tx,
-        Err(_) => return internal_error(&headers),
-    };
+    let headers = request.headers();
     let sql = format!(
-        "SELECT {PROJ_COLS} FROM public.scarlett_scorers WHERE \"userId\" IS NOT DISTINCT FROM $1 AND \"organizationId\" IS NOT DISTINCT FROM $2 AND \"id\" = $3 AND \"traceId\" = $4",
-        PROJ_COLS = PROJ_COLS
+        "SELECT {PROJ_COLS} FROM public.scarlett_scorers WHERE \"userId\" IS NOT DISTINCT FROM $1 AND \"organizationId\" IS NOT DISTINCT FROM $2 AND \"projectId\"=$3 AND \"id\"=$4 AND \"traceId\"=$5"
     );
     let row = sqlx::query_as::<_, ScoreRow>(&sql)
-        .bind(&auth.user_id)
-        .bind(&auth.org_id)
-        .bind(&score_id)
-        .bind(&trace_id)
-        .fetch_optional(&mut *tx)
+        .bind(scope.user_id())
+        .bind(scope.org_id())
+        .bind(scope.project_key())
+        .bind(hono_decode_component(score_id).into_owned())
+        .bind(hono_decode_component(trace).into_owned())
+        .fetch_optional(pool)
         .await;
-    let row = match row {
-        Ok(row) => row,
-        Err(_) => return internal_error(&headers),
+    let score = match row {
+        Ok(Some(row)) => Value::Object(project_row(&row, scope.org_id())),
+        Ok(None) => Value::Null,
+        Err(_) => return internal_error(headers),
     };
-    let _ = tx.rollback().await;
-    let score = row
-        .map(|row| Value::Object(project_row(&row, &auth.org_id)))
-        .unwrap_or(Value::Null);
-    native_json(StatusCode::OK, json!({"score": score}), &headers)
+    native_json(StatusCode::OK, json!({"score":score}), headers)
 }
 
 enum Filter {
@@ -497,9 +466,25 @@ enum Filter {
     Trace(String),
 }
 
+struct Owner<'a> {
+    user_id: &'a str,
+    org_id: &'a str,
+    project_id: Option<&'a str>,
+}
+
+impl<'a> From<&'a StoredScope> for Owner<'a> {
+    fn from(scope: &'a StoredScope) -> Self {
+        Self {
+            user_id: scope.user_id(),
+            org_id: scope.org_id(),
+            project_id: Some(scope.project_key()),
+        }
+    }
+}
+
 async fn list_scoped(
     pool: &PgPool,
-    auth: &RequestAuth,
+    owner: &Owner<'_>,
     headers: &HeaderMap,
     pagination: Result<(i64, i64), Vec<Value>>,
     query: Option<&str>,
@@ -522,12 +507,20 @@ async fn list_scoped(
     ];
     let mut bound_filters: Vec<String> = Vec::new();
     let mut param = 3;
+    if let Some(project_id) = owner.project_id {
+        where_parts.push(format!("\"projectId\" = ${param}"));
+        bound_filters.push(project_id.to_owned());
+        param += 1;
+    }
     let by_span = matches!(filter, Filter::Span { .. });
     let by_trace = matches!(filter, Filter::Trace(_));
     let by_scorer = matches!(filter, Filter::Scorer(_));
     match filter {
         Filter::Span { trace_id, span_id } => {
-            where_parts.push("\"traceId\" = $3 AND \"spanId\" = $4".to_owned());
+            where_parts.push(format!(
+                "\"traceId\" = ${param} AND \"spanId\" = ${}",
+                param + 1
+            ));
             bound_filters.extend([trace_id, span_id]);
             param += 2;
         }
@@ -587,7 +580,7 @@ async fn list_scoped(
     let count_sql =
         format!("SELECT COUNT(*) AS total FROM public.scarlett_scorers WHERE {where_sql}");
     let mut count_query = sqlx::query_scalar::<_, i64>(&count_sql);
-    count_query = count_query.bind(&auth.user_id).bind(&auth.org_id);
+    count_query = count_query.bind(owner.user_id).bind(owner.org_id);
     for value in &bound_filters {
         count_query = count_query.bind(value);
     }
@@ -610,7 +603,7 @@ async fn list_scoped(
         offset_idx = offset_idx
     );
     let mut page_query = sqlx::query_as::<_, ScoreRow>(&page_sql);
-    page_query = page_query.bind(&auth.user_id).bind(&auth.org_id);
+    page_query = page_query.bind(owner.user_id).bind(owner.org_id);
     for value in &bound_filters {
         page_query = page_query.bind(value);
     }
@@ -626,7 +619,7 @@ async fn list_scoped(
     let scores: Vec<Value> = rows
         .iter()
         .map(|row| {
-            let mut projected = project_row(row, &auth.org_id);
+            let mut projected = project_row(row, owner.org_id);
             if !by_span && !by_trace {
                 apply_trace_overlay(row, &mut projected);
             }
@@ -647,8 +640,7 @@ async fn list_scoped(
 
 async fn list_entity(
     pool: &PgPool,
-    scope: Option<&StoredScope>,
-    auth: &RequestAuth,
+    scope: &StoredScope,
     headers: &HeaderMap,
     pagination: Result<(i64, i64), Vec<Value>>,
     query: Option<&str>,
@@ -687,7 +679,7 @@ async fn list_entity(
     }
     list_scoped(
         pool,
-        auth,
+        &Owner::from(scope),
         headers,
         pagination,
         query,
@@ -701,7 +693,7 @@ async fn list_entity(
 
 async fn entity_error(
     pool: &PgPool,
-    scope: Option<&StoredScope>,
+    scope: &StoredScope,
     entity_type: &str,
     entity_id: &str,
 ) -> Result<Option<(StatusCode, String)>, String> {
@@ -710,7 +702,7 @@ async fn entity_error(
             if code_agent_exists(entity_id) {
                 return Ok(None);
             }
-            match get_resolved_in(pool, scope, entity_id, "published")
+            match get_resolved_in(pool, Some(scope), entity_id, "published")
                 .await
                 .map_err(|error| error.to_string())?
             {
@@ -730,9 +722,11 @@ async fn entity_error(
                 return Ok(None);
             }
             let stored: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_definitions WHERE id=$1 AND status='active')",
+                "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_definitions WHERE id=$1 AND status='active' AND \"organizationId\"=$2 AND \"projectId\"=$3)",
             )
             .bind(entity_id)
+            .bind(scope.org_id())
+            .bind(scope.project_key())
             .fetch_one(pool)
             .await
             .map_err(|error| error.to_string())?;

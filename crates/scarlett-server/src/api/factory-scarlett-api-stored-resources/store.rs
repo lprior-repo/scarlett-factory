@@ -19,8 +19,8 @@ pub(super) fn conversation(kind: Kind, scope: &Scope) -> Option<&str> {
 
 pub(super) fn scoped<'q>(sql: &'q str, kind: Kind, scope: &'q Scope) -> Query<'q> {
     sqlx::query(sql)
-        .bind(&scope.organization)
-        .bind(&scope.project)
+        .bind(scope.stored.org_id())
+        .bind(scope.stored.project_key())
         .bind(conversation(kind, scope))
         .bind(SCOPE_KEY)
 }
@@ -282,8 +282,8 @@ pub(super) async fn insert_parent(
         .bind(id)
         .bind(author)
         .bind(metadata)
-        .bind(&scope.organization)
-        .bind(&scope.project)
+        .bind(scope.stored.org_id())
+        .bind(scope.stored.project_key())
         .execute(connection)
         .await?;
     if inserted.rows_affected() == 1 {

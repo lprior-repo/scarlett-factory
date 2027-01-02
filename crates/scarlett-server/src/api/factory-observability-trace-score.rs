@@ -2,13 +2,13 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
+use scarlett_runtime::pg::trace_score_jobs::{self, NewJob};
+
 use super::{
     factory_request_auth::RequestAuth,
-    factory_stored_judge_runtime::{
-        self, StoredJudgeConfig, TraceScoreTarget, TraceScorerError,
-    },
+    factory_stored_judge_runtime::{self, StoredJudgeConfig, TraceScoreTarget, TraceScorerError},
+    parity::mastra::stored_scope::StoredScope,
 };
-use scarlett_runtime::pg::trace_score_jobs::{self, NewJob};
 
 pub(super) const BODY_LIMIT: usize = 262_144;
 pub(super) const MAX_TARGETS: usize = 100;
@@ -22,22 +22,16 @@ mod validation;
 async fn resolve_scorer(
     pool: &PgPool,
     config: &StoredJudgeConfig,
-    org_id: &str,
-    project: Option<&str>,
+    scope: &StoredScope,
     scorer_name: &str,
 ) -> Result<factory_stored_judge_runtime::TraceScorer, (StatusCode, Value)> {
-    let error = match factory_stored_judge_runtime::resolve_trace_scorer(
-        pool,
-        config,
-        org_id,
-        project,
-        scorer_name,
-    )
-    .await
-    {
-        Ok(scorer) => return Ok(scorer),
-        Err(error) => error,
-    };
+    let error =
+        match factory_stored_judge_runtime::resolve_trace_scorer(pool, config, scope, scorer_name)
+            .await
+        {
+            Ok(scorer) => return Ok(scorer),
+            Err(error) => error,
+        };
     let status = match error {
         TraceScorerError::NotFound => StatusCode::NOT_FOUND,
         TraceScorerError::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
@@ -62,12 +56,12 @@ pub(super) async fn handle(
     pool: &PgPool,
     body: Option<Value>,
     local: bool,
-    auth: Option<&RequestAuth>,
-    project: Option<&str>,
+    scope: &StoredScope,
     config: &StoredJudgeConfig,
 ) -> Result<(StatusCode, Value), String> {
-    let Some(auth) = auth else {
-        return Ok((StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"})));
+    let auth = RequestAuth {
+        user_id: scope.user_id().clone(),
+        org_id: scope.org_id().clone(),
     };
     if !local {
         return Ok((StatusCode::NOT_IMPLEMENTED, validation::unavailable()));
@@ -95,11 +89,10 @@ pub(super) async fn handle(
             ));
         }
     };
-    let scorer =
-        match resolve_scorer(pool, config, &auth.org_id, project, &parsed.scorer_name).await {
-            Ok(scorer) => scorer,
-            Err(response) => return Ok(response),
-        };
+    let scorer = match resolve_scorer(pool, config, scope, &parsed.scorer_name).await {
+        Ok(scorer) => scorer,
+        Err(response) => return Ok(response),
+    };
     let count = parsed.targets.len();
     let owner_id = crate::server_process::owner_id().to_owned();
     let scorer_id = factory_stored_judge_runtime::trace_scorer_id(&scorer).to_owned();
@@ -118,7 +111,7 @@ pub(super) async fn handle(
             id: &target.job_id,
             org_id: &auth.org_id,
             user_id: &auth.user_id,
-            project_id: project,
+            project_id: Some(&scope.project_key()),
             scorer_id: &scorer_id,
             trace_id: &target.trace_id,
             span_id: target.span_id.as_deref(),
@@ -138,16 +131,12 @@ pub(super) async fn handle(
         "traceCount":count,
     });
     let pool = pool.clone();
-    let auth = auth.clone();
+    let project_id = scope.project_key().clone();
     crate::units::background_tasks::spawn(async move {
         factory_stored_judge_runtime::execute_trace_scoring(
-            pool, scorer, auth, targets, permit, owner_id,
+            pool, scorer, auth, project_id, targets, permit, owner_id,
         )
         .await;
     });
     Ok((StatusCode::OK, response))
-}
-
-pub(crate) async fn recover_interrupted(pool: &PgPool) -> Result<u64, sqlx::Error> {
-    trace_score_jobs::recover_expired(pool).await
 }

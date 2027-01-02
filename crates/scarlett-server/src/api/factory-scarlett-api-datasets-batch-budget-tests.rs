@@ -52,13 +52,14 @@ async fn edited_current_projection_admits_one_copy_but_rejects_an_over_budget_ba
 -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = idempotency_fixture(&db).await?;
-    sqlx::query(r#"UPDATE scarlett_datasets SET "projectId"=repeat('é', $1) WHERE id='ds'"#)
-        .bind(i32::try_from(ITEM_RESPONSE_LIMIT / 4 - 4096)?)
-        .execute(&pool)
-        .await?;
     let (status, seeded) = batch(&router, vec![json!({"externalId":"old","input":1})]).await?;
     assert_eq!(status, StatusCode::OK);
     let id = seeded["items"][0]["id"].as_str().ok_or("missing item id")?;
+    sqlx::query(r#"UPDATE scarlett_dataset_items SET "projectId"=repeat('é', $1) WHERE id=$2"#)
+        .bind(i32::try_from(ITEM_RESPONSE_LIMIT / 4 - 4096)?)
+        .bind(id)
+        .execute(&pool)
+        .await?;
     let before = json!({"externalId":"old","input":1});
     let (status, two) = batch(&router, vec![before.clone(), before]).await?;
     assert_eq!(status, StatusCode::OK);
@@ -101,10 +102,17 @@ async fn indeliverable_staged_duplicate_rolls_back_every_insert_and_version_bump
 -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = idempotency_fixture(&db).await?;
-    sqlx::query(r#"UPDATE scarlett_datasets SET "projectId"=repeat('x', $1) WHERE id='ds'"#)
-        .bind(i32::try_from(ITEM_RESPONSE_LIMIT / 3)?)
-        .execute(&pool)
-        .await?;
+    let inflation = ITEM_RESPONSE_LIMIT / 3;
+    sqlx::query(&format!(
+        "CREATE FUNCTION inflate_dataset_item_project() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.\"projectId\"=repeat('x',{inflation}); RETURN NEW; END $$"
+    ))
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "CREATE TRIGGER inflate_dataset_item_project BEFORE INSERT ON scarlett_dataset_items FOR EACH ROW EXECUTE FUNCTION inflate_dataset_item_project()",
+    )
+    .execute(&pool)
+    .await?;
     let first = json!({"externalId":"first","input":1});
     let duplicate = json!({"externalId":"duplicate","input":2});
     assert_eq!(
@@ -116,6 +124,9 @@ async fn indeliverable_staged_duplicate_rolls_back_every_insert_and_version_bump
         (StatusCode::PAYLOAD_TOO_LARGE, json!({"error":LIMIT_ERROR}))
     );
     assert_eq!(counts(&pool).await?, (0, 0, 0));
+    sqlx::query("DROP TRIGGER inflate_dataset_item_project ON scarlett_dataset_items")
+        .execute(&pool)
+        .await?;
     let (status, after) = batch(&router, vec![first, duplicate]).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(after["items"][0]["externalId"], "first");

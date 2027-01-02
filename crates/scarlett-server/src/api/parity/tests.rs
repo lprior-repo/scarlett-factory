@@ -1263,6 +1263,59 @@ async fn full_router_enforces_credentials_projects_and_worker_confinement()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn production_gate_scopes_stored_routes_to_credential_projects() -> Result<(), Box<dyn Error>>
+{
+    let fixture = Fixture::new().await?;
+    fixture
+        .insert(
+            "valid",
+            CredentialKind::Token,
+            &[fixture.project],
+            None,
+            Timestamp::now().checked_add(1.hours())?,
+        )
+        .await?;
+    crate::units::factory_scarlett_api_stored_agents::ensure_schema(&fixture.pool).await?;
+    let mut storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
+        &std::env::var("DATABASE_URL")?,
+    );
+    storage.pool = fixture.pool.clone();
+    let runtime = crate::units::DispatchRuntime::new(
+        storage.pool.clone(),
+        tokio::sync::watch::channel(false).1,
+    );
+    let app = crate::units::factory_router::router_with_provider_registry(
+        storage,
+        std::sync::Arc::default(),
+        std::sync::Arc::new(tokio::sync::Notify::new()),
+        crate::units::Original::Disabled,
+        runtime,
+        crate::units::factory_scarlett_api_providers::ProviderRegistryConfig::default(),
+    );
+    for (project, expected) in [
+        (fixture.project, StatusCode::OK),
+        (fixture.other_project, StatusCode::NOT_FOUND),
+    ] {
+        let mut request = Request::builder()
+            .method("GET")
+            .uri("/api/stored/agents")
+            .header(header::HOST, "localhost:4111")
+            .header(header::ORIGIN, "http://localhost:4111")
+            .header(header::AUTHORIZATION, "Bearer valid")
+            .header(ProjectScope::HEADER, project.to_string())
+            .body(Body::empty())?;
+        request.extensions_mut().insert(ConnectionMetadata::new(
+            SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 12345),
+            SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 4111),
+        ));
+        let response = app.clone().oneshot(request).await?;
+        assert_eq!(response.status(), expected, "project {project}");
+    }
+    fixture.pool.close().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn production_gate_confines_workers_to_their_run_and_forbids_controls()
 -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new().await?;

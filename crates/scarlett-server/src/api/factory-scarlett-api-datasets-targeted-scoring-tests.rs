@@ -17,6 +17,7 @@ const REASON: &str = "The stored output matches.";
 
 struct Call {
     request: Value,
+    session: String,
     reply: oneshot::Sender<Value>,
 }
 
@@ -64,8 +65,15 @@ async fn judge(
     Json(request): Json<Value>,
 ) -> Json<Value> {
     assert_eq!(headers["authorization"], "Bearer fixture-key");
+    let session = headers["x-ai-deals-session"].to_str().unwrap().to_owned();
     let (reply, wait) = oneshot::channel();
-    send.send(Call { request, reply }).await.unwrap();
+    send.send(Call {
+        request,
+        session,
+        reply,
+    })
+    .await
+    .unwrap();
     Json(wait.await.unwrap_or(Value::Null))
 }
 
@@ -238,6 +246,10 @@ async fn targeted_scoring_response_and_retry_read_one_committed_score() -> TestR
     let second = post_item(&router, &item, 3);
     let call = gateway.next().await?;
     assert_eq!(call.request["model"], MODEL);
+    assert_eq!(
+        call.session,
+        call.request["prompt_cache_key"].as_str().unwrap()
+    );
     assert_eq!(call.request["messages"][0]["role"], "system");
     assert!(
         call.request["messages"][0]["content"]
@@ -272,7 +284,7 @@ async fn targeted_scoring_response_and_retry_read_one_committed_score() -> TestR
     let rows: Vec<Value> = sqlx::query_scalar(
         r#"SELECT jsonb_build_object(
                'scorerId',"scorerId",'runId',"runId",'entityId',"entityId",
-               'organizationId',"organizationId",'source',source,'score',score,
+               'organizationId',"organizationId",'projectId',"projectId",'source',source,'score',score,
                'input',input,'output',output,'entity',entity,'datasetId',"datasetId",
                'datasetItemId',"datasetItemId") FROM scarlett_scorers"#,
     )
@@ -282,7 +294,7 @@ async fn targeted_scoring_response_and_retry_read_one_committed_score() -> TestR
         rows,
         [json!({
             "scorerId":JUDGE,"runId":"targeted","entityId":item,"organizationId":"local",
-            "source":"EVAL","score":0.73,
+            "projectId":PROJECT_ID,"source":"EVAL","score":0.73,
             "input":{"phase":"outputStep","messages":[],"text":"fixture answer"},
             "output":output[0],"entity":{"id":TARGET,"attempt":3},
             "datasetId":"ds","datasetItemId":item

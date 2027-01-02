@@ -50,11 +50,9 @@ async fn resolved_skill<'e>(
     Ok(row.map(skill_record))
 }
 
-fn may(scope: &StoredScope, action: StoredAction, id: &str, skill: &Value) -> bool {
+fn may(scope: &StoredScope, action: StoredAction, skill: &Value) -> bool {
     scope.allows(
-        StoredResource::Skills,
         action,
-        id,
         skill["authorId"].as_str(),
         skill["visibility"] == "public",
     )
@@ -77,7 +75,7 @@ async fn writable_skill(
     .await
     .map_err(|error| storage_failure(&error, headers))?;
     match resolved_skill(&mut **tx, scope, id).await {
-        Ok(Some(skill)) if may(scope, action, id, &skill) => Ok(skill),
+        Ok(Some(skill)) if may(scope, action, &skill) => Ok(skill),
         Ok(Some(_)) => Err(denied(headers)),
         Ok(None) => Err(missing(id, headers)),
         Err(error) => Err(storage_failure(&error, headers)),
@@ -290,7 +288,7 @@ impl Listing {
             status: reader.status(),
             page: reader.page(100),
             order: reader.order(&["createdAt", "updatedAt"], "createdAt", false),
-            filter: scope.author_filter(StoredResource::Skills, author.as_deref(), public_only),
+            filter: scope.author_filter(author.as_deref(), public_only),
             metadata: reader.metadata(),
             favorited_only: reader.flag("favoritedOnly"),
             favorite_subject: reader.text("pinFavoritedFor"),
@@ -697,15 +695,6 @@ pub(super) async fn skills(pool: &PgPool, request: Request, headers: &HeaderMap)
             Some((id, operation)) => (id, Some(operation)),
         },
     };
-    let action = match method {
-        Method::GET => "read",
-        Method::DELETE => "delete",
-        Method::POST if operation == Some("publish") => "publish",
-        _ => "write",
-    };
-    if let Err(refused) = scope.permit(StoredResource::Skills, action, headers) {
-        return *refused;
-    }
     let not_allowed = || {
         err(
             StatusCode::METHOD_NOT_ALLOWED,
@@ -730,7 +719,7 @@ pub(super) async fn skills(pool: &PgPool, request: Request, headers: &HeaderMap)
     }
     match (operation, method) {
         (None, Method::GET) => match resolved_skill(pool, &scope, id).await {
-            Ok(Some(skill)) if may(&scope, StoredAction::Read, id, &skill) => {
+            Ok(Some(skill)) if may(&scope, StoredAction::Read, &skill) => {
                 native_json(StatusCode::OK, skill, headers)
             }
             Ok(Some(_)) => denied(headers),

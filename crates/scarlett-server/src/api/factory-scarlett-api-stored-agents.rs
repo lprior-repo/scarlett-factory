@@ -321,9 +321,7 @@ impl Head {
         published_view: bool,
     ) -> bool {
         scope.allows(
-            StoredResource::Agents,
             action,
-            id,
             self.owner.as_deref(),
             published_view && self.public_and_published(),
         )

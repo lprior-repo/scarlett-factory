@@ -44,7 +44,6 @@ fn save_query_with_author<'q>(
 
 const ROOT_FIELDS: &[&str] = &[
     "id",
-    "authorId",
     "description",
     "metadata",
     "inputSchema",
@@ -57,7 +56,6 @@ const ROOT_FIELDS: &[&str] = &[
 ];
 const DEPENDENCY_FIELDS: &[&str] = &[
     "id",
-    "authorId",
     "description",
     "metadata",
     "inputSchema",
@@ -80,7 +78,6 @@ fn definition_valid(definition: &Value, root: bool) -> bool {
     let fields = if root { ROOT_FIELDS } else { DEPENDENCY_FIELDS };
     object.keys().all(|key| fields.contains(&key.as_str()))
         && definition["id"].as_str().is_some_and(workflow_id_valid)
-        && definition.get("authorId").is_none_or(Value::is_string)
         && definition.get("description").is_none_or(Value::is_string)
         && definition.get("metadata").is_none_or(Value::is_object)
         && definition["inputSchema"].is_object()
@@ -105,7 +102,11 @@ const SAVE: &str = r#"INSERT INTO scarlett_workflow_definitions
     ON CONFLICT (org_id,project_id,id) DO UPDATE SET description=EXCLUDED.description, metadata=EXCLUDED.metadata,
         "inputSchema"=EXCLUDED."inputSchema", "outputSchema"=EXCLUDED."outputSchema",
         "stateSchema"=EXCLUDED."stateSchema", "requestContextSchema"=EXCLUDED."requestContextSchema",
-        graph=EXCLUDED.graph, schedule=EXCLUDED.schedule, "updatedAt"=now()"#;
+        graph=EXCLUDED.graph, schedule=EXCLUDED.schedule,
+        "authorId"=EXCLUDED."authorId", org_id=EXCLUDED.org_id,
+        project_id=EXCLUDED.project_id, "updatedAt"=now()
+        WHERE scarlett_workflow_definitions.org_id=$11
+          AND scarlett_workflow_definitions.project_id=$12::uuid"#;
 
 fn prepare(config: &Value, strict_structure: bool) -> Result<Vec<usize>, (StatusCode, Value)> {
     let dependencies = match config.get("dependencies") {
@@ -202,9 +203,20 @@ pub(in crate::units) async fn save_workflow_definition(
         Ok(order) => order,
         Err(response) => return response,
     };
-    if let Err(error) = persist(pool, scope, ordered_definitions(config, order)).await {
-        tracing::error!(%error, "Workflow definition transaction failed");
-        return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error");
+
+    match persist(pool, scope, ordered_definitions(config, order)).await {
+        Ok(()) => {}
+        Err(PersistError::Conflict) => {
+            return err(
+                StatusCode::CONFLICT,
+                "Workflow id belongs to another project",
+            );
+        }
+        Err(PersistError::Store(error)) => {
+            tracing::error!(%error, "Workflow definition transaction failed");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error");
+        }
+
     }
     success(config)
 }
@@ -223,6 +235,7 @@ async fn persist_if_unchanged(
 ) -> Result<(), GuardedSaveError> {
     let mut tx = pool.begin().await.map_err(GuardedSaveError::Store)?;
     let current = sqlx::query_as::<_, (Value, String)>(
+
         "SELECT to_jsonb(w), w.status FROM scarlett_workflow_definitions w \
          WHERE w.id=$1 AND w.org_id=$2 AND w.project_id=$3::uuid FOR UPDATE",
     )
@@ -255,6 +268,7 @@ async fn persist_if_unchanged(
         return Err(GuardedSaveError::Conflict);
     }
     let affected = if current.is_some() {
+
         save_query(definition, UPDATE_ACTIVE)
             .bind(scope.org_id())
             .bind(scope.project_key())
@@ -275,16 +289,34 @@ async fn persist_if_unchanged(
     tx.commit().await.map_err(GuardedSaveError::Store)
 }
 
+enum PersistError {
+    Conflict,
+    Store(sqlx::Error),
+}
+
+impl From<sqlx::Error> for PersistError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Store(error)
+    }
+}
+
 async fn persist<'a>(
     pool: &PgPool,
     scope: &StoredScope,
     definitions: impl Iterator<Item = &'a Value>,
-) -> Result<(), sqlx::Error> {
+) -> Result<(), PersistError> {
     let mut tx = pool.begin().await?;
     for definition in definitions {
-        save_query_with_author(definition, SAVE, scope)
+
+        let affected = save_query_with_author(definition, SAVE, scope)
+
             .execute(&mut *tx)
-            .await?;
+            .await?
+            .rows_affected();
+        if affected != 1 {
+            return Err(PersistError::Conflict);
+        }
     }
-    tx.commit().await
+    tx.commit().await?;
+    Ok(())
 }

@@ -306,6 +306,11 @@ async fn initialize(
             .execute(&mut *transaction)
             .await?;
     }
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/0280-experiment-indexes.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
 
     sqlx::raw_sql(include_str!("../../migrations/0230-thread-project.sql"))
         .execute(&mut *transaction)

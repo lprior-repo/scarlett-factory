@@ -1,9 +1,57 @@
 use super::*;
-use axum::{Json, Router, extract::State, http::HeaderMap, routing::post};
+use axum::{
+    Json, Router,
+    body::{Body, to_bytes},
+    extract::State,
+    http::{HeaderMap, Request, header},
+    routing::post,
+};
 use std::sync::{Arc, Mutex};
 use tokio::task::JoinHandle;
+use tower::ServiceExt as _;
 
 const MODEL_KEY: &str = "datasetmodel-loopback-key";
+const PROJECT_ID: &str = "b2100000-0000-4000-8000-000000000021";
+
+async fn send(
+    router: &Router,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+) -> TestResult<(StatusCode, Value)> {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::HOST, "localhost")
+        .header(header::ORIGIN, "http://localhost")
+        .header("x-scarlett-project", PROJECT_ID);
+    let body = match body {
+        Some(value) => {
+            builder = builder.header(header::CONTENT_TYPE, "application/json");
+            Body::from(serde_json::to_vec(&value)?)
+        }
+        None => Body::empty(),
+    };
+    let response = router.clone().oneshot(builder.body(body)?).await?;
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 16 * 1024 * 1024).await?;
+    let body = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes)?
+    };
+    Ok((status, body))
+}
+
+async fn seed_project(pool: &sqlx::PgPool) -> TestResult {
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Mounted dataset model', now(), now())",
+    )
+    .bind(PROJECT_ID)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
 
 #[derive(Clone)]
 struct ModelState {
@@ -156,6 +204,7 @@ async fn generate_items_returns_structured_schema_fitting_output_without_implici
         return Ok(());
     }
     let fx = fixture().await?;
+    seed_project(&fx.pool).await?;
     let router = router_for(&fx).await?;
     let dataset_id = create_dataset(&router).await?;
 
@@ -238,6 +287,7 @@ async fn generate_items_rejects_provider_output_shorter_than_requested_count() -
     }
 
     let fx = fixture().await?;
+    seed_project(&fx.pool).await?;
     let router = router_for(&fx).await?;
     let dataset_id = create_dataset(&router).await?;
 
@@ -296,6 +346,7 @@ async fn cluster_failures_returns_structured_evidence_based_groups_without_mutat
         return Ok(());
     }
     let fx = fixture().await?;
+    seed_project(&fx.pool).await?;
     let router = router_for(&fx).await?;
     let dataset_id = create_dataset(&router).await?;
     let (status, item) = send(

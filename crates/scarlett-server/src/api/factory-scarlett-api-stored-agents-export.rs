@@ -290,13 +290,7 @@ pub(super) async fn dependents(
         Err(error) => return storage_failure(&error, headers),
     };
     let public = head.public_and_published();
-    if !scope.allows(
-        StoredResource::Agents,
-        StoredAction::Read,
-        id,
-        head.owner.as_deref(),
-        public,
-    ) {
+    if !scope.allows(StoredAction::Read, head.owner.as_deref(), public) {
         return denied(headers);
     }
     match referencing_dependents(pool, scope, id).await {
