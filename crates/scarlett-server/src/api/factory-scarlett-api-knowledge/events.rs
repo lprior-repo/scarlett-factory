@@ -1,3 +1,14 @@
+use super::{common::*, reads::page_by_id};
+use axum::response::{IntoResponse, Response, Sse, sse::Event};
+use futures_util::StreamExt;
+use serde_json::{Value, json};
+use sqlx::{PgPool, Row, postgres::PgRow};
+use std::{
+    collections::{HashSet, VecDeque},
+    convert::Infallible,
+    time::{Duration, Instant},
+};
+
 struct EventState {
     tenant: Tenant,
     started: Instant,
@@ -7,7 +18,11 @@ struct EventState {
     finished: bool,
 }
 
-async fn visible_change(pool: &PgPool, state: &EventState, row: &PgRow) -> DbResult<Option<Value>> {
+pub(super) async fn visible_change(
+    pool: &PgPool,
+    state: &EventState,
+    row: &PgRow,
+) -> DbResult<Option<Value>> {
     let page_id = optional_string(row, "page_id")?;
     let scope_id = optional_string(row, "scope_id")?;
     let from_scope_id = optional_string(row, "from_scope_id")?;
@@ -38,7 +53,10 @@ async fn visible_change(pool: &PgPool, state: &EventState, row: &PgRow) -> DbRes
     Ok(Some(body))
 }
 
-async fn next_event(pool: &PgPool, mut state: EventState) -> Option<(Event, EventState)> {
+pub(super) async fn next_event(
+    pool: &PgPool,
+    mut state: EventState,
+) -> Option<(Event, EventState)> {
     loop {
         if state.finished {
             return None;
@@ -90,7 +108,7 @@ async fn next_event(pool: &PgPool, mut state: EventState) -> Option<(Event, Even
     }
 }
 
-async fn events(pool: &PgPool, tenant: Tenant) -> Response {
+pub(super) async fn events(pool: &PgPool, tenant: Tenant) -> Response {
     let maximum=sqlx::query("SELECT COALESCE(MAX(seq),0) AS seq FROM scarlett_knowledge_changes WHERE org_id=$1 AND project_id=$2 AND instance_key=$3")
         .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).fetch_one(pool).await;
     let maximum_sequence = match maximum {

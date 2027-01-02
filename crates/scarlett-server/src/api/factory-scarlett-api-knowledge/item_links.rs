@@ -1,9 +1,18 @@
+use super::{
+    common::*,
+    reads::{Link, all_links, all_pages, labelled_page, link, page_by_id},
+};
+use axum::{http::StatusCode, response::Response};
+use serde_json::{Value, json};
+use sqlx::{PgPool, Row};
+use std::collections::{HashMap, HashSet};
+
 struct LinkEnd {
     page_id: String,
     item_id: Option<String>,
 }
 
-fn end_cmp(left: &LinkEnd, right: &LinkEnd) -> std::cmp::Ordering {
+pub(super) fn end_cmp(left: &LinkEnd, right: &LinkEnd) -> std::cmp::Ordering {
     left.page_id.cmp(&right.page_id).then_with(|| {
         match (left.item_id.as_deref(), right.item_id.as_deref()) {
             (None, None) => std::cmp::Ordering::Equal,
@@ -14,7 +23,7 @@ fn end_cmp(left: &LinkEnd, right: &LinkEnd) -> std::cmp::Ordering {
     })
 }
 
-fn end_json(end: &LinkEnd) -> Value {
+pub(super) fn end_json(end: &LinkEnd) -> Value {
     json!({"pageId":end.page_id,"itemId":end.item_id})
 }
 
@@ -25,14 +34,19 @@ struct ItemEdge {
     count: i32,
 }
 
-async fn item_links(pool: &PgPool, tenant: &Tenant, id: &str, params: &Params) -> Response {
+pub(super) async fn item_links(
+    pool: &PgPool,
+    tenant: &Tenant,
+    id: &str,
+    params: &Params,
+) -> Response {
     match item_links_result(pool, tenant, id, params).await {
         Ok(body) => json_response(StatusCode::OK, body),
         Err(response) => response,
     }
 }
 
-async fn item_links_result(
+pub(super) async fn item_links_result(
     pool: &PgPool,
     tenant: &Tenant,
     id: &str,

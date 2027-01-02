@@ -1,11 +1,22 @@
-struct Tenant {
-    org: String,
-    project: String,
-    key: String,
+use axum::{
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use jiff::Timestamp;
+use scarlett_runtime::knowledge::valid_offset_cursor;
+use serde_json::{Map, Value, json};
+use sqlx::{PgPool, postgres::PgRow};
+use std::collections::HashMap;
+use url::form_urlencoded;
+
+pub(super) struct Tenant {
+    pub(super) org: String,
+    pub(super) project: String,
+    pub(super) key: String,
 }
 
-type DbResult<T> = Result<T, Response>;
-type Params = HashMap<String, Vec<String>>;
+pub(super) type DbResult<T> = Result<T, Response>;
+pub(super) type Params = HashMap<String, Vec<String>>;
 
 const MAX_KNOWLEDGE_SCAN: usize = 5_000;
 
@@ -13,17 +24,19 @@ const MAX_KNOWLEDGE_SCAN: usize = 5_000;
 struct DbTimestamp(Timestamp);
 
 impl sqlx::Type<sqlx::Postgres> for DbTimestamp {
-    fn type_info() -> sqlx::postgres::PgTypeInfo {
+    pub(super) fn type_info() -> sqlx::postgres::PgTypeInfo {
         sqlx::postgres::PgTypeInfo::TIMESTAMPTZ
     }
 
-    fn compatible(ty: &sqlx::postgres::PgTypeInfo) -> bool {
+    pub(super) fn compatible(ty: &sqlx::postgres::PgTypeInfo) -> bool {
         *ty == sqlx::postgres::PgTypeInfo::TIMESTAMPTZ
     }
 }
 
 impl<'r> sqlx::Decode<'r, sqlx::Postgres> for DbTimestamp {
-    fn decode(value: sqlx::postgres::PgValueRef<'r>) -> Result<Self, sqlx::error::BoxDynError> {
+    pub(super) fn decode(
+        value: sqlx::postgres::PgValueRef<'r>,
+    ) -> Result<Self, sqlx::error::BoxDynError> {
         match value.format() {
             sqlx::postgres::PgValueFormat::Binary => {
                 let micros = <i64 as sqlx::Decode<'r, sqlx::Postgres>>::decode(value)?;
@@ -46,35 +59,35 @@ impl<'r> sqlx::Decode<'r, sqlx::Postgres> for DbTimestamp {
     }
 }
 
-fn date(value: Timestamp) -> String {
+pub(super) fn date(value: Timestamp) -> String {
     format!("{value:.3}")
 }
 
-fn json_response(status: StatusCode, value: Value) -> Response {
+pub(super) fn json_response(status: StatusCode, value: Value) -> Response {
     (status, axum::Json(value)).into_response()
 }
 
-fn error(status: StatusCode, message: impl Into<String>) -> Response {
+pub(super) fn error(status: StatusCode, message: impl Into<String>) -> Response {
     json_response(status, json!({"error": message.into()}))
 }
 
-fn bad_query(field: &str, message: &str) -> Response {
+pub(super) fn bad_query(field: &str, message: &str) -> Response {
     json_response(
         StatusCode::BAD_REQUEST,
         json!({"error":"Invalid query parameters","issues":[{"field":field,"message":message}]}),
     )
 }
 
-fn internal(context: &str, cause: sqlx::Error) -> Response {
+pub(super) fn internal(context: &str, cause: sqlx::Error) -> Response {
     tracing::warn!(%cause, "Knowledge request failed: {context}");
     error(StatusCode::INTERNAL_SERVER_ERROR, context)
 }
 
-fn decode_error(context: &str, cause: sqlx::Error) -> Response {
+pub(super) fn decode_error(context: &str, cause: sqlx::Error) -> Response {
     internal(context, cause)
 }
 
-fn query_params(uri: &axum::http::Uri) -> Params {
+pub(super) fn query_params(uri: &axum::http::Uri) -> Params {
     let mut map = Params::new();
     for (key, value) in form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes()) {
         map.entry(key.into_owned())
@@ -84,14 +97,18 @@ fn query_params(uri: &axum::http::Uri) -> Params {
     map
 }
 
-fn first<'a>(params: &'a Params, key: &str) -> Option<&'a str> {
+pub(super) fn first<'a>(params: &'a Params, key: &str) -> Option<&'a str> {
     params
         .get(key)
         .and_then(|values| values.first())
         .map(String::as_str)
 }
 
-fn identifiers(params: &Params, key: &str, maximum: usize) -> Result<Vec<String>, Response> {
+pub(super) fn identifiers(
+    params: &Params,
+    key: &str,
+    maximum: usize,
+) -> Result<Vec<String>, Response> {
     let values = params.get(key).cloned().unwrap_or_default();
     if values.is_empty()
         || values.len() > maximum
@@ -107,7 +124,7 @@ fn identifiers(params: &Params, key: &str, maximum: usize) -> Result<Vec<String>
     Ok(values)
 }
 
-fn limit(params: &Params, key: &str, default: usize) -> Result<usize, Response> {
+pub(super) fn limit(params: &Params, key: &str, default: usize) -> Result<usize, Response> {
     let Some(raw) = first(params, key) else {
         return Ok(default);
     };
@@ -117,7 +134,7 @@ fn limit(params: &Params, key: &str, default: usize) -> Result<usize, Response> 
         .ok_or_else(|| bad_query(key, "Expected an integer from 1 to 100"))
 }
 
-fn sql_index(value: usize) -> DbResult<i64> {
+pub(super) fn sql_index(value: usize) -> DbResult<i64> {
     i64::try_from(value).map_err(|_| {
         error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -125,7 +142,7 @@ fn sql_index(value: usize) -> DbResult<i64> {
         )
     })
 }
-fn id_param<'a>(params: &'a Params, key: &str) -> Result<Option<&'a str>, Response> {
+pub(super) fn id_param<'a>(params: &'a Params, key: &str) -> Result<Option<&'a str>, Response> {
     let value = first(params, key);
     if value.is_some_and(|value| value.is_empty() || value.chars().count() > 512) {
         return Err(bad_query(
@@ -136,7 +153,7 @@ fn id_param<'a>(params: &'a Params, key: &str) -> Result<Option<&'a str>, Respon
     Ok(value)
 }
 
-fn timestamp_param(params: &Params, key: &str) -> Result<Option<Timestamp>, Response> {
+pub(super) fn timestamp_param(params: &Params, key: &str) -> Result<Option<Timestamp>, Response> {
     first(params, key)
         .map(|value| {
             value
@@ -146,7 +163,7 @@ fn timestamp_param(params: &Params, key: &str) -> Result<Option<Timestamp>, Resp
         .transpose()
 }
 
-fn offset_cursor(params: &Params, key: &str) -> Result<usize, Response> {
+pub(super) fn offset_cursor(params: &Params, key: &str) -> Result<usize, Response> {
     match first(params, key).filter(|value| !value.is_empty()) {
         Some(value) => {
             valid_offset_cursor(value).map_err(|cause| error(StatusCode::BAD_REQUEST, cause.0))
@@ -155,63 +172,63 @@ fn offset_cursor(params: &Params, key: &str) -> Result<usize, Response> {
     }
 }
 
-fn string(row: &PgRow, name: &str) -> DbResult<String> {
+pub(super) fn string(row: &PgRow, name: &str) -> DbResult<String> {
     row.try_get(name)
         .map_err(|cause| decode_error("Knowledge row could not be decoded", cause))
 }
 
-fn optional_string(row: &PgRow, name: &str) -> DbResult<Option<String>> {
+pub(super) fn optional_string(row: &PgRow, name: &str) -> DbResult<Option<String>> {
     row.try_get(name)
         .map_err(|cause| decode_error("Knowledge row could not be decoded", cause))
 }
 
-fn optional_date(row: &PgRow, name: &str) -> DbResult<Option<Timestamp>> {
+pub(super) fn optional_date(row: &PgRow, name: &str) -> DbResult<Option<Timestamp>> {
     row.try_get::<Option<DbTimestamp>, _>(name)
         .map(|value| value.map(|value| value.0))
         .map_err(|cause| decode_error("Knowledge row could not be decoded", cause))
 }
 
-fn json_column(row: &PgRow, name: &str) -> DbResult<Value> {
+pub(super) fn json_column(row: &PgRow, name: &str) -> DbResult<Value> {
     row.try_get(name)
         .map_err(|cause| decode_error("Knowledge row could not be decoded", cause))
 }
 
-fn optional_json(row: &PgRow, name: &str) -> DbResult<Option<Value>> {
+pub(super) fn optional_json(row: &PgRow, name: &str) -> DbResult<Option<Value>> {
     row.try_get(name)
         .map_err(|cause| decode_error("Knowledge row could not be decoded", cause))
 }
 
-fn strings(row: &PgRow, name: &str) -> DbResult<Vec<String>> {
+pub(super) fn strings(row: &PgRow, name: &str) -> DbResult<Vec<String>> {
     row.try_get(name)
         .map_err(|cause| decode_error("Knowledge row could not be decoded", cause))
 }
 
-fn optional_strings(row: &PgRow, name: &str) -> DbResult<Option<Vec<String>>> {
+pub(super) fn optional_strings(row: &PgRow, name: &str) -> DbResult<Option<Vec<String>>> {
     row.try_get(name)
         .map_err(|cause| decode_error("Knowledge row could not be decoded", cause))
 }
 
-fn required_date(row: &PgRow, name: &str) -> DbResult<Timestamp> {
+pub(super) fn required_date(row: &PgRow, name: &str) -> DbResult<Timestamp> {
     row.try_get::<DbTimestamp, _>(name)
         .map(|value| value.0)
         .map_err(|cause| decode_error("Knowledge row could not be decoded", cause))
 }
 
-fn insert_optional(object: &mut Map<String, Value>, key: &str, value: Option<Value>) {
+pub(super) fn insert_optional(object: &mut Map<String, Value>, key: &str, value: Option<Value>) {
     if let Some(value) = value {
         object.insert(key.to_owned(), value);
     }
 }
 
-fn optional_text(value: Option<String>) -> Value {
+pub(super) fn optional_text(value: Option<String>) -> Value {
     value.map_or(Value::Null, Value::String)
 }
 
-fn optional_iso(value: Option<Timestamp>) -> Value {
+pub(super) fn optional_iso(value: Option<Timestamp>) -> Value {
     value.map_or(Value::Null, |value| Value::String(date(value)))
 }
 
-fn page_json(row: &PgRow) -> DbResult<Value> {
+pub(super) fn page_json(row: &PgRow) -> DbResult<Value> {
     let mut page = Map::new();
     page.insert("id".into(), json!(string(row, "id")?));
     page.insert("scopeId".into(), json!(string(row, "scope_id")?));
@@ -291,7 +308,7 @@ fn page_json(row: &PgRow) -> DbResult<Value> {
     Ok(Value::Object(page))
 }
 
-fn note_json(row: &PgRow) -> DbResult<Value> {
+pub(super) fn note_json(row: &PgRow) -> DbResult<Value> {
     let mut note = Map::new();
     note.insert("id".into(), json!(string(row, "id")?));
     note.insert("pageId".into(), json!(string(row, "page_id")?));
@@ -335,7 +352,7 @@ fn note_json(row: &PgRow) -> DbResult<Value> {
     Ok(Value::Object(note))
 }
 
-fn pin_json(row: &PgRow) -> DbResult<Value> {
+pub(super) fn pin_json(row: &PgRow) -> DbResult<Value> {
     let mut pin = Map::new();
     pin.insert("id".into(), json!(string(row, "id")?));
     pin.insert("pageId".into(), json!(string(row, "page_id")?));
@@ -360,7 +377,7 @@ fn pin_json(row: &PgRow) -> DbResult<Value> {
     Ok(Value::Object(pin))
 }
 
-fn sequence_json(row: &PgRow) -> DbResult<Value> {
+pub(super) fn sequence_json(row: &PgRow) -> DbResult<Value> {
     let schema = match optional_json(row, "item_schema")? {
         Some(Value::String(value)) => Value::String(value),
         _ => Value::Null,
@@ -368,7 +385,7 @@ fn sequence_json(row: &PgRow) -> DbResult<Value> {
     Ok(json!({"orderBy":string(row,"order_by")?,"itemSchema":schema}))
 }
 
-fn item_json(row: &PgRow) -> DbResult<Value> {
+pub(super) fn item_json(row: &PgRow) -> DbResult<Value> {
     let deleted = optional_date(row, "deleted_at")?.is_some();
     let placement = if deleted {
         Value::Null
@@ -413,21 +430,21 @@ fn item_json(row: &PgRow) -> DbResult<Value> {
 }
 
 #[derive(Clone)]
-struct Page {
-    id: String,
-    scope_id: String,
-    parent_id: Option<String>,
-    is_scope: bool,
-    address: Option<String>,
-    declaration: Option<String>,
-    key: Option<String>,
-    position: String,
-    name: String,
-    updated_at: Timestamp,
-    json: Value,
+pub(super) struct Page {
+    pub(super) id: String,
+    pub(super) scope_id: String,
+    pub(super) parent_id: Option<String>,
+    pub(super) is_scope: bool,
+    pub(super) address: Option<String>,
+    pub(super) declaration: Option<String>,
+    pub(super) key: Option<String>,
+    pub(super) position: String,
+    pub(super) name: String,
+    pub(super) updated_at: Timestamp,
+    pub(super) json: Value,
 }
 
-fn page(row: &PgRow) -> DbResult<Page> {
+pub(super) fn page(row: &PgRow) -> DbResult<Page> {
     Ok(Page {
         id: string(row, "id")?,
         scope_id: string(row, "scope_id")?,
@@ -446,18 +463,18 @@ fn page(row: &PgRow) -> DbResult<Page> {
 }
 
 #[derive(Clone)]
-struct Note {
-    id: String,
-    page_id: String,
-    text: String,
-    mentions: Vec<String>,
-    stamps: Vec<String>,
-    created_at: Timestamp,
-    updated_at: Timestamp,
-    json: Value,
+pub(super) struct Note {
+    pub(super) id: String,
+    pub(super) page_id: String,
+    pub(super) text: String,
+    pub(super) mentions: Vec<String>,
+    pub(super) stamps: Vec<String>,
+    pub(super) created_at: Timestamp,
+    pub(super) updated_at: Timestamp,
+    pub(super) json: Value,
 }
 
-fn note(row: &PgRow) -> DbResult<Note> {
+pub(super) fn note(row: &PgRow) -> DbResult<Note> {
     Ok(Note {
         id: string(row, "id")?,
         page_id: string(row, "page_id")?,
@@ -471,20 +488,20 @@ fn note(row: &PgRow) -> DbResult<Note> {
 }
 
 #[derive(Clone)]
-struct Item {
-    id: String,
-    occurred_at: Option<Timestamp>,
-    position: Option<String>,
-    item_type: Option<String>,
-    title: Option<String>,
-    body: Option<String>,
-    links: Value,
-    properties: Option<Value>,
-    deleted_at: Option<Timestamp>,
-    json: Value,
+pub(super) struct Item {
+    pub(super) id: String,
+    pub(super) occurred_at: Option<Timestamp>,
+    pub(super) position: Option<String>,
+    pub(super) item_type: Option<String>,
+    pub(super) title: Option<String>,
+    pub(super) body: Option<String>,
+    pub(super) links: Value,
+    pub(super) properties: Option<Value>,
+    pub(super) deleted_at: Option<Timestamp>,
+    pub(super) json: Value,
 }
 
-fn item(row: &PgRow) -> DbResult<Item> {
+pub(super) fn item(row: &PgRow) -> DbResult<Item> {
     Ok(Item {
         id: string(row, "id")?,
         occurred_at: optional_date(row, "occurred_at")?,
@@ -499,7 +516,7 @@ fn item(row: &PgRow) -> DbResult<Item> {
     })
 }
 
-async fn fetch_pages(pool: &PgPool, tenant: &Tenant, sql: &str) -> DbResult<Vec<Page>> {
+pub(super) async fn fetch_pages(pool: &PgPool, tenant: &Tenant, sql: &str) -> DbResult<Vec<Page>> {
     let bounded =
         format!("SELECT * FROM ({sql}) AS knowledge_pages ORDER BY id LIMIT {MAX_KNOWLEDGE_SCAN}");
     let rows = sqlx::query(&bounded)
@@ -512,7 +529,7 @@ async fn fetch_pages(pool: &PgPool, tenant: &Tenant, sql: &str) -> DbResult<Vec<
     rows.iter().map(page).collect()
 }
 
-async fn fetch_notes(pool: &PgPool, tenant: &Tenant, sql: &str) -> DbResult<Vec<Note>> {
+pub(super) async fn fetch_notes(pool: &PgPool, tenant: &Tenant, sql: &str) -> DbResult<Vec<Note>> {
     let bounded =
         format!("SELECT * FROM ({sql}) AS knowledge_notes ORDER BY id LIMIT {MAX_KNOWLEDGE_SCAN}");
     let rows = sqlx::query(&bounded)
@@ -525,18 +542,18 @@ async fn fetch_notes(pool: &PgPool, tenant: &Tenant, sql: &str) -> DbResult<Vec<
     rows.iter().map(note).collect()
 }
 
-async fn all_pages(pool: &PgPool, tenant: &Tenant) -> DbResult<Vec<Page>> {
+pub(super) async fn all_pages(pool: &PgPool, tenant: &Tenant) -> DbResult<Vec<Page>> {
     fetch_pages(pool, tenant, "SELECT * FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND deleted_at IS NULL AND merged_into IS NULL").await
 }
 
-async fn page_by_id(pool: &PgPool, tenant: &Tenant, id: &str) -> DbResult<Option<Page>> {
+pub(super) async fn page_by_id(pool: &PgPool, tenant: &Tenant, id: &str) -> DbResult<Option<Page>> {
     let row = sqlx::query("SELECT * FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND id=$4 AND deleted_at IS NULL AND merged_into IS NULL")
         .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(id)
         .fetch_optional(pool).await.map_err(|cause| internal("Error reading Knowledge page", cause))?;
     row.as_ref().map(page).transpose()
 }
 
-async fn resolve(pool: &PgPool, tenant: &Tenant) -> DbResult<()> {
+pub(super) async fn resolve(pool: &PgPool, tenant: &Tenant) -> DbResult<()> {
     let row = sqlx::query("SELECT 1 AS found FROM scarlett_knowledge_instances WHERE org_id=$1 AND project_id=$2 AND knowledge_key=$3")
         .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).fetch_optional(pool).await
         .map_err(|cause| internal("Knowledge store unavailable", cause))?;
@@ -550,7 +567,7 @@ async fn resolve(pool: &PgPool, tenant: &Tenant) -> DbResult<()> {
     }
 }
 
-async fn list_instances(pool: &PgPool, org: &str, project: &str) -> Response {
+pub(super) async fn list_instances(pool: &PgPool, org: &str, project: &str) -> Response {
     let result = sqlx::query("SELECT knowledge_key,id FROM scarlett_knowledge_instances WHERE org_id=$1 AND project_id=$2 ORDER BY knowledge_key LIMIT 1000")
         .bind(org).bind(project).fetch_all(pool).await;
     match result {
@@ -568,24 +585,24 @@ async fn list_instances(pool: &PgPool, org: &str, project: &str) -> Response {
     }
 }
 
-fn page_cmp(left: &Page, right: &Page) -> std::cmp::Ordering {
+pub(super) fn page_cmp(left: &Page, right: &Page) -> std::cmp::Ordering {
     left.position
         .cmp(&right.position)
         .then_with(|| left.id.cmp(&right.id))
 }
 
-fn note_newest(left: &Note, right: &Note) -> std::cmp::Ordering {
+pub(super) fn note_newest(left: &Note, right: &Note) -> std::cmp::Ordering {
     right
         .created_at
         .cmp(&left.created_at)
         .then_with(|| right.id.cmp(&left.id))
 }
 
-fn note_oldest(left: &Note, right: &Note) -> std::cmp::Ordering {
+pub(super) fn note_oldest(left: &Note, right: &Note) -> std::cmp::Ordering {
     note_newest(right, left)
 }
 
-fn page_value_with_label(mut value: Value, label: Option<String>) -> Value {
+pub(super) fn page_value_with_label(mut value: Value, label: Option<String>) -> Value {
     if let Some(label) = label.filter(|label| !label.is_empty()) {
         value["displayLabel"] = json!(label);
     }

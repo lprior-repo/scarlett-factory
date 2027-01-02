@@ -1,11 +1,29 @@
-async fn search(pool: &PgPool, tenant: &Tenant, params: &Params) -> Response {
+use super::{
+    common::*,
+    reads::{all_links, all_pages, contains_word, labelled_page, page_by_id},
+};
+use axum::{http::StatusCode, response::Response};
+use scarlett_runtime::knowledge::{
+    HitKind, SearchRank, SequenceCursor, compare_positions, compare_search_hits,
+    decode_sequence_cursor, encode_sequence_cursor, field_points, search_term_weights,
+    search_words, sequence_item_search_text, sequence_type_filter, sequence_type_matches,
+};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use std::collections::{HashMap, HashSet};
+
+pub(super) async fn search(pool: &PgPool, tenant: &Tenant, params: &Params) -> Response {
     match search_result(pool, tenant, params).await {
         Ok(body) => json_response(StatusCode::OK, body),
         Err(response) => response,
     }
 }
 
-async fn search_result(pool: &PgPool, tenant: &Tenant, params: &Params) -> DbResult<Value> {
+pub(super) async fn search_result(
+    pool: &PgPool,
+    tenant: &Tenant,
+    params: &Params,
+) -> DbResult<Value> {
     let query = match first(params, "q") {
         Some(query) if !query.is_empty() && query.chars().count() <= 200 => query,
         _ => return Err(bad_query("q", "Expected 1 to 200 characters")),
@@ -140,14 +158,18 @@ async fn search_result(pool: &PgPool, tenant: &Tenant, params: &Params) -> DbRes
     Ok(json!({"results":results}))
 }
 
-async fn activity(pool: &PgPool, tenant: &Tenant, params: &Params) -> Response {
+pub(super) async fn activity(pool: &PgPool, tenant: &Tenant, params: &Params) -> Response {
     match activity_result(pool, tenant, params).await {
         Ok(body) => json_response(StatusCode::OK, body),
         Err(response) => response,
     }
 }
 
-async fn activity_result(pool: &PgPool, tenant: &Tenant, params: &Params) -> DbResult<Value> {
+pub(super) async fn activity_result(
+    pool: &PgPool,
+    tenant: &Tenant,
+    params: &Params,
+) -> DbResult<Value> {
     let size = limit(params, "limit", 25)?;
     let offset = offset_cursor(params, "cursor")?;
     let scope = id_param(params, "scopeId")?;
@@ -172,7 +194,7 @@ async fn activity_result(pool: &PgPool, tenant: &Tenant, params: &Params) -> DbR
     Ok(body)
 }
 
-fn item_key_cmp(
+pub(super) fn item_key_cmp(
     left_time: i64,
     left_position: Option<&str>,
     left_id: &str,
@@ -187,7 +209,12 @@ fn item_key_cmp(
     ordering.then_with(|| left_id.cmp(right_id))
 }
 
-fn item_cmp(left: &Item, right: &Item, _position: bool, ascending: bool) -> std::cmp::Ordering {
+pub(super) fn item_cmp(
+    left: &Item,
+    right: &Item,
+    _position: bool,
+    ascending: bool,
+) -> std::cmp::Ordering {
     let ordering = item_key_cmp(
         left.occurred_at
             .map(|date| date.as_millisecond())
@@ -208,14 +235,19 @@ fn item_cmp(left: &Item, right: &Item, _position: bool, ascending: bool) -> std:
     }
 }
 
-async fn sequence(pool: &PgPool, tenant: &Tenant, id: &str, params: &Params) -> Response {
+pub(super) async fn sequence(
+    pool: &PgPool,
+    tenant: &Tenant,
+    id: &str,
+    params: &Params,
+) -> Response {
     match sequence_result(pool, tenant, id, params).await {
         Ok(body) => json_response(StatusCode::OK, body),
         Err(response) => response,
     }
 }
 
-async fn sequence_result(
+pub(super) async fn sequence_result(
     pool: &PgPool,
     tenant: &Tenant,
     id: &str,

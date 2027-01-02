@@ -1,4 +1,11 @@
-async fn declarations(pool: &PgPool, tenant: &Tenant) -> DbResult<Vec<(String, Value)>> {
+use super::common::*;
+use axum::{http::StatusCode, response::Response};
+use jiff::Timestamp;
+use serde_json::{Map, Value, json};
+use sqlx::{PgPool, Row, postgres::PgRow};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+
+pub(super) async fn declarations(pool: &PgPool, tenant: &Tenant) -> DbResult<Vec<(String, Value)>> {
     let rows = sqlx::query("SELECT declaration_key,config FROM scarlett_knowledge_scope_declarations WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 ORDER BY declaration_key LIMIT 1000")
         .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).fetch_all(pool).await
         .map_err(|cause| internal("Error reading Knowledge declarations", cause))?;
@@ -7,7 +14,7 @@ async fn declarations(pool: &PgPool, tenant: &Tenant) -> DbResult<Vec<(String, V
         .collect()
 }
 
-fn decode_component(value: &str) -> String {
+pub(super) fn decode_component(value: &str) -> String {
     let mut bytes = Vec::new();
     let raw = value.as_bytes();
     let mut index = 0;
@@ -28,7 +35,7 @@ fn decode_component(value: &str) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-fn declaration_match<'a>(
+pub(super) fn declaration_match<'a>(
     declarations: &'a [(String, Value)],
     address: &str,
 ) -> Option<(&'a str, &'a Value, HashMap<String, String>, bool)> {
@@ -74,7 +81,7 @@ fn declaration_match<'a>(
     best.map(|(_, key, config, params, concrete)| (key, config, params, concrete))
 }
 
-fn substitute_label(label: &str, params: &HashMap<String, String>) -> String {
+pub(super) fn substitute_label(label: &str, params: &HashMap<String, String>) -> String {
     let mut output = String::new();
     let mut rest = label;
     while let Some(start) = rest.find('$') {
@@ -110,7 +117,11 @@ fn substitute_label(label: &str, params: &HashMap<String, String>) -> String {
     output
 }
 
-async fn display_label(pool: &PgPool, tenant: &Tenant, page: &Page) -> DbResult<Option<String>> {
+pub(super) async fn display_label(
+    pool: &PgPool,
+    tenant: &Tenant,
+    page: &Page,
+) -> DbResult<Option<String>> {
     if !page.is_scope {
         return Ok(None);
     }
@@ -127,14 +138,18 @@ async fn display_label(pool: &PgPool, tenant: &Tenant, page: &Page) -> DbResult<
         .map(|label| substitute_label(label, &params)))
 }
 
-async fn labelled_page(pool: &PgPool, tenant: &Tenant, page: &Page) -> DbResult<Value> {
+pub(super) async fn labelled_page(pool: &PgPool, tenant: &Tenant, page: &Page) -> DbResult<Value> {
     Ok(page_value_with_label(
         page.json.clone(),
         display_label(pool, tenant, page).await?,
     ))
 }
 
-async fn sequence_summary(pool: &PgPool, tenant: &Tenant, page: &Page) -> DbResult<Option<Value>> {
+pub(super) async fn sequence_summary(
+    pool: &PgPool,
+    tenant: &Tenant,
+    page: &Page,
+) -> DbResult<Option<Value>> {
     if page.is_scope {
         return Ok(None);
     }
@@ -144,14 +159,18 @@ async fn sequence_summary(pool: &PgPool, tenant: &Tenant, page: &Page) -> DbResu
     row.as_ref().map(|row| Ok(json!({"orderBy":string(row,"order_by")?,"itemCount":row.try_get::<i64,_>("item_count").map_err(|cause|decode_error("Knowledge row could not be decoded",cause))?}))).transpose()
 }
 
-async fn tree(pool: &PgPool, tenant: &Tenant, params: &Params) -> Response {
+pub(super) async fn tree(pool: &PgPool, tenant: &Tenant, params: &Params) -> Response {
     match tree_result(pool, tenant, params).await {
         Ok(body) => json_response(StatusCode::OK, body),
         Err(response) => response,
     }
 }
 
-async fn tree_result(pool: &PgPool, tenant: &Tenant, params: &Params) -> DbResult<Value> {
+pub(super) async fn tree_result(
+    pool: &PgPool,
+    tenant: &Tenant,
+    params: &Params,
+) -> DbResult<Value> {
     let parent = id_param(params, "parentId")?;
     let size = limit(params, "limit", 100)?;
     let cursor = first(params, "cursor").filter(|value| !value.is_empty());
@@ -222,7 +241,11 @@ async fn tree_result(pool: &PgPool, tenant: &Tenant, params: &Params) -> DbResul
     Ok(body)
 }
 
-async fn resolve_page(pool: &PgPool, tenant: &Tenant, reference: &str) -> DbResult<Option<Page>> {
+pub(super) async fn resolve_page(
+    pool: &PgPool,
+    tenant: &Tenant,
+    reference: &str,
+) -> DbResult<Option<Page>> {
     if let Some(page) = page_by_id(pool, tenant, reference).await? {
         return Ok(Some(page));
     }
@@ -258,14 +281,19 @@ async fn resolve_page(pool: &PgPool, tenant: &Tenant, reference: &str) -> DbResu
     Ok(Some(current))
 }
 
-async fn page_view(pool: &PgPool, tenant: &Tenant, reference: &str, params: &Params) -> Response {
+pub(super) async fn page_view(
+    pool: &PgPool,
+    tenant: &Tenant,
+    reference: &str,
+    params: &Params,
+) -> Response {
     match page_view_result(pool, tenant, reference, params).await {
         Ok(body) => json_response(StatusCode::OK, body),
         Err(response) => response,
     }
 }
 
-async fn page_view_result(
+pub(super) async fn page_view_result(
     pool: &PgPool,
     tenant: &Tenant,
     reference: &str,
@@ -350,16 +378,16 @@ async fn page_view_result(
 }
 
 #[derive(Clone)]
-struct Link {
-    source_page: String,
-    source_item: Option<String>,
-    kind: String,
-    target_page: Option<String>,
-    target_item: Option<String>,
-    count: i32,
+pub(super) struct Link {
+    pub(super) source_page: String,
+    pub(super) source_item: Option<String>,
+    pub(super) kind: String,
+    pub(super) target_page: Option<String>,
+    pub(super) target_item: Option<String>,
+    pub(super) count: i32,
 }
 
-fn link(row: &PgRow) -> DbResult<Link> {
+pub(super) fn link(row: &PgRow) -> DbResult<Link> {
     Ok(Link {
         source_page: string(row, "source_page_id")?,
         source_item: optional_string(row, "source_item_id")?,
@@ -372,21 +400,21 @@ fn link(row: &PgRow) -> DbResult<Link> {
     })
 }
 
-async fn all_links(pool: &PgPool, tenant: &Tenant) -> DbResult<Vec<Link>> {
+pub(super) async fn all_links(pool: &PgPool, tenant: &Tenant) -> DbResult<Vec<Link>> {
     let rows = sqlx::query("SELECT * FROM scarlett_knowledge_links WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 ORDER BY source_page_id,source_item_id,kind,to_page_id,to_item_id,id LIMIT 5000")
         .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).fetch_all(pool).await
         .map_err(|cause|internal("Error reading Knowledge links",cause))?;
     rows.iter().map(link).collect()
 }
 
-async fn link_counts(pool: &PgPool, tenant: &Tenant, params: &Params) -> Response {
+pub(super) async fn link_counts(pool: &PgPool, tenant: &Tenant, params: &Params) -> Response {
     match link_counts_result(pool, tenant, params).await {
         Ok(body) => json_response(StatusCode::OK, body),
         Err(response) => response,
     }
 }
 
-fn visible_links(
+pub(super) fn visible_links(
     links: &[Link],
     live: &HashSet<String>,
     notes: &[Note],
@@ -439,7 +467,11 @@ fn visible_links(
     edges
 }
 
-async fn link_counts_result(pool: &PgPool, tenant: &Tenant, params: &Params) -> DbResult<Value> {
+pub(super) async fn link_counts_result(
+    pool: &PgPool,
+    tenant: &Tenant,
+    params: &Params,
+) -> DbResult<Value> {
     let ids = identifiers(params, "pageId", 200)?;
     let mut ids = ids
         .into_iter()
@@ -473,14 +505,19 @@ async fn link_counts_result(pool: &PgPool, tenant: &Tenant, params: &Params) -> 
     Ok(json!({"counts":counts}))
 }
 
-async fn page_links(pool: &PgPool, tenant: &Tenant, id: &str, params: &Params) -> Response {
+pub(super) async fn page_links(
+    pool: &PgPool,
+    tenant: &Tenant,
+    id: &str,
+    params: &Params,
+) -> Response {
     match page_links_result(pool, tenant, id, params).await {
         Ok(body) => json_response(StatusCode::OK, body),
         Err(response) => response,
     }
 }
 
-async fn page_links_result(
+pub(super) async fn page_links_result(
     pool: &PgPool,
     tenant: &Tenant,
     id: &str,
@@ -530,14 +567,18 @@ async fn page_links_result(
     )
 }
 
-async fn graph(pool: &PgPool, tenant: &Tenant, params: &Params) -> Response {
+pub(super) async fn graph(pool: &PgPool, tenant: &Tenant, params: &Params) -> Response {
     match graph_result(pool, tenant, params).await {
         Ok(body) => json_response(StatusCode::OK, body),
         Err(response) => response,
     }
 }
 
-async fn graph_result(pool: &PgPool, tenant: &Tenant, params: &Params) -> DbResult<Value> {
+pub(super) async fn graph_result(
+    pool: &PgPool,
+    tenant: &Tenant,
+    params: &Params,
+) -> DbResult<Value> {
     let root = id_param(params, "rootId")?;
     let maximum = match first(params, "maxPages") {
         None => 200,
@@ -695,7 +736,7 @@ async fn graph_result(pool: &PgPool, tenant: &Tenant, params: &Params) -> DbResu
     Ok(body)
 }
 
-fn bind_principal(principal: &str, params: &HashMap<String, String>) -> String {
+pub(super) fn bind_principal(principal: &str, params: &HashMap<String, String>) -> String {
     let mut output = principal.to_owned();
     for (name, value) in params {
         output = output.replace(&format!("${name}"), value);
@@ -703,7 +744,7 @@ fn bind_principal(principal: &str, params: &HashMap<String, String>) -> String {
     output
 }
 
-async fn scope_access(
+pub(super) async fn scope_access(
     pool: &PgPool,
     tenant: &Tenant,
     pages: &HashMap<String, Page>,
@@ -775,6 +816,6 @@ async fn scope_access(
     Ok((grants, denials))
 }
 
-fn contains_word(text: &str, word: &str) -> bool {
+pub(super) fn contains_word(text: &str, word: &str) -> bool {
     text.to_lowercase().contains(word)
 }

@@ -1,35 +1,24 @@
 use axum::{
     Extension,
-    body::Body,
     extract::{Request, State},
-    http::{HeaderMap, Method, StatusCode},
-    response::{IntoResponse, Response, Sse, sse::Event},
+    http::{Method, StatusCode},
+    response::{IntoResponse, Response},
 };
-use futures_util::{Stream, StreamExt};
-use jiff::Timestamp;
-use scarlett_runtime::knowledge::{
-    HitKind, SearchRank, SequenceCursor, compare_positions, compare_search_hits,
-    decode_sequence_cursor, encode_sequence_cursor, field_points, search_term_weights,
-    search_words, sequence_item_search_text, sequence_type_filter, sequence_type_matches,
-    valid_offset_cursor,
-};
-use serde_json::{Map, Value, json};
-use sqlx::{PgPool, Row, postgres::PgRow};
-use std::{
-    collections::{BTreeMap, HashMap, HashSet, VecDeque},
-    convert::Infallible,
-    time::{Duration, Instant},
-};
-use url::form_urlencoded;
+use sqlx::{PgPool, Row};
 
 use super::Original;
 use crate::units::ProjectReads;
+use common::{Tenant, error, instance_exists, list_instances, query_params};
+use events::events;
+use item_links::item_links;
+use queries::{activity, search, sequence};
+use reads::{graph, link_counts, page_links, page_view, resolve_page, tree};
 
-include!("factory-scarlett-api-knowledge/common.rs");
-include!("factory-scarlett-api-knowledge/reads.rs");
-include!("factory-scarlett-api-knowledge/queries.rs");
-include!("factory-scarlett-api-knowledge/item_links.rs");
-include!("factory-scarlett-api-knowledge/events.rs");
+mod common;
+mod events;
+mod item_links;
+mod queries;
+mod reads;
 
 fn decode_path(value: &str) -> Option<String> {
     crate::factory_spa::percent_decode(value).map(|value| value.into_owned())
@@ -81,7 +70,6 @@ pub(crate) async fn handle(
         Err(response) => return response,
     }
     match segments.as_slice() {
-        [_] => error(StatusCode::NOT_FOUND, "Knowledge endpoint not found"),
         [_, "tree"] => tree(&storage.pool, &tenant, &params).await,
         [_, "link-counts"] => link_counts(&storage.pool, &tenant, &params).await,
         [_, "graph"] => graph(&storage.pool, &tenant, &params).await,
