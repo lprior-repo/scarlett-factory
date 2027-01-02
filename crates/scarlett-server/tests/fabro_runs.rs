@@ -282,12 +282,18 @@ async fn update_title_rules_and_idempotence() {
 async fn delete_terminal_active_and_absent() {
     let store = seeded();
     let app = app(store.clone());
+    let (status, body) = call(&app, Method::GET, "/runs", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["meta"]["total"], json!(3));
     let (status, _) = call(&app, Method::DELETE, &format!("/runs/{A}"), None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, _) = call(&app, Method::GET, &format!("/runs/{A}"), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (_, body) = call(&app, Method::GET, "/runs", None).await;
-    assert!(!data_strings(&body, "id").contains(&A.to_string()));
+    let (status, body) = call(&app, Method::GET, "/runs", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["data"].is_array());
+    assert_eq!(body["meta"], json!({"has_more": false, "total": 2}));
+    assert_eq!(data_strings(&body, "id"), vec![C.to_string(), B.to_string()]);
     let (status, _) = call(&app, Method::DELETE, &format!("/runs/{A}"), None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, body) = call(&app, Method::DELETE, &format!("/runs/{B}"), None).await;
@@ -669,17 +675,72 @@ async fn delete_api_parent_preserves_child_reference() {
 async fn settings_endpoint() {
     let store = Arc::new(FakeStore::new());
     store.seed(RunRecord::new(id(A), "a", RunStatus::Succeeded, at(1)));
-    let settings = json!({"project": {}, "workflow": {}, "environments": {}, "run": {}});
-    store
-        .settings
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(id(A), settings.clone());
+    store.seed(RunRecord::new(id(B), "b", RunStatus::Succeeded, at(2)));
+    store.seed_in(
+        PROJECT_B,
+        RunRecord::new(id(C), "foreign", RunStatus::Succeeded, at(3)),
+    );
+    let settings = json!({
+        "project": {},
+        "workflow": {"graph": "workflow.fabro"},
+        "environments": {},
+        "run": {"goal": {"type": "inline", "value": "hello"}}
+    });
+    let foreign_settings = json!({
+        "project": {},
+        "workflow": {"graph": "foreign.fabro"},
+        "environments": {},
+        "run": {"goal": {"type": "inline", "value": "foreign"}}
+    });
+    {
+        let mut stored = store.settings.lock().unwrap_or_else(|e| e.into_inner());
+        stored.insert(id(B), settings);
+        stored.insert(id(C), foreign_settings.clone());
+    }
     let app = app(store);
     let (status, body) = call(&app, Method::GET, &format!("/runs/{A}/settings"), None).await;
-    assert_eq!((status, body), (StatusCode::OK, settings));
-    let (status, _) = call(&app, Method::GET, &format!("/runs/{ABSENT}/settings"), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["errors"][0]["detail"], json!("Run settings not found."));
+    let (status, body) = call(&app, Method::GET, &format!("/runs/{B}/settings"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({
+            "project": {},
+            "workflow": {"graph": "workflow.fabro"},
+            "environments": {},
+            "run": {"goal": {"type": "inline", "value": "hello"}}
+        })
+    );
+    let object = body.as_object().unwrap_or_else(|| panic!("settings object: {body}"));
+    assert_eq!(object.len(), 4);
+    for key in ["project", "workflow", "environments", "run"] {
+        assert!(object.contains_key(key), "missing settings key {key}");
+    }
+    for key in ["_version", "cli", "features", "server"] {
+        assert!(!object.contains_key(key), "unexpected settings key {key}");
+    }
+    assert_eq!(body["workflow"]["graph"], json!("workflow.fabro"));
+    assert_eq!(
+        body["run"]["goal"],
+        json!({"type": "inline", "value": "hello"})
+    );
+    let (status, body) = call(&app, Method::GET, &format!("/runs/{ABSENT}/settings"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["errors"][0]["detail"], json!("Run not found."));
+    let (status, body) = call(&app, Method::GET, &format!("/runs/{C}/settings"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["errors"][0]["detail"], json!("Run not found."));
+    let (status, body) = call_with(
+        &app,
+        Method::GET,
+        &format!("/runs/{C}/settings"),
+        None,
+        Some(PROJECT_B),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, foreign_settings);
     let (status, _) = call(&app, Method::GET, "/runs/nope/settings", None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
