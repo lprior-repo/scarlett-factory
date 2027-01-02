@@ -376,6 +376,15 @@ async fn insert_fresh(
     .bind(crate::flow::owner::ENGINE_VERSION)
     .execute(&mut *tx)
     .await?;
+    sqlx::query(
+        "INSERT INTO public.scarlett_api_run_changes (org, project_id, run_id)
+         VALUES ($1, $2, $3)",
+    )
+    .bind(scope.org())
+    .bind(scope.project())
+    .bind(run_id)
+    .execute(&mut *tx)
+    .await?;
     if let Some(name) = &start.alias {
         alias::attach_in(&mut tx, scope, name, run_id).await?;
     }

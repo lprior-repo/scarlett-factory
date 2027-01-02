@@ -527,7 +527,7 @@ async fn stage_artifact(
     };
     let bytes = read_artifact(&state.store, &caller, run_id, &artifact).await?;
     bytes
-        .map(|bytes| attachment(bytes, &relative_path))
+        .map(|bytes| attachment(bytes, &artifact.relative_path))
         .transpose()?
         .ok_or_else(|| ArtifactError::not_found("Artifact not found."))
 }

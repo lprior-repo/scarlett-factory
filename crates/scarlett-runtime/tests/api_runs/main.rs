@@ -1,4 +1,5 @@
 mod atomic;
+mod capture;
 mod create;
 mod isolation;
 mod lifecycle;

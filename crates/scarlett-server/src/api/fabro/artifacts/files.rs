@@ -476,8 +476,7 @@ async fn from_stored(
                     ArtifactError::internal("The saved final patch could not be read.")
                 })?
                 .ok_or_else(|| ArtifactError::internal("The saved final patch is missing."))?;
-            String::from_utf8(bytes)
-                .map_err(|_| ArtifactError::internal("The saved final patch is not valid UTF-8."))?
+            String::from_utf8_lossy(&bytes).into_owned()
         }
     };
     let entries = split_sections(&patch)

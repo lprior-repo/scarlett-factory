@@ -132,14 +132,29 @@ async fn diff(workspace: &Path, base: &str) -> Result<Vec<u8>, GitFailure> {
     output(workspace, &arguments, MAX_DIFF_BYTES).await
 }
 
+fn patch_output(output: &[u8]) -> Result<&[u8], GitFailure> {
+    if output.is_empty() {
+        return Ok(output);
+    }
+    let separator = output
+        .windows(2)
+        .position(|pair| pair == b"\0\0")
+        .ok_or(GitFailure::Output)?;
+    let patch = &output[separator + 2..];
+    if !patch.starts_with(b"diff --git ") {
+        return Err(GitFailure::Output);
+    }
+    Ok(patch)
+}
+
 pub async fn capture_base(pool: &PgPool, run_id: Uuid, workspace: &Path) -> Result<(), Error> {
     let Some((org, project)) = run_changes::scope_for(pool, run_id).await? else {
         return Ok(());
     };
-    let Some(change) = run_changes::get(pool, &org, &project, run_id).await? else {
-        return Ok(());
-    };
-    if change.base_state != ChangeState::Pending {
+    if run_changes::get(pool, &org, &project, run_id)
+        .await?
+        .is_some_and(|change| change.base_state != ChangeState::Pending)
+    {
         return Ok(());
     }
     let capture = match head(workspace).await {
@@ -153,21 +168,20 @@ pub async fn capture_final(pool: &PgPool, run_id: Uuid, workspace: &Path) -> Res
     let Some((org, project)) = run_changes::scope_for(pool, run_id).await? else {
         return Ok(true);
     };
-    let concluded_at = sqlx::query_scalar::<_, Option<DateTime<Utc>>>(
-        "SELECT r.finished_at FROM public.scarlett_api_runs api
+    let concluded_at = sqlx::query_scalar::<_, DateTime<Utc>>(
+        "SELECT COALESCE(r.finished_at, clock_timestamp()) FROM public.scarlett_api_runs api
          JOIN flow.run r ON r.run_id = api.run_id
          WHERE api.org = $1 AND api.project_id = $2 AND api.run_id = $3",
     )
     .bind(&org)
     .bind(&project)
     .bind(run_id)
-    .fetch_optional(pool)
-    .await?
-    .flatten();
-    let Some(concluded_at) = concluded_at else {
-        return Ok(false);
-    };
+    .fetch_one(pool)
+    .await?;
     let Some(change) = run_changes::get(pool, &org, &project, run_id).await? else {
+        let detail = "Run change state was not initialized.";
+        run_changes::record_final(pool, run_id, &FinalCapture::Unavailable(detail.to_owned()))
+            .await?;
         return Ok(true);
     };
     if change.final_state != ChangeState::Pending {
@@ -196,17 +210,20 @@ pub async fn capture_final(pool: &PgPool, run_id: Uuid, workspace: &Path) -> Res
         Err(failure) => FinalCapture::Unavailable(failure.detail().to_owned()),
         Ok(sha) => match diff(workspace, &base).await {
             Err(failure) => FinalCapture::Unavailable(failure.detail().to_owned()),
-            Ok(patch) => {
-                let hash = BlobStore::new(pool.clone())
-                    .write(&RunScope::new(&org, &project, run_id), &patch)
-                    .await
-                    .map_err(storage_error)?;
-                FinalCapture::Captured {
-                    sha,
-                    diff: hash,
-                    concluded_at,
+            Ok(patch) => match patch_output(&patch) {
+                Err(failure) => FinalCapture::Unavailable(failure.detail().to_owned()),
+                Ok(patch) => {
+                    let hash = BlobStore::new(pool.clone())
+                        .write(RunScope::new(&org, &project, run_id), patch)
+                        .await
+                        .map_err(storage_error)?;
+                    FinalCapture::Captured {
+                        sha,
+                        diff: hash,
+                        concluded_at,
+                    }
                 }
-            }
+            },
         },
     };
     run_changes::record_final(pool, run_id, &capture).await?;
