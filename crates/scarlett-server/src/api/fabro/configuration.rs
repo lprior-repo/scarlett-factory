@@ -16,6 +16,9 @@ mod configuration_store;
 mod configuration_validation;
 
 #[cfg(test)]
+#[path = "configuration-db-tests.rs"]
+mod configuration_db_tests;
+#[cfg(test)]
 #[path = "configuration-tests.rs"]
 mod configuration_tests;
 
