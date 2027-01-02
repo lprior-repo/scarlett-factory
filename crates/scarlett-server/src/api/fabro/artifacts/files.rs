@@ -3,11 +3,11 @@ use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use axum::Extension;
 use axum::Json;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::Extension;
 use axum::response::{IntoResponse, Response};
 use futures_util::FutureExt as _;
 use jiff::Timestamp;
@@ -20,7 +20,10 @@ use super::diff::{
 };
 use super::git::GitWorkspace;
 use super::patch::{PatchEntry, parse_section, split_sections};
-use super::ports::{Access, ArtifactError, BaseCommit, Caller, FinalDiff, FinalDiffResult, ProjectId, RunId, StoredPatch};
+use super::ports::{
+    Access, ArtifactError, BaseCommit, Caller, FinalDiff, FinalDiffResult, ProjectId, RunId,
+    StoredPatch,
+};
 use super::{ArtifactState, authenticated, invalid_query};
 
 const FILE_BYTES_CAP: u64 = 256 * 1024;
@@ -386,7 +389,11 @@ async fn materialize(
 ) -> Result<RunFileList, ArtifactError> {
     let base = match state.bases.base_commit(&caller, run_id).await? {
         None => return Ok(empty()),
-        Some(BaseCommit::Unavailable) => return Err(ArtifactError::not_available("Run base commit is not available.")),
+        Some(BaseCommit::Unavailable) => {
+            return Err(ArtifactError::not_available(
+                "Run base commit is not available.",
+            ));
+        }
         Some(BaseCommit::Captured(base)) => base,
     };
     if !is_object_id(&base) {
@@ -410,9 +417,14 @@ async fn materialize(
     };
     tracing::warn!(%run_id, status = error.status.as_u16(), "Run workspace was not readable");
     match state.final_diffs.final_diff(&caller, run_id).await? {
-        None => Ok(empty()),
-        Some(FinalDiffResult::Unavailable) => Err(ArtifactError::not_available("Run final diff is not available.")),
-        Some(FinalDiffResult::Captured(stored)) => from_stored(state, &caller, run_id, stored).await,
+        None if error.status == StatusCode::CONFLICT => Ok(empty()),
+        None => Err(error),
+        Some(FinalDiffResult::Unavailable) => Err(ArtifactError::not_available(
+            "Run final diff is not available.",
+        )),
+        Some(FinalDiffResult::Captured(stored)) => {
+            from_stored(state, &caller, run_id, stored).await
+        }
     }
 }
 

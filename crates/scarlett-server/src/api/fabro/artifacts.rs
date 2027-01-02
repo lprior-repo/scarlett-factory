@@ -4,7 +4,7 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
@@ -23,8 +23,8 @@ pub mod ports;
 use archive::{artifact_archive_body, latest_run_artifacts, read_artifact};
 use ports::{
     Access, Artifact, ArtifactError, ArtifactSource, ArtifactStorePort, BaseCommitPort, Caller,
-    FinalDiffPort, Principal, ProjectId, RunId, RunPort, RunProjection, StageId, WorkspacePort, authorize,
-    validate_relative_path,
+    FinalDiffPort, Principal, ProjectId, RunId, RunPort, RunProjection, StageId, WorkspacePort,
+    authorize, validate_relative_path,
 };
 
 pub const ARTIFACT_MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
@@ -75,16 +75,28 @@ fn authenticated(
     run_id: RunId,
     access: Access,
 ) -> Result<Caller, ArtifactError> {
-    let principal = principal.ok_or_else(|| ArtifactError::new(StatusCode::UNAUTHORIZED, "Authentication required."))?.0;
+    let principal = principal
+        .ok_or_else(|| ArtifactError::new(StatusCode::UNAUTHORIZED, "Authentication required."))?
+        .0;
     let scope = scope.ok_or_else(ArtifactError::run_not_found)?.0;
     if principal.org_id() != scope.org_id() || !principal.allows_project(scope.project_id()) {
         return Err(ArtifactError::run_not_found());
     }
     let kind = match principal.kind() {
-        crate::units::parity::PrincipalKind::Worker { run_id, .. } => Principal::Worker { run_id: RunId::from_uuid(*run_id) },
+        crate::units::parity::PrincipalKind::Worker { run_id, .. } => Principal::Worker {
+            run_id: RunId::from_uuid(*run_id),
+        },
         _ => Principal::User,
     };
-    authorize(Some(Caller { org: Arc::from(scope.org_id()), project: ProjectId(scope.project_id()), principal: kind }), run_id, access)
+    authorize(
+        Some(Caller {
+            org: Arc::from(scope.org_id()),
+            project: ProjectId(scope.project_id()),
+            principal: kind,
+        }),
+        run_id,
+        access,
+    )
 }
 
 async fn write_run_artifact_content(
@@ -160,7 +172,9 @@ async fn read_body(body: Body, limit: usize) -> Result<Vec<u8>, ArtifactError> {
             StatusCode::PAYLOAD_TOO_LARGE,
             "Request body too large",
         )),
-        Err(_) => Err(ArtifactError::bad_request("Request body could not be read.")),
+        Err(_) => Err(ArtifactError::bad_request(
+            "Request body could not be read.",
+        )),
     }
 }
 
@@ -169,7 +183,8 @@ fn archived_error(run_id: RunId) -> ArtifactError {
         StatusCode::CONFLICT,
         format!(
             "run {run_id} is archived; run `fabro unarchive {run_id}` to restore it and try again"
-        ))
+        ),
+    )
 }
 
 fn valid_hash(value: &str) -> bool {
@@ -231,7 +246,11 @@ async fn read_blob(
     }
     let caller = authenticated(principal, scope, run_id, Access::WorkerOrUser)?;
     state.runs.projection(caller.clone(), run_id).await?;
-    match state.store.read_blob(&caller, run_id, &hash.to_ascii_lowercase()).await? {
+    match state
+        .store
+        .read_blob(&caller, run_id, &hash.to_ascii_lowercase())
+        .await?
+    {
         Some(bytes) => Ok(octet_stream(bytes)),
         None => Err(ArtifactError::not_found("Blob not found.")),
     }

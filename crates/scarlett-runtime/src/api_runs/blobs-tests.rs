@@ -188,11 +188,7 @@ async fn postgres_store_is_idempotent_and_separates_capture_namespaces() {
         }]
     );
     assert_eq!(
-        store
-            .read_historical(run, &key())
-            .await
-            .unwrap()
-            .as_deref(),
+        store.read_historical(run, &key()).await.unwrap().as_deref(),
         Some(b"legacy".as_slice())
     );
     store.delete_capture(run, &hash).await.unwrap();
@@ -253,10 +249,7 @@ async fn a_foreign_project_cannot_read_or_write_the_runs_blobs() {
         store.write(foreign, b"other").await,
         Err(BlobError::RunNotFound)
     ));
-    assert!(matches!(
-        store.read_capture(foreign, &hash).await,
-        Ok(None)
-    ));
+    assert!(matches!(store.read_capture(foreign, &hash).await, Ok(None)));
     assert_eq!(
         store
             .read(fixture.scope(run), &hash)
@@ -280,7 +273,10 @@ async fn deleting_one_run_keeps_shared_content_for_the_other() {
         let scope = fixture.scope(run);
         store.write(scope, b"hello").await.unwrap();
         store.put_capture(scope, &hash, b"hello").await.unwrap();
-        store.put_historical(scope, &key(), b"legacy").await.unwrap();
+        store
+            .put_historical(scope, &key(), b"legacy")
+            .await
+            .unwrap();
         store
             .record_capture(scope, &capture(run, &hash))
             .await
@@ -302,10 +298,7 @@ async fn deleting_one_run_keeps_shared_content_for_the_other() {
         Some(b"hello".as_slice())
     );
     fixture.delete(kept).await;
-    assert_eq!(
-        store.read(fixture.scope(kept), &hash).await.unwrap(),
-        None
-    );
+    assert_eq!(store.read(fixture.scope(kept), &hash).await.unwrap(), None);
     let content: i64 = sqlx::query_scalar("SELECT count(*) FROM public.scarlett_api_blobs")
         .fetch_one(&fixture.pool)
         .await

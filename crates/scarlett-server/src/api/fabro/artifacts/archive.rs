@@ -89,7 +89,9 @@ pub(super) async fn read_artifact(
     artifact: &Artifact,
 ) -> Result<Option<Vec<u8>>, ArtifactError> {
     match &artifact.source {
-        ArtifactSource::Capture(CaptureSource::Blob, hash) => store.read_blob(caller, run_id, hash).await,
+        ArtifactSource::Capture(CaptureSource::Blob, hash) => {
+            store.read_blob(caller, run_id, hash).await
+        }
         ArtifactSource::Capture(CaptureSource::Object, hash) => {
             store.read_capture(caller, run_id, hash).await
         }

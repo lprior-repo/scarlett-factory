@@ -1,8 +1,8 @@
-pub mod blobs;
-pub mod run_changes;
 mod alias;
+pub mod blobs;
 mod legacy;
 mod manage;
+pub mod run_changes;
 mod status;
 mod store;
 mod timing;

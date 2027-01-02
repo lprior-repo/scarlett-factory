@@ -305,9 +305,8 @@ pub fn authorize(
     run_id: RunId,
     access: Access,
 ) -> Result<Caller, ArtifactError> {
-    let caller = caller.ok_or_else(|| {
-        ArtifactError::new(StatusCode::UNAUTHORIZED, "Authentication required.")
-    })?;
+    let caller = caller
+        .ok_or_else(|| ArtifactError::new(StatusCode::UNAUTHORIZED, "Authentication required."))?;
     let allowed = match (caller.principal, access) {
         (Principal::User, Access::WorkerOnly) => false,
         (Principal::User, Access::WorkerOrUser | Access::UserOnly) => true,
@@ -325,9 +324,18 @@ pub fn authorize(
 
 #[async_trait]
 pub trait ArtifactStorePort: Send + Sync + 'static {
-    async fn write_blob(&self, caller: &Caller, run_id: RunId, bytes: &[u8]) -> Result<String, ArtifactError>;
-    async fn read_blob(&self, caller: &Caller, run_id: RunId, hash: &str)
-        -> Result<Option<Vec<u8>>, ArtifactError>;
+    async fn write_blob(
+        &self,
+        caller: &Caller,
+        run_id: RunId,
+        bytes: &[u8],
+    ) -> Result<String, ArtifactError>;
+    async fn read_blob(
+        &self,
+        caller: &Caller,
+        run_id: RunId,
+        hash: &str,
+    ) -> Result<Option<Vec<u8>>, ArtifactError>;
     async fn put_capture(
         &self,
         caller: &Caller,
@@ -341,8 +349,17 @@ pub trait ArtifactStorePort: Send + Sync + 'static {
         run_id: RunId,
         hash: &str,
     ) -> Result<Option<Vec<u8>>, ArtifactError>;
-    async fn delete_capture(&self, caller: &Caller, run_id: RunId, hash: &str) -> Result<(), ArtifactError>;
-    async fn list_historical(&self, caller: &Caller, run_id: RunId) -> Result<Vec<StoredArtifact>, ArtifactError>;
+    async fn delete_capture(
+        &self,
+        caller: &Caller,
+        run_id: RunId,
+        hash: &str,
+    ) -> Result<(), ArtifactError>;
+    async fn list_historical(
+        &self,
+        caller: &Caller,
+        run_id: RunId,
+    ) -> Result<Vec<StoredArtifact>, ArtifactError>;
     async fn read_historical(
         &self,
         caller: &Caller,

@@ -28,9 +28,7 @@ impl ChangeState {
             "pending" => Ok(Self::Pending),
             "captured" => Ok(Self::Captured),
             "unavailable" => Ok(Self::Unavailable),
-            _ => Err(sqlx::Error::Protocol(
-                "invalid run change state".to_owned(),
-            )),
+            _ => Err(sqlx::Error::Protocol("invalid run change state".to_owned())),
         }
     }
 }
@@ -66,10 +64,7 @@ fn invalid(message: &str) -> sqlx::Error {
 }
 
 fn valid_sha(sha: &str) -> Result<(), sqlx::Error> {
-    if sha.len() < 4
-        || sha.len() > MAX_SHA
-        || !sha.bytes().all(|byte| byte.is_ascii_hexdigit())
-    {
+    if sha.len() < 4 || sha.len() > MAX_SHA || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(invalid("invalid commit id"));
     }
     Ok(())
