@@ -103,6 +103,13 @@ async fn health_reflects_origin_in_cors_headers() -> TestResult {
 async fn verification_reports_disabled_service_without_starting_review() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
+    let project = "a1000000-0000-4000-8000-000000000001";
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Verification', now(), now())",
+    )
+    .bind(project)
+    .execute(&fx.pool)
+    .await?;
     let expected = json!({
         "enabled": false,
         "running": false,
@@ -110,21 +117,98 @@ async fn verification_reports_disabled_service_without_starting_review() -> Test
         "error": null
     });
 
-    let (status, headers, body) = raw(&router, Method::GET, "/web/verification", None).await?;
+    let (status, headers, body) =
+        raw_project(&router, Method::GET, "/web/verification", Some(project), None).await?;
     assert_eq!(status, StatusCode::OK, "{body:?}");
     assert_eq!(headers[header::CONTENT_TYPE], "application/json");
     assert_eq!(serde_json::from_slice::<Value>(&body)?, expected);
 
+    let disabled = router_without_local_store(&fx);
     let (status, headers, body) =
-        raw(&router, Method::POST, "/web/verification/review", None).await?;
+        raw_project(&disabled, Method::POST, "/web/verification/review", Some(project), None).await?;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{body:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body)?,
+        json!({"error":"Observability storage domain is not available"})
+    );
+
+    let (status, headers, body) =
+        raw_project(&router, Method::POST, "/web/verification/review", Some(project), None).await?;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body:?}");
     assert_eq!(headers[header::CONTENT_TYPE], "application/json");
     assert_eq!(serde_json::from_slice::<Value>(&body)?, expected);
 
-    let (status, headers, body) = raw(&router, Method::GET, "/web/verification", None).await?;
+    let (status, headers, body) =
+        raw_project(&router, Method::GET, "/web/verification", Some(project), None).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers[header::CONTENT_TYPE], "application/json");
     assert_eq!(serde_json::from_slice::<Value>(&body)?, expected);
+    Ok(())
+}
+
+#[tokio::test]
+async fn verification_scope_failure_is_returned_without_null_telemetry() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let foreign = "e5000000-0000-4000-8000-000000000005";
+    for method in [Method::GET, Method::POST] {
+        let path = if method == Method::GET {
+            "/web/verification"
+        } else {
+            "/web/verification/review"
+        };
+        for (project, status, code) in [
+            (None, StatusCode::BAD_REQUEST, "project_required"),
+            (Some(foreign), StatusCode::NOT_FOUND, "project_not_found"),
+        ] {
+            let (actual, _, body) =
+                raw_project(&router, method.clone(), path, project, None).await?;
+            assert_eq!(actual, status, "{body:?}");
+            let body: Value = serde_json::from_slice(&body)?;
+            assert_eq!(body["code"], code);
+            let events: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM scarlett_observability_events")
+                    .fetch_one(&fx.pool)
+                    .await?;
+            let spans: i64 = sqlx::query_scalar("SELECT count(*) FROM scarlett_ai_spans")
+                .fetch_one(&fx.pool)
+                .await?;
+            let rejections: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM factory_verification_rejections")
+                    .fetch_one(&fx.pool)
+                    .await?;
+            assert_eq!((events, spans, rejections), (0, 0, 0));
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn disabled_discovery_scope_precedes_metric_query_validation() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_without_local_store(&fx);
+    let project = "a1000000-0000-4000-8000-000000000001";
+    let foreign = "e5000000-0000-4000-8000-000000000005";
+    sqlx::query("INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Discovery', now(), now())")
+        .bind(project)
+        .execute(&fx.pool)
+        .await?;
+    let path = "/api/observability/discovery/metric-names?limit=0";
+    for (selected, expected, code) in [
+        (None, StatusCode::BAD_REQUEST, "project_required"),
+        (Some(foreign), StatusCode::NOT_FOUND, "project_not_found"),
+    ] {
+        let (status, _, body) = raw_project(&router, Method::GET, path, selected, None).await?;
+        assert_eq!(status, expected, "{body:?}");
+        let body: Value = serde_json::from_slice(&body)?;
+        assert_eq!(body["code"], code);
+    }
+    let (status, _, body) = raw_project(&router, Method::GET, path, Some(project), None).await?;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{body:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body)?,
+        json!({"error":"Observability storage domain is not available"})
+    );
     Ok(())
 }
 

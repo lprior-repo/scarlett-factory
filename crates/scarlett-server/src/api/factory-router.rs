@@ -1021,13 +1021,14 @@ pub(super) fn router_with_provider_registry(
         .merge(factory_web_project_routes::router(boards))
         .merge(api_score_routes::router())
         .merge(api_agent_controller_routes::router())
-        .merge(api_memory_routes::router())
+        .merge(api_memory_routes::router(&projects.pool))
         .merge(factory_web_session_intake_routes::router())
         .merge(factory_vector_routes::router())
         .merge(factory_api_agent_builder_routes::router())
         .merge(factory_api_provider_routes::router(provider_registry))
         .merge(super::parity::mastra::ma21::routes())
         .merge(factory_web_source_control_routes::router())
+        .merge(super::fabro::fb14_mount::router(projects.clone()))
         .merge(super::fabro::fb07::router(projects.pool.clone()))
         .layer(Extension(Arc::new(
             factory_scarlett_api_stored_agents::models::Selections::new(projects.pool.clone()),

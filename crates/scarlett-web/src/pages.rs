@@ -2,6 +2,7 @@ use dioxus::prelude::*;
 
 use crate::{
     api, attention, audit,
+    parity,
     board::BoardScreen,
     board_settings, card_page, create_board, datasets,
     features::{self, Availability, Feature},
@@ -307,6 +308,78 @@ pub(crate) fn BoardSettings(
 pub(crate) fn CreateBoard(project_id: String) -> Element {
     let child = rsx! { create_board::CreateBoardScreen { key: "{project_id}", project_id: project_id.clone() } };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+fn evidence_screen(
+    kind: parity::s5::ScreenKind,
+    project_id: String,
+    run_id: String,
+    query: &[(&str, Option<String>)],
+) -> Element {
+    let api = parity::s5::client::Api::new(project_id.clone());
+    let run = api.run(run_id.clone());
+    let loader_run = run.clone();
+    let loader = parity::s5::model::source::SourceLoader::new(move || {
+        let run = loader_run.clone();
+        async move { run.source().await }
+    });
+    let mut context = parity::s5::ScreenContext::new(project_id, run_id, api)
+        .with_source_loader(loader);
+    context.query = query
+        .iter()
+        .filter_map(|(key, value)| value.as_ref().map(|value| ((*key).to_owned(), value.clone())))
+        .collect();
+    parity::s5::render(kind, context)
+}
+
+#[component]
+pub(crate) fn RunFiles(
+    project_id: String,
+    run_id: String,
+    scope: Option<String>,
+    commit: Option<String>,
+) -> Element {
+    evidence_screen(
+        parity::s5::ScreenKind::Files,
+        project_id,
+        run_id,
+        &[("scope", scope), ("commit", commit)],
+    )
+}
+
+#[component]
+pub(crate) fn RunArtifacts(project_id: String, run_id: String) -> Element {
+    evidence_screen(parity::s5::ScreenKind::Artifacts, project_id, run_id, &[])
+}
+
+#[component]
+pub(crate) fn RunLogs(project_id: String, run_id: String) -> Element {
+    evidence_screen(parity::s5::ScreenKind::Logs, project_id, run_id, &[])
+}
+
+#[component]
+pub(crate) fn RunEvents(project_id: String, run_id: String, view: Option<String>) -> Element {
+    evidence_screen(
+        parity::s5::ScreenKind::Events,
+        project_id,
+        run_id,
+        &[("view", view)],
+    )
+}
+
+#[component]
+pub(crate) fn RunSource(project_id: String, run_id: String) -> Element {
+    evidence_screen(parity::s5::ScreenKind::Source, project_id, run_id, &[])
+}
+
+#[component]
+pub(crate) fn RunSettings(project_id: String, run_id: String, view: Option<String>) -> Element {
+    evidence_screen(
+        parity::s5::ScreenKind::Settings,
+        project_id,
+        run_id,
+        &[("view", view)],
+    )
 }
 
 #[component]

@@ -201,6 +201,16 @@ async fn initialize(
     .execute(&mut *transaction)
     .await?;
     sqlx::raw_sql(include_str!(
+        "../../../../migrations/0200-memory-branches.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/0201-memory-branch-columns.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::raw_sql(include_str!(
         "../../../../migrations/0140-fabro-pull-requests.sql"
     ))
     .execute(&mut *transaction)
@@ -259,6 +269,7 @@ async fn initialize(
     ))
     .execute(&mut *transaction)
     .await?;
+    crate::units::observability_scope::migrate(&mut *transaction).await?;
     // A table that an older server filled after the recorded upgrade also holds old values.
     let rewritten = if renamed > 0 || !applied.iter().any(|step| step == ledger::STORED_VALUES) {
         stored_values::run(&mut transaction).await?

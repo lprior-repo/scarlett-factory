@@ -319,8 +319,13 @@ mod observability_metric_timeseries_tests;
 mod observability_numeric_aggregate;
 #[path = "factory-observability-numeric-aggregate-query.rs"]
 mod observability_numeric_aggregate_query;
+#[cfg(test)]
+#[path = "factory-observability-project-tests.rs"]
+mod observability_project_tests;
 #[path = "factory-observability-range.rs"]
 mod observability_range;
+#[path = "factory-observability-scope.rs"]
+pub(crate) mod observability_scope;
 #[path = "factory-observability-score-aggregate.rs"]
 mod observability_score_aggregate;
 #[cfg(test)]
@@ -365,6 +370,9 @@ mod observability_trace_query;
 mod observability_trace_score;
 #[path = "factory-observability-traces.rs"]
 mod observability_traces;
+#[cfg(test)]
+#[path = "factory-observability-traces-ma09-tests.rs"]
+mod observability_traces_ma09_tests;
 pub(crate) use factory_scarlett_api_schedules::{
     SCHEDULE_DRAIN_BUDGET, ScheduleWake, run_schedules,
 };
@@ -751,6 +759,11 @@ pub(crate) use factory_sandbox_env_input::SecretKey as SandboxEnvKey;
 pub(crate) mod builtin_mcp;
 #[path = "factory-mcp-metadata.rs"]
 pub(crate) mod mcp_metadata;
+#[path = "fabro/sandboxes.rs"]
+pub(crate) mod fabro_sandboxes;
+#[cfg(test)]
+#[path = "fabro/sandboxes-tests.rs"]
+mod fabro_sandboxes_tests;
 
 #[derive(Clone)]
 pub struct ProjectReads {

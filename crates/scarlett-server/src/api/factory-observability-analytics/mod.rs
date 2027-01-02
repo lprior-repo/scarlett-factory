@@ -664,19 +664,20 @@ impl TimeSeriesLimits {
     pub(super) async fn execute<D>(
         &self,
         pool: &sqlx::PgPool,
-        local: bool,
+        scope: Option<&super::observability_scope::ObservabilityScope>,
         group_by_string: bool,
         resolve: impl FnOnce() -> Result<Vec<D>, AggregateError>,
         fetch: impl AsyncFnOnce(
             &mut sqlx::PgConnection,
+            &super::observability_scope::ObservabilityScope,
             &[D],
         ) -> Result<(StatusCode, Value), AggregateError>,
     ) -> Result<(StatusCode, String), AggregateError> {
         use super::observability_numeric_aggregate::DOMAIN_UNAVAILABLE;
         let reject = |status, message: &str| Ok((status, encode(&json!({"error": message}))));
-        if !local {
+        let Some(scope) = scope else {
             return reject(StatusCode::NOT_IMPLEMENTED, DOMAIN_UNAVAILABLE);
-        }
+        };
         if group_by_string {
             return reject(StatusCode::INTERNAL_SERVER_ERROR, GROUP_BY_THROW);
         }
@@ -687,7 +688,7 @@ impl TimeSeriesLimits {
         let (_permit, deadline) = wait_for_admission(self.admission, QUERY_DEADLINE)
             .await
             .map_err(|_| AggregateError::AdmissionBusy(self.busy))?;
-        let query = self.read_only(pool, async |conn| fetch(conn, &dimensions).await);
+        let query = self.read_only(pool, async |conn| fetch(conn, scope, &dimensions).await);
         let (status, payload) = tokio::time::timeout_at(deadline, query)
             .await
             .map_err(|_| AggregateError::Deadline("timeseries"))??;

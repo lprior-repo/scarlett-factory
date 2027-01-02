@@ -613,6 +613,14 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "GET",
+        path: "/api/observability/traces/:traceId/scores",
+    },
+    Route {
+        method: "GET",
+        path: "/api/observability/traces/:traceId/scores/:scoreId",
+    },
+    Route {
+        method: "GET",
         path: "/api/observability/traces/:traceId/spans/:spanId",
     },
     Route {
@@ -846,6 +854,30 @@ const ROUTES: &[Route] = &[
     Route {
         method: "GET",
         path: "/api/v1/responses/:responseId",
+    },
+    Route {
+        method: "GET",
+        path: "/api/v1/runs/:id/sandbox",
+    },
+    Route {
+        method: "GET",
+        path: "/api/v1/runs/:id/sandbox/file",
+    },
+    Route {
+        method: "GET",
+        path: "/api/v1/runs/:id/sandbox/files",
+    },
+    Route {
+        method: "GET",
+        path: "/api/v1/runs/:id/sandbox/services",
+    },
+    Route {
+        method: "GET",
+        path: "/api/v1/sandboxes",
+    },
+    Route {
+        method: "GET",
+        path: "/api/v1/sandboxes/:id",
     },
     Route {
         method: "GET",
@@ -1853,6 +1885,18 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "POST",
+        path: "/api/v1/runs/:id/preview",
+    },
+    Route {
+        method: "POST",
+        path: "/api/v1/runs/:id/sandbox/vnc",
+    },
+    Route {
+        method: "POST",
+        path: "/api/v1/runs/:id/ssh",
+    },
+    Route {
+        method: "POST",
         path: "/api/vector/:vectorName/create-index",
     },
     Route {
@@ -2198,6 +2242,10 @@ const ROUTES: &[Route] = &[
     Route {
         method: "PUT",
         path: "/web/voice/settings",
+    },
+    Route {
+        method: "PUT",
+        path: "/api/v1/runs/:id/sandbox/file",
     },
 ];
 const GITLAB_ROUTES: &[Route] = &[
