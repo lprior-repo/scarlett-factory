@@ -76,9 +76,9 @@ pub(super) async fn persist_result_review(
               AND (e."organizationId" IS NULL OR e."organizationId"=$4)
         )
         UPDATE scarlett_experiment_results r SET
-            status=COALESCE($5,r.status),
-            tags=CASE WHEN owned.purged THEN NULL ELSE COALESCE($6,r.tags) END,
-            comment=CASE WHEN owned.purged THEN NULL ELSE COALESCE($7,r.comment) END
+            status=CASE WHEN $5 THEN NULL ELSE COALESCE($6,r.status) END,
+            tags=CASE WHEN owned.purged THEN NULL ELSE COALESCE($7,r.tags) END,
+            comment=CASE WHEN owned.purged THEN NULL ELSE COALESCE($8,r.comment) END
         FROM owned WHERE r.id=owned.id AND NOT owned.managed
         RETURNING {projection}"#,
     );
@@ -86,10 +86,11 @@ pub(super) async fn persist_result_review(
         .bind(result_id)
         .bind(experiment_id)
         .bind(dataset_id)
-        .bind(organization_id)
-        .bind(patch.get("status").and_then(Value::as_str))
-        .bind(patch.get("tags").map(Json))
-        .bind(patch.get("comment").and_then(Value::as_str))
+    .bind(organization_id)
+    .bind(patch.get("status").is_some_and(Value::is_null))
+    .bind(patch.get("status").and_then(Value::as_str))
+    .bind(patch.get("tags").map(Json))
+    .bind(patch.get("comment").and_then(Value::as_str))
         .fetch_optional(&mut *transaction)
         .await?;
     transaction.commit().await?;
