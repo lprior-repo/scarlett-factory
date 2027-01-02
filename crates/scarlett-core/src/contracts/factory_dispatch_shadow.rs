@@ -84,7 +84,10 @@ fn production(input: Input) -> Outcome {
         let Some(request) = cycle.request(stage) else {
             continue;
         };
-        let (Some(queued), Some(grants)) = (input.queued.get(index), outcome.grants_by_stage.get_mut(index)) else {
+        let (Some(queued), Some(grants)) = (
+            input.queued.get(index),
+            outcome.grants_by_stage.get_mut(index),
+        ) else {
             continue;
         };
         let granted = (*queued).min(capacity).min(request.limit);

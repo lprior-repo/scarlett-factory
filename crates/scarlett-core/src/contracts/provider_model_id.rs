@@ -33,8 +33,9 @@ const VENDOR_PREFIXES: &[(&[&str], &str)] = &[
 ];
 
 pub fn resolve_bedrock_vendor_model(model_id: &str) -> (Option<&'static str>, &str) {
-    let without_region = match REGIONS.iter()
-    .find_map(|region| model_id.strip_prefix(region))
+    let without_region = match REGIONS
+        .iter()
+        .find_map(|region| model_id.strip_prefix(region))
     {
         Some(model) => model,
         None => model_id,
@@ -51,9 +52,7 @@ pub fn resolve_bedrock_vendor_model(model_id: &str) -> (Option<&'static str>, &s
         return (Some(vendor), short_id);
     }
 
-    if let Some(vendor) = VENDOR_PREFIXES
-    .iter()
-    .find_map(|(prefixes, vendor)| {
+    if let Some(vendor) = VENDOR_PREFIXES.iter().find_map(|(prefixes, vendor)| {
         prefixes
             .iter()
             .any(|prefix| without_region.starts_with(prefix))
