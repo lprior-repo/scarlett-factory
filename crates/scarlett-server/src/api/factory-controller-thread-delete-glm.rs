@@ -7,13 +7,25 @@ use serde_json::json;
 use super::stream::Events;
 use super::{ProjectReads, Registry, controller_not_found, native_json, session_not_started};
 use crate::units::{
-    factory_session_reads::guarded_session_resource_with_live, hono_decode_component,
+    factory_session_reads::{
+        ProjectScope, guarded_session_resource_for_request, own_thread_for_request,
+        thread_row_for_request,
+    },
+    hono_decode_component,
 };
 
-const THREAD_RESOURCE_SQL: &str = r#"SELECT "resourceId" FROM scarlett_threads WHERE id = $1"#;
-
-const RESOURCE_HAS_THREAD_SQL: &str =
-    r#"SELECT 1 FROM scarlett_threads WHERE "resourceId" = $1 LIMIT 1"#;
+const RESOURCE_HAS_THREAD_SCOPED_SQL: &str = r#"SELECT 1 FROM scarlett_threads t
+    WHERE t."resourceId" = $1
+      AND (($2::text IS NULL AND $3::uuid IS NULL)
+           OR (t.org_id = $2 AND t.project_id = $3)
+           OR (t.org_id IS NULL AND EXISTS (
+        SELECT 1 FROM source_control_sessions s
+        LEFT JOIN factory_project_repositories pr ON pr.id = s.project_repository_id::uuid
+        LEFT JOIN factory_project_source_control_connections c
+            ON c.id = pr.connection_id::uuid
+        WHERE s.session_id = t.id AND s.org_id = $2
+            AND COALESCE(s.factory_project_id, c.factory_project_id)::uuid = $3)))
+    LIMIT 1"#;
 
 const DELETE_MESSAGES_SQL: &str = r#"DELETE FROM scarlett_messages WHERE thread_id = $1"#;
 
@@ -25,8 +37,17 @@ const VECTOR_TABLES_SQL: &str = r#"SELECT tablename FROM pg_tables
 
 const BEGIN_READ_COMMITTED: &str = "BEGIN ISOLATION LEVEL READ COMMITTED";
 
-const DELETE_OWNED_THREAD_SQL: &str =
-    r#"DELETE FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2"#;
+const DELETE_OWNED_THREAD_SCOPED_SQL: &str = r#"DELETE FROM scarlett_threads
+    WHERE id = $1 AND "resourceId" = $2
+      AND (($3::text IS NULL AND $4::uuid IS NULL)
+           OR (org_id = $3 AND project_id = $4)
+           OR (org_id IS NULL AND EXISTS (
+        SELECT 1 FROM source_control_sessions s
+        LEFT JOIN factory_project_repositories pr ON pr.id = s.project_repository_id::uuid
+        LEFT JOIN factory_project_source_control_connections c
+            ON c.id = pr.connection_id::uuid
+        WHERE s.session_id = scarlett_threads.id AND s.org_id = $3
+            AND COALESCE(s.factory_project_id, c.factory_project_id)::uuid = $4)))"#;
 
 pub(super) async fn handle(
     registry: &std::sync::Arc<Registry>,
@@ -35,6 +56,7 @@ pub(super) async fn handle(
     session_id: &str,
     thread_id: &str,
     headers: &HeaderMap,
+    scope: Option<&ProjectScope>,
     (live_runs, runtime): (
         &std::sync::Arc<scarlett_runtime::live_sessions::live_runs::LiveRunRegistry>,
         Option<&super::TurnRuntime>,
@@ -53,11 +75,12 @@ pub(super) async fn handle(
     let _transition = registry.transition_guard(&session_id).await;
     let integrations = storage.integrations;
     let live_resource = registry.resource_for(&session_id).await;
-    let resource = match guarded_session_resource_with_live(
+    let resource = match guarded_session_resource_for_request(
         &storage.pool,
         &session_id,
         integrations,
         live_resource.as_deref(),
+        scope,
     )
     .await
     {
@@ -66,7 +89,7 @@ pub(super) async fn handle(
         Err(error) => return storage_error(error, headers),
     };
     if live_resource.is_none() {
-        match recoverable(&storage.pool, &session_id, &resource).await {
+        match recoverable(&storage.pool, &session_id, &resource, scope).await {
             Ok(true) => {}
             Ok(false) => {
                 return native_json(
@@ -99,9 +122,9 @@ pub(super) async fn handle(
         {
             return super::thread_conflict(headers);
         }
-        match target_exists(&storage.pool, &thread_id, &resource).await {
-            Ok(true) => {}
-            Ok(false) => {
+        match own_thread_for_request(&storage.pool, &thread_id, &resource, scope).await {
+            Ok(Some(_)) => {}
+            Ok(None) => {
                 return native_json(
                     StatusCode::NOT_FOUND,
                     json!({"error":"Thread not found"}),
@@ -109,7 +132,7 @@ pub(super) async fn handle(
                 );
             }
             Err(error) => return storage_error(error, headers),
-        }
+        };
         let Some(deletion) = runs::ThreadDeleteGuard::acquire(storage, &resource, &thread_id)
         else {
             return storage_error("thread deletion already in progress", headers);
@@ -138,7 +161,7 @@ pub(super) async fn handle(
         Ok(Err(error)) => return storage_error(format_args!("{error:?}"), headers),
         Err(error) => return storage_error(error, headers),
     }
-    let tx = match stage_delete(&storage.pool, &thread_id, &resource).await {
+    let tx = match stage_delete(&storage.pool, &thread_id, &resource, scope).await {
         Ok(Some(tx)) => tx,
         Ok(None) => {
             return native_json(
@@ -200,44 +223,32 @@ async fn recoverable(
     pool: &sqlx::PgPool,
     session_id: &str,
     resource: &str,
+    scope: Option<&ProjectScope>,
 ) -> Result<bool, sqlx::Error> {
-    let bound = sqlx::query_scalar::<_, Option<String>>(THREAD_RESOURCE_SQL)
-        .bind(session_id)
-        .fetch_optional(pool)
-        .await?;
-    match bound {
-        Some(resource) => Ok(resource.is_some()),
-        None => Ok(sqlx::query_scalar::<_, i32>(RESOURCE_HAS_THREAD_SQL)
+    match thread_row_for_request(pool, session_id, scope).await? {
+        Some(thread) => Ok(thread.resource_id.is_some()),
+        None => Ok(sqlx::query_scalar::<_, i32>(RESOURCE_HAS_THREAD_SCOPED_SQL)
             .bind(resource)
+            .bind(scope.map(ProjectScope::org_id))
+            .bind(scope.map(ProjectScope::project_id))
             .fetch_optional(pool)
             .await?
             .is_some()),
     }
 }
 
-async fn target_exists(
-    pool: &sqlx::PgPool,
-    thread: &str,
-    resource: &str,
-) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
-        r#"SELECT EXISTS(SELECT 1 FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2)"#,
-    )
-    .bind(thread)
-    .bind(resource)
-    .fetch_one(pool)
-    .await
-}
-
 async fn stage_delete(
     pool: &sqlx::PgPool,
     thread_id: &str,
     resource: &str,
+    scope: Option<&ProjectScope>,
 ) -> Result<Option<sqlx::Transaction<'static, sqlx::Postgres>>, sqlx::Error> {
     let mut tx = pool.begin_with(BEGIN_READ_COMMITTED).await?;
-    let deleted = sqlx::query(DELETE_OWNED_THREAD_SQL)
+    let deleted = sqlx::query(DELETE_OWNED_THREAD_SCOPED_SQL)
         .bind(thread_id)
         .bind(resource)
+        .bind(scope.map(ProjectScope::org_id))
+        .bind(scope.map(ProjectScope::project_id))
         .execute(&mut *tx)
         .await?
         .rows_affected();

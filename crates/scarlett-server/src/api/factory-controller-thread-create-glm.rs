@@ -14,7 +14,7 @@ use super::stream::{Snapshot, rebind};
 use super::{
     ProjectReads, Registry, controller_not_found, json_kind, native_json, session_not_started,
 };
-use crate::units::factory_session_reads::guarded_session_resource_with_live;
+use crate::units::factory_session_reads::{ProjectScope, guarded_session_resource_for_request};
 
 pub(in crate::units) async fn handle(
     registry: &Registry,
@@ -23,15 +23,17 @@ pub(in crate::units) async fn handle(
     session_id: &str,
     raw_body: Option<&[u8]>,
     headers: &HeaderMap,
+    scope: Option<&ProjectScope>,
 ) -> Response {
     let session_id = hono_decode_component(session_id);
     let _transition = registry.transition_guard(&session_id).await;
     let live_resource = registry.resource_for(&session_id).await;
-    let guarded = guarded_session_resource_with_live(
+    let guarded = guarded_session_resource_for_request(
         &storage.pool,
         &session_id,
         storage.integrations,
         live_resource.as_deref(),
+        scope,
     )
     .await;
     let resource = match guarded {
@@ -80,6 +82,7 @@ pub(in crate::units) async fn handle(
         &session_id,
         &resource,
         &title,
+        scope,
     )
     .await
     {
@@ -162,6 +165,7 @@ async fn create(
     session_id: &str,
     resource: &str,
     title: &str,
+    scope: Option<&ProjectScope>,
 ) -> Result<Value, CreateError> {
     let pool = &storage.pool;
     let (tags, had_stream) = match resume_session(sessions, storage, session_id).await? {
@@ -175,6 +179,7 @@ async fn create(
         resource,
         title,
         &metadata(registry, &tags, session_id),
+        scope,
     )
     .await?;
     if let Some(session) = sessions.get_mut(session_id) {
@@ -221,28 +226,34 @@ async fn insert(
     resource: &str,
     title: &str,
     metadata: &Map<String, Value>,
+    scope: Option<&ProjectScope>,
 ) -> Result<Created, CreateError> {
     let mut tx = pool.begin().await?;
     if crate::units::factory_projects::is_uuid(resource)
-        && !crate::units::factory_session_reads::reaches_resource_for_create_on(
+        && !crate::units::factory_session_reads::reaches_resource_for_create_for_request(
             &mut tx,
             resource,
             integrations,
+            scope,
         )
         .await?
     {
         return Err(CreateError::Denied);
     }
+    let org_id = scope.map(|scope| scope.org_id().to_owned());
+    let project_id = scope.map(|scope| scope.project_id());
     let row: Option<(String, String)> = sqlx::query_as(
         r#"WITH stamp AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS at)
-        INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
-        SELECT gen_random_uuid()::text, $1, $2, $3, at AT TIME ZONE 'UTC', at AT TIME ZONE 'UTC', at, at
+        INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ", org_id, project_id)
+        SELECT gen_random_uuid()::text, $1, $2, $3, at AT TIME ZONE 'UTC', at AT TIME ZONE 'UTC', at, at, $4, $5
         FROM stamp
         RETURNING id, to_char("createdAtZ" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')"#,
     )
     .bind(resource)
     .bind(title)
     .bind(Value::Object(metadata.clone()))
+    .bind(org_id)
+    .bind(project_id)
     .fetch_optional(&mut *tx)
     .await?;
     let Some((id, created_at)) = row else {
