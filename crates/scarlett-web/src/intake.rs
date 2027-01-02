@@ -358,9 +358,11 @@ pub(super) fn IntakePage(
                     test: test.clone(), rule: rule.clone(), navigate, on_edit, on_board_change,
                 }
             }
-            intake_history::IntakeHistory {
-                key: "{project_id}", project_id, show_not_routed,
-                on_test: move |id| navigate.call(Some(id)),
+            for key in [project_id] {
+                intake_history::IntakeHistory {
+                    key: "{key}", project_id: key.clone(), show_not_routed,
+                    on_test: move |id| navigate.call(Some(id)),
+                }
             }
         }
     }
@@ -409,6 +411,7 @@ fn IntakeRules(
     });
 
     let current = board_id.clone();
+    let boards_pending = matches!(*boards.state().read(), UseResourceState::Pending);
     let (order, list, stale_error) = match (&*boards.read(), &*routes.read()) {
         (Some(Ok(order)), Some(Ok((board, list)))) if *board == current => {
             (order.clone(), list.clone(), None)
@@ -502,7 +505,7 @@ fn IntakeRules(
                 p { class: "warning", role: "alert",
                     "The selected board is not in this project's intake order." }
             }
-            BoardOrder { project_id: project_id.clone(), order, notice,
+            BoardOrder { project_id: project_id.clone(), order, notice, reloading: boards_pending,
                 saved: order_saved, refresh: refresh_boards }
             if drafting() {
                 RuleForm { project_id: project_id.clone(), board_key: current.clone(), refresh,
@@ -546,6 +549,7 @@ fn BoardOrder(
     project_id: String,
     order: IntakeOrder,
     mut notice: Signal<Option<String>>,
+    reloading: bool,
     mut saved: Signal<bool>,
     refresh: EventHandler<()>,
 ) -> Element {
@@ -575,6 +579,9 @@ fn BoardOrder(
     let mut save_order = {
         let project = project_id.clone();
         move || {
+            if reloading {
+                return;
+            }
             let board_keys: Vec<String> = draft
                 .read()
                 .iter()
@@ -629,8 +636,8 @@ fn BoardOrder(
             }
             if can_edit && changed {
                 div { class: "intake-order-bar", "data-testid": "intake-order-bar",
-                    button { r#type: "button", disabled: saving(), onclick: move |_| save_order(), "Save order" }
-                    button { r#type: "button", disabled: saving(), onclick: move |_| discard(), "Discard" }
+                    button { r#type: "button", disabled: saving() || reloading, onclick: move |_| save_order(), "Save order" }
+                    button { r#type: "button", disabled: saving() || reloading, onclick: move |_| discard(), "Discard" }
                 }
             }
         }

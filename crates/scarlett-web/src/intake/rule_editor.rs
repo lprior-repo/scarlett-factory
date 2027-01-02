@@ -896,7 +896,7 @@ impl RouteDraft {
                 {self.event_fields(&events)}
                 {retest_controls(retest, retest_edit, preview, project_id, busy)}
                 crate::ui::Actions {
-                    crate::ui::Button { primary: true, submit: true, disabled: busy() || conflict(), "Save rule" }
+                    crate::ui::Button { primary: true, submit: true, disabled: busy() || conflict() || !changed, "Save rule" }
                     if changed {
                         button { r#type: "button", disabled: busy(), onclick: discard, "Discard changes" }
                     } else if !conflict() {
