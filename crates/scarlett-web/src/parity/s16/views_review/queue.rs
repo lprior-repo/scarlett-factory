@@ -132,7 +132,6 @@ fn ReviewQueue(context: ScreenContext) -> Element {
                 select {
                     id: "review-experiment",
                     aria_label: "Experiment",
-                    value: "{experiment_id}",
                     onchange: {
                         let context = context.clone();
                         let navigator = navigator.clone();
@@ -142,9 +141,14 @@ fn ReviewQueue(context: ScreenContext) -> Element {
                             navigator.push(review_path(&context, query));
                         }
                     },
-                    option { value: "", "All experiments" }
+                    option { value: "", selected: experiment_id.is_empty(), "All experiments" }
                     for experiment in data.as_ref().map(|data| data.experiments.as_slice()).unwrap_or(&[]) {
-                        option { key: "{experiment.id}", value: "{experiment.id}", "{experiment.display_name()}" }
+                        option {
+                            key: "{experiment.id}",
+                            value: "{experiment.id}",
+                            selected: experiment.id == experiment_id,
+                            "{experiment.display_name()}"
+                        }
                     }
                 }
                 label { r#for: "review-status", "Status" }
@@ -169,7 +173,6 @@ fn ReviewQueue(context: ScreenContext) -> Element {
                 select {
                     id: "review-tag",
                     aria_label: "Tag",
-                    value: "{tag}",
                     onchange: {
                         let context = context.clone();
                         let navigator = navigator.clone();
@@ -179,12 +182,17 @@ fn ReviewQueue(context: ScreenContext) -> Element {
                             navigator.push(review_path(&context, query));
                         }
                     },
-                    option { value: "", "All tags" }
+                    option { value: "", selected: tag.is_empty(), "All tags" }
                     if untagged_count > 0 {
-                        option { value: UNTAGGED, "Untagged" }
+                        option { value: UNTAGGED, selected: tag == UNTAGGED, "Untagged" }
                     }
                     for option in &options {
-                        option { key: "{option}", value: "{option}", "{option}" }
+                        option {
+                            key: "{option}",
+                            value: "{option}",
+                            selected: option == &tag,
+                            "{option}"
+                        }
                     }
                 }
                 label { r#for: "review-target-type", "Target type" }

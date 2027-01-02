@@ -711,7 +711,7 @@ pub fn dataset_detail(ctx: ScreenContext) -> Element {
                         label { r#for: "dataset-item-search", "Search items" }
                         input { id: "dataset-item-search", placeholder: "Search items", value: "{search}", oninput: move |event| search.set(event.value()) }
                         label { r#for: "dataset-version", "Version" }
-                        select { id: "dataset-version", value: version.map(|value| value.to_string()).unwrap_or_default(), onchange: {
+                        select { id: "dataset-version", onchange: {
                             let detail_path = detail_path.clone();
                             let ctx = ctx.clone();
                             let navigator = navigator.clone();
@@ -719,8 +719,10 @@ pub fn dataset_detail(ctx: ScreenContext) -> Element {
                             let value = event.value();
                             navigator.push(with_query(&detail_path, &ctx, &[("version", Some(&value))]));
                         } },
-                            option { value: "", "Latest" }
-                            if let Some(version) = version { option { value: "{version}", "v{version}" } }
+                            option { value: "", selected: version.is_none(), "Latest" }
+                            if let Some(selected_version) = version {
+                                option { value: "{selected_version}", selected: true, "v{selected_version}" }
+                            }
                         }
                         if let Some(selected) = version.filter(|selected| *selected < dataset.version) {
                             p { role: "status", "You are seeing v{selected}, which is an older version of the dataset" }
