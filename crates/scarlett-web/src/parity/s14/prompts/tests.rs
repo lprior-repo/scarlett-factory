@@ -506,6 +506,18 @@ fn invalid_number_rule_values_block_the_save() {
     let mut draft = Draft::new(&source);
     assert!(draft.errors().rules.is_none());
     assert!(draft.submit().is_none());
+
+    let mut draft = Draft::new(&Source {
+        rules: Some(
+            serde_json::from_value(json!({
+                "operator": "AND",
+                "conditions": [{"field": "count", "operator": "equals", "value": null}]
+            }))
+            .unwrap(),
+        ),
+        ..source
+    });
+    assert!(draft.submit().is_some(), "a stored null stays untouched");
     assert_eq!(
         draft.errors().rules.as_deref(),
         Some("Enter a valid number for count")

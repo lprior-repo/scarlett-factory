@@ -555,6 +555,9 @@ pub(super) fn parse_value(text: &str) -> Value {
 
 pub(super) fn value_problem(kind: &str, value: Option<&Value>) -> Option<&'static str> {
     let value = value?;
+    if value.is_null() {
+        return None;
+    }
     let all = |fits: fn(&Value) -> bool| match value {
         Value::Array(list) => list.iter().all(fits),
         value => fits(value),
