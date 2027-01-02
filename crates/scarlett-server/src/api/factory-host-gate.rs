@@ -16,6 +16,13 @@ const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; \
      img-src 'self' data: blob:; \
      object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
+const INSTALL_CONTENT_SECURITY_POLICY: &str = "default-src 'self'; \
+     script-src 'self' 'wasm-unsafe-eval'; \
+     style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; \
+     font-src 'self' data: https://fonts.gstatic.com; \
+     img-src 'self' data: blob:; \
+     object-src 'none'; base-uri 'self'; form-action 'self' https://github.com; frame-ancestors 'none'";
+
 /// The default policy plus the inline scripts found in `html`, so a rebuilt UI
 /// bundle can never drift from the hashes the browser is told to accept.
 pub(crate) fn page_policy(html: &str) -> Option<HeaderValue> {
@@ -73,7 +80,38 @@ const SECURITY_HEADERS: [(HeaderName, HeaderValue); 4] = [
     ),
 ];
 
+pub(crate) const INSTALL_PAGE_PATHS: &[&str] = &[
+    "/install",
+    "/install/welcome",
+    "/install/server",
+    "/install/object-store",
+    "/install/sandbox",
+    "/install/llm",
+    "/install/github",
+    "/install/github/done",
+    "/install/review",
+    "/install/finishing",
+];
+
+pub(crate) fn is_install_page(path: &str) -> bool {
+    INSTALL_PAGE_PATHS.contains(&path)
+}
+
+pub(crate) fn installer_form_policy(policy: &HeaderValue) -> Option<HeaderValue> {
+    policy
+        .to_str()
+        .ok()
+        .map(|text| {
+            text.replace(
+                "form-action 'self';",
+                "form-action 'self' https://github.com;",
+            )
+        })
+        .and_then(|text| text.parse().ok())
+}
+
 pub(crate) async fn host_gate(request: Request, next: Next) -> Response {
+    let install_page = is_install_page(request.uri().path());
     let version = request.version();
     let mut response = if request_url_accepted(&request) {
         next.run(request).await
@@ -82,6 +120,13 @@ pub(crate) async fn host_gate(request: Request, next: Next) -> Response {
     };
     *response.version_mut() = Version::HTTP_11;
     let headers = response.headers_mut();
+    if install_page {
+        let policy = headers
+            .get(header::CONTENT_SECURITY_POLICY)
+            .and_then(installer_form_policy)
+            .unwrap_or_else(|| HeaderValue::from_static(INSTALL_CONTENT_SECURITY_POLICY));
+        headers.insert(header::CONTENT_SECURITY_POLICY, policy);
+    }
     for (name, value) in &SECURITY_HEADERS {
         headers.entry(name).or_insert_with(|| value.clone());
     }
@@ -209,4 +254,41 @@ fn dot_segment(target: &str) -> bool {
 
 fn is_digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+#[cfg(test)]
+mod install_policy_tests {
+    use super::*;
+
+    #[test]
+    fn only_installer_pages_allow_github_forms() {
+        for path in [
+            "/install",
+            "/install/server",
+            "/install/github/done",
+            "/install/finishing",
+        ] {
+            assert!(is_install_page(path), "{path}");
+        }
+        for path in [
+            "/",
+            "/install/session",
+            "/install/llm/test",
+            "/install/server/extra",
+            "/install%2Fserver",
+            "/dioxus/install",
+        ] {
+            assert!(!is_install_page(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn installer_policy_preserves_inline_script_hashes() {
+        let policy = page_policy("<script>one()</script>").expect("policy");
+        let install = installer_form_policy(&policy).expect("install policy");
+        let text = install.to_str().expect("header text");
+        assert!(text.contains("form-action 'self' https://github.com;"));
+        assert!(text.contains("script-src 'self' 'wasm-unsafe-eval' 'sha256-"));
+        assert!(!text.contains("form-action 'self';"));
+    }
 }

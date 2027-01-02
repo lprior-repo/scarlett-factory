@@ -136,21 +136,60 @@ fn install_gate(request: &Request) -> Option<Response> {
     if !browser_mutation_allowed(request) {
         return Some(bad_request(request.headers()));
     }
-    let foreign_origin = request
-        .headers()
-        .get(header::ORIGIN)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|origin| url::Url::parse(origin).ok())
-        .is_some_and(|origin| {
-            let Some(request_origin) = request_origin(request) else {
-                return true;
-            };
-            origin.scheme() != request_origin.scheme()
-                || origin.host_str() != request_origin.host_str()
-                || origin.port_or_known_default() != request_origin.port_or_known_default()
+    let denied = || Some(unauthorized(RouteAuth::Standard, request.headers()));
+    // A remote client must not be able to rebound the installer onto a loopback
+    // Host header. Reads on a configured public install URL remain allowed; the
+    // handler still requires the install token or an unguessable callback state.
+    if rejects_remote_loopback_impersonation(request) {
+        return denied();
+    }
+    let read = matches!(
+        *request.method(),
+        Method::GET | Method::HEAD | Method::OPTIONS
+    );
+    let origin = request.headers().get(header::ORIGIN);
+    let request_origin = request_origin(request);
+    if let Some(value) = origin {
+        let Some(origin) = value
+            .to_str()
+            .ok()
+            .and_then(|origin| url::Url::parse(origin).ok())
+            .filter(valid_origin)
+        else {
+            // Includes Origin: null, non-http schemes and malformed values.
+            return denied();
+        };
+        let same_origin = request_origin.as_ref().is_some_and(|expected| {
+            origin.scheme() == expected.scheme()
+                && origin.host_str() == expected.host_str()
+                && origin.port_or_known_default() == expected.port_or_known_default()
         });
-    if foreign_origin {
-        return Some(unauthorized(RouteAuth::Standard, request.headers()));
+        if !same_origin {
+            return denied();
+        }
+        if !read
+            && (!crate::connection_metadata::local_operator(request)
+                || !local_host(request)
+                || !loopback(origin.host_str().unwrap_or_default()))
+        {
+            return denied();
+        }
+    } else if !read {
+        // Origin-less writes must come from same-origin fetch metadata or carry an
+        // explicit credential header. The URL query token is deliberately not enough.
+        let same_origin_fetch = request
+            .headers()
+            .get("Sec-Fetch-Site")
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|site| matches!(site, "same-origin" | "none"));
+        let credential = request.headers().contains_key("x-install-token")
+            || request.headers().contains_key(header::AUTHORIZATION);
+        if !same_origin_fetch && !credential {
+            return denied();
+        }
+        if !crate::connection_metadata::local_operator(request) || !local_host(request) {
+            return denied();
+        }
     }
     None
 }
@@ -940,6 +979,90 @@ mod tests {
             "https://install.example.com",
         );
         assert!(response(&public).is_none());
+    }
+
+    #[test]
+    fn install_gate_rejects_null_malformed_and_foreign_origins() {
+        for origin in [
+            "null",
+            "file:///etc/passwd",
+            "https://attacker.example/path",
+            "not a url",
+        ] {
+            for (method, path) in [
+                ("GET", "/install"),
+                ("GET", "/install/session"),
+                ("PUT", "/install/server"),
+                ("POST", "/install/llm/test"),
+                ("GET", "/install/github/app/redirect?state=nonce&code=code"),
+            ] {
+                let request = request(method, path, "127.0.0.1:4111", origin);
+                assert_eq!(
+                    response(&request)
+                        .unwrap_or_else(|| panic!(
+                            "{method} {path} Origin {origin} must be rejected"
+                        ))
+                        .status(),
+                    StatusCode::UNAUTHORIZED,
+                    "{method} {path} Origin {origin}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn install_gate_requires_fetch_metadata_or_credential_for_originless_writes() {
+        let mut write = local("PUT", "/install/server");
+        write.headers_mut().remove("origin");
+        assert_eq!(
+            response(&write)
+                .expect("originless write must be rejected")
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        write.headers_mut().insert(
+            "sec-fetch-site",
+            "same-origin".parse().expect("valid header"),
+        );
+        assert!(response(&write).is_none());
+        let mut write = local("POST", "/install/llm/test");
+        write.headers_mut().remove("origin");
+        write
+            .headers_mut()
+            .insert("x-install-token", "secret".parse().expect("valid header"));
+        assert!(response(&write).is_none());
+        let mut query_only = local("PUT", "/install/server?token=secret");
+        query_only.headers_mut().remove("origin");
+        assert_eq!(
+            response(&query_only)
+                .expect("query token must not authorize an originless write")
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+
+    #[test]
+    fn install_gate_rejects_remote_loopback_host_rebinding() {
+        let mut rebound = Request::builder()
+            .method(Method::PUT)
+            .uri("/install/server")
+            .header("host", "127.0.0.1:4111")
+            .header("origin", "http://127.0.0.1:4111")
+            .body(Body::empty())
+            .expect("valid request");
+        rebound.extensions_mut().insert(ConnectionMetadata::new(
+            SocketAddr::new(IpAddr::from([203, 0, 113, 9]), 12345),
+            SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 4111),
+        ));
+        assert_eq!(
+            response(&rebound)
+                .expect("remote loopback rebound must be rejected")
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let mut read = rebound.clone();
+        *read.method_mut() = Method::GET;
+        assert!(response(&read).is_none());
     }
 
     #[test]

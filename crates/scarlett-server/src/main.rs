@@ -262,8 +262,19 @@ async fn serve_ui(
         )
             .into_response();
     }
+    let install_route = routes.dioxus.is_some()
+        && matches!(*request.method(), Method::GET | Method::HEAD)
+        && local_ui_request(&request)
+        && host_gate::is_install_page(request.uri().path());
     let dioxus_route = match &routes.dioxus {
-        Some(dist) => strip_dioxus_prefix(request.uri()).map(|uri| (dist, uri)),
+        Some(dist) => {
+            let uri = if install_route {
+                Some(request.uri().clone())
+            } else {
+                strip_dioxus_prefix(request.uri())
+            };
+            uri.map(|uri| (dist, uri))
+        }
         None => None,
     };
     let (dist, uri) = match dioxus_route {
@@ -291,7 +302,7 @@ async fn serve_ui(
             request.method(),
             &uri,
             request.headers(),
-            allow_vite_html_fallback,
+            allow_vite_html_fallback || install_route,
             mcp_discovery_mounted,
             mcp_enabled,
         )
@@ -415,6 +426,49 @@ mod ui_entry_tests {
             (app(None), Method::GET, "/", "text/html", "Studio fallback"),
         ] {
             let response = app.oneshot(request(method, path, accept)?).await?;
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            assert_eq!(
+                axum::body::to_bytes(response.into_body(), 128).await?,
+                expected
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn installer_token_url_serves_dioxus_without_intercepting_api() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        std::fs::write(temp.path().join("index.html"), "Dioxus bundle")?;
+        let dioxus = UiDist::open(temp.path()).await?;
+        let app = Router::new()
+            .route("/install/session", get(|| async { "API response" }))
+            .fallback(|| async { "Studio fallback" })
+            .layer(middleware::from_fn_with_state(
+                (
+                    UiRoutes {
+                        studio: None,
+                        dioxus: Some(dioxus),
+                    },
+                    false,
+                    false,
+                ),
+                serve_ui,
+            ));
+        let request = |path| {
+            Request::builder()
+                .method(Method::GET)
+                .uri(path)
+                .header(header::HOST, "localhost")
+                .header(header::ACCEPT, "text/html")
+                .body(Body::empty())
+        };
+        for (path, expected) in [
+            ("/install?token=secret", "Dioxus bundle"),
+            ("/install/server?token=secret", "Dioxus bundle"),
+            ("/install/session", "API response"),
+            ("/install/other", "Studio fallback"),
+        ] {
+            let response = app.clone().oneshot(request(path)?).await?;
             assert_eq!(response.status(), StatusCode::OK, "{path}");
             assert_eq!(
                 axum::body::to_bytes(response.into_body(), 128).await?,
@@ -1097,8 +1151,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     terminal_result?;
     router_result?;
     if install_runtime::restart_is_requested() {
-        installed_environment = install_runtime::load(&pool, &raw).await?;
-        install_runtime::re_exec(&installed_environment)?;
+        let installed_environment = install_runtime::load(&pool, &raw).await?;
+        install_runtime::re_exec(&install_runtime::pending_environment(
+            &installed_environment,
+        ))?;
     }
     Ok(())
 }
