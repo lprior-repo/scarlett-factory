@@ -7,6 +7,7 @@ type TestResult<T> = Result<T, Box<dyn Error>>;
 
 async fn submit(router: &Router, body: &Value, expected: StatusCode) -> TestResult<Value> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri(QUERY)
         .header(header::HOST, "localhost")

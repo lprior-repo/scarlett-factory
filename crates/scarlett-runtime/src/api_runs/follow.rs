@@ -283,7 +283,7 @@ where
         guard,
         head_started: matches!(from, FollowFrom::Head),
     };
-    let handle = tokio::spawn(task.run(cursor));
+    let handle = crate::background::spawn(task.run(cursor));
     Ok(Following {
         receiver,
         end: Some(end),

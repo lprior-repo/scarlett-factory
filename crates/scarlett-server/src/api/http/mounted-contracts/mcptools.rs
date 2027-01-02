@@ -87,6 +87,7 @@ async fn mcp_tool_and_resource_routes_return_typed_missing_server_errors() -> Te
     }
 
     let request = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri("/api/mcp/no-such-server/resources/read")
         .header("origin", "http://localhost")

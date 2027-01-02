@@ -18,6 +18,7 @@ async fn delete_project(
     project: &str,
 ) -> Result<(StatusCode, Value), Box<dyn Error>> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::DELETE)
         .uri(format!("/web/factory/projects/{project}"))
         .header("origin", "http://localhost")

@@ -43,17 +43,12 @@ impl Fixture {
     }
 
     fn router(&self, enable: bool) -> Router {
-        let storage = crate::units::agent_controller::test_support::storage_at(
-            &self.db.url(),
-        );
+        let storage = crate::units::agent_controller::test_support::storage_at(&self.db.url());
         self.router_with_pool(enable, storage.pool)
     }
 
     fn router_with_pool(&self, enable: bool, pool: PgPool) -> Router {
-        let mut storage =
-            crate::units::agent_controller::test_support::storage_at(
-                &self.db.url(),
-            );
+        let mut storage = crate::units::agent_controller::test_support::storage_at(&self.db.url());
         storage.pool = pool;
         let router = crate::units::test_app(storage);
         if enable {
@@ -79,6 +74,7 @@ async fn send_with_retry_after(
     raw: Body,
 ) -> TestResult<(StatusCode, Value, Option<String>)> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri(PATH)
         .header("origin", "http://localhost")
@@ -111,6 +107,7 @@ async fn send_request(
     origin: Option<&str>,
 ) -> TestResult<(StatusCode, Value)> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri(path)
         .header(header::HOST, "localhost")
@@ -680,6 +677,7 @@ async fn percentile_count_cap_is_a_resource_failure_after_valid_schema() -> Test
     // response exceeds the shared 64KB probe cap, so decode with a larger one.
     let body = json!({"scorerId":"judge","percentiles":vec![0.5; 4096],"interval":"1h"});
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri(PATH)
         .header("origin", "http://localhost")

@@ -506,6 +506,14 @@ pub(in crate::units) fn storage_error(error: sqlx::Error, headers: &HeaderMap) -
     )
 }
 
+fn accepted(run_id: &str, input: &Value, headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::OK,
+        json!({"accepted":true,"runId":run_id,"toolCallId":input["toolCallId"]}),
+        headers,
+    )
+}
+
 pub(in crate::units) async fn decide_native(
     Extension(storage): Extension<super::ProjectReads>,
     Path(agent): Path<String>,
@@ -519,12 +527,16 @@ pub(in crate::units) async fn decide_native(
             request.headers(),
         );
     };
-    let action = super::parse_path(request.uri().path()).map(|(_, action)| action);
-    let (approved, stream) = match action {
-        Some("approve-tool-call") => (true, true),
-        Some("decline-tool-call") => (false, true),
-        Some("approve-tool-call-generate") => (true, false),
-        Some("decline-tool-call-generate") => (false, false),
+    let Some((_, action)) = super::parse_path(request.uri().path()) else {
+        return super::plain_not_found(request.headers());
+    };
+    let acknowledge = action == "send-tool-approval";
+    let resume = matches!(action, "resume-stream" | "resume-stream-until-idle");
+    let stream = (!acknowledge).then_some(!action.ends_with("-generate"));
+    let fixed = match action {
+        "approve-tool-call" | "approve-tool-call-generate" => Some(true),
+        "decline-tool-call" | "decline-tool-call-generate" => Some(false),
+        _ if acknowledge || resume => None,
         _ => return super::plain_not_found(request.headers()),
     };
     let (parts, body) = request.into_parts();
@@ -555,7 +567,7 @@ pub(in crate::units) async fn decide_native(
             &parts.headers,
         );
     }
-    let input = match serde_json::from_slice::<Value>(&bytes) {
+    let mut input = match serde_json::from_slice::<Value>(&bytes) {
         Ok(Value::Object(input)) => Value::Object(input),
         Ok(value) => {
             return super::super::agents::root_not_object(
@@ -571,12 +583,30 @@ pub(in crate::units) async fn decide_native(
             );
         }
     };
-    let issues: Vec<Value> = ["runId", "toolCallId"]
+    if resume && !input["resumeData"]["toolCallId"].is_null() && input.get("toolCallId").is_none() {
+        input["toolCallId"] = input["resumeData"]["toolCallId"].take();
+    }
+    let decision = if resume {
+        input.pointer("/resumeData/approved").or_else(|| input.get("approved"))
+    } else {
+        input.get("approved")
+    };
+    let approved = fixed.or_else(|| decision.and_then(Value::as_bool));
+    let required: &[&str] = if acknowledge {
+        &["resourceId", "threadId", "toolCallId"]
+    } else if resume {
+        &["runId"]
+    } else {
+        &["runId", "toolCallId"]
+    };
+    let mut issues: Vec<Value> = ["runId", "toolCallId", "resourceId", "threadId"]
         .into_iter()
-        .filter_map(|field| {
-            super::super::agents::string_schema_issue(field, input.get(field))
-        })
+        .filter(|field| required.contains(field) || input.get(*field).is_some())
+        .filter_map(|field| super::super::agents::string_schema_issue(field, input.get(field)))
         .collect();
+    if (acknowledge || (resume && decision.is_some())) && approved.is_none() {
+        issues.push(json!({"field":"approved","message":"Expected a boolean"}));
+    }
     if !issues.is_empty() {
         return native_json(
             StatusCode::BAD_REQUEST,
@@ -587,8 +617,10 @@ pub(in crate::units) async fn decide_native(
     for (field, message) in [
         ("runId", "Run id is required"),
         ("toolCallId", "Tool call id is required"),
+        ("threadId", "Thread id is required"),
+        ("resourceId", "Resource id is required"),
     ] {
-        if input[field].as_str().is_some_and(str::is_empty) {
+        if input[field].as_str().is_some_and(|id| id.trim().is_empty() || id.contains('\0')) {
             return native_json(
                 StatusCode::BAD_REQUEST,
                 json!({"error":message}),
@@ -599,7 +631,7 @@ pub(in crate::units) async fn decide_native(
     let headers = parts.headers.clone();
     let pending = Arc::new(std::sync::Mutex::new(None));
     let pending_task = Arc::clone(&pending);
-    let execution = tokio::spawn(async move {
+    let execution = scarlett_runtime::background::spawn(async move {
         match claim_for(
             &storage.pool,
             &auth.user_id,
@@ -643,9 +675,13 @@ pub(in crate::units) async fn decide_native(
                 {
                     return storage_error(error, &headers);
                 }
+                if acknowledge && response.status().is_success() && started.load(Ordering::Acquire) {
+                    return accepted(&run_id, &input, &headers);
+                }
                 response
             }
-            Ok((state, None)) if stream => {
+            Ok((state, None)) if acknowledge => accepted(&state.run_id, &input, &parts.headers),
+            Ok((state, None)) if state.stream => {
                 let mut response = super::super::native_raw_json(
                     StatusCode::OK,
                     Body::from(state.stream_output()),

@@ -182,22 +182,17 @@ async fn local_auth_identity_and_channel_provider_gates_are_visible() -> anyhow:
     );
 
     let platforms = stack.get(&local, "/api/channels/platforms").await?;
-    expect(&platforms, 501, "channel platforms without provider registry")?;
-    anyhow::ensure!(
-        platforms.json
-            == json!({
-                "error":"Not implemented",
-                "operation":"LIST_CHANNEL_PLATFORMS_ROUTE",
-                "slice":"MA21",
-                "dependency":"channel provider registry"
-            }),
-        "unexpected channel platform error: {}",
-        platforms.text
-    );
+    expect(&platforms, 200, "channel platforms without adapters")?;
+    anyhow::ensure!(platforms.json == json!([]), "unexpected channel platforms: {}", platforms.text);
 
     let installations = stack
         .get(&local, "/api/channels/slack/installations")
         .await?;
-    expect(&installations, 501, "channel installations without provider registry")?;
+    expect(&installations, 404, "installations for an unregistered channel")?;
+    anyhow::ensure!(
+        installations.json == json!({"error":"Channel \"slack\" is not registered. Available: none"}),
+        "unexpected channel installation error: {}",
+        installations.text
+    );
     Ok(())
 }

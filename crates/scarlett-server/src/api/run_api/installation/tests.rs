@@ -52,6 +52,7 @@ async fn request(
     authorized: bool,
 ) -> TestResult<(StatusCode, HeaderMap, Value)> {
     let mut builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(uri)
         .header(header::HOST, "localhost")
@@ -388,6 +389,7 @@ async fn restart_rotates_token_for_every_route_and_finish() -> TestResult {
         .with_local_root("/install-test/objects"),
     );
     let old = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::GET)
         .uri("/install/session")
         .header(header::HOST, "localhost")
@@ -398,6 +400,7 @@ async fn restart_rotates_token_for_every_route_and_finish() -> TestResult {
         StatusCode::UNAUTHORIZED
     );
     let old_finish = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri("/install/finish")
         .header(header::HOST, "localhost")
@@ -418,6 +421,7 @@ async fn restart_rotates_token_for_every_route_and_finish() -> TestResult {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["completed_steps"].as_array().map(Vec::len), Some(5));
     let finish = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri("/install/finish")
         .header(header::HOST, "localhost")
@@ -656,11 +660,10 @@ async fn finish_reports_daytona_as_not_implemented_without_completing_install() 
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
     assert_eq!(body["code"], "NOT_IMPLEMENTED");
     assert!(!body.to_string().contains(DAYTONA_KEY));
-    let projects: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM projects WHERE org_id = $1")
-            .bind(ORG)
-            .fetch_one(&fixture.pool)
-            .await?;
+    let projects: i64 = sqlx::query_scalar("SELECT count(*) FROM projects WHERE org_id = $1")
+        .bind(ORG)
+        .fetch_one(&fixture.pool)
+        .await?;
     assert_eq!(projects, 0);
     let finished: bool = sqlx::query_scalar("SELECT finished_at IS NOT NULL FROM public.scarlett_install_session WHERE org_id = $1 AND project_id = $2 AND id = 'default'")
         .bind(ORG)
@@ -775,11 +778,10 @@ async fn failed_environment_seed_rolls_back_project_and_install_completion() -> 
     complete_steps(&fixture.app).await?;
     let (status, _, _) = request(&fixture.app, Method::POST, "/install/finish", None, true).await?;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    let projects: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM projects WHERE org_id = $1")
-            .bind(ORG)
-            .fetch_one(&fixture.pool)
-            .await?;
+    let projects: i64 = sqlx::query_scalar("SELECT count(*) FROM projects WHERE org_id = $1")
+        .bind(ORG)
+        .fetch_one(&fixture.pool)
+        .await?;
     assert_eq!(projects, 0);
     let finished: bool = sqlx::query_scalar(
         "SELECT finished_at IS NOT NULL FROM public.scarlett_install_session WHERE org_id = $1 AND project_id = $2 AND id = 'default'",
@@ -789,9 +791,11 @@ async fn failed_environment_seed_rolls_back_project_and_install_completion() -> 
     .fetch_one(&fixture.pool)
     .await?;
     assert!(!finished);
-    sqlx::query("DROP TRIGGER reject_installation_environment_seed ON public.scarlett_api_environments")
-        .execute(&fixture.pool)
-        .await?;
+    sqlx::query(
+        "DROP TRIGGER reject_installation_environment_seed ON public.scarlett_api_environments",
+    )
+    .execute(&fixture.pool)
+    .await?;
     sqlx::query("DROP FUNCTION public.reject_installation_environment_seed()")
         .execute(&fixture.pool)
         .await?;
@@ -957,6 +961,7 @@ async fn empty_database_without_session_row_still_allows_install() -> TestResult
 async fn malformed_json_is_rejected_before_authentication_and_closed_install_wins() -> TestResult {
     let fixture = fixture().await?;
     let malformed = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::PUT)
         .uri("/install/server")
         .header(header::CONTENT_TYPE, "application/json")
@@ -967,6 +972,7 @@ async fn malformed_json_is_rejected_before_authentication_and_closed_install_win
     let (status, _, _) = request(&fixture.app, Method::POST, "/install/finish", None, true).await?;
     assert_eq!(status, StatusCode::ACCEPTED);
     let closed = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::PUT)
         .uri("/install/server")
         .header(header::CONTENT_TYPE, "application/json")

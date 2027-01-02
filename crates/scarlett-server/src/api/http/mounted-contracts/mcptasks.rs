@@ -205,6 +205,7 @@ async fn mounted_mcp_task_find_input_and_cancel_validate_before_missing_server_l
         json!({"error":"MCP server with ID 'no-such-server' not found"})
     );
     let request = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri(cancel_path)
         .header("origin", "http://localhost")

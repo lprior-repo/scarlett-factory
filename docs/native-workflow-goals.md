@@ -2,7 +2,7 @@
 
 ## Contract and evidence boundary
 
-The target is near RunApi and AgentApi **workflow capability parity**, expressed in
+The target is near **workflow capability parity** with both reference implementations, expressed in
 Scarlett YAML and executed by Scarlett's existing checked DAG and durable owner.
 It is not source-language compatibility, a second scheduler, or a claim of parity
 with either project's entire product. All new implementation, adapters, test
@@ -16,8 +16,8 @@ Only explicitly reported results count as execution evidence; other test names
 identify coverage intent. Proposed acceptance names are marked **new**. Changes
 in concurrent work must be checked again before reusing the evidence.
 
-The historical design's [§22.1–22.2](superpowers/specs/2026-12-24-scarlett-factory-design.md#221-port-run-api-workflows-through-petri)
-proposed embedded Petri, RunApi manifests and DOT. For this native-YAML target,
+The historical design's [§22.1–22.2](superpowers/specs/2026-12-24-scarlett-factory-design.md#221-port-reference-workflows-through-petri)
+proposed embedded Petri, run API manifests and DOT. For this native-YAML target,
 retain its behavioral requirements (checked admission, pinned artifacts, one
 transition authority, committed effects, recovery, independent verification and
 rollback), not its old implementation prescription. This document does not
@@ -33,13 +33,13 @@ Local reference evidence:
   into Scarlett's runtime. Pin graph, prompts and manifest contents together in
   any future comparison corpus; a checkout HEAD alone does not establish clean
   reference content.
-- No RunApi or AgentApi source checkout was found in the inspected local source
-  directories. No network fetch was performed. AgentApi-related Scarlett APIs and
-  replay fixtures establish Scarlett compatibility work, not upstream AgentApi
+- Neither reference implementation’s source checkout was found in the inspected local source
+  directories. No network fetch was performed. Scarlett’s agent APIs and
+  replay fixtures establish Scarlett compatibility work, not the agent API reference implementation’s
   coverage. A revision-pinned upstream capability corpus remains required before
   any quantitative near-parity claim.
 - [workflow-yaml.md](workflow-yaml.md) inventories the adjacent Velvet
-  YAML reference. That is a separate comparison, not evidence of RunApi/AgentApi
+  YAML reference. That is a separate comparison, not evidence of reference implementation
   parity. Its bounded structured-branching and pure-calculation admission
   contracts describe the implementation now present in this working tree.
 
@@ -132,7 +132,7 @@ separate suites, not additional browser cases or evidence of formal proofs.
 This earlier browser evidence covers the restricted calculation journey and
 inspected UI. Separate real CLI process evidence is recorded in P0.2 below.
 These checks do not establish automatic deployment, arbitrary effects, provider
-billing, crash recovery of the full UI journey or RunApi/AgentApi parity.
+billing, crash recovery of the full UI journey or parity with either reference implementation.
 The exact node/edge, request-body and action restrictions above still apply.
 
 **Remaining:** retain pinned-definition/no-effect rejection assertions and improve

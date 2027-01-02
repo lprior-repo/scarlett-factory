@@ -46,8 +46,7 @@ async fn in_project_as(
     with_mcp_credential(router, identity)
 }
 pub(super) async fn base_with_pool(fx: &Fixture) -> TestResult<(Router, sqlx::PgPool)> {
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&fx.url);
+    let storage = crate::units::agent_controller::test_support::storage_at(&fx.url);
     let pool = storage.pool.clone();
     let router = crate::units::test_app(storage).layer(axum::Extension(
         crate::units::observability_store::LocalObservabilityForTest,
@@ -74,6 +73,7 @@ fn modern_request(
         "io.modelcontextprotocol/clientCapabilities":capabilities
     });
     let mut request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri(path)
         .header(header::HOST, "localhost")
@@ -146,6 +146,7 @@ async fn project_scoped_rest_requires_a_known_project_owned_by_the_caller() -> T
             ),
         ] {
             let mut request = Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .method(method.clone())
                 .uri(path)
                 .header(header::HOST, "localhost")
@@ -224,6 +225,7 @@ async fn discovery_challenges_only_when_protected_and_never_accepts_another_orig
         (Some(TOKEN), ORIGIN, 200),
     ] {
         let mut request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(Method::POST)
             .uri("/api/mcp")
             .header(header::HOST, "localhost:4111")
@@ -277,6 +279,7 @@ async fn unconfigured_mcp_unauthorized_responses_still_carry_a_challenge() -> Te
         (Method::GET, "/api/mcp/tasks"),
     ] {
         let request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(method)
             .uri(path)
             .header(header::HOST, "localhost")

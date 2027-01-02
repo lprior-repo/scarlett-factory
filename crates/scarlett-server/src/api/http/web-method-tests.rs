@@ -21,6 +21,7 @@ fn router() -> Router {
 
 async fn send(app: &Router, method: Method, path: &str) -> Result<Response, Box<dyn Error>> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header("origin", "http://localhost")

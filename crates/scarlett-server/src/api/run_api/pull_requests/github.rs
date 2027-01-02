@@ -15,6 +15,17 @@ pub(super) fn valid_slug(owner: &str, name: &str) -> bool {
 enum Failure { Missing, Disabled, Upstream, Storage }
 
 async fn fetch(projects: &ProjectReads, scope: &ProjectScope, owner: &str, name: &str, number: Option<u64>) -> Result<Value, Failure> {
+    let installation = installation(projects, scope, owner, name).await?;
+    let slug = format!("{owner}/{name}");
+    let path = match number {
+        Some(number) => format!("/repos/{slug}/pulls/{number}"),
+        None => format!("/repos/{slug}"),
+    };
+    let response = projects.github_get(installation as f64, &path).await.ok_or(Failure::Upstream)?;
+    decode(response).await
+}
+
+async fn installation(projects: &ProjectReads, scope: &ProjectScope, owner: &str, name: &str) -> Result<u64, Failure> {
     if !valid_slug(owner, name) { return Err(Failure::Missing); }
     if projects.github_token.is_none() && projects.github_app.is_none() { return Err(Failure::Disabled); }
     let slug = format!("{owner}/{name}");
@@ -29,11 +40,23 @@ async fn fetch(projects: &ProjectReads, scope: &ProjectScope, owner: &str, name:
     ).bind(scope.org_id()).bind(scope.project_id()).bind(&slug)
         .fetch_optional(&projects.pool).await.map_err(|_| Failure::Storage)?.ok_or(Failure::Missing)?;
     let installation = external.parse::<u64>().ok().filter(|n| (1..=9_007_199_254_740_991).contains(n)).ok_or(Failure::Storage)?;
-    let path = match number {
-        Some(number) => format!("/repos/{slug}/pulls/{number}"),
-        None => format!("/repos/{slug}"),
-    };
-    let mut response = projects.github_get(installation as f64, &path).await.ok_or(Failure::Upstream)?;
+    Ok(installation)
+}
+
+pub(super) async fn access(projects: &ProjectReads, scope: &ProjectScope, slug: &str) -> Result<u64, ApiError> {
+    let (owner, repo) = slug.split_once('/').ok_or_else(ApiError::forbidden)?;
+    installation(projects, scope, owner, repo).await.map_err(|error| match error {
+        Failure::Missing => ApiError::forbidden(),
+        Failure::Storage => internal("installation"),
+        _ => unavailable(),
+    })
+}
+
+pub(super) fn unavailable() -> ApiError {
+    ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "GitHub integration unavailable.")
+}
+
+async fn decode(mut response: rig_reqwest::reqwest::Response) -> Result<Value, Failure> {
     match response.status() {
         StatusCode::NOT_FOUND | StatusCode::FORBIDDEN => return Err(Failure::Missing),
         StatusCode::UNAUTHORIZED => return Err(Failure::Disabled),
@@ -49,11 +72,40 @@ async fn fetch(projects: &ProjectReads, scope: &ProjectScope, owner: &str, name:
 }
 
 pub(super) async fn details(projects: &ProjectReads, scope: &ProjectScope, link: &PullRequestLink) -> Result<PullRequestDetails, &'static str> {
-    let mut wire = fetch(projects, scope, &link.owner, &link.repo, Some(link.number)).await.map_err(|failure| match failure {
+    let slug = format!("{}/{}", link.owner, link.repo);
+    let installation = installation(projects, scope, &link.owner, &link.repo).await.map_err(|failure| match failure {
         Failure::Disabled => "integration_unavailable",
         Failure::Missing => "not_found",
         _ => "fetch_failed",
     })?;
+    let path = format!("/repos/{slug}/pulls/{}", link.number);
+    let live = match projects.github_get(installation as f64, &path).await {
+        Some(response) => decode(response).await,
+        None => Err(Failure::Upstream),
+    };
+    let cached = sqlx::query_scalar::<_, Value>(
+        "SELECT pull_payload FROM public.scarlett_api_github_webhook_deliveries
+         WHERE org_id=$1 AND project_id=$2 AND repository_slug=lower($3) AND pull_number=$4
+         ORDER BY pull_updated_at DESC,received_at DESC LIMIT 1",
+    ).bind(scope.org_id()).bind(scope.project_id().to_string()).bind(slug)
+        .bind(i64::try_from(link.number).map_err(|_| "fetch_failed")?)
+        .fetch_optional(&projects.pool).await.map_err(|_| "fetch_failed")?;
+    match live {
+        Ok(mut wire) => {
+            if let Some(event) = cached.filter(|event| event["updated_at"].as_str() >= wire["updated_at"].as_str()) {
+                for key in ["state", "merged", "merged_at", "draft", "updated_at", "title", "body"] {
+                    if let Some(value) = event.get(key) { wire[key] = value.clone(); }
+                }
+            }
+            parse_details(wire)
+        }
+        Err(Failure::Missing) => Err("not_found"),
+        Err(Failure::Disabled) => Err("integration_unavailable"),
+        Err(_) => parse_details(cached.ok_or("fetch_failed")?),
+    }
+}
+
+pub(super) fn parse_details(mut wire: Value) -> Result<PullRequestDetails, &'static str> {
     let object = wire.as_object_mut().ok_or("fetch_failed")?;
     let user = object.remove("user").ok_or("fetch_failed")?;
     object.insert("author".into(), user);

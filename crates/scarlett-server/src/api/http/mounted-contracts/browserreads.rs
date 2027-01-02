@@ -61,6 +61,7 @@ impl BrowserRequest {
 
     async fn send(self, router: &Router) -> TestResult<(StatusCode, Bytes)> {
         let mut builder = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(self.method)
             .uri(self.path.as_str())
             .header(header::HOST, &self.host);
@@ -92,8 +93,7 @@ impl BrowserRequest {
 }
 
 fn browser_router(fx: &Fixture) -> Router {
-    let mut storage =
-        crate::units::agent_controller::test_support::storage_at(&fx.url);
+    let mut storage = crate::units::agent_controller::test_support::storage_at(&fx.url);
     storage.pool = fx.pool.clone();
     crate::units::test_app(storage)
 }

@@ -63,6 +63,15 @@ async fn run(
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    let result = execute().await;
+    if let Err(error) = scarlett_runtime::background::drain(std::time::Duration::from_secs(10)).await {
+        eprintln!("Workflow shutdown: {error}");
+        return ExitCode::FAILURE;
+    }
+    result
+}
+
+async fn execute() -> ExitCode {
     let (org, project, hours, json, database_url) = match Cli::parse().command {
         Cmd::Report {
             org,

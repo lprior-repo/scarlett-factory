@@ -18,9 +18,9 @@ use uuid::Uuid;
 use super::vault::{DaytonaCheck, DaytonaProbe, DaytonaProbeError, VaultState, router};
 use crate::connection_metadata::ConnectionMetadata;
 use crate::fresh_schema::tests::Lab;
-use crate::units::gate;
 use crate::units::contract::principal::{CredentialKind, CredentialStore, NewCredential};
 use crate::units::contract::request_id;
+use crate::units::gate;
 use scarlett_runtime::api_vault::{VaultScope, VaultStore};
 
 const BODY_LIMIT: usize = 4_718_592;
@@ -136,7 +136,10 @@ async fn request(
     project: Option<Uuid>,
     body: Option<Value>,
 ) -> Result<(StatusCode, Option<String>, Value), Box<dyn Error>> {
-    let mut builder = Request::builder().method(method).uri(uri);
+    let mut builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
+        .method(method)
+        .uri(uri);
     if let Some(token) = token {
         builder = builder.header("authorization", format!("Bearer {token}"));
     }
@@ -206,8 +209,8 @@ impl DaytonaProbe for RejectDaytona {
 
 #[tokio::test]
 #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes"]
-async fn all_eight_operations_use_real_store_and_literal_run_api_shapes() -> Result<(), Box<dyn Error>>
-{
+async fn all_eight_operations_use_real_store_and_literal_run_api_shapes()
+-> Result<(), Box<dyn Error>> {
     let Some(fixture) = Fixture::open("fb13all").await? else {
         return Ok(());
     };
@@ -671,6 +674,7 @@ async fn malformed_and_oversized_bodies_are_visible_errors() -> Result<(), Box<d
         ),
     ] {
         let mut request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(method)
             .uri(uri)
             .header("authorization", format!("Bearer {}", fixture.token))
@@ -756,10 +760,8 @@ async fn concurrent_and_repeated_schema_setup_is_idempotent() -> Result<(), Box<
         .max_connections(8)
         .connect_with(lab.pool.connect_options().as_ref().clone())
         .await?;
-    let results = futures_util::future::join_all(
-        (0..4).map(|_| ensure_schema_twice(pool.clone())),
-    )
-    .await;
+    let results =
+        futures_util::future::join_all((0..4).map(|_| ensure_schema_twice(pool.clone()))).await;
     for result in results {
         result?;
     }

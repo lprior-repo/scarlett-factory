@@ -1678,6 +1678,7 @@ mod tests {
 
     fn request(method: Method, uri: &str, org: &str, body: Option<Value>) -> Request<Body> {
         let mut builder = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(method)
             .uri(uri)
             .header(header::HOST, "localhost");
@@ -2128,6 +2129,7 @@ mod tests {
         .await;
         assert!(body.contains("\"total\":0"));
         let anonymous = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(Method::POST)
             .uri("/api/v1/providers/test")
             .body(Body::empty())
@@ -2377,6 +2379,7 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         let malformed = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(Method::POST)
             .uri("/api/v1/completions")
             .header(header::CONTENT_TYPE, "application/json")
@@ -2387,6 +2390,7 @@ mod tests {
         let (status, _, _) = send(&app, malformed).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         let missing_type = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(Method::POST)
             .uri("/api/v1/completions")
             .body(Body::from(completion_body().to_string()))

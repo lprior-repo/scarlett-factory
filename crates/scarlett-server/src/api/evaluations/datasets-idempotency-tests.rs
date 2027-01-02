@@ -54,6 +54,7 @@ async fn send_request(
     raw: &str,
 ) -> Result<(StatusCode, Value), Box<dyn Error>> {
     let request = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(uri)
         .header("origin", "http://localhost")
@@ -82,8 +83,7 @@ async fn counts(pool: &PgPool) -> Result<(i32, i64, i64), Box<dyn Error>> {
 }
 
 async fn idempotency_fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn Error>> {
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     let router = crate::units::test_app(storage);
     crate::units::datasets::ensure_schema(&pool)

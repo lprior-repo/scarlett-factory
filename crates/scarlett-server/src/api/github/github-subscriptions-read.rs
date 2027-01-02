@@ -202,10 +202,7 @@ mod tests {
                 ('github','foreign','session','resource','thread','26'), \
                 ('gitlab','local','session','resource','thread','27')) v(integration,org,sess,resource,thread,number)")
             .execute(&pool).await?;
-        let mut storage =
-            crate::units::agent_controller::test_support::storage_at(
-                &db.url(),
-            );
+        let mut storage = crate::units::agent_controller::test_support::storage_at(&db.url());
         storage.integrations = &["github"];
         let (_stop, stopped) = tokio::sync::watch::channel(false);
         let router = super::super::router(
@@ -221,6 +218,7 @@ mod tests {
             ("sessionId=session", StatusCode::BAD_REQUEST),
         ] {
             let request = Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .uri(format!("/web/github/subscriptions?{query}"))
                 .header("origin", "http://localhost")
                 .header("host", "localhost")

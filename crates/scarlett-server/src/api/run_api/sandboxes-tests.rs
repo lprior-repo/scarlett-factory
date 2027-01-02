@@ -332,6 +332,7 @@ async fn inventory_worker_requires_agent_run_tools() {
 
     let request = |has_agent_run_tools: bool| {
         let request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method("GET")
             .uri("/sandboxes")
             .body(Body::empty())
@@ -532,6 +533,7 @@ async fn put_file_sandbox_not_created_returns_404() {
     });
     let app = routes(state);
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("PUT")
         .uri(format!(
             "/runs/{}/sandbox/file?path=notes.txt",
@@ -876,6 +878,7 @@ async fn put_file_archived_run_returns_409() {
     let app = routes(state);
 
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("PUT")
         .uri(format!(
             "/runs/{}/sandbox/file?path=notes.txt",
@@ -908,6 +911,7 @@ async fn project_isolation_foreign_run_returns_404() {
     let app = routes(state);
 
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("GET")
         .uri(format!("/runs/{}/sandbox", test_run_id()))
         .header("x-scarlett-principal", "user")

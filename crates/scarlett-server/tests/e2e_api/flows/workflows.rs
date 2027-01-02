@@ -374,21 +374,21 @@ pub fn steps() -> Vec<Step> {
         post(
             "POST /api/channels/:platform/connect",
             "/api/channels/slack/connect",
-            json!({}),
+            json!({"agentId":"flow-agent"}),
         )
-        .status(&[501]).has("/error", json!("Not implemented")).has("/operation", json!("CONNECT_CHANNEL_ROUTE")),
+        .status(&[404]).has("/error", json!("Channel \"slack\" is not registered. Available: none")),
         post(
             "POST /api/channels/:platform/:agentId/reconcile",
             "/api/channels/slack/flow-agent/reconcile",
             json!({}),
         )
-        .status(&[501]).has("/error", json!("Not implemented")).has("/operation", json!("RECONCILE_CHANNEL_ROUTE")),
+        .status(&[404]).has("/error", json!("Channel \"slack\" is not registered. Available: none")),
         post(
             "POST /api/channels/:platform/:agentId/disconnect",
             "/api/channels/slack/flow-agent/disconnect",
             json!({}),
         )
-        .status(&[501]).has("/error", json!("Not implemented")).has("/operation", json!("DISCONNECT_CHANNEL_ROUTE")),
+        .status(&[404]).has("/error", json!("Channel \"slack\" is not registered. Available: none")),
         post(
             "POST /api/vault/requests/submit",
             "/api/vault/requests/submit",

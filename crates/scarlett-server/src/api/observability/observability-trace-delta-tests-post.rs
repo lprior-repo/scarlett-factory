@@ -287,6 +287,7 @@ async fn post_trace_delta_checks_readiness_and_rejects_body_scope() -> TestResul
     let router = router_for(&fx).await?;
     let mut body = delta_selection();
     let foreign = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri(QUERY)
         .header(header::HOST, "localhost")

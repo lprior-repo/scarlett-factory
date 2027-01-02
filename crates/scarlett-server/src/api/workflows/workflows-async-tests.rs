@@ -34,8 +34,7 @@ const STEP_IDS: [&str; 9] = [
 
 async fn mounted() -> TestResult<(ReplayDb, PgPool, Router)> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     for project in [PROJECT, OTHER_PROJECT] {
@@ -57,6 +56,7 @@ async fn send(
     body: Option<Value>,
 ) -> TestResult<(StatusCode, Value)> {
     let request = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header("host", "localhost")
@@ -222,6 +222,47 @@ async fn completed_run(router: &Router, run_id: &str) -> TestResult<Value> {
     let detail = detail(router, run_id).await?;
     assert_eq!(detail["status"], "success");
     Ok(detail)
+}
+
+#[tokio::test]
+async fn legacy_stream_reconnect_returns_only_committed_suffix() -> TestResult {
+    let (db, _pool, router) = mounted().await?;
+    let read = |router: Router, route: &'static str| async move {
+        let request = axum::http::Request::builder()
+            .extension(crate::connection_metadata::loopback())
+            .method(Method::POST)
+            .uri(format!("{WORKFLOW_PATH}/{route}"))
+            .header("host", "localhost")
+            .header("origin", "http://localhost")
+            .header("x-scarlett-project", PROJECT)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"inputData":{
+                    "phase":"input", "messages":[], "systemMessages":[]
+                }})
+                .to_string(),
+            ))?;
+        let response = router.oneshot(request).await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), 1_048_576).await?;
+        Ok::<_, Box<dyn Error>>(
+            std::str::from_utf8(&bytes)?
+                .split_terminator('\u{1e}')
+                .map(serde_json::from_str::<Value>)
+                .collect::<Result<Vec<_>, _>>()?,
+        )
+    };
+    let events = read(router, "stream-legacy?runId=older-run").await?;
+    assert_eq!(
+        events[0],
+        json!({"type":"start","payload":{"runId":"older-run"}})
+    );
+    assert_eq!(events.last().ok_or("missing finish")?["type"], "finish");
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
+    let fresh = crate::units::test_app(storage);
+    let suffix = read(fresh, "observe-stream-legacy?runId=older-run&offset=2").await?;
+    assert_eq!(suffix, events[2..]);
+    Ok(())
 }
 
 #[tokio::test]

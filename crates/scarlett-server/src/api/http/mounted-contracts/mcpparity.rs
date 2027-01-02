@@ -10,6 +10,7 @@ async fn card(
     etag: Option<&str>,
 ) -> TestResult<(StatusCode, HeaderMap, Bytes)> {
     let mut request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(CARD)
         .header(header::HOST, "mcp.example.com")

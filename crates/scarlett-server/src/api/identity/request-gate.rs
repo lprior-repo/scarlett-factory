@@ -439,29 +439,18 @@ pub(super) fn browser_api_read_view(
     direct_loopback_read_view(view)
 }
 
-fn direct_loopback_read_view(
-    view: crate::request_view::RequestView<'_>,
-) -> bool {
+fn direct_loopback_read_view(view: crate::request_view::RequestView<'_>) -> bool {
     let mut hosts = view.headers.get_all(header::HOST).iter();
     let Some(host) = hosts.next().and_then(|host| host.to_str().ok()) else {
         return false;
     };
-    if hosts.next().is_some()
-        || view
-            .uri
-            .scheme_str()
-            .is_some_and(|scheme| scheme != "http")
-    {
+    if hosts.next().is_some() || view.uri.scheme_str().is_some_and(|scheme| scheme != "http") {
         return false;
     }
     let Some(authority) = http_authority(host) else {
         return false;
     };
-    if view
-        .uri
-        .authority()
-        .is_some_and(|uri| uri != &authority)
-    {
+    if view.uri.authority().is_some_and(|uri| uri != &authority) {
         return false;
     }
     loopback(authority.host())
@@ -639,9 +628,9 @@ fn ipv4_loopback(host: &str) -> bool {
 
 fn route_matches(pattern: &str, path: &str) -> bool {
     let mut patterns = pattern.split('/');
-    let mut paths = path.split('/').map(|segment| {
-        crate::spa::percent_decode(segment).unwrap_or(Cow::Borrowed(segment))
-    });
+    let mut paths = path
+        .split('/')
+        .map(|segment| crate::spa::percent_decode(segment).unwrap_or(Cow::Borrowed(segment)));
     loop {
         match (patterns.next(), paths.next()) {
             (None, None) => return true,
@@ -739,6 +728,7 @@ mod tests {
 
     fn request(method: &str, path: &str, host: &str, origin: &str) -> Request {
         let mut request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(method)
             .uri(path)
             .header("host", host)
@@ -924,6 +914,7 @@ mod tests {
         );
 
         let forwarded_https = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method("POST")
             .uri(path)
             .header("host", "127.0.0.1:4111")
@@ -1138,6 +1129,7 @@ mod tests {
     fn install_gate_rejects_remote_loopback_host_rebinding() {
         let rebound = |method: Method| {
             let mut request = Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .method(method)
                 .uri("/install/server")
                 .header("host", "127.0.0.1:4111")

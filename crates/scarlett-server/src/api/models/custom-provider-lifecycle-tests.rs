@@ -21,6 +21,7 @@ async fn request(
     expected: StatusCode,
 ) -> Result<Value, Box<dyn Error>> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header(header::HOST, "localhost")

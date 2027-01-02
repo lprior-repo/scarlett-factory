@@ -233,7 +233,7 @@ impl TrustedWorkerLauncher {
         let (mut sender, conn) = handshake(hyper_util::rt::TokioIo::new(stream))
             .await
             .map_err(|_| RemoteFailure::Retry)?;
-        tokio::spawn(async move { let _ = conn.await; });
+        scarlett_runtime::background::spawn(async move { if conn.await.is_err() { tracing::warn!("Worker connection failed"); } });
         let path = format!("{}/v1/exec", self.endpoint.base_path);
         let req = Request::builder()
             .method("POST")

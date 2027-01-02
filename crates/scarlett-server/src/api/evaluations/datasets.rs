@@ -488,6 +488,9 @@ pub(super) async fn handle(
         (Method::POST, [dataset_id, "experiments", experiment_id, "results"]) => {
             submit_result(&storage.pool, &scope, request, dataset_id, experiment_id).await
         }
+        (Method::POST, [dataset_id, "experiments", experiment_id, "cancel"]) => {
+            managed::cancel(&storage.pool, &scope, request.headers(), dataset_id, experiment_id).await
+        }
         (Method::POST, [dataset_id, "experiments", experiment_id, "finalize"]) => {
             finalize_experiment(
                 &storage.pool,

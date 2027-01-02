@@ -227,6 +227,7 @@ fn app() -> Router {
 
 fn request(method: Method, uri: &str) -> axum::http::request::Builder {
     Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(uri)
         .header(header::HOST, "127.0.0.1:4111")
@@ -484,6 +485,7 @@ async fn dev_login_rejects_remote_origins() {
     let (status, _, body) = send(
         app(),
         Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(Method::POST)
             .uri("/auth/login/dev-token")
             .header(header::HOST, "example.com")

@@ -9,7 +9,7 @@ use super::api::{BuilderClient, ClientError, RequestSpec, StreamEvent, encode};
 use super::common::{sleep_ms, visible_error};
 use super::model::{
     SelectedModel, SelectedModelContext, StreamInstallInput, Template, TemplateInstallInput,
-    TemplateInstallState, install_branch, install_url, is_network_error, matches_search,
+    TemplateInstallState, TemplateSource, install_branch, install_url, is_network_error, matches_search,
     missing_variables, network_install_error,
 };
 
@@ -132,11 +132,7 @@ fn install_input(
 ) -> StreamInstallInput {
     StreamInstallInput {
         input_data: TemplateInstallInput {
-            repo: if template.github_url.is_empty() {
-                format!("https://github.com/example-org/template-{}", template.slug)
-            } else {
-                template.github_url.clone()
-            },
+            repo: template.github_url.clone(),
             ref_: "main".into(),
             slug: template.slug.clone(),
             variables,
@@ -273,12 +269,12 @@ fn repository_slug(slug: &str) -> &str {
     slug.strip_prefix("template-").unwrap_or(slug)
 }
 
-async fn load_template(client: &BuilderClient, slug: &str) -> Result<Template, ClientError> {
-    if let Some(template) = catalogue_match(&client.templates().await?, slug) {
+async fn load_template(client: &BuilderClient, source: &TemplateSource, slug: &str) -> Result<Template, ClientError> {
+    if let Some(template) = catalogue_match(&client.templates(source).await?, slug) {
         return Ok(template);
     }
     client
-        .repository_template("example-org", repository_slug(slug))
+        .repository_template(&source.owner, repository_slug(slug))
         .await
 }
 
@@ -377,18 +373,43 @@ fn Loading() -> Element {
 }
 
 pub fn templates_list(client: BuilderClient, context: ScreenContext) -> Element {
-    rsx! { TemplatesList { client, context } }
+    rsx! { TemplatePage { client, context, detail: false } }
 }
 
 #[component]
-fn TemplatesList(client: BuilderClient, context: ScreenContext) -> Element {
-    let _ = context;
+fn TemplatePage(client: BuilderClient, context: ScreenContext, detail: bool) -> Element {
+    let settings_client = client.clone();
+    let mut settings = use_resource(move || {
+        let client = settings_client.clone();
+        async move { client.builder_settings().await }
+    });
+    match &*settings.read() {
+        None => rsx! { Loading {} },
+        Some(Err(error)) => rsx! {
+            ErrorRetry { message: visible_error(error), on_retry: move |_| settings.restart() }
+        },
+        Some(Ok(settings)) => match &settings.template_source {
+            None => rsx! {
+                main { class: "templates-page",
+                    h1 { "Templates" }
+                    p { role: "status", "Templates are not configured. Set SCARLETT_TEMPLATE_OWNER and SCARLETT_TEMPLATE_CATALOGUE_URL on the server and restart it." }
+                }
+            },
+            Some(source) if detail => rsx! { TemplateDetail { client, context, source: source.clone() } },
+            Some(source) => rsx! { TemplatesList { client, source: source.clone() } },
+        },
+    }
+}
+
+#[component]
+fn TemplatesList(client: BuilderClient, source: TemplateSource) -> Element {
     let mut search = use_signal(String::new);
     let mut tag = use_signal(String::new);
     let mut provider = use_signal(String::new);
     let mut templates = use_resource(move || {
         let client = client.clone();
-        async move { client.templates().await }
+        let source = source.clone();
+        async move { client.templates(&source).await }
     });
     let loaded = templates.read();
     let body = match &*loaded {
@@ -513,13 +534,13 @@ pub fn template_detail(client: BuilderClient, context: ScreenContext) -> Element
     let key = format!("{slug}/{run_id}");
     rsx! {
         for key in [key] {
-            TemplateDetail { key: "{key}", client: client.clone(), context: context.clone() }
+            TemplatePage { key: "{key}", client: client.clone(), context: context.clone(), detail: true }
         }
     }
 }
 
 #[component]
-fn TemplateDetail(client: BuilderClient, context: ScreenContext) -> Element {
+fn TemplateDetail(client: BuilderClient, context: ScreenContext, source: TemplateSource) -> Element {
     let slug = context
         .template_slug
         .clone()
@@ -540,17 +561,20 @@ fn TemplateDetail(client: BuilderClient, context: ScreenContext) -> Element {
     let mut local_run = use_signal(|| None::<String>);
     let mut retry = use_signal(|| 0_u64);
 
+    let owner = source.owner.clone();
     let template_client = client.clone();
     let template_slug = slug.clone();
     let mut template = use_resource(move || {
         let client = template_client.clone();
         let slug = template_slug.clone();
-        async move { load_template(&client, &slug).await }
+        let source = source.clone();
+        async move { load_template(&client, &source, &slug).await }
     });
 
     let env_client = client.clone();
     let environment = use_resource(move || {
         let client = env_client.clone();
+        let owner = owner.clone();
         let template = template
             .read()
             .as_ref()
@@ -560,7 +584,7 @@ fn TemplateDetail(client: BuilderClient, context: ScreenContext) -> Element {
             let template =
                 template.ok_or_else(|| ClientError::new(None, "Template is not loaded."))?;
             client
-                .template_environment("example-org", &template_repo(&template), "main")
+                .template_environment(&owner, &template_repo(&template), "main")
                 .await
         }
     });
@@ -1018,8 +1042,10 @@ mod tests {
 
     #[test]
     fn install_context_uses_selected_model_without_wrapper() {
+        let mut item = template("one", "One", &[], &[]);
+        item.github_url = "https://github.com/team-42/template-one".into();
         let input = install_input(
-            &template("one", "One", &[], &[]),
+            &item,
             BTreeMap::from([("KEY".into(), "value".into())]),
             "openai",
             "gpt-test",
@@ -1030,6 +1056,7 @@ mod tests {
             json!({ "selectedModel": { "provider": "openai", "modelId": "gpt-test" } })
         );
         assert_eq!(value["inputData"]["ref"], "main");
+        assert_eq!(value["inputData"]["repo"], "https://github.com/team-42/template-one");
         assert_eq!(value["inputData"]["variables"], json!({ "KEY": "value" }));
     }
 

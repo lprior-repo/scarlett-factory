@@ -511,7 +511,8 @@ pub(in crate::units::workflows) async fn handle(
     headers: &HeaderMap,
 ) -> Response {
     let existing = route == "start";
-    let streaming = route == "stream";
+    let older_data = route == "stream-legacy";
+    let streaming = route == "stream" || older_data;
     let async_reply = route == "start-async";
     let generated;
     let run_id = match requested.filter(|id| !id.is_empty()) {
@@ -559,7 +560,7 @@ pub(in crate::units::workflows) async fn handle(
                 &workflow_id,
                 &run_id,
                 &result,
-                false,
+                older_data,
                 &headers,
             ),
             Ok(result) if async_reply => native_json(StatusCode::OK, result, &headers),

@@ -2,9 +2,8 @@ use axum::{Router, extract::Request, http::StatusCode, response::Response, routi
 use serde_json::{Value, json};
 
 use super::super::{
-    ProjectReads,
+    ProjectReads, local_mutation_request, native_json, native_raw_json,
     observability::{capabilities_snapshot, local_enabled},
-    local_mutation_request, native_json, native_raw_json,
 };
 use crate::original::Original;
 
@@ -110,8 +109,8 @@ pub(in crate::units) fn router() -> Router<Original> {
 mod tests {
     use super::*;
     use crate::units::{
-        agent_controller::test_support::storage_at,
-        observability_store::LocalObservabilityForTest, test_app,
+        agent_controller::test_support::storage_at, observability_store::LocalObservabilityForTest,
+        test_app,
     };
     use axum::{
         Extension,
@@ -131,6 +130,7 @@ mod tests {
         origin: Option<&str>,
     ) -> TestResult<Request> {
         let mut builder = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(method)
             .uri(path)
             .header(header::HOST, host);

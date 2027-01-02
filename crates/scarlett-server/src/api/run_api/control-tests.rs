@@ -177,6 +177,7 @@ async fn send(
     body: Option<&str>,
 ) -> (StatusCode, Value, HeaderMap) {
     let mut builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(uri)
         .header(header::CONTENT_TYPE, "application/json");

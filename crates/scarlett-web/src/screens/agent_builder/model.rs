@@ -8,7 +8,6 @@ pub const SKILLS: &str = "/api/stored/skills";
 pub const BUILDER_SETTINGS: &str = "/api/editor/builder/settings";
 pub const BUILDER_INFRASTRUCTURE: &str = "/api/editor/builder/infrastructure";
 pub const BUILDER_REGISTRIES: &str = "/api/editor/builder/registries";
-pub const TEMPLATE_CATALOGUE: &str = "https://docs.example.com/api/templates.json";
 pub const GITHUB_API: &str = "https://api.github.com";
 pub const GITHUB_RAW: &str = "https://raw.githubusercontent.com";
 pub const CREATE_INSTALL_RUN: &str = "/api/agent-builder/merge-template/create-run";
@@ -182,10 +181,19 @@ pub struct FavoriteState {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct BuilderSettings {
+    #[serde(rename = "templateSource")]
+    pub template_source: Option<TemplateSource>,
     pub enabled: bool,
     pub features: Option<Value>,
     pub configuration: Option<Value>,
     pub model_policy: Option<Value>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateSource {
+    pub owner: String,
+    pub catalogue_url: String,
 }
 
 impl BuilderSettings {

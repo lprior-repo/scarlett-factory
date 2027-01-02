@@ -405,9 +405,17 @@ impl BuilderClient {
         .await
     }
 
-    pub async fn templates(&self) -> Result<Vec<Template>, ClientError> {
-        let response: Vec<Template> = self.get(TEMPLATE_CATALOGUE.into()).await?;
-        Ok(with_weather_template(response))
+    pub async fn templates(&self, source: &TemplateSource) -> Result<Vec<Template>, ClientError> {
+        let mut items: Vec<Template> = self.get(source.catalogue_url.clone()).await?;
+        for item in &mut items {
+            let repo = if item.github_url.is_empty() {
+                format!("template-{}", item.slug)
+            } else {
+                item.github_url.trim_end_matches('/').rsplit('/').next().unwrap_or_default().into()
+            };
+            item.github_url = repository_url(&source.owner, &repo)?;
+        }
+        Ok(items)
     }
 
     pub async fn template_environment(
@@ -439,6 +447,7 @@ impl BuilderClient {
         owner: &str,
         repo: &str,
     ) -> Result<Template, ClientError> {
+        let github_url = repository_url(owner, repo)?;
         let value = self
             .execute(RequestSpec::get(format!(
                 "{GITHUB_API}/repos/{}/{}",
@@ -446,7 +455,9 @@ impl BuilderClient {
                 encode(repo)
             )))
             .await?;
-        template_from_repository(&value, repo)
+        let mut template = template_from_repository(&value, repo)?;
+        template.github_url = github_url;
+        Ok(template)
     }
 
     pub async fn create_install_run(&self) -> Result<InstallRun, ClientError> {
@@ -487,11 +498,13 @@ impl BuilderClient {
     }
 }
 
-fn with_weather_template(response: Vec<Template>) -> Vec<Template> {
-    let mut templates = Vec::with_capacity(response.len() + 1);
-    templates.push(weather_template());
-    templates.extend(response);
-    templates
+fn repository_url(owner: &str, repo: &str) -> Result<String, ClientError> {
+    if matches!(repo, "" | "." | "..") || repo.len() > 100
+        || !repo.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+    {
+        return Err(ClientError::new(None, "Invalid template repository name."));
+    }
+    Ok(format!("https://github.com/{owner}/{repo}"))
 }
 
 fn template_from_repository(value: &Value, repo: &str) -> Result<Template, ClientError> {
@@ -518,28 +531,6 @@ fn template_from_repository(value: &Value, repo: &str) -> Result<Template, Clien
             .into(),
         ..Default::default()
     })
-}
-
-fn weather_template() -> Template {
-    Template {
-        title: "Weather Agent".into(),
-        slug: "weather-agent".into(),
-        github_url: "https://github.com/example-org/weather-agent".into(),
-        description: "Get weather information of any city.".into(),
-        long_description:
-            "One Agent, one Workflow and one Tool to bring you the weather in your city.".into(),
-        tags: vec!["Agent".into(), "Workflow".into(), "Tool".into()],
-        supported_providers: vec![
-            "openai".into(),
-            "anthropic".into(),
-            "google".into(),
-            "groq".into(),
-        ],
-        agents: vec!["weatherAgent".into()],
-        tools: vec!["weatherTool".into()],
-        workflows: vec!["weatherWorkflow".into()],
-        ..Default::default()
-    }
 }
 
 fn decode<T: DeserializeOwned>(value: Value) -> Result<T, ClientError> {
@@ -832,7 +823,7 @@ mod tests {
         let client = BuilderClient::new(Arc::new(HttpTransport), "project-1");
         let scoped = client.scoped(RequestSpec::get(AGENTS)).unwrap();
         assert_eq!(scoped.project_id.as_deref(), Some("project-1"));
-        let public = client.scoped(RequestSpec::get(TEMPLATE_CATALOGUE)).unwrap();
+        let public = client.scoped(RequestSpec::get("https://catalog.test/list")).unwrap();
         assert_eq!(public.project_id, None);
         let missing = BuilderClient::new(Arc::new(HttpTransport), " ")
             .scoped(RequestSpec::get(AGENTS))
@@ -859,17 +850,55 @@ mod tests {
     }
 
     #[test]
-    fn catalogue_keeps_the_weather_template_first() {
-        let remote = Template {
-            slug: "remote".into(),
-            title: "Remote".into(),
-            ..Default::default()
-        };
-        let templates = with_weather_template(vec![remote]);
-        assert_eq!(templates.len(), 2);
-        assert_eq!(templates[0].slug, "weather-agent");
-        assert_eq!(templates[1].slug, "remote");
-        assert_eq!(with_weather_template(vec![]).len(), 1);
+    fn missing_source_stops_at_local_settings() {
+        use super::super::{ScreenContext, templates};
+        use dioxus::prelude::{Element, VirtualDom};
+
+        fn page((client, detail): (BuilderClient, bool)) -> Element {
+            if detail {
+                templates::template_detail(client, ScreenContext {
+                    template_slug: Some("remote".into()),
+                    ..Default::default()
+                })
+            } else {
+                templates::templates_list(client, ScreenContext::default())
+            }
+        }
+
+        for detail in [false, true] {
+            let transport = Arc::new(RecordingTransport::new(serde_json::json!({"enabled":false})));
+            let client = BuilderClient::new(transport.clone(), "project-1");
+            let mut dom = VirtualDom::new_with_props(page, (client, detail));
+            dom.rebuild_in_place();
+            for _ in 0..8 {
+                dom.render_immediate_to_vec();
+                dom.process_events();
+            }
+            let html = dioxus_ssr::render(&dom);
+            assert!(html.contains("Templates are not configured"));
+            assert!(html.contains("SCARLETT_TEMPLATE_OWNER"));
+            assert!(html.contains("SCARLETT_TEMPLATE_CATALOGUE_URL"));
+            let requests = transport.requests.lock().unwrap();
+            assert_eq!(requests.len(), 1);
+            assert_eq!(requests[0].url, BUILDER_SETTINGS);
+        }
+    }
+
+    #[test]
+    fn configured_owner_controls_repository_request_and_install_target() {
+        let transport = Arc::new(RecordingTransport::new(serde_json::json!({
+            "is_template": true, "name": "remote", "html_url": "https://github.com/other/remote"
+        })));
+        let client = BuilderClient::new(transport.clone(), "project-1");
+        let settings: BuilderSettings = serde_json::from_value(serde_json::json!({
+            "templateSource": {"owner":"team-42", "catalogueUrl":"https://catalog.test/list"}
+        })).unwrap();
+        let source = settings.template_source.unwrap();
+        let template = block_on(client.repository_template(&source.owner, "remote")).unwrap();
+        assert_eq!(template.github_url, "https://github.com/team-42/remote");
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(requests[0].url, "https://api.github.com/repos/team-42/remote");
+        assert_eq!(requests[0].project_id, None);
     }
 
     #[test]
@@ -904,12 +933,17 @@ mod tests {
             serde_json::json!([{"slug": "remote", "title": "Remote"}]),
         ));
         let client = BuilderClient::new(transport.clone(), "project-1");
-        let templates = block_on(client.templates()).unwrap();
-        assert_eq!(templates.len(), 2);
-        assert_eq!(templates[1].slug, "remote");
+        let settings: BuilderSettings = serde_json::from_value(serde_json::json!({
+            "templateSource": {"owner":"team-42", "catalogueUrl":"https://catalog.test/list"}
+        })).unwrap();
+        let source = settings.template_source.unwrap();
+        let templates = block_on(client.templates(&source)).unwrap();
+        assert_eq!(templates.len(), 1);
+        assert_eq!(templates[0].slug, "remote");
+        assert_eq!(templates[0].github_url, "https://github.com/team-42/template-remote");
         let requests = transport.requests.lock().unwrap();
         assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0].url, TEMPLATE_CATALOGUE);
+        assert_eq!(requests[0].url, "https://catalog.test/list");
         assert_eq!(requests[0].project_id, None);
     }
 

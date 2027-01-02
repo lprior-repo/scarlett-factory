@@ -21,6 +21,7 @@ const BARRIER_OBJECT: i32 = 1466;
 
 async fn get(router: &Router, path: &str) -> Result<Response, Box<dyn Error>> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::GET)
         .uri(path)
         .header("origin", "http://localhost")
@@ -31,6 +32,7 @@ async fn get(router: &Router, path: &str) -> Result<Response, Box<dyn Error>> {
 
 async fn post(router: &Router, path: &str, body: Value) -> Result<Response, Box<dyn Error>> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri(path)
         .header("origin", "http://localhost")
@@ -53,8 +55,7 @@ async fn create_project(router: &Router, name: &str) -> Result<String, Box<dyn E
 
 async fn mounted(name: &str) -> Result<(Router, PgPool, ReplayDb, String), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     let router = crate::units::test_app(storage);
@@ -360,8 +361,7 @@ async fn concurrent_create_child() -> Result<(), Box<dyn Error>> {
     let url = std::env::var(CONCURRENT_URL)?;
     let project = std::env::var(CONCURRENT_PROJECT)?;
     let title = std::env::var(CONCURRENT_TITLE)?;
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&url);
+    let storage = crate::units::agent_controller::test_support::storage_at(&url);
     let pool = storage.pool.clone();
     let router = crate::units::test_app(storage);
     let mut barrier = pool.acquire().await?;
@@ -417,9 +417,10 @@ async fn mounted_create_retries_serialization_failure_at_commit() -> Result<(), 
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(rows(&pool, "factory_work_items").await?, 1);
     assert_eq!(rows(&pool, "factory_board_items").await?, 1);
-    let attempts: i64 = sqlx::query_scalar("SELECT last_value FROM scarlett_create_commit_attempts")
-        .fetch_one(&pool)
-        .await?;
+    let attempts: i64 =
+        sqlx::query_scalar("SELECT last_value FROM scarlett_create_commit_attempts")
+            .fetch_one(&pool)
+            .await?;
     assert_eq!(attempts, 2);
     Ok(())
 }

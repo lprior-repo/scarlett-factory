@@ -9,6 +9,7 @@ async fn path_request(
     body: Value,
 ) -> Result<(StatusCode, Value), Box<dyn Error>> {
     let request = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header("origin", "http://localhost")
@@ -28,6 +29,7 @@ async fn empty_body_request(
     path: &str,
 ) -> Result<(StatusCode, Value), Box<dyn Error>> {
     let request = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header("origin", "http://localhost")
@@ -43,8 +45,7 @@ async fn empty_body_request(
 #[tokio::test]
 async fn dataset_and_experiment_reads_do_not_perform_schema_ddl() -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     let router = crate::units::test_app(storage);
     seed_projects(&pool).await?;
@@ -236,19 +237,17 @@ async fn dataset_experiment_create_pins_validation_and_start_contract() -> Resul
             json!({"error":"Target not found: workflow \"ghost-workflow\""})
         )
     );
-    // registered target reaches the unimplemented native start route.
+    let (status, rejected) = path_request(
+        &router,
+        Method::POST,
+        "/api/datasets/ds/experiments",
+        json!({"start":true,"targetType":"workflow","targetId":WORKFLOW_TARGET}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
     assert_eq!(
-        path_request(
-            &router,
-            Method::POST,
-            "/api/datasets/ds/experiments",
-            json!({"start":true,"targetType":"workflow","targetId":WORKFLOW_TARGET})
-        )
-        .await?,
-        (
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error":"native_route_unavailable"})
-        )
+        rejected["error"],
+        "Item it-1 has unsupported input for target workflow"
     );
     let (status, controller) = path_request(
         &router,

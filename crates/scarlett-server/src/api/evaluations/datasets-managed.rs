@@ -19,6 +19,9 @@ use super::{
 
 #[path = "datasets-managed-agent.rs"]
 mod agent;
+#[path = "datasets-managed-target.rs"]
+mod target;
+use target::{ScoringPlan, TargetRun};
 pub(super) use agent::AgentRun;
 
 const MAX_EXPERIMENT_ITEMS: usize = 10_000;
@@ -45,7 +48,7 @@ SET status='running', attempt=job.attempt+1, "claimToken"=gen_random_uuid()::tex
     "updatedAt"=statement_timestamp()
 FROM candidate WHERE job.id=candidate.id
 RETURNING job.id,job."experimentId",job."datasetId",job."itemId",
-          job."itemDatasetVersion",job.input,job.attempt,job."claimToken",job."agentRun",job."requestContext""#;
+          job."itemDatasetVersion",job.input,job.attempt,job."claimToken",job."agentRun",job."scorePlan",job."requestContext""#;
 
 pub(crate) struct ManagedDatasetRuntime {
     project: ProjectReads,
@@ -83,8 +86,8 @@ impl ManagedDatasetRuntime {
         settled
     }
 
-    async fn run_job(&self, job: ClaimedJob, mut shutdown: watch::Receiver<bool>) -> bool {
-        let settled = settle_job(&self.project, &job, &mut shutdown)
+    async fn run_job(&self, mut job: ClaimedJob, mut shutdown: watch::Receiver<bool>) -> bool {
+        let settled = settle_job(&self.project, &mut job, &mut shutdown)
             .await
             .unwrap_or_else(|error| {
                 tracing::error!(%error, "Managed dataset item failed");
@@ -125,7 +128,7 @@ async fn hold_lease(pool: &PgPool, job: &ClaimedJob) {
 
 async fn settle_job(
     project: &ProjectReads,
-    job: &ClaimedJob,
+    job: &mut ClaimedJob,
     shutdown: &mut watch::Receiver<bool>,
 ) -> sqlx::Result<bool> {
     let pool = &project.pool;
@@ -148,25 +151,18 @@ async fn settle_job(
         return Ok(false);
     }
     let started_at = Utc::now();
-    let scope = job
-        .agent
-        .as_ref()
-        .and_then(|agent| agent.scope.as_ref())
-        .map(agent::PersistedScope::to_scope);
-    let (outcome, retries) = match &job.agent {
-        None => (output_processor::execute(&job.input, &job.request_context_map()), 0),
-        Some(agent) => tokio::select! {
-            run = agent.execute(
-                project,
-                &job.input,
-                job.request_context.as_ref().map(|context| &context.0),
-                scope.as_ref(),
-            ) => run,
-            () = hold_lease(pool, job) => return Ok(false),
+    let target_id = capture.binding.target_id.as_deref().unwrap_or_default();
+    let kind = capture.binding.target_type.as_deref().unwrap_or_default();
+    let (outcome, retries) = match TargetRun::resolve(kind, target_id, job.agent.as_ref()) {
+        None => (Err(output_processor::ProcessorError::Input("Saved target is unavailable")), 0),
+        Some(target) => tokio::select! {
+            biased;
             () = async { while !stopping(shutdown) { let _ = shutdown.changed().await; } } => {
                 release(pool, &job.id, &job.claim_token).await?;
                 return Ok(false);
             }
+            () = hold_lease(pool, job) => return Ok(false),
+            run = target.execute(project, job) => run,
         },
     };
     let completed_at = Utc::now();
@@ -193,14 +189,30 @@ async fn settle_job(
         release(pool, &job.id, &job.claim_token).await?;
         return Ok(false);
     }
+    let auth;
+    let project_id;
+    let admission = job.score_plan.take().map(ScoringPlan::into_parts);
+    let admission = if let Some((identity, project, judges)) = admission {
+        auth = identity;
+        project_id = project;
+        Some(targeted_scoring::Admission {
+            auth: &auth,
+            project_id: &project_id,
+            judges,
+            target_id,
+        })
+    } else {
+        None
+    };
     let settled = targeted_results::settle_managed(
         pool,
         key,
         &job.claim_token,
         job.attempt - 1,
         &job.id,
-        capture,
+        &capture,
         execution,
+        admission,
     )
     .await?;
     #[cfg(test)]
@@ -233,6 +245,7 @@ struct ClaimedJob {
     attempt: i32,
     claim_token: String,
     agent: Option<AgentRun>,
+    score_plan: Option<ScoringPlan>,
     request_context: Option<Json<Value>>,
 }
 
@@ -263,6 +276,7 @@ async fn claim(pool: &PgPool) -> sqlx::Result<Option<ClaimedJob>> {
                 input: row.try_get("input")?,
                 attempt: row.try_get("attempt")?,
                 claim_token: row.try_get("claimToken")?,
+                score_plan: row.try_get::<Option<Json<ScoringPlan>>, _>("scorePlan")?.map(|v| v.0),
                 agent: row
                     .try_get::<Option<Json<AgentRun>>, _>("agentRun")?
                     .map(|Json(agent)| agent),
@@ -300,10 +314,19 @@ pub(super) async fn install(connection: &mut sqlx::PgConnection) -> sqlx::Result
             OR (status<>'running' AND "claimToken" IS NULL AND "leaseUntil" IS NULL))
     )"#).execute(&mut *connection).await?;
     sqlx::query(
-        r#"ALTER TABLE scarlett_dataset_run_jobs ADD COLUMN IF NOT EXISTS "agentRun" JSONB"#,
+        r#"ALTER TABLE scarlett_dataset_run_jobs ADD COLUMN IF NOT EXISTS "agentRun" JSONB, ADD COLUMN IF NOT EXISTS "scorePlan" JSONB"#,
     )
     .execute(&mut *connection)
     .await?;
+    sqlx::query(r#"DO $$ BEGIN
+        IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='scarlett_dataset_run_jobs'::regclass
+            AND conname='scarlett_dataset_run_jobs_status_check'
+            AND pg_get_constraintdef(oid) NOT LIKE '%cancelled%') THEN
+            ALTER TABLE scarlett_dataset_run_jobs DROP CONSTRAINT scarlett_dataset_run_jobs_status_check,
+                ADD CONSTRAINT scarlett_dataset_run_jobs_status_check
+                CHECK (status IN ('pending','running','succeeded','failed','cancelled'));
+        END IF;
+    END $$"#).execute(&mut *connection).await?;
     sqlx::query(r#"CREATE INDEX IF NOT EXISTS scarlett_dataset_run_jobs_claim_idx ON scarlett_dataset_run_jobs("createdAt",id) WHERE status IN ('pending','running')"#).execute(&mut *connection).await?;
     Ok(())
 }
@@ -316,12 +339,13 @@ pub(super) async fn create_experiment(
     headers: &HeaderMap,
     requested_version: Option<i32>,
     agent: Option<AgentRun>,
+    scoring_enabled: bool,
 ) -> Response {
-    let (target_type, target_id) = agent
-        .as_ref()
-        .map_or(("workflow", output_processor::TARGET_ID), |agent| {
-            ("agent", agent.id.as_str())
-        });
+    let target_type = request_value["targetType"].as_str().unwrap_or_default();
+    let target_id = request_value["targetId"].as_str().unwrap_or_default();
+    let Some(target) = TargetRun::resolve(target_type, target_id, agent.as_ref()) else {
+        return native_json(StatusCode::NOT_FOUND, json!({"error":"Target not found"}), headers);
+    };
     let mut transaction = match pool.begin().await {
         Ok(transaction) => transaction,
         Err(_) => {
@@ -366,26 +390,21 @@ pub(super) async fn create_experiment(
     let dataset_version: i32 = dataset.get("version");
     let version = requested_version.unwrap_or(dataset_version);
     let dataset_scorers: Option<Value> = dataset.get("scorerIds");
-    let request_scorers_invalid = request_value
-        .get("scorerIds")
-        .is_some_and(|value| !value.is_null() && !value.is_array());
-    let request_scorers_unsupported = request_value
-        .get("scorerIds")
-        .is_some_and(|value| value.as_array().is_some_and(|scorers| !scorers.is_empty()));
-    if request_scorers_invalid
-        || has_scorers(dataset_scorers.as_ref())
-        || request_scorers_unsupported
-        || request_value
-            .get("scorerVersions")
-            .is_some_and(|value| !value.is_null())
-    {
-        transaction.rollback().await.ok();
-        return native_json(
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error":"Native targeted experiment scoring is not supported"}),
-            headers,
-        );
-    }
+    let draft = sqlx::query_as::<_, (Option<Value>, Option<Value>, Option<Value>)>(
+        r#"SELECT "scorerIds","scorerVersions","requestContext" FROM scarlett_experiments
+           WHERE id=$1 AND "datasetId"=$2 AND "organizationId"=$3 AND "projectId"=$4
+             AND status='pending' FOR UPDATE"#,
+    ).bind(request_value["id"].as_str()).bind(dataset_id).bind(scope.org_id())
+        .bind(scope.project_key()).fetch_optional(&mut *transaction).await;
+    let (saved_scorers, saved_pins, saved_context) = match draft {
+        Ok(Some(fields)) => fields,
+        Ok(None) => (None, None, None),
+        Err(_) => return native_json(StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Error reading experiment settings"}), headers),
+    };
+    let experiment_scorers = saved_scorers.as_ref().or_else(|| request_value.get("scorerIds").filter(|ids| !ids.is_null()));
+    let mut plans = Vec::new();
+    let mut pins = saved_pins.unwrap_or_else(|| json!({}));
     if request_value
         .get("start")
         .is_some_and(|value| !value.is_boolean())
@@ -470,12 +489,26 @@ pub(super) async fn create_experiment(
                     headers,
                 );
             }
-            let input = match &agent {
-                Some(_) => agent::validate(&item.input),
-                None => output_processor::validate(&item.input),
+            let references = experiment_scorers
+                .or(item.scorer_ids.as_ref().filter(|ids| !ids.is_null()))
+                .or(dataset_scorers.as_ref());
+            let plan = if let Some(ids) = references.filter(|ids| has_scorers(Some(ids))) {
+                if !scoring_enabled {
+                    return native_json(StatusCode::NOT_IMPLEMENTED,
+                        json!({"error":"Native targeted experiment scoring is not supported"}), headers);
+                }
+                let plan = match ScoringPlan::resolve(&mut transaction, scope, ids, Some(&pins), headers).await {
+                    Ok(plan) => plan,
+                    Err(response) => return response,
+                };
+                plan.extend_pins(&mut pins);
+                Some(plan)
+            } else {
+                None
             };
-            if has_scorers(item.scorer_ids.as_ref())
-                || item
+            plans.push(plan);
+            let input = target.validate(&item.input);
+            if item
                     .request_context
                     .as_ref()
                     .is_some_and(|context| !context.is_object())
@@ -512,8 +545,24 @@ pub(super) async fn create_experiment(
             headers,
         );
     };
+    let experiment_context = saved_context.as_ref().or_else(|| request_value
+        .get("requestContext").filter(|value| value.is_object()));
     let started_at = Utc::now();
-    let inserted = sqlx::query_scalar::<_, String>(r#"INSERT INTO scarlett_experiments(id,name,description,metadata,provenance,"experimentSetId","comparisonId","variantId","trialIndex","datasetId","datasetVersion","targetType","targetId","scorerIds",status,"totalItems","succeededCount","failedCount","skippedCount","startedAt","startedAtZ","organizationId","projectId","createdAt","createdAtZ","updatedAt","updatedAtZ","requestContext") VALUES(COALESCE($1,gen_random_uuid()::text),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$16,$17,NULL,'running',$12,0,0,0,$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC',$13,$14,$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC',$18::jsonb) RETURNING id"#)
+    let inserted = sqlx::query_scalar::<_, String>(r#"INSERT INTO scarlett_experiments(id,name,description,metadata,provenance,"experimentSetId","comparisonId","variantId","trialIndex","datasetId","datasetVersion","targetType","targetId","scorerIds","scorerVersions",status,"totalItems","succeededCount","failedCount","skippedCount","startedAt","startedAtZ","organizationId","projectId","createdAt","createdAtZ","updatedAt","updatedAtZ","requestContext") VALUES(COALESCE($1,gen_random_uuid()::text),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$16,$17,$19,$20,'running',$12,0,0,0,$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC',$13,$14,$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC',$18::jsonb)
+        ON CONFLICT (id) DO UPDATE SET status='running',"startedAt"=EXCLUDED."startedAt",
+            "startedAtZ"=EXCLUDED."startedAtZ","updatedAt"=EXCLUDED."updatedAt",
+            "updatedAtZ"=EXCLUDED."updatedAtZ","totalItems"=EXCLUDED."totalItems",
+            "scorerIds"=EXCLUDED."scorerIds","scorerVersions"=EXCLUDED."scorerVersions",
+            "requestContext"=EXCLUDED."requestContext"
+        WHERE scarlett_experiments.status='pending'
+          AND scarlett_experiments."datasetId"=EXCLUDED."datasetId"
+          AND scarlett_experiments."datasetVersion"=EXCLUDED."datasetVersion"
+          AND scarlett_experiments."organizationId"=EXCLUDED."organizationId"
+          AND scarlett_experiments."projectId"=EXCLUDED."projectId"
+          AND scarlett_experiments."targetType"=EXCLUDED."targetType"
+          AND scarlett_experiments."targetId"=EXCLUDED."targetId"
+          AND NOT EXISTS (SELECT 1 FROM scarlett_experiment_results r WHERE r."experimentId"=$1)
+        RETURNING id"#)
         .bind(request_value.get("id").and_then(Value::as_str))
         .bind(request_value.get("name").and_then(Value::as_str))
         .bind(request_value.get("description").and_then(Value::as_str))
@@ -525,15 +574,13 @@ pub(super) async fn create_experiment(
         .bind(request_value.pointer("/grouping/trialIndex").and_then(Value::as_i64).and_then(|value| i32::try_from(value).ok()))
         .bind(dataset_id).bind(version).bind(total_items).bind(&scope.org_id()).bind(&scope.project_key()).bind(started_at)
         .bind(target_type).bind(target_id)
-        .bind(request_value.get("requestContext").filter(|value| value.is_object()).map(Json))
+        .bind(experiment_context.map(Json))
+        .bind(experiment_scorers.map(Json))
+        .bind(pins.as_object().filter(|pins| !pins.is_empty()).map(Json))
         .fetch_one(&mut *transaction).await;
-    if inserted.is_err() {
-        transaction.rollback().await.ok();
-        return native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error":"Error creating experiment"}),
-            headers,
-        );
+    if matches!(&inserted, Err(sqlx::Error::RowNotFound)) {
+        return native_json(StatusCode::CONFLICT,
+            json!({"error":"Experiment changed or already has results"}), headers);
     }
     let experiment_id = match inserted {
         Ok(experiment_id) => experiment_id,
@@ -546,14 +593,11 @@ pub(super) async fn create_experiment(
             );
         }
     };
-    let experiment_context = request_value
-        .get("requestContext")
-        .filter(|value| value.is_object());
-    for batch in items.chunks(1_000) {
+    for (batch, plans) in items.chunks(1_000).zip(plans.chunks(1_000)) {
         let mut builder = QueryBuilder::<Postgres>::new(
-            r#"INSERT INTO scarlett_dataset_run_jobs("experimentId","datasetId","itemId","itemDatasetVersion",input,"groundTruth",metadata,"requestContext","agentRun") "#,
+            r#"INSERT INTO scarlett_dataset_run_jobs("experimentId","datasetId","itemId","itemDatasetVersion",input,"groundTruth",metadata,"requestContext","agentRun","scorePlan") "#,
         );
-        builder.push_values(batch.iter(), |mut row, item| {
+        builder.push_values(batch.iter().zip(plans), |mut row, (item, plan)| {
             row.push_bind(&experiment_id)
                 .push_bind(dataset_id)
                 .push_bind(&item.item_id)
@@ -562,7 +606,8 @@ pub(super) async fn create_experiment(
                 .push_bind(item.ground_truth.as_ref().map(Json))
                 .push_bind(item.metadata.as_ref().map(Json))
                 .push_bind(merged_request_context(experiment_context, item.request_context.as_ref()))
-                .push_bind(agent.as_ref().map(Json));
+                .push_bind(agent.as_ref().map(Json))
+                .push_bind(plan.as_ref().map(Json));
         });
         if builder.build().execute(&mut *transaction).await.is_err() {
             transaction.rollback().await.ok();
@@ -610,6 +655,50 @@ pub(super) fn merged_request_context(
     }
 }
 
+pub(super) async fn cancel(
+    pool: &PgPool,
+    scope: &StoredScope,
+    headers: &HeaderMap,
+    dataset: &str,
+    experiment: &str,
+) -> Response {
+    let result = async {
+        let mut tx = pool.begin().await?;
+        if !lock_dataset_scoped(&mut tx, dataset, scope).await? {
+            return Ok::<_, sqlx::Error>(None);
+        }
+        let status = sqlx::query_scalar::<_, String>(r#"SELECT status FROM scarlett_experiments
+            WHERE id=$1 AND "datasetId"=$2 AND "organizationId"=$3 AND "projectId"=$4 FOR UPDATE"#)
+            .bind(experiment).bind(dataset).bind(scope.org_id()).bind(scope.project_key())
+            .fetch_optional(&mut *tx).await?;
+        let Some(status) = status else { return Ok(None) };
+        if status != "running" {
+            return Ok(Some(status == "cancelled"));
+        }
+        let skipped = sqlx::query(r#"UPDATE scarlett_dataset_run_jobs SET status='cancelled',
+            "claimToken"=NULL,"leaseUntil"=NULL,"updatedAt"=now()
+            WHERE "experimentId"=$1 AND "datasetId"=$2 AND status IN ('pending','running')"#)
+            .bind(experiment).bind(dataset).execute(&mut *tx).await?.rows_affected();
+        if skipped == 0 { return Ok(Some(false)) }
+        sqlx::query(r#"UPDATE scarlett_experiments SET status='cancelled',
+            "skippedCount"="totalItems"-"succeededCount"-"failedCount",
+            "completedAt"=now() AT TIME ZONE 'UTC',"completedAtZ"=now(),
+            "updatedAt"=now() AT TIME ZONE 'UTC',"updatedAtZ"=now() WHERE id=$1"#)
+            .bind(experiment).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(Some(true))
+    }.await;
+    match result {
+        Ok(Some(true)) => get_dataset_experiment(pool, scope, headers, dataset, experiment).await,
+        Ok(Some(false)) => native_json(StatusCode::CONFLICT,
+            json!({"error":"Experiment is not an active managed run"}), headers),
+        Ok(None) => native_json(StatusCode::NOT_FOUND,
+            json!({"error":format!("Experiment not found: {experiment}")}), headers),
+        Err(_) => native_json(StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Error cancelling experiment"}), headers),
+    }
+}
+
 fn has_scorers(value: Option<&Value>) -> bool {
     value
         .is_some_and(|scorers| !scorers.is_null() && !scorers.as_array().is_some_and(Vec::is_empty))
@@ -631,6 +720,7 @@ mod tests {
             attempt: 1,
             claim_token: "token".to_owned(),
             agent: None,
+            score_plan: None,
             request_context: Some(Json(json!({"region":"eu","flag":true}))),
         };
         let context = job.request_context_map();
@@ -650,6 +740,7 @@ mod tests {
             attempt: 1,
             claim_token: "token".to_owned(),
             agent: None,
+            score_plan: None,
             request_context: None,
         };
         assert!(job.request_context_map().is_empty());

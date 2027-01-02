@@ -26,6 +26,14 @@ impl ConnectionMetadata {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn loopback() -> ConnectionMetadata {
+    ConnectionMetadata::new(
+        SocketAddr::from(([127, 0, 0, 1], 50_000)),
+        SocketAddr::from(([127, 0, 0, 1], 4_111)),
+    )
+}
+
 pub fn local_operator<'a>(view: impl Into<RequestView<'a>>) -> bool {
     let view = view.into();
     if view.headers.keys().any(|name| {

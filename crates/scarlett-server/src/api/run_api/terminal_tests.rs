@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Extension;
+use axum::extract::ws::Message as WsMessage;
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::from_fn;
@@ -18,7 +19,6 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
-use axum::extract::ws::Message as WsMessage;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -30,10 +30,10 @@ use super::{
 };
 use jiff::ToSpan as _;
 
+use crate::units::agent_controller::test_support::storage_at;
 use crate::units::contract::{
     ApiPrincipal, CredentialKind, CredentialStore, NewCredential, PrincipalKind,
 };
-use crate::units::agent_controller::test_support::storage_at;
 use crate::units::{DispatchRuntime, Original, contract, gate};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -194,7 +194,9 @@ impl Server {
         let (stop, _) = watch::channel(false);
         let terminals = Terminals::new(stop.subscribe(), Some("/usr/bin:/bin".to_owned()));
         let app = router::<()>()
-            .layer(from_fn(|req, next| async move { contract::dispatch(req, next).await }))
+            .layer(from_fn(|req, next| async move {
+                contract::dispatch(req, next).await
+            }))
             .layer(from_fn(gate::handle))
             .layer(Extension(Access(runs.clone())))
             .layer(Extension(terminals.clone()));
@@ -608,6 +610,7 @@ fn preflight_parts(
     runs: &Arc<Runs>,
 ) -> Result<Parts, Box<dyn Error>> {
     let mut request = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("GET")
         .uri(format!("/api/v1/runs/{run}/terminal?preflight"))
         .header(header::HOST, "localhost");
@@ -632,7 +635,10 @@ fn ended_terminals_report_authorization_expiry_separately_from_a_normal_exit() {
         (End::Closed, r#"{"type":"closed"}"#),
         (End::Exited, r#"{"type":"closed"}"#),
         (End::Unauthorized, r#"{"type":"unauthorized"}"#),
-        (End::Failed("failed".to_owned()), r#"{"type":"error","message":"failed"}"#),
+        (
+            End::Failed("failed".to_owned()),
+            r#"{"type":"error","message":"failed"}"#,
+        ),
     ] {
         let Some(WsMessage::Text(text)) = last_event(&end) else {
             panic!("expected a final terminal frame");
@@ -652,13 +658,7 @@ async fn revoked_authorization_ends_the_terminal_as_unauthorized() -> TestResult
     let project = TerminalProject {
         org_id: "org".to_owned(),
         project_id: PROJECT,
-        principal: ApiPrincipal::new(
-            "org",
-            "user",
-            vec![PROJECT],
-            None,
-            PrincipalKind::Local,
-        ),
+        principal: ApiPrincipal::new("org", "user", vec![PROJECT], None, PrincipalKind::Local),
     };
     assert!(matches!(
         reauthorize(runs, project, RUN).await,
@@ -670,8 +670,7 @@ async fn revoked_authorization_ends_the_terminal_as_unauthorized() -> TestResult
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
 async fn production_reauthorization_detects_revocation_and_lost_membership() -> TestResult {
-    let Some(lab) = crate::fresh_schema::tests::Lab::open("terminal_reauthorization").await?
-    else {
+    let Some(lab) = crate::fresh_schema::tests::Lab::open("terminal_reauthorization").await? else {
         return Ok(());
     };
     let result = async {
@@ -896,7 +895,9 @@ fn preflight_is_an_exact_query_key() -> Result<(), Box<dyn Error>> {
         (Some("preflighted"), false),
         (Some("mode=preflight"), false),
     ] {
-        let mut request = axum::http::Request::builder().method("GET");
+        let mut request = axum::http::Request::builder()
+            .extension(crate::connection_metadata::loopback())
+            .method("GET");
         request = match query {
             Some(query) => request.uri(format!("/api/v1/runs/{RUN}/terminal?{query}")),
             None => request.uri(format!("/api/v1/runs/{RUN}/terminal")),
@@ -973,6 +974,7 @@ async fn the_mounted_server_routes_the_terminal_path() -> TestResult {
         ),
     ] {
         let request = axum::http::Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .uri(format!("/api/v1/runs/{RUN}/terminal"))
             .header(header::HOST, "localhost")
             .header(header::ORIGIN, origin)

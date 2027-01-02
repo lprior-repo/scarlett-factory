@@ -93,6 +93,7 @@ impl Fixture {
         body: Option<Value>,
     ) -> TestResult<(StatusCode, Value)> {
         let mut builder = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(method)
             .uri(path)
             .header("origin", "http://localhost")
@@ -125,6 +126,7 @@ impl Fixture {
         body: Value,
     ) -> TestResult<(StatusCode, HeaderMap, String)> {
         let mut builder = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(Method::POST)
             .uri(path)
             .header("origin", "http://localhost")
@@ -1713,6 +1715,7 @@ async fn child(url: &str) -> TestResult {
 
 async fn check_remote_authentication(fixture: &Fixture) -> TestResult {
     let mut request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::GET)
         .uri(format!("{RESPONSES}/msg_remote"))
         .header("origin", "http://localhost")

@@ -17,8 +17,7 @@ async fn health_and_readiness_return_json_contracts() -> TestResult {
 
     assert_dispatcher_inactive(&router).await?;
 
-    let mut storage =
-        crate::units::agent_controller::test_support::storage_at(&fx.url);
+    let mut storage = crate::units::agent_controller::test_support::storage_at(&fx.url);
     storage.pool = fx.pool.clone();
     storage.dispatch_enabled = true;
     let pause_dir = tempfile::tempdir()?;
@@ -78,6 +77,7 @@ async fn health_reflects_origin_in_cors_headers() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::GET)
         .uri("/health")
         .header(header::HOST, "localhost")

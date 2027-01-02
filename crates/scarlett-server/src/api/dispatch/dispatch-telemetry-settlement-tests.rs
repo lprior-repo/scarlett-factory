@@ -239,8 +239,7 @@ async fn move_parent(pool: &PgPool, parent: &str) -> TestResult {
         "{outcome:?}"
     );
     let now = Utc::now().timestamp_millis();
-    units::dispatch_runtime::kickoff_settlement::end_retired_run(&mut tx, &run, now)
-        .await?;
+    units::dispatch_runtime::kickoff_settlement::end_retired_run(&mut tx, &run, now).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -1159,6 +1158,7 @@ async fn request(
     body: Option<Value>,
 ) -> TestResult<Value> {
     let req = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(&method)
         .uri(path)
         .header("origin", "http://localhost")

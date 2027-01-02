@@ -42,6 +42,7 @@ mod removal;
 
 async fn request(router: &Router, method: Method, path: &str) -> Result<Response, Box<dyn Error>> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header("origin", "http://localhost")
@@ -78,8 +79,7 @@ pub(in crate::units) struct Fixture {
 pub(in crate::units) async fn fixture() -> Result<Fixture, Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let url = db.url();
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&url);
+    let storage = crate::units::agent_controller::test_support::storage_at(&url);
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     sqlx::query(
@@ -103,8 +103,7 @@ pub(in crate::units) async fn router_for(fx: &Fixture) -> Result<Router, Box<dyn
 }
 
 pub(in crate::units) fn router_without_local_store(fx: &Fixture) -> Router {
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&fx.url);
+    let storage = crate::units::agent_controller::test_support::storage_at(&fx.url);
     crate::units::test_app(storage)
 }
 

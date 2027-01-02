@@ -116,7 +116,7 @@ pub(super) async fn handle(
     };
     let headers = parts.headers;
     let failure_headers = headers.clone();
-    match tokio::spawn(async move {
+    match scarlett_runtime::background::spawn(async move {
         let Some(input) = parse(&body) else {
             return error(
                 StatusCode::BAD_REQUEST,

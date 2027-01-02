@@ -21,6 +21,7 @@ async fn delete_with_type(
     content_type: &str,
 ) -> TestResult<Response> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri(DELETE_TRACES)
         .header(header::HOST, "localhost")
@@ -506,6 +507,7 @@ async fn delete_requires_an_existing_project_without_mutating_storage() -> TestR
         ),
     ] {
         let mut builder = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(Method::POST)
             .uri(DELETE_TRACES)
             .header(header::HOST, "localhost")

@@ -226,8 +226,17 @@ where
 {
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let mut drivers = owner.drivers.lock().await;
-    drivers.retain(|driver| !driver.is_finished());
-    let driver = tokio::spawn(migrate_collection(
+    let mut index = 0;
+    while index < drivers.len() {
+        if drivers[index].is_finished() {
+            if let Err(error) = drivers.swap_remove(index).await {
+                tracing::error!(%error, "Provider migration task failed to join");
+            }
+        } else {
+            index += 1;
+        }
+    }
+    let driver = scarlett_runtime::background::spawn(migrate_collection(
         pool.clone(),
         table,
         crypto,

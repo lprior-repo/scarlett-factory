@@ -19,6 +19,7 @@ async fn send_with_origin(
     origin: &str,
 ) -> TestResult<(StatusCode, Value)> {
     let mut request = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header(header::HOST, "localhost")

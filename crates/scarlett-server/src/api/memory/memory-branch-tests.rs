@@ -23,8 +23,7 @@ struct Fixture {
 
 async fn fixture() -> Result<Fixture, Box<dyn Error + Send + Sync>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
     let (stop, _stopped) = watch::channel(false);
     let router = Router::new()
@@ -86,6 +85,7 @@ async fn request_as(
         .layer(Extension(super::scope_testing::principal(org, project)))
         .oneshot(
             axum::http::Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .method(method)
                 .uri(path)
                 .header("host", "localhost")

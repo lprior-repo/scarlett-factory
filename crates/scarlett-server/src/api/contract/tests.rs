@@ -161,7 +161,9 @@ impl Fixture {
     }
 
     fn request(&self, authorization: Option<&str>) -> Result<Request, Box<dyn Error>> {
-        let mut builder = Request::builder().uri("/api/v1/user");
+        let mut builder = Request::builder()
+            .extension(crate::connection_metadata::loopback())
+            .uri("/api/v1/user");
         if let Some(token) = authorization {
             builder = builder.header("authorization", format!("Bearer {token}"));
         }
@@ -204,6 +206,7 @@ async fn mounted_with_host(
 ) -> Result<Response, Box<dyn Error>> {
     let origin = format!("http://{host}");
     let mut builder = axum::extract::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header(header::HOST, host)
@@ -226,9 +229,7 @@ async fn mounted_with_host(
                 axum::Json(serde_json::json!({"reached": true})),
             )
         }))
-        .layer(axum::middleware::from_fn(
-            crate::units::gate::handle,
-        ))
+        .layer(axum::middleware::from_fn(crate::units::gate::handle))
         .layer(axum::Extension(fixture.pool.clone()));
     Ok(app.oneshot(request).await?)
 }
@@ -426,6 +427,7 @@ async fn credentials_enforce_expiry_revocation_projects_and_worker_runs()
     assert_eq!(unauthenticated.status(), StatusCode::UNAUTHORIZED);
 
     let mut mixed = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .uri("/api/v1/user")
         .header(header::AUTHORIZATION, "Basic malformed")
         .header(header::COOKIE, "scarlett_session=live-session")
@@ -455,6 +457,7 @@ async fn loopback_request_resolves_local_principal_without_a_token() -> Result<(
     .execute(&fixture.pool)
     .await?;
     let mut request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .uri("/api/v1/user")
         .header("host", "localhost:4111")
         .header("origin", "http://localhost:4111")
@@ -540,8 +543,8 @@ async fn loopback_request_resolves_local_principal_without_a_token() -> Result<(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn project_and_credential_access_is_rechecked_on_every_request()
--> Result<(), Box<dyn Error>> {
+async fn project_and_credential_access_is_rechecked_on_every_request() -> Result<(), Box<dyn Error>>
+{
     let fixture = Fixture::new().await?;
     let local_project = Uuid::new_v4();
     let insert_local = "INSERT INTO projects \
@@ -552,6 +555,7 @@ async fn project_and_credential_access_is_rechecked_on_every_request()
         .execute(&fixture.pool)
         .await?;
     let mut request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .uri("/api/v1/user")
         .header("host", "localhost:4111")
         .header("origin", "http://localhost:4111")
@@ -562,13 +566,9 @@ async fn project_and_credential_access_is_rechecked_on_every_request()
     ));
     let principal = ApiPrincipal::resolve(&fixture.pool, &request, Timestamp::now()).await?;
     assert_eq!(
-        ProjectScope::resolve(
-            &fixture.pool,
-            &principal,
-            Some(&local_project.to_string())
-        )
-        .await?
-        .project_id(),
+        ProjectScope::resolve(&fixture.pool, &principal, Some(&local_project.to_string()))
+            .await?
+            .project_id(),
         local_project
     );
     let unknown = Uuid::new_v4();
@@ -582,26 +582,19 @@ async fn project_and_credential_access_is_rechecked_on_every_request()
         .bind(local_project)
         .execute(&fixture.pool)
         .await?;
-    let deleted = ProjectScope::resolve(
-        &fixture.pool,
-        &principal,
-        Some(&local_project.to_string()),
-    )
-    .await
-    .unwrap_err();
+    let deleted =
+        ProjectScope::resolve(&fixture.pool, &principal, Some(&local_project.to_string()))
+            .await
+            .unwrap_err();
     assert_eq!(deleted.status(), StatusCode::NOT_FOUND);
     sqlx::query(insert_local)
         .bind(local_project)
         .execute(&fixture.pool)
         .await?;
     assert!(
-        ProjectScope::resolve(
-            &fixture.pool,
-            &principal,
-            Some(&local_project.to_string())
-        )
-        .await
-        .is_ok()
+        ProjectScope::resolve(&fixture.pool, &principal, Some(&local_project.to_string()))
+            .await
+            .is_ok()
     );
 
     let now = Timestamp::now();
@@ -945,6 +938,7 @@ async fn production_gate_rejects_credential_lifecycle_and_project_failures()
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{token}");
     }
     let mut malformed = axum::extract::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .uri("/api/auth/me")
         .header(header::HOST, "localhost:4111")
         .header(header::ORIGIN, "http://localhost:4111")
@@ -956,9 +950,7 @@ async fn production_gate_rejects_credential_lifecycle_and_project_failures()
     ));
     let app = axum::Router::new()
         .fallback(axum::routing::get(|| async { StatusCode::OK }))
-        .layer(axum::middleware::from_fn(
-            crate::units::gate::handle,
-        ))
+        .layer(axum::middleware::from_fn(crate::units::gate::handle))
         .layer(axum::Extension(fixture.pool.clone()));
     assert_eq!(
         app.oneshot(malformed).await?.status(),
@@ -1090,8 +1082,7 @@ async fn full_router_enforces_credentials_projects_and_worker_confinement()
         }
     }
 
-    let mut storage =
-        crate::units::agent_controller::test_support::storage_at(&url);
+    let mut storage = crate::units::agent_controller::test_support::storage_at(&url);
     storage.pool = pool.clone();
     let runtime = crate::units::DispatchRuntime::new(
         storage.pool.clone(),
@@ -1115,6 +1106,7 @@ async fn full_router_enforces_credentials_projects_and_worker_confinement()
         peer: IpAddr,
     ) -> Result<Response, Box<dyn Error>> {
         let mut builder = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method("GET")
             .uri(path)
             .header(header::HOST, "localhost:4111")
@@ -1276,9 +1268,8 @@ async fn production_gate_scopes_stored_routes_to_credential_projects() -> Result
         )
         .await?;
     crate::units::stored_agents::ensure_schema(&fixture.pool).await?;
-    let mut storage = crate::units::agent_controller::test_support::storage_at(
-        &std::env::var("DATABASE_URL")?,
-    );
+    let mut storage =
+        crate::units::agent_controller::test_support::storage_at(&std::env::var("DATABASE_URL")?);
     storage.pool = fixture.pool.clone();
     let runtime = crate::units::DispatchRuntime::new(
         storage.pool.clone(),
@@ -1297,6 +1288,7 @@ async fn production_gate_scopes_stored_routes_to_credential_projects() -> Result
         (fixture.other_project, StatusCode::NOT_FOUND),
     ] {
         let mut request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method("GET")
             .uri("/api/stored/agents")
             .header(header::HOST, "localhost:4111")
@@ -1387,6 +1379,7 @@ async fn authenticate_inventory(
     project: Uuid,
 ) -> Result<Request, super::error::ApiError> {
     let mut request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header(header::AUTHORIZATION, format!("Bearer {token}"))
@@ -1520,6 +1513,7 @@ async fn sandbox_inventory_authenticates_loopback_local_principals() -> Result<(
     .await?;
     for path in ["/api/v1/sandboxes", "/api/v1/sandboxes/provider-native-id"] {
         let mut request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .uri(path)
             .header(header::HOST, "localhost:4111")
             .header(header::ORIGIN, "http://localhost:4111")
@@ -1717,6 +1711,7 @@ async fn authorize_request_returns_the_authenticated_org_and_project() -> Result
         )
         .await?;
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .uri("/api/v1/user")
         .header(header::AUTHORIZATION, "Bearer valid")
         .header(ProjectScope::HEADER, fixture.project.to_string())
@@ -1760,6 +1755,7 @@ async fn local_operator_rejects_remote_peers_forwarded_headers_and_spoofed_hosts
     ];
     for (host, origin, forwarded) in cases {
         let mut request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .uri("/api/v1/user")
             .header("host", host)
             .header("origin", origin)
@@ -1776,6 +1772,7 @@ async fn local_operator_rejects_remote_peers_forwarded_headers_and_spoofed_hosts
         assert_eq!(error.status(), StatusCode::UNAUTHORIZED);
     }
     let mut request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .uri("/api/v1/user")
         .header("host", "localhost:4111")
         .header("origin", "http://localhost:4111")

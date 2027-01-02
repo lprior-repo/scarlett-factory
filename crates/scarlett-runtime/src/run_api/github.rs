@@ -129,6 +129,16 @@ pub struct ReqwestGithubClient {
     client: reqwest::Client,
     base_url: String,
     bearer_token: String,
+    effect: Option<RunEffect>,
+}
+
+#[derive(Clone)]
+struct RunEffect {
+    pool: sqlx::PgPool,
+    slug: String,
+    number: Option<u64>,
+    key: serde_json::Value,
+    expected: Option<(String, String)>,
 }
 
 impl fmt::Debug for ReqwestGithubClient {
@@ -155,7 +165,44 @@ impl ReqwestGithubClient {
             client,
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             bearer_token: bearer_token.into(),
+            effect: None,
         }
+    }
+
+    pub fn for_run(mut self, pool: sqlx::PgPool, run: &super::store::RunScope, slug: String,
+        number: Option<u64>, action: &str, expected: Option<(String, String)>) -> Self {
+        let key = serde_json::json!(["run",run.org_id,run.project_id,run.run_id,action,slug.to_ascii_lowercase(),number]);
+        self.effect = Some(RunEffect { pool, slug, number, key, expected });
+        self
+    }
+
+    fn check_target(&self, owner: &str, repo: &str, number: Option<u64>) -> Result<(), GithubError> {
+        if self.effect.as_ref().is_some_and(|e| e.number != number || e.slug != format!("{owner}/{repo}")) {
+            return Err(GithubError::Forbidden);
+        }
+        Ok(())
+    }
+
+    async fn claim(&self) -> Result<(), GithubError> {
+        let Some(effect) = &self.effect else { return Ok(()); };
+        let inserted = sqlx::query("INSERT INTO public.scarlett_session_pull_receipts(identity_key) VALUES($1) ON CONFLICT DO NOTHING")
+            .bind(&effect.key).execute(&effect.pool).await
+            .map_err(|_| GithubError::Unavailable("Cannot reserve GitHub write".into()))?;
+        if inserted.rows_affected() == 0 {
+            return Err(GithubError::Unavailable("Previous GitHub write requires reconciliation".into()));
+        }
+        Ok(())
+    }
+
+    async fn mutate(&self, request: RequestBuilder) -> Result<Response, GithubError> {
+        self.claim().await?;
+        let result = send(request).await;
+        if let (Some(effect), Err(GithubError::Forbidden | GithubError::Unauthorized | GithubError::NotFound | GithubError::Http(_))) = (&self.effect, &result) {
+            sqlx::query("DELETE FROM public.scarlett_session_pull_receipts WHERE identity_key=$1 AND NOT completed")
+                .bind(&effect.key).execute(&effect.pool).await
+                .map_err(|_| GithubError::Unavailable("Cannot settle rejected GitHub write".into()))?;
+        }
+        result
     }
 
     fn request(&self, method: Method, path: String) -> RequestBuilder {
@@ -164,6 +211,16 @@ impl ReqwestGithubClient {
             .bearer_auth(&self.bearer_token)
             .header(reqwest::header::ACCEPT, "application/vnd.github+json")
             .header(reqwest::header::USER_AGENT, "scarlett-server")
+    }
+
+    fn matches(&self, pull: &GithubPullRequestSummary, head: &str) -> bool {
+        if pull.head.name != head || pull.number == 0 || i64::try_from(pull.number).is_err() { return false; }
+        let Some(effect) = &self.effect else { return true; };
+        let Some((base, sha)) = &effect.expected else { return false; };
+        pull.html_url.eq_ignore_ascii_case(&format!("https://github.com/{}/pull/{}", effect.slug, pull.number))
+            && pull.base.as_ref().is_some_and(|branch| branch.name == *base)
+            && pull.head.sha.as_ref() == Some(sha)
+            && pull.head.repo.as_ref().is_some_and(|repo| repo.full_name.eq_ignore_ascii_case(&effect.slug))
     }
 
     fn pull_request_path(owner: &str, repo: &str, number: u64) -> String {
@@ -179,6 +236,7 @@ impl GithubClient for ReqwestGithubClient {
         number: u64,
     ) -> impl Future<Output = Result<PullRequestDetails, GithubError>> + Send {
         async move {
+            self.check_target(owner, repo, Some(number))?;
             let response =
                 send(self.request(Method::GET, Self::pull_request_path(owner, repo, number)))
                     .await?;
@@ -195,12 +253,16 @@ impl GithubClient for ReqwestGithubClient {
         method: &str,
     ) -> impl Future<Output = Result<(), GithubError>> + Send {
         async move {
+            self.check_target(owner, repo, Some(number))?;
             let path = format!("{}/merge", Self::pull_request_path(owner, repo, number));
-            send(with_json(
+            let response = self.mutate(with_json(
                 self.request(Method::PUT, path),
                 serde_json::json!({ "merge_method": method }),
             ))
             .await?;
+            if decode::<serde_json::Value>(response).await?["merged"] != true {
+                return Err(GithubError::InvalidResponse("Merge not confirmed".into()));
+            }
             Ok(())
         }
     }
@@ -212,11 +274,15 @@ impl GithubClient for ReqwestGithubClient {
         number: u64,
     ) -> impl Future<Output = Result<(), GithubError>> + Send {
         async move {
-            send(with_json(
+            self.check_target(owner, repo, Some(number))?;
+            let response = self.mutate(with_json(
                 self.request(Method::PATCH, Self::pull_request_path(owner, repo, number)),
                 serde_json::json!({ "state": "closed" }),
             ))
             .await?;
+            if decode::<serde_json::Value>(response).await?["state"] != "closed" {
+                return Err(GithubError::InvalidResponse("Close not confirmed".into()));
+            }
             Ok(())
         }
     }
@@ -240,7 +306,8 @@ impl GithubClient for ReqwestGithubClient {
         request: CreatePullRequest<'_>,
     ) -> impl Future<Output = Result<PullRequest, GithubError>> + Send {
         async move {
-            let response = send(with_json(
+            self.check_target(owner, repo, None)?;
+            let response = self.mutate(with_json(
                 self.request(Method::POST, format!("/repos/{owner}/{repo}/pulls")),
                 serde_json::json!({
                     "title": request.title,
@@ -251,6 +318,9 @@ impl GithubClient for ReqwestGithubClient {
             ))
             .await?;
             let wire: GithubPullRequestSummary = decode(response).await?;
+            if !self.matches(&wire, request.head) {
+                return Err(GithubError::InvalidResponse("Unexpected pull request identity".into()));
+            }
             Ok(wire.into_pull_request())
         }
     }
@@ -262,16 +332,18 @@ impl GithubClient for ReqwestGithubClient {
         head_branch: &str,
     ) -> impl Future<Output = Result<Option<PullRequest>, GithubError>> + Send {
         async move {
+            self.check_target(owner, repo, None)?;
+            let head = format!("{owner}:{head_branch}");
+            let params = url::form_urlencoded::Serializer::new(String::new())
+                .append_pair("head", &head).finish();
             for page in 1..=MAX_PAGES {
-                let path = format!(
-                    "/repos/{owner}/{repo}/pulls?state=open&head={head_branch}&per_page={PAGE_SIZE}&page={page}"
-                );
+                let path = format!("/repos/{owner}/{repo}/pulls?state=open&{params}&per_page={PAGE_SIZE}&page={page}");
                 let response = send(self.request(Method::GET, path)).await?;
                 let wire: Vec<GithubPullRequestSummary> = decode(response).await?;
                 let last = wire.len() < PAGE_SIZE;
                 let found = wire
                     .into_iter()
-                    .find(|pull_request| pull_request.head.name == head_branch);
+                    .find(|pull_request| self.matches(pull_request, head_branch));
                 if found.is_some() || last {
                     return Ok(found.map(GithubPullRequestSummary::into_pull_request));
                 }
@@ -304,6 +376,13 @@ struct GithubPullRequest {
 struct GithubBranch {
     #[serde(rename = "ref")]
     name: String,
+    sha: Option<String>,
+    repo: Option<BranchRepository>,
+}
+
+#[derive(Deserialize)]
+struct BranchRepository {
+    full_name: String,
 }
 
 #[derive(Deserialize)]
@@ -314,6 +393,7 @@ struct GithubPullRequestSummary {
     #[serde(default)]
     merged: bool,
     head: GithubBranch,
+    base: Option<GithubBranch>,
 }
 
 impl GithubPullRequestSummary {

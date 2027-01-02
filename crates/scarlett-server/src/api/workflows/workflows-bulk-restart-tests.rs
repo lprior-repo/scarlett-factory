@@ -40,8 +40,7 @@ type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
 async fn mounted() -> TestResult<(ReplayDb, PgPool, Router)> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
     sqlx::query(
@@ -59,6 +58,7 @@ async fn post(router: &Router, path: &str) -> TestResult<Value> {
         .clone()
         .oneshot(
             axum::http::Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .method(Method::POST)
                 .uri(path)
                 .header("host", "localhost")

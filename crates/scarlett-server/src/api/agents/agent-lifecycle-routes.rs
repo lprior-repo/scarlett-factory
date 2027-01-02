@@ -60,6 +60,13 @@ pub(super) async fn handle(
         Ok(offset) => offset,
         Err(message) => return invalid("offset", message, headers),
     };
+    let offset = match headers.get("last-event-id") {
+        None => offset,
+        Some(value) => match value.to_str().ok().and_then(|id| id.parse::<u32>().ok()) {
+            Some(last) => f64::from(last) + 1.0,
+            None => return invalid("Last-Event-ID", "Expected a non-negative event index", headers),
+        },
+    };
     let recover = parts.uri.path().ends_with("/recover");
     if recover && run_id.is_empty() {
         return native_json(

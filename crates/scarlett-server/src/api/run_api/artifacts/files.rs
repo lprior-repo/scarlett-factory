@@ -281,6 +281,15 @@ type Flight = watch::Receiver<Option<Shared>>;
 #[derive(Clone, Default)]
 pub struct FilesInFlight(Arc<Mutex<HashMap<FlightKey, Flight>>>);
 
+struct ActiveFlight(FilesInFlight, FlightKey);
+
+impl Drop for ActiveFlight {
+    fn drop(&mut self) {
+        let FilesInFlight(flights) = &self.0;
+        flights.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.1);
+    }
+}
+
 impl FilesInFlight {
     async fn share<F>(&self, key: FlightKey, materialize: F) -> Shared
     where
@@ -293,22 +302,20 @@ impl FilesInFlight {
             } else {
                 let (sender, flight) = watch::channel(None);
                 flights.insert(key, flight.clone());
-                let registry = self.clone();
-                tokio::spawn(async move {
+                drop(flights);
+                let active = ActiveFlight(self.clone(), key);
+                crate::units::background_tasks::spawn(async move {
                     let result = AssertUnwindSafe(materialize)
                         .catch_unwind()
                         .await
                         .unwrap_or_else(|_| {
+                            tracing::error!("Run files materialization panicked");
                             Err(ArtifactError::internal(
                                 "Run files materialization panicked.",
                             ))
                         });
+                    drop(active);
                     sender.send_replace(Some(Arc::new(result)));
-                    registry
-                        .0
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .remove(&key);
                 });
                 flight
             }
@@ -323,6 +330,21 @@ impl FilesInFlight {
             )))
         })
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn failed_materialization_releases_the_key_for_a_fresh_request() {
+    let registry = FilesInFlight::default();
+    let key = FlightKey {
+        project: ProjectId(uuid::Uuid::nil()),
+        run_id: RunId::from_uuid(uuid::Uuid::nil()),
+        scope: QueryScope::Committed,
+    };
+    let first = registry.share(key, async { panic!("materializer failed") }).await;
+    assert!(matches!(first.as_ref(), Err(error) if error.detail == "Run files materialization panicked."));
+    let retry = registry.share(key, async { Err(ArtifactError::not_found("missing run")) }).await;
+    assert!(matches!(retry.as_ref(), Err(error) if error.status == StatusCode::NOT_FOUND));
 }
 
 pub(super) async fn list_run_files(

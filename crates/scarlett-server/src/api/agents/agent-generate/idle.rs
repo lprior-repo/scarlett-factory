@@ -136,7 +136,10 @@ struct Relay {
     ended: bool,
 }
 
-pub(super) async fn handle(mut job: Generation) -> Response {
+pub(super) async fn handle(
+    mut job: Generation,
+    reservation: Option<super::approval::Reservation>,
+) -> Response {
     let idle_limit = match validate_idle_body(&job.input, &job.headers) {
         Ok(limit) => limit,
         Err(response) => return response,
@@ -151,7 +154,7 @@ pub(super) async fn handle(mut job: Generation) -> Response {
         body.shift_remove("maxIdleMs");
         body.shift_remove("untilIdle");
     }
-    let response = execute(job, None, None).await;
+    let response = execute(job, None, reservation).await;
     if response.status() != StatusCode::OK
         || !response
             .headers()

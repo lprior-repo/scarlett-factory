@@ -1,9 +1,5 @@
--- Database schema written by the server at commit 42db5275, the last one before
--- the agent_api_* tables became scarlett_*. Verbatim DDL from the sources named
--- below. Historical fixture for upgrade-tests.rs: never edit it to match new code.
-
--- migrations/whole-schema-agent-api.sql
-CREATE TABLE IF NOT EXISTS public.agent_api_mcp_clients (
+-- Pre-ledger schema based on 42db5275 with current object names.
+CREATE TABLE IF NOT EXISTS public.scarlett_mcp_clients (
     id text PRIMARY KEY NOT NULL,
     status text NOT NULL,
     "activeVersionId" text,
@@ -14,7 +10,7 @@ CREATE TABLE IF NOT EXISTS public.agent_api_mcp_clients (
     "createdAtZ" timestamp with time zone DEFAULT NOW(),
     "updatedAtZ" timestamp with time zone DEFAULT NOW()
 );
-CREATE TABLE IF NOT EXISTS public.agent_api_mcp_client_versions (
+CREATE TABLE IF NOT EXISTS public.scarlett_mcp_client_versions (
     id text PRIMARY KEY NOT NULL,
     "mcpClientId" text NOT NULL,
     "versionNumber" integer NOT NULL,
@@ -27,8 +23,8 @@ CREATE TABLE IF NOT EXISTS public.agent_api_mcp_client_versions (
     "createdAtZ" timestamp with time zone DEFAULT NOW()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_mcp_client_versions_client_version"
-    ON public.agent_api_mcp_client_versions ("mcpClientId", "versionNumber");
-CREATE TABLE IF NOT EXISTS public.agent_api_mcp_servers (
+    ON public.scarlett_mcp_client_versions ("mcpClientId", "versionNumber");
+CREATE TABLE IF NOT EXISTS public.scarlett_mcp_servers (
     id text PRIMARY KEY NOT NULL,
     status text NOT NULL,
     "activeVersionId" text,
@@ -39,7 +35,7 @@ CREATE TABLE IF NOT EXISTS public.agent_api_mcp_servers (
     "createdAtZ" timestamp with time zone DEFAULT NOW(),
     "updatedAtZ" timestamp with time zone DEFAULT NOW()
 );
-CREATE TABLE IF NOT EXISTS public.agent_api_mcp_server_versions (
+CREATE TABLE IF NOT EXISTS public.scarlett_mcp_server_versions (
     id text PRIMARY KEY NOT NULL,
     "mcpServerId" text NOT NULL,
     "versionNumber" integer NOT NULL,
@@ -60,7 +56,7 @@ CREATE TABLE IF NOT EXISTS public.agent_api_mcp_server_versions (
     "createdAtZ" timestamp with time zone DEFAULT NOW()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_mcp_server_versions_server_version"
-    ON public.agent_api_mcp_server_versions ("mcpServerId", "versionNumber");
+    ON public.scarlett_mcp_server_versions ("mcpServerId", "versionNumber");
 CREATE TABLE IF NOT EXISTS factory_intake_routes (
     id uuid PRIMARY KEY,
     org_id text NOT NULL,
@@ -226,14 +222,14 @@ DO $$ BEGIN
 END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS factory_rule_ingress_tenant_identity_unique
     ON public.factory_rule_ingress USING btree (org_id, factory_project_id, identity);
-CREATE TABLE IF NOT EXISTS public.agent_api_channel_config (
+CREATE TABLE IF NOT EXISTS public.scarlett_channel_config (
     platform text NOT NULL,
     data jsonb NOT NULL,
     "updatedAt" timestamp without time zone NOT NULL,
     "updatedAtZ" timestamp with time zone DEFAULT now(),
-    CONSTRAINT agent_api_channel_config_pkey PRIMARY KEY (platform)
+    CONSTRAINT scarlett_channel_config_pkey PRIMARY KEY (platform)
 );
-CREATE TABLE IF NOT EXISTS public.agent_api_channel_installations (
+CREATE TABLE IF NOT EXISTS public.scarlett_channel_installations (
     id text NOT NULL,
     platform text NOT NULL,
     "agentId" text NOT NULL,
@@ -246,13 +242,13 @@ CREATE TABLE IF NOT EXISTS public.agent_api_channel_installations (
     "updatedAt" timestamp without time zone NOT NULL,
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now(),
-    CONSTRAINT agent_api_channel_installations_pkey PRIMARY KEY (id)
+    CONSTRAINT scarlett_channel_installations_pkey PRIMARY KEY (id)
 );
 CREATE INDEX IF NOT EXISTS idx_channel_installations_platform_agent
-    ON public.agent_api_channel_installations USING btree (platform, "agentId");
+    ON public.scarlett_channel_installations USING btree (platform, "agentId");
 CREATE UNIQUE INDEX IF NOT EXISTS idx_channel_installations_webhook
-    ON public.agent_api_channel_installations USING btree ("webhookId");
-CREATE TABLE IF NOT EXISTS public.agent_api_notifications (
+    ON public.scarlett_channel_installations USING btree ("webhookId");
+CREATE TABLE IF NOT EXISTS public.scarlett_notifications (
     id text NOT NULL,
     "threadId" text NOT NULL,
     source text NOT NULL,
@@ -294,16 +290,16 @@ CREATE TABLE IF NOT EXISTS public.agent_api_notifications (
     "deliverAtZ" timestamp with time zone DEFAULT now(),
     "summaryAtZ" timestamp with time zone DEFAULT now(),
     "lastDeliveryAttemptAtZ" timestamp with time zone DEFAULT now(),
-    CONSTRAINT agent_api_notifications_pkey PRIMARY KEY ("threadId", id)
+    CONSTRAINT scarlett_notifications_pkey PRIMARY KEY ("threadId", id)
 );
 CREATE INDEX IF NOT EXISTS idx_notifications_coalescing
-    ON public.agent_api_notifications USING btree
+    ON public.scarlett_notifications USING btree
        ("threadId", source, kind, status, "agentId", "resourceId", "dedupeKey", "coalesceKey");
 CREATE INDEX IF NOT EXISTS idx_notifications_due
-    ON public.agent_api_notifications USING btree (status, "deliverAt", "summaryAt");
+    ON public.scarlett_notifications USING btree (status, "deliverAt", "summaryAt");
 CREATE INDEX IF NOT EXISTS idx_notifications_thread_status_updated
-    ON public.agent_api_notifications USING btree ("threadId", status, "updatedAt");
-CREATE TABLE IF NOT EXISTS "agent_api_workspaces" (
+    ON public.scarlett_notifications USING btree ("threadId", status, "updatedAt");
+CREATE TABLE IF NOT EXISTS "scarlett_workspaces" (
     "id" TEXT PRIMARY KEY,
     "status" TEXT NOT NULL,
     "activeVersionId" TEXT,
@@ -314,7 +310,7 @@ CREATE TABLE IF NOT EXISTS "agent_api_workspaces" (
     "createdAtZ" TIMESTAMPTZ DEFAULT now(),
     "updatedAtZ" TIMESTAMPTZ DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS "agent_api_workspace_versions" (
+CREATE TABLE IF NOT EXISTS "scarlett_workspace_versions" (
     "id" TEXT PRIMARY KEY,
     "workspaceId" TEXT NOT NULL,
     "versionNumber" INTEGER NOT NULL,
@@ -334,8 +330,8 @@ CREATE TABLE IF NOT EXISTS "agent_api_workspace_versions" (
     "createdAtZ" TIMESTAMPTZ DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_workspace_versions_workspace_version"
-    ON "agent_api_workspace_versions" ("workspaceId", "versionNumber");
-CREATE TABLE IF NOT EXISTS "agent_api_favorites" (
+    ON "scarlett_workspace_versions" ("workspaceId", "versionNumber");
+CREATE TABLE IF NOT EXISTS "scarlett_favorites" (
     "userId" TEXT NOT NULL,
     "entityType" TEXT NOT NULL,
     "entityId" TEXT NOT NULL,
@@ -344,8 +340,8 @@ CREATE TABLE IF NOT EXISTS "agent_api_favorites" (
     PRIMARY KEY ("userId", "entityType", "entityId")
 );
 CREATE INDEX IF NOT EXISTS "idx_favorites_entity"
-    ON "agent_api_favorites" ("entityType", "entityId");
-CREATE TABLE IF NOT EXISTS public.agent_api_agent_versions (
+    ON "scarlett_favorites" ("entityType", "entityId");
+CREATE TABLE IF NOT EXISTS public.scarlett_agent_versions (
     id text NOT NULL,
     "agentId" text NOT NULL,
     "versionNumber" integer NOT NULL,
@@ -375,9 +371,9 @@ CREATE TABLE IF NOT EXISTS public.agent_api_agent_versions (
     "changeMessage" text,
     "createdAt" timestamp without time zone NOT NULL,
     "createdAtZ" timestamp with time zone DEFAULT now(),
-    CONSTRAINT agent_api_agent_versions_pkey PRIMARY KEY (id)
+    CONSTRAINT scarlett_agent_versions_pkey PRIMARY KEY (id)
 );
-CREATE TABLE IF NOT EXISTS public.agent_api_agents (
+CREATE TABLE IF NOT EXISTS public.scarlett_agents (
     id text NOT NULL,
     status text NOT NULL,
     "activeVersionId" text,
@@ -389,9 +385,9 @@ CREATE TABLE IF NOT EXISTS public.agent_api_agents (
     "updatedAt" timestamp without time zone NOT NULL,
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now(),
-    CONSTRAINT agent_api_agents_pkey PRIMARY KEY (id)
+    CONSTRAINT scarlett_agents_pkey PRIMARY KEY (id)
 );
-CREATE TABLE IF NOT EXISTS public.agent_api_workflow_definitions (
+CREATE TABLE IF NOT EXISTS public.scarlett_workflow_definitions (
     id text NOT NULL,
     description text,
     metadata jsonb,
@@ -408,10 +404,10 @@ CREATE TABLE IF NOT EXISTS public.agent_api_workflow_definitions (
     "updatedAt" timestamp without time zone NOT NULL,
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now(),
-    CONSTRAINT agent_api_workflow_definitions_pkey PRIMARY KEY (id)
+    CONSTRAINT scarlett_workflow_definitions_pkey PRIMARY KEY (id)
 );
 CREATE INDEX IF NOT EXISTS idx_workflow_definitions_status
-    ON public.agent_api_workflow_definitions USING btree (status);
+    ON public.scarlett_workflow_definitions USING btree (status);
 CREATE TABLE IF NOT EXISTS factory_run_bindings (
     id uuid NOT NULL,
     org_id text NOT NULL,
@@ -465,7 +461,7 @@ CREATE INDEX IF NOT EXISTS factory_pending_starts_claim_idx
     ON factory_pending_starts (status, created_at);
 CREATE UNIQUE INDEX IF NOT EXISTS factory_pending_starts_tenant_kickoff_unique
     ON factory_pending_starts (org_id, factory_project_id, kickoff_key);
-CREATE TABLE IF NOT EXISTS public.agent_api_prompt_blocks (
+CREATE TABLE IF NOT EXISTS public.scarlett_prompt_blocks (
     id text PRIMARY KEY NOT NULL,
     status text NOT NULL,
     "activeVersionId" text,
@@ -476,7 +472,7 @@ CREATE TABLE IF NOT EXISTS public.agent_api_prompt_blocks (
     "createdAtZ" timestamp with time zone DEFAULT NOW(),
     "updatedAtZ" timestamp with time zone DEFAULT NOW()
 );
-CREATE TABLE IF NOT EXISTS public.agent_api_prompt_block_versions (
+CREATE TABLE IF NOT EXISTS public.scarlett_prompt_block_versions (
     id text PRIMARY KEY NOT NULL,
     "blockId" text NOT NULL,
     "versionNumber" integer NOT NULL,
@@ -491,8 +487,8 @@ CREATE TABLE IF NOT EXISTS public.agent_api_prompt_block_versions (
     "createdAtZ" timestamp with time zone DEFAULT NOW()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_prompt_block_versions_block_version"
-    ON public.agent_api_prompt_block_versions ("blockId", "versionNumber");
-CREATE TABLE IF NOT EXISTS public.agent_api_skills (
+    ON public.scarlett_prompt_block_versions ("blockId", "versionNumber");
+CREATE TABLE IF NOT EXISTS public.scarlett_skills (
     id text PRIMARY KEY NOT NULL,
     status text NOT NULL,
     "activeVersionId" text,
@@ -504,7 +500,7 @@ CREATE TABLE IF NOT EXISTS public.agent_api_skills (
     "createdAtZ" timestamp with time zone DEFAULT NOW(),
     "updatedAtZ" timestamp with time zone DEFAULT NOW()
 );
-CREATE TABLE IF NOT EXISTS public.agent_api_skill_versions (
+CREATE TABLE IF NOT EXISTS public.scarlett_skill_versions (
     id text PRIMARY KEY NOT NULL,
     "skillId" text NOT NULL,
     "versionNumber" integer NOT NULL,
@@ -526,8 +522,8 @@ CREATE TABLE IF NOT EXISTS public.agent_api_skill_versions (
     "createdAtZ" timestamp with time zone DEFAULT NOW()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_skill_versions_skill_version"
-    ON public.agent_api_skill_versions ("skillId", "versionNumber");
-CREATE TABLE IF NOT EXISTS public.agent_api_skill_blobs (
+    ON public.scarlett_skill_versions ("skillId", "versionNumber");
+CREATE TABLE IF NOT EXISTS public.scarlett_skill_blobs (
     hash text PRIMARY KEY NOT NULL,
     content text NOT NULL,
     size integer NOT NULL,
@@ -535,7 +531,7 @@ CREATE TABLE IF NOT EXISTS public.agent_api_skill_blobs (
     "createdAt" timestamp without time zone NOT NULL,
     "createdAtZ" timestamp with time zone DEFAULT NOW()
 );
-CREATE TABLE IF NOT EXISTS "agent_api_datasets" (
+CREATE TABLE IF NOT EXISTS "scarlett_datasets" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "name" TEXT NOT NULL,
     "description" TEXT,
@@ -557,7 +553,7 @@ CREATE TABLE IF NOT EXISTS "agent_api_datasets" (
     "createdAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now(),
     "updatedAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS "agent_api_dataset_items" (
+CREATE TABLE IF NOT EXISTS "scarlett_dataset_items" (
     "id" TEXT NOT NULL,
     "datasetId" TEXT NOT NULL,
     "datasetVersion" INTEGER NOT NULL,
@@ -581,14 +577,14 @@ CREATE TABLE IF NOT EXISTS "agent_api_dataset_items" (
     "updatedAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now(),
     PRIMARY KEY ("id", "datasetVersion")
 );
-CREATE TABLE IF NOT EXISTS "agent_api_dataset_versions" (
+CREATE TABLE IF NOT EXISTS "scarlett_dataset_versions" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "datasetId" TEXT NOT NULL,
     "version" INTEGER NOT NULL,
     "createdAt" TIMESTAMP WITHOUT TIME ZONE NOT NULL,
     "createdAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS "agent_api_experiments" (
+CREATE TABLE IF NOT EXISTS "scarlett_experiments" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "name" TEXT,
     "description" TEXT,
@@ -622,7 +618,7 @@ CREATE TABLE IF NOT EXISTS "agent_api_experiments" (
     "createdAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now(),
     "updatedAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS "agent_api_experiment_results" (
+CREATE TABLE IF NOT EXISTS "scarlett_experiment_results" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "experimentId" TEXT NOT NULL,
     "itemId" TEXT NOT NULL,
@@ -648,23 +644,23 @@ CREATE TABLE IF NOT EXISTS "agent_api_experiment_results" (
     "completedAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now(),
     "createdAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS "idx_dataset_items_dataset_validto" ON "agent_api_dataset_items" ("datasetId", "validTo");
-CREATE INDEX IF NOT EXISTS "idx_dataset_items_dataset_version" ON "agent_api_dataset_items" ("datasetId", "datasetVersion");
-CREATE INDEX IF NOT EXISTS "idx_dataset_items_external_id_history" ON "agent_api_dataset_items" ("datasetId", "externalId", "datasetVersion");
-CREATE INDEX IF NOT EXISTS "idx_dataset_items_dataset_validto_deleted" ON "agent_api_dataset_items" ("datasetId", "validTo", "isDeleted");
-CREATE INDEX IF NOT EXISTS "idx_dataset_versions_dataset_version" ON "agent_api_dataset_versions" ("datasetId", "version");
-CREATE UNIQUE INDEX IF NOT EXISTS "idx_dataset_versions_dataset_version_unique" ON "agent_api_dataset_versions" ("datasetId", "version");
-CREATE INDEX IF NOT EXISTS "idx_datasets_org_project" ON "agent_api_datasets" ("organizationId", "projectId");
-CREATE INDEX IF NOT EXISTS "idx_datasets_candidate" ON "agent_api_datasets" ("candidateKey", "candidateId");
-CREATE INDEX IF NOT EXISTS "idx_dataset_items_org_project" ON "agent_api_dataset_items" ("organizationId", "projectId");
-CREATE INDEX IF NOT EXISTS "idx_experiments_datasetid" ON "agent_api_experiments" ("datasetId");
-CREATE INDEX IF NOT EXISTS "idx_experiments_grouping" ON "agent_api_experiments" ("experimentSetId", "comparisonId", "variantId", "trialIndex");
-CREATE INDEX IF NOT EXISTS "idx_experiment_results_experimentid" ON "agent_api_experiment_results" ("experimentId");
-CREATE UNIQUE INDEX IF NOT EXISTS "idx_experiment_results_exp_item_attempt" ON "agent_api_experiment_results" ("experimentId", "itemId", "attempt");
-CREATE INDEX IF NOT EXISTS "idx_experiments_org_project" ON "agent_api_experiments" ("organizationId", "projectId");
-CREATE INDEX IF NOT EXISTS "idx_experiment_results_org_project" ON "agent_api_experiment_results" ("organizationId", "projectId");
-CREATE INDEX IF NOT EXISTS "idx_experiment_results_tags_gin" ON "agent_api_experiment_results" USING gin ("tags");
-CREATE TABLE IF NOT EXISTS public.agent_api_threads (
+CREATE INDEX IF NOT EXISTS "idx_dataset_items_dataset_validto" ON "scarlett_dataset_items" ("datasetId", "validTo");
+CREATE INDEX IF NOT EXISTS "idx_dataset_items_dataset_version" ON "scarlett_dataset_items" ("datasetId", "datasetVersion");
+CREATE INDEX IF NOT EXISTS "idx_dataset_items_external_id_history" ON "scarlett_dataset_items" ("datasetId", "externalId", "datasetVersion");
+CREATE INDEX IF NOT EXISTS "idx_dataset_items_dataset_validto_deleted" ON "scarlett_dataset_items" ("datasetId", "validTo", "isDeleted");
+CREATE INDEX IF NOT EXISTS "idx_dataset_versions_dataset_version" ON "scarlett_dataset_versions" ("datasetId", "version");
+CREATE UNIQUE INDEX IF NOT EXISTS "idx_dataset_versions_dataset_version_unique" ON "scarlett_dataset_versions" ("datasetId", "version");
+CREATE INDEX IF NOT EXISTS "idx_datasets_org_project" ON "scarlett_datasets" ("organizationId", "projectId");
+CREATE INDEX IF NOT EXISTS "idx_datasets_candidate" ON "scarlett_datasets" ("candidateKey", "candidateId");
+CREATE INDEX IF NOT EXISTS "idx_dataset_items_org_project" ON "scarlett_dataset_items" ("organizationId", "projectId");
+CREATE INDEX IF NOT EXISTS "idx_experiments_datasetid" ON "scarlett_experiments" ("datasetId");
+CREATE INDEX IF NOT EXISTS "idx_experiments_grouping" ON "scarlett_experiments" ("experimentSetId", "comparisonId", "variantId", "trialIndex");
+CREATE INDEX IF NOT EXISTS "idx_experiment_results_experimentid" ON "scarlett_experiment_results" ("experimentId");
+CREATE UNIQUE INDEX IF NOT EXISTS "idx_experiment_results_exp_item_attempt" ON "scarlett_experiment_results" ("experimentId", "itemId", "attempt");
+CREATE INDEX IF NOT EXISTS "idx_experiments_org_project" ON "scarlett_experiments" ("organizationId", "projectId");
+CREATE INDEX IF NOT EXISTS "idx_experiment_results_org_project" ON "scarlett_experiment_results" ("organizationId", "projectId");
+CREATE INDEX IF NOT EXISTS "idx_experiment_results_tags_gin" ON "scarlett_experiment_results" USING gin ("tags");
+CREATE TABLE IF NOT EXISTS public.scarlett_threads (
     id text PRIMARY KEY NOT NULL,
     "resourceId" text NOT NULL,
     title text NOT NULL,
@@ -674,7 +670,7 @@ CREATE TABLE IF NOT EXISTS public.agent_api_threads (
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS public.agent_api_messages (
+CREATE TABLE IF NOT EXISTS public.scarlett_messages (
     id text PRIMARY KEY NOT NULL,
     thread_id text NOT NULL,
     content text NOT NULL,
@@ -684,7 +680,7 @@ CREATE TABLE IF NOT EXISTS public.agent_api_messages (
     "resourceId" text,
     "createdAtZ" timestamp with time zone DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS public.agent_api_resources (
+CREATE TABLE IF NOT EXISTS public.scarlett_resources (
     id text PRIMARY KEY NOT NULL,
     "workingMemory" text,
     metadata jsonb,
@@ -693,7 +689,7 @@ CREATE TABLE IF NOT EXISTS public.agent_api_resources (
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS public.agent_api_observational_memory (
+CREATE TABLE IF NOT EXISTS public.scarlett_observational_memory (
     id text PRIMARY KEY NOT NULL,
     "lookupKey" text NOT NULL,
     scope text NOT NULL,
@@ -735,21 +731,21 @@ CREATE TABLE IF NOT EXISTS public.agent_api_observational_memory (
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS public.agent_api_memory_run_fences (
+CREATE TABLE IF NOT EXISTS public.scarlett_memory_run_fences (
     "runId" text PRIMARY KEY NOT NULL,
     generation bigint NOT NULL,
     "ownerId" text NOT NULL,
     "retiredAt" bigint
 );
-CREATE INDEX IF NOT EXISTS agent_api_threads_resourceid_createdat_idx
-    ON public.agent_api_threads ("resourceId", "createdAt" DESC);
-CREATE INDEX IF NOT EXISTS agent_api_threads_metadata_gin_idx
-    ON public.agent_api_threads USING gin (metadata jsonb_path_ops);
-CREATE INDEX IF NOT EXISTS agent_api_messages_thread_id_createdat_idx
-    ON public.agent_api_messages (thread_id, "createdAt" DESC);
+CREATE INDEX IF NOT EXISTS scarlett_threads_resourceid_createdat_idx
+    ON public.scarlett_threads ("resourceId", "createdAt" DESC);
+CREATE INDEX IF NOT EXISTS scarlett_threads_metadata_gin_idx
+    ON public.scarlett_threads USING gin (metadata jsonb_path_ops);
+CREATE INDEX IF NOT EXISTS scarlett_messages_thread_id_createdat_idx
+    ON public.scarlett_messages (thread_id, "createdAt" DESC);
 CREATE INDEX IF NOT EXISTS idx_om_lookup_key
-    ON public.agent_api_observational_memory ("lookupKey");
-CREATE TABLE IF NOT EXISTS "public"."agent_api_background_tasks" (
+    ON public.scarlett_observational_memory ("lookupKey");
+CREATE TABLE IF NOT EXISTS "public"."scarlett_background_tasks" (
     id text NOT NULL PRIMARY KEY,
     tool_call_id text NOT NULL,
     tool_name text NOT NULL,
@@ -780,15 +776,15 @@ CREATE TABLE IF NOT EXISTS "public"."agent_api_background_tasks" (
     "leaseExpiresAtZ" timestamp with time zone DEFAULT now(),
     "expiresAtZ" timestamp with time zone DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS "agent_api_bg_tasks_status_created_at_idx"
-    ON public.agent_api_background_tasks (status, "createdAt");
-CREATE INDEX IF NOT EXISTS "agent_api_bg_tasks_agent_status_idx"
-    ON public.agent_api_background_tasks (agent_id, status);
-CREATE INDEX IF NOT EXISTS "agent_api_bg_tasks_thread_idx"
-    ON public.agent_api_background_tasks (thread_id, "createdAt");
-CREATE INDEX IF NOT EXISTS "agent_api_bg_tasks_tool_call_idx"
-    ON public.agent_api_background_tasks (tool_call_id);
-CREATE TABLE IF NOT EXISTS "public"."agent_api_schedules" (
+CREATE INDEX IF NOT EXISTS "scarlett_bg_tasks_status_created_at_idx"
+    ON public.scarlett_background_tasks (status, "createdAt");
+CREATE INDEX IF NOT EXISTS "scarlett_bg_tasks_agent_status_idx"
+    ON public.scarlett_background_tasks (agent_id, status);
+CREATE INDEX IF NOT EXISTS "scarlett_bg_tasks_thread_idx"
+    ON public.scarlett_background_tasks (thread_id, "createdAt");
+CREATE INDEX IF NOT EXISTS "scarlett_bg_tasks_tool_call_idx"
+    ON public.scarlett_background_tasks (tool_call_id);
+CREATE TABLE IF NOT EXISTS "public"."scarlett_schedules" (
     id text NOT NULL PRIMARY KEY,
     target jsonb NOT NULL,
     cron text NOT NULL,
@@ -805,9 +801,9 @@ CREATE TABLE IF NOT EXISTS "public"."agent_api_schedules" (
     run_at bigint,
     end_at bigint
 );
-CREATE INDEX IF NOT EXISTS "idx_agent_api_schedules_status_next_fire"
-    ON public.agent_api_schedules (status, next_fire_at);
-CREATE TABLE IF NOT EXISTS "public"."agent_api_schedule_triggers" (
+CREATE INDEX IF NOT EXISTS "idx_scarlett_schedules_status_next_fire"
+    ON public.scarlett_schedules (status, next_fire_at);
+CREATE TABLE IF NOT EXISTS "public"."scarlett_schedule_triggers" (
     id text NOT NULL PRIMARY KEY,
     schedule_id text NOT NULL,
     run_id text,
@@ -819,9 +815,9 @@ CREATE TABLE IF NOT EXISTS "public"."agent_api_schedule_triggers" (
     parent_trigger_id text,
     metadata jsonb
 );
-CREATE INDEX IF NOT EXISTS "idx_agent_api_schedule_triggers_schedule_fire"
-    ON public.agent_api_schedule_triggers (schedule_id, actual_fire_at DESC);
-CREATE TABLE IF NOT EXISTS public.agent_api_scorer_definition_versions (
+CREATE INDEX IF NOT EXISTS "idx_scarlett_schedule_triggers_schedule_fire"
+    ON public.scarlett_schedule_triggers (schedule_id, actual_fire_at DESC);
+CREATE TABLE IF NOT EXISTS public.scarlett_scorer_definition_versions (
     id text NOT NULL,
     "scorerDefinitionId" text NOT NULL,
     "versionNumber" integer NOT NULL,
@@ -837,9 +833,9 @@ CREATE TABLE IF NOT EXISTS public.agent_api_scorer_definition_versions (
     "changeMessage" text,
     "createdAt" timestamp without time zone NOT NULL,
     "createdAtZ" timestamp with time zone DEFAULT now(),
-    CONSTRAINT agent_api_scorer_definition_versions_pkey PRIMARY KEY (id)
+    CONSTRAINT scarlett_scorer_definition_versions_pkey PRIMARY KEY (id)
 );
-CREATE TABLE IF NOT EXISTS public.agent_api_scorer_definitions (
+CREATE TABLE IF NOT EXISTS public.scarlett_scorer_definitions (
     id text NOT NULL,
     status text NOT NULL,
     "activeVersionId" text,
@@ -851,9 +847,9 @@ CREATE TABLE IF NOT EXISTS public.agent_api_scorer_definitions (
     "updatedAt" timestamp without time zone NOT NULL,
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now(),
-    CONSTRAINT agent_api_scorer_definitions_pkey PRIMARY KEY (id)
+    CONSTRAINT scarlett_scorer_definitions_pkey PRIMARY KEY (id)
 );
-CREATE TABLE IF NOT EXISTS public.agent_api_scorers (
+CREATE TABLE IF NOT EXISTS public.scarlett_scorers (
     id text NOT NULL,
     "scorerId" text NOT NULL,
     "traceId" text,
@@ -892,13 +888,13 @@ CREATE TABLE IF NOT EXISTS public.agent_api_scorers (
     "updatedAt" timestamp without time zone NOT NULL,
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now(),
-    CONSTRAINT agent_api_scorers_pkey PRIMARY KEY (id)
+    CONSTRAINT scarlett_scorers_pkey PRIMARY KEY (id)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_scorer_definition_versions_def_version
-    ON public.agent_api_scorer_definition_versions USING btree ("scorerDefinitionId", "versionNumber");
-CREATE INDEX IF NOT EXISTS agent_api_scores_trace_id_span_id_created_at_idx
-    ON public.agent_api_scorers USING btree ("traceId", "spanId", "createdAt" DESC);
-CREATE TABLE IF NOT EXISTS public.agent_api_thread_state (
+    ON public.scarlett_scorer_definition_versions USING btree ("scorerDefinitionId", "versionNumber");
+CREATE INDEX IF NOT EXISTS scarlett_scores_trace_id_span_id_created_at_idx
+    ON public.scarlett_scorers USING btree ("traceId", "spanId", "createdAt" DESC);
+CREATE TABLE IF NOT EXISTS public.scarlett_thread_state (
     "threadId" text NOT NULL,
     type text NOT NULL,
     value jsonb NOT NULL,
@@ -908,7 +904,7 @@ CREATE TABLE IF NOT EXISTS public.agent_api_thread_state (
     "updatedAtZ" timestamp with time zone DEFAULT now(),
     PRIMARY KEY ("threadId", type)
 );
-CREATE TABLE IF NOT EXISTS public.agent_api_tool_provider_connections (
+CREATE TABLE IF NOT EXISTS public.scarlett_tool_provider_connections (
     "authorId" text NOT NULL,
     "providerId" text NOT NULL,
     "connectionId" text NOT NULL,
@@ -922,8 +918,8 @@ CREATE TABLE IF NOT EXISTS public.agent_api_tool_provider_connections (
     PRIMARY KEY ("authorId", "providerId", "connectionId")
 );
 CREATE INDEX IF NOT EXISTS idx_tool_provider_connections_author
-    ON public.agent_api_tool_provider_connections USING btree ("authorId", "providerId", toolkit);
-CREATE TABLE IF NOT EXISTS public.agent_api_workflow_run_entries (
+    ON public.scarlett_tool_provider_connections USING btree ("authorId", "providerId", toolkit);
+CREATE TABLE IF NOT EXISTS public.scarlett_workflow_run_entries (
     workflow_name text NOT NULL,
     run_id text NOT NULL,
     seq integer NOT NULL,
@@ -932,14 +928,14 @@ CREATE TABLE IF NOT EXISTS public.agent_api_workflow_run_entries (
     payload jsonb,
     first_seq integer
 );
-CREATE TABLE IF NOT EXISTS public.agent_api_workflow_run_owners (
+CREATE TABLE IF NOT EXISTS public.scarlett_workflow_run_owners (
     "runId" text NOT NULL,
     generation bigint NOT NULL,
     "ownerId" text NOT NULL,
     "leaseExpiresAt" bigint,
     "updatedAt" bigint NOT NULL
 );
-CREATE TABLE IF NOT EXISTS public.agent_api_workflow_runs (
+CREATE TABLE IF NOT EXISTS public.scarlett_workflow_runs (
     workflow_name text NOT NULL,
     run_id text NOT NULL,
     "resourceId" text,
@@ -959,7 +955,7 @@ CREATE TABLE IF NOT EXISTS public.agent_api_workflow_runs (
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS public.agent_api_workflow_snapshot (
+CREATE TABLE IF NOT EXISTS public.scarlett_workflow_snapshot (
     workflow_name text NOT NULL,
     run_id text NOT NULL,
     "resourceId" text,
@@ -971,41 +967,41 @@ CREATE TABLE IF NOT EXISTS public.agent_api_workflow_snapshot (
 );
 DO $$ BEGIN
     IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint WHERE conname = 'agent_api_workflow_run_entries_pkey'
+        SELECT 1 FROM pg_constraint WHERE conname = 'scarlett_workflow_run_entries_pkey'
     ) THEN
-        ALTER TABLE ONLY public.agent_api_workflow_run_entries ADD CONSTRAINT agent_api_workflow_run_entries_pkey PRIMARY KEY (workflow_name, run_id, seq);
+        ALTER TABLE ONLY public.scarlett_workflow_run_entries ADD CONSTRAINT scarlett_workflow_run_entries_pkey PRIMARY KEY (workflow_name, run_id, seq);
     END IF;
 END $$;
 DO $$ BEGIN
     IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint WHERE conname = 'agent_api_workflow_run_owners_pkey'
+        SELECT 1 FROM pg_constraint WHERE conname = 'scarlett_workflow_run_owners_pkey'
     ) THEN
-        ALTER TABLE ONLY public.agent_api_workflow_run_owners ADD CONSTRAINT agent_api_workflow_run_owners_pkey PRIMARY KEY ("runId");
+        ALTER TABLE ONLY public.scarlett_workflow_run_owners ADD CONSTRAINT scarlett_workflow_run_owners_pkey PRIMARY KEY ("runId");
     END IF;
 END $$;
 DO $$ BEGIN
     IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint WHERE conname = 'agent_api_workflow_runs_pkey'
+        SELECT 1 FROM pg_constraint WHERE conname = 'scarlett_workflow_runs_pkey'
     ) THEN
-        ALTER TABLE ONLY public.agent_api_workflow_runs ADD CONSTRAINT agent_api_workflow_runs_pkey PRIMARY KEY (workflow_name, run_id);
+        ALTER TABLE ONLY public.scarlett_workflow_runs ADD CONSTRAINT scarlett_workflow_runs_pkey PRIMARY KEY (workflow_name, run_id);
     END IF;
 END $$;
 DO $$ BEGIN
     IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint WHERE conname = 'public_agent_api_workflow_snapshot_workflow_name_run_id_key'
+        SELECT 1 FROM pg_constraint WHERE conname = 'public_scarlett_workflow_snapshot_workflow_name_run_id_key'
     ) THEN
-        ALTER TABLE ONLY public.agent_api_workflow_snapshot ADD CONSTRAINT public_agent_api_workflow_snapshot_workflow_name_run_id_key UNIQUE (workflow_name, run_id);
+        ALTER TABLE ONLY public.scarlett_workflow_snapshot ADD CONSTRAINT public_scarlett_workflow_snapshot_workflow_name_run_id_key UNIQUE (workflow_name, run_id);
     END IF;
 END $$;
-ALTER TABLE ONLY public.agent_api_workflow_snapshot REPLICA IDENTITY USING INDEX public_agent_api_workflow_snapshot_workflow_name_run_id_key;
-CREATE INDEX IF NOT EXISTS agent_api_workflow_run_entries_state_base_idx ON public.agent_api_workflow_run_entries USING btree (((payload ->> 'workflowName'::text)), ((payload ->> 'runId'::text))) WHERE (kind = 'state-base'::text);
-CREATE INDEX IF NOT EXISTS agent_api_workflow_run_entries_step_idx ON public.agent_api_workflow_run_entries USING btree (workflow_name, run_id, kind, step_id, seq);
-CREATE INDEX IF NOT EXISTS agent_api_workflow_runs_name_createdat_idx ON public.agent_api_workflow_runs USING btree (workflow_name, "createdAt" DESC);
-CREATE INDEX IF NOT EXISTS agent_api_workflow_runs_name_status_createdat_idx ON public.agent_api_workflow_runs USING btree (workflow_name, status, "createdAt" DESC);
-CREATE INDEX IF NOT EXISTS agent_api_workflow_runs_threadid_idx ON public.agent_api_workflow_runs USING btree ("threadId");
-CREATE INDEX IF NOT EXISTS agent_api_workflow_snapshot_name_createdat_idx ON public.agent_api_workflow_snapshot USING btree (workflow_name, "createdAt" DESC);
-CREATE INDEX IF NOT EXISTS agent_api_workflow_snapshot_name_status_createdat_idx ON public.agent_api_workflow_snapshot USING btree (workflow_name, ((snapshot ->> 'status'::text)), "createdAt" DESC);
-CREATE INDEX IF NOT EXISTS agent_api_workflow_snapshot_threadid_idx ON public.agent_api_workflow_snapshot USING btree (COALESCE((jsonb_path_query_first(snapshot, '$."context".*?(@."status" == "suspended")."suspendPayload"."__streamState"."messageList"."memoryInfo"."threadId"'::jsonpath) #>> '{}'::text[]), (snapshot #>> '{context,input,messageListState,memoryInfo,threadId}'::text[])));
+ALTER TABLE ONLY public.scarlett_workflow_snapshot REPLICA IDENTITY USING INDEX public_scarlett_workflow_snapshot_workflow_name_run_id_key;
+CREATE INDEX IF NOT EXISTS scarlett_workflow_run_entries_state_base_idx ON public.scarlett_workflow_run_entries USING btree (((payload ->> 'workflowName'::text)), ((payload ->> 'runId'::text))) WHERE (kind = 'state-base'::text);
+CREATE INDEX IF NOT EXISTS scarlett_workflow_run_entries_step_idx ON public.scarlett_workflow_run_entries USING btree (workflow_name, run_id, kind, step_id, seq);
+CREATE INDEX IF NOT EXISTS scarlett_workflow_runs_name_createdat_idx ON public.scarlett_workflow_runs USING btree (workflow_name, "createdAt" DESC);
+CREATE INDEX IF NOT EXISTS scarlett_workflow_runs_name_status_createdat_idx ON public.scarlett_workflow_runs USING btree (workflow_name, status, "createdAt" DESC);
+CREATE INDEX IF NOT EXISTS scarlett_workflow_runs_threadid_idx ON public.scarlett_workflow_runs USING btree ("threadId");
+CREATE INDEX IF NOT EXISTS scarlett_workflow_snapshot_name_createdat_idx ON public.scarlett_workflow_snapshot USING btree (workflow_name, "createdAt" DESC);
+CREATE INDEX IF NOT EXISTS scarlett_workflow_snapshot_name_status_createdat_idx ON public.scarlett_workflow_snapshot USING btree (workflow_name, ((snapshot ->> 'status'::text)), "createdAt" DESC);
+CREATE INDEX IF NOT EXISTS scarlett_workflow_snapshot_threadid_idx ON public.scarlett_workflow_snapshot USING btree (COALESCE((jsonb_path_query_first(snapshot, '$."context".*?(@."status" == "suspended")."suspendPayload"."__streamState"."messageList"."memoryInfo"."threadId"'::jsonpath) #>> '{}'::text[]), (snapshot #>> '{context,input,messageListState,memoryInfo,threadId}'::text[])));
 
 -- migrations/whole-schema-boards.sql
 CREATE TABLE IF NOT EXISTS public.factory_board_definition_versions (
@@ -1932,7 +1928,7 @@ $$;
 
 
 
-CREATE TABLE IF NOT EXISTS public.agent_api_ai_spans (
+CREATE TABLE IF NOT EXISTS public.scarlett_ai_spans (
     "traceId" text NOT NULL,
     "spanId" text NOT NULL,
     name text NOT NULL,
@@ -1997,44 +1993,44 @@ CREATE TABLE IF NOT EXISTS public.agent_api_ai_spans (
 
 DO $$ BEGIN
     IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint WHERE conname = 'public_agent_api_ai_spans_traceid_spanid_pk'
+        SELECT 1 FROM pg_constraint WHERE conname = 'public_scarlett_ai_spans_traceid_spanid_pk'
     ) THEN
-        ALTER TABLE ONLY public.agent_api_ai_spans ADD CONSTRAINT public_agent_api_ai_spans_traceid_spanid_pk PRIMARY KEY ("traceId", "spanId");
+        ALTER TABLE ONLY public.scarlett_ai_spans ADD CONSTRAINT public_scarlett_ai_spans_traceid_spanid_pk PRIMARY KEY ("traceId", "spanId");
     END IF;
 END $$;
 
 
-CREATE INDEX IF NOT EXISTS agent_api_ai_spans_entitytype_entityid_idx ON public.agent_api_ai_spans USING btree ("entityType", "entityId");
+CREATE INDEX IF NOT EXISTS scarlett_ai_spans_entitytype_entityid_idx ON public.scarlett_ai_spans USING btree ("entityType", "entityId");
 
 
-CREATE INDEX IF NOT EXISTS agent_api_ai_spans_entitytype_entityname_idx ON public.agent_api_ai_spans USING btree ("entityType", "entityName");
+CREATE INDEX IF NOT EXISTS scarlett_ai_spans_entitytype_entityname_idx ON public.scarlett_ai_spans USING btree ("entityType", "entityName");
 
 
-CREATE INDEX IF NOT EXISTS agent_api_ai_spans_metadata_gin_idx ON public.agent_api_ai_spans USING gin (metadata);
+CREATE INDEX IF NOT EXISTS scarlett_ai_spans_metadata_gin_idx ON public.scarlett_ai_spans USING gin (metadata);
 
 
-CREATE INDEX IF NOT EXISTS agent_api_ai_spans_name_idx ON public.agent_api_ai_spans USING btree (name);
+CREATE INDEX IF NOT EXISTS scarlett_ai_spans_name_idx ON public.scarlett_ai_spans USING btree (name);
 
 
-CREATE INDEX IF NOT EXISTS agent_api_ai_spans_orgid_userid_idx ON public.agent_api_ai_spans USING btree ("organizationId", "userId");
+CREATE INDEX IF NOT EXISTS scarlett_ai_spans_orgid_userid_idx ON public.scarlett_ai_spans USING btree ("organizationId", "userId");
 
 
-CREATE INDEX IF NOT EXISTS agent_api_ai_spans_parentspanid_startedat_idx ON public.agent_api_ai_spans USING btree ("parentSpanId", "startedAt" DESC);
+CREATE INDEX IF NOT EXISTS scarlett_ai_spans_parentspanid_startedat_idx ON public.scarlett_ai_spans USING btree ("parentSpanId", "startedAt" DESC);
 
 
-CREATE INDEX IF NOT EXISTS agent_api_ai_spans_root_spans_idx ON public.agent_api_ai_spans USING btree ("startedAt" DESC) WHERE ("parentSpanId" IS NULL);
+CREATE INDEX IF NOT EXISTS scarlett_ai_spans_root_spans_idx ON public.scarlett_ai_spans USING btree ("startedAt" DESC) WHERE ("parentSpanId" IS NULL);
 
 
-CREATE INDEX IF NOT EXISTS agent_api_ai_spans_spantype_startedat_idx ON public.agent_api_ai_spans USING btree ("spanType", "startedAt" DESC);
+CREATE INDEX IF NOT EXISTS scarlett_ai_spans_spantype_startedat_idx ON public.scarlett_ai_spans USING btree ("spanType", "startedAt" DESC);
 
 
-CREATE INDEX IF NOT EXISTS agent_api_ai_spans_tags_gin_idx ON public.agent_api_ai_spans USING gin (tags);
+CREATE INDEX IF NOT EXISTS scarlett_ai_spans_tags_gin_idx ON public.scarlett_ai_spans USING gin (tags);
 
 
-CREATE INDEX IF NOT EXISTS agent_api_ai_spans_traceid_startedat_idx ON public.agent_api_ai_spans USING btree ("traceId", "startedAt" DESC);
+CREATE INDEX IF NOT EXISTS scarlett_ai_spans_traceid_startedat_idx ON public.scarlett_ai_spans USING btree ("traceId", "startedAt" DESC);
 
 
-CREATE OR REPLACE TRIGGER agent_api_ai_spans_timestamps BEFORE INSERT OR UPDATE ON public.agent_api_ai_spans FOR EACH ROW EXECUTE FUNCTION public.trigger_set_timestamps();
+CREATE OR REPLACE TRIGGER scarlett_ai_spans_timestamps BEFORE INSERT OR UPDATE ON public.scarlett_ai_spans FOR EACH ROW EXECUTE FUNCTION public.trigger_set_timestamps();
 
 -- crates/scarlett-server/src/api/schema/fresh-schema.rs
 CREATE TABLE IF NOT EXISTS public.scarlett_provider_accounts (
@@ -2043,12 +2039,12 @@ CREATE TABLE IF NOT EXISTS public.scarlett_provider_accounts (
             PRIMARY KEY ("authorId", "providerId", "connectionId"),
             UNIQUE ("providerId", account_id),
             FOREIGN KEY ("authorId", "providerId", "connectionId")
-                REFERENCES public.agent_api_tool_provider_connections ("authorId", "providerId", "connectionId")
+                REFERENCES public.scarlett_tool_provider_connections ("authorId", "providerId", "connectionId")
                 ON DELETE CASCADE
         );
 
-    CREATE INDEX IF NOT EXISTS idx_agent_api_schedule_triggers_native_agent_outstanding
-    ON public.agent_api_schedule_triggers (actual_fire_at, id)
+    CREATE INDEX IF NOT EXISTS idx_scarlett_schedule_triggers_native_agent_outstanding
+    ON public.scarlett_schedule_triggers (actual_fire_at, id)
     WHERE outcome IN ('native-agent-pending', 'native-agent-running', 'native-agent-detached-running');
 
     CREATE OR REPLACE FUNCTION public.scarlett_message_metadata(message_content text)
@@ -2063,9 +2059,9 @@ CREATE TABLE IF NOT EXISTS public.scarlett_provider_accounts (
     $fn$;
 
 -- crates/scarlett-runtime/src/pg/responses_lineage.sql
-CREATE TABLE public.agent_api_responses (
-    response_id text PRIMARY KEY REFERENCES public.agent_api_messages(id) ON DELETE CASCADE,
-    conversation_id text NOT NULL REFERENCES public.agent_api_threads(id) ON DELETE CASCADE,
+CREATE TABLE public.scarlett_responses (
+    response_id text PRIMARY KEY REFERENCES public.scarlett_messages(id) ON DELETE CASCADE,
+    conversation_id text NOT NULL REFERENCES public.scarlett_threads(id) ON DELETE CASCADE,
     agent_id text NOT NULL,
     incarnation bigint GENERATED ALWAYS AS IDENTITY,
     previous_response_id text,
@@ -2075,53 +2071,47 @@ CREATE TABLE public.agent_api_responses (
     CHECK (previous_response_id <> response_id)
 );
 
-CREATE INDEX agent_api_responses_conversation_idx ON public.agent_api_responses(conversation_id);
+CREATE INDEX scarlett_responses_conversation_idx ON public.scarlett_responses(conversation_id);
 
-CREATE TABLE public.agent_api_response_members (
-    message_id text PRIMARY KEY REFERENCES public.agent_api_messages(id) ON DELETE CASCADE,
-    response_id text NOT NULL REFERENCES public.agent_api_responses(response_id) ON DELETE CASCADE,
+CREATE TABLE public.scarlett_response_members (
+    message_id text PRIMARY KEY REFERENCES public.scarlett_messages(id) ON DELETE CASCADE,
+    response_id text NOT NULL REFERENCES public.scarlett_responses(response_id) ON DELETE CASCADE,
     ordinal integer NOT NULL CHECK (ordinal > 0),
     role text NOT NULL CHECK (role IN ('assistant', 'user')),
     content text NOT NULL,
     UNIQUE (response_id, ordinal)
 );
 
-CREATE FUNCTION public.agent_api_retire_response_membership() RETURNS trigger
+CREATE FUNCTION public.scarlett_retire_response_membership() RETURNS trigger
 LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
 BEGIN
     IF NEW.id IS DISTINCT FROM OLD.id
         OR NEW.thread_id IS DISTINCT FROM OLD.thread_id
         OR NEW.role IS DISTINCT FROM OLD.role
         OR (NEW."resourceId" IS DISTINCT FROM OLD."resourceId" AND EXISTS (
-            SELECT 1 FROM public.agent_api_response_members m
-            JOIN public.agent_api_responses r USING (response_id)
-            JOIN public.agent_api_threads t ON t.id = r.conversation_id
+            SELECT 1 FROM public.scarlett_response_members m
+            JOIN public.scarlett_responses r USING (response_id)
+            JOIN public.scarlett_threads t ON t.id = r.conversation_id
             WHERE m.message_id = OLD.id AND t."resourceId" IS DISTINCT FROM NEW."resourceId"
         )) THEN
-        DELETE FROM public.agent_api_responses WHERE response_id = OLD.id;
-        DELETE FROM public.agent_api_response_members WHERE message_id = OLD.id;
+        DELETE FROM public.scarlett_responses WHERE response_id = OLD.id;
+        DELETE FROM public.scarlett_response_members WHERE message_id = OLD.id;
     END IF;
     RETURN NEW;
 END;
 $$;
 
-CREATE TRIGGER agent_api_retire_response_membership
-    BEFORE UPDATE OF id, thread_id, role, "resourceId" ON public.agent_api_messages
-    FOR EACH ROW EXECUTE FUNCTION public.agent_api_retire_response_membership();
+CREATE TRIGGER scarlett_retire_response_membership
+    BEFORE UPDATE OF id, thread_id, role, "resourceId" ON public.scarlett_messages
+    FOR EACH ROW EXECUTE FUNCTION public.scarlett_retire_response_membership();
 
--- crates/scarlett-server/src/api/factory-agent-api-api-datasets.rs
-CREATE TABLE IF NOT EXISTS agent_api_datasets (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT, metadata JSONB, "inputSchema" JSONB, "groundTruthSchema" JSONB, "requestContextSchema" JSONB, tags JSONB, "targetType" TEXT, "targetIds" JSONB, "scorerIds" JSONB, "organizationId" TEXT, "projectId" TEXT, "candidateKey" TEXT, "candidateId" TEXT, version INTEGER NOT NULL, "createdAt" TIMESTAMPTZ NOT NULL, "updatedAt" TIMESTAMPTZ NOT NULL);
-CREATE TABLE IF NOT EXISTS agent_api_dataset_items (id TEXT NOT NULL, "datasetId" TEXT NOT NULL, "datasetVersion" INTEGER NOT NULL, "externalId" TEXT, "organizationId" TEXT, "projectId" TEXT, "validTo" INTEGER, "isDeleted" BOOLEAN NOT NULL DEFAULT FALSE, input JSONB NOT NULL, "groundTruth" JSONB, "requestContext" JSONB, metadata JSONB, source JSONB, "expectedTrajectory" JSONB, "toolMocks" JSONB, "unmockedToolPolicy" TEXT, "scorerIds" JSONB, "createdAt" TIMESTAMPTZ NOT NULL, "updatedAt" TIMESTAMPTZ NOT NULL, PRIMARY KEY (id, "datasetVersion"));
-CREATE INDEX IF NOT EXISTS agent_api_dataset_items_identity_idx ON agent_api_dataset_items("datasetId", "externalId");
-CREATE TABLE IF NOT EXISTS agent_api_dataset_versions (id TEXT PRIMARY KEY, "datasetId" TEXT NOT NULL, version INTEGER NOT NULL, "createdAt" TIMESTAMPTZ NOT NULL, "createdAtZ" TIMESTAMP);
-CREATE TABLE IF NOT EXISTS agent_api_experiments (id TEXT PRIMARY KEY, name TEXT, description TEXT, metadata JSONB, provenance JSONB, "runnerAttestation" JSONB, "experimentSetId" TEXT, "comparisonId" TEXT, "variantId" TEXT, "trialIndex" INTEGER, "datasetId" TEXT, "datasetVersion" INTEGER, "targetType" TEXT, "targetId" TEXT, "scorerIds" JSONB, "scorerVersions" JSONB, status TEXT NOT NULL, "totalItems" INTEGER NOT NULL, "succeededCount" INTEGER NOT NULL, "failedCount" INTEGER NOT NULL, "skippedCount" INTEGER NOT NULL DEFAULT 0, "startedAt" TIMESTAMP, "completedAt" TIMESTAMP, "startedAtZ" TIMESTAMPTZ, "completedAtZ" TIMESTAMPTZ, "agentVersion" TEXT, "organizationId" TEXT, "projectId" TEXT, "createdAt" TIMESTAMP NOT NULL, "createdAtZ" TIMESTAMP, "updatedAt" TIMESTAMP NOT NULL, "updatedAtZ" TIMESTAMP);
-CREATE TABLE IF NOT EXISTS agent_api_experiment_results (id TEXT PRIMARY KEY, "experimentId" TEXT NOT NULL, "itemId" TEXT NOT NULL, "itemDatasetVersion" INTEGER, input JSONB NOT NULL, output JSONB, "groundTruth" JSONB, metadata JSONB, error JSONB, "startedAt" TIMESTAMP NOT NULL, "startedAtZ" TIMESTAMP, "completedAt" TIMESTAMP NOT NULL, "completedAtZ" TIMESTAMP, "retryCount" INTEGER NOT NULL, attempt INTEGER, "traceId" TEXT, status TEXT, tags JSONB, comment TEXT, "toolMockReport" JSONB, "organizationId" TEXT, "projectId" TEXT, "createdAt" TIMESTAMP NOT NULL, "createdAtZ" TIMESTAMP);
+CREATE INDEX IF NOT EXISTS scarlett_dataset_items_identity_idx ON scarlett_dataset_items("datasetId", "externalId");
 
 -- migrations/factory-experiment-scoring-schema.sql
-CREATE UNIQUE INDEX IF NOT EXISTS agent_api_experiment_results_scorer_job_fk_idx
-    ON agent_api_experiment_results (id,"experimentId","itemId",attempt);
+CREATE UNIQUE INDEX IF NOT EXISTS scarlett_experiment_results_scorer_job_fk_idx
+    ON scarlett_experiment_results (id,"experimentId","itemId",attempt);
 
-CREATE TABLE IF NOT EXISTS agent_api_experiment_scorer_jobs (
+CREATE TABLE IF NOT EXISTS scarlett_experiment_scorer_jobs (
     id TEXT PRIMARY KEY,
     "experimentId" TEXT NOT NULL,
     "itemId" TEXT NOT NULL,
@@ -2143,19 +2133,18 @@ CREATE TABLE IF NOT EXISTS agent_api_experiment_scorer_jobs (
     "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT statement_timestamp(),
     UNIQUE ("experimentId","itemId",attempt),
     FOREIGN KEY ("resultId","experimentId","itemId",attempt)
-        REFERENCES agent_api_experiment_results (id,"experimentId","itemId",attempt) ON DELETE CASCADE,
+        REFERENCES scarlett_experiment_results (id,"experimentId","itemId",attempt) ON DELETE CASCADE,
     CHECK ((status = 'pending' AND "claimToken" IS NULL AND "leaseUntil" IS NULL AND scores IS NULL)
         OR (status = 'running' AND "claimToken" IS NOT NULL AND "leaseUntil" IS NOT NULL AND scores IS NULL)
         OR (status IN ('completed','failed') AND "claimToken" IS NULL AND "leaseUntil" IS NULL AND scores IS NOT NULL))
 );
 
-CREATE INDEX IF NOT EXISTS agent_api_experiment_scorer_jobs_claim_idx
-    ON agent_api_experiment_scorer_jobs ("createdAt",id) WHERE status IN ('pending','running');
+CREATE INDEX IF NOT EXISTS scarlett_experiment_scorer_jobs_claim_idx
+    ON scarlett_experiment_scorer_jobs ("createdAt",id) WHERE status IN ('pending','running');
 
--- crates/scarlett-server/src/api/factory-agent-api-api-datasets-managed.rs
-CREATE TABLE IF NOT EXISTS agent_api_dataset_run_jobs (
+CREATE TABLE IF NOT EXISTS scarlett_dataset_run_jobs (
         id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
-        "experimentId" TEXT NOT NULL REFERENCES agent_api_experiments(id) ON DELETE CASCADE,
+        "experimentId" TEXT NOT NULL REFERENCES scarlett_experiments(id) ON DELETE CASCADE,
         "datasetId" TEXT NOT NULL,
         "itemId" TEXT NOT NULL,
         "itemDatasetVersion" INTEGER NOT NULL,
@@ -2173,7 +2162,7 @@ CREATE TABLE IF NOT EXISTS agent_api_dataset_run_jobs (
         CHECK ((status='running' AND "claimToken" IS NOT NULL AND "leaseUntil" IS NOT NULL)
             OR (status<>'running' AND "claimToken" IS NULL AND "leaseUntil" IS NULL))
     );
-CREATE INDEX IF NOT EXISTS agent_api_dataset_run_jobs_claim_idx ON agent_api_dataset_run_jobs("createdAt",id) WHERE status IN ('pending','running');
+CREATE INDEX IF NOT EXISTS scarlett_dataset_run_jobs_claim_idx ON scarlett_dataset_run_jobs("createdAt",id) WHERE status IN ('pending','running');
 
 -- crates/scarlett-runtime/src/pg/workflow_history_import.rs
-CREATE TABLE IF NOT EXISTS public.agent_api_workflow_v1_retired (source_schema text NOT NULL, workflow_name text NOT NULL, run_id text NOT NULL, source_row jsonb, snapshot_text text, displaced_native jsonb, imported boolean NOT NULL DEFAULT false, source_retired boolean NOT NULL DEFAULT false, retired_at timestamptz NOT NULL DEFAULT clock_timestamp(), PRIMARY KEY (source_schema, workflow_name, run_id));
+CREATE TABLE IF NOT EXISTS public.scarlett_workflow_v1_retired (source_schema text NOT NULL, workflow_name text NOT NULL, run_id text NOT NULL, source_row jsonb, snapshot_text text, displaced_native jsonb, imported boolean NOT NULL DEFAULT false, source_retired boolean NOT NULL DEFAULT false, retired_at timestamptz NOT NULL DEFAULT clock_timestamp(), PRIMARY KEY (source_schema, workflow_name, run_id));

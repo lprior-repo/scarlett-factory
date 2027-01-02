@@ -30,7 +30,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::super::{ProjectReads, request_auth, native_json};
+use super::super::{ProjectReads, native_json, request_auth};
 
 const MAX_SOURCE_BYTES: i32 = 1_048_576;
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
@@ -230,6 +230,7 @@ mod tests {
 
     fn request(origin: Option<&str>, query: &str) -> Result<Request, axum::http::Error> {
         let mut request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .uri(format!(
                 "/api/flow/project/runs/00000000-0000-0000-0000-000000000001{query}"
             ))
@@ -335,26 +336,32 @@ mod tests {
     #[test]
     fn scope_rejects_a_project_outside_the_authenticated_scope() -> Result<(), axum::http::Error> {
         let mut request = request(Some("http://localhost:4111"), "")?;
-        request.extensions_mut().insert(crate::units::contract::ProjectScope::new(
-            "local",
-            Uuid::from_u128(2),
-        ));
+        request
+            .extensions_mut()
+            .insert(crate::units::contract::ProjectScope::new(
+                "local",
+                Uuid::from_u128(2),
+            ));
         let response = scope(
             &request,
             "00000000-0000-0000-0000-000000000001".into(),
             "00000000-0000-0000-0000-000000000001",
         );
         assert!(matches!(response, Err(response) if response.status() == StatusCode::NOT_FOUND));
-        request.extensions_mut().insert(crate::units::contract::ProjectScope::new(
-            "local",
-            Uuid::from_u128(1),
-        ));
-        assert!(scope(
-            &request,
-            "00000000-0000-0000-0000-000000000001".into(),
-            "00000000-0000-0000-0000-000000000001",
-        )
-        .is_ok());
+        request
+            .extensions_mut()
+            .insert(crate::units::contract::ProjectScope::new(
+                "local",
+                Uuid::from_u128(1),
+            ));
+        assert!(
+            scope(
+                &request,
+                "00000000-0000-0000-0000-000000000001".into(),
+                "00000000-0000-0000-0000-000000000001",
+            )
+            .is_ok()
+        );
         Ok(())
     }
 
@@ -387,12 +394,9 @@ mod tests {
         use axum::{Router, middleware, routing::any};
         use tower::ServiceExt;
         if request_auth::resolve_native_flow_read_auth(&request).is_ok() {
-            request
-                .extensions_mut()
-                .insert(crate::units::contract::principal::ApiPrincipal::local(
-                    Vec::new(),
-                    None,
-                ));
+            request.extensions_mut().insert(
+                crate::units::contract::principal::ApiPrincipal::local(Vec::new(), None),
+            );
             request
                 .extensions_mut()
                 .insert(crate::units::contract::project::ProjectScope::new(
@@ -409,9 +413,7 @@ mod tests {
                 "/api/flow/{project}/runs/{run}/diagram",
                 any(|| async { StatusCode::NO_CONTENT }),
             )
-            .layer(middleware::from_fn(
-                super::super::super::gate::handle,
-            ))
+            .layer(middleware::from_fn(super::super::super::gate::handle))
             .layer(axum::Extension(
                 sqlx::PgPool::connect_lazy("postgres://unused").expect("lazy pool"),
             ))
@@ -461,6 +463,7 @@ mod tests {
             ),
         ] {
             let mut request = Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .method(method)
                 .uri(path)
                 .header("host", "localhost:4111")
@@ -534,6 +537,7 @@ mod tests {
             "/api/flow/project%2Fother/runs/run",
         ] {
             let request = Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .uri(path)
                 .header("host", "localhost:4111")
                 .header("sec-fetch-site", "same-origin")

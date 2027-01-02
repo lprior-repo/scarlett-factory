@@ -19,6 +19,7 @@ const DISABLED_CHILD: &str = "SCARLETT_MA09_DISABLED_CHILD";
 
 async fn request(router: &Router, method: Method, path: &str) -> Result<Response, Box<dyn Error>> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header("origin", "http://localhost")
@@ -44,8 +45,7 @@ pub struct Fixture {
 pub async fn fixture() -> Result<Fixture, Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let url = db.url();
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&url);
+    let storage = crate::units::agent_controller::test_support::storage_at(&url);
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     crate::units::observability_store::install_for_test(&pool).await?;
@@ -53,8 +53,7 @@ pub async fn fixture() -> Result<Fixture, Box<dyn Error>> {
 }
 
 pub fn router_for(fx: &Fixture) -> Result<Router, Box<dyn Error>> {
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&fx.url);
+    let storage = crate::units::agent_controller::test_support::storage_at(&fx.url);
     Ok(crate::units::test_app(storage).layer(Extension(
         crate::units::observability_store::LocalObservabilityForTest,
     )))
@@ -343,7 +342,8 @@ async fn ma09_scores_by_trace_and_by_id_tenant_isolation() -> Result<(), Box<dyn
         "tenant-b",
     )
     .await?;
-    let (status, body) = get_json(&router, "/api/observability/traces/traces-trace-1/scores").await?;
+    let (status, body) =
+        get_json(&router, "/api/observability/traces/traces-trace-1/scores").await?;
     assert_eq!(status, StatusCode::OK, "{}", body);
     let scores = body["scores"].as_array().ok_or("scores")?;
     assert_eq!(scores.len(), 1);
@@ -375,8 +375,7 @@ async fn ma09_scores_by_trace_and_by_id_tenant_isolation() -> Result<(), Box<dyn
 async fn ma09_trace_score_routes_require_enabled_observability() -> Result<(), Box<dyn Error>> {
     if std::env::var(DISABLED_CHILD).as_deref() == Ok("yes") {
         let url = std::env::var("SCARLETT_MA09_DISABLED_DB")?;
-        let storage =
-            crate::units::agent_controller::test_support::storage_at(&url);
+        let storage = crate::units::agent_controller::test_support::storage_at(&url);
         let router = crate::units::test_app(storage);
         for path in [
             "/api/observability/traces/traces-trace-1/scores",

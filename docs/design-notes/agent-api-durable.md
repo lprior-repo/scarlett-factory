@@ -1,6 +1,6 @@
-# AgentApi durable parity rows
+# Agent API durable parity rows
 
-Upstream AgentApi fa6d8949 workflows test-utils. Classes: supported (the named executing test asserts the same observable behaviour with literal values; where upstream throws, a typed verdict counts only where the note says so), partial (covering test shows part of the behaviour), deliberately different, unsupported (no engine feature), unverified (upstream body not read in this audit, no claim made).
+Workflow test utilities from the agent API reference implementation at fa6d8949. Classes: supported (the named executing test asserts the same observable behaviour with literal values; where upstream throws, a typed verdict counts only where the note says so), partial (covering test shows part of the behaviour), deliberately different, unsupported (no engine feature), unverified (upstream body not read in this audit, no claim made).
 
 Counts: partial 12, supported 6, unsupported 10, unverified 79, total 107.
 

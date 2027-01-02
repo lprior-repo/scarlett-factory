@@ -63,8 +63,7 @@ impl Blocker {
 
 async fn fixture() -> Result<Fixture, Box<dyn Error + Send + Sync>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
     let (stop, stopped) = watch::channel(false);
     let runtime = crate::units::DispatchRuntime::new(storage.pool.clone(), stopped);
@@ -113,6 +112,7 @@ fn request(router: &Router, method: Method, path: &str, body: Body) -> RequestTa
     let path = path.to_owned();
     RequestTask(tokio::spawn(async move {
         let request = axum::http::Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(method)
             .uri(path)
             .header("host", "localhost")
@@ -1415,9 +1415,20 @@ async fn messages_include_pulls_neighbours_deduplicated_and_in_order()
         ("inc-3", "2026-01-03T00:00:00Z"),
         ("inc-4", "2026-01-04T00:00:00Z"),
     ] {
-        seed_message(&fx.pool, id, "include-thread", "local", "user", r#""hello""#, at).await?;
+        seed_message(
+            &fx.pool,
+            id,
+            "include-thread",
+            "local",
+            "user",
+            r#""hello""#,
+            at,
+        )
+        .await?;
     }
-    let include = url_encode(r#"[{"id":"inc-2","withPreviousMessages":1,"withNextMessages":2},{"id":"inc-3"}]"#);
+    let include = url_encode(
+        r#"[{"id":"inc-2","withPreviousMessages":1,"withNextMessages":2},{"id":"inc-3"}]"#,
+    );
     let (status, body) = join_bounded(request(
         &fx.router,
         Method::GET,
@@ -1443,8 +1454,26 @@ async fn messages_include_from_other_project_returns_nothing()
     let fx = fixture().await?;
     seed_thread(&fx.pool, "include-main-thread", "local").await?;
     seed_other_project_thread(&fx.pool, "include-other-thread", "local").await?;
-    seed_message(&fx.pool, "main-1", "include-main-thread", "local", "user", r#""main""#, "2026-01-01T00:00:00Z").await?;
-    seed_other_project_message(&fx.pool, "other-1", "include-other-thread", "local", "user", r#""other""#, "2026-01-02T00:00:00Z").await?;
+    seed_message(
+        &fx.pool,
+        "main-1",
+        "include-main-thread",
+        "local",
+        "user",
+        r#""main""#,
+        "2026-01-01T00:00:00Z",
+    )
+    .await?;
+    seed_other_project_message(
+        &fx.pool,
+        "other-1",
+        "include-other-thread",
+        "local",
+        "user",
+        r#""other""#,
+        "2026-01-02T00:00:00Z",
+    )
+    .await?;
     let include = url_encode(r#"[{"id":"other-1"}]"#);
     let (status, body) = join_bounded(request(
         &fx.router,
@@ -1465,8 +1494,8 @@ async fn messages_include_from_other_project_returns_nothing()
 }
 
 #[tokio::test]
-async fn messages_filter_applies_exclusive_date_range()
--> Result<(), Box<dyn Error + Send + Sync>> {
+async fn messages_filter_applies_exclusive_date_range() -> Result<(), Box<dyn Error + Send + Sync>>
+{
     let fx = fixture().await?;
     seed_thread(&fx.pool, "filter-thread", "local").await?;
     for (id, at) in [
@@ -1474,9 +1503,20 @@ async fn messages_filter_applies_exclusive_date_range()
         ("flt-2", "2026-01-02T00:00:00Z"),
         ("flt-3", "2026-01-03T00:00:00Z"),
     ] {
-        seed_message(&fx.pool, id, "filter-thread", "local", "user", r#""hello""#, at).await?;
+        seed_message(
+            &fx.pool,
+            id,
+            "filter-thread",
+            "local",
+            "user",
+            r#""hello""#,
+            at,
+        )
+        .await?;
     }
-    let filter = url_encode(r#"{"dateRange":{"start":"2026-01-01T00:00:00Z","startExclusive":true,"end":"2026-01-03T00:00:00Z","endExclusive":true}}"#);
+    let filter = url_encode(
+        r#"{"dateRange":{"start":"2026-01-01T00:00:00Z","startExclusive":true,"end":"2026-01-03T00:00:00Z","endExclusive":true}}"#,
+    );
     let (status, body) = join_bounded(request(
         &fx.router,
         Method::GET,
@@ -1496,8 +1536,7 @@ async fn messages_filter_applies_exclusive_date_range()
 }
 
 #[tokio::test]
-async fn messages_include_invalid_shape_is_400()
--> Result<(), Box<dyn Error + Send + Sync>> {
+async fn messages_include_invalid_shape_is_400() -> Result<(), Box<dyn Error + Send + Sync>> {
     let fx = fixture().await?;
     seed_thread(&fx.pool, "include-bad-thread", "local").await?;
     let include = url_encode(r#"{"id":"x"}"#);
@@ -1514,8 +1553,7 @@ async fn messages_include_invalid_shape_is_400()
 }
 
 #[tokio::test]
-async fn transfer_of_pending_branch_answers_404()
--> Result<(), Box<dyn Error + Send + Sync>> {
+async fn transfer_of_pending_branch_answers_404() -> Result<(), Box<dyn Error + Send + Sync>> {
     let fx = fixture().await?;
     seed_thread(&fx.pool, "branch-parent", "local").await?;
     sqlx::query(
@@ -1526,11 +1564,14 @@ async fn transfer_of_pending_branch_answers_404()
     .bind(uuid::Uuid::parse_str(PROJECT).unwrap())
     .execute(&fx.pool)
     .await?;
-    let (status, body) = join_bounded(post(
-        &fx.router,
-        "/api/memory/threads/branch-child/transfer",
-        json!({"resourceId":"other-resource"}),
-    ).await)
+    let (status, body) = join_bounded(
+        post(
+            &fx.router,
+            "/api/memory/threads/branch-child/transfer",
+            json!({"resourceId":"other-resource"}),
+        )
+        .await,
+    )
     .await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["error"], "Thread not found");
@@ -1543,8 +1584,26 @@ async fn messages_include_across_resources_keeps_only_the_owning_resource()
     let fx = fixture().await?;
     seed_thread(&fx.pool, "res-main-thread", "local").await?;
     seed_thread(&fx.pool, "res-other-thread", "other-resource").await?;
-    seed_message(&fx.pool, "res-main-1", "res-main-thread", "local", "user", r#""main""#, "2026-01-01T00:00:00Z").await?;
-    seed_message(&fx.pool, "res-other-1", "res-other-thread", "other-resource", "user", r#""other""#, "2026-01-02T00:00:00Z").await?;
+    seed_message(
+        &fx.pool,
+        "res-main-1",
+        "res-main-thread",
+        "local",
+        "user",
+        r#""main""#,
+        "2026-01-01T00:00:00Z",
+    )
+    .await?;
+    seed_message(
+        &fx.pool,
+        "res-other-1",
+        "res-other-thread",
+        "other-resource",
+        "user",
+        r#""other""#,
+        "2026-01-02T00:00:00Z",
+    )
+    .await?;
     seed_thread(&fx.pool, "res-sibling-thread", "local").await?;
     for (id, at) in [
         ("res-sib-1", "2026-01-03T00:00:00Z"),
@@ -1552,7 +1611,16 @@ async fn messages_include_across_resources_keeps_only_the_owning_resource()
         ("res-sib-3", "2026-01-05T00:00:00Z"),
         ("res-sib-4", "2026-01-06T00:00:00Z"),
     ] {
-        seed_message(&fx.pool, id, "res-sibling-thread", "local", "user", r#""sibling""#, at).await?;
+        seed_message(
+            &fx.pool,
+            id,
+            "res-sibling-thread",
+            "local",
+            "user",
+            r#""sibling""#,
+            at,
+        )
+        .await?;
     }
     let include = url_encode(
         r#"[{"id":"res-other-1","withPreviousMessages":5},{"id":"res-sib-3","threadId":"res-sibling-thread","withPreviousMessages":1,"withNextMessages":1}]"#,
@@ -1571,13 +1639,15 @@ async fn messages_include_across_resources_keeps_only_the_owning_resource()
         .iter()
         .map(|m| m["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, vec!["res-main-1", "res-sib-2", "res-sib-3", "res-sib-4"]);
+    assert_eq!(
+        ids,
+        vec!["res-main-1", "res-sib-2", "res-sib-3", "res-sib-4"]
+    );
     Ok(())
 }
 
 #[tokio::test]
-async fn transfer_of_completed_branch_keeps_conflict()
--> Result<(), Box<dyn Error + Send + Sync>> {
+async fn transfer_of_completed_branch_keeps_conflict() -> Result<(), Box<dyn Error + Send + Sync>> {
     let fx = fixture().await?;
     seed_thread(&fx.pool, "full-parent", "local").await?;
     sqlx::query(
@@ -1588,11 +1658,14 @@ async fn transfer_of_completed_branch_keeps_conflict()
     .bind(uuid::Uuid::parse_str(PROJECT).unwrap())
     .execute(&fx.pool)
     .await?;
-    let (status, body) = join_bounded(post(
-        &fx.router,
-        "/api/memory/threads/full-branch-child/transfer",
-        json!({"resourceId":"other-resource"}),
-    ).await)
+    let (status, body) = join_bounded(
+        post(
+            &fx.router,
+            "/api/memory/threads/full-branch-child/transfer",
+            json!({"resourceId":"other-resource"}),
+        )
+        .await,
+    )
     .await?;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(body["error"]["code"], "BRANCH_MUTATION_CONFLICT");

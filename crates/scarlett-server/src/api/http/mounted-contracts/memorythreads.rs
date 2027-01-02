@@ -278,6 +278,7 @@ async fn memory_thread_detail_and_patch_enforce_resource_ownership() -> TestResu
         let id = id.to_owned();
         async move {
             let request = Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .method(Method::PATCH)
                 .uri(format!(
                     "/api/memory/threads/{id}?agentId=code-agent&resourceId=local"

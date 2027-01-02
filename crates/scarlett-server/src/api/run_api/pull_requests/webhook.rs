@@ -7,7 +7,7 @@ use serde::Deserialize;
 struct Identity { id: u64 }
 
 #[derive(Deserialize)]
-struct Event { installation: Identity, repository: Identity }
+struct Event { installation: Identity, repository: Identity, pull_request: Option<serde_json::Value> }
 
 fn single<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     let mut values = headers.get_all(name).iter();
@@ -30,20 +30,32 @@ pub(super) async fn receive(Extension(projects): Extension<ProjectReads>, header
     };
     let Ok(event) = serde_json::from_slice::<Event>(&body) else { return StatusCode::BAD_REQUEST; };
     if event.installation.id == 0 || event.repository.id == 0 { return StatusCode::BAD_REQUEST; }
+    let mut number = None;
+    let mut updated = None;
+    if let Some(pull) = &event.pull_request {
+        number = pull["number"].as_i64().filter(|n| *n > 0);
+        updated = pull["updated_at"].as_str().and_then(|s| s.parse::<chrono::DateTime<chrono::Utc>>().ok());
+        if number.is_none() || updated.is_none() || !matches!(pull["state"].as_str(), Some("open" | "closed"))
+            || pull.pointer("/base/repo/id").is_some_and(|id| id.as_u64() != Some(event.repository.id)) {
+            return StatusCode::BAD_REQUEST;
+        }
+    }
     let result = sqlx::query(
         "WITH targets AS (
-           SELECT DISTINCT p.org_id,p.id::text AS project_id FROM source_control_installations i
+           SELECT DISTINCT p.org_id,p.id::text AS project_id,lower(r.slug) AS slug FROM source_control_installations i
            JOIN source_control_repositories r ON r.installation_id=i.id::text AND r.external_id=$2
            JOIN factory_project_source_control_connections c ON c.installation_id=i.id::text AND c.integration_id='github'
            JOIN factory_project_repositories pr ON pr.connection_id=c.id::text AND pr.repository_id=r.id::text
            JOIN projects p ON p.id::text=c.factory_project_id AND p.org_id=i.org_id
            WHERE i.integration_id='github' AND i.external_id=$1 LIMIT 257
          ), stored AS (
-           INSERT INTO public.scarlett_api_github_webhook_deliveries(org_id,project_id,delivery_id)
-           SELECT org_id,project_id,$3 FROM targets WHERE (SELECT count(*) FROM targets)<=256
+           INSERT INTO public.scarlett_api_github_webhook_deliveries
+              (org_id,project_id,delivery_id,repository_slug,pull_number,pull_updated_at,pull_payload)
+           SELECT org_id,project_id,$3,slug,$4,$5,$6 FROM targets WHERE (SELECT count(*) FROM targets)<=256
            ON CONFLICT DO NOTHING RETURNING 1
          ) SELECT count(*) FROM targets",
     ).bind(event.installation.id.to_string()).bind(event.repository.id.to_string()).bind(delivery)
+        .bind(number).bind(updated).bind(&event.pull_request)
         .fetch_one(&projects.pool).await;
     match result.and_then(|row| sqlx::Row::try_get::<i64,_>(&row,0)) {
         Ok(0..=256) => StatusCode::OK,

@@ -25,8 +25,7 @@ const OTHER_PROJECT: &str = "22222222-2222-2222-2222-222222222222";
 
 async fn mounted_router() -> Result<(ReplayDb, Router), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
     for project in [PROJECT, OTHER_PROJECT] {
         sqlx::query(
@@ -75,6 +74,7 @@ async fn raw_request_in_project(
     project: &str,
 ) -> Result<(StatusCode, Value), Box<dyn Error>> {
     let mut builder = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header("host", "localhost")

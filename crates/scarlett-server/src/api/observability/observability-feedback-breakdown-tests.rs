@@ -34,17 +34,12 @@ impl Fixture {
     }
 
     fn router(&self, enable: bool) -> Router {
-        let storage = crate::units::agent_controller::test_support::storage_at(
-            &self.db.url(),
-        );
+        let storage = crate::units::agent_controller::test_support::storage_at(&self.db.url());
         self.router_with_pool(enable, storage.pool)
     }
 
     fn router_with_pool(&self, enable: bool, pool: PgPool) -> Router {
-        let mut storage =
-            crate::units::agent_controller::test_support::storage_at(
-                &self.db.url(),
-            );
+        let mut storage = crate::units::agent_controller::test_support::storage_at(&self.db.url());
         storage.pool = pool;
         let router = crate::units::test_app(storage);
         if enable {
@@ -67,6 +62,7 @@ impl Fixture {
 
 async fn send(router: &Router, raw: Body) -> TestResult<(StatusCode, Value)> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri(PATH)
         .header("origin", "http://localhost")
@@ -103,10 +99,7 @@ impl ScopedFeedbackBreakdownFixture {
     }
 
     fn router(&self) -> Router {
-        let mut storage =
-            crate::units::agent_controller::test_support::storage_at(
-                &self.db.url(),
-            );
+        let mut storage = crate::units::agent_controller::test_support::storage_at(&self.db.url());
         storage.pool = self.pool.clone();
         crate::units::test_app(storage).layer(Extension(
             crate::units::observability_store::LocalObservabilityForTest,

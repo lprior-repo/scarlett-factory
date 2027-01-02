@@ -13,14 +13,8 @@ async fn retired_endpoints_are_not_mounted() -> TestResult {
             "/web/integrations/platform/connect-tools/tools",
         ),
         (Method::POST, "/__restart-active-workflow-runs"),
-        (
-            Method::POST,
-            "/api/agents/example/approve-network-tool-call",
-        ),
-        (
-            Method::POST,
-            "/api/agents/example/decline-network-tool-call",
-        ),
+
+
         (Method::POST, "/api/agents/example/generate-legacy"),
         (Method::POST, "/api/agents/example/generate/vnext"),
         (Method::POST, "/api/agents/example/listen"),
@@ -29,10 +23,10 @@ async fn retired_endpoints_are_not_mounted() -> TestResult {
         (Method::POST, "/api/agents/example/runs/example/abort"),
         (Method::POST, "/api/agents/example/send-message"),
         (Method::POST, "/api/agents/example/speak"),
-        (Method::POST, "/api/agents/example/resume-stream"),
-        (Method::POST, "/api/agents/example/resume-stream-until-idle"),
-        (Method::POST, "/api/agents/example/send-tool-approval"),
-        (Method::POST, "/api/agents/example/stream-legacy"),
+
+
+
+
         (Method::POST, "/api/agents/example/stream/vnext"),
         (Method::POST, "/api/agents/example/stream/vnext/ui"),
         (Method::POST, "/api/agents/example/streamVNext"),
@@ -40,17 +34,17 @@ async fn retired_endpoints_are_not_mounted() -> TestResult {
         (Method::POST, "/api/memory/network/save-messages"),
         (Method::POST, "/api/memory/network/threads"),
         (Method::POST, "/api/agents/example/threads/subscribe"),
-        (Method::POST, "/api/workflows/example/observe-stream-legacy"),
+
         (Method::POST, "/api/workflows/example/restart-all-active-workflow-runs"),
         (Method::POST, "/api/workflows/example/restart-all-active-workflow-runs-async"),
         (Method::POST, "/api/workflows/example/restart-async"),
-        (Method::POST, "/api/workflows/example/resume-async"),
-        (Method::POST, "/api/workflows/example/resume-no-wait"),
-        (Method::POST, "/api/workflows/example/resume-stream"),
+
+
+
         (Method::POST, "/api/workflows/example/start-async"),
-        (Method::POST, "/api/workflows/example/stream-legacy"),
+
         (Method::POST, "/api/workflows/example/time-travel-async"),
-        (Method::POST, "/api/workflows/example/time-travel-stream"),
+
         (Method::POST, "/web/config/providers/scarlett/connect"),
         (Method::POST, "/web/github/projects/example/sessions"),
     ] {

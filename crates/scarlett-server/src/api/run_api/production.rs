@@ -43,7 +43,7 @@ pub(crate) fn router(
     });
     let store = PgSessionStore::new(pool.clone());
     let recovery_store = store.clone();
-    tokio::spawn(async move {
+    scarlett_runtime::background::spawn(async move {
         match recovery_store.recover_unfinished().await {
             Ok(recovered) if recovered > 0 => {
                 tracing::warn!(recovered, "recovered unfinished Scarlett session turns")

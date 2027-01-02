@@ -4,9 +4,7 @@ use axum::{
     routing::{any, post},
 };
 
-use crate::units::{
-    Original, agents, stored_agents, contract::Operation,
-};
+use crate::units::{Original, agents, contract::Operation, stored_agents};
 
 pub(crate) const OPERATIONS: &[Operation] = &[
     Operation {
@@ -155,10 +153,7 @@ pub(crate) fn router() -> Router<Original> {
     scoped_router(
         Router::new()
             .route("/api/agents", any(agents::list_agents))
-            .route(
-                "/api/agents/list/light",
-                any(agents::list_agents_light),
-            )
+            .route("/api/agents/list/light", any(agents::list_agents_light))
             .route(
                 "/api/agents/{agent_id}/model",
                 post(stored_agents::models::handle),
@@ -179,18 +174,12 @@ pub(crate) fn router() -> Router<Original> {
                 "/api/agents/{agent_id}/clone",
                 post(stored_agents::clone_agent),
             )
-            .route(
-                "/api/agents/providers",
-                any(agents::list_agent_providers),
-            )
+            .route("/api/agents/providers", any(agents::list_agent_providers))
             .route(
                 "/api/agents/{agent_id}/instructions/enhance",
                 any(agents::enhance_instructions),
             )
-            .route(
-                "/api/agents/{agent_id}",
-                any(agents::get_agent),
-            )
+            .route("/api/agents/{agent_id}", any(agents::get_agent))
             .route(
                 "/api/agents/{agent_id}/plans/file",
                 any(agents::get_agent_plan),
@@ -233,6 +222,7 @@ mod tests {
         let app: Router = typed501_router_for(OPERATIONS);
         for operation in OPERATIONS {
             let request = Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .method(operation.method)
                 .uri(sample_path(operation.path))
                 .body(Body::empty())?;

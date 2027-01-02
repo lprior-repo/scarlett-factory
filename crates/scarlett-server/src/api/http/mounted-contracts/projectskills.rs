@@ -148,6 +148,7 @@ async fn mounted_named_project_skill_rejects_unsupported_methods_without_deletin
         );
     }
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::GET)
         .uri(named_path.as_str())
         .header("origin", "http://localhost")
@@ -158,8 +159,7 @@ async fn mounted_named_project_skill_rejects_unsupported_methods_without_deletin
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
     // The handler refuses them as well: it once treated every method but PUT as DELETE.
-    let mut storage =
-        crate::units::agent_controller::test_support::storage_at(&fx.url);
+    let mut storage = crate::units::agent_controller::test_support::storage_at(&fx.url);
     storage.pool = fx.pool.clone();
     let handler = Router::new()
         .route(

@@ -407,7 +407,7 @@ impl Settlement {
             tracing::warn!(%call_id, "agent call left reserved: settlement runtime unavailable");
             return;
         };
-        runtime.spawn(async move {
+        crate::background::dispatch_on(runtime, async move {
             funding.settle(call_id, actual_microusd).await;
         });
     }

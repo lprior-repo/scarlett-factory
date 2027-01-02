@@ -17,6 +17,7 @@ async fn github_read_routes_return_safe_local_state_without_configured_credentia
     assert_eq!(body, json!({"repos": []}));
 
     let request = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::GET)
         .uri("/web/github/repos")
         .header(axum::http::header::HOST, "example.com")
@@ -37,8 +38,7 @@ async fn github_status_read_never_creates_installation_schema() -> TestResult {
         .execute(&fx.pool)
         .await?;
     let router = router_for(&fx).await?;
-    let mut configured =
-        crate::units::agent_controller::test_support::storage_at(&fx.url);
+    let mut configured = crate::units::agent_controller::test_support::storage_at(&fx.url);
     configured.pool = fx.pool.clone();
     configured.github_configured = true;
     let configured_router = crate::units::test_app(configured);
@@ -237,6 +237,7 @@ async fn github_oauth_connect_and_callback_are_local_redirects_without_credentia
     );
 
     let request = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::GET)
         .uri("/auth/github/connect")
         .header("origin", "http://localhost")

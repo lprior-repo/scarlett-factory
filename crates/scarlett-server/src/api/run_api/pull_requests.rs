@@ -13,13 +13,16 @@ use crate::units::ProjectReads;
 use crate::units::contract::{ApiError, ProjectScope, RequestId};
 
 mod github;
+mod writes;
 mod webhook;
 #[cfg(test)]
 mod tests;
 
 pub(crate) fn router<S: Clone + Send + Sync + 'static>(pool: PgPool) -> Router<S> {
     Router::new()
-        .route("/api/v1/runs/{id}/pull_request", get(read).put(link).delete(unlink))
+        .route("/api/v1/runs/{id}/pull_request", get(read).put(link).delete(unlink).post(writes::create))
+        .route("/api/v1/runs/{id}/pull_request/merge", axum::routing::post(writes::merge))
+        .route("/api/v1/runs/{id}/pull_request/close", axum::routing::post(writes::close))
         .route("/api/v1/runs/{id}/pull_request/creation", get(creation))
         .route("/api/v1/repos/github/{owner}/{name}", get(github::repository))
         .layer(DefaultBodyLimit::max(8192))
@@ -101,6 +104,7 @@ async fn unlink(
 }
 
 async fn creation(
+    Extension(projects): Extension<ProjectReads>, Extension(principal): Extension<crate::units::contract::ApiPrincipal>,
     State(store): State<PullRequestStore>, Extension(scope): Extension<ProjectScope>,
     Extension(request): Extension<RequestId>, Path(id): Path<String>,
 ) -> Response {
@@ -109,6 +113,9 @@ async fn creation(
         let creation = store.creation(&run).await.map_err(internal)?.ok_or_else(|| ApiError::with_code(
             StatusCode::NOT_FOUND, "No explicit pull request creation was requested for this run.", "no_pull_request_creation",
         ))?;
+        if principal.require_user().is_ok() {
+            writes::recover(projects,scope,run,&creation).await;
+        }
         Ok(Json(creation))
     }.await)
 }

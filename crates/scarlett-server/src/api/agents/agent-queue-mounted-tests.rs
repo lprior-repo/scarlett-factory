@@ -54,8 +54,7 @@ struct Fixture {
 
 async fn fixture() -> TestResult<Fixture> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
     sqlx::query(
         "INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at) \
@@ -96,6 +95,7 @@ async fn seed_thread(fixture: &Fixture, thread_id: &str, resource_id: &str) -> T
 
 async fn send(router: &Router, path: &str, body: Value) -> TestResult<(StatusCode, Value)> {
     let request = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri(path)
         .header("origin", "http://localhost")
@@ -643,14 +643,8 @@ async fn mounted_queue_recovery_redispatches_expired_work() -> TestResult {
     assert_eq!(stored_status, "running");
     let scope = scope();
 
-    let crashed =
-        crate::units::agent_controller::test_support::storage_at(&fixture.url);
-    crate::units::agent_generate::expire_agent_queue(
-        &fixture.pool,
-        &scope,
-        &durable_run,
-    )
-    .await?;
+    let crashed = crate::units::agent_controller::test_support::storage_at(&fixture.url);
+    crate::units::agent_generate::expire_agent_queue(&fixture.pool, &scope, &durable_run).await?;
     let claimed = crate::units::agent_generate::recover_agent_queue_due(
         &crashed,
         Some(Extension(ProviderEndpointOverride {
@@ -670,13 +664,12 @@ async fn mounted_queue_recovery_redispatches_expired_work() -> TestResult {
 
     let settled = tokio::time::timeout(WAIT, async {
         loop {
-            if let Some(status) =
-                crate::units::agent_generate::agent_queue_status(
-                    &fixture.pool,
-                    &scope,
-                    &durable_run,
-                )
-                .await?
+            if let Some(status) = crate::units::agent_generate::agent_queue_status(
+                &fixture.pool,
+                &scope,
+                &durable_run,
+            )
+            .await?
             {
                 if status == "done" {
                     return Ok::<_, sqlx::Error>(status);
@@ -688,8 +681,7 @@ async fn mounted_queue_recovery_redispatches_expired_work() -> TestResult {
     .await??;
     assert_eq!(settled, "done");
     assert_eq!(
-        crate::units::agent_generate::recover_agent_queue_due(&crashed, None)
-            .await?,
+        crate::units::agent_generate::recover_agent_queue_due(&crashed, None).await?,
         0
     );
     drop(first_request);
@@ -755,14 +747,8 @@ async fn mounted_queue_recovery_rotates_run_id_with_a_suspended_approval() -> Te
     .execute(&fixture.pool)
     .await?;
 
-    let crashed =
-        crate::units::agent_controller::test_support::storage_at(&fixture.url);
-    crate::units::agent_generate::expire_agent_queue(
-        &fixture.pool,
-        &scope(),
-        &durable_run,
-    )
-    .await?;
+    let crashed = crate::units::agent_controller::test_support::storage_at(&fixture.url);
+    crate::units::agent_generate::expire_agent_queue(&fixture.pool, &scope(), &durable_run).await?;
     let claimed = crate::units::agent_generate::recover_agent_queue_due(
         &crashed,
         Some(Extension(ProviderEndpointOverride {
@@ -801,12 +787,8 @@ async fn mounted_queue_recovery_rotates_run_id_with_a_suspended_approval() -> Te
     .await??;
     assert_ne!(recovered_run, durable_run);
     assert_eq!(
-        crate::units::agent_generate::agent_queue_status(
-            &fixture.pool,
-            &scope(),
-            &durable_run,
-        )
-        .await?,
+        crate::units::agent_generate::agent_queue_status(&fixture.pool, &scope(), &durable_run,)
+            .await?,
         None
     );
     drop(first_request);

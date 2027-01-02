@@ -1,6 +1,6 @@
-# RunApi engine parity notes
+# Run API engine parity notes
 
-Every Rust test in the RunApi corpus (`docs/workflow-corpus-run-api.md`, upstream `example-org/engine` at a5cf0f89) is classified against Scarlett. One row per inventory row.
+Every Rust test in the run API corpus (`docs/workflow-corpus-run-api.md`, upstream `example-org/engine` at a5cf0f89) is classified against Scarlett. One row per inventory row.
 
 Classes: `covered` = a Scarlett test executes the same behaviour with an equivalent assertion; `partial` = a Scarlett test executes part of it, the row names what is not executed; `gap` = a missing capability, with the owning Scarlett file; `out of engine scope` = DOT/Graphviz, excluded by `docs/native-workflow-goals.md:9`.
 
@@ -10,7 +10,7 @@ Assertion line: the upstream line where the defining assertion starts. `(helper)
 
 Gap specifications with rules, defaults and acceptance cases: see the gaps specification handed to implementers.
 
-Executed RunApi-behaviour suites in Scarlett: `crates/scarlett-flow/tests/run_api_flow/*` (pure engine, including crash-resume at every record) and `crates/scarlett-runtime/tests/durable_flow/run_api_gate.rs`, `run_api_child.rs` (durable owner).
+Executed suites covering run API behavior in Scarlett: `crates/scarlett-flow/tests/run_api_flow/*` (pure engine, including crash-resume at every record) and `crates/scarlett-runtime/tests/durable_flow/run_api_gate.rs`, `run_api_child.rs` (durable owner).
 
 ## Row accounting
 
@@ -46,7 +46,7 @@ diff <(grep -oE '^\| `lib/components/[^`]+:[0-9]+`' docs/workflow-corpus-run-api
 | Upstream file:line | Test | Behaviour asserted | Assertion line | Class | Covering Scarlett test / missing capability |
 |---|---|---|---|---|---|
 | `lib/components/run-api-dot/src/graphviz.rs:190` | `quotes_dotted_attribute_keys` | Normalizing DOT for Graphviz quotes dotted attribute keys such as `acp.command`. | 197 | out of engine scope | out of engine scope: DOT/Graphviz normalization; docs/native-workflow-goals.md:9 and docs/workflow-yaml.md:5 exclude DOT |
-| `lib/components/run-api-dot/src/graphviz.rs:201` | `quotes_known_run_api_dotted_attribute_keys` | Normalizing DOT quotes known RunApi dotted keys and keeps numeric values unquoted. | 210 | out of engine scope | out of engine scope: DOT/Graphviz normalization; docs/native-workflow-goals.md:9 and docs/workflow-yaml.md:5 exclude DOT |
+| `lib/components/run-api-dot/src/graphviz.rs:201` | `quotes_known_run_api_dotted_attribute_keys` | Normalizing DOT quotes known run API dotted keys and keeps numeric values unquoted. | 210 | out of engine scope | out of engine scope: DOT/Graphviz normalization; docs/native-workflow-goals.md:9 and docs/workflow-yaml.md:5 exclude DOT |
 | `lib/components/run-api-dot/src/graphviz.rs:216` | `preserves_subgraphs_defaults_and_bare_graph_attributes` | Normalizing DOT keeps subgraphs, node defaults, bare graph attributes and quotes dotted keys. | 228 | out of engine scope | out of engine scope: DOT/Graphviz normalization; docs/native-workflow-goals.md:9 and docs/workflow-yaml.md:5 exclude DOT |
 | `lib/components/run-api-dot/src/graphviz.rs:235` | `quotes_ids_that_collide_with_keywords_or_need_escaping` | Normalizing DOT quotes IDs needing escape or colliding with keywords, preserving escaped string values. | 243 | out of engine scope | out of engine scope: DOT/Graphviz normalization; docs/native-workflow-goals.md:9 and docs/workflow-yaml.md:5 exclude DOT |
 | `lib/components/run-api-dot/src/graphviz.rs:248` | `source_outside_the_subset_passes_through_unchanged` | Normalizing a non-subset graph source returns it byte-for-byte unchanged. | 251 | out of engine scope | out of engine scope: DOT/Graphviz normalization; docs/native-workflow-goals.md:9 and docs/workflow-yaml.md:5 exclude DOT |
@@ -63,7 +63,7 @@ diff <(grep -oE '^\| `lib/components/[^`]+:[0-9]+`' docs/workflow-corpus-run-api
 | `lib/components/run-api-dot/src/tests.rs:148` | `imported_graphs_do_not_emit_model_stylesheet` | An imported DOT graph emits no model stylesheet reference; the entrypoint graph does. | 155 | out of engine scope | out of engine scope: DOT model_stylesheet attribute; docs/native-workflow-goals.md:9 excludes DOT |
 | `lib/components/run-api-dot/src/tests.rs:162` | `empty_goal_and_non_string_attributes_are_not_references` | Empty goal and non-string prompt/import values produce no references. | 170 | out of engine scope | out of engine scope: DOT attribute reference classification; docs/workflow-yaml.md:5 excludes DOT |
 | `lib/components/run-api-dot/src/tests.rs:174` | `rejects_template_syntax_in_references_before_visiting` | Template syntax in import, child, file-prompt or goal-file references is refused with a typed error kind. | 196 | out of engine scope | out of engine scope: DOT file-reference attributes (import, stack.child_workflow, @file); docs/workflow-yaml.md:5 excludes DOT |
-| `lib/components/run-api-dot/src/tests.rs:232` | `checked_in_workflows_keep_their_shape_and_references` | Snapshot of node/edge counts and reference list over every checked-in RunApi `.run_api` workflow bundle. | 264 | out of engine scope | out of engine scope: snapshot of RunApi DOT workflow corpus; docs/native-workflow-goals.md:9 excludes DOT; Scarlett corpus is YAML (docs/workflow-yaml.md) |
+| `lib/components/run-api-dot/src/tests.rs:232` | `checked_in_workflows_keep_their_shape_and_references` | Snapshot of node/edge counts and reference list over every checked-in run API `.run_api` workflow bundle. | 264 | out of engine scope | out of engine scope: snapshot of run API DOT workflow corpus; docs/native-workflow-goals.md:9 excludes DOT; Scarlett corpus is YAML (docs/workflow-yaml.md) |
 
 ### `lib/components/run-api-graphviz/src/render.rs`
 

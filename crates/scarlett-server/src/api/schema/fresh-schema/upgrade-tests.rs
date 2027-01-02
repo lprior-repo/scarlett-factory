@@ -12,7 +12,7 @@ use replay_db_rs::{ReplayDb, ToolPaths};
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{Connection, PgConnection};
 
-use super::{StartupSchemaError, StartupSchemaOutcome, ensure_public_schema, initialize, sources};
+use super::{StartupSchemaError, StartupSchemaOutcome, ensure_public_schema, initialize};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -34,12 +34,7 @@ const NEW_ROWS: &str = "
     INSERT INTO scarlett_agent_model_selections (agent_id, version_id, model, model_list, updated_at)
         VALUES ('agent', 'v1', 'openai/gpt', '[\"openai/gpt\"]', now())";
 
-const STEPS: [&str; 4] = [
-    "0001-baseline",
-    "0002-rename-agent-api-tables",
-    "0003-rename-stored-values",
-    "0004-pin-native-workflows",
-];
+const STEPS: [&str; 2] = ["0001-baseline", "0004-pin-native-workflows"];
 
 /// Everything a dependent could notice about the public schema, one line per fact.
 const CATALOG: &str = "
@@ -103,16 +98,7 @@ async fn run(connection: &mut PgConnection, sql: &str) -> Result<(), sqlx::Error
 
 async fn catalog(connection: &mut PgConnection) -> Result<BTreeSet<String>, sqlx::Error> {
     let facts: Vec<String> = sqlx::query_scalar(CATALOG).fetch_all(connection).await?;
-    Ok(facts
-        .into_iter()
-        // PostgreSQL shortened this generated name differently for the longer table name.
-        .map(|fact| {
-            fact.replace(
-                "scarlett_experiment_scorer_jobs_resultId_experimentId_itemId_fk ",
-                "scarlett_experiment_scorer_jo_resultId_experimentId_itemId_fkey ",
-            )
-        })
-        .collect())
+    Ok(facts.into_iter().collect())
 }
 
 /// Reading a dumped CHECK back drops redundant parentheses.
@@ -130,16 +116,6 @@ async fn ledger(connection: &mut PgConnection) -> Result<Vec<(i32, String, Strin
     )
     .fetch_all(connection)
     .await
-}
-
-/// What the current code creates when it starts on an old database without the rename step.
-async fn start_without_rename(connection: &mut PgConnection) -> TestResult {
-    let mut transaction = connection.begin().await?;
-    super::apply(&mut transaction, &sources::statements()).await?;
-    scarlett_runtime::pg::responses_lineage::ensure_schema_in(&mut transaction).await?;
-    scarlett_runtime::pg::controller_turn_budget::ensure_schema_in(&mut transaction).await?;
-    transaction.commit().await?;
-    Ok(())
 }
 
 /// Reads the sample rows through the current names, and proves that the keys and triggers
@@ -169,7 +145,6 @@ async fn assert_old_rows_work(connection: &mut PgConnection) -> TestResult {
     assert_eq!(counts, (2, 2, 1, "45000".to_owned()));
 
     let mut transaction = connection.begin().await?;
-    // The lineage trigger body names the tables, so it fails if it still uses the old names.
     sqlx::query("UPDATE scarlett_messages SET thread_id = 'thread-2' WHERE id = 'answer'")
         .execute(&mut *transaction)
         .await?;
@@ -271,11 +246,6 @@ async fn assert_same_schema_as_fresh(
         missing.is_empty(),
         "missing after the upgrade: {missing:#?}"
     );
-    let old: Vec<_> = actual
-        .iter()
-        .filter(|fact| fact.contains("agent_api"))
-        .collect();
-    assert!(old.is_empty(), "old names left after the upgrade: {old:#?}");
     Ok(())
 }
 
@@ -430,7 +400,7 @@ async fn workflow_project_backfill_uses_only_unambiguous_stored_bindings() -> Te
                 'work', 'work', 'partial-thread', 'other-resource', 'session', 'main', 'active', now()),
                ('00000000-0000-4000-8000-000000000415', NULL, '00000000-0000-4000-8000-000000000401',
                 'work', 'work', 'null-org-thread', 'null-org-resource', 'session', 'main', 'active', now());
-           INSERT INTO agent_api_workflow_runs
+           INSERT INTO scarlett_workflow_runs
                (workflow_name, run_id, "resourceId", "threadId", status, header, "lastSeq",
                 "startStateSeq", "stateShared", "stateSeq", "statePatchCount", "statePatchBytes",
                 "runToken", "createdAt", "updatedAt")
@@ -440,10 +410,10 @@ async fn workflow_project_backfill_uses_only_unambiguous_stored_bindings() -> Te
                ('flow', 'partial', 'partial-resource', 'partial-thread', 'success', '{}', 0, 0, false, 0, 0, 0, 'token', now(), now()),
                ('flow', 'missing-resource', NULL, 'proven-thread', 'success', '{}', 0, 0, false, 0, 0, 0, 'token', now(), now()),
                ('flow', 'null-org', 'null-org-resource', 'null-org-thread', 'success', '{}', 0, 0, false, 0, 0, 0, 'token', now(), now());
-           INSERT INTO agent_api_workflow_snapshot
+           INSERT INTO scarlett_workflow_snapshot
                (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt")
            VALUES ('flow', 'proven', 'proven-resource', '{}', now(), now());
-           INSERT INTO agent_api_schedules
+           INSERT INTO scarlett_schedules
                (id, target, cron, status, next_fire_at, created_at, updated_at)
            VALUES
                ('proven-schedule', '{\"type\":\"workflow\",\"workflowId\":\"processor\",\"threadId\":\"proven-thread\"}', '* * * * *', 'active', 1000, 0, 0),
@@ -535,7 +505,7 @@ async fn workflow_project_backfill_uses_the_only_database_project() -> TestResul
         &mut db,
         r#"INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at)
            VALUES ('00000000-0000-4000-8000-000000000421', 'one-org', 'test', 'Only', now(), now());
-           INSERT INTO agent_api_workflow_runs
+           INSERT INTO scarlett_workflow_runs
                (workflow_name, run_id, status, header, "lastSeq", "startStateSeq", "stateShared",
                 "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt")
            VALUES ('flow', 'orphan', 'success', '{"requestContext":{"organizationId":"forged"}}',
@@ -582,7 +552,7 @@ async fn workflow_project_backfill_tolerates_a_missing_bindings_table() -> TestR
         r#"INSERT INTO projects (id, org_id, created_by, name) VALUES
            ('00000000-0000-4000-8000-000000000431', 'org-a', 'test', 'A'),
            ('00000000-0000-4000-8000-000000000432', 'org-b', 'test', 'B');
-           INSERT INTO agent_api_workflow_runs
+           INSERT INTO scarlett_workflow_runs
                (workflow_name, run_id, status, header, "lastSeq", "startStateSeq", "stateShared",
                 "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt")
            VALUES ('flow', 'orphan', 'success', '{}', 0, 0, false, 0, 0, 0, 'token', now(), now())"#,
@@ -663,7 +633,7 @@ async fn existing_credentials_gain_and_keep_agent_run_tool_capability() -> TestR
 }
 
 #[tokio::test]
-async fn upgrades_a_populated_database_from_before_the_table_rename() -> TestResult {
+async fn pre_ledger_messages_and_provider_accounts_keep_their_lineage_on_restart() -> TestResult {
     let mut server = Server::start().await?;
     let mut db = server.database("old").await?;
     run(&mut db, OLD_SCHEMA).await?;
@@ -672,7 +642,7 @@ async fn upgrades_a_populated_database_from_before_the_table_rename() -> TestRes
     assert_eq!(
         ensure_public_schema(&mut db).await?,
         StartupSchemaOutcome::Completed {
-            missing: 1,
+            missing: 12,
             altered: 0
         }
     );
@@ -705,7 +675,7 @@ async fn upgrades_a_populated_database_from_before_the_upgrade_ledger() -> TestR
     assert_eq!(
         ensure_public_schema(&mut db).await?,
         StartupSchemaOutcome::Completed {
-            missing: 1,
+            missing: 12,
             altered: 0
         }
     );
@@ -770,42 +740,20 @@ async fn a_restart_keeps_the_rows_of_the_tables_added_since() -> TestResult {
 }
 
 #[tokio::test]
-async fn recovers_a_database_that_already_has_empty_new_tables() -> TestResult {
+async fn adds_response_lineage_without_losing_existing_messages() -> TestResult {
     let mut server = Server::start().await?;
-    let mut db = server.database("half").await?;
-    run(&mut db, OLD_SCHEMA).await?;
-    run(&mut db, OLD_ROWS).await?;
-    start_without_rename(&mut db).await?;
-    // One pair the other way round: the operator already works with the new table.
-    run(
-        &mut db,
-        "INSERT INTO scarlett_resources (id, \"createdAt\", \"updatedAt\") VALUES ('new', now(), now())",
-    )
-    .await?;
-
-    ensure_public_schema(&mut db).await?;
-    assert_old_rows_work(&mut db).await?;
-    let resource: String = sqlx::query_scalar("SELECT id FROM scarlett_resources")
-        .fetch_one(&mut db)
-        .await?;
-    assert_eq!(resource, "new");
-    assert_same_schema_as_fresh(&mut server, &mut db).await?;
-    db.close().await?;
-
-    // An old database from before response lineage has no such table, function or trigger.
     let mut db = server.database("older").await?;
     run(&mut db, OLD_SCHEMA).await?;
     run(
         &mut db,
-        "DROP TABLE agent_api_response_members, agent_api_responses;
-         DROP FUNCTION agent_api_retire_response_membership CASCADE;
-         INSERT INTO agent_api_threads (id, \"resourceId\", title, \"createdAt\", \"updatedAt\")
+        "DROP TABLE scarlett_response_members, scarlett_responses;
+         DROP FUNCTION scarlett_retire_response_membership CASCADE;
+         INSERT INTO scarlett_threads (id, \"resourceId\", title, \"createdAt\", \"updatedAt\")
              VALUES ('kept', 'owner', 'Kept', now(), now());
-         INSERT INTO agent_api_messages (id, thread_id, content, role, type, \"createdAt\")
+         INSERT INTO scarlett_messages (id, thread_id, content, role, type, \"createdAt\")
              VALUES ('kept', 'kept', 'text', 'user', 'v2', now())",
     )
     .await?;
-    start_without_rename(&mut db).await?;
     ensure_public_schema(&mut db).await?;
     let kept: String = sqlx::query_scalar(
         "SELECT title FROM scarlett_threads t JOIN scarlett_messages m ON m.thread_id = t.id",
@@ -813,242 +761,88 @@ async fn recovers_a_database_that_already_has_empty_new_tables() -> TestResult {
     .fetch_one(&mut db)
     .await?;
     assert_eq!(kept, "Kept");
+    assert_same_schema_as_fresh(&mut server, &mut db).await?;
     db.close().await?;
     server.db.stop().await?;
     Ok(())
 }
 
 #[tokio::test]
-async fn rewrites_only_rows_with_old_values_and_keeps_newer_ones() -> TestResult {
-    const VERSIONS: &str = "SELECT id, xmin::text FROM scarlett_messages
-        UNION ALL SELECT id, xmin::text FROM scarlett_threads ORDER BY id";
+async fn retired_steps_require_cleanup_without_changing_the_database() -> TestResult {
     let mut server = Server::start().await?;
-    let mut db = server.database("stored").await?;
-    run(&mut db, OLD_SCHEMA).await?;
-    run(&mut db, OLD_ROWS).await?;
-    run(
-        &mut db,
-        r#"INSERT INTO agent_api_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt")
-           VALUES ('both', 'local', 'Both', '{"agent_api":{"om":{"currentTask":"old"},"stateSignals":{"a":1}},
-                                              "scarlett":{"om":{"currentTask":"new"}}}', now(), now()),
-                  ('list', 'local', 'List', '["agent_api"]', now(), now());
-           INSERT INTO agent_api_messages (id, thread_id, content, role, type, "createdAt") VALUES
-               ('plain', 'both', 'not JSON "agent_api"', 'user', 'v2', now()),
-               ('nul', 'both', '{"parts":[{"type":"text","text":"a\u0000b"}],"metadata":{"agent_api":{"x":1}}}',
-                'user', 'v2', now())"#,
-    )
-    .await?;
-    let before: Vec<(String, String)> = sqlx::query_as(&VERSIONS.replace("scarlett_", "agent_api_"))
-        .fetch_all(&mut db)
+    for (database, step) in [("second", "0002-tables"), ("third", "0003-values")] {
+        let mut db = server.database(database).await?;
+        run(
+            &mut db,
+            include_str!("../../../../../../migrations/scarlett-schema-upgrades.sql"),
+        )
         .await?;
-    ensure_public_schema(&mut db).await?;
-    let after: Vec<(String, String)> = sqlx::query_as(VERSIONS).fetch_all(&mut db).await?;
-    let changed: Vec<_> = before
-        .iter()
-        .zip(&after)
-        .filter(|(old, new)| old != new)
-        .map(|(old, _)| old.0.as_str())
-        .collect();
-    assert_eq!(
-        changed,
-        ["answer", "both", "nul", "thread-2", "typed", "worked"]
-    );
-    let both: serde_json::Value =
-        sqlx::query_scalar("SELECT metadata->'scarlett' FROM scarlett_threads WHERE id = 'both'")
-            .fetch_one(&mut db)
-            .await?;
-    assert_eq!(
-        both,
-        serde_json::json!({"om":{"currentTask":"new"},"stateSignals":{"a":1}})
-    );
-    let nul: String = sqlx::query_scalar("SELECT content FROM scarlett_messages WHERE id = 'nul'")
-        .fetch_one(&mut db)
+        sqlx::query(
+            "INSERT INTO scarlett_schema_upgrades (name, checksum, server_version)
+             VALUES ($1, 'retired', '1.0')",
+        )
+        .bind(step)
+        .execute(&mut db)
         .await?;
-    assert_eq!(
-        nul,
-        r#"{"parts":[{"type":"text","text":"a\u0000b"}],"metadata":{"scarlett":{"x":1}}}"#
-    );
-
-    // The step is recorded, so another start leaves every row alone.
-    ensure_public_schema(&mut db).await?;
-    let again: Vec<(String, String)> = sqlx::query_as(VERSIONS).fetch_all(&mut db).await?;
-    assert_eq!(again, after);
-
-    // An older server started by mistake fills its own tables. Those rows need the step too.
-    run(
-        &mut db,
-        r#"DELETE FROM scarlett_prompt_blocks;
-           CREATE TABLE agent_api_prompt_blocks (LIKE scarlett_prompt_blocks INCLUDING ALL);
-           INSERT INTO agent_api_prompt_blocks (id, status, metadata, "createdAt", "updatedAt")
-               VALUES ('late', 'draft', '{"scarlett.resourceId":"local"}', now(), now())"#,
-    )
-    .await?;
-    ensure_public_schema(&mut db).await?;
-    let late: serde_json::Value = sqlx::query_scalar("SELECT metadata FROM scarlett_prompt_blocks")
-        .fetch_one(&mut db)
-        .await?;
-    assert_eq!(late, serde_json::json!({"scarlett.resourceId":"local"}));
-    db.close().await?;
-    server.db.stop().await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn renames_reserved_context_keys_only_where_the_server_wrote_them() -> TestResult {
-    use serde_json::{Value, json};
-    // Each value names old and new keys in text that belongs to the user.
-    let result = json!({"text":"grep found scarlett__resourceId in old.ts, not scarlett__threadId",
-        "scarlett__resourceId":["scarlett__user",{"requestContextPath":"scarlett__resourceId"}],
-        "step":"processor:agent_apicode-account-start-notice","requestContext":{"scarlett__user":1}});
-    let context = |prefix: &str| {
-        json!({format!("{prefix}__resourceId"):"local", format!("{prefix}__messageAuthor"):{"id":"local"},
-            "mine":{"scarlett__resourceId":"x","list":["scarlett__user",{"scarlett__user":1}]},
-            "text":"scarlett__resourceId", "scarlett__unknown":true})
-    };
-    let graph = |prefix: &str| {
-        let map = json!({
-            "text":{"template":format!("${{requestContext.{prefix}__resourceId}} and ${{requestContext.{prefix}__resourceIds}} said scarlett__resourceId, ${{inputData.scarlett__user}}")},
-            "path":{"requestContextPath":format!("{prefix}__user.id")},
-            "literal":{"value":{"requestContextPath":"scarlett__resourceId","n":1}},
-            "input":{"path":"scarlett__resourceId","initData":true}
-        }).to_string();
-        // Only an exact reserved name is one of the server's.
-        let map = map.replace("scarlett__resourceIds", "scarlett__resourceIds");
-        json!([
-            {"type":"conditional","id":"scarlett__user","predicates":[{"op":"and","args":[
-                {"op":"exists","path":format!("requestContext.{prefix}__threadId")},
-                {"op":"not","arg":{"op":"eq","left":{"path":format!("requestContext.{prefix}__user.id")},
-                    "right":{"literal":"requestContext.scarlett__user.id"}}},
-                {"op":"in","value":{"path":"inputData.scarlett__user"},"set":["requestContext.scarlett__user"]}]}],
-             "steps":[{"type":"mapping","id":"map","mapConfig":map}]},
-            {"type":"loop","id":"loop","loopType":"dountil",
-             "predicate":{"op":"truthy","value":{"path":format!("requestContext.{prefix}__isStudio")}},
-             "step":{"type":"parallel","id":"both","steps":[{"type":"mapping","id":"map2","mapConfig":map}]}}
-        ])
-    };
-    let path = |prefix: &str| {
-        json!([
-            "processor:task-state",
-            format!("processor:{prefix}code-account-start-notice")
-        ])
-    };
-    let processors = |prefix: &str| {
-        json!([{"type":"step","step":{"id":format!("processor:{prefix}code-account-start-notice"),
-            "component":"PROCESSOR","canSuspend":false}}])
-    };
-    let rows = |prefix: &str| {
-        json!({
-            "run":{"requestContext":context(prefix),"serializedStepGraph":graph(prefix),
-                   "result":result,"error":result},
-            "processed":{"requestContext":{},"serializedStepGraph":processors(prefix),
-                   "stepExecutionPath":path(prefix),"result":result},
-            "snapshot":{"requestContext":context(prefix),"serializedStepGraph":processors(prefix),
-                   "stepExecutionPath":path(prefix),"context":{"input":result,
-                       format!("processor:{prefix}code-account-start-notice"):{"output":result}}},
-            "graph":graph(prefix),
-            "schedule":[{"cron":"0 * * * *","inputData":result,"requestContext":context(prefix)}],
-            "target":{"type":"workflow","workflowId":"w","inputData":result,"requestContext":context(prefix)},
-            "item":context(prefix),
-            // Per key: a new one that is already there wins, and its old twin stays.
-            "both":{"scarlett__resourceId":"old","scarlett__resourceId":"new",
-                    format!("{prefix}__threadId"):"t"},
-            "text":{"note":"scarlett__resourceId"}
-        })
-    };
-    const READ: &str = r#"SELECT jsonb_build_object(
-        'run', (SELECT header FROM {p}workflow_runs WHERE run_id = 'run'),
-        'processed', (SELECT header FROM {p}workflow_runs WHERE run_id = 'done'),
-        'snapshot', (SELECT snapshot FROM {p}workflow_snapshot),
-        'graph', (SELECT graph FROM {p}workflow_definitions),
-        'schedule', (SELECT schedule FROM {p}workflow_definitions),
-        'target', (SELECT target FROM {p}schedules),
-        'item', (SELECT "requestContext" FROM {p}dataset_items WHERE id = 'item'),
-        'both', (SELECT "requestContext" FROM {p}dataset_items WHERE id = 'both'),
-        'text', (SELECT "requestContext" FROM {p}dataset_items WHERE id = 'text'))"#;
-
-    let mut server = Server::start().await?;
-    let mut db = server.database("context").await?;
-    run(&mut db, OLD_SCHEMA).await?;
-    let old = rows("agent_api");
-    for sql in [
-        r#"INSERT INTO agent_api_workflow_runs (workflow_name, run_id, status, header, "lastSeq", "startStateSeq",
-               "stateShared", "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt")
-           SELECT name, id, 'success', header, 0, 0, false, 0, 0, 0, 't', now(), now()
-           FROM (VALUES ('mine', 'run', $1::jsonb->'run'),
-                        ('code-agent-input-processor', 'done', $1::jsonb->'processed')) v(name, id, header)"#,
-        r#"INSERT INTO agent_api_workflow_snapshot (workflow_name, run_id, snapshot, "createdAt", "updatedAt")
-           VALUES ('code-agent-input-processor', 'done', $1::jsonb->'snapshot', now(), now())"#,
-        r#"INSERT INTO agent_api_workflow_definitions
-               (id, "inputSchema", "outputSchema", graph, schedule, status, source, "createdAt", "updatedAt")
-           VALUES ('w', '{}', '{}', $1::jsonb->'graph', $1::jsonb->'schedule', 'active', 'stored', now(), now())"#,
-        "INSERT INTO agent_api_schedules (id, target, cron, status, next_fire_at, created_at, updated_at)
-         VALUES ('s', $1::jsonb->'target', '0 * * * *', 'active', 1, 1, 1)",
-        r#"INSERT INTO agent_api_dataset_items
-               (id, "datasetId", "datasetVersion", "isDeleted", input, "requestContext", "createdAt", "updatedAt")
-           SELECT id, 'd', 1, false, $1::jsonb->'target', $1::jsonb->id, now(), now()
-           FROM unnest(ARRAY['item', 'both', 'text']) AS id"#,
-    ] {
-        sqlx::query(sql).bind(&old).execute(&mut db).await?;
+        let before = (catalog(&mut db).await?, ledger(&mut db).await?);
+        let error = ensure_public_schema(&mut db)
+            .await
+            .err()
+            .ok_or("retired step accepted")?;
+        assert!(matches!(&error, StartupSchemaError::RetiredUpgrade { step: name } if name == step));
+        assert!(error.to_string().contains("one-off ledger cleanup first"));
+        assert_eq!((catalog(&mut db).await?, ledger(&mut db).await?), before);
+        db.close().await?;
     }
-    let stored: Value = sqlx::query_scalar(&READ.replace("{p}", "agent_api_"))
-        .fetch_one(&mut db)
-        .await?;
-    assert_eq!(stored, old);
-
-    ensure_public_schema(&mut db).await?;
-    let upgraded: Value = sqlx::query_scalar(&READ.replace("{p}", "scarlett_"))
-        .fetch_one(&mut db)
-        .await?;
-    let wanted = rows("scarlett");
-    for (name, value) in wanted.as_object().ok_or("rows")? {
-        assert_eq!(&upgraded[name], value, "{name}");
-    }
-    let input: Value =
-        sqlx::query_scalar("SELECT input FROM scarlett_dataset_items WHERE id = 'item'")
-            .fetch_one(&mut db)
-            .await?;
-    assert_eq!(input, old["target"]);
-    db.close().await?;
     server.db.stop().await?;
     Ok(())
 }
 
 #[tokio::test]
-async fn refuses_when_old_and_new_tables_both_hold_rows() -> TestResult {
+async fn unrecognized_public_tables_are_not_treated_as_an_empty_database() -> TestResult {
     let mut server = Server::start().await?;
-    let mut db = server.database("two_copies").await?;
-    run(&mut db, OLD_SCHEMA).await?;
-    run(&mut db, OLD_ROWS).await?;
-    start_without_rename(&mut db).await?;
+    let mut db = server.database("unrecognized").await?;
     run(
         &mut db,
-        "INSERT INTO scarlett_threads (id, \"resourceId\", title, \"createdAt\", \"updatedAt\")
-         VALUES ('thread-1', 'owner', 'Newer', now(), now())",
+        "CREATE TABLE public.scarlett_reports (id text PRIMARY KEY);
+         INSERT INTO public.scarlett_reports VALUES ('kept')",
     )
     .await?;
     let before = catalog(&mut db).await?;
-
-    let error = ensure_public_schema(&mut db)
-        .await
-        .err()
-        .ok_or("the upgrade must be refused")?;
-    assert!(
-        matches!(&error, StartupSchemaError::BothTablesPopulated { tables }
-            if tables == "agent_api_threads and scarlett_threads"),
-        "{error}"
-    );
-    assert!(
-        error
-            .to_string()
-            .contains("agent_api_threads and scarlett_threads")
-    );
+    assert!(matches!(
+        ensure_public_schema(&mut db).await,
+        Err(StartupSchemaError::UnrecognizedSchema)
+    ));
     assert_eq!(catalog(&mut db).await?, before);
-    let titles: (String, String) = sqlx::query_as(
-        "SELECT o.title, n.title FROM agent_api_threads o JOIN scarlett_threads n USING (id)",
+    let rows: Vec<String> = sqlx::query_scalar("SELECT id FROM public.scarlett_reports")
+        .fetch_all(&mut db)
+        .await?;
+    assert_eq!(rows, ["kept"]);
+    db.close().await?;
+    server.db.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn extension_tables_alone_allow_initialization() -> TestResult {
+    let mut server = Server::start().await?;
+    let mut db = server.database("extensions").await?;
+    run(
+        &mut db,
+        "CREATE TABLE public.extension_data (id integer PRIMARY KEY);
+         INSERT INTO public.extension_data VALUES (42);
+         ALTER EXTENSION plpgsql ADD TABLE public.extension_data",
     )
-    .fetch_one(&mut db)
     .await?;
-    assert_eq!(titles, ("First".to_owned(), "Newer".to_owned()));
+    assert_eq!(
+        ensure_public_schema(&mut db).await?,
+        StartupSchemaOutcome::Created { altered: 0 }
+    );
+    let rows: Vec<i32> = sqlx::query_scalar("SELECT id FROM public.extension_data")
+        .fetch_all(&mut db)
+        .await?;
+    assert_eq!(rows, [42]);
+    assert_eq!(ledger(&mut db).await?.len(), STEPS.len());
     db.close().await?;
     server.db.stop().await?;
     Ok(())
@@ -1129,7 +923,7 @@ async fn an_up_to_date_database_adopts_the_ledger_without_other_changes() -> Tes
     )
     .await?;
     // A table of the operator's own that only looks like one of ours.
-    run(&mut db, "CREATE TABLE agent_api_reports (id text)").await?;
+    run(&mut db, "CREATE TABLE scarlett_reports (id text)").await?;
     assert_eq!(
         ensure_public_schema(&mut db).await?,
         StartupSchemaOutcome::AlreadyPresent { altered: 0 }
@@ -1138,7 +932,7 @@ async fn an_up_to_date_database_adopts_the_ledger_without_other_changes() -> Tes
     let added: Vec<_> = adopted.symmetric_difference(&fresh).cloned().collect();
     assert_eq!(
         added,
-        ["column agent_api_reports id text f ", "table agent_api_reports"]
+        ["column scarlett_reports id text f ", "table scarlett_reports"]
     );
     assert_eq!(ledger(&mut db).await?.len(), STEPS.len());
     db.close().await?;
@@ -1168,7 +962,7 @@ async fn workflow_cutover_rolls_back_until_live_native_runs_are_drained() -> Tes
     run(&mut db, OLD_SCHEMA).await?;
     run(
         &mut db,
-        r#"INSERT INTO agent_api_workflow_runs
+        r#"INSERT INTO scarlett_workflow_runs
            (workflow_name, run_id, status, header, "lastSeq", "startStateSeq", "stateShared",
             "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt")
            VALUES ('dynamic', 'blocked', 'running', '{"__scarlettNativeProcessor":true}',
@@ -1179,15 +973,15 @@ async fn workflow_cutover_rolls_back_until_live_native_runs_are_drained() -> Tes
     assert_drain_required(&mut db, "running").await?;
     assert_eq!(catalog(&mut db).await?, before);
     let status: String = sqlx::query_scalar(
-        "SELECT status FROM agent_api_workflow_runs WHERE workflow_name = 'dynamic' AND run_id = 'blocked'",
+        "SELECT status FROM scarlett_workflow_runs WHERE workflow_name = 'dynamic' AND run_id = 'blocked'",
     )
     .fetch_one(&mut db)
     .await?;
     assert_eq!(status, "running");
     run(
         &mut db,
-        r#"UPDATE agent_api_workflow_runs SET status = 'canceled';
-           INSERT INTO agent_api_workflow_runs
+        r#"UPDATE scarlett_workflow_runs SET status = 'canceled';
+           INSERT INTO scarlett_workflow_runs
            (workflow_name, run_id, status, header, "lastSeq", "startStateSeq", "stateShared",
             "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt")
            SELECT name, id, status, header::jsonb, 0, 0, false, 0, 0, 0, 'token', now(), now()
@@ -1365,8 +1159,8 @@ async fn a_blocked_upgrade_fails_with_a_message_and_changes_nothing() -> TestRes
     let before = catalog(&mut db).await?;
     let mut other = server.connect("blocked").await?;
     let mut reader = other.begin().await?;
-    sqlx::query("SELECT id FROM agent_api_threads")
-        .fetch_all(&mut *reader)
+    sqlx::query("LOCK TABLE public.scarlett_workflow_runs IN ROW EXCLUSIVE MODE")
+        .execute(&mut *reader)
         .await?;
 
     let error = initialize(&mut db, "200ms")

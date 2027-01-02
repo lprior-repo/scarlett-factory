@@ -1,6 +1,6 @@
-# AgentApi workflow corpus parity
+# Agent API workflow corpus parity
 
-Corpus: `crates/scarlett-flow/tests/agent_api_corpus` (94 executing tests) against AgentApi fa6d8949 workflows test-utils. A site is `supported` only when a test executes its body shape with literal expected values and replay.
+Corpus: `crates/scarlett-flow/tests/agent_api_corpus` (94 executing tests) against the agent API reference implementation’s workflow test utilities at fa6d8949. A site is `supported` only when a test executes its body shape with literal expected values and replay.
 
 Sites: 135 across 12 files (17+8+5+1+1+8+16+4+9+38+16+12), matching docs/workflow-corpus-agent-api.md; the earlier 147 counted 12 section headers.
 
@@ -110,11 +110,11 @@ Totals: defect 3, deliberately different 4, partial 19, supported 79, unsupporte
 | variable-resolution:2009 | supports numeric path segments (array indexing via JS coercion) | supported | template interpolation |
 | variable-resolution:2017 | preserves newlines in multiline templates | supported | template interpolation |
 | variable-resolution:2028 | resolves templates longer than the 1000-char serialization cap | supported | template interpolation |
-| variable-resolution:2043 | throws at workflow-definition time when a placeholder has whitespace inside | partial | placeholder syntax is ${{ expr }}; malformed expressions fail at lowering with a location, the AgentApi placeholder namespaces do not exist |
-| variable-resolution:2061 | throws at workflow-definition time when a placeholder is empty | partial | placeholder syntax is ${{ expr }}; malformed expressions fail at lowering with a location, the AgentApi placeholder namespaces do not exist |
-| variable-resolution:2079 | throws at workflow-definition time on an unknown namespace | partial | placeholder syntax is ${{ expr }}; malformed expressions fail at lowering with a location, the AgentApi placeholder namespaces do not exist |
-| variable-resolution:2097 | accepts a bare ${stepResults.<stepId>} placeholder at workflow-definition time (scalar path) | partial | placeholder syntax is ${{ expr }}; malformed expressions fail at lowering with a location, the AgentApi placeholder namespaces do not exist |
-| variable-resolution:2115 | throws at workflow-definition time when stepResults placeholder has no step id | partial | placeholder syntax is ${{ expr }}; malformed expressions fail at lowering with a location, the AgentApi placeholder namespaces do not exist |
+| variable-resolution:2043 | throws at workflow-definition time when a placeholder has whitespace inside | partial | placeholder syntax is ${{ expr }}; malformed expressions fail at lowering with a location, the agent API placeholder namespaces do not exist |
+| variable-resolution:2061 | throws at workflow-definition time when a placeholder is empty | partial | placeholder syntax is ${{ expr }}; malformed expressions fail at lowering with a location, the agent API placeholder namespaces do not exist |
+| variable-resolution:2079 | throws at workflow-definition time on an unknown namespace | partial | placeholder syntax is ${{ expr }}; malformed expressions fail at lowering with a location, the agent API placeholder namespaces do not exist |
+| variable-resolution:2097 | accepts a bare ${stepResults.<stepId>} placeholder at workflow-definition time (scalar path) | partial | placeholder syntax is ${{ expr }}; malformed expressions fail at lowering with a location, the agent API placeholder namespaces do not exist |
+| variable-resolution:2115 | throws at workflow-definition time when stepResults placeholder has no step id | partial | placeholder syntax is ${{ expr }}; malformed expressions fail at lowering with a location, the agent API placeholder namespaces do not exist |
 | schema-validation:438 | should throw error if trigger data is invalid | unsupported | zod-style input/output schema validation errors; per-run inputs validated by TypedInputs YAML inputs |
 | schema-validation:454 | should use default value from inputSchema | supported |  |
 | schema-validation:469 | should throw error if inputData is invalid | unsupported | zod-style input/output schema validation errors; per-run inputs validated by TypedInputs YAML inputs |
@@ -138,8 +138,8 @@ Totals: defect 3, deliberately different 4, partial 19, supported 79, unsupporte
 | error-handling:599 | should propagate step error to workflow-level error | unsupported | error identity / cause chain / custom error props: errors are typed Rust values with messages |
 | error-handling:613 | should handle step execution errors within nested workflows | supported |  |
 | error-handling:633 | should preserve error.cause chain in result.error | unsupported | error identity / cause chain / custom error props: errors are typed Rust values with messages |
-| error-handling:659 | should load serialized error from storage via getWorkflowRunById | unsupported | error storage roundtrip / logger integration of AgentApi |
-| error-handling:703 | should persist error message without stack trace in snapshot | unsupported | error storage roundtrip / logger integration of AgentApi |
-| error-handling:749 | should persist AgentApiError message without stack trace in snapshot | unsupported | error storage roundtrip / logger integration of AgentApi |
-| error-handling:797 | should log step execution errors via the AgentApi logger | unsupported | error storage roundtrip / logger integration of AgentApi |
-| error-handling:851 | should return empty result when agent_api is not initialized | deliberately different | no AgentApi instance; engine is constructed with its host |
+| error-handling:659 | should load serialized error from storage via getWorkflowRunById | unsupported | error storage roundtrip / logger integration of the reference implementation |
+| error-handling:703 | should persist error message without stack trace in snapshot | unsupported | error storage roundtrip / logger integration of the reference implementation |
+| error-handling:749 | should persist AgentApiError message without stack trace in snapshot | unsupported | error storage roundtrip / logger integration of the reference implementation |
+| error-handling:797 | should log step execution errors via the agent API logger | unsupported | error storage roundtrip / logger integration of the reference implementation |
+| error-handling:851 | should return empty result when the agent API is not initialized | deliberately different | no agent API instance; engine is constructed with its host |

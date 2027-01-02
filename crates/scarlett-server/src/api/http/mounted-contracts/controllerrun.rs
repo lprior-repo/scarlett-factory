@@ -36,8 +36,7 @@ async fn mounted_abort_cancels_an_in_flight_controller_turn() -> TestResult {
     let provider_server = tokio::spawn(async move {
         let _ = axum::serve(listener, provider).await;
     });
-    let mut storage =
-        crate::units::agent_controller::test_support::storage_at(&fx.url);
+    let mut storage = crate::units::agent_controller::test_support::storage_at(&fx.url);
     storage.pool = fx.pool.clone();
     let (stop, shutdown) = tokio::sync::watch::channel(false);
     let mut dispatch = crate::units::DispatchRuntime::new(fx.pool.clone(), shutdown);
@@ -154,8 +153,7 @@ async fn active_runs_include_visible_live_run_identity_and_exclude_unowned_threa
     .execute(&fx.pool)
     .await?;
 
-    let mut storage =
-        crate::units::agent_controller::test_support::storage_at(&fx.url);
+    let mut storage = crate::units::agent_controller::test_support::storage_at(&fx.url);
     storage.pool = fx.pool.clone();
     storage.native_features = true;
     let (_shutdown, shutdown_rx) = tokio::sync::watch::channel(false);
@@ -221,6 +219,7 @@ async fn controller_stream_serves_a_real_session_snapshot_and_rejects_missing_se
     );
 
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::GET)
         .uri(format!(
             "/api/agent-controller/code/sessions/{session_id}/stream"
@@ -262,6 +261,7 @@ async fn controller_stream_serves_a_real_session_snapshot_and_rejects_missing_se
     let mut previous = None;
     for _ in 0..2 {
         let request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(Method::GET)
             .uri(format!(
                 "/api/agent-controller/code/sessions/{session_id}/stream?approvalInstance=true"

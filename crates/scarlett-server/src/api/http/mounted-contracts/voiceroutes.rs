@@ -144,6 +144,7 @@ async fn mounted_voice_settings_are_persisted_per_scope_and_drive_voice_routes()
     assert_eq!(non_audio, json!({"error":"Expected an audio recording."}));
 
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri("/web/voice/transcribe")
         .header("origin", "http://localhost")
@@ -186,6 +187,7 @@ async fn mounted_voice_settings_are_persisted_per_scope_and_drive_voice_routes()
     );
 
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri("/web/voice/transcribe")
         .header("origin", "http://localhost")

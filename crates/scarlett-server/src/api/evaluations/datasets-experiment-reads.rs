@@ -43,7 +43,11 @@ pub(in super::super) async fn list_experiment_results(
         super::super::analysis::targeted_results::experiment_result_projection(r#"e."targetType""#);
     let query = format!(
         r#"SELECT
-           (SELECT COALESCE(jsonb_agg(({projection}) ORDER BY r."{sort_column}" {sort_direction},r.id {sort_direction}),'[]'::jsonb)
+           (SELECT COALESCE(jsonb_agg(({projection}) || COALESCE((
+                SELECT jsonb_build_object('scores', j.scores)
+                FROM scarlett_experiment_scorer_jobs j WHERE j."resultId"=r.id
+                    AND j."experimentId"=e.id AND j.scores IS NOT NULL
+            ), '{{}}'::jsonb) ORDER BY r."{sort_column}" {sort_direction},r.id {sort_direction}),'[]'::jsonb)
             FROM (SELECT * FROM scarlett_experiment_results
                   WHERE "experimentId"=e.id AND ($3::text IS NULL OR status=$3)
                     AND ($4::text[] IS NULL OR tags @> to_jsonb($4::text[]))

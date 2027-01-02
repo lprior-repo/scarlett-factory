@@ -83,6 +83,7 @@ impl Mounted {
             .clone()
             .oneshot(
                 Request::builder()
+                    .extension(crate::connection_metadata::loopback())
                     .method(method)
                     .uri(path)
                     .header(header::HOST, "localhost")

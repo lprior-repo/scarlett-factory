@@ -113,6 +113,7 @@ async fn inspect(tx: &mut Transaction<'_, Postgres>, key: RunKey<'_>) -> Inspect
     match parent.status.as_str() {
         "completed" => return Ok(Err(Rejected::Terminal("completed"))),
         "failed" => return Ok(Err(Rejected::Terminal("failed"))),
+        "cancelled" => return Ok(Err(Rejected::Terminal("cancelled"))),
         _ => {}
     }
     let Some(revision) = load_revision(tx, key, binding.pin).await? else {
@@ -232,8 +233,9 @@ pub(in super::super) async fn settle_managed(
     claim_token: &str,
     attempt: i32,
     job_id: &str,
-    captured: Capture,
+    captured: &Capture,
     execution: Execution,
+    admission: Option<Admission<'_>>,
 ) -> sqlx::Result<bool> {
     let mut tx = pool.begin().await?;
     if !lock_dataset(&mut tx, key.dataset).await? {
@@ -247,7 +249,7 @@ pub(in super::super) async fn settle_managed(
             return Ok(false);
         }
     };
-    if current.changed_since(&captured) {
+    if current.changed_since(captured) {
         tx.rollback().await?;
         return Ok(false);
     }
@@ -273,7 +275,15 @@ pub(in super::super) async fn settle_managed(
         tx.rollback().await?;
         return Ok(false);
     }
-    write_result(&mut tx, key, attempt, current, execution).await?;
+    let result = write_result(&mut tx, key, attempt, current, execution).await?;
+    if admission.is_some() {
+        targeted_scoring::reconcile(&mut tx, ItemAttempt {
+            dataset: key.dataset,
+            experiment: key.experiment,
+            item: key.item,
+            attempt,
+        }, &result, admission).await?;
+    }
     sqlx::query(
         r#"WITH counts AS (
               SELECT count(*) FILTER (WHERE status='succeeded')::integer AS succeeded,

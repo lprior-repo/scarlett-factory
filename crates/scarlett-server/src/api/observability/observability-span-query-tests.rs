@@ -168,8 +168,7 @@ const MINIMAL_SCHEMA: &str = r#"
 
 async fn fixture_router(schema: &str, local: bool) -> Result<(ReplayDb, Router), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     let router = crate::units::test_app(storage);
     let router = if local {
         router.layer(Extension(
@@ -188,6 +187,7 @@ async fn post(
     host: &str,
 ) -> Result<(axum::http::StatusCode, serde_json::Value), Box<dyn Error>> {
     let req = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("POST")
         .uri("/api/observability/spans/query")
         .header("host", host)
@@ -565,6 +565,7 @@ async fn spans_query_rejects_invalid_contracts_with_422_and_401() -> Result<(), 
 async fn spans_query_reports_501_when_columns_missing() -> Result<(), Box<dyn Error>> {
     let (_db, router) = fixture_router(MINIMAL_SCHEMA, true).await?;
     let req = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("POST")
         .uri("/api/observability/spans/query")
         .header("host", "localhost:4111")

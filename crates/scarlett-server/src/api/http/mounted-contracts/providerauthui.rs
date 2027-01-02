@@ -10,6 +10,7 @@ async fn custom_provider_request(
     body: Value,
 ) -> TestResult<Value> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header(header::HOST, "localhost")
@@ -26,6 +27,7 @@ async fn custom_provider_request(
 
 async fn custom_provider_settings(router: &Router) -> TestResult<Value> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::GET)
         .uri("/web/config/custom-providers")
         .header(header::HOST, "localhost")
@@ -51,8 +53,7 @@ async fn provider_key_put_and_delete_mutate_only_requested_credential_scopes() -
     .bind(json!(["synthetic-model"]))
     .execute(&fx.pool)
     .await?;
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&fx.url);
+    let storage = crate::units::agent_controller::test_support::storage_at(&fx.url);
     let user_key = storage
         .sandbox_env_key
         .encrypt(&"synthetic embedded user key")?;
@@ -261,8 +262,7 @@ async fn provider_key_delete_reports_embedded_org_key_after_user_revoke() -> Tes
     let provider_id = saved["provider"]["id"]
         .as_str()
         .ok_or("custom provider save omitted provider id")?;
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&fx.url);
+    let storage = crate::units::agent_controller::test_support::storage_at(&fx.url);
     let org_key = storage.sandbox_env_key.encrypt(&"synthetic-org-only-key")?;
     sqlx::query(
         "INSERT INTO custom_providers (id, org_id, created_by, provider_id, name, url, api_key, headers, models, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', $2, 'Mixed key fixture', 'https://fixture.example.invalid/v1', $3, NULL, $4::jsonb, now(), now())",
@@ -798,8 +798,8 @@ async fn oauth_delete_cancels_reserved_start_before_provider_response() -> TestR
 
 #[tokio::test]
 async fn oauth_delete_cancels_only_matching_sessions_and_blocks_late_completion() -> TestResult {
-    use crate::units::model_credential_write::{Tenant, finish_oauth};
     use crate::units::factory_oauth_sessions::{Owner, claim};
+    use crate::units::model_credential_write::{Tenant, finish_oauth};
 
     let fx = fixture().await?;
     let router = catalog_router(&fx);
@@ -883,8 +883,7 @@ async fn oauth_delete_cancels_only_matching_sessions_and_blocks_late_completion(
         session_ids().await?,
         ["org", "other-org", "other-provider", "other-user"]
     );
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&fx.url);
+    let storage = crate::units::agent_controller::test_support::storage_at(&fx.url);
     let credential = json!({"type": "oauth", "access": "disposable-fixture-only"});
     let tenant = Tenant {
         org_id: &claimed.org_id,
@@ -990,8 +989,7 @@ async fn key_delete_cancels_pending_logins_in_the_same_transaction() -> TestResu
             ["org", "other-provider", "other-user"]
         );
     }
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&fx.url);
+    let storage = crate::units::agent_controller::test_support::storage_at(&fx.url);
     assert!(
         !finish_oauth(
             &fx.pool,

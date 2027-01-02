@@ -12,8 +12,7 @@ use tower::ServiceExt;
 async fn mounted_history_pages_persisted_messages_and_hides_other_resources()
 -> Result<(), Box<dyn Error + Send + Sync>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
 
@@ -85,6 +84,7 @@ async fn mounted_history_pages_persisted_messages_and_hides_other_resources()
         let router = router.clone();
         async move {
             let request = Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .method(Method::GET)
                 .uri(path)
                 .header(header::HOST, "localhost")

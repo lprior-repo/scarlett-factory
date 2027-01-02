@@ -65,6 +65,7 @@ async fn mounted_decisions_use_only_normalized_cards() -> Result<(), Box<dyn std
         Duration::from_secs(5),
         app.clone().oneshot(
             Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .uri(format!(
                     "/web/factory/projects/{PROJECT}/decisions?statuses=failed"
                 ))
@@ -101,7 +102,7 @@ async fn mounted_decisions_use_only_normalized_cards() -> Result<(), Box<dyn std
     let before_exact: Value = serde_json::from_slice(
         &to_bytes(
             app.clone().oneshot(
-                Request::builder()
+                Request::builder().extension(crate::connection_metadata::loopback())
                     .uri(format!(
                         "/web/factory/projects/{PROJECT}/decisions?decisionId=37000000-0000-4000-8000-000000000003&limit=1"
                     ))
@@ -126,7 +127,7 @@ async fn mounted_decisions_use_only_normalized_cards() -> Result<(), Box<dyn std
     let exact: Value = serde_json::from_slice(
         &to_bytes(
             app.clone().oneshot(
-                Request::builder()
+                Request::builder().extension(crate::connection_metadata::loopback())
                     .uri(format!(
                         "/web/factory/projects/{PROJECT}/decisions?decisionId=37000000-0000-4000-8000-000000000003&limit=1"
                     ))
@@ -151,7 +152,7 @@ async fn mounted_decisions_use_only_normalized_cards() -> Result<(), Box<dyn std
     let absent: Value = serde_json::from_slice(
         &to_bytes(
             app.clone().oneshot(
-                Request::builder()
+                Request::builder().extension(crate::connection_metadata::loopback())
                     .uri(format!(
                         "/web/factory/projects/{PROJECT}/decisions?decisionId=37000000-0000-4000-8000-000000000005&limit=1"
                     ))

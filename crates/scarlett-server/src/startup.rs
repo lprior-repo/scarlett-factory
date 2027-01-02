@@ -353,6 +353,8 @@ pub(super) async fn run() -> Result<(), Box<dyn Error>> {
             // Every turn would fail without it, so let the supervisor restart us.
             () = router_failure => {}
         }
+        units::background_tasks::close();
+        queue_workers::QUEUE.close();
         stop.send_replace(true);
     };
     tokio::pin!(signal);
@@ -615,6 +617,8 @@ pub(super) async fn run() -> Result<(), Box<dyn Error>> {
         drop(shutdown.wait_for(|stopped| *stopped).await);
     });
     let result = serve_until_shutdown(serving, signal, Duration::from_secs(10)).await;
+    units::background_tasks::close();
+    queue_workers::QUEUE.close();
     stop.send_replace(true);
     let (
         refresh_result,
@@ -638,7 +642,7 @@ pub(super) async fn run() -> Result<(), Box<dyn Error>> {
         cleanup_result,
         terminal_result,
         run_engine_result,
-        _background_tasks,
+        background_result,
     ) = tokio::join!(
         drain_dispatch_worker("provider refresh", provider_refresh, Duration::from_secs(5)),
         drain_index("performance", performance_indexes),
@@ -712,6 +716,7 @@ pub(super) async fn run() -> Result<(), Box<dyn Error>> {
     lease_recovery_result?;
     agent_queue_recovery_result?;
     queue_result?;
+    background_result?;
     experiment_scoring_result?;
     managed_dataset_result?;
     custom_provider_result??;

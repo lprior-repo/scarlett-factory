@@ -401,6 +401,7 @@ mod tests {
                 Some(operation.operation)
             );
             let request = Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .method(method)
                 .uri(path)
                 .body(Body::empty())?;
@@ -424,6 +425,7 @@ mod tests {
             .filter(|operation| operation.state != State::Typed501)
         {
             let request = Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .method(operation.method)
                 .uri(sample_path(operation.path))
                 .body(Body::empty())?;

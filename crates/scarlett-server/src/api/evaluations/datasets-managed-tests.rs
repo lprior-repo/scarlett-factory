@@ -1,5 +1,5 @@
-use super::*;
 use super::super::managed::merged_request_context;
+use super::*;
 use std::{error::Error, sync::Arc, time::Duration};
 use tokio::{sync::watch, task::JoinHandle, time::timeout};
 
@@ -22,19 +22,12 @@ impl Worker {
 
     fn start_with_hook(
         pool: &PgPool,
-        hook: Option<
-            Arc<crate::units::datasets::managed::ManagedBeforeSettlement>,
-        >,
+        hook: Option<Arc<crate::units::datasets::managed::ManagedBeforeSettlement>>,
     ) -> Self {
         let mut project =
-            crate::units::agent_controller::test_support::storage_at(
-                "postgres://localhost/unused",
-            );
+            crate::units::agent_controller::test_support::storage_at("postgres://localhost/unused");
         project.pool = pool.clone();
-        let runtime =
-            crate::units::datasets::managed::ManagedDatasetRuntime::new(
-                project,
-            );
+        let runtime = crate::units::datasets::managed::ManagedDatasetRuntime::new(project);
         let (stop, shutdown) = watch::channel(false);
         let task = match hook {
             Some(hook) => tokio::spawn(
@@ -72,6 +65,7 @@ async fn path_request(
     body: Value,
 ) -> TestResult<(StatusCode, Value)> {
     let request = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header("origin", "http://localhost")
@@ -279,9 +273,7 @@ async fn expired_managed_claim_is_fenced_while_replacement_settles() -> TestResu
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = setup(&db).await?;
     let item = add_item(&router, supported_output(19)).await?;
-    let hook = Arc::new(
-        crate::units::datasets::managed::ManagedBeforeSettlement::default(),
-    );
+    let hook = Arc::new(crate::units::datasets::managed::ManagedBeforeSettlement::default());
     let claimed = hook.claimed.notified();
     tokio::pin!(claimed);
     claimed.as_mut().enable();
@@ -351,8 +343,7 @@ async fn expired_managed_claim_is_reclaimed_after_runtime_restart() -> TestResul
         .max_connections(4)
         .connect(&db.url())
         .await?;
-    let mut storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let mut storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     storage.pool = reopened_pool.clone();
     let reopened_router = crate::units::test_app(storage);
     let restarted_worker = Worker::start(&reopened_pool);
@@ -419,11 +410,10 @@ async fn agent_fixture(
         let _ = axum::serve(listener, app).await;
     });
     crate::units::custom_provider_readiness::ensure_schema(&pool).await?;
-    let key = crate::units::agent_controller::test_support::storage_at(
-        "postgres://localhost/unused",
-    )
-    .sandbox_env_key
-    .encrypt(&"fixture key")?;
+    let key =
+        crate::units::agent_controller::test_support::storage_at("postgres://localhost/unused")
+            .sandbox_env_key
+            .encrypt(&"fixture key")?;
     sqlx::query(
         "INSERT INTO user_custom_providers (id, org_id, user_id, created_by, provider_id, name, url, api_key, auth_scheme, headers, models, created_at, updated_at) \
          VALUES ('00000000-0000-4000-8000-0000000000c1', 'local', 'local', 'local', 'router', 'Router', $1, $2, 'bearer', NULL, $3::jsonb, now(), now())",
@@ -434,6 +424,91 @@ async fn agent_fixture(
     .execute(&pool)
     .await?;
     Ok((router, pool, seen, server))
+}
+
+#[tokio::test]
+async fn workflow_failure_is_isolated_and_restart_preserves_finished_items() -> TestResult {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = setup(&db).await?;
+    let good = add_item(&router, json!({"phase":"input","messages":[]})).await?;
+    let bad = add_item(&router, json!({"phase":"input","messages":false})).await?;
+    let mut body = managed_body();
+    body["targetId"] = json!("code-agent-input-processor");
+    let (status, admitted) = create_managed(&router, body).await?;
+    assert_eq!(status, StatusCode::OK, "{admitted}");
+    sqlx::query(
+        r#"UPDATE scarlett_dataset_run_jobs SET status='running',attempt=1,
+        "claimToken"='lost',"leaseUntil"=now()+interval '1 hour' WHERE "itemId"=$1"#,
+    )
+    .bind(&bad)
+    .execute(&pool)
+    .await?;
+    let worker = Worker::start(&pool);
+    wait_for_settlement(&pool, "managed", 1).await?;
+    worker.stop().await?;
+    let first = results(&router).await?;
+    let row = &first["results"][0];
+    assert_eq!(row["itemId"], good);
+    assert_eq!(row["output"]["systemMessages"][0]["role"], "system");
+    assert!(row["output"]["messageList"].is_object());
+    sqlx::query(
+        r#"UPDATE scarlett_dataset_run_jobs SET "leaseUntil"=now()-interval '1 second'
+        WHERE "itemId"=$1"#,
+    )
+    .bind(&bad)
+    .execute(&pool)
+    .await?;
+    let restarted = Worker::start(&pool);
+    wait_for_settlement(&pool, "managed", 2).await?;
+    restarted.stop().await?;
+    let detail = experiment(&router).await?;
+    assert_eq!(detail["status"], "completed");
+    assert_eq!(detail["succeededCount"], 1);
+    assert_eq!(detail["failedCount"], 1);
+    let listed = results(&router).await?;
+    let rows = listed["results"].as_array().ok_or("results absent")?;
+    assert_eq!(rows.len(), 2);
+    assert!(rows.contains(row));
+    let failed = rows
+        .iter()
+        .find(|r| r["itemId"] == bad)
+        .ok_or("missing failure")?;
+    assert!(
+        failed["error"]["message"]
+            .as_str()
+            .is_some_and(|s| s.contains("requires messageList"))
+    );
+    assert_eq!(failed["attempt"], 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancelling_claimed_items_fences_late_results_and_replay() -> TestResult {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = setup(&db).await?;
+    add_item(&router, supported_output(8)).await?;
+    let (status, admitted) = create_managed(&router, managed_body()).await?;
+    assert_eq!(status, StatusCode::OK, "{admitted}");
+    let hook = Arc::new(crate::units::datasets::managed::ManagedBeforeSettlement::default());
+    let worker = Worker::start_with_hook(&pool, Some(hook.clone()));
+    timeout(WAIT, hook.claimed.notified()).await?;
+    let (status, response) = path_request(
+        &router,
+        Method::POST,
+        &format!("{EXPERIMENT_PATH}/cancel"),
+        json!({}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["status"], "cancelled");
+    assert_eq!(response["skippedCount"], 1);
+    hook.resume.notify_one();
+    timeout(WAIT, hook.settled.notified()).await?;
+    worker.stop().await?;
+    assert_eq!(results(&router).await?["results"], json!([]));
+    let (_, replay) = create_managed(&router, managed_body()).await?;
+    assert_eq!(replay["status"], "cancelled");
+    Ok(())
 }
 
 fn agent_body() -> Value {
@@ -593,5 +668,8 @@ fn merged_request_context_item_overrides_experiment() {
         Some(json!({"b": 2}))
     );
     assert_eq!(merged_request_context(None, None), None);
-    assert_eq!(merged_request_context(Some(&json!([])), Some(&json!([]))), None);
+    assert_eq!(
+        merged_request_context(Some(&json!([])), Some(&json!([]))),
+        None
+    );
 }

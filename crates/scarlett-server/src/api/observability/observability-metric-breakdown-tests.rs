@@ -32,9 +32,7 @@ impl Fixture {
     }
 
     fn router(&self) -> Router {
-        let storage = crate::units::agent_controller::test_support::storage_at(
-            &self.db.url(),
-        );
+        let storage = crate::units::agent_controller::test_support::storage_at(&self.db.url());
         crate::units::test_app(storage).layer(Extension(
             crate::units::observability_store::LocalObservabilityForTest,
         ))
@@ -51,6 +49,7 @@ impl Fixture {
 
 async fn send(router: &Router, raw: Body) -> TestResult<(StatusCode, Value)> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri(PATH)
         .header("origin", "http://localhost")

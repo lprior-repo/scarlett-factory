@@ -2,6 +2,7 @@ use super::*;
 
 async fn raw_bytes(router: &Router, path: &str, body: Vec<u8>) -> TestResult<(StatusCode, Bytes)> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri(path)
         .header(header::HOST, "localhost")
@@ -167,6 +168,7 @@ async fn disconnected_generation_can_be_observed_live_and_replayed_by_offset() -
     let observe = "/api/agents/workflow-builder/observe";
     let post = |path: &str, input: Value| {
         Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(Method::POST)
             .uri(path)
             .header("origin", "http://localhost")

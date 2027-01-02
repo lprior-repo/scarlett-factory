@@ -40,7 +40,7 @@ impl Writer {
             pool: pool.clone(),
             counters: Arc::clone(&counters),
         };
-        let handle = tokio::spawn(run(pool, rx, counters));
+        let handle = crate::background::spawn(run(pool, rx, counters));
         (writer, handle)
     }
 

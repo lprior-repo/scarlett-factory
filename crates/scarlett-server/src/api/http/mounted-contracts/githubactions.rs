@@ -45,8 +45,7 @@ async fn unconfigured_github_webhook_is_hidden_without_writing_project_or_reposi
 async fn github_token_without_webhook_secret_rejects_signed_delivery_without_writes() -> TestResult
 {
     let fx = fixture().await?;
-    let mut storage =
-        crate::units::agent_controller::test_support::storage_at(&fx.url);
+    let mut storage = crate::units::agent_controller::test_support::storage_at(&fx.url);
     storage.pool = fx.pool.clone();
     storage.integrations = &["github"];
     storage.native_features = true;
@@ -97,6 +96,7 @@ async fn github_token_without_webhook_secret_rejects_signed_delivery_without_wri
             .collect::<String>()
     );
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri("/web/github/webhook")
         .header(header::HOST, "localhost")

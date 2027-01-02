@@ -1,5 +1,5 @@
 use super::super::{
-    route_registry_api, native_json, contract::agent_api::stored_scope::StoredScope,
+    contract::agent_api::stored_scope::StoredScope, native_json, route_registry_api,
 };
 use super::{AGENT, BrowserScope, Runtime, viewer};
 use axum::{
@@ -174,6 +174,7 @@ mod tests {
     ) -> Result<Request, Box<dyn Error>> {
         let body = body.map_or_else(String::new, |value| value.to_string());
         let mut request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(method)
             .uri(uri)
             .body(Body::from(body))?;
@@ -367,8 +368,9 @@ mod tests {
 
     #[tokio::test]
     async fn shared_runtime_tickets_redeem_without_a_thread_and_only_once() -> TestResult {
-        let runtime = Runtime::configured(&json!({"enabled":true,"headless":true,"scope":"shared"}))
-            .ok_or("enabled browser runtime was not configured")?;
+        let runtime =
+            Runtime::configured(&json!({"enabled":true,"headless":true,"scope":"shared"}))
+                .ok_or("enabled browser runtime was not configured")?;
         let owner = auth("org-a", Uuid::new_v4(), "user-a");
         runtime.insert_test_session(&owner, Some(THREAD)).await?;
         let response = ticket(
@@ -409,9 +411,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn shared_mode_ticket_without_thread_redeems_for_any_thread_and_only_once() -> TestResult {
-        let runtime = Runtime::configured(&json!({"enabled":true,"headless":true,"scope":"shared"}))
-            .ok_or("enabled browser runtime was not configured")?;
+    async fn shared_mode_ticket_without_thread_redeems_for_any_thread_and_only_once() -> TestResult
+    {
+        let runtime =
+            Runtime::configured(&json!({"enabled":true,"headless":true,"scope":"shared"}))
+                .ok_or("enabled browser runtime was not configured")?;
         let owner = auth("org-a", Uuid::new_v4(), "user-a");
         runtime.insert_test_session(&owner, Some(THREAD)).await?;
         let response = ticket(

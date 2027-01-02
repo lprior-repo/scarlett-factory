@@ -1108,7 +1108,7 @@ impl PreparedBinding {
         F: FnOnce(BindOutcome) + Send + 'static,
     {
         let pool = pool.clone();
-        let task = tokio::spawn(async move {
+        let task = scarlett_runtime::background::spawn(async move {
             if let Some(previous) = self
                 .previous_thread
                 .as_deref()

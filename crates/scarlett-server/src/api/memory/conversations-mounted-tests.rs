@@ -29,9 +29,7 @@ struct Fixture {
 impl Fixture {
     async fn start() -> Result<Self, Box<dyn Error>> {
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-        let storage = crate::units::agent_controller::test_support::storage_at(
-            &db.url(),
-        );
+        let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
         let pool = storage.pool.clone();
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
         for project in [PROJECT, PROJECT_B] {
@@ -70,6 +68,7 @@ impl Fixture {
         body: Option<Value>,
     ) -> Result<(StatusCode, Value), Box<dyn Error>> {
         let mut builder = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(method)
             .uri(path)
             .header("origin", "http://localhost")
@@ -544,7 +543,7 @@ async fn mounted_conversations_items_bound_and_foreign_refusal() -> Result<(), B
 async fn mounted_conversations_honors_media_and_ignores_client_scope_header()
 -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::start().await?;
-    let request = Request::builder()
+    let request = Request::builder().extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri("/api/v1/conversations")
         .header("origin", "http://localhost")
@@ -561,6 +560,7 @@ async fn mounted_conversations_honors_media_and_ignores_client_scope_header()
         Some(RESOURCE_A)
     );
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::DELETE)
         .uri(format!("/api/v1/conversations/{id}"))
         .header("origin", "http://localhost")
@@ -752,6 +752,7 @@ async fn mounted_v1_gate_authenticates_loopback_and_remote_callers() -> Result<(
     assert_eq!(created["id"], json!("conversation-auth-gate"));
 
     let mut remote = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::GET)
         .uri(path)
         .header("origin", "http://localhost")
@@ -768,6 +769,7 @@ async fn mounted_v1_gate_authenticates_loopback_and_remote_callers() -> Result<(
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 
     let mut foreign = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::GET)
         .uri(path)
         .header("origin", "http://localhost")

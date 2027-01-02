@@ -44,7 +44,10 @@ mod tests {
             ("/items/a%00b", StatusCode::BAD_REQUEST),
             ("/items/plain?q=%00", StatusCode::BAD_REQUEST),
         ] {
-            let request = Request::builder().uri(target).body(Body::empty())?;
+            let request = Request::builder()
+                .extension(crate::connection_metadata::loopback())
+                .uri(target)
+                .body(Body::empty())?;
             let response = app.clone().oneshot(request).await?;
             assert_eq!(response.status(), expected, "{target}");
         }

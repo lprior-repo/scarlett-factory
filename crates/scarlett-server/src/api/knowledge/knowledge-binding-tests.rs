@@ -79,12 +79,11 @@ async fn fixture() -> TestResult<Fixture> {
     })
 }
 
-fn context(fixture: &Fixture, agent_id: &str) -> scarlett_runtime::knowledge_context::KnowledgeExecutionContext {
-    verified_run(
-        &MemoryScope::new("local", fixture.project),
-        agent_id,
-        None,
-    )
+fn context(
+    fixture: &Fixture,
+    agent_id: &str,
+) -> scarlett_runtime::knowledge_context::KnowledgeExecutionContext {
+    verified_run(&MemoryScope::new("local", fixture.project), agent_id, None)
 }
 
 #[tokio::test]
@@ -198,10 +197,7 @@ async fn a_binding_tenant_that_disagrees_with_the_run_scope_is_refused() -> Test
     )
     .await
     .unwrap_err();
-    assert!(matches!(
-        &error,
-        knowledge_binding::BindingError::Denied(_)
-    ));
+    assert!(matches!(&error, knowledge_binding::BindingError::Denied(_)));
     assert!(
         error
             .into_error()
@@ -217,10 +213,7 @@ async fn a_binding_tenant_that_disagrees_with_the_run_scope_is_refused() -> Test
     )
     .await
     .unwrap_err();
-    assert!(matches!(
-        &error,
-        knowledge_binding::BindingError::Denied(_)
-    ));
+    assert!(matches!(&error, knowledge_binding::BindingError::Denied(_)));
     Ok(())
 }
 
@@ -240,7 +233,12 @@ async fn another_projects_scopes_do_not_authorize_writes() -> TestResult {
     )
     .await?;
     assert_eq!(bound.instance_key, "main");
-    assert!(bound.scopes.as_object().is_some_and(serde_json::Map::is_empty));
+    assert!(
+        bound
+            .scopes
+            .as_object()
+            .is_some_and(serde_json::Map::is_empty)
+    );
     let error = knowledge_binding::principals(&bound).unwrap_err();
     assert!(error.0.contains("does not match a declared scope type"));
     Ok(())
@@ -309,11 +307,10 @@ struct StoredFixture {
 
 async fn stored_fixture() -> TestResult<StoredFixture> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage = crate::units::agent_controller::test_support::storage_at(
-        &db.url(),
-    );
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
-    super::contract::agent_api::stored_scope::test_support::scope_raw_inserts(&storage.pool).await?;
+    super::contract::agent_api::stored_scope::test_support::scope_raw_inserts(&storage.pool)
+        .await?;
     let router = crate::units::test_app(storage);
     Ok(StoredFixture { _db: db, router })
 }
@@ -325,6 +322,7 @@ async fn send(
     body: Option<Value>,
 ) -> TestResult<(StatusCode, Value)> {
     let mut builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header(header::HOST, "localhost")

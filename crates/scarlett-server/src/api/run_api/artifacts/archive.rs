@@ -162,7 +162,7 @@ pub(super) fn artifact_archive_body(
         ARCHIVE_WRITE_BUFFER_BYTES,
         SinkWriter::new(CopyToBytes::new(sink)),
     );
-    tokio::spawn(async move {
+    let producer = scarlett_runtime::background::try_spawn(async move {
         if let Err(error) = write_artifact_archive(writer, store, caller, run_id, artifacts).await {
             tracing::error!(%run_id, stage = error.stage(), "Artifact archive stream failed");
             let _ = error_sender
@@ -170,5 +170,10 @@ pub(super) fn artifact_archive_body(
                 .await;
         }
     });
+    if producer.is_none() {
+        return Body::from_stream(futures_util::stream::once(async {
+            Err::<Bytes, _>(io::Error::new(io::ErrorKind::Interrupted, "artifact archive stopped"))
+        }));
+    }
     Body::from_stream(ReceiverStream::new(receiver))
 }

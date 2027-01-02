@@ -75,6 +75,11 @@ fn valid_slug(slug: &str) -> bool {
 }
 
 impl WriteAccess<'_> {
+    pub(in crate::units) fn run_client(self) -> scarlett_runtime::run_api::github::ReqwestGithubClient {
+        scarlett_runtime::run_api::github::ReqwestGithubClient::with_client(
+            self.client.clone(), self.api, self.token.into_owned(),
+        )
+    }
     pub(in crate::units) fn push(&self, dir: &Path, oid: &str, slug: &str, branch: &str) -> bool {
         if !valid_slug(slug) || self.token.is_empty() {
             return false;

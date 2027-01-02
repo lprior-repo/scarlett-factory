@@ -33,8 +33,7 @@ async fn fixture() -> Result<Fixture, Box<dyn std::error::Error>> {
     let pool = sqlx::PgPool::connect(&db.url()).await?;
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     crate::units::observability_store::install_for_test(&pool).await?;
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     let router = crate::units::test_app(storage).layer(Extension(
         crate::units::observability_store::LocalObservabilityForTest,
     ));
@@ -52,6 +51,7 @@ async fn mounted_request(
     body: &[u8],
 ) -> Result<(StatusCode, Value), Box<dyn std::error::Error>> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(uri)
         .header("origin", "http://localhost:4111")

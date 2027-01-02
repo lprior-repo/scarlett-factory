@@ -224,6 +224,7 @@ mod tests {
 
     fn request(method: Method, path: &str) -> Request {
         Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(method)
             .uri(path)
             .header("host", "127.0.0.1:4127")

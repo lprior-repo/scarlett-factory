@@ -1,9 +1,9 @@
-# AgentApi workflow test corpus
+# Agent API workflow test corpus
 
-Inventory of every `it` in the AgentApi workflow test utilities, one row per source case site.
+Inventory of every `it` in the agent API workflow test utilities, one row per source case site.
 
 - Upstream: `example-org/agents`, revision `fa6d89490e8eb6451d329397271e4d48269b37a0`
-- Path: `workflows/_test-utils/src/domains/` (all `*.ts` files; no other AgentApi directory)
+- Path: `workflows/_test-utils/src/domains/` (all `*.ts` files; no other agent API directory)
 - Total case sites: **625** in **73** files with rows. Zero `test(` calls.
 - Breakdown: `it(` 408, `it.each` 3, `it.skip` 1, `it.skipIf(...)` 213. Each `it.skipIf` is one site. Each `it.each` or table-driven site is one row, even where it expands to several runs.
 - Search commands: `grep -rE '^\s*it[.(]' workflows/_test-utils/src/domains | wc -l` gives 625. Per form: `grep -rE '^\s*it\(' … | wc -l` gives 408, `grep -rE '^\s*it\.each' … | wc -l` gives 3, `grep -rE '^\s*it\.skip\(' … | wc -l` gives 1, `grep -rE '^\s*it\.skipIf' … | wc -l` gives 213.
@@ -150,15 +150,15 @@ Check: 352 + 273 = 625 = 625.
 | `agent-step.ts:526` | should execute agent-like nested workflow as a step | workflow | pending | pending |
 | `agent-step.ts:546` | should handle agent-like step in deeply nested workflow | workflow | pending | pending |
 | `agent-step.ts:567` | should pass options through to agent-like step | workflow | pending | pending |
-| `agent-step.ts:590` | should be able to use an agent as a step via agent_api instance | workflow | pending | pending |
-| `agent-step.ts:738` | should be able to use an agent as a step in nested workflow via agent_api instance | workflow | pending | pending |
+| `agent-step.ts:590` | should be able to use an agent as a step via an agent API instance | workflow | pending | pending |
+| `agent-step.ts:738` | should be able to use an agent as a step in nested workflow via an agent API instance | workflow | pending | pending |
 | `agent-step.ts:884` | should execute an agent via the .agent() builder | workflow | pending | pending |
 | `agent-step.ts:897` | should run the same agent twice under distinct step ids | workflow | pending | pending |
 | `agent-step.ts:913` | should execute an agent via .then(createStep(agent)) | workflow | pending | pending |
-| `agent-step.ts:925` | should resolve a string-id agent from the AgentApi registry at execution | workflow | pending | pending |
+| `agent-step.ts:925` | should resolve a string-id agent from the agent API registry at execution | workflow | pending | pending |
 | `background-tasks.ts:20` | should serialize skipBgTaskWait flag in workflow input options | agent | pending | pending |
 | `background-tasks.ts:40` | should not set skipBgTaskWait when not provided | agent | pending | pending |
-| `background-tasks.ts:58` | should stash backgroundTaskManager in registry entry when agent_api has bg tasks enabled | agent | pending | pending |
+| `background-tasks.ts:58` | should stash backgroundTaskManager in registry entry when the agent API has bg tasks enabled | agent | pending | pending |
 | `background-tasks.ts:87` | should include backgroundTaskPending in iteration state schema | agent | pending | pending |
 | `basic-execution.ts:441` | should execute a single step workflow successfully | workflow | pending | pending |
 | `basic-execution.ts:454` | should start workflow and complete successfully | workflow | pending | pending |
@@ -210,8 +210,8 @@ Check: 352 + 273 = 625 = 625.
 | `callbacks.ts:1301` | should provide logger in onError callback | workflow | pending | pending |
 | `callbacks.ts:1313` | should provide requestContext in onFinish callback | workflow | pending | pending |
 | `callbacks.ts:1326` | should provide requestContext in onError callback | workflow | pending | pending |
-| `callbacks.ts:1339` | should provide agent_api instance in onFinish callback | workflow | pending | pending |
-| `callbacks.ts:1350` | should provide agent_api instance in onError callback | workflow | pending | pending |
+| `callbacks.ts:1339` | should provide an agent API instance in onFinish callback | workflow | pending | pending |
+| `callbacks.ts:1350` | should provide an agent API instance in onError callback | workflow | pending | pending |
 | `callbacks.ts:1360` | should provide resourceId in onError callback when provided | workflow | pending | pending |
 | `callbacks.ts:1373` | should provide state in onError callback | workflow | pending | pending |
 | `clone.ts:239` | should be able to clone workflows as steps | workflow | pending | pending |
@@ -240,8 +240,8 @@ Check: 352 + 273 = 625 = 625.
 | `error-handling.ts:659` | should load serialized error from storage via getWorkflowRunById | workflow | pending | pending |
 | `error-handling.ts:703` | should persist error message without stack trace in snapshot | workflow | pending | pending |
 | `error-handling.ts:749` | should persist AgentApiError message without stack trace in snapshot | workflow | pending | pending |
-| `error-handling.ts:797` | should log step execution errors via the AgentApi logger | workflow | pending | pending |
-| `error-handling.ts:851` | should return empty result when agent_api is not initialized | workflow | pending | pending |
+| `error-handling.ts:797` | should log step execution errors via the agent API logger | workflow | pending | pending |
+| `error-handling.ts:851` | should return empty result when the agent API is not initialized | workflow | pending | pending |
 | `fga.ts:57` | forwards the stream() actor into the tool execution context | agent | pending | pending |
 | `fga.ts:91` | tools see no actor when stream() is called without one | agent | pending | pending |
 | `fga.ts:124` | a resumed segment executes with the resume-call actor, not the initial one | agent | pending | pending |
@@ -284,7 +284,7 @@ Check: 352 + 273 = 625 = 625.
 | `interoperability.ts:180` | should chain .map() before .tool() | workflow | pending | pending |
 | `interoperability.ts:192` | should execute a tool via .then(createStep(tool)) | workflow | pending | pending |
 | `interoperability.ts:204` | should run tool and agent steps in parallel | workflow | pending | pending |
-| `interoperability.ts:220` | should resolve a string-id tool from the AgentApi registry at execution | workflow | pending | pending |
+| `interoperability.ts:220` | should resolve a string-id tool from the agent API registry at execution | workflow | pending | pending |
 | `loops.ts:487` | should run an until loop | workflow | pending | pending |
 | `loops.ts:502` | should run a nested until loop | workflow | pending | pending |
 | `loops.ts:517` | should run a while loop | workflow | pending | pending |
@@ -496,7 +496,7 @@ Check: 352 + 273 = 625 = 625.
 | `streaming.ts:1515` | should pass agentOptions with callbacks when wrapping agent with createStep | workflow | pending | pending |
 | `streaming.ts:1598` | should be able to use an agent as a step with detailed events (stream vNext) | workflow | pending | pending |
 | `streaming.ts:1735` | should be able to use an agent as a step (non-streaming) | workflow | pending | pending |
-| `streaming.ts:1866` | should be able to use an agent as a step via agent_api instance | workflow | pending | pending |
+| `streaming.ts:1866` | should be able to use an agent as a step via an agent API instance | workflow | pending | pending |
 | `streaming.ts:1993` | should bubble up tripwire from agent input processor to workflow result | workflow | pending | pending |
 | `streaming.ts:2080` | should return tripwire status when streaming agent in workflow | workflow | pending | pending |
 | `streaming.ts:2177` | should handle tripwire from output stream processor in agent within workflow | workflow | pending | pending |

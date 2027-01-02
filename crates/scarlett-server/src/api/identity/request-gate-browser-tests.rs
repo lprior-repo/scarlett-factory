@@ -6,6 +6,7 @@ const PROJECT: &str = "/web/factory/projects/a1000000-0000-4000-8000-00000000000
 
 fn browser_request(method: &str, path: &str, host: &str) -> Request {
     Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header("host", host)
@@ -54,6 +55,7 @@ fn browser_read_accepts_ipv4_and_ipv6_loopback_without_origin() {
         );
     }
     let absolute = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("GET")
         .uri(format!("http://127.0.0.1:4111{path}"))
         .header("host", "127.0.0.1:4111")
@@ -67,6 +69,7 @@ fn browser_read_accepts_ipv4_and_ipv6_loopback_without_origin() {
 fn browser_read_applies_the_full_origin_comparison_when_origin_is_present() {
     let path = format!("{PROJECT}/work-items");
     let matching = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("GET")
         .uri(&path)
         .header("host", "127.0.0.1:4111")
@@ -84,6 +87,7 @@ fn browser_read_applies_the_full_origin_comparison_when_origin_is_present() {
         "null",
     ] {
         let mismatched = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method("GET")
             .uri(&path)
             .header("host", "127.0.0.1:4111")
@@ -102,6 +106,7 @@ fn browser_read_applies_the_full_origin_comparison_when_origin_is_present() {
 fn browser_read_requires_exactly_one_same_origin_fetch_site() {
     let path = format!("{PROJECT}/session-rows");
     let missing = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("GET")
         .uri(&path)
         .header("host", "127.0.0.1:4111")
@@ -111,6 +116,7 @@ fn browser_read_requires_exactly_one_same_origin_fetch_site() {
 
     for site in ["cross-site", "same-site", "none"] {
         let request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method("GET")
             .uri(&path)
             .header("host", "127.0.0.1:4111")
@@ -124,6 +130,7 @@ fn browser_read_requires_exactly_one_same_origin_fetch_site() {
     }
 
     let repeated = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("GET")
         .uri(&path)
         .header("host", "127.0.0.1:4111")
@@ -145,6 +152,7 @@ fn browser_read_rejects_forwarded_header_ambiguity() {
         ("x-forwarded-for", "127.0.0.1"),
     ] {
         let request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method("GET")
             .uri(&path)
             .header("host", "127.0.0.1:4111")
@@ -159,6 +167,7 @@ fn browser_read_rejects_forwarded_header_ambiguity() {
     }
 
     let forwarded_with_valid_origin = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("GET")
         .uri(&path)
         .header("host", "127.0.0.1:4111")
@@ -183,6 +192,7 @@ fn browser_read_rejects_non_loopback_hosts_and_ambiguous_host_headers() {
     }
 
     let repeated_host = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("GET")
         .uri(&path)
         .header("host", "127.0.0.1:4111")
@@ -193,6 +203,7 @@ fn browser_read_rejects_non_loopback_hosts_and_ambiguous_host_headers() {
     assert!(!browser_read(&repeated_host));
 
     let https_uri = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("GET")
         .uri(format!("https://127.0.0.1:4111{path}"))
         .header("host", "127.0.0.1:4111")
@@ -247,6 +258,7 @@ fn browser_read_requires_the_exact_raw_route_and_host() {
         );
     }
     let missing_host = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("GET")
         .uri(format!("{PROJECT}/run-queue"))
         .header("sec-fetch-site", "same-origin")
@@ -255,6 +267,7 @@ fn browser_read_requires_the_exact_raw_route_and_host() {
     assert!(!browser_read(&missing_host));
 
     let mismatched_authority = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("GET")
         .uri(format!("http://127.0.0.1:4112{PROJECT}/run-queue"))
         .header("host", "127.0.0.1:4111")
@@ -280,6 +293,7 @@ fn browser_api_read_accepts_get_on_api_paths_without_origin() {
         }
     }
     let absolute = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("GET")
         .uri("http://127.0.0.1:4111/api/v1/system/info")
         .header("host", "127.0.0.1:4111")
@@ -315,6 +329,7 @@ fn browser_api_read_refuses_mutations_and_non_api_paths() {
 fn browser_api_read_requires_unique_same_origin_proof_and_loopback_host() {
     for site in ["cross-site", "same-site", "none"] {
         let request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method("GET")
             .uri("/api/v1/runs")
             .header("host", "127.0.0.1:4111")
@@ -324,6 +339,7 @@ fn browser_api_read_requires_unique_same_origin_proof_and_loopback_host() {
         assert!(!browser_api_read(&request), "Sec-Fetch-Site {site}");
     }
     let missing = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("GET")
         .uri("/api/v1/runs")
         .header("host", "127.0.0.1:4111")
@@ -332,6 +348,7 @@ fn browser_api_read_requires_unique_same_origin_proof_and_loopback_host() {
     assert!(!browser_api_read(&missing));
 
     let repeated = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("GET")
         .uri("/api/v1/runs")
         .header("host", "127.0.0.1:4111")
@@ -351,8 +368,14 @@ fn browser_api_read_requires_unique_same_origin_proof_and_loopback_host() {
 
 #[test]
 fn browser_api_read_rejects_forwarding_and_mismatched_origins() {
-    for name in ["forwarded", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-for"] {
+    for name in [
+        "forwarded",
+        "x-forwarded-host",
+        "x-forwarded-proto",
+        "x-forwarded-for",
+    ] {
         let request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method("GET")
             .uri("/api/v1/runs")
             .header("host", "127.0.0.1:4111")
@@ -369,6 +392,7 @@ fn browser_api_read_rejects_forwarding_and_mismatched_origins() {
         "null",
     ] {
         let request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method("GET")
             .uri("/api/v1/runs")
             .header("host", "127.0.0.1:4111")
@@ -376,9 +400,13 @@ fn browser_api_read_rejects_forwarding_and_mismatched_origins() {
             .header("sec-fetch-site", "same-origin")
             .body(Body::empty())
             .expect("valid request");
-        assert!(!browser_api_read(&request), "Origin {origin} must be refused");
+        assert!(
+            !browser_api_read(&request),
+            "Origin {origin} must be refused"
+        );
     }
     let matching = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("GET")
         .uri("/api/v1/runs")
         .header("host", "127.0.0.1:4111")
@@ -389,6 +417,7 @@ fn browser_api_read_rejects_forwarding_and_mismatched_origins() {
     assert!(browser_api_read(&matching));
 
     let repeated_host = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("GET")
         .uri("/api/v1/runs")
         .header("host", "127.0.0.1:4111")
@@ -398,6 +427,7 @@ fn browser_api_read_rejects_forwarding_and_mismatched_origins() {
         .expect("valid request");
     assert!(!browser_api_read(&repeated_host));
     let https_uri = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("GET")
         .uri("https://127.0.0.1:4111/api/v1/runs")
         .header("host", "127.0.0.1:4111")
@@ -416,6 +446,7 @@ fn local_request_still_requires_origin_without_browser_proof() {
     assert!(local_read(&no_origin));
 
     let no_fetch_proof = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("GET")
         .uri(&path)
         .header("host", "127.0.0.1:4111")

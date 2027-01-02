@@ -94,6 +94,7 @@ impl Frames {
 
 fn open_stream(event: &str, body: &Value) -> TestResult<Request<Body>> {
     Ok(Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri(format!("{EVENTS}/{event}/stream"))
         .header(header::HOST, "localhost")

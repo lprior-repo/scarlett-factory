@@ -237,7 +237,7 @@ impl Workspaces {
         let path = path.to_owned();
         let task_pin = pin.clone();
         let task_path = path.clone();
-        let mut checkout = tokio::spawn(async move {
+        let mut checkout = crate::background::spawn(async move {
             git_materializer::checkout_pinned(&pool, &scope, &task_pin, &task_path).await
         });
         let mut renewed = true;

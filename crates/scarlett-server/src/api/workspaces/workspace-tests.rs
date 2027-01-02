@@ -117,10 +117,7 @@ impl Fixture {
             owner_id: owner.to_owned(),
             pinned_revision: None,
         };
-        let mut storage =
-            crate::units::agent_controller::test_support::storage_at(
-                &db.url(),
-            );
+        let mut storage = crate::units::agent_controller::test_support::storage_at(&db.url());
         storage.sessions = sessions.clone();
         storage.integrations = &["github"];
         storage.bm25_search = bm25;
@@ -161,7 +158,9 @@ impl Fixture {
             crate::units::Original::Disabled,
             runtime,
         )
-        .layer(axum::middleware::from_fn(|req, next| async move { crate::units::contract::agent_api::stored_scope::StoredScope::resolve(req, next).await }))
+        .layer(axum::middleware::from_fn(|req, next| async move {
+            crate::units::contract::agent_api::stored_scope::StoredScope::resolve(req, next).await
+        }))
         .layer(axum::Extension(storage));
         Ok(Self {
             router,
@@ -242,6 +241,7 @@ async fn request_project(
     project: &str,
 ) -> TestResult<(StatusCode, Value)> {
     let mut builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header("host", "localhost")

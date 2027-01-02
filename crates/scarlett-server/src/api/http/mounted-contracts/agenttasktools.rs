@@ -391,8 +391,10 @@ async fn task_write_with_invalid_arguments_returns_tool_error_and_final_text() -
     Ok(())
 }
 
-async fn approval_round_trip(path: &str, approved: bool) -> TestResult {
-    let fx = fixture().await?;
+#[path = "agentapprovalrecovery.rs"]
+mod approval_recovery;
+
+async fn audit_task_writes(fx: &Fixture) -> TestResult {
     sqlx::raw_sql(
         r#"CREATE TABLE task_write_audit (thread_id text NOT NULL);
            CREATE FUNCTION audit_task_write() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -406,6 +408,12 @@ async fn approval_round_trip(path: &str, approved: bool) -> TestResult {
     )
     .execute(&fx.pool)
     .await?;
+    Ok(())
+}
+
+async fn approval_round_trip(path: &str, approved: bool) -> TestResult {
+    let fx = fixture().await?;
+    audit_task_writes(&fx).await?;
     let (base, requests, _server) = mock_provider("task_write", WRITE).await?;
     let router = routed(router_for(&fx).await?, base);
     let mut body = generate_body(Some((THREAD, RESOURCE)));

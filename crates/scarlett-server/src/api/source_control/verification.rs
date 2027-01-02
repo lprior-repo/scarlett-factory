@@ -246,7 +246,7 @@ async fn review(
             &headers,
         );
     }
-    let (status, snapshot) = tokio::spawn(async move {
+    let (status, snapshot) = scarlett_runtime::background::spawn(async move {
         let started = chrono::Utc::now();
         let result = job.review_and_record(&storage.pool).await;
         if result.0 == StatusCode::OK && super::observability_store::enabled() {
@@ -268,7 +268,10 @@ async fn review(
         result
     })
     .await
-    .unwrap_or_else(|_| (StatusCode::INTERNAL_SERVER_ERROR, board.snapshot()));
+    .unwrap_or_else(|error| {
+        tracing::error!(%error, "Review task failed to join");
+        (StatusCode::INTERNAL_SERVER_ERROR, board.snapshot())
+    });
     native_json(status, snapshot, &headers)
 }
 

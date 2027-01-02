@@ -308,6 +308,16 @@ pub(crate) const OPERATIONS: &[Operation] = &[
     },
     Operation {
         family: crate::units::contract::Family::AgentApi,
+        operation: "CANCEL_EXPERIMENT_ROUTE",
+        method: "POST",
+        path: "/api/datasets/:datasetId/experiments/:experimentId/cancel",
+        slice: "MA11",
+        state: crate::units::contract::State::Legacy,
+        public: false,
+        body_limit: 4718592,
+    },
+    Operation {
+        family: crate::units::contract::Family::AgentApi,
         operation: "FINALIZE_EXPERIMENT_ROUTE",
         method: "POST",
         path: "/api/datasets/:datasetId/experiments/:experimentId/finalize",
@@ -424,6 +434,7 @@ mod tests {
             .filter(|operation| operation.state != crate::units::contract::State::Typed501)
         {
             let request = Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .method(operation.method)
                 .uri(sample_path(operation.path))
                 .body(Body::empty())?;

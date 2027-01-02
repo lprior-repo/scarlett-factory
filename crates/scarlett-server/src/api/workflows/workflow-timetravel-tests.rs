@@ -21,8 +21,7 @@ const PROJECT: &str = "11111111-1111-1111-1111-111111111111";
 
 async fn mounted() -> TestResult<(ReplayDb, PgPool, Router)> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     sqlx::query(
@@ -41,6 +40,7 @@ async fn request(
     body: Option<Value>,
 ) -> TestResult<(StatusCode, String)> {
     let request = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header("host", "localhost")

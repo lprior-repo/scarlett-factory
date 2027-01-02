@@ -13,12 +13,12 @@ use sqlx::{PgPool, Row};
 
 use super::audit_write;
 use super::factory_boards::current_rule_group;
-use super::feed_events::Feed;
-use super::intake_bootstrap::ensure;
 use super::factory_intake_order_compare::{
     ArrivalRule, ArrivalTarget, compare, match_order, match_route_list, order_for,
 };
 use super::factory_intake_order_input::{OrderEdit, parse};
+use super::feed_events::Feed;
+use super::intake_bootstrap::ensure;
 use super::intake_order_store::{
     forced_evaluator, read_order, set_evaluator, set_order, uses_intake_order,
 };
@@ -141,16 +141,9 @@ async fn apply_reroute(
         if !item.can_move(&boards) {
             continue;
         }
-        let did_move = intake_reroute_store::move_card(
-            pool,
-            LOCAL,
-            project,
-            LOCAL,
-            item,
-            keeps_review,
-            feed,
-        )
-        .await?;
+        let did_move =
+            intake_reroute_store::move_card(pool, LOCAL, project, LOCAL, item, keeps_review, feed)
+                .await?;
         if did_move {
             moved += 1;
         }
@@ -491,6 +484,7 @@ mod mounted_reroute {
 
     async fn request_reroute(app: &Router, method: Method) -> Result<Value, Box<dyn Error>> {
         let request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(method)
             .uri(format!(
                 "/web/factory/projects/{PROJECT}/intake-routes/reroute"
@@ -515,10 +509,7 @@ mod mounted_reroute {
     async fn mounted_native_reroute_moves_older_seed_card_after_startup_split()
     -> Result<(), Box<dyn Error>> {
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-        let mut storage =
-            crate::units::agent_controller::test_support::storage_at(
-                &db.url(),
-            );
+        let mut storage = crate::units::agent_controller::test_support::storage_at(&db.url());
         storage.native_features = true;
         let pool = storage.pool.clone();
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;

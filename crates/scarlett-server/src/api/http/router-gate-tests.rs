@@ -23,10 +23,7 @@ struct Fixture {
 impl Fixture {
     async fn start() -> Result<Self, Box<dyn Error>> {
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-        let storage =
-            crate::units::agent_controller::test_support::storage_at(
-                &db.url(),
-            );
+        let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
         let pool = storage.pool.clone();
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
         sqlx::query(
@@ -50,6 +47,7 @@ impl Fixture {
 
     async fn get(&self, path: &str) -> Result<(StatusCode, Value), Box<dyn Error>> {
         let mut request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(Method::GET)
             .uri(path)
             .header(header::ORIGIN, "http://localhost")
@@ -65,8 +63,12 @@ impl Fixture {
         let response = timeout(REQUEST_LIMIT, self.router.clone().oneshot(request)).await??;
         let status = response.status();
         let bytes = timeout(REQUEST_LIMIT, to_bytes(response.into_body(), 1_048_576)).await??;
-        let payload = serde_json::from_slice(&bytes)
-            .map_err(|error| format!("{path} returned non-JSON body: {error}: {}", String::from_utf8_lossy(&bytes)))?;
+        let payload = serde_json::from_slice(&bytes).map_err(|error| {
+            format!(
+                "{path} returned non-JSON body: {error}: {}",
+                String::from_utf8_lossy(&bytes)
+            )
+        })?;
         Ok((status, payload))
     }
 }
@@ -87,7 +89,9 @@ async fn mounted_api_requests_reach_handlers_through_the_gate() -> Result<(), Bo
     assert_eq!(info["runs"]["total"], 0, "{info}");
     assert_eq!(info["runs"]["active"], 0, "{info}");
     assert!(
-        info["version"].as_str().is_some_and(|version| !version.is_empty()),
+        info["version"]
+            .as_str()
+            .is_some_and(|version| !version.is_empty()),
         "{info}"
     );
 

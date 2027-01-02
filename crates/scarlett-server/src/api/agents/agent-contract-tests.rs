@@ -10,7 +10,9 @@ use serde_json::{Value, json};
 use tokio::time::timeout;
 use tower::ServiceExt as _;
 
-use crate::units::contract::agent_api::stored_scope::{PROJECT_REQUIRED, StoredScope, test_support};
+use crate::units::contract::agent_api::stored_scope::{
+    PROJECT_REQUIRED, StoredScope, test_support,
+};
 use uuid::Uuid;
 
 #[path = "agent-operation-tests.rs"]
@@ -54,6 +56,7 @@ async fn production_router_resolves_only_an_existing_project_in_the_callers_org(
     }
 
     let mut request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::GET)
         .uri("/api/agents")
         .header(header::HOST, "localhost")
@@ -91,8 +94,7 @@ type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 async fn fixture() -> TestResult<Fixture> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let url = db.url();
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&url);
+    let storage = crate::units::agent_controller::test_support::storage_at(&url);
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     test_support::scope_raw_inserts(&pool).await?;
@@ -112,8 +114,7 @@ fn router_as(fx: &Fixture, scope: StoredScope) -> Router {
 }
 
 fn unscoped_router(fx: &Fixture) -> Router {
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&fx.url);
+    let storage = crate::units::agent_controller::test_support::storage_at(&fx.url);
     let runtime = crate::units::DispatchRuntime::new(
         storage.pool.clone(),
         tokio::sync::watch::channel(false).1,
@@ -144,6 +145,7 @@ async fn send_with_project(
     project: Option<uuid::Uuid>,
 ) -> TestResult<(StatusCode, Value)> {
     let mut builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header(header::HOST, "localhost")

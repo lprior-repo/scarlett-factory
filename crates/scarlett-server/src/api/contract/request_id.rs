@@ -132,6 +132,7 @@ mod tests {
         let response = app
             .oneshot(
                 Request::builder()
+                    .extension(crate::connection_metadata::loopback())
                     .uri("/")
                     .body(Body::empty())
                     .unwrap_or_else(|error| panic!("request: {error}")),

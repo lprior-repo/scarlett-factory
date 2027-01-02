@@ -7,6 +7,7 @@ async fn board_query_requires_same_origin_and_never_dispatches_writes() -> TestR
     let path = "/web/factory/projects";
     let query = || {
         Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(Method::QUERY)
             .uri(path)
             .header(header::HOST, "localhost:4111")
@@ -56,6 +57,7 @@ async fn board_query_requires_same_origin_and_never_dispatches_writes() -> TestR
 
 async fn callback_location(router: &Router, host: &str, state: &str) -> TestResult<String> {
     let mut request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .uri(format!("/api/auth/sso/callback?code=c&state={state}"))
         .header(header::HOST, host);
     if !host.starts_with("localhost") {
@@ -112,6 +114,7 @@ async fn responses_carry_security_headers_and_docs_open_in_a_browser() -> TestRe
         .layer(axum::middleware::from_fn(crate::host_gate::host_gate));
     for path in ["/ready", "/api", "/swagger-ui"] {
         let request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .uri(path)
             .header("origin", "http://localhost")
             .header(header::HOST, "localhost")

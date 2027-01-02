@@ -1084,7 +1084,7 @@ pub(super) async fn relay(input: RelayInput<'_>) -> Response {
         }
     };
     let (tx, rx) = tokio::sync::mpsc::channel(8);
-    tokio::spawn(drain_relay(chunks, tx, std::time::Duration::from_secs(300)));
+    scarlett_runtime::background::spawn(drain_relay(chunks, tx, std::time::Duration::from_secs(300)));
     let remaining = stream::unfold(rx, |mut rx| async move { Some((rx.recv().await?, rx)) });
     let body = Body::from_stream(stream::once(future::ready(Ok(first))).chain(remaining).map(
         |chunk| {

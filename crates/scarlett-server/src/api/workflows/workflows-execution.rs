@@ -546,6 +546,7 @@ pub(super) async fn handle_stream(
             }
         }
     }
+    let older_data = request.uri().path().ends_with("/stream-legacy");
     let body = match workflow_execution_body(request, headers, false).await {
         Ok(body) => body,
         Err(response) => return response,
@@ -556,7 +557,7 @@ pub(super) async fn handle_stream(
             run.workflow_id,
             run.run_id,
             &result,
-            false,
+            older_data,
             headers,
         ),
         Ok(None) => error(StatusCode::NOT_FOUND, "Workflow run not found", headers),

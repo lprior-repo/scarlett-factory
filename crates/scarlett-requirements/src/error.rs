@@ -36,7 +36,7 @@ pub enum RequirementError {
     Usage(String),
 }
 
-pub type Result<T> = std::result::Result<T, RequirementError>;
+pub type Result<T, E = RequirementError> = std::result::Result<T, E>;
 
 pub fn io_error(path: &std::path::Path, source: std::io::Error) -> RequirementError {
     RequirementError::Io {

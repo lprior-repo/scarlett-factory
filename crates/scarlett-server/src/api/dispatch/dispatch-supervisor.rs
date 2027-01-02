@@ -35,7 +35,7 @@ where
 {
     let (dispatcher_shutdown, dispatcher_shutdown_rx) = watch::channel(*parent_shutdown.borrow());
     let _shutdown_on_drop = ShutdownDispatcherOnDrop(dispatcher_shutdown.clone());
-    let mut worker = tokio::spawn(worker(dispatcher_shutdown_rx));
+    let mut worker = scarlett_runtime::background::spawn(worker(dispatcher_shutdown_rx));
     loop {
         tokio::select! {
             result = &mut worker => return join_result(result),

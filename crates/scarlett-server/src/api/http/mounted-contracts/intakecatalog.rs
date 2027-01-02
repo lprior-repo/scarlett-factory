@@ -8,8 +8,7 @@ async fn intake_router(fx: &Fixture) -> TestResult<Router> {
     crate::units::intake_init::ensure_schema(&fx.pool)
         .await
         .map_err(|error| format!("failed to initialize intake schema: {error}"))?;
-    let mut storage =
-        crate::units::agent_controller::test_support::storage_at(&fx.url);
+    let mut storage = crate::units::agent_controller::test_support::storage_at(&fx.url);
     storage.pool = fx.pool.clone();
     storage.session_repository_registered = true;
     storage.native_features = true;
@@ -19,6 +18,7 @@ async fn intake_router(fx: &Fixture) -> TestResult<Router> {
 
 async fn malformed_json(router: &Router, path: &str) -> TestResult<(StatusCode, Value)> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::PUT)
         .uri(path)
         .header("origin", "http://localhost")
@@ -281,8 +281,7 @@ async fn intake_requests_do_not_create_schema_before_boot_migration() -> TestRes
     )
     .execute(&fx.pool)
     .await?;
-    let mut storage =
-        crate::units::agent_controller::test_support::storage_at(&fx.url);
+    let mut storage = crate::units::agent_controller::test_support::storage_at(&fx.url);
     storage.pool = fx.pool.clone();
     storage.session_repository_registered = true;
     storage.native_features = true;

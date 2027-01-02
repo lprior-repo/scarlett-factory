@@ -968,10 +968,7 @@ async fn execute_processor(request: Request, processor_id: &str) -> Response {
     let body = match parse_provider_body(body).await {
         Ok(body) => body,
         Err(ProviderBodyParseError::Empty) => {
-            return super::agents::root_not_expected(
-                "undefined",
-                &parts.headers,
-            );
+            return super::agents::root_not_expected("undefined", &parts.headers);
         }
         Err(ProviderBodyParseError::Invalid) => return invalid("Invalid request body"),
     };
@@ -1224,8 +1221,7 @@ mod configured_registry_tests {
     use tower::ServiceExt;
 
     fn mounted(url: &str, config: ProviderRegistryConfig) -> axum::Router {
-        let storage =
-            super::super::agent_controller::test_support::storage_at(url);
+        let storage = super::super::agent_controller::test_support::storage_at(url);
         let runtime = super::super::DispatchRuntime::new(
             storage.pool.clone(),
             tokio::sync::watch::channel(false).1,
@@ -1242,6 +1238,7 @@ mod configured_registry_tests {
 
     async fn get(router: axum::Router, path: &str, origin: Option<&str>) -> (StatusCode, Value) {
         let builder = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(Method::GET)
             .uri(path)
             .header("host", "localhost")

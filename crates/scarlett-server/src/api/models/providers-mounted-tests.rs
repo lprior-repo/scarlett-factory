@@ -11,8 +11,8 @@ use tokio::sync::{Notify, watch};
 use tower::ServiceExt;
 
 use super::super::{
-    DispatchRuntime, Original, router::router_with_provider_registry,
-    agent_controller::test_support::storage_at,
+    DispatchRuntime, Original, agent_controller::test_support::storage_at,
+    router::router_with_provider_registry,
 };
 use super::ProviderRegistryConfig;
 
@@ -31,6 +31,7 @@ fn mounted(url: &str, config: ProviderRegistryConfig) -> Router {
 
 async fn get(router: &Router, path: &str) -> (StatusCode, Value) {
     let request = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::GET)
         .uri(path)
         .header("origin", "http://localhost")
@@ -62,6 +63,7 @@ async fn send_json(
         .clone()
         .oneshot(
             axum::http::Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .method(method)
                 .uri(path)
                 .header("origin", "http://localhost")
@@ -82,6 +84,7 @@ async fn delete(router: &Router, path: &str) -> axum::response::Response {
         .clone()
         .oneshot(
             axum::http::Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .method(Method::DELETE)
                 .uri(path)
                 .header("origin", "http://localhost")
@@ -216,7 +219,9 @@ async fn mounted_tool_provider_list_unconfigured_is_empty_but_configured_but_fai
 
     let directory = tempfile::tempdir().expect("create broken provider fixture directory");
     let registry_path = directory.path().join("provider-registry.json");
-    tokio::fs::write(&registry_path, "{not json").await.expect("write broken provider fixture");
+    tokio::fs::write(&registry_path, "{not json")
+        .await
+        .expect("write broken provider fixture");
     let broken = mounted(&url, ProviderRegistryConfig::new(Some(registry_path)));
     let (status, body) = get(&broken, "/api/tool-providers").await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
@@ -804,6 +809,7 @@ async fn mounted_disconnect_deletes_only_the_callers_own_connection_row() {
             router
                 .oneshot(
                     axum::http::Request::builder()
+                        .extension(crate::connection_metadata::loopback())
                         .method(Method::DELETE)
                         .uri(uri)
                         .header("origin", "http://localhost")

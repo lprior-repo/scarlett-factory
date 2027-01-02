@@ -81,7 +81,7 @@ impl Drop for PersistentRateReservation {
     fn drop(&mut self) {
         if let Some(pending) = self.pending.take() {
             let pool = self.pool.clone();
-            tokio::spawn(async move {
+            scarlett_runtime::background::spawn(async move {
                 if let Err(error) = pending.finish(&pool, false).await {
                     tracing::warn!(%error, "voice quota reservation cleanup failed");
                 }

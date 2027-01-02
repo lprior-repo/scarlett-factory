@@ -27,6 +27,7 @@ async fn configured_operator_with_deleted_project_is_not_found() -> TestResult {
         .and_then(|settings| settings.with_operator_project(Some(PROJECT)));
     let router = mount(router_for(&fx).await?, settings);
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri("/api/mcp")
         .header(header::HOST, "localhost:4111")
@@ -294,6 +295,7 @@ async fn protected_registry_enforces_operator_token_origin_and_read_only_on_both
         "/api/mcp/builtin",
     ] {
         let req = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(if path.ends_with("execute") {
                 Method::POST
             } else {
@@ -320,6 +322,7 @@ async fn protected_registry_enforces_operator_token_origin_and_read_only_on_both
     for name in ["call_agent", "get_agent"] {
         let expected = if name == "call_agent" { 500 } else { 200 };
         let req = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(Method::POST)
             .uri(format!("/api/mcp/scarlett/tools/{name}/execute?readonly=0"))
             .header(header::HOST, "localhost:4111")
@@ -351,6 +354,7 @@ async fn protected_registry_enforces_operator_token_origin_and_read_only_on_both
     ] {
         for path in ["/api/mcp", "/api/mcp/scarlett/mcp"] {
             let req = Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .method(Method::POST)
                 .uri(format!("{path}?readonly=0"))
                 .header(header::HOST, "localhost:4111")
@@ -375,6 +379,7 @@ async fn protected_registry_enforces_operator_token_origin_and_read_only_on_both
     }
     for path in ["/api/mcp/", "/api/mcp/scarlett/mcp/", "/api/mcp/other"] {
         let req = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(Method::POST)
             .uri(path)
             .header(header::HOST, "localhost:4111")
@@ -389,6 +394,7 @@ async fn protected_registry_enforces_operator_token_origin_and_read_only_on_both
     }
     for path in ["/%61pi/mcp", "/%61pi/mcp/scarlett/mcp"] {
         let req = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(Method::POST)
             .uri(path)
             .header(header::HOST, "localhost:4111")

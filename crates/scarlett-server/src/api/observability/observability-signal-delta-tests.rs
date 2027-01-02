@@ -41,6 +41,7 @@ const LIMIT_NO_MODE: &str = "`limit` is only allowed when `mode=delta`";
 
 async fn request(router: &Router, method: Method, path: &str) -> Result<Response, Box<dyn Error>> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header("origin", "http://localhost")
@@ -90,8 +91,7 @@ struct Fixture {
 async fn fixture() -> Result<Fixture, Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let url = db.url();
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&url);
+    let storage = crate::units::agent_controller::test_support::storage_at(&url);
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     crate::units::observability_store::install_for_test(&pool).await?;
@@ -103,8 +103,7 @@ async fn router_for(fx: &Fixture) -> Result<Router, Box<dyn Error>> {
 }
 
 fn router_with_pool(fx: &Fixture, pool: PgPool) -> Router {
-    let mut storage =
-        crate::units::agent_controller::test_support::storage_at(&fx.url);
+    let mut storage = crate::units::agent_controller::test_support::storage_at(&fx.url);
     storage.pool = pool.clone();
     crate::units::test_app(storage).layer(Extension(
         crate::units::observability_store::LocalObservabilityForTest,

@@ -16,8 +16,7 @@ async fn mounted(
     persisted_policy: bool,
 ) -> TestResult<(axum::Router, ReplayDb, Option<tempfile::TempDir>)> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let mut storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let mut storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
     let mut config_root = None;
     if configured {
@@ -90,6 +89,7 @@ async fn send(
     origin: Option<&str>,
 ) -> TestResult<(StatusCode, Value)> {
     let mut builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .uri(PATH)
         .header(header::HOST, host)
         .header(header::ACCEPT, "application/json");

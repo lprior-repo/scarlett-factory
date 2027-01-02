@@ -246,7 +246,10 @@ async fn send(
     uri: &str,
     body: Option<serde_json::Value>,
 ) -> (StatusCode, HeaderMap, Bytes) {
-    let mut builder = Request::builder().method(method).uri(uri);
+    let mut builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
+        .method(method)
+        .uri(uri);
     if body.is_some() {
         builder = builder.header(header::CONTENT_TYPE, "application/json");
     }
@@ -364,6 +367,7 @@ async fn manifest_rejects_fields_outside_pinned_shapes() {
 #[tokio::test]
 async fn malformed_json_is_bad_request() {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("POST")
         .uri("/api/v1/runs")
         .header(header::CONTENT_TYPE, "application/json")

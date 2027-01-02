@@ -387,6 +387,7 @@ async fn workspace_draft_resumes_before_its_first_message() -> TestResult {
     assert_eq!(resumed["threadId"], thread);
     assert_eq!(resumed["resourceId"], project);
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .uri(format!(
             "/api/agent-controller/code/sessions/{project}/stream"
         ))

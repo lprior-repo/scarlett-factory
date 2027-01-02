@@ -505,14 +505,14 @@ async fn run_with_toolchain_store(
     let total = Arc::new(AtomicUsize::new(0));
     let overflow = Arc::new(AtomicBool::new(false));
     let limit = spec.output_limit_bytes;
-    let stdout_task = tokio::spawn(pump_stream(
+    let stdout_task = crate::background::spawn(pump_stream(
         child.stdout.take(),
         total.clone(),
         overflow.clone(),
         limit,
         pgid,
     ));
-    let stderr_task = tokio::spawn(pump_stream(
+    let stderr_task = crate::background::spawn(pump_stream(
         child.stderr.take(),
         total.clone(),
         overflow.clone(),
@@ -971,7 +971,14 @@ async fn join_readers(
     stderr_task: JoinHandle<Vec<u8>>,
 ) -> (Vec<u8>, Vec<u8>) {
     let (stdout, stderr) = tokio::join!(stdout_task, stderr_task);
-    (stdout.unwrap_or_default(), stderr.unwrap_or_default())
+    let output = |result: Result<Vec<u8>, tokio::task::JoinError>| match result {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            tracing::warn!(%error, "Sandbox output reader did not finish");
+            Vec::new()
+        }
+    };
+    (output(stdout), output(stderr))
 }
 
 /// Bound the pipe drain after a kill: a holdout in uninterruptible state

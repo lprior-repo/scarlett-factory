@@ -113,6 +113,7 @@ pub struct PageRequest {
 pub struct GraphRequest {
     pub root_id: Option<String>,
     pub max_pages: Option<u32>,
+    pub cursor: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -291,6 +292,7 @@ impl KnowledgeApi for HttpKnowledgeClient {
         let mut params = Vec::new();
         push(&mut params, "rootId", request.root_id.clone());
         push_number(&mut params, "maxPages", request.max_pages);
+        push(&mut params, "cursor", request.cursor.clone());
         self.get(format!("{}/graph{}", self.instance(key), query(&params)))
             .await
     }
@@ -476,9 +478,9 @@ pub async fn execute(
     use super::controller::{Work, WorkResult};
     match work {
         Work::Instances => WorkResult::Instances(client.instances().await),
-        Work::Graph { key, .. } => WorkResult::Graph(
+        Work::Graph { key, cursor } => WorkResult::Graph(
             client
-                .graph(key, &super::client::GraphRequest::default())
+                .graph(key, &GraphRequest { cursor: cursor.clone(), ..GraphRequest::default() })
                 .await,
         ),
         Work::Tree {

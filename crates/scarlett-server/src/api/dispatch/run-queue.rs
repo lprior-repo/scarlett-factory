@@ -665,9 +665,12 @@ mod tests {
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
         let storage = storage_at(&db.url());
         crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
-        db.apply("INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at) VALUES
+        db.apply(
+            "INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at) VALUES
             ('bb193bc0-e112-4f28-88a0-bd904be90aa8', 'local', 'owner', 'Local', now(), now()),
-            ('bb193bc0-e112-4f28-88a0-bd904be90aa9', 'other', 'owner', 'Foreign', now(), now())").await?;
+            ('bb193bc0-e112-4f28-88a0-bd904be90aa9', 'other', 'owner', 'Foreign', now(), now())",
+        )
+        .await?;
         db.apply(r#"
             INSERT INTO factory_deferred_decisions (id, org_id, factory_project_id, evaluation_id,
                 idempotency_key, causal_chain, decision, status, attempts, available_at, created_at, updated_at)
@@ -856,6 +859,7 @@ mod tests {
         project: &str,
     ) -> Result<(StatusCode, Value), Box<dyn std::error::Error>> {
         let request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .uri(format!("/web/factory/projects/{project}/run-queue"))
             .header("origin", "http://localhost")
             .header("host", "localhost")

@@ -291,7 +291,7 @@ impl GithubAppAuth {
         let key = key.to_owned();
         let repository = repository.to_owned();
         let login = login.to_owned();
-        let task = tokio::spawn(async move {
+        let task = scarlett_runtime::background::spawn(async move {
             let permission = auth
                 .fetch_permission(installation_id, &repository, &login)
                 .await;
@@ -311,7 +311,15 @@ impl GithubAppAuth {
             locked(&auth.lookups.in_flight).remove(&key);
             permission
         });
-        async move { task.await.ok().flatten() }.boxed().shared()
+        async move {
+            match task.await {
+                Ok(permission) => permission,
+                Err(error) => {
+                    tracing::error!(%error, "Collaborator lookup failed to join");
+                    None
+                }
+            }
+        }.boxed().shared()
     }
 
     async fn fetch_permission(

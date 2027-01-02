@@ -67,7 +67,8 @@ async fn agent_card(
         Ok(None) => {
             return card_response(
                 StatusCode::NOT_FOUND,
-                ApiError::not_found(format!("Agent with id {agent_id} not found")).encode_agent_api(),
+                ApiError::not_found(format!("Agent with id {agent_id} not found"))
+                    .encode_agent_api(),
             );
         }
         Err(error) => {
@@ -87,7 +88,7 @@ async fn agent_card(
     )
 }
 
-async fn published_agent(
+pub(super) async fn published_agent(
     storage: &ProjectReads,
     scope: &StoredScope,
     caller: &str,
@@ -96,23 +97,21 @@ async fn published_agent(
     if let Some(agent) = built_in_agent(agent_id) {
         return Ok(Some(agent));
     }
-    Ok(
-        crate::units::stored_agents::get_resolved_in(
-            &storage.pool,
-            Some(scope),
-            agent_id,
-            "published",
-        )
-        .await?
-        .filter(|agent| {
-            agent["status"] == "published"
-                && crate::units::agent_generate::visible(
-                    agent["authorId"].as_str(),
-                    agent["visibility"].as_str(),
-                    caller,
-                )
-        }),
+    Ok(crate::units::stored_agents::get_resolved_in(
+        &storage.pool,
+        Some(scope),
+        agent_id,
+        "published",
     )
+    .await?
+    .filter(|agent| {
+        agent["status"] == "published"
+            && crate::units::agent_generate::visible(
+                agent["authorId"].as_str(),
+                agent["visibility"].as_str(),
+                caller,
+            )
+    }))
 }
 
 fn built_in_agent(agent_id: &str) -> Option<Value> {
@@ -241,8 +240,8 @@ mod tests {
         connection_metadata::ConnectionMetadata,
         units::{
             agent_controller::test_support,
-            gate,
             contract::{CredentialKind, CredentialStore, NewCredential, ProjectScope},
+            gate,
         },
     };
 
@@ -330,6 +329,7 @@ mod tests {
             "api.example.com"
         };
         let mut builder = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method("GET")
             .uri("/api/.well-known/code-agent/agent-card.json")
             .header(header::HOST, host)
@@ -380,7 +380,9 @@ mod tests {
                 run_id: None,
                 sandbox_inventory: false,
                 run_tools: false,
-                expires_at: Timestamp::now().checked_add(1.hours()).map_err(|_| "timestamp")?,
+                expires_at: Timestamp::now()
+                    .checked_add(1.hours())
+                    .map_err(|_| "timestamp")?,
                 created_at: Timestamp::now(),
             })
             .await?;

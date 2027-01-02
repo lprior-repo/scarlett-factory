@@ -45,7 +45,7 @@ impl BrowserSession {
             .map_err(|e| e.to_string())?;
         let cast = Arc::new(Cast {
             latest,
-            task: tokio::spawn(capture(cdp, tx)),
+            task: scarlett_runtime::background::spawn(capture(cdp, tx)),
         });
         *current = Arc::downgrade(&cast);
         Ok(cast)

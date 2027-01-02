@@ -43,6 +43,7 @@ async fn send(
     body: String,
 ) -> TestResult<Response> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri(path)
         .header("origin", "http://localhost")

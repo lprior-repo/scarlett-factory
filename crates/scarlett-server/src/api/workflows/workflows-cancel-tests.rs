@@ -33,8 +33,7 @@ async fn seed_project(pool: &sqlx::PgPool, id: &str) -> Result<(), Box<dyn Error
 
 async fn mounted_router() -> Result<(ReplayDb, Router), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
     seed_project(&storage.pool, PROJECT).await?;
     seed_project(&storage.pool, OTHER_PROJECT).await?;
@@ -59,6 +58,7 @@ async fn request_as(
     project: &str,
 ) -> Result<(StatusCode, Value), Box<dyn Error>> {
     let mut builder = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header("host", "localhost")

@@ -65,6 +65,7 @@ async fn request_project(
     body: Option<Value>,
 ) -> Result<Response, Box<dyn Error>> {
     let builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header("origin", "http://localhost")
@@ -150,8 +151,7 @@ async fn mounted_mode(
     config: Option<VectorPgConfig>,
     http_projects: bool,
 ) -> Result<Router, Box<dyn Error>> {
-    let mut storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let mut storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     if let Some(config) = config {
         let store = if http_projects {
             VectorPgStore::open_http(pool.clone(), config).await
@@ -1654,6 +1654,7 @@ async fn ma17_vector_project_isolation_validation_and_restart() -> Result<(), Bo
     .await?;
     assert_eq!(missing, json!({"success":true}));
     let absent_request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::GET)
         .uri(format!("{base}/indexes"))
         .header("origin", "http://localhost")
@@ -1682,6 +1683,7 @@ async fn ma17_vector_project_isolation_validation_and_restart() -> Result<(), Bo
     .await?;
     assert_eq!(unknown, json!({"error":"Project not found"}));
     let duplicate = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::GET)
         .uri(format!("{base}/indexes"))
         .header("origin", "http://localhost")
@@ -1867,6 +1869,7 @@ async fn ma17_vector_project_isolation_validation_and_restart() -> Result<(), Bo
 
     let solo = mounted_http(&db, &pool, Some(vector_config())).await?;
     let solo_request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::GET)
         .uri(format!("/api/vector/{STORE_NAME}/indexes"))
         .header("origin", "http://localhost")

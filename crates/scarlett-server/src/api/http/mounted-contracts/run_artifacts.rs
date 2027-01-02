@@ -151,6 +151,7 @@ fn request(
     token: &str,
 ) -> TestResult<Request<Body>> {
     let mut builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header(header::HOST, "localhost")

@@ -35,6 +35,7 @@ async fn request(
     body: Value,
 ) -> Result<(StatusCode, Value), Box<dyn Error>> {
     let request = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(format!("/api/datasets/ds/items{suffix}"))
         .header("origin", "http://localhost")
@@ -55,6 +56,7 @@ async fn request_dataset(
     body: Value,
 ) -> Result<(StatusCode, Value), Box<dyn Error>> {
     let request = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(uri)
         .header("origin", "http://localhost")
@@ -96,8 +98,7 @@ async fn mounted_fixture_with_zone(
     full_schema: bool,
     timezone: Option<&'static str>,
 ) -> Result<(Router, PgPool), Box<dyn Error>> {
-    let mut storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let mut storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     if let Some(timezone) = timezone {
         let options = db.url().parse::<sqlx::postgres::PgConnectOptions>()?;
         storage.pool = sqlx::postgres::PgPoolOptions::new()
@@ -236,6 +237,7 @@ async fn mounted_dataset_projection_preserves_nested_json_nulls() -> Result<(), 
     }
 
     let list_request = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .uri("/api/datasets")
         .header("origin", "http://localhost")
         .header("host", "localhost")
@@ -517,6 +519,7 @@ async fn dataset_listing_clamps_page_size_and_preserves_invalid_query_errors()
         let router = router.clone();
         async move {
             let request = axum::http::Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .uri(format!("/api/datasets?{query}"))
                 .header("origin", "http://localhost")
                 .header("host", "localhost")
@@ -576,6 +579,7 @@ async fn versioned_item_listing_filters_snapshot_before_search_and_pagination()
         let router = router.clone();
         async move {
             let request = axum::http::Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .uri(format!("/api/datasets/ds/items?{query}"))
                 .header("origin", "http://localhost")
                 .header("host", "localhost")
@@ -804,6 +808,7 @@ async fn single_and_batch_deletes_preserve_versioned_item_history() -> Result<()
     assert_eq!(history["history"][1]["datasetVersion"], 1);
     assert_eq!(history["history"][1]["validTo"], 2);
     let versions_request = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .uri("/api/datasets/ds/versions?perPage=10")
         .header("origin", "http://localhost")
         .header("host", "localhost")
@@ -819,6 +824,7 @@ async fn single_and_batch_deletes_preserve_versioned_item_history() -> Result<()
     assert_eq!(versions["versions"][3]["version"], 1);
     assert_eq!(counts(&pool).await?, (4, 4, 4));
     let zero_page_request = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .uri("/api/datasets/ds/versions?perPage=0")
         .header("origin", "http://localhost")
         .header("host", "localhost")
@@ -1095,6 +1101,7 @@ async fn request_project(
     project_id: &str,
 ) -> Result<(StatusCode, Value), Box<dyn Error>> {
     let request = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(uri)
         .header("origin", "http://localhost")
@@ -1162,13 +1169,7 @@ async fn foreign_dataset_reads_and_patch_match_missing_and_preserve_data()
         let missing_uri = format!("/api/datasets/owned-ds/experiments/missing-exp{suffix}");
         let (foreign, missing) = tokio::try_join!(
             request_project(&router, Method::GET, &uri, Value::Null, PROJECT_ID),
-            request_project(
-                &router,
-                Method::GET,
-                &missing_uri,
-                Value::Null,
-                PROJECT_ID,
-            ),
+            request_project(&router, Method::GET, &missing_uri, Value::Null, PROJECT_ID,),
         )?;
         assert_eq!(foreign, missing, "{uri}");
         assert_eq!(foreign.0, StatusCode::NOT_FOUND, "{uri}");

@@ -11,19 +11,19 @@ use axum::{
 };
 use serde_json::json;
 
-use super::{request_gate, native_json};
+use super::{native_json, request_gate};
 
 #[cfg_attr(not(test), allow(dead_code))]
 pub mod agent_api;
 
-#[path = "../../contract/stream.rs"]
-pub mod stream;
+#[cfg(test)]
+mod blocked_routes_tests;
 pub mod error;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod foundation_tests;
-#[cfg(test)]
-mod blocked_routes_tests;
+#[path = "../../contract/stream.rs"]
+pub mod stream;
 #[cfg(test)]
 pub(crate) const ROUTE_PROBE: &str = "x-scarlett-route-probe";
 pub mod page;
@@ -147,10 +147,7 @@ pub(crate) fn find(method: &Method, path: &str) -> Option<&'static Operation> {
     find_decoded(method, &DecodedPath::borrowed(path))
 }
 
-pub(crate) fn find_decoded(
-    method: &Method,
-    path: &DecodedPath,
-) -> Option<&'static Operation> {
+pub(crate) fn find_decoded(method: &Method, path: &DecodedPath) -> Option<&'static Operation> {
     path.segments()
         .and_then(|segments| OPERATION_INDEX.find(method, segments))
 }
@@ -363,9 +360,7 @@ pub(crate) async fn dispatch(request: Request, next: Next) -> Response {
         .extensions()
         .get::<DecodedPath<'static>>()
         .map(|path| path.raw().to_owned())
-        .unwrap_or_else(|| {
-            super::stored_agents::hono_routed_path(request.uri().path())
-        });
+        .unwrap_or_else(|| super::stored_agents::hono_routed_path(request.uri().path()));
     let decoded = DecodedPath::new(raw_path);
     let Some(operation) = find_decoded(&method, &decoded) else {
         return next.run(request).await;
@@ -427,16 +422,15 @@ pub(crate) async fn outside_api_dispatch(mut request: Request, next: Next) -> Re
         };
     }
     let path = request.uri().path();
-    let operation = find_decoded(request.method(), &DecodedPath::borrowed(path)).filter(|operation| {
-        operation.family == Family::RunApi
-            && operation.state == State::Typed501
-            && !path.starts_with("/api/")
-    });
+    let operation =
+        find_decoded(request.method(), &DecodedPath::borrowed(path)).filter(|operation| {
+            operation.family == Family::RunApi
+                && operation.state == State::Typed501
+                && !path.starts_with("/api/")
+        });
     let Some(operation) = operation else {
         if request.extensions().get::<DecodedPath<'static>>().is_none() {
-            let decoded = DecodedPath::new(
-                super::stored_agents::hono_routed_path(path),
-            );
+            let decoded = DecodedPath::new(super::stored_agents::hono_routed_path(path));
             request.extensions_mut().insert(decoded);
         }
         return next.run(request).await;
@@ -465,8 +459,8 @@ mod registry_tests {
 
     use super::{
         DecodedPath, Family, MatchRules, OPERATIONS, Operation, RouteIndex, State,
-        compare_specificity, dispatch, find, find_decoded, find_in, matching,
-        outside_api_dispatch, path_matches, sample_path, typed501_router_for,
+        compare_specificity, dispatch, find, find_decoded, find_in, matching, outside_api_dispatch,
+        path_matches, sample_path, typed501_router_for,
     };
 
     #[test]
@@ -549,6 +543,7 @@ mod registry_tests {
             .filter(|operation| operation.state == State::Typed501)
         {
             let request = Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .method(operation.method)
                 .uri(sample_path(operation.path))
                 .body(Body::empty())?;
@@ -574,6 +569,7 @@ mod registry_tests {
 
     fn local_request(method: Method, path: &str) -> Request<Body> {
         Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(method)
             .uri(path)
             .header("host", "127.0.0.1:4111")
@@ -603,7 +599,10 @@ mod registry_tests {
         assert_eq!(knowledge.status(), StatusCode::IM_A_TEAPOT);
         let agent_api = app
             .clone()
-            .oneshot(local_request(Method::POST, "/api/agents/agent/generate/vnext"))
+            .oneshot(local_request(
+                Method::POST,
+                "/api/agents/agent/generate/vnext",
+            ))
             .await?;
         assert_eq!(agent_api.status(), StatusCode::NOT_IMPLEMENTED);
         let body = axum::body::to_bytes(agent_api.into_body(), 4096).await?;
@@ -684,6 +683,7 @@ mod registry_tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let app = fallback_router().layer(axum::middleware::from_fn(dispatch));
         let remote = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(Method::POST)
             .uri("/api/v1/responses")
             .header("host", "example.com")
@@ -692,6 +692,7 @@ mod registry_tests {
         let response = app.clone().oneshot(remote).await?;
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         let local = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(Method::POST)
             .uri("/api/v1/responses")
             .header("host", "127.0.0.1:4111")
@@ -709,6 +710,7 @@ mod registry_tests {
     async fn outside_api_dispatch_keeps_loopback_guard() -> Result<(), Box<dyn std::error::Error>> {
         let app = fallback_router().layer(axum::middleware::from_fn(outside_api_dispatch));
         let remote = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(Method::GET)
             .uri("/install/session")
             .header("host", "example.com")
@@ -850,8 +852,7 @@ mod registry_tests {
                     assert_eq!(
                         find_decoded(&method, &DecodedPath::new(path.clone()))
                             .map(|operation| operation.operation),
-                        find_in(&method, path, OPERATIONS)
-                            .map(|operation| operation.operation),
+                        find_in(&method, path, OPERATIONS).map(|operation| operation.operation),
                         "{method} {path}"
                     );
                 }
@@ -1042,6 +1043,7 @@ mod registry_tests {
                 .clone()
                 .oneshot(
                     Request::builder()
+                        .extension(crate::connection_metadata::loopback())
                         .method(operation.method)
                         .uri(sample_path(operation.path))
                         .body(Body::empty())?,

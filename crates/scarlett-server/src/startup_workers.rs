@@ -80,7 +80,9 @@ pub(super) async fn drain_index(
         Ok(result) => result,
         Err(_) => {
             worker.abort();
-            match worker.await {
+            match tokio::time::timeout(Duration::from_secs(1), worker).await.map_err(|_| {
+                std::io::Error::new(std::io::ErrorKind::TimedOut, format!("{lane} index worker did not cancel"))
+            })? {
                 Err(error) if error.is_cancelled() => {
                     eprintln!("{lane} index builds stopped at shutdown; the next start resumes them");
                     return Ok(());

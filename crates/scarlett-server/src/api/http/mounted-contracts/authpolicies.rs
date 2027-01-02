@@ -143,11 +143,9 @@ const UPSTREAM_PERMISSION_PATTERNS: [&str; 137] = [
 const MARKER: &str = "Zq7Xv9Kp2Wm4";
 
 fn databaseless_app() -> Router {
-    crate::units::test_app(
-        crate::units::agent_controller::test_support::storage_at(
-            "postgres://unused@127.0.0.1:1/unneeded",
-        ),
-    )
+    crate::units::test_app(crate::units::agent_controller::test_support::storage_at(
+        "postgres://unused@127.0.0.1:1/unneeded",
+    ))
 }
 
 async fn post_json_text(
@@ -156,6 +154,7 @@ async fn post_json_text(
     body: Vec<u8>,
 ) -> TestResult<(StatusCode, String)> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri(path)
         .header(header::HOST, "localhost")
@@ -242,6 +241,7 @@ async fn mounted_permission_patterns_and_roles_require_loopback() -> TestResult 
         (Method::GET, "/api/auth/roles/admin/permissions/extra"),
     ] {
         let request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(method.clone())
             .uri(path)
             .header(header::HOST, "attacker.example")
@@ -262,6 +262,7 @@ async fn mounted_permission_patterns_and_roles_require_loopback() -> TestResult 
         );
     }
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::GET)
         .uri("/api/auth/nope")
         .header(header::HOST, "attacker.example")
@@ -513,6 +514,7 @@ async fn mounted_credentials_pin_serde_parser_text_as_u4_divergence() -> TestRes
     let mut messages = Vec::new();
     for body in ["{", "{\"a\":"] {
         let request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(Method::POST)
             .uri("/api/auth/credentials/sign-in")
             .header(header::HOST, "localhost")
@@ -663,6 +665,7 @@ async fn inner_loopback_gate_precedes_auth_route_matching_g6_d4_u4() -> TestResu
         ),
     ] {
         let request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(method.clone())
             .uri(path)
             .header(header::HOST, "attacker.example")
@@ -694,16 +697,15 @@ async fn inner_loopback_gate_precedes_auth_route_matching_g6_d4_u4() -> TestResu
             ("localhost", None, false),
         ] {
             let mut builder = Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .method(Method::GET)
                 .uri(path)
                 .header(header::HOST, host);
             if let Some(origin) = origin {
                 builder = builder.header(header::ORIGIN, origin);
             }
-            let response = crate::units::auth::unconfigured_auth(
-                builder.body(Body::empty())?,
-            )
-            .await;
+            let response =
+                crate::units::auth::unconfigured_auth(builder.body(Body::empty())?).await;
             let refused = response.status() == StatusCode::UNAUTHORIZED;
             assert_eq!(refused, !allowed, "{path} {host} {origin:?}");
             if refused {

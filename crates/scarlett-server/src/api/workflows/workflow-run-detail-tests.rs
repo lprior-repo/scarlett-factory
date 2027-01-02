@@ -27,8 +27,7 @@ type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
 async fn mounted() -> TestResult<(ReplayDb, PgPool, Router)> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     sqlx::query(
@@ -58,6 +57,7 @@ async fn get_as(
     project: &str,
 ) -> TestResult<Value> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .uri(path)
         .header("host", "localhost")
         .header("origin", "http://localhost")
@@ -515,8 +515,7 @@ async fn workflow_list_and_run_counts_work_with_read_only_connections() -> TestR
     let read_only = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
         .connect_lazy_with(options);
-    let mut storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let mut storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     storage.pool = read_only.clone();
     let router = crate::units::test_app(storage);
 

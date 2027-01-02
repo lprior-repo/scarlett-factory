@@ -199,6 +199,7 @@ pub enum Work {
     Instances,
     Graph {
         key: String,
+        cursor: Option<String>,
     },
     Tree {
         key: String,
@@ -308,7 +309,7 @@ impl Work {
             }
             Self::PageLinks { key, page_id } => format!("page-links:{key}:{page_id}"),
             Self::Instances => "instances".to_owned(),
-            Self::Graph { key } => format!("graph:{key}"),
+            Self::Graph { key, .. } => format!("graph:{key}"),
         }
     }
 
@@ -561,7 +562,7 @@ impl Controller {
                 self.instances.start(generation);
                 true
             }
-            Work::Graph { key } if Some(key.as_str()) == self.selected_instance() => {
+            Work::Graph { key, .. } if Some(key.as_str()) == self.selected_instance() => {
                 self.graph.start(generation);
                 true
             }
@@ -719,7 +720,21 @@ impl Controller {
                     }
                 }
             }
-            WorkResult::Graph(result) => self.graph.finish(result),
+            WorkResult::Graph(result) => {
+                if matches!(ticketed.work, Work::Graph { cursor: Some(_), .. }) {
+                    self.graph.loading = false;
+                    match result {
+                        Ok(page) => {
+                            if let Some(graph) = self.graph.data.as_mut() {
+                                graph.merge(page);
+                            }
+                        }
+                        Err(error) => self.graph.error = Some(error),
+                    }
+                } else {
+                    self.graph.finish(result);
+                }
+            }
             WorkResult::Tree {
                 parent_id,
                 cursor,
@@ -1149,7 +1164,7 @@ pub fn navigation_work(controller: &Controller) -> Vec<Work> {
         return Vec::new();
     };
     let mut work = vec![
-        Work::Graph { key: key.clone() },
+        Work::Graph { key: key.clone(), cursor: None },
         Work::Tree {
             key: key.clone(),
             parent_id: None,
@@ -1968,6 +1983,7 @@ mod tests {
         let mut controller = controller_with_instance();
         let ticketed = controller
             .enqueue(Work::Graph {
+                cursor: None,
                 key: "main".to_owned(),
             })
             .unwrap();
@@ -2390,6 +2406,7 @@ mod tests {
         let mut controller = controller_with_instance();
         let ticketed = controller
             .enqueue(Work::Graph {
+                cursor: None,
                 key: "main".to_owned(),
             })
             .unwrap();

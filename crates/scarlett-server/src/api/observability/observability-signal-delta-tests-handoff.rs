@@ -7,6 +7,7 @@ async fn patch_feedback(
     body: &'static str,
 ) -> Result<Response, Box<dyn Error>> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::PATCH)
         .uri(format!("/api/observability/feedback/{id}/review-status"))
         .header(header::HOST, host)

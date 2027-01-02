@@ -109,6 +109,7 @@ async fn send(
     body: Option<Value>,
 ) -> TestResult<(StatusCode, Value)> {
     let mut request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header("origin", "http://localhost")

@@ -168,7 +168,7 @@ async fn oversized_thread_create_is_rejected_before_handler_mutates_storage() {
         runtime,
     );
     let session_id = "oversized-thread-create-session";
-    let start = axum::http::Request::builder()
+    let start = axum::http::Request::builder().extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri("/api/agent-controller/code/sessions")
         .header("origin", "http://localhost")
@@ -192,6 +192,7 @@ async fn oversized_thread_create_is_rejected_before_handler_mutates_storage() {
     .await
     .expect("count session threads before oversized request");
     let oversized = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri(format!(
             "/api/agent-controller/code/sessions/{session_id}/threads"

@@ -258,16 +258,16 @@ enum Expected {
     Error(u16, &'static str, String),
 }
 
-fn expected(method: &str, path: &str, id: &str, kind: Kind) -> Expected {
+fn expected(method: &str, path: &str, id: &str) -> anyhow::Result<Expected> {
     use Expected::{Error, Event, Html, Json};
     let not_found = |message: &str| Error(404, "/error", message.to_owned());
     let run_api_missing = |message: &str| Error(404, "/errors/0/detail", message.to_owned());
-    match (method, path) {
+    Ok(match (method, path) {
         ("GET", "/swagger-ui") => Html,
         ("POST", "/web/factory/projects") => Json(201),
         (_, route) if route.starts_with("/web/factory/projects/*") => not_found("Project not found"),
         ("DELETE", "/api/v1/auth/sessions/*") => run_api_missing("Auth session not found."),
-        ("POST", "/api/v1/providers/*/credentials/test") => Error(400, "/errors/0/detail", "api_key is required".into()),
+        ("POST", "/api/v1/providers/*/credentials/test") => run_api_missing(&format!("Provider not found: {id}")),
         ("GET" | "DELETE", "/api/v1/environments/*") => run_api_missing(&format!("environment not found: {id}")),
         ("GET" | "DELETE", "/api/v1/mcp-servers/*") => run_api_missing(&format!("mcp server not found: {id}")),
         ("GET" | "DELETE", "/api/v1/automations/*") => run_api_missing(&format!("automation not found: {id}")),
@@ -288,11 +288,11 @@ fn expected(method: &str, path: &str, id: &str, kind: Kind) -> Expected {
         (_, "/api/stored/scorers/*") => not_found(&format!("Stored scorer definition with id {id} not found")),
         (_, "/api/stored/prompt-blocks/*") => not_found(&format!("Stored prompt block with id {id} not found")),
         (_, "/api/stored/mcp-clients/*") => not_found(&format!("Stored MCP client with id {id} not found")),
-        ("GET", "/api/channels/platforms") => Error(501, "/operation", "LIST_CHANNEL_PLATFORMS_ROUTE".into()),
-        ("GET", "/api/channels/*/installations") => Error(501, "/operation", "LIST_CHANNEL_INSTALLATIONS_ROUTE".into()),
-        ("POST", "/api/channels/*/connect") => Error(501, "/operation", "CONNECT_CHANNEL_ROUTE".into()),
-        ("POST", "/api/channels/*/*/disconnect") => Error(501, "/operation", "DISCONNECT_CHANNEL_ROUTE".into()),
-        ("POST", "/api/channels/*/*/reconcile") => Error(501, "/operation", "RECONCILE_CHANNEL_ROUTE".into()),
+        ("GET", "/api/channels/platforms") => Json(200),
+        ("GET", "/api/channels/*/installations")
+        | ("POST", "/api/channels/*/connect" | "/api/channels/*/*/disconnect" | "/api/channels/*/*/reconcile") => {
+            not_found(&format!("Channel {id:?} is not registered. Available: none"))
+        }
         ("POST", "/api/vault/requests/submit") => Error(501, "/operation", "SUBMIT_VAULT_REQUEST_ROUTE".into()),
         ("GET", "/api/v1/attach" | "/api/background-tasks/stream") => Event,
         (_, route) if route.starts_with("/api/vector/*/") => not_found(&format!("Vector with name {id} not found")),
@@ -316,9 +316,12 @@ fn expected(method: &str, path: &str, id: &str, kind: Kind) -> Expected {
         (_, route) if route.starts_with("/api/memory/network/") => Json(200),
         ("PUT", "/web/config/om/observe-attachments") => Json(200),
         ("POST", "/api/workflows/events") => Json(200),
-        (_, _) if kind == Kind::Stream => Event,
-        _ => Json(200),
-    }
+        ("GET", "/api/v1/health" | "/api/v1/openapi.json" | "/api/v1/system/info"
+            | "/api/v1/system/resources" | "/api/v1/system/integrations" | "/api/v1/system/df"
+            | "/api/v1/system/repair/runs" | "/api/v1/settings") => Json(200),
+        ("POST", "/api/v1/system/prune/runs") => Json(200),
+        _ => anyhow::bail!("unclassified sweep operation: {method} {path}"),
+    })
 }
 
 impl Expected {
@@ -379,7 +382,7 @@ async fn sweep_one(stack: &Stack, caller: &Caller, method: &str, template: &str,
         ("POST", "/api/v1/environments" | "/api/v1/automations") => flows::created_body(method, &normalized),
         _ => write_body(method, template).or_else(|| flows::empty_json(method, template).then(|| json!({}))),
     };
-    let want = expected(method, &normalized, &id, kind);
+    let want = expected(method, &normalized, &id)?;
     let signed = stack.stream_response(caller, method, &path, body.as_ref());
     let anonymous = async {
         if matches!(kind, Kind::Read | Kind::Write | Kind::Stream | Kind::Upstream501(_)) {

@@ -5,6 +5,7 @@ async fn file_round_trip_put_then_get() {
     let app = routes(state);
 
     let put_request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("PUT")
         .uri(format!(
             "/runs/{}/sandbox/file?path=notes.txt",
@@ -50,6 +51,7 @@ async fn path_escape_rejected_with_400() {
     let app = routes(state);
 
     let put_request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("PUT")
         .uri(format!(
             "/runs/{}/sandbox/file?path=../outside.txt",
@@ -104,6 +106,7 @@ async fn sandbox_file_absolute_path_escape_rejected_by_provider() {
     }
 
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("PUT")
         .uri(format!(
             "/runs/{}/sandbox/file?path={escaped}",

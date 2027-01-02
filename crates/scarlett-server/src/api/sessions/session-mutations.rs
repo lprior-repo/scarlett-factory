@@ -399,7 +399,7 @@ pub(super) async fn commit_and_retire(
     retired: Vec<(String, String, String)>,
 ) -> Result<(), sqlx::Error> {
     let sessions = storage.sessions.clone();
-    tokio::spawn(async move {
+    scarlett_runtime::background::spawn(async move {
         transaction.commit().await?;
         let mut result = Ok(());
         for (row, org, public_id) in retired {

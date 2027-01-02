@@ -17,9 +17,7 @@ use serde_json::{Value, json};
 use tokio::{net::TcpListener, task::JoinHandle};
 use tower::ServiceExt;
 
-use crate::units::agent_controller::{
-    TurnRuntime, ensure_thread, test_support::storage_at,
-};
+use crate::units::agent_controller::{TurnRuntime, ensure_thread, test_support::storage_at};
 use crate::units::{CustomProviders, DispatchRuntime, Original, ProjectReads};
 
 const PROVIDER_ID: &str = "discovery-refusal-provider";
@@ -76,6 +74,7 @@ async fn json_request(
     body: Option<Value>,
 ) -> TestResult<(StatusCode, Value)> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header(header::HOST, "localhost")

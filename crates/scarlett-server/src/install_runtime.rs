@@ -75,7 +75,7 @@ pub(crate) fn request_restart() {
     if RESTART_PENDING.swap(true, Ordering::AcqRel) {
         return;
     }
-    tokio::spawn(async {
+    scarlett_runtime::background::spawn(async {
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         RESTART.store(true, Ordering::Release);
         RESTART_NOTIFY.notify_waiters();

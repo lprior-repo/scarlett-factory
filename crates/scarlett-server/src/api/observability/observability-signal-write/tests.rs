@@ -34,6 +34,7 @@ async fn request(
     body: Value,
 ) -> Result<(StatusCode, Value), Box<dyn Error>> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header("origin", "http://localhost")

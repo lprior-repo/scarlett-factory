@@ -346,6 +346,7 @@ async fn discovery_reads_through_the_project_indexes() -> TestResult {
         .execute(lab.pool())
         .await?;
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .uri("/api/observability/discovery/tags")
         .header(PROJECT_HEADER, PROJECT_A.to_string())
         .body(Body::empty())?;

@@ -114,6 +114,7 @@ mod tests {
             .filter(|operation| operation.state != crate::units::contract::State::Typed501)
         {
             let request = Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .method(operation.method)
                 .uri(sample_path(operation.path))
                 .body(Body::empty())?;

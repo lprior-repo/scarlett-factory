@@ -6,22 +6,26 @@ async fn missing_auth_returns_401_before_payload_validation() {
     let id = test_run_id();
     let requests = [
         Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method("GET")
             .uri(format!("/runs/{id}/sandbox"))
             .body(Body::empty())
             .expect("request"),
         Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method("POST")
             .uri(format!("/runs/{id}/preview"))
             .header("content-type", "application/json")
             .body(Body::from("not json"))
             .expect("request"),
         Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method("GET")
             .uri(format!("/runs/{id}/sandbox/files"))
             .body(Body::empty())
             .expect("request"),
         Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method("GET")
             .uri(format!(
                 "/runs/{id}/sandbox/files?depth=not-a-number&path=."

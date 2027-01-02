@@ -373,6 +373,14 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "GET",
+        path: "/api/channels/:platform/installations",
+    },
+    Route {
+        method: "GET",
+        path: "/api/channels/platforms",
+    },
+    Route {
+        method: "GET",
         path: "/api/datasets",
     },
     Route {
@@ -1637,6 +1645,22 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "POST",
+        path: "/api/agents/:agentId/resume-stream",
+    },
+    Route {
+        method: "POST",
+        path: "/api/agents/:agentId/resume-stream-until-idle",
+    },
+    Route {
+        method: "POST",
+        path: "/api/agents/:agentId/send-tool-approval",
+    },
+    Route {
+        method: "POST",
+        path: "/api/agents/:agentId/stream-legacy",
+    },
+    Route {
+        method: "POST",
         path: "/api/agents/:agentId/threads/abort",
     },
     Route {
@@ -1677,6 +1701,18 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "POST",
+        path: "/api/channels/:platform/:agentId/disconnect",
+    },
+    Route {
+        method: "POST",
+        path: "/api/channels/:platform/:agentId/reconcile",
+    },
+    Route {
+        method: "POST",
+        path: "/api/channels/:platform/connect",
+    },
+    Route {
+        method: "POST",
         path: "/api/datasets",
     },
     Route {
@@ -1686,6 +1722,10 @@ const ROUTES: &[Route] = &[
     Route {
         method: "POST",
         path: "/api/datasets/:datasetId/experiments",
+    },
+    Route {
+        method: "POST",
+        path: "/api/datasets/:datasetId/experiments/:experimentId/cancel",
     },
     Route {
         method: "POST",
@@ -2078,6 +2118,14 @@ const ROUTES: &[Route] = &[
     Route {
         method: "POST",
         path: "/api/workflows/:workflowId/stream",
+    },
+    Route {
+        method: "POST",
+        path: "/api/workflows/:workflowId/stream-legacy",
+    },
+    Route {
+        method: "POST",
+        path: "/api/workflows/:workflowId/observe-stream-legacy",
     },
     Route {
         method: "POST",

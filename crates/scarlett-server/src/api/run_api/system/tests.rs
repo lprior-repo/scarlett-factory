@@ -226,6 +226,7 @@ fn app(
 
 fn request(method: &str, uri: &str, body: Option<Value>) -> Request<Body> {
     let mut builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(uri)
         .header("authorization", "test")
@@ -444,6 +445,7 @@ async fn disk_usage_route_has_literal_summary_and_project_isolation() {
 async fn auth_precedes_query_and_json_extractor_rejections() {
     let (app, _) = app(Vec::new(), settings(), Arc::new(VaultNameLookup::default()));
     let unauthenticated = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("GET")
         .uri("/api/v1/system/df?verbose=maybe")
         .body(Body::empty())
@@ -462,6 +464,7 @@ async fn auth_precedes_query_and_json_extractor_rejections() {
             .starts_with("Failed to deserialize query string:")
     );
     let malformed = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("POST")
         .uri("/api/v1/system/prune/runs")
         .header("authorization", "test")
@@ -482,6 +485,7 @@ async fn auth_precedes_query_and_json_extractor_rejections() {
 async fn prune_route_uses_axum_json_rejection_statuses() {
     let (app, _) = app(Vec::new(), settings(), Arc::new(VaultNameLookup::default()));
     let wrong_type = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("POST")
         .uri("/api/v1/system/prune/runs")
         .header("authorization", "test")
@@ -497,6 +501,7 @@ async fn prune_route_uses_axum_json_rejection_statuses() {
             .starts_with("Failed to deserialize the JSON body into the target type")
     );
     let missing_content_type = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("POST")
         .uri("/api/v1/system/prune/runs")
         .header("authorization", "test")
@@ -537,6 +542,7 @@ async fn repair_route_reports_only_damaged_runs_in_the_selected_project() {
     assert_eq!(body["runs"][0]["error"], "invalid_history");
 
     let unauthenticated = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("GET")
         .uri("/api/v1/system/repair/runs")
         .body(Body::empty())
@@ -581,7 +587,11 @@ async fn wrong_method_and_host_global_scope_are_enforced() {
         reader.headers_mut().remove("x-scarlett-project");
         let (status, _, _) = response(app.clone(), reader).await;
         assert_eq!(status, StatusCode::OK, "{path} needs no project");
-        let anonymous = Request::builder().uri(path).body(Body::empty()).unwrap();
+        let anonymous = Request::builder()
+            .extension(crate::connection_metadata::loopback())
+            .uri(path)
+            .body(Body::empty())
+            .unwrap();
         let (status, _, _) = response(app.clone(), anonymous).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
     }
@@ -593,6 +603,7 @@ async fn wrong_method_and_host_global_scope_are_enforced() {
 async fn project_scoped_requests_require_x_scarlett_project() {
     let (app, _) = app(Vec::new(), settings(), Arc::new(VaultNameLookup::default()));
     let missing = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("GET")
         .uri("/api/v1/system/df")
         .header("authorization", "test")
@@ -607,6 +618,7 @@ async fn project_scoped_requests_require_x_scarlett_project() {
             .contains("X-Scarlett-Project")
     );
     let unknown = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method("GET")
         .uri("/api/v1/system/df")
         .header("authorization", "test")

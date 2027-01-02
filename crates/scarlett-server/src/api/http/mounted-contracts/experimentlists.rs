@@ -15,6 +15,7 @@ async fn send(
     body: Option<Value>,
 ) -> TestResult<(StatusCode, Value)> {
     let mut builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header(header::HOST, "localhost")
@@ -119,12 +120,7 @@ async fn mounted_experiment_reads_summary_and_global_delete_cover_seeded_state()
     seed_projects(&fx.pool).await?;
     let router = router_for(&fx).await?;
     seed_dataset(&fx.pool, "dataset-experiments", PROJECT_ID).await?;
-    seed_dataset(
-        &fx.pool,
-        "other-dataset-experiments",
-        FOREIGN_PROJECT_ID,
-    )
-    .await?;
+    seed_dataset(&fx.pool, "other-dataset-experiments", FOREIGN_PROJECT_ID).await?;
     seed_experiment(
         &fx.pool,
         "exp-delete",

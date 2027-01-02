@@ -337,17 +337,8 @@ pub(super) fn run_state_conflict(
 
 const BULK_RESTART_MESSAGE: &str = "All active workflow runs restarted";
 const BULK_RESTART_SWEEP_SLOTS: usize = 4;
-const BULK_RESTART_SWEEP_QUEUE_CAP: usize = 8;
-
-struct BulkRestartSweeps {
-    permits: std::sync::Arc<tokio::sync::Semaphore>,
-    tasks: tokio::sync::Mutex<tokio::task::JoinSet<()>>,
-}
-
-static BULK_RESTART_SWEEPS: LazyLock<BulkRestartSweeps> = LazyLock::new(|| BulkRestartSweeps {
-    permits: std::sync::Arc::new(tokio::sync::Semaphore::new(BULK_RESTART_SWEEP_SLOTS)),
-    tasks: tokio::sync::Mutex::new(tokio::task::JoinSet::new()),
-});
+static BULK_RESTART_SWEEPS: LazyLock<std::sync::Arc<tokio::sync::Semaphore>> =
+    LazyLock::new(|| std::sync::Arc::new(tokio::sync::Semaphore::new(BULK_RESTART_SWEEP_SLOTS)));
 
 async fn bulk_restart(
     storage: &ProjectReads,
@@ -357,12 +348,16 @@ async fn bulk_restart(
     project_id: &str,
     headers: &HeaderMap,
 ) -> Response {
-    if background && spawn_bulk_restart_sweep(storage, workflow_id, workflow, project_id).await {
-        return native_json(
-            StatusCode::OK,
-            json!({"message": BULK_RESTART_MESSAGE}),
-            headers,
-        );
+    if background {
+        match spawn_bulk_restart_sweep(storage, workflow_id, workflow, project_id) {
+            Some(true) => return native_json(
+                StatusCode::OK,
+                json!({"message": BULK_RESTART_MESSAGE}),
+                headers,
+            ),
+            Some(false) => {}
+            None => return error(StatusCode::SERVICE_UNAVAILABLE, "Server stopping", headers),
+        }
     }
     if let Err(cause) = bulk_restart_sweep(storage, workflow_id, workflow, project_id).await {
         tracing::warn!(%cause, workflow_id, "Could not list active workflow runs for bulk restart");
@@ -423,22 +418,15 @@ async fn bulk_restart_sweep(
             break;
         }
         let page_end = run_ids.last().cloned();
-        let mut tasks = tokio::task::JoinSet::new();
-        for run_id in run_ids {
-            let storage = storage.clone();
-            let workflow_key = workflow_id.to_owned();
-            tasks.spawn(async move {
-                let result = dynamic::recovery::recover_one(&storage, &workflow_key, &run_id).await;
+        use futures_util::StreamExt as _;
+        let mut recoveries = futures_util::stream::iter(run_ids)
+            .map(|run_id| async move {
+                let result = dynamic::recovery::recover_one(storage, workflow_id, &run_id).await;
                 (run_id, result)
-            });
-            if tasks.len() >= BULK_RESTART_SWEEP_SLOTS {
-                if let Some(Ok((run_id, Err(cause)))) = tasks.join_next().await {
-                    tracing::warn!(%cause, workflow_id, %run_id, "Skipped native workflow run during bulk restart");
-                }
-            }
-        }
-        while let Some(result) = tasks.join_next().await {
-            if let Ok((run_id, Err(cause))) = result {
+            })
+            .buffer_unordered(BULK_RESTART_SWEEP_SLOTS);
+        while let Some((run_id, result)) = recoveries.next().await {
+            if let Err(cause) = result {
                 tracing::warn!(%cause, workflow_id, %run_id, "Skipped native workflow run during bulk restart");
             }
         }
@@ -450,33 +438,27 @@ async fn bulk_restart_sweep(
     Ok(())
 }
 
-async fn spawn_bulk_restart_sweep(
+fn spawn_bulk_restart_sweep(
     storage: &ProjectReads,
     workflow_id: &str,
     workflow: &Value,
     project_id: &str,
-) -> bool {
-    let Ok(permit) = BULK_RESTART_SWEEPS.permits.clone().try_acquire_owned() else {
-        return false;
+) -> Option<bool> {
+    let Ok(permit) = BULK_RESTART_SWEEPS.clone().try_acquire_owned() else {
+        return Some(false);
     };
-    let mut tasks = BULK_RESTART_SWEEPS.tasks.lock().await;
-    while tasks.try_join_next().is_some() {}
-    if tasks.len() >= BULK_RESTART_SWEEP_QUEUE_CAP {
-        return false;
-    }
     let storage = storage.clone();
     let workflow_id = workflow_id.to_owned();
     let workflow = workflow.clone();
     let project_id = project_id.to_owned();
-    tasks.spawn(async move {
+    crate::units::background_tasks::try_spawn(async move {
         let _permit = permit;
         if let Err(cause) =
             bulk_restart_sweep(&storage, &workflow_id, &workflow, &project_id).await
         {
             tracing::warn!(%cause, workflow_id, "Could not list active workflow runs for bulk restart");
         }
-    });
-    true
+    }).map(|_| true)
 }
 
 async fn create_run(
@@ -885,7 +867,7 @@ pub(super) async fn handle(
                     Err(response) => return response,
                 };
                 match (request.method(), segments.as_slice()) {
-                    (&Method::POST, [_, route @ ("start" | "start-async" | "stream")]) => {
+                    (&Method::POST, [_, route @ ("start" | "start-async" | "stream" | "stream-legacy")]) => {
                         return dynamic::handle(
                             &storage,
                             &scope,
@@ -910,7 +892,7 @@ pub(super) async fn handle(
                         )
                         .await;
                     }
-                    (&Method::POST, [_, "create-run" | "observe"])
+                    (&Method::POST, [_, "create-run" | "observe" | "observe-stream-legacy"])
                     | (
                         &Method::POST,
                         [
@@ -1027,7 +1009,8 @@ pub(super) async fn handle(
             if request.method() == Method::POST
                 && let [
                     _,
-                    route @ ("stream" | "resume" | "observe" | "restart" | "time-travel"
+                    route @ ("stream" | "stream-legacy" | "observe-stream-legacy"
+                    | "resume" | "observe" | "restart" | "time-travel"
                     | "time-travel-stream" | "restart-async" | "resume-async"
                     | "resume-no-wait" | "resume-stream" | "time-travel-async"),
                 ] = segments.as_slice()
@@ -1042,7 +1025,7 @@ pub(super) async fn handle(
                         );
                     }
                 };
-                if *route == "stream" {
+                if matches!(*route, "stream" | "stream-legacy") {
                     let project = match project_scope::resolve(&storage.pool, headers).await {
                         Ok(project) => project,
                         Err(response) => return response,
@@ -1070,7 +1053,7 @@ pub(super) async fn handle(
                     project_id: Some(&project_id),
                 };
                 let route = *route;
-                if route == "observe" {
+                if matches!(route, "observe" | "observe-stream-legacy") {
                     let offset = match params.offset.as_deref().map(str::trim) {
                         None | Some("") => 0,
                         Some(value) => match value.parse::<usize>() {
@@ -1084,6 +1067,9 @@ pub(super) async fn handle(
                             }
                         },
                     };
+                    if route == "observe-stream-legacy" {
+                        return follow::observe(run, offset, true, headers).await;
+                    }
                     return follow::observe_v2_run(run, offset, headers).await;
                 }
                 return handle_replay(run, route, request, headers).await;

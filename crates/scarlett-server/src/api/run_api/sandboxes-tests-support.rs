@@ -431,7 +431,10 @@ fn worker_principal(has_agent_run_tools: bool) -> Principal {
 }
 
 fn build_request(method: &str, uri: &str, body: Option<serde_json::Value>) -> Request<Body> {
-    let builder = Request::builder().method(method).uri(uri);
+    let builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
+        .method(method)
+        .uri(uri);
     let request = match body {
         Some(value) => builder
             .header("content-type", "application/json")

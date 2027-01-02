@@ -147,6 +147,7 @@ async fn dev_token_is_stateless_for_repeated_requests_and_any_user_agent() -> Te
     for user_agent in ["run-api-cli/one", "run-api-cli/two", "browser", ""] {
         for _ in 0..2 {
             let request = axum::http::Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .method(axum::http::Method::GET)
                 .uri("/api/v1/auth/me")
                 .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
@@ -179,8 +180,24 @@ async fn lists_only_the_calling_principals_active_sessions() -> TestResult {
     let store = fixture.store();
     let owner = principal("https://github.com", "dev", "dev");
     let other = principal("https://github.com", "other", "other");
-    insert_session(&fixture, "one", &owner, "run-api-cli/one", later(3600), None).await?;
-    insert_session(&fixture, "two", &owner, "run-api-cli/two", later(3600), None).await?;
+    insert_session(
+        &fixture,
+        "one",
+        &owner,
+        "run-api-cli/one",
+        later(3600),
+        None,
+    )
+    .await?;
+    insert_session(
+        &fixture,
+        "two",
+        &owner,
+        "run-api-cli/two",
+        later(3600),
+        None,
+    )
+    .await?;
     insert_session(
         &fixture,
         "three",
@@ -231,7 +248,15 @@ async fn revoke_is_scoped_to_the_owner_and_idempotent() -> TestResult {
     let store = fixture.store();
     let owner = principal("https://github.com", "dev", "dev");
     let foreign = principal("https://github.com", "foreign", "foreign");
-    let id = insert_session(&fixture, "one", &owner, "run-api-cli/one", later(3600), None).await?;
+    let id = insert_session(
+        &fixture,
+        "one",
+        &owner,
+        "run-api-cli/one",
+        later(3600),
+        None,
+    )
+    .await?;
 
     assert!(!revoked(store.revoke(&foreign.identity, id, now()).await));
     assert_eq!(
@@ -270,7 +295,9 @@ async fn revoked_and_expired_tokens_do_not_authenticate_with_any_user_agent() ->
         None,
     )
     .await?;
-    assert!(revoked(store.revoke(&owner.identity, revoked_id, now()).await));
+    assert!(revoked(
+        store.revoke(&owner.identity, revoked_id, now()).await
+    ));
 
     for user_agent in ["run-api-cli/one", "run-api-cli/other", "browser"] {
         let revoked = store
@@ -290,7 +317,15 @@ async fn repeated_authentication_updates_last_seen_without_duplicating() -> Test
     let fixture = fixture!();
     let store = fixture.store();
     let owner = principal("https://github.com", "dev", "dev");
-    insert_session(&fixture, "one", &owner, "run-api-cli/one", later(3600), None).await?;
+    insert_session(
+        &fixture,
+        "one",
+        &owner,
+        "run-api-cli/one",
+        later(3600),
+        None,
+    )
+    .await?;
     authenticated(
         store
             .authenticate_cli("one", "run-api-cli/one", now(), &owner)
@@ -312,7 +347,15 @@ async fn repeated_authentication_updates_last_seen_without_duplicating() -> Test
 async fn only_a_one_way_hash_of_the_token_is_stored() -> TestResult {
     let fixture = fixture!();
     let owner = principal("https://github.com", "dev", "dev");
-    insert_session(&fixture, TOKEN, &owner, "run-api-cli/one", later(3600), None).await?;
+    insert_session(
+        &fixture,
+        TOKEN,
+        &owner,
+        "run-api-cli/one",
+        later(3600),
+        None,
+    )
+    .await?;
     let stored: Vec<u8> = sqlx::query_scalar(
         "SELECT token_hash FROM scarlett_auth_sessions WHERE user_agent = 'run-api-cli/one'",
     )

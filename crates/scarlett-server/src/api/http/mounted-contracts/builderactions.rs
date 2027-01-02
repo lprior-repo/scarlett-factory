@@ -1,8 +1,5 @@
 use super::*;
-use crate::units::{
-    agent_generate::ProviderEndpointOverride,
-    builder::planning::Project,
-};
+use crate::units::{agent_generate::ProviderEndpointOverride, builder::planning::Project};
 use axum::{
     Extension, Json,
     response::{IntoResponse, Response},
@@ -409,6 +406,7 @@ async fn no_wait_returns_while_provider_is_blocked_and_observer_follows_the_run(
     assert_eq!(status, StatusCode::OK);
     assert_eq!(run["status"], "running");
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri(format!("{BASE}/observe?runId=held&offset=3"))
         .header(header::HOST, "localhost")

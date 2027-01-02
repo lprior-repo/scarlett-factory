@@ -322,7 +322,10 @@ impl Fixture {
     }
 
     async fn request(&self, method: Method, uri: &str, auth: Option<&str>, body: Body) -> Response {
-        let mut request = Request::builder().method(method).uri(uri);
+        let mut request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
+            .method(method)
+            .uri(uri);
         if let Some(auth) = auth {
             let project = if auth == "foreign" {
                 OTHER_PROJECT

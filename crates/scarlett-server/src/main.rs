@@ -3,20 +3,20 @@ mod catalog_environment;
 mod connection_metadata;
 mod gitlab_group_review;
 mod gitlab_pacing;
-mod server_process;
 mod health_mode;
 mod install_runtime;
 mod launch_environment;
 mod launch_root;
 mod logging;
 mod request_view;
+mod server_process;
 
-#[path = "api/http/spa.rs"]
-mod spa;
 #[path = "api/identity/host-gate.rs"]
 mod host_gate;
 #[path = "api/http/input-guard.rs"]
 mod input_guard;
+#[path = "api/http/spa.rs"]
+mod spa;
 #[path = "api/http/units.rs"]
 mod units;
 pub(crate) use units::original;
@@ -52,18 +52,22 @@ use axum::{
     middleware::{self, Next},
     response::{IntoResponse, Response},
 };
-use spa::UiDist;
 use hyper::body::Incoming;
 use launch_root::shutdown_signal;
 use scarlett_runtime::environment;
 use scarlett_runtime::workspace::local_sandbox::{LocalFactorySandbox, SandboxEnv};
+use spa::UiDist;
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use tokio::sync::watch;
 
 #[cfg(feature = "e2e-lab")]
-fn github_lab_token_result() -> Result<Option<units::github_collaborator::GithubTokenAuth>, Box<dyn Error>> {
-    let api_base = units::github_collaborator::github_lab_base().map_err(|error| -> Box<dyn Error> { error.into() })?;
-    Ok(Some(units::github_collaborator::github_lab_client(&api_base)?))
+fn github_lab_token_result()
+-> Result<Option<units::github_collaborator::GithubTokenAuth>, Box<dyn Error>> {
+    let api_base = units::github_collaborator::github_lab_base()
+        .map_err(|error| -> Box<dyn Error> { error.into() })?;
+    Ok(Some(units::github_collaborator::github_lab_client(
+        &api_base,
+    )?))
 }
 
 fn github_test_root() -> Result<Option<reqwest::Certificate>, Box<dyn Error>> {
@@ -231,11 +235,10 @@ fn dioxus_home_redirect(routes: &UiRoutes, request: &Request) -> Option<Response
         || !matches!(*request.method(), Method::GET | Method::HEAD)
         || request.uri().path() != "/"
         || !local_ui_request(request)
-        || !request.headers().get(header::ACCEPT).is_some_and(|value| {
-            value
-                .to_str()
-                .is_ok_and(spa::explicitly_accepts_html)
-        })
+        || !request
+            .headers()
+            .get(header::ACCEPT)
+            .is_some_and(|value| value.to_str().is_ok_and(spa::explicitly_accepts_html))
     {
         return None;
     }
@@ -384,6 +387,7 @@ mod ui_entry_tests {
         };
         let request = |method, path, accept| {
             Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .method(method)
                 .uri(path)
                 .header(header::HOST, "localhost")
@@ -479,6 +483,7 @@ mod ui_entry_tests {
             ));
         let request = |path| {
             Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .method(Method::GET)
                 .uri(path)
                 .header(header::HOST, "localhost")
@@ -722,7 +727,7 @@ async fn drain_dispatch_worker<T: DrainReport + Send + 'static>(
         Ok(Err(error)) => Err(std::io::Error::other(error)),
         Err(_) => {
             worker.abort();
-            if let Err(error) = worker.await
+            if let Ok(Err(error)) = tokio::time::timeout(Duration::from_secs(1), worker).await
                 && !error.is_cancelled()
             {
                 return Err(std::io::Error::other(error));

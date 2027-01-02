@@ -171,7 +171,7 @@ impl CustomProviders {
         let pool = self.pool.clone();
         let owner = Arc::clone(&self.migrations);
         let crypto = Arc::new(FactorySecretCrypto::new(self.key.clone()));
-        let task = tokio::spawn(async move {
+        let task = scarlett_runtime::background::spawn(async move {
             let outcome = match readiness::migrate_secrets(&owner, &pool, crypto).await {
                 Ok(()) => Readiness::Ready,
                 Err(error) => {

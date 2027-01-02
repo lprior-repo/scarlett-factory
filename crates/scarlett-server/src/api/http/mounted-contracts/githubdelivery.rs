@@ -18,8 +18,7 @@ async fn github_router(fx: &Fixture) -> TestResult<Router> {
     crate::units::intake_init::ensure_schema(&fx.pool)
         .await
         .map_err(|error| format!("failed to initialize intake schema: {error}"))?;
-    let mut storage =
-        crate::units::agent_controller::test_support::storage_at(&fx.url);
+    let mut storage = crate::units::agent_controller::test_support::storage_at(&fx.url);
     storage.pool = fx.pool.clone();
     storage.integrations = &["github"];
     storage.native_features = true;
@@ -116,6 +115,7 @@ async fn deliver_event(
     signed: String,
 ) -> TestResult<(StatusCode, Value)> {
     let request = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri("/web/github/webhook")
         .header(axum::http::header::HOST, "localhost")

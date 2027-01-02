@@ -179,6 +179,7 @@ async fn mcp_event_and_message_payloads_validate_before_server_lookup() -> TestR
     }
 
     let request = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri("/api/mcp/no-such-server/messages")
         .header("origin", "http://localhost")
@@ -193,6 +194,7 @@ async fn mcp_event_and_message_payloads_validate_before_server_lookup() -> TestR
     assert_eq!(malformed["issues"][0]["field"], "body");
 
     let request = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri("/api/mcp/no-such-server/messages")
         .header("origin", "http://localhost")

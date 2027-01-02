@@ -314,7 +314,7 @@ async fn find_open_pull_request_returns_the_exact_head_branch_match() {
     assert_eq!(request.method, "GET");
     assert_eq!(
         request.path,
-        "/repos/octo/repo/pulls?state=open&head=run-branch"
+        "/repos/octo/repo/pulls?state=open&head=octo%3Arun-branch&per_page=100&page=1"
     );
     let found = found.expect("matching pull request");
     assert_eq!(found.number, 2);

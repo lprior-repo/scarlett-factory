@@ -18,6 +18,7 @@ async fn submit_with_type(
     expected: StatusCode,
 ) -> TestResult<Value> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri(QUERY)
         .header(header::HOST, "localhost")

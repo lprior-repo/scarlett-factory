@@ -219,6 +219,7 @@ async fn configured_agent_and_web_audio_use_scoped_credentials_and_the_selected_
         );
     }
     let upload = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri("/web/voice/transcribe")
         .header("origin", "http://localhost")

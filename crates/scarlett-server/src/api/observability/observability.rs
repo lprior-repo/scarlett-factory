@@ -185,11 +185,13 @@ pub(super) async fn handle(
         };
         let (outcome, failure) = match path.as_str() {
             "/api/observability/threads/query" => (
-                super::observability_thread_query::handle(&storage.pool, parsed, local, &scope).await,
+                super::observability_thread_query::handle(&storage.pool, parsed, local, &scope)
+                    .await,
                 "Thread query failed",
             ),
             "/api/observability/spans/aggregate" => (
-                super::observability_span_aggregate::handle(&storage.pool, parsed, local, &scope).await,
+                super::observability_span_aggregate::handle(&storage.pool, parsed, local, &scope)
+                    .await,
                 "Span aggregate failed",
             ),
             _ => return not_found(),
@@ -234,13 +236,7 @@ pub(super) async fn handle(
         if !local {
             return observability_unavailable(request.uri().query(), headers);
         }
-        return super::scores::get_trace_score(
-            &storage.pool,
-            request,
-            trace,
-            score_id,
-        )
-        .await;
+        return super::scores::get_trace_score(&storage.pool, request, trace, score_id).await;
     }
     if let Some(trace) = trace_scores_path(&path) {
         if !matches!(*request.method(), Method::GET | Method::HEAD) {
@@ -258,8 +254,7 @@ pub(super) async fn handle(
         if !local {
             return observability_unavailable(request.uri().query(), headers);
         }
-        return super::scores::list_span(&storage.pool, request, trace, span)
-            .await;
+        return super::scores::list_span(&storage.pool, request, trace, span).await;
     }
     if path == "/api/observability/capabilities" {
         return native_json(StatusCode::OK, capabilities_snapshot(&request), headers);
@@ -352,19 +347,31 @@ pub(super) async fn handle(
             let query = query.unwrap_or_default();
             let result = if trace_delta {
                 match scope.as_ref() {
-                    Some(scope) => super::observability_traces::read_delta(pool, scope, query, path.ends_with("/light")).await,
+                    Some(scope) => {
+                        super::observability_traces::read_delta(
+                            pool,
+                            scope,
+                            query,
+                            path.ends_with("/light"),
+                        )
+                        .await
+                    }
                     None => return observability_unavailable(Some(query), headers),
                 }
             } else if branches_delta {
                 match scope.as_ref() {
-                    Some(scope) => super::observability_traces::branch_delta::read(pool, scope, query).await,
+                    Some(scope) => {
+                        super::observability_traces::branch_delta::read(pool, scope, query).await
+                    }
                     None => return observability_unavailable(Some(query), headers),
                 }
             } else if path.starts_with("/api/observability/traces")
                 || path == "/api/observability/branches"
             {
                 match scope.as_ref() {
-                    Some(scope) => super::observability_traces::read(pool, scope, &path, query).await,
+                    Some(scope) => {
+                        super::observability_traces::read(pool, scope, &path, query).await
+                    }
                     None => return observability_unavailable(Some(query), headers),
                 }
             } else if let Some(scope) = scope {
@@ -661,6 +668,7 @@ mod capabilities_snapshot_tests {
             "postgres://localhost/observability_capabilities_snapshot_test",
         );
         let mut request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(Method::GET)
             .uri("/api/observability/capabilities")
             .body(Body::empty())?;

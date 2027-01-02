@@ -205,7 +205,10 @@ fn fixture_state(store: Arc<MemoryStore>, projects: &[Uuid]) -> InsightsState {
 }
 
 fn request(method: &str, uri: &str, body: Option<Value>, project: Option<Uuid>) -> Request<Body> {
-    let mut builder = Request::builder().method(method).uri(uri);
+    let mut builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
+        .method(method)
+        .uri(uri);
     if let Some(project) = project {
         builder = builder.header("x-scarlett-project", project.to_string());
     }

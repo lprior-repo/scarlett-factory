@@ -382,10 +382,12 @@ where
             .await?
             .ok_or_else(|| no_stored_record(external_run_id))?;
         let github = self.github.as_ref().ok_or_else(integration_unavailable)?;
-        github
-            .close_pull_request(&link.owner, &link.repo, link.number)
-            .await
-            .map_err(|error| github_mutation_error(error, link.number))?;
+        if let Err(error) = github.close_pull_request(&link.owner, &link.repo, link.number).await {
+            if !matches!(github.pull_request(&link.owner, &link.repo, link.number).await,
+                Ok(details) if details.state == "closed" && !details.merged) {
+                return Err(github_mutation_error(error, link.number));
+            }
+        }
         Ok(CloseRunPullRequestResponse {
             number: link.number,
             html_url: link.html_url(),

@@ -18,11 +18,11 @@ use sqlx::{ConnectOptions, Connection, PgConnection, PgPool};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
-use crate::units::run_api::runs::RunId;
 use crate::connection_metadata::ConnectionMetadata;
 use crate::units::Original;
 use crate::units::contract::principal::CredentialKind;
 use crate::units::contract::{CredentialStore, NewCredential, ProjectScope};
+use crate::units::run_api::runs::RunId;
 
 const SOURCE: &str = "finish: done\nnodes:\n  done:\n    step: noop\n    config: {}\n";
 const ABSENT: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
@@ -91,8 +91,7 @@ impl Fixture {
                 created_at: Timestamp::now(),
             })
             .await?;
-        let mut storage =
-            crate::units::agent_controller::test_support::storage_at(&url);
+        let mut storage = crate::units::agent_controller::test_support::storage_at(&url);
         storage.pool = pool.clone();
         let runtime =
             crate::units::DispatchRuntime::new(pool.clone(), tokio::sync::watch::channel(false).1);
@@ -145,6 +144,7 @@ impl Fixture {
         body: Option<Value>,
     ) -> Result<(StatusCode, Value), Box<dyn Error>> {
         let mut builder = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(method)
             .uri(uri)
             .header(header::HOST, "localhost:4111")

@@ -16,8 +16,8 @@ use super::{Registry, test_support::storage_at};
 use crate::{
     connection_metadata::ConnectionMetadata,
     units::{
-        DispatchRuntime, Original, session_reads::reaches_resource_for_create_in,
-        contract::ProjectScope, router,
+        DispatchRuntime, Original, contract::ProjectScope, router,
+        session_reads::reaches_resource_for_create_in,
     },
 };
 
@@ -108,6 +108,7 @@ impl Fixture {
         body: Option<Value>,
     ) -> TestResult<(StatusCode, Value)> {
         let mut builder = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(method)
             .uri(path)
             .header(header::HOST, "localhost")

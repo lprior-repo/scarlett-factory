@@ -21,6 +21,7 @@ async fn send(
     origin: Option<&str>,
 ) -> TestResult<(StatusCode, Value)> {
     let request = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header("host", "localhost")

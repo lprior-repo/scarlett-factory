@@ -23,8 +23,7 @@ async fn seed_credential(
     user_id: Option<&str>,
     key: &str,
 ) -> TestResult {
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&fx.url);
+    let storage = crate::units::agent_controller::test_support::storage_at(&fx.url);
     let encrypted = storage
         .sandbox_env_key
         .encrypt(&json!({"type":"api_key","key":key}))?;
@@ -49,6 +48,7 @@ async fn with_project(
 ) -> TestResult<(StatusCode, Value)> {
     let host = "localhost";
     let mut builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header(header::HOST, host)

@@ -9,7 +9,6 @@ use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
 
 use super::StartupSchemaError;
-use super::rename::RENAMED_TABLES;
 
 struct Step {
     name: &'static str,
@@ -17,22 +16,12 @@ struct Step {
     definition: &'static [&'static str],
 }
 
-/// Also repeated whenever an older server left tables behind. See `initialize`.
-pub(super) const STORED_VALUES: &str = "0003-rename-stored-values";
 pub(super) const WORKFLOW_CUTOVER: &str = "0004-pin-native-workflows";
 
-const STEPS: [Step; 4] = [
+const STEPS: [Step; 2] = [
     Step {
         name: "0001-baseline",
         definition: &["additive startup schema of December 2026"],
-    },
-    Step {
-        name: "0002-rename-agent-api-tables",
-        definition: &RENAMED_TABLES,
-    },
-    Step {
-        name: STORED_VALUES,
-        definition: &["agent_api keys and values stored inside rows become scarlett"],
     },
     Step {
         name: WORKFLOW_CUTOVER,
@@ -63,6 +52,9 @@ pub(super) async fn check(
     .await?;
     let mut applied = Vec::with_capacity(rows.len());
     for (name, checksum, server_version) in rows {
+        if name.starts_with("0002-") || name.starts_with("0003-") {
+            return Err(StartupSchemaError::RetiredUpgrade { step: name });
+        }
         let Some(step) = STEPS.iter().find(|step| step.name == name) else {
             return Err(StartupSchemaError::NewerDatabase {
                 step: name,

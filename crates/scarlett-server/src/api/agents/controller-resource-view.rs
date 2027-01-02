@@ -12,11 +12,11 @@ use super::{
     session_not_started,
 };
 use crate::units::{
+    hono_decode_component,
     session_reads::{
         ProjectScope, bound_thread_for_request, guarded_session_resource_for_request,
         reaches_resource_for_create_for_request,
     },
-    hono_decode_component,
 };
 
 const THREADS_SQL: &str = r#"
@@ -243,6 +243,7 @@ mod tests {
         body: Option<Value>,
     ) -> (StatusCode, Value) {
         let mut request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(method)
             .uri(path)
             .header("origin", "http://localhost")

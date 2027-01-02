@@ -67,6 +67,7 @@ async fn fixture() -> TestResult<(ReplayDb, Router, PgPool)> {
 
 async fn delete(router: &Router, card: &str) -> TestResult<(StatusCode, Value)> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::DELETE)
         .uri(format!("/web/factory/work-items/{card}"))
         .header("origin", "http://localhost")

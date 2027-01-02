@@ -1,13 +1,19 @@
 use super::*;
 use axum::response::Response;
 
-async fn send_map<S>(router: &S, method: Method, path: &str, body: Option<Value>) -> TestResult<(StatusCode, Value)>
+async fn send_map<S>(
+    router: &S,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+) -> TestResult<(StatusCode, Value)>
 where
     S: tower::Service<Request<Body>, Response = Response<Body>> + Clone + Send + 'static,
     S::Future: Send,
     S::Error: std::fmt::Display + Send,
 {
     let mut builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header(header::HOST, "localhost")
@@ -20,7 +26,12 @@ where
         None => builder.body(Body::empty()),
     }?;
     let (parts, bytes) = timeout(Duration::from_secs(30), async {
-        let (parts, body) = router.clone().oneshot(body).await.map_err(|error| error.to_string())?.into_parts();
+        let (parts, body) = router
+            .clone()
+            .oneshot(body)
+            .await
+            .map_err(|error| error.to_string())?
+            .into_parts();
         Ok::<_, Box<dyn std::error::Error>>((parts, to_bytes(body, 16 * 1024 * 1024).await?))
     })
     .await

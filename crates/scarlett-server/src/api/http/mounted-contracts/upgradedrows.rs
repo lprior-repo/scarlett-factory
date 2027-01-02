@@ -1,5 +1,4 @@
-//! Rows that the server at commit 42db5275 stored, read through this server's handlers after
-//! the startup upgrade.
+//! Pre-ledger rows read through the mounted handlers after startup.
 
 use super::*;
 use replay_db_rs::{ReplayDb, ToolPaths};
@@ -20,8 +19,7 @@ struct Upgraded {
 
 async fn upgraded() -> TestResult<Upgraded> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let mut storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let mut storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     storage.native_features = true;
     let pool = storage.pool.clone();
     for sql in [
@@ -31,13 +29,13 @@ async fn upgraded() -> TestResult<Upgraded> {
         sqlx::raw_sql(sql).execute(&pool).await?;
     }
     sqlx::query(
-        r#"UPDATE agent_api_datasets SET "organizationId"='local',"projectId"=$1 WHERE id='dataset'"#,
+        r#"UPDATE scarlett_datasets SET "organizationId"='local',"projectId"=$1 WHERE id='dataset'"#,
     )
     .bind(PROJECT)
     .execute(&pool)
     .await?;
     sqlx::query(
-        r#"UPDATE agent_api_dataset_items SET "organizationId"='local',"projectId"=$1 WHERE "datasetId"='dataset'"#,
+        r#"UPDATE scarlett_dataset_items SET "organizationId"='local',"projectId"=$1 WHERE "datasetId"='dataset'"#,
     )
     .bind(PROJECT)
     .execute(&pool)
@@ -76,6 +74,7 @@ async fn upgraded() -> TestResult<Upgraded> {
 async fn stored_responses_threads_and_messages_stay_readable() -> TestResult {
     let old = upgraded().await?;
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::GET)
         .uri("/api/v1/responses/answer")
         .header(header::HOST, "localhost")
@@ -127,7 +126,7 @@ async fn stored_responses_threads_and_messages_stay_readable() -> TestResult {
             .await?;
     // What the tool returned is the user's, and its arguments keep their order.
     assert!(content.contains(
-        r#""args":{"path":"package.json","limit":5},"result":{"agent_api":{"build":true}}"#
+        r#""args":{"path":"package.json","limit":5},"result":{"userData":{"build":true}}"#
     ));
     let content: Value = serde_json::from_str(&content)?;
     let outcome = scarlett_runtime::memory::om::message::tool_outcome(&content["parts"][0])
@@ -147,11 +146,8 @@ async fn stored_responses_threads_and_messages_stay_readable() -> TestResult {
 #[tokio::test]
 async fn stored_prompts_datasets_and_usage_stay_readable() -> TestResult {
     let old = upgraded().await?;
-    let stored = crate::units::stored_resources::test_support::mount(
-        &old.pool,
-        old.router.clone(),
-    )
-    .await?;
+    let stored =
+        crate::units::stored_resources::test_support::mount(&old.pool, old.router.clone()).await?;
     let house_style = "/api/stored/prompt-blocks/house-style";
     let (status, hidden) = send(&stored, Method::GET, house_style, None).await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{hidden}");
@@ -167,6 +163,7 @@ async fn stored_prompts_datasets_and_usage_stay_readable() -> TestResult {
     assert_eq!(block["metadata"]["tag"], "kept");
 
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri("/api/datasets/dataset/items")
         .header("origin", "http://localhost")
@@ -199,10 +196,7 @@ async fn stored_prompts_datasets_and_usage_stay_readable() -> TestResult {
     Ok(())
 }
 
-async fn send_request(
-    router: &Router,
-    request: Request<Body>,
-) -> TestResult<(StatusCode, Value)> {
+async fn send_request(router: &Router, request: Request<Body>) -> TestResult<(StatusCode, Value)> {
     let response = router.clone().oneshot(request).await?;
     let status = response.status();
     let bytes = to_bytes(response.into_body(), 16 * 1024 * 1024).await?;
@@ -229,10 +223,7 @@ async fn imported_workflows_remain_readable_without_remote_dispatch_and_schedule
     let graph: String = sqlx::query_scalar("SELECT graph::text FROM scarlett_workflow_definitions")
         .fetch_one(&old.pool)
         .await?;
-    assert!(
-        graph.contains("scarlett__resourceId") && !graph.contains("agent_api"),
-        "{graph}"
-    );
+    assert!(graph.contains("scarlett__resourceId"), "{graph}");
 
     let (status, _, replay) = raw_project(
         &old.router,

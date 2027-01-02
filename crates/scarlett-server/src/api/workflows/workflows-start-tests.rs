@@ -22,8 +22,7 @@ const PROJECT: &str = "11111111-1111-1111-1111-111111111111";
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
 fn router(url: &str) -> (PgPool, Router) {
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(url);
+    let storage = crate::units::agent_controller::test_support::storage_at(url);
     let pool = storage.pool.clone();
     let router = crate::units::test_app(storage);
     (pool, router)
@@ -66,6 +65,7 @@ async fn request_with_media_type(
     media_type: Option<&str>,
 ) -> TestResult<Bytes> {
     let req = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header("host", "localhost")

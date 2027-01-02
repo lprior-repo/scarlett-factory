@@ -583,10 +583,13 @@ fn response_for(method: &str, path: &str, query: &str) -> Option<(StatusCode, Va
         )))
         .ok()
         .map(|body| (StatusCode::OK, body)),
-        ("GET", "/api/editor/builder/settings") => Some((
-            StatusCode::OK,
-            json!({"enabled": false, "modelPolicy": {"active": false}}),
-        )),
+        ("GET", "/api/editor/builder/settings") => {
+            let mut settings = json!({"enabled": false, "modelPolicy": {"active": false}});
+            if let Some(source) = crate::launch_environment::template_source() {
+                settings["templateSource"] = json!(source);
+            }
+            Some((StatusCode::OK, settings))
+        }
         ("GET", "/api/editor/workflow-builder/settings") => {
             Some((StatusCode::OK, json!({"enabled": false})))
         }

@@ -42,6 +42,7 @@ async fn scoped_raw(
     );
     let scope = StoredScope::new(org, project, user);
     let mut request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header("origin", "http://localhost")
@@ -85,6 +86,7 @@ pub(super) async fn raw(
     body: impl Into<Body>,
 ) -> TestResult<(StatusCode, Value)> {
     let mut request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header("origin", "http://localhost")

@@ -1,7 +1,7 @@
 use super::common::*;
 use axum::{http::StatusCode, response::Response};
 use serde_json::{Map, Value, json};
-use sqlx::{PgPool, Postgres, QueryBuilder, Row};
+use sqlx::{PgPool, Row};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(super) async fn declarations(pool: &PgPool, tenant: &Tenant) -> DbResult<Vec<(String, Value)>> {
@@ -539,52 +539,48 @@ async fn pages_by_address(
     Ok(pages)
 }
 
-async fn graph_roots(pool: &PgPool, tenant: &Tenant, maximum: usize) -> DbResult<Vec<String>> {
-    let rows = sqlx::query("SELECT id FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND is_scope AND parent_id IS NULL AND deleted_at IS NULL AND merged_into IS NULL ORDER BY position,id LIMIT $4")
-        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key)
-        .bind(sql_index(maximum.saturating_add(1))?)
-        .fetch_all(pool).await
-        .map_err(|cause| internal("Error reading Knowledge graph", cause))?;
-    rows.iter().map(|row| string(row, "id")).collect()
+#[derive(serde::Deserialize, serde::Serialize)]
+struct GraphCursor {
+    org: String,
+    project: String,
+    instance: String,
+    root: Option<String>,
+    depth: i32,
+    path: Vec<String>,
 }
 
-async fn graph_children(
+async fn graph_page(
     pool: &PgPool,
     tenant: &Tenant,
-    parents: &[String],
-    excluded: &[String],
-    capacity: usize,
-) -> DbResult<(Vec<(String, String)>, bool)> {
-    if parents.is_empty() {
-        return Ok((Vec::new(), false));
-    }
-    let mut sql = QueryBuilder::<Postgres>::new(
-        "SELECT c.id,c.parent_id FROM scarlett_knowledge_pages c WHERE c.org_id=",
-    );
-    sql.push_bind(&tenant.org);
-    sql.push(" AND c.project_id=");
-    sql.push_bind(&tenant.project);
-    sql.push(" AND c.instance_key=");
-    sql.push_bind(&tenant.key);
-    sql.push(" AND c.parent_id=ANY(");
-    sql.push_bind(parents);
-    sql.push(") AND c.deleted_at IS NULL AND c.merged_into IS NULL AND (NOT c.is_scope OR EXISTS (SELECT 1 FROM scarlett_knowledge_pages p WHERE p.org_id=c.org_id AND p.project_id=c.project_id AND p.instance_key=c.instance_key AND p.id=c.parent_id AND p.is_scope)) AND c.id<>ALL(");
-    sql.push_bind(excluded);
-    sql.push(") ORDER BY array_position(");
-    sql.push_bind(parents);
-    sql.push(",c.parent_id),c.is_scope DESC,c.position,c.id LIMIT ");
-    sql.push_bind(sql_index(capacity.saturating_add(1))?);
-    let rows = sql
-        .build()
-        .fetch_all(pool)
-        .await
-        .map_err(|cause| internal("Error reading Knowledge graph", cause))?;
-    let more = rows.len() > capacity;
-    let mut children = Vec::new();
-    for row in rows.iter().take(capacity) {
-        children.push((string(row, "parent_id")?, string(row, "id")?));
-    }
-    Ok((children, more))
+    root: Option<&str>,
+    after: Option<&GraphCursor>,
+    maximum: usize,
+) -> DbResult<Vec<sqlx::postgres::PgRow>> {
+    sqlx::query(
+        "WITH RECURSIVE walk AS (
+            SELECT id, NULL::text AS parent_id, is_scope, 0 AS depth,
+                   ARRAY[position,id] AS path, ARRAY[id] AS ancestors
+            FROM scarlett_knowledge_pages
+            WHERE org_id=$1 AND project_id=$2 AND instance_key=$3
+              AND deleted_at IS NULL AND merged_into IS NULL
+              AND (($4::text IS NULL AND is_scope AND parent_id IS NULL) OR id=$4)
+            UNION ALL
+            SELECT c.id, c.parent_id, c.is_scope, p.depth+1,
+                   p.path || ARRAY[CASE WHEN c.is_scope THEN '0' ELSE '1' END,c.position,c.id],
+                   p.ancestors || c.id
+            FROM walk p JOIN scarlett_knowledge_pages c ON c.parent_id=p.id
+            WHERE c.org_id=$1 AND c.project_id=$2 AND c.instance_key=$3
+              AND c.deleted_at IS NULL AND c.merged_into IS NULL
+              AND (NOT c.is_scope OR p.is_scope) AND c.id<>ALL(p.ancestors)
+        ) SELECT id,parent_id,depth,path FROM walk
+          WHERE $5::integer IS NULL OR (depth,path)>($5,$6::text[])
+          ORDER BY depth,path LIMIT $7",
+    )
+    .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(root)
+    .bind(after.map(|key| key.depth)).bind(after.map(|key| key.path.as_slice()))
+    .bind(sql_index(maximum + 1)?)
+    .fetch_all(pool).await
+    .map_err(|cause| internal("Error reading Knowledge graph", cause))
 }
 
 async fn graph_notes(pool: &PgPool, tenant: &Tenant, walked: &[String]) -> DbResult<Vec<Note>> {
@@ -617,47 +613,45 @@ pub(super) async fn graph_result(
             None => return Err(bad_query("maxPages", "Expected an integer from 1 to 500")),
         },
     };
-    let (mut level, mut truncated) = if let Some(root) = root {
+    let after = cursor::<GraphCursor>(params, "cursor")?;
+    if first(params, "cursor").is_some() && after.as_ref().is_none_or(|key| {
+        key.org != tenant.org || key.project != tenant.project || key.instance != tenant.key
+            || key.root.as_deref() != root || key.depth < 0
+            || key.path.len() != 2 + 3 * key.depth as usize
+    }) {
+        return Err(bad_query("cursor", "Invalid cursor"));
+    }
+    if let Some(root) = root {
         if page_by_id(pool, tenant, root).await?.is_none() {
             return Err(error(StatusCode::NOT_FOUND, "Knowledge page not found"));
         }
-        (vec![root.to_owned()], false)
-    } else {
-        let roots = graph_roots(pool, tenant, maximum).await?;
-        let truncated = roots.len() > maximum;
-        (roots.into_iter().take(maximum).collect(), truncated)
-    };
-    let mut walked: Vec<String> = Vec::new();
-    let mut walked_set: HashSet<String> = HashSet::new();
-    let mut edges = Vec::new();
-    while !level.is_empty() {
-        let capacity = maximum.saturating_sub(walked.len() + level.len());
-        let mut parents = Vec::new();
-        for id in &level {
-            if walked.len() >= maximum {
-                truncated = true;
-                break;
-            }
-            if walked_set.insert(id.clone()) {
-                parents.push(id.clone());
-                walked.push(id.clone());
-            }
-        }
-        let mut next: Vec<String> = Vec::new();
-        if !parents.is_empty() {
-            let (children, more) =
-                graph_children(pool, tenant, &parents, &walked, capacity).await?;
-            truncated |= more;
-            let mut next_seen = HashSet::new();
-            for (source, target) in children {
-                edges.push(json!({"source":source,"target":target,"kind":"parent"}));
-                if next_seen.insert(target.clone()) {
-                    next.push(target);
-                }
-            }
-        }
-        level = next;
     }
+    let mut rows = graph_page(pool, tenant, root, after.as_ref(), maximum).await?;
+    let mut truncated = rows.len() > maximum;
+    rows.truncate(maximum);
+    let next = if truncated {
+        rows.last().map(|row| -> DbResult<String> {
+            let key = GraphCursor {
+                org: tenant.org.clone(), project: tenant.project.clone(),
+                instance: tenant.key.clone(), root: root.map(str::to_owned),
+                depth: row.try_get("depth").map_err(|cause| internal("Invalid graph depth", cause))?,
+                path: row.try_get("path").map_err(|cause| internal("Invalid graph path", cause))?,
+            };
+            Ok(json!(key).to_string())
+        }).transpose()?
+    } else {
+        None
+    };
+    let mut walked = Vec::with_capacity(rows.len());
+    let mut edges = Vec::new();
+    for row in &rows {
+        let id = string(row, "id")?;
+        if let Some(parent) = optional_string(row, "parent_id")? {
+            edges.push(json!({"source":parent,"target":id,"kind":"parent"}));
+        }
+        walked.push(id);
+    }
+    let walked_set: HashSet<&str> = walked.iter().map(String::as_str).collect();
     let mut notes = graph_notes(pool, tenant, &walked).await?;
     let order: HashMap<String, usize> = walked
         .iter()
@@ -691,7 +685,7 @@ pub(super) async fn graph_result(
             *mention_counts
                 .entry((source_note.page_id.clone(), target.clone()))
                 .or_default() += 1;
-            if !walked_set.contains(&target) && !outside_seen.contains(&target) {
+            if !walked_set.contains(target.as_str()) && !outside_seen.contains(&target) {
                 if outside_wanted.len() >= GRAPH_NOTE_LIMIT {
                     truncated = true;
                     continue;
@@ -746,7 +740,7 @@ pub(super) async fn graph_result(
         .cloned()
         .collect::<Vec<_>>();
     let (grants, denials) = scope_access(pool, tenant, &pages, &included).await?;
-    let mut body = json!({"pages":page_values,"outsideIds":outside,"edges":edges,"pinnedIds":pinned,"truncated":truncated,"grants":grants});
+    let mut body = json!({"pages":page_values,"outsideIds":outside,"edges":edges,"pinnedIds":pinned,"truncated":truncated,"grants":grants,"nextCursor":next});
     if !denials.is_empty() {
         body["denials"] = json!(denials);
     }

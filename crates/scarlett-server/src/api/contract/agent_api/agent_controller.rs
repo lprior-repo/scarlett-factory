@@ -395,8 +395,8 @@ mod tests {
     use crate::units::contract::sample_path;
 
     #[tokio::test]
-    async fn every_contract_operation_reaches_its_typed_slice() -> Result<(), Box<dyn std::error::Error>>
-    {
+    async fn every_contract_operation_reaches_its_typed_slice()
+    -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(OPERATIONS.len(), 37);
         let app = router();
         for operation in OPERATIONS
@@ -404,6 +404,7 @@ mod tests {
             .filter(|operation| operation.state == crate::units::contract::State::Typed501)
         {
             let request = Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .method(operation.method)
                 .uri(sample_path(operation.path))
                 .body(Body::empty())?;

@@ -331,7 +331,7 @@ fn start_reader(state: &mut HubState) -> Option<u64> {
 
 fn spawn_reader(hub: &Arc<Hub>, generation: u64) {
     let hub = Arc::clone(hub);
-    tokio::spawn(async move { hub.read(generation).await });
+    scarlett_runtime::background::spawn(async move { hub.read(generation).await });
 }
 
 impl Hub {

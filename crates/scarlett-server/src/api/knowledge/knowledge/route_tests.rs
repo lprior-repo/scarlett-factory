@@ -1,5 +1,56 @@
 use super::*;
 
+#[tokio::test]
+async fn graph_cursor_preserves_walk_across_inserts_and_project_boundaries() -> TestResult {
+    let mut fixture = fixture().await?;
+    scope(&fixture, "root", None, "Root").await?;
+    for id in ["b", "d", "f"] {
+        page(&fixture, id, Some("root"), "root", id).await?;
+    }
+    let url = "/api/knowledge/main/graph?rootId=root&maxPages=2";
+    let ids = |body: &Value| -> Vec<Value> {
+        body["pages"].as_array().unwrap().iter().map(|row| row["id"].clone()).collect()
+    };
+    let (status, first) = request(&fixture, url).await?;
+    assert_eq!(status, 200);
+    assert_eq!(ids(&first), vec![json!("root"), json!("b")]);
+    let continuation = |body: &Value| {
+        let mut query = form_urlencoded::Serializer::new(String::new());
+        query.append_pair("cursor", body["nextCursor"].as_str().unwrap());
+        let query = query.finish();
+        format!("{url}&{query}")
+    };
+    let second_url = continuation(&first);
+    for id in ["a", "c"] {
+        page(&fixture, id, Some("root"), "root", id).await?;
+    }
+    let (status, second) = request(&fixture, &second_url).await?;
+    assert_eq!(status, 200);
+    assert_eq!(ids(&second), vec![json!("c"), json!("d")]);
+    let (status, last) = request(&fixture, &continuation(&second)).await?;
+    assert_eq!(status, 200);
+    assert_eq!(ids(&last), vec![json!("f")]);
+    assert_eq!(last["truncated"], false);
+    assert!(last["nextCursor"].is_null());
+    let edges: Vec<_> = [&first, &second, &last].into_iter()
+        .flat_map(|body| body["edges"].as_array().unwrap()).cloned().collect();
+    assert_eq!(edges, ["b", "c", "d", "f"].map(|id| json!({"source":"root","target":id,"kind":"parent"})));
+    let (status, invalid) = request(&fixture, &format!("{url}&cursor=garbage")).await?;
+    assert_eq!(status, 400);
+    assert_eq!(invalid["issues"][0]["field"], "cursor");
+    let other = uuid::Uuid::new_v4();
+    sqlx::query("INSERT INTO projects (id,org_id) VALUES ($1,'local')")
+        .bind(other).execute(&fixture.pool).await?;
+    fixture.project = other.to_string();
+    sqlx::query("INSERT INTO scarlett_knowledge_instances (org_id,project_id,knowledge_key,id) VALUES ('local',$1,'main','other-kb')")
+        .bind(&fixture.project).execute(&fixture.pool).await?;
+    scope(&fixture, "root", None, "Other root").await?;
+    let (status, wrong_project) = request(&fixture, &second_url).await?;
+    assert_eq!(status, 400);
+    assert_eq!(wrong_project["issues"][0]["field"], "cursor");
+    Ok(())
+}
+
 const KEYED_ENDPOINTS: &[(&str, &str)] = &[
     ("tree", "parentId=scope&"),
     ("pages/page", ""),

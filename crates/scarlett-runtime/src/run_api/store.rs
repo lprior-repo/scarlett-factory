@@ -333,6 +333,10 @@ impl PullRequestStore {
     ) -> Result<(), StoreError> {
         let mut transaction = self.pool.begin().await?;
         lock_run_row(&mut transaction, scope).await?;
+        if read_link(&mut transaction, scope).await?.as_ref() != Some(link) {
+            sqlx::query("DELETE FROM scarlett_api_run_pull_request_merges WHERE org_id=$1 AND project_id=$2 AND run_id=$3")
+                .bind(&scope.org_id).bind(&scope.project_id).bind(scope.run_id).execute(&mut *transaction).await?;
+        }
         sqlx::query(
             "INSERT INTO scarlett_api_run_pull_requests \
              (org_id,project_id,run_id,state,status,owner,repo,number,html_url,updated_at) \
@@ -361,6 +365,8 @@ impl PullRequestStore {
     pub async fn unlink(&self, scope: &RunScope) -> Result<Option<PullRequestLink>, StoreError> {
         let mut transaction = self.pool.begin().await?;
         lock_run_row(&mut transaction, scope).await?;
+        sqlx::query("DELETE FROM scarlett_api_run_pull_request_merges WHERE org_id=$1 AND project_id=$2 AND run_id=$3")
+            .bind(&scope.org_id).bind(&scope.project_id).bind(scope.run_id).execute(&mut *transaction).await?;
         let row = sqlx::query_as::<_, LinkRow>(
             "DELETE FROM scarlett_api_run_pull_requests \
              WHERE org_id=$1 AND project_id=$2 AND run_id=$3 AND state='link' \
@@ -591,7 +597,7 @@ impl PullRequestStore {
         sqlx::query(
             "UPDATE scarlett_api_run_pull_request_merges SET status='failed',error=$4,\
              updated_at=to_timestamp($5/1000.0) \
-             WHERE org_id=$1 AND project_id=$2 AND run_id=$3",
+             WHERE org_id=$1 AND project_id=$2 AND run_id=$3 AND status <> 'merged' ",
         )
         .bind(&scope.org_id)
         .bind(&scope.project_id)

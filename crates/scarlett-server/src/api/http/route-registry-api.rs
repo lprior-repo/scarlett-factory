@@ -26,9 +26,8 @@ impl super::contract::route_index::IndexedRoute for Route {
 
 include!("route-registry-api.generated.rs");
 
-static ROUTE_INDEX: LazyLock<RouteIndex<'static, Route>> = LazyLock::new(|| {
-    RouteIndex::new(ROUTES, MatchRules::Registry, |_, _| Ordering::Equal)
-});
+static ROUTE_INDEX: LazyLock<RouteIndex<'static, Route>> =
+    LazyLock::new(|| RouteIndex::new(ROUTES, MatchRules::Registry, |_, _| Ordering::Equal));
 
 pub(super) fn is_registered(method: &Method, path: &str) -> bool {
     is_registered_decoded(method, &DecodedPath::borrowed(path))
@@ -162,9 +161,8 @@ pub(super) async fn fallback(State(_original): State<Original>, request: Request
     let routed = match request.extensions().get::<DecodedPath<'static>>() {
         Some(path) => path,
         None => {
-            decoded = DecodedPath::new(
-                super::stored_agents::hono_routed_path(request.uri().path()),
-            );
+            decoded =
+                DecodedPath::new(super::stored_agents::hono_routed_path(request.uri().path()));
             &decoded
         }
     };
@@ -417,6 +415,7 @@ mod tests {
     async fn native_unknown_web_explicit_json_is_plain_not_found() {
         for accept in ["application/json", "application/json;q=0.5"] {
             let request = Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .method(Method::GET)
                 .uri("/web/__route-registry-absent__")
                 .header(header::ACCEPT, accept)
@@ -463,7 +462,13 @@ mod tests {
             let sample = route
                 .path
                 .split('/')
-                .map(|segment| if segment.starts_with(':') { "value" } else { segment })
+                .map(|segment| {
+                    if segment.starts_with(':') {
+                        "value"
+                    } else {
+                        segment
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join("/");
             for path in [
@@ -561,8 +566,7 @@ mod tests {
                     .segments()
                     .is_some_and(|segments| index.find(&method, segments).is_some());
                 let linear = routes.iter().any(|route| {
-                    (route.method == "ALL"
-                        || route.method.eq_ignore_ascii_case(method.as_str()))
+                    (route.method == "ALL" || route.method.eq_ignore_ascii_case(method.as_str()))
                         && path_matches(route.path, path)
                 });
                 assert_eq!(indexed, linear, "{method} {path}");

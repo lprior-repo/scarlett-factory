@@ -143,8 +143,7 @@ async fn custom_provider_server()
 
 async fn save_custom_provider(fx: &Fixture, base: &str) -> TestResult {
     crate::units::custom_provider_readiness::ensure_schema(&fx.pool).await?;
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&fx.url);
+    let storage = crate::units::agent_controller::test_support::storage_at(&fx.url);
     let key = storage
         .sandbox_env_key
         .encrypt(&"fixture custom provider key")?;
@@ -212,6 +211,7 @@ async fn send_text(
     body: Value,
 ) -> TestResult<(StatusCode, axum::http::HeaderMap, String)> {
     let mut builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri(path)
         .header("origin", "http://localhost")

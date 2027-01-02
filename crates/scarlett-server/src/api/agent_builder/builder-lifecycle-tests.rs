@@ -24,8 +24,7 @@ const RUN: &str = "lifecycle-run";
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
 fn router_at(url: &str) -> (PgPool, Router) {
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(url);
+    let storage = crate::units::agent_controller::test_support::storage_at(url);
     let pool = storage.pool.clone();
     let router = crate::units::test_app(storage);
     (pool, router)
@@ -74,6 +73,7 @@ async fn send_as(
     project: &str,
 ) -> TestResult<Response> {
     let mut request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header(header::HOST, "localhost")
@@ -265,6 +265,7 @@ async fn template_cancel_is_owner_scoped_and_persists_cancellation() -> TestResu
     let (_db, pool, router) = mounted().await?;
     create(&router, TEMPLATE, "template-owner").await?;
     let foreign = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri(format!("{TEMPLATE}/runs/{RUN}/cancel"))
         .header(header::HOST, "example.com")

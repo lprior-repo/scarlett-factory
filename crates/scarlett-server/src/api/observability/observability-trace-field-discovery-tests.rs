@@ -28,6 +28,7 @@ async fn post(
     body: Value,
 ) -> Result<(StatusCode, Value), Box<dyn std::error::Error>> {
     let request = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri(path)
         .header("origin", "http://localhost")

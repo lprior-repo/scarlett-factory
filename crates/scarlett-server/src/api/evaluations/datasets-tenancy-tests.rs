@@ -12,6 +12,7 @@ async fn req(
     body: Value,
 ) -> Result<(StatusCode, Value), Box<dyn Error>> {
     let request = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(uri)
         .header("origin", "http://localhost")

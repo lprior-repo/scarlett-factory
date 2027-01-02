@@ -88,7 +88,10 @@ async fn send(
     project: Option<&str>,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
-    let mut request = Request::builder().method(method).uri(uri);
+    let mut request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
+        .method(method)
+        .uri(uri);
     if let Some(project) = project {
         request = request.header("x-scarlett-project", project);
     }

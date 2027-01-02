@@ -3,7 +3,10 @@ use axum::body::Body;
 use super::*;
 
 fn request(headers: &[(&str, &str)], host: &str, origin: Option<&str>) -> Request {
-    let mut builder = Request::builder().uri("/api/v1/user").header("host", host);
+    let mut builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
+        .uri("/api/v1/user")
+        .header("host", host);
     if let Some(origin) = origin {
         builder = builder.header("origin", origin);
     }
@@ -39,7 +42,10 @@ fn malformed_or_wrong_kind_credentials_are_not_local_fallbacks() {
             "localhost:4111",
             Some("http://localhost:4111"),
         );
-        assert!(bearer_token(&request.headers()).is_none(), "{authorization}");
+        assert!(
+            bearer_token(&request.headers()).is_none(),
+            "{authorization}"
+        );
         assert!(ResolveInput::extract(&request).malformed_credential);
     }
     let unrelated_cookie = request(
@@ -67,6 +73,7 @@ fn malformed_or_wrong_kind_credentials_are_not_local_fallbacks() {
 
 fn local_request_from_loopback(headers: &[(&str, &str)], method: &str, path: &str) -> Request {
     let mut builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header("host", "127.0.0.1:4111");
@@ -91,11 +98,8 @@ fn browser_api_get_without_origin_resolves_local_only_for_same_origin_reads() {
         "/api/workflows",
         "/api/v1/runs?page[limit]=25",
     ] {
-        let request = local_request_from_loopback(
-            &[("sec-fetch-site", "same-origin")],
-            "GET",
-            path,
-        );
+        let request =
+            local_request_from_loopback(&[("sec-fetch-site", "same-origin")], "GET", path);
         assert!(ResolveInput::extract(&request).local, "GET {path}");
     }
     for (method, path) in [
@@ -111,12 +115,18 @@ fn browser_api_get_without_origin_resolves_local_only_for_same_origin_reads() {
     for headers in [
         vec![],
         vec![("sec-fetch-site", "cross-site")],
-        vec![("sec-fetch-site", "same-origin"), ("forwarded", "host=example.com")],
+        vec![
+            ("sec-fetch-site", "same-origin"),
+            ("forwarded", "host=example.com"),
+        ],
         vec![
             ("sec-fetch-site", "same-origin"),
             ("x-forwarded-for", "127.0.0.1"),
         ],
-        vec![("sec-fetch-site", "same-origin"), ("origin", "http://example.com")],
+        vec![
+            ("sec-fetch-site", "same-origin"),
+            ("origin", "http://example.com"),
+        ],
     ] {
         let request = local_request_from_loopback(&headers, "GET", "/api/v1/runs");
         assert!(!ResolveInput::extract(&request).local, "{headers:?}");
@@ -181,18 +191,42 @@ fn worker_dispatch_is_an_allowlist_of_own_run_operations() {
         (Method::GET, format!("/api/logs/{run_a}")),
         (Method::POST, format!("/api/v1/runs/{run_a}/petri/open")),
         (Method::POST, format!("/api/v1/runs/{run_a}/petri/release")),
-        (Method::GET, format!("/api/v1/runs/{run_a}/petri/logs/log/records")),
-        (Method::POST, format!("/api/v1/runs/{run_a}/petri/logs/log/records")),
+        (
+            Method::GET,
+            format!("/api/v1/runs/{run_a}/petri/logs/log/records"),
+        ),
+        (
+            Method::POST,
+            format!("/api/v1/runs/{run_a}/petri/logs/log/records"),
+        ),
         (Method::POST, format!("/api/v1/runs/{run_a}/petri/blobs")),
-        (Method::GET, format!("/api/v1/runs/{run_a}/petri/blobs/hash")),
-        (Method::GET, format!("/api/v1/runs/{run_a}/petri/platform-records")),
-        (Method::POST, format!("/api/v1/runs/{run_a}/petri/platform-records")),
+        (
+            Method::GET,
+            format!("/api/v1/runs/{run_a}/petri/blobs/hash"),
+        ),
+        (
+            Method::GET,
+            format!("/api/v1/runs/{run_a}/petri/platform-records"),
+        ),
+        (
+            Method::POST,
+            format!("/api/v1/runs/{run_a}/petri/platform-records"),
+        ),
         (Method::POST, format!("/api/v1/runs/{run_a}/blobs")),
         (Method::GET, format!("/api/v1/runs/{run_a}/blobs/hash")),
-        (Method::PUT, format!("/api/v1/runs/{run_a}/artifacts/content/digest")),
+        (
+            Method::PUT,
+            format!("/api/v1/runs/{run_a}/artifacts/content/digest"),
+        ),
         (Method::GET, format!("/api/v1/runs/{run_a}/artifacts")),
-        (Method::GET, format!("/api/v1/runs/{run_a}/artifacts/download")),
-        (Method::GET, format!("/api/v1/runs/{run_a}/stages/stage/artifacts")),
+        (
+            Method::GET,
+            format!("/api/v1/runs/{run_a}/artifacts/download"),
+        ),
+        (
+            Method::GET,
+            format!("/api/v1/runs/{run_a}/stages/stage/artifacts"),
+        ),
         (
             Method::GET,
             format!("/api/v1/runs/{run_a}/stages/stage/artifacts/download"),
@@ -247,9 +281,11 @@ fn worker_dispatch_refuses_non_canonical_paths() {
         },
     );
     let canonical = format!("/api/v1/runs/{run_a}");
-    assert!(principal
-        .confine_worker_dispatch(&Method::GET, &canonical)
-        .is_ok());
+    assert!(
+        principal
+            .confine_worker_dispatch(&Method::GET, &canonical)
+            .is_ok()
+    );
     for path in [
         format!("/api/v1/runs/{run_a}/"),
         format!("/api//v1/runs/{run_a}"),

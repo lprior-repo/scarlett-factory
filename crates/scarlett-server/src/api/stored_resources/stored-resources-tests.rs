@@ -23,6 +23,7 @@ async fn send(
     body: Option<Value>,
 ) -> TestResult<(StatusCode, Value)> {
     let mut builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header("origin", "http://localhost")
@@ -217,9 +218,7 @@ async fn startup_schema_is_idempotent_and_preserves_stored_data_for_mounted_rout
     let fixture = fixture().await?;
     let resource_scope = "startup-schema-scope";
     let router = mounted(&fixture).await?.layer(axum::Extension(
-        super::super::conversations::ConversationScope(
-            resource_scope.to_owned(),
-        ),
+        super::super::conversations::ConversationScope(resource_scope.to_owned()),
     ));
     sqlx::query("DROP TABLE scarlett_prompt_block_versions, scarlett_prompt_blocks, scarlett_scorer_definition_versions, scarlett_scorer_definitions, scarlett_agent_versions, scarlett_agents, scarlett_favorites, scarlett_mcp_client_versions, scarlett_mcp_clients, scarlett_workspace_versions, scarlett_workspaces, scarlett_skill_versions, scarlett_skills, scarlett_workflow_definitions, scarlett_skill_blobs CASCADE")
         .execute(&fixture.pool)
@@ -685,6 +684,7 @@ async fn scorer_patch_waits_for_delete_rollback_or_committed_removal() -> TestRe
     let patch_path = item.clone();
     let patch_after_rollback = tokio::spawn(async move {
         let request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(Method::PATCH)
             .uri(patch_path)
             .header("origin", "http://localhost")
@@ -726,6 +726,7 @@ async fn scorer_patch_waits_for_delete_rollback_or_committed_removal() -> TestRe
     let patch_path = item.clone();
     let patch_after_delete = tokio::spawn(async move {
         let request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(Method::PATCH)
             .uri(patch_path)
             .header("origin", "http://localhost")
@@ -893,8 +894,17 @@ async fn scorer_detail_without_version_returns_ok_not_500() -> TestResult {
     let fixture = fixture().await?;
     let router = mounted(&fixture).await?;
     create(&router, SCORERS, json!({"id":"null-parent-scorer","name":"NullParent","type":"faithfulness","instructions":"x"})).await?;
-    sqlx::query("DELETE FROM scarlett_scorer_definition_versions WHERE \"scorerDefinitionId\"=$1").bind("null-parent-scorer").execute(&fixture.pool).await?;
-    let (status, detail) = send(&router, Method::GET, "/api/stored/scorers/null-parent-scorer", None).await?;
+    sqlx::query("DELETE FROM scarlett_scorer_definition_versions WHERE \"scorerDefinitionId\"=$1")
+        .bind("null-parent-scorer")
+        .execute(&fixture.pool)
+        .await?;
+    let (status, detail) = send(
+        &router,
+        Method::GET,
+        "/api/stored/scorers/null-parent-scorer",
+        None,
+    )
+    .await?;
     assert_eq!(status, StatusCode::OK, "{detail}");
     assert_eq!(detail["id"], "null-parent-scorer");
     Ok(())

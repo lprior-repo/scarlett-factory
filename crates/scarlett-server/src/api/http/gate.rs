@@ -30,9 +30,9 @@ pub(crate) async fn handle(mut request: Request, next: Next) -> Response {
     if !is_api_path(request.uri().path()) || request.uri().path() == "/api/mcp/server-card" {
         return next.run(request).await;
     }
-    let decoded = super::contract::DecodedPath::new(
-        super::stored_agents::hono_routed_path(request.uri().path()),
-    );
+    let decoded = super::contract::DecodedPath::new(super::stored_agents::hono_routed_path(
+        request.uri().path(),
+    ));
     request.extensions_mut().insert(decoded);
     let request_id = RequestId::new();
     request.extensions_mut().insert(request_id);
@@ -180,9 +180,9 @@ pub(crate) async fn authenticate_with_pool(
     let now = Timestamp::now();
     if mcp_path(&path) {
         let principal = if operator_transport_path(&path) {
-            match operator_server.map(|server| {
-                super::builtin_mcp::operator_principal(headers, server, pool)
-            }) {
+            match operator_server
+                .map(|server| super::builtin_mcp::operator_principal(headers, server, pool))
+            {
                 Some(future) => match future.await? {
                     Some(principal) => principal,
                     None => resolve_mcp_principal(pool, input, !configured).await?,
@@ -198,17 +198,26 @@ pub(crate) async fn authenticate_with_pool(
     }
     if !public && !host_global {
         let (principal, scope) = if terminal_websocket {
-            super::contract::authorize_websocket_with(pool, input, now, method.clone(), path.clone(), headers).await?
+            super::contract::authorize_websocket_with(
+                pool,
+                input,
+                now,
+                method.clone(),
+                path.clone(),
+                headers,
+            )
+            .await?
         } else {
-            super::contract::authorize_with(pool, input, now, method.clone(), path.clone(), headers).await?
+            super::contract::authorize_with(pool, input, now, method.clone(), path.clone(), headers)
+                .await?
         };
-        request
-            .extensions_mut()
-            .insert(super::contract::agent_api::stored_scope::StoredScope::new(
+        request.extensions_mut().insert(
+            super::contract::agent_api::stored_scope::StoredScope::new(
                 scope.org_id(),
                 scope.project_id(),
                 principal.user_id(),
-            ));
+            ),
+        );
         request.extensions_mut().insert(scope);
         request.extensions_mut().insert(principal);
         return Ok(());
@@ -319,13 +328,14 @@ async fn dispatch(request: Request, next: Next) -> Response {
     }
     let limit = {
         let decoded;
-        let path = match request.extensions().get::<super::contract::DecodedPath<'static>>() {
+        let path = match request
+            .extensions()
+            .get::<super::contract::DecodedPath<'static>>()
+        {
             Some(path) => path,
             None => {
                 decoded = super::contract::DecodedPath::new(
-                    super::stored_agents::hono_routed_path(
-                        request.uri().path(),
-                    ),
+                    super::stored_agents::hono_routed_path(request.uri().path()),
                 );
                 &decoded
             }
@@ -402,10 +412,7 @@ fn registered_method_decoded(method: &Method, path: &super::contract::DecodedPat
 
 #[cfg(test)]
 fn body_limit(method: &Method, path: &str) -> Option<usize> {
-    body_limit_decoded(
-        method,
-        &super::contract::DecodedPath::borrowed(path),
-    )
+    body_limit_decoded(method, &super::contract::DecodedPath::borrowed(path))
 }
 
 fn body_limit_decoded(method: &Method, path: &super::contract::DecodedPath) -> Option<usize> {
@@ -517,6 +524,7 @@ mod tests {
         use tower::ServiceExt;
 
         let mut request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(method)
             .uri(path)
             .header("host", host);
@@ -557,13 +565,13 @@ mod tests {
                 .extensions_mut()
                 .insert(super::ApiPrincipal::local(Vec::new(), None));
             let project = super::ProjectScope::new("local", uuid::Uuid::nil());
-            request
-                .extensions_mut()
-                .insert(super::super::contract::agent_api::stored_scope::StoredScope::new(
+            request.extensions_mut().insert(
+                super::super::contract::agent_api::stored_scope::StoredScope::new(
                     project.org_id(),
                     project.project_id(),
                     "local",
-                ));
+                ),
+            );
             request.extensions_mut().insert(project);
         }
         request

@@ -8,6 +8,15 @@ use axum::{
 use serde_json::{Value, json};
 
 use crate::units::contract::{Operation, State};
+use axum::extract::State as Adapter;
+
+#[path = "channel_installations.rs"]
+mod installations;
+use installations::{Channel, Registry};
+
+#[cfg(test)]
+#[path = "channel_tests.rs"]
+mod channel_tests;
 
 #[path = "agent_card.rs"]
 mod agent_card;
@@ -15,53 +24,41 @@ mod agent_card;
 pub(crate) use agent_card::routes;
 
 pub(crate) fn channel_routes() -> Router {
+    configured_routes(Registry::configured())
+}
+
+fn configured_routes(registry: Registry) -> Router {
     Router::new()
         .route("/api/channels/platforms", get(platforms))
-        .route("/api/channels/{platform}/installations", get(unregistered))
+        .route("/api/channels/{platform}/installations", get(installations::list))
         .route("/api/channels/{platform}/connect", post(connect))
         .route(
             "/api/channels/{platform}/{agent_id}/reconcile",
-            post(unregistered_with_agent),
+            post(installations::reconcile),
         )
         .route(
             "/api/channels/{platform}/{agent_id}/disconnect",
-            post(unregistered_with_agent),
+            post(installations::disconnect),
         )
+        .with_state(registry)
 }
 
-async fn platforms() -> Json<serde_json::Value> {
-    Json(json!([]))
-}
-
-async fn unregistered(Path(platform): Path<String>) -> Response {
-    unregistered_response(&platform)
-}
-
-async fn unregistered_with_agent(Path((platform, _agent_id)): Path<(String, String)>) -> Response {
-    unregistered_response(&platform)
-}
-
-fn unregistered_response(platform: &str) -> Response {
-    (
-        StatusCode::NOT_FOUND,
-        Json(json!({
-            "error": format!("Channel {platform:?} is not registered. Available: none")
-        })),
-    )
-        .into_response()
+async fn platforms(Adapter(registry): Adapter<Registry>) -> Json<Value> {
+    Json(registry.platforms())
 }
 
 async fn connect(
     Path(platform): Path<String>,
-    body: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
-) -> Response {
-    match body {
-        Ok(Json(body)) if body.get("agentId").is_some_and(Value::is_string) => {
-            unregistered_response(&platform)
-        }
-        Ok(Json(body)) => invalid_connect(body.get("agentId"), "agentId"),
-        Err(_) => invalid_connect(None, "agentId"),
-    }
+    Adapter(registry): Adapter<Registry>,
+    request: axum::extract::Request,
+) -> Result<Json<Value>, Response> {
+    use axum::extract::FromRequest;
+    let channel = Channel::resolve(&registry, &platform, request.extensions());
+    let Json(body) = Json::<Value>::from_request(request, &()).await
+        .map_err(|_| invalid_connect(None, "agentId"))?;
+    let agent = body.get("agentId").and_then(Value::as_str)
+        .ok_or_else(|| invalid_connect(body.get("agentId"), "agentId"))?;
+    channel?.connect(agent, &body["options"]).await
 }
 
 fn invalid_connect(value: Option<&Value>, field: &str) -> Response {
@@ -155,7 +152,7 @@ pub(crate) fn router() -> Router {
     crate::units::contract::typed501_router_for(OPERATIONS)
         .merge(agent_card::routes())
         .merge(super::a2a::routes())
-        .merge(channel_routes())
+        .merge(configured_routes(Registry::default()))
 }
 
 #[cfg(test)]
@@ -176,6 +173,7 @@ mod tests {
             .clone()
             .oneshot(
                 Request::builder()
+                    .extension(crate::connection_metadata::loopback())
                     .method("GET")
                     .uri("/api/channels/platforms")
                     .body(Body::empty())?,
@@ -198,6 +196,7 @@ mod tests {
                 .clone()
                 .oneshot(
                     Request::builder()
+                        .extension(crate::connection_metadata::loopback())
                         .method(method)
                         .uri(uri)
                         .header("content-type", "application/json")
@@ -216,6 +215,7 @@ mod tests {
         let response = app
             .oneshot(
                 Request::builder()
+                    .extension(crate::connection_metadata::loopback())
                     .method("POST")
                     .uri("/api/channels/slack/connect")
                     .header("content-type", "application/json")

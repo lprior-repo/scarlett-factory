@@ -1,11 +1,9 @@
 use super::*;
 
 fn databaseless_app() -> Router {
-    crate::units::test_app(
-        crate::units::agent_controller::test_support::storage_at(
-            "postgres://unused@127.0.0.1:1/unneeded",
-        ),
-    )
+    crate::units::test_app(crate::units::agent_controller::test_support::storage_at(
+        "postgres://unused@127.0.0.1:1/unneeded",
+    ))
 }
 
 #[tokio::test]
@@ -76,6 +74,7 @@ async fn mounted_logout_refresh_and_unknown_routes_do_not_read_json_bodies() -> 
             StatusCode::NOT_FOUND
         };
         let request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(method)
             .uri(path)
             .header(header::HOST, "localhost")
@@ -101,7 +100,10 @@ async fn public_read(
     path: &str,
     headers: &[(&str, &str)],
 ) -> TestResult<(StatusCode, Value)> {
-    let mut builder = Request::builder().method(Method::GET).uri(path);
+    let mut builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
+        .method(Method::GET)
+        .uri(path);
     for (name, value) in headers {
         builder = builder.header(*name, *value);
     }
@@ -357,6 +359,7 @@ async fn mounted_non_loopback_auth_dispatch_preserves_handler_and_loopback_error
         ),
     ] {
         let request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(method.clone())
             .uri(path)
             .header(header::HOST, "attacker.example")

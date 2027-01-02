@@ -25,6 +25,7 @@ async fn send_project(
     body: Option<Value>,
 ) -> TestResult<(StatusCode, Value)> {
     let mut builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header(header::HOST, "localhost")
@@ -41,11 +42,15 @@ async fn send_project(
     let response = router.clone().oneshot(request).await?;
     let status = response.status();
     let bytes = to_bytes(response.into_body(), 16 * 1024 * 1024).await?;
-    Ok((status, serde_json::from_slice(&bytes).unwrap_or(Value::Null)))
+    Ok((
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    ))
 }
 
 #[tokio::test]
-async fn mounted_stored_scope_rejects_missing_malformed_unknown_and_foreign_projects() -> TestResult {
+async fn mounted_stored_scope_rejects_missing_malformed_unknown_and_foreign_projects() -> TestResult
+{
     let fx = fixture().await?;
     let router = project_router(&fx).await?;
     for project in [None, Some("not-a-uuid"), Some("")] {
@@ -73,6 +78,7 @@ async fn mounted_stored_scope_rejects_missing_malformed_unknown_and_foreign_proj
         assert_eq!(body["error"], "Project not found");
     }
     let duplicate = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::GET)
         .uri("/api/stored/workspaces")
         .header(header::HOST, "localhost")
@@ -500,7 +506,8 @@ async fn mounted_stored_workspace_empty_id_uses_derived_id() -> TestResult {
 async fn mounted_stored_workspace_lists_more_than_one_hundred_items() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
-    crate::units::contract::agent_api::stored_scope::test_support::scope_raw_inserts(&fx.pool).await?;
+    crate::units::contract::agent_api::stored_scope::test_support::scope_raw_inserts(&fx.pool)
+        .await?;
     sqlx::query(
         "INSERT INTO scarlett_workspaces (id,status,\"authorId\",metadata,\"createdAt\",\"updatedAt\") SELECT 'mounted-ws-page-' || n,'draft','local','{}'::jsonb,now(),now() FROM generate_series(1,101) AS n",
     )
@@ -745,7 +752,8 @@ async fn mounted_stored_workspace_rejects_persisted_invalid_config_until_repaire
     let version_id = "mounted-ws-invalid-persisted-config-v1";
     let timestamp = "2024-02-03T04:05:06.123456Z";
 
-    crate::units::contract::agent_api::stored_scope::test_support::scope_raw_inserts(&fx.pool).await?;
+    crate::units::contract::agent_api::stored_scope::test_support::scope_raw_inserts(&fx.pool)
+        .await?;
     sqlx::query(
         "INSERT INTO scarlett_workspaces (id,status,\"authorId\",metadata,\"createdAt\",\"updatedAt\") VALUES ($1,'draft','local',$2,$3::timestamp,$3::timestamp)",
     )

@@ -30,7 +30,10 @@ async fn explicit_id_result_echo(
     let echo = sqlx::query_as::<_, (i64, Option<Value>)>(
         r#"WITH bounded AS MATERIALIZED (
             SELECT (to_jsonb(r)-'startedAtZ'-'completedAtZ'-'createdAtZ'-'attempt')
-                || jsonb_build_object('attempt',COALESCE(r.attempt,0),'targetType',$2::text) AS body,
+                || jsonb_build_object('attempt',COALESCE(r.attempt,0),'targetType',$2::text)
+                || COALESCE((SELECT jsonb_build_object('scores', j.scores)
+                    FROM scarlett_experiment_scorer_jobs j WHERE j."resultId"=r.id
+                    AND j."experimentId"=r."experimentId" AND j.scores IS NOT NULL), '{}'::jsonb) AS body,
                 r."startedAt" AS started_at, r.id AS id
             FROM scarlett_experiment_results r WHERE r."experimentId"=$1
             ORDER BY r."startedAt",r.id LIMIT $3
@@ -211,6 +214,7 @@ pub(super) async fn create_experiment(
             &headers,
         );
     }
+    let mut requested_version = requested_version;
     let id = value.get("id").and_then(Value::as_str);
     if let Some(id) = id {
         let mut transaction = match pool.begin().await {
@@ -269,6 +273,13 @@ pub(super) async fn create_experiment(
             );
         }
         match existing {
+            Ok(Some((Some(ds), kind, target, status, _, pin, ..)))
+                if start_requested && matches!(target_type, Some("agent" | "workflow"))
+                    && ds == dataset_id && kind.as_deref() == target_type
+                    && target.as_deref() == target_id && status == "pending" =>
+            {
+                requested_version = pin.or(requested_version);
+            }
             Ok(Some((
                 Some(existing_dataset_id),
                 existing_target_type,
@@ -289,7 +300,7 @@ pub(super) async fn create_experiment(
                     Ok(managed) => managed,
                     Err(_) => return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error creating experiment"}), &headers),
                 };
-                let (status, started_at) = if existing_status == "pending" && !managed {
+                let (status, started_at) = if existing_status == "pending" && !managed && !matches!(target_type, Some("agent" | "workflow")) {
                     let update = async {
                         let mut transaction = pool.begin().await?;
                         if !super::lock_dataset(&mut transaction, dataset_id).await? {
@@ -334,12 +345,14 @@ pub(super) async fn create_experiment(
                             );
                         }
                     };
-                    let status = if completed.is_some() {
+                    let status = if existing_status == "cancelled" {
+                        "cancelled"
+                    } else if completed.is_some() {
                         "completed"
                     } else {
                         "running"
                     };
-                    let results = if status == "completed" || status == "failed" {
+                    let results = if status != "running" {
                         match explicit_id_result_echo(
                             pool,
                             id,
@@ -404,16 +417,7 @@ pub(super) async fn create_experiment(
             }
         }
     }
-    if start_requested
-        && matches!(
-            (target_type, target_id),
-            (Some("agent"), Some(_))
-                | (
-                    Some("workflow"),
-                    Some(super::analysis::output_processor::TARGET_ID)
-                )
-        )
-    {
+    if start_requested && matches!(target_type, Some("agent" | "workflow")) {
         let agent = match (target_type, target_id) {
             (Some("agent"), Some(id)) => {
                 match super::managed::AgentRun::admit(
@@ -441,17 +445,14 @@ pub(super) async fn create_experiment(
             &headers,
             requested_version,
             agent,
+            scoring_enabled,
         )
         .await;
     }
     let mut missing = missing_scorer_ids(&value);
     let pins = if scoring_enabled
         && !missing.is_empty()
-        && (target_type, target_id)
-            == (
-                Some("workflow"),
-                Some(super::analysis::output_processor::TARGET_ID),
-            ) {
+        && matches!(target_type, Some("agent" | "workflow")) {
         match published_experiment_pins(pool, &scope, &missing).await {
             Ok(pins) => pins,
             Err(error) => {

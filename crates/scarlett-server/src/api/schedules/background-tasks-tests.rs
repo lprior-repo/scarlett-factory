@@ -93,6 +93,7 @@ async fn routed(
     body: Option<&str>,
 ) -> TestResult<Response> {
     let mut builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header(header::HOST, host)

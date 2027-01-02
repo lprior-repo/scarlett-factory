@@ -851,6 +851,7 @@ mod tests {
         assert!(assert_relative("..\\secret", "path").is_err());
         assert!(canonical_within(&root.join("escape/secret"), &real_root).is_err());
         let request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .uri("/?path=%2e%2e%2Fsecret")
             .body(axum::body::Body::empty())?;
         let encoded_path = query_value(&request, "path").ok_or("missing parsed query value")?;
@@ -903,6 +904,7 @@ mod tests {
             }
         }
         let request = axum::http::Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(Method::GET)
             .uri(format!("{route}?{encoded}"))
             .header("origin", "http://localhost")

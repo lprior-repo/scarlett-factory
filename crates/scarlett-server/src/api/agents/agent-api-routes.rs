@@ -100,6 +100,22 @@ fn scoped_router() -> Router<Original> {
             any(agent_generate::handle),
         )
         .route(
+            "/api/agents/{agent_id}/stream-legacy",
+            post(agent_generate::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/send-tool-approval",
+            post(agent_generate::approval::decide_native),
+        )
+        .route(
+            "/api/agents/{agent_id}/resume-stream",
+            post(agent_generate::approval::decide_native),
+        )
+        .route(
+            "/api/agents/{agent_id}/resume-stream-until-idle",
+            post(agent_generate::approval::decide_native),
+        )
+        .route(
             "/api/agents/{agent_id}/stream-until-idle",
             post(agent_generate::handle),
         )

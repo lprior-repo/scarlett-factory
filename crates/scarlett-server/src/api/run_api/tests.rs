@@ -196,6 +196,7 @@ fn request_as(
     async move {
         let body = body.map_or_else(Body::empty, |value| Body::from(value.to_string()));
         let mut builder = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(method)
             .uri(&uri)
             .header("content-type", "application/json");
@@ -624,17 +625,28 @@ async fn panicking_engine_releases_the_active_turn() {
         .await
         .unwrap()
         .unwrap();
-        assert_eq!(event_names(&bytes).last().map(String::as_str), Some("run.session.turn.failed"));
+        assert_eq!(
+            event_names(&bytes).last().map(String::as_str),
+            Some("run.session.turn.failed")
+        );
         let events = stored_events(&store, &id).await;
-        let terminals: Vec<_> = events.iter()
+        let terminals: Vec<_> = events
+            .iter()
             .filter(|event| event.ends_turn() && event.turn_id() == Some(turn.parse().unwrap()))
             .collect();
         assert_eq!(terminals.len(), 1, "{events:?}");
         assert_eq!(terminals[0].event, "run.session.turn.failed");
-        assert_eq!(terminals[0].properties["error"], json!("Turn engine panicked."));
+        assert_eq!(
+            terminals[0].properties["error"],
+            json!("Turn engine panicked.")
+        );
         let (status, _, detail) = json(request(
-            app.clone(), Method::GET, &format!("/api/v1/sessions/{id}"), None,
-        )).await;
+            app.clone(),
+            Method::GET,
+            &format!("/api/v1/sessions/{id}"),
+            None,
+        ))
+        .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(detail["status"], "failed");
         assert!(detail["active_turn"].is_null());

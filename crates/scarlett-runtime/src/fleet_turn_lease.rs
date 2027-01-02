@@ -256,7 +256,7 @@ where
     let provider_run_id = provider_run_id.to_owned();
     let (sender, receiver) = oneshot::channel();
     let (cancel_sender, cancel_receiver) = oneshot::channel();
-    tokio::spawn(async move {
+    crate::background::spawn(async move {
         let result = run_supervised(
             &pool,
             &schema,
@@ -444,7 +444,7 @@ where
     };
 
     let (cancel_sender, cancel_receiver) = watch::channel(false);
-    let mut provider_task = tokio::spawn(async move { provider(guard, cancel_receiver).await });
+    let mut provider_task = crate::background::spawn(async move { provider(guard, cancel_receiver).await });
     let lease_ms = request
         .lease_ms
         .clamp(fleet::MIN_LEASE_MS, fleet::MAX_LEASE_MS) as u64;

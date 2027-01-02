@@ -295,6 +295,7 @@ async fn mounted_mcp_patch_reads_latest_draft_after_acquiring_parent_lock() -> T
         let router = router.clone();
         async move {
             let request = Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .method(Method::PATCH)
                 .uri(base)
                 .header("host", "localhost")
@@ -369,6 +370,7 @@ async fn mounted_stored_mcp_versions_reject_cross_origin_without_writing() -> Te
     .await?;
     assert_eq!(status, StatusCode::OK, "{created}");
     let mut request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri("/api/stored/mcp-clients/origin-guard-mcp/versions")
         .header("host", "localhost")

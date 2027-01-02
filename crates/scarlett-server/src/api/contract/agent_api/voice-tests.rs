@@ -28,6 +28,7 @@ const LISTEN: &str = "/api/agents/code-agent/voice/listen";
 
 fn request(method: Method, path: &str, project: Option<&str>) -> axum::http::request::Builder {
     let builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header(header::HOST, "localhost")
@@ -751,6 +752,7 @@ async fn every_voice_operation_refuses_other_projects_and_remote_callers() -> Te
             );
         }
         let remote = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(method.clone())
             .uri(path)
             .header(header::HOST, "example.com")

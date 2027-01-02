@@ -17,8 +17,7 @@ struct Fixture {
 
 async fn fixture() -> Result<Fixture, Box<dyn Error + Send + Sync>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let mut storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let mut storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
     crate::units::contract::agent_api::stored_scope::test_support::scope_raw_inserts(&storage.pool)
         .await?;
@@ -61,6 +60,7 @@ async fn send(
     body: Option<Value>,
 ) -> Result<(StatusCode, Value), Box<dyn Error + Send + Sync>> {
     let builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(uri)
         .header("origin", "http://localhost")

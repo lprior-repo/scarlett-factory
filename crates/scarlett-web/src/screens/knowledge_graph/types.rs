@@ -279,6 +279,8 @@ pub struct KnowledgeScopeDenial {
 #[serde(rename_all = "camelCase")]
 pub struct KnowledgeGraph {
     #[serde(default)]
+    pub next_cursor: Option<String>,
+    #[serde(default)]
     pub pages: Vec<KnowledgePage>,
     #[serde(default)]
     pub outside_ids: Vec<String>,
@@ -292,6 +294,34 @@ pub struct KnowledgeGraph {
     pub grants: Vec<KnowledgeScopeGrant>,
     #[serde(default)]
     pub denials: Vec<KnowledgeScopeDenial>,
+}
+
+impl KnowledgeGraph {
+    pub(super) fn merge(&mut self, page: Self) {
+        extend_unique(&mut self.pages, page.pages, |page| page.id.clone());
+        extend_unique(&mut self.edges, page.edges, |edge| {
+            (edge.source.clone(), edge.target.clone(), edge.kind.clone())
+        });
+        extend_unique(&mut self.outside_ids, page.outside_ids, String::clone);
+        extend_unique(&mut self.pinned_ids, page.pinned_ids, String::clone);
+        for grant in page.grants {
+            if !self.grants.contains(&grant) {
+                self.grants.push(grant);
+            }
+        }
+        for denial in page.denials {
+            if !self.denials.contains(&denial) {
+                self.denials.push(denial);
+            }
+        }
+        self.next_cursor = page.next_cursor;
+        self.truncated = page.truncated;
+    }
+}
+
+fn extend_unique<T, K: Eq + std::hash::Hash>(target: &mut Vec<T>, incoming: Vec<T>, key: impl Fn(&T) -> K) {
+    let mut seen: std::collections::HashSet<_> = target.iter().map(&key).collect();
+    target.extend(incoming.into_iter().filter(|item| seen.insert(key(item))));
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
@@ -498,6 +528,22 @@ mod tests {
         })).unwrap();
         assert!(links.items[0].incoming.more);
         assert!(!links.items[0].outgoing.more);
+    }
+
+    #[test]
+    fn graph_merge_deduplicates_overlapping_pages() {
+        let mut graph: KnowledgeGraph = serde_json::from_value(serde_json::json!({
+            "pages": [], "nextCursor": "next",
+            "edges": [{"source":"a","target":"b","kind":"parent"}]
+        })).unwrap();
+        let node = KnowledgePage { id: "b".to_owned(), ..Default::default() };
+        graph.pages.push(node.clone());
+        let mut edges = graph.edges.clone();
+        edges.push(KnowledgeGraphEdge { kind: "mention".to_owned(), ..edges[0].clone() });
+        graph.merge(KnowledgeGraph { pages: vec![node.clone(), node], edges, ..Default::default() });
+        assert_eq!(graph.pages.iter().map(|page| page.id.as_str()).collect::<Vec<_>>(), ["b"]);
+        assert_eq!(graph.edges.iter().map(|edge| edge.kind.as_str()).collect::<Vec<_>>(), ["parent", "mention"]);
+        assert!(graph.next_cursor.is_none());
     }
 
     #[test]

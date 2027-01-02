@@ -12,11 +12,11 @@ use super::{controller_not_found, json_kind, native_json, plain_loopback_request
 use crate::units::{
     ProjectReads, QueryPairs,
     factory_js_text::js_number,
+    hono_decode_component, hono_query_pairs,
     session_reads::{
         MAX_SAFE_INTEGER, MessageRow, PerPage, Query, guarded_session_resource_for_request,
         message_json_typed, message_time, page_json, thread_row_for_request, transcript_content,
     },
-    hono_decode_component, hono_query_pairs,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -659,9 +659,7 @@ mod tests {
         use tower::ServiceExt;
 
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-        let storage = crate::units::agent_controller::test_support::storage_at(
-            &db.url(),
-        );
+        let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
         crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
         let pool = storage.pool.clone();
         let session_id = "mtf-session";
@@ -727,6 +725,7 @@ mod tests {
             let uri = format!("{base}?{query}");
             async move {
                 let request = axum::http::Request::builder()
+                    .extension(crate::connection_metadata::loopback())
                     .method(axum::http::Method::GET)
                     .uri(uri)
                     .header("host", "localhost")
@@ -904,6 +903,7 @@ mod tests {
             let uri = format!("{meta_base}?{query}");
             async move {
                 let request = axum::http::Request::builder()
+                    .extension(crate::connection_metadata::loopback())
                     .method(axum::http::Method::GET)
                     .uri(uri)
                     .header("host", "localhost")

@@ -33,7 +33,7 @@ static LOST: LazyLock<Mutex<HashMap<Uuid, usize>>> = LazyLock::new(|| Mutex::new
 
 static SENDER: LazyLock<mpsc::Sender<CaptureBatch>> = LazyLock::new(|| {
     let (sender, receiver) = mpsc::channel(QUEUE_BATCHES);
-    tokio::spawn(async move {
+    crate::background::spawn(async move {
         worker(receiver).await;
     });
     sender
@@ -101,7 +101,18 @@ fn with_loss_marker(run_id: Uuid, mut records: Vec<CaptureRecord>) -> Vec<Captur
 }
 
 async fn worker(mut receiver: mpsc::Receiver<CaptureBatch>) {
-    while let Some(batch) = receiver.recv().await {
+    loop {
+        let batch = tokio::select! {
+            biased;
+            () = crate::background::stopping(), if !receiver.is_closed() => {
+                receiver.close();
+                continue;
+            }
+            batch = receiver.recv() => match batch {
+                Some(batch) => batch,
+                None => break,
+            },
+        };
         let redactor = Redactor::from_env(Policy::Secrets).ok();
         let records = with_loss_marker(batch.run_id, batch.records);
         let rendered = render(&records, redactor.as_ref());

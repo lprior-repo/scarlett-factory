@@ -3,9 +3,7 @@ use std::process::Command;
 
 use super::super::registrations;
 use super::*;
-use crate::units::{
-    ProjectReads, request_auth::RequestAuth, session_workspace::Mappings,
-};
+use crate::units::{ProjectReads, request_auth::RequestAuth, session_workspace::Mappings};
 use scarlett_runtime::session_runtime::workspace_scope::WorkspaceScope;
 
 #[path = "../http/mounted-contracts/githubpublish.rs"]
@@ -27,10 +25,7 @@ impl Native {
         let temp = tempfile::tempdir()?;
         let root = temp.path().join("sandboxes");
         fs::create_dir(&root)?;
-        let mut storage =
-            crate::units::agent_controller::test_support::storage_at(
-                &db.url(),
-            );
+        let mut storage = crate::units::agent_controller::test_support::storage_at(&db.url());
         storage.sessions = Self::registry(&root)?;
         storage.integrations = &["github"];
         storage.pool = sqlx::postgres::PgPoolOptions::new()
@@ -244,6 +239,7 @@ async fn mounted_workspace_refuses_foreign_private_session_data() -> TestResult 
             }
             let sep = if path.contains('?') { '&' } else { '?' };
             let claimed = Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .method(method)
                 .uri(format!("{path}{sep}orgId={org}&userId={owner}"))
                 .header("host", "localhost")

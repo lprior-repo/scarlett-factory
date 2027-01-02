@@ -1,6 +1,6 @@
-# RunApi workflow test corpus
+# Run API workflow test corpus
 
-Inventory of every Rust test in the RunApi workflow engine, graph parser and validator, the checkpoint, graph rendering and human-input crates, and the workflow lifecycle operations.
+Inventory of every Rust test in the run API workflow engine, graph parser and validator, the checkpoint, graph rendering and human-input crates, and the workflow lifecycle operations.
 
 - Upstream: `example-org/engine`, revision `a5cf0f89c61b81b16d0ccb812c5a8d982ca1e3c8`
 - Total tests in scope: **285** across **51** files. Each row is one `#[test]` or `#[tokio::test]` function.

@@ -144,6 +144,9 @@ pub fn body(method: &str, path: &str) -> Option<Value> {
 
 pub fn no_body(method: &str, path: &str) -> bool {
     let path = crate::normalize(path);
+    if (method, path.as_str()) == ("POST", "/api/v1/runs/*/pull_request/close") {
+        return true;
+    }
     all_steps().into_iter().any(|step| {
         let Some((step_method, step_path)) = step.op.split_once(' ') else {
             return false;

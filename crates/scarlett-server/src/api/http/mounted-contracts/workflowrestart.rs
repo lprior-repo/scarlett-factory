@@ -136,6 +136,7 @@ async fn source_admission(fx: &Fixture, run_id: &str) -> TestResult<(Value, Stri
 
 async fn raw_body(router: &Router, path: &str, body: &str) -> TestResult<(StatusCode, Value)> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri(path)
         .header(header::HOST, "localhost")

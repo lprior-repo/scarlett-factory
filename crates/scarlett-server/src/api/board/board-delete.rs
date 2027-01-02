@@ -8,10 +8,10 @@ use crate::original::Original;
 
 use super::audit_write::{self, Event};
 use super::factory_boards::valid_board_key;
+use super::factory_js_text::parse_expected_revision;
 use super::intake_order_store::{forget_derived_order, lock_order};
 use super::intake_registry::bump_definition_version;
 use super::intake_rules::project_not_found_body;
-use super::factory_js_text::parse_expected_revision;
 use super::projects::is_uuid;
 use super::{add_cors, intake_bootstrap, native_json, query_pairs_lenient};
 
@@ -210,8 +210,14 @@ async fn delete(
     .bind(key)
     .fetch_one(&mut *tx)
     .await?;
-    sqlx::query("DELETE FROM board_phases WHERE org_id = $1 AND factory_project_id = $2 AND board_key = $3")
-        .bind(org).bind(project).bind(key).execute(&mut *tx).await?;
+    sqlx::query(
+        "DELETE FROM board_phases WHERE org_id = $1 AND factory_project_id = $2 AND board_key = $3",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(key)
+    .execute(&mut *tx)
+    .await?;
     let routes: Vec<(String, String)> = sqlx::query_as(
         "WITH removed AS (
             DELETE FROM factory_intake_routes
@@ -371,6 +377,7 @@ mod tests {
         let uri =
             format!("/web/factory/projects/{project}/boards/{key}?expectedRevision={revision}");
         match Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(Method::DELETE)
             .uri(uri)
             .header("host", "localhost")

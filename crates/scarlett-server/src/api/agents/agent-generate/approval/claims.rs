@@ -69,7 +69,7 @@ pub(in crate::units) async fn claim(
     approved: bool,
     tenant: &MemoryScope,
 ) -> Result<Cursor, ClaimError> {
-    claim_for(pool, owner, agent, body, approved, None, tenant)
+    claim_for(pool, owner, agent, body, Some(approved), None, tenant)
         .await
         .map(|(state, _)| state)
 }
@@ -79,8 +79,8 @@ pub(super) async fn claim_for(
     owner: &str,
     agent: &str,
     body: &Value,
-    approved: bool,
-    native: Option<(bool, &ProjectReads, &HeaderMap)>,
+    approved: Option<bool>,
+    native: Option<(Option<bool>, &ProjectReads, &HeaderMap)>,
     tenant: &MemoryScope,
 ) -> Result<(Cursor, Option<ThreadRunGuard>), ClaimError> {
     let run_id = body["runId"].as_str();
@@ -115,7 +115,7 @@ pub(super) async fn claim_for(
  ORDER BY run_id LIMIT 2 FOR UPDATE"#).bind(WORKFLOW).bind(owner).bind(agent).bind(run_id).bind(thread).bind(resource).bind(call_id).bind(tenant.org_id()).bind(tenant.project_id().to_string()).fetch_all(&mut *tx).await?;
     let mut state = rows.pop().ok_or(ClaimError::Missing)?.0;
     let mode_matches = match native {
-        Some((stream, _, _)) => state.network.is_none() && state.stream == stream,
+        Some((stream, _, _)) => state.network.is_none() && stream.is_none_or(|mode| state.stream == mode),
         None => state.stream && state.network.is_some(),
     };
     if !rows.is_empty() || !mode_matches {
@@ -124,8 +124,11 @@ pub(super) async fn claim_for(
     if native.is_some() {
         check_native_thread(&mut tx, &state, tenant).await?;
     }
+    let mut interrupted = None;
     if state.status == "resuming" {
-        state = take_over(&mut tx, &state, tenant).await?;
+        let restored = take_over(&mut tx, &state, tenant).await?;
+        interrupted = Some(state.calls);
+        state = restored;
     } else if state.status == "suspended" {
         sqlx::query(
             r#"UPDATE public.scarlett_workflow_snapshot
@@ -159,6 +162,14 @@ pub(super) async fn claim_for(
         None
     }
     .ok_or(ClaimError::Conflict)?;
+    let saved = interrupted.as_ref().and_then(|calls| calls.get(index));
+    let previous = saved.and_then(|call| call["approved"].as_bool());
+    if let (Some(before), Some(after)) = (previous, approved)
+        && before != after
+    {
+        return Err(ClaimError::Conflict);
+    }
+    let approved = approved.or(previous).ok_or(ClaimError::Conflict)?;
     let call = &mut state.calls[index];
     if call["requiresApproval"] != true || !call["approved"].is_null() {
         return Err(ClaimError::Conflict);
@@ -171,8 +182,9 @@ pub(super) async fn claim_for(
     }
     call["approved"] = approved.into();
     if !approved {
-        call["reason"] = body
-            .get("reason")
+        call["reason"] = saved
+            .and_then(|prior| prior.get("reason"))
+            .or_else(|| body.get("reason"))
             .or_else(|| body.pointer("/resumeData/reason"))
             .cloned()
             .unwrap_or_default();

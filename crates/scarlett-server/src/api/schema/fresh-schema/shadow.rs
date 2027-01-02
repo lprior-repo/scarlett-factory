@@ -16,7 +16,7 @@ pub(super) async fn check(connection: &mut PgConnection) -> Result<(), StartupSc
         "SELECT 'scarlett.' || quote_ident(s.relname) FROM pg_class s
          JOIN pg_namespace n ON n.oid = s.relnamespace
          WHERE n.nspname = 'scarlett' AND s.relkind IN ('r', 'p') AND s.relname <> ALL($1::text[])
-           AND (s.relname LIKE 'scarlett\\_%' OR s.relname LIKE 'agent_api\\_%'
+           AND (s.relname LIKE 'scarlett\\_%'
                 OR EXISTS (SELECT 1 FROM pg_class p
                            WHERE p.relnamespace = 'public'::regnamespace
                              AND p.relkind IN ('r', 'p') AND p.relname = s.relname))

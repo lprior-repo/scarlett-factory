@@ -22,6 +22,7 @@ async fn request(
     json_body: Option<Value>,
 ) -> Result<Response, Box<dyn Error>> {
     let builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header("origin", "http://localhost")
@@ -94,10 +95,7 @@ impl TransitionFixture {
         phases: Option<Value>,
     ) -> Result<Self, Box<dyn Error>> {
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-        let mut storage =
-            crate::units::agent_controller::test_support::storage_at(
-                &db.url(),
-            );
+        let mut storage = crate::units::agent_controller::test_support::storage_at(&db.url());
         storage.native_features = true;
         let pool = storage.pool.clone();
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
@@ -1608,12 +1606,10 @@ async fn a_card_from_an_outside_issue_can_be_taken_out_of_a_working_phase()
     .await?;
     card.move_to("intake", uuid::Uuid::new_v4(), StatusCode::OK)
         .await?;
-    sqlx::query(
-        "UPDATE projects SET default_model_id = 'fixture/model' WHERE id = $1::uuid",
-    )
-    .bind(&card.f.project)
-    .execute(&card.f.pool)
-    .await?;
+    sqlx::query("UPDATE projects SET default_model_id = 'fixture/model' WHERE id = $1::uuid")
+        .bind(&card.f.project)
+        .execute(&card.f.pool)
+        .await?;
     let resting = card.row().await?;
     let refused = card
         .move_from("planning", 2, uuid::Uuid::new_v4(), StatusCode::CONFLICT)
@@ -1633,10 +1629,9 @@ struct WorkMoveFixture {
 impl WorkMoveFixture {
     async fn mount(pool: sqlx::PgPool) -> Result<Self, Box<dyn Error>> {
         use sqlx::ConnectOptions as _;
-        let mut storage =
-            crate::units::agent_controller::test_support::storage_at(
-                pool.connect_options().to_url_lossy().as_str(),
-            );
+        let mut storage = crate::units::agent_controller::test_support::storage_at(
+            pool.connect_options().to_url_lossy().as_str(),
+        );
         storage.pool = pool.clone();
         storage.native_features = true;
         let runtime =
@@ -1650,12 +1645,10 @@ impl WorkMoveFixture {
             runtime,
         );
         let project = project(&router, "Work stage moves").await?;
-        sqlx::query(
-            "UPDATE projects SET default_model_id = 'openai/test' WHERE id = $1::uuid",
-        )
-        .bind(&project)
-        .execute(&pool)
-        .await?;
+        sqlx::query("UPDATE projects SET default_model_id = 'openai/test' WHERE id = $1::uuid")
+            .bind(&project)
+            .execute(&pool)
+            .await?;
         Ok(Self {
             router,
             project,
@@ -1836,9 +1829,7 @@ async fn mounted_work_stage_manual_moves() -> Result<(), Box<dyn Error>> {
     assert_eq!(moved["stage"], "done");
     f.assert_card(&card, "done", 2).await?;
     f.assert_binding(&card, "revoked").await?;
-    use crate::units::work_item_transition_store::{
-        Allowance, Move, Outcome, commit_with_binding,
-    };
+    use crate::units::work_item_transition_store::{Allowance, Move, Outcome, commit_with_binding};
     let (board_id, board_revision): (String, i32) = sqlx::query_as(
         "SELECT id::text, revision FROM factory_boards WHERE factory_project_id = $1 AND board_key = 'work'",
     ).bind(&f.project).fetch_one(&f.pool).await?;
@@ -1874,8 +1865,7 @@ async fn mounted_work_stage_manual_moves() -> Result<(), Box<dyn Error>> {
 async fn mounted_feed_delivers_to_uppercase_subscription_without_notifying_other_project()
 -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     let router = crate::units::test_app(storage);

@@ -22,6 +22,7 @@ fn test_router() -> Router {
 
 async fn send(method: Method, path: &str, body: Option<Value>) -> Response {
     let builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header(header::HOST, "localhost")
@@ -74,6 +75,7 @@ async fn builder_lists_registered_workflows_with_supported_input_contexts()
         json!({"data":{},"requestContext":{"threadId":"t1"}}),
     ] {
         let request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(Method::POST)
             .uri(WORKFLOW_BUILDER_EXECUTE)
             .header(header::HOST, "localhost")
@@ -127,6 +129,7 @@ async fn unknown_agent_is_rejected() -> Result<(), Box<dyn std::error::Error>> {
     use crate::units::observability_traces::delta_tests::{fixture, router_for};
     let fx = fixture().await?;
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri("/api/agents/no-such-agent/tools/list-available-workflows/execute")
         .header(header::HOST, "localhost")
@@ -222,6 +225,7 @@ async fn assigned_task_tool_dispatches_without_memory() {
 #[tokio::test]
 async fn remote_host_is_unauthorized() {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri(WORKFLOW_BUILDER_EXECUTE)
         .header(header::HOST, "example.invalid")

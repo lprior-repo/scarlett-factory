@@ -124,6 +124,7 @@ impl Fixture {
         origin: &str,
     ) -> TestResult<(StatusCode, Value)> {
         let request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(method)
             .uri(path)
             .header(header::HOST, host)
@@ -256,7 +257,9 @@ async fn mime_list_round_trips_and_survives_a_threshold_save() -> TestResult {
     seed_scopes(&fixture).await?;
     let patterns = json!(["image/*", "application/pdf"]);
     let listed = offline(patterns.clone(), BUILD_EFFECTIVE, 34_678);
-    fixture.write(json!({"value":patterns.clone()}), listed.clone()).await?;
+    fixture
+        .write(json!({"value":patterns.clone()}), listed.clone())
+        .await?;
     fixture.read(READ, listed).await?;
     assert_eq!(
         fixture.rows().await?,

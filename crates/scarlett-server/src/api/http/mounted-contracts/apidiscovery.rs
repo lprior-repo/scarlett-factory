@@ -20,6 +20,7 @@ async fn api_root_ignores_the_host_header_and_openapi_advertises_operations() ->
     assert!(html.contains("href=\"/swagger-ui\""), "{html}");
 
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::GET)
         .uri("/api")
         .header(header::HOST, "Alias.Example.Invalid:8080")

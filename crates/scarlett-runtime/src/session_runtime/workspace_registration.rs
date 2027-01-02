@@ -594,7 +594,7 @@ impl SessionRegistry {
         };
         let registry = self.clone();
         let session = session.clone();
-        tokio::spawn(async move {
+        crate::background::spawn(async move {
             let (result, lease, slot) = tokio::task::spawn_blocking(move || {
                 (
                     registry.publish(&session, binding, &materialized),
@@ -748,7 +748,7 @@ impl SessionRegistry {
     ) -> Result<(), PublishError> {
         if let Some(entry) = entry {
             let registry = self.clone();
-            tokio::spawn(async move { registry.drain_checkout(entry).await }).await??;
+            crate::background::spawn(async move { registry.drain_checkout(entry).await }).await??;
         }
         Ok(())
     }

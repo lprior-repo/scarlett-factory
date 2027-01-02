@@ -113,10 +113,15 @@ pub enum StartupSchemaError {
         server_version: String,
     },
     #[error(
-        "both the old and the new copy of these tables contain rows: {tables}. Back up the \
-         database, then merge each pair and empty the copy you do not need. Nothing was changed"
+        "the upgrade ledger contains retired step {step}; run the documented one-off ledger \
+         cleanup first, then restart Scarlett. Nothing was changed"
     )]
-    BothTablesPopulated { tables: String },
+    RetiredUpgrade { step: String },
+    #[error(
+        "schema public contains tables but no Scarlett upgrade ledger or recognized tables; \
+         check the database URL or migrate the database before starting. Nothing was changed"
+    )]
+    UnrecognizedSchema,
     #[error(
         "rows that belong in schema public are in schema scarlett: {tables}. An earlier server \
          wrote them there because the database role is named scarlett. Back up the database, \
@@ -179,12 +184,16 @@ async fn initialize(
         .await?;
     lock_schema_initialization(&mut transaction).await?;
     let applied = ledger::check(&mut transaction).await?;
-    let renamed = rename::run(&mut transaction).await?;
 
-    let existing: Vec<String> =
-        sqlx::query_scalar("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
-            .fetch_all(&mut *transaction)
-            .await?;
+    let existing: Vec<String> = sqlx::query_scalar(
+        "SELECT c.relname FROM pg_class c
+         WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')
+           AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                           WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid
+                             AND d.deptype = 'e')",
+    )
+    .fetch_all(&mut *transaction)
+    .await?;
     let expected: Vec<&str> = EXPECTED_TABLES
         .lines()
         .map(str::trim)
@@ -195,6 +204,12 @@ async fn initialize(
         .copied()
         .filter(|table| !existing.iter().any(|name| name == table))
         .collect();
+    if !existing.is_empty()
+        && missing.len() == expected.len()
+        && !existing.iter().any(|name| name == "scarlett_schema_upgrades")
+    {
+        return Err(StartupSchemaError::UnrecognizedSchema);
+    }
 
     let statements = sources::statements();
     if statements.len() != FRESH_SCHEMA_STATEMENT_COUNT {
@@ -366,12 +381,6 @@ async fn initialize(
     .execute(&mut *transaction)
     .await?;
     crate::units::observability_scope::migrate(&mut *transaction).await?;
-    // A table that an older server filled after the recorded upgrade also holds old values.
-    let rewritten = if renamed > 0 || !applied.iter().any(|step| step == ledger::STORED_VALUES) {
-        stored_values::run(&mut transaction).await?
-    } else {
-        0
-    };
     // Last, because the steps above may only now have created the public copy of a table.
     shadow::check(&mut transaction).await?;
     if existing.iter().any(|name| name == "scarlett_workflow_runs") {
@@ -390,12 +399,6 @@ async fn initialize(
     }
     ledger::record(&mut transaction, &applied).await?;
     transaction.commit().await?;
-    if renamed > 0 {
-        tracing::error!("moved {renamed} agent_api_* table(s) to their scarlett_* names");
-    }
-    if rewritten > 0 {
-        tracing::error!("renamed old keys and values inside {rewritten} stored row(s)");
-    }
     if unassigned_runs > 0 {
         tracing::warn!(
             unassigned_runs,
@@ -830,14 +833,10 @@ async fn apply(
 mod api_additive;
 #[path = "fresh-schema/ledger.rs"]
 mod ledger;
-#[path = "fresh-schema/rename.rs"]
-mod rename;
 #[path = "fresh-schema/shadow.rs"]
 mod shadow;
 #[path = "fresh-schema/sources.rs"]
 mod sources;
-#[path = "fresh-schema/stored_values.rs"]
-mod stored_values;
 
 use scarlett_runtime::pg::collection as pg_collection;
 use scarlett_runtime::pg::scarlett_schemas;

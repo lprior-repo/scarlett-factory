@@ -13,9 +13,8 @@ use sqlx::{PgPool, types::Json};
 
 use super::{controller_not_found, json_kind, native_json, plain_loopback_request};
 use crate::units::{
-    ProjectReads, QueryPairs, factory_js_text::js_number,
-    session_reads::guarded_session_resource_strict_for_request, hono_decode_component,
-    hono_query_pairs,
+    ProjectReads, QueryPairs, factory_js_text::js_number, hono_decode_component, hono_query_pairs,
+    session_reads::guarded_session_resource_strict_for_request,
 };
 
 const THREAD_PAGE_FLOOR: usize = 50;
@@ -361,6 +360,7 @@ mod tests {
             },
         );
         let request = axum::http::Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .uri("/api/agent-controller/code/sessions/live-draft/threads")
             .header("origin", "http://localhost")
             .header(axum::http::header::HOST, "localhost")

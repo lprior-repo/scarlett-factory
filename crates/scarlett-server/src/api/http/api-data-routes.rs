@@ -71,6 +71,10 @@ pub(super) fn router() -> Router<Original> {
             any(datasets::handle),
         )
         .route(
+            "/api/datasets/{dataset_id}/experiments/{experiment_id}/cancel",
+            any(datasets::handle),
+        )
+        .route(
             "/api/datasets/{dataset_id}/experiments/{experiment_id}/finalize",
             any(datasets::handle),
         )

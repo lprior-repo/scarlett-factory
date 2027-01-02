@@ -175,6 +175,7 @@ mod tests {
         let app = router();
         for operation in OPERATIONS {
             let request = Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .method(operation.method)
                 .uri(sample_path(operation.path))
                 .body(Body::empty())

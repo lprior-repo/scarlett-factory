@@ -26,8 +26,7 @@ const REQUEST_TOOL: &str = "Emit the fixture's unsolicited tool call.";
 const LIST_TOOL: &str = "list-available-agents";
 
 async fn fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn Error>> {
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     let router = crate::units::test_app(storage);
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
@@ -54,6 +53,7 @@ async fn send_raw(
     body: Option<Value>,
 ) -> Result<Response, Box<dyn Error>> {
     let builder = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(uri)
         .header("origin", "http://localhost")

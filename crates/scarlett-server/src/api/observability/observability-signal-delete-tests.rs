@@ -18,6 +18,7 @@ async fn mounted_delete(
     body: Value,
 ) -> TestResult<(StatusCode, Value)> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::DELETE)
         .uri(path)
         .header("origin", "http://localhost")

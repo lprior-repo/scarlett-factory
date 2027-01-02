@@ -177,6 +177,34 @@ async fn setup(db: &ReplayDb, runtime: &ScoringRuntime) -> TestResult<(Router, P
     Ok((router, pool, item))
 }
 
+#[tokio::test]
+async fn managed_workflow_scores_are_durable_and_visible_in_results() -> TestResult {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let mut gateway = Gateway::start().await?;
+    let runtime = ScoringRuntime::new(gateway.config.clone());
+    let (router, pool, item) = setup(&db, &runtime).await?;
+    ok(&router, Method::POST, "/api/datasets/ds/experiments", json!({
+        "id":"targeted","start":true,"targetType":"workflow","targetId":TARGET
+    })).await?;
+    let mut storage = crate::units::agent_controller::test_support::storage_at(&db.url());
+    storage.pool = pool.clone();
+    let (stop, shutdown) = watch::channel(false);
+    let task = tokio::spawn(crate::units::ManagedDatasetRuntime::new(storage).run(shutdown));
+    await_state(&pool, 0, "pending").await?;
+    stop.send_replace(true);
+    assert_eq!(timeout(LIMIT, task).await??, 1);
+    let worker = Worker::start(&pool, runtime);
+    let call = gateway.next().await?;
+    assert_eq!(call.request["model"], MODEL);
+    answer(call, 0.65);
+    await_state(&pool, 0, "completed").await?;
+    worker.stop().await?;
+    let listed = ok(&router, Method::GET, "/api/datasets/ds/experiments/targeted/results", json!({})).await?;
+    assert_eq!(listed["results"][0]["itemId"], item);
+    expect_score(&listed["results"][0], 0.65);
+    Ok(())
+}
+
 fn post_item(router: &Router, item: &str, attempt: i32) -> JoinHandle<(StatusCode, Value)> {
     post_at(router, item_run(item), attempt)
 }

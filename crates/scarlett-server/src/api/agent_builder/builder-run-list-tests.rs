@@ -66,6 +66,7 @@ async fn status_as(
     project: Option<&str>,
 ) -> TestResult<StatusCode> {
     let mut builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header("host", "localhost")
@@ -483,6 +484,7 @@ async fn runs_list_composes_filters_and_compares_untruncated_dates() -> TestResu
         "{TEMPLATE_PATH}?summary=true&status=running&resourceId=selected&fromDate=Nov%2014%202023%20GMT"
     );
     let mut request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::GET)
         .uri(&filtered)
         .header("host", "localhost")

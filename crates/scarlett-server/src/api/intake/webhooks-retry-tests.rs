@@ -95,8 +95,7 @@ async fn local_requester() -> TestResult<LocalRequester> {
 async fn mounted() -> TestResult<Mounted> {
     let requester = local_requester().await?;
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let mut storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let mut storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     storage.integrations = INTEGRATIONS;
     storage.native_features = true;
     storage.gitlab_webhook_secret = WEBHOOK_SECRET.to_owned();
@@ -226,6 +225,7 @@ async fn request(
     headers: &[(&str, &str)],
 ) -> TestResult<axum::response::Response> {
     let mut builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header("origin", "http://localhost")

@@ -186,8 +186,7 @@ async fn scorer_registry_isolates_stored_definitions_and_workflow_ids_by_project
 }
 
 async fn fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn Error>> {
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     let router = crate::units::test_app(storage);
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
@@ -250,6 +249,7 @@ async fn send_inner(
     project_id: Option<&str>,
 ) -> Result<(StatusCode, Value), Box<dyn Error>> {
     let builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(uri)
         .header("origin", "http://localhost")
@@ -275,6 +275,7 @@ async fn send_raw(
     raw_body: &str,
 ) -> Result<(StatusCode, Value), Box<dyn Error>> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(uri)
         .header("origin", "http://localhost")
@@ -692,8 +693,7 @@ async fn foreign_and_older_rows_are_invisible_and_collisions_do_not_mutate()
 async fn compare_preserves_pairwise_scorer_sets_and_excludes_foreign_scores()
 -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     seed_projects(&pool).await?;
     sqlx::query(r#"CREATE TABLE scarlett_scorers (id TEXT PRIMARY KEY,"runId" TEXT,"userId" TEXT,"organizationId" TEXT,"projectId" TEXT,"scorerId" TEXT,"entityId" TEXT,entity JSONB,score DOUBLE PRECISION,"createdAt" TIMESTAMP)"#).execute(&pool).await?;
@@ -884,8 +884,7 @@ async fn invalid_requests_return_400() -> Result<(), Box<dyn Error>> {
 #[tokio::test]
 async fn missing_scorers_table_is_isomorphic_500() -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     seed_projects(&storage.pool).await?;
     let router = crate::units::test_app(storage);
     let (status, body) = send(&router, Method::GET, "/api/scores/run/run-1", None).await?;

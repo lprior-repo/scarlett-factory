@@ -23,6 +23,7 @@ async fn status(
     suffix: &str,
 ) -> Result<StatusCode, Box<dyn Error>> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(format!("/web/factory/projects/{PROJECT}/attention{suffix}"))
         .header("origin", "http://localhost")
@@ -37,6 +38,7 @@ async fn send(
     suffix: &str,
 ) -> Result<(StatusCode, Value), Box<dyn Error>> {
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(format!("/web/factory/projects/{PROJECT}/attention{suffix}"))
         .header("origin", "http://localhost")

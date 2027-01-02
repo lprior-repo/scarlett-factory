@@ -193,7 +193,7 @@ pub(super) async fn handle(
     let live_runs = std::sync::Arc::clone(live_runs);
     let session_id = session_id.into_owned();
     let thread_id = thread_id.into_owned();
-    let committed = tokio::spawn(async move {
+    let committed = scarlett_runtime::background::spawn(async move {
         let (_transition, _deletion) = (_transition, deletion);
         tx.commit().await?;
         #[cfg(test)]

@@ -116,16 +116,13 @@ async fn title_provider(output: &str) -> TestResult<TitleProvider> {
 }
 
 async fn seed_title_model(fx: &Fixture, default_model: Option<&str>) -> TestResult {
-    sqlx::query(
-        "UPDATE projects SET model_scope='factory', default_model_id=$2 WHERE id=$1::uuid",
-    )
-    .bind(PROJECT)
-    .bind(default_model)
-    .execute(&fx.pool)
-    .await?;
+    sqlx::query("UPDATE projects SET model_scope='factory', default_model_id=$2 WHERE id=$1::uuid")
+        .bind(PROJECT)
+        .bind(default_model)
+        .execute(&fx.pool)
+        .await?;
     if default_model.is_some() {
-        let storage =
-            crate::units::agent_controller::test_support::storage_at(&fx.url);
+        let storage = crate::units::agent_controller::test_support::storage_at(&fx.url);
         let encrypted = storage
             .sandbox_env_key
             .encrypt(&json!({"type":"api_key","key":TITLE_KEY}))?;
@@ -138,8 +135,7 @@ async fn seed_title_model(fx: &Fixture, default_model: Option<&str>) -> TestResu
 }
 
 async fn title_router(fx: &Fixture) -> TestResult<Router> {
-    let mut storage =
-        crate::units::agent_controller::test_support::storage_at(&fx.url);
+    let mut storage = crate::units::agent_controller::test_support::storage_at(&fx.url);
     storage.pool = fx.pool.clone();
     storage.integrations = INTEGRATIONS;
     storage.native_features = true;
@@ -251,6 +247,7 @@ async fn mounted_session_title_post_generates_persists_and_rejects_unsafe_bounda
         .clone()
         .oneshot(
             Request::builder()
+                .extension(crate::connection_metadata::loopback())
                 .method(Method::POST)
                 .uri(format!("/web/user-sessions/{SESSION_GENERATE}/title"))
                 .header(header::HOST, "localhost")

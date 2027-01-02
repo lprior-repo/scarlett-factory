@@ -745,6 +745,22 @@ fn expand_label(snapshot: &Controller, page: &KnowledgePage) -> String {
     }
 }
 
+impl Dispatch {
+    fn load_more_graph(&mut self) {
+        let work = {
+            let state = self.state.peek();
+            if state.graph.loading {
+                return;
+            }
+            state.selected_instance().zip(state.graph.data.as_ref().and_then(|graph| graph.next_cursor.as_ref()))
+                .map(|(key, cursor)| Work::Graph { key: key.to_owned(), cursor: Some(cursor.clone()) })
+        };
+        if let Some(work) = work {
+            self.send(work);
+        }
+    }
+}
+
 fn graph_pane(snapshot: &Controller, dispatch: Dispatch) -> Element {
     let graph = snapshot.graph.data.as_ref().cloned().unwrap_or_default();
     let selected = snapshot.url.page.clone();
@@ -757,6 +773,16 @@ fn graph_pane(snapshot: &Controller, dispatch: Dispatch) -> Element {
     rsx! {
         div { role: "tabpanel", aria_label: "Graph",
             div { role: "group", aria_label: "Graph options",
+                if graph.next_cursor.is_some() {
+                    button {
+                        disabled: snapshot.graph.loading,
+                        onclick: {
+                            let mut dispatch = dispatch.clone();
+                            move |_| dispatch.load_more_graph()
+                        },
+                        "Load more"
+                    }
+                }
                 button {
                     aria_label: "Back",
                     disabled: snapshot.focus_history.is_empty(),

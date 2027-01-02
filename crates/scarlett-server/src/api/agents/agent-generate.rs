@@ -286,6 +286,7 @@ pub(super) async fn dispatch(
     let action = match &resume {
         Some(state) if state.stream => "stream",
         Some(_) => "generate",
+        None if action == "stream-legacy" => "stream",
         None => action,
     };
     if !matches!(
@@ -403,6 +404,7 @@ pub(super) async fn dispatch(
         );
     }
     let until_idle = path.ends_with("/stream-until-idle")
+        || path.ends_with("/resume-stream-until-idle")
         || (path.ends_with("/stream") && input.get("untilIdle").is_some_and(|v| v != false));
     let (input, pending) = match queue::decode(&storage, &scope, agent_id, action, input, &headers)
     {
@@ -519,7 +521,7 @@ pub(super) async fn dispatch(
         funding_scope: parts.extensions.get().cloned(),
     };
     if until_idle {
-        return idle::handle(job).await;
+        return idle::handle(job, reservation).await;
     }
     match (recovery, pending) {
         (Some(recovery), _) => queue::recover(job, recovery).await,

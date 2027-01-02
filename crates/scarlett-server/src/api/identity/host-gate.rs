@@ -274,6 +274,7 @@ mod install_policy_tests {
             "/install/server",
             "/install/github/done",
             "/install/finishing",
+            "/dioxus/install",
         ] {
             assert!(is_install_page(path), "{path}");
         }
@@ -283,7 +284,8 @@ mod install_policy_tests {
             "/install/llm/test",
             "/install/server/extra",
             "/install%2Fserver",
-            "/dioxus/install",
+            "/dioxus/install/session",
+            "/dioxusx/install",
         ] {
             assert!(!is_install_page(path), "{path}");
         }

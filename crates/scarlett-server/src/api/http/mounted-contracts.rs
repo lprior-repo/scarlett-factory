@@ -147,12 +147,10 @@ async fn scope_memory_fixture_rows(
 async fn memory_router(fx: &Fixture) -> TestResult<Router> {
     Ok(router_for(fx)
         .await?
-        .layer(axum::Extension(
-            super::memory::scope_testing::principal(
-                MEMORY_TEST_ORG,
-                MEMORY_TEST_PROJECT,
-            ),
-        ))
+        .layer(axum::Extension(super::memory::scope_testing::principal(
+            MEMORY_TEST_ORG,
+            MEMORY_TEST_PROJECT,
+        )))
         .layer(axum::middleware::from_fn_with_state(
             fx.pool.clone(),
             scope_memory_fixture_rows,
@@ -161,19 +159,15 @@ async fn memory_router(fx: &Fixture) -> TestResult<Router> {
 
 async fn stored_router(fx: &Fixture) -> TestResult<Router> {
     Ok(
-        crate::units::stored_resources::test_support::mount(
-            &fx.pool,
-            router_for(fx).await?,
-        )
-        .await?,
+        crate::units::stored_resources::test_support::mount(&fx.pool, router_for(fx).await?)
+            .await?,
     )
 }
 
 const V1_PROJECT: &str = "00000000-0000-4000-8000-000000000001";
 
 fn catalog_router(fx: &Fixture) -> Router {
-    let mut storage =
-        crate::units::agent_controller::test_support::storage_at(&fx.url);
+    let mut storage = crate::units::agent_controller::test_support::storage_at(&fx.url);
     storage.native_features = true;
     storage.catalog_state = crate::catalog_environment::CatalogState::Uncredentialed;
     storage.pool = fx.pool.clone();
@@ -186,8 +180,7 @@ fn catalog_router(fx: &Fixture) -> Router {
 }
 
 fn integration_router(fx: &Fixture, integrations: &'static [&'static str]) -> Router {
-    let mut storage =
-        crate::units::agent_controller::test_support::storage_at(&fx.url);
+    let mut storage = crate::units::agent_controller::test_support::storage_at(&fx.url);
     storage.pool = fx.pool.clone();
     storage.integrations = integrations;
     storage.native_features = true;
@@ -224,6 +217,7 @@ async fn raw_project(
         "localhost"
     };
     let mut builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
         .header(header::HOST, host)
@@ -340,10 +334,10 @@ mod mcpevents;
 mod mcptasks;
 #[path = "mounted-contracts/mcptools.rs"]
 mod mcptools;
-#[path = "mounted-contracts/memoryclone.rs"]
-mod memoryclone;
 #[path = "mounted-contracts/memory_contract.rs"]
 mod memory_contract;
+#[path = "mounted-contracts/memoryclone.rs"]
+mod memoryclone;
 #[path = "mounted-contracts/memorymessages.rs"]
 mod memorymessages;
 #[path = "mounted-contracts/memoryobservation.rs"]
@@ -417,12 +411,12 @@ mod builderdiscover;
 mod controllerrun;
 #[path = "mounted-contracts/controllerstate.rs"]
 mod controllerstate;
+#[path = "mounted-contracts/costreads.rs"]
+mod costreads;
 #[path = "mounted-contracts/datasetgenerate.rs"]
 mod datasetgenerate;
 #[path = "mounted-contracts/datasetlife.rs"]
 mod datasetlife;
-#[path = "mounted-contracts/costreads.rs"]
-mod costreads;
 #[path = "mounted-contracts/decisionactions.rs"]
 mod decisionactions;
 #[path = "mounted-contracts/environmentbuild.rs"]
@@ -508,9 +502,9 @@ mod workspacefiles;
 #[path = "mounted-contracts/retired.rs"]
 mod retired;
 
-#[path = "mounted-contracts/run_apimodels.rs"]
-mod run_apimodels;
-#[path = "mounted-contracts/fb07.rs"]
-mod run_artifacts;
 #[path = "mounted-contracts/httpsecurity.rs"]
 mod httpsecurity;
+#[path = "mounted-contracts/run_apimodels.rs"]
+mod run_apimodels;
+#[path = "mounted-contracts/run_artifacts.rs"]
+mod run_artifacts;

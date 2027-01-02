@@ -406,7 +406,7 @@ pub(super) async fn observe_v2_run(
     observe(run, offset, false, headers).await
 }
 
-async fn observe(
+pub(super) async fn observe(
     run: MountedRun<'_>,
     offset: usize,
     older_data: bool,

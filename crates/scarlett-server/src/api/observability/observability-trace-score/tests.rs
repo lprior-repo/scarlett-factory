@@ -17,9 +17,9 @@ use tokio::{
 use tower::ServiceExt as _;
 
 use crate::units::{
-    stored_judge_runtime::StoredJudgeConfig,
     observability_store::LocalObservabilityForTest,
     observability_traces::delta_tests::{fixture, router_for},
+    stored_judge_runtime::StoredJudgeConfig,
 };
 
 const TRACE: &str = "trace-score-mounted";
@@ -194,6 +194,7 @@ async fn post_with_project(
     project_id: Option<&str>,
 ) -> TestResult<(StatusCode, Value)> {
     let mut builder = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri("/api/observability/traces/score")
         .header("origin", "http://localhost")
@@ -408,7 +409,9 @@ async fn mounted_trace_scoring_isolates_shared_trace_by_project() -> TestResult 
     let (status, body) = post(&router, request(SCORER)).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     let call = gateway.next().await?;
-    let prompt = call.body["messages"][1]["content"].as_str().unwrap_or_default();
+    let prompt = call.body["messages"][1]["content"]
+        .as_str()
+        .unwrap_or_default();
     assert!(prompt.contains("The answer cites the supplied evidence."));
     assert!(!prompt.contains("The other project output must remain unchanged."));
     answer(call);
@@ -434,12 +437,11 @@ async fn mounted_trace_scoring_isolates_shared_trace_by_project() -> TestResult 
     assert_eq!(persisted, (0.75, PROJECT.to_owned()));
     assert!(gateway.calls.try_recv().is_err());
 
-    let score_count: i64 = sqlx::query_scalar(
-        r#"SELECT COUNT(*) FROM public.scarlett_scorers WHERE "traceId"=$1"#,
-    )
-    .bind(TRACE)
-    .fetch_one(&fixture.pool)
-    .await?;
+    let score_count: i64 =
+        sqlx::query_scalar(r#"SELECT COUNT(*) FROM public.scarlett_scorers WHERE "traceId"=$1"#)
+            .bind(TRACE)
+            .fetch_one(&fixture.pool)
+            .await?;
     assert_eq!(score_count, 1);
     let other_score_count: i64 = sqlx::query_scalar(
         r#"SELECT COUNT(*) FROM public.scarlett_scorers
@@ -522,7 +524,13 @@ async fn trace_score_recovery_fails_only_expired_leases_without_rerunning() -> T
     assert!(!jobs::mark_running(&fixture.pool, "live-job", "other-server").await?);
     assert!(jobs::mark_running(&fixture.pool, "live-job", "crashed-server").await?);
     assert!(!jobs::mark_running(&fixture.pool, "live-job", "crashed-server").await?);
-    jobs::record_failed(&fixture.pool, "live-job", "crashed-server", "Trace lookup failed").await?;
+    jobs::record_failed(
+        &fixture.pool,
+        "live-job",
+        "crashed-server",
+        "Trace lookup failed",
+    )
+    .await?;
     let failed: (String, Option<String>) = sqlx::query_as(
         "SELECT status, failure FROM public.scarlett_trace_score_jobs WHERE id = 'live-job'",
     )

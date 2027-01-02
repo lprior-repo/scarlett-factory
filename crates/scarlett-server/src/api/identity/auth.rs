@@ -522,38 +522,12 @@ pub(super) async fn unconfigured_auth(request: Request) -> Response {
                 request.headers(),
             );
         }
-        (Method::GET, "/api/auth/sso/callback") => return callback(request),
-        (Method::GET, "/api/auth/sso/login") => {
-            let query = QueryParams::parse(request.uri().query());
-            if let Err(issue) = query.string("redirect_uri") {
-                return invalid_query(&[issue], request.headers());
-            }
-            return native_json(
-                StatusCode::NOT_FOUND,
-                json!({"error": "SSO not configured"}),
-                request.headers(),
-            );
-        }
-        (Method::POST, "/api/auth/logout") => {
-            return native_json(
-                StatusCode::NOT_FOUND,
-                json!({"error": "Logout not configured"}),
-                request.headers(),
-            );
-        }
-        (Method::POST, "/api/auth/refresh") => {
-            return native_json(
-                StatusCode::NOT_FOUND,
-                json!({"error": "Session refresh not configured"}),
-                request.headers(),
-            );
-        }
+        (Method::GET, "/api/auth/sso/callback") => return callback(request).await,
+        (Method::GET, "/api/auth/sso/login") => return sso_login(request).await,
+        (Method::POST, "/api/auth/logout") => return session_logout(request).await,
+        (Method::POST, "/api/auth/refresh") => return session_refresh(request).await,
         (Method::GET, _) if role_permissions_path(&path) => {
-            return native_json(
-                StatusCode::FORBIDDEN,
-                json!({"error": "Admin access required"}),
-                request.headers(),
-            );
+            return role_permissions(request).await;
         }
         (Method::POST, "/api/auth/credentials/sign-in") => false,
         (Method::POST, "/api/auth/credentials/sign-up") => true,

@@ -62,13 +62,11 @@ fn controller(
     let mut dispatch = units::DispatchRuntime::new(storage.pool.clone(), shutdown);
     let registry = Arc::clone(&dispatch.registry);
     let live = Arc::clone(&dispatch.live_runs);
-    dispatch.turns = Arc::new(
-        units::agent_controller::TurnRuntime::for_test_provider(
-            storage.pool.clone(),
-            Arc::clone(&live),
-            provider,
-        ),
-    );
+    dispatch.turns = Arc::new(units::agent_controller::TurnRuntime::for_test_provider(
+        storage.pool.clone(),
+        Arc::clone(&live),
+        provider,
+    ));
     let router = units::router(
         storage,
         Arc::default(),
@@ -636,6 +634,7 @@ async fn disconnected_delete_finalizes_the_committed_thread() -> TestResult {
     let (release, gate) = oneshot::channel();
     *registry.delete_commit_gate.lock().await = Some((committed, gate));
     let request = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::DELETE)
         .uri(format!("{path}/threads/{session}"))
         .header("origin", "http://localhost")

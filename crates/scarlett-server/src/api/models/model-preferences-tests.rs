@@ -15,8 +15,7 @@ fn missing_table_classification_is_limited_to_postgres_undefined_table() {
 async fn startup_migration_creates_preference_storage()
 -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool;
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     sqlx::query("DROP TABLE IF EXISTS user_default_models")
@@ -40,8 +39,7 @@ async fn startup_migration_creates_preference_storage()
 async fn startup_migration_upgrades_preferences_without_losing_existing_data()
 -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool;
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     sqlx::query("DROP TABLE IF EXISTS user_default_models")
@@ -83,8 +81,7 @@ async fn startup_migration_upgrades_preferences_without_losing_existing_data()
 async fn cold_preference_reads_stay_offline_and_requests_do_not_run_ddl()
 -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     sqlx::query("DROP TABLE IF EXISTS user_default_models")
@@ -93,6 +90,7 @@ async fn cold_preference_reads_stay_offline_and_requests_do_not_run_ddl()
     let router = crate::units::test_app(storage);
 
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::GET)
         .uri("/web/config/default-model")
         .header("origin", "http://localhost")
@@ -105,7 +103,7 @@ async fn cold_preference_reads_stay_offline_and_requests_do_not_run_ddl()
     assert_eq!(body["modelId"], Value::Null);
     assert_eq!(body["modelPacks"], json!([]));
 
-    let request = Request::builder()
+    let request = Request::builder().extension(crate::connection_metadata::loopback())
         .method(Method::PUT)
         .uri("/web/config/model-packs")
         .header("origin", "http://localhost")
@@ -133,8 +131,7 @@ async fn rejected_cold_preference_writes_do_not_create_storage()
 -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let url = db.url();
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&url);
+    let storage = crate::units::agent_controller::test_support::storage_at(&url);
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     sqlx::query("DROP TABLE IF EXISTS user_default_models")
@@ -154,6 +151,7 @@ async fn rejected_cold_preference_writes_do_not_create_storage()
         ),
     ] {
         let request = Request::builder()
+            .extension(crate::connection_metadata::loopback())
             .method(Method::PUT)
             .uri(path)
             .header("origin", "http://localhost")
@@ -180,8 +178,7 @@ async fn cold_personal_model_reader_returns_empty_defaults_without_creating_stor
 -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let url = db.url();
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&url);
+    let storage = crate::units::agent_controller::test_support::storage_at(&url);
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     sqlx::query("DROP TABLE IF EXISTS user_default_models")
@@ -210,8 +207,7 @@ async fn cold_default_model_read_returns_empty_defaults_without_creating_table()
 -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let url = db.url();
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&url);
+    let storage = crate::units::agent_controller::test_support::storage_at(&url);
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     sqlx::query("DROP TABLE IF EXISTS user_default_models")
@@ -220,6 +216,7 @@ async fn cold_default_model_read_returns_empty_defaults_without_creating_table()
     let router = crate::units::test_app(storage);
 
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::GET)
         .uri("/web/config/default-model")
         .header("origin", "http://localhost")
@@ -253,6 +250,7 @@ async fn cold_default_model_read_returns_empty_defaults_without_creating_table()
         .execute(&pool)
         .await?;
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::PUT)
         .uri("/web/config/default-model")
         .header("origin", "http://localhost")
@@ -275,6 +273,7 @@ async fn cold_default_model_read_returns_empty_defaults_without_creating_table()
     );
 
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::GET)
         .uri("/web/config/default-model")
         .header("origin", "http://localhost")
@@ -287,7 +286,7 @@ async fn cold_default_model_read_returns_empty_defaults_without_creating_table()
     assert_eq!(readback["modelId"], "fixture-provider/model");
     assert_eq!(readback["thinkingLevel"], "medium");
 
-    let request = Request::builder()
+    let request = Request::builder().extension(crate::connection_metadata::loopback())
         .method(Method::PUT)
         .uri("/web/config/model-packs")
         .header("origin", "http://localhost")
@@ -304,6 +303,7 @@ async fn cold_default_model_read_returns_empty_defaults_without_creating_table()
     assert_eq!(written["defaultModelPackId"], "cold-pack");
 
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::GET)
         .uri("/web/config/default-model")
         .header("origin", "http://localhost")
@@ -320,6 +320,7 @@ async fn cold_default_model_read_returns_empty_defaults_without_creating_table()
     );
 
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::PUT)
         .uri("/web/config/model-packs")
         .header("origin", "http://localhost")
@@ -335,6 +336,7 @@ async fn cold_default_model_read_returns_empty_defaults_without_creating_table()
     assert_eq!(cleared["defaultModelPackId"], Value::Null);
 
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::GET)
         .uri("/web/config/default-model")
         .header("origin", "http://localhost")
@@ -354,8 +356,7 @@ async fn cold_default_model_read_returns_empty_defaults_without_creating_table()
 async fn choosing_a_default_model_keeps_saved_packs_that_have_no_default_id()
 -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     crate::units::model_preferences::ensure_schema(&pool).await?;
@@ -368,6 +369,7 @@ async fn choosing_a_default_model_keeps_saved_packs_that_have_no_default_id()
     .await?;
 
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::PUT)
         .uri("/web/config/default-model")
         .header("origin", "http://localhost")
@@ -392,8 +394,7 @@ async fn choosing_a_default_model_keeps_saved_packs_that_have_no_default_id()
 async fn choosing_a_default_model_saves_that_model_when_the_default_pack_is_not_first()
 -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage =
-        crate::units::agent_controller::test_support::storage_at(&db.url());
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     crate::units::model_preferences::ensure_schema(&pool).await?;
@@ -409,6 +410,7 @@ async fn choosing_a_default_model_saves_that_model_when_the_default_pack_is_not_
     .await?;
 
     let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
         .method(Method::PUT)
         .uri("/web/config/default-model")
         .header("origin", "http://localhost")

@@ -2185,7 +2185,7 @@ impl TurnRuntime {
                 None,
             )
             .await?;
-        tokio::spawn(log_turn(task, wait.session_id, wait.run_id));
+        scarlett_runtime::background::spawn(log_turn(task, wait.session_id, wait.run_id));
         Ok(())
     }
 
@@ -3721,7 +3721,7 @@ pub(in crate::units) async fn dispatch_run_api_turn(
     let (outcome, outcome_receiver) = tokio::sync::oneshot::channel();
     let log_session = session_id.to_owned();
     let log_run = run_id.to_owned();
-    tokio::spawn(async move {
+    scarlett_runtime::background::spawn(async move {
         let disposition = task.await;
         let result = match &disposition {
             TurnDisposition::Complete => RunApiTurnOutcome::Succeeded,
@@ -3915,7 +3915,7 @@ pub(super) async fn submit_signal(
             let (committed, result) = tokio::sync::oneshot::channel();
             let live_runs = Arc::clone(&runtime.live_runs);
             let session_id = session_id.to_owned();
-            tokio::spawn(async move {
+            scarlett_runtime::background::spawn(async move {
                 match initial.commit().await {
                     Ok(()) => {
                         let _ = committed.send(Ok(()));
@@ -3967,7 +3967,7 @@ fn turn_response(
 ) -> Response {
     match task {
         Ok(task) => {
-            tokio::spawn(log_turn(task, session_id, run_id));
+            scarlett_runtime::background::spawn(log_turn(task, session_id, run_id));
             native_json(StatusCode::OK, json!({"ok": true}), headers)
         }
         Err(error) => turn_error(error, &session_id, &run_id, headers),
