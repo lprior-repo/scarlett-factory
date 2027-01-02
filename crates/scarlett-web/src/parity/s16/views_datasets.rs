@@ -632,6 +632,21 @@ fn api_transport_encode(value: &str) -> String {
     super::api_transport::encode(value)
 }
 
+fn version_options(versions: &[DatasetVersion], selected: Option<i64>) -> Vec<i64> {
+    let mut numbers = versions
+        .iter()
+        .map(|version| version.version)
+        .collect::<Vec<_>>();
+    if let Some(selected) = selected {
+        if !numbers.contains(&selected) {
+            numbers.push(selected);
+        }
+    }
+    numbers.sort_unstable_by(|left, right| right.cmp(left));
+    numbers.dedup();
+    numbers
+}
+
 #[component]
 fn ExperimentSummary(
     project_id: String,
@@ -684,7 +699,8 @@ pub fn dataset_detail(ctx: ScreenContext) -> Element {
             async move {
                 let dataset = api::get_dataset(&project_id, &id).await?;
                 let items = api::all_items(&project_id, &id, version).await?;
-                Ok::<_, LoadError>((dataset, items))
+                let versions = api::all_dataset_versions(&project_id, &id).await.unwrap_or_default();
+                Ok::<_, LoadError>((dataset, items, versions))
             }
         }
     });
@@ -705,7 +721,7 @@ pub fn dataset_detail(ctx: ScreenContext) -> Element {
     rsx! {
         main { class: "parity-page", "data-testid": "dataset-detail-page",
             match &detail_snapshot {
-                Some(Ok((dataset, items))) => rsx! {
+                Some(Ok((dataset, items, versions))) => rsx! {
                     header { class: "parity-page-header",
                         h1 { "{dataset.name}" }
                         Link { to: href(&ctx, "/experiments"), "Experiments" }
@@ -727,8 +743,13 @@ pub fn dataset_detail(ctx: ScreenContext) -> Element {
                             navigator.push(with_query(&detail_path, &ctx, &[("version", Some(&value))]));
                         } },
                             option { value: "", selected: version.is_none(), "Latest" }
-                            if let Some(selected_version) = version {
-                                option { value: "{selected_version}", selected: true, "v{selected_version}" }
+                            for number in version_options(versions, version) {
+                                option {
+                                    key: "{number}",
+                                    value: "{number}",
+                                    selected: version == Some(number),
+                                    "v{number}"
+                                }
                             }
                         }
                         if let Some(selected) = version.filter(|selected| *selected < dataset.version) {
@@ -798,6 +819,17 @@ pub use versions::{dataset_versions, item_versions};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_options_list_every_version_and_keep_an_unlisted_selection() {
+        let versions = vec![
+            DatasetVersion { version: 1, ..DatasetVersion::default() },
+            DatasetVersion { version: 3, ..DatasetVersion::default() },
+            DatasetVersion { version: 3, ..DatasetVersion::default() },
+        ];
+        assert_eq!(version_options(&versions, Some(2)), vec![3, 2, 1]);
+        assert_eq!(version_options(&versions, None), vec![3, 1]);
+    }
 
     #[test]
     fn csv_mapping_is_per_column_and_supports_multiple_inputs() {
