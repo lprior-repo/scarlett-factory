@@ -110,7 +110,7 @@ async fn checkpoint(
     super::check_engine_pin(&mut tx, run, Some(digest)).await?;
     let starting = terminal_seq.is_none();
     let existing = mode == StartMode::Existing;
-    match run_admission(&mut *tx, run.workflow_id, run.run_id, true).await? {
+    match run_admission(&mut *tx, run.workflow_id, run.run_id, run.project_id, true).await? {
         None if (mode == StartMode::Recover) || existing || !starting => return Ok(false),
         Some((_, false)) => return Err(StartError::ForeignRun),
         Some((status, true))
@@ -375,13 +375,11 @@ pub(in crate::units) fn run_new<'a>(
     Box::pin(async move {
         let workflow = lookup(services.storage, workflow_id, services.headers).await?;
         let run_id = uuid::Uuid::new_v4().to_string();
-        let project_id = super::super::project_scope::resolve(
-            &services.storage.pool,
-            services.headers,
-        )
-        .await?
-        .project_id
-        .to_string();
+        let project_id =
+            super::super::project_scope::resolve(&services.storage.pool, services.headers)
+                .await?
+                .project_id
+                .to_string();
         let run = MountedRun {
             pool: &services.storage.pool,
             workflow_id,

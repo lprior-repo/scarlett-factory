@@ -24,14 +24,13 @@ pub(in super::super::super) async fn resolve(
         return Err(project_required(headers));
     };
     let project_id = Uuid::parse_str(value).map_err(|_| project_not_found(headers))?;
-    let org_id = sqlx::query_scalar::<_, String>(
-        "SELECT org_id FROM factory_projects WHERE id = $1",
-    )
-    .bind(project_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|_| project_lookup_failed(headers))?
-    .ok_or_else(|| project_not_found(headers))?;
+    let org_id =
+        sqlx::query_scalar::<_, String>("SELECT org_id FROM factory_projects WHERE id = $1")
+            .bind(project_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|_| project_lookup_failed(headers))?
+            .ok_or_else(|| project_not_found(headers))?;
     Ok(ResolvedProject { org_id, project_id })
 }
 

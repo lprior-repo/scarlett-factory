@@ -1,18 +1,18 @@
 use std::{error::Error, num::NonZeroU32};
 
 use axum::{
-    body::{to_bytes, Body},
-    http::{Request, StatusCode},
     Router,
+    body::{Body, to_bytes},
+    http::{Request, StatusCode},
 };
 use replay_db_rs::{ReplayDb, ToolPaths};
 use scarlett_runtime::pg::{
     workflow_history_import::{
-        import_workflow_history_v1_page, WorkflowHistoryImportError, WorkflowHistoryImportPage,
+        WorkflowHistoryImportError, WorkflowHistoryImportPage, import_workflow_history_v1_page,
     },
-    workflow_run_checkpoints::{write_workflow_run_checkpoint, WorkflowRunCheckpointRequest},
+    workflow_run_checkpoints::{WorkflowRunCheckpointRequest, write_workflow_run_checkpoint},
 };
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 

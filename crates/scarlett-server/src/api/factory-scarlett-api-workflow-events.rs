@@ -146,7 +146,7 @@ async fn process(
     if final_stream_status(&status) {
         return Ok(());
     }
-    let mut snapshot = checked_detail(&mut tx, run.workflow_id, run.run_id)
+    let mut snapshot = checked_detail(&mut tx, run.workflow_id, run.run_id, run.project_id)
         .await?
         .snapshot;
     let now = Utc::now();

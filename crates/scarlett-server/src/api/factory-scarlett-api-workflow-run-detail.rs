@@ -5,7 +5,7 @@ use axum::{
     response::Response,
 };
 use scarlett_runtime::js_date::{instant_from_local_wall_time, to_iso_string};
-use scarlett_runtime::pg::    workflow_snapshot_compat::{
+use scarlett_runtime::pg::workflow_snapshot_compat::{
     WorkflowRunDetailError, WorkflowRunDetailRow, WorkflowRunDetailTime,
     read_v2_workflow_run_detail_project,
     read_v2_workflow_run_detail_with_header_owner_and_resource,

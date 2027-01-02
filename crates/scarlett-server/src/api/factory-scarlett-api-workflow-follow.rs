@@ -119,9 +119,7 @@ async fn read(
         None => Read::End,
         Some(revision) if previous == Some(&revision) => Read::Unchanged,
         Some(revision) if previous.is_some_and(|p| p.run_token != revision.run_token) => Read::End,
-        Some(revision) => {
-            read_snapshot(&mut tx, workflow_id, run_id, project_id, revision).await?
-        }
+        Some(revision) => read_snapshot(&mut tx, workflow_id, run_id, project_id, revision).await?,
     };
     tx.commit().await?;
     Ok(outcome)
@@ -135,7 +133,8 @@ async fn read_snapshot(
     revision: Revision,
 ) -> Result<Read, FollowError> {
     let Some(detail) =
-        read_v2_workflow_run_detail_project_in_tx(tx, workflow_id, run_id, project_id, None).await?
+        read_v2_workflow_run_detail_project_in_tx(tx, workflow_id, run_id, project_id, None)
+            .await?
     else {
         return Ok(Read::End);
     };
@@ -926,8 +925,7 @@ mod tests {
             checkpoint(&mut tx, run_id, "running", Some("running")).await?;
             tx.commit().await?;
             let mut body = if run_id == "deadline" {
-                let Read::Changed(initial) =
-                    read(&pool, WORKFLOW, run_id, PROJECT, None).await?
+                let Read::Changed(initial) = read(&pool, WORKFLOW, run_id, PROJECT, None).await?
                 else {
                     return Err("missing initial snapshot".into());
                 };

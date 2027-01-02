@@ -245,10 +245,14 @@ pub(super) async fn resource_for_run(
     let Some(stored) = stored else {
         return Ok(None);
     };
-    if requested_resource_id.is_some_and(|requested| stored.as_deref() != Some(requested)) {
+    if stored
+        .as_deref()
+        .zip(requested_resource_id)
+        .is_some_and(|(stored, requested)| stored != requested)
+    {
         return Err(error(
             StatusCode::FORBIDDEN,
-            "Resource ID does not match the workflow run",
+            "Access denied: workflow run belongs to a different resource",
             headers,
         ));
     }
@@ -281,7 +285,7 @@ async fn cancel_workflow_run(
         ),
         Ok(CancelV2WorkflowRunOutcome::Preserved) => native_json(
             StatusCode::OK,
-            json!({"message":"Workflow run was already terminal; status preserved"}),
+            json!({"message":"Workflow run cancelled"}),
             headers,
         ),
         Ok(_) => error(StatusCode::NOT_FOUND, "Workflow run not found", headers),
@@ -379,7 +383,7 @@ async fn bulk_restart_sweep(
     project_id: &str,
 ) -> Result<(), String> {
     if is_processor_workflow(workflow_id) {
-        return execution::bulk_restart_sweep(&storage.pool, workflow_id, workflow)
+        return execution::bulk_restart_sweep(&storage.pool, workflow_id, workflow, project_id)
             .await
             .map_err(|cause| cause.to_string());
     }
@@ -1073,7 +1077,9 @@ pub(super) async fn handle(
                 .await
                 {
                     Ok(Some(scope)) => scope,
-                    Ok(None) => return error(StatusCode::NOT_FOUND, "Workflow run not found", headers),
+                    Ok(None) => {
+                        return error(StatusCode::NOT_FOUND, "Workflow run not found", headers);
+                    }
                     Err(response) => return response,
                 };
                 return match delete_v2_workflow_run(
@@ -1129,7 +1135,9 @@ pub(super) async fn handle(
                 .await
                 {
                     Ok(Some(scope)) => scope,
-                    Ok(None) => return error(StatusCode::NOT_FOUND, "Workflow run not found", headers),
+                    Ok(None) => {
+                        return error(StatusCode::NOT_FOUND, "Workflow run not found", headers);
+                    }
                     Err(response) => return response,
                 };
                 return cancel_workflow_run(

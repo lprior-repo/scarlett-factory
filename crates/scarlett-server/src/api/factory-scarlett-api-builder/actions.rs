@@ -112,7 +112,12 @@ enum Operation {
     Create,
     Resume,
 }
-async fn read(pool: &PgPool, id: &str, owner: &str, project_id: &str) -> Result<Option<Value>, Failure> {
+async fn read(
+    pool: &PgPool,
+    id: &str,
+    owner: &str,
+    project_id: &str,
+) -> Result<Option<Value>, Failure> {
     let Some(row) = read_v2_workflow_run_detail_project(pool, WORKFLOW, id, project_id, None)
         .await
         .map_err(|_| STORE_ERROR)?
@@ -145,17 +150,16 @@ impl Job {
     }
     async fn prepare(&self) -> Result<Prepared, Failure> {
         let mut tx = self.storage.pool.begin().await.map_err(|_| STORE_ERROR)?;
-        let previous =
-            locked_checkpoint(
-                &mut tx,
-                WORKFLOW,
-                &self.id,
-                None,
-                Some(&self.project_id),
-                None,
-                None,
-            )
-            .await?;
+        let previous = locked_checkpoint(
+            &mut tx,
+            WORKFLOW,
+            &self.id,
+            None,
+            Some(&self.project_id),
+            None,
+            None,
+        )
+        .await?;
         let Some(previous) = previous else {
             if self.operation != Operation::Create {
                 return Err(MISSING);
@@ -184,10 +188,10 @@ impl Job {
                 &self.project_id,
                 None,
             )
-                .await
-                .map_err(|_| STORE_ERROR)?
-                .ok_or(MISSING)?
-                .snapshot;
+            .await
+            .map_err(|_| STORE_ERROR)?
+            .ok_or(MISSING)?
+            .snapshot;
             tx.commit().await.map_err(|_| STORE_ERROR)?;
             if snapshot["context"][PLANNING]["status"] != "suspended" {
                 return Err(CONFLICT);
@@ -249,17 +253,16 @@ impl Job {
         fence: &OwnedWriteFence,
     ) -> Result<WorkflowRunCheckpointResult, Failure> {
         let mut tx = self.storage.pool.begin().await.map_err(|_| STORE_ERROR)?;
-        let current =
-            locked_checkpoint(
-                &mut tx,
-                WORKFLOW,
-                &self.id,
-                None,
-                Some(&self.project_id),
-                None,
-                Some(fence.borrowed()),
-            )
-            .await?;
+        let current = locked_checkpoint(
+            &mut tx,
+            WORKFLOW,
+            &self.id,
+            None,
+            Some(&self.project_id),
+            None,
+            Some(fence.borrowed()),
+        )
+        .await?;
         if current.as_ref().map(|row| &row.version) != version {
             return Err(CONFLICT);
         }
@@ -475,7 +478,12 @@ fn live(
     });
     stream::respond(Body::from_stream(first.chain(rest)), headers)
 }
-async fn template_run(pool: &PgPool, id: &str, owner: &str, project_id: &str) -> Result<Option<Value>, Failure> {
+async fn template_run(
+    pool: &PgPool,
+    id: &str,
+    owner: &str,
+    project_id: &str,
+) -> Result<Option<Value>, Failure> {
     let row = read_v2_workflow_run_detail_with_header_owner_and_resource(
         pool,
         "agent-builder-template",
@@ -507,17 +515,16 @@ async fn fail_template_import(
 ) -> Result<Value, Failure> {
     let graph = builder_graph("agent-builder-template").ok_or(STORE_ERROR)?;
     let mut tx = pool.begin().await.map_err(|_| STORE_ERROR)?;
-    let existing =
-        locked_checkpoint(
-            &mut tx,
-            "agent-builder-template",
-            id,
-            Some(owner),
-            Some(project_id),
-            None,
-            None,
-        )
-        .await?;
+    let existing = locked_checkpoint(
+        &mut tx,
+        "agent-builder-template",
+        id,
+        Some(owner),
+        Some(project_id),
+        None,
+        None,
+    )
+    .await?;
     let (mut header, stored_resource, expected_status) = match existing {
         Some(row) => {
             let header = row.header;
@@ -582,7 +589,9 @@ async fn fail_template_import(
         return Err(CONFLICT);
     }
     tx.commit().await.map_err(|_| STORE_ERROR)?;
-    template_run(pool, id, owner, project_id).await?.ok_or(MISSING)
+    template_run(pool, id, owner, project_id)
+        .await?
+        .ok_or(MISSING)
 }
 
 async fn handle_template(
@@ -682,7 +691,9 @@ async fn observe(
     older_data: bool,
     headers: &HeaderMap,
 ) -> Result<Response, Failure> {
-    let run = read(&pool, &id, &owner, &project_id).await?.ok_or(MISSING)?;
+    let run = read(&pool, &id, &owner, &project_id)
+        .await?
+        .ok_or(MISSING)?;
     if !run[MARKER].is_string() {
         return Err(MISSING);
     }
@@ -740,7 +751,16 @@ pub(super) async fn handle(
         return native_json(StatusCode::BAD_REQUEST, duplicate_run_id_issue(), &headers);
     }
     if action == "merge-template" {
-        return handle_template(storage, bytes, &id, route, &auth.user_id, &project_id, &headers).await;
+        return handle_template(
+            storage,
+            bytes,
+            &id,
+            route,
+            &auth.user_id,
+            &project_id,
+            &headers,
+        )
+        .await;
     }
     if route.starts_with("observe") {
         return observe(storage.pool, id, auth.user_id, project_id, false, &headers)

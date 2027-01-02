@@ -14,6 +14,7 @@ use scarlett_runtime::pg::{
     },
     workflow_snapshot_compat::{
         WorkflowRunDetailError, WorkflowRunDetailRow, read_v2_workflow_run_detail_in_tx,
+        read_v2_workflow_run_detail_project_in_tx,
     },
 };
 use serde_json::{Map, Value, json};
@@ -81,9 +82,15 @@ pub(in super::super) async fn persist_scheduled_processor(
 ) -> Result<Value, StartError> {
     let owner_id = uuid::Uuid::new_v4().to_string();
     let fence = claim_execution(tx, start.workflow_id, start.run_id, &owner_id).await?;
-    if run_admission(&mut **tx, start.workflow_id, start.run_id, true)
-        .await?
-        .is_some()
+    if run_admission(
+        &mut **tx,
+        start.workflow_id,
+        start.run_id,
+        start.project_id,
+        true,
+    )
+    .await?
+    .is_some()
     {
         return Err(StartError::ScheduleCollision);
     }
@@ -153,8 +160,16 @@ async fn checked_detail(
     tx: &mut Transaction<'_, Postgres>,
     workflow_id: &str,
     run_id: &str,
+    project_id: Option<&str>,
 ) -> Result<WorkflowRunDetailRow, StartError> {
-    match read_v2_workflow_run_detail_in_tx(tx, workflow_id, run_id).await {
+    let result = match project_id {
+        Some(project_id) => {
+            read_v2_workflow_run_detail_project_in_tx(tx, workflow_id, run_id, project_id, None)
+                .await
+        }
+        None => read_v2_workflow_run_detail_in_tx(tx, workflow_id, run_id).await,
+    };
+    match result {
         Ok(Some(run)) => Ok(run),
         Ok(None) => Err(sqlx::Error::RowNotFound.into()),
         Err(WorkflowRunDetailError::Budget) => Err(StartError::SnapshotBudget),
@@ -170,10 +185,12 @@ pub(super) async fn check_engine_pin(
     let Some(row) = sqlx::query(
         "SELECT header FROM public.scarlett_workflow_runs
          WHERE workflow_name = $1 AND run_id = $2
+           AND ($3::text IS NULL OR project_id = $3)
          FOR NO KEY UPDATE",
     )
     .bind(run.workflow_id)
     .bind(run.run_id)
+    .bind(run.project_id)
     .fetch_optional(&mut **tx)
     .await?
     else {
@@ -240,7 +257,7 @@ async fn checkpoint_execution(
     )
     .await?
     .ok_or(sqlx::Error::RowNotFound)?;
-    checked_detail(tx, workflow_id, fence.run_id).await?;
+    checked_detail(tx, workflow_id, fence.run_id, project_id).await?;
     Ok(())
 }
 
@@ -276,6 +293,7 @@ async fn run_admission<'e>(
     executor: impl sqlx::PgExecutor<'e>,
     workflow_id: &str,
     run_id: &str,
+    project_id: Option<&str>,
     locked: bool,
 ) -> sqlx::Result<Option<(String, bool)>> {
     macro_rules! admission_sql {
@@ -283,6 +301,7 @@ async fn run_admission<'e>(
             concat!(
                 "SELECT status, COALESCE(header->($3::text) = 'true'::jsonb, false) ",
                 "FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
+                " AND ($4::text IS NULL OR project_id = $4)",
                 $suffix,
             )
         };
@@ -296,6 +315,7 @@ async fn run_admission<'e>(
         .bind(workflow_id)
         .bind(run_id)
         .bind(NATIVE_ORIGIN)
+        .bind(project_id)
         .fetch_optional(executor)
         .await
 }
@@ -322,7 +342,7 @@ pub(super) async fn persist_prepared_run(
     let mut tx = begin_execution(run.pool).await?;
     lock_workflow_run_checkpoint(&mut tx, run.workflow_id, run.run_id, None).await?;
     check_engine_pin(&mut tx, run, digest.as_deref()).await?;
-    if run_admission(&mut *tx, run.workflow_id, run.run_id, true)
+    if run_admission(&mut *tx, run.workflow_id, run.run_id, run.project_id, true)
         .await?
         .is_none()
     {
@@ -361,7 +381,7 @@ async fn start_workflow_run(
     let owner_id = uuid::Uuid::new_v4().to_string();
     let fence = claim_execution(&mut tx, run.workflow_id, run.run_id, &owner_id).await?;
     check_engine_pin(&mut tx, run, None).await?;
-    let row = run_admission(&mut *tx, run.workflow_id, run.run_id, true).await?;
+    let row = run_admission(&mut *tx, run.workflow_id, run.run_id, run.project_id, true).await?;
     match (admission, &row) {
         (Admission::Existing, None) => return Ok(None),
         (Admission::Stream, Some((status, _))) if final_stream_status(status) => {
@@ -520,7 +540,7 @@ async fn replay_execution(
     use factory_scarlett_api_workflow_resume::{ReplayError, prepare_replay};
     let mut tx = begin_execution(run.pool).await?;
     let Some((status, native)) =
-        run_admission(&mut *tx, run.workflow_id, run.run_id, false).await?
+        run_admission(&mut *tx, run.workflow_id, run.run_id, run.project_id, false).await?
     else {
         return Ok(error(
             StatusCode::NOT_FOUND,
@@ -531,7 +551,7 @@ async fn replay_execution(
     if let Some(response) = run_state_conflict(route, Some(&status), headers) {
         return Ok(response);
     }
-    let first = checked_detail(&mut tx, run.workflow_id, run.run_id)
+    let first = checked_detail(&mut tx, run.workflow_id, run.run_id, run.project_id)
         .await?
         .snapshot;
     if first["status"].as_str() != Some(&status) {
@@ -546,7 +566,8 @@ async fn replay_execution(
     let prior = matches!(route, "time-travel" | "time-travel-stream").then_some(first);
     let owner_id = uuid::Uuid::new_v4().to_string();
     let fence = claim_execution(&mut tx, run.workflow_id, run.run_id, &owner_id).await?;
-    let Some((status, native)) = run_admission(&mut *tx, run.workflow_id, run.run_id, true).await?
+    let Some((status, native)) =
+        run_admission(&mut *tx, run.workflow_id, run.run_id, run.project_id, true).await?
     else {
         return Ok(error(
             StatusCode::NOT_FOUND,
@@ -557,7 +578,7 @@ async fn replay_execution(
     if let Some(response) = run_state_conflict(route, Some(&status), headers) {
         return Ok(response);
     }
-    let snapshot = checked_detail(&mut tx, run.workflow_id, run.run_id)
+    let snapshot = checked_detail(&mut tx, run.workflow_id, run.run_id, run.project_id)
         .await?
         .snapshot;
     if prior.is_some_and(|prior| prior != snapshot) {
@@ -618,11 +639,14 @@ pub(super) async fn bulk_restart_sweep(
     pool: &PgPool,
     workflow_id: &str,
     workflow: &Value,
+    project_id: &str,
 ) -> Result<(), sqlx::Error> {
     let Some(last) = sqlx::query_scalar::<_, Option<String>>(
-        "SELECT max(run_id) FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND status IN ('running','waiting')",
+        "SELECT max(run_id) FROM public.scarlett_workflow_runs
+         WHERE workflow_name = $1 AND status IN ('running','waiting') AND project_id = $2",
     )
     .bind(workflow_id)
+    .bind(project_id)
     .fetch_one(pool)
     .await?
     else {
@@ -636,7 +660,7 @@ pub(super) async fn bulk_restart_sweep(
         let mut run_ids = sqlx::query_as::<_, (String, String)>(
             "SELECT run_id, project_id FROM public.scarlett_workflow_runs
              WHERE workflow_name = $1 AND status IN ('running','waiting')
-               AND project_id IS NOT NULL AND project_id <> ''
+               AND project_id = $5
                AND ($2::text IS NULL OR run_id > $2) AND run_id <= $3
              ORDER BY run_id LIMIT $4",
         )
@@ -644,6 +668,7 @@ pub(super) async fn bulk_restart_sweep(
         .bind(after.as_deref())
         .bind(&last)
         .bind(BULK_RESTART_PAGE_SIZE)
+        .bind(project_id)
         .fetch_all(pool)
         .await?;
         let Some(end) = run_ids.last().map(|(run_id, _)| run_id.clone()) else {

@@ -1,5 +1,9 @@
-use super::{Server, flag};
+use super::{
+    Server, flag,
+    project::{McpProject, Scope},
+};
 use axum::{
+    Router,
     body::{Body, to_bytes},
     extract::Request,
     http::{Method, header},
@@ -8,6 +12,25 @@ use serde_json::{Map, Value, json};
 use tower::ServiceExt;
 
 type RpcResult = Result<Value, (i64, String)>;
+
+const RESERVED: [char; 5] = ['/', '\\', '%', '?', '#'];
+pub(super) const TOO_LARGE: &str = "Tool result too large";
+
+pub(super) struct WorkflowStart {
+    pub(super) workflow_id: String,
+    pub(super) body: Value,
+}
+
+pub(super) fn segment(id: &str) -> String {
+    url::form_urlencoded::byte_serialize(id.as_bytes())
+        .collect::<String>()
+        .replace('+', "%20")
+}
+
+fn start_body(args: &Map<String, Value>) -> Value {
+    args.get("inputData")
+        .map_or_else(|| json!({}), |data| json!({"inputData":data}))
+}
 
 pub(super) enum Execution {
     Success(Value),
@@ -185,15 +208,14 @@ impl Operation {
     }
 }
 
-pub(super) struct Catalogue<'a> {
-    server: &'a Server,
+pub(super) struct Catalogue {
+    invoker: Invoker,
     groups: Vec<&'static str>,
     read_only: bool,
-    project: Option<String>,
 }
 
-impl<'a> Catalogue<'a> {
-    pub(super) fn new(server: &'a Server, request: &Request) -> Self {
+impl Catalogue {
+    pub(super) fn new(server: &Server, request: &Request) -> Self {
         let mut groups = vec!["agents", "workflows", "tools"];
         let mut read_only = server.settings.read_only;
         let mut narrow = |key: &str, value: &str| match key {
@@ -213,22 +235,55 @@ impl<'a> Catalogue<'a> {
                 narrow(key, value.to_str().unwrap_or_default());
             }
         }
-        let project = request
-            .headers()
-            .get("x-scarlett-project")
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned);
         Self {
-            server,
+            invoker: Invoker {
+                routes: server.routes.clone(),
+                project: Scope::requested(request).ok().map(|scope| scope.project),
+            },
             groups,
             read_only,
-            project,
         }
     }
 
     fn offered(&self) -> impl Iterator<Item = &'static Operation> + '_ {
         OPS.iter()
             .filter(|op| self.groups.contains(&op.group) && !(self.read_only && op.write))
+    }
+
+    pub(super) fn offers(&self, name: &str) -> bool {
+        self.offered().any(|op| op.name == name)
+    }
+
+    pub(super) fn invoker(&self) -> Invoker {
+        self.invoker.clone()
+    }
+
+    pub(super) fn workflow_start(
+        &self,
+        params: &Map<String, Value>,
+    ) -> Result<Option<WorkflowStart>, (i64, String)> {
+        let Some(op) = self
+            .offered()
+            .find(|op| op.name == "start_workflow" && params.get("name") == Some(&json!(op.name)))
+        else {
+            return Ok(None);
+        };
+        let args = params
+            .get("arguments")
+            .and_then(Value::as_object)
+            .ok_or_else(invalid)?;
+        op.validate(args)?;
+        if args.contains_key("runId") {
+            return Ok(None);
+        }
+        let workflow_id = args["workflowId"].as_str().ok_or_else(invalid)?;
+        if workflow_id.contains(RESERVED) {
+            return Err(invalid());
+        }
+        Ok(Some(WorkflowStart {
+            workflow_id: workflow_id.to_owned(),
+            body: start_body(args),
+        }))
     }
 
     pub(super) fn tools(&self) -> Value {
@@ -284,12 +339,10 @@ impl<'a> Catalogue<'a> {
         let string = |key: &str| args.get(key).and_then(Value::as_str);
         let part = |key: &str| -> Result<String, (i64, String)> {
             let id = string(key).ok_or_else(invalid)?;
-            if id.contains(['/', '\\', '%', '?', '#']) {
+            if id.contains(RESERVED) {
                 return Err(invalid());
             }
-            Ok(url::form_urlencoded::byte_serialize(id.as_bytes())
-                .collect::<String>()
-                .replace('+', "%20"))
+            Ok(segment(id))
         };
         let mut body = None;
         let mut thread = None;
@@ -317,13 +370,11 @@ impl<'a> Catalogue<'a> {
                     Some(_) => part("runId")?,
                     None => uuid::Uuid::new_v4().to_string(),
                 };
-                body = Some(
-                    args.get("inputData")
-                        .map_or_else(|| json!({}), |data| json!({"inputData":data})),
-                );
+                body = Some(start_body(args));
                 let base = format!("/api/workflows/{}", part("workflowId")?);
                 for (action, payload) in [("create-run", Some(json!({}))), ("start", body.take())] {
                     match self
+                        .invoker
                         .invoke(format!("{base}/{action}?runId={id}"), payload)
                         .await?
                     {
@@ -372,7 +423,7 @@ impl<'a> Catalogue<'a> {
             }
             _ => return Err(invalid()),
         };
-        let mut value = match self.invoke(path, body).await? {
+        let mut value = match self.invoker.invoke(path, body).await? {
             Execution::Success(value) => value,
             failure => return Ok(failure),
         };
@@ -405,8 +456,21 @@ impl<'a> Catalogue<'a> {
         }
         Ok(Execution::Success(value))
     }
-    async fn invoke(&self, path: String, body: Option<Value>) -> Result<Execution, (i64, String)> {
-        let request = axum::http::Request::builder()
+}
+
+#[derive(Clone)]
+pub(super) struct Invoker {
+    routes: Router,
+    project: Option<McpProject>,
+}
+
+impl Invoker {
+    pub(super) async fn invoke(
+        &self,
+        path: String,
+        body: Option<Value>,
+    ) -> Result<Execution, (i64, String)> {
+        let mut request = axum::http::Request::builder()
             .method(if body.is_some() {
                 Method::POST
             } else {
@@ -417,15 +481,13 @@ impl<'a> Catalogue<'a> {
             .header("origin", "http://localhost")
             .header(header::CONTENT_TYPE, "application/json")
             .header(header::ACCEPT, "application/json");
-        let request = match &self.project {
-            Some(project) => request.header("x-scarlett-project", project),
-            None => request,
-        };
+        if let Some(project) = &self.project {
+            request = request.header("x-scarlett-project", &project.project_id);
+        }
         let request = request
             .body(body.map_or_else(Body::empty, |value| Body::from(value.to_string())))
             .map_err(|_| invalid())?;
         let response = self
-            .server
             .routes
             .clone()
             .oneshot(request)
@@ -434,7 +496,7 @@ impl<'a> Catalogue<'a> {
         let status = response.status();
         let bytes = to_bytes(response.into_body(), 1_048_576)
             .await
-            .map_err(|_| (-32603, "Tool result too large".to_owned()))?;
+            .map_err(|_| (-32603, TOO_LARGE.to_owned()))?;
         if !status.is_success() {
             return Ok(Execution::Failure(
                 String::from_utf8_lossy(&bytes).into_owned(),

@@ -1,17 +1,17 @@
 use std::{error::Error, time::Duration};
 
 use axum::{
-    body::{to_bytes, Body},
-    http::{header, Method, Request, StatusCode},
-    response::Response,
     Router,
+    body::{Body, to_bytes},
+    http::{Method, Request, StatusCode, header},
+    response::Response,
 };
 use replay_db_rs::{ReplayDb, ToolPaths};
 use scarlett_runtime::pg::{
     workflow_owner_leases::{claim_run_ownership, release_run_ownership},
-    workflow_run_checkpoints::{write_workflow_run_checkpoint, WorkflowRunCheckpointRequest},
+    workflow_run_checkpoints::{WorkflowRunCheckpointRequest, write_workflow_run_checkpoint},
 };
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 

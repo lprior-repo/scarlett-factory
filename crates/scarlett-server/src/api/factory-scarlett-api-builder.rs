@@ -18,7 +18,8 @@ use sqlx::{PgPool, Postgres, Transaction};
 use std::sync::LazyLock;
 
 use super::{
-    Original, ProjectReads, factory_health, factory_scarlett_api_workflows::project_scope,
+    Original, ProjectReads, factory_health,
+    factory_scarlett_api_workflows::project_scope,
     factory_scarlett_api_workflows::{NATIVE_ORIGIN, run_detail},
     native_json, native_raw_json,
 };
@@ -138,9 +139,13 @@ async fn locked_checkpoint(
     }
     let resource_mismatch = Failure(
         StatusCode::FORBIDDEN,
-        "Resource ID does not match the workflow run",
+        "Access denied: workflow run belongs to a different resource",
     );
-    if requested_resource_id.is_some_and(|requested| resource_id.as_deref() != Some(requested)) {
+    if resource_id
+        .as_deref()
+        .zip(requested_resource_id)
+        .is_some_and(|(stored, requested)| stored != requested)
+    {
         return Err(resource_mismatch);
     }
     let owned = match workflow {
@@ -681,8 +686,8 @@ async fn builder_cancel_run(
             resource_id,
             None,
         )
-            .await?
-            .ok_or(MISSING)?;
+        .await?
+        .ok_or(MISSING)?;
         let result = cancel_v2_workflow_run_in_tx(
             &mut tx,
             workflow_id,

@@ -1,15 +1,15 @@
 use axum::{
-    body::{to_bytes, Body},
-    http::{Method, StatusCode},
     Router,
+    body::{Body, to_bytes},
+    http::{Method, StatusCode},
 };
 use replay_db_rs::{ReplayDb, ToolPaths};
 use scarlett_runtime::pg::{
-    workflow_history_import::{import_workflow_history_v1_page, WorkflowHistoryImportPage},
+    workflow_history_import::{WorkflowHistoryImportPage, import_workflow_history_v1_page},
     workflow_owner_leases::{claim_run_ownership, get_run_ownership, release_run_ownership},
-    workflow_run_checkpoints::{write_workflow_run_checkpoint, WorkflowRunCheckpointRequest},
+    workflow_run_checkpoints::{WorkflowRunCheckpointRequest, write_workflow_run_checkpoint},
 };
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::{error::Error, num::NonZeroU32};
 use tower::ServiceExt;
 
@@ -244,10 +244,7 @@ async fn cancel_bailed_run_keeps_terminal_status() -> Result<(), Box<dyn Error>>
     let path = format!("/api/workflows/{WORKFLOW}/runs/run-bailed");
     let (status, body) = request(&router, Method::POST, &format!("{path}/cancel"), None).await?;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        body["message"],
-        "Workflow run was already terminal; status preserved"
-    );
+    assert_eq!(body["message"], "Workflow run cancelled");
     let (status, result) = request(&router, Method::GET, &path, None).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(result["status"], "bailed");
@@ -276,10 +273,7 @@ async fn cancel_terminal_checkpoint_keeps_its_original_status() -> Result<(), Bo
     )
     .await?;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        body["message"],
-        json!("Workflow run was already terminal; status preserved")
-    );
+    assert_eq!(body["message"], json!("Workflow run cancelled"));
 
     let (status, body) = request(
         &router,
@@ -594,10 +588,7 @@ async fn cancel_created_run_persists_terminal_status_until_deleted() -> Result<(
     )
     .await?;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        body["message"],
-        json!("Workflow run was already terminal; status preserved")
-    );
+    assert_eq!(body["message"], json!("Workflow run cancelled"));
     let status: String = sqlx::query_scalar(
         "SELECT status FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
     )

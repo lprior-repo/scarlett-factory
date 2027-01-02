@@ -207,9 +207,17 @@ fn parse_field(
 ) {
     let text = value.as_str();
     match field {
-        "page" => {
-            params.page =
-                pagination_number(text, issue).map_or(PageSelection::Missing, PageSelection::Page)
+        "page" | "offset" => {
+            let number = pagination_number(text, issue);
+            if field == "page" || matches!(params.page, PageSelection::Missing) {
+                params.page = number.map_or(PageSelection::Missing, |number| {
+                    if field == "page" {
+                        PageSelection::Page(number)
+                    } else {
+                        PageSelection::Offset(number)
+                    }
+                });
+            }
         }
         "perPage" | "limit" => {
             let limit = pagination_number(text, issue);
@@ -217,12 +225,6 @@ fn parse_field(
                 issue("Too big: expected number to be <=100");
             } else if field == "perPage" || params.limit.is_none() {
                 params.limit = limit;
-            }
-        }
-        "offset" => {
-            let offset = pagination_number(text, issue);
-            if matches!(params.page, PageSelection::Missing) {
-                params.page = offset.map_or(PageSelection::Missing, PageSelection::Offset);
             }
         }
         "fromDate" | "toDate" => match parse_js_date(text) {
