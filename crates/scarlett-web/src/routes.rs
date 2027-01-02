@@ -11,6 +11,12 @@ use crate::workflow_runs::{
     WorkflowDefinition, WorkflowRun, WorkflowRuns, WorkflowSegment, Workflows,
 };
 
+pub(crate) fn raw_query(location: &str) -> &str {
+    location
+        .split_once('?')
+        .map_or("", |(_, query)| query.split('#').next().unwrap_or(query))
+}
+
 #[derive(Clone, Debug, PartialEq, Routable)]
 pub(crate) enum Route {
     #[layout(AppShell)]
@@ -132,10 +138,51 @@ pub(crate) enum Route {
         work_item_id: String,
         draft_session_id: String,
     },
-    #[route("/factories/:project_id/datasets?:dataset_id")]
-    Datasets {
+    #[route("/factories/:project_id/datasets")]
+    Datasets { project_id: String },
+    #[route("/factories/:project_id/datasets/:dataset_id/edit")]
+    DatasetEdit {
         project_id: String,
-        dataset_id: Option<String>,
+        dataset_id: String,
+    },
+    #[route("/factories/:project_id/datasets/:dataset_id/items/:item_id/versions")]
+    DatasetItemVersions {
+        project_id: String,
+        dataset_id: String,
+        item_id: String,
+    },
+    #[route("/factories/:project_id/datasets/:dataset_id/items/:item_id")]
+    DatasetItem {
+        project_id: String,
+        dataset_id: String,
+        item_id: String,
+    },
+    #[route("/factories/:project_id/datasets/:dataset_id/versions")]
+    DatasetVersions {
+        project_id: String,
+        dataset_id: String,
+    },
+    #[route("/factories/:project_id/datasets/:dataset_id")]
+    Dataset {
+        project_id: String,
+        dataset_id: String,
+    },
+    #[route("/factories/:project_id/experiments")]
+    Experiments { project_id: String },
+    #[route("/factories/:project_id/experiments/compare")]
+    CompareExperiments { project_id: String },
+    #[route("/factories/:project_id/experiments/review-queue")]
+    ExperimentReviewQueue { project_id: String },
+    #[route("/factories/:project_id/experiments/:experiment_id/items/:item_id")]
+    ExperimentItem {
+        project_id: String,
+        experiment_id: String,
+        item_id: String,
+    },
+    #[route("/factories/:project_id/experiments/:experiment_id")]
+    Experiment {
+        project_id: String,
+        experiment_id: String,
     },
     #[route("/factories/:project_id/fleet")]
     Fleet { project_id: String },
@@ -880,6 +927,60 @@ mod tests {
             route("/factories/f1/runs/r1/settings?view=json"),
             Route::RunSettings { view: Some(view), .. } if view == "json"
         ));
+    }
+
+    #[test]
+    fn all_s16_routes_and_drawers_parse_before_dynamic_experiment_routes() {
+        assert!(matches!(
+            route("/factories/f1/datasets?q=alpha&tag=prod"),
+            Route::Datasets { project_id } if project_id == "f1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/datasets/d1"),
+            Route::Dataset { dataset_id, .. } if dataset_id == "d1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/datasets/d1/edit"),
+            Route::DatasetEdit { dataset_id, .. } if dataset_id == "d1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/datasets/d1/items/i1"),
+            Route::DatasetItem { item_id, .. } if item_id == "i1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/datasets/d1/items/i1/versions?version=2&compare=1&view=diff"),
+            Route::DatasetItemVersions { item_id, .. } if item_id == "i1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/datasets/d1/versions?ids=1,2"),
+            Route::DatasetVersions { .. }
+        ));
+        assert!(matches!(
+            route("/factories/f1/experiments?dataset=d1"),
+            Route::Experiments { .. }
+        ));
+        assert!(matches!(
+            route("/factories/f1/experiments/compare?dataset=d1&baseline=e1&contender=e2"),
+            Route::CompareExperiments { .. }
+        ));
+        assert!(matches!(
+            route("/factories/f1/experiments/review-queue?experiment=e1&review=r1"),
+            Route::ExperimentReviewQueue { .. }
+        ));
+        assert!(matches!(
+            route("/factories/f1/experiments/e1"),
+            Route::Experiment { experiment_id, .. } if experiment_id == "e1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/experiments/e1/items/i1"),
+            Route::ExperimentItem { experiment_id, item_id, .. } if experiment_id == "e1" && item_id == "i1"
+        ));
+        let raw = "search=a%2Fb+c&contender=one&contender=two%26three";
+        let query = raw_query(&format!("/factories/f1/experiments/compare?{raw}"));
+        let pairs = crate::parity::s16::query_pairs(query);
+        assert_eq!(crate::parity::s16::first(&pairs, "search"), Some("a/b c"));
+        assert_eq!(crate::parity::s16::first(&pairs, "contender"), Some("one"));
+        assert_eq!(pairs["contender"][1], "two&three");
     }
 
     #[test]

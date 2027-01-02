@@ -2,13 +2,12 @@ use dioxus::prelude::*;
 
 use crate::{
     api, attention, audit,
-    parity,
     board::BoardScreen,
-    board_settings, card_page, create_board, datasets,
+    board_settings, card_page, create_board,
     features::{self, Availability, Feature},
     fleet, intake, knowledge, overview, parity,
     parity::s9::{S9Page, ScreenKind},
-    routes::{Route, config_route, return_to_route, skills_route},
+    routes::{Route, config_route, raw_query, return_to_route, skills_route},
     rule_decisions, s3, schedules, sessions, settings,
     shell::{ErrorNotice, FactoryShell, Redirect},
     stored_agents, ui,
@@ -522,10 +521,161 @@ pub(crate) fn Attention(project_id: String) -> Element {
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
+pub(crate) fn parity_screen(
+    project_id: String,
+    kind: parity::s16::ScreenKind,
+    dataset_id: Option<String>,
+    item_id: Option<String>,
+    experiment_id: Option<String>,
+) -> Element {
+    let location = use_router().full_route_string();
+    let query = raw_query(&location);
+    let key = format!("{project_id}/{kind:?}/{query}/{dataset_id:?}/{item_id:?}/{experiment_id:?}");
+    let context = parity::s16::ScreenContext {
+        project_id: project_id.clone(),
+        dataset_id,
+        item_id,
+        experiment_id,
+        query: parity::s16::query_pairs(query),
+    };
+    let active = match kind {
+        parity::s16::ScreenKind::Experiments
+        | parity::s16::ScreenKind::CompareExperiments
+        | parity::s16::ScreenKind::ReviewQueue
+        | parity::s16::ScreenKind::Experiment => "experiments",
+        _ => "datasets",
+    };
+    let child = rsx! { parity::s16::Screen { key: "{key}", kind, context } };
+    rsx! { FactoryShell { project_id, active: active.to_string(), child } }
+}
+
 #[component]
-pub(crate) fn Datasets(project_id: String, dataset_id: Option<String>) -> Element {
-    let child = rsx! { datasets::DatasetsPage { project_id: project_id.clone(), dataset_id } };
-    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+pub(crate) fn Datasets(project_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::Datasets,
+        None,
+        None,
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn Dataset(project_id: String, dataset_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::Dataset,
+        Some(dataset_id),
+        None,
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn DatasetItem(project_id: String, dataset_id: String, item_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::Dataset,
+        Some(dataset_id),
+        Some(item_id),
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn DatasetEdit(project_id: String, dataset_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::DatasetEdit,
+        Some(dataset_id),
+        None,
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn DatasetItemVersions(
+    project_id: String,
+    dataset_id: String,
+    item_id: String,
+) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::ItemVersions,
+        Some(dataset_id),
+        Some(item_id),
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn DatasetVersions(project_id: String, dataset_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::DatasetVersions,
+        Some(dataset_id),
+        None,
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn Experiments(project_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::Experiments,
+        None,
+        None,
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn CompareExperiments(project_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::CompareExperiments,
+        None,
+        None,
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn ExperimentReviewQueue(project_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::ReviewQueue,
+        None,
+        None,
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn Experiment(project_id: String, experiment_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::Experiment,
+        None,
+        None,
+        Some(experiment_id),
+    )
+}
+
+#[component]
+pub(crate) fn ExperimentItem(
+    project_id: String,
+    experiment_id: String,
+    item_id: String,
+) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::Experiment,
+        None,
+        Some(item_id),
+        Some(experiment_id),
+    )
 }
 
 #[component]
