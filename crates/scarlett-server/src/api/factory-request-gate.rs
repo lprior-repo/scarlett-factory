@@ -105,7 +105,10 @@ pub(super) fn response(request: &Request) -> Option<Response> {
         return Some(bad_request(request.headers()));
     }
     let mode = auth_mode(allowed.unwrap_or(first).path, method);
-    if !matches!(mode, RouteAuth::PublicReadOnly) && !local_request(request) {
+    if !matches!(mode, RouteAuth::PublicReadOnly)
+        && !local_request(request)
+        && !browser_read(request)
+    {
         return Some(unauthorized(mode, request.headers()));
     }
     if allowed.is_some() {
