@@ -13,8 +13,6 @@ fn migrations() -> [&'static str; 4] {
         FLOW_PROMISES_DDL,
         EFFECT_RECEIPT_SQL,
     ];
-    assert!(migrations.len() == 4);
-    assert!(migrations.iter().all(|migration| !migration.is_empty()));
     migrations
 }
 

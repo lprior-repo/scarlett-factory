@@ -272,7 +272,11 @@ fn sandbox_row(id: &str, enabled: bool, path: Option<&str>) -> Element {
             span { class: "s9-provider-logo", aria_hidden: "true", "{name.chars().next().unwrap_or('?')}" }
             div { strong { "{name}" }, p { "{description}" } }
             div { "{status}" }
-            if !enabled && secret.is_some() { a { href: "/settings/secrets/new?name={secret.unwrap()}", "Add secret →" } }
+            if !enabled {
+                if let Some(secret) = secret {
+                    a { href: "/settings/secrets/new?name={secret}", "Add secret →" }
+                }
+            }
         }
     }
 }
