@@ -38,10 +38,10 @@ pub fn message_text(message: &Value) -> String {
 }
 
 pub fn metadata_reminder_path(message: &Value) -> Result<Option<String>, String> {
-    let content = message
-        .get("content")
-        .filter(|content| !content.is_null())
-        .ok_or_else(|| "agents-md injector: message content is missing".to_owned())?;
+    let content = match message.get("content").filter(|content| !content.is_null()) {
+        Some(content) => content,
+        None => return Err("agents-md injector: message content is missing".to_owned()),
+    };
     let Some(metadata) = content.get("metadata").filter(|m| is_record(m)) else {
         return Ok(None);
     };
@@ -52,19 +52,23 @@ pub fn metadata_reminder_path(message: &Value) -> Result<Option<String>, String>
     ]
     .into_iter()
     .flatten()
-    .find(|candidate| is_record(candidate))
-    .unwrap_or(metadata);
-    Ok(reminder
-        .get("path")
-        .and_then(Value::as_str)
-        .map(str::to_owned))
+    .find(|candidate| is_record(candidate));
+    let reminder = match reminder {
+        Some(reminder) => reminder,
+        None => metadata,
+    };
+    Ok(match reminder.get("path").and_then(Value::as_str) {
+        Some(path) => Some(path.to_owned()),
+        None => None,
+    })
 }
 
 pub fn extract_reminder_path(text: &str) -> Option<String> {
     static PATH_ATTR: OnceLock<Regex> = OnceLock::new();
     let start = text.find("<system-reminder")?;
-    let end = start + text[start..].find('>')?;
-    let tag = &text[start..=end];
+    let rest = text.get(start..)?;
+    let end = start + rest.find('>')?;
+    let tag = text.get(start..=end)?;
     let pattern = PATH_ATTR.get_or_init(|| {
         #[expect(
             clippy::expect_used,
@@ -104,7 +108,11 @@ pub fn completed_tool_args(messages: &[Value]) -> Vec<Value> {
             let completed = invocation.get("state").and_then(Value::as_str) == Some("result");
             let has_id = invocation.get("toolCallId").is_some_and(Value::is_string);
             if completed && has_id {
-                args.push(invocation.get("args").cloned().unwrap_or(Value::Null));
+                let value = match invocation.get("args") {
+                    Some(args) => args.clone(),
+                    None => Value::Null,
+                };
+                args.push(value);
             }
         }
     }
@@ -114,8 +122,8 @@ pub fn completed_tool_args(messages: &[Value]) -> Vec<Value> {
 pub fn parse_invocation_args(args: &Value) -> Option<Map<String, Value>> {
     match args {
         Value::Object(map) => Some(map.clone()),
-        Value::String(text) => match serde_json::from_str::<Value>(text).ok()? {
-            Value::Object(map) => Some(map),
+        Value::String(text) => match serde_json::from_str::<Value>(text) {
+            Ok(Value::Object(map)) => Some(map),
             _ => None,
         },
         _ => None,
