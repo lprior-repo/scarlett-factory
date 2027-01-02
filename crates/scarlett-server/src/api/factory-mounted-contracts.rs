@@ -60,7 +60,16 @@ async fn raw(
     path: &str,
     body: Option<Value>,
 ) -> TestResult<(StatusCode, HeaderMap, Bytes)> {
-    // Activity ingestion also validates the configured public URL.
+    raw_project(router, method, path, None, body).await
+}
+
+async fn raw_project(
+    router: &Router,
+    method: Method,
+    path: &str,
+    project: Option<&str>,
+    body: Option<Value>,
+) -> TestResult<(StatusCode, HeaderMap, Bytes)> {
     let host = if path == "/web/telemetry/activity" {
         "localhost:4111"
     } else {
@@ -71,6 +80,9 @@ async fn raw(
         .uri(path)
         .header(header::HOST, host)
         .header(header::ORIGIN, format!("http://{host}"));
+    if let Some(project) = project {
+        builder = builder.header(super::observability_scope::PROJECT_HEADER, project);
+    }
     let body = match body {
         Some(value) => {
             builder = builder.header(header::CONTENT_TYPE, "application/json");
