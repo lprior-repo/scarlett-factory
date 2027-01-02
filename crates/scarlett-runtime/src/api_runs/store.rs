@@ -5,6 +5,7 @@ use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction, postgres::PgRow};
 use ulid::Ulid;
 use uuid::Uuid;
 
+use super::definitions::Principal;
 use super::{
     ApiRunError, Cursor, Identity, MAX_ALIAS_BYTES, MAX_KEY_BYTES, MAX_LABELS, MAX_SETTINGS,
     MAX_SOURCE_BYTES, MAX_TITLE_BYTES, PAGE_MAX, Page, PageRequest, Parent, Run, RunSource, Scope,
@@ -198,44 +199,14 @@ pub(crate) fn request_digest(start: &Start, kind: &str, identity: &str) -> [u8; 
     hasher.finalize().into()
 }
 
-async fn replayed(
-    pool: &PgPool,
-    scope: &Scope,
-    flow_key: &str,
-    digest: &[u8; 32],
-) -> Result<Option<Uuid>, ApiRunError> {
-    let rows = sqlx::query(
-        "SELECT m.run_id, m.request_digest
-         FROM flow.run f
-         JOIN public.scarlett_api_runs m ON m.run_id = f.run_id
-         WHERE f.project_id = $1 AND f.start_key = $2 AND m.org = $3 AND m.project_id = $1",
-    )
-    .bind(scope.project())
-    .bind(flow_key)
-    .bind(scope.org())
-    .fetch_all(pool)
-    .await?;
-    let Some(row) = rows.first() else {
-        return Ok(None);
-    };
-    if rows.len() != 1 {
-        return Err(ApiRunError::Database("duplicate API run identity".into()));
-    }
-    let stored: Vec<u8> = row.try_get("request_digest")?;
-    if stored.as_slice() != digest {
-        return Err(ApiRunError::Conflict);
-    }
-    Ok(Some(row.try_get("run_id")?))
-}
-
 const MAX_ULID_LEAD_MS: i64 = 24 * 60 * 60 * 1000;
 
-async fn check_ulid(pool: &PgPool, ulid: Ulid) -> Result<(), ApiRunError> {
+async fn check_ulid(conn: &mut PgConnection, ulid: Ulid) -> Result<(), ApiRunError> {
     if ulid.0 == 0 {
         return Err(ApiRunError::Invalid("ulid"));
     }
     let now: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
-        .fetch_one(pool)
+        .fetch_one(conn)
         .await?;
     let ahead = DateTime::<Utc>::from(ulid.datetime()) - now;
     if ahead.num_milliseconds() > MAX_ULID_LEAD_MS {
@@ -258,7 +229,28 @@ fn workflow_name(source: &str) -> Result<String, ApiRunError> {
         .ok_or(ApiRunError::Invalid("source"))
 }
 
-pub async fn start(pool: &PgPool, scope: &Scope, mut start: Start) -> Result<Run, ApiRunError> {
+pub async fn start(pool: &PgPool, scope: &Scope, start: Start) -> Result<Run, ApiRunError> {
+    start_with_principal(pool, scope, start, None).await
+}
+
+pub async fn start_with_principal(
+    pool: &PgPool,
+    scope: &Scope,
+    start: Start,
+    principal: Option<&Principal>,
+) -> Result<Run, ApiRunError> {
+    let mut tx = pool.begin().await?;
+    let run_id = accept_in(&mut tx, scope, start, principal).await?;
+    tx.commit().await?;
+    get(pool, scope, run_id).await
+}
+
+pub async fn accept_in(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: &Scope,
+    mut start: Start,
+    principal: Option<&Principal>,
+) -> Result<Uuid, ApiRunError> {
     start.title = start.title.trim().to_owned();
     validate(&start)?;
     let workflow = workflow_name(&start.source)?;
@@ -266,23 +258,19 @@ pub async fn start(pool: &PgPool, scope: &Scope, mut start: Start) -> Result<Run
     let (kind, identity, ulid) = match &start.identity {
         Identity::Key(key) => ("key", key.as_str(), Ulid::new()),
         Identity::Ulid(ulid) => {
-            check_ulid(pool, *ulid).await?;
+            check_ulid(&mut **tx, *ulid).await?;
             ulid_text = ulid.to_string();
             ("ulid", ulid_text.as_str(), *ulid)
         }
     };
     let key = flow_key(scope, kind, identity)?;
     let digest = request_digest(&start, kind, identity);
-    if let Some(run) = replayed(pool, scope, &key, &digest).await? {
-        return get(pool, scope, run).await;
-    }
     let requested = Requested {
         run_id: ulid_to_uuid(ulid),
         created_at: DateTime::<Utc>::from(ulid.datetime()),
     };
-    let mut tx = pool.begin().await?;
     let accepted = owner::begin_yaml_in(
-        &mut tx,
+        tx,
         scope.project(),
         &key,
         &start.source,
@@ -292,9 +280,8 @@ pub async fn start(pool: &PgPool, scope: &Scope, mut start: Start) -> Result<Run
     .await
     .map_err(start_error)?;
     let run_id = accepted.run_id;
-    insert_accepted(&mut tx, scope, &start, &workflow, &digest, accepted).await?;
-    tx.commit().await?;
-    get(pool, scope, run_id).await
+    insert_accepted(tx, scope, &start, &workflow, &digest, principal, accepted).await?;
+    Ok(run_id)
 }
 
 pub async fn source(pool: &PgPool, scope: &Scope, run: Uuid) -> Result<RunSource, ApiRunError> {
@@ -342,6 +329,7 @@ async fn insert_accepted(
     start: &Start,
     workflow: &str,
     digest: &[u8; 32],
+    principal: Option<&Principal>,
     accepted: Accepted,
 ) -> Result<(), ApiRunError> {
     let existing = sqlx::query(
@@ -364,8 +352,8 @@ async fn insert_accepted(
     sqlx::query(
         "INSERT INTO public.scarlett_api_runs
              (org, project_id, run_id, request_digest, title, parent_run, labels, settings,
-              created_at, workflow, source, context, engine_version)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+              created_at, workflow, source, context, engine_version, flow_graph_digest, started_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
     )
     .bind(scope.org())
     .bind(scope.project())
@@ -380,6 +368,12 @@ async fn insert_accepted(
     .bind(&start.source)
     .bind(&start.context)
     .bind(crate::flow::owner::ENGINE_VERSION)
+    .bind(accepted.graph_digest.as_slice())
+    .bind(match principal {
+        Some(principal) => serde_json::to_value(principal)
+            .map_err(|error| ApiRunError::Database(error.to_string()))?,
+        None => Value::Null,
+    })
     .execute(&mut **tx)
     .await?;
     if let Some(name) = &start.alias {

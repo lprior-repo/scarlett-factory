@@ -73,6 +73,7 @@ pub struct Fresh {
 pub struct Accepted {
     pub run_id: Uuid,
     pub created_at: chrono::DateTime<chrono::Utc>,
+    pub graph_digest: [u8; 32],
     pub fresh: bool,
 }
 
@@ -244,6 +245,7 @@ pub async fn begin_compiled_in(
     Ok(Accepted {
         run_id,
         created_at,
+        graph_digest: digest,
         fresh: true,
     })
 }
@@ -253,9 +255,14 @@ fn accepted(
     pins: &Pins<'_>,
     fresh: bool,
 ) -> Result<Accepted, StartError> {
+    let digest = row.try_get::<&[u8], _>("graph_digest")?;
+    let graph_digest: [u8; 32] = digest
+        .try_into()
+        .map_err(|_| StartError::GraphUnavailable)?;
     Ok(Accepted {
         run_id: check_pins(row, pins)?,
         created_at: row.try_get("created_at")?,
+        graph_digest,
         fresh,
     })
 }

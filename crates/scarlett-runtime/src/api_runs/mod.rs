@@ -2,9 +2,8 @@ pub mod definitions;
 #[path = "definitions-pg.rs"]
 mod definitions_pg;
 pub use definitions_pg::PgRunDefinitions;
-pub mod versions;
-pub mod blobs;
 mod alias;
+pub mod blobs;
 mod follow;
 mod legacy;
 mod manage;
@@ -12,6 +11,7 @@ mod pg_source;
 mod status;
 mod store;
 mod timing;
+pub mod versions;
 
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -35,7 +35,7 @@ pub use status::{FailureReason, RunStatus};
 
 pub use store::{
     GET_SQL, LIST_AFTER_ACTIVE_SQL, LIST_AFTER_ALL_SQL, LIST_FIRST_ACTIVE_SQL, LIST_FIRST_ALL_SQL,
-    get, list, list_workflow, run_exists, source, start,
+    accept_in, get, list, list_workflow, run_exists, source, start, start_with_principal,
 };
 pub use timing::{RunTiming, timing};
 

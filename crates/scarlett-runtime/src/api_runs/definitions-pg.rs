@@ -6,7 +6,7 @@ use sqlx::{PgPool, Row};
 
 use super::definitions::{
     CreatedRun, DefinitionError, PreparedDefinition, Principal, RunDefinitions, RunIntent,
-    StoredDefinition, Ulid, decode_definition, get, store_definition,
+    StoredDefinition, Ulid, decode_definition, get, get_in, store_definition,
 };
 use super::versions::ProjectScope;
 use super::{ApiRunError, Identity, Parent, Scope, Start};
@@ -124,7 +124,7 @@ struct PendingRow {
 }
 
 async fn native_row(
-    pool: &PgPool,
+    connection: &mut sqlx::PgConnection,
     scope: &ProjectScope,
     run_id: Ulid,
 ) -> Result<Option<NativeRow>, DefinitionError> {
@@ -135,7 +135,7 @@ async fn native_row(
     .bind(scope.org())
     .bind(scope.project().to_string())
     .bind(super::ulid_to_uuid(run_id.0))
-    .fetch_optional(pool)
+    .fetch_optional(connection)
     .await?;
     row.map(|row| {
         Ok(NativeRow {
@@ -146,7 +146,7 @@ async fn native_row(
 }
 
 async fn pending_row(
-    pool: &PgPool,
+    connection: &mut sqlx::PgConnection,
     scope: &ProjectScope,
     run_id: Ulid,
 ) -> Result<Option<PendingRow>, DefinitionError> {
@@ -158,7 +158,7 @@ async fn pending_row(
     .bind(scope.org())
     .bind(scope.project())
     .bind(run_id.to_string())
-    .fetch_optional(pool)
+    .fetch_optional(connection)
     .await?;
     row.map(|row| {
         Ok(PendingRow {
@@ -169,8 +169,8 @@ async fn pending_row(
     .transpose()
 }
 
-async fn mark_started(
-    pool: &PgPool,
+async fn mark_started_in(
+    connection: &mut sqlx::PgConnection,
     scope: &ProjectScope,
     run_id: Ulid,
     digest: &[u8; 32],
@@ -189,13 +189,13 @@ async fn mark_started(
     .bind(run_id.to_string())
     .bind(super::ulid_to_uuid(run_id.0))
     .bind(digest.as_slice())
-    .execute(pool)
+    .execute(connection)
     .await?;
     Ok(result.rows_affected() == 1)
 }
 
-async fn recover_native(
-    pool: &PgPool,
+async fn recover_native_in(
+    connection: &mut sqlx::PgConnection,
     scope: &ProjectScope,
     run_id: Ulid,
     digest: &[u8; 32],
@@ -204,79 +204,19 @@ async fn recover_native(
     if native.digest.as_slice() != digest.as_slice() {
         return Err(DefinitionError::AlreadyExists(run_id));
     }
-    let pending = pending_row(pool, scope, run_id)
+    let pending = pending_row(connection, scope, run_id)
         .await?
         .ok_or(DefinitionError::AlreadyExists(run_id))?;
     if pending.started || pending.digest.as_deref() != Some(digest.as_slice()) {
         return Err(DefinitionError::AlreadyExists(run_id));
     }
-    if mark_started(pool, scope, run_id, digest).await? {
-        return get(pool, scope, run_id).await;
+    if mark_started_in(connection, scope, run_id, digest).await? {
+        return get_in(connection, scope, run_id).await;
     }
-    match get(pool, scope, run_id).await {
+    match get_in(connection, scope, run_id).await {
         Err(DefinitionError::NotFound(_)) => Err(DefinitionError::AlreadyExists(run_id)),
         result => result,
     }
-}
-
-async fn delete_pending(
-    pool: &PgPool,
-    scope: &ProjectScope,
-    run_id: Ulid,
-    digest: &[u8; 32],
-) -> Result<u64, DefinitionError> {
-    let result = sqlx::query(
-        "DELETE FROM public.scarlett_api_run_definitions d
-         WHERE d.org = $1 AND d.project_id = $2 AND d.run_id = $3
-           AND d.request_digest = $4 AND d.started_at IS NULL
-           AND NOT EXISTS (
-               SELECT 1 FROM public.scarlett_api_runs n
-               WHERE n.org = d.org AND n.project_id = d.project_id::text AND n.run_id = $5
-           )",
-    )
-    .bind(scope.org())
-    .bind(scope.project())
-    .bind(run_id.to_string())
-    .bind(digest.as_slice())
-    .bind(super::ulid_to_uuid(run_id.0))
-    .execute(pool)
-    .await?;
-    Ok(result.rows_affected())
-}
-
-struct RunLock {
-    transaction: sqlx::Transaction<'static, sqlx::Postgres>,
-}
-
-impl RunLock {
-    async fn unlock(self) -> Result<(), DefinitionError> {
-        self.transaction.rollback().await?;
-        Ok(())
-    }
-}
-
-async fn lock_run(
-    pool: &PgPool,
-    scope: &ProjectScope,
-    run_id: Ulid,
-) -> Result<RunLock, DefinitionError> {
-    let mut transaction = pool.begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-        .bind(format!("{}:{}:{run_id}", scope.org(), scope.project()))
-        .execute(&mut *transaction)
-        .await?;
-    Ok(RunLock { transaction })
-}
-
-fn is_refusal(error: &ApiRunError) -> bool {
-    matches!(
-        error,
-        ApiRunError::Invalid(_)
-            | ApiRunError::TooLarge(_)
-            | ApiRunError::NotFound
-            | ApiRunError::Conflict
-            | ApiRunError::Cycle
-    )
 }
 
 pub(crate) async fn start_native_run(
@@ -286,17 +226,24 @@ pub(crate) async fn start_native_run(
     intent: &RunIntent,
     principal: &Principal,
 ) -> Result<StoredDefinition, DefinitionError> {
-    let lock = lock_run(pool, scope, definition.run_id).await?;
-    let result = start_native_run_locked(pool, scope, definition, intent, principal).await;
-    let unlocked = lock.unlock().await;
-    match (result, unlocked) {
-        (Ok(stored), Ok(())) => Ok(stored),
-        (Ok(_), Err(error)) | (Err(error), _) => Err(error),
-    }
+    let mut transaction = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!(
+            "{}:{}:{run_id}",
+            scope.org(),
+            scope.project(),
+            run_id = definition.run_id
+        ))
+        .execute(&mut *transaction)
+        .await?;
+    let stored =
+        start_native_run_in(&mut transaction, scope, definition, intent, principal).await?;
+    transaction.commit().await?;
+    Ok(stored)
 }
 
-async fn start_native_run_locked(
-    pool: &PgPool,
+async fn start_native_run_in(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     scope: &ProjectScope,
     definition: &PreparedDefinition,
     intent: &RunIntent,
@@ -305,42 +252,29 @@ async fn start_native_run_locked(
     let digest = digest_of(definition, intent);
     let run_scope = Scope::new(scope.org(), scope.project().to_string())
         .map_err(|error| DefinitionError::RunPort(error.to_string()))?;
-    if let Some(native) = native_row(pool, scope, definition.run_id).await? {
-        let pending = pending_row(pool, scope, definition.run_id).await?;
-        if pending
-            .is_some_and(|row| !row.started && row.digest.as_deref() == Some(digest.as_slice()))
-        {
-            return recover_native(pool, scope, definition.run_id, &digest, native).await;
-        }
+    if let Some(native) = native_row(&mut **transaction, scope, definition.run_id).await? {
+        return recover_native_in(
+            &mut **transaction,
+            scope,
+            definition.run_id,
+            &digest,
+            native,
+        )
+        .await;
+    }
+    store_definition(&mut **transaction, scope, definition, principal, &digest).await?;
+    super::store::accept_in(
+        transaction,
+        &run_scope,
+        start_of(definition, intent),
+        Some(principal),
+    )
+    .await
+    .map_err(|error| run_error(error, definition))?;
+    if !mark_started_in(&mut **transaction, scope, definition.run_id, &digest).await? {
         return Err(DefinitionError::AlreadyExists(definition.run_id));
     }
-    let mut connection = pool.acquire().await?;
-    store_definition(&mut connection, scope, definition, principal, &digest).await?;
-    drop(connection);
-    match super::start(pool, &run_scope, start_of(definition, intent)).await {
-        Ok(_) => {
-            if mark_started(pool, scope, definition.run_id, &digest).await? {
-                return get(pool, scope, definition.run_id).await;
-            }
-            if let Some(native) = native_row(pool, scope, definition.run_id).await? {
-                return recover_native(pool, scope, definition.run_id, &digest, native).await;
-            }
-            Err(DefinitionError::AlreadyExists(definition.run_id))
-        }
-        Err(error) => {
-            if let Some(native) = native_row(pool, scope, definition.run_id).await? {
-                return recover_native(pool, scope, definition.run_id, &digest, native).await;
-            }
-            if is_refusal(&error)
-                && delete_pending(pool, scope, definition.run_id, &digest).await? == 0
-            {
-                if let Some(native) = native_row(pool, scope, definition.run_id).await? {
-                    return recover_native(pool, scope, definition.run_id, &digest, native).await;
-                }
-            }
-            Err(run_error(error, definition))
-        }
-    }
+    get_in(&mut **transaction, scope, definition.run_id).await
 }
 
 impl RunDefinitions for PgRunDefinitions {

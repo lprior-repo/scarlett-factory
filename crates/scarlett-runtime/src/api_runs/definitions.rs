@@ -743,6 +743,14 @@ pub async fn get(
     scope: &ProjectScope,
     run_id: Ulid,
 ) -> Result<StoredDefinition, DefinitionError> {
+    get_in(&mut *pool.acquire().await?, scope, run_id).await
+}
+
+pub async fn get_in(
+    connection: &mut sqlx::PgConnection,
+    scope: &ProjectScope,
+    run_id: Ulid,
+) -> Result<StoredDefinition, DefinitionError> {
     let row = sqlx::query(
         "SELECT d.run_id, d.workflow_version_id, d.workflow_name, d.workflow_slug, d.entrypoint,
                 d.source, d.graph_name, d.node_count, d.edge_count, d.title, d.goal, d.target,
@@ -759,7 +767,7 @@ pub async fn get(
     .bind(scope.org())
     .bind(scope.project())
     .bind(run_id.to_string())
-    .fetch_optional(pool)
+    .fetch_optional(connection)
     .await?
     .ok_or(DefinitionError::NotFound(run_id))?;
     decode_definition(row)
