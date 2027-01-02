@@ -18,6 +18,7 @@ pub(crate) const PROJECT_NOT_FOUND: &str = "Project not found";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StoredScope {
     org_id: Arc<str>,
+    project_id: Uuid,
     project_key: Arc<str>,
     user_id: Arc<str>,
     permissions: Option<Arc<[String]>>,
@@ -78,6 +79,7 @@ impl StoredScope {
     ) -> Self {
         Self {
             org_id: org_id.into(),
+            project_id,
             project_key: project_id.to_string().into(),
             user_id: user_id.into(),
             permissions: None,
@@ -94,6 +96,10 @@ impl StoredScope {
         &self.org_id
     }
 
+    pub(crate) const fn project_id(&self) -> Uuid {
+        self.project_id
+    }
+
     pub(crate) fn project_key(&self) -> &str {
         &self.project_key
     }
@@ -105,11 +111,8 @@ impl StoredScope {
     pub(crate) fn from_verified(extensions: &Extensions) -> Option<Self> {
         let project = extensions.get::<crate::units::parity::ProjectScope>()?;
         let principal = extensions.get::<crate::units::parity::ApiPrincipal>()?;
-        Some(Self::new(
-            project.org_id(),
-            project.project_id(),
-            principal.user_id(),
-        ))
+        (project.org_id() == principal.org_id() && principal.allows_project(project.project_id()))
+            .then(|| Self::new(project.org_id(), project.project_id(), principal.user_id()))
     }
 
     pub(crate) async fn resolve(mut request: Request, next: Next) -> Response {

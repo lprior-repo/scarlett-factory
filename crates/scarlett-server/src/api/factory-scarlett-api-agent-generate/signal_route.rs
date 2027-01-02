@@ -10,6 +10,7 @@ pub(super) enum Routing {
 
 pub(super) fn resolve(
     storage: &ProjectReads,
+    scope: &scarlett_runtime::pg::memory_api::MemoryScope,
     agent: &str,
     queued: &mut QueuedInput,
     headers: &HeaderMap,
@@ -19,11 +20,12 @@ pub(super) fn resolve(
         QueueTarget::Thread {
             resource_id,
             thread_id,
-        } => runs::active_thread_run(
+        } => runs::active_thread_run_scoped(
             runs::storage_instance_id(storage),
             agent,
             resource_id,
             thread_id,
+            scope,
         ),
     };
     if let Some(run_id) = active {
@@ -98,13 +100,14 @@ pub(super) async fn route(
             );
         };
         let reply = receipt(&run_id);
-        return match runs::deliver_active_signal(
+        return match runs::deliver_active_signal_scoped(
             runs::storage_instance_id(&job.storage),
             &job.agent_id,
             &run_id,
             &target.resource,
             &target.thread,
             runs::FollowUp { signal, text },
+            &job.scope,
         ) {
             Ok(()) => reply,
             Err(error) => rejected(error, headers),
@@ -119,8 +122,9 @@ pub(super) async fn route(
             );
         };
         let pool = &job.storage.pool;
-        match scarlett_runtime::pg::scarlett_memory::ensure_thread(
+        match scarlett_runtime::pg::memory_api::ensure_thread(
             pool,
+            &job.scope,
             &target.thread,
             &target.resource,
         )
@@ -151,7 +155,7 @@ pub(super) async fn route(
             created_at: signal["acceptedAt"].as_str(),
         };
         if let Err(error) =
-            scarlett_runtime::pg::scarlett_memory::append_turn(pool, &[message], None).await
+            scarlett_runtime::pg::memory_api::append_turn(pool, &job.scope, &[message], None).await
         {
             tracing::warn!(%error,"Agent signal persistence failed");
             return memory::storage_failure(headers);

@@ -206,9 +206,6 @@ async fn initialize(
     ))
     .execute(&mut *transaction)
     .await?;
-    for migration in api_additive::ADDITIVE_MIGRATIONS {
-        sqlx::raw_sql(migration).execute(&mut *transaction).await?;
-    }
     sqlx::raw_sql(include_str!(
         "../../../../migrations/0200-memory-branches.sql"
     ))
@@ -227,6 +224,11 @@ async fn initialize(
     sqlx::query("SELECT set_config('search_path', 'public', true)")
         .execute(&mut *transaction)
         .await?;
+    for migration in api_additive::ADDITIVE_MIGRATIONS {
+        sqlx::raw_sql(migration)
+            .execute(&mut *transaction)
+            .await?;
+    }
     sqlx::raw_sql(include_str!(
         "../../../../migrations/0240-schedules-project-scope.sql"
     ))

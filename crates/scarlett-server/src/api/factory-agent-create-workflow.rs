@@ -36,13 +36,9 @@ pub(super) async fn execute(
     parts.headers.remove(header::CONTENT_LENGTH);
     let headers = parts.headers.clone();
     let judge = parts.extensions.get().cloned().map(Extension);
-    #[cfg(test)]
-    let endpoint = parts.extensions.get().cloned().map(Extension);
     let response = generate::handle(
         Extension(storage),
         judge,
-        #[cfg(test)]
-        endpoint,
         Request::from_parts(parts, Body::from(input.to_string())),
     )
     .await;

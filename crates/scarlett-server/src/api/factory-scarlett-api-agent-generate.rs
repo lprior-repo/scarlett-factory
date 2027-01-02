@@ -277,25 +277,62 @@ pub(super) struct ProviderEndpointOverride {
 pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     judge: Option<Extension<super::factory_stored_judge_runtime::StoredJudgeConfig>>,
-    #[cfg(test)] endpoint_override: Option<Extension<ProviderEndpointOverride>>,
     request: Request,
 ) -> Response {
-    dispatch(
-        storage,
-        judge,
-        #[cfg(test)]
-        endpoint_override,
-        request,
-        None,
-        None,
-    )
-    .await
+    dispatch(storage, judge, request, None, None).await
+}
+
+#[derive(Clone)]
+struct ScopedGeneration {
+    scope: super::parity::mastra::stored_scope::StoredScope,
+    auth: super::factory_request_auth::RequestAuth,
+}
+
+pub(in crate::units) async fn generate_scoped(
+    storage: ProjectReads,
+    judge: Option<Extension<super::factory_stored_judge_runtime::StoredJudgeConfig>>,
+    scope: super::parity::mastra::stored_scope::StoredScope,
+    user_id: &str,
+    agent_id: &str,
+    input: Value,
+) -> Response {
+    let headers = HeaderMap::new();
+    let path = format!("/api/agents/{agent_id}/generate");
+    if user_id.is_empty() || parse_path(&path).map(|(_, action)| action) != Some("generate") {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid scoped generation request"}),
+            &headers,
+        );
+    }
+    let auth = super::factory_request_auth::RequestAuth {
+        user_id: user_id.to_owned(),
+        org_id: scope.org_id().to_owned(),
+    };
+    let mut request = match Request::post(path)
+        .header(header::HOST, "localhost")
+        .header(header::ORIGIN, "http://localhost")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(axum::body::Body::from(input.to_string()))
+    {
+        Ok(request) => request,
+        Err(_) => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid scoped generation request"}),
+                &headers,
+            );
+        }
+    };
+    request
+        .extensions_mut()
+        .insert(ScopedGeneration { scope, auth });
+    dispatch(storage, judge, request, None, None).await
 }
 
 pub(super) async fn dispatch(
     storage: ProjectReads,
     judge: Option<Extension<super::factory_stored_judge_runtime::StoredJudgeConfig>>,
-    #[cfg(test)] endpoint_override: Option<Extension<ProviderEndpointOverride>>,
     request: Request,
     mut resume: Option<approval::Cursor>,
     reservation: Option<approval::Reservation>,
@@ -303,7 +340,12 @@ pub(super) async fn dispatch(
     let path = request.uri().path().to_owned();
     let judge = judge.map_or_else(Default::default, |Extension(config)| config);
     let headers = request.headers().clone();
-    let Ok(auth) = resolve_request_auth(&request) else {
+    let scoped = request.extensions().get::<ScopedGeneration>().cloned();
+    let auth = scoped.as_ref().map_or_else(
+        || resolve_request_auth(&request),
+        |scoped| Ok(scoped.auth.clone()),
+    );
+    let Ok(auth) = auth else {
         return native_json(
             StatusCode::UNAUTHORIZED,
             json!({"error":"unauthorized"}),
@@ -332,16 +374,20 @@ pub(super) async fn dispatch(
         return plain_not_found(&headers);
     }
     let (parts, body) = request.into_parts();
-    let Some(scope) = super::parity::mastra::stored_scope::StoredScope::from_verified(
-        &parts.extensions,
-    )
-    .or_else(|| super::parity::mastra::stored_scope::StoredScope::of(&parts.extensions).cloned()) else {
+    let stored_scope = scoped.map(|scoped| scoped.scope).or_else(|| {
+        super::parity::mastra::stored_scope::StoredScope::from_verified(&parts.extensions)
+    });
+    let Some(stored_scope) = stored_scope else {
         return native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error":"Internal Server Error"}),
             &headers,
         );
     };
+    let scope = scarlett_runtime::pg::memory_api::MemoryScope::new(
+        stored_scope.org_id(),
+        stored_scope.project_id(),
+    );
     let invalid_body = || {
         native_json(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -411,7 +457,8 @@ pub(super) async fn dispatch(
     }
     let until_idle =
         path.ends_with("/stream") && input.get("untilIdle").is_some_and(|v| v != false);
-    let (input, pending) = match queue::decode(&storage, agent_id, action, input, &headers) {
+    let (input, pending) = match queue::decode(&storage, &scope, agent_id, action, input, &headers)
+    {
         Ok(result) => result,
         Err(response) => return response,
     };
@@ -449,20 +496,25 @@ pub(super) async fn dispatch(
                 .extensions
                 .get::<std::sync::Arc<Selections>>()
                 .map(AsRef::as_ref);
-            let model =
-                match Selections::generation(selections, Some(&scope), agent_id, &agent, false)
-                    .await
-                {
-                    Ok(model) => model,
-                    Err(error) => return selection_unavailable(&error, &headers),
-                };
+            let model = match Selections::generation(
+                selections,
+                Some(&stored_scope),
+                agent_id,
+                &agent,
+                false,
+            )
+            .await
+            {
+                Ok(model) => model,
+                Err(error) => return selection_unavailable(&error, &headers),
+            };
             (agent, model, ToolPolicy::Unspecified)
         }
         None => match stored::resolve(
             &storage.pool,
             agent_id,
             &auth.user_id,
-            stored::Options::new(&input, &parts, action, &scope),
+            stored::Options::new(&input, &parts, action, &stored_scope),
         )
         .await
         {
@@ -490,18 +542,17 @@ pub(super) async fn dispatch(
     let job = queue::Generation {
         storage,
         browser: browser::runtime(&parts.extensions, agent_id).cloned(),
-        browser_scope: super::parity::mastra::stored_scope::StoredScope::of(&parts.extensions)
-            .cloned(),
+        browser_scope: Some(stored_scope),
         auth,
+        scope,
         judge,
         #[cfg(test)]
-        endpoint_override,
+        endpoint_override: parts.extensions.get().cloned().map(Extension),
         headers,
         agent_id: agent_id.to_owned(),
         agent,
         stored_model,
         tool_policy,
-        scope,
         input,
         run_id,
         is_stream: action == "stream",
@@ -526,6 +577,7 @@ async fn execute(
         browser,
         browser_scope,
         auth,
+        scope,
         judge,
         #[cfg(test)]
         endpoint_override,
@@ -534,7 +586,6 @@ async fn execute(
         agent,
         stored_model,
         tool_policy,
-        scope,
         input,
         run_id,
         is_stream,
@@ -787,10 +838,13 @@ async fn execute(
             Ok((guard, signal)) => (guard, Some(signal)),
             Err(response) => return response,
         },
-        (None, None) => match queue::direct(&storage, agent_id, &input, &run_id, model, &headers) {
-            Ok(guard) => (guard, None),
-            Err(response) => return response,
-        },
+        (None, None) => {
+            match queue::direct(&storage, &scope, agent_id, &input, &run_id, model, &headers).await
+            {
+                Ok(guard) => (guard, None),
+                Err(response) => return response,
+            }
+        }
     };
     let cancelled = thread_guard.cancelled();
     let work: Pin<Box<dyn Future<Output = Response> + Send + '_>> = Box::pin(async {
@@ -809,6 +863,7 @@ async fn execute(
             match memory::prepare(
                 &storage.pool,
                 &auth,
+                &scope,
                 &input,
                 thread_target,
                 &call,
@@ -926,6 +981,7 @@ async fn execute(
             run_id: &run_id,
             owner: &auth.user_id,
             scope: thread_guard.scope(),
+            tenant: Some(&scope),
             headers: &headers,
             journal: None,
         };
@@ -1064,7 +1120,7 @@ async fn execute(
         let scoring = scoring::Selection::new(
             &input,
             &judge,
-            Some(scope.project_key().to_owned()),
+            Some(scope.project_id().to_string()),
             thread_scope,
         );
         let (provider_headers, provider_response) = if let Some(state) = resume.as_mut() {

@@ -173,7 +173,10 @@ pub(super) async fn registered(
             match selected {
                 Some(model) => Some(model),
                 None => {
-                    factory_personal_models::get(pool, "local", "local")
+                    let (org, user) = scope.map_or(("local", "local"), |scope| {
+                        (scope.org_id(), scope.user_id())
+                    });
+                    factory_personal_models::get(pool, org, user)
                         .await
                         .map_err(|source| internal(headers, &source))?
                         .model_id

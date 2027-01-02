@@ -105,9 +105,7 @@ async fn create(request: Request, project_id: Uuid) -> Response {
             "Internal Server Error",
         );
     };
-    let Some(scope) = StoredScope::from_verified(&parts.extensions)
-        .or_else(|| StoredScope::of(&parts.extensions).cloned())
-    else {
+    let Some(scope) = StoredScope::from_verified(&parts.extensions) else {
         return error(
             StatusCode::INTERNAL_SERVER_ERROR,
             headers,
