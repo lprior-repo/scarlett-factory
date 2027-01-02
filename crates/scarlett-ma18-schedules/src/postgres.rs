@@ -3,7 +3,8 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Postgres, QueryBuilder, Row};
 
 use crate::domain::*;
-use crate::memory::snapshot_event;
+use crate::events::{TaskNotification, apply_notification_time};
+use crate::memory::{snapshot_event, task_event};
 use crate::ports::*;
 
 const SCHEDULE_COLUMNS: &str = "id, org_id, project_id, target, cron, timezone, status, next_fire_at, last_fire_at, last_run_id, metadata, created_at, updated_at, run_at, end_at, claim_id, claimed_at";
@@ -46,6 +47,41 @@ pub struct PostgresStore {
 impl PostgresStore {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
+    }
+
+    pub async fn event(
+        &self,
+        scope: &ProjectScope,
+        notification: &TaskNotification,
+    ) -> Result<Option<Value>, PortError> {
+        let row = sqlx::query(&format!("SELECT {TASK_COLUMNS} FROM public.scarlett_background_tasks WHERE org_id = $1 AND project_id = $2 AND id = $3"))
+            .bind(&scope.org)
+            .bind(scope.project)
+            .bind(physical_id(scope, &notification.task_id))
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(internal)?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let task = task_row(&row)?;
+        if !notification_matches(&notification.kind, task.status.as_str()) {
+            return Ok(None);
+        }
+        let mut event = task_event(&task, &notification.kind);
+        apply_notification_time(&mut event, notification);
+        Ok(Some(event))
+    }
+}
+
+fn notification_matches(kind: &str, status: &str) -> bool {
+    match kind {
+        "background-task-running" | "background-task-resumed" => status == "running",
+        "background-task-completed" => status == "completed",
+        "background-task-failed" => matches!(status, "failed" | "timed_out"),
+        "background-task-cancelled" => status == "cancelled",
+        "background-task-suspended" => status == "suspended",
+        _ => false,
     }
 }
 

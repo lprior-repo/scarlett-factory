@@ -6,8 +6,7 @@ DECLARE
     kind text;
     previous_status text;
     suspended_token bigint;
-    payload jsonb;
-    notification text;
+    notification jsonb;
 BEGIN
     IF NEW.org_id IS NULL OR NEW.project_id IS NULL THEN
         RETURN NEW;
@@ -32,47 +31,16 @@ BEGIN
     IF kind IS NULL THEN
         RETURN NEW;
     END IF;
-    payload := jsonb_build_object(
+    notification := jsonb_build_object(
+        'orgId', NEW.org_id,
+        'projectId', NEW.project_id,
         'taskId', substr(NEW.id, length('ma18:' || encode(convert_to(NEW.org_id, 'UTF8'), 'hex') || ':' || replace(NEW.project_id::text, '-', '') || ':') + 1),
-        'toolName', NEW.tool_name,
-        'toolCallId', NEW.tool_call_id,
-        'agentId', NEW.agent_id,
-        'runId', NEW.run_id,
-        'threadId', NEW.thread_id,
-        'resourceId', NEW.resource_id,
-        'args', NEW.args,
+        'kind', kind,
         'startedAt', CASE WHEN kind = 'background-task-running' THEN (EXTRACT(EPOCH FROM COALESCE(NEW."startedAtZ" AT TIME ZONE 'UTC', NEW."startedAt")) * 1000)::bigint END,
-        'resumeData', CASE WHEN kind = 'background-task-resumed' THEN NEW.resume_data END,
-        'suspendedAt', CASE WHEN kind = 'background-task-resumed' THEN suspended_token WHEN kind = 'background-task-suspended' THEN (EXTRACT(EPOCH FROM COALESCE(NEW."suspendedAtZ" AT TIME ZONE 'UTC', NEW."suspendedAt")) * 1000)::bigint END,
-        'result', CASE WHEN kind = 'background-task-completed' THEN NEW.result END,
-        'error', CASE WHEN kind = 'background-task-failed' THEN NEW.error END,
         'completedAt', CASE WHEN kind IN ('background-task-completed', 'background-task-failed', 'background-task-cancelled') THEN (EXTRACT(EPOCH FROM COALESCE(NEW."completedAtZ" AT TIME ZONE 'UTC', NEW."completedAt")) * 1000)::bigint END,
-        'suspendPayload', CASE WHEN kind = 'background-task-suspended' THEN NEW.suspend_payload END
+        'suspendedAt', CASE WHEN kind = 'background-task-resumed' THEN suspended_token WHEN kind = 'background-task-suspended' THEN (EXTRACT(EPOCH FROM COALESCE(NEW."suspendedAtZ" AT TIME ZONE 'UTC', NEW."suspendedAt")) * 1000)::bigint END
     );
-    notification := jsonb_build_object('type', kind, 'payload', payload)::text;
-    IF octet_length(notification) >= 8000 THEN
-        payload := jsonb_build_object(
-            'taskId', substr(NEW.id, length('ma18:' || encode(convert_to(NEW.org_id, 'UTF8'), 'hex') || ':' || replace(NEW.project_id::text, '-', '') || ':') + 1),
-            'toolName', NEW.tool_name,
-            'toolCallId', NEW.tool_call_id,
-            'agentId', NEW.agent_id,
-            'runId', NEW.run_id,
-            'threadId', NEW.thread_id,
-            'resourceId', NEW.resource_id,
-            'args', 'null'::jsonb,
-            'startedAt', CASE WHEN kind = 'background-task-running' THEN (EXTRACT(EPOCH FROM COALESCE(NEW."startedAtZ" AT TIME ZONE 'UTC', NEW."startedAt")) * 1000)::bigint END,
-            'resumeData', CASE WHEN kind = 'background-task-resumed' THEN 'null'::jsonb END,
-            'suspendedAt', CASE WHEN kind = 'background-task-resumed' THEN suspended_token WHEN kind = 'background-task-suspended' THEN (EXTRACT(EPOCH FROM COALESCE(NEW."suspendedAtZ" AT TIME ZONE 'UTC', NEW."suspendedAt")) * 1000)::bigint END,
-            'result', CASE WHEN kind = 'background-task-completed' THEN 'null'::jsonb END,
-            'error', CASE WHEN kind = 'background-task-failed' THEN 'null'::jsonb END,
-            'completedAt', CASE WHEN kind IN ('background-task-completed', 'background-task-failed', 'background-task-cancelled') THEN (EXTRACT(EPOCH FROM COALESCE(NEW."completedAtZ" AT TIME ZONE 'UTC', NEW."completedAt")) * 1000)::bigint END,
-            'suspendPayload', CASE WHEN kind = 'background-task-suspended' THEN 'null'::jsonb END
-        );
-        notification := jsonb_build_object('type', kind, 'payload', payload)::text;
-    END IF;
-    IF octet_length(notification) < 8000 THEN
-        PERFORM pg_notify('scarlett:background-tasks:' || NEW.org_id || ':' || NEW.project_id, notification);
-    END IF;
+    PERFORM pg_notify('scarlett_background_tasks', notification::text);
     RETURN NEW;
 END;
 $function$;

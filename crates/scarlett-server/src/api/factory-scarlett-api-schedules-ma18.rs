@@ -19,8 +19,8 @@ use sqlx::PgPool;
 use tokio::sync::{Notify, watch};
 
 use scarlett_ma18_schedules::domain::{AgentTarget, Schedule, Target, TargetKind, TriggerOutcome};
+use scarlett_ma18_schedules::events::PostgresTaskEvents;
 use scarlett_ma18_schedules::http::HttpState;
-use scarlett_ma18_schedules::memory::task_event_matches;
 use scarlett_ma18_schedules::ports::{
     Clock, Fire, FireOutcome, Ids, PortError, Principal, PrincipalPort, ProjectResolver,
     ProjectScope, Projects, Scheduler, SystemClock, TargetAccess, TargetCatalog, TaskEvents,
@@ -89,7 +89,7 @@ fn http_state(projects: &ProjectReads) -> HttpState {
     let background_tasks = Arc::new(BackgroundTaskService::new(
         store,
         Arc::new(PostgresTaskRunner::new(pool.clone())),
-        Arc::new(PostgresTaskEvents { pool }),
+        Arc::new(PostgresTaskEvents::new(pool)),
     ));
     HttpState {
         schedules,
@@ -457,62 +457,6 @@ async fn fire_agent(
             outcome: TriggerOutcome::Failed,
             error: Some("Scheduled agent generation returned no confirmed run".to_owned()),
         }),
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Background task events (SSE) — backed by Postgres LISTEN/NOTIFY
-// ---------------------------------------------------------------------------
-
-struct PostgresTaskEvents {
-    pool: PgPool,
-}
-
-#[async_trait]
-impl TaskEvents for PostgresTaskEvents {
-    async fn subscribe(
-        &self,
-        scope: &ProjectScope,
-        filter: &TaskStreamFilter,
-    ) -> Result<tokio::sync::mpsc::Receiver<Result<Value, PortError>>, PortError> {
-        let mut listener = sqlx::postgres::PgListener::connect_with(&self.pool)
-            .await
-            .map_err(|error| PortError::Internal(error.to_string()))?;
-        let channel = format!("scarlett:background-tasks:{}:{}", scope.org, scope.project);
-        listener
-            .listen(&channel)
-            .await
-            .map_err(|error| PortError::Internal(error.to_string()))?;
-        let (tx, rx) = tokio::sync::mpsc::channel(64);
-        let scope = scope.clone();
-        let filter = filter.clone();
-        tokio::spawn(async move {
-            let result = async {
-                loop {
-                    let Some(notification) = listener
-                        .try_recv()
-                        .await
-                        .map_err(|error| PortError::Internal(error.to_string()))?
-                    else {
-                        return Err(PortError::Internal(
-                            "background task event listener disconnected".to_owned(),
-                        ));
-                    };
-                    let event: Value = serde_json::from_str(notification.payload())
-                        .map_err(|error| PortError::Internal(error.to_string()))?;
-                    if !task_event_matches(&event, &filter) {
-                        continue;
-                    }
-                    if tx.send(Ok(event)).await.is_err() {
-                        return Ok(());
-                    }
-                }
-            };
-            if let Err(error) = result.await {
-                let _ = tx.send(Err(error)).await;
-            }
-        });
-        Ok(rx)
     }
 }
 

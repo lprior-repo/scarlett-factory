@@ -634,14 +634,14 @@ impl TaskEvents for MemoryEvents {
         &self,
         scope: &ProjectScope,
         filter: &TaskStreamFilter,
-    ) -> Result<tokio::sync::mpsc::Receiver<Result<Value, PortError>>, PortError> {
+    ) -> Result<TaskEventStream, PortError> {
         let (sender, receiver) = tokio::sync::mpsc::channel(64);
         lock(&self.subscribers)?.push(MemorySubscriber {
             scope: scope.clone(),
             filter: filter.clone(),
             sender,
         });
-        Ok(receiver)
+        Ok(TaskEventStream::buffered(receiver))
     }
 }
 
