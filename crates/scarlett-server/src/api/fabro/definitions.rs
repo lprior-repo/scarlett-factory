@@ -25,6 +25,7 @@ use super::configuration::{
     ConfigurationError, Environment, McpServer, PgConfigurationStore, RunDefaults, Scope,
     SettingsHostProcessPolicy,
 };
+use crate::run_engine;
 use uuid::Uuid;
 
 #[path = "definitions-graph.rs"]
@@ -612,6 +613,13 @@ async fn create_run(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
+    if let Some(reason) = run_engine::refusal() {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "run_engine_unavailable",
+            reason,
+        ));
+    }
     let actor = state.authority.authorize(&headers).await?;
     if !actor.can_manage_runs {
         return Err(ApiError::without_code(
