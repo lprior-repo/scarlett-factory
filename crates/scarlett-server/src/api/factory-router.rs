@@ -1020,6 +1020,12 @@ pub(super) fn router_with_provider_registry(
         .merge(factory_api_agent_builder_routes::router())
         .merge(factory_api_provider_routes::router(provider_registry))
         .merge(factory_web_source_control_routes::router())
+        .fallback(factory_route_registry::fallback)
+        .layer(from_fn(super::parity::dispatch))
+        .layer(middleware::from_fn_with_state(
+            original.clone(),
+            native_route_registry_guard,
+        ))
         .layer(Extension(Arc::new(
             factory_scarlett_api_stored_agents::models::Selections::new(projects.pool.clone()),
         )))
@@ -1029,12 +1035,6 @@ pub(super) fn router_with_provider_registry(
         .layer(Extension(runtime.live_runs))
         .layer(Extension(feed))
         .layer(Extension(stage_wake))
-        .layer(middleware::from_fn_with_state(
-            original.clone(),
-            native_route_registry_guard,
-        ))
-        .fallback(factory_route_registry::fallback)
-        .layer(from_fn(super::parity::dispatch))
         .layer(Extension(projects))
         .layer(from_fn(request_gate))
         .layer(from_fn(super::parity::outside_api_dispatch))
