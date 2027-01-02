@@ -1,9 +1,8 @@
-#[cfg(test)]
 use axum::Router;
+use sqlx::PgPool;
 
+use super::artifacts;
 use crate::units::parity::Operation;
-#[cfg(test)]
-use crate::units::parity::typed501_router_for;
 
 pub(crate) const OPERATIONS: &[Operation] = &[
     Operation {
@@ -98,9 +97,14 @@ pub(crate) const OPERATIONS: &[Operation] = &[
     },
 ];
 
-#[cfg(test)]
-pub(crate) fn router() -> Router {
-    typed501_router_for(OPERATIONS)
+pub(crate) fn router<S>(pool: PgPool) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    Router::new().nest(
+        "/api/v1",
+        artifacts::routes(artifacts::connect::state(pool)),
+    )
 }
 
 #[cfg(test)]
@@ -111,14 +115,14 @@ mod tests {
     };
     use tower::ServiceExt;
 
-    use super::{OPERATIONS, router};
-    use crate::units::parity::sample_path;
+    use super::OPERATIONS;
+    use crate::units::parity::{sample_path, typed501_router_for};
 
     #[tokio::test]
     async fn every_fb07_operation_reaches_its_typed_slice() -> Result<(), Box<dyn std::error::Error>>
     {
         assert_eq!(OPERATIONS.len(), 9);
-        let app = router();
+        let app = typed501_router_for(OPERATIONS);
         for operation in OPERATIONS
             .iter()
             .filter(|operation| operation.state == crate::units::parity::State::Typed501)
