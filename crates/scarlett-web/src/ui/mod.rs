@@ -1,7 +1,5 @@
 use dioxus::prelude::*;
 
-use crate::routes::Route;
-
 mod dialog;
 mod filter;
 mod icon;
@@ -13,14 +11,16 @@ mod table;
 pub(crate) use dialog::Dialog;
 pub(crate) use filter::FilterBar;
 pub(crate) use icon::Icon;
-pub(crate) use resource::{Failure, Problem, Wording, resource_view, resource_view_state};
+pub(crate) use resource::{
+    Failure, Problem, ProblemNotice, Wording, problem_notice, resource_view, resource_view_state,
+};
 pub(crate) use skeleton::Skeleton;
 pub(crate) use status::{StatusBadge, Tone};
 pub(crate) use table::{DataTable, Pager, PagerNav};
 
 #[component]
 pub(super) fn NavItem(
-    to: Route,
+    to: String,
     icon: Icon,
     label: String,
     #[props(default)] active: bool,

@@ -5,7 +5,7 @@ use std::{
     rc::Rc,
     sync::atomic::{AtomicU32, Ordering},
 };
-use wasm_bindgen::JsCast;
+use wasm_bindgen::{JsCast, closure::Closure};
 use web_sys::{HtmlDialogElement, HtmlElement};
 
 static NEXT_TITLE: AtomicU32 = AtomicU32::new(0);
@@ -13,6 +13,7 @@ static NEXT_TITLE: AtomicU32 = AtomicU32::new(0);
 struct Opened {
     dialog: HtmlDialogElement,
     opener: Option<HtmlElement>,
+    onclose: Closure<dyn FnMut(web_sys::Event)>,
 }
 
 fn active_element() -> Option<HtmlElement> {
@@ -30,6 +31,9 @@ fn fire_once(fired: &Rc<RefCell<bool>>, on_close: EventHandler<()>) {
     }
 }
 fn give_back(opened: Opened) {
+    let _ = opened
+        .dialog
+        .remove_event_listener_with_callback("close", opened.onclose.as_ref().unchecked_ref());
     opened.dialog.close();
     if let Some(opener) = opened.opener
         && let Err(error) = opener.focus()
@@ -82,7 +86,19 @@ pub(crate) fn Dialog(
                 };
                 let opener = active_element();
                 match dialog.show_modal() {
-                    Ok(()) => *opened.borrow_mut() = Some(Opened { dialog, opener }),
+                    Ok(()) => {
+                        let close_fired = Rc::clone(&fired_onmounted);
+                        let onclose = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
+                            fire_once(&close_fired, on_close);
+                        });
+                        if let Err(listener_error) = dialog.add_event_listener_with_callback(
+                            "close",
+                            onclose.as_ref().unchecked_ref(),
+                        ) {
+                            tracing::warn!(?listener_error, "Could not listen for dialog close");
+                        }
+                        *opened.borrow_mut() = Some(Opened { dialog, opener, onclose });
+                    }
                     Err(show_error) => {
                         error.set(Some(format!("Could not open a dialog: {show_error:?}")));
                         fire_once(&fired_onmounted, on_close);
