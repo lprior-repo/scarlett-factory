@@ -481,8 +481,13 @@ async fn create_agent(
         validation::align_models(None, &mut config);
     }
     let mut writer = AgentWrite::insert(pool, scope, id, body).await?;
-    validation::check_prompt_references(&mut *writer.tx, prompt_scope, config.get("instructions"))
-        .await?;
+    validation::check_prompt_references(
+        &mut *writer.tx,
+        scope,
+        prompt_scope,
+        config.get("instructions"),
+    )
+    .await?;
     let changed = CONFIG
         .iter()
         .filter(|field| config.get(**field).is_some())
@@ -574,7 +579,8 @@ async fn update_agent(
         let instructions = body
             .get("instructions")
             .or_else(|| config.get("instructions"));
-        validation::check_prompt_references(&mut *writer.tx, prompt_scope, instructions).await?;
+        validation::check_prompt_references(&mut *writer.tx, scope, prompt_scope, instructions)
+            .await?;
     }
     patch_locked(writer, config, &body).await
 }
@@ -811,7 +817,8 @@ pub(super) async fn activate(
             .await?
             .ok_or(sqlx::Error::RowNotFound)?;
         let instructions = version.get("instructions");
-        validation::check_prompt_references(&mut *writer.tx, prompt_scope, instructions).await?;
+        validation::check_prompt_references(&mut *writer.tx, scope, prompt_scope, instructions)
+            .await?;
         writer.publish(version_id).await?;
         writer
             .finish(json!({

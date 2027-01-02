@@ -8,6 +8,7 @@ use sqlx::{Executor, Postgres};
 use super::{js_trim, mutations::WriteError};
 use crate::units::{
     factory_scarlett_api_agents::agent_is_registered, factory_scarlett_api_responses::compose,
+    parity::mastra::stored_scope::StoredScope,
 };
 
 const MAX_AVATAR_BYTES: usize = 524_288;
@@ -120,13 +121,22 @@ pub(super) fn normalize_browser(config: &mut Value) {
 
 pub(super) async fn check_prompt_references(
     db: impl Executor<'_, Database = Postgres>,
+    scope: &StoredScope,
     prompt_scope: &str,
     instructions: Option<&Value>,
 ) -> Result<(), WriteError> {
     let Some(blocks) = instructions.and_then(Value::as_array) else {
         return Ok(());
     };
-    match compose::check_references(db, blocks, prompt_scope).await {
+    match compose::check_references(
+        db,
+        blocks,
+        prompt_scope,
+        Some(scope.org_id()),
+        Some(scope.project_key()),
+    )
+    .await
+    {
         Ok(()) => Ok(()),
         Err(compose::Error::Storage(error)) => Err(error.into()),
         Err(error) => Err(rejected(error.to_string())),
