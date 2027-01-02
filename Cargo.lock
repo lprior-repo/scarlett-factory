@@ -4044,6 +4044,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pty-process"
+version = "0.5.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5f0cff49b5194f464ce14bfaef7d6dba180889934e9bfa37ca5f2528ea515c0b"
+dependencies = [
+ "rustix",
+ "tokio",
+]
+
+[[package]]
 name = "publicsuffix"
 version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4832,10 +4842,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "scarlett-latency"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "scarlett-flow",
+ "scarlett-runtime",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "scarlett-parity"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 
@@ -4903,6 +4929,7 @@ dependencies = [
  "ort",
  "ort-sys",
  "proptest",
+ "pty-process",
  "regex",
  "reqwest 0.13.5",
  "rig-core",

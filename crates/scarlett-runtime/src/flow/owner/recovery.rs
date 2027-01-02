@@ -54,12 +54,20 @@ fn start_context(bytes: &[u8]) -> Result<Value, Error> {
         origin: "host".into(),
         body: codec::unpack(bytes)?,
     };
-    let Record::Host(Event::Started {
-        context,
-        execution,
-        entry,
-        ..
-    }) = wire::decode(&input).map_err(|_| invalid())?
+    let Record::Host(
+        Event::Started {
+            context,
+            execution,
+            entry,
+            ..
+        }
+        | Event::StartedUnder {
+            context,
+            execution,
+            entry,
+            ..
+        },
+    ) = wire::decode(&input).map_err(|_| invalid())?
     else {
         return Err(invalid());
     };
@@ -108,6 +116,13 @@ fn validate_start_record(
     Ok(())
 }
 
+fn start_of(record: &Record) -> Option<(u32, &Rc<Value>)> {
+    match record {
+        Record::Host(event) => event.start_view(),
+        _ => None,
+    }
+}
+
 fn play(
     lease: &Lease,
     graph: &[u8],
@@ -123,34 +138,20 @@ fn play(
     let records_len = records.len();
     let mut bytes = 0usize;
     let mut log = Vec::with_capacity(records_len);
-    let mut index = 0usize;
-    while index < records_len {
-        let stored = records.get(index).ok_or_else(invalid)?;
+    for stored in &records {
         bytes = bytes.checked_add(stored.body.len()).ok_or_else(invalid)?;
         if bytes > limits::MAX_LOG_BYTES {
             return Err(invalid());
         }
         let record = wire::decode(stored).map_err(|_| invalid())?;
-        match &record {
-            Record::Host(
-                Event::Started {
-                    execution,
-                    context: input,
-                    ..
-                }
-                | Event::StartedWithCounts {
-                    execution,
-                    context: input,
-                    ..
-                },
-            ) => {
-                validate_start_record(offset, log.len(), lease, *execution, input, context)?;
+        match start_of(&record) {
+            Some((execution, input)) => {
+                validate_start_record(offset, log.len(), lease, execution, input, context)?;
             }
-            _ if offset == 0 && log.is_empty() => return Err(invalid()),
-            _ => {}
+            None if offset == 0 && log.is_empty() => return Err(invalid()),
+            None => {}
         }
         log.push(record);
-        index = index.checked_add(1).ok_or_else(invalid)?;
     }
     let state = match base {
         Some(state) => catch_up(state, &log),

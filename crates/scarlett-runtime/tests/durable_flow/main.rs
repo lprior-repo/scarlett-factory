@@ -20,6 +20,8 @@ mod cancel;
 mod child_halt;
 mod claim_reuse;
 mod claims;
+#[cfg(target_os = "linux")]
+mod cli_parallel_limit;
 #[cfg(unix)]
 mod cli_service;
 mod cli_structured;
@@ -30,6 +32,7 @@ mod contended;
 mod controls;
 mod crash_every_record;
 mod cutover;
+mod deep_output;
 mod fabro_child;
 mod fabro_gate;
 mod fencing;
@@ -132,6 +135,7 @@ mod typed_inputs;
 mod unapplied_gap;
 mod verified_change;
 mod version_release;
+mod version_resume;
 mod wait_race;
 mod waits;
 mod wide_effects;
