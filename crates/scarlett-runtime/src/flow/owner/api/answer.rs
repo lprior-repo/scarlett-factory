@@ -127,14 +127,14 @@ pub async fn answer_execution_in(
         || key.firing < 0
         || key.attempt < 0
         || !super::fence::permits(true, key.execution, execution)
-        || !matches!(status.as_str(), "running" | "success" | "failed")
+        || !matches!(status.as_str(), "running" | "waiting-budget" | "success" | "failed")
     {
         return Ok(false);
     }
     let body = encode_answer(project, key, value)?;
     match question(tx, key).await? {
         Some(Question::Answered) => store::waits::matches_answer(tx, key, &body).await,
-        Some(Question::Pending) if status == "running" => {
+        Some(Question::Pending) if matches!(status.as_str(), "running" | "waiting-budget") => {
             store::waits::answer_locked(tx, project, key, &body).await
         }
         _ => Ok(false),

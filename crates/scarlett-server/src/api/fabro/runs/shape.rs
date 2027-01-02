@@ -25,18 +25,20 @@ impl FailureReason {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RunStatus {
     Running,
+    WaitingBudget,
     Succeeded,
     Failed(FailureReason),
 }
 
 impl RunStatus {
     pub fn is_terminal(self) -> bool {
-        !matches!(self, Self::Running)
+        !matches!(self, Self::Running | Self::WaitingBudget)
     }
 
     pub fn display_text(self) -> String {
         match self {
             Self::Running => "running".to_string(),
+            Self::WaitingBudget => "waiting-budget".to_string(),
             Self::Succeeded => "succeeded(completed)".to_string(),
             Self::Failed(reason) => format!("failed({})", reason.as_str()),
         }
@@ -45,6 +47,7 @@ impl RunStatus {
     fn value(self) -> Value {
         match self {
             Self::Running => json!({"kind": "running"}),
+            Self::WaitingBudget => json!({"kind": "waiting-budget"}),
             Self::Succeeded => json!({"kind": "succeeded", "reason": "completed"}),
             Self::Failed(reason) => json!({"kind": "failed", "reason": reason.as_str()}),
         }

@@ -76,7 +76,7 @@ async fn descendants(
              UNION
              SELECT c.run_id, c.project_id FROM tree t
              JOIN flow.run c ON c.parent_run = t.run_id AND c.project_id = t.project_id
-             WHERE c.status = 'running'
+             WHERE c.status IN ('running','waiting-budget')
          )
          SELECT run_id FROM tree WHERE run_id <> $1 ORDER BY run_id",
     )
@@ -136,7 +136,7 @@ async fn insert(
         "INSERT INTO flow.hold (run_id, reason, since)
          SELECT r.run_id, $2, COALESCE((SELECT min(h.since) FROM flow.hold h WHERE h.run_id = r.run_id),
                                        clock_timestamp())
-         FROM flow.run r WHERE r.run_id = ANY($1) AND r.status = 'running'
+         FROM flow.run r WHERE r.run_id = ANY($1) AND r.status IN ('running','waiting-budget')
          ON CONFLICT (run_id, reason) DO NOTHING",
     )
     .bind(runs)
@@ -226,7 +226,7 @@ pub(crate) async fn finish(
         None => {
             sqlx::query(
                 "UPDATE flow.run SET status = $2, result = $3, finished_at = clock_timestamp()
-                 WHERE run_id = $1 AND status = 'running' AND execution = 0 AND next_seq = 0
+                 WHERE run_id = $1 AND status IN ('running','waiting-budget') AND execution = 0 AND next_seq = 0
                    AND parent_run IS NULL",
             )
             .bind(run)
@@ -238,7 +238,7 @@ pub(crate) async fn finish(
         Some(parent) => {
             sqlx::query(
                 "UPDATE flow.run SET status = $2, result = $3, finished_at = clock_timestamp()
-                 WHERE run_id = $1 AND status = 'running' AND execution = 0 AND next_seq = 0
+                 WHERE run_id = $1 AND status IN ('running','waiting-budget') AND execution = 0 AND next_seq = 0
                    AND parent_run IS NOT DISTINCT FROM $4",
             )
             .bind(run)

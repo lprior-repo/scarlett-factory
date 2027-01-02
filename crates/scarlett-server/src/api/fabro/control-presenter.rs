@@ -75,6 +75,7 @@ fn legacy_id(id: RunId) -> Result<LegacyRunId, ControlError> {
 fn stored_status(status: scarlett_runtime::api_runs::RunStatus) -> RunStatus {
     match status {
         scarlett_runtime::api_runs::RunStatus::Running => RunStatus::Running,
+        scarlett_runtime::api_runs::RunStatus::WaitingBudget => RunStatus::WaitingBudget,
         scarlett_runtime::api_runs::RunStatus::Succeeded => RunStatus::Succeeded,
         scarlett_runtime::api_runs::RunStatus::Failed(StoredFailureReason::Cancelled) => {
             RunStatus::Failed(FailureReason::Cancelled)

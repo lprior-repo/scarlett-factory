@@ -27,7 +27,7 @@ async fn start(
     name: &str,
 ) -> Result<(Owner<StandardPolicy>, Uuid, i16), Box<dyn std::error::Error>> {
     owner::install(pool).await?;
-    sqlx::query("INSERT INTO flow.budget (project_id, ceiling) VALUES ($1, $2)")
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling) VALUES ($1, $2) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .bind(project)
         .bind(ceiling)
         .execute(pool)

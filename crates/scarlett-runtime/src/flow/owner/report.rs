@@ -72,7 +72,7 @@ pub async fn inspect_execution(
         return Ok(report);
     }
     let frames = fetch_frames(&mut tx, project, run, execution, bytes).await?;
-    let pending = if execution == current && status == "running" {
+    let pending = if execution == current && matches!(status, "running" | "waiting-budget") {
         questions::pending(&mut tx, project, run, execution).await?
     } else {
         questions::Pending::new()

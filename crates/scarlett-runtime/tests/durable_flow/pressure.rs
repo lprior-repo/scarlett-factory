@@ -72,7 +72,7 @@ async fn tiny_writer_commits_distinct_runs_and_rejects_duplicate_sequence()
 -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 20, 0)")
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 20, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .bind("pressure")
         .execute(pool)
         .await?;
@@ -139,7 +139,7 @@ async fn tiny_writer_commits_distinct_runs_and_rejects_duplicate_sequence()
 async fn dropped_paid_receipt_does_not_duplicate_effect_or_spend() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 20, 0)")
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 20, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .bind("pressure-paid")
         .execute(pool)
         .await?;
@@ -201,7 +201,7 @@ async fn cancelled_receipt_does_not_strand_sibling_or_duplicate_effect() -> Resu
 {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 20, 0)")
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 20, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .bind("pressure-cancel")
         .execute(pool)
         .await?;
@@ -264,7 +264,7 @@ async fn cancelled_receipt_does_not_strand_sibling_or_duplicate_effect() -> Resu
 async fn dropped_receipt_still_commits_once_and_expires_lease() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 20, 0)")
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 20, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .bind("pressure-drop")
         .execute(pool)
         .await?;
@@ -326,7 +326,7 @@ async fn same_shard_batch_commits_before_dropped_receipt_expires_authority()
 -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 20, 0)")
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 20, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .bind("pressure-batch")
         .execute(pool)
         .await?;
@@ -393,7 +393,7 @@ async fn same_shard_split_writer_preserves_committed_prefix_after_lease_revocati
     let first_id = start_for(pool, project, "first").await?;
     let stale_id = start_for(pool, project, "stale").await?;
     let fault_id = start_for(pool, project, "fault").await?;
-    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 20, 0)")
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 20, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .bind(project)
         .execute(pool)
         .await?;

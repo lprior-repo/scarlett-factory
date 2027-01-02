@@ -71,15 +71,18 @@ CREATE TABLE IF NOT EXISTS flow.run (
     next_seq bigint NOT NULL DEFAULT 0 CHECK (next_seq >= 0),
     log_bytes bigint NOT NULL DEFAULT 0 CHECK (log_bytes >= 0 AND log_bytes <= 67108864),
     status text NOT NULL DEFAULT 'running'
-        CHECK (status IN ('running', 'success', 'failed', 'cancelled', 'halted')),
+        CHECK (status IN ('running', 'success', 'failed', 'cancelled', 'halted', 'waiting-budget')),
     result bytea,
     created_at timestamptz NOT NULL DEFAULT now(),
     finished_at timestamptz,
     UNIQUE (project_id, start_key),
-    CHECK ((status = 'running') = (finished_at IS NULL))
+    CHECK ((status IN ('running', 'waiting-budget')) = (finished_at IS NULL))
 ) WITH (fillfactor = 70);
 
-CREATE INDEX IF NOT EXISTS run_live ON flow.run (shard) WHERE status = 'running';
+ALTER TABLE flow.run
+    ADD COLUMN IF NOT EXISTS budget_needed_microusd bigint NOT NULL DEFAULT 0 CHECK (budget_needed_microusd >= 0);
+
+CREATE INDEX IF NOT EXISTS run_live ON flow.run (shard) WHERE status IN ('running', 'waiting-budget');
 CREATE UNIQUE INDEX IF NOT EXISTS run_id_shard ON flow.run (run_id, shard);
 CREATE INDEX IF NOT EXISTS run_project_created ON flow.run
     (project_id, created_at DESC, run_id DESC);

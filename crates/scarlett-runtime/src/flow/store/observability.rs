@@ -80,7 +80,7 @@ pub async fn unsupported(pool: &PgPool, supported: &[i32]) -> Result<Vec<(i32, i
         "SELECT r.engine_version, count(*)::bigint AS runs
          FROM flow.run r
          JOIN flow.shard s ON s.shard = r.shard
-         WHERE r.status = 'running'
+         WHERE r.status IN ('running','waiting-budget')
            AND NOT (r.engine_version = ANY($1::integer[]))
            AND s.engine_version = r.engine_version
            AND NOT (

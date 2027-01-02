@@ -132,7 +132,7 @@ async fn stale_save_after_budget_wait_does_not_write_effects() -> Result<(), sql
     let db = super::fixture().await?;
     let pool = &db.pool;
     schema::install(pool).await?;
-    sqlx::query("INSERT INTO flow.budget (project_id, ceiling) VALUES ('renew-fences', 100)")
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling) VALUES ('renew-fences', 100) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .execute(pool)
         .await?;
     let run_id = run(pool, "budget-lock").await?;

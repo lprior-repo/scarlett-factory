@@ -173,7 +173,7 @@ pub(crate) async fn open(
          JOIN flow.effect_receipt e USING (run_id, execution, firing, attempt, claim_no)
          WHERE s.state='running' AND s.claim_until <= statement_timestamp()
            AND s.repeat='never' AND s.signal IS NULL
-           AND r.status='running' AND r.engine_version=$1 AND ($2::uuid IS NULL OR s.run_id=$2)
+           AND r.status IN ('running','waiting-budget') AND r.engine_version=$1 AND ($2::uuid IS NULL OR s.run_id=$2)
            AND e.outcome IS NULL AND e.checked_at IS NULL
          ORDER BY s.claim_until, s.run_id, s.firing, s.attempt LIMIT $3",
     )

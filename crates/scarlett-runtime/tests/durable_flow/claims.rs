@@ -90,18 +90,7 @@ async fn claim_sets_started_at_and_terminal_paths_set_finished_at() -> Result<()
     assert_ne!(restarted.as_deref(), started.as_deref());
     assert_eq!(cleared, None);
 
-    let lease = super::lease(pool, run_id, "owner-times-2").await?;
-    assert!(
-        scarlett_runtime::flow::store::turn::save(
-            pool,
-            &lease,
-            &scarlett_runtime::flow::store::types::Save {
-                completed: vec![(reclaimed.key, 0)],
-                ..Default::default()
-            },
-        )
-        .await?
-    );
+    assert!(steps::complete(pool, &reclaimed, r#"{"done":true}"#).await?);
     let (after_done, done) = step_times(pool, &key).await?;
     assert_eq!(after_done, restarted);
     assert!(done.is_some());

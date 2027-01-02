@@ -10,6 +10,7 @@ pub enum FailureReason {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RunStatus {
     Running,
+    WaitingBudget,
     Succeeded,
     Failed(FailureReason),
 }
@@ -23,14 +24,16 @@ impl RunStatus {
 #[derive(Clone, Copy)]
 enum FlowStatus {
     Running,
+    WaitingBudget,
     Success,
     Failed,
     Cancelled,
     Halted,
 }
 
-const FLOW_STATUSES: [(&str, FlowStatus); 5] = [
+const FLOW_STATUSES: [(&str, FlowStatus); 6] = [
     ("running", FlowStatus::Running),
+    ("waiting-budget", FlowStatus::WaitingBudget),
     ("success", FlowStatus::Success),
     ("failed", FlowStatus::Failed),
     ("cancelled", FlowStatus::Cancelled),
@@ -40,6 +43,7 @@ const FLOW_STATUSES: [(&str, FlowStatus); 5] = [
 fn map(status: FlowStatus) -> RunStatus {
     match status {
         FlowStatus::Running => RunStatus::Running,
+        FlowStatus::WaitingBudget => RunStatus::WaitingBudget,
         FlowStatus::Success => RunStatus::Succeeded,
         FlowStatus::Failed => RunStatus::Failed(FailureReason::WorkflowError),
         FlowStatus::Cancelled => RunStatus::Failed(FailureReason::Cancelled),

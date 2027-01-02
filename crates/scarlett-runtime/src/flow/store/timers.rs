@@ -25,7 +25,7 @@ pub async fn delays(
          WHERE r.shard = t.shard
            AND r.execution = t.execution
            AND r.shard = $1
-           AND r.status = 'running'
+           AND r.status IN ('running','waiting-budget')
          ORDER BY t.due_at, t.run_id, t.execution, t.firing, t.attempt, t.kind
          LIMIT $2",
     )
@@ -63,7 +63,7 @@ pub async fn due(
          WHERE r.shard = t.shard
            AND r.execution = t.execution
            AND r.shard = $1
-           AND r.status = 'running'
+           AND r.status IN ('running','waiting-budget')
            AND t.due_at <= statement_timestamp()
            AND NOT (t.kind = 'timeout' AND EXISTS (
                SELECT 1 FROM flow.hold h JOIN flow.step s ON s.run_id = h.run_id

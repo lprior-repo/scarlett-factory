@@ -34,7 +34,7 @@ pub(crate) async fn enqueue_locked(
     if key.is_empty() || key.len() > MAX_DEDUPE_KEY {
         return Err(protocol("invalid dedupe key"));
     }
-    let inserted = sqlx::query("INSERT INTO flow.inbox (shard, run_id, dedupe_key, body) SELECT r.shard, r.run_id, $2, $3 FROM flow.run r WHERE r.run_id = $1 AND r.status = 'running' ON CONFLICT (run_id, dedupe_key) DO NOTHING")
+    let inserted = sqlx::query("INSERT INTO flow.inbox (shard, run_id, dedupe_key, body) SELECT r.shard, r.run_id, $2, $3 FROM flow.run r WHERE r.run_id = $1 AND r.status IN ('running','waiting-budget') ON CONFLICT (run_id, dedupe_key) DO NOTHING")
         .bind(run).bind(key).bind(pack(body)?).execute(&mut **tx).await?.rows_affected() == 1;
     if inserted {
         sqlx::query("SELECT pg_notify('scarlett_flow', $1)")
@@ -159,7 +159,7 @@ async fn wake_terminal_parents(
     if sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM flow.inbox WHERE run_id=ANY($1::uuid[]) AND applied_at IS NULL)").bind(&terminal).fetch_one(&mut **tx).await? {
         return Err(protocol("terminal save has unapplied inbox messages"));
     }
-    let rows = sqlx::query_as::<_, (Uuid, Uuid, String)>("SELECT p.run_id, c.run_id, c.status FROM flow.run c JOIN flow.run p ON p.run_id = c.parent_run AND p.project_id = c.project_id WHERE c.run_id = ANY($1::uuid[]) AND c.status IN ('success', 'failed', 'cancelled', 'halted') AND p.status = 'running' AND p.run_id <> ALL($1::uuid[]) ORDER BY p.run_id, c.run_id FOR SHARE OF p").bind(&terminal).fetch_all(&mut **tx).await?;
+    let rows = sqlx::query_as::<_, (Uuid, Uuid, String)>("SELECT p.run_id, c.run_id, c.status FROM flow.run c JOIN flow.run p ON p.run_id = c.parent_run AND p.project_id = c.project_id WHERE c.run_id = ANY($1::uuid[]) AND c.status IN ('success', 'failed', 'cancelled', 'halted') AND p.status IN ('running','waiting-budget') AND p.run_id <> ALL($1::uuid[]) ORDER BY p.run_id, c.run_id FOR SHARE OF p").bind(&terminal).fetch_all(&mut **tx).await?;
     assert!(rows.len() <= terminal.len());
     for (parent, child, status) in rows {
         if !wake_parent(tx, parent, child, &status).await? {
@@ -187,7 +187,7 @@ pub async fn send(pool: &PgPool, run: Uuid, key: &str, body: &str) -> Result<boo
     assert!(key.len() <= MAX_DEDUPE_KEY);
     let mut tx = pool.begin().await?;
     let live = sqlx::query_scalar::<_, bool>(
-        "SELECT status='running' FROM flow.run WHERE run_id=$1 FOR SHARE",
+        "SELECT status IN ('running','waiting-budget') FROM flow.run WHERE run_id=$1 FOR SHARE",
     )
     .bind(run)
     .fetch_optional(&mut *tx)
@@ -206,7 +206,7 @@ pub async fn pending(pool: &PgPool, lease: &Lease) -> Result<Vec<Message>, sqlx:
         "SELECT i.inbox_id, i.body
          FROM flow.inbox i JOIN flow.run r USING (run_id, shard)
          WHERE i.run_id = $1 AND i.shard = $2 AND i.applied_at IS NULL
-           AND r.status = 'running' AND r.execution = $3 AND r.engine_version = $4
+           AND r.status IN ('running','waiting-budget') AND r.execution = $3 AND r.engine_version = $4
          ORDER BY i.inbox_id LIMIT 100",
     )
     .bind(lease.run_id)
@@ -260,7 +260,7 @@ async fn gather_with<T>(
              JOIN flow.shard s ON s.shard = r.shard
              WHERE i.shard = $1
                AND i.applied_at IS NULL
-               AND r.status = 'running'
+               AND r.status IN ('running','waiting-budget')
                AND r.shard = i.shard
                AND r.engine_version = s.engine_version
                AND s.lease_no = $2

@@ -268,7 +268,7 @@ pub async fn project_run_counts(
     project: &str,
 ) -> Result<RunCounts, sqlx::Error> {
     let row = sqlx::query(
-        "SELECT count(*) AS total, count(*) FILTER (WHERE r.status = 'running') AS running \
+        "SELECT count(*) AS total, count(*) FILTER (WHERE r.status IN ('running','waiting-budget')) AS running \
          FROM (SELECT run_id, status FROM flow.run WHERE project_id = $2) r \
          FULL JOIN (SELECT run_id FROM public.scarlett_api_runs \
                     WHERE org = $1 AND project_id = $2) m USING (run_id)",

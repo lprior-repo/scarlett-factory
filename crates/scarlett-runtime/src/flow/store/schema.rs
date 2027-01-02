@@ -17,13 +17,15 @@ const STEP_ATTEMPT_TIMES_SQL: &str =
     include_str!("../../../../../migrations/0471-flow-step-attempt-times.sql");
 const CONFIGURATION_REVISIONS_SQL: &str =
     include_str!("../../../../../migrations/0472-run-configuration-revisions.sql");
+const BUDGET_PROVISION_SQL: &str =
+    include_str!("../../../../../migrations/0495-flow-budget-provision.sql");
 const RUN_SIGNAL_SQL: &str =
     include_str!("../../../../../migrations/0489-flow-run-signal.sql");
 const SEALED_PUBLICATIONS_SQL: &str =
     include_str!("../../../../../migrations/0480-sealed-publications.sql");
 const API_RUN_LOGS_SQL: &str = include_str!("../../../../../migrations/0250-api-run-logs.sql");
 
-fn migrations() -> [&'static str; 15] {
+fn migrations() -> [&'static str; 16] {
     let migrations = [
         SCHEMA_SQL,
         FLOW_AWAKEABLES_DDL,
@@ -40,8 +42,9 @@ fn migrations() -> [&'static str; 15] {
         CONFIGURATION_REVISIONS_SQL,
         SEALED_PUBLICATIONS_SQL,
         API_RUN_LOGS_SQL,
+        BUDGET_PROVISION_SQL,
     ];
-    assert!(migrations.len() == 15);
+    assert!(migrations.len() == 16);
     assert!(migrations.iter().all(|migration| !migration.is_empty()));
     migrations
 }
@@ -54,7 +57,7 @@ pub async fn install(pool: &PgPool) -> Result<(), sqlx::Error> {
 
 pub async fn install_in(tx: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
     let migrations = migrations();
-    assert!(migrations.len() == 15);
+    assert!(migrations.len() == 16);
     assert!(migrations.iter().all(|migration| !migration.is_empty()));
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(SCHEMA_LOCK_KEY)

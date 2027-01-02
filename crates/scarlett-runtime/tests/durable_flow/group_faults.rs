@@ -428,7 +428,7 @@ async fn competing_budget_saves_commit_once_and_refresh_the_loser() -> Result<()
     let project = "split-budget";
     let (first, a) = run(&db.pool, project, "first").await?;
     let (second, b) = run(&db.pool, project, "second").await?;
-    sqlx::query("INSERT INTO flow.budget(project_id, ceiling) VALUES ($1, 1)")
+    sqlx::query("INSERT INTO flow.budget(project_id, ceiling) VALUES ($1, 1) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .bind(project)
         .execute(&db.pool)
         .await?;
@@ -443,7 +443,7 @@ async fn competing_budget_saves_commit_once_and_refresh_the_loser() -> Result<()
     assert!(result.halted.is_empty());
     assert!(
         sqlx::query_scalar::<_, bool>(
-            "SELECT b.reserved = 1 AND r.status = 'running' AND r.next_seq = 0
+            "SELECT b.reserved = 1 AND r.status = 'waiting-budget' AND r.next_seq = 0
                AND s.lease_until > clock_timestamp()
                AND NOT EXISTS (SELECT 1 FROM flow.step WHERE run_id = r.run_id)
              FROM flow.run r JOIN flow.budget b USING (project_id)
@@ -461,7 +461,7 @@ async fn competing_budget_saves_commit_once_and_refresh_the_loser() -> Result<()
 async fn failed_budget_group_refreshes_and_never_halts() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let (id, l) = run(&db.pool, "group-budget", "budget").await?;
-    sqlx::query("INSERT INTO flow.budget(project_id,ceiling,reserved) VALUES ('group-budget',0,0)")
+    sqlx::query("INSERT INTO flow.budget(project_id,ceiling,reserved) VALUES ('group-budget',0,0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .execute(&db.pool)
         .await?;
     let r = group::commit(
@@ -579,7 +579,7 @@ async fn writer_returns_real_receipts_tracks_counters_and_rolls_back_commands()
     let db = super::fixture().await?;
     let (good, gl) = run(&db.pool, "writer-good", "good").await?;
     let (bad, bl) = run(&db.pool, "writer-bad", "bad").await?;
-    sqlx::query("INSERT INTO flow.budget(project_id,ceiling,reserved) VALUES ('writer-bad',0,0)")
+    sqlx::query("INSERT INTO flow.budget(project_id,ceiling,reserved) VALUES ('writer-bad',0,0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .execute(&db.pool)
         .await?;
     let (w, h) = Writer::spawn(db.pool.clone(), 8);

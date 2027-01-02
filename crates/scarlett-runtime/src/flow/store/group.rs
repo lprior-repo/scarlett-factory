@@ -198,7 +198,7 @@ async fn locked_ids(
     let locked = sqlx::query_scalar::<_, Uuid>(
         "SELECT r.run_id FROM flow.run c
          JOIN flow.run r ON r.run_id IN (c.run_id, c.parent_run) AND r.project_id = c.project_id
-         WHERE c.run_id = $1 AND r.status = 'running'
+         WHERE c.run_id = $1 AND r.status IN ('running','waiting-budget')
          ORDER BY r.run_id FOR NO KEY UPDATE OF r",
     )
     .bind(lease.run_id)
@@ -219,7 +219,7 @@ async fn mark_halted(
         "UPDATE flow.run r SET status = 'halted', result = $1, finished_at = clock_timestamp()
          FROM flow.shard s
          WHERE r.run_id = $2 AND r.shard = $3 AND r.execution = $4 AND r.next_seq = $5
-           AND r.engine_version = $6 AND r.graph_digest = $7 AND r.status = 'running'
+           AND r.engine_version = $6 AND r.graph_digest = $7 AND r.status IN ('running','waiting-budget')
            AND s.shard = r.shard AND r.engine_version = s.engine_version",
     )
     .bind(codec::pack(result)?)

@@ -67,7 +67,7 @@ async fn advertised_local_commit_survives_owner_change_without_stale_effects_or_
     let db = super::fixture().await?;
     let pool = &db.pool;
     sqlx::query(
-        "INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ('owner-handoff', 5, 0)",
+        "INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ('owner-handoff', 5, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling",
     )
     .execute(pool)
     .await?;

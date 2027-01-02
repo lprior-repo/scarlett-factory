@@ -27,6 +27,7 @@ const DEFAULT_MODEL_COST_MICROUSD: i64 = 1_000;
 const MAX_RESTARTS: u8 = 5;
 const RESTART_BASE: Duration = Duration::from_millis(250);
 const RESTART_MAX: Duration = Duration::from_secs(5);
+const STABLE: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Status {
@@ -34,6 +35,7 @@ pub(crate) enum Status {
     Starting,
     Running,
     Stopped,
+    Failed,
 }
 
 impl Status {
@@ -43,6 +45,7 @@ impl Status {
             Self::Starting => "starting",
             Self::Running => "running",
             Self::Stopped => "stopped",
+            Self::Failed => "failed",
         }
     }
 }
@@ -82,6 +85,7 @@ fn refusal_for(status: Status) -> Option<&'static str> {
         Status::Disabled => Some("durable run engine is disabled"),
         Status::Starting => Some("durable run engine is starting"),
         Status::Stopped => Some("durable run engine is stopped"),
+        Status::Failed => Some("durable run engine has failed"),
     }
 }
 
@@ -94,6 +98,10 @@ fn set_shared(status: Status, failure: Option<String>) {
         state.status = status;
         state.failure = failure;
     }
+}
+
+fn reset_after_healthy(restarts: u8, healthy: bool) -> u8 {
+    if healthy { 0 } else { restarts }
 }
 
 fn restart_delay(restarts: u8, error: String) -> Result<Duration, String> {
@@ -255,6 +263,7 @@ fn supervise(settings: Settings, pool: PgPool, stop: CancellationToken) -> Resul
         loop {
             set_shared(Status::Starting, None);
             let attempt_stop = stop.child_token();
+            let started = std::time::Instant::now();
             let result = tokio::task::LocalSet::new()
                 .run_until(run(settings.clone(), pool.clone(), attempt_stop.clone()))
                 .await;
@@ -262,16 +271,17 @@ fn supervise(settings: Settings, pool: PgPool, stop: CancellationToken) -> Resul
                 set_shared(Status::Stopped, None);
                 return Ok(());
             }
+            let healthy = status() == Status::Running && started.elapsed() >= STABLE;
             let error = match result {
                 Ok(()) => "run engine stopped".to_owned(),
                 Err(error) => error,
             };
-            restarts += 1;
+            restarts = reset_after_healthy(restarts, healthy) + 1;
             let backoff = match restart_delay(restarts, error.clone()) {
                 Ok(delay) => delay,
                 Err(error) => {
-                    set_shared(Status::Stopped, Some(error.clone()));
-                    eprintln!("run engine stopped after {restarts} attempts: {error}");
+                    set_shared(Status::Failed, Some(error.clone()));
+                    eprintln!("run engine failed after {restarts} attempts: {error}");
                     stop.cancel();
                     return Err(error);
                 }
@@ -473,8 +483,8 @@ pub(crate) async fn start(
         .name("scarlett-run-engine".into())
         .spawn(move || {
             if let Err(error) = supervise(settings, thread_pool, child.clone()) {
-                set_shared(Status::Stopped, Some(error.clone()));
-                eprintln!("run engine stopped: {error}");
+                set_shared(Status::Failed, Some(error.clone()));
+                eprintln!("run engine failed: {error}");
             }
             child.cancel();
         })

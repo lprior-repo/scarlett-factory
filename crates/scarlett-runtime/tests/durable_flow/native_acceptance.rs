@@ -163,7 +163,7 @@ async fn driver(pool: &PgPool, run: Uuid, name: &str) -> Test<Driver> {
 
 async fn start_model(pool: &PgPool, name: &str) -> Test<(Uuid, Driver)> {
     owner::install(pool).await?;
-    sqlx::query("INSERT INTO flow.budget (project_id, ceiling) VALUES ($1, $2)")
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling) VALUES ($1, $2) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .bind(PROJECT)
         .bind(PRICE)
         .execute(pool)

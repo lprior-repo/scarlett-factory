@@ -394,6 +394,7 @@ fn timestamp(value: DateTime<Utc>) -> Result<Timestamp, StoreError> {
 fn flow_status(value: &str) -> Result<RunStatus, StoreError> {
     match value {
         "running" => Ok(RunStatus::Running),
+        "waiting-budget" => Ok(RunStatus::WaitingBudget),
         "success" => Ok(RunStatus::Succeeded),
         "failed" => Ok(RunStatus::Failed(FailureReason::WorkflowError)),
         "cancelled" => Ok(RunStatus::Failed(FailureReason::Cancelled)),
@@ -449,7 +450,7 @@ fn push_filters<'a>(
     let mut statuses = Vec::new();
     for column in &query.columns {
         match column {
-            BoardColumn::Running => statuses.push("f.status = 'running'"),
+            BoardColumn::Running => statuses.push("f.status IN ('running', 'waiting-budget')"),
             BoardColumn::Succeeded => statuses.push("f.status = 'success'"),
             BoardColumn::Failed => statuses.push("f.status IN ('failed', 'cancelled', 'halted')"),
             _ => {}
@@ -479,7 +480,7 @@ fn sort_expression(sort: Sort) -> &'static str {
         Sort::CreatedAt | Sort::UpdatedAt => "m.created_at",
         Sort::Status => {
             "CASE WHEN m.archived_at IS NOT NULL THEN 7
-            WHEN f.status = 'running' THEN 3 WHEN f.status = 'success' THEN 5 ELSE 6 END"
+            WHEN f.status IN ('running', 'waiting-budget') THEN 3 WHEN f.status = 'success' THEN 5 ELSE 6 END"
         }
         Sort::Elapsed => {
             "EXTRACT(EPOCH FROM (COALESCE(f.finished_at, clock_timestamp()) - f.created_at))"

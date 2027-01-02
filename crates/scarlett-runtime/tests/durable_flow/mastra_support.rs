@@ -20,7 +20,7 @@ pub fn policy() -> StandardPolicy {
 }
 
 pub async fn budget(pool: &PgPool) -> Result<(), sqlx::Error> {
-    sqlx::query("INSERT INTO flow.budget (project_id, ceiling) VALUES ($1, 1000)")
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling) VALUES ($1, 1000) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .bind(PROJECT)
         .execute(pool)
         .await?;

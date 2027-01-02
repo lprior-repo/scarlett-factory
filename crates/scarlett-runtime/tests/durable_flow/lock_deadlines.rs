@@ -135,6 +135,10 @@ async fn worker_complete_locks_run_before_step() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let (_owner, lease) = dispatch(pool, 1).await?;
+    sqlx::query("UPDATE flow.step SET state = 'queued', local_lease = NULL WHERE run_id = $1")
+        .bind(lease.run_id)
+        .execute(pool)
+        .await?;
     let claim = steps::claim(pool, "local_lease", "machine", "worker", 30_000)
         .await?
         .expect("claimed step");

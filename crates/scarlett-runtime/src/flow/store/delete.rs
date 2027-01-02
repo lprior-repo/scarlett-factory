@@ -27,7 +27,8 @@ pub enum RemovalError {
 }
 
 pub(crate) fn is_deadlock(error: &sqlx::Error) -> bool {
-    matches!(error, sqlx::Error::Database(db) if db.code().as_deref() == Some("40P01"))
+    matches!(error, sqlx::Error::Database(db)
+        if matches!(db.code().as_deref(), Some("40P01") | Some("40001")))
 }
 
 pub(crate) async fn remove_in_tx(
@@ -91,13 +92,13 @@ pub(crate) async fn remove_locked(
         }
         return Err(RemovalError::Active);
     }
-    if status == "running" {
+    if matches!(status, "running" | "waiting-budget") {
         if !force {
             return Err(RemovalError::Active);
         }
         let cancelled = sqlx::query(
             "UPDATE flow.run SET status = 'cancelled', finished_at = clock_timestamp()
-             WHERE project_id = $1 AND run_id = $2 AND status = 'running'",
+             WHERE project_id = $1 AND run_id = $2 AND status IN ('running','waiting-budget')",
         )
         .bind(project)
         .bind(run)

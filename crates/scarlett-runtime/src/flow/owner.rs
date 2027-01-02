@@ -879,7 +879,7 @@ async fn acknowledge(
     let count = sqlx::query(
         "WITH live AS (
              SELECT run_id FROM flow.run WHERE run_id=$1 AND shard=$2 AND execution=$3
-               AND next_seq=$4 AND status='running' AND engine_version=$5 AND graph_digest=$6
+               AND next_seq=$4 AND status IN ('running','waiting-budget') AND engine_version=$5 AND graph_digest=$6
              FOR NO KEY UPDATE
          )
          UPDATE flow.inbox i SET applied_at=clock_timestamp() FROM live

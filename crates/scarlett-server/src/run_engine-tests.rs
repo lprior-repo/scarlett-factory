@@ -27,6 +27,23 @@ fn refusal_depends_on_engine_status() {
         refusal_for(Status::Starting),
         Some("durable run engine is starting")
     );
+    assert_eq!(
+        refusal_for(Status::Failed),
+        Some("durable run engine has failed")
+    );
+}
+
+#[test]
+fn failed_status_is_reported_as_unhealthy() {
+    assert_eq!(Status::Failed.as_str(), "failed");
+    assert_ne!(refusal_for(Status::Failed), refusal_for(Status::Stopped));
+}
+
+#[test]
+fn healthy_running_resets_restart_budget() {
+    assert_eq!(reset_after_healthy(3, true), 0);
+    assert_eq!(reset_after_healthy(3, false), 3);
+    assert_eq!(reset_after_healthy(0, true), 0);
 }
 
 #[test]

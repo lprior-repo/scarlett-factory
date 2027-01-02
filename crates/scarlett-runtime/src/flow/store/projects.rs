@@ -162,7 +162,7 @@ async fn send_scoped(
     let mut tx = pool.begin().await?;
     let scoped = sqlx::query_scalar::<_, Uuid>(
         "SELECT run_id FROM flow.run
-         WHERE project_id = $1 AND run_id = $2 AND status = 'running'
+         WHERE project_id = $1 AND run_id = $2 AND status IN ('running','waiting-budget')
          FOR SHARE",
     )
     .bind(project)

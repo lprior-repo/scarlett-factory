@@ -124,7 +124,7 @@ impl Request<'_> {
              JOIN flow.run AS r USING (run_id, execution, shard)
              JOIN flow.shard h USING (shard, engine_version)
              WHERE s.run_id = $1 AND s.execution = $2 AND s.firing = $3 AND s.attempt = $4
-               AND r.project_id = $5 AND r.status = 'running'
+               AND r.project_id = $5 AND r.status IN ('running','waiting-budget')
                AND ($6::smallint IS NULL OR r.shard = $6)
                AND s.state = 'queued' AND s.queue = 'wait'
                AND s.claimed_by IS NULL AND s.claim_until IS NULL AND s.local_lease IS NULL

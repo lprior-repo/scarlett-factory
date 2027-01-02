@@ -71,7 +71,7 @@ async fn root_kill_before_first_tick_leaves_flat_model_unstarted() -> Test {
     let pool = &db.pool;
     owner::install(pool).await?;
     let project = format!("owner-unstarted-flat-{}", Uuid::new_v4());
-    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, $2, 0)")
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, $2, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .bind(&project)
         .bind(PRICE)
         .execute(pool)
@@ -112,7 +112,7 @@ async fn root_kill_before_workspace_acquire_cancels_process_and_model_without_qu
     let pool = &db.pool;
     owner::install(pool).await?;
     let project = format!("owner-unstarted-scope-{}", Uuid::new_v4());
-    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, $2, 0)")
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, $2, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .bind(&project)
         .bind(PRICE)
         .execute(pool)

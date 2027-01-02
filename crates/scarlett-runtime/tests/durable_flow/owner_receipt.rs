@@ -47,7 +47,7 @@ async fn start(
 }
 
 async fn fund(pool: &PgPool, ceiling: i64) -> Test {
-    sqlx::query("INSERT INTO flow.budget (project_id,ceiling) VALUES ($1,$2)")
+    sqlx::query("INSERT INTO flow.budget (project_id,ceiling) VALUES ($1,$2) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .bind(PROJECT)
         .bind(ceiling)
         .execute(pool)
@@ -65,13 +65,11 @@ async fn balance(pool: &PgPool) -> Result<(i64, i64), sqlx::Error> {
 #[tokio::test]
 #[ignore]
 async fn model_requires_a_positive_price_and_a_budget_covering_it() -> Test {
-    for (ceiling, price) in [(None, PRICE), (Some(PRICE - 1), PRICE), (Some(PRICE), 0)] {
+    for (ceiling, price) in [(0, PRICE), (PRICE - 1, PRICE), (PRICE, 0)] {
         let db = super::fixture().await?;
         let pool = &db.pool;
         owner::install(pool).await?;
-        if let Some(limit) = ceiling {
-            fund(pool, limit).await?;
-        }
+        fund(pool, ceiling).await?;
         let (run, shard, first) = start(pool, MODEL, price).await?;
         drop(first);
         super::expire(pool, shard).await?;
@@ -81,7 +79,7 @@ async fn model_requires_a_positive_price_and_a_budget_covering_it() -> Test {
         assert_eq!(report["active"][0]["phase"], "admission", "{report}");
         assert_eq!(report["active"][0]["node"], "summarize");
         assert_eq!(report["cost_microusd"], 0);
-        assert_eq!(budget::remaining(pool, PROJECT).await?, ceiling);
+        assert_eq!(budget::remaining(pool, PROJECT).await?, Some(ceiling));
         let counts: (i64, i64) = sqlx::query_as(
             "SELECT (SELECT count(*) FROM flow.step WHERE run_id=$1),
                     (SELECT count(*) FROM flow.model_receipt WHERE run_id=$1)",

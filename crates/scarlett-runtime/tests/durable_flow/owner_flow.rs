@@ -196,7 +196,7 @@ async fn cancel_is_deduplicated_and_model_reservation_survives_takeover() -> Res
 
     super::expire(pool, shard).await?;
     let paid_project = format!("{PROJECT}-paid-{}", Uuid::new_v4());
-    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 7, 0)")
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 7, 0) ON CONFLICT (project_id) DO UPDATE SET ceiling = EXCLUDED.ceiling")
         .bind(&paid_project)
         .execute(pool)
         .await?;

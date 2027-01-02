@@ -111,7 +111,7 @@ pub async fn request_control_in(
     .bind(ENGINE_VERSION)
     .fetch_optional(&mut **tx)
     .await?;
-    if locked.as_deref() != Some("running") {
+    if !matches!(locked.as_deref(), Some("running") | Some("waiting-budget")) {
         return Ok(false);
     }
     sqlx::query(
@@ -141,7 +141,7 @@ async fn pending_questions(
         "SELECT s.firing, s.attempt, s.body FROM flow.step s
          JOIN flow.run r ON r.run_id = s.run_id AND r.execution = s.execution AND r.shard = s.shard
          WHERE r.project_id = $1 AND r.run_id = $2 AND r.execution = $3
-           AND r.engine_version = $4 AND r.status = 'running'
+           AND r.engine_version = $4 AND r.status IN ('running','waiting-budget')
            AND s.queue = 'wait' AND s.state = 'queued' AND s.signal IS NULL
            AND s.claimed_by IS NULL AND s.claim_until IS NULL AND s.local_lease IS NULL
            AND NOT EXISTS (
