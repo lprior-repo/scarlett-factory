@@ -217,27 +217,43 @@ async fn request_budget(
     approval_dto(lock_approval(tx, &identity.org_id, project, id).await?, context.at)
 }
 
-pub async fn authorize_or_request_dispatch_in(
+struct PlannedDispatch {
+    project: Uuid,
+    pending: Uuid,
+    owner: String,
+    required: Vec<RequiredBudget>,
+    plans: Vec<Plan>,
+}
+
+enum Planned {
+    Skip,
+    Ready(PlannedDispatch),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DispatchDecision {
+    Skipped,
+    Authorized(Vec<Uuid>),
+    ApprovalRequired,
+}
+
+async fn plan_dispatch(
     tx: &mut Transaction<'_, Postgres>,
     identity: &AttemptIdentity,
     context: DispatchCostContext<'_>,
-) -> Result<DispatchAuthorization, CostError> {
+) -> Result<Planned, CostError> {
     if !installed(tx).await? {
-        return Ok(DispatchAuthorization::Authorized);
+        return Ok(Planned::Skip);
     }
     let (project, pending) = validate(identity, context)?;
     if check_existing_context(tx, identity, context, pending).await? {
-        return Ok(DispatchAuthorization::Authorized);
+        return Ok(Planned::Skip);
     }
     let owner = lock_project(tx, &identity.org_id, project).await?;
     if owner != context.owner_id {
         return Err(CostError::NotOwner);
     }
     let required = required_budgets(tx, identity, context).await?;
-    if required.is_empty() {
-        authorize_dispatch_with_approvals_in(tx, identity, context, Vec::new()).await?;
-        return Ok(DispatchAuthorization::Authorized);
-    }
     let mut plans = Vec::with_capacity(required.len());
     for required_budget in &required {
         let slots = approval_slots(tx, identity, context, pending, required_budget.budget.id).await?;
@@ -254,29 +270,87 @@ pub async fn authorize_or_request_dispatch_in(
             plans.push(Plan::Request(slots.into_iter().find(|slot| slot.status == "pending")));
         }
     }
-    if plans.iter().all(|plan| matches!(plan, Plan::Consume(_))) {
-        let mut consumed = Vec::with_capacity(plans.len());
-        for plan in plans {
-            let Plan::Consume(id) = plan else { return Err(CostError::NotFound) };
-            let mut approval_context = context;
-            approval_context.approval_id = id;
-            let approval = super::cost_control::consume_approval(tx, identity, approval_context)
-                .await?
-                .ok_or(CostError::NotFound)?;
-            consumed.push(approval);
+    Ok(Planned::Ready(PlannedDispatch { project, pending, owner, required, plans }))
+}
+
+pub async fn decide_dispatch_in(
+    tx: &mut Transaction<'_, Postgres>,
+    identity: &AttemptIdentity,
+    context: DispatchCostContext<'_>,
+) -> Result<DispatchDecision, CostError> {
+    let Planned::Ready(planned) = plan_dispatch(tx, identity, context).await? else {
+        return Ok(DispatchDecision::Skipped);
+    };
+    let mut approvals = Vec::with_capacity(planned.plans.len());
+    for plan in &planned.plans {
+        match plan {
+            Plan::Consume(id) => approvals.push(*id),
+            Plan::Request(_) => return Ok(DispatchDecision::ApprovalRequired),
         }
-        authorize_dispatch_with_approvals_in(tx, identity, context, consumed).await?;
-        return Ok(DispatchAuthorization::Authorized);
     }
+    Ok(DispatchDecision::Authorized(approvals))
+}
+
+pub async fn execute_dispatch_in(
+    tx: &mut Transaction<'_, Postgres>,
+    identity: &AttemptIdentity,
+    context: DispatchCostContext<'_>,
+    approvals: &[Uuid],
+) -> Result<(), CostError> {
+    let mut consumed = Vec::with_capacity(approvals.len());
+    for id in approvals {
+        let mut approval_context = context;
+        approval_context.approval_id = *id;
+        let approval = super::cost_control::consume_approval(tx, identity, approval_context)
+            .await?
+            .ok_or(CostError::NotFound)?;
+        consumed.push(approval);
+    }
+    authorize_dispatch_with_approvals_in(tx, identity, context, consumed).await
+}
+
+pub async fn request_dispatch_approval_in(
+    tx: &mut Transaction<'_, Postgres>,
+    identity: &AttemptIdentity,
+    context: DispatchCostContext<'_>,
+) -> Result<CostApproval, CostError> {
+    let Planned::Ready(planned) = plan_dispatch(tx, identity, context).await? else {
+        return Err(CostError::NotFound);
+    };
     let mut first = None;
-    for (required_budget, plan) in required.iter().zip(plans) {
+    for (required_budget, plan) in planned.required.iter().zip(planned.plans) {
         let Plan::Request(existing) = plan else { continue };
         let approval = request_budget(
-            tx, identity, context, project, pending, &owner, required_budget, existing,
-        ).await?;
+            tx,
+            identity,
+            context,
+            planned.project,
+            planned.pending,
+            &planned.owner,
+            required_budget,
+            existing,
+        )
+        .await?;
         if first.is_none() {
             first = Some(approval);
         }
     }
-    Ok(DispatchAuthorization::ApprovalRequired(first.ok_or(CostError::NotFound)?))
+    first.ok_or(CostError::NotFound)
+}
+
+pub async fn authorize_or_request_dispatch_in(
+    tx: &mut Transaction<'_, Postgres>,
+    identity: &AttemptIdentity,
+    context: DispatchCostContext<'_>,
+) -> Result<DispatchAuthorization, CostError> {
+    match decide_dispatch_in(tx, identity, context).await? {
+        DispatchDecision::Skipped => Ok(DispatchAuthorization::Authorized),
+        DispatchDecision::Authorized(approvals) => {
+            execute_dispatch_in(tx, identity, context, &approvals).await?;
+            Ok(DispatchAuthorization::Authorized)
+        }
+        DispatchDecision::ApprovalRequired => Ok(DispatchAuthorization::ApprovalRequired(
+            request_dispatch_approval_in(tx, identity, context).await?,
+        )),
+    }
 }
