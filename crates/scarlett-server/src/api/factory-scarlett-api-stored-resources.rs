@@ -98,8 +98,14 @@ pub(super) async fn handle(
 }
 
 #[cfg(test)]
-#[path = "factory-scarlett-api-stored-resources/test_support.rs"]
-pub(super) mod test_support;
+#[path = "factory-scarlett-api-stored-resources/contract_tests.rs"]
+mod contract_tests;
 #[cfg(test)]
 #[path = "factory-scarlett-api-stored-resources-tests.rs"]
 mod stored_resource_tests;
+#[cfg(test)]
+#[path = "factory-scarlett-api-stored-resources/test_support.rs"]
+pub(super) mod test_support;
+#[cfg(test)]
+#[path = "factory-scarlett-api-stored-resources/validation_tests.rs"]
+mod validation_tests;

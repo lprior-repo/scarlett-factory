@@ -811,4 +811,3 @@ fn resolve_metadata_patch(current: &Value, changes: &Value) -> Option<Value> {
         }
     })
 }
-

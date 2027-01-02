@@ -23,13 +23,13 @@ pub(in super::super) async fn mount(pool: &PgPool, router: Router) -> Result<Rou
         .execute(pool)
         .await?;
     }
-    Ok(
-        router.layer(middleware::from_fn(async |mut request: Request, next: Next| {
+    Ok(router.layer(middleware::from_fn(
+        async |mut request: Request, next: Next| {
             request
                 .headers_mut()
                 .entry("x-scarlett-project")
                 .or_insert(HeaderValue::from_static(PROJECT));
             next.run(request).await
-        })),
-    )
+        },
+    )))
 }

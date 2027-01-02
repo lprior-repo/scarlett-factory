@@ -6,7 +6,7 @@ use super::super::factory_scarlett_api_stored_extra::normalize_date_time;
 use super::kind::Kind;
 use super::problem::Problem;
 use super::scope::Scope;
-use super::validate::same;
+use super::validate::{self, same};
 
 const MAX_VERSIONS: i64 = 50;
 pub(super) const SCOPED: &str = r#"p."organizationId"=$1 AND p."projectId"=$2 AND ($3::text IS NULL OR p.metadata -> $4::text = to_jsonb($3::text))"#;
@@ -36,7 +36,11 @@ fn present(mut value: Value) -> Value {
     value
 }
 
-const VERSION_JSON: &str = r#"to_jsonb(v)||jsonb_build_object('createdAtZ',v."createdAtZ")"#;
+fn utc(row: &str, column: &str) -> String {
+    format!(
+        r#"'{column}Z',to_char(COALESCE({row}."{column}Z" AT TIME ZONE 'UTC',{row}."{column}"),'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')"#
+    )
+}
 
 pub(super) struct Version {
     pub(super) id: String,
@@ -66,7 +70,10 @@ impl Version {
 }
 
 pub(super) fn version_columns() -> String {
-    format!(r#"{VERSION_JSON} AS version,v.id AS version_id,v."versionNumber" AS version_number"#)
+    format!(
+        r#"to_jsonb(v)||jsonb_build_object({}) AS version,v.id AS version_id,v."versionNumber" AS version_number"#,
+        utc("v", "createdAt")
+    )
 }
 
 pub(super) struct Parent {
@@ -165,23 +172,45 @@ pub(super) async fn get_version(
     Ok(Version::from_row(&row)?)
 }
 
-pub(super) fn resolved_select(kind: Kind, draft: bool) -> String {
+#[derive(Clone, Copy)]
+pub(super) enum Resolution {
+    Draft,
+    Published,
+    PerRow,
+}
+
+impl Resolution {
+    pub(super) fn for_list(status: Option<&str>) -> Self {
+        match status {
+            Some("draft") => Self::Draft,
+            Some(_) => Self::Published,
+            None => Self::PerRow,
+        }
+    }
+}
+
+pub(super) fn resolved_select(kind: Kind, resolution: Resolution) -> String {
     let versions = kind.versions();
     let parent = kind.parent_column();
-    let chosen = if draft {
-        "latest.id".to_owned()
-    } else {
-        format!(
-            r#"COALESCE((SELECT a.id FROM {versions} a WHERE a.id=p."activeVersionId" AND a."{parent}"=p.id),latest.id)"#
-        )
+    let published = format!(
+        r#"COALESCE((SELECT a.id FROM {versions} a WHERE a.id=p."activeVersionId" AND a."{parent}"=p.id),latest.id)"#
+    );
+    let chosen = match resolution {
+        Resolution::Draft => "latest.id".to_owned(),
+        Resolution::Published => published,
+        Resolution::PerRow => {
+            format!("CASE WHEN p.status='draft' THEN latest.id ELSE {published} END")
+        }
     };
     format!(
-        r#"SELECT (to_jsonb(p)-'organizationId'-'projectId')||jsonb_build_object('createdAtZ',p."createdAtZ",'updatedAtZ',p."updatedAtZ") AS parent,
+        r#"SELECT (to_jsonb(p)-'organizationId'-'projectId')||jsonb_build_object({},{}) AS parent,
                   to_jsonb(v) AS version,latest.id AS latest_id
            FROM {} p
            LEFT JOIN LATERAL (SELECT l.id FROM {versions} l WHERE l."{parent}"=p.id
                               ORDER BY l."versionNumber" DESC LIMIT 1) latest ON TRUE
            LEFT JOIN {versions} v ON v.id={chosen}"#,
+        utc("p", "createdAt"),
+        utc("p", "updatedAt"),
         kind.table()
     )
 }
@@ -219,7 +248,14 @@ pub(super) async fn get_resolved(
 ) -> Result<Value, Problem> {
     let sql = format!(
         "{} WHERE {SCOPED} AND p.id=$5",
-        resolved_select(kind, draft)
+        resolved_select(
+            kind,
+            if draft {
+                Resolution::Draft
+            } else {
+                Resolution::Published
+            },
+        )
     );
     let row = scoped(&sql, kind, scope)
         .bind(id)
@@ -281,10 +317,19 @@ pub(super) struct NewVersion<'a> {
 pub(super) async fn append_version(
     connection: &mut PgConnection,
     kind: Kind,
+    scope: &Scope,
     id: &str,
     active: Option<&str>,
     new: &NewVersion<'_>,
-) -> Result<Version, sqlx::Error> {
+) -> Result<Version, Problem> {
+    // A snapshot without its required fields would otherwise insert SQL NULL into
+    // NOT NULL columns and surface as a 500; report it as a body validation error.
+    validate::snapshot(kind, new.config).map_err(Problem::Body)?;
+    // Serialize version-number allocation on the parent row, so correctness does
+    // not depend on every caller remembering to lock it first.
+    lock_parent(connection, kind, scope, id)
+        .await?
+        .ok_or_else(|| Problem::MissingParent(kind, id.to_owned()))?;
     let versions = kind.versions();
     let parent = kind.parent_column();
     let mut columns = String::new();

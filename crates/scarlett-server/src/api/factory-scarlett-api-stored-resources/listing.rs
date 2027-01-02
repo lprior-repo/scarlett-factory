@@ -7,7 +7,9 @@ use super::kind::Kind;
 use super::problem::Problem;
 use super::query::{ListQuery, Order, Page};
 use super::scope::Scope;
-use super::store::{self, SCOPED, Version, resolved_row, resolved_select, scoped, version_columns};
+use super::store::{
+    self, Resolution, SCOPED, Version, resolved_row, resolved_select, scoped, version_columns,
+};
 
 const ROW_CHUNK: usize = 128;
 const FETCH: &str = "FETCH 128 FROM stored_page";
@@ -109,7 +111,7 @@ pub(super) async fn resources(
     let (limit, offset) = paging(query.page)?;
     let sql = format!(
         r#"DECLARE stored_page NO SCROLL CURSOR FOR {} WHERE {SCOPED} AND {FILTER} ORDER BY p."{}Z" {},p.id ASC LIMIT $8 OFFSET $9"#,
-        resolved_select(kind, query.status == Some("draft")),
+        resolved_select(kind, Resolution::for_list(query.status)),
         query.order.column,
         query.order.direction
     );

@@ -4,13 +4,13 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::super::factory_personal_models;
-use super::super::factory_scarlett_api_stored_resources::requested_project;
 use super::super::factory_scarlett_api_agents::{agent_is_registered, rendered_agent};
 use super::super::factory_scarlett_api_stored_agents::{
     get_resolved,
     models::Selections,
     tool_policy::{ToolPolicy, ToolSupport},
 };
+use super::super::factory_scarlett_api_stored_resources::requested_project;
 use super::{
     Create, body_issue, compose, empty_container, error, internal, plain_memory, unsupported,
     valid_model_id,

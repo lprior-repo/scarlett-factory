@@ -163,6 +163,7 @@ impl Call<'_> {
         store::append_version(
             &mut transaction,
             self.kind,
+            &self.scope,
             &id,
             None,
             &NewVersion {
@@ -240,6 +241,7 @@ impl Call<'_> {
                 store::append_version(
                     &mut transaction,
                     self.kind,
+                    &self.scope,
                     id,
                     parent.active.as_deref(),
                     &NewVersion {
@@ -313,6 +315,7 @@ impl Call<'_> {
         store::append_version(
             transaction,
             self.kind,
+            &self.scope,
             id,
             active,
             &NewVersion {
@@ -322,7 +325,6 @@ impl Call<'_> {
             },
         )
         .await
-        .map_err(Problem::from)
     }
 
     async fn get_version(&self, id: &str, version: &str) -> Result<Reply, Problem> {

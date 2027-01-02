@@ -3,12 +3,12 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::super::factory_scarlett_api_responses::compose;
-use super::super::factory_scarlett_api_stored_resources::requested_project;
 use super::super::factory_scarlett_api_stored_agents::{
     models::Selections,
     resolve as resolve_version,
     tool_policy::{ToolPolicy, ToolSupport},
 };
+use super::super::factory_scarlett_api_stored_resources::requested_project;
 use super::{empty_container, plain_memory, valid_model_id};
 
 const UNSUPPORTED_FIELDS: [&str; 13] = [

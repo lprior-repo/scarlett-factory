@@ -413,8 +413,12 @@ pub(super) fn config(kind: Kind, write: Write, body: Option<&Value>) -> Parsed {
         (None, Write::Update) => Some(&empty),
         (body, _) => body,
     };
-    let create = write == Write::Create;
     let mut object = Object::open("", body)?;
+    fields(kind, write == Write::Create, &mut object);
+    object.close()
+}
+
+fn fields(kind: Kind, create: bool, object: &mut Object<'_>) {
     if create {
         object.optional("id", string);
     }
@@ -442,7 +446,19 @@ pub(super) fn config(kind: Kind, write: Write, body: Option<&Value>) -> Parsed {
             object.optional("defaultSampling", sampling);
         }
     }
-    object.close()
+}
+
+/// Validates a version snapshot before it is inserted. Required config fields are
+/// checked with the create schema; unknown keys are ignored, as on PATCH.
+pub(super) fn snapshot(kind: Kind, snapshot: &Map<String, Value>) -> Result<(), Vec<Issue>> {
+    let mut object = Object {
+        path: "",
+        source: snapshot,
+        kept: Map::new(),
+        issues: Vec::new(),
+    };
+    fields(kind, true, &mut object);
+    object.close().map(|_| ())
 }
 
 pub(super) fn change_message(body: Option<&Value>) -> Result<Option<String>, Vec<Issue>> {
