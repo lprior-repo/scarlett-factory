@@ -1,11 +1,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use axum::body::Body;
-use axum::extract::Request;
 use axum::http::request::Parts;
-use sqlx::PgPool;
-use tokio::runtime::Handle;
 
 use super::SystemError;
 use crate::units::parity::{ApiError, ApiPrincipal, PrincipalKind, ProjectScope};
@@ -23,30 +19,21 @@ pub trait ProjectAccess: Send + Sync {
     fn project<'a>(&'a self, parts: &'a Parts) -> AccessFuture<'a, RequestScope>;
 }
 
-pub struct PrincipalAccess {
-    pool: PgPool,
-}
+pub struct PrincipalAccess;
 
 impl PrincipalAccess {
-    pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub fn new() -> Self {
+        Self
     }
 
-    async fn principal(&self, parts: &Parts) -> Result<ApiPrincipal, SystemError> {
-        let pool = self.pool.clone();
-        let request = Request::from_parts(parts.clone(), Body::empty());
-        let runtime = Handle::current();
-        let principal = tokio::task::spawn_blocking(move || {
-            runtime.block_on(ApiPrincipal::resolve(
-                &pool,
-                &request,
-                std::time::SystemTime::now().into(),
-            ))
-        })
-        .await
-        .map_err(|error| SystemError::Store(error.to_string()))??;
+    fn principal(parts: &Parts) -> Result<ApiPrincipal, SystemError> {
+        let principal = parts
+            .extensions
+            .get::<ApiPrincipal>()
+            .cloned()
+            .ok_or_else(ApiError::unauthorized)?;
         if matches!(principal.kind(), PrincipalKind::Worker { .. }) {
-            return Err(ApiError::unauthorized().into());
+            return Err(ApiError::forbidden().into());
         }
         Ok(principal)
     }
@@ -54,18 +41,15 @@ impl PrincipalAccess {
 
 impl ProjectAccess for PrincipalAccess {
     fn reader<'a>(&'a self, parts: &'a Parts) -> AccessFuture<'a, ()> {
-        Box::pin(async move { self.principal(parts).await.map(drop) })
+        Box::pin(async move { Self::principal(parts).map(drop) })
     }
 
     fn project<'a>(&'a self, parts: &'a Parts) -> AccessFuture<'a, RequestScope> {
         Box::pin(async move {
-            let principal = self.principal(parts).await?;
-            let mut values = parts.headers.get_all(ProjectScope::HEADER).iter();
-            let requested = match (values.next(), values.next()) {
-                (Some(value), None) => Some(value.to_str().unwrap_or_default()),
-                _ => None,
-            };
-            let scope = ProjectScope::resolve(&self.pool, &principal, requested).await?;
+            Self::principal(parts)?;
+            let scope = parts.extensions.get::<ProjectScope>().ok_or_else(|| {
+                ApiError::bad_request("Select a project with X-Scarlett-Project.")
+            })?;
             Ok(RequestScope {
                 org_id: scope.org_id().to_owned(),
                 project_id: scope.project_id().to_string(),

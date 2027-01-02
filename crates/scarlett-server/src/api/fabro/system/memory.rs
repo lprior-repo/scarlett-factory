@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use super::runs::StoreFuture;
 use super::{
     Deletion, HostRunUsage, ParentScope, RequestScope, RunRecord, RunStatus, RunStore, SystemError,
-    SystemRunCounts, saturating_i64,
+    SystemRepairRunIssue, SystemRunCounts, saturating_i64,
 };
 
 #[derive(Debug, Clone)]
@@ -11,6 +11,7 @@ pub struct StoredRecord {
     pub project_id: String,
     pub parent_id: Option<String>,
     pub record: RunRecord,
+    pub repair_error: Option<String>,
 }
 
 #[derive(Default)]
@@ -95,6 +96,29 @@ impl RunStore for SystemRunStore {
                 database_bytes: size(false),
                 finished_run_bytes: size(true),
             })
+        })
+    }
+
+    fn repair_issues<'a>(
+        &'a self,
+        scope: &'a RequestScope,
+    ) -> StoreFuture<'a, Vec<SystemRepairRunIssue>> {
+        Box::pin(async move {
+            let records = self
+                .records
+                .lock()
+                .map_err(|_| SystemError::Store("run store lock poisoned".to_owned()))?;
+            Ok(records
+                .iter()
+                .filter(|stored| stored.project_id == scope.project_id)
+                .filter_map(|stored| {
+                    Some(SystemRepairRunIssue {
+                        run_id: stored.record.id.clone(),
+                        created_at: stored.record.started_at?,
+                        error: stored.repair_error.clone()?,
+                    })
+                })
+                .collect())
         })
     }
 

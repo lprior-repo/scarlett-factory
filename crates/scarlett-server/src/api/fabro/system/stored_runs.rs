@@ -4,7 +4,8 @@ use uuid::Uuid;
 
 use super::runs::StoreFuture;
 use super::{
-    Deletion, HostRunUsage, RequestScope, RunRecord, RunStore, SystemError, SystemRunCounts,
+    Deletion, HostRunUsage, RequestScope, RunRecord, RunStore, SystemError, SystemRepairRunIssue,
+    SystemRunCounts,
 };
 
 pub struct StoredRuns {
@@ -51,6 +52,38 @@ impl RunStore for StoredRuns {
                 database_bytes: usage.database_bytes.max(0).unsigned_abs(),
                 finished_run_bytes: usage.finished_run_bytes.max(0).unsigned_abs(),
             })
+        })
+    }
+
+    fn repair_issues<'a>(
+        &'a self,
+        scope: &'a RequestScope,
+    ) -> StoreFuture<'a, Vec<SystemRepairRunIssue>> {
+        Box::pin(async move {
+            let runs = prune::project_runs(&self.pool, &scope.org_id, &scope.project_id)
+                .await
+                .map_err(store)?;
+            let mut issues = Vec::new();
+            for run in runs {
+                let projection =
+                    scarlett_runtime::flow::owner::inspect(&self.pool, &scope.project_id, run.id())
+                        .await;
+                let error = match projection {
+                    Ok(report) => report
+                        .get("history_error")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned),
+                    Err(error) => Some(error.to_string()),
+                };
+                if let Some(error) = error {
+                    issues.push(SystemRepairRunIssue {
+                        run_id: run.id().to_string(),
+                        created_at: run.created_at(),
+                        error,
+                    });
+                }
+            }
+            Ok(issues)
         })
     }
 

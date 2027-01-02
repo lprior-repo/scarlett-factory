@@ -7,7 +7,8 @@ use jiff::{SignedDuration, Timestamp};
 use scarlett_runtime::flow::store::prune::{ProjectRun, StoredStatus};
 
 use super::{
-    PruneRunEntry, PruneRunsRequest, RequestScope, SystemError, SystemRunCounts, saturating_i64,
+    PruneRunEntry, PruneRunsRequest, RequestScope, SystemError, SystemRepairRunIssue,
+    SystemRunCounts, saturating_i64,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,6 +161,10 @@ pub trait RunStore: Send + Sync {
     fn counts<'a>(&'a self, scope: &'a RequestScope) -> StoreFuture<'a, SystemRunCounts>;
     fn list<'a>(&'a self, scope: &'a RequestScope) -> StoreFuture<'a, Vec<RunRecord>>;
     fn host_usage(&self) -> StoreFuture<'_, HostRunUsage>;
+    fn repair_issues<'a>(
+        &'a self,
+        scope: &'a RequestScope,
+    ) -> StoreFuture<'a, Vec<SystemRepairRunIssue>>;
     fn delete<'a>(&'a self, scope: &'a RequestScope, run_id: &'a str) -> StoreFuture<'a, Deletion>;
 }
 

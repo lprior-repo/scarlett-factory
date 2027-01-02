@@ -68,9 +68,7 @@ pub fn routes(state: SystemState) -> Router {
             require_project,
         ));
     host.merge(project)
-        .route_layer(middleware::from_fn(
-            crate::units::parity::request_id::layer,
-        ))
+        .route_layer(middleware::from_fn(crate::units::parity::request_id::layer))
         .with_state(state)
 }
 
@@ -179,11 +177,13 @@ async fn get_system_df(
     disk::summarize(records, host, files, params.verbose).map(Json)
 }
 
-async fn get_system_repair_runs() -> Json<SystemRepairRunsResponse> {
-    Json(SystemRepairRunsResponse {
-        runs: Vec::new(),
-        total_count: 0,
-    })
+async fn get_system_repair_runs(
+    State(state): State<SystemState>,
+    axum::Extension(scope): axum::Extension<RequestScope>,
+) -> Result<Json<SystemRepairRunsResponse>, SystemError> {
+    let runs = state.runs.repair_issues(&scope).await?;
+    let total_count = saturating_i64(runs.len());
+    Ok(Json(SystemRepairRunsResponse { runs, total_count }))
 }
 
 #[derive(Debug, Clone, Deserialize)]

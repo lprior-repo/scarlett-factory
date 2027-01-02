@@ -176,6 +176,7 @@ fn record(
     StoredRecord {
         project_id: project_id.to_owned(),
         parent_id: None,
+        repair_error: None,
         record: RunRecord {
             id: id.to_owned(),
             workflow_name: "Simple".to_owned(),
@@ -509,15 +510,30 @@ async fn prune_route_uses_axum_json_rejection_statuses() {
 }
 
 #[tokio::test]
-async fn repair_route_is_exactly_empty_and_requires_auth() {
-    let (app, _) = app(Vec::new(), settings(), Arc::new(VaultNameLookup::default()));
-    let (status, _, body) = response(
+async fn repair_route_reports_only_damaged_runs_in_the_selected_project() {
+    let healthy = record("healthy", "project-a", RunStatus::Succeeded, 1, 10);
+    let mut damaged = record("damaged", "project-a", RunStatus::Failed, 2, 20);
+    damaged.repair_error = Some("invalid_history".to_owned());
+    let created_at = damaged.record.started_at.unwrap();
+    let mut foreign = record("foreign", "project-b", RunStatus::Failed, 3, 30);
+    foreign.repair_error = Some("foreign failure".to_owned());
+    let (app, _) = app(
+        vec![healthy, damaged, foreign],
+        settings(),
+        Arc::new(VaultNameLookup::default()),
+    );
+    let (status, _, body) = json_response(
         app.clone(),
         request("GET", "/api/v1/system/repair/runs", None),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, br#"{"runs":[],"total_count":0}"#);
+    assert_eq!(body["total_count"], 1);
+    assert_eq!(body["runs"].as_array().unwrap().len(), 1);
+    assert_eq!(body["runs"][0]["run_id"], "damaged");
+    assert_eq!(body["runs"][0]["created_at"], created_at.to_string());
+    assert_eq!(body["runs"][0]["error"], "invalid_history");
+
     let unauthenticated = Request::builder()
         .method("GET")
         .uri("/api/v1/system/repair/runs")
@@ -530,6 +546,18 @@ async fn repair_route_is_exactly_empty_and_requires_auth() {
         serde_json::from_slice::<Value>(&body).unwrap()["errors"][0]["detail"],
         "Authentication required."
     );
+}
+
+#[tokio::test]
+async fn repair_route_returns_an_empty_list_when_every_projection_loads() {
+    let (app, _) = app(
+        vec![record("healthy", "project-a", RunStatus::Succeeded, 1, 10)],
+        settings(),
+        Arc::new(VaultNameLookup::default()),
+    );
+    let (status, _, body) = response(app, request("GET", "/api/v1/system/repair/runs", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, br#"{"runs":[],"total_count":0}"#);
 }
 
 #[tokio::test]

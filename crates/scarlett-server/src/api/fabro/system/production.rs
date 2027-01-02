@@ -29,7 +29,7 @@ pub fn state(projects: &ProjectReads) -> SystemState {
             projects.github_app.is_some(),
         ))),
         resources: Arc::new(ResourceSampler::linux()),
-        access: Arc::new(PrincipalAccess::new(projects.pool.clone())),
+        access: Arc::new(PrincipalAccess::new()),
         started_at: crate::server_process::started_at(),
     }
 }
