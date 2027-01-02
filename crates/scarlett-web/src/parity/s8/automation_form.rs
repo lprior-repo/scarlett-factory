@@ -1,6 +1,9 @@
 use dioxus::prelude::*;
 
-use super::api::{self, Automation, AutomationInput, Environment, GitTargetInput, ScheduleTriggerInput, TriggerInput, WorkflowSourceInput};
+use super::api::{
+    self, Automation, AutomationInput, Environment, GitTargetInput, ScheduleTriggerInput,
+    TriggerInput, WorkflowSourceInput,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CronPreset {
@@ -12,7 +15,13 @@ pub enum CronPreset {
 }
 
 impl CronPreset {
-    pub const ALL: [Self; 5] = [Self::EveryHour, Self::Daily, Self::Weekdays, Self::Mondays, Self::Custom];
+    pub const ALL: [Self; 5] = [
+        Self::EveryHour,
+        Self::Daily,
+        Self::Weekdays,
+        Self::Mondays,
+        Self::Custom,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -35,7 +44,10 @@ impl CronPreset {
     }
 
     pub fn from_expression(expression: &str) -> Self {
-        Self::ALL.into_iter().find(|preset| preset.expression() == Some(expression)).unwrap_or(Self::Custom)
+        Self::ALL
+            .into_iter()
+            .find(|preset| preset.expression() == Some(expression))
+            .unwrap_or(Self::Custom)
     }
 }
 
@@ -99,16 +111,33 @@ impl AutomationFormValues {
             name: automation.name.clone(),
             description: automation.description.clone().unwrap_or_default(),
             environment_id: automation.environment_id.clone().unwrap_or_default(),
-            target_repository: target.as_ref().map(|target| target.repo.clone()).unwrap_or_default(),
-            target_branch: target.as_ref().map(|target| target.branch.clone()).unwrap_or_else(|| "main".to_owned()),
-            target_tag: target.as_ref().and_then(|target| target.tag.clone()).unwrap_or_default(),
+            target_repository: target
+                .as_ref()
+                .map(|target| target.repo.clone())
+                .unwrap_or_default(),
+            target_branch: target
+                .as_ref()
+                .map(|target| target.branch.clone())
+                .unwrap_or_else(|| "main".to_owned()),
+            target_tag: target
+                .as_ref()
+                .and_then(|target| target.tag.clone())
+                .unwrap_or_default(),
             target_sha: target.and_then(|target| target.sha).unwrap_or_default(),
             workflow: automation.workflow.clone(),
             uses_remote_workflow: source.is_some(),
-            workflow_source_repository: source.map(|source| source.repo.clone()).unwrap_or_default(),
-            workflow_source_branch: source.map(|source| source.branch.clone()).unwrap_or_else(|| "main".to_owned()),
-            workflow_source_tag: source.and_then(|source| source.tag.clone()).unwrap_or_default(),
-            workflow_source_sha: source.and_then(|source| source.sha.clone()).unwrap_or_default(),
+            workflow_source_repository: source
+                .map(|source| source.repo.clone())
+                .unwrap_or_default(),
+            workflow_source_branch: source
+                .map(|source| source.branch.clone())
+                .unwrap_or_else(|| "main".to_owned()),
+            workflow_source_tag: source
+                .and_then(|source| source.tag.clone())
+                .unwrap_or_default(),
+            workflow_source_sha: source
+                .and_then(|source| source.sha.clone())
+                .unwrap_or_default(),
             manual_enabled: false,
             schedule_enabled: false,
             cron: "0 9 * * 1-5".to_owned(),
@@ -116,7 +145,11 @@ impl AutomationFormValues {
         for trigger in &automation.triggers {
             match trigger {
                 api::AutomationTrigger::Api { enabled, .. } => values.manual_enabled = *enabled,
-                api::AutomationTrigger::Schedule { enabled, expression, .. } => {
+                api::AutomationTrigger::Schedule {
+                    enabled,
+                    expression,
+                    ..
+                } => {
                     values.schedule_enabled = *enabled;
                     values.cron = expression.clone();
                 }
@@ -152,7 +185,8 @@ impl AutomationFormValues {
         AutomationInput {
             id: Some(self.id.trim().to_owned()),
             name: self.name.trim().to_owned(),
-            description: (!self.description.trim().is_empty()).then(|| self.description.trim().to_owned()),
+            description: (!self.description.trim().is_empty())
+                .then(|| self.description.trim().to_owned()),
             environment_id: self.environment_id.clone(),
             target: GitTargetInput {
                 kind: "git",
@@ -211,44 +245,50 @@ pub fn valid_cron(value: &str) -> bool {
     let fields: Vec<_> = value.split_whitespace().collect();
     let ranges = [(0, 59), (0, 23), (1, 31), (1, 12), (0, 7)];
     fields.len() == ranges.len()
-        && fields.iter().zip(ranges).all(|(field, (minimum, maximum))| valid_cron_field(field, minimum, maximum))
+        && fields
+            .iter()
+            .zip(ranges)
+            .all(|(field, (minimum, maximum))| valid_cron_field(field, minimum, maximum))
 }
 
 fn valid_cron_field(field: &str, minimum: u32, maximum: u32) -> bool {
-    !field.is_empty() && field.split(',').all(|item| {
-        let mut parts = item.split('/');
-        let base = parts.next().unwrap_or_default();
-        let step = parts.next();
-        let valid_step = step.is_none_or(|step| {
-            !step.is_empty() && step.bytes().all(|byte| byte.is_ascii_digit())
-                && step.parse::<u32>().ok().is_some_and(|step| step > 0)
-        });
-        if parts.next().is_some() || !valid_step {
-            return false;
-        }
-        if base == "*" {
-            return true;
-        }
-        let mut bounds = base.split('-');
-        let number = |value: &str| {
-            (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
-                .then(|| value.parse::<u32>().ok()).flatten()
-        };
-        let first = bounds.next().and_then(number);
-        let second = bounds.next().map(number);
-        if bounds.next().is_some() {
-            return false;
-        }
-        match (first, second) {
-            (Some(first), None) => (minimum..=maximum).contains(&first),
-            (Some(first), Some(Some(last))) => {
-                (minimum..=maximum).contains(&first)
-                    && (minimum..=maximum).contains(&last)
-                    && first <= last
+    !field.is_empty()
+        && field.split(',').all(|item| {
+            let mut parts = item.split('/');
+            let base = parts.next().unwrap_or_default();
+            let step = parts.next();
+            let valid_step = step.is_none_or(|step| {
+                !step.is_empty()
+                    && step.bytes().all(|byte| byte.is_ascii_digit())
+                    && step.parse::<u32>().ok().is_some_and(|step| step > 0)
+            });
+            if parts.next().is_some() || !valid_step {
+                return false;
             }
-            _ => false,
-        }
-    })
+            if base == "*" {
+                return true;
+            }
+            let mut bounds = base.split('-');
+            let number = |value: &str| {
+                (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+                    .then(|| value.parse::<u32>().ok())
+                    .flatten()
+            };
+            let first = bounds.next().and_then(number);
+            let second = bounds.next().map(number);
+            if bounds.next().is_some() {
+                return false;
+            }
+            match (first, second) {
+                (Some(first), None) => (minimum..=maximum).contains(&first),
+                (Some(first), Some(Some(last))) => {
+                    (minimum..=maximum).contains(&first)
+                        && (minimum..=maximum).contains(&last)
+                        && first <= last
+                }
+                _ => false,
+            }
+        })
 }
 
 pub fn describe_cron(expression: &str) -> String {
@@ -284,28 +324,65 @@ pub fn values_from_run(
     settings: Option<&serde_json::Value>,
     environments: &[Environment],
 ) -> AutomationFormValues {
-    let name = run.title.as_deref().filter(|value| !value.trim().is_empty())
+    let name = run
+        .title
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
         .or(run.workflow.name.as_deref())
         .or(run.workflow.graph_name.as_deref())
         .or(run.workflow.slug.as_deref())
         .unwrap_or("New automation");
-    let target = state.and_then(|state| state.get("spec")).and_then(|spec| spec.get("target")).and_then(|target| {
-        (target.get("kind").and_then(serde_json::Value::as_str) == Some("git")).then(|| target)
-    });
-    let repository = target.and_then(|target| target.get("repo")).and_then(serde_json::Value::as_str)
+    let target = state
+        .and_then(|state| state.get("spec"))
+        .and_then(|spec| spec.get("target"))
+        .and_then(|target| {
+            (target.get("kind").and_then(serde_json::Value::as_str) == Some("git")).then(|| target)
+        });
+    let repository = target
+        .and_then(|target| target.get("repo"))
+        .and_then(serde_json::Value::as_str)
         .map(str::to_owned)
         .or_else(|| settings_repository(settings))
-        .or_else(|| run.repository.as_ref().and_then(|repository| repository.name.as_deref()).and_then(github_repository))
-        .or_else(|| run.repository.as_ref().and_then(|repository| repository.origin_url.as_deref()).and_then(github_repository))
+        .or_else(|| {
+            run.repository
+                .as_ref()
+                .and_then(|repository| repository.name.as_deref())
+                .and_then(github_repository)
+        })
+        .or_else(|| {
+            run.repository
+                .as_ref()
+                .and_then(|repository| repository.origin_url.as_deref())
+                .and_then(github_repository)
+        })
         .unwrap_or_default();
-    let branch = target.and_then(|target| target.get("branch")).and_then(serde_json::Value::as_str)
+    let branch = target
+        .and_then(|target| target.get("branch"))
+        .and_then(serde_json::Value::as_str)
         .map(str::to_owned)
-        .or_else(|| run.sandbox.as_ref().and_then(|sandbox| sandbox.get("clone_branch")).and_then(serde_json::Value::as_str).map(str::to_owned))
+        .or_else(|| {
+            run.sandbox
+                .as_ref()
+                .and_then(|sandbox| sandbox.get("clone_branch"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
         .unwrap_or_else(|| "main".to_owned());
-    let environment_id = settings.and_then(|settings| settings.pointer("/run/environment/id")).and_then(serde_json::Value::as_str)
-        .filter(|id| environments.iter().any(|environment| environment.id == *id && environment.compatible()))
-        .unwrap_or_default().to_owned();
-    let workflow = run.workflow.slug.as_deref().filter(|value| !value.trim().is_empty())
+    let environment_id = settings
+        .and_then(|settings| settings.pointer("/run/environment/id"))
+        .and_then(serde_json::Value::as_str)
+        .filter(|id| {
+            environments
+                .iter()
+                .any(|environment| environment.id == *id && environment.compatible())
+        })
+        .unwrap_or_default()
+        .to_owned();
+    let workflow = run
+        .workflow
+        .slug
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
         .map(str::to_owned)
         .or_else(|| run.workflow.name.as_deref().map(kebabify))
         .or_else(|| run.workflow.graph_name.as_deref().map(kebabify))
@@ -316,8 +393,16 @@ pub fn values_from_run(
         environment_id,
         target_repository: repository,
         target_branch: branch,
-        target_tag: target.and_then(|target| target.get("tag")).and_then(serde_json::Value::as_str).unwrap_or_default().to_owned(),
-        target_sha: target.and_then(|target| target.get("sha")).and_then(serde_json::Value::as_str).unwrap_or_default().to_owned(),
+        target_tag: target
+            .and_then(|target| target.get("tag"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        target_sha: target
+            .and_then(|target| target.get("sha"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
         workflow,
         ..AutomationFormValues::default()
     }
@@ -326,7 +411,11 @@ pub fn values_from_run(
 fn settings_repository(settings: Option<&serde_json::Value>) -> Option<String> {
     let settings = settings?;
     for pointer in ["/run/repository", "/repository", "/run/repo", "/repo"] {
-        if let Some(repository) = settings.pointer(pointer).and_then(serde_json::Value::as_str).and_then(github_repository) {
+        if let Some(repository) = settings
+            .pointer(pointer)
+            .and_then(serde_json::Value::as_str)
+            .and_then(github_repository)
+        {
             return Some(repository);
         }
     }
@@ -341,7 +430,10 @@ fn github_repository(value: &str) -> Option<String> {
     if let Some(path) = value.strip_prefix("git@github.com:") {
         return repository_path(path);
     }
-    if let Some(path) = value.strip_prefix("https://github.com/").or_else(|| value.strip_prefix("http://github.com/")) {
+    if let Some(path) = value
+        .strip_prefix("https://github.com/")
+        .or_else(|| value.strip_prefix("http://github.com/"))
+    {
         return repository_path(path);
     }
     repository_path(value)
@@ -376,8 +468,12 @@ pub fn AutomationForm(props: AutomationFormProps) -> Element {
     use_effect(move || values.set(received.clone()));
     let snapshot = values();
     let environments_ready = !props.environments_loading && props.environments_error.is_none();
-    let selected_available = props.environments.iter().any(|environment| environment.id == snapshot.environment_id && environment.compatible());
-    let disabled = props.busy || !environments_ready || !selected_available || !is_form_valid(&snapshot);
+    let selected_available = props
+        .environments
+        .iter()
+        .any(|environment| environment.id == snapshot.environment_id && environment.compatible());
+    let disabled =
+        props.busy || !environments_ready || !selected_available || !is_form_valid(&snapshot);
     let on_change = props.on_change;
     let submit = props.on_submit;
     let mut change = move |next: AutomationFormValues| {
@@ -564,7 +660,11 @@ pub fn AutomationForm(props: AutomationFormProps) -> Element {
 }
 
 pub fn compatible_environments(environments: &[Environment]) -> Vec<Environment> {
-    let mut environments: Vec<_> = environments.iter().filter(|environment| environment.compatible()).cloned().collect();
+    let mut environments: Vec<_> = environments
+        .iter()
+        .filter(|environment| environment.compatible())
+        .cloned()
+        .collect();
     environments.sort_by(|left, right| left.id.cmp(&right.id));
     environments
 }
@@ -594,7 +694,10 @@ mod tests {
         assert!(!valid_cron("0 9 * * 1,,2"));
         assert!(!valid_cron("+1 9 * * *"));
         assert!(!valid_cron("0 9 * * * /2"));
-        assert_eq!(describe_cron("999 999 999 999 999"), "Waiting for a valid expression…");
+        assert_eq!(
+            describe_cron("999 999 999 999 999"),
+            "Waiting for a valid expression…"
+        );
         let mut values = AutomationFormValues::default();
         assert!(!is_form_valid(&values));
         values.rename("Fix Build".into());
@@ -623,7 +726,12 @@ mod tests {
         assert_eq!(body["triggers"][1]["id"], "schedule");
         let mut replacement = values.input();
         replacement.id = None;
-        assert!(serde_json::to_value(replacement).unwrap().get("id").is_none());
+        assert!(
+            serde_json::to_value(replacement)
+                .unwrap()
+                .get("id")
+                .is_none()
+        );
     }
 
     #[test]
@@ -652,7 +760,8 @@ mod tests {
         let run: api::AutomationRun = serde_json::from_value(json!({
             "id": "run-1", "title": "Fix Build", "lifecycle": {"status": {"kind": "succeeded"}},
             "timestamps": {"created_at": "2027-01-01T00:00:00Z"}, "workflow": {"slug": "patch-cves"}
-        })).unwrap();
+        }))
+        .unwrap();
         let state = json!({"spec": {"target": {"kind": "git", "repo": "acme/orders", "branch": "release"}}});
         let prefilled = values_from_run(&run, Some(&state), None, &[]);
         assert_eq!(prefilled.id, "fix-build");

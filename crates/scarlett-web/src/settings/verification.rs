@@ -17,7 +17,9 @@ async fn load(project_id: &str) -> Result<State, ApiError> {
     api::get_project("/web/verification", project_id).await
 }
 
-pub(crate) async fn summary(project_id: &str) -> Result<
+pub(crate) async fn summary(
+    project_id: &str,
+) -> Result<
     (
         bool,
         bool,
@@ -45,7 +47,12 @@ pub(crate) async fn summary(project_id: &str) -> Result<
 }
 
 async fn review(project_id: &str) -> Result<State, ApiError> {
-    api::post_project("/web/verification/review", project_id, &serde_json::json!({})).await
+    api::post_project(
+        "/web/verification/review",
+        project_id,
+        &serde_json::json!({}),
+    )
+    .await
 }
 
 #[component]

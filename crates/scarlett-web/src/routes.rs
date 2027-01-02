@@ -78,9 +78,15 @@ pub(crate) enum Route {
     #[route("/factories/:project_id/processors")]
     Processors { project_id: String },
     #[route("/factories/:project_id/processors/:processor_id")]
-    Processor { project_id: String, processor_id: String },
+    Processor {
+        project_id: String,
+        processor_id: String,
+    },
     #[route("/factories/:project_id/tools?:tool")]
-    Tools { project_id: String, tool: Option<String> },
+    Tools {
+        project_id: String,
+        tool: Option<String>,
+    },
     #[route("/factories/:project_id/audit")]
     Audit { project_id: String },
     #[route("/factories/:project_id/boards/:board_id?:item")]
@@ -291,9 +297,15 @@ pub(crate) enum Route {
     #[route("/factories/:project_id/automations/:id")]
     AutomationDetail { project_id: String, id: String },
     #[route("/factories/:project_id/schedules/:schedule_id")]
-    ScheduleDetail { project_id: String, schedule_id: String },
+    ScheduleDetail {
+        project_id: String,
+        schedule_id: String,
+    },
     #[route("/factories/:project_id/workflows/:workflow_id/schedules")]
-    WorkflowSchedules { project_id: String, workflow_id: String },
+    WorkflowSchedules {
+        project_id: String,
+        workflow_id: String,
+    },
     #[route("/factories/:project_id/scorers?:q&:source&:sort&:dir")]
     ScorersList {
         project_id: String,
@@ -837,9 +849,18 @@ mod tests {
             Route::McpServer { project_id, server_id, tool: Some(tool), task: Some(task), event: Some(event), status: Some(status), surface: Some(surface), client: Some(client) }
                 if project_id == "f1" && server_id == "server" && tool == "weather" && task == "key" && event == "changed" && status == "failed" && surface == "tool" && client == "editor"
         ));
-        assert!(matches!(route("/factories/f1/mcps"), Route::McpServers { .. }));
-        assert!(matches!(route("/factories/f1/processors"), Route::Processors { .. }));
-        assert!(matches!(route("/factories/f1/integrations"), Route::Integrations { .. }));
+        assert!(matches!(
+            route("/factories/f1/mcps"),
+            Route::McpServers { .. }
+        ));
+        assert!(matches!(
+            route("/factories/f1/processors"),
+            Route::Processors { .. }
+        ));
+        assert!(matches!(
+            route("/factories/f1/integrations"),
+            Route::Integrations { .. }
+        ));
         assert!(matches!(
             route("/factories/f1/boards/ops/moves?into=build"),
             Route::BoardMoves { board_id, into: Some(into), .. } if board_id == "ops" && into == "build"

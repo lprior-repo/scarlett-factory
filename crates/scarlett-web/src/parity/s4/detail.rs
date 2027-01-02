@@ -188,9 +188,19 @@ pub fn GraphScreen(project: String, api: Api, run_id: String) -> Element {
     )| {
         let _ = refresh;
         async move {
-            let stages = request_api.stages(&request_project, &request_run_id).await?;
-            let svg = request_api.graph_svg(&request_project, &request_run_id, selected_direction.as_str()).await?;
-            let dot = request_api.graph_source(&request_project, &request_run_id).await?;
+            let stages = request_api
+                .stages(&request_project, &request_run_id)
+                .await?;
+            let svg = request_api
+                .graph_svg(
+                    &request_project,
+                    &request_run_id,
+                    selected_direction.as_str(),
+                )
+                .await?;
+            let dot = request_api
+                .graph_source(&request_project, &request_run_id)
+                .await?;
             Ok::<_, ApiError>((stages, svg, dot))
         }
     }));
@@ -548,9 +558,18 @@ mod tests {
         let mut dom = VirtualDom::new_with_props(fixture, stage);
         dom.rebuild_in_place();
         let html = dioxus_ssr::render(&dom);
-        assert!(html.contains("/dioxus/factories/project/fabro/runs/run%401/stages/build%401"), "{html}");
-        assert!(html.contains("/dioxus/factories/project/runs/run%401/files") == false, "{html}");
-        assert!(html.contains("/dioxus/factories/project/runs/run%401/source"), "{html}");
+        assert!(
+            html.contains("/dioxus/factories/project/fabro/runs/run%401/stages/build%401"),
+            "{html}"
+        );
+        assert!(
+            html.contains("/dioxus/factories/project/runs/run%401/files") == false,
+            "{html}"
+        );
+        assert!(
+            html.contains("/dioxus/factories/project/runs/run%401/source"),
+            "{html}"
+        );
     }
 
     #[test]

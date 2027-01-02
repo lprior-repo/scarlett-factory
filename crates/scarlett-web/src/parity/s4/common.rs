@@ -124,7 +124,11 @@ pub fn action_message(error: &ApiError, action: &str) -> String {
 }
 
 pub fn run_path(project: &str, id: &str) -> String {
-    format!("/dioxus/factories/{}/fabro/runs/{}", encode(project), encode(id))
+    format!(
+        "/dioxus/factories/{}/fabro/runs/{}",
+        encode(project),
+        encode(id)
+    )
 }
 
 pub fn runs_path(project: &str) -> String {

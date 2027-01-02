@@ -2,7 +2,6 @@ use dioxus::prelude::*;
 
 use crate::{
     api, attention, audit,
-    parity,
     board::BoardScreen,
     board_settings, card_page, create_board, datasets,
     features::{self, Availability, Feature},
@@ -533,11 +532,15 @@ fn evidence_screen(
         let run = loader_run.clone();
         async move { run.source().await }
     });
-    let mut context = parity::s5::ScreenContext::new(project_id, run_id, api)
-        .with_source_loader(loader);
+    let mut context =
+        parity::s5::ScreenContext::new(project_id, run_id, api).with_source_loader(loader);
     context.query = query
         .iter()
-        .filter_map(|(key, value)| value.as_ref().map(|value| ((*key).to_owned(), value.clone())))
+        .filter_map(|(key, value)| {
+            value
+                .as_ref()
+                .map(|value| ((*key).to_owned(), value.clone()))
+        })
         .collect();
     parity::s5::render(kind, context)
 }
