@@ -24,6 +24,7 @@ mod safety;
 mod schedules;
 mod sockets;
 mod v1_misc;
+mod web_surface;
 mod webfs;
 
 use std::collections::{BTreeMap, BTreeSet};

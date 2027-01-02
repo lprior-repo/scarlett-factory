@@ -84,6 +84,9 @@ ulid = { version = "1", features = ["serde"] }
 url = "2.5.9"
 uuid = { version = "1", features = ["v4"] }
 
+[features]
+e2e-lab = []
+
 [build-dependencies]
 scarlett-build-assets = { path = "../scarlett-build-assets" }
 
