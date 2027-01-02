@@ -1,0 +1,787 @@
+use std::collections::HashMap;
+use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
+use std::str::FromStr;
+use std::sync::Arc;
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use sha2::{Digest, Sha256};
+use sqlx::PgPool;
+use thiserror::Error;
+
+#[path = "configuration_http.rs"]
+pub mod configuration_http;
+mod configuration_service;
+mod configuration_store;
+mod configuration_validation;
+
+pub use crate::units::parity::ProjectScope as Scope;
+pub use configuration_service::ConfigurationService;
+pub use configuration_store::{EnvironmentStore, McpServerStore, PgConfigurationStore};
+
+pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ConfigurationKind {
+    Environment,
+    McpServer,
+}
+
+impl ConfigurationKind {
+    pub fn noun(self) -> &'static str {
+        match self {
+            Self::Environment => "environment",
+            Self::McpServer => "mcp server",
+        }
+    }
+}
+
+#[derive(Debug, Error)]
+pub enum ConfigurationError {
+    #[error("invalid {kind} id: {value:?}", kind = .kind.noun())]
+    InvalidId {
+        kind: ConfigurationKind,
+        value: String,
+    },
+    #[error("invalid revision: expected 64 lowercase hexadecimal characters")]
+    InvalidRevision,
+    #[error("{kind} not found: {id}", kind = .kind.noun())]
+    NotFound {
+        kind: ConfigurationKind,
+        id: ConfigurationId,
+    },
+    #[error("{kind} already exists: {id}", kind = .kind.noun())]
+    AlreadyExists {
+        kind: ConfigurationKind,
+        id: ConfigurationId,
+    },
+    #[error("{kind} revision is stale: {id}", kind = .kind.noun())]
+    StaleRevision {
+        kind: ConfigurationKind,
+        id: ConfigurationId,
+    },
+    #[error("environment is reserved and cannot be modified: {0}")]
+    Reserved(ConfigurationId),
+    #[error("environment is used by an automation: {0}")]
+    EnvironmentInUse(ConfigurationId),
+    #[error("{0}")]
+    Validation(String),
+    #[error("{kind} store operation failed", kind = .0.noun())]
+    Store(ConfigurationKind),
+}
+
+impl ConfigurationError {
+    fn store(kind: ConfigurationKind) -> Self {
+        Self::Store(kind)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ConfigurationId {
+    kind: ConfigurationKind,
+    value: String,
+}
+
+impl ConfigurationId {
+    pub fn new(
+        kind: ConfigurationKind,
+        value: impl Into<String>,
+    ) -> Result<Self, ConfigurationError> {
+        let value = value.into();
+        let mut bytes = value.bytes();
+        let valid = bytes
+            .next()
+            .is_some_and(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+            && value.len() <= 63
+            && bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+        if valid {
+            Ok(Self { kind, value })
+        } else {
+            Err(ConfigurationError::InvalidId { kind, value })
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.value
+    }
+}
+
+impl fmt::Display for ConfigurationId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.value)
+    }
+}
+
+impl Serialize for ConfigurationId {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.value)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ConfigurationRevision(String);
+
+impl ConfigurationRevision {
+    pub fn from_bytes(bytes: &[u8]) -> Self {
+        Self(format!("{:x}", Sha256::digest(bytes)))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl FromStr for ConfigurationRevision {
+    type Err = ConfigurationError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        if value.len() == 64
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            Ok(Self(value.to_owned()))
+        } else {
+            Err(ConfigurationError::InvalidRevision)
+        }
+    }
+}
+
+impl fmt::Display for ConfigurationRevision {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl Serialize for ConfigurationRevision {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct RouteMetadata {
+    pub method: &'static str,
+    pub path: &'static str,
+    pub operation: &'static str,
+    pub requires_if_match: bool,
+    pub success_status: u16,
+    pub returns_etag: bool,
+}
+
+pub const CONFIGURATION_ROUTES: [RouteMetadata; 10] = [
+    RouteMetadata {
+        method: "GET",
+        path: "/api/v1/mcp-servers",
+        operation: "listMcpServers",
+        requires_if_match: false,
+        success_status: 200,
+        returns_etag: false,
+    },
+    RouteMetadata {
+        method: "POST",
+        path: "/api/v1/mcp-servers",
+        operation: "createMcpServer",
+        requires_if_match: false,
+        success_status: 201,
+        returns_etag: true,
+    },
+    RouteMetadata {
+        method: "GET",
+        path: "/api/v1/mcp-servers/{id}",
+        operation: "retrieveMcpServer",
+        requires_if_match: false,
+        success_status: 200,
+        returns_etag: true,
+    },
+    RouteMetadata {
+        method: "PUT",
+        path: "/api/v1/mcp-servers/{id}",
+        operation: "replaceMcpServer",
+        requires_if_match: true,
+        success_status: 200,
+        returns_etag: true,
+    },
+    RouteMetadata {
+        method: "DELETE",
+        path: "/api/v1/mcp-servers/{id}",
+        operation: "deleteMcpServer",
+        requires_if_match: true,
+        success_status: 204,
+        returns_etag: false,
+    },
+    RouteMetadata {
+        method: "GET",
+        path: "/api/v1/environments",
+        operation: "listEnvironments",
+        requires_if_match: false,
+        success_status: 200,
+        returns_etag: false,
+    },
+    RouteMetadata {
+        method: "POST",
+        path: "/api/v1/environments",
+        operation: "createEnvironment",
+        requires_if_match: false,
+        success_status: 201,
+        returns_etag: false,
+    },
+    RouteMetadata {
+        method: "GET",
+        path: "/api/v1/environments/{id}",
+        operation: "retrieveEnvironment",
+        requires_if_match: false,
+        success_status: 200,
+        returns_etag: true,
+    },
+    RouteMetadata {
+        method: "PUT",
+        path: "/api/v1/environments/{id}",
+        operation: "replaceEnvironment",
+        requires_if_match: true,
+        success_status: 200,
+        returns_etag: true,
+    },
+    RouteMetadata {
+        method: "DELETE",
+        path: "/api/v1/environments/{id}",
+        operation: "deleteEnvironment",
+        requires_if_match: true,
+        success_status: 204,
+        returns_etag: false,
+    },
+];
+
+pub fn configuration_routes() -> &'static [RouteMetadata; 10] {
+    &CONFIGURATION_ROUTES
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpHttpProtocol {
+    #[default]
+    StreamableHttp,
+    Sse,
+}
+
+impl McpHttpProtocol {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::StreamableHttp => "streamable_http",
+            Self::Sse => "sse",
+        }
+    }
+
+    fn parse(value: &str) -> Result<Self, ConfigurationError> {
+        match value {
+            "streamable_http" => Ok(Self::StreamableHttp),
+            "sse" => Ok(Self::Sse),
+            _ => Err(ConfigurationError::store(ConfigurationKind::McpServer)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum McpTransport {
+    Stdio {
+        command: Vec<String>,
+        env: HashMap<String, String>,
+    },
+    Http {
+        #[serde(default)]
+        protocol: McpHttpProtocol,
+        url: String,
+        headers: HashMap<String, String>,
+    },
+    Sandbox {
+        #[serde(default)]
+        protocol: McpHttpProtocol,
+        command: Vec<String>,
+        port: u16,
+        env: HashMap<String, String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum McpTransportView {
+    Stdio {
+        command: Vec<String>,
+        env_keys: Vec<String>,
+    },
+    Http {
+        protocol: McpHttpProtocol,
+        url: String,
+        header_keys: Vec<String>,
+    },
+    Sandbox {
+        protocol: McpHttpProtocol,
+        command: Vec<String>,
+        port: u16,
+        env_keys: Vec<String>,
+    },
+}
+
+impl From<&McpTransport> for McpTransportView {
+    fn from(transport: &McpTransport) -> Self {
+        match transport {
+            McpTransport::Stdio { command, env } => Self::Stdio {
+                command: command.clone(),
+                env_keys: sorted_keys(env),
+            },
+            McpTransport::Http {
+                protocol,
+                url,
+                headers,
+            } => Self::Http {
+                protocol: *protocol,
+                url: url.clone(),
+                header_keys: sorted_keys(headers),
+            },
+            McpTransport::Sandbox {
+                protocol,
+                command,
+                port,
+                env,
+            } => Self::Sandbox {
+                protocol: *protocol,
+                command: command.clone(),
+                port: *port,
+                env_keys: sorted_keys(env),
+            },
+        }
+    }
+}
+
+fn sorted_keys(map: &HashMap<String, String>) -> Vec<String> {
+    let mut keys = map.keys().cloned().collect::<Vec<_>>();
+    keys.sort();
+    keys
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpServerReplace {
+    pub display_name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    pub transport: McpTransport,
+    pub startup_timeout_secs: u64,
+    pub tool_timeout_secs: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpServerDraft {
+    pub id: String,
+    pub display_name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    pub transport: McpTransport,
+    pub startup_timeout_secs: u64,
+    pub tool_timeout_secs: u64,
+}
+
+impl McpServerDraft {
+    pub fn replacement(&self) -> McpServerReplace {
+        McpServerReplace {
+            display_name: self.display_name.clone(),
+            description: self.description.clone(),
+            transport: self.transport.clone(),
+            startup_timeout_secs: self.startup_timeout_secs,
+            tool_timeout_secs: self.tool_timeout_secs,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct McpServer {
+    pub id: ConfigurationId,
+    pub revision: ConfigurationRevision,
+    pub replacement: McpServerReplace,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct McpServerView {
+    pub id: ConfigurationId,
+    pub revision: ConfigurationRevision,
+    pub display_name: String,
+    pub description: Option<String>,
+    pub transport: McpTransportView,
+    pub startup_timeout_secs: u64,
+    pub tool_timeout_secs: u64,
+}
+
+impl From<&McpServer> for McpServerView {
+    fn from(server: &McpServer) -> Self {
+        Self {
+            id: server.id.clone(),
+            revision: server.revision.clone(),
+            display_name: server.replacement.display_name.clone(),
+            description: server.replacement.description.clone(),
+            transport: (&server.replacement.transport).into(),
+            startup_timeout_secs: server.replacement.startup_timeout_secs,
+            tool_timeout_secs: server.replacement.tool_timeout_secs,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Size(u64);
+
+impl Size {
+    pub fn as_bytes(self) -> u64 {
+        self.0
+    }
+}
+
+impl fmt::Display for Size {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        const KB: u64 = 1_000;
+        const MB: u64 = 1_000_000;
+        const GB: u64 = 1_000_000_000;
+        const TB: u64 = 1_000_000_000_000;
+        if self.0 != 0 && self.0.is_multiple_of(TB) {
+            write!(formatter, "{}TB", self.0 / TB)
+        } else if self.0 != 0 && self.0.is_multiple_of(GB) {
+            write!(formatter, "{}GB", self.0 / GB)
+        } else if self.0 != 0 && self.0.is_multiple_of(MB) {
+            write!(formatter, "{}MB", self.0 / MB)
+        } else if self.0 != 0 && self.0.is_multiple_of(KB) {
+            write!(formatter, "{}KB", self.0 / KB)
+        } else {
+            write!(formatter, "{}B", self.0)
+        }
+    }
+}
+
+impl FromStr for Size {
+    type Err = ConfigurationError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let trimmed = value.trim();
+        if trimmed.is_empty() || trimmed.contains('.') {
+            return Err(ConfigurationError::Validation(format!(
+                "invalid size {value:?}"
+            )));
+        }
+        let split = trimmed
+            .find(|character: char| !character.is_ascii_digit())
+            .unwrap_or(trimmed.len());
+        let number = trimmed[..split]
+            .parse::<u64>()
+            .map_err(|_| ConfigurationError::Validation(format!("invalid size {value:?}")))?;
+        let multiplier = match &trimmed[split..] {
+            "" | "GB" => 1_000_000_000,
+            "B" => 1,
+            "KB" => 1_000,
+            "MB" => 1_000_000,
+            "TB" => 1_000_000_000_000,
+            "KiB" => 1_024,
+            "MiB" => 1_048_576,
+            "GiB" => 1_073_741_824,
+            "TiB" => 1_099_511_627_776,
+            unit => {
+                return Err(ConfigurationError::Validation(format!(
+                    "invalid size unit {unit:?}"
+                )));
+            }
+        };
+        number
+            .checked_mul(multiplier)
+            .map(Self)
+            .ok_or_else(|| ConfigurationError::Validation(format!("size {value:?} overflows u64")))
+    }
+}
+
+impl Serialize for Size {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Size {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Repr {
+            String(String),
+            Integer(u64),
+        }
+        match Repr::deserialize(deserializer)? {
+            Repr::String(value) => value.parse().map_err(serde::de::Error::custom),
+            Repr::Integer(value) => value
+                .checked_mul(1_000_000_000)
+                .map(Self)
+                .ok_or_else(|| serde::de::Error::custom("size overflows u64")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Duration(u64);
+
+impl Duration {
+    pub fn as_millis(self) -> u64 {
+        self.0
+    }
+}
+
+impl fmt::Display for Duration {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0 == 0 {
+            return formatter.write_str("0s");
+        }
+        for (unit, suffix) in [
+            (86_400_000, "d"),
+            (3_600_000, "h"),
+            (60_000, "m"),
+            (1_000, "s"),
+        ] {
+            if self.0.is_multiple_of(unit) {
+                return write!(formatter, "{}{suffix}", self.0 / unit);
+            }
+        }
+        write!(formatter, "{}ms", self.0)
+    }
+}
+
+impl FromStr for Duration {
+    type Err = ConfigurationError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let trimmed = value.trim();
+        let split = trimmed
+            .find(|character: char| !character.is_ascii_digit())
+            .ok_or_else(|| {
+                ConfigurationError::Validation(format!("invalid duration {value:?}: missing unit"))
+            })?;
+        if split == 0 {
+            return Err(ConfigurationError::Validation(format!(
+                "invalid duration {value:?}"
+            )));
+        }
+        let number = trimmed[..split]
+            .parse::<u64>()
+            .map_err(|_| ConfigurationError::Validation(format!("invalid duration {value:?}")))?;
+        let multiplier = match &trimmed[split..] {
+            "ms" => 1,
+            "s" => 1_000,
+            "m" => 60_000,
+            "h" => 3_600_000,
+            "d" => 86_400_000,
+            unit => {
+                return Err(ConfigurationError::Validation(format!(
+                    "invalid duration unit {unit:?}"
+                )));
+            }
+        };
+        number.checked_mul(multiplier).map(Self).ok_or_else(|| {
+            ConfigurationError::Validation(format!("duration {value:?} overflows u64"))
+        })
+    }
+}
+
+impl Serialize for Duration {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Duration {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer)?
+            .parse()
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+impl Duration {
+    fn parse_stored(value: &str) -> Result<Self, ConfigurationError> {
+        value
+            .parse()
+            .map_err(|_| ConfigurationError::store(ConfigurationKind::Environment))
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImageSettings {
+    pub docker: Option<String>,
+    pub dockerfile: Option<DockerfileSource>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DockerfileSource {
+    Inline { value: String },
+    Path { path: String },
+}
+
+impl DockerfileSource {
+    fn inline_value(&self) -> Result<&str, ConfigurationError> {
+        match self {
+            Self::Inline { value } => Ok(value),
+            Self::Path { .. } => Err(ConfigurationError::Validation("Dockerfile path sources are not supported by the environments REST API; use inline Dockerfile content".to_owned())),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResourceSettings {
+    pub cpu: Option<i32>,
+    pub memory: Option<Size>,
+    pub disk: Option<Size>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NetworkMode {
+    #[default]
+    AllowAll,
+    Block,
+    CidrAllowList,
+}
+
+impl NetworkMode {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::AllowAll => "allow_all",
+            Self::Block => "block",
+            Self::CidrAllowList => "cidr_allow_list",
+        }
+    }
+
+    fn parse_stored(value: &str) -> Result<Self, ConfigurationError> {
+        match value {
+            "allow_all" => Ok(Self::AllowAll),
+            "block" => Ok(Self::Block),
+            "cidr_allow_list" => Ok(Self::CidrAllowList),
+            _ => Err(ConfigurationError::store(ConfigurationKind::Environment)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkSettings {
+    pub mode: NetworkMode,
+    pub allow: Vec<String>,
+}
+
+fn default_stop_on_terminal() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LifecycleSettings {
+    pub preserve: bool,
+    #[serde(default = "default_stop_on_terminal")]
+    pub stop_on_terminal: bool,
+    pub auto_stop: Option<Duration>,
+}
+
+impl Default for LifecycleSettings {
+    fn default() -> Self {
+        Self {
+            preserve: false,
+            stop_on_terminal: true,
+            auto_stop: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnvironmentSettings {
+    pub provider: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    pub image: ImageSettings,
+    pub resources: ResourceSettings,
+    pub network: NetworkSettings,
+    pub lifecycle: LifecycleSettings,
+    pub labels: HashMap<String, String>,
+    pub env: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnvironmentCreateRequest {
+    pub id: String,
+    pub provider: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    pub image: ImageSettings,
+    pub resources: ResourceSettings,
+    pub network: NetworkSettings,
+    pub lifecycle: LifecycleSettings,
+    pub labels: HashMap<String, String>,
+    pub env: HashMap<String, String>,
+}
+
+impl EnvironmentCreateRequest {
+    pub fn settings(&self) -> EnvironmentSettings {
+        EnvironmentSettings {
+            provider: self.provider.clone(),
+            cwd: self.cwd.clone(),
+            image: self.image.clone(),
+            resources: self.resources.clone(),
+            network: self.network.clone(),
+            lifecycle: self.lifecycle.clone(),
+            labels: self.labels.clone(),
+            env: self.env.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Environment {
+    pub id: ConfigurationId,
+    pub revision: ConfigurationRevision,
+    #[serde(flatten)]
+    pub settings: EnvironmentSettings,
+}
+
+pub trait HostProcessPolicy: Send + Sync {
+    fn enabled(&self) -> bool;
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct SettingsHostProcessPolicy {
+    enabled: bool,
+}
+
+impl SettingsHostProcessPolicy {
+    pub fn from_environment() -> Self {
+        let path = std::env::var_os("SCARLETT_FABRO_SETTINGS")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .map(|home| std::path::PathBuf::from(home).join(".fabro/settings.toml"))
+            });
+        let enabled = path
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .and_then(|source| toml::from_str::<toml::Value>(&source).ok())
+            .and_then(|settings| {
+                settings
+                    .get("server")?
+                    .get("sandbox")?
+                    .get("host_processes")?
+                    .get("enabled")?
+                    .as_bool()
+            })
+            .unwrap_or(false);
+        Self { enabled }
+    }
+}
+
+impl HostProcessPolicy for SettingsHostProcessPolicy {
+    fn enabled(&self) -> bool {
+        self.enabled
+    }
+}
