@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 
 use crate::{
-    api, card_metadata, command_palette, factory_switcher, feed, nav,
+    api, card_metadata, command_palette, factory_switcher, features, feed, nav,
     routes::{Route, board_route, intake_route},
     sessions,
     ui::{Icon, NavItem},
@@ -9,11 +9,11 @@ use crate::{
 use api::{BoardCatalog, Project};
 
 pub(crate) fn App() -> Element {
-    let features = use_resource(api::features);
-    use_context_provider(|| features);
+    features::provide();
     use_context_provider(|| Signal::new(card_metadata::Drafts::default()));
     rsx! {
         document::Stylesheet { href: asset!("/assets/factory.css") }
+        document::Stylesheet { href: asset!("/assets/ui.css") }
         document::Link { rel: "icon", href: asset!("/assets/favicon.svg"), r#type: "image/svg+xml" }
         Router::<Route> {}
     }
@@ -26,6 +26,8 @@ pub(crate) struct Palette(pub(crate) Signal<bool>);
 pub(crate) fn AppShell() -> Element {
     let is_open = use_signal(|| false);
     use_context_provider(|| Palette(is_open));
+    let shell_data = use_signal(|| None::<FactoryShellData>);
+    use_context_provider(|| shell_data);
 
     command_palette::use_shortcuts(is_open);
 
@@ -36,6 +38,7 @@ pub(crate) fn AppShell() -> Element {
 }
 
 pub(crate) type FactoryShellData = Resource<Result<(Project, BoardCatalog), api::ApiError>>;
+pub(crate) type ShellCatalog = Signal<Option<FactoryShellData>>;
 
 #[component]
 pub(crate) fn FactoryShell(project_id: String, active: String, child: Element) -> Element {
@@ -43,6 +46,16 @@ pub(crate) fn FactoryShell(project_id: String, active: String, child: Element) -
         futures::try_join!(api::project(&project_id), api::catalog(project_id.clone()))
     }));
     use_context_provider(|| shell);
+    let mut shell_data = use_context::<ShellCatalog>();
+    use_effect(move || {
+        shell_data.set(if shell.read().is_some() {
+            Some(shell)
+        } else {
+            None
+        });
+    });
+    let mut shell_data_drop = shell_data;
+    use_drop(move || shell_data_drop.set(None));
     match &*shell.read() {
         Some(Ok((project, catalog))) if project.id == project_id => {
             if active.is_empty() {
@@ -77,16 +90,12 @@ fn Sidebar(active: String) -> Element {
     let mut menu_open = use_signal(|| false);
     let Palette(mut palette) = use_context();
     let route = use_route::<Route>();
-    let features = use_context::<Resource<Result<api::Features, api::ApiError>>>();
     let shell = use_context::<FactoryShellData>();
     let shell = shell.read();
     let Some(Ok((project, catalog))) = &*shell else {
         return rsx! {};
     };
-    let available = nav::Available {
-        knowledge: matches!(&*features.read(), Some(Ok(features)) if features.knowledge),
-        work_board: catalog.boards.iter().any(|board| board.id == "work"),
-    };
+    let work_board = catalog.boards.iter().any(|board| board.id == "work");
     rsx! {
         aside { class: "sidebar", "data-expanded": menu_open().to_string(),
             div { class: "brand-row",
@@ -105,7 +114,7 @@ fn Sidebar(active: String) -> Element {
                 button { class: "command-launcher", onclick: move |_| palette.set(true),
                     {Icon::Search.draw()} "Commands" kbd { "Ctrl K" }
                 }
-                NavGroup { group: nav::Group::Work, project_id: project.id.clone(), available }
+                NavGroup { group: nav::Group::Work, project_id: project.id.clone(), work_board }
                 nav { aria_label: "Boards",
                     p { class: "nav-caption", "Boards" }
                     if catalog.work_needs_repair() {
@@ -128,7 +137,7 @@ fn Sidebar(active: String) -> Element {
                     }
                 }
                 for group in nav::Group::ALL.into_iter().filter(|group| *group != nav::Group::Work) {
-                    NavGroup { key: "{group.label()}", group, project_id: project.id.clone(), available }
+                    NavGroup { key: "{group.label()}", group, project_id: project.id.clone(), work_board }
                 }
                 details { class: "recent-sessions",
                     summary { {Icon::Sessions.draw()} "Sessions" }
@@ -140,10 +149,11 @@ fn Sidebar(active: String) -> Element {
 }
 
 #[component]
-fn NavGroup(group: nav::Group, project_id: String, available: nav::Available) -> Element {
+fn NavGroup(group: nav::Group, project_id: String, work_board: bool) -> Element {
     let route = use_route::<Route>();
+    let flags = features::use_flags();
     let entries: Vec<_> = nav::group_entries(group)
-        .filter(|entry| entry.gate.allows(available))
+        .filter(|entry| entry.gate.allows(work_board, &flags.read()))
         .collect();
     if entries.is_empty() {
         return rsx! {};

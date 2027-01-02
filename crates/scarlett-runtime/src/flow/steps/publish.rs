@@ -1,4 +1,5 @@
-use super::{Repeat, Signals, StepInput, StepKind, failure};
+use super::{Repeat, Signals, StepInput, StepKind, failure, results};
+use crate::flow::store::effect_receipt::{self, Claimed, Effect};
 use crate::flow::store::types::StepKey;
 use crate::run_start::checkout::{Checkout, PublishError, check_commit_message, validate_revision};
 use scarlett_flow::engine::{Outcome, Status};
@@ -127,6 +128,36 @@ impl Publish {
         matches!(active, Ok(true))
     }
 
+    fn claimed(&self) -> Claimed<'_> {
+        Claimed {
+            key: self.authorization.key,
+            claim_no: 1,
+            owner: &self.owner,
+        }
+    }
+
+    async fn seal(&self, effect: Effect) -> bool {
+        matches!(
+            effect_receipt::seal(&self.pool, self.claimed(), &effect).await,
+            Ok(true)
+        )
+    }
+
+    async fn record(&self, commit: &str) {
+        let written = match results::finish(self.authorization.key, committed(commit)) {
+            Ok(body) => effect_receipt::record(&self.pool, self.claimed(), &body).await,
+            Err(error) => Err(error),
+        };
+        if !matches!(written, Ok(true)) {
+            tracing::warn!(
+                run = %self.authorization.key.run_id,
+                commit,
+                error = written.err().map(tracing::field::display),
+                "published commit has no effect receipt"
+            );
+        }
+    }
+
     async fn execute(&self, signals: &Signals) -> Result<String, &'static str> {
         if !self.current().await {
             return Err("inactive_publication");
@@ -144,7 +175,8 @@ impl Publish {
                 .await
                 .map_err(|_| "inactive_publication")?,
         );
-        self.checkout
+        let commit = self
+            .checkout
             .publish(
                 &auth.tree,
                 &auth.branch,
@@ -169,6 +201,7 @@ impl Publish {
                         && !signals.cancel.is_cancelled()
                         && !signals.kill.is_cancelled()
                 },
+                |effect| self.seal(effect),
             )
             .await
             .map_err(|error| match error {
@@ -178,8 +211,14 @@ impl Publish {
                 PublishError::MovedParentAtSeal { .. }
                 | PublishError::MovedParentAtDelivery { .. } => "moved_parent",
                 _ => "publish_failed",
-            })
+            })?;
+        self.record(&commit).await;
+        Ok(commit)
     }
+}
+
+pub(super) fn committed(commit: &str) -> Outcome {
+    Outcome::new(Status::Success, json!({ "commit": commit }))
 }
 
 impl StepKind for Publish {
@@ -199,7 +238,7 @@ impl StepKind for Publish {
             result = self.execute(&signals) => result,
         };
         match result {
-            Ok(commit) => Outcome::new(Status::Success, json!({"commit": commit})),
+            Ok(commit) => committed(&commit),
             Err(class) => failure(class),
         }
     }
