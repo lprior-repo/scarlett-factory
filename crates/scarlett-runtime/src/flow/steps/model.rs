@@ -5,13 +5,13 @@ use scarlett_flow::engine::{Outcome, Status};
 use scarlett_flow::limits::MAX_PAYLOAD_BYTES;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::{Error, PgPool};
+use sqlx::{Error, PgPool, Postgres, Transaction};
 use std::time::Duration;
 use url::{Host, Url};
 
 const UNCERTAIN: &str = "uncertain";
 
-pub async fn install(pool: &PgPool) -> Result<(), Error> {
+pub async fn install_in(tx: &mut Transaction<'_, Postgres>) -> Result<(), Error> {
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS flow.model_receipt (
             run_id uuid NOT NULL,
@@ -25,8 +25,6 @@ pub async fn install(pool: &PgPool) -> Result<(), Error> {
             input_tokens bigint CHECK (input_tokens >= 0),
             output_tokens bigint CHECK (output_tokens >= 0),
             cached_input_tokens bigint CHECK (cached_input_tokens >= 0),
-            cache_write_tokens bigint CHECK (cache_write_tokens >= 0),
-            long_cache_write_tokens bigint CHECK (long_cache_write_tokens >= 0),
             reasoning_tokens bigint CHECK (reasoning_tokens >= 0),
             started_at timestamptz,
             finished_at timestamptz,
@@ -36,7 +34,7 @@ pub async fn install(pool: &PgPool) -> Result<(), Error> {
                 REFERENCES flow.step (run_id,execution,firing,attempt) ON DELETE CASCADE
         )",
     )
-    .execute(pool)
+    .execute(&mut **tx)
     .await?;
     for column in [
         "provider text",
@@ -44,8 +42,6 @@ pub async fn install(pool: &PgPool) -> Result<(), Error> {
         "input_tokens bigint CHECK (input_tokens >= 0)",
         "output_tokens bigint CHECK (output_tokens >= 0)",
         "cached_input_tokens bigint CHECK (cached_input_tokens >= 0)",
-        "cache_write_tokens bigint CHECK (cache_write_tokens >= 0)",
-        "long_cache_write_tokens bigint CHECK (long_cache_write_tokens >= 0)",
         "reasoning_tokens bigint CHECK (reasoning_tokens >= 0)",
         "started_at timestamptz",
         "finished_at timestamptz",
@@ -54,7 +50,7 @@ pub async fn install(pool: &PgPool) -> Result<(), Error> {
         sqlx::query(&format!(
             "ALTER TABLE flow.model_receipt ADD COLUMN IF NOT EXISTS {column}"
         ))
-        .execute(pool)
+        .execute(&mut **tx)
         .await?;
     }
     Ok(())

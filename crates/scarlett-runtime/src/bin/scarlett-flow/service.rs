@@ -144,6 +144,9 @@ async fn prepare(
     }
     let pool = connect().await?;
     check_install(&pool).await?;
+    owner::upgrade_receipts(&pool)
+        .await
+        .map_err(|_| INSTALL_REQUIRED)?;
     let spaces = Workspaces::new(
         PgPool::clone(&pool),
         machine.to_owned(),
