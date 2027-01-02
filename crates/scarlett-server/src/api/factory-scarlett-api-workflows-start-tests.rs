@@ -17,6 +17,7 @@ use tower::ServiceExt;
 const INPUT: &str = "/api/workflows/code-agent-input-processor";
 const OUTPUT: &str = "/api/workflows/code-agent-output-processor";
 const OUTPUT_WORKFLOW: &str = "code-agent-output-processor";
+const PROJECT: &str = "11111111-1111-1111-1111-111111111111";
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -28,10 +29,21 @@ fn router(url: &str) -> (PgPool, Router) {
     (pool, router)
 }
 
+async fn seed_project(pool: &PgPool) -> TestResult {
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name) VALUES ($1::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(PROJECT)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 async fn mounted() -> TestResult<(ReplayDb, PgPool, Router)> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (pool, mounted) = router(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    seed_project(&pool).await?;
     Ok((db, pool, mounted))
 }
 
@@ -58,6 +70,7 @@ async fn request_with_media_type(
         .uri(path)
         .header("host", "localhost")
         .header("origin", "http://localhost")
+        .header("x-scarlett-project", PROJECT)
         .header("content-type", "application/json")
         .body(body)?;
     let response = router.clone().oneshot(req).await?;
@@ -105,6 +118,7 @@ async fn streaming_and_unsupported_resume_preserve_suspended_checkpoint() -> Tes
             workflow_name: workflow,
             run_id: id,
             resource_id: Some("existing-resource"),
+            project_id: Some(PROJECT),
             thread_id: None,
             header: &header,
             steps: &steps,
@@ -956,6 +970,7 @@ async fn write_journal_run(pool: &PgPool, id: &str) -> TestResult {
             workflow_name: OUTPUT_WORKFLOW,
             run_id: id,
             resource_id: None,
+            project_id: Some(PROJECT),
             thread_id: None,
             header: &header,
             steps: &Map::new(),

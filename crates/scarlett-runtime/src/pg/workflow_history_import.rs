@@ -2,7 +2,11 @@ use scarlett_core::contracts::{
     workflow_checkpoint::state_columns_write_json,
     workflow_write_inputs::{WorkflowWriteState, journal_entries},
 };
-use std::num::NonZeroU32;
+mod page;
+pub use page::{
+    WorkflowHistoryImportPage, import_workflow_history_v1_page, retry_unresolved_imports,
+    skipped_import_count,
+};
 
 use serde_json::{Map, Value};
 use sqlx::{PgPool, Postgres, Row, Transaction};
@@ -10,7 +14,8 @@ use thiserror::Error;
 
 use crate::pg::{
     workflow_json::{WorkflowJsonError, encode_pg_json},
-    workflow_older_snapshot::decode_snapshot,
+    workflow_legacy_project,
+    workflow_older_snapshot::{decode_snapshot, legacy_is_engine_pinned, older_thread_id},
     workflow_owner_leases::lock_run_ownership_claim,
     workflow_run_guard::lock_workflow_run,
     workflow_schema::valid_schema_name,
@@ -29,12 +34,6 @@ const LIVE_SNAPSHOT_WORKFLOWS: &[&str] = &[NATIVE_AGENT_STREAM, NATIVE_AGENT_APP
 const OLDER_SOURCE_PREDICATE: &str = "NOT COALESCE(s.workflow_name = ANY($1), false)";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WorkflowHistoryImportPage {
-    Complete,
-    Progress { retired: NonZeroU32 },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkflowHistoryImportOutcome {
     Imported { entries: u64 },
     AlreadyImported,
@@ -42,6 +41,8 @@ pub enum WorkflowHistoryImportOutcome {
     NativeWon,
     OlderWinnerBlockedBySharedState,
     ActiveOwner,
+    ProjectUnresolved,
+    ProjectConflict,
 }
 
 #[derive(Debug, Error)]
@@ -116,6 +117,7 @@ pub enum WorkflowHistoryImportError {
 struct OlderSnapshot {
     snapshot: Value,
     resource_id: Option<String>,
+    project_id: Option<String>,
     created_at: String,
     created_at_z: Option<String>,
     updated_at: String,
@@ -128,6 +130,7 @@ struct NativeRun {
     state_shared: bool,
     older_wins: bool,
     engine_pinned: bool,
+    project_id: Option<String>,
 }
 
 pub async fn import_workflow_history_v1(
@@ -145,103 +148,10 @@ pub async fn import_workflow_history_v1(
     let mut tx = pool.begin().await?;
     configure_import_transaction(&mut tx).await?;
     ensure_retired_table(&mut tx).await?;
+    workflow_legacy_project::install_in(&mut tx).await?;
     let outcome = import_one_in_transaction(&mut tx, schema, workflow_name, run_id, false).await?;
     tx.commit().await?;
     Ok(outcome)
-}
-
-pub async fn import_workflow_history_v1_page(
-    pool: &PgPool,
-    limit: NonZeroU32,
-) -> Result<WorkflowHistoryImportPage, WorkflowHistoryImportError> {
-    if limit.get() > MAX_IMPORT_PAGE {
-        return Err(WorkflowHistoryImportError::PageLimit {
-            requested: limit.get(),
-            maximum: MAX_IMPORT_PAGE,
-        });
-    }
-    let mut tx = pool.begin().await?;
-    configure_import_transaction(&mut tx).await?;
-    ensure_retired_table(&mut tx).await?;
-    if !source_table_exists(&mut tx).await? {
-        tx.commit().await?;
-        return Ok(WorkflowHistoryImportPage::Complete);
-    }
-    sqlx::query("LOCK TABLE public.scarlett_workflow_snapshot IN SHARE ROW EXCLUSIVE MODE")
-        .execute(&mut *tx)
-        .await?;
-    ensure_supported_source_columns(&mut tx).await?;
-    let keys = source_v1_keys(&mut tx, limit.get()).await?;
-    if keys.is_empty() {
-        tx.commit().await?;
-        return Ok(WorkflowHistoryImportPage::Complete);
-    }
-    let mut retired = 0u32;
-    for (workflow_name, run_id, was_retired) in keys {
-        let Some(workflow_name) = workflow_name else {
-            return Err(WorkflowHistoryImportError::UnrepresentableRunKey {
-                workflow_name: "<null>".to_owned(),
-                run_id: run_id.unwrap_or_else(|| "<null>".to_owned()),
-            });
-        };
-        let Some(run_id) = run_id else {
-            return Err(WorkflowHistoryImportError::UnrepresentableRunKey {
-                workflow_name,
-                run_id: "<null>".to_owned(),
-            });
-        };
-        if workflow_name.is_empty() || run_id.is_empty() {
-            return Err(WorkflowHistoryImportError::UnrepresentableRunKey {
-                workflow_name,
-                run_id,
-            });
-        }
-        if was_retired {
-            return Err(WorkflowHistoryImportError::RetiredKeyReappeared {
-                workflow_name,
-                run_id,
-            });
-        }
-        if source_key_row_count(&mut tx, &workflow_name, &run_id).await? != 1 {
-            return Err(WorkflowHistoryImportError::AmbiguousRunKey {
-                workflow_name,
-                run_id,
-            });
-        }
-        let outcome =
-            import_one_in_transaction(&mut tx, "public", &workflow_name, &run_id, true).await?;
-        match outcome {
-            WorkflowHistoryImportOutcome::Imported { .. }
-            | WorkflowHistoryImportOutcome::AlreadyImported
-            | WorkflowHistoryImportOutcome::NativeWon => {
-                retired = retired
-                    .checked_add(1)
-                    .ok_or(WorkflowHistoryImportError::EntryLimit)?;
-            }
-            WorkflowHistoryImportOutcome::ActiveOwner => {
-                return Err(WorkflowHistoryImportError::ActiveOwner { run_id });
-            }
-            WorkflowHistoryImportOutcome::OlderWinnerBlockedBySharedState => {
-                return Err(WorkflowHistoryImportError::SharedState {
-                    workflow_name,
-                    run_id,
-                });
-            }
-            WorkflowHistoryImportOutcome::NoOlderSnapshot => {
-                return Err(WorkflowHistoryImportError::MissingSourceRow {
-                    workflow_name,
-                    run_id,
-                });
-            }
-        }
-    }
-    if retired == 0 {
-        tx.commit().await?;
-        return Ok(WorkflowHistoryImportPage::Complete);
-    }
-    let retired = NonZeroU32::new(retired).ok_or(WorkflowHistoryImportError::EntryLimit)?;
-    tx.commit().await?;
-    Ok(WorkflowHistoryImportPage::Progress { retired })
 }
 
 async fn ensure_retired_table(tx: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
@@ -254,17 +164,12 @@ async fn ensure_retired_table(tx: &mut Transaction<'_, Postgres>) -> Result<(), 
         "ALTER TABLE {RETIRED_V1} ADD COLUMN IF NOT EXISTS snapshot_text text, \
          ADD COLUMN IF NOT EXISTS displaced_native jsonb, \
          ADD COLUMN IF NOT EXISTS imported boolean NOT NULL DEFAULT false, \
-         ADD COLUMN IF NOT EXISTS source_retired boolean NOT NULL DEFAULT false"
+         ADD COLUMN IF NOT EXISTS source_retired boolean NOT NULL DEFAULT false, \
+         ADD COLUMN IF NOT EXISTS skip_reason text"
     ))
     .execute(&mut **tx)
     .await?;
     Ok(())
-}
-
-async fn source_table_exists(tx: &mut Transaction<'_, Postgres>) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar("SELECT to_regclass('public.scarlett_workflow_snapshot') IS NOT NULL")
-        .fetch_one(&mut **tx)
-        .await
 }
 
 pub async fn workflow_history_v1_source_is_empty(
@@ -279,65 +184,18 @@ pub async fn workflow_history_v1_source_is_empty(
     }
     let query = format!(
         "SELECT NOT EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot s \
-         WHERE {OLDER_SOURCE_PREDICATE})"
+         WHERE {OLDER_SOURCE_PREDICATE} \
+           AND NULLIF(s.workflow_name, '') IS NOT NULL AND NULLIF(s.run_id, '') IS NOT NULL \
+           AND (to_regclass('public.scarlett_workflow_v1_retired') IS NULL OR NOT EXISTS ( \
+               SELECT 1 FROM public.scarlett_workflow_v1_retired r \
+               WHERE r.source_schema = 'public' \
+                 AND r.workflow_name IS NOT DISTINCT FROM s.workflow_name \
+                 AND r.run_id IS NOT DISTINCT FROM s.run_id)))"
     );
     Ok(sqlx::query_scalar(&query)
         .bind(LIVE_SNAPSHOT_WORKFLOWS)
         .fetch_one(pool)
         .await?)
-}
-
-async fn ensure_supported_source_columns(
-    tx: &mut Transaction<'_, Postgres>,
-) -> Result<(), WorkflowHistoryImportError> {
-    let columns: (bool, bool, bool, bool) = sqlx::query_as(
-        "SELECT COALESCE(bool_or(column_name = 'workflow_name'), false), \
-         COALESCE(bool_or(column_name = 'run_id'), false), \
-         COALESCE(bool_or(column_name = 'snapshot'), false), \
-         COALESCE(bool_or(column_name = 'createdAt'), false) \
-         FROM information_schema.columns WHERE table_schema = 'public' \
-         AND table_name = 'scarlett_workflow_snapshot'",
-    )
-    .fetch_one(&mut **tx)
-    .await?;
-    if !(columns.0 && columns.1 && columns.2 && columns.3) {
-        return Err(WorkflowHistoryImportError::InvalidSnapshot);
-    }
-    Ok(())
-}
-
-async fn source_v1_keys(
-    tx: &mut Transaction<'_, Postgres>,
-    limit: u32,
-) -> Result<Vec<(Option<String>, Option<String>, bool)>, sqlx::Error> {
-    let query = format!(
-        "SELECT s.workflow_name, s.run_id, EXISTS (SELECT 1 FROM public.scarlett_workflow_v1_retired r \
-             WHERE r.source_schema = 'public' \
-               AND r.workflow_name IS NOT DISTINCT FROM s.workflow_name \
-               AND r.run_id IS NOT DISTINCT FROM s.run_id AND r.source_retired) \
-         FROM public.scarlett_workflow_snapshot s WHERE {OLDER_SOURCE_PREDICATE} \
-         ORDER BY s.workflow_name NULLS FIRST, s.run_id NULLS FIRST LIMIT $2"
-    );
-    sqlx::query_as(&query)
-        .bind(LIVE_SNAPSHOT_WORKFLOWS)
-        .bind(i64::from(limit))
-        .fetch_all(&mut **tx)
-        .await
-}
-
-async fn source_key_row_count(
-    tx: &mut Transaction<'_, Postgres>,
-    workflow_name: &str,
-    run_id: &str,
-) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT count(*)::bigint FROM public.scarlett_workflow_snapshot \
-         WHERE workflow_name = $1 AND run_id = $2",
-    )
-    .bind(workflow_name)
-    .bind(run_id)
-    .fetch_one(&mut **tx)
-    .await
 }
 
 async fn lock_and_count_older_rows(
@@ -376,7 +234,8 @@ async fn retain_older_snapshot(
              ON CONFLICT (source_schema, workflow_name, run_id) DO UPDATE \
                  SET source_row = EXCLUDED.source_row, snapshot_text = EXCLUDED.snapshot_text, \
                      displaced_native = COALESCE(EXCLUDED.displaced_native, {RETIRED_V1}.displaced_native), \
-                     imported = EXCLUDED.imported, source_retired = true, retired_at = clock_timestamp() RETURNING run_id"
+                     imported = EXCLUDED.imported, source_retired = true, skip_reason = NULL, \
+                     retired_at = clock_timestamp() RETURNING run_id"
         )
     } else {
         format!(
@@ -386,7 +245,8 @@ async fn retain_older_snapshot(
              ON CONFLICT (source_schema, workflow_name, run_id) DO UPDATE \
                  SET source_row = EXCLUDED.source_row, snapshot_text = EXCLUDED.snapshot_text, \
                      displaced_native = COALESCE(EXCLUDED.displaced_native, {RETIRED_V1}.displaced_native), \
-                     imported = EXCLUDED.imported, retired_at = clock_timestamp() RETURNING run_id"
+                     imported = EXCLUDED.imported, skip_reason = NULL, \
+                     retired_at = clock_timestamp() RETURNING run_id"
         )
     };
     let retained = sqlx::query(&query)
@@ -456,7 +316,7 @@ async fn import_one_in_transaction(
             });
         }
     }
-    let Some(older_data) =
+    let Some(mut older_data) =
         read_older_snapshot(tx, &older_table, schema, workflow_name, run_id).await?
     else {
         return Ok(WorkflowHistoryImportOutcome::NoOlderSnapshot);
@@ -482,6 +342,33 @@ async fn import_one_in_transaction(
         older_data.created_at_zoned,
     )
     .await?;
+    let snapshot_project = match older_data.project_id.as_deref().filter(|id| !id.is_empty()) {
+        Some(project_id) => workflow_legacy_project::resolve_snapshot_stored(
+            tx,
+            &older_data.snapshot,
+            older_data.resource_id.as_deref(),
+            project_id,
+        )
+        .await?,
+        None => workflow_legacy_project::resolve_snapshot(
+            tx,
+            &older_data.snapshot,
+            older_data.resource_id.as_deref(),
+        )
+        .await?
+        .or_else(|| native.as_ref().and_then(|run| run.project_id.clone())),
+    };
+    if let (Some(native_project), Some(snapshot_project)) = (
+        native.as_ref().and_then(|run| run.project_id.as_deref()),
+        snapshot_project.as_deref(),
+    ) && native_project != snapshot_project
+    {
+        return Ok(WorkflowHistoryImportOutcome::ProjectConflict);
+    }
+    if snapshot_project.is_none() {
+        return Ok(WorkflowHistoryImportOutcome::ProjectUnresolved);
+    }
+    older_data.project_id = snapshot_project;
     if native
         .as_ref()
         .is_some_and(|native_run| native_run.engine_pinned)
@@ -576,6 +463,7 @@ async fn read_older_snapshot(
         Option<String>,
         Option<String>,
         Option<String>,
+        Option<bool>,
     );
     let columns: SnapshotColumns = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = $1 \
@@ -589,7 +477,8 @@ async fn read_older_snapshot(
          MAX(data_type) FILTER (WHERE column_name = 'createdAt'), \
          MAX(data_type) FILTER (WHERE column_name = 'updatedAt'), \
          MAX(data_type) FILTER (WHERE column_name = 'createdAtZ'), \
-         MAX(data_type) FILTER (WHERE column_name = 'updatedAtZ') \
+         MAX(data_type) FILTER (WHERE column_name = 'updatedAtZ'), \
+         bool_or(column_name = 'project_id') \
          FROM information_schema.columns WHERE table_schema = $1 \
          AND table_name = 'scarlett_workflow_snapshot'",
     )
@@ -640,6 +529,11 @@ async fn read_older_snapshot(
     } else {
         "NULL::text"
     };
+    let project = if columns.11 == Some(true) {
+        "project_id"
+    } else {
+        "NULL::text"
+    };
     let created_at = if created_at_zoned {
         "(\"createdAt\" AT TIME ZONE 'UTC')::text"
     } else {
@@ -676,6 +570,7 @@ async fn read_older_snapshot(
     };
     let sql = format!(
         r#"SELECT CASE WHEN COALESCE(octet_length({resource}), 0) <= $3 THEN {resource} END AS resource_id,
+         {project} AS project_id,
          {created_at} AS created_at, {created_at_z} AS created_at_z,
          {updated_at} AS updated_at, {updated_at_z} AS updated_at_z,
          COALESCE(octet_length({resource}), 0) > $3 OR
@@ -713,6 +608,7 @@ async fn read_older_snapshot(
     Ok(Some(OlderSnapshot {
         snapshot,
         resource_id: row.try_get("resource_id")?,
+        project_id: row.try_get("project_id")?,
         created_at,
         created_at_z: row.try_get("created_at_z")?,
         updated_at,
@@ -735,7 +631,7 @@ async fn read_native_run(
     };
     let sql = format!(
         r#"SELECT r.header, r.status, r."stateShared" AS state_shared,
-         r.header ? 'scarlettEngine' AS engine_pinned,
+         r.header ? 'scarlettEngine' AS engine_pinned, r.project_id,
          COALESCE((SELECT {legacy_created_at} >= r."createdAt"
                    FROM {older_table} v1 WHERE v1.workflow_name = $1 AND v1.run_id = $2
                    ORDER BY v1."createdAt" DESC LIMIT 1), false) AS legacy_wins
@@ -752,6 +648,7 @@ async fn read_native_run(
             state_shared: row.try_get("state_shared")?,
             older_wins: row.try_get("legacy_wins")?,
             engine_pinned: row.try_get("engine_pinned")?,
+            project_id: row.try_get("project_id")?,
         })
     })
     .transpose()
@@ -1000,21 +897,24 @@ async fn persist_import(
     let run_sql = if replace_native {
         format!(
             "UPDATE {RUNS} SET \"resourceId\" = COALESCE($3, \"resourceId\"), \
-             \"threadId\" = COALESCE($4, \"threadId\"), status = $5, header = $6::jsonb, \
+             \"threadId\" = COALESCE($4, \"threadId\"), \
+             status = $5, header = $6::jsonb, \
              \"lastSeq\" = $7, \"startStateSeq\" = 0, \"stateShared\" = false, \
              \"stateSeq\" = $8, \"statePatchCount\" = $9, \"statePatchBytes\" = $10, \
              \"stateBytes\" = $11, \"runToken\" = gen_random_uuid()::text, \
              \"createdAt\" = $12::timestamp, \"updatedAt\" = $13::timestamp, \
-             \"createdAtZ\" = $14::timestamptz, \"updatedAtZ\" = $15::timestamptz \
-             WHERE workflow_name = $1 AND run_id = $2 AND NOT \"stateShared\" RETURNING run_id"
+            \"createdAtZ\" = $14::timestamptz, \"updatedAtZ\" = $15::timestamptz, \
+            project_id = COALESCE(project_id, $16) \
+            WHERE workflow_name = $1 AND run_id = $2 AND NOT \"stateShared\" \
+              AND (project_id IS NULL OR project_id = $16) RETURNING run_id"
         )
     } else {
         format!(
-            "INSERT INTO {RUNS} (workflow_name, run_id, \"resourceId\", \"threadId\", \
+            "INSERT INTO {RUNS} (workflow_name, run_id, \"resourceId\", \"threadId\", project_id, \
              status, header, \"lastSeq\", \"startStateSeq\", \"stateShared\", \
              \"stateSeq\", \"statePatchCount\", \"statePatchBytes\", \"stateBytes\", \
              \"runToken\", \"createdAt\", \"updatedAt\", \"createdAtZ\", \"updatedAtZ\") \
-             VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, 0, false, $8, $9, $10, $11, \
+             VALUES ($1, $2, $3, $4, $16, $5, $6::jsonb, $7, 0, false, $8, $9, $10, $11, \
                      gen_random_uuid()::text, $12::timestamp, $13::timestamp, \
                      $14::timestamptz, $15::timestamptz) \
              ON CONFLICT (workflow_name, run_id) DO NOTHING RETURNING run_id"
@@ -1036,6 +936,7 @@ async fn persist_import(
         .bind(&older_data.updated_at)
         .bind(older_data.created_at_z.as_deref())
         .bind(older_data.updated_at_z.as_deref())
+        .bind(older_data.project_id.as_deref())
         .fetch_optional(&mut **tx)
         .await?;
     if stored.is_none() {
@@ -1092,27 +993,7 @@ async fn persist_import(
     Ok(())
 }
 
-fn legacy_is_engine_pinned(snapshot: &Value) -> bool {
-    snapshot.get("scarlettEngine").is_some()
-}
-
 fn older_status(snapshot: &Value) -> Result<&str, WorkflowHistoryImportError> {
-    snapshot
-        .get("status")
-        .and_then(Value::as_str)
-        .filter(|status| !status.is_empty())
+    crate::pg::workflow_older_snapshot::older_status(snapshot)
         .ok_or(WorkflowHistoryImportError::InvalidSnapshot)
-}
-
-fn older_thread_id(snapshot: &Value) -> Option<&str> {
-    crate::sessions::suspended_runs::memory_info(snapshot)
-        .and_then(|info| info.get("threadId"))
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-        .or_else(|| {
-            snapshot
-                .get("threadId")
-                .and_then(Value::as_str)
-                .filter(|id| !id.is_empty())
-        })
 }

@@ -1,4 +1,4 @@
-use super::{BUILDER_ACTION, TEMPLATE_ACTION, TEMPLATE_WORKFLOW, mounted_router, request};
+use super::{BUILDER_ACTION, PROJECT, TEMPLATE_ACTION, TEMPLATE_WORKFLOW, mounted_router, request};
 use axum::{
     Router,
     body::{Body, to_bytes},
@@ -18,21 +18,21 @@ const TEMPLATE_PATH: &str = "/api/agent-builder/merge-template/runs";
 async fn seed_journals(pool: &PgPool) -> TestResult {
     sqlx::raw_sql(r#"
         INSERT INTO public.scarlett_workflow_runs
-            (workflow_name, run_id, "resourceId", status, header, "lastSeq", "startStateSeq", "stateShared",
+            (workflow_name, run_id, "resourceId", project_id, status, header, "lastSeq", "startStateSeq", "stateShared",
              "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
-        SELECT workflow, run, resource, status, header::jsonb, seq, 0, true, seq, 0, 0, 'fixture',
+        SELECT workflow, run, resource, project, status, header::jsonb, seq, 0, true, seq, 0, 0, 'fixture',
             stamp::timestamp, stamp::timestamp + interval '1 second', display::timestamptz, NULL
         FROM (VALUES
-            ('agent-builder-template', 'new-run', 'other', 'running', '{"status":"running","timestamp":51,"__scarlettTemplateOwner":"local"}', 0, '2023-11-14 22:14:00', NULL),
-            ('agent-builder-template', 'base-time', 'selected', 'running', '{"status":"running","timestamp":41,"__scarlettTemplateOwner":"local"}', 0, '2023-11-14 22:13:20', NULL),
-            ('agent-builder-template', 'no-resource', NULL, 'pending', '{"status":"pending","timestamp":null,"__scarlettTemplateOwner":"local"}', 0, '2023-11-14 22:12:00', NULL),
-            ('agent-builder-template', 'shared', 'selected', 'running', '{"status":"running","timestamp":42,"__scarlettTemplateOwner":"local","parentWorkflow":{"workflowId":"parent-flow","runId":"parent"},"value":{"stale":true},"context":{"stale":true}}', 9, '2023-11-14 22:13:20.000400', '2021-01-01 00:00:00Z'),
-            ('agent-builder-template', 'other-status', 'selected', 'failed', '{"status":"running","timestamp":43,"__scarlettTemplateOwner":"local"}', 0, '2023-11-14 22:13:19', NULL),
-            ('agent-builder-template', 'zzz-tied-resource', 'other', 'running', '{"status":"running","timestamp":44,"__scarlettTemplateOwner":"local"}', 0, '2023-11-14 22:13:20', NULL),
-            ('workflow-builder', 'foreign', 'selected', 'running', '{"status":"running","timestamp":55}', 0, '2023-11-14 22:15:00', NULL),
-            ('code-agent-input-processor', 'generic', 'selected', 'running', '{"status":"running","timestamp":56}', 0, '2023-11-14 22:15:00', NULL),
-            ('parent-flow', 'parent', NULL, 'running', '{"status":"running"}', 3, '2023-11-14 22:09:00', NULL)
-        ) AS r(workflow,run,resource,status,header,seq,stamp,display);
+            ('agent-builder-template', 'new-run', 'other', '11111111-1111-1111-1111-111111111111', 'running', '{"status":"running","timestamp":51,"__scarlettTemplateOwner":"local"}', 0, '2023-11-14 22:14:00', NULL),
+            ('agent-builder-template', 'base-time', 'selected', '11111111-1111-1111-1111-111111111111', 'running', '{"status":"running","timestamp":41,"__scarlettTemplateOwner":"local"}', 0, '2023-11-14 22:13:20', NULL),
+            ('agent-builder-template', 'no-resource', NULL, '11111111-1111-1111-1111-111111111111', 'pending', '{"status":"pending","timestamp":null,"__scarlettTemplateOwner":"local"}', 0, '2023-11-14 22:12:00', NULL),
+            ('agent-builder-template', 'shared', 'selected', '11111111-1111-1111-1111-111111111111', 'running', '{"status":"running","timestamp":42,"__scarlettTemplateOwner":"local","parentWorkflow":{"workflowId":"parent-flow","runId":"parent"},"value":{"stale":true},"context":{"stale":true}}', 9, '2023-11-14 22:13:20.000400', '2021-01-01 00:00:00Z'),
+            ('agent-builder-template', 'other-status', 'selected', '11111111-1111-1111-1111-111111111111', 'failed', '{"status":"running","timestamp":43,"__scarlettTemplateOwner":"local"}', 0, '2023-11-14 22:13:19', NULL),
+            ('agent-builder-template', 'zzz-tied-resource', 'other', '11111111-1111-1111-1111-111111111111', 'running', '{"status":"running","timestamp":44,"__scarlettTemplateOwner":"local"}', 0, '2023-11-14 22:13:20', NULL),
+            ('workflow-builder', 'foreign', 'selected', '11111111-1111-1111-1111-111111111111', 'running', '{"status":"running","timestamp":55}', 0, '2023-11-14 22:15:00', NULL),
+            ('code-agent-input-processor', 'generic', 'selected', '11111111-1111-1111-1111-111111111111', 'running', '{"status":"running","timestamp":56}', 0, '2023-11-14 22:15:00', NULL),
+            ('parent-flow', 'parent', NULL, '11111111-1111-1111-1111-111111111111', 'running', '{"status":"running"}', 3, '2023-11-14 22:09:00', NULL)
+        ) AS r(workflow,run,resource,project,status,header,seq,stamp,display);
         INSERT INTO public.scarlett_workflow_run_entries (workflow_name, run_id, seq, kind, step_id, payload, first_seq)
         SELECT workflow, run, seq, kind, step, payload::jsonb, first_seq FROM (VALUES
             ('parent-flow', 'parent', 1, 'state', NULL, '{"base":"as-of","remove":1,"count":1}', NULL),
@@ -82,12 +82,12 @@ async fn template_run_list_filters_foreign_owner_before_count_and_pagination() -
     seed_journals(&pool).await?;
     sqlx::raw_sql(r#"
         INSERT INTO public.scarlett_workflow_runs
-            (workflow_name, run_id, "resourceId", status, header, "lastSeq", "startStateSeq", "stateShared",
+            (workflow_name, run_id, "resourceId", project_id, status, header, "lastSeq", "startStateSeq", "stateShared",
              "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
-        VALUES ('agent-builder-template', 'private-to-other', 'only-foreign', 'running',
+        VALUES ('agent-builder-template', 'private-to-other', 'only-foreign', '11111111-1111-1111-1111-111111111111', 'running',
             '{"status":"running","timestamp":100,"__scarlettTemplateOwner":"someone-else"}',
             0, 0, true, 0, 0, 0, 'fixture', '2023-11-14 22:16:00', '2023-11-14 22:16:00', NULL, NULL),
-        ('agent-builder-template', 'private-matching-filter', 'selected', 'running',
+        ('agent-builder-template', 'private-matching-filter', 'selected', '11111111-1111-1111-1111-111111111111', 'running',
             '{"status":"running","timestamp":101,"__scarlettTemplateOwner":"someone-else"}',
             0, 0, true, 0, 0, 0, 'fixture', '2023-11-14 22:17:00', '2023-11-14 22:17:00', NULL, NULL);
     "#).execute(&pool).await?;
@@ -406,14 +406,20 @@ async fn runs_list_reads_older_text_rows_only_after_explicit_import() -> TestRes
         DROP TABLE IF EXISTS public.scarlett_workflow_snapshot;
         CREATE TABLE public.scarlett_workflow_snapshot (
             workflow_name text NOT NULL, run_id text NOT NULL, snapshot text NOT NULL,
+            project_id text, "resourceId" text,
             "createdAt" timestamp NOT NULL, "updatedAt" timestamp NOT NULL,
             PRIMARY KEY (workflow_name, run_id)
         );
         INSERT INTO public.scarlett_workflow_snapshot
-            (workflow_name, run_id, snapshot, "createdAt", "updatedAt") VALUES
+            (workflow_name, run_id, snapshot, project_id, "resourceId", "createdAt", "updatedAt") VALUES
             ('agent-builder-template', 'legacy', '{"status":"suspended","timestamp":99,"context":{"input":{"legacy":true}},"__scarlettTemplateOwner":"local"}',
-             '1969-12-31 23:59:59.999600', '1970-01-01');
-    "#).execute(&pool).await?;
+             '11111111-1111-1111-1111-111111111111', 'legacy-list-owner', '1969-12-31 23:59:59.999600', '1970-01-01');
+        INSERT INTO public.factory_run_bindings
+            (id, org_id, factory_project_id, work_item_id, role, thread_id, resource_id,
+             session_id, branch, status, created_at)
+        VALUES ('33333333-3333-4333-8333-333333333333', 'org', $1::uuid, 'legacy', 'legacy', '',
+                'legacy-list-owner', '', 'legacy', 'active', now())
+    "#).bind(PROJECT).execute(&pool).await?;
     let query = format!("{TEMPLATE_PATH}?summary=true&status=suspended&toDate=1970-01-01");
     assert_eq!(get(&router, &query).await?, json!({"total":0,"runs":[]}));
     assert_eq!(
@@ -529,9 +535,9 @@ async fn runs_list_rejects_oversize_results_and_journals_without_successful_trun
     sqlx::query(
         r#"
         INSERT INTO public.scarlett_workflow_runs
-            (workflow_name, run_id, status, header, "lastSeq", "startStateSeq", "stateShared",
+            (workflow_name, run_id, project_id, status, header, "lastSeq", "startStateSeq", "stateShared",
              "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt")
-        SELECT 'agent-builder-template', 'extra-' || id, 'pending', '{"status":"pending"}'::jsonb,
+        SELECT 'agent-builder-template', 'extra-' || id, '11111111-1111-1111-1111-111111111111', 'pending', '{"status":"pending"}'::jsonb,
             0, 0, false, 0, 0, 0, 'extra-' || id, '2020-01-01', '2020-01-01'
         FROM generate_series(1, 495) AS id
     "#,

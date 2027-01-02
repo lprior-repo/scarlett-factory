@@ -60,11 +60,17 @@ pub(in super::super) async fn receive(
     else {
         return error(StatusCode::NOT_FOUND, "Workflow not found", headers);
     };
+    let project = match super::super::project_scope::resolve(pool, headers).await {
+        Ok(project) => project,
+        Err(response) => return response,
+    };
+    let project_id = project.project_id.to_string();
     let run = MountedRun {
         pool,
         workflow_id,
         workflow,
         run_id,
+        project_id: Some(&project_id),
     };
     match process(run, kind, data, headers).await {
         Ok(()) => native_json(StatusCode::OK, json!({"ok":true}), headers),
@@ -99,11 +105,12 @@ async fn process(
     let row: Option<(String, bool, bool)> = sqlx::query_as(
         r#"SELECT status, COALESCE(header->($3::text) = 'true'::jsonb, false),
             ("resourceId" IS NULL OR "resourceId" = 'local') FROM public.scarlett_workflow_runs
-            WHERE workflow_name = $1 AND run_id = $2 FOR NO KEY UPDATE"#,
+            WHERE workflow_name = $1 AND run_id = $2 AND project_id = $4 FOR NO KEY UPDATE"#,
     )
     .bind(run.workflow_id)
     .bind(run.run_id)
     .bind(super::NATIVE_ORIGIN)
+    .bind(run.project_id)
     .fetch_optional(&mut *tx)
     .await
     .map_err(StartError::from)?;
@@ -139,7 +146,7 @@ async fn process(
     if final_stream_status(&status) {
         return Ok(());
     }
-    let mut snapshot = checked_detail(&mut tx, run.workflow_id, run.run_id)
+    let mut snapshot = checked_detail(&mut tx, run.workflow_id, run.run_id, run.project_id)
         .await?
         .snapshot;
     let now = Utc::now();
