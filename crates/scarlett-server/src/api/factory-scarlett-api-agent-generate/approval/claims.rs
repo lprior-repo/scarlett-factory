@@ -313,34 +313,79 @@ pub(in crate::units) async fn mark_execution_started(
     Ok(changed)
 }
 
-/// Returns an expired claim to its pending decision, if no tool started under it. The caller holds
-/// the row lock. A claim without an expiry was written before claims expired: its tool may have
-/// run, so it stays uncertain.
+/// What an expired `resuming` claim allows on takeover.
+#[derive(Debug, PartialEq, Eq)]
+enum TakeOver {
+    /// No tool started, or one started but no result was persisted before the
+    /// previous process died: restore the pending decision for re-approval.
+    Restore { execution_uncertain: bool },
+    /// A tool result was persisted, or the claim predates expiry tracking:
+    /// the outcome is known to be ambiguous, so refuse rather than re-run.
+    Uncertain,
+    /// The claim lease is still live: another request may be executing.
+    Live,
+}
+
+fn take_over_decision(
+    execution_started: bool,
+    has_execution_result: bool,
+    has_expiry: bool,
+    has_rollback: bool,
+    live: bool,
+) -> TakeOver {
+    if !has_expiry || !has_rollback || (execution_started && has_execution_result) {
+        return TakeOver::Uncertain;
+    }
+    if live {
+        return TakeOver::Live;
+    }
+    TakeOver::Restore {
+        execution_uncertain: execution_started,
+    }
+}
+
+/// Returns an expired claim to its pending decision. The caller holds the row
+/// lock. A claim without an expiry was written before claims expired: its tool
+/// may have run, so it stays uncertain. An expired claim whose tool started but
+/// whose result was never persisted is restored for explicit re-approval and
+/// flagged `executionUncertain` on the restored call, instead of leaving the
+/// run stuck in `resuming` forever after a server restart.
 async fn take_over(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     state: &Cursor,
     tenant: &MemoryScope,
 ) -> Result<Cursor, ClaimError> {
-    let (uncertain, live) = sqlx::query_as::<_, (bool, bool)>(
-        r#"SELECT snapshot ? 'executionStarted' OR NOT snapshot ? 'claimExpiresAt'
-                    OR NOT snapshot ? 'rollbackCall',
-                  COALESCE((snapshot->>'claimExpiresAt')::bigint
-                    > floor(extract(epoch FROM clock_timestamp())*1000)::bigint,false)
-           FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2
-             AND snapshot->>'orgId'=$3 AND snapshot->>'projectId'=$4"#,
-    )
-    .bind(WORKFLOW)
-    .bind(&state.run_id)
-    .bind(tenant.org_id())
-    .bind(tenant.project_id().to_string())
-    .fetch_one(&mut **tx)
-    .await?;
-    if uncertain {
-        return Err(ClaimError::ResumeUncertain);
-    }
-    if live {
-        return Err(ClaimError::Conflict);
-    }
+    let (execution_started, has_result, has_expiry, has_rollback, live) =
+        sqlx::query_as::<_, (bool, bool, bool, bool, bool)>(
+            r#"SELECT snapshot ? 'executionStarted',
+                      EXISTS (SELECT 1 FROM jsonb_array_elements(snapshot->'calls') AS call
+                              WHERE call ? 'executionResult'),
+                      snapshot ? 'claimExpiresAt',
+                      snapshot ? 'rollbackCall',
+                      COALESCE((snapshot->>'claimExpiresAt')::bigint
+                        > floor(extract(epoch FROM clock_timestamp())*1000)::bigint,false)
+               FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2
+                 AND snapshot->>'orgId'=$3 AND snapshot->>'projectId'=$4"#,
+        )
+        .bind(WORKFLOW)
+        .bind(&state.run_id)
+        .bind(tenant.org_id())
+        .bind(tenant.project_id().to_string())
+        .fetch_one(&mut **tx)
+        .await?;
+    let execution_uncertain = match take_over_decision(
+        execution_started,
+        has_result,
+        has_expiry,
+        has_rollback,
+        live,
+    ) {
+        TakeOver::Uncertain => return Err(ClaimError::ResumeUncertain),
+        TakeOver::Live => return Err(ClaimError::Conflict),
+        TakeOver::Restore {
+            execution_uncertain,
+        } => execution_uncertain,
+    };
     let journal = sqlx::query(
         r#"UPDATE public.scarlett_workflow_snapshot
            SET snapshot=jsonb_set(snapshot || jsonb_build_object(
@@ -349,7 +394,7 @@ async fn take_over(
                "updatedAt"=now(),"updatedAtZ"=now()
            WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3
              AND snapshot->>'agentId'=$4
-             AND snapshot->>'status' IN ('running','suspended','aborted')
+             AND snapshot->>'status' IN ('running','suspended','aborted','resuming')
              AND snapshot->>'orgId'=$5 AND snapshot->>'projectId'=$6"#,
     )
     .bind(NATIVE_AGENT_STREAM)
@@ -365,10 +410,16 @@ async fn take_over(
     }
     let restored = sqlx::query_scalar::<_, sqlx::types::Json<Cursor>>(
         r#"UPDATE public.scarlett_workflow_snapshot
-           SET snapshot=jsonb_set(snapshot - 'rollbackIndex' - 'rollbackCall' - 'claimExpiresAt'
+           SET snapshot=CASE WHEN $6::bool THEN
+                 jsonb_set(jsonb_set(snapshot - 'rollbackIndex' - 'rollbackCall' - 'claimExpiresAt'
+                                      - 'executionStarted' - 'executionOwner',
+                       ARRAY['calls',snapshot->>'rollbackIndex'],snapshot->'rollbackCall'),
+                       ARRAY['calls',snapshot->>'rollbackIndex','executionUncertain'],'true'::jsonb)
+               ELSE
+                 jsonb_set(snapshot - 'rollbackIndex' - 'rollbackCall' - 'claimExpiresAt'
                                       - 'executionStarted' - 'executionOwner',
                        ARRAY['calls',snapshot->>'rollbackIndex'],snapshot->'rollbackCall')
-                       || '{"status":"suspended","claim":null}'::jsonb,
+               END || '{"status":"suspended","claim":null}'::jsonb,
                "updatedAt"=now(),"updatedAtZ"=now()
            WHERE workflow_name=$1 AND run_id=$2
              AND snapshot->>'claim'=$3 AND snapshot->>'status'='resuming'
@@ -380,6 +431,7 @@ async fn take_over(
     .bind(state.claim.as_deref())
     .bind(tenant.org_id())
     .bind(tenant.project_id().to_string())
+    .bind(execution_uncertain)
     .fetch_optional(&mut **tx)
     .await?
     .ok_or(ClaimError::Conflict)?;
@@ -443,3 +495,56 @@ pub(in crate::units) async fn release<'e>(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{TakeOver, take_over_decision};
+
+    #[test]
+    fn expired_claim_without_execution_restores_pending() {
+        assert_eq!(
+            take_over_decision(false, false, true, true, false),
+            TakeOver::Restore {
+                execution_uncertain: false
+            }
+        );
+    }
+
+    #[test]
+    fn expired_claim_after_restart_with_started_tool_restores_flagged() {
+        assert_eq!(
+            take_over_decision(true, false, true, true, false),
+            TakeOver::Restore {
+                execution_uncertain: true
+            }
+        );
+    }
+
+    #[test]
+    fn live_claim_stays_conflict() {
+        assert_eq!(
+            take_over_decision(false, false, true, true, true),
+            TakeOver::Live
+        );
+    }
+
+    #[test]
+    fn persisted_execution_result_stays_uncertain() {
+        assert_eq!(
+            take_over_decision(true, true, true, true, false),
+            TakeOver::Uncertain
+        );
+    }
+
+    #[test]
+    fn claim_without_expiry_stays_uncertain() {
+        assert_eq!(
+            take_over_decision(false, false, false, true, false),
+            TakeOver::Uncertain
+        );
+    }
+}
+
+#[cfg(test)]
+#[path = "claims-tests.rs"]
+mod db_tests;

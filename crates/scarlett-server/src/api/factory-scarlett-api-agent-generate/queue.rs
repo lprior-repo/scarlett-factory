@@ -52,6 +52,7 @@ pub(super) struct Pending {
 
 pub(super) fn decode(
     storage: &ProjectReads,
+    scope: &MemoryScope,
     agent: &str,
     action: &str,
     input: Value,
@@ -74,7 +75,7 @@ pub(super) fn decode(
     let routing = if defer {
         Routing::Wake
     } else {
-        signal_route::resolve(storage, agent, &mut queued, headers)?
+        signal_route::resolve(storage, scope, agent, &mut queued, headers)?
     };
     let (target, input, signal) = queued.into_execution();
     Ok((
@@ -132,9 +133,15 @@ pub(super) async fn direct(
             )
             .await
             {
-                Ok(Some(_)) => {
-                    runs::begin_thread_run(instance, agent, Some(resource), thread, run_id, model)
-                }
+                Ok(Some(_)) => runs::begin_thread_run_scoped(
+                    instance,
+                    (scope.org_id(), scope.project_id()),
+                    agent,
+                    Some(resource),
+                    thread,
+                    run_id,
+                    model,
+                ),
                 Ok(None) => {
                     return Err(native_json(
                         StatusCode::NOT_FOUND,
@@ -145,7 +152,13 @@ pub(super) async fn direct(
                 Err(_) => return Err(memory::storage_failure(headers)),
             }
         }
-        _ => runs::begin_standalone_run(instance, agent, run_id, model),
+        _ => runs::begin_standalone_run_scoped(
+            instance,
+            (scope.org_id(), scope.project_id()),
+            agent,
+            run_id,
+            model,
+        ),
     }
     .map_err(|error| rejected(error, headers))
 }
@@ -175,8 +188,9 @@ fn destination(
             resource_id,
             thread_id,
         } => {
-            let active = runs::resolve_active_thread_run(
+            let active = runs::resolve_active_thread_run_scoped(
                 runs::storage_instance_id(&job.storage),
+                (job.scope.org_id(), job.scope.project_id()),
                 &job.agent_id,
                 &run_id,
                 resource_id.as_deref(),
@@ -301,8 +315,9 @@ pub(super) async fn submit(mut job: Generation, pending: Pending) -> Response {
         return rejected(ThreadRunError::QueueFull, headers);
     };
     let model = job.input["model"].as_str().or(job.stored_model.as_deref());
-    let admission = match runs::reserve_thread_work(
+    let admission = match runs::reserve_thread_work_scoped(
         runs::storage_instance_id(&job.storage),
+        (job.scope.org_id(), job.scope.project_id()),
         &job.agent_id,
         Some(&target.resource),
         &target.thread,

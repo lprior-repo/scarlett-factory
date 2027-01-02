@@ -28,7 +28,17 @@ pub(in crate::units) fn active_thread_run(
     resource: &str,
     thread: &str,
 ) -> Option<String> {
-    let key = ThreadKey::new(instance, agent, Some(resource), thread);
+    active_thread_run_scoped(instance, None, agent, resource, thread)
+}
+
+pub(super) fn active_thread_run_scoped(
+    instance: usize,
+    scope: Option<(&str, uuid::Uuid)>,
+    agent: &str,
+    resource: &str,
+    thread: &str,
+) -> Option<String> {
+    let key = ThreadKey::new_in_scope(instance, scope, agent, Some(resource), thread);
     let channels = hub()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -80,7 +90,19 @@ pub(in crate::units) fn deliver_active_signal(
     thread: &str,
     follow_up: FollowUp,
 ) -> Result<(), ThreadRunError> {
-    let key = ThreadKey::new(instance, agent, Some(resource), thread);
+    deliver_active_signal_scoped(instance, None, agent, run_id, resource, thread, follow_up)
+}
+
+pub(super) fn deliver_active_signal_scoped(
+    instance: usize,
+    scope: Option<(&str, uuid::Uuid)>,
+    agent: &str,
+    run_id: &str,
+    resource: &str,
+    thread: &str,
+    follow_up: FollowUp,
+) -> Result<(), ThreadRunError> {
+    let key = ThreadKey::new_in_scope(instance, scope, agent, Some(resource), thread);
     let mut channels = hub()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());

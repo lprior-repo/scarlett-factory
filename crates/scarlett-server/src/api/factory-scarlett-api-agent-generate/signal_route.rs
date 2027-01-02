@@ -10,6 +10,7 @@ pub(super) enum Routing {
 
 pub(super) fn resolve(
     storage: &ProjectReads,
+    scope: &scarlett_runtime::pg::memory_api::MemoryScope,
     agent: &str,
     queued: &mut QueuedInput,
     headers: &HeaderMap,
@@ -19,8 +20,9 @@ pub(super) fn resolve(
         QueueTarget::Thread {
             resource_id,
             thread_id,
-        } => runs::active_thread_run(
+        } => runs::active_thread_run_in_scope(
             runs::storage_instance_id(storage),
+            (scope.org_id(), scope.project_id()),
             agent,
             resource_id,
             thread_id,
@@ -98,8 +100,9 @@ pub(super) async fn route(
             );
         };
         let reply = receipt(&run_id);
-        return match runs::deliver_active_signal(
+        return match runs::deliver_active_signal_in_scope(
             runs::storage_instance_id(&job.storage),
+            (job.scope.org_id(), job.scope.project_id()),
             &job.agent_id,
             &run_id,
             &target.resource,

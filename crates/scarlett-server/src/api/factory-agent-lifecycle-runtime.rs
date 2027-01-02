@@ -10,8 +10,9 @@ use sqlx::PgPool;
 use std::time::Duration;
 use tokio::time::Instant;
 
-use super::{native_json, native_raw_json};
+use super::{factory_scarlett_api_agent_subscribe::lease, native_json, native_raw_json};
 
+use scarlett_runtime::pg::memory_api::MemoryScope;
 use scarlett_runtime::pg::workflow_history_import::NATIVE_AGENT_STREAM as WORKFLOW;
 const MAX_EVENTS: i32 = 65_536;
 const MAX_RUN_BYTES: usize = 16 * 1024 * 1024;
@@ -29,6 +30,8 @@ pub(crate) struct Journal {
     epoch: i32,
     closed: bool,
     truncated: bool,
+    committed: bool,
+    lease: Option<lease::HeldLease>,
 }
 
 /// The claim on a run id, taken at the last moment before the run's first model call. Work that
@@ -68,6 +71,7 @@ impl Claim<'_> {
             self.run_id,
             self.owner,
             self.scope,
+            self.tenant,
             self.headers,
         )
         .await
@@ -118,6 +122,75 @@ impl Journal {
         tenant: &MemoryScope,
         headers: &HeaderMap,
     ) -> Result<Self, Response> {
+        let mut tx = pool.begin().await.map_err(|error| {
+            tracing::error!(%error, "Could not begin agent stream journal transaction");
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Error starting agent stream"}),
+                headers,
+            )
+        })?;
+        let mut journal = Self::claim_snapshot(
+            &mut tx, resume, agent_id, run_id, owner, scope, tenant, headers,
+        )
+        .await?;
+        let acquired = if let Some((resource, thread)) = scope {
+            match lease::acquire_scoped_in(
+                pool,
+                &mut tx,
+                (tenant.org_id(), tenant.project_id()),
+                agent_id,
+                Some(resource),
+                thread,
+                run_id,
+            )
+            .await
+            {
+                Ok(acquired) => Some(acquired),
+                Err(lease::LeaseError::Conflict) => {
+                    journal.closed = true;
+                    return Err(native_json(
+                        StatusCode::CONFLICT,
+                        json!({"error":"Thread already has an active run"}),
+                        headers,
+                    ));
+                }
+                Err(lease::LeaseError::Database) => {
+                    journal.closed = true;
+                    return Err(native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"Could not acquire thread lease"}),
+                        headers,
+                    ));
+                }
+            }
+        } else {
+            None
+        };
+        if let Err(error) = tx.commit().await {
+            journal.closed = true;
+            tracing::error!(%error, "Could not commit agent stream journal lease");
+            return Err(native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Error starting agent stream"}),
+                headers,
+            ));
+        }
+        journal.committed = true;
+        journal.lease = acquired.map(|lease| lease::HeldLease::track(lease, None));
+        Ok(journal)
+    }
+
+    async fn claim_snapshot(
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        resume: bool,
+        agent_id: &str,
+        run_id: &str,
+        owner: &str,
+        scope: Option<(&str, &str)>,
+        tenant: &MemoryScope,
+        headers: &HeaderMap,
+    ) -> Result<Self, Response> {
         let (resource, thread) = scope.unzip();
         if resume {
             let row = sqlx::query_as::<_,(i32,i64,bool,i32)>(r#"UPDATE public.scarlett_workflow_snapshot SET snapshot=snapshot || jsonb_build_object('status','running','epoch',COALESCE((snapshot->>'epoch')::int,0)+1),"updatedAt"=now(),"updatedAtZ"=now()
@@ -129,14 +202,14 @@ impl Journal {
                 AND snapshot->>'orgId'=$7 AND snapshot->>'projectId'=$8
                 RETURNING (snapshot->>'count')::int, (snapshot->>'bytes')::bigint, COALESCE(snapshot->>'replayTruncated'='true',false), (snapshot->>'epoch')::int"#)
                 .bind(WORKFLOW).bind(run_id).bind(owner).bind(agent_id).bind(resource).bind(thread)
-                .bind(tenant.org_id()).bind(tenant.project_id().to_string()).fetch_optional(pool).await;
+                .bind(tenant.org_id()).bind(tenant.project_id().to_string()).fetch_optional(&mut **tx).await;
             return match row {
                 Ok(Some((index, bytes, truncated, epoch)))
                     if (0..=MAX_EVENTS).contains(&index)
                         && (0..=MAX_RUN_BYTES as i64).contains(&bytes) =>
                 {
                     Ok(Self {
-                        pool: pool.clone(),
+                        pool: tx.pool().clone(),
                         tenant: tenant.clone(),
                         run_id: run_id.to_owned(),
                         owner: owner.to_owned(),
@@ -146,6 +219,8 @@ impl Journal {
                         epoch,
                         closed: truncated,
                         truncated,
+                        committed: false,
+                        lease: None,
                     })
                 }
                 Ok(Some(_)) => Err(native_json(
@@ -178,11 +253,11 @@ impl Journal {
         .bind(run_id)
         .bind(resource)
         .bind(snapshot)
-        .execute(pool)
+        .execute(&mut **tx)
         .await;
         match result {
             Ok(result) if result.rows_affected() == 1 => Ok(Self {
-                pool: pool.clone(),
+                pool: tx.pool().clone(),
                 tenant: tenant.clone(),
                 run_id: run_id.to_owned(),
                 owner: owner.to_owned(),
@@ -192,10 +267,34 @@ impl Journal {
                 epoch: 0,
                 closed: false,
                 truncated: false,
+                committed: false,
+                lease: None,
             }),
-            Ok(_) => Err(Self::refuse_used(pool, run_id, tenant, headers)
-                .await
-                .unwrap_or_else(|| already_exists(headers))),
+            Ok(_) => match sqlx::query_as::<_, (Option<String>, Option<String>)>(
+                "SELECT (snapshot::jsonb)->>'orgId', (snapshot::jsonb)->>'projectId' \
+                 FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2",
+            )
+            .bind(WORKFLOW)
+            .bind(run_id)
+            .fetch_optional(&mut **tx)
+            .await
+            {
+                Ok(Some((Some(org), Some(saved))))
+                    if org == tenant.org_id() && saved == tenant.project_id().to_string() =>
+                {
+                    Err(already_exists(headers))
+                }
+                Ok(Some(_)) => Err(foreign_run_id(headers)),
+                Ok(None) => Err(already_exists(headers)),
+                Err(error) => {
+                    tracing::error!(%error, "Could not check the agent run id");
+                    Err(native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"Error starting agent run"}),
+                        headers,
+                    ))
+                }
+            },
             Err(error) => {
                 tracing::error!(%error,"Could not start agent stream journal");
                 Err(native_json(
@@ -420,6 +519,9 @@ impl Journal {
         if plan.noop {
             return Ok(());
         }
+        if let Some(lease) = &self.lease {
+            lease::renew_in(tx, &lease.lease).await?;
+        }
         if plan.run_id != self.run_id
             || plan.owner != self.owner
             || plan.agent_id != self.agent_id
@@ -556,7 +658,7 @@ async fn close_run(
 
 impl Drop for Journal {
     fn drop(&mut self) {
-        if self.closed {
+        if self.closed || !self.committed {
             return;
         }
         let pool = self.pool.clone();

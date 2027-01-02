@@ -108,6 +108,7 @@ impl RunPermit {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn begin_thread_run(
     storage_instance: usize,
+    scope: Option<(&str, uuid::Uuid)>,
     agent_id: &str,
     resource_id: Option<&str>,
     thread_id: &str,
@@ -123,9 +124,9 @@ pub(super) fn begin_thread_run(
         return Err(ThreadRunError::ModelRequired);
     }
     let key = if standalone {
-        ThreadKey::standalone_run(storage_instance, agent_id, thread_id)
+        ThreadKey::standalone_run_in_scope(storage_instance, scope, agent_id, thread_id)
     } else {
-        ThreadKey::new(storage_instance, agent_id, resource_id, thread_id)
+        ThreadKey::new_in_scope(storage_instance, scope, agent_id, resource_id, thread_id)
     };
     let mut channels = hub()
         .lock()
@@ -191,6 +192,7 @@ fn activate_run(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reserve_thread_work(
     storage_instance: usize,
+    scope: Option<(&str, uuid::Uuid)>,
     agent_id: &str,
     resource_id: Option<&str>,
     thread_id: &str,
@@ -208,7 +210,7 @@ pub(super) fn reserve_thread_work(
     if active_run_id_filter.is_some_and(str::is_empty) {
         return Err(ThreadRunError::NoActiveRun);
     }
-    let key = ThreadKey::new(storage_instance, agent_id, resource_id, thread_id);
+    let key = ThreadKey::new_in_scope(storage_instance, scope, agent_id, resource_id, thread_id);
     let mut channels = hub()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -285,6 +287,7 @@ pub(super) fn reserve_thread_work(
 
 pub(super) fn resolve_active_thread_run(
     storage_instance: usize,
+    scope: Option<(&str, uuid::Uuid)>,
     agent_id: &str,
     run_id: &str,
     resource_filter: Option<&str>,
@@ -297,6 +300,7 @@ pub(super) fn resolve_active_thread_run(
     for (key, channel) in channels.iter() {
         if key.standalone
             || key.storage_instance != storage_instance
+            || key.scope() != scope
             || key.agent_id != agent_id
             || resource_filter.is_some_and(|resource| key.resource_id.as_deref() != Some(resource))
             || thread_filter.is_some_and(|thread| key.thread_id != thread)
@@ -420,13 +424,14 @@ fn cancel_reservation(key: &ThreadKey, ticket: u64) {
 
 pub(super) async fn abort_thread(
     storage_instance: usize,
+    scope: Option<(&str, uuid::Uuid)>,
     agent_id: &str,
     resource_id: Option<&str>,
     thread_id: &str,
     expected_run_id: Option<&str>,
     clear_pending: bool,
 ) -> Result<bool, ThreadRunError> {
-    let key = ThreadKey::new(storage_instance, agent_id, resource_id, thread_id);
+    let key = ThreadKey::new_in_scope(storage_instance, scope, agent_id, resource_id, thread_id);
     let active = {
         let mut channels = hub()
             .lock()
@@ -483,6 +488,7 @@ async fn abort_active(
 
 pub(super) async fn abort_run(
     storage_instance: usize,
+    scope: Option<(&str, uuid::Uuid)>,
     agent_id: &str,
     run_id: &str,
 ) -> Result<Option<bool>, ThreadRunError> {
@@ -492,7 +498,10 @@ pub(super) async fn abort_run(
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut found = None;
         for (key, channel) in channels.iter() {
-            if key.storage_instance != storage_instance || key.agent_id != agent_id {
+            if key.storage_instance != storage_instance
+                || key.scope() != scope
+                || key.agent_id != agent_id
+            {
                 continue;
             }
             let Some(active) = channel
@@ -517,12 +526,13 @@ pub(super) async fn abort_run(
 
 pub(super) fn cancel_queued(
     storage_instance: usize,
+    scope: Option<(&str, uuid::Uuid)>,
     agent_id: &str,
     resource_id: Option<&str>,
     thread_id: &str,
     signal_ids: &[String],
 ) -> Vec<String> {
-    let key = ThreadKey::new(storage_instance, agent_id, resource_id, thread_id);
+    let key = ThreadKey::new_in_scope(storage_instance, scope, agent_id, resource_id, thread_id);
     let mut channels = hub()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());

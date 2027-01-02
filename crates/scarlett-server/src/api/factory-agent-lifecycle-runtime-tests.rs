@@ -37,6 +37,7 @@ async fn create_schema(pool: &PgPool, snapshot_type: &str) -> TestResult {
         r#"
         DROP TABLE IF EXISTS public.scarlett_workflow_run_entries CASCADE;
         DROP TABLE IF EXISTS public.scarlett_workflow_snapshot CASCADE;
+        DROP TABLE IF EXISTS public.scarlett_agent_thread_leases CASCADE;
         "#,
     )
     .execute(pool)
@@ -62,6 +63,11 @@ async fn create_schema(pool: &PgPool, snapshot_type: &str) -> TestResult {
             PRIMARY KEY (workflow_name, run_id, seq)
         );
         "#,
+    ))
+    .execute(pool)
+    .await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/0482-agent-thread-leases.sql"
     ))
     .execute(pool)
     .await?;
@@ -523,5 +529,164 @@ async fn foreign_run_ids_conflict_on_create_and_answer_not_found_on_access() -> 
     assert_eq!(saved["status"], json!("suspended"));
     assert_eq!(saved["orgId"], json!(tenant().org_id()));
     assert_eq!(saved["projectId"], json!(tenant().project_id().to_string()));
+    Ok(())
+}
+
+async fn seed_scoped_run(
+    pool: &PgPool,
+    tenant: &scarlett_runtime::pg::memory_api::MemoryScope,
+    thread_id: &str,
+    run_id: &str,
+) -> TestResult {
+    let snapshot = json!({
+        "agentId": AGENT,
+        "owner": OWNER,
+        "status": "suspended",
+        "threadId": thread_id,
+        "resourceId": "local",
+        "count": 0,
+        "bytes": 0,
+        "epoch": 0,
+        "orgId": tenant.org_id(),
+        "projectId": tenant.project_id().to_string()
+    });
+    sqlx::query(
+        r#"INSERT INTO public.scarlett_workflow_snapshot
+        (workflow_name,run_id,"resourceId",snapshot) VALUES ($1,$2,'local',$3)"#,
+    )
+    .bind(WORKFLOW)
+    .bind(run_id)
+    .bind(sqlx::types::Json(snapshot))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn scoped_journals_isolate_identical_threads_across_projects() -> TestResult {
+    let (_db, pool) = fixture().await?;
+    create_schema(&pool, "jsonb").await?;
+    let first_tenant = tenant();
+    let second_tenant = other_tenant();
+    seed_scoped_run(&pool, &first_tenant, "shared-thread", "first-run").await?;
+    seed_scoped_run(&pool, &second_tenant, "shared-thread", "second-run").await?;
+    let mut first = Journal::open(
+        true,
+        &pool,
+        AGENT,
+        "first-run",
+        OWNER,
+        Some(("local", "shared-thread")),
+        &first_tenant,
+        &Default::default(),
+    )
+    .await
+    .map_err(|_| "first project resume failed")?;
+    let mut second = Journal::open(
+        true,
+        &pool,
+        AGENT,
+        "second-run",
+        OWNER,
+        Some(("local", "shared-thread")),
+        &second_tenant,
+        &Default::default(),
+    )
+    .await
+    .map_err(|_| "second project resume was blocked by first project")?;
+    super::lease::request_abort_scoped(
+        &pool,
+        (first_tenant.org_id(), first_tenant.project_id()),
+        AGENT,
+        Some("local"),
+        "shared-thread",
+        Some("first-run"),
+    )
+    .await?;
+    let mut first_chunk = String::from("data: {\"type\":\"first\"}\n\n");
+    assert!(first.append(&mut first_chunk, "running").await.is_err());
+    let mut second_chunk = String::from("data: {\"type\":\"second\"}\n\n");
+    second.append(&mut second_chunk, "running").await?;
+    let statuses: Vec<(String, String)> = sqlx::query_as(
+        r#"SELECT run_id,snapshot->>'status' FROM public.scarlett_workflow_snapshot
+        WHERE workflow_name=$1 AND run_id IN ('first-run','second-run') ORDER BY run_id"#,
+    )
+    .bind(WORKFLOW)
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(
+        statuses,
+        vec![
+            ("first-run".to_owned(), "running".to_owned()),
+            ("second-run".to_owned(), "running".to_owned())
+        ]
+    );
+    drop(first);
+    drop(second);
+    let mut released = false;
+    for _ in 0..50 {
+        let remaining: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM public.scarlett_agent_thread_leases WHERE run_id='first-run'",
+        )
+        .fetch_one(&pool)
+        .await?;
+        if remaining == 0 {
+            released = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(released);
+    let third = Journal::open(
+        false,
+        &pool,
+        AGENT,
+        "first-run-restarted",
+        OWNER,
+        Some(("local", "shared-thread")),
+        &first_tenant,
+        &Default::default(),
+    )
+    .await;
+    assert_eq!(
+        third.err().map(|response| response.status()),
+        Some(axum::http::StatusCode::CONFLICT)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn foreign_scoped_resume_leaves_snapshot_and_lease_untouched() -> TestResult {
+    let (_db, pool) = fixture().await?;
+    create_schema(&pool, "jsonb").await?;
+    seed_scoped_run(&pool, &tenant(), "foreign-thread", "foreign-run").await?;
+    let response = Journal::open(
+        true,
+        &pool,
+        AGENT,
+        "foreign-run",
+        OWNER,
+        Some(("local", "foreign-thread")),
+        &other_tenant(),
+        &Default::default(),
+    )
+    .await
+    .err()
+    .ok_or("foreign resume unexpectedly succeeded")?;
+    assert_eq!(response.status(), axum::http::StatusCode::NOT_FOUND);
+    let saved: Value = sqlx::query_scalar(
+        "SELECT snapshot FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2",
+    )
+    .bind(WORKFLOW)
+    .bind("foreign-run")
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(saved["status"], json!("suspended"));
+    let leases: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM public.scarlett_agent_thread_leases WHERE run_id='foreign-run'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(leases, 0);
     Ok(())
 }
