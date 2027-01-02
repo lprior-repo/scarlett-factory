@@ -10,6 +10,7 @@ use tokio::process::{Child, Command};
 const GIT_TIMEOUT: Duration = Duration::from_secs(30);
 const METADATA_LIMIT: usize = 8 * 1024 * 1024;
 const SMALL_OUTPUT_LIMIT: usize = 4096;
+const PACK_LIMIT: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CaptureLimits {
@@ -20,7 +21,7 @@ pub struct CaptureLimits {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceCapture {
-    pub head: String,
+    pub head: Option<String>,
     pub patch: Vec<u8>,
     pub truncated: bool,
 }
@@ -35,6 +36,26 @@ pub enum CaptureError {
     Git(String),
 }
 
+pub fn fabro_limits() -> CaptureLimits {
+    CaptureLimits {
+        patch_bytes: 8 * 1024 * 1024,
+        file_bytes: 3 * 1024 * 1024,
+        files: 10_000,
+    }
+}
+
+pub async fn head(root: &Path) -> Result<Option<String>, CaptureError> {
+    let root = canonical_root(root)?;
+    let git_dir = repository_git_dir(&root)?;
+    match resolve_head(&git_dir)? {
+        Some(head) => {
+            verify_commit(&root, &git_dir, &head).await?;
+            Ok(Some(head))
+        }
+        None => Ok(None),
+    }
+}
+
 pub async fn capture(
     root: &Path,
     base: &str,
@@ -42,20 +63,37 @@ pub async fn capture(
 ) -> Result<WorkspaceCapture, CaptureError> {
     let root = canonical_root(root)?;
     let git_dir = repository_git_dir(&root)?;
-    let objects = repository_objects(&root, &git_dir)?;
     let head = resolve_head(&git_dir)?;
-    let base = resolve_base(base, &head)?;
     let scratch = tempfile::tempdir().map_err(io_failure)?;
     let shadow = scratch.path().join("git");
     let index = scratch.path().join("index");
-    create_shadow(&shadow, &objects, &head)?;
-    let tree = stage(&root, &shadow, &index, &head).await?;
+    create_shadow(&shadow)?;
+    let Some(head) = head else {
+        return Ok(WorkspaceCapture {
+            head: None,
+            patch: Vec::new(),
+            truncated: false,
+        });
+    };
+    let base = resolve_base(base, &head)?;
+    let (base_oid, head_oid) = resolve_commits(&root, &git_dir, &base, &head).await?;
+    transfer_objects(&root, &git_dir, &shadow, &[base_oid, head_oid]).await?;
+    create_reference(&shadow, &head_oid)?;
+    let tree = stage(&root, &shadow, &index, &head_oid).await?;
     let (patch, patch_truncated) =
-        diff_patch(&root, &shadow, &index, &base, &tree, limits.patch_bytes).await?;
-    let changes_truncated =
-        changed_files_exceed(&root, &shadow, &index, &base, &tree, limits, head.len()).await?;
+        diff_patch(&root, &shadow, &index, &base_oid, &tree, limits.patch_bytes).await?;
+    let changes_truncated = changed_files_exceed(
+        &root,
+        &shadow,
+        &index,
+        &base_oid,
+        &tree,
+        limits,
+        head_oid.len(),
+    )
+    .await?;
     Ok(WorkspaceCapture {
-        head,
+        head: Some(head_oid),
         patch,
         truncated: patch_truncated || changes_truncated,
     })
@@ -73,6 +111,9 @@ async fn stage(
     if trim_line_ending(&top) != root.as_os_str().as_encoded_bytes() {
         return Err(CaptureError::NotRepository);
     }
+    let mut command = git_command(root, shadow, index);
+    command.args(["read-tree", head]);
+    output(command, "read-tree", SMALL_OUTPUT_LIMIT).await?;
     let mut command = git_command(root, shadow, index);
     command.args(["add", "-A", "--", "."]);
     output(command, "add", SMALL_OUTPUT_LIMIT).await?;
@@ -188,54 +229,127 @@ fn repository_git_dir(root: &Path) -> Result<PathBuf, CaptureError> {
     if git_dir.parent() != Some(root.as_path()) {
         return Err(CaptureError::NotRepository);
     }
-    Ok(git_dir)
-}
-
-fn repository_objects(root: &Path, git_dir: &Path) -> Result<PathBuf, CaptureError> {
-    let objects = git_dir.join("objects");
-    let metadata = fs::symlink_metadata(&objects).map_err(io_failure)?;
-    if !metadata.is_dir() || metadata.file_type().is_symlink() {
-        return Err(CaptureError::NotRepository);
-    }
-    let objects = fs::canonicalize(&objects).map_err(io_failure)?;
-    if !objects.starts_with(root) || objects.parent() != Some(git_dir) {
-        return Err(CaptureError::NotRepository);
-    }
-    for name in ["alternates", "http-alternates"] {
-        match fs::symlink_metadata(objects.join("info").join(name)) {
-            Ok(_) => {
-                return Err(git_failure("workspace object alternates are not allowed"));
-            }
+    for name in [
+        "commondir",
+        "gitdir",
+        "objects/info/alternates",
+        "objects/info/http-alternates",
+    ] {
+        match fs::symlink_metadata(git_dir.join(name)) {
+            Ok(_) => return Err(CaptureError::NotRepository),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(io_failure(error)),
         }
     }
-    Ok(objects)
+    Ok(git_dir)
 }
 
-fn create_shadow(shadow: &Path, objects: &Path, head: &str) -> Result<(), CaptureError> {
+async fn verify_commit(root: &Path, git_dir: &Path, oid: &str) -> Result<(), CaptureError> {
+    if !valid_oid(oid, oid.len()) {
+        return Err(git_failure("invalid commit id"));
+    }
+    let mut command = agent_command(root, git_dir);
+    command.args(["cat-file", "-e", &format!("{oid}^{{commit}}")]);
+    output(command, "cat-file", SMALL_OUTPUT_LIMIT).await?;
+    Ok(())
+}
+
+async fn resolve_commits(
+    root: &Path,
+    git_dir: &Path,
+    base: &str,
+    head: &str,
+) -> Result<(String, String), CaptureError> {
+    let mut command = agent_command(root, git_dir);
+    command.args([
+        "rev-parse",
+        "--verify",
+        &format!("{base}^{{commit}}"),
+        "--verify",
+        &format!("{head}^{{commit}}"),
+    ]);
+    let bytes = output(command, "rev-parse", SMALL_OUTPUT_LIMIT).await?;
+    let mut lines = bytes
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty());
+    let base = lines
+        .next()
+        .ok_or_else(|| git_failure("base commit is missing"))?;
+    let head = lines
+        .next()
+        .ok_or_else(|| git_failure("head commit is missing"))?;
+    if lines.next().is_some() {
+        return Err(git_failure("unexpected rev-parse output"));
+    }
+    let base = std::str::from_utf8(base).map_err(|_| git_failure("base commit is not UTF-8"))?;
+    let head = std::str::from_utf8(head).map_err(|_| git_failure("head commit is not UTF-8"))?;
+    if !valid_oid(base, base.len()) || !valid_oid(head, head.len()) || base.len() != head.len() {
+        return Err(git_failure("invalid resolved commit id"));
+    }
+    Ok((base.to_owned(), head.to_owned()))
+}
+
+async fn transfer_objects(
+    root: &Path,
+    git_dir: &Path,
+    shadow: &Path,
+    commits: &[String],
+) -> Result<(), CaptureError> {
+    let mut input = Vec::new();
+    for commit in commits {
+        input.extend_from_slice(commit.as_bytes());
+        input.push(b'\n');
+    }
+    let mut pack = agent_command(root, git_dir);
+    pack.args([
+        "pack-objects",
+        "--stdout",
+        "--revs",
+        "--no-reuse-delta",
+        "--no-reuse-object",
+        "--thin",
+    ]);
+    let (pack_bytes, truncated) = run(pack, "pack-objects", Some(&input), PACK_LIMIT).await?;
+    if truncated {
+        return Err(git_failure("object transfer exceeded its limit"));
+    }
+    let mut unpack = git_command(root, shadow, &shadow.join("index"));
+    unpack.args(["index-pack", "--stdin", "--fix-thin", "--strict"]);
+    let (name, truncated) =
+        run(unpack, "index-pack", Some(&pack_bytes), SMALL_OUTPUT_LIMIT).await?;
+    if truncated {
+        return Err(git_failure("index-pack output exceeded its limit"));
+    }
+    let name = trim_line_ending(&name);
+    let name = std::str::from_utf8(name).map_err(|_| git_failure("pack name is not UTF-8"))?;
+    let name = name.strip_prefix("pack\t").unwrap_or(name);
+    if name.is_empty() || !name.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(git_failure("index-pack returned an invalid pack name"));
+    }
+    Ok(())
+}
+
+fn create_shadow(shadow: &Path) -> Result<(), CaptureError> {
     fs::create_dir_all(shadow.join("objects/info")).map_err(io_failure)?;
+    fs::create_dir_all(shadow.join("objects/pack")).map_err(io_failure)?;
     fs::create_dir_all(shadow.join("info")).map_err(io_failure)?;
-    fs::create_dir_all(shadow.join("refs")).map_err(io_failure)?;
-    let config = if head.len() == 64 {
-        "[core]\n\trepositoryformatversion = 1\n\tbare = false\n[extensions]\n\tobjectformat = sha256\n"
-    } else {
-        "[core]\n\trepositoryformatversion = 0\n\tbare = false\n"
-    };
-    fs::write(shadow.join("config"), config).map_err(io_failure)?;
-    fs::write(shadow.join("HEAD"), format!("{head}\n")).map_err(io_failure)?;
+    fs::create_dir_all(shadow.join("refs/heads")).map_err(io_failure)?;
     fs::write(
-        shadow.join("info/attributes"),
-        "* -filter -text -ident -working-tree-encoding -merge\n",
+        shadow.join("config"),
+        "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\texcludesFile = /dev/null\n",
     )
     .map_err(io_failure)?;
-    let mut alternates = objects.as_os_str().as_encoded_bytes().to_vec();
-    if alternates.contains(&b'\n') || alternates.contains(&b'\0') {
-        return Err(CaptureError::NotRepository);
-    }
-    alternates.push(b'\n');
-    fs::write(shadow.join("objects/info/alternates"), alternates).map_err(io_failure)?;
-    Ok(())
+    fs::write(shadow.join("info/exclude"), "").map_err(io_failure)?;
+    fs::write(
+        shadow.join("info/attributes"),
+        "* -filter -text -ident -working-tree-encoding -merge -diff\n",
+    )
+    .map_err(io_failure)?;
+    fs::write(shadow.join("HEAD"), "ref: refs/heads/capture\n").map_err(io_failure)
+}
+
+fn create_reference(shadow: &Path, head: &str) -> Result<(), CaptureError> {
+    fs::write(shadow.join("refs/heads/capture"), format!("{head}\n")).map_err(io_failure)
 }
 
 fn resolve_base(base: &str, head: &str) -> Result<String, CaptureError> {
@@ -246,13 +360,13 @@ fn resolve_base(base: &str, head: &str) -> Result<String, CaptureError> {
     }
 }
 
-fn resolve_head(git_dir: &Path) -> Result<String, CaptureError> {
+fn resolve_head(git_dir: &Path) -> Result<Option<String>, CaptureError> {
     let bytes = read_regular(&git_dir.join("HEAD"), SMALL_OUTPUT_LIMIT).map_err(io_failure)?;
     let head = std::str::from_utf8(&bytes)
         .map_err(|_| git_failure("HEAD is not UTF-8"))?
         .trim();
     if valid_oid(head, head.len()) {
-        return Ok(head.to_owned());
+        return Ok(Some(head.to_owned()));
     }
     let reference = head
         .strip_prefix("ref: ")
@@ -260,7 +374,7 @@ fn resolve_head(git_dir: &Path) -> Result<String, CaptureError> {
     resolve_reference(git_dir, reference)
 }
 
-fn resolve_reference(git_dir: &Path, reference: &str) -> Result<String, CaptureError> {
+fn resolve_reference(git_dir: &Path, reference: &str) -> Result<Option<String>, CaptureError> {
     let mut reference = reference.to_owned();
     for _ in 0..8 {
         validate_reference(&reference)?;
@@ -273,7 +387,9 @@ fn resolve_reference(git_dir: &Path, reference: &str) -> Result<String, CaptureE
                 reference = next.to_owned();
                 continue;
             }
-            return parse_oid(value).ok_or_else(|| git_failure("invalid reference value"));
+            return parse_oid(value)
+                .map(Some)
+                .ok_or_else(|| git_failure("invalid reference value"));
         }
         if let Some(bytes) =
             read_optional(&git_dir.join("packed-refs"), METADATA_LIMIT).map_err(io_failure)?
@@ -288,11 +404,13 @@ fn resolve_reference(git_dir: &Path, reference: &str) -> Result<String, CaptureE
                     continue;
                 };
                 if name == reference {
-                    return parse_oid(oid).ok_or_else(|| git_failure("invalid packed reference"));
+                    return parse_oid(oid)
+                        .map(Some)
+                        .ok_or_else(|| git_failure("invalid packed reference"));
                 }
             }
         }
-        return Err(git_failure("HEAD reference is missing"));
+        return Ok(None);
     }
     Err(git_failure("HEAD reference chain is too long"))
 }
@@ -349,7 +467,7 @@ fn read_regular(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
     fs::read(path)
 }
 
-fn git_command(root: &Path, shadow: &Path, index: &Path) -> Command {
+fn agent_command(root: &Path, git_dir: &Path) -> Command {
     let mut command = Command::new("/usr/bin/git");
     command
         .current_dir(root)
@@ -367,9 +485,8 @@ fn git_command(root: &Path, shadow: &Path, index: &Path) -> Command {
         .env("GIT_NO_REPLACE_OBJECTS", "1")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_ATTR_NOSYSTEM", "1")
-        .env("GIT_INDEX_FILE", index)
         .arg("--git-dir")
-        .arg(shadow)
+        .arg(git_dir)
         .arg("--work-tree")
         .arg(root)
         .args([
@@ -382,6 +499,8 @@ fn git_command(root: &Path, shadow: &Path, index: &Path) -> Command {
             "core.untrackedCache=false",
             "-c",
             "core.attributesFile=/dev/null",
+            "-c",
+            "core.excludesFile=/dev/null",
             "-c",
             "core.quotePath=false",
             "-c",
@@ -398,15 +517,22 @@ fn git_command(root: &Path, shadow: &Path, index: &Path) -> Command {
     command
 }
 
+fn git_command(root: &Path, shadow: &Path, index: &Path) -> Command {
+    let mut command = agent_command(root, shadow);
+    command.env("GIT_INDEX_FILE", index);
+    command
+}
+
 fn diff_command(root: &Path, shadow: &Path, index: &Path) -> Command {
     let mut command = git_command(root, shadow, index);
     command.args([
         "diff",
+        "--text",
         "--no-ext-diff",
         "--no-textconv",
         "--no-color",
         "--find-renames",
-        "--ignore-submodules=all",
+        "--ignore-submodules=none",
     ]);
     command
 }
@@ -545,7 +671,7 @@ fn inspect_sizes(output: &[u8], file_bytes: u64) -> Result<bool, CaptureError> {
         let line =
             std::str::from_utf8(line).map_err(|_| git_failure("cat-file output is not UTF-8"))?;
         if line.ends_with(" missing") {
-            continue;
+            return Err(git_failure("captured object is missing"));
         }
         let mut fields = line.rsplitn(3, ' ');
         let size = fields
@@ -585,4 +711,126 @@ fn io_failure(error: io::Error) -> CaptureError {
 
 fn git_failure(message: impl Into<String>) -> CaptureError {
     CaptureError::Git(message.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command as StdCommand;
+
+    fn git(root: &Path, args: &[&str]) {
+        let status = StdCommand::new("/usr/bin/git")
+            .arg("-C")
+            .arg(root)
+            .args(args)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_AUTHOR_NAME", "test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?} failed");
+    }
+
+    fn repository() -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        git(root.path(), &["init", "-q"]);
+        fs::write(root.path().join("tracked.txt"), "base\n").unwrap();
+        git(root.path(), &["add", "."]);
+        git(root.path(), &["commit", "-qm", "base"]);
+        root
+    }
+
+    fn limits() -> CaptureLimits {
+        CaptureLimits {
+            patch_bytes: 1024 * 1024,
+            file_bytes: 1024 * 1024,
+            files: 1000,
+        }
+    }
+
+    #[tokio::test]
+    async fn unborn_head_returns_none() {
+        let root = tempfile::tempdir().unwrap();
+        git(root.path(), &["init", "-q"]);
+        fs::write(root.path().join("new.txt"), "new\n").unwrap();
+        assert_eq!(head(root.path()).await.unwrap(), None);
+        let result = capture(root.path(), "HEAD", &limits()).await.unwrap();
+        assert_eq!(result.head, None);
+        assert!(result.patch.is_empty());
+        assert!(!result.truncated);
+    }
+
+    #[tokio::test]
+    async fn ignored_untracked_files_stay_excluded() {
+        let root = repository();
+        let base = head(root.path()).await.unwrap().unwrap();
+        fs::write(root.path().join(".gitignore"), "secret\n").unwrap();
+        fs::write(root.path().join("secret"), "do not capture\n").unwrap();
+        fs::write(root.path().join("visible.txt"), "visible\n").unwrap();
+        let result = capture(root.path(), &base, &limits()).await.unwrap();
+        let patch = String::from_utf8_lossy(&result.patch);
+        assert!(patch.contains("visible.txt"), "{patch}");
+        assert!(!patch.contains("secret"), "{patch}");
+        assert!(!result.truncated);
+    }
+
+    #[tokio::test]
+    async fn tree_diff_attribute_does_not_hide_text_hunks() {
+        let root = repository();
+        let base = head(root.path()).await.unwrap().unwrap();
+        fs::write(root.path().join(".gitattributes"), "* -diff\n").unwrap();
+        fs::write(root.path().join("tracked.txt"), "changed\n").unwrap();
+        let result = capture(root.path(), &base, &limits()).await.unwrap();
+        let patch = String::from_utf8_lossy(&result.patch);
+        assert!(patch.contains("+changed"), "{patch}");
+        assert!(patch.contains("-base"), "{patch}");
+    }
+
+    #[tokio::test]
+    async fn alternates_are_rejected() {
+        let root = repository();
+        let outside = tempfile::tempdir().unwrap();
+        git(outside.path(), &["init", "-q", "--bare"]);
+        let alternates = root.path().join(".git/objects/info/alternates");
+        fs::create_dir_all(alternates.parent().unwrap()).unwrap();
+        fs::write(
+            &alternates,
+            outside.path().join("objects").to_str().unwrap(),
+        )
+        .unwrap();
+        assert!(head(root.path()).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn commondir_is_rejected() {
+        let root = repository();
+        fs::write(root.path().join(".git/commondir"), "../other").unwrap();
+        assert!(head(root.path()).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn nested_repository_is_not_silently_omitted() {
+        let root = repository();
+        let base = head(root.path()).await.unwrap().unwrap();
+        let nested = root.path().join("nested");
+        fs::create_dir(&nested).unwrap();
+        git(&nested, &["init", "-q"]);
+        fs::write(nested.join("inner.txt"), "inner\n").unwrap();
+        let result = capture(root.path(), &base, &limits()).await;
+        match result {
+            Ok(capture) => {
+                let patch = String::from_utf8_lossy(&capture.patch);
+                assert!(
+                    capture.truncated || patch.contains("nested"),
+                    "nested repo omitted without truncation: {patch}"
+                );
+            }
+            Err(_) => {}
+        }
+    }
 }
