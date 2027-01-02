@@ -1414,23 +1414,7 @@ impl TurnRuntime {
                         .map_err(FleetPrepareError::Ledger)?;
                     return Err(FleetPrepareError::Setup(error));
                 }
-                if matches!(
-                    error,
-                    TurnStartError::SpendingPolicyRequired(_)
-                        | TurnStartError::FundingExhausted(_)
-                        | TurnStartError::RunConfigurationInvalid(_)
-                        | TurnStartError::BuildRepositoryRequired(_)
-                ) {
-                    return Err(FleetPrepareError::Setup(error));
-                }
-                if error.environment() {
-                    metered(Some(&meter), |meter| {
-                        meter.failure = Some(FailureClass::EnvFailure);
-                    });
-                }
-                let result = TurnDisposition::Failed(error.log_text());
-                let meter = meter.lock().map(|meter| meter.clone()).unwrap_or_default();
-                return Ok((meter, result));
+                return Err(FleetPrepareError::Setup(error));
             }
         };
         let result = match (reserved, fleet_plan, kickoff) {
