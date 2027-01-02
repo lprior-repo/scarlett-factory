@@ -1,4 +1,10 @@
 mod boards;
+mod agents;
+mod controller;
+mod observability;
+mod runs;
+mod webfactory;
+mod workflows;
 mod fabro_config;
 
 use std::collections::HashMap;
@@ -75,6 +81,12 @@ pub const NO_BODY: &[(&str, &str)] = &[];
 fn all_steps() -> Vec<Step> {
     let mut all = boards::steps();
     all.extend(fabro_config::steps());
+    all.extend(agents::steps());
+    all.extend(controller::steps());
+    all.extend(observability::steps());
+    all.extend(runs::steps());
+    all.extend(webfactory::steps());
+    all.extend(workflows::steps());
     all
 }
 

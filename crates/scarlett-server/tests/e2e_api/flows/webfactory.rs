@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::{Step, get, post};
+use super::{Step, post};
 
 const NO_DECISION: &str = "00000000-0000-4000-8000-0000000000d1";
 const NO_CARD: &str = "00000000-0000-4000-8000-0000000000c1";
