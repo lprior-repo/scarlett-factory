@@ -1,3 +1,4 @@
+use crate::units::factory_request_auth::LOCAL_ORG_ID;
 use crate::units::factory_scarlett_api_responses::compose::SCOPE_KEY;
 use regex::Regex;
 use serde_json::{Map, Value};
@@ -20,6 +21,7 @@ static VARIABLE: LazyLock<Option<Regex>> = LazyLock::new(|| {
 pub(super) async fn resolve(
     pool: &PgPool,
     scope: &str,
+    project: Option<&str>,
     blocks: &[Value],
     context: &Map<String, Value>,
 ) -> Result<String, ()> {
@@ -52,11 +54,14 @@ pub(super) async fn resolve(
             FROM scarlett_prompt_blocks p JOIN LATERAL (
                 SELECT content,rules FROM scarlett_prompt_block_versions WHERE "blockId"=p.id
                 ORDER BY "versionNumber" DESC LIMIT 1
-            ) v ON TRUE WHERE p.id=ANY($1) AND p.metadata -> $2::text = to_jsonb($3::text)"#,
+            ) v ON TRUE WHERE p.id=ANY($1) AND p.metadata -> $2::text = to_jsonb($3::text)
+              AND p."organizationId"=$4 AND p."projectId"=$5"#,
         )
         .bind(ids)
         .bind(SCOPE_KEY)
         .bind(scope)
+        .bind(LOCAL_ORG_ID)
+        .bind(project)
         .fetch_all(pool)
         .await
         .map_err(|_| ())?;

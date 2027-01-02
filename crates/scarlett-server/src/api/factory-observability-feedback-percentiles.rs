@@ -7,9 +7,10 @@ use super::observability_numeric_aggregate::{
     AggregateError, DOMAIN_UNAVAILABLE, QUERY_DEADLINE, REVIEW_STATUSES, STATEMENT_TIMEOUT_SQL,
     TABLE, enum_issue, percentile_interval,
 };
+use super::observability_scope::ObservabilityScope;
 pub(super) use super::observability_score_filters::Bind;
 use super::observability_score_filters::{
-    BASELINE_CONDITION, Filters, apply_filters, boolean_field, coerce_epoch_ms, time_bound,
+    Filters, apply_filters, boolean_field, coerce_epoch_ms, time_bound,
 };
 use axum::http::StatusCode;
 use serde_json::{Value, json};
@@ -31,7 +32,7 @@ pub(super) const FEEDBACK_REVIEW_STATUS_PROJECTION: &str =
 pub(super) async fn handle(
     pool: &PgPool,
     body: Option<Value>,
-    local: bool,
+    scope: Option<&ObservabilityScope>,
 ) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, String)>, AggregateError> {
     let Some(Value::Object(root)) = body else {
         let (status, payload) = root_issue(factory_js_text::json_type(body.as_ref()));
@@ -49,12 +50,12 @@ pub(super) async fn handle(
             )));
         }
     };
-    if !local {
+    let Some(scope) = scope else {
         return Ok(super::observability_analytics::AdmissionReply::Complete((
             StatusCode::NOT_IMPLEMENTED,
             encode(&json!({"error": DOMAIN_UNAVAILABLE})),
         )));
-    }
+    };
     if request.percentiles.len() > MAX_PERCENTILES {
         return Ok(super::observability_analytics::AdmissionReply::Complete((
             StatusCode::SERVICE_UNAVAILABLE,
@@ -71,7 +72,7 @@ pub(super) async fn handle(
             encode(&json!({"error":"Feedback percentiles is busy"})),
         )));
     };
-    let (status, payload) = tokio::time::timeout_at(deadline, percentiles(pool, &request))
+    let (status, payload) = tokio::time::timeout_at(deadline, percentiles(pool, scope, &request))
         .await
         .map_err(|_| AggregateError::Deadline("feedback percentiles"))??;
     Ok(super::observability_analytics::AdmissionReply::Complete((
@@ -330,13 +331,14 @@ pub(super) fn string_field_path(
 pub(super) fn feedback_conditions(
     conditions: &mut Vec<String>,
     binds: &mut Vec<Bind>,
+    scope: &ObservabilityScope,
     feedback_type: &str,
     feedback_source: Option<&str>,
     filters: Option<&FeedbackFilters>,
 ) -> Result<(), AggregateError> {
     conditions.extend([
         "kind='feedback'".to_owned(),
-        BASELINE_CONDITION.to_owned(),
+        scope.event_predicate(""),
         FEEDBACK_MEASURE_GATE.to_owned(),
     ]);
     binds.push(Bind::Text(feedback_type.to_owned()));
@@ -415,6 +417,7 @@ pub(super) fn feedback_conditions(
 
 async fn percentiles(
     pool: &PgPool,
+    scope: &ObservabilityScope,
     request: &Validated,
 ) -> Result<(StatusCode, Value), AggregateError> {
     let mut connection = pool.acquire().await.map_err(db_error)?;
@@ -428,7 +431,7 @@ async fn percentiles(
             .execute(&mut *transaction)
             .await
             .map_err(db_error)?;
-        fetch(&mut transaction, request).await
+        fetch(&mut transaction, scope, request).await
     }
     .await;
     let finalized = transaction.rollback().await.map_err(db_error);
@@ -449,6 +452,7 @@ async fn percentiles(
 
 async fn fetch(
     transaction: &mut sqlx::PgConnection,
+    scope: &ObservabilityScope,
     request: &Validated,
 ) -> Result<(StatusCode, Value), AggregateError> {
     let mut conditions: Vec<String> = Vec::new();
@@ -456,6 +460,7 @@ async fn fetch(
     feedback_conditions(
         &mut conditions,
         &mut binds,
+        scope,
         &request.feedback_type,
         request.feedback_source.as_deref(),
         request.filters.as_ref(),

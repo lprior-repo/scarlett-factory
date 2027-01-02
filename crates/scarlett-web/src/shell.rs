@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 
 use crate::{
-    api, card_metadata, command_palette, factory_switcher, features, feed, nav,
+    api, card_metadata, command_palette, factory_switcher, features, feed, nav, parity,
     routes::{Route, board_route, intake_route},
     sessions,
     ui::{Icon, NavItem},
@@ -12,8 +12,11 @@ pub(crate) fn App() -> Element {
     features::provide();
     use_context_provider(|| Signal::new(card_metadata::Drafts::default()));
     let install_css = crate::parity::s2::ui::INSTALL_CSS;
+    use_context_provider(|| parity::SelectedProject(Signal::new(None)));
+    use_context_provider(parity::RunScreens::production);
     rsx! {
         document::Stylesheet { href: asset!("/assets/factory.css") }
+        document::Stylesheet { href: asset!("/assets/insights.css") }
         document::Stylesheet { href: asset!("/assets/view.css") }
         document::Stylesheet { href: asset!("/assets/ui.css") }
         document::Style { "{install_css}" }

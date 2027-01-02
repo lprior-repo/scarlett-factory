@@ -103,7 +103,7 @@ fn statement_count_and_tables_match_the_pinned_manifest() {
     actual.sort();
     expected.sort();
 
-    assert_eq!(expected.len(), 91);
+    assert_eq!(expected.len(), 92);
     assert_eq!(actual.len(), expected.len());
     assert_eq!(actual, expected);
 }
@@ -129,6 +129,8 @@ fn installed_tables(mut base: Vec<String>) -> Vec<String> {
         "scarlett_provider_accounts".to_owned(),
         "scarlett_agent_model_selections".to_owned(),
         "factory_manual_run_consents".to_owned(),
+        "scarlett_api_run_pull_requests".to_owned(),
+        "scarlett_mcp_tasks".to_owned(),
         "scarlett_api_credentials".to_owned(),
     ]);
     base.sort_unstable();

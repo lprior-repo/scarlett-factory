@@ -347,6 +347,11 @@ pub(super) async fn settle(
         let judges = resolve_experiment_judges(
             &mut tx,
             &auth.org_id,
+            current
+                .binding
+                .project_id
+                .as_deref()
+                .or(current.binding.dataset_project_id.as_deref()),
             references,
             current.binding.scorer_versions.as_ref(),
         )

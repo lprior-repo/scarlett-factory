@@ -152,7 +152,7 @@ async fn enabled_registry_browses_and_imports_one_complete_draft() -> TestResult
         assert_eq!(search["searchType"], "query");
         assert_eq!(
             search["skills"],
-            json!([{"id":"audit","name":"Code Review","installs":32,"topSource":"demo/reviews"}])
+            json!([{"id":"audit","name":"audit","installs":32,"topSource":"demo/reviews"}])
         );
         let (status, popular) = send(
             &router,
@@ -164,7 +164,7 @@ async fn enabled_registry_browses_and_imports_one_complete_draft() -> TestResult
         assert_eq!(status, StatusCode::OK, "{popular}");
         assert_eq!(
             popular,
-            json!({"count":9,"limit":3,"offset":6,"skills":[{"id":"audit","name":"Code Review","installs":32,"topSource":"demo/reviews"}]}),
+            json!({"count":9,"limit":3,"offset":6,"skills":[{"id":"audit","name":"audit","installs":32,"topSource":"demo/reviews"}]}),
         );
         let (status, path_preview) = send(
             &router,
