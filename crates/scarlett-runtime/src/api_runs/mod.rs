@@ -1,9 +1,10 @@
-pub mod blobs;
 mod alias;
+pub mod blobs;
 mod follow;
 mod legacy;
 mod manage;
 mod pg_source;
+pub mod stages;
 mod status;
 mod store;
 mod timing;
