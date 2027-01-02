@@ -234,6 +234,8 @@ mod factory_agent_queue_input;
 #[cfg(test)]
 #[path = "factory-agent-queue-mounted-tests.rs"]
 mod factory_agent_queue_mounted_tests;
+#[path = "factory-agent-thread-subscription.rs"]
+mod factory_agent_thread_subscription;
 #[cfg(test)]
 pub(crate) use factory_agent_queue_mounted_tests::Loopback as FleetLoopback;
 #[path = "factory-manual-run-preflight.rs"]

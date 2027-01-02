@@ -13,6 +13,25 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::{ProjectReads, factory_scarlett_api_agents, native_json};
+use scarlett_runtime::pg::memory_api::MemoryScope;
+
+fn request_scope(
+    request: &Request,
+    headers: &axum::http::HeaderMap,
+) -> Result<MemoryScope, Response> {
+    request
+        .extensions()
+        .get::<super::parity::ProjectScope>()
+        .cloned()
+        .map(|scope| MemoryScope::new(scope.org_id(), scope.project_id()))
+        .ok_or_else(|| {
+            native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":"Session not found"}),
+                headers,
+            )
+        })
+}
 
 /// GET /api/agents/:agentId/threads/:threadId/objective
 pub(super) async fn objective(
@@ -31,14 +50,20 @@ pub(super) async fn objective(
             headers,
         );
     }
+    let scope = match request_scope(&request, headers) {
+        Ok(scope) => scope,
+        Err(response) => return response,
+    };
     let resource_id = query_value(&request, "resourceId");
     let row = sqlx::query_as::<_, (String, Option<Value>)>(
         r#"SELECT t."resourceId", s.value
            FROM scarlett_threads t LEFT JOIN scarlett_thread_state s
              ON s."threadId" = t.id AND s.type = 'goal'
-           WHERE t.id = $1"#,
+           WHERE t.id = $1 AND t.org_id = $2 AND t.project_id = $3"#,
     )
     .bind(&thread_id)
+    .bind(scope.org_id())
+    .bind(scope.project_id())
     .fetch_optional(&storage.pool)
     .await;
     match row {
@@ -187,11 +212,17 @@ pub(super) async fn suspended_runs(
     }
     let thread_id = query.get("threadId").map(String::as_str);
     let resource_id = query.get("resourceId").map(String::as_str);
+    let scope = match request_scope(&request, request.headers()) {
+        Ok(scope) => scope,
+        Err(response) => return response,
+    };
     if let Some(thread_id) = thread_id {
         match sqlx::query_scalar::<_, String>(
-            "SELECT \"resourceId\" FROM scarlett_threads WHERE id=$1",
+            "SELECT \"resourceId\" FROM scarlett_threads WHERE id=$1 AND org_id=$2 AND project_id=$3",
         )
         .bind(thread_id)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
         .fetch_optional(&storage.pool)
         .await
         {

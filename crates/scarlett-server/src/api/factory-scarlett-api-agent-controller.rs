@@ -50,7 +50,9 @@ mod thread_delete;
 
 #[path = "factory-controller-goal-view-glm.rs"]
 mod goal_view;
-pub(super) use goal_view::{delete_goal, set_goal, update_goal, validate_goal_body};
+pub(super) use goal_view::{
+    delete_goal, set_agent_goal, set_goal, update_agent_goal, update_goal, validate_goal_body,
+};
 #[path = "factory-controller-notifications.rs"]
 mod notifications;
 
