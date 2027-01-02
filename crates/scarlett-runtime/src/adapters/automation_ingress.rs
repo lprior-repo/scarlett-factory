@@ -6,6 +6,7 @@ pub enum Enqueue {
     Missing,
     Stale,
     Committed,
+    Refused,
     Replayed(Value),
 }
 
@@ -81,28 +82,21 @@ pub async fn enqueue(
     .bind(now)
     .fetch_one(&mut *tx)
     .await?;
-    sqlx::query(
-        "INSERT INTO factory_deferred_decisions \
-         (id, org_id, factory_project_id, evaluation_id, work_item_id, idempotency_key, source_key, \
-          causal_chain, actor, decision, status, attempts, failure_occurrence, delivery_generation, \
-          available_at, lease_owner, lease_expires_at, last_error, failure_code, approved_at, \
-          approved_by, completed_at, created_at, updated_at) \
-         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, NULL, '[]'::jsonb, \
-          '{\"type\":\"system\",\"id\":\"factory-external-orchestrator\"}'::jsonb, \
-          $6, 'pending', 0, 0, 0, $7, NULL, NULL, NULL, NULL, NULL, NULL, NULL, $7, $7)",
-    )
-    .bind(org)
-    .bind(project)
-    .bind(&evaluation_id)
-    .bind(card)
-    .bind(identity)
-    .bind(Json(decision))
-    .bind(now)
-    .execute(&mut *tx)
-    .await?;
-
+    let decision_id = super::work_plan_admission::insert(&mut tx, super::work_plan_admission::Decision {
+        org, project, evaluation: &evaluation_id, work_item: Some(card), identity,
+        source: None, chain: &json!([]),
+        actor: Some(&json!({"type":"system","id":"factory-external-orchestrator"})),
+        decision, status: "pending", now, completed: false,
+    }).await?;
+    let refused: bool = sqlx::query_scalar("SELECT status='failed' FROM factory_deferred_decisions WHERE id=$1::uuid AND org_id=$2 AND factory_project_id=$3")
+        .bind(decision_id).bind(org).bind(project).fetch_one(&mut *tx).await?;
+    if refused {
+        let rejected = json!({"status":"rejected","itemId":card,"revision":revision,"code":"plan_required","reason":super::work_plan_admission::REFUSED,"decisions":[decision]});
+        sqlx::query("UPDATE factory_rule_ingress SET result=$4 WHERE org_id=$1 AND factory_project_id=$2 AND identity=$3")
+            .bind(org).bind(project).bind(identity).bind(rejected).execute(&mut *tx).await?;
+    }
     tx.commit().await?;
-    Ok(Enqueue::Committed)
+    Ok(if refused { Enqueue::Refused } else { Enqueue::Committed })
 }
 
 async fn prior_result(

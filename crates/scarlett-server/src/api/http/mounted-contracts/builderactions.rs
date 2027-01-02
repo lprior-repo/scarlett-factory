@@ -904,14 +904,22 @@ async fn configured_editor_stream_and_async_planning_use_provider() -> TestResul
     let router = ctx.router(&fx).await?;
     let result = finished(&router, "start", "draft", start("simple wait")).await?;
     assert_eq!(result["status"], "suspended", "{result}");
-    let (_, settings) = send(
+    let (status, settings) = send(
         &router,
         Method::GET,
         "/api/editor/workflow-builder/settings",
         None,
     )
     .await?;
+    assert_eq!(status, StatusCode::OK);
     assert_eq!(settings["enabled"], true);
+    for (method, path) in [
+        (Method::GET, "/api/editor/workflow-builder/settings"),
+        (Method::POST, "/api/editor/workflow-builder/stream"),
+    ] {
+        let (status, _, _) = raw_project(&router, method, path, None, None).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
     let (status, _, body) = raw(
         &router,
         Method::POST,
@@ -924,5 +932,11 @@ async fn configured_editor_stream_and_async_planning_use_provider() -> TestResul
         String::from_utf8_lossy(&body).contains("Saved."),
         "{body:?}"
     );
+    let requests = ctx.requests.lock().map_err(|_| "provider log poisoned")?;
+    assert!(requests.iter().any(|request| {
+        request["stream"] == true
+            && request["model"] == "gpt-4o-mini"
+            && request["input"].to_string().contains("Show my workflow")
+    }));
     Ok(())
 }

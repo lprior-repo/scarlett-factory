@@ -708,7 +708,7 @@ async fn transcribe(
         entry.resolver,
         &selection.api_key,
         entry.model,
-        &body,
+        body,
         audio_filetype(&mime_type),
         None,
     )
@@ -777,7 +777,7 @@ async fn live_session(
     )
     .await;
     match minted {
-        provider::Mint::Live(token, expires_at) => {
+        provider::Mint::Live { token, expires_at } => {
             if reservation.commit().await.is_err() {
                 return unavailable(&headers);
             }

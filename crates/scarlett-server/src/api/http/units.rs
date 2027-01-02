@@ -401,9 +401,7 @@ mod observability_traces;
 #[cfg(test)]
 #[path = "../observability/observability-traces-contract-tests.rs"]
 mod observability_traces_contract_tests;
-pub(crate) use schedules::{
-    SCHEDULE_DRAIN_BUDGET, ScheduleWake, run_schedules, run_schedules_contract,
-};
+pub(crate) use schedules::{SCHEDULE_DRAIN_BUDGET, ScheduleDispatch, run_schedules_contract};
 
 pub(crate) async fn run_workflow_recovery(
     storage: ProjectReads,
@@ -883,7 +881,6 @@ pub(crate) fn route_on_hono_path<B>(mut request: axum::http::Request<B>) -> axum
 }
 
 pub(crate) use dispatch_runtime::Runtime as DispatchRuntime;
-pub(crate) use gitlab_oauth::load_access_token as load_gitlab_oauth_access_token;
 pub(crate) use intake_registry::preload as preload_boards;
 pub(crate) use integration_readiness::IntegrationReadiness;
 pub(crate) use sandbox_env_input::SecretKey as SandboxEnvKey;

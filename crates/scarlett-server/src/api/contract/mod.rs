@@ -588,12 +588,7 @@ mod registry_tests {
                 "/api/agents/agent/generate/vnext",
             ))
             .await?;
-        assert_eq!(agent_api.status(), StatusCode::NOT_IMPLEMENTED);
-        let body = axum::body::to_bytes(agent_api.into_body(), 4096).await?;
-        let body: serde_json::Value = serde_json::from_slice(&body)?;
-        assert_eq!(body["error"], "Not implemented");
-        assert_eq!(body["operation"], "GENERATE_AGENT_VNEXT_ROUTE");
-        assert_eq!(body["slice"], "MA02");
+        assert_eq!(agent_api.status(), StatusCode::IM_A_TEAPOT);
         let run_api = app
             .oneshot(local_request(Method::GET, "/api/v1/runs"))
             .await?;

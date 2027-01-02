@@ -42,7 +42,7 @@ pub(in crate::units) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    let Some(_gitlab) = super::issue_read::read_context(&storage, &request) else {
+    let Some(_gitlab) = super::issue_read::read_context(&storage, &request).await else {
         return crate::units::route_registry_api::fallback(State(original), request).await;
     };
     if resolve_request_auth(&request).is_err() {

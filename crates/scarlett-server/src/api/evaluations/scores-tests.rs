@@ -23,6 +23,19 @@ mod stored_judge;
 mod stored_version_parent;
 
 #[tokio::test]
+async fn scorer_registry_rejects_non_get_methods() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, _) = fixture(&db).await?;
+    for path in ["/api/scores/scorers", "/api/scores/scorers/answer-similarity"] {
+        for method in [Method::POST, Method::PATCH, Method::DELETE] {
+            let (status, body) = send(&router, method.clone(), path, None).await?;
+            assert_ne!(status, StatusCode::OK, "{method} {path}: {body}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn scorer_registry_lists_only_registered_and_agent_or_workflow_attached_stored_scorers()
 -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;

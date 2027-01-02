@@ -225,14 +225,16 @@ pub fn Retry(message: String, on_retry: EventHandler<()>) -> Element {
 
 #[component]
 pub fn ReadFailure(error: super::client::RequestError, on_retry: EventHandler<()>) -> Element {
-    if error.is_unauthorized() {
-        use_effect(reload_to_sign_in);
-        return rsx! {
-            p { role: "status", "Your session expired. Returning to sign in." }
-        };
-    }
-    rsx! {
-        Retry { message: error.to_string(), on_retry }
+    let unauthorized = error.is_unauthorized();
+    use_effect(use_reactive!(|unauthorized| {
+        if unauthorized {
+            reload_to_sign_in();
+        }
+    }));
+    match error.status() {
+        Some(401) => rsx! { p { role: "status", "Your session expired. Returning to sign in." } },
+        Some(403) => rsx! { p { role: "alert", "You do not have permission to access this resource." } },
+        _ => rsx! { Retry { message: error.to_string(), on_retry } },
     }
 }
 

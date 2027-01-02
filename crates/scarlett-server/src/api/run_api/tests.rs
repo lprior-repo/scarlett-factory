@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use super::sessions::{ListOrder, ProjectedSession, RunSessionMetadata, StoreError};
 use std::sync::Arc;
 
 use axum::body::{Body, to_bytes};
@@ -215,7 +216,7 @@ fn event_names(body: &[u8]) -> Vec<String> {
         .collect()
 }
 
-async fn next_sse(body: &mut Body, buffered: &mut Vec<u8>) -> String {
+pub(super) async fn next_sse(body: &mut Body, buffered: &mut Vec<u8>) -> String {
     loop {
         if let Some(end) = buffered.windows(2).position(|window| window == b"\n\n") {
             let frame = buffered.drain(..end + 2).collect::<Vec<_>>();
@@ -253,6 +254,31 @@ async fn create(app: axum::Router) -> String {
 }
 
 #[tokio::test]
+async fn session_requests_reject_oversized_fields_without_creating_events() {
+    let store = MemorySessionStore::new();
+    let app = router(service(store, Arc::new(Immediate)), access("project"));
+    let (status, _, _) = json(request(
+        app.clone(), Method::POST, &format!("/api/v1/runs/{RUN}/sessions"),
+        Some(json!({"title": "x".repeat(4097)})),
+    )).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (_, _, sessions) = json(request(
+        app.clone(), Method::GET, &format!("/api/v1/runs/{RUN}/sessions"), None,
+    )).await;
+    assert_eq!(sessions["data"], json!([]));
+    let id = create(app.clone()).await;
+    let (status, _, _) = json(request(
+        app.clone(), Method::POST, &format!("/api/v1/sessions/{id}/turns"),
+        Some(json!({"input": "x".repeat(262_145)})),
+    )).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (_, _, events) = json(request(
+        app, Method::GET, &format!("/api/v1/sessions/{id}/events"), None,
+    )).await;
+    assert_eq!(events["data"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn pair_routes_and_validation_use_the_public_contract() {
     let app = router(
         service(MemorySessionStore::new(), Arc::new(Immediate)),
@@ -265,11 +291,8 @@ async fn pair_routes_and_validation_use_the_public_contract() {
         None,
     ))
     .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        value,
-        json!({"run_id":RUN,"current_pair":null,"targets":[]})
-    );
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(value["errors"][0]["detail"], "Pair storage unavailable.");
     for (method, suffix) in [
         (Method::POST, "pair"),
         (Method::GET, "pair/pair-id"),
@@ -284,8 +307,8 @@ async fn pair_routes_and_validation_use_the_public_contract() {
             Some(json!({})),
         ))
         .await;
-        assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
-        assert_eq!(value["errors"][0]["code"], "pair_unsupported");
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(value["errors"][0]["detail"], "Pair storage unavailable.");
         assert!(headers.get("x-request-id").is_some());
     }
     let (status, _, value) = json(request(
@@ -780,12 +803,23 @@ impl SessionStore for ReplayHandoffStore {
         Ok(events)
     }
 
-    async fn list_for_run(
+    async fn project(
+        &self,
+        scope: &Scope,
+        session_id: &Ulid,
+    ) -> Result<Option<ProjectedSession>, StoreError> {
+        self.inner.project(scope, session_id).await
+    }
+
+    async fn project_run_page(
         &self,
         scope: &Scope,
         run_id: &Ulid,
-    ) -> Result<Vec<super::sessions::SessionEvent>, super::sessions::StoreError> {
-        self.inner.list_for_run(scope, run_id).await
+        order: ListOrder,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<RunSessionMetadata>, StoreError> {
+        self.inner.project_run_page(scope, run_id, order, limit, offset).await
     }
 
     async fn last_seq(

@@ -268,7 +268,18 @@ fn bulk_answer<'a>(workflow: &Value, snapshot: &Value, instance: &str, items: &'
         let input = snapshot["context"].as_object().and_then(|context| context.values().find(|record| record["instancePath"] == prefix))
             .and_then(|record| record.get("input"))
             .or_else(|| (prefix == "0").then(|| &snapshot["input"]))
-            .and_then(Value::as_array).ok_or(BulkAnswerError::MissingIndex)?;
+            .and_then(Value::as_array);
+        let Some(input) = input else {
+            let indices: std::collections::BTreeSet<usize> = snapshot["context"].as_object().into_iter()
+                .flat_map(|context| context.values())
+                .filter_map(|record| record["instancePath"].as_str())
+                .filter_map(|path| path.strip_prefix(&prefix).and_then(|rest| rest.strip_prefix('/')))
+                .filter_map(|rest| rest.split('/').next()?.parse().ok()).collect();
+            if indices.len() != items.len() || !indices.iter().copied().eq(0..items.len()) {
+                return Err(BulkAnswerError::LengthMismatch);
+            }
+            return items.get(index).ok_or(BulkAnswerError::LengthMismatch);
+        };
         if input.len() != items.len() { return Err(BulkAnswerError::LengthMismatch); }
         return items.get(index).ok_or(BulkAnswerError::LengthMismatch);
     }

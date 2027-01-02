@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex};
+use std::{rc::Rc, sync::{Arc, Mutex}};
 
 use dioxus::prelude::*;
 
@@ -6,7 +6,7 @@ use super::api::{self, BoxFuture, SkillSearchResult, WorkspaceFile, WorkspaceSea
 use super::sandbox::{SandboxDetails, SandboxFileEntry, SandboxService, VncPreview};
 use super::skills::{RegistrySkills, SkillInstallResult, SkillUpdates, WorkspaceSkills};
 use super::terminal::UnavailableTerminal;
-use super::workspace::{WorkspaceCapabilities, WorkspaceSafety, WorkspaceScreenProps};
+use super::workspace::{WorkspaceCapabilities, WorkspaceSafety, WorkspaceScreen};
 use super::{ClientError, Workspace, WorkspaceInfo, WorkspaceItem, registration};
 
 fn not_used<T>() -> BoxFuture<'static, Result<T, ClientError>> {
@@ -16,6 +16,7 @@ fn not_used<T>() -> BoxFuture<'static, Result<T, ClientError>> {
 #[derive(Default)]
 struct CatalogWorkspaces {
     requested: Mutex<Vec<String>>,
+    directories: Mutex<Vec<(String, String)>>,
 }
 
 impl CatalogWorkspaces {
@@ -65,23 +66,19 @@ impl api::WorkspaceApi for CatalogWorkspaces {
 
     fn directory<'a>(
         &'a self,
-        _id: &'a str,
-        _path: &'a str,
+        id: &'a str,
+        path: &'a str,
     ) -> BoxFuture<'a, Result<Vec<WorkspaceItem>, ClientError>> {
-        Box::pin(async {
+        self.directories.lock().unwrap().push((id.to_owned(), path.to_owned()));
+        Box::pin(async move {
+            let (folder, file) = match (id, path) {
+                ("ws-research", "") => ("drafts", "notes.md"),
+                ("ws-release", "") => ("published", "release.md"),
+                _ => return Err(ClientError::http(404, None)),
+            };
             Ok(vec![
-                WorkspaceItem {
-                    name: "drafts".to_owned(),
-                    kind: "directory".to_owned(),
-                    size: None,
-                    mount: None,
-                },
-                WorkspaceItem {
-                    name: "notes.md".to_owned(),
-                    kind: "file".to_owned(),
-                    size: Some(12),
-                    mount: None,
-                },
+                WorkspaceItem { name: folder.to_owned(), kind: "directory".to_owned(), size: None, mount: None },
+                WorkspaceItem { name: file.to_owned(), kind: "file".to_owned(), size: Some(12), mount: None },
             ])
         })
     }
@@ -228,26 +225,41 @@ impl api::SandboxApi for CatalogSandbox {
     }
 }
 
-fn catalog_screen((workspace_id, api): (Option<String>, Arc<CatalogWorkspaces>)) -> Element {
-    super::workspace::WorkspaceScreen(WorkspaceScreenProps {
-        registration: registration(
-            Arc::new(CatalogSandbox),
-            api,
-            Arc::new(UnavailableTerminal),
-            Some("catalog-project".to_owned()),
-        ),
-        project_id: "catalog-project".to_owned(),
-        workspace_id,
-        file: None,
-    })
+#[derive(Clone, Debug, PartialEq, Routable)]
+enum CatalogRoute {
+    #[route("/factories/:project_id/workspaces")]
+    WorkspaceList { project_id: String },
+    #[route("/factories/:project_id/workspaces/:workspace_id?:file")]
+    WorkspaceDetail { project_id: String, workspace_id: String, file: Option<String> },
 }
 
-fn rendered(workspace_id: Option<&str>) -> (String, Arc<CatalogWorkspaces>) {
+#[component]
+fn WorkspaceList(project_id: String) -> Element {
+    let registration = use_context::<super::Registration>();
+    rsx! { WorkspaceScreen { registration, project_id, workspace_id: None, file: None } }
+}
+
+#[component]
+fn WorkspaceDetail(project_id: String, workspace_id: String, file: Option<String>) -> Element {
+    let registration = use_context::<super::Registration>();
+    rsx! { WorkspaceScreen { registration, project_id, workspace_id: Some(workspace_id), file } }
+}
+
+fn catalog_screen((path, api): (String, Arc<CatalogWorkspaces>)) -> Element {
+    use_context_provider(|| registration(
+        Arc::new(CatalogSandbox), api, Arc::new(UnavailableTerminal), Some("catalog-project".to_owned()),
+    ));
+    rsx! {
+        dioxus::router::components::HistoryProvider {
+            history: move |_| Rc::new(dioxus::history::MemoryHistory::with_initial_path(&path)) as Rc<dyn dioxus::history::History>,
+            Router::<CatalogRoute> {}
+        }
+    }
+}
+
+fn rendered(path: &str) -> (String, Arc<CatalogWorkspaces>) {
     let api = Arc::new(CatalogWorkspaces::default());
-    let mut dom = VirtualDom::new_with_props(
-        catalog_screen,
-        (workspace_id.map(str::to_owned), api.clone()),
-    );
+    let mut dom = VirtualDom::new_with_props(catalog_screen, (path.to_owned(), api.clone()));
     dom.rebuild_in_place();
     for _ in 0..12 {
         dom.process_events();
@@ -258,18 +270,22 @@ fn rendered(workspace_id: Option<&str>) -> (String, Arc<CatalogWorkspaces>) {
 
 #[test]
 fn workspace_list_shows_every_workspace_and_the_first_one_files() {
-    let (html, api) = rendered(None);
+    let (html, api) = rendered("/factories/catalog-project/workspaces");
     for expected in ["Research notes", "Release files", "drafts", "notes.md"] {
         assert!(html.contains(expected), "missing {expected}: {html}");
     }
-    assert_eq!(api.requested_ids(), vec!["ws-research".to_owned()]);
+    assert!(!html.contains("release.md"), "{html}");
+    assert_eq!(api.requested_ids(), ["ws-research"]);
+    assert_eq!(*api.directories.lock().unwrap(), [("ws-research".to_owned(), String::new())]);
 }
 
 #[test]
 fn workspace_detail_opens_the_requested_workspace_and_its_files() {
-    let (html, api) = rendered(Some("ws-release"));
-    for expected in ["Release files", "drafts", "notes.md"] {
+    let (html, api) = rendered("/factories/catalog-project/workspaces/ws-release");
+    for expected in ["Release files", "published", "release.md"] {
         assert!(html.contains(expected), "missing {expected}: {html}");
     }
-    assert!(api.requested_ids().iter().any(|id| id == "ws-release"));
+    assert!(!html.contains("notes.md"), "{html}");
+    assert_eq!(api.requested_ids(), ["ws-release"]);
+    assert_eq!(*api.directories.lock().unwrap(), [("ws-release".to_owned(), String::new())]);
 }

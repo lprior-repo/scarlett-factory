@@ -370,7 +370,26 @@ async fn merge_intent_is_recorded_once_and_completes_idempotently() {
     assert_eq!(first.method, "squash");
     let replay = store.request_merge(&run, "rebase", at(21)).await.unwrap();
     assert_eq!(replay, first);
+    let item = format!("landing-{}", Uuid::new_v4());
+    store.link_replace(&run, &link(941), at(21)).await.unwrap();
+    sqlx::query("INSERT INTO factory_work_item_sources (id,org_id,factory_project_id,work_item_id,provider,integration_id,source_type,external_id,url,labels,metadata,created_at,updated_at) VALUES ($1,$2,$3,$4,'github','github','pull-request',$4,$5,'[]','{\"factoryAuthored\":true}',now(),now())")
+        .bind(Uuid::new_v4()).bind(&run.org_id).bind(&run.project_id).bind(&item).bind(link(941).html_url()).execute(store.pool()).await.unwrap();
+    sqlx::query("INSERT INTO factory_board_items (id,org_id,factory_project_id,work_item_id,board,stages,stage_history,sessions,metadata,created_by,created_at,updated_at) VALUES ($1,$2,$3,$4,'work','[]','[]','[]',jsonb_build_object('pullRequestRunId',$5::text,'size','M','planType','planned','objectiveId','delivery','keyResultId','latency'),'test',now(),now())")
+        .bind(Uuid::new_v4()).bind(&run.org_id).bind(&run.project_id).bind(&item).bind(&run.external_id).execute(store.pool()).await.unwrap();
+    sqlx::query("INSERT INTO scarlett.event (idem_key,kind,at,org_id,factory_project_id,work_item_id,run_id,role,attempt,detail) VALUES ($1,'run_start',now(),$2,$3,$4,$5,'build',1,'{\"tier\":\"base\"}')")
+        .bind(format!("start-{item}")).bind(&run.org_id).bind(&run.project_id).bind(&item).bind(&run.external_id).execute(store.pool()).await.unwrap();
+    sqlx::query("INSERT INTO scarlett.event (idem_key,kind,at,org_id,factory_project_id,work_item_id,run_id,role,attempt,outcome,cost_usd) VALUES ($1,'run_end',now(),$2,$3,$4,$5,'build',1,'complete',0.25)")
+        .bind(format!("end-{item}")).bind(&run.org_id).bind(&run.project_id).bind(&item).bind(run.run_id.to_string()).execute(store.pool()).await.unwrap();
     store.complete_merge(&run, &"a".repeat(40), at(22)).await.unwrap();
+    let landing: (String, i64, f64, bool) = sqlx::query_as("SELECT landing_tier,attempts,cost_usd::float8,costs_complete FROM factory_work_item_landings WHERE org_id=$1 AND factory_project_id=$2 AND work_item_id=$3 AND run_id=$4")
+        .bind(&run.org_id).bind(&run.project_id).bind(&item).bind(run.run_id).fetch_one(store.pool()).await.unwrap();
+    assert_eq!(landing, ("base".into(), 1, 0.25, true));
+    sqlx::query("UPDATE factory_board_items SET board='other', metadata=metadata || '{\"size\":\"L\",\"planType\":\"unplanned\"}'::jsonb WHERE org_id=$1 AND factory_project_id=$2 AND work_item_id=$3")
+        .bind(&run.org_id).bind(&run.project_id).bind(&item).execute(store.pool()).await.unwrap();
+    store.complete_merge(&run, &"a".repeat(40), at(22)).await.unwrap();
+    let dimensions: (String, String, bool) = sqlx::query_as("SELECT lane,size,planned FROM factory_work_item_landings WHERE org_id=$1 AND factory_project_id=$2 AND work_item_id=$3 AND run_id=$4")
+        .bind(&run.org_id).bind(&run.project_id).bind(&item).bind(run.run_id).fetch_one(store.pool()).await.unwrap();
+    assert_eq!(dimensions, ("work".into(), "M".into(), true));
     let merged = store.read_merge(&run).await.unwrap().unwrap();
     assert_eq!(merged.status, MergeStatus::Merged);
     assert_eq!(merged.error, None);
@@ -379,6 +398,9 @@ async fn merge_intent_is_recorded_once_and_completes_idempotently() {
         .bind(&run.org_id).bind(&run.project_id).bind(run.run_id).bind("a".repeat(40))
         .fetch_all(store.pool()).await.unwrap();
     assert_eq!(checks, vec!["benchmark", "mutation", "specification"]);
+    let links: Vec<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as("SELECT work_item_id,objective_id,key_result_id FROM scarlett_post_merge_checks WHERE org_id=$1 AND project_id=$2 AND run_id=$3 ORDER BY check_kind")
+        .bind(&run.org_id).bind(&run.project_id).bind(run.run_id).fetch_all(store.pool()).await.unwrap();
+    assert_eq!(links, vec![(Some(item.clone()),Some("delivery".into()),Some("latency".into())); 3]);
     assert_eq!(merged.requested_at, at(20));
     assert_eq!(merged.updated_at, at(22));
     let still_merged = store.request_merge(&run, "merge", at(23)).await.unwrap();

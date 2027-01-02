@@ -309,7 +309,7 @@ fn retry(run: &Run, new_id: &RunId) -> Result<Applied, ControlError> {
     })
 }
 
-fn resolve_target<'a>(
+pub(super) fn resolve_target<'a>(
     timeline: &'a Timeline,
     target: Option<&ForkTarget>,
 ) -> Result<&'a TimelineEntry, ControlError> {
@@ -325,7 +325,7 @@ fn resolve_target<'a>(
             .ok_or_else(|| {
                 invalid(format!(
                     "ordinal @{ordinal} out of range (max @{})",
-                    entries.len()
+                    entries.iter().map(|entry| entry.ordinal).max().unwrap_or(0)
                 ))
             }),
         Some(ForkTarget::LatestVisit(name)) => entries
@@ -362,7 +362,7 @@ fn fork_like(
                 .to_owned(),
         });
     }
-    let entry = resolve_target(&run.timeline, target)?;
+    let entry = run.timeline.resolve_target(target)?;
     let checkpoint_sha = entry
         .run_commit_sha
         .as_ref()

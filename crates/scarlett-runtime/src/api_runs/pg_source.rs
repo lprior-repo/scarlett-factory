@@ -39,9 +39,8 @@ fn invalid_json(error: serde_json::Error) -> SourceError {
 
 async fn stream_head(pool: &PgPool, scope: &Scope, run: Uuid) -> Result<i64, SourceError> {
     let row = sqlx::query(
-        "SELECT COALESCE(MAX(rs.first_stream_seq + rs.count - 1), 0) AS head
-         FROM public.scarlett_api_runs m
-         JOIN flow.run_stream rs ON rs.run_id = m.run_id
+        "SELECT f.stream_head AS head FROM public.scarlett_api_runs m
+         JOIN flow.run f ON f.run_id=m.run_id AND f.project_id=m.project_id
          WHERE m.org = $1 AND m.project_id = $2 AND m.run_id = $3",
     )
     .bind(scope.org())
@@ -83,20 +82,26 @@ impl PgEventSource {
     ) -> Result<(Vec<StreamItem>, i64), SourceError> {
         let rows = sqlx::query(
             "WITH scoped_run AS (\
-               SELECT m.run_id FROM public.scarlett_api_runs m \
+               SELECT m.run_id, f.stream_head FROM public.scarlett_api_runs m \
                JOIN flow.run f ON f.run_id = m.run_id AND f.project_id = m.project_id \
                WHERE m.org = $1 AND m.project_id = $2 AND m.run_id = $3\
              ), head AS (\
-               SELECT COALESCE(MAX(rs.first_stream_seq + rs.count - 1), 0) AS value \
-               FROM scoped_run s JOIN flow.run_stream rs ON rs.run_id = s.run_id\
+               SELECT COALESCE(MAX(stream_head), 0) AS value FROM scoped_run\
              ), page AS (\
-               SELECT rs.first_stream_seq, rs.count, rs.execution, rs.first_record_seq, rs.recorded_at, r.body \
+               SELECT rs.first_stream_seq, rs.count, rs.execution, rs.first_record_seq, rs.record_offset, rs.recorded_at, r.body, NULL::jsonb AS checkpoint \
                FROM scoped_run s \
                JOIN flow.run_stream rs ON rs.run_id = s.run_id \
                JOIN flow.record r ON r.run_id = rs.run_id AND r.execution = rs.execution \
                  AND r.first_seq = rs.first_record_seq \
                WHERE rs.first_stream_seq + rs.count - 1 > $4 \
-               ORDER BY rs.first_stream_seq ASC \
+               UNION ALL \
+               SELECT p.stream_seq, 1, p.execution, 0::bigint, 0, c.recorded_at, NULL::bytea, \
+                      jsonb_build_object('kind','stage.checkpoint','firing',p.firing,'attempt',p.attempt,'checkpoint_sha',c.checkpoint_sha,'branch',c.branch) \
+               FROM scoped_run s JOIN flow.run_stream_checkpoint p ON p.run_id=s.run_id \
+               JOIN public.scarlett_api_run_stage_checkpoints c ON c.run_id=p.run_id AND c.execution=p.execution AND c.firing=p.firing AND c.attempt=p.attempt \
+               JOIN public.scarlett_api_runs m ON m.run_id=c.run_id AND m.org=c.org AND m.project_id=c.project_id \
+               WHERE p.stream_seq > $4 \
+               ORDER BY first_stream_seq ASC \
                LIMIT $5\
              ) \
              SELECT head.value AS head, page.* FROM head LEFT JOIN page ON TRUE",
@@ -122,14 +127,22 @@ impl PgEventSource {
             let execution: i32 = row.try_get("execution").map_err(failed)?;
             let first_record_seq: i64 = row.try_get("first_record_seq").map_err(failed)?;
             let recorded_at: DateTime<Utc> = row.try_get("recorded_at").map_err(failed)?;
+            let checkpoint: Option<Value> = row.try_get("checkpoint").map_err(failed)?;
+            if let Some(body) = checkpoint {
+                items.push(StreamItem { run, seq: first_stream_seq as u64, recorded_at, body: ItemBody::Record {
+                    execution, seq: 0, origin: "checkpoint".into(), body,
+                }});
+                continue;
+            }
             let body: Vec<u8> = row.try_get("body").map_err(failed)?;
             let records = codec::decode(&body).map_err(failed)?;
-            for (offset, record) in records.iter().enumerate().take(count as usize) {
+            let record_offset: i32 = row.try_get("record_offset").map_err(failed)?;
+            for (offset, record) in records.iter().skip(record_offset as usize).take(count as usize).enumerate() {
                 let stream_seq = first_stream_seq + offset as i64;
                 if stream_seq <= after as i64 {
                     continue;
                 }
-                let record_seq = first_record_seq + offset as i64;
+                let record_seq = first_record_seq + i64::from(record_offset) + offset as i64;
                 let body_value: Value = serde_json::from_str(&record.body).map_err(invalid_json)?;
                 let item_body = match lifecycle_status(&body_value) {
                     Some(status) => ItemBody::Lifecycle { status },
@@ -147,6 +160,32 @@ impl PgEventSource {
                     body: item_body,
                 });
             }
+        }
+        let notices = sqlx::query(
+            "SELECT n.stream_seq,n.recorded_at,n.path,n.size_bytes,n.limit_bytes,f.execution
+             FROM public.scarlett_artifact_size_notices n
+             JOIN public.scarlett_api_runs a ON a.run_id=n.run_id
+             JOIN flow.run f ON f.run_id=a.run_id AND f.project_id=a.project_id
+             WHERE a.org=$1 AND a.project_id=$2 AND a.run_id=$3 AND n.stream_seq>$4
+             ORDER BY n.stream_seq LIMIT $5",
+        ).bind(self.scope.org()).bind(self.scope.project()).bind(run)
+            .bind(after as i64).bind((limit + 1) as i64)
+            .fetch_all(&self.pool).await.map_err(failed)?;
+        for row in notices {
+            let seq: i64 = row.try_get("stream_seq").map_err(failed)?;
+            let path: String = row.try_get("path").map_err(failed)?;
+            let size: i64 = row.try_get("size_bytes").map_err(failed)?;
+            let limit: i64 = row.try_get("limit_bytes").map_err(failed)?;
+            items.push(StreamItem {
+                run, seq: seq as u64, recorded_at: row.try_get("recorded_at").map_err(failed)?,
+                body: ItemBody::Record {
+                    execution: row.try_get("execution").map_err(failed)?, seq: seq as u64,
+                    origin: "artifact".into(),
+                    body: serde_json::json!({"kind":"warning", "level":"warn",
+                        "code":"artifact_size_limit_exceeded",
+                        "message":super::artifact_notices::message(&path, size, limit)}),
+                },
+            });
         }
         Ok((items, head))
     }

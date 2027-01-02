@@ -1086,6 +1086,9 @@ async fn mounted_disconnect_honors_resolved_agent_pins_and_force() {
     }
 }
 
+#[path = "providers-registry-limit-tests.rs"]
+mod registry_limit_tests;
+
 #[path = "providers-composio-tests.rs"]
 mod composio_tests;
 

@@ -6,7 +6,7 @@
 use super::super::observability_scope::ObservabilityScope;
 use super::super::observability_traces::completed_current_roots_where;
 use super::offset::{OffsetPlan, SortDirection, SortField};
-use super::{MAX_TRACE_BYTES, Plan, Planned};
+use super::{MAX_TRACE_BYTES, Plan, Planned, RootSource};
 use serde_json::{Value, json};
 
 const TO_CHAR_ISO: &str = "'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'";
@@ -173,8 +173,8 @@ pub(super) fn build_sql(plan: &Plan, scope: &ObservabilityScope) -> (String, Vec
         );
     }
     let limit_idx = idx;
-    let roots = completed_current_roots_where(scope);
-    let projection = wire_projection();
+    let roots = root_selection(plan.root_source, scope);
+    let projection = root_projection(plan.root_source, scope);
     let projection_scope = scope.span_predicate("p.");
     let sql = format!(
         r#"WITH keys AS MATERIALIZED (
@@ -201,7 +201,57 @@ FROM wire ORDER BY position"#
     (sql, binds)
 }
 
+pub(super) fn root_selection(source: RootSource, scope: &ObservabilityScope) -> String {
+    if source == RootSource::Legacy {
+        return completed_current_roots_where(scope);
+    }
+    let owner = scope.span_predicate("c.");
+    let candidates = scope.span_predicate("r.");
+    let parent = scope.span_predicate("parent.");
+    format!(
+        r#"{owner}
+      AND c."endedAt" IS NOT NULL
+      AND c."startedAt" >= ($1::timestamptz AT TIME ZONE 'UTC')
+      AND c."startedAt" < ($2::timestamptz AT TIME ZONE 'UTC')
+      AND c."spanId" = (
+          SELECT r."spanId" FROM public.scarlett_ai_spans r
+          WHERE r."traceId" = c."traceId" AND {candidates} AND NOT r."isEvent"
+            AND (r."parentSpanId" IS NULL OR NOT EXISTS (
+                SELECT 1 FROM public.scarlett_ai_spans parent
+                WHERE parent."traceId" = r."traceId"
+                  AND parent."spanId" = r."parentSpanId" AND {parent}
+            ))
+          ORDER BY (r."parentSpanId" IS NOT NULL OR r."externalParentSpanId" IS NOT NULL),
+                   r."startedAt", r."spanId"
+          LIMIT 1
+      )"#
+    )
+}
+
+fn root_projection(source: RootSource, scope: &ObservabilityScope) -> String {
+    if source == RootSource::Legacy {
+        return wire_projection();
+    }
+    let projection = wire_object();
+    let related = scope.span_predicate("s.");
+    format!(
+        r#"({projection} || jsonb_build_object(
+        'rootKind', CASE WHEN p."parentSpanId" IS NULL AND p."externalParentSpanId" IS NULL
+                         THEN 'native' ELSE 'external' END,
+        'runtimeDurationMs', GREATEST(0, EXTRACT(EPOCH FROM p."endedAt" - p."startedAt") * 1000),
+        'errorCount', COALESCE(p."errorCount"::bigint, (
+            SELECT count(*) FROM public.scarlett_ai_spans s
+            WHERE s."traceId" = p."traceId" AND {related} AND s."error" IS NOT NULL
+        ))
+    ))::text"#
+    )
+}
+
 pub(super) fn wire_projection() -> String {
+    format!("{}::text", wire_object())
+}
+
+fn wire_object() -> String {
     format!(
         r#"jsonb_build_object(
     'traceId', p."traceId",
@@ -231,7 +281,7 @@ pub(super) fn wire_projection() -> String {
     'stopReason', p."stopReason",
     'stopReasonContext', p."stopReasonContext",
     '_sortAt', to_char(p."startedAt", {TO_CHAR_ISO})
-)::text"#
+)"#
     )
 }
 
@@ -259,11 +309,11 @@ pub(super) fn build_offset_sql(
         SortDirection::Asc => "ASC",
         SortDirection::Desc => "DESC",
     };
-    let roots = completed_current_roots_where(scope);
+    let roots = root_selection(plan.root_source, scope);
     let projection_scope = scope.span_predicate("p.");
     let selection = format!("FROM public.scarlett_ai_spans c WHERE {roots}\n{where_conj}");
     let order = format!(r#"{sort_col} {direction} NULLS LAST, "traceId" ASC"#);
-    let projection = wire_projection();
+    let projection = root_projection(plan.root_source, scope);
     let count_sql = format!("SELECT COUNT(*)::bigint AS total {selection}");
     let data_sql = format!(
         r#"WITH keys AS MATERIALIZED (

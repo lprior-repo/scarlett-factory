@@ -17,7 +17,7 @@ pub(super) async fn structured_output_text(
     model: &str,
     system: &str,
     user: &str,
-    schema: &Value,
+    schema: Value,
 ) -> Result<Option<String>, DispatchError> {
     complete_structured::structured_output_text(model, system, user, schema)
         .await

@@ -235,6 +235,40 @@ fn FactoryTerminalFullScreen(
     rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
 }
 
+#[component]
+fn FactoryKnowledgeExplorer(
+    project_id: String,
+    instance: Option<String>,
+    page: Option<String>,
+    item: Option<String>,
+    view: Option<String>,
+) -> Element {
+    let flags = crate::features::use_flags();
+    let child = match crate::features::availability(&flags.read(), crate::features::Feature::Knowledge) {
+        crate::features::Availability::Enabled => {
+            let query: String = form_urlencoded::Serializer::new(String::new())
+                .extend_pairs([("instance", instance), ("page", page), ("item", item), ("view", view)]
+                    .into_iter().filter_map(|(key, value)| value.filter(|value| !value.is_empty()).map(|value| (key, value))))
+                .finish();
+            rsx! { KnowledgeExplorerContent { key: "{project_id}/{query}", project_id: project_id.clone(), query } }
+        }
+        crate::features::Availability::Loading => rsx! { p { role: "status", "Loading Factory features…" } },
+        crate::features::Availability::Disabled => rsx! { p { role: "status", "Knowledge is not available." } },
+        crate::features::Availability::Failed(error) => crate::ui::problem_notice(error),
+    };
+    rsx! { FactoryShell { project_id, active: "knowledge".to_owned(), board_context: false, child } }
+}
+
+#[component]
+fn KnowledgeExplorerContent(project_id: String, query: String) -> Element {
+    let shell = use_context::<crate::shell::FactoryShellData>();
+    let data = shell.read();
+    let Some((project, _)) = crate::shell::catalog_for_project(&data, &project_id) else { return rsx! {} };
+    rsx! { crate::screens::knowledge_graph::screen::KnowledgeScreen {
+        project_id, organization: project.name.clone(), initial_query: query,
+    } }
+}
+
 pub(crate) fn raw_query(location: &str) -> &str {
     location
         .split_once('?')
@@ -510,6 +544,14 @@ pub(crate) enum Route {
     Knowledge { project_id: String },
     #[route("/knowledge?:instance&:page&:item&:view")]
     KnowledgeExplorer {
+        instance: Option<String>,
+        page: Option<String>,
+        item: Option<String>,
+        view: Option<String>,
+    },
+    #[route("/factories/:project_id/knowledge/explorer?:instance&:page&:item&:view")]
+    FactoryKnowledgeExplorer {
+        project_id: String,
         instance: Option<String>,
         page: Option<String>,
         item: Option<String>,

@@ -1,4 +1,5 @@
 use super::*;
+use sessions::{ListOrder, ProjectedSession, RunSessionMetadata};
 use super::super::sessions;
 
 #[tokio::test]
@@ -15,6 +16,7 @@ async fn postgres_store_allocates_dense_sequences_and_isolates_projects() {
         options.get_host(),
         "127.0.0.1" | "localhost" | "::1"
     ));
+    assert!(!matches!(options.get_port(), 5432 | 54341));
     let schema = format!("fb10_{}", uuid::Uuid::new_v4().simple());
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(4)
@@ -53,7 +55,7 @@ async fn postgres_store_allocates_dense_sequences_and_isolates_projects() {
                     &scope,
                     &run,
                     &session,
-                    "run.session.agent.message",
+                    "run.session.created",
                     json!({"index":index}),
                     jiff::Timestamp::now(),
                 )
@@ -87,8 +89,19 @@ async fn postgres_store_allocates_dense_sequences_and_isolates_projects() {
             .unwrap()
             .is_empty()
     );
-    assert_eq!(store.list_for_run(&scope, &run).await.unwrap().len(), 12);
-    assert!(store.list_for_run(&foreign, &run).await.unwrap().is_empty());
+
+    let app = router(service(store.clone(), Arc::new(Immediate)), access("project"));
+    let id = create(app.clone()).await;
+    let (status, _, detail) = json(request(
+        app.clone(), Method::GET, &format!("/api/v1/sessions/{id}"), None,
+    )).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["id"], id);
+    let (status, _, events) = json(request(
+        app, Method::GET, &format!("/api/v1/sessions/{id}/events"), None,
+    )).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(events["data"][0]["event"], "run.session.created");
     sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
         .execute(&pool)
         .await
@@ -146,12 +159,23 @@ impl SessionStore for FailOnInterrupt {
             .await
     }
 
-    async fn list_for_run(
+    async fn project(
+        &self,
+        scope: &Scope,
+        session_id: &Ulid,
+    ) -> Result<Option<ProjectedSession>, StoreError> {
+        self.inner.project(scope, session_id).await
+    }
+
+    async fn project_run_page(
         &self,
         scope: &Scope,
         run_id: &Ulid,
-    ) -> Result<Vec<sessions::SessionEvent>, sessions::StoreError> {
-        self.inner.list_for_run(scope, run_id).await
+        order: ListOrder,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<RunSessionMetadata>, StoreError> {
+        self.inner.project_run_page(scope, run_id, order, limit, offset).await
     }
 
     async fn last_seq(

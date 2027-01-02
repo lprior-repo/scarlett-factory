@@ -15,6 +15,9 @@ pub mod sessions;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+#[path = "sessions-production-tests.rs"]
+mod sessions_production_tests;
 
 pub use sessions::{AccessControl, AccessKind, ApiError, Scope, SessionService};
 
@@ -104,13 +107,18 @@ pub const OPERATIONS: [Operation; 13] = [
 pub struct AppState {
     pub service: SessionService,
     pub access: Arc<dyn AccessControl>,
+    pub pair_pool: Option<sqlx::PgPool>,
 }
 
 pub fn router(service: SessionService, access: Arc<dyn AccessControl>) -> Router {
+    router_with_pair_pool(service, access, None)
+}
+
+fn router_with_pair_pool(service: SessionService, access: Arc<dyn AccessControl>, pair_pool: Option<sqlx::PgPool>) -> Router {
     Router::new()
         .merge(sessions::routes())
         .merge(pair::routes())
-        .with_state(AppState { service, access })
+        .with_state(AppState { service, access, pair_pool })
         .layer(axum::middleware::from_fn(request_id_layer))
 }
 
@@ -351,6 +359,7 @@ pub(crate) mod run_activity;
 pub(crate) mod run_artifacts;
 pub(crate) mod sandbox_operations;
 pub(crate) mod pull_requests;
+pub(crate) mod board_requests;
 pub(crate) mod session_operations;
 pub(crate) mod automations;
 pub(crate) mod configuration_operations;

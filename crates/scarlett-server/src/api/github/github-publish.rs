@@ -6,16 +6,16 @@ use std::process::{Command, Stdio};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::Value;
 
-use super::{API_BASE, reqwest};
+use super::{API_BASE, has_next_page, read_json, reqwest, send_read};
 
 #[path = "github-comments.rs"]
 mod comments;
 
 pub(in crate::units) struct WriteAccess<'a> {
     token: Cow<'a, str>,
-    client: &'a reqwest::Client,
-    api: &'a str,
-    git: &'a str,
+    client: reqwest::Client,
+    api: Cow<'a, str>,
+    git: Cow<'a, str>,
 }
 
 #[derive(Debug)]
@@ -27,19 +27,19 @@ pub(in crate::units) struct PullRequest {
 
 impl super::GithubTokenAuth {
     pub(in crate::units) fn write_access(&self) -> WriteAccess<'_> {
-        #[cfg(test)]
-        let (api, git) = if self.api_base.starts_with("http://127.0.0.1:") {
-            (self.api_base.as_str(), self.api_base.as_str())
-        } else {
+        #[cfg(any(test, feature = "e2e-lab"))]
+        let (api, git) = if self.api_base == API_BASE {
             (API_BASE, "https://github.com")
+        } else {
+            (self.api_base.as_str(), self.api_base.as_str())
         };
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "e2e-lab")))]
         let (api, git) = (API_BASE, "https://github.com");
         WriteAccess {
             token: Cow::Borrowed(&self.token),
-            client: &self.client,
-            api,
-            git,
+            client: self.client.clone(),
+            api: Cow::Borrowed(api),
+            git: Cow::Borrowed(git),
         }
     }
 }
@@ -47,19 +47,32 @@ impl super::GithubTokenAuth {
 impl crate::units::ProjectReads {
     pub(in crate::units) async fn github_write_access(
         &self,
+        org: &str,
         installation: Option<u64>,
-    ) -> Option<WriteAccess<'_>> {
-        if let Some(auth) = &self.github_token {
-            return Some(auth.write_access());
+        reviewer: bool,
+    ) -> Result<Option<WriteAccess<'_>>, &'static str> {
+        if let Some(auth) = self.stored_github_auth(org, reviewer).await? {
+            let access = auth.write_access();
+            let (client, api, git) = (access.client, access.api.into_owned(), access.git.into_owned());
+            return Ok(Some(WriteAccess {
+                token: Cow::Owned(auth.token),
+                client,
+                api: Cow::Owned(api),
+                git: Cow::Owned(git),
+            }));
         }
-        let app = self.github_app.as_ref()?;
-        let token = app.installation_access_token(installation? as f64).await?;
-        Some(WriteAccess {
+        if let Some(auth) = &self.github_token {
+            return Ok(Some(auth.write_access()));
+        }
+        let (Some(app), Some(installation)) = (&self.github_app, installation) else {
+            return Ok(None);
+        };
+        Ok(app.installation_access_token(installation as f64).await.map(|token| WriteAccess {
             token: Cow::Owned(token),
-            client: &app.client,
-            api: API_BASE,
-            git: "https://github.com",
-        })
+            client: app.client.clone(),
+            api: Cow::Borrowed(API_BASE),
+            git: Cow::Borrowed("https://github.com"),
+        }))
     }
 }
 
@@ -75,9 +88,25 @@ fn valid_slug(slug: &str) -> bool {
 }
 
 impl WriteAccess<'_> {
+    pub(in crate::units) async fn board_request(
+        &self, method: reqwest::Method, path: &str, body: Option<Value>, key: Option<uuid::Uuid>,
+    ) -> Result<Value, reqwest::StatusCode> {
+        let read = method == reqwest::Method::GET;
+        let mut request = self.client.request(method, format!("{}{path}", self.api))
+            .bearer_auth(&*self.token)
+            .header(reqwest::header::USER_AGENT, "scarlett-factory")
+            .header(reqwest::header::ACCEPT, "application/vnd.github+json");
+        if let Some(body) = body { request = request.json(&body); }
+        if let Some(key) = key { request = request.header("idempotency-key", key.to_string()); }
+        let response = if read { super::send_read(request).await } else { request.send().await }
+            .map_err(|_| reqwest::StatusCode::BAD_GATEWAY)?;
+        if !response.status().is_success() { return Err(response.status()); }
+        super::read_json(response).await.ok_or(reqwest::StatusCode::BAD_GATEWAY)
+    }
+
     pub(in crate::units) fn run_client(self) -> scarlett_runtime::run_api::github::ReqwestGithubClient {
         scarlett_runtime::run_api::github::ReqwestGithubClient::with_client(
-            self.client.clone(), self.api, self.token.into_owned(),
+            self.client, self.api.as_ref(), self.token.into_owned(),
         )
     }
     pub(in crate::units) fn push(&self, dir: &Path, oid: &str, slug: &str, branch: &str) -> bool {
@@ -157,40 +186,37 @@ impl WriteAccess<'_> {
             ("head", head.as_str()),
             ("base", base),
             ("state", "open"),
+            ("per_page", "100"),
         ]);
-        let rows: Vec<Value> = self
-            .client
-            .get(url)
-            .bearer_auth(&*self.token)
-            .header(reqwest::header::USER_AGENT, "scarlett-factory")
-            .send()
-            .await
-            .ok()?
-            .error_for_status()
-            .ok()?
-            .json()
-            .await
-            .ok()?;
-        let mut matching = rows.into_iter().filter_map(|pr| {
-            let number = pr["number"].as_u64().filter(|n| *n > 0)?;
-            let url = format!("https://github.com/{slug}/pull/{number}");
-            (pr["html_url"] == url
-                && pr["head"]["ref"] == branch
-                && pr["base"]["ref"] == base
-                && pr["head"]["sha"] == oid
-                && pr["head"]["repo"]["full_name"] == slug)
-                .then(|| PullRequest {
-                    url,
-                    number,
-                    repository_id: pr["base"]["repo"]["id"].as_u64(),
-                })
-        });
-        let result = matching.next()?;
-        matching.next().is_none().then_some(result)
+        let mut matched = None;
+        for page in 1..=10 {
+            let mut page_url = url.clone();
+            page_url.query_pairs_mut().append_pair("page", &page.to_string());
+            let request = self.client.get(page_url).bearer_auth(&*self.token)
+                .header(reqwest::header::USER_AGENT, "scarlett-factory")
+                .header(reqwest::header::ACCEPT, "application/vnd.github+json");
+            let response = send_read(request).await.ok()?.error_for_status().ok()?;
+            let next = has_next_page(&response);
+            let rows: Vec<Value> = read_json(response).await?;
+            if rows.len() > 100 { return None; }
+            for pull in rows {
+                if pull["head"]["ref"] != branch || pull["base"]["ref"] != base
+                    || pull["head"]["sha"] != oid || pull["head"]["repo"]["full_name"] != slug {
+                    continue;
+                }
+                let number = pull["number"].as_u64().filter(|n| *n != 0)?;
+                let url = format!("https://github.com/{slug}/pull/{number}");
+                if pull["html_url"] != url || matched.is_some() { return None; }
+                matched = Some(PullRequest { url, number, repository_id: pull["base"]["repo"]["id"].as_u64() });
+            }
+            if !next { return matched; }
+        }
+        None
     }
 
     pub(in crate::units) async fn close_pull(&self, slug: &str, old: i64, new: u64) -> bool {
-        if !valid_slug(slug) {
+        let Ok(old) = u64::try_from(old) else { return false; };
+        if !valid_slug(slug) || old == 0 || new == 0 {
             return false;
         }
         let sent = |request: reqwest::RequestBuilder, body: Value| async move {
@@ -209,13 +235,10 @@ impl WriteAccess<'_> {
             serde_json::json!({"state":"closed"}),
         )
         .await;
-        closed
-            && sent(
-                self.client
-                    .post(format!("{}/repos/{slug}/issues/{old}/comments", self.api)),
-                serde_json::json!({"body":format!("Replaced by #{new}, which addresses the review.")}),
-            )
-            .await
+        if !closed { return false; }
+        let marker = format!("<!-- scarlett-replacement:{new} -->");
+        let comment = format!("{marker}\nReplaced by #{new}, which addresses the review.");
+        self.upsert_comment(slug, old, &marker, &comment).await.is_ok()
     }
 
     pub(in crate::units) async fn create_pull(

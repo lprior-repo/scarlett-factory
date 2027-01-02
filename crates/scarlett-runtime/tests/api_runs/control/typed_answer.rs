@@ -82,3 +82,32 @@ async fn question_deadline_applies_default_after_owner_restart() -> TestResult {
     assert_eq!(gates[0]["output"], true);
     Ok(())
 }
+
+#[tokio::test]
+async fn run_policy_answers_default_and_records_automatic_origin() -> TestResult {
+    let pool = pool().await?;
+    let scope = scope("demo")?;
+    let store = PgControlStore::new(pool.clone());
+    let mut input = gated("automatic-answer", "Automatic answer");
+    input.context = serde_json::json!({"auto_answer": true});
+    input.source = "nodes:\n  gate:\n    step: ask\n    config: {question: Continue, question_type: yes_no, default: true}\n".into();
+    let run = start(&pool, &scope, input).await?.id;
+    must_apply(&store, &scope, run, Command::Start { resume: false }).await;
+    let shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1 AND project_id = $2")
+        .bind(run).bind(scope.project()).fetch_one(&pool).await?;
+    let mut owner = Owner::new(pool.clone(), "automatic-owner".into(), "test".into(), StandardPolicy::default());
+    assert!(owner.claim(shard).await?);
+    for _ in 0..40 {
+        owner.tick().await?;
+        if status(&pool, run).await? == "success" { break; }
+    }
+    assert_eq!(status(&pool, run).await?, "success");
+    let report = scarlett_runtime::flow::owner::inspect(&pool, scope.project(), run).await?;
+    let gate = report["outcomes"].as_array().ok_or("missing outcomes")?.iter()
+        .find(|item| item["node"] == "gate").ok_or("missing gate")?;
+    assert_eq!(gate["output"], true);
+    let audit: (String, bool) = sqlx::query_as("SELECT actor, system_actor FROM flow.intervention_audit WHERE project_id = $1 AND run_id = $2 AND kind = 'answer'")
+        .bind(scope.project()).bind(run).fetch_one(&pool).await?;
+    assert_eq!(audit, ("automatic".to_owned(), true));
+    Ok(())
+}

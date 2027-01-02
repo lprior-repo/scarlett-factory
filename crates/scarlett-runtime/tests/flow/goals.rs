@@ -277,8 +277,9 @@ async fn a_goal_reports_its_value_and_follows_edits_to_the_file(pool: PgPool) {
     let first = report(&pool, &path, "org", "p1").await.unwrap();
     let goal = &first.goals[0];
     assert_eq!(goal.domain, scarlett_core::goals::Domain::Incubation);
-    assert_eq!(goal.planning.cycle, scarlett_core::goals::PlanningCycle::Weekly);
-    assert_eq!((goal.planning.planned_share_min_percent, goal.planning.planned_share_max_percent), (40, 60));
+    let planning = goal.planning.as_ref().expect("incubation has weekly planning targets");
+    assert_eq!(planning.cycle, scarlett_core::goals::PlanningCycle::Weekly);
+    assert_eq!((planning.planned_share_min_percent, planning.planned_share_max_percent), (40, 60));
     assert_eq!(first.goals[0].key_results[0].current_percent, None);
     assert!(
         report(&pool, &path, "org", "p2")

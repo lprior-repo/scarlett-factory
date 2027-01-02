@@ -65,6 +65,7 @@ pub(super) enum Memory {
 
 pub(super) struct Run {
     scope: MemoryScope,
+    lease: Option<super::super::agent_subscribe::lease::ThreadLease>,
     credential: Option<RunCredential>,
     provider: WireKind,
     model_id: String,
@@ -207,6 +208,8 @@ pub(super) async fn prepare(
     input: &Value,
     thread_target: Option<&Value>,
     call: &Call<'_>,
+    run_id: &str,
+    lease: Option<super::super::agent_subscribe::lease::ThreadLease>,
     turns: &[Turn<'_>],
     headers: &HeaderMap,
 ) -> Result<Option<Memory>, Response> {
@@ -282,7 +285,7 @@ pub(super) async fn prepare(
             .map_err(|_| storage_failure(headers))?
     };
     let incoming = (call.agent_id == "code-agent" && call.stream && single_user_turn)
-        .then(|| temporal::prepare(input, &mut history));
+        .then(|| temporal::prepare(input, &mut history, &message_identity(thread, run_id, 0)));
     let turns = if incoming.as_ref().is_some_and(|i| i.recalled) {
         &[]
     } else {
@@ -298,33 +301,22 @@ pub(super) async fn prepare(
     let Some(wire) = memory_wire(call, &history, turns, &context) else {
         return Ok(None);
     };
-    if !call.read_only
-        && call.agent_id == "code-agent"
-        && estimate_history(
-            pool,
-            scope,
-            thread,
-            resource,
-            &mut history,
-            incoming.as_ref().and_then(|i| i.boundary),
-        )
-        .await
-        .is_err()
-    {
-        return Err(storage_failure(headers));
-    }
-    if !exists && !call.read_only {
-        match super::thread_metadata::ensure(pool, scope, thread, resource, metadata).await {
-            Ok(true) => {}
-            Ok(false) => {
-                return Err(native_json(
-                    StatusCode::NOT_FOUND,
-                    json!({"error":"Session not found"}),
-                    headers,
-                ));
-            }
-            Err(_) => return Err(storage_failure(headers)),
+    if !call.read_only {
+        let mut tx = pool.begin().await.map_err(|_| storage_failure(headers))?;
+        if let Some(lease) = &lease {
+            super::super::agent_subscribe::lease::renew_in(&mut tx, lease)
+                .await.map_err(|_| storage_failure(headers))?;
         }
+        if call.agent_id == "code-agent" {
+            estimate_history(&mut tx, scope, thread, resource, &mut history,
+                incoming.as_ref().and_then(|i| i.boundary))
+                .await.map_err(|_| storage_failure(headers))?;
+        }
+        if !exists && !super::thread_metadata::ensure(&mut tx, scope, thread, resource, metadata)
+            .await.map_err(|_| storage_failure(headers))? {
+            return Err(native_json(StatusCode::NOT_FOUND, json!({"error":"Session not found"}), headers));
+        }
+        tx.commit().await.map_err(|_| storage_failure(headers))?;
     }
     let observer_config = if !call.read_only && call.agent_id == "code-agent" && call.stream {
         observer::scoped_config(pool, auth, resource)
@@ -356,6 +348,7 @@ pub(super) async fn prepare(
         wire,
         run: Box::new(Run {
             scope: scope.clone(),
+            lease,
             credential,
             provider: call.provider,
             model_id: call.model_id.to_owned(),
@@ -365,10 +358,11 @@ pub(super) async fn prepare(
             inputs: turns
                 .iter()
                 .filter(|turn| turn.role != "system")
-                .map(|turn| InputMessage {
+                .enumerate()
+                .map(|(index, turn)| InputMessage {
                     id: incoming
                         .as_ref()
-                        .map_or_else(|| Uuid::new_v4().to_string(), |input| input.id.clone()),
+                        .map_or_else(|| message_identity(thread, run_id, index), |input| input.id.clone()),
                     role: turn.role.to_owned(),
                     text: turn.text().into_owned(),
                     media: turn.has_files().then(|| stored_message_content(turn, 0)),
@@ -390,6 +384,15 @@ pub(super) async fn prepare(
     }))
 }
 
+fn message_identity(thread: &str, run_id: &str, index: usize) -> String {
+    let mut hash = Sha256::new();
+    hash.update((thread.len() as u64).to_be_bytes());
+    hash.update(thread.as_bytes());
+    hash.update(run_id.as_bytes());
+    hash.update((index as u64).to_be_bytes());
+    format!("turn-{:x}", hash.finalize())
+}
+
 async fn thread_owned_by_another_resource(
     pool: &PgPool,
     scope: &MemoryScope,
@@ -408,7 +411,7 @@ async fn thread_owned_by_another_resource(
 }
 
 async fn estimate_history(
-    pool: &PgPool,
+    tx: &mut sqlx::PgConnection,
     scope: &MemoryScope,
     thread: &str,
     resource: &str,
@@ -461,7 +464,7 @@ async fn estimate_history(
         .bind(Value::Array(changes))
         .bind(scope.org_id())
         .bind(scope.project_id())
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
     }
     Ok(())
@@ -943,6 +946,21 @@ impl Run {
         user_at: DateTime<Utc>,
         assistant: Option<AssistantMessage<'_>>,
     ) -> Result<(), scarlett_memory::MemoryError> {
+        let mut tx = pool.begin().await?;
+        if let Some(lease) = &self.lease {
+            super::super::agent_subscribe::lease::renew_in(&mut tx, lease).await?;
+        }
+        self.save_in(&mut tx, user_at, assistant).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn save_in(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        user_at: DateTime<Utc>,
+        assistant: Option<AssistantMessage<'_>>,
+    ) -> Result<(), scarlett_memory::MemoryError> {
         if self.read_only {
             return Ok(());
         }
@@ -1047,8 +1065,8 @@ impl Run {
                 created_at: Some(&row.created_at),
             })
             .collect();
-        scarlett_runtime::pg::memory_api::append_turn(
-            pool,
+        scarlett_runtime::pg::memory_api::append_turn_in(
+            tx,
             &self.scope,
             &messages,
             self.continuation(),
@@ -1160,7 +1178,7 @@ impl Run {
 
     async fn save_stream(
         &self,
-        pool: &PgPool,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         user_at: DateTime<Utc>,
         outcome: StreamOutcome<'_>,
         message_id: &str,
@@ -1168,7 +1186,7 @@ impl Run {
         let (assistant_ms, created_at) = stamp(self.reply_at(user_at));
         let (text, item_id, error) = match outcome {
             StreamOutcome::Tools | StreamOutcome::NoReply => {
-                self.save(pool, user_at, None).await?;
+                self.save_in(tx, user_at, None).await?;
                 return Ok(None);
             }
             StreamOutcome::Reply { response, text } => {
@@ -1217,8 +1235,8 @@ impl Run {
             ),
             None => (message_id.to_owned(), assistant_ms, created_at),
         };
-        self.save(
-            pool,
+        self.save_in(
+            tx,
             user_at,
             Some(AssistantMessage {
                 id: &id,
@@ -1319,6 +1337,7 @@ pub(super) struct StreamTurn {
     started_at: DateTime<Utc>,
     message_id: String,
     observation: Option<observer::Prepared>,
+    lease: Option<super::super::agent_subscribe::lease::ThreadLease>,
 }
 
 impl StreamTurn {
@@ -1370,6 +1389,7 @@ impl StreamTurn {
             started_at,
             message_id,
             observation,
+            lease: claim.lease(),
         })
     }
 
@@ -1466,13 +1486,18 @@ impl StreamTurn {
         &self,
         outcome: StreamOutcome<'_>,
     ) -> Result<StreamFinish<'_>, observer::Error> {
+        let mut tx = self.pool.begin().await?;
+        if let Some(lease) = &self.lease {
+            super::super::agent_subscribe::lease::renew_in(&mut tx, lease).await?;
+        }
         let assistant = self
             .run
-            .save_stream(&self.pool, self.started_at, outcome, &self.message_id)
+            .save_stream(&mut tx, self.started_at, outcome, &self.message_id)
             .await?;
         if let Some(observation) = &self.observation {
-            observation.commit(&self.pool).await?;
+            observation.commit_in(&mut tx).await?;
         }
+        tx.commit().await?;
         Ok(StreamFinish {
             run: &self.run,
             assistant,
@@ -1963,6 +1988,7 @@ mod ordered_tool_tests {
     fn run(step: TaskStep) -> Run {
         Run {
             scope: MemoryScope::new("local", uuid::Uuid::nil()),
+            lease: None,
             credential: None,
             provider: WireKind::Anthropic,
             model_id: "claude-test".into(),
@@ -1985,6 +2011,7 @@ mod ordered_tool_tests {
     fn identity_run() -> Run {
         Run {
             scope: MemoryScope::new("local", uuid::Uuid::nil()),
+            lease: None,
             credential: None,
             provider: WireKind::Anthropic,
             model_id: "claude-test".into(),
@@ -2202,7 +2229,9 @@ mod ordered_tool_tests {
 
         let mut history = super::last_messages(&pool, &scope, "target", "resource").await?;
         assert_eq!(history.len(), 2);
-        super::estimate_history(&pool, &scope, "target", "resource", &mut history, None).await?;
+        let mut tx = pool.begin().await?;
+        super::estimate_history(&mut tx, &scope, "target", "resource", &mut history, None).await?;
+        tx.commit().await?;
 
         let stored = super::last_messages(&pool, &scope, "target", "resource").await?;
         let structured = stored

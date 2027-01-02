@@ -441,7 +441,9 @@ fn ScorerDetailContent(
                             h2 { "{EMPTY_NO_SCORES}" }
                             p { "{EMPTY_NO_SCORES_HINT}" }
                             Link { class: "scorers-primary", to: new_experiment.clone(), "New experiment" }
-                            a { href: SCORES_DOCUMENTATION_URL, target: "_blank", rel: "noreferrer", "Scorers documentation" }
+                            if let Some(href) = crate::external_links::configured_https(SCORES_DOCUMENTATION_URL) {
+                                a { href, target: "_blank", rel: "noopener noreferrer", "Scorers documentation" }
+                            }
                         }
                     } else if visible_rows.is_empty() && entity != "all" && load_error().is_none() {
                         EmptyFilters { onclear: move |_| {

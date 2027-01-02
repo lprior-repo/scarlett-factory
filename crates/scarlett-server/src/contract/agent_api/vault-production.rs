@@ -15,6 +15,7 @@ use super::{
 
 const GRANT_LOCK: &str = "agent-api-vault-grant:";
 const MAX_HOSTS: usize = 10;
+const MAX_ACTIVE_OWNER_GRANTS: usize = 1_024;
 const GRANT_COLUMNS: &str = r#"id, "keyId" AS key_id, mac, "orgId" AS org_id,
     "projectId" AS project_id, "environmentId" AS environment_id,
     "ownerKind" AS owner_kind, "ownerId" AS owner_id, label, hosts, credential,
@@ -110,16 +111,21 @@ impl PostgresVault {
     ) -> Result<Vec<StoredGrant>, VaultPortError> {
         let sql = format!(
             "SELECT {GRANT_COLUMNS} FROM scarlett_vault_grants WHERE {OWNER_SCOPE_SQL} \
-             AND \"revokedAt\" IS NULL"
+             AND \"revokedAt\" IS NULL LIMIT {}",
+            MAX_ACTIVE_OWNER_GRANTS + 2
         );
-        sqlx::query_as::<_, StoredGrant>(&sql)
+        let rows = sqlx::query_as::<_, StoredGrant>(&sql)
             .bind(&grant.org_id)
             .bind(&grant.project_id)
             .bind(&grant.environment_id)
             .bind(&grant.user_id)
             .fetch_all(&mut **transaction)
             .await
-            .map_err(|_| VaultPortError::Unavailable)
+            .map_err(|_| VaultPortError::Unavailable)?;
+        if rows.len() > MAX_ACTIVE_OWNER_GRANTS + 1 {
+            return Err(VaultPortError::Unavailable);
+        }
+        Ok(rows)
     }
 
     fn verify_rows(&self, rows: &[StoredGrant]) -> Result<(), VaultPortError> {
@@ -255,6 +261,9 @@ impl PostgresVault {
             return Err(VaultPortError::Rejected);
         }
         let active = self.owner_grants(&grant, &mut transaction).await?;
+        if active.len() > MAX_ACTIVE_OWNER_GRANTS {
+            return Err(VaultPortError::Unavailable);
+        }
         self.verify_rows(&active)?;
         let existing = clashes(&hosts, &grant, &active);
         if let Some(taken) = existing.iter().find(|row| !replaceable(&hosts, row)) {
@@ -266,7 +275,11 @@ impl PostgresVault {
             .await?;
         let live = self.owner_grants(&grant, &mut transaction).await?;
         self.verify_rows(&live)?;
+        let live_count = live.len();
         let live = clashes(&hosts, &grant, &live);
+        if live_count - live.len() > MAX_ACTIVE_OWNER_GRANTS {
+            return Err(VaultPortError::Unavailable);
+        }
         let raced = live
             .iter()
             .find(|row| !replaceable(&hosts, row) || outranks(row, created_at, &grant.id));
@@ -299,19 +312,22 @@ impl VaultPort for PostgresVault {
 
     async fn answer(&self, request: &VaultCredentialRequest) -> Result<bool, VaultPortError> {
         let sql = format!(
-            "SELECT {GRANT_COLUMNS} FROM scarlett_vault_grants WHERE {OWNER_SCOPE_SQL} \
-             AND \"revokedAt\" IS NULL"
+            "SELECT {GRANT_COLUMNS} FROM scarlett_vault_grants WHERE {OWNER_SCOPE_SQL} AND id = $5"
         );
-        let rows = sqlx::query_as::<_, StoredGrant>(&sql)
+        let row = sqlx::query_as::<_, StoredGrant>(&sql)
             .bind(&request.org_id)
             .bind(&request.project_id)
             .bind(&request.environment_id)
             .bind(&request.user_id)
-            .fetch_all(&self.pool)
+            .bind(&request.id)
+            .fetch_optional(&self.pool)
             .await
             .map_err(|_| VaultPortError::Unavailable)?;
-        self.verify_rows(&rows)?;
-        Ok(rows.iter().any(|row| row.id == request.id))
+        let Some(row) = row else {
+            return Ok(false);
+        };
+        self.verify_rows(std::slice::from_ref(&row))?;
+        Ok(true)
     }
 }
 

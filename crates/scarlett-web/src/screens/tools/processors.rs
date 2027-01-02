@@ -56,7 +56,11 @@ pub fn ProcessorsScreen(context: ScreenContext) -> Element {
             rsx! {
                 h1 { "Processors" }
                 SearchInput { id: "processors-search", label: "Search processors", value: query(), onsearch: move |next: String| { query.set(next); selected.set(0); } }
-                if all.is_empty() { section { h2 { "No Processors yet" } p { "Configure processors. Add input or output processors to your agents to transform messages." } a { href: "https://docs.example.com/docs/processors", "Processors documentation" } } }
+                if all.is_empty() { section { h2 { "No Processors yet" } p { "Configure processors. Add input or output processors to your agents to transform messages." }
+                    if let Some(href) = crate::external_links::configured_https(option_env!("SCARLETT_DOCUMENTATION_URL")) {
+                        a { href, "Processors documentation" }
+                    }
+                } }
                 else if filtered.is_empty() { p { "No Processors match your search" } }
                 else { RowKeyboard { selected: selected(), count: filtered.len(), onchange: move |index| selected.set(index),
                     table { thead { tr { th { "Name" } th { "Description" } th { "Input" } th { "Input Step" } th { "Output Step" } th { "Output Stream" } th { "Output Result" } th { "Used by" } } }
@@ -108,12 +112,20 @@ fn ProcessorRow(
     } }
 }
 
+fn optional_object(input: &str) -> Result<Option<Value>, String> {
+    if input.trim().is_empty() {
+        return Ok(None);
+    }
+    super::common::parse_object(input).map(Some)
+}
+
 #[component]
 pub fn ProcessorScreen(context: ScreenContext, processor_id: String) -> Element {
     let mut phase = use_signal(|| "inputStep".to_string());
     let mut configuration = use_signal(|| String::new());
     let mut message = use_signal(|| "Hello, this is a test message.".to_string());
     let mut request_context = use_signal(String::new);
+    let mut config = use_signal(String::new);
     let mut result = use_signal(|| None::<Result<Value, String>>);
     let mut validation_error = use_signal(|| None::<String>);
     let mut running = use_signal(|| false);
@@ -218,10 +230,22 @@ pub fn ProcessorScreen(context: ScreenContext, processor_id: String) -> Element 
                 textarea { id: "processor-message", value: "{message()}", oninput: move |event| message.set(event.value()) }
                 label { r#for: "processor-context", "Request context (optional JSON object)" }
                 textarea { id: "processor-context", value: "{request_context()}", oninput: move |event| request_context.set(event.value()) }
+                label { r#for: "processor-config", "Processor configuration (optional JSON object)" }
+                textarea { id: "processor-config", value: "{config()}", oninput: move |event| config.set(event.value()) }
                 button { r#type: "button", disabled: running() || warning.is_some() || unsupported, onclick: move |_| {
-                    let context_value = if request_context().trim().is_empty() { Ok(Value::Null) } else { super::common::parse_object(&request_context()) };
-                    let context_value = match context_value { Ok(value) => value, Err(error) => { last_execution.set(None); validation_error.set(Some(error)); return; } };
-                    let execution = ProcessorExecution { phase: selected_phase.clone(), messages: vec![json!({"id": request_id(), "role": message_role(&selected_phase), "content": message()})], agent_id: (!selected_configuration.is_empty()).then_some(selected_configuration.clone()), request_context: (!context_value.is_null()).then_some(context_value) };
+                    let parameters = optional_object(&request_context()).and_then(|context| {
+                        optional_object(&config()).map(|config| (context, config))
+                    });
+                    let (request_context, config) = match parameters {
+                        Ok(parameters) => parameters,
+                        Err(error) => {
+                            last_execution.set(None);
+                            result.set(None);
+                            validation_error.set(Some(error));
+                            return;
+                        }
+                    };
+                    let execution = ProcessorExecution { phase: selected_phase.clone(), messages: vec![json!({"id": request_id(), "role": message_role(&selected_phase), "content": message()})], agent_id: (!selected_configuration.is_empty()).then_some(selected_configuration.clone()), request_context, config };
                     run_processor.call(ProcessorRunRequest { processor_id: text(&processor, "id").to_owned(), execution });
                 }, if running() { "Running…" } else { "Run processor" } }
                 if let Some(error) = validation_error() { p { role: "alert", "{error}" } }
@@ -282,6 +306,7 @@ mod tests {
             messages: vec![json!({"role": message_role(phase), "content": "hello"})],
             agent_id: None,
             request_context: None,
+            config: None,
         };
         assert_eq!(
             serde_json::to_value(execution).unwrap()["messages"][0]["role"],

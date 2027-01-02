@@ -428,6 +428,15 @@ impl Verifier {
             Some(toolchain) => (toolchain.cargo.clone(), toolchain.rustc.clone()),
             None => (self.options.cargo.clone(), self.options.rustc.clone()),
         };
+        let mut holdouts = approved.package.read_holdouts()?;
+        if let Some(digest) = &request.contract_test {
+            let store = ArtifactStore::open(&self.options.store)?;
+            let source = store.get_scoped(digest, &approved.access)?;
+            holdouts.push(crate::run_start::checkout::exchange::Holdout {
+                clause: format!("contract:{digest}"),
+                source,
+            });
+        }
         verify_patch(
             Verification {
                 checkout,
@@ -453,7 +462,7 @@ impl Verifier {
                 patch,
                 access: &approved.access,
                 expected_passed: Some(request.passed),
-                holdouts: approved.package.read_holdouts()?,
+                holdouts,
                 cache_authority: None,
             },
             &work,

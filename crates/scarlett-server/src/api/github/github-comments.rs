@@ -1,7 +1,7 @@
 use rig_reqwest::reqwest;
 use serde_json::{Value, json};
 
-use super::WriteAccess;
+use super::{WriteAccess, has_next_page, read_json, send_read};
 
 /// GitHub caps issue comments at 100 per page; ten pages is a generous bound.
 const COMMENT_PAGE_SIZE: u64 = 100;
@@ -146,16 +146,11 @@ impl WriteAccess<'_> {
         viewer: Option<&str>,
     ) -> Result<Option<(u64, String)>, String> {
         for page in 1..=MAX_COMMENT_PAGES {
-            let response = self
-                .api_request(
-                    reqwest::Method::GET,
-                    format!(
-                        "{}/repos/{slug}/issues/{number}/comments?per_page={COMMENT_PAGE_SIZE}&page={page}",
-                        self.api
-                    ),
-                )
-                .send()
-                .await
+            let request = self.api_request(
+                reqwest::Method::GET,
+                format!("{}/repos/{slug}/issues/{number}/comments?per_page={COMMENT_PAGE_SIZE}&page={page}", self.api),
+            );
+            let response = send_read(request).await
                 .map_err(|_| "listing the pull request comments failed".to_owned())?;
             let status = response.status();
             if !status.is_success() {
@@ -163,10 +158,11 @@ impl WriteAccess<'_> {
                     "listing the pull request comments returned HTTP {status}"
                 ));
             }
-            let comments: Vec<Value> = response.json().await.map_err(|_| {
+            let has_next = has_next_page(&response);
+            let comments: Vec<Value> = read_json(response).await.ok_or_else(|| {
                 "listing the pull request comments returned invalid JSON".to_owned()
             })?;
-            let complete = comments.len() < COMMENT_PAGE_SIZE as usize;
+            let complete = !has_next && comments.len() < COMMENT_PAGE_SIZE as usize;
             for comment in &comments {
                 let body = comment["body"].as_str().unwrap_or_default();
                 if !body.contains(marker) || !is_ours(comment, viewer) {

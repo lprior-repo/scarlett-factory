@@ -9,7 +9,7 @@ use sqlx::types::Json;
 
 use super::factory_js_text::is_whitespace;
 use super::request_auth::{self, RequestAuthError};
-use super::sandbox_env_input::secret_read::{ReadError, read_secret};
+use super::sandbox_env_input::secret_read::read_secret;
 use super::{ProjectReads, native_json as json_response};
 use crate::original::Original;
 
@@ -57,6 +57,11 @@ pub(super) async fn handle(
         Ok(auth) => auth.org_id,
         Err(error) => return auth_failure(error, request.headers()),
     };
+    if request.extensions().get::<super::contract::principal::ApiPrincipal>()
+        .is_some_and(|principal| principal.require_user().is_err())
+    {
+        return json_response(StatusCode::FORBIDDEN, json!({"error":"forbidden"}), request.headers());
+    }
     let (parts, body) = request.into_parts();
     let invalid = |message: &str| {
         json_response(
@@ -66,13 +71,7 @@ pub(super) async fn handle(
         )
     };
     let stored = match parts.method {
-        Method::GET | Method::HEAD => {
-            let mut conn = match storage.pool.acquire().await {
-                Ok(conn) => conn,
-                Err(_) => return respond_status(false, false, &parts.headers),
-            };
-            load(&mut conn, &storage, &org).await.unwrap_or_default()
-        }
+        Method::GET | Method::HEAD => read_settings(&storage, &org).await,
         Method::POST | Method::DELETE => {
             let input;
             let (key, token) = if parts.method == Method::POST {
@@ -100,15 +99,7 @@ pub(super) async fn handle(
                     Err(message) => return invalid(message),
                 }
             };
-            match update(&storage, &org, key, token).await {
-                Ok(stored) => stored,
-                Err(SettingsError::Secret(error)) => {
-                    return internal_error(&parts.headers, &error.message());
-                }
-                Err(SettingsError::Storage) => {
-                    return internal_error(&parts.headers, "Could not update GitHub settings");
-                }
-            }
+            update(&storage, &org, key, token).await
         }
         _ => {
             return super::route_registry_api::fallback(
@@ -117,6 +108,9 @@ pub(super) async fn handle(
             )
             .await;
         }
+    };
+    let Ok(stored) = stored else {
+        return internal_error(&parts.headers, "GitHub credential storage is unavailable");
     };
     let configured = |key: &str| {
         stored
@@ -133,13 +127,31 @@ pub(super) async fn handle(
 
 enum SettingsError {
     Storage,
-    Secret(ReadError),
+    Secret,
 }
 
 impl From<sqlx::Error> for SettingsError {
     fn from(_: sqlx::Error) -> Self {
         Self::Storage
     }
+}
+
+async fn read_settings(storage: &ProjectReads, org: &str) -> Result<Map<String, Value>, SettingsError> {
+    let mut conn = storage.pool.acquire().await?;
+    load(&mut conn, storage, org).await
+}
+
+pub(in crate::units) async fn stored_token(
+    storage: &ProjectReads,
+    org: &str,
+    reviewer: bool,
+) -> Result<Option<String>, &'static str> {
+    let mut settings = read_settings(storage, org).await.map_err(|_| "GitHub credential storage is unavailable")?;
+    let key = if reviewer { REVIEWER_FIELD } else { DEFAULT_FIELD };
+    Ok(match settings.remove(key) {
+        Some(Value::String(token)) if !token.is_empty() => Some(token),
+        _ => None,
+    })
 }
 
 async fn load(
@@ -158,7 +170,7 @@ async fn load(
         return Ok(Map::new());
     };
     let value = read_secret(&storage.sandbox_env_key, config)
-        .map_err(SettingsError::Secret)?
+        .map_err(|_| SettingsError::Secret)?
         .value;
     Ok(match value {
         Value::Object(map) => map,

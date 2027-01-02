@@ -1,3 +1,4 @@
+use super::graph_access::{readable_item_page, readable_link_item, readable_page_by_id};
 use super::common::*;
 use axum::{http::StatusCode, response::Response};
 use serde_json::{Map, Value, json};
@@ -144,22 +145,41 @@ pub(super) async fn labelled_page(pool: &PgPool, tenant: &Tenant, page: &Page) -
     ))
 }
 
+pub(super) async fn scoped_page_value(
+    pool: &PgPool,
+    tenant: &Tenant,
+    page: &Page,
+    allowed: &[String],
+) -> DbResult<Value> {
+    let mut value = labelled_page(pool, tenant, page).await?;
+    if let Some(parent) = &page.parent_id {
+        let visible: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND id=$4 AND scope_id=ANY($5) AND deleted_at IS NULL AND merged_into IS NULL)")
+            .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(parent).bind(allowed)
+            .fetch_one(pool).await.map_err(|cause| internal("Error reading Knowledge parent", cause))?;
+        if !visible {
+            value["parentId"] = Value::Null;
+        }
+    }
+    Ok(value)
+}
+
 pub(super) async fn sequence_summary(
     pool: &PgPool,
     tenant: &Tenant,
     page: &Page,
+    allowed: &[String],
 ) -> DbResult<Option<Value>> {
     if page.is_scope {
         return Ok(None);
     }
-    let row = sqlx::query("SELECT order_by,(SELECT count(*) FROM scarlett_knowledge_sequence_items i WHERE i.org_id=s.org_id AND i.project_id=s.project_id AND i.instance_key=s.instance_key AND i.sequence_id=s.page_id AND i.deleted_at IS NULL) AS item_count FROM scarlett_knowledge_sequences s WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND page_id=$4")
-        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(&page.id).fetch_optional(pool).await
+    let row = sqlx::query(concat!("SELECT order_by,(SELECT count(*) FROM scarlett_knowledge_sequence_items i WHERE i.org_id=s.org_id AND i.project_id=s.project_id AND i.instance_key=s.instance_key AND i.sequence_id=s.page_id AND i.deleted_at IS NULL AND ", readable_item_page!("i", "$5"), ") AS item_count FROM scarlett_knowledge_sequences s WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND page_id=$4"))
+        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(&page.id).bind(allowed).fetch_optional(pool).await
         .map_err(|cause| internal("Error reading Knowledge sequence", cause))?;
     row.as_ref().map(|row| Ok(json!({"orderBy":string(row,"order_by")?,"itemCount":row.try_get::<i64,_>("item_count").map_err(|cause|decode_error("Knowledge row could not be decoded",cause))?}))).transpose()
 }
 
-pub(super) async fn tree(pool: &PgPool, tenant: &Tenant, params: &Params) -> Response {
-    match tree_result(pool, tenant, params).await {
+pub(super) async fn tree(pool: &PgPool, tenant: &Tenant, params: &Params, allowed: &[String]) -> Response {
+    match tree_result(pool, tenant, params, allowed).await {
         Ok(body) => json_response(StatusCode::OK, body),
         Err(response) => response,
     }
@@ -169,19 +189,16 @@ pub(super) async fn tree_result(
     pool: &PgPool,
     tenant: &Tenant,
     params: &Params,
+    allowed: &[String],
 ) -> DbResult<Value> {
     let parent = id_param(params, "parentId")?;
     let size = limit(params, "limit", 100)?;
     let after = cursor::<(bool, String, String)>(params, "cursor")?;
-    if let Some(parent) = parent {
-        if page_by_id(pool, tenant, parent).await?.is_none() {
-            return Ok(json!({"pages":[],"truncated":false}));
-        }
-    }
+
     let (kind, position, id) = after.map_or((None, None, None), |(kind, position, id)| (Some(kind), Some(position), Some(id)));
-    let rows = sqlx::query("SELECT * FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND parent_id IS NOT DISTINCT FROM $4::text AND ($4 IS NOT NULL OR is_scope) AND deleted_at IS NULL AND merged_into IS NULL AND ($5::boolean IS NULL OR (NOT is_scope,position,id)>($5,$6,$7)) ORDER BY NOT is_scope,position,id LIMIT $8")
+    let rows = sqlx::query("SELECT * FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND parent_id IS NOT DISTINCT FROM $4::text AND ($4 IS NOT NULL OR is_scope) AND deleted_at IS NULL AND merged_into IS NULL AND scope_id=ANY($9) AND ($4 IS NULL OR EXISTS (SELECT 1 FROM scarlett_knowledge_pages p WHERE p.org_id=$1 AND p.project_id=$2 AND p.instance_key=$3 AND p.id=$4 AND p.scope_id=ANY($9) AND p.deleted_at IS NULL AND p.merged_into IS NULL)) AND ($5::boolean IS NULL OR (NOT is_scope,position,id)>($5,$6,$7)) ORDER BY NOT is_scope,position,id LIMIT $8")
         .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(parent)
-        .bind(kind).bind(position).bind(id).bind(sql_index(size + 1)?).fetch_all(pool).await
+        .bind(kind).bind(position).bind(id).bind(sql_index(size + 1)?).bind(allowed).fetch_all(pool).await
         .map_err(|cause| internal("Error reading Knowledge tree", cause))?;
     let truncated = rows.len() > size;
     let next = if truncated {
@@ -193,8 +210,8 @@ pub(super) async fn tree_result(
     for row in rows.iter().take(size) {
         let page = page(row)?;
         let mut value = labelled_page(pool, tenant, &page).await?;
-        let count = sqlx::query("SELECT count(*) AS count FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND parent_id=$4 AND deleted_at IS NULL AND merged_into IS NULL")
-            .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(&page.id).fetch_one(pool).await
+        let count = sqlx::query("SELECT count(*) AS count FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND parent_id=$4 AND scope_id=ANY($5) AND deleted_at IS NULL AND merged_into IS NULL")
+            .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(&page.id).bind(allowed).fetch_one(pool).await
             .map_err(|cause| internal("Error reading Knowledge tree", cause))?;
         value["childCount"] = json!(
             count
@@ -203,7 +220,7 @@ pub(super) async fn tree_result(
         );
 
         if parent.is_some() {
-            if let Some(sequence) = sequence_summary(pool, tenant, &page).await? {
+            if let Some(sequence) = sequence_summary(pool, tenant, &page, allowed).await? {
                 value["sequence"] = sequence;
             }
         }
@@ -220,8 +237,9 @@ pub(super) async fn resolve_page(
     pool: &PgPool,
     tenant: &Tenant,
     reference: &str,
+    allowed: &[String],
 ) -> DbResult<Option<Page>> {
-    if let Some(page) = page_by_id(pool, tenant, reference).await? {
+    if let Some(page) = readable_page_by_id(pool, tenant, reference, allowed).await? {
         return Ok(Some(page));
     }
     if !reference.contains(':') {
@@ -230,8 +248,8 @@ pub(super) async fn resolve_page(
     let (address, path) = reference
         .split_once('#')
         .map_or((reference, None), |(address, path)| (address, Some(path)));
-    let row = sqlx::query("SELECT * FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND address=$4 AND is_scope AND deleted_at IS NULL AND merged_into IS NULL")
-        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(address).fetch_optional(pool).await
+    let row = sqlx::query("SELECT * FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND address=$4 AND scope_id=ANY($5) AND is_scope AND deleted_at IS NULL AND merged_into IS NULL")
+        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(address).bind(allowed).fetch_optional(pool).await
         .map_err(|cause| internal("Error reading Knowledge page", cause))?;
     let Some(row) = row else {
         return Ok(None);
@@ -245,8 +263,8 @@ pub(super) async fn resolve_page(
         if key.is_empty() {
             return Ok(None);
         }
-        let row = sqlx::query("SELECT * FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND parent_id=$4 AND key=$5 AND deleted_at IS NULL AND merged_into IS NULL")
-            .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(&current.id).bind(key).fetch_optional(pool).await
+        let row = sqlx::query("SELECT * FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND parent_id=$4 AND key=$5 AND scope_id=ANY($6) AND deleted_at IS NULL AND merged_into IS NULL")
+            .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(&current.id).bind(key).bind(allowed).fetch_optional(pool).await
             .map_err(|cause| internal("Error reading Knowledge page", cause))?;
         let Some(row) = row else {
             return Ok(None);
@@ -261,11 +279,54 @@ pub(super) async fn page_view(
     tenant: &Tenant,
     reference: &str,
     params: &Params,
+    allowed: &[String],
 ) -> Response {
-    match page_view_result(pool, tenant, reference, params).await {
+    match page_view_result(pool, tenant, reference, params, allowed).await {
         Ok(body) => json_response(StatusCode::OK, body),
         Err(response) => response,
     }
+}
+
+async fn page_notes(
+    pool: &PgPool,
+    tenant: &Tenant,
+    id: &str,
+    allowed: &[String],
+    size: usize,
+    time: Option<DbTimestamp>,
+    after_id: Option<String>,
+    incoming: bool,
+) -> DbResult<Vec<sqlx::postgres::PgRow>> {
+    let mut sql = sqlx::QueryBuilder::<sqlx::Postgres>::new(
+        "WITH live AS (SELECT id FROM scarlett_knowledge_pages WHERE org_id=",
+    );
+    sql.push_bind(&tenant.org).push(" AND project_id=").push_bind(&tenant.project)
+        .push(" AND instance_key=").push_bind(&tenant.key).push(" AND scope_id=ANY(")
+        .push_bind(allowed).push(") AND deleted_at IS NULL AND merged_into IS NULL) ")
+        .push("SELECT n.*, ARRAY(SELECT m.id FROM unnest(n.mentions) WITH ORDINALITY m(id,ord) JOIN live ON live.id=m.id ORDER BY m.ord) AS readable_mentions, ")
+        .push("ARRAY(SELECT m.id FROM unnest(n.stamp_scope_ids) WITH ORDINALITY m(id,ord) JOIN live ON live.id=m.id ORDER BY m.ord) AS readable_stamps ")
+        .push("FROM scarlett_knowledge_notes n JOIN live source ON source.id=n.page_id WHERE n.org_id=$1 AND n.project_id=$2 AND n.instance_key=$3 AND n.deleted_at IS NULL AND ");
+    if incoming {
+        sql.push("n.page_id<>").push_bind(id).push(" AND ").push_bind(id)
+            .push("=ANY(n.mentions) ORDER BY n.created_at DESC,n.id DESC");
+    } else {
+        sql.push("n.page_id=").push_bind(id);
+        if let Some(time) = time {
+            sql.push(" AND (n.created_at,n.id)>(").push_bind(time).push(",").push_bind(after_id).push(")");
+        }
+        sql.push(" ORDER BY n.created_at,n.id");
+    }
+    sql.push(" LIMIT ").push_bind(sql_index(size)?);
+    sql.build().fetch_all(pool).await.map_err(|cause| internal("Error reading Knowledge page notes", cause))
+}
+
+fn scoped_note(row: &sqlx::postgres::PgRow) -> DbResult<Note> {
+    let mut note = note(row)?;
+    note.mentions = strings(row, "readable_mentions")?;
+    note.stamps = strings(row, "readable_stamps")?;
+    note.json["mentions"] = json!(note.mentions);
+    note.json["stampScopeIds"] = json!(note.stamps);
+    Ok(note)
 }
 
 pub(super) async fn page_view_result(
@@ -273,30 +334,19 @@ pub(super) async fn page_view_result(
     tenant: &Tenant,
     reference: &str,
     params: &Params,
+    allowed: &[String],
 ) -> DbResult<Value> {
     let size = limit(params, "noteLimit", 50)?;
     let (time, after_id) = time_cursor(params, "noteCursor")?;
-    let Some(page) = resolve_page(pool, tenant, reference).await? else {
+    let Some(page) = resolve_page(pool, tenant, reference, allowed).await? else {
         return Err(error(StatusCode::NOT_FOUND, "Knowledge page not found"));
     };
     let id = page.id.as_str();
-    let note_rows = sqlx::query("SELECT * FROM scarlett_knowledge_notes WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND page_id=$4 AND deleted_at IS NULL AND ($6::timestamptz IS NULL OR (created_at,id)>($6,$7)) ORDER BY created_at,id LIMIT $5")
-        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(id)
-        .bind(sql_index(size + 1)?).bind(time).bind(after_id).fetch_all(pool).await
-        .map_err(|cause| internal("Error reading Knowledge page", cause))?;
+    let note_rows = page_notes(pool, tenant, id, allowed, size + 1, time, after_id, false).await?;
     let next = (note_rows.len() > size).then(|| row_time_cursor(&note_rows[size - 1])).transpose()?;
-    let notes = note_rows
-        .iter()
-        .take(size)
-        .map(note)
-        .collect::<DbResult<Vec<_>>>()?;
-    let mentioned_rows = sqlx::query("SELECT * FROM scarlett_knowledge_notes WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND page_id<>$4 AND $4=ANY(mentions) AND deleted_at IS NULL ORDER BY created_at DESC,id DESC LIMIT 50")
-        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(id).fetch_all(pool).await
-        .map_err(|cause| internal("Error reading Knowledge page", cause))?;
-    let mentioned = mentioned_rows
-        .iter()
-        .map(note)
-        .collect::<DbResult<Vec<_>>>()?;
+    let notes = note_rows.iter().take(size).map(scoped_note).collect::<DbResult<Vec<_>>>()?;
+    let mentioned = page_notes(pool, tenant, id, allowed, 50, None, None, true).await?
+        .iter().map(scoped_note).collect::<DbResult<Vec<_>>>()?;
     let pin = sqlx::query("SELECT * FROM scarlett_knowledge_pins WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND page_id=$4 AND kind='page' ORDER BY created_at DESC,id DESC LIMIT 1")
         .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(id).fetch_optional(pool).await
         .map_err(|cause| internal("Error reading Knowledge page", cause))?;
@@ -308,11 +358,11 @@ pub(super) async fn page_view_result(
         if !seen.insert(parent_id.clone()) || seen.len() > 1000 {
             break;
         }
-        let Some(row) = page_by_id(pool, tenant, &parent_id).await? else {
+        let Some(row) = readable_page_by_id(pool, tenant, &parent_id, allowed).await? else {
             break;
         };
         parent = row.parent_id.clone();
-        ancestors.push(labelled_page(pool, tenant, &row).await?);
+        ancestors.push(scoped_page_value(pool, tenant, &row, allowed).await?);
     }
     ancestors.reverse();
     let excluded: HashSet<String> = std::iter::once(id.to_owned())
@@ -331,15 +381,15 @@ pub(super) async fn page_view_result(
     related_ids.retain(|related| !excluded.contains(related));
     let mut related = Vec::new();
     for related_id in related_ids {
-        if let Some(page) = page_by_id(pool, tenant, &related_id).await? {
-            related.push(labelled_page(pool, tenant, &page).await?);
+        if let Some(page) = readable_page_by_id(pool, tenant, &related_id, allowed).await? {
+            related.push(scoped_page_value(pool, tenant, &page, allowed).await?);
         }
     }
     let sequence = sqlx::query("SELECT * FROM scarlett_knowledge_sequences WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND page_id=$4")
         .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(id).fetch_optional(pool).await
         .map_err(|cause| internal("Error reading Knowledge page", cause))?;
     let mut body = json!({
-        "page":labelled_page(pool,tenant,&page).await?,"ancestors":ancestors,
+        "page":scoped_page_value(pool,tenant,&page,allowed).await?,"ancestors":ancestors,
         "notes":notes.iter().map(|note|note.json.clone()).collect::<Vec<_>>(),"pin":pin,
         "related":related,"mentionedBy":mentioned.iter().map(|note|note.json.clone()).collect::<Vec<_>>()
     });
@@ -352,8 +402,8 @@ pub(super) async fn page_view_result(
     Ok(body)
 }
 
-pub(super) async fn link_counts(pool: &PgPool, tenant: &Tenant, params: &Params) -> Response {
-    match link_counts_result(pool, tenant, params).await {
+pub(super) async fn link_counts(pool: &PgPool, tenant: &Tenant, params: &Params, allowed: &[String]) -> Response {
+    match link_counts_result(pool, tenant, params, allowed).await {
         Ok(body) => json_response(StatusCode::OK, body),
         Err(response) => response,
     }
@@ -363,31 +413,30 @@ pub(super) async fn link_counts_result(
     pool: &PgPool,
     tenant: &Tenant,
     params: &Params,
+    allowed: &[String],
 ) -> DbResult<Value> {
     let requested = identifiers(params, "pageId", 200)?;
     let size = if first(params, "limit").is_some() { limit(params, "limit", 100)? } else { 200 };
     let after = cursor::<String>(params, "cursor")?;
-    let mut ids = requested
-        .into_iter()
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
-    ids.sort();
+    let mut ids = requested;
+    ids.sort_unstable();
+    ids.dedup();
     if let Some(after) = after {
         ids.retain(|id| id > &after);
     }
     let next = (ids.len() > size).then(|| json!(ids[size - 1]).to_string());
     ids.truncate(size);
-    let rows = sqlx::query(
-        "WITH live AS (SELECT id FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND deleted_at IS NULL AND merged_into IS NULL), edges AS (SELECT l.source_page_id AS from_id,l.to_page_id AS to_id FROM scarlett_knowledge_links l WHERE l.org_id=$1 AND l.project_id=$2 AND l.instance_key=$3 AND l.to_page_id IS NOT NULL AND l.source_page_id<>l.to_page_id AND EXISTS(SELECT 1 FROM live s WHERE s.id=l.source_page_id) AND EXISTS(SELECT 1 FROM live t WHERE t.id=l.to_page_id) UNION ALL SELECT n.page_id,m.mention FROM scarlett_knowledge_notes n CROSS JOIN LATERAL unnest(n.mentions) AS m(mention) WHERE n.org_id=$1 AND n.project_id=$2 AND n.instance_key=$3 AND n.deleted_at IS NULL AND n.page_id<>m.mention AND EXISTS(SELECT 1 FROM live s WHERE s.id=n.page_id) AND EXISTS(SELECT 1 FROM live t WHERE t.id=m.mention)) SELECT r.id,(SELECT COUNT(DISTINCT e.from_id) FROM edges e WHERE e.to_id=r.id) AS incoming,(SELECT COUNT(DISTINCT e.to_id) FROM edges e WHERE e.from_id=r.id) AS outgoing FROM unnest($4::text[]) AS r(id)",
-    )
-    .bind(&tenant.org)
-    .bind(&tenant.project)
-    .bind(&tenant.key)
-    .bind(&ids)
-    .fetch_all(pool)
-    .await
-    .map_err(|cause| internal("Error counting Knowledge page links", cause))?;
+    let rows = sqlx::query(concat!(
+        "WITH live AS (SELECT id FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND scope_id=ANY($5) AND deleted_at IS NULL AND merged_into IS NULL), ",
+        "edges AS (SELECT l.source_page_id AS from_id,l.to_page_id AS to_id FROM scarlett_knowledge_links l JOIN live s ON s.id=l.source_page_id JOIN live t ON t.id=l.to_page_id ",
+        "WHERE l.org_id=$1 AND l.project_id=$2 AND l.instance_key=$3 AND l.source_page_id<>l.to_page_id AND (l.source_page_id=ANY($4) OR l.to_page_id=ANY($4)) AND ",
+        readable_link_item!("l", "source_page_id", "source_item_id", "$5"), " AND ", readable_link_item!("l", "to_page_id", "to_item_id", "$5"),
+        " UNION ALL SELECT n.page_id,m.mention FROM scarlett_knowledge_notes n JOIN live s ON s.id=n.page_id CROSS JOIN LATERAL unnest(n.mentions) AS m(mention) JOIN live t ON t.id=m.mention ",
+        "WHERE n.org_id=$1 AND n.project_id=$2 AND n.instance_key=$3 AND n.deleted_at IS NULL AND n.page_id<>m.mention AND (n.page_id=ANY($4) OR m.mention=ANY($4))) ",
+        "SELECT r.id,(SELECT COUNT(DISTINCT e.from_id) FROM edges e WHERE e.to_id=r.id) AS incoming,",
+        "(SELECT COUNT(DISTINCT e.to_id) FROM edges e WHERE e.from_id=r.id) AS outgoing FROM unnest($4::text[]) AS r(id)"
+    )).bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(&ids).bind(allowed)
+        .fetch_all(pool).await.map_err(|cause| internal("Error counting Knowledge page links", cause))?;
     let mut counts = Map::new();
     for row in &rows {
         let incoming: i64 = row
@@ -410,8 +459,9 @@ pub(super) async fn page_links(
     tenant: &Tenant,
     id: &str,
     params: &Params,
+    allowed: &[String],
 ) -> Response {
-    match page_links_result(pool, tenant, id, params).await {
+    match page_links_result(pool, tenant, id, params, allowed).await {
         Ok(body) => json_response(StatusCode::OK, body),
         Err(response) => response,
     }
@@ -422,6 +472,7 @@ pub(super) async fn page_links_result(
     tenant: &Tenant,
     id: &str,
     params: &Params,
+    allowed: &[String],
 ) -> DbResult<Value> {
     let size = if first(params, "limit").is_some() { limit(params, "limit", 100)? } else { 200 };
     let (from, to, kind) = cursor::<(String, String, String)>(params, "cursor")?
@@ -430,20 +481,17 @@ pub(super) async fn page_links_result(
     if !["in", "out", "both"].contains(&direction) {
         return Err(bad_query("direction", "Invalid enum value"));
     }
-    if page_by_id(pool, tenant, id).await?.is_none() {
-        return Ok(json!({"edges":[],"pages":[],"truncated":false}));
-    }
-    let rows = sqlx::query(
-        "WITH live AS (SELECT id FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND deleted_at IS NULL AND merged_into IS NULL), raw AS (SELECT l.source_page_id AS from_id,l.to_page_id AS to_id,l.kind AS kind,l.count::bigint AS count FROM scarlett_knowledge_links l WHERE l.org_id=$1 AND l.project_id=$2 AND l.instance_key=$3 AND l.to_page_id IS NOT NULL AND l.source_page_id<>l.to_page_id AND ((l.source_page_id=$4 AND $5<>'in') OR (l.to_page_id=$4 AND $5<>'out')) AND EXISTS(SELECT 1 FROM live s WHERE s.id=l.source_page_id) AND EXISTS(SELECT 1 FROM live t WHERE t.id=l.to_page_id) UNION ALL SELECT n.page_id,m.mention,'note',1::bigint FROM scarlett_knowledge_notes n CROSS JOIN LATERAL unnest(n.mentions) AS m(mention) WHERE n.org_id=$1 AND n.project_id=$2 AND n.instance_key=$3 AND n.deleted_at IS NULL AND n.page_id<>m.mention AND ((n.page_id=$4 AND $5<>'in') OR (m.mention=$4 AND $5<>'out')) AND EXISTS(SELECT 1 FROM live s WHERE s.id=n.page_id) AND EXISTS(SELECT 1 FROM live t WHERE t.id=m.mention)) SELECT from_id,to_id,kind,SUM(count)::bigint AS count FROM raw WHERE ($6::text IS NULL OR (from_id,to_id,kind)>($6,$7,$8)) GROUP BY from_id,to_id,kind ORDER BY from_id,to_id,kind LIMIT $9",
-    )
-    .bind(&tenant.org)
-    .bind(&tenant.project)
-    .bind(&tenant.key)
-    .bind(id)
-    .bind(direction).bind(from).bind(to).bind(kind).bind(sql_index(size + 1)?)
-    .fetch_all(pool)
-    .await
-    .map_err(|cause| internal("Error reading Knowledge page links", cause))?;
+    let rows = sqlx::query(concat!(
+        "WITH live AS (SELECT id FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND scope_id=ANY($10) AND deleted_at IS NULL AND merged_into IS NULL), ",
+        "raw AS (SELECT l.source_page_id AS from_id,l.to_page_id AS to_id,l.kind,l.count::bigint AS count FROM scarlett_knowledge_links l JOIN live s ON s.id=l.source_page_id JOIN live t ON t.id=l.to_page_id ",
+        "WHERE l.org_id=$1 AND l.project_id=$2 AND l.instance_key=$3 AND l.source_page_id<>l.to_page_id AND ((l.source_page_id=$4 AND $5<>'in') OR (l.to_page_id=$4 AND $5<>'out')) AND ",
+        readable_link_item!("l", "source_page_id", "source_item_id", "$10"), " AND ", readable_link_item!("l", "to_page_id", "to_item_id", "$10"),
+        " UNION ALL SELECT n.page_id,m.mention,'note',1::bigint FROM scarlett_knowledge_notes n JOIN live s ON s.id=n.page_id CROSS JOIN LATERAL unnest(n.mentions) AS m(mention) JOIN live t ON t.id=m.mention ",
+        "WHERE n.org_id=$1 AND n.project_id=$2 AND n.instance_key=$3 AND n.deleted_at IS NULL AND n.page_id<>m.mention AND ((n.page_id=$4 AND $5<>'in') OR (m.mention=$4 AND $5<>'out'))) ",
+        "SELECT from_id,to_id,kind,SUM(count)::bigint AS count FROM raw WHERE ($6::text IS NULL OR (from_id,to_id,kind)>($6,$7,$8)) GROUP BY from_id,to_id,kind ORDER BY from_id,to_id,kind LIMIT $9"
+    )).bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(id)
+        .bind(direction).bind(from).bind(to).bind(kind).bind(sql_index(size + 1)?).bind(allowed)
+        .fetch_all(pool).await.map_err(|cause| internal("Error reading Knowledge page links", cause))?;
     let truncated = rows.len() > size;
     let mut edges = Vec::new();
     let mut other = HashSet::new();
@@ -464,19 +512,8 @@ pub(super) async fn page_links_result(
     }
     let other_ids = other.into_iter().collect::<Vec<_>>();
     let mut other_pages = Vec::new();
-    if !other_ids.is_empty() {
-        let page_rows = sqlx::query("SELECT * FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND id=ANY($4) AND deleted_at IS NULL AND merged_into IS NULL")
-            .bind(&tenant.org)
-            .bind(&tenant.project)
-            .bind(&tenant.key)
-            .bind(&other_ids)
-            .fetch_all(pool)
-            .await
-            .map_err(|cause| internal("Error reading Knowledge page links", cause))?;
-        for row in &page_rows {
-            let page = page(row)?;
-            other_pages.push(labelled_page(pool, tenant, &page).await?);
-        }
+    for page in super::graph_access::readable_pages(pool, tenant, &other_ids, allowed).await?.into_values() {
+        other_pages.push(scoped_page_value(pool, tenant, &page, allowed).await?);
     }
     other_pages.sort_by(|left, right| left["id"].as_str().cmp(&right["id"].as_str()));
     let mut body = json!({"edges":edges,"pages":other_pages,"truncated":truncated});
@@ -685,7 +722,7 @@ pub(super) async fn graph_result(
     for id in &included {
         if let Some(page) = pages.get(id) {
             let mut value = labelled_page(pool, tenant, page).await?;
-            if let Some(sequence) = sequence_summary(pool, tenant, page).await? {
+            if let Some(sequence) = sequence_summary(pool, tenant, page, &allowed).await? {
                 value["sequence"] = sequence;
             }
             page_values.push(value);

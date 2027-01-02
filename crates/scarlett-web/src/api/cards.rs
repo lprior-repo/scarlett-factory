@@ -299,6 +299,7 @@ struct CreateCard<'a> {
     title: &'a str,
     description: &'a str,
     board: &'a str,
+    metadata: serde_json::Value,
 }
 
 #[derive(Deserialize)]
@@ -379,6 +380,8 @@ pub(crate) async fn create_card(
     board: &str,
     title: &str,
     description: &str,
+    flow_item: &str,
+    plan_type: &str,
 ) -> Result<Card, ApiError> {
     let path = format!("{}/work-items", project_path(id));
     Ok(post::<CardResponse>(
@@ -387,6 +390,7 @@ pub(crate) async fn create_card(
             title,
             description,
             board,
+            metadata: serde_json::json!({"flowItem":flow_item,"planType":plan_type}),
         },
     )
     .await?

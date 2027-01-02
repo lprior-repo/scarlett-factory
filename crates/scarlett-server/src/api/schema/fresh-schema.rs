@@ -239,6 +239,15 @@ async fn initialize(
     ))
     .execute(&mut *transaction)
     .await?;
+    sqlx::raw_sql(include_str!("../../../../../migrations/0560-budget-revisions.sql"))
+        .execute(&mut *transaction)
+        .await?;
+    sqlx::raw_sql(include_str!("../../../../../migrations/0540-post-merge-checks.sql"))
+        .execute(&mut *transaction)
+        .await?;
+    sqlx::raw_sql(include_str!("../../../../../migrations/0566-station-flow.sql"))
+        .execute(&mut *transaction)
+        .await?;
     sqlx::raw_sql(include_str!(
         "../../../../../migrations/0462-cost-dispatch-approval.sql"
     ))
@@ -304,6 +313,7 @@ async fn initialize(
     ))
     .execute(&mut *transaction)
     .await?;
+
     sqlx::query("SELECT set_config('search_path', 'public', true)")
         .execute(&mut *transaction)
         .await?;
@@ -312,11 +322,6 @@ async fn initialize(
             .execute(&mut *transaction)
             .await?;
     }
-    sqlx::raw_sql(include_str!(
-        "../../../../../migrations/0240-schedules-project-scope.sql"
-    ))
-    .execute(&mut *transaction)
-    .await?;
     sqlx::raw_sql(include_str!("../../../../../migrations/0170-fb12-catalog.sql"))
         .execute(&mut *transaction)
         .await?;
@@ -337,6 +342,9 @@ async fn initialize(
     ))
     .execute(&mut *transaction)
     .await?;
+    sqlx::raw_sql(include_str!("../../../../../migrations/0537-run-definition-models.sql"))
+        .execute(&mut *transaction)
+        .await?;
     sqlx::raw_sql(include_str!("../../../../../migrations/0170-fb12-catalog.sql"))
         .execute(&mut *transaction)
         .await?;
@@ -359,6 +367,9 @@ async fn initialize(
     )
     .execute(&mut *transaction)
     .await?;
+    sqlx::query("ALTER TABLE public.scarlett_tool_provider_connections ADD COLUMN IF NOT EXISTS revoking boolean NOT NULL DEFAULT false")
+        .execute(&mut *transaction)
+        .await?;
     for (name, definition) in ADDITIVE_INDEXES {
         ensure_index(&mut transaction, name, definition).await?;
     }

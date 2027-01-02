@@ -289,6 +289,13 @@ async fn monthly_review_uses_calendar_cutoffs_and_goal_targets(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
+    for (number, class) in [(1, "improvement"), (2, "feature"), (3, "improvement"), (4, "feature")] {
+        let id = format!("aaaaaaaa-0000-4000-8000-{number:012}");
+        sqlx::query("INSERT INTO factory_board_items (id,org_id,factory_project_id,work_item_id,stages,stage_history,sessions,metadata,created_by,created_at,updated_at) VALUES ($1::text::uuid,'org','p1',$1::text,'[]','[]','{}',jsonb_build_object('flowItem',$2::text),'owner',now(),now())")
+            .bind(&id).bind(class).execute(&pool).await.unwrap();
+        let when = match number { 1 => "2026-12-01T14:00:00Z", 2 => "2026-12-31T14:00:00Z", 3 => "2027-01-01T14:00:00Z", _ => "2026-12-01T13:59:59Z" };
+        start(&pool, "p1", &format!("alloc-{number}"), &id, when).await;
+    }
     let zone = FixedOffset::west_opt(6 * 3600).unwrap();
     let now = at("2027-01-02T20:00:00Z");
     let report = report(&pool, Some(&path), "org", "p1", None, (now, &zone))
@@ -299,6 +306,9 @@ async fn monthly_review_uses_calendar_cutoffs_and_goal_targets(pool: PgPool) {
     assert_eq!(wire["goals"][0]["keyResults"][0]["targetPercent"], 75.0);
     assert_eq!(monthly.from, at("2026-12-01T14:00:00Z"));
     assert_eq!(monthly.to, at("2027-01-01T14:00:00Z"));
+    assert_eq!(monthly.improvement_share_percent, 20);
+    assert_eq!(monthly.improvement_started, 1);
+    assert_eq!(monthly.total_started, 2);
     assert_eq!(monthly.goals.len(), 2);
     let result = &monthly.goals[0].key_results[0];
     assert_eq!(result.target_percent, Some(75.0));

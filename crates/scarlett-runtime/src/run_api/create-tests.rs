@@ -109,6 +109,7 @@ impl GithubClient for FakeGithub {
         _repo: &str,
         _number: u64,
         _method: &str,
+        _expected_head_sha: Option<&str>,
     ) -> impl Future<Output = Result<(), GithubError>> + Send {
         async move { Err(GithubError::Http("unused".to_owned())) }
     }

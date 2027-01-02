@@ -3,6 +3,8 @@ use axum::{extract::State, response::IntoResponse};
 
 #[path = "agentnetwork_delegation_tests.rs"]
 mod delegation_tests;
+#[path = "agentnetwork_context_tests.rs"]
+mod context_tests;
 
 const NETWORK_PATH: &str = "/api/agents/{agent}/network";
 const NO_MEMORY: &str = "Memory is required for the agent network to function properly. Please configure memory for the agent.";

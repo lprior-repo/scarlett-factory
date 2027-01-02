@@ -20,7 +20,7 @@ fn api_url(base_url: &Url, resource: &str) -> Option<Url> {
     Some(url)
 }
 
-pub(super) fn parse_gitlab_config(raw_base_url: &str) -> Option<GitLabConfig> {
+pub(in crate::units) fn validated_base_url(raw_base_url: &str) -> Option<Url> {
     let base_url = raw_base_url
         .trim_matches(factory_js_text::is_whitespace)
         .trim_end_matches('/');
@@ -56,6 +56,11 @@ pub(super) fn parse_gitlab_config(raw_base_url: &str) -> Option<GitLabConfig> {
         return None;
     }
 
+    Some(base_url)
+}
+
+pub(super) fn parse_gitlab_config(raw_base_url: &str) -> Option<GitLabConfig> {
+    let base_url = validated_base_url(raw_base_url)?;
     let endpoint_host = match base_url.port() {
         Some(port) => format!("{}:{port}", base_url.host_str()?),
         None => base_url.host_str()?.to_owned(),

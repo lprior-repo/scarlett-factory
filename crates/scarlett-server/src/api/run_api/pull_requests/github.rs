@@ -21,13 +21,15 @@ async fn fetch(projects: &ProjectReads, scope: &ProjectScope, owner: &str, name:
         Some(number) => format!("/repos/{slug}/pulls/{number}"),
         None => format!("/repos/{slug}"),
     };
-    let response = projects.github_get(installation as f64, &path).await.ok_or(Failure::Upstream)?;
+    let response = projects.github_get(scope.org_id(), installation as f64, &path).await.ok_or(Failure::Upstream)?;
     decode(response).await
 }
 
 async fn installation(projects: &ProjectReads, scope: &ProjectScope, owner: &str, name: &str) -> Result<u64, Failure> {
     if !valid_slug(owner, name) { return Err(Failure::Missing); }
-    if projects.github_token.is_none() && projects.github_app.is_none() { return Err(Failure::Disabled); }
+    if projects.github_token.is_none() && projects.github_app.is_none()
+        && crate::units::github_pat::stored_token(projects, scope.org_id(), false).await.map_err(|_| Failure::Storage)?.is_none()
+    { return Err(Failure::Disabled); }
     let slug = format!("{owner}/{name}");
     let external = sqlx::query_scalar::<_, String>(
         "SELECT i.external_id FROM projects p
@@ -79,7 +81,7 @@ pub(super) async fn details(projects: &ProjectReads, scope: &ProjectScope, link:
         _ => "fetch_failed",
     })?;
     let path = format!("/repos/{slug}/pulls/{}", link.number);
-    let live = match projects.github_get(installation as f64, &path).await {
+    let live = match projects.github_get(scope.org_id(), installation as f64, &path).await {
         Some(response) => decode(response).await,
         None => Err(Failure::Upstream),
     };
@@ -109,6 +111,9 @@ pub(super) fn parse_details(mut wire: Value) -> Result<PullRequestDetails, &'sta
     let object = wire.as_object_mut().ok_or("fetch_failed")?;
     let user = object.remove("user").ok_or("fetch_failed")?;
     object.insert("author".into(), user);
+    if let Some(sha) = object.get("head").and_then(|head| head.get("sha")).cloned() {
+        object.insert("head_sha".into(), sha);
+    }
     for (key, field) in [("head", "head_branch"), ("base", "base_branch")] {
         let mut branch = object.remove(key).ok_or("fetch_failed")?;
         object.insert(field.into(), branch.get_mut("ref").ok_or("fetch_failed")?.take());

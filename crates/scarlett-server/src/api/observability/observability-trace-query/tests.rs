@@ -5,8 +5,7 @@ use super::cursor::{decode_base64url_lenient, encode_cursor, sha256_hex, stable_
 use super::predicate::FIELD_NOT_ALLOWED;
 use super::preview::{read_preview, truncate_preview};
 use super::{
-    AGGREGATED_ROOTS, GENERIC, NON_ENV_WHERE, Planned, ROOT_UNDEFINED, Rejection, TIME_RANGE_ORDER,
-    parse_query,
+    GENERIC, NON_ENV_WHERE, Planned, ROOT_UNDEFINED, Rejection, TIME_RANGE_ORDER, parse_query,
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
@@ -317,17 +316,6 @@ fn non_string_sort_value_for_started_at_is_malformed() {
     body["page"] = json!({"after": cursor});
     let err = parse(&body).expect_err("numeric sort for startedAt");
     assert!(matches!(err, Rejection::CursorMalformed));
-}
-
-#[test]
-fn aggregated_root_is_unsupported() {
-    let mut body = valid_body();
-    body["rootSource"] = json!("aggregated");
-    let err = parse(&body).expect_err("aggregated root");
-    match err {
-        Rejection::Unsupported(message) => assert_eq!(message, AGGREGATED_ROOTS),
-        other => panic!("expected unsupported, got {other:?}"),
-    }
 }
 
 #[test]

@@ -18,11 +18,7 @@ pub(in crate::units) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    let Some(gitlab) = storage
-        .gitlab
-        .as_ref()
-        .filter(|_| request.method() == Method::POST)
-    else {
+    let Some(gitlab) = super::discovery(&storage, &request, Method::POST).await else {
         return crate::units::route_registry_api::fallback(State(original), request).await;
     };
     if let Some(refusal) = tenant_refusal(&request) {
@@ -49,7 +45,7 @@ pub(in crate::units) async fn handle(
             &parts.headers,
         );
     };
-    let projects = match list_projects(gitlab).await {
+    let projects = match list_projects(&gitlab).await {
         Ok(projects) => projects,
         Err(error) => return respond(error.into_response(), &parts.headers),
     };
@@ -64,7 +60,7 @@ pub(in crate::units) async fn handle(
         .and_then(Value::as_str)
         .unwrap_or("GitLab");
     let status =
-        match register_direct(&storage.pool, LOCAL, LOCAL, &gitlab.endpoint_host, label).await {
+        match register_direct(&storage.pool, LOCAL, LOCAL, &gitlab, label).await {
             Ok(id) => {
                 project["installationStorageId"] = Value::String(id);
                 StatusResponse {

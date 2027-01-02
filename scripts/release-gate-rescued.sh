@@ -36,6 +36,9 @@ fi
 mapfile -d '' -t paths <"$diff_file"
 if (( ${#paths[@]} == 0 )); then
   echo "no changed paths between $base and $head: nothing to gate"
+  if (( ! print_only )); then
+    cargo run --locked -p scarlett-requirements -- merge-ci
+  fi
   require_pinned after
   exit 0
 fi
@@ -75,6 +78,9 @@ else
 fi
 if (( ${#stages[@]} == 0 )); then
   echo "no changed paths between $base and $head: nothing to gate"
+  if (( ! print_only )); then
+    cargo run --locked -p scarlett-requirements -- merge-ci
+  fi
   require_pinned after
   exit 0
 fi
@@ -95,5 +101,6 @@ if (( ${#failed[@]} > 0 )); then
   echo "rescued landing blocked by release gate: ${failed[*]}" >&2
   exit 1
 fi
+cargo run --locked -p scarlett-requirements -- merge-ci
 require_pinned after
 echo "rescued landing allowed: ${stages[*]}"

@@ -32,6 +32,7 @@ struct BranchKey {
     index: u32,
 }
 
+#[derive(Clone)]
 pub(super) struct Branches {
     routes: BTreeMap<(FiringId, EdgeId), u32>,
     membership: BTreeMap<FiringId, BranchKey>,
@@ -51,6 +52,9 @@ impl Branches {
     }
 
     pub(super) fn observe(&mut self, state: &State, record: &Record) {
+        if let Record::Applied { firing, group, edge: Some(edge) } = record {
+            self.routes.insert((*firing, *edge), *group);
+        }
         let Record::Host(Event::Admitted { firing: Some(firing), attempt: 1, .. }) = record else {
             return;
         };

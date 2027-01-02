@@ -2,7 +2,7 @@ use std::fmt::Debug;
 
 use crate::pg::memory_api::MemoryScope;
 use crate::pg::thread_store::{
-    Thread, ThreadStoreError, patch_thread_scoped_at, patch_thread_tenant_scoped_at,
+    Thread, ThreadStoreError, patch_thread_scoped_at, patch_thread_tenant_scoped_at_in,
 };
 use serde_json::{Map, Value};
 use sqlx::PgPool;
@@ -98,9 +98,24 @@ pub async fn persist_thread_tenant_scoped(
     input: &PersistInput<'_>,
     abort: Option<&dyn AbortCheck>,
 ) -> Result<Option<PersistedThread>, PersistError> {
+    let mut tx = pool.begin().await.map_err(ThreadStoreError::from)?;
+    let result = persist_thread_tenant_scoped_in(&mut tx, scope, now_ms, thread_id, resource_id, input, abort).await?;
+    tx.commit().await.map_err(ThreadStoreError::from)?;
+    Ok(result)
+}
+
+pub async fn persist_thread_tenant_scoped_in(
+    tx: &mut sqlx::PgConnection,
+    scope: &MemoryScope,
+    now_ms: i64,
+    thread_id: &str,
+    resource_id: &str,
+    input: &PersistInput<'_>,
+    abort: Option<&dyn AbortCheck>,
+) -> Result<Option<PersistedThread>, PersistError> {
     let mut planned = None;
     let updated =
-        patch_thread_tenant_scoped_at(pool, now_ms, thread_id, resource_id, scope, |thread| {
+        patch_thread_tenant_scoped_at_in(tx, now_ms, thread_id, resource_id, scope, |thread| {
             let patch = plan_thread_patch(thread, input)?;
             if let Some(reason) = abort.and_then(AbortCheck::reason) {
                 return Err(PersistError::Aborted(reason));

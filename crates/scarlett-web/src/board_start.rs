@@ -114,6 +114,10 @@ pub(crate) fn StartWork(
         section { class: "work-item-start", "data-testid": "work-item-start",
             h3 { "Start work" }
             for session in card.session_views().filter(|session| !session.session_id.is_empty() && !session.thread_id.is_empty()) {
+                Link { key: "{session.role}/{session.thread_id}",
+                    to: Route::UserSession { project_id: project_id.clone(), thread_id: session.thread_id.to_owned() },
+                    "Watch {session.role} session"
+                }
                 crate::card_run_approval::CardRunApproval {
                     key: "{session.role}/{session.session_id}/{session.thread_id}",
                     project_id: project_id.clone(),

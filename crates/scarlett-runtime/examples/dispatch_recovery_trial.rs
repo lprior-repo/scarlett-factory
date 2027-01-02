@@ -58,6 +58,13 @@ CREATE TABLE factory_pending_starts (
     available_at timestamptz NOT NULL, lease_owner text, lease_expires_at timestamptz,
     failure_code text, last_error text,
     created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL
+);
+CREATE TABLE factory_run_bindings (
+    id uuid PRIMARY KEY, org_id text NOT NULL, factory_project_id text NOT NULL,
+    work_item_id text NOT NULL
+);
+CREATE TABLE factory_board_items (
+    id uuid PRIMARY KEY, org_id text NOT NULL, factory_project_id text NOT NULL, metadata jsonb
 );";
 
 type TrialResult<T> = Result<T, Box<dyn Error + Send + Sync>>;

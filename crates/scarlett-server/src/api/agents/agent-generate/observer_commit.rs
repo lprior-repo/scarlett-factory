@@ -1,11 +1,11 @@
 use scarlett_runtime::memory::om::{message::OmMessage, record::ObservationalMemoryRecord};
 use scarlett_runtime::observation::observe::{
     commit::{
-        CommitError as HeadCommitError, CommitHooks, HeadCommit, commit_to_head_tenant_scoped,
+        CommitError as HeadCommitError, CommitHooks, HeadCommit, commit_to_head_tenant_scoped_in,
     },
     compose::{ComposeError, ComposeInput, ProcessedObservations, compose},
     observer_output::parse_observer_output,
-    persist::{PersistError, PersistInput, persist_thread_tenant_scoped},
+    persist::{PersistError, PersistInput, persist_thread_tenant_scoped_in},
     prompt::built_in_extractors,
     temporal::TemporalMessage,
     thread_metadata::ExtractorSlot,
@@ -17,7 +17,7 @@ use scarlett_runtime::pg::{
     om_record::{OmRecordError, get_observational_memory_tenant_scoped},
 };
 use serde_json::Value;
-use sqlx::PgPool;
+use sha2::{Digest, Sha256};
 
 const EXTRACTOR_SLOTS: [ExtractorSlot<'static>; 3] = [
     ExtractorSlot {
@@ -66,7 +66,7 @@ pub(super) enum CommitError {
 }
 
 pub(super) async fn commit(
-    pool: &PgPool,
+    tx: &mut sqlx::PgConnection,
     scope: &MemoryScope,
     origin: &ObservationalMemoryRecord,
     messages: &[OmMessage],
@@ -84,8 +84,14 @@ pub(super) async fn commit(
         return Err(CommitError::Empty);
     }
     let observations = parsed.observations.clone();
-    let mut anchor = uuid::Uuid::new_v4().simple().to_string();
-    anchor.truncate(16);
+    let mut digest = Sha256::new();
+    digest.update(thread_id.as_bytes());
+    for message in messages {
+        digest.update((message.id.len() as u64).to_be_bytes());
+        digest.update(message.id.as_bytes());
+    }
+    let anchor = format!("{:x}", digest.finalize());
+    let anchor = &anchor[..16];
     let recompose = |head: &ObservationalMemoryRecord,
                      output|
      -> Result<ProcessedObservations<'static>, ComposeError> {
@@ -99,15 +105,15 @@ pub(super) async fn commit(
             scope: ObservationScope::Thread,
             retrieval: true,
             obscure_thread_ids: false,
-            anchor_id: &anchor,
+            anchor_id: anchor,
             now_ms,
         })
     };
     let initial = recompose(origin, parsed)?;
     let cycle_message_ids: Vec<String> =
         messages.iter().map(|message| message.id.clone()).collect();
-    let (processed, already_covered) = match commit_to_head_tenant_scoped(
-        pool,
+    let (processed, already_covered) = match commit_to_head_tenant_scoped_in(
+        &mut *tx,
         scope,
         &FixedClock(now_ms),
         origin.clone(),
@@ -165,8 +171,8 @@ pub(super) async fn commit(
             extractors: &EXTRACTOR_SLOTS,
             messages: &temporal_messages,
         };
-        persist_thread_tenant_scoped(
-            pool,
+        persist_thread_tenant_scoped_in(
+            &mut *tx,
             scope,
             now_ms,
             thread_id,
@@ -178,7 +184,7 @@ pub(super) async fn commit(
         .ok_or(CommitError::Scope)?;
     }
     let record =
-        get_observational_memory_tenant_scoped(pool, scope, Some(thread_id), &origin.resource_id)
+        get_observational_memory_tenant_scoped(&mut *tx, scope, Some(thread_id), &origin.resource_id)
             .await?
             .ok_or(CommitError::MissingRecord)?;
 

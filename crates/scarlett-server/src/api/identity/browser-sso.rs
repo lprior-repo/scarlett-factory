@@ -56,7 +56,11 @@ pub(super) async fn start(request: Request) -> Response {
     };
     let Some(target) = provider.target(target) else { return denied(headers) };
     let Some(pool) = login::pool(request.extensions()) else { return login::unavailable(headers) };
-    if !login::allowed(&provider.issuer()) { return login::error(headers,StatusCode::TOO_MANY_REQUESTS,"Too many login attempts") }
+    let Some(peer) = request.extensions().get::<crate::connection_metadata::ConnectionMetadata>() else {
+        return login::unavailable(headers);
+    };
+    let bucket = format!("sso:{}:{}", provider.issuer(), peer.peer().ip());
+    if !login::allowed(&bucket) { return login::error(headers,StatusCode::TOO_MANY_REQUESTS,"Too many login attempts") }
     if sqlx::query("DELETE FROM oauth_login_sessions WHERE provider='browser-sso' AND expires_at<=now()")
         .execute(pool).await.is_err() { return login::unavailable(headers) }
     let state = oauth_random::random_uuid();

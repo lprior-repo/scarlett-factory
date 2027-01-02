@@ -278,14 +278,26 @@ fn check_reports_proven_density_and_only_credits_green_deletions() -> Checked {
 }
 
 #[test]
-fn merge_ci_rejects_stale_evidence() -> Checked {
+fn merge_ci_runs_full_gate_and_rejects_failed_or_changed_checkout() -> Checked {
+    use std::os::unix::fs::PermissionsExt;
     let fixture = Fixture::complete()?;
-    let evidence = fixture.path("merge-ci.txt");
-    fs::write(&evidence, git(&fixture.repo(), &["rev-parse", "HEAD"])?)?;
-    let args = vec!["--results".into(), evidence.display().to_string()];
-    assert!(fixture.parity("verify-merge-ci", &args)?.status.success());
-    fixture.edit("crates/demo/src/lib.rs", |text| format!("{text}\n"))?;
-    assert_eq!(fixture.parity("verify-merge-ci", &args)?.status.code(), Some(1));
+    let bin = fixture.path("bin");
+    fs::create_dir(&bin)?;
+    let moon = bin.join("moon");
+    let marker = fixture.path("arguments");
+    write(&moon, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$MARKER\"\n[ -z \"${MOON_EXEC_PLAN:-}\" ] || exit 3\n[ \"${MODE:-}\" != fail ] || exit 1\n[ \"${MODE:-}\" != dirty ] || printf x >> crates/demo/src/lib.rs\nexit 0\n")?;
+    fs::set_permissions(&moon, fs::Permissions::from_mode(0o755))?;
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH")?);
+    let run = |mode: &str| -> Checked<Output> {
+        Ok(Command::new(env!("CARGO_BIN_EXE_scarlett-requirements"))
+            .arg("merge-ci").arg("--repo").arg(fixture.repo())
+            .env("PATH", &path).env("MARKER", &marker).env("MODE", mode)
+            .env("MOON_EXEC_PLAN", "partial.json").output()?)
+    };
+    assert!(run("")?.status.success());
+    assert_eq!(fs::read_to_string(&marker)?, "ci\n--force\n");
+    assert!(!run("fail")?.status.success());
+    assert!(!run("dirty")?.status.success());
     Ok(())
 }
 

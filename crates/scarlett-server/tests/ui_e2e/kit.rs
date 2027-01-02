@@ -191,6 +191,7 @@ impl World {
                 env("SCARLETT_TURN_PROVIDER_KEY", "scripted"),
                 env("SCARLETT_TURN_MODEL", "scripted"),
                 env("SCARLETT_RUN_API_SETTINGS", &settings.to_string_lossy()),
+                env("SCARLETT_BUILTIN_MCP_ENABLED", "true"),
                 env("SCARLETT_INSTALL_TOKEN", INSTALL_TOKEN),
                 env("SCARLETT_INSTALL_GITHUB_API_BASE_URL", &provider_origin),
                 env("SCARLETT_INSTALL_OPENAI_BASE_URL", &provider_origin),

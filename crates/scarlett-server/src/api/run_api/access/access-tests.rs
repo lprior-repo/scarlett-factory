@@ -775,6 +775,41 @@ async fn diagnostics_timeout_uses_gateway_timeout_code() {
     assert_eq!(body["errors"][0]["code"], "diagnostics_timeout");
 }
 
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database"]
+async fn mounted_session_listing_and_revocation_use_persistent_identity_scope() -> Result<(), Box<dyn std::error::Error>> {
+    let lab = crate::fresh_schema::tests::Lab::open("auth_sessions_http").await?
+        .ok_or("disposable database required")?;
+    let own = Uuid::new_v4();
+    let foreign = Uuid::new_v4();
+    for (id, subject, hash) in [(own, "12345", vec![1_u8; 32]), (foreign, "other", vec![2_u8; 32])] {
+        sqlx::query("INSERT INTO scarlett_auth_sessions (id, token_hash, issuer, subject, login, provider, user_agent, created_at, last_seen_at, expires_at) VALUES ($1,$2,'https://github.com',$3,'octocat','github','test',to_timestamp(1800000000),to_timestamp(1800000000),to_timestamp(1800100000))")
+            .bind(id).bind(hash).bind(subject).execute(&lab.pool).await?;
+    }
+    let app = app_with(
+        Arc::new(FakeCredentials(Ok(principal()))),
+        Arc::new(PostgresCliSessions::new(lab.pool.clone())),
+        Arc::new(FakeDiagnostics { pending: false }),
+        Some(SECRET.to_owned()),
+    );
+    let (status, _, body) = send(app.clone(), request(Method::GET, "/api/v1/auth/sessions").body(Body::empty())?).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["sessions"].as_array().ok_or("missing sessions")?.len(), 1);
+    assert_eq!(body["sessions"][0]["id"], format!("cli:{own}"));
+    let (status, _, _) = send(app.clone(), request(Method::DELETE, &format!("/api/v1/auth/sessions/cli:{foreign}")).body(Body::empty())?).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = send(app.clone(), request(Method::DELETE, &format!("/api/v1/auth/sessions/cli:{own}")).body(Body::empty())?).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _, body) = send(app, request(Method::GET, "/api/v1/auth/sessions").body(Body::empty())?).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["sessions"], json!([]));
+    let foreign_active: bool = sqlx::query_scalar("SELECT revoked_at IS NULL FROM scarlett_auth_sessions WHERE id=$1")
+        .bind(foreign).fetch_one(&lab.pool).await?;
+    assert!(foreign_active);
+    lab.finish().await?;
+    Ok(())
+}
+
 #[test]
 fn session_key_and_dev_token_validation_are_strict() {
     assert_eq!(derive_cookie_key(b""), Err(SessionKeyError::Empty));

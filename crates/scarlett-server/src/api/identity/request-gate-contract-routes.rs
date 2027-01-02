@@ -47,6 +47,10 @@
         path: "/web/factory/projects/{id}/goals/bet-verdicts",
         methods: &["POST"],
     },
+    Route { path: "/web/factory/projects/{id}/capacity-holds", methods: &["GET"] },
+    Route { path: "/web/factory/projects/{id}/capacity-grants", methods: &["POST"] },
+    Route { path: "/web/factory/projects/{id}/work-items/{item}/planning-defer", methods: &["POST"] },
+    Route { path: "/web/factory/projects/{id}/work-items/{item}/planning-resume", methods: &["POST"] },
     Route {
         path: "/web/factory/projects/{id}/daily",
         methods: &["GET"],

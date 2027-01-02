@@ -173,11 +173,21 @@ impl Process {
         };
         let result = execute_process(&input.job, &signals, environment, &workspace).await;
         let Some(stage_id) = input.job.stage_id.clone() else { return failure("workspace_checkpoint_failed"); };
-        match run.capture(pool, path, &workspace, stage_id, input.key).await {
-            Ok(record) => *capture = Some(record),
-            Err(class) => return failure(class),
+        let message = match input.job.config.get("checkpoint_message") {
+            Some(value) => match value.as_str() { Some(value) => Some(value), None => return failure("workspace_checkpoint_failed") },
+            None => None,
+        };
+        let outcome = super::worker::command_secrets::mask(outcome(result), masker.as_ref());
+        let body = match results::finish(input.key, outcome.clone()) {
+            Ok(body) => body,
+            Err(_) => return failure("uncertain"),
+        };
+        match tokio::time::timeout(Duration::from_secs(125), run.capture(pool, path, &workspace, stage_id, input.key, input.claim_no, message, &body, environment)).await {
+            Ok(Ok(record)) => *capture = Some(record),
+            Ok(Err(class)) => return failure(class),
+            Err(_) => return failure("uncertain"),
         }
-        super::worker::command_secrets::mask(outcome(result), masker.as_ref())
+        outcome
     }
 }
 
@@ -236,10 +246,7 @@ async fn lock_workspace(path: &Path, lock: FlockOperation, signals: &Signals) ->
         )
         .map_err(|_| "workspace")?,
     );
-    let mut retries = 0_u32;
-    loop {
-        assert!(retries <= MAX_FLOCK_RETRIES);
-        retries = retries.saturating_add(1);
+    for _ in 0..MAX_FLOCK_RETRIES {
         match fs::flock(&file, lock) {
             Ok(()) => return Ok(file),
             Err(rustix::io::Errno::WOULDBLOCK | rustix::io::Errno::INTR) => {}
@@ -251,6 +258,7 @@ async fn lock_workspace(path: &Path, lock: FlockOperation, signals: &Signals) ->
             _ = tokio::time::sleep(Duration::from_millis(25)) => {}
         }
     }
+    Err("workspace")
 }
 
 fn sandbox_cwd(workspace: &File, requested: &str) -> StepResult<PathBuf> {
@@ -360,11 +368,19 @@ async fn process_stage(
     let workspace = lock_workspace(path, lock, signals).await?;
     let output = execute_process(job, signals, environment, &workspace).await?;
     if let Some(stage) = checkpoint {
+        let message = match job.config.get("checkpoint_message") {
+            Some(value) => Some(value.as_str().ok_or("workspace_checkpoint_failed")?),
+            None => None,
+        };
         checkpoint_after_process(signals, async {
-            crate::api_runs::git_materializer::checkpoint_local(path, stage).await.map(|_| ())
+            crate::api_runs::git_materializer::checkpoint_with_identity(path, stage, message, git_identity(environment)).await.map(|_| ())
         }).await?;
     }
     Ok(output)
+}
+
+fn git_identity(environment: &BTreeMap<String, String>) -> Option<(&str, &str)> {
+    Some((environment.get("GIT_AUTHOR_NAME")?.as_str(), environment.get("GIT_AUTHOR_EMAIL")?.as_str()))
 }
 
 async fn execute_process(job: &Job, signals: &Signals, environment: &BTreeMap<String, String>, workspace: &File) -> StepResult<Output> {
@@ -650,11 +666,32 @@ mod tests {
             .args(["log", "-1", "--format=%B"]).output()?;
         assert!(message.status.success());
         let message = String::from_utf8(message.stdout)?;
-        assert_eq!(message.trim_end(), format!("Record stage checkpoint\n\nRun-Id: {}\nExecution: 2\nFiring: 17\nAttempt: 3", stage.run_id));
+        assert_eq!(message.trim_end(), format!("Record stage checkpoint\n\nStage execution 2, firing 17, attempt 3\n\nRun-Id: {}\nExecution: 2\nFiring: 17\nAttempt: 3", stage.run_id));
         let content = std::process::Command::new("git").current_dir(root.path())
             .args(["show", "HEAD:result.txt"]).output()?;
         assert!(content.status.success());
         assert_eq!(content.stdout, b"data");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn checkpoint_preserves_existing_trailers_from_job_message() -> Result<(), Box<dyn Error>> {
+        bwrap::ensure_isolated_root().map_err(std::io::Error::other)?;
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir()?;
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;
+        crate::api_runs::git_materializer::initialize_empty(root.path()).await?;
+        let stage = crate::api_runs::stage_checkpoints::StageAttempt {
+            run_id: uuid::Uuid::new_v4(), execution: 2, firing: 17, attempt: 3,
+        };
+        let step = job(root.path(), json!({"command":"printf data > result.txt", "checkpoint_message":"Changes\n\nReviewed-by: A"}));
+        let output = process_stage(&step, &Signals::default(), &BTreeMap::new(), Some(stage)).await?;
+        assert!(output.status.success());
+        let output = std::process::Command::new("git").current_dir(root.path())
+            .args(["log", "-1", "--format=%B"]).output()?;
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8(output.stdout)?.trim_end(), format!(
+            "Changes\n\nReviewed-by: A\nRun-Id: {}\nExecution: 2\nFiring: 17\nAttempt: 3", stage.run_id));
         Ok(())
     }
 

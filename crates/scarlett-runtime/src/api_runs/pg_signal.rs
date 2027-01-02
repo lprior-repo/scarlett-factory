@@ -18,15 +18,15 @@ pub(super) struct LiveChannel {
     pub(super) steerable: bool,
 }
 
-struct ModelTarget {
-    key: StepKey,
-    claim_no: i64,
-    node: String,
-    session: bool,
-    signalled: bool,
+pub(super) struct ModelTarget {
+    pub(super) key: StepKey,
+    pub(super) claim_no: i64,
+    pub(super) node: String,
+    pub(super) session: bool,
+    pub(super) signalled: bool,
 }
 
-async fn model_targets(
+pub(super) async fn model_targets(
     tx: &mut Transaction<'_, Postgres>,
     project: &str,
     run: Uuid,

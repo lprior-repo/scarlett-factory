@@ -333,6 +333,12 @@ pub struct Timeline {
     pub forked_from: Option<ForkOrigin>,
 }
 
+impl Timeline {
+    pub fn resolve_target(&self, target: Option<&ForkTarget>) -> Result<&TimelineEntry, ControlError> {
+        decide::resolve_target(self, target)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Run {
     pub id: RunId,

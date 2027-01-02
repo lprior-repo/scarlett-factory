@@ -1,5 +1,6 @@
 use super::{
     common::*,
+    graph_access::readable_item_page,
     reads::labelled_page,
 };
 use axum::{http::StatusCode, response::Response};
@@ -270,8 +271,8 @@ pub(super) async fn search_result(
     Ok(body)
 }
 
-pub(super) async fn activity(pool: &PgPool, tenant: &Tenant, params: &Params) -> Response {
-    match activity_result(pool, tenant, params).await {
+pub(super) async fn activity(pool: &PgPool, tenant: &Tenant, params: &Params, allowed: &[String]) -> Response {
+    match activity_result(pool, tenant, params, allowed).await {
         Ok(body) => json_response(StatusCode::OK, body),
         Err(response) => response,
     }
@@ -281,14 +282,15 @@ pub(super) async fn activity_result(
     pool: &PgPool,
     tenant: &Tenant,
     params: &Params,
+    allowed: &[String],
 ) -> DbResult<Value> {
     let size = limit(params, "limit", 25)?;
     let (time, after_id) = time_cursor(params, "cursor")?;
     let scope = id_param(params, "scopeId")?;
     let page_filter = id_param(params, "pageId")?;
-    let rows=sqlx::query("SELECT a.*,p.scope_id AS readable_scope_id FROM scarlett_knowledge_activity a JOIN scarlett_knowledge_pages p ON p.org_id=a.org_id AND p.project_id=a.project_id AND p.instance_key=a.instance_key AND p.id=a.page_id AND p.deleted_at IS NULL AND p.merged_into IS NULL WHERE a.org_id=$1 AND a.project_id=$2 AND a.instance_key=$3 AND ($4::text IS NULL OR p.scope_id=$4) AND ($5::text IS NULL OR a.page_id=$5) AND (a.note_id IS NULL OR EXISTS (SELECT 1 FROM scarlett_knowledge_notes n WHERE n.org_id=a.org_id AND n.project_id=a.project_id AND n.instance_key=a.instance_key AND n.id=a.note_id AND n.deleted_at IS NULL)) AND ($7::timestamptz IS NULL OR (a.created_at,a.id)<($7,$8)) ORDER BY a.created_at DESC,a.id DESC LIMIT $6")
+    let rows=sqlx::query("SELECT a.*,p.scope_id AS readable_scope_id FROM scarlett_knowledge_activity a JOIN scarlett_knowledge_pages p ON p.org_id=a.org_id AND p.project_id=a.project_id AND p.instance_key=a.instance_key AND p.id=a.page_id AND p.scope_id=ANY($9) AND p.deleted_at IS NULL AND p.merged_into IS NULL WHERE a.org_id=$1 AND a.project_id=$2 AND a.instance_key=$3 AND ($4::text IS NULL OR p.scope_id=$4) AND ($5::text IS NULL OR a.page_id=$5) AND (a.note_id IS NULL OR EXISTS (SELECT 1 FROM scarlett_knowledge_notes n WHERE n.org_id=a.org_id AND n.project_id=a.project_id AND n.instance_key=a.instance_key AND n.id=a.note_id AND n.page_id=a.page_id AND n.deleted_at IS NULL)) AND ($7::timestamptz IS NULL OR (a.created_at,a.id)<($7,$8)) ORDER BY a.created_at DESC,a.id DESC LIMIT $6")
         .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(scope).bind(page_filter)
-        .bind(sql_index(size + 1)?).bind(time).bind(after_id).fetch_all(pool).await
+        .bind(sql_index(size + 1)?).bind(time).bind(after_id).bind(allowed).fetch_all(pool).await
         .map_err(|cause|internal("Error reading Knowledge activity",cause))?;
     let next = (rows.len() > size).then(|| row_time_cursor(&rows[size - 1])).transpose()?;
     let mut events = Vec::new();
@@ -311,8 +313,9 @@ pub(super) async fn sequence(
     tenant: &Tenant,
     id: &str,
     params: &Params,
+    allowed: &[String],
 ) -> Response {
-    match sequence_result(pool, tenant, id, params).await {
+    match sequence_result(pool, tenant, id, params, allowed).await {
         Ok(body) => json_response(StatusCode::OK, body),
         Err(response) => response,
     }
@@ -432,6 +435,7 @@ async fn search_sequence<'a>(
     pool: &PgPool,
     tenant: &'a Tenant,
     id: &'a str,
+    allowed: &'a [String],
     position: bool,
     since: Option<Timestamp>,
     until: Option<Timestamp>,
@@ -444,16 +448,8 @@ async fn search_sequence<'a>(
         return Ok(json!({"items":[],"nextCursor":null}));
     }
     let text = sequence_search_text();
-    let mut sql = QueryBuilder::<Postgres>::new(
-        "WITH candidates AS (SELECT * FROM scarlett_knowledge_sequence_items WHERE org_id=",
-    );
-    sql.push_bind(&tenant.org);
-    sql.push(" AND project_id=");
-    sql.push_bind(&tenant.project);
-    sql.push(" AND instance_key=");
-    sql.push_bind(&tenant.key);
-    sql.push(" AND sequence_id=");
-    sql.push_bind(id);
+    let mut sql = QueryBuilder::new("WITH candidates AS (");
+    sequence_query(&mut sql, tenant, id, allowed);
     sql.push(" AND deleted_at IS NULL");
     push_range(&mut sql, since, until);
     if let Some(filter) = filter {
@@ -517,6 +513,7 @@ pub(super) async fn sequence_result(
     tenant: &Tenant,
     id: &str,
     params: &Params,
+    allowed: &[String],
 ) -> DbResult<Value> {
     if first(params, "itemId").is_some() && params.len() > 1 {
         return Err(bad_query(
@@ -524,29 +521,14 @@ pub(super) async fn sequence_result(
             "Use itemId without other sequence query parameters",
         ));
     }
-    if page_by_id(pool, tenant, id).await?.is_none() {
-        return Err(error(StatusCode::NOT_FOUND, "Knowledge sequence not found"));
-    }
-    let sequence = sqlx::query("SELECT * FROM scarlett_knowledge_sequences WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND page_id=$4")
-        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(id).fetch_optional(pool).await
+    let sequence = sqlx::query("SELECT s.* FROM scarlett_knowledge_sequences s JOIN scarlett_knowledge_pages p ON (p.org_id,p.project_id,p.instance_key,p.id)=(s.org_id,s.project_id,s.instance_key,s.page_id) WHERE s.org_id=$1 AND s.project_id=$2 AND s.instance_key=$3 AND s.page_id=$4 AND p.scope_id=ANY($5) AND p.deleted_at IS NULL AND p.merged_into IS NULL")
+        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(id).bind(allowed).fetch_optional(pool).await
         .map_err(|cause|internal("Error reading Knowledge sequence",cause))?;
     let Some(sequence) = sequence else {
         return Err(error(StatusCode::NOT_FOUND, "Knowledge sequence not found"));
     };
     if let Some(item_id) = first(params, "itemId") {
-        if item_id.is_empty() || item_id.chars().count() > 256 {
-            return Err(bad_query("itemId", "Expected 1 to 256 characters"));
-        }
-        let row=sqlx::query("SELECT * FROM scarlett_knowledge_sequence_items WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND sequence_id=$4 AND id=$5")
-            .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(id).bind(item_id).fetch_optional(pool).await
-            .map_err(|cause|internal("Error reading Knowledge sequence",cause))?;
-        let Some(row) = row else {
-            return Err(error(StatusCode::NOT_FOUND, "Knowledge item not found"));
-        };
-        if optional_date(&row, "deleted_at")?.is_some() {
-            return Err(error(StatusCode::NOT_FOUND, "Knowledge item not found"));
-        }
-        return Ok(json!({"items":[item_json(&row)?],"nextCursor":null}));
+        return sequence_item(pool, tenant, id, item_id, allowed).await;
     }
     let position = string(&sequence, "order_by")? == "position";
     let since = timestamp_param(params, "since")?;
@@ -591,6 +573,7 @@ pub(super) async fn sequence_result(
             pool,
             tenant,
             id,
+            allowed,
             position,
             since,
             until,
@@ -601,21 +584,71 @@ pub(super) async fn sequence_result(
         )
         .await;
     }
-    let mut sql = QueryBuilder::<Postgres>::new(
-        "SELECT * FROM scarlett_knowledge_sequence_items WHERE org_id=",
-    );
-    sql.push_bind(&tenant.org);
-    sql.push(" AND project_id=");
-    sql.push_bind(&tenant.project);
-    sql.push(" AND instance_key=");
-    sql.push_bind(&tenant.key);
-    sql.push(" AND sequence_id=");
-    sql.push_bind(id);
+    sequence_page(pool, tenant, id, allowed, SequencePage {
+        params, position, since, until, ascending, include_deleted, filter: filter.as_ref(), size,
+    }).await
+}
+
+async fn sequence_item(
+    pool: &PgPool,
+    tenant: &Tenant,
+    id: &str,
+    item_id: &str,
+    allowed: &[String],
+) -> DbResult<Value> {
+    if item_id.is_empty() || item_id.chars().count() > 256 {
+        return Err(bad_query("itemId", "Expected 1 to 256 characters"));
+    }
+    let mut sql = QueryBuilder::new(String::new());
+    sequence_query(&mut sql, tenant, id, allowed);
+    sql.push(" AND i.deleted_at IS NULL AND i.id=").push_bind(item_id);
+    let row = sql.build().fetch_optional(pool).await
+        .map_err(|cause| internal("Error reading Knowledge sequence", cause))?;
+    let Some(row) = row else {
+        return Err(error(StatusCode::NOT_FOUND, "Knowledge item not found"));
+    };
+    Ok(json!({"items":[item_json(&row)?],"nextCursor":null}))
+}
+
+struct SequencePage<'a> {
+    params: &'a Params,
+    position: bool,
+    since: Option<Timestamp>,
+    until: Option<Timestamp>,
+    ascending: bool,
+    include_deleted: bool,
+    filter: Option<&'a SequenceTypeFilter>,
+    size: usize,
+}
+
+fn sequence_query<'a>(sql: &mut QueryBuilder<'a, Postgres>, tenant: &'a Tenant, id: &'a str, allowed: &'a [String]) {
+    sql.push(concat!(
+        "SELECT i.*, CASE WHEN i.stamp_scope_ids IS NOT NULL THEN ARRAY(",
+        "SELECT stamp.id FROM unnest(i.stamp_scope_ids) WITH ORDINALITY stamp(id,ord) WHERE stamp.id=ANY($1) ORDER BY stamp.ord) END AS readable_stamps ",
+        "FROM scarlett_knowledge_sequence_items i CROSS JOIN (SELECT "
+    )).push_bind(allowed).push("::text[] AS scopes) scope_access WHERE i.org_id=").push_bind(&tenant.org)
+        .push(" AND i.project_id=").push_bind(&tenant.project)
+        .push(" AND i.instance_key=").push_bind(&tenant.key)
+        .push(" AND i.sequence_id=").push_bind(id)
+        .push(" AND EXISTS (SELECT 1 FROM scarlett_knowledge_pages home WHERE (home.org_id,home.project_id,home.instance_key,home.id)=(i.org_id,i.project_id,i.instance_key,i.sequence_id) AND home.scope_id=ANY(scope_access.scopes) AND home.deleted_at IS NULL AND home.merged_into IS NULL)")
+        .push(" AND ").push(readable_item_page!("i", "scope_access.scopes"));
+}
+
+async fn sequence_page(
+    pool: &PgPool,
+    tenant: &Tenant,
+    id: &str,
+    allowed: &[String],
+    query: SequencePage<'_>,
+) -> DbResult<Value> {
+    let SequencePage { params, position, since, until, ascending, include_deleted, filter, size } = query;
+    let mut sql = QueryBuilder::new(String::new());
+    sequence_query(&mut sql, tenant, id, allowed);
     if !include_deleted {
         sql.push(" AND deleted_at IS NULL");
     }
     push_range(&mut sql, since, until);
-    if let Some(filter) = filter.as_ref() {
+    if let Some(filter) = filter {
         push_type_filter(&mut sql, filter);
     }
     let cursor = first(params, "cursor")

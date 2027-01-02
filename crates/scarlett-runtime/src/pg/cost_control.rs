@@ -506,8 +506,18 @@ pub async fn create_budget(
     .bind(input.limit_amount)
     .fetch_one(&mut **tx)
     .await?;
+    record_budget_revision(tx, org_id, project_id, &row).await?;
     bump_project(tx, org_id, project_id).await?;
     budget_dto(row, Usage { spent: 0, reserved: 0, unknown: 0 }, at)
+}
+
+async fn record_budget_revision(
+    tx: &mut Transaction<'_, Postgres>, org_id: &str, project_id: Uuid, row: &BudgetRow,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO public.factory_cost_budget_history (budget_id,org_id,project_id,revision,limit_amount,recorded_at) VALUES ($1,$2,$3,$4,$5,$6)")
+        .bind(row.id).bind(org_id).bind(project_id).bind(row.revision).bind(row.limit_amount).bind(row.updated_at)
+        .execute(&mut **tx).await?;
+    Ok(())
 }
 
 pub async fn list_budgets(
@@ -748,6 +758,7 @@ pub async fn update_budget(
     if current.spent.saturating_add(current.reserved) > limit_amount {
         return Err(CostError::InvalidInput);
     }
+    record_budget_revision(tx, org_id, project_id, &row).await?;
     bump_project(tx, org_id, project_id).await?;
     budget_dto(row, current, at)
 }
@@ -757,27 +768,21 @@ pub(super) async fn matching_budgets(
     identity: &AttemptIdentity,
     context: DispatchCostContext<'_>,
 ) -> Result<Vec<MatchingBudget>, CostError> {
+    let missing_scope: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM factory_cost_budgets WHERE org_id=$1 AND project_id=$2 AND tier=$3 AND goal_id IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM factory_board_items WHERE org_id=$1 AND factory_project_id=$2::text AND work_item_id=$4 AND NULLIF(metadata->>'objectiveId','') IS NOT NULL)")
+        .bind(&identity.org_id).bind(context.project_id).bind(context.tier).bind(&identity.work_item_id)
+        .fetch_one(&mut **tx).await?;
+    if missing_scope { return Err(CostError::EnforcementUnavailable); }
     let rows = sqlx::query_as::<_, (Uuid, String, String, i64)>(
         "SELECT id,unit,period,limit_amount FROM factory_cost_budgets \
-         WHERE org_id=$1 AND project_id=$2 AND goal_id IS NULL AND tier=$3 ORDER BY id FOR UPDATE",
+         WHERE org_id=$1 AND project_id=$2 AND tier=$3 AND (goal_id IS NULL OR goal_id IN \
+           (SELECT metadata->>'objectiveId' FROM factory_board_items WHERE org_id=$1 AND factory_project_id=$2::text AND work_item_id=$4)) ORDER BY id FOR UPDATE",
     )
     .bind(&identity.org_id)
     .bind(context.project_id)
     .bind(context.tier)
+    .bind(&identity.work_item_id)
     .fetch_all(&mut **tx)
     .await?;
-    let goal_scoped: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM factory_cost_budgets \
-         WHERE org_id=$1 AND project_id=$2 AND goal_id IS NOT NULL AND tier=$3)",
-    )
-    .bind(&identity.org_id)
-    .bind(context.project_id)
-    .bind(context.tier)
-    .fetch_one(&mut **tx)
-    .await?;
-    if goal_scoped {
-        return Err(CostError::EnforcementUnavailable);
-    }
     let mut result = Vec::with_capacity(rows.len());
     for (id, unit, period, limit) in rows {
         let unit = match unit.as_str() {

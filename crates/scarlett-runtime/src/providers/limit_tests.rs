@@ -1,13 +1,13 @@
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures::StreamExt;
-use rig_core::http_client::{
-    self, BoxedStream, Bytes, HttpClientExt, LazyBody, MultipartForm, Request, Response,
-    StreamingResponse,
-};
+use rig_core::http_client::{self, Bytes, HttpClientExt, Request, RequestBody, Response, ResponseBody};
 
-use super::*;
+use rig_core::wire::Mode;
+
+use super::http_transport::{MAX_BUFFERED_BODY_BYTES, RequestLimits, SessionHeaderClient};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -39,36 +39,34 @@ impl StubTransport {
 impl HttpClientExt for StubTransport {
     fn send(
         &self,
-        _: Request<Bytes>,
-    ) -> impl Future<Output = http_client::Result<Response<LazyBody>>> + 'static {
-        let body: LazyBody = Box::pin(std::future::ready(Ok(self.buffered.clone())));
-        async move { Ok(Response::new(body)) }
+        request: Request<RequestBody>,
+    ) -> impl Future<Output = Result<Response<ResponseBody>, http_client::Error>> + 'static {
+        let this = self.clone();
+        let streaming = request.extensions().get::<Mode>() == Some(&Mode::Streaming);
+        async move {
+            if !streaming {
+                return Ok(Response::new(ResponseBody::Complete(this.buffered)));
+            }
+            let streamed = this.streamed
+                .ok_or_else(|| http_client::Error::permanent("streaming fixture absent"))?;
+            let body = ResponseBody::stream(futures::stream::iter([Ok(streamed)]).chain(
+                futures::stream::once(async move {
+                    this.release.notified().await;
+                    Ok(Bytes::new())
+                }),
+            ));
+            Response::builder()
+                .header("content-type", "text/event-stream")
+                .body(body)
+                .map_err(http_client::Error::Protocol)
+        }
     }
+}
 
-    fn send_multipart(
-        &self,
-        _: Request<MultipartForm>,
-    ) -> impl Future<Output = http_client::Result<Response<LazyBody>>> + 'static {
-        async { panic!("fixture does not support multipart") }
-    }
-
-    async fn send_streaming(&self, _: Request<Bytes>) -> http_client::Result<StreamingResponse> {
-        let release = Arc::clone(&self.release);
-        let streamed = self
-            .streamed
-            .clone()
-            .ok_or_else(|| http_client::Error::permanent("streaming fixture absent"))?;
-        let body: BoxedStream = Box::pin(futures::stream::iter([Ok(streamed)]).chain(
-            futures::stream::once(async move {
-                release.notified().await;
-                Ok(Bytes::new())
-            }),
-        ));
-        Response::builder()
-            .header("content-type", "text/event-stream")
-            .body(body)
-            .map_err(http_client::Error::Protocol)
-    }
+fn request(mode: Mode) -> Request<RequestBody> {
+    let mut request = Request::new(RequestBody::Bytes(Bytes::new()));
+    request.extensions_mut().insert(mode);
+    request
 }
 
 fn tiny_limits(permits: usize) -> RequestLimits {
@@ -82,9 +80,10 @@ async fn buffered_body_at_limit_is_delivered_and_over_limit_is_rejected() -> Tes
         tiny_limits(2),
     );
     let delivered = at_limit
-        .send(Request::new(Bytes::new()))
+        .send(request(Mode::Unary))
         .await?
         .into_body()
+        .read_all()
         .await?;
     assert_eq!(delivered.len(), MAX_BUFFERED_BODY_BYTES);
 
@@ -93,9 +92,10 @@ async fn buffered_body_at_limit_is_delivered_and_over_limit_is_rejected() -> Tes
         tiny_limits(2),
     );
     let error = over_limit
-        .send(Request::new(Bytes::new()))
+        .send(request(Mode::Unary))
         .await?
         .into_body()
+        .read_all()
         .await
         .err()
         .ok_or("oversized buffered body was accepted")?;
@@ -113,7 +113,7 @@ async fn stalled_stream_hits_total_deadline_once_then_closes() -> TestResult {
         StubTransport::streamed(b"data: one\n\n".to_vec(), release),
         tiny_limits(2),
     );
-    let response = client.send_streaming(Request::new(Bytes::new())).await?;
+    let response = client.send(request(Mode::Streaming)).await?;
     let mut body = response.into_body();
     let first = body.next().await.ok_or("stream closed early")??;
     assert_eq!(first, Bytes::from_static(b"data: one\n\n"));
@@ -135,8 +135,8 @@ async fn stalled_stream_hits_total_deadline_once_then_closes() -> TestResult {
 async fn in_flight_limit_queues_the_second_request_until_its_deadline() -> TestResult {
     let client =
         SessionHeaderClient::with_limits(StubTransport::buffered(b"ok".to_vec()), tiny_limits(1));
-    let first = client.send(Request::new(Bytes::new())).await?;
-    let second = client.send(Request::new(Bytes::new()));
+    let first = client.send(request(Mode::Unary)).await?;
+    let second = client.send(request(Mode::Unary));
     let error = tokio::time::timeout(Duration::from_secs(60), second)
         .await?
         .err()
@@ -153,12 +153,13 @@ async fn in_flight_limit_queues_the_second_request_until_its_deadline() -> TestR
 async fn dropping_an_unread_body_releases_its_permit_for_the_next_request() -> TestResult {
     let client =
         SessionHeaderClient::with_limits(StubTransport::buffered(b"ok".to_vec()), tiny_limits(1));
-    let first = client.send(Request::new(Bytes::new())).await?;
+    let first = client.send(request(Mode::Unary)).await?;
     drop(first.into_body());
     let bytes = client
-        .send(Request::new(Bytes::new()))
+        .send(request(Mode::Unary))
         .await?
         .into_body()
+        .read_all()
         .await?;
     assert_eq!(bytes, Bytes::from_static(b"ok"));
     Ok(())

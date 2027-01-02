@@ -32,9 +32,14 @@ tasks:
     deps: ['~:test-properties']
     inputs: ['@group(rust)', '@group(dependencies)']
     options: *quality
+  critical-proofs:
+    command: 'cargo run --locked -p scarlett-requirements -- critical-proofs'
+    deps: ['~:unsafe-evidence', '~:changed-mutation-score']
+    inputs: ['@group(rust)', '@group(dependencies)', '/verification/kani/**/*']
+    options: *quality
   fuzz-touched:
     command: 'cargo run --locked -p scarlett-requirements -- fuzz-touched'
-    deps: ['~:changed-mutation-score']
+    deps: ['~:critical-proofs']
     inputs: ['@group(rust)', '@group(dependencies)']
     options: *quality
   test:

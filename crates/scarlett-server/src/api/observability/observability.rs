@@ -403,6 +403,7 @@ pub(crate) fn capabilities_snapshot(request: &Request) -> Value {
         flags["feedback"] = json!(true);
         flags["feedbackReplacement"] = json!(true);
         flags["traceQuery"] = json!(true);
+        flags["traceQueryAggregatedRoots"] = json!(true);
         flags["spanQuery"] = json!(true);
         flags["spanQueryContextFields"] = json!(true);
         flags["spanQueryDurationSort"] = json!(true);

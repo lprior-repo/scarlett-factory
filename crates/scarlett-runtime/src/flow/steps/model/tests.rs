@@ -136,7 +136,8 @@ fn invalid_provider_replies_return_errors_instead_of_panicking() {
 
 #[test]
 fn fallback_routes_are_bounded_and_one_shot_only() -> Result<(), &'static str> {
-    let prepared = prepare(&json!({"prompt": "question", "model": "primary", "fallback": ["backup"]}))?;
+    let config = json!({"prompt": "question", "model": "primary", "fallback": ["backup"]});
+    let prepared = prepare(&config)?;
     assert_eq!(prepared.fallback, vec!["backup"]);
     let too_many = json!({"prompt": "question", "model": "primary", "fallback": ["a", "b", "c", "d", "e"]});
     assert!(prepare(&too_many).is_err());
@@ -325,7 +326,7 @@ async fn injected_model_transport_controls_dispatch() -> Result<(), Box<dyn std:
         fn send(&self, request: reqwest::Request) -> Pin<Box<dyn Future<Output = Result<Response, reqwest::Error>> + Send + '_>> {
             assert_eq!(request.url().path(), "/v1/chat/completions");
             Box::pin(async {
-                let response = reqwest::http::Response::builder()
+                let response = http::Response::builder()
                     .status(200)
                     .header("content-type", "application/json")
                     .body(r#"{"choices":[{"message":{"content":"simulated"}}]}"#)
@@ -344,11 +345,11 @@ async fn injected_model_transport_controls_dispatch() -> Result<(), Box<dyn std:
         key: StepKey { run_id: uuid::Uuid::from_u128(7), execution: 1, firing: 1, attempt: 0 },
         job: crate::flow::steps::Job {
             kind: "model".into(), node: "review".into(), config: json!({}),
-            inputs: Vec::new(), generation: 0, scope: 0, workspace: None,
+            inputs: Vec::new(), generation: 0, scope: 0, workspace: None, stage_id: None,
         },
         claim_no: 1,
     };
-    let result = model.dispatch(&input, b"{}".to_vec(), "model-test", chrono::Utc::now())
+    let result = model.dispatch(&input, b"{}".to_vec(), "model-test", chrono::Utc::now(), 0)
         .await.map_err(|(class, _)| class)?;
     assert_eq!(result.0, "simulated");
     Ok(())
@@ -368,7 +369,7 @@ async fn simulated_clock_and_model_complete_engine_run() -> Result<(), Box<dyn s
     struct SimTransport;
     impl ModelTransport for SimTransport {
         fn send(&self, _: reqwest::Request) -> Pin<Box<dyn Future<Output = Result<Response, reqwest::Error>> + Send + '_>> {
-            Box::pin(async { Ok(Response::from(reqwest::http::Response::new(r#"{"choices":[{"message":{"content":"simulated answer"}}]}"#))) })
+            Box::pin(async { Ok(Response::from(http::Response::new(r#"{"choices":[{"message":{"content":"simulated answer"}}]}"#))) })
         }
     }
     let clock = Arc::new(SimClock { start: tokio::time::Instant::now(), seconds: AtomicU64::new(0) });
@@ -389,8 +390,8 @@ async fn simulated_clock_and_model_complete_engine_run() -> Result<(), Box<dyn s
     assert!(out.commands.iter().any(|command| matches!(command, Command::Start { firing: id, .. } if *id == firing)));
     let (state, _) = engine::apply(state, Event::StepStarted { firing, attempt: 1 }, Out::default());
     let model = Model::new("http://127.0.0.1:8888/v1", "local".into(), pool)?.with_transport(Arc::new(SimTransport));
-    let input = StepInput { key: StepKey { run_id: uuid::Uuid::from_u128(7), execution: 1, firing: 1, attempt: 1 }, job: crate::flow::steps::Job { kind: "model".into(), node: "model".into(), config: json!({}), inputs: Vec::new(), generation: 0, scope: 0, workspace: None }, claim_no: 1 };
-    let (text, _) = model.dispatch(&input, b"{}".to_vec(), "model-test", chrono::DateTime::<chrono::Utc>::from(clock.wall())).await.map_err(|(class, _)| class)?;
+    let input = StepInput { key: StepKey { run_id: uuid::Uuid::from_u128(7), execution: 1, firing: 1, attempt: 1 }, job: crate::flow::steps::Job { kind: "model".into(), node: "model".into(), config: json!({}), inputs: Vec::new(), generation: 0, scope: 0, workspace: None, stage_id: None }, claim_no: 1 };
+    let (text, _) = model.dispatch(&input, b"{}".to_vec(), "model-test", chrono::DateTime::<chrono::Utc>::from(clock.wall()), 0).await.map_err(|(class, _)| class)?;
     let (state, _) = engine::apply(state, Event::Finished { firing, attempt: 1, outcome: Outcome::new(Status::Success, json!(text)) }, Out::default());
     assert_eq!(state.result_outcome(NodeId::new(0)).map(|result| result.output.as_ref()), Some(&json!("simulated answer")));
     Ok(())
@@ -431,11 +432,12 @@ async fn model_requests_carry_the_run_identity_on_start_and_resume() -> Result<(
                 generation: 0,
                 scope: 0,
                 workspace: None,
+                stage_id: None,
             },
             claim_no,
         };
         let (text, _) = model
-            .dispatch(&input, b"{}".to_vec(), "model-test", chrono::Utc::now())
+            .dispatch(&input, b"{}".to_vec(), "model-test", chrono::Utc::now(), 0)
             .await
             .map_err(|(class, _)| class)?;
         assert_eq!(text, "ok");

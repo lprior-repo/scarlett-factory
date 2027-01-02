@@ -682,6 +682,27 @@ async fn fork_and_rewind_preserve_source() {
 }
 
 #[tokio::test]
+async fn timeline_resolves_checkpoint_targets_from_a_scoped_read() {
+    let store = FakeStore::default();
+    let mut run = run(RUN_A, Status::Succeeded);
+    run.timeline.entries = vec![entry(1, "prepare", 1), entry(2, "build", 1), entry(3, "build", 2)];
+    store.seed(&scope(), run);
+    let timeline = get_timeline(&store, &scope(), &id(RUN_A), &actor()).await.unwrap();
+    for (target, ordinal) in [
+        (Some(ForkTarget::Ordinal(2)), 2),
+        (Some(ForkTarget::SpecificVisit("build".to_owned(), 1)), 2),
+        (Some(ForkTarget::LatestVisit("build".to_owned())), 3),
+        (None, 3),
+    ] {
+        assert_eq!(timeline.resolve_target(target.as_ref()).unwrap().ordinal, ordinal);
+    }
+    let error = timeline.resolve_target(Some(&ForkTarget::Ordinal(4))).unwrap_err();
+    assert!(matches!(error, ControlError::Invalid { detail } if detail.contains("out of range")));
+    let error = timeline.resolve_target(Some(&ForkTarget::LatestVisit("test".to_owned()))).unwrap_err();
+    assert!(matches!(error, ControlError::Invalid { detail } if detail.contains("no checkpoint found")));
+}
+
+#[tokio::test]
 async fn timeline_and_question_reads_are_scoped_and_paginated() {
     let store = FakeStore::default();
     let mut seeded = checkpoints(RUN_A, Status::Blocked);

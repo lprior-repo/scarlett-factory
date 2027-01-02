@@ -6,12 +6,13 @@ mod tests;
 use crate::{
     screens::runs::{
         client::Api as RunsApi,
-        common::{Empty, Failure, Loading},
+        common::{Empty, Failure},
         model::{ListQuery, Run},
     },
     screens::administration::{self, PlatformClient},
     routes::{Route, board_route},
     shell::FactoryShellData,
+    ui::{Wording, resource_view},
 };
 
 const RECENT_RUNS: u64 = 6;
@@ -44,7 +45,6 @@ pub(crate) fn Home(project_id: String) -> Element {
             main { class: "factory-home", p { role: "status", "Loading factory…" } }
         };
     };
-    let runs_snapshot = runs.read();
     rsx! {
         main { class: "factory-home",
             h1 { "{project.name}" }
@@ -74,17 +74,10 @@ pub(crate) fn Home(project_id: String) -> Element {
                     button { r#type: "button", onclick: move |_| revision += 1, "Refresh" }
                     Link { to: Route::ParityRuns { project_id: project_id.clone(), query: String::new() }, "All runs" }
                 }
-                match &*runs_snapshot {
-                    None => rsx! { Loading { label: "Loading recent runs…" } },
-                    Some(Err(error)) => rsx! { Failure {
-                        title: "Couldn't load recent runs",
-                        message: error.to_string(),
-                        on_retry: move |_| revision += 1,
-                    } },
-                    Some(Ok(page)) if page.data.is_empty() => rsx! {
+                {resource_view(runs, Wording { loading: "Loading recent runs…", failure: "Couldn't load recent runs" }, |page| rsx! {
+                    if page.data.is_empty() {
                         Empty { title: "No runs yet", description: "Start a run to see it here." }
-                    },
-                    Some(Ok(page)) => rsx! {
+                    } else {
                         ul { class: "factory-home-run-list",
                             for run in page.data.iter().cloned() {
                                 RecentRun {
@@ -97,8 +90,8 @@ pub(crate) fn Home(project_id: String) -> Element {
                                 }
                             }
                         }
-                    },
-                }
+                    }
+                })}
             }
             SystemPanel { project_id: project_id.clone() }
         }

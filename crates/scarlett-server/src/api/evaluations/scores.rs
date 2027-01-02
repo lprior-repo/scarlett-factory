@@ -95,9 +95,15 @@ pub(super) async fn handle(
         Err(response) => return *response,
     };
     if path == "/api/scores/scorers" {
+        if method != Method::GET {
+            return not_found();
+        }
         return registry::list(&storage.pool, &scope, &headers, None).await;
     }
     if let Some(id) = path.strip_prefix("/api/scores/scorers/") {
+        if method != Method::GET {
+            return not_found();
+        }
         return registry::list(
             &storage.pool,
             &scope,

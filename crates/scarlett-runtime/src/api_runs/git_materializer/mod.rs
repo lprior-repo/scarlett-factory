@@ -10,7 +10,7 @@ pub use resolve::{
     AuthorizedRepository, MirrorSource, TrustedMirror, authorize_repository, trusted_mirror,
     trusted_mirror_for_pin,
 };
-pub(crate) use checkout::{checkpoint_local, checkout_pinned, initialize_empty};
+pub(crate) use checkout::{checkpoint_local, checkpoint_with_identity, checkout_pinned, find_checkpoint, initialize_empty};
 pub use revision::{
     GitSource, ResolvedRevision, RevisionRequest, pinned_provenance, resolve_revision_at,
 };

@@ -74,7 +74,7 @@ pub(super) fn validate_external_key(key: &str) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
-pub(super) async fn wake_parent(
+pub(crate) async fn wake_parent(
     tx: &mut Transaction<'_, Postgres>,
     parent: Uuid,
     child: Uuid,

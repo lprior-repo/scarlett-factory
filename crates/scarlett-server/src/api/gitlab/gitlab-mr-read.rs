@@ -12,7 +12,7 @@ use super::{
 
 const LOCAL: &str = "local";
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
-const LINKED_TARGET_SQL: &str = "SELECT r.external_id, r.slug, \
+const LINKED_TARGET_SQL: &str = "SELECT c.id::text AS connection_id, r.external_id, r.slug, \
     CASE WHEN jsonb_typeof(connection_i.provider_metadata::jsonb->'host') = 'string' \
       THEN connection_i.provider_metadata->>'host' END AS connection_host, \
     CASE WHEN jsonb_typeof(target_i.provider_metadata::jsonb->'host') = 'string' \
@@ -27,14 +27,15 @@ const LINKED_TARGET_SQL: &str = "SELECT r.external_id, r.slug, \
     JOIN factory_project_repositories pr ON pr.connection_id = c.id::text AND pr.id::text = $3 \
     JOIN source_control_repositories r ON r.id::text = pr.repository_id \
     JOIN source_control_installations target_i ON target_i.id::text = r.installation_id \
-      AND target_i.org_id = $1 AND target_i.integration_id = 'gitlab' \
+      AND target_i.org_id = $1 AND target_i.integration_id = 'gitlab' AND target_i.id::text = c.installation_id \
     JOIN source_control_installations connection_i ON connection_i.id::text = c.installation_id \
       AND connection_i.org_id = $1 AND connection_i.integration_id = 'gitlab' \
     WHERE p.id = $2::uuid AND c.integration_id = 'gitlab'";
 
 #[derive(sqlx::FromRow)]
-struct LinkedTarget {
-    external_id: String,
+pub(super) struct LinkedTarget {
+    pub(super) connection_id: String,
+    pub(super) external_id: String,
     slug: String,
     connection_host: Option<String>,
     target_host: Option<String>,
@@ -48,7 +49,7 @@ pub(in crate::units) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    let Some(gitlab) = super::issue_read::read_context(&storage, &request) else {
+    if !matches!(*request.method(), axum::http::Method::GET | axum::http::Method::HEAD) {
         return crate::units::route_registry_api::fallback(State(original), request).await;
     };
     if let Some(refusal) = tenant_refusal(&request) {
@@ -127,14 +128,19 @@ pub(in crate::units) async fn handle(
             request.headers(),
         );
     }
-    if let Err(message) = check_linked_host(target.target_host.as_deref(), &gitlab.endpoint_host) {
+    let gitlab = match storage.gitlab_for(LOCAL, &factory_project_id, &target.connection_id).await {
+        Ok(Some(client)) => client,
+        Ok(None) => return respond(error(StatusCode::SERVICE_UNAVAILABLE, "gitlab_not_configured"), request.headers()),
+        Err(cause) => return respond(store_failure("GitLab credential lookup", &cause), request.headers()),
+    };
+    if let Err(message) = target.check_hosts(&gitlab) {
         return respond(fetch_failure(message), request.headers());
     }
     let project_id = format!("{}:{}", target.external_id, target.slug);
-    project_merge_request(gitlab, &project_id, number, request.headers()).await
+    project_merge_request(&gitlab, &project_id, number, request.headers()).await
 }
 
-async fn linked_target(
+pub(super) async fn linked_target(
     pool: &sqlx::PgPool,
     factory_project_id: &str,
     project_repository_id: &str,
@@ -169,7 +175,7 @@ async fn project_merge_request(
     respond(mapped, headers)
 }
 
-fn safe_positive_integer(value: &str) -> Option<u64> {
+pub(super) fn safe_positive_integer(value: &str) -> Option<u64> {
     let (first, remaining) = value.split_at_checked(1)?;
     if first != "0"
         && first.bytes().all(|byte| byte.is_ascii_digit())
@@ -181,7 +187,19 @@ fn safe_positive_integer(value: &str) -> Option<u64> {
     None
 }
 
-fn supported_connection(target: &LinkedTarget) -> bool {
+impl LinkedTarget {
+    pub(super) fn check_hosts(&self, gitlab: &DirectGitLab) -> Result<(), String> {
+        let connection = self.connection_host.as_deref().filter(|entry| !entry.is_empty());
+        let target = self.target_host.as_deref().filter(|entry| !entry.is_empty());
+        if connection.is_none() || target.is_none() {
+            return Err("GitLab repository has no linked instance".to_owned());
+        }
+        check_linked_host(connection, gitlab.endpoint_host())?;
+        check_linked_host(target, gitlab.endpoint_host())
+    }
+}
+
+pub(super) fn supported_connection(target: &LinkedTarget) -> bool {
     match target.connection_type.as_deref() {
         Some("oauth") => target.oauth_valid,
         Some("app-installation") => target

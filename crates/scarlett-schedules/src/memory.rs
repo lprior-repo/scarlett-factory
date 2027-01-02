@@ -908,6 +908,7 @@ pub fn workflow_schedule(id: &str, project: uuid::Uuid, now: i64) -> Schedule {
         id: id.to_owned(),
         org: "org".to_owned(),
         project,
+        owner: Some("user".to_owned()),
         target: Target::Workflow(WorkflowTarget {
             workflow_id: "wf".to_owned(),
             input_data: None,

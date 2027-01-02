@@ -1,7 +1,7 @@
 use axum::{http::HeaderMap, response::Response};
 use scarlett_runtime::pg::{memory_api::{self, MemoryScope}, scarlett_memory::MemoryError};
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::PgConnection;
 
 use super::completion::invalid_request;
 
@@ -21,26 +21,23 @@ pub(super) fn for_request(thread: &Value, headers: &HeaderMap) -> Result<Option<
 }
 
 pub(super) async fn ensure(
-    pool: &PgPool,
+    tx: &mut PgConnection,
     scope: &MemoryScope,
     thread: &str,
     resource: &str,
     metadata: Option<Value>,
 ) -> Result<bool, MemoryError> {
-    let Some(metadata) = metadata else {
-        return memory_api::ensure_thread(pool, scope, thread, resource).await;
-    };
     let inserted = sqlx::query(
         r#"INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","createdAtZ","updatedAt","updatedAtZ",org_id,project_id)
-           VALUES ($1,$2,'',$3,NOW(),NOW(),NOW(),NOW(),$4,$5) ON CONFLICT (id) DO NOTHING"#,
+           VALUES ($1,$2,'',COALESCE($3,'{}'::jsonb),NOW(),NOW(),NOW(),NOW(),$4,$5) ON CONFLICT (id) DO NOTHING"#,
     )
     .bind(thread)
     .bind(resource)
     .bind(metadata)
     .bind(scope.org_id())
     .bind(scope.project_id())
-    .execute(pool)
+    .execute(&mut *tx)
     .await?
     .rows_affected();
-    Ok(inserted != 0 || memory_api::get_thread_resource(pool, scope, thread, resource).await?.is_some())
+    Ok(inserted != 0 || memory_api::get_thread_resource_in(&mut *tx, scope, thread, resource).await?.is_some())
 }

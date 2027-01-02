@@ -12,6 +12,7 @@ use crate::screens::runs::client::{
 };
 use crate::screens::runs::common::{Empty, Failure, Loading};
 use crate::screens::runs::model::Run;
+use crate::ui::{Wording, resource_view};
 
 const PAGE_SIZE: usize = 50;
 const MAX_WORKFLOWS: usize = 200;
@@ -563,87 +564,40 @@ fn WorkflowRuns(project_id: String, name: String) -> Element {
 
 #[component]
 pub(super) fn Start(project_id: String, workflow_id: Option<String>) -> Element {
-    let mut workflows_state = use_signal(|| LoadState::Loading);
-    let mut workflows = use_signal(Vec::<WorkflowListItem>::new);
-    let mut detail_state = use_signal(|| LoadState::Loading);
-    let mut detail = use_signal(|| None::<WorkflowDetail>);
-
     let list_project = project_id.clone();
-    use_effect(move || {
-        let project = list_project.clone();
-        spawn(async move {
-            match load_workflows(&project).await {
-                Ok(items) => {
-                    workflows.set(items);
-                    workflows_state.set(LoadState::Ready);
-                }
-                Err(error) => workflows_state.set(LoadState::Failed(error.message)),
-            }
-        });
-    });
-
-    let detail_project = project_id.clone();
-    let detail_workflow = workflow_id.clone();
-    use_effect(move || {
-        let project = detail_project.clone();
-        let selected = detail_workflow.clone();
-        detail_state.set(LoadState::Loading);
-        detail.set(None);
-        let Some(name) = selected else {
-            return;
-        };
-        spawn(async move {
-            match load_workflow(&project, &name).await {
-                Ok(workflow) => {
-                    detail.set(Some(workflow));
-                    detail_state.set(LoadState::Ready);
-                }
-                Err(error) => detail_state.set(LoadState::Failed(error.message)),
-            }
-        });
-    });
-
-    let detail_section = match workflow_id.clone() {
-        Some(name) => match detail_state() {
-            LoadState::Loading => rsx! { Loading { label: "Loading workflow…" } },
-            LoadState::Failed(message) => rsx! {
-                p { role: "alert", "Could not load workflow {name}: {message}" }
-            },
-            LoadState::Ready => rsx! {
-                if let Some(workflow) = detail() {
-                    StartForm {
-                        key: "{workflow.slug}",
-                        project_id: project_id.clone(),
-                        workflow,
-                    }
-                    WorkflowRuns { project_id: project_id.clone(), name }
-                }
-            },
-        },
-        None => rsx! {
-            p { class: "live-start-hint", "Select a workflow to configure and start a run." }
-        },
-    };
-
+    let workflows = use_resource(use_reactive!(|(list_project,)| async move {
+        load_workflows(&list_project).await
+    }));
     rsx! {
         div { class: "live-start",
             h1 { "Start a run" }
-            match workflows_state() {
-                LoadState::Loading => rsx! { Loading { label: "Loading workflows…" } },
-                LoadState::Failed(message) => rsx! {
-                    p { role: "alert", "Could not load workflows: {message}" }
-                },
-                LoadState::Ready => rsx! {
-                    WorkflowList {
-                        project_id: project_id.clone(),
-                        workflows: workflows(),
-                        selected: workflow_id.clone(),
-                    }
-                },
+            {resource_view(workflows, Wording { loading: "Loading workflows…", failure: "Could not load workflows" }, |workflows| rsx! {
+                WorkflowList {
+                    project_id: project_id.clone(),
+                    workflows: workflows.clone(),
+                    selected: workflow_id.clone(),
+                }
+            })}
+            if let Some(name) = workflow_id {
+                StartSelection { key: "{project_id}/{name}", project_id, name }
+            } else {
+                p { class: "live-start-hint", "Select a workflow to configure and start a run." }
             }
-            {detail_section}
         }
     }
+}
+
+#[component]
+fn StartSelection(project_id: String, name: String) -> Element {
+    let project = project_id.clone();
+    let selected = name.clone();
+    let detail = use_resource(use_reactive!(|(project, selected)| async move {
+        load_workflow(&project, &selected).await
+    }));
+    resource_view(detail, Wording { loading: "Loading workflow…", failure: "Could not load workflow" }, |workflow| rsx! {
+        StartForm { project_id: project_id.clone(), workflow: workflow.clone() }
+        WorkflowRuns { project_id, name }
+    })
 }
 
 const PROTOTYPE_ENTRYPOINT: &str = "workflow.yaml";

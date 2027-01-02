@@ -222,6 +222,9 @@ browser_case!(
     trace_catalog_navigation,
     catalog_navigation::trace_catalog_navigation
 );
+browser_case!(processors_catalog_opens_loaded_processor, catalog_navigation::processors_catalog_opens_loaded_processor);
+browser_case!(agent_workflow_catalog_filters_and_starts_run, catalog_navigation::agent_workflow_catalog_filters_and_starts_run);
+browser_case!(agent_workflow_schedule_tab_opens_scoped_schedule, catalog_navigation::agent_workflow_schedule_tab_opens_scoped_schedule);
 browser_case!(chats_index_loads_agents, profile_chats::chats_index);
 browser_case!(profile_opens_account, profile_chats::profile);
 browser_case!(profile_overview_loads_account, profile_chats::overview);
@@ -254,6 +257,7 @@ browser_case!(dataset_item_versions_loads, web_screens::dataset_item_versions_lo
 browser_case!(dataset_versions_loads, web_screens::dataset_versions_loads);
 browser_case!(integrations_loads, web_screens::integrations_loads);
 browser_case!(mcp_servers_loads, web_screens::mcp_servers_loads);
+browser_case!(processor_executes_selected_phase, web_screens::processor_executes_selected_phase);
 browser_case!(experiments_rename_and_delete, data_eval::experiments_crud);
 browser_case!(review_queue_and_result_review, data_eval::review_queue);
 browser_case!(scorers_create_edit_and_publish, data_eval::scorers_crud);

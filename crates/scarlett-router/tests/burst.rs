@@ -22,6 +22,16 @@ use std::{io, sync::Arc, time::Duration};
 use tokio::time::Instant;
 use tower::ServiceExt;
 
+fn destination_approvals() -> Result<scarlett_router::approvals::DestinationApprovals> {
+    use sha2::{Digest, Sha256};
+    let records = json!([{
+        "credential_sha256": hex::encode(Sha256::digest("test-key")),
+        "organization": "org", "project": "project-a", "principal": "approver",
+        "gateway": scarlett_router::SURPLUS, "sellers": ["seller-a", "seller-b"],
+    }]);
+    Ok(scarlett_router::approvals::DestinationApprovals::from_json(&serde_json::to_vec(&records)?)?)
+}
+
 const REQUESTS: usize = 200;
 const COOLDOWN: Duration = Duration::from_secs(2);
 const PACE: Duration = Duration::from_millis(50);
@@ -140,8 +150,7 @@ async fn upload(router: &Router, id: usize) -> Result<()> {
     let request = Request::post("/v1/chat/completions")
         .header("x-ai-deals-root", format!("root-{}", id % 15))
         .header("x-ai-deals-session", format!("worker-{id}"))
-        .header("x-scarlett-approved-sellers", "seller-a,seller-b")
-        .header("x-scarlett-approved-gateway", "https://api.surplusintelligence.ai")
+        .header(scarlett_router::approvals::SCOPE_HEADER, r#"["org","project-a","approver"]"#)
         .header(header::AUTHORIZATION, "Bearer test-key")
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::TRANSFER_ENCODING, "chunked")
@@ -159,8 +168,7 @@ async fn upload(router: &Router, id: usize) -> Result<()> {
 
 async fn sessions_after(router: &Router, messages: Value, session: Option<&str>) -> Result<u64> {
     let mut request = Request::post("/v1/chat/completions")
-        .header("x-scarlett-approved-sellers", "seller-a,seller-b")
-        .header("x-scarlett-approved-gateway", "https://api.surplusintelligence.ai")
+        .header(scarlett_router::approvals::SCOPE_HEADER, r#"["org","project-a","approver"]"#)
         .header(header::AUTHORIZATION, "Bearer test-key")
         .header(header::CONTENT_TYPE, "application/json");
     if let Some(session) = session {
@@ -184,6 +192,7 @@ async fn clients_without_session_ids_get_one_session_per_conversation() -> Resul
         reqwest::Client::new(),
         ScriptedUpstream::default(),
         Tuning {
+            destination_approvals: destination_approvals()?,
             no_local: true,
             poll: Duration::from_secs(3600),
             ..Tuning::default()
@@ -223,6 +232,7 @@ async fn prompt_cache_key_session_affinity_and_header_forwarding() -> Result<()>
         reqwest::Client::new(),
         upstream.clone(),
         Tuning {
+            destination_approvals: destination_approvals()?,
             no_local: true,
             poll: Duration::from_secs(3600),
             ..Tuning::default()
@@ -240,8 +250,7 @@ async fn prompt_cache_key_session_affinity_and_header_forwarding() -> Result<()>
         beta: Option<&str>,
     ) -> Result<u64> {
         let mut req = Request::post("/v1/chat/completions")
-            .header("x-scarlett-approved-sellers", "seller-a,seller-b")
-            .header("x-scarlett-approved-gateway", "https://api.surplusintelligence.ai")
+            .header(scarlett_router::approvals::SCOPE_HEADER, r#"["org","project-a","approver"]"#)
             .header(header::AUTHORIZATION, "Bearer test-key")
             .header(header::CONTENT_TYPE, "application/json");
         if let Some(session) = session_header {
@@ -496,6 +505,7 @@ async fn named_supply_failure_excludes_only_that_seller_on_retry_and_next_reques
         reqwest::Client::new(),
         upstream.clone(),
         Tuning {
+            destination_approvals: destination_approvals()?,
             no_local: true,
             poll: Duration::from_secs(3600),
             ..Tuning::default()
@@ -542,6 +552,7 @@ async fn supply_hints_pause_only_the_affected_model_but_unknown_hints_pause_ever
             reqwest::Client::new(),
             upstream.clone(),
             Tuning {
+                destination_approvals: destination_approvals()?,
                 no_local: true,
                 poll: Duration::from_secs(3600),
                 ..Tuning::default()
@@ -594,6 +605,7 @@ async fn five_hundred_queued_clients_probe_failed_supply_before_ramping() -> Res
         reqwest::Client::new(),
         upstream.clone(),
         Tuning {
+            destination_approvals: destination_approvals()?,
             no_local: true,
             poll: Duration::from_secs(3600),
             ..Tuning::default()
@@ -652,6 +664,7 @@ async fn simultaneous_cloud_burst_backs_off_globally_and_recovers_without_a_burs
         reqwest::Client::new(),
         upstream.clone(),
         Tuning {
+            destination_approvals: destination_approvals()?,
             no_local: true,
             tick: Duration::from_secs(3_600),
             poll: Duration::from_secs(86_400),

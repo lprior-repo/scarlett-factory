@@ -188,7 +188,7 @@ fn release_all_held(s: &mut State, o: &mut Out) {
 }
 
 fn release_idle_scopes(s: &mut State, o: &mut Out) {
-    if !s.queue.is_empty() {
+    if !s.queue.is_empty() || publication_pending(s) {
         return;
     }
     assert!(s.held.len() == s.scope_demand.len());
@@ -208,6 +208,15 @@ fn release_idle_scopes(s: &mut State, o: &mut Out) {
     s.scope_marks = marks;
     release_idle_held(s, o);
     assert!(s.scope_marks.len() == s.held.len());
+}
+
+fn publication_pending(s: &State) -> bool {
+    s.firings.iter().any(|firing| {
+        firing.stage != Stage::Done
+            && firing.outcome.is_none()
+            && s.live.graph().nodes.get(firing.node.as_usize())
+                .is_some_and(|node| node.kind == "publish")
+    })
 }
 
 fn has_idle_held(s: &State) -> bool {

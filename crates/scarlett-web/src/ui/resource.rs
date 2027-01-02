@@ -39,6 +39,18 @@ impl Failure for ApiError {
     }
 }
 
+impl Failure for crate::screens::runs::client::ApiError {
+    fn problem(&self) -> Problem {
+        match self.status {
+            Some(401) => Problem::SignedOut,
+            Some(403) => Problem::Forbidden,
+            Some(404) => Problem::NotFound,
+            Some(501) => Problem::NotConfigured,
+            _ => Problem::Failed,
+        }
+    }
+}
+
 impl Problem {
     const fn title(self) -> Option<&'static str> {
         match self {

@@ -303,10 +303,11 @@ pub(super) fn owner_form_action(owner: &Value) -> String {
 pub(super) fn app_manifest(app_name: &str, server_url: &str) -> Value {
     json!({
         "name": app_name,
-        "url": "https://engine.example.com",
+        "url": server_url,
         "redirect_url": format!("{server_url}/install/github/app/redirect"),
-        "callback_urls": [format!("{server_url}/auth/callback/github")],
-        "setup_url": format!("{server_url}/setup"),
+        "callback_urls": [format!("{server_url}/auth/github/callback")],
+        "setup_url": format!("{server_url}/auth/github/callback"),
+        "request_oauth_on_install": false,
         "public": false,
         "default_permissions": {
             "contents": "write",

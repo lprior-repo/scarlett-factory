@@ -17,6 +17,10 @@ impl ReviewTools {
         let Page { offset } = Page::deserialize(args).map_err(|e| e.to_string())?;
         let mut progress = self.progress.lock().map_err(|e| e.to_string())?;
         let through = progress.unwrap_or_default();
+        let contract = self.contract.as_ref().map(|contract| json!({
+            "version":contract.version, "clause":contract.clause, "hypothesis":contract.hypothesis,
+            "clauses":contract.draft["contract"]["clauses"],
+        }));
         let diff = &self.change.diff;
         if offset > through || !diff.is_char_boundary(offset) {
             return Err(format!(
@@ -33,7 +37,7 @@ impl ReviewTools {
             let page = json!({"base":self.change.base,"head":self.change.head,
                 "offset":offset,"nextOffset":next,"diff":&diff[offset..end],
                 "truncated":next.is_some() || self.change.truncated,
-                "mutationRequired":self.needs_mutation,"changedTests":self.test_diff.changed});
+                "mutationRequired":self.needs_mutation,"changedTests":self.test_diff.changed,"contract":contract});
             if page.to_string().len() <= WIRE_TOOL_RESULT_MAX_BYTES {
                 *progress = Some(through.max(end));
                 return Ok(page);

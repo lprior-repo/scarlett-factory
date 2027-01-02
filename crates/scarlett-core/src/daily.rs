@@ -119,6 +119,8 @@ pub struct DailyGoal {
 #[serde(rename_all = "camelCase")]
 pub struct DailyKeyResult {
     pub id: String,
+    #[serde(default)]
+    pub project_wide: bool,
     pub target_percent: f64,
     pub current_percent: Option<f64>,
     pub previous_percent: Option<f64>,
@@ -135,6 +137,8 @@ pub struct DailyBoard {
     pub completed: Measure,
     pub completed_by_kind: BTreeMap<String, u32>,
     pub flow_time_p50_ms: Measure,
+    #[serde(default)]
+    pub flow_time_consistently_fast: bool,
     pub efficiency_percent: Measure,
     pub load: Vec<Station>,
     pub biggest_wait: Option<String>,
@@ -198,6 +202,12 @@ pub struct DailyReport {
     pub monthly_goals: Option<reviews::MonthlyGoals>,
     #[serde(default)]
     pub monthly_distributions: Vec<reviews::MonthlyDistribution>,
+    #[serde(default)]
+    pub monthly_capacity: Vec<reviews::MonthlyCapacity>,
+    #[serde(default)]
+    pub monthly_budgets: Vec<reviews::MonthlyBudget>,
+    #[serde(default)]
+    pub monthly_outcome_costs: Vec<reviews::MonthlyOutcomeCost>,
     #[serde(default)]
     pub review_replay: ReviewReplay,
 }

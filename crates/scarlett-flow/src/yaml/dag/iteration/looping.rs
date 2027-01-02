@@ -13,6 +13,7 @@ enum Shape {
 struct Plan {
     seed: Fields,
     body_value: String,
+    child: Option<String>,
     shape: Shape,
     output: String,
 }
@@ -39,7 +40,7 @@ pub(super) fn reduce(
     seed.insert("items".into(), template(&format!("concat([], {items})")));
     seed.insert("index".into(), Value::from(0));
     seed.insert("acc".into(), template(&initial));
-    let plan = Plan { seed, body_value, shape: Shape::Items { max }, output };
+    let plan = Plan { seed, body_value, child: None, shape: Shape::Items { max }, output };
     assemble(id, plan, producers)
 }
 
@@ -48,7 +49,7 @@ pub(super) fn repeat(
     mut spec: Fields,
     outputs: &BTreeMap<String, String>,
 ) -> Result<Lowered, Failure> {
-    reject_unknown(&spec, &["initial", "value", "until", "while", "max_iterations", "output"])?;
+    reject_unknown(&spec, &["initial", "value", "for_each", "until", "while", "max_iterations", "output"])?;
     let max = positive(&mut spec, "max_iterations", MAX_ITERATIONS)?;
     let output = output_name(&mut spec)?;
     let mut producers = BTreeSet::new();
@@ -58,7 +59,16 @@ pub(super) fn repeat(
         bindings: &[("acc", "input.acc"), ("index", "input.index")],
         roots: &CONTEXT_ROOTS,
     };
-    let body_value = field_expression(outputs, &body_names, &mut spec, "value", &mut producers)?;
+    let child = match spec.remove("for_each") {
+        Some(Value::Object(fields)) if !spec.contains_key("value") => Some(child_source(fields)?),
+        Some(_) => return Err(fail("for_each", "provide a foreach mapping instead of value")),
+        None => None,
+    };
+    let body_value = if child.is_some() {
+        String::new()
+    } else {
+        field_expression(outputs, &body_names, &mut spec, "value", &mut producers)?
+    };
     let head_names = Names {
         bindings: &[("acc", "output.acc"), ("index", "output.index")],
         roots: &CONTEXT_ROOTS,
@@ -77,7 +87,21 @@ pub(super) fn repeat(
     let mut seed = Fields::new();
     seed.insert("index".into(), Value::from(0));
     seed.insert("acc".into(), template(&initial));
-    assemble(id, Plan { seed, body_value, shape, output }, producers)
+    assemble(id, Plan { seed, body_value, child, shape, output }, producers)
+}
+
+fn child_source(mut fields: Fields) -> Result<String, Failure> {
+    if fields.contains_key("output") {
+        return Err(fail("for_each", "nested foreach output is implicit"));
+    }
+    fields.insert("output".into(), Value::from("iteration_result"));
+    let document = json!({"version":"scarlett/v1", "steps":[
+        {"id":"iteration", "for_each":fields},
+        {"id":"finish", "finish":{"result":"iteration_result"}}
+    ]});
+    let source = serde_json::to_string(&document).map_err(|_| fail("for_each", "cannot encode foreach body"))?;
+    crate::yaml::load(&source).map_err(|error| fail("for_each", format!("invalid foreach body: {error}")))?;
+    Ok(source)
 }
 
 fn assemble(id: &str, plan: Plan, producers: BTreeSet<String>) -> Result<Lowered, Failure> {
@@ -95,8 +119,15 @@ fn assemble(id: &str, plan: Plan, producers: BTreeSet<String>) -> Result<Lowered
     head_node.insert("budget".into(), json!({"max_firings": visits}));
     head_node.insert("select".into(), json!({"fallthrough": "error", "arms": arms}));
     let mut body_node = Fields::new();
-    body_node.insert("step".into(), Value::from("noop"));
-    body_node.insert("config".into(), template(&plan.body_value));
+    let advance = if let Some(source) = plan.child {
+        body_node.insert("step".into(), Value::from("workflow"));
+        body_node.insert("config".into(), json!({"workflow":source,"input":"${{ input.acc }}"}));
+        advance.replace("acc: output", "acc: output.result")
+    } else {
+        body_node.insert("step".into(), Value::from("noop"));
+        body_node.insert("config".into(), template(&plan.body_value));
+        advance
+    };
     body_node.insert("budget".into(), json!({"max_firings": visits - 1}));
     body_node.insert(
         "next".into(),

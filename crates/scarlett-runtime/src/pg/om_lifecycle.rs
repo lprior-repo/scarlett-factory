@@ -300,14 +300,25 @@ pub async fn commit_active_observations_tenant_scoped(
     input: CommitInput<'_>,
     clock: &dyn OmClock,
 ) -> Result<CommitOutcome, OmLifecycleError> {
+    let mut tx = pool.begin().await?;
+    let result = commit_active_observations_tenant_scoped_in(&mut tx, scope, input, clock).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+pub async fn commit_active_observations_tenant_scoped_in(
+    tx: &mut PgConnection,
+    scope: &MemoryScope,
+    input: CommitInput<'_>,
+    clock: &dyn OmClock,
+) -> Result<CommitOutcome, OmLifecycleError> {
     let now = clock.now_ms();
     let observed_ids = input
         .observed_message_ids
         .map(serde_json::to_string)
         .transpose()
         .map_err(OmRecordError::from)?;
-    let mut tx = pool.begin().await?;
-    let row = lock_row_tenant_scoped(&mut tx, scope, input.id)
+    let row = lock_row_tenant_scoped(&mut *tx, scope, input.id)
         .await?
         .ok_or_else(|| OmLifecycleError::NotFound {
             id: input.id.to_owned(),
@@ -315,7 +326,7 @@ pub async fn commit_active_observations_tenant_scoped(
     if row.superseded_by.is_some() {
         return Ok(CommitOutcome::Retired);
     }
-    let row = resolve_live_tenant_scoped(&mut tx, scope, row).await?;
+    let row = resolve_live_tenant_scoped(&mut *tx, scope, row).await?;
     if input
         .expected_active_observations
         .is_some_and(|expected| expected != row.active_observations)
@@ -352,7 +363,6 @@ pub async fn commit_active_observations_tenant_scoped(
     .bind(scope.project_id())
     .execute(&mut *tx)
     .await?;
-    tx.commit().await?;
     Ok(CommitOutcome::Applied)
 }
 
@@ -363,12 +373,24 @@ pub async fn set_pending_message_tokens_tenant_scoped(
     id: &str,
     token_count: f64,
 ) -> Result<(), OmLifecycleError> {
-    let now = clock.now_ms();
     let mut tx = pool.begin().await?;
-    let row = lock_row_tenant_scoped(&mut tx, scope, id)
+    set_pending_message_tokens_tenant_scoped_in(&mut tx, scope, clock, id, token_count).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+pub async fn set_pending_message_tokens_tenant_scoped_in(
+    tx: &mut PgConnection,
+    scope: &MemoryScope,
+    clock: &dyn OmClock,
+    id: &str,
+    token_count: f64,
+) -> Result<(), OmLifecycleError> {
+    let now = clock.now_ms();
+    let row = lock_row_tenant_scoped(&mut *tx, scope, id)
         .await?
         .ok_or_else(|| OmLifecycleError::NotFound { id: id.to_owned() })?;
-    let target = resolve_live_tenant_scoped(&mut tx, scope, row).await?;
+    let target = resolve_live_tenant_scoped(&mut *tx, scope, row).await?;
     sqlx::query(&format!(
         r#"UPDATE {OM_TABLE} SET "pendingMessageTokens" = $1,
           "updatedAt" = {naive}, "updatedAtZ" = {zoned}
@@ -383,7 +405,6 @@ pub async fn set_pending_message_tokens_tenant_scoped(
     .bind(scope.project_id())
     .execute(&mut *tx)
     .await?;
-    tx.commit().await?;
     Ok(())
 }
 

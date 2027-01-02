@@ -48,6 +48,24 @@ pub(super) fn kickoff_key(row: &DeferredDecisionRow) -> String {
 pub(super) struct DecisionRegistration<'a>(&'a DeferredDecisionRow);
 
 impl DecisionRegistration<'_> {
+    pub(super) async fn admit_work(self, tx: &mut PgConnection, item: &str) -> Result<bool, sqlx::Error> {
+        use scarlett_runtime::adapters::work_plan_admission::admit;
+        let row = self.0;
+        let revision: Option<String> = sqlx::query_scalar(
+            "SELECT plan_revision FROM factory_deferred_decisions
+             WHERE id=$1::uuid AND org_id=$2 AND factory_project_id=$3",
+        ).bind(&row.id).bind(&row.org_id).bind(&row.factory_project_id).fetch_one(&mut *tx).await?;
+        if revision.is_some() { return Ok(true); }
+        let Some(revision) = admit(tx, &row.org_id, &row.factory_project_id, item).await? else {
+            return Ok(false);
+        };
+        sqlx::query(
+            "UPDATE factory_deferred_decisions SET plan_revision=$4
+             WHERE id=$1::uuid AND org_id=$2 AND factory_project_id=$3",
+        ).bind(&row.id).bind(&row.org_id).bind(&row.factory_project_id).bind(revision)
+            .execute(tx).await?;
+        Ok(true)
+    }
     pub(super) async fn begin(
         self,
         pool: &PgPool,
@@ -237,6 +255,42 @@ async fn resolve_skill(pool: &PgPool, project: &str, name: &str) -> Result<Strin
         .ok_or_else(|| AttemptError::plain(format!("Skill has no instructions: {name}")))
 }
 
+async fn validate_rust_bead(pool: &PgPool, row: &DeferredDecisionRow, item: &str) -> Result<(), AttemptError> {
+    let card: Option<(Value, String)> = sqlx::query_as(
+        "SELECT COALESCE(metadata, '{}'::jsonb), work_item_id FROM factory_board_items \
+         WHERE org_id=$1 AND factory_project_id=$2 AND id::text=$3",
+    )
+    .bind(&row.org_id).bind(&row.factory_project_id).bind(item)
+    .fetch_optional(pool).await.map_err(storage_error)?;
+    let Some((metadata, work_item_id)) = card else {
+        return Err(AttemptError::plain("Factory work item not found"));
+    };
+    if metadata["language"] != "rust" {
+        return Ok(());
+    }
+    let clause = metadata["clause"].as_u64().filter(|value| *value > 0 && *value <= u64::from(u32::MAX))
+        .ok_or_else(|| AttemptError::plain("Rust bead requires a clause number"))?;
+    let version = metadata["contractVersion"].as_u64().and_then(|value| u32::try_from(value).ok()).filter(|value| *value > 0)
+        .ok_or_else(|| AttemptError::plain("Rust bead requires a contract version"))?;
+    let valid_text = metadata["hypothesis"].as_str().is_some_and(|value| !value.trim().is_empty() && value.len() <= 4096);
+    let flow = metadata["flowItem"].as_str().is_some_and(|value| matches!(value, "feature" | "defect" | "risk" | "debt" | "improvement"));
+    let tier = metadata["startTier"].as_str().is_some_and(|value| matches!(value, "cheap" | "mid" | "smart"));
+    if !valid_text || !flow || !tier {
+        return Err(AttemptError::plain("Rust bead requires a hypothesis, flow item and starting tier"));
+    }
+    let scope = scarlett_runtime::pg::clause_contracts::ContractScope {
+        org_id: &row.org_id, project_id: &row.factory_project_id, work_item_id: &work_item_id,
+    };
+    let contract = scarlett_runtime::pg::clause_contracts::load(pool, &scope, version)
+        .await.map_err(failed)?.ok_or_else(|| AttemptError::plain("Rust bead contract not found"))?;
+    if contract.state != scarlett_core::contract_clauses::ContractState::Accepted
+        || !contract.clauses.iter().any(|entry| u64::from(entry.number) == clause)
+    {
+        return Err(AttemptError::plain("Rust bead requires an accepted contract containing its clause"));
+    }
+    Ok(())
+}
+
 async fn invoke_skill(
     storage: &ProjectReads,
     feed: &Arc<Feed>,
@@ -266,6 +320,10 @@ async fn invoke_skill(
     };
     let kickoff_key = kickoff_key(row);
     let pool = &storage.pool;
+    if skill == "factory-build" {
+        validate_rust_bead(pool, row, item).await?;
+    }
+
     let source = binding_source(pool, row, item, role, storage.integrations).await?;
     if source
         .as_ref()
@@ -455,6 +513,7 @@ async fn invoke_skill(
         card: Some(item),
         expected_binding: expected_binding.as_deref(),
         role,
+        skill: Some(skill),
         input: &input,
         message: Some(&message),
     };

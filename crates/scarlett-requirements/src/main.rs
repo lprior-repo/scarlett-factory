@@ -5,17 +5,21 @@ mod exclusions;
 mod extract;
 mod fuzz;
 mod git;
+mod kani_gate;
+mod critical_inventory;
 mod ledger;
 mod loom_gate;
 mod manifest;
 mod merge_ci;
 mod options;
+mod performance_gate;
 mod quality;
 mod record;
 mod report;
 mod results;
 mod row;
 mod scoped_evidence;
+mod scoped_release;
 mod source;
 mod tests_index;
 mod test_stages;
@@ -164,21 +168,28 @@ fn run(args: &[String]) -> Result<bool> {
         "dependencies" => quality::dependencies(&options.repo),
         "compatibility-and-dependencies" => quality::compatibility_and_dependencies(&options.repo),
         "mutation-score" => quality::mutation_score(&options.repo),
+        "performance-budget" => {
+            let [input] = options.results.as_slice() else { return Err(usage("performance-budget needs exactly one --results")); };
+            performance_gate::run(&options.repo, input)
+        }
+        "critical-proofs" => kani_gate::run(&options.repo),
         "test-clauses" => test_stages::run(&options.repo, "clauses"),
         "test-remaining" => test_stages::run(&options.repo, "remaining"),
         "test-docs" => test_stages::run(&options.repo, "docs"),
         "test-properties" => test_stages::run(&options.repo, "properties"),
-        "record-merge-ci" => {
-            let output = options.out.as_deref().ok_or_else(|| usage("record-merge-ci needs --out"))?;
-            merge_ci::record(&options.repo, output)
-        }
-        "verify-merge-ci" => {
-            let [input] = options.results.as_slice() else { return Err(usage("verify-merge-ci needs exactly one --results")); };
-            merge_ci::verify(&options.repo, input)
+        "merge-ci" => merge_ci::run(&options.repo),
+        "scoped-release" => {
+            let [scope] = options.rest.as_slice() else { return Err(usage("scoped-release needs one repository-relative scope file")); };
+            scoped_release::evaluate(&options.repo, Path::new(scope), &options.results)
         }
         "scoped-evidence" => {
             let [path] = options.results.as_slice() else { return Err(usage("scoped-evidence needs exactly one --results file")); };
             scoped_evidence::inspect(&options.repo, path)
+        },
+        "record-scoped-evidence" => {
+            let [path] = options.results.as_slice() else { return Err(usage("record-scoped-evidence needs exactly one --results file")); };
+            let directory = options.out.as_deref().ok_or_else(|| usage("record-scoped-evidence needs --out directory"))?;
+            scoped_evidence::record(&options.repo, path, directory)
         },
         "fuzz-pr" => fuzz::run(&options.repo, fuzz::Campaign::PullRequest),
         "fuzz-touched" => fuzz::run(&options.repo, fuzz::Campaign::Touched),

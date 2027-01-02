@@ -833,9 +833,13 @@ async fn forward(
             biased;
             () = sender.closed() => return,
             received = receiver.recv() => received,
+            () = tokio::time::sleep(Duration::from_millis(250)) => continue 'replay,
         };
         match received {
-            Ok(live) if live.scope == scope && live.event.session_id == session_id => {
+            Ok(live) if live.scope.org_id == scope.org_id
+                && live.scope.project_id == scope.project_id
+                && live.event.session_id == session_id =>
+            {
                 if live.event.seq < next_seq {
                     continue;
                 }

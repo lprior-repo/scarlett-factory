@@ -11,6 +11,7 @@ pub(super) struct Submission<'a> {
     pub(super) policy_decision: Option<DecisionIdentity>,
     pub(super) starts_attempt: bool,
     pub(super) dedicated_cancel: bool,
+    pub(super) root_cancellation: bool,
 }
 
 pub(super) async fn persist_submission(
@@ -39,6 +40,7 @@ pub(super) async fn persist_submission_in(
         policy_decision,
         starts_attempt,
         dedicated_cancel,
+        root_cancellation,
     } = submission;
     let Some((execution, seq)) = sqlx::query_as::<_, (i32, i64)>(
         "SELECT r.execution, r.next_seq FROM flow.run r JOIN flow.shard s ON s.shard = r.shard
@@ -88,6 +90,19 @@ pub(super) async fn persist_submission_in(
     .rows_affected();
     assert!(inserted_rows <= 1);
     let inserted = inserted_rows == 1;
+    if inserted && root_cancellation {
+        sqlx::query("UPDATE flow.run SET result=COALESCE(result,$3) WHERE project_id=$1 AND run_id=$2")
+            .bind(project)
+            .bind(run)
+            .bind(codec::pack(r#"{"reason":"cancelled"}"#)?)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("DELETE FROM flow.timer WHERE run_id=$1 AND execution=$2 AND kind IN ('stall','run_stall')")
+            .bind(run)
+            .bind(execution)
+            .execute(&mut **tx)
+            .await?;
+    }
     if inserted {
         sqlx::query("SELECT pg_notify('scarlett_flow', $1)")
             .bind(run.to_string())

@@ -109,7 +109,7 @@ pub(super) fn router() -> Router<Original> {
         )
         .route(
             "/web/factory/projects/{id}/goals/outcome-samples",
-            any(route_registry_api::fallback).post(goals_route::outcome_samples::record),
+            any(route_registry_api::fallback).get(goals_route::outcome_samples::list).post(goals_route::outcome_samples::record),
         )
         .route(
             "/web/factory/projects/{id}/goals/improvement-decisions",

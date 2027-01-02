@@ -12689,6 +12689,19 @@ components:
           $ref: "#/components/schemas/RunCheckpoint"
         diff:
           $ref: "#/components/schemas/RunDiff"
+        run_diff:
+          description: Comparison of this checkpoint with the run base, or null for older checkpoints.
+          oneOf:
+            - type: object
+              required: [base_sha, blob, truncated]
+              properties:
+                base_sha:
+                  type: string
+                blob:
+                  $ref: "#/components/schemas/BlobHash"
+                truncated:
+                  type: boolean
+            - type: "null"
 
     ArtifactSource:
       description: Exactly one payload source; object content is owned by the containing run.

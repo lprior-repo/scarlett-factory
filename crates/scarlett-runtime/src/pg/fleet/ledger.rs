@@ -22,6 +22,15 @@ pub async fn reserve(
     schema_name: &str,
     request: ReserveRequest<'_>,
 ) -> Result<ReserveOutcome, FleetError> {
+    reserve_with_lane(pool, schema_name, request, None).await
+}
+
+pub async fn reserve_with_lane(
+    pool: &PgPool,
+    schema_name: &str,
+    request: ReserveRequest<'_>,
+    lane: Option<super::LaneAdmission<'_>>,
+) -> Result<ReserveOutcome, FleetError> {
     validate_reserve_request(&request)?;
     let state = schema::state_table(schema_name)?;
     let reservations = schema::reservations_table(schema_name)?;
@@ -68,6 +77,15 @@ pub async fn reserve(
         now,
     )
     .await?;
+    if matches!(outcome, ReserveOutcome::Granted(_)) {
+        if let Some(lane) = lane && !super::lane_admission::reserve(&mut tx, lane.org_id, request.project_id, request.work_id, lane.tier, request.reservation_id).await? {
+            sqlx::query(&format!("DELETE FROM {reservations} WHERE reservation_id=$1 AND generation=$2 AND status='reserved'"))
+                .bind(request.reservation_id).bind(generation).execute(&mut *tx).await?;
+            upsert_waiter(&mut tx, &waiting, &request, first_seen, now).await?;
+            tx.commit().await?;
+            return Ok(ReserveOutcome::Rejected(BlockReason::Capacity));
+        }
+    }
     record_admission(&mut tx, schema_name, &request, &outcome, now).await?;
     tx.commit().await?;
     Ok(outcome)
@@ -413,6 +431,26 @@ pub async fn release(
     let mut tx = pool.begin().await?;
     lock_fleet_state(&mut tx, schema_name).await?;
     let receipt = release_in_tx(&mut tx, schema_name, fence, outcome).await?;
+    tx.commit().await?;
+    Ok(receipt)
+}
+
+pub async fn release_with_lane(
+    pool: &PgPool,
+    schema_name: &str,
+    fence: &ReservationFence,
+    outcome: TerminalOutcome,
+    org: &str,
+    project: &str,
+) -> Result<Option<FleetReceipt>, FleetError> {
+    validate_fence(fence)?;
+    let mut tx = pool.begin().await?;
+    lock_fleet_state(&mut tx, schema_name).await?;
+    let receipt = release_in_tx(&mut tx, schema_name, fence, outcome).await?;
+    if receipt.is_some() {
+        sqlx::query("DELETE FROM factory_lane_admissions a WHERE a.org_id=$1 AND a.factory_project_id=$2 AND a.reservation_id=$3 AND NOT EXISTS (SELECT 1 FROM scarlett.event e WHERE e.org_id=a.org_id AND e.factory_project_id=a.factory_project_id AND e.work_item_id=a.work_item_id AND e.kind='run_start')")
+            .bind(org).bind(project).bind(&fence.reservation_id).execute(&mut *tx).await?;
+    }
     tx.commit().await?;
     Ok(receipt)
 }

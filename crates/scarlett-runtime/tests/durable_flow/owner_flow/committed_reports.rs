@@ -72,3 +72,33 @@ async fn persisted_unstarted_run_is_dispatched_once_after_owner_replacement() ->
     assert_eq!(starts, 1);
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn inspection_orders_positioned_checkpoint_before_later_firing_and_keeps_unpositioned_clock() -> Result<(), sqlx::Error> {
+    let db = super::super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let project = format!("{PROJECT}-ordering-{}", Uuid::new_v4());
+    let run = owner::start_yaml(pool, &project, "ordering", "nodes: {first: {step: noop, next: second}, second: {step: noop}}", json!({})).await?;
+    let (mut driver, _) = driver(pool, run, "ordering-owner").await?;
+    for _ in 0..16 {
+        driver.tick().await?;
+        if projects::status(pool, &project, run).await?.as_deref() == Some("success") { break; }
+    }
+    sqlx::query("INSERT INTO public.scarlett_api_runs (org, project_id, run_id, request_digest, title) VALUES ('ordering', $1, $2, $3, 'ordering')")
+        .bind(&project).bind(run).bind([0_u8; 32].as_slice()).execute(pool).await?;
+    sqlx::query("INSERT INTO public.scarlett_api_run_stage_checkpoints (org, project_id, run_id, execution, firing, attempt, checkpoint_sha, branch, recorded_at) VALUES ('ordering', $1, $2, 0, 1, 1, 'abcd', 'main', '2100-01-01')")
+        .bind(&project).bind(run).execute(pool).await?;
+    sqlx::query("INSERT INTO public.scarlett_api_run_records (org, project_id, run_id, seq, kind, body, at) VALUES ('ordering', $1, $2, 1, 'run.title', '{\"title\":\"later\"}', '2101-01-01')")
+        .bind(&project).bind(run).execute(pool).await?;
+    let report = owner::inspect(pool, &project, run).await?;
+    let records = report["ordered_records"].as_array().ok_or(sqlx::Error::RowNotFound)?;
+    let find = |predicate: &dyn Fn(&serde_json::Value) -> bool| records.iter().position(predicate).ok_or(sqlx::Error::RowNotFound);
+    let finish = find(&|r| r["event"]["kind"] == "finished" && r["event"]["firing"] == 1)?;
+    let checkpoint = find(&|r| r["record"]["kind"] == "checkpoint")?;
+    let later = find(&|r| r["event"]["kind"] == "step_started" && r["event"]["firing"] == 2)?;
+    let unpositioned = find(&|r| r["record"]["kind"] == "run.title")?;
+    assert!(finish < checkpoint && checkpoint < later && later < unpositioned);
+    Ok(())
+}

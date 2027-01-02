@@ -28,6 +28,7 @@ pub(super) struct Receipt {
     pub(super) tree: String,
     pub(super) parent: String,
     pub(super) protected_effect_id: Option<String>,
+    pub(super) verifier_enrollment: Option<uuid::Uuid>,
     pub(super) objects: Vec<u8>,
 }
 
@@ -36,6 +37,12 @@ pub(super) async fn seal(
     attempt: &AttemptIdentity,
     sealed: &SealedPublication,
 ) -> Result<bool, Error> {
+    let mut tx = scarlett_runtime::pg::factory_dispatch_leases::begin_claim_transaction(pool).await?;
+    if !scarlett_runtime::pg::worker_keys::lock_active_enrollment(
+        &mut tx, &attempt.factory_project_id, sealed.verifier_enrollment,
+    ).await? {
+        return Ok(false);
+    }
     let effect = &sealed.effect;
     let inserted = sqlx::query(
         "WITH claimed AS MATERIALIZED (
@@ -52,14 +59,16 @@ pub(super) async fn seal(
          INSERT INTO factory_publication_receipts
              (run_id, pending_start_id, binding_id, org_id, factory_project_id,
               lease_owner, attempt, claim_generation, repository_id, remote, target, revision, tree,
-              protected_effect_id, parent, objects)
-         SELECT $1, $2::uuid, $5, $3, $4, $8, $6, $7, $9, $10, $11, $12, $13, $14, $15, $16
+              protected_effect_id, parent, objects, verifier_enrollment, trial_verification)
+         SELECT $1, $2::uuid, $5, $3, $4, $8, $6, $7, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18
          FROM claimed
          ON CONFLICT (run_id) DO UPDATE
          SET parent = CASE WHEN factory_publication_receipts.parent IS NULL
                            THEN EXCLUDED.parent ELSE factory_publication_receipts.parent END,
              objects = CASE WHEN factory_publication_receipts.objects IS NULL
-                            THEN EXCLUDED.objects ELSE factory_publication_receipts.objects END
+                            THEN EXCLUDED.objects ELSE factory_publication_receipts.objects END,
+             verifier_enrollment = EXCLUDED.verifier_enrollment,
+             trial_verification = COALESCE(factory_publication_receipts.trial_verification, EXCLUDED.trial_verification)
          WHERE factory_publication_receipts.pending_start_id = EXCLUDED.pending_start_id
            AND factory_publication_receipts.binding_id = EXCLUDED.binding_id
            AND factory_publication_receipts.org_id = EXCLUDED.org_id
@@ -78,7 +87,13 @@ pub(super) async fn seal(
                 OR factory_publication_receipts.parent IS NULL)
            AND (factory_publication_receipts.objects IS NOT DISTINCT FROM EXCLUDED.objects
                 OR factory_publication_receipts.objects IS NULL)
-           AND ((factory_publication_receipts.parent IS NULL AND EXCLUDED.parent IS NOT NULL)
+           AND (factory_publication_receipts.verifier_enrollment IS NULL OR
+                factory_publication_receipts.verifier_enrollment = EXCLUDED.verifier_enrollment)
+           AND (factory_publication_receipts.trial_verification IS NULL OR
+                factory_publication_receipts.trial_verification = EXCLUDED.trial_verification)
+           AND (factory_publication_receipts.verifier_enrollment IS NULL
+               OR (factory_publication_receipts.trial_verification IS NULL AND EXCLUDED.trial_verification IS NOT NULL)
+               OR (factory_publication_receipts.parent IS NULL AND EXCLUDED.parent IS NOT NULL)
                 OR (factory_publication_receipts.objects IS NULL
                     AND EXCLUDED.objects IS NOT NULL))",
     )
@@ -98,9 +113,12 @@ pub(super) async fn seal(
     .bind(&sealed.protected_effect_id)
     .bind(&sealed.parent)
     .bind(&sealed.objects)
-    .execute(pool)
+    .bind(sealed.verifier_enrollment)
+    .bind(sealed.trial_verification.as_ref())
+    .execute(&mut *tx)
     .await?
     .rows_affected();
+    tx.commit().await?;
     Ok(inserted == 1)
 }
 
@@ -115,7 +133,7 @@ pub(super) async fn load(
 ) -> Result<Option<Receipt>, Error> {
     let row = sqlx::query(
         "SELECT r.org_id, r.factory_project_id, r.repository_id, r.remote, r.target,
-                r.revision, r.tree, r.protected_effect_id,
+                r.revision, r.tree, r.protected_effect_id, r.verifier_enrollment,
                 COALESCE(r.parent, '') AS parent, COALESCE(r.objects, ''::bytea) AS objects
          FROM factory_publication_receipts r
          JOIN factory_open_runs o ON o.kickoff_id = r.run_id
@@ -142,6 +160,7 @@ pub(super) async fn load(
         tree: row.try_get("tree")?,
         parent: row.try_get("parent")?,
         protected_effect_id: row.try_get("protected_effect_id")?,
+        verifier_enrollment: row.try_get("verifier_enrollment")?,
         objects: row.try_get("objects")?,
         effect: Effect {
             org_id: row.try_get("org_id")?,

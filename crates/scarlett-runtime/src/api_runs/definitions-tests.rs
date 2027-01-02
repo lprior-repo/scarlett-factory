@@ -13,7 +13,7 @@ fn scope(project: Uuid) -> ProjectScope {
     ProjectScope::new("org", project)
 }
 
-static MIGRATION: tokio::sync::Mutex<bool> = tokio::sync::Mutex::const_new();
+static MIGRATION: tokio::sync::Mutex<bool> = tokio::sync::Mutex::const_new(false);
 
 async fn pool() -> PgPool {
     pool_with(8).await
@@ -39,6 +39,10 @@ async fn pool_with(connections: u32) -> PgPool {
         .execute(&pool)
         .await
         .unwrap();
+        sqlx::raw_sql(include_str!("../../../../migrations/0537-run-definition-models.sql"))
+            .execute(&pool)
+            .await
+            .unwrap();
         sqlx::raw_sql(include_str!(
             "../../../../migrations/0456-run-admission.sql"
         ))
@@ -173,6 +177,43 @@ async fn freezes_exact_source_and_isolates_projects() {
         .await,
         Err(DefinitionError::AlreadyExists(_))
     ));
+}
+
+#[tokio::test]
+async fn admitted_workflow_drops_disabled_pull_request_and_keeps_goal_absent() {
+    let pool = pool().await;
+    let project = scope(Uuid::new_v4());
+    let source = "name: No goal\npull_request:\n  enabled: false\nfinish: done\nnodes:\n  done:\n    step: noop\n    config: {}\n";
+    let workflow = WorkflowVersion {
+        entrypoint: "workflow.yaml".to_owned(),
+        files: BTreeMap::from([("workflow.yaml".to_owned(), source.to_owned())]),
+        workflow_dependencies: BTreeMap::new(),
+    };
+    let version = super::super::versions::create(&pool, &project, &workflow).await.unwrap();
+    let mut request = intent(version.id);
+    request.goal = None;
+    let definition = freeze(&pool, &project, Ulid(ulid::Ulid::new()), &request, &version,
+        "No goal".to_owned(), principal()).await.unwrap();
+    let scope = crate::api_runs::Scope::new("org", project.project().to_string()).unwrap();
+    let run = crate::api_runs::get(&pool, &scope, crate::api_runs::ulid_to_uuid(definition.run_id.0)).await.unwrap();
+    let context = run.context.unwrap();
+    assert!(context["goal"].is_null());
+    assert!(context["pull_request"].is_null());
+    let enabled_source = source.replace("enabled: false", "enabled: true").replace("name: No goal", "name: With goal\ngoal: Ship it");
+    let enabled = WorkflowVersion {
+        entrypoint: "workflow.yaml".to_owned(),
+        files: BTreeMap::from([("workflow.yaml".to_owned(), enabled_source)]),
+        workflow_dependencies: BTreeMap::new(),
+    };
+    let version = super::super::versions::create(&pool, &project, &enabled).await.unwrap();
+    let mut request = intent(version.id);
+    request.goal = None;
+    let definition = freeze(&pool, &project, Ulid(ulid::Ulid::new()), &request, &version,
+        "With goal".to_owned(), principal()).await.unwrap();
+    let run = crate::api_runs::get(&pool, &scope, crate::api_runs::ulid_to_uuid(definition.run_id.0)).await.unwrap();
+    let context = run.context.unwrap();
+    assert_eq!(context["goal"], "Ship it");
+    assert_eq!(context["pull_request"]["enabled"], true);
 }
 
 #[tokio::test]
@@ -583,8 +624,8 @@ fn prepares_graph_counts_and_default_environment() {
         "Untitled".to_owned(),
     ).unwrap();
     let start = super::super::definitions_pg::start_of(&no_goal, &without_goal);
-    assert_eq!(start.context["goal"], "");
-    let start = super::super::definitions_pg::start_of(&prepared, &without_goal);
+    assert!(start.context["goal"].is_null());
+    let start = super::super::definitions_pg::start_of(&prepared, &intent(version.id));
     assert_eq!(start.context["goal"], "Ship the workflow");
     let mut self_parent = intent(version.id);
     self_parent.parent_id = Some(prepared.run_id);

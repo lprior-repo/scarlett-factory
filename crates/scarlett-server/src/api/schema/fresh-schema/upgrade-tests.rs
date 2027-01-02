@@ -250,6 +250,39 @@ async fn assert_same_schema_as_fresh(
 }
 
 #[tokio::test]
+async fn verifier_can_be_enrolled_on_fresh_and_upgraded_databases() -> TestResult {
+    use scarlett_runtime::cli::verify;
+    use scarlett_runtime::pg::worker_keys::active_worker_for_key;
+
+    let mut server = Server::start().await?;
+    let directory = tempfile::tempdir()?;
+    let public_key = directory.path().join("verifier.pub");
+    let key = [7u8; 32];
+    std::fs::write(&public_key, key)?;
+    for (name, existing) in [("verifier_fresh", false), ("verifier_upgrade", true)] {
+        let mut connection = server.database(name).await?;
+        if existing {
+            run(&mut connection, RECENT_SCHEMA).await?;
+        }
+        ensure_public_schema(&mut connection).await?;
+        let options = PgConnectOptions::from_str(&server.db.url())?.database(name);
+        let pool = sqlx::PgPool::connect_with(options).await?;
+        assert!(active_worker_for_key(&pool, "project", &key).await?.is_none());
+        let mut url = rig_reqwest::reqwest::Url::parse(&server.db.url())?;
+        url.set_path(name);
+        verify::run([
+            "enroll-worker", "--project", "project", "--worker", "independent-verifier",
+            "--database-url", url.as_str(), "--public-key", public_key.to_str().ok_or("key path")?,
+        ].into_iter().map(std::ffi::OsString::from)).await?;
+        ensure_public_schema(&mut connection).await?;
+        let registered = active_worker_for_key(&pool, "project", &key).await?.ok_or("enrollment lost")?;
+        assert_eq!(registered.worker_id, "independent-verifier");
+        assert!(active_worker_for_key(&pool, "other-project", &key).await?.is_none());
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn step_attempt_times_survive_the_production_upgrade_and_restart() -> TestResult {
     let mut server = Server::start().await?;
     let mut db = server.database("step_attempt_times").await?;

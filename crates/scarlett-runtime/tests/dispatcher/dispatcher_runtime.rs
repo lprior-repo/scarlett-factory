@@ -65,6 +65,13 @@ CREATE TABLE factory_pending_starts (
     created_at timestamp with time zone NOT NULL,
     updated_at timestamp with time zone NOT NULL
 );
+CREATE TABLE factory_run_bindings (
+    id uuid PRIMARY KEY, org_id text NOT NULL, factory_project_id text NOT NULL,
+    work_item_id text NOT NULL
+);
+CREATE TABLE factory_board_items (
+    id uuid PRIMARY KEY, org_id text NOT NULL, factory_project_id text NOT NULL, metadata jsonb
+);
 ";
 
 fn disposable_test_url(opt_in: Option<&str>, url: Option<&str>) -> Result<String, Box<dyn Error>> {

@@ -86,6 +86,11 @@ async fn suspend_then_resume_delivers_data_to_next_step() -> Test {
     let before = log_fingerprint(pool, run).await?;
     let verdict = owner::resume(pool, PROJECT, live[0].key, json!({"ok": true, "n": [1, 2]})).await?;
     assert_eq!(verdict, Resumed::Accepted);
+    let state: String = sqlx::query_scalar("SELECT state FROM flow.step WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4")
+        .bind(run).bind(live[0].key.execution).bind(live[0].key.firing).bind(live[0].key.attempt)
+        .fetch_one(pool).await?;
+    assert_eq!(state, "done");
+    assert!(owner::suspensions(pool, PROJECT, run).await?.is_empty());
     assert_eq!(drive(&mut o, pool, run).await?, ["step2"]);
     assert_eq!(status(pool, run).await?, "success");
     assert_eq!(result(pool, run).await?, json!({"node": "step2", "saw": {"ok": true, "n": [1, 2]}}));

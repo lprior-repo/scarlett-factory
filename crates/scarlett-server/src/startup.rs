@@ -228,35 +228,14 @@ pub(super) async fn run() -> Result<(), Box<dyn Error>> {
         )),
         None => None,
     };
-    let oauth_gitlab_token = if source_control_config.gitlab.is_none()
-        && launch_environment::var("SCARLETT_DEPLOYMENT_ID").is_none()
-    {
-        units::load_gitlab_oauth_access_token(&pool, &sandbox_env_key).await?
-    } else {
-        None
-    };
     let gitlab = if launch_environment::var("SCARLETT_DEPLOYMENT_ID").is_some() {
         None
+    } else if let Some(auth) = source_control_config.gitlab.as_ref() {
+        let base = auth.base_url.as_deref().map(str::trim)
+            .filter(|base| !base.is_empty()).unwrap_or("https://gitlab.com");
+        Some(Arc::new(units::gitlab::DirectGitLab::new(base, &auth.access_token)?))
     } else {
-        let base = source_control_config
-            .gitlab
-            .as_ref()
-            .and_then(|auth| auth.base_url.as_deref())
-            .map(str::trim)
-            .filter(|base| !base.is_empty())
-            .map(str::to_owned)
-            .or_else(|| {
-                launch_environment::var("GITLAB_BASE_URL").filter(|base| !base.trim().is_empty())
-            })
-            .unwrap_or_else(|| "https://gitlab.com".to_owned());
-        let token = source_control_config
-            .gitlab
-            .as_ref()
-            .map(|auth| auth.access_token.clone())
-            .or(oauth_gitlab_token);
-        token
-            .map(|token| units::gitlab::DirectGitLab::new(&base, &token).map(Arc::new))
-            .transpose()?
+        None
     };
     let gitlab_oauth_configured = launch_environment::var("GITLAB_OAUTH_CLIENT_ID").is_some()
         && launch_environment::var("GITLAB_OAUTH_CLIENT_SECRET").is_some();
@@ -274,7 +253,7 @@ pub(super) async fn run() -> Result<(), Box<dyn Error>> {
         (true, _) => &["github", "gitlab", "linear"],
         (false, ids) => ids,
     };
-    let version_control_configured = source_control_config.github.is_some() || gitlab.is_some();
+    let version_control_configured = source_control_config.github.is_some() || gitlab.is_some() || gitlab_oauth_configured;
     let split_dry_run =
         launch_environment::var("AGENT_API_FACTORY_WORK_ITEM_SPLIT").as_deref() == Some("dry-run");
     let split_window = units::SplitWindow::default();
@@ -495,8 +474,7 @@ pub(super) async fn run() -> Result<(), Box<dyn Error>> {
     let listener_port = listener.local_addr()?.port();
     let group_review = group_review
         .map(|worker| workers.spawn("GitLab group review", worker.run(projects.dispatch_pause.clone(), stop.subscribe())));
-    let gitlab_backlog = (projects.gitlab.is_some()
-        && projects.integrations.contains(&"gitlab")
+    let gitlab_backlog = (projects.integrations.contains(&"gitlab")
         && !offline)
         .then(|| {
             workers.spawn("GitLab backlog", units::run_gitlab_backlog(
@@ -534,17 +512,11 @@ pub(super) async fn run() -> Result<(), Box<dyn Error>> {
     );
     let managed_dataset_runs =
         workers.spawn("managed-dataset-runs", units::ManagedDatasetRuntime::new(projects.clone()).run(stop.subscribe()));
-    let schedule_wake = units::ScheduleWake::default();
-    let schedules = workers.spawn("schedule", units::run_schedules(
-        projects.clone(),
-        stop.subscribe(),
-        schedule_wake.clone(),
-    ));
-    let project_schedules_wake = std::sync::Arc::new(tokio::sync::Notify::new());
+    let schedule_dispatch = units::ScheduleDispatch::default();
     let project_schedules = workers.spawn("schedule-schedules", units::run_schedules_contract(
         projects.clone(),
         stop.subscribe(),
-        project_schedules_wake,
+        schedule_dispatch.clone(),
     ));
     let workflow_recovery = workers.spawn("workflow recovery", units::run_workflow_recovery(
         projects.clone(),
@@ -583,7 +555,7 @@ pub(super) async fn run() -> Result<(), Box<dyn Error>> {
         .merge(run_api_access)
         .layer(axum::Extension(Arc::clone(&identity)))
         .layer(axum::Extension(route_again_wake))
-        .layer(axum::Extension(schedule_wake))
+        .layer(axum::Extension(schedule_dispatch))
         .layer(axum::Extension(background_task_reads))
         .layer(axum::Extension(Arc::clone(&custom_providers)))
         .layer(axum::Extension(experiment_scoring))
@@ -656,7 +628,6 @@ pub(super) async fn run() -> Result<(), Box<dyn Error>> {
         drain_dispatch_worker("GitLab backlog", gitlab_backlog, Duration::from_secs(5)),
         drain_dispatch_worker("GitLab group review", group_review, Duration::from_secs(5)),
         drain_dispatch_worker("review comments", review_comments, Duration::from_secs(5)),
-        drain_dispatch_worker("schedule", Some(schedules), units::SCHEDULE_DRAIN_BUDGET),
         drain_dispatch_worker(
             "schedule-schedules",
             Some(project_schedules),

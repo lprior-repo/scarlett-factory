@@ -542,6 +542,78 @@ async fn reconnect_inside_batch_skips_only_already_seen_events() -> Result<(), s
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn checkpoint_follows_firing_finish_despite_later_timestamp() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let run_id = seed(pool, "run_stream", "positioned-checkpoint").await?;
+    let lease = super::lease(pool, run_id, OWNER).await?;
+    sqlx::query("INSERT INTO public.scarlett_api_run_stage_checkpoints (org, project_id, run_id, execution, firing, attempt, checkpoint_sha, branch, recorded_at) VALUES ($1,$2,$3,$4,7,1,'abcd','main',clock_timestamp() + interval '1 day')")
+        .bind("run-stream").bind("run_stream").bind(run_id).bind(lease.execution).execute(pool).await?;
+    let event = scarlett_flow::Event::Finished {
+        firing: scarlett_flow::ids::FiringId::new(7), attempt: 1,
+        outcome: scarlett_flow::engine::Outcome::new(scarlett_flow::engine::Status::Success, serde_json::Value::Null),
+    };
+    let save = Save {
+        records: vec![
+            Record { origin: "host".into(), body: serde_json::to_string(&event).map_err(|e| sqlx::Error::Protocol(e.to_string()))? },
+            Record { origin: "engine".into(), body: "{\"kind\":\"next\"}".into() },
+        ],
+        ..Save::default()
+    };
+    assert!(turn::save(pool, &lease, &save).await?);
+    let page = read_page(&source(pool, "run_stream").await?, StreamPageRequest { run: run_id, after: 0, limit: 10 })
+        .await.map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+    assert_eq!(page.head, 3);
+    assert!(!page.has_more);
+    assert_eq!(page.items.len(), 3);
+    assert!(page.items[1].recorded_at > page.items[2].recorded_at);
+    assert!(matches!(&page.items[0].body, ItemBody::Record { origin, .. } if origin == "host"));
+    assert!(matches!(&page.items[1].body, ItemBody::Record { origin, body, .. } if origin == "checkpoint" && body["firing"] == 7));
+    assert!(matches!(&page.items[2].body, ItemBody::Record { body, .. } if body["kind"] == "next"));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn reordered_checkpoints_stream_once_across_retry_and_restart() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let run_id = seed(pool, "run_stream", "checkpoint-replay").await?;
+    let lease = super::lease(pool, run_id, OWNER).await?;
+    for firing in [7_i64, 8] {
+        sqlx::query("INSERT INTO public.scarlett_api_run_stage_checkpoints (org, project_id, run_id, execution, firing, attempt, checkpoint_sha, branch) VALUES ($1,$2,$3,$4,$5,1,'abcd','main')")
+            .bind("run-stream").bind("run_stream").bind(run_id).bind(lease.execution).bind(firing).execute(pool).await?;
+    }
+    let finished = |firing| -> Result<Record, sqlx::Error> {
+        let event = scarlett_flow::Event::Finished {
+            firing: scarlett_flow::ids::FiringId::new(firing), attempt: 1,
+            outcome: scarlett_flow::engine::Outcome::new(scarlett_flow::engine::Status::Success, serde_json::Value::Null),
+        };
+        Ok(Record { origin: "host".into(), body: serde_json::to_string(&event).map_err(|e| sqlx::Error::Protocol(e.to_string()))? })
+    };
+    let save = Save { records: vec![finished(8)?, finished(7)?, finished(8)?], ..Save::default() };
+    assert!(turn::save(pool, &lease, &save).await?);
+    let first = read_page(&source(pool, "run_stream").await?, StreamPageRequest { run: run_id, after: 0, limit: 10 })
+        .await.map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+    let checkpoints: Vec<_> = first.items.iter().filter_map(|item| match &item.body {
+        ItemBody::Record { origin, body, .. } if origin == "checkpoint" => body["firing"].as_i64(),
+        _ => None,
+    }).collect();
+    assert_eq!(checkpoints, vec![8, 7]);
+    assert_eq!(first.head, 5);
+    let lease = super::lease(pool, run_id, OWNER).await?;
+    let replay = Save { records: vec![finished(7)?, finished(8)?], ..Save::default() };
+    assert!(turn::save(pool, &lease, &replay).await?);
+    let resumed = read_page(&source(pool, "run_stream").await?, StreamPageRequest { run: run_id, after: first.head, limit: 10 })
+        .await.map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+    assert_eq!(resumed.head, 7);
+    assert_eq!(resumed.items.len(), 2);
+    assert!(resumed.items.iter().all(|item| matches!(&item.body, ItemBody::Record { origin, .. } if origin == "host")));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn page_reads_dense_records_from_storage() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;

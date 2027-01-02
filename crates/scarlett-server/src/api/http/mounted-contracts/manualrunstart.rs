@@ -38,7 +38,7 @@ async fn seed_alternate_card(pool: &sqlx::PgPool) -> TestResult {
           metadata, revision, created_by, created_at, updated_at, changed_at) \
          VALUES ($1::uuid, 'local', $2, $3, 'work', '[\"planning\"]'::jsonb, \
                  '[{\"stage\":\"planning\",\"enteredAt\":\"2026-03-07T00:00:00.000Z\",\"by\":\"local\"}]'::jsonb, \
-                 '{}'::jsonb, '{}'::jsonb, 1, 'local', now(), now(), now())",
+                 '{}'::jsonb, '{\"flowItem\":\"feature\",\"planType\":\"planned\"}'::jsonb, 1, 'local', now(), now(), now())",
     )
     .bind(SECOND_CARD)
     .bind(PROJECT)
@@ -107,7 +107,7 @@ async fn seed_second_project(pool: &sqlx::PgPool) -> TestResult {
           metadata, revision, created_by, created_at, updated_at, changed_at) \
          VALUES ($1::uuid, 'local', $2, $3, 'work', '[\"planning\"]'::jsonb, \
                  '[{\"stage\":\"planning\",\"enteredAt\":\"2026-03-07T00:00:00.000Z\",\"by\":\"local\"}]'::jsonb, \
-                 '{}'::jsonb, '{}'::jsonb, 1, 'local', now(), now(), now())",
+                 '{}'::jsonb, '{\"flowItem\":\"feature\",\"planType\":\"planned\"}'::jsonb, 1, 'local', now(), now(), now())",
     )
     .bind(THIRD_CARD)
     .bind(SECOND_PROJECT)
@@ -210,7 +210,7 @@ async fn seed_registered_run_target(pool: &sqlx::PgPool) -> TestResult {
           metadata, revision, created_by, created_at, updated_at, changed_at) \
          VALUES ($1::uuid, 'local', $2, $3, 'work', '[\"planning\"]'::jsonb, \
                  '[{\"stage\":\"planning\",\"enteredAt\":\"2026-03-07T00:00:00.000Z\",\"by\":\"local\"}]'::jsonb, \
-                 '{}'::jsonb, '{}'::jsonb, 7, 'local', now(), now(), now())",
+                 '{}'::jsonb, '{\"flowItem\":\"feature\",\"planType\":\"planned\"}'::jsonb, 7, 'local', now(), now(), now())",
     )
     .bind(CARD)
     .bind(PROJECT)
@@ -239,7 +239,7 @@ async fn assigned_gpu_survives_controller_restart_and_kickoff_replay() -> TestRe
             }}
         });
         for (replayed, assignment) in [(false, assigned), (true, other)] {
-            sqlx::query("UPDATE factory_board_items SET metadata = jsonb_build_object('workerModelId',$2::text) WHERE id=$1::uuid")
+            sqlx::query("UPDATE factory_board_items SET metadata = metadata || jsonb_build_object('workerModelId',$2::text) WHERE id=$1::uuid")
                 .bind(CARD).bind(assignment).execute(&fx.pool).await?;
             let router = integration_router(&fx, &["github"]);
             let (status, result) = send(&router, Method::POST, &start, Some(body.clone())).await?;
@@ -304,6 +304,33 @@ async fn private_session_keeps_its_owner_scope_when_a_run_starts() -> TestResult
                 .await?;
         assert_eq!(resource, "local", "restarted={restarted}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn manual_start_refuses_missing_classification_and_replays_admitted_work() -> TestResult {
+    let fx = fixture().await?;
+    seed_registered_run_target(&fx.pool).await?;
+    crate::units::intake_registry::registry_snapshot(&fx.pool, "local", PROJECT).await?;
+    let router = integration_router(&fx, &["github"]);
+    let start = format!("/web/factory/projects/{PROJECT}/runs/start");
+    let body = json!({"sessionId":SESSION,"threadTitle":"Classified work","kickoffKey":KICKOFF,
+        "workItem":{"id":CARD,"role":"work","input":{"title":"Classified work"}}});
+    sqlx::query("UPDATE factory_board_items SET metadata='{}' WHERE id=$1::uuid AND org_id='local' AND factory_project_id=$2")
+        .bind(CARD).bind(PROJECT).execute(&fx.pool).await?;
+    let (status, refused) = send(&router, Method::POST, &start, Some(body.clone())).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert!(refused["message"].as_str().unwrap_or_default().contains("classifications"));
+    sqlx::query("UPDATE factory_board_items SET metadata=$3 WHERE id=$1::uuid AND org_id='local' AND factory_project_id=$2")
+        .bind(CARD).bind(PROJECT).bind(json!({"flowItem":"feature","planType":"planned"})).execute(&fx.pool).await?;
+    let (status, accepted) = send(&router, Method::POST, &start, Some(body.clone())).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{accepted}");
+    sqlx::query("UPDATE factory_board_items SET metadata='{}' WHERE id=$1::uuid AND org_id='local' AND factory_project_id=$2")
+        .bind(CARD).bind(PROJECT).execute(&fx.pool).await?;
+    let (status, replay) = send(&router, Method::POST, &start, Some(body)).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{replay}");
+    assert_eq!(replay["prepared"]["bindingId"], accepted["prepared"]["bindingId"]);
+    assert_eq!(replay["prepared"]["replayed"], true);
     Ok(())
 }
 

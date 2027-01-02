@@ -82,9 +82,10 @@ async fn cancellation_clears_due_watchdogs_on_an_already_signalled_worker() -> T
     assert_eq!(remaining, 0);
     assert!(steps::acknowledge_cancel(pool, &claim).await?);
     for _ in 0..8 { driver.tick().await?; }
-    let status: String = sqlx::query_scalar("SELECT status FROM flow.run WHERE run_id=$1")
+    let (status, result): (String, Vec<u8>) = sqlx::query_as("SELECT status,result FROM flow.run WHERE run_id=$1")
         .bind(run).fetch_one(pool).await?;
     assert_eq!(status, "cancelled");
+    assert_eq!(codec::unpack(&result)?, r#"{"reason":"cancelled"}"#);
     Ok(())
 }
 
@@ -246,6 +247,39 @@ async fn pause_parks_run_clock_and_release_restores_full_inactivity_budget() -> 
     assert_eq!(codec::unpack(&result)?, r#"{"reason":"run_inactivity_timeout"}"#);
     Ok(())
 }
+
+ #[tokio::test]
+ #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+ async fn dropped_paused_owner_recovers_with_inactivity_clocks_parked() -> Test {
+     let db = super::fixture().await?;
+     let pool = &db.pool;
+     let root = tempfile::tempdir()?;
+     let (run, driver, _spaces) = launch(pool, root.path(), 60000, 60000).await?;
+     let mut tx = pool.begin().await?;
+     owner::hold(&mut tx, "watchdog", run, HoldReason::Paused).await?;
+     tx.commit().await?;
+     drop(driver);
+     sqlx::query("UPDATE flow.shard SET lease_until=clock_timestamp()-interval '1 second' WHERE shard=(SELECT shard FROM flow.run WHERE run_id=$1)")
+         .bind(run).execute(pool).await?;
+     let mut recovered = acquire(pool, run).await?;
+     for _ in 0..8 { recovered.tick().await?; }
+     let clocks: Vec<(String, bool)> = sqlx::query_as("SELECT kind,isfinite(due_at) FROM flow.timer WHERE run_id=$1 AND stall_ms IS NOT NULL ORDER BY kind")
+         .bind(run).fetch_all(pool).await?;
+     assert_eq!(clocks, vec![("run_stall".to_owned(), false), ("stall".to_owned(), false)]);
+     assert!(steps::claim(pool, "sandbox", "machine", "worker", 30000).await?.is_none());
+     let status: String = sqlx::query_scalar("SELECT status FROM flow.run WHERE run_id=$1")
+         .bind(run).fetch_one(pool).await?;
+     assert_eq!(status, "running");
+     let mut tx = pool.begin().await?;
+     owner::release(&mut tx, "watchdog", run, HoldReason::Paused, &scarlett_runtime::api_runs::control::Actor::System("test".into())).await?;
+     tx.commit().await?;
+     let restored: bool = sqlx::query_scalar("SELECT bool_and(due_at BETWEEN clock_timestamp()+interval '55 seconds' AND clock_timestamp()+interval '60 seconds') FROM flow.timer WHERE run_id=$1 AND stall_ms IS NOT NULL")
+         .bind(run).fetch_one(pool).await?;
+     assert!(restored);
+     let claim = steps::claim(pool, "sandbox", "machine", "worker", 30000).await?.ok_or(sqlx::Error::RowNotFound)?;
+     assert_eq!(claim.key.run_id, run);
+     Ok(())
+ }
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]

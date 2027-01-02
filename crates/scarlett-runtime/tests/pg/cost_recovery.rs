@@ -297,6 +297,9 @@ async fn cost_schema(pool: &PgPool) -> TestResult {
     sqlx::raw_sql(include_str!("../../../../migrations/0451-cost-controls.sql"))
         .execute(pool)
         .await?;
+    sqlx::raw_sql(include_str!("../../../../migrations/0560-budget-revisions.sql"))
+        .execute(pool)
+        .await?;
     sqlx::raw_sql(include_str!("../../../../migrations/0462-cost-dispatch-approval.sql"))
         .execute(pool)
         .await?;

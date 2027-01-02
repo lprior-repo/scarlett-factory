@@ -61,6 +61,7 @@ async fn mounted(
                 "gpuSlots": 1,
                 "maxActive": 1,
                 "maxParked": 1,
+                "publication": {"target": "owner/repo", "base": "main"},
                 "pressure": {"lowDiskBytes": 1, "lowMemoryBytes": 1, "sampleIntervalSecs": 1, "maxAgeSecs": 1},
                 "routes": [{
                     "role": "test",
@@ -183,6 +184,36 @@ async fn mounted_fleet_status_returns_ledger_snapshot_and_requires_authenticated
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
     let (status, body) = send(&app, "localhost:4111", Some("https://example.com")).await?;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    db.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_status_counts_unique_verified_integrations_over_elapsed_hour() -> TestResult {
+    let (app, db, root) = mounted(true, true).await?;
+    let root = root.ok_or("missing fleet configuration")?;
+    let now = chrono::Utc::now();
+    let first = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let second = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let third = "cccccccccccccccccccccccccccccccccccccccc";
+    let entry = |sha: &str, pull: &str, minutes: i64| serde_json::json!({
+        "mergeSha": sha, "target": "owner/repo", "base": "main",
+        "baseSha": "dddddddddddddddddddddddddddddddddddddddd",
+        "headSha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "pullRequest": pull, "laneKey": "local-test", "projectId": "local-test",
+        "ownerId": "local-test",
+        "verifiedAt": (now - chrono::Duration::minutes(minutes)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    });
+    let receipts = serde_json::json!({"verifiedMerges": {
+        (first): entry(first, "42", 50),
+        (second): entry(second, "42", 20),
+        (third): entry(third, "43", 10)
+    }});
+    std::fs::write(root.path().join("state.merge.json"), serde_json::to_vec(&receipts)?)?;
+    let (status, body) = send(&app, "localhost:4111", Some("http://localhost:4111")).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["throughput"]["verifiedIntegrationsPerHour"], 2);
+    assert_eq!(body["throughput"]["verifiedShipments"], 0);
     db.stop().await?;
     Ok(())
 }

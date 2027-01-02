@@ -1,4 +1,5 @@
-use super::{DateTime, Utc, Uuid, Value, json, stamp, token_estimate};
+use super::{DateTime, Utc, Value, json, stamp, token_estimate};
+use sha2::{Digest, Sha256};
 use chrono::{FixedOffset, Offset};
 use scarlett_runtime::observation::observe::{
     observer_datetime::{ObserverZone, process_zone},
@@ -13,14 +14,14 @@ pub(super) struct Input {
     pub boundary: Option<usize>,
 }
 
-pub(super) fn prepare(input: &Value, history: &mut Vec<Value>) -> Input {
+pub(super) fn prepare(input: &Value, history: &mut Vec<Value>, fallback_id: &str) -> Input {
     let message = input["messages"]
         .as_array()
         .and_then(|messages| messages.last());
     let id = message
         .and_then(|m| m["id"].as_str())
         .filter(|id| !id.is_empty())
-        .map_or_else(|| Uuid::new_v4().to_string(), str::to_owned);
+        .map_or_else(|| fallback_id.to_owned(), str::to_owned);
     let part_ms = message
         .and_then(|m| m["content"].as_array())
         .and_then(|parts| {
@@ -86,7 +87,7 @@ fn reminder(input: &Input, history: &[Value], now: i64) -> Option<Value> {
     let gap = plan_temporal_gap(&messages, messages.last()?, &|ms| {
         format_time(ms as i64, process_zone())
     })?;
-    let id = format!("{}{}", gap.id_prefix, Uuid::new_v4());
+    let id = format!("{}{:x}", gap.id_prefix, Sha256::digest(input.id.as_bytes()));
     let at = DateTime::from_timestamp_millis(gap.created_at_ms as i64)?;
     let accepted = DateTime::from_timestamp_millis(gap.accepted_at_ms as i64)?;
     let signal = json!({"id":id,"type":gap.signal_type,"tagName":gap.tag_name,"createdAt":stamp(at).1,"acceptedAt":stamp(accepted).1,"attributes":gap.attributes,"metadata":gap.metadata});
@@ -176,7 +177,7 @@ mod tests {
         let mut history = vec![
             json!({"id":"previous","role":"assistant","createdAt":"2026-12-01T11:55:00Z","content":{"parts":[{"createdAt":1796126400000_i64}]}}),
         ];
-        let first = prepare(&input, &mut history);
+        let first = prepare(&input, &mut history, "fallback");
         assert!(first.inserted);
         assert_eq!(first.boundary, Some(0));
         let signal = &history[1]["content"]["metadata"]["signal"];
@@ -186,7 +187,7 @@ mod tests {
             history[1]["content"]["parts"][0]["createdAt"],
             1796126999999_i64
         );
-        assert!(!prepare(&input, &mut history).inserted);
+        assert!(!prepare(&input, &mut history, "fallback").inserted);
         assert_eq!(history.len(), 2);
     }
 }

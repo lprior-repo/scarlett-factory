@@ -17,7 +17,7 @@ pub enum Disconnection {
     Pinned(i64),
 }
 
-async fn pin_count(
+pub async fn pin_count(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     connection_id: &str,
     org_id: &str,

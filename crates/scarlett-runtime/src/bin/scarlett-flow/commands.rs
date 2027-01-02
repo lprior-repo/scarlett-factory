@@ -128,6 +128,26 @@ pub(crate) enum Command {
         #[arg(long)]
         yaml: PathBuf,
     },
+    #[command(about = "Replay a recorded run with proposed routing decisions without dispatching work")]
+    ReplayDecisions {
+        #[command(flatten)]
+        target: Run,
+        #[arg(long, value_parser = clap::value_parser!(i32).range(0..32))]
+        execution: Option<i32>,
+        #[arg(long)]
+        choices: PathBuf,
+    },
+    #[command(about = "Simulate a single-worker scheduler using recorded step timings")]
+    ReplayScheduler {
+        #[command(flatten)]
+        target: Run,
+        #[arg(long, default_value_t = 0)]
+        execution: i32,
+        #[arg(long)]
+        queue: String,
+        #[arg(long)]
+        newest_first: bool,
+    },
     #[command(about = "Compare candidate YAML against a recorded run without dispatching any work")]
     Compare {
         #[command(flatten)]
@@ -316,6 +336,16 @@ pub(crate) async fn execute(command: Command) -> Result<Value> {
         Command::Validate { yaml } => {
             let source = read(&yaml, limits::MAX_WORKFLOW_BYTES).await?;
             validate(&source)
+        }
+        Command::ReplayDecisions { target, execution, choices } => {
+            let text = read(&choices, limits::MAX_LOG_BYTES).await?;
+            let decisions = serde_json::from_str(&text).map_err(|_| "invalid decision list")?;
+            owner::replay_with_decisions(&connect().await?, &target.project, target.run, execution, decisions)
+                .await.map_err(failed)
+        }
+        Command::ReplayScheduler { target, execution, queue, newest_first } => {
+            owner::replay_scheduler(&connect().await?, &target.project, target.run, execution, &queue, newest_first)
+                .await.map_err(failed)
         }
         Command::Compare {
             target,

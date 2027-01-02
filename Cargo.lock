@@ -5186,26 +5186,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ort"
-version = "2.0.0-rc.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "52afb44b6b0cffa9bf45e4d37e5a4935b0334a51570658e279e9e3e6cf324aa5"
-dependencies = [
- "libloading",
- "ort-sys",
- "tracing",
-]
-
-[[package]]
-name = "ort-sys"
-version = "2.0.0-rc.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c41d7757331aef2d04b9cb09b45583a59217628beaf91895b7e76187b6e8c088"
-dependencies = [
- "pkg-config 0.3.34",
-]
-
-[[package]]
 name = "outref"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5250,6 +5230,12 @@ dependencies = [
  "rand_core 0.6.4",
  "subtle",
 ]
+
+[[package]]
+name = "pastey"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a28d003a040eac4d70a6c40185593e79451f27a6e870dcdfb90b53fa7b2083b"
 
 [[package]]
 name = "pem-rfc7468"
@@ -6131,12 +6117,31 @@ dependencies = [
 ]
 
 [[package]]
-name = "rig-core"
-version = "0.47.1"
+name = "rig-agent"
+version = "0.48.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8ea12b6d2a5d2591192636d30af2981ce180b45204e19b7f14ce1347215603c8"
+checksum = "ea911160871bb7c0582e1f164a795376c8182e8c62ac7e335c414526822a097d"
 dependencies = [
  "async-stream",
+ "futures",
+ "http",
+ "indexmap 2.14.2",
+ "rig-core",
+ "rig-memory",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-futures",
+]
+
+[[package]]
+name = "rig-core"
+version = "0.48.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1303d0c814d33d2c38dd8e8594a0b07e6ee5a28ab6377ba4ba8b35117d2bea79"
+dependencies = [
  "base64 0.23.1",
  "bytes",
  "fastrand",
@@ -6164,14 +6169,15 @@ dependencies = [
 
 [[package]]
 name = "rig-http"
-version = "0.47.2"
+version = "0.48.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d10b99f1b145617c76292507290ac44dd719c41dae0b0fe765157da5c07ec58"
+checksum = "1819fb709e8adbd27eaf3799f8e1a1a7d1c0f38971bb9dd96ba935210fd120ac"
 dependencies = [
  "bytes",
  "futures",
  "futures-timer",
  "http",
+ "memchr 2.8.3",
  "mime",
  "thiserror 2.0.21",
  "tokio",
@@ -6180,9 +6186,9 @@ dependencies = [
 
 [[package]]
 name = "rig-memory"
-version = "0.47.1"
+version = "0.48.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0a29509f0a89f4f865ecaee6296c8ff48fc39ff23ad0769515f95ea65ca0bb7e"
+checksum = "77adca3a8c0875f04f7cb8f2bd9c530383d008bf984c1fc5edb3e52f089159a3"
 dependencies = [
  "base64 0.23.1",
  "memchr 2.8.3",
@@ -6194,9 +6200,9 @@ dependencies = [
 
 [[package]]
 name = "rig-reqwest"
-version = "0.47.1"
+version = "0.48.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aac938aaebb4c0ab051444da7846c128fec2648c82826dd938ee2af02fbc1963"
+checksum = "ffcb3c6477e639f5324caa94ffe8e4694db6bfe9dacbc6ea27b9dea30be5c63a"
 dependencies = [
  "bytes",
  "futures",
@@ -6251,6 +6257,43 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "rmcp"
+version = "3.17.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1926ae6175835d2965f93664808b54539fee7e5a9a788369c3d23e7424627739"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "bytes",
+ "futures",
+ "http",
+ "http-body",
+ "http-body-util",
+ "indexmap 2.14.2",
+ "jiff 1.1.1",
+ "libc",
+ "pastey",
+ "percent-encoding",
+ "pin-project-lite",
+ "rand 0.10.4",
+ "reqwest 0.13.5",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "sse-stream",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "tower-service",
+ "tracing",
+ "unicode-general-category",
+ "unicode-normalization",
+ "uuid",
 ]
 
 [[package]]
@@ -6628,8 +6671,10 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "sqlx",
  "subtle",
  "thiserror 2.0.21",
+ "tokio",
  "url",
 ]
 
@@ -6689,8 +6734,10 @@ dependencies = [
 name = "scarlett-requirements"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "serde_json",
  "sha2 0.10.9",
+ "syn 2.0.119",
  "tempfile",
  "thiserror 2.0.21",
 ]
@@ -6707,6 +6754,7 @@ dependencies = [
  "bytes",
  "chrono",
  "futures-util",
+ "hex",
  "http-body",
  "http-body-util",
  "httpdate",
@@ -6718,6 +6766,7 @@ dependencies = [
  "scarlett-scrub",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "sonic-rs",
  "thiserror 2.0.21",
  "tokio",
@@ -6744,6 +6793,7 @@ dependencies = [
  "futures",
  "futures-executor",
  "futures-util",
+ "globset",
  "hex",
  "hmac 0.13.0",
  "http",
@@ -6756,13 +6806,13 @@ dependencies = [
  "jiff 1.1.1",
  "jsonschema",
  "log",
- "ort",
- "ort-sys",
  "percent-encoding",
  "proptest",
  "pty-process",
+ "quote",
  "regex",
  "reqwest 0.13.5",
+ "rig-agent",
  "rig-core",
  "rig-memory",
  "rig-reqwest",
@@ -6784,6 +6834,7 @@ dependencies = [
  "sha2 0.11.3",
  "sqlx",
  "strum 0.28.0",
+ "syn 2.0.119",
  "tar",
  "tempfile",
  "thiserror 2.0.21",
@@ -6793,7 +6844,6 @@ dependencies = [
  "tracing",
  "ulid",
  "unicode-normalization-alignments",
- "unicode_categories",
  "url",
  "uuid",
  "xxhash-rust",
@@ -6884,9 +6934,11 @@ dependencies = [
  "quote",
  "regex",
  "replay-db-rs",
+ "rig-agent",
  "rig-core",
  "rig-reqwest",
  "ring",
+ "rmcp",
  "rquickjs",
  "rustix",
  "ryu-js",
@@ -7686,6 +7738,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "sse-stream"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c25ac7aff0abd1dbc474536e40416e1102c7dd9bfba0b9861c6d357f835dcfb4"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "http-body",
+ "http-body-util",
+ "pin-project-lite",
+]
+
+[[package]]
 name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8265,6 +8330,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "tracing-futures"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "97d095ae15e245a057c8e8451bab9b3ee1e1f68e9ba2b4fbc18d0ac5237835f2"
+dependencies = [
+ "futures",
+ "futures-task",
+ "pin-project",
+ "tracing",
+]
+
+[[package]]
 name = "tracing-log"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8511,12 +8588,6 @@ name = "unicode-xid"
 version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
-
-[[package]]
-name = "unicode_categories"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "39ec24b3121d976906ece63c9daad25b85969647682eee313cb5779fdd69e14e"
 
 [[package]]
 name = "universal-hash"

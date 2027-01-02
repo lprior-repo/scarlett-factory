@@ -29,6 +29,8 @@ const REVISION: &str = "1111111111111111111111111111111111111111";
 const TREE: &str = "2222222222222222222222222222222222222222";
 const PARENT: &str = "4444444444444444444444444444444444444444";
 const OBJECTS: [u8; 4] = [1, 2, 3, 4];
+const VERIFIER: &str = "fixture-verifier";
+const ENROLLMENT: uuid::Uuid = uuid::Uuid::from_u128(1);
 
 fn publication_effect() -> scarlett_runtime::flow::store::effect_receipt::Effect {
     scarlett_runtime::flow::store::effect_receipt::Effect {
@@ -50,6 +52,8 @@ fn sealed(
         tree: TREE.into(),
         parent: PARENT.into(),
         protected_effect_id: protected_effect_id.map(str::to_owned),
+        verifier_enrollment: ENROLLMENT,
+        trial_verification: None,
         objects: OBJECTS.to_vec(),
     }
 }
@@ -112,6 +116,17 @@ fn changing_finished(_: &Receipt) -> Pin<Box<dyn Future<Output = Finding> + Send
     })
 }
 
+static MOVING_FINISH_STARTED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+static MOVING_FINISH_RELEASE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+fn moving_finished(_: &Receipt) -> Pin<Box<dyn Future<Output = Finding> + Send + '_>> {
+    Box::pin(async {
+        MOVING_FINISH_STARTED.notify_one();
+        MOVING_FINISH_RELEASE.notified().await;
+        Finding::Published
+    })
+}
+
 type TestResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
 
 struct Fixture {
@@ -146,6 +161,16 @@ impl Fixture {
         database: Option<replay_db_rs::ReplayDb>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         scarlett_runtime::events::ensure_schema(&pool).await?;
+        sqlx::query(
+            "INSERT INTO public.scarlett_worker_identities
+             (project_id,worker_id,public_key,registered_at_ms,enrollment_id)
+             VALUES ('p1',$1,$2,1,$3)",
+        )
+        .bind(VERIFIER)
+        .bind(&[9u8; 32][..])
+        .bind(ENROLLMENT)
+        .execute(&pool)
+        .await?;
         sqlx::query(
             "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id,
                  role, thread_id, resource_id, session_id, branch, status, created_at)
@@ -267,6 +292,11 @@ impl Fixture {
     }
 
     async fn seal_protected(&self, protected_effect_id: Option<&str>) -> TestResult {
+        assert!(self.try_seal(protected_effect_id).await?);
+        Ok(())
+    }
+
+    async fn try_seal(&self, protected_effect_id: Option<&str>) -> Result<bool, super::super::super::publication_receipt::Error> {
         let identity = super::super::super::run_outcome::AttemptIdentity {
             pending_start_id: ID.into(),
             run_id: FIRST.into(),
@@ -283,15 +313,9 @@ impl Fixture {
             attempt_ordinal: 1,
             claim_generation: self.claim_generation,
         };
-        assert!(
-            super::super::super::publication_receipt::seal(
-                &self.pool,
-                &identity,
-                &sealed(publication_effect(), protected_effect_id),
-            )
-            .await?
-        );
-        Ok(())
+        super::super::super::publication_receipt::seal(
+            &self.pool, &identity, &sealed(publication_effect(), protected_effect_id),
+        ).await
     }
 
     async fn pending(&self) -> Result<(String, i32, Option<String>), sqlx::Error> {
@@ -952,7 +976,7 @@ async fn kickoff_settlement_moves_a_published_card_on_when_its_run_fails() -> Te
                 number: 7,
                 repository_id: Some(1),
             };
-            tool.attach_pull_request(&storage, &feed, &claim, &pull, "head")
+            tool.attach_pull_request(&storage, &feed, &claim, &pull, "main", &"a".repeat(40))
                 .await?;
         }
         let receipt = match end {
@@ -2480,6 +2504,58 @@ async fn publication_seal_is_idempotent_and_fenced_to_the_live_lease() -> TestRe
 }
 
 #[tokio::test]
+async fn recovery_holds_the_verifier_enrollment_until_delivery_finishes() -> TestResult {
+    let mut fixture = Fixture::start().await?;
+    fixture.seal().await?;
+    fixture.stage(bare_end(RunOutcome::Error)).await?;
+    let attempt = fixture.attempt(OWNER);
+    let recovery = attempt.resume_with(&fixture.pool, RESUMED, false, finish, changing_finished);
+    tokio::pin!(recovery);
+    tokio::select! {
+        _ = &mut recovery => panic!("recovery finished before delivery started"),
+        _ = CHANGING_FINISH_STARTED.notified() => {}
+    }
+    let locked = sqlx::query(
+        "SELECT enrollment_id FROM public.scarlett_worker_identities
+         WHERE enrollment_id=$1 FOR NO KEY UPDATE NOWAIT",
+    ).bind(ENROLLMENT).fetch_one(&fixture.pool).await;
+    CHANGING_FINISH_RELEASE.notify_one();
+    assert!(matches!(locked, Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("55P03")));
+    let (tx, outcome) = recovery.await?;
+    assert_eq!(outcome, Recovery::Complete(FIRST.into()));
+    tx.commit().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn verifier_revocation_blocks_sealing_and_unfinished_recovery() -> TestResult {
+    use scarlett_runtime::pg::worker_keys::{register_worker_key, revoke_worker_key};
+
+    let mut sealed_before = Fixture::start().await?;
+    sealed_before.seal().await?;
+    sealed_before.stage(bare_end(RunOutcome::Error)).await?;
+    assert!(revoke_worker_key(&sealed_before.pool, "p1", VERIFIER, 2).await?);
+    register_worker_key(&sealed_before.pool, "p1", VERIFIER, &[8u8; 32], 3).await?;
+    assert!(matches!(
+        sealed_before.recover_finishing(OWNER, finish, finished).await,
+        Err(Error::PublicationVerifierInactive)
+    ));
+    assert!(publication_events(&sealed_before).await?.is_empty());
+    assert_eq!(
+        sealed_before.recover_with(OWNER, published).await?,
+        Recovery::Complete(FIRST.into()),
+    );
+
+    let revoked_before = Fixture::start().await?;
+    assert!(revoke_worker_key(&revoked_before.pool, "p1", VERIFIER, 2).await?);
+    assert!(!revoked_before.try_seal(None).await?);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM factory_publication_receipts")
+        .fetch_one(&revoked_before.pool).await?;
+    assert_eq!(count, 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn publication_recovery_finishes_a_target_absent_publication() -> TestResult {
     let mut fixture = Fixture::start().await?;
     fixture.seal().await?;
@@ -2551,18 +2627,18 @@ async fn publication_recovery_revalidates_a_receipt_changed_during_the_finish() 
     fixture.stage(bare_end(RunOutcome::Error)).await?;
     let snapshot = fixture.stored().await?;
     let attempt = fixture.attempt(OWNER);
-    let recovery = attempt.resume_with(&fixture.pool, RESUMED, false, finish, changing_finished);
+    let recovery = attempt.resume_with(&fixture.pool, RESUMED, false, finish, moving_finished);
     tokio::pin!(recovery);
     tokio::select! {
         _ = &mut recovery => panic!("recovery finished before the finish started"),
-        _ = CHANGING_FINISH_STARTED.notified() => {}
+        _ = MOVING_FINISH_STARTED.notified() => {}
     }
     sqlx::query("UPDATE factory_publication_receipts SET revision=$2 WHERE run_id=$1")
         .bind(FIRST)
         .bind("3333333333333333333333333333333333333333")
         .execute(&fixture.pool)
         .await?;
-    CHANGING_FINISH_RELEASE.notify_one();
+    MOVING_FINISH_RELEASE.notify_one();
     assert!(matches!(
         recovery.await,
         Err(Error::PublicationUnreachable)

@@ -5,7 +5,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tokio::sync::broadcast;
 
-use super::{RunDirectory, Scope, SessionEvent, Ulid};
+use super::{ListOrder, ProjectedSession, RunDirectory, RunSessionMetadata, Scope, SessionEvent, Ulid};
 
 mod memory;
 mod pg;
@@ -101,11 +101,19 @@ pub trait SessionStore: Send + Sync {
         since_seq: u32,
         limit: usize,
     ) -> Result<Vec<SessionEvent>, StoreError>;
-    async fn list_for_run(
+    async fn project(
+        &self,
+        scope: &Scope,
+        session_id: &Ulid,
+    ) -> Result<Option<ProjectedSession>, StoreError>;
+    async fn project_run_page(
         &self,
         scope: &Scope,
         run_id: &Ulid,
-    ) -> Result<Vec<SessionEvent>, StoreError>;
+        order: ListOrder,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<RunSessionMetadata>, StoreError>;
     async fn last_seq(&self, scope: &Scope, session_id: &Ulid) -> Result<Option<u32>, StoreError>;
     async fn owner(&self, scope: &Scope, session_id: &Ulid) -> Result<Option<Ulid>, StoreError>;
     async fn claim_lease(

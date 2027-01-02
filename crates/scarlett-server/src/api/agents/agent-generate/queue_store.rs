@@ -86,6 +86,7 @@ pub(crate) async fn release_unused_journal(
          WHERE workflow_name=ANY($1) AND run_id=$2 \
            AND snapshot->>'orgId'=$3 AND snapshot->>'projectId'=$4 \
            AND COALESCE((snapshot->>'count')::int,0)=0 \
+           AND snapshot->>'memoryCommitted' IS DISTINCT FROM 'true' \
            AND snapshot->>'status' IN ('running','aborted')",
     )
     .bind(&JOURNAL_WORKFLOWS[..])
@@ -103,10 +104,11 @@ pub(crate) async fn journal_present(
     owner: &str,
     resource_id: &str,
     run_id: &str,
-) -> Result<Option<bool>, sqlx::Error> {
-    let (rows, settled): (i64, Option<bool>) = sqlx::query_as(
-        r#"SELECT count(*)::bigint, bool_and(settled) FROM (
-             SELECT COALESCE(snapshot->>'status'='success',false) AS settled
+) -> Result<Option<(bool, bool)>, sqlx::Error> {
+    let (rows, settled, memory): (i64, Option<bool>, Option<bool>) = sqlx::query_as(
+        r#"SELECT count(*)::bigint, bool_and(settled), bool_or(memory) FROM (
+             SELECT COALESCE(snapshot->>'status'='success',false) AS settled,
+                    COALESCE(snapshot->>'memoryCommitted'='true',false) AS memory
              FROM public.scarlett_workflow_snapshot
              WHERE run_id=$1
                AND snapshot->>'orgId'=$2 AND snapshot->>'projectId'=$3 AND (
@@ -123,7 +125,7 @@ pub(crate) async fn journal_present(
     .bind(resource_id)
     .fetch_one(pool)
     .await?;
-    Ok((rows > 0).then(|| settled.unwrap_or(false)))
+    Ok((rows > 0).then(|| (settled.unwrap_or(false), memory.unwrap_or(false))))
 }
 
 pub(crate) async fn rename(

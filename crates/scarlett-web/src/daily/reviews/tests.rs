@@ -53,6 +53,13 @@ fn fixture(_: ()) -> Element {
                     Some(80.0),
                 ),
                 result("success", Metric::RunSuccess, None, None),
+                KeyResultProgress {
+                    id: "quality".into(), metric: Metric::HumanJudgment, target_percent: None,
+                    progress_percent: Measure::of(&[None, None]),
+                    assessment: Some(scarlett_core::goals::Assessment { judgment: scarlett_core::goals::Judgment::MeetsExpectation, assessor: "owner".into(), assessed_at: to }),
+                    previous_assessment: Some(scarlett_core::goals::Assessment { judgment: scarlett_core::goals::Judgment::NeedsWork, assessor: "owner".into(), assessed_at: from }),
+                    cards: None, previous_cards: None, runs: None, previous_runs: None,
+                },
             ],
         }],
     };
@@ -81,6 +88,8 @@ fn review_shows_wait_evidence_and_both_key_results_in_one_goal_row() {
     assert_eq!(html.matches("scope=\"row\"").count(), 1);
     assert!(html.contains("80% (+10.0 points since the prior monthly review) · target 85%"));
     assert!(html.contains("Successful finished runs (success): Not measured"));
+    assert!(html.contains("Prior review: Needs work"));
+    assert!(html.contains("Meets expectation"));
     assert!(html.contains("Weekly review: owner judgment"));
     assert!(html.contains("delivery / quality: Needs work"));
 }

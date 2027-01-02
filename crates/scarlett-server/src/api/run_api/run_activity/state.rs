@@ -53,6 +53,7 @@ pub(super) async fn get(
             .map_err(database)?;
         body["conclusion"] = failed_conclusion(&report, loaded.projection.last_event_at);
     }
+    workspace_history::add(&context.pool, &scope, id, &mut body).await?;
     Ok(super::json(body))
 }
 

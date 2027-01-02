@@ -106,6 +106,45 @@ async fn assert_same_missing(
 }
 
 #[tokio::test]
+async fn aggregated_roots_select_scoped_spans_across_pagination_modes() -> TestResult {
+    let lab = Lab::start().await?;
+    for (project, span, thread) in [(PROJECT_A, "a", "first"), (PROJECT_B, "b", "second")] {
+        insert_root(&lab, project, "shared", span, thread).await?;
+    }
+    insert_root(&lab, PROJECT_A, "shared", "child", "child-thread").await?;
+    insert_root(&lab, PROJECT_A, "external", "remote", "remote-thread").await?;
+    sqlx::query(r#"UPDATE scarlett_ai_spans SET "parentSpanId" = 'a', error = '{}'::jsonb
+                  WHERE "spanId" IN ('child', 'b')"#).execute(lab.pool()).await?;
+    sqlx::query(r#"UPDATE scarlett_ai_spans SET "parentSpanId" = 'outside', "errorCount" = 4
+                  WHERE "spanId" = 'remote'"#).execute(lab.pool()).await?;
+    let path = "/api/observability/traces/query";
+    let mut query = json!({"rootSource":"aggregated","timeRange":range(),"page":{"limit":1}});
+    let first = lab.post(PROJECT_A, path, query.clone()).await?;
+    assert_eq!(ids(&first, "traces", "rootSpanId")?, ["remote"]);
+    assert_eq!(first["traces"][0]["rootKind"], "external");
+    assert_eq!(first["traces"][0]["errorCount"], 4);
+    query["page"]["after"] = first["page"]["next"].clone();
+    assert!(query["page"]["after"].is_string());
+    let second = lab.post(PROJECT_A, path, query.clone()).await?;
+    assert_eq!(ids(&second, "traces", "rootSpanId")?, ["a"]);
+    assert_eq!(second["traces"][0]["rootKind"], "native");
+    assert_eq!(second["traces"][0]["runtimeDurationMs"].as_f64(), Some(3_600_000.0));
+    assert_eq!(second["traces"][0]["errorCount"], 1);
+    query["rootSource"] = json!("legacy");
+    assert_eq!(lab.send(Method::POST, PROJECT_A, path, Some(query)).await?.0, StatusCode::CONFLICT);
+    let offset = json!({"rootSource":"aggregated","timeRange":range(),"pagination":{"page":0,"perPage":10}});
+    let foreign = lab.post(PROJECT_B, path, offset.clone()).await?;
+    assert_eq!(ids(&foreign, "traces", "rootSpanId")?, ["b"]);
+    assert_eq!(foreign["traces"][0]["rootKind"], "external");
+    assert_eq!(foreign["pagination"]["total"], 1);
+    let own = lab.post(PROJECT_A, path, offset).await?;
+    assert_eq!(own["pagination"]["total"], 2);
+    let groups = lab.post(PROJECT_A, path, json!({"rootSource":"aggregated","timeRange":range(),"group":{"by":["threadId"]}})).await?;
+    assert_eq!(ids(&groups, "groups", "threadId")?, ["first", "remote-thread"]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn trace_list_detail_and_related_routes_hide_other_projects() -> TestResult {
     let lab = Lab::start().await?;
     insert_root(&lab, PROJECT_A, "trace-a", "root-a", "thread-a").await?;

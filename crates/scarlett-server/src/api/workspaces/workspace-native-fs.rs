@@ -238,10 +238,7 @@ async fn list(
             &parts,
         ),
         Ok(Some(Err(cause))) => failure(cause, &raw, &parts.headers),
-        Ok(None) => ok_parts(
-            json!({"path":raw,"entries":[],"error":"No workspace filesystem configured"}),
-            &parts,
-        ),
+        Ok(None) => missing_workspace(&parts, false),
         Err(cause) => registrations::unavailable(&parts.headers, cause),
     }
 }

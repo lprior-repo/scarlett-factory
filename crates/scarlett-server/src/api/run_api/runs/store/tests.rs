@@ -19,6 +19,7 @@ const SOURCE: &str = "finish: done\nnodes:\n  done:\n    step: noop\n    config:
 const MIGRATIONS: &[&str] = &[
     include_str!("../../../../../../../migrations/0100-api-runs.sql"),
     include_str!("../../../../../../../migrations/0120-api-workflow-versions.sql"),
+    include_str!("../../../../../../../migrations/0537-run-definition-models.sql"),
     include_str!("../../../../../../../migrations/0170-fb12-catalog.sql"),
     include_str!("../../../../../../../migrations/0456-run-admission.sql"),
     include_str!("../../../../../../../migrations/0454-fb11-automations.sql"),

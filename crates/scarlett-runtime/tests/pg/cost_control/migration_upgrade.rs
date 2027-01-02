@@ -34,6 +34,7 @@ async fn legacy_schema(pool: &PgPool) -> TestResult {
     .execute(pool)
     .await?;
     sqlx::raw_sql(LEGACY).execute(pool).await?;
+    sqlx::raw_sql(include_str!("../../../../../migrations/0560-budget-revisions.sql")).execute(pool).await?;
     Ok(())
 }
 

@@ -368,8 +368,10 @@ fn WorkspaceBrowser(
         if let Some(id) = reactive_workspace {
             if *selected_id.peek() != id {
                 selected_id.set(id);
-                selected_file.set(reactive_file);
             }
+        }
+        if *selected_file.peek() != reactive_file {
+            selected_file.set(reactive_file);
         }
     }));
     let api = registration.workspace.clone();
@@ -393,7 +395,7 @@ fn WorkspaceBrowser(
         return match &*info_resource.read() {
             None => rsx! { {loading_state("Loading workspace…")} },
             Some(Err(error)) => {
-                rsx! { {error_state("Failed to load workspace", &error.description("Could not load workspace."), Some(move |_| info_resource.restart()))} }
+                rsx! { {error_state("Failed to load workspace", &describe_workspace_error(error, "Could not load workspace."), Some(move |_| info_resource.restart()))} }
             }
             Some(Ok(_)) => {
                 rsx! { {empty_state("Workspace Not Configured", "This workspace is not configured.")} }
@@ -412,6 +414,7 @@ fn WorkspaceBrowser(
     let permissions = workspace_permissions(&info, true, true, true);
     let open_project_id = project_id.clone();
     let open_workspace_id = active_id.clone();
+    let skill_project_id = project_id.clone();
     let open_file = EventHandler::new(move |path: String| {
         selected_file.set(Some(path.clone()));
         navigator.push(super::routes::workspace_path(
@@ -467,6 +470,12 @@ fn WorkspaceBrowser(
                             onclose: EventHandler::new(move |_| search_open.set(false)),
                         }
                     }
+                    if info.capabilities.has_skills {
+                        WorkspaceSkillLinks {
+                            key: "{active_id}/{revision}",
+                            registration: registration.clone(), workspace_id: active_id.clone(), project_id: skill_project_id,
+                        }
+                    }
                     WorkspaceTree {
                         key: "{active_id}/{revision}",
                         registration: registration.clone(),
@@ -501,6 +510,35 @@ fn WorkspaceBrowser(
                     workspace_id: active_id.clone(),
                     onclose: EventHandler::new(move |_| add_skill_open.set(false)),
                     oninstalled: EventHandler::new(move |_| *revision.write() += 1),
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn WorkspaceSkillLinks(registration: super::Registration, workspace_id: String, project_id: String) -> Element {
+    let request_workspace = workspace_id.clone();
+    let skills = use_resource(move || {
+        let api = registration.workspace.clone();
+        let workspace_id = request_workspace.clone();
+        async move { api.skills(&workspace_id).await }
+    });
+    let loaded = skills.read();
+    let Some(Ok(skills)) = &*loaded else { return rsx! {} };
+    if !skills.is_skills_configured || skills.skills.is_empty() {
+        return rsx! {};
+    }
+    rsx! {
+        nav { class: "factory-context-links", aria_label: "Installed workspace skills",
+            for skill in skills.skills.iter().filter(|skill| !skill.name.is_empty()) {
+                Link {
+                    key: "{skill.path}/{skill.name}",
+                    to: crate::Route::WorkspaceSkill {
+                        workspace_id: workspace_id.clone(), skill_name: skill.name.clone(),
+                        project: Some(project_id.clone()), path: (!skill.path.is_empty()).then(|| skill.path.clone()),
+                    },
+                    "{skill.name}"
                 }
             }
         }

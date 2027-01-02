@@ -174,16 +174,22 @@ async fn rolled_back_release_leaves_no_audit_and_report_is_scoped() -> Test {
     let mut tx = pool.begin().await?;
     assert_eq!(owner::release(&mut tx, PROJECT, run, HoldReason::Paused, &actor).await?, HoldChange::Changed);
     tx.rollback().await?;
-    assert_eq!(owner::inspect(pool, PROJECT, run).await?["human_intervention_count"], 0);
+    let report = owner::inspect(pool, PROJECT, run).await?;
+    assert_eq!(report["human_intervention_count"], 0);
+    assert_eq!(report["work_provenance"], "no_recorded_human_intervention");
     assert_eq!(owner::holds(pool, PROJECT, run).await?, [HoldReason::Paused]);
     assert!(matches!(owner::inspect(pool, "other", run).await, Err(sqlx::Error::RowNotFound)));
     let mut tx = pool.begin().await?;
     assert_eq!(owner::release(&mut tx, PROJECT, run, HoldReason::Paused, &actor).await?, HoldChange::Changed);
     tx.commit().await?;
-    assert_eq!(owner::inspect(pool, PROJECT, run).await?["human_intervention_count"], 1);
+    let report = owner::inspect(pool, PROJECT, run).await?;
+    assert_eq!(report["human_intervention_count"], 1);
+    assert_eq!(report["work_provenance"], "human_assisted");
     sqlx::query("UPDATE flow.run SET intervention_audit_enabled = false WHERE project_id = $1 AND run_id = $2")
         .bind(PROJECT).bind(run).execute(pool).await?;
-    assert!(owner::inspect(pool, PROJECT, run).await?["human_intervention_count"].is_null());
+    let report = owner::inspect(pool, PROJECT, run).await?;
+    assert!(report["human_intervention_count"].is_null());
+    assert_eq!(report["work_provenance"], "unknown");
     Ok(())
 }
 

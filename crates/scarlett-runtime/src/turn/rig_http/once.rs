@@ -101,6 +101,19 @@ impl From<bounded::BoundedError> for OnceError {
     }
 }
 
+impl From<OnceError> for BoundedError {
+    fn from(error: OnceError) -> Self {
+        match error {
+            OnceError::Build(message) => Self::Build(message),
+            OnceError::Transport(message) => Self::Transport(message),
+            OnceError::MalformedPayload(message) => Self::MalformedPayload(message),
+            OnceError::Timeout(stage) => Self::Timeout(stage),
+            OnceError::Oversize { limit_bytes } => Self::Oversize { limit_bytes },
+            OnceError::BufferUnavailable => Self::BufferUnavailable,
+        }
+    }
+}
+
 impl From<OnceError> for FactoryError {
     fn from(error: OnceError) -> Self {
         FactoryError::new(error.to_string())
@@ -220,7 +233,7 @@ impl ResponsesOnce {
         let response = self.execute(request).await?;
         let status = response.status().as_u16();
         let headers = response.headers().clone();
-        let body = self.read_bounded(response).await?;
+        let body = read_bounded_receipt(response, self.body_timeout).await?;
         Ok(OnceResponse {
             status,
             headers,
@@ -235,12 +248,15 @@ impl ResponsesOnce {
             Ok(Ok(response)) => Ok(response),
         }
     }
+}
 
-    async fn read_bounded(&self, response: reqwest::Response) -> Result<Bytes, OnceError> {
-        bounded::read_bounded(response, MAX_ONCE_BODY_BYTES, self.body_timeout)
-            .await
-            .map_err(OnceError::from)
-    }
+pub async fn read_bounded_receipt(
+    response: reqwest::Response,
+    body_timeout: Duration,
+) -> Result<Bytes, OnceError> {
+    bounded::read_bounded(response, MAX_ONCE_BODY_BYTES, body_timeout)
+        .await
+        .map_err(OnceError::from)
 }
 
 fn classify(error: &reqwest::Error, stage: &'static str) -> OnceError {

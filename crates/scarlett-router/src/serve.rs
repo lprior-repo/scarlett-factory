@@ -388,18 +388,11 @@ async fn attempt<U: Upstream>(
     let hub = &lease.hub;
     let id = lease.id;
     let cloud = matches!(dispatch.attempt, Attempt::Cloud(_));
-    if let Attempt::Cloud(route) = &dispatch.attempt {
-        let approved = headers.get("x-scarlett-approved-sellers")
-            .and_then(|value| value.to_str().ok());
-        let gateway = headers.get("x-scarlett-approved-gateway")
-            .and_then(|value| value.to_str().ok());
-        let allowed = approved.is_some_and(|list| {
-            list.len() <= 4096 && !route.sellers.is_empty()
-                && route.ids().all(|seller| list.split(',').any(|item| item.trim() == seller.as_str()))
-        });
-        if gateway != Some(tuning.surplus.as_str()) || !allowed || body.has_provider_state_reference() {
-            return Outcome::DisclosureDenied;
-        }
+    if let Attempt::Cloud(route) = &dispatch.attempt
+        && (body.has_provider_state_reference()
+            || !tuning.destination_approvals.permits(headers, &tuning.surplus, route))
+    {
+        return Outcome::DisclosureDenied;
     }
     let outbound = plan::outbound(dispatch, headers, tuning, body);
     if cloud && !hub.allow_start(id) {
@@ -1397,7 +1390,7 @@ mod tests {
         }
     }
 
-    async fn serve_mock(seller: Router) -> anyhow::Result<std::net::SocketAddr> {
+    async fn serve_mock(seller: Router, key: &str) -> anyhow::Result<std::net::SocketAddr> {
         let seller_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let seller_addr = seller_listener.local_addr()?;
         tokio::spawn(async move {
@@ -1431,6 +1424,9 @@ mod tests {
             http.clone(),
             ReqwestUpstream(http),
             Tuning {
+                destination_approvals: grants::approvals(
+                    &format!("http://{seller_addr}"), &["mockseller"], &[key],
+                )?,
                 surplus: format!("http://{seller_addr}"),
                 no_local: true,
                 ..Tuning::default()
@@ -1492,11 +1488,12 @@ mod tests {
         let surplus = Router::new()
             .route("/{*path}", post(capture))
             .layer(Extension(Arc::clone(&captured)));
-        let router_addr = serve_mock(surplus).await?;
+        let router_addr = serve_mock(surplus, KEY).await?;
 
         let reply = reqwest::Client::new()
             .post(format!("http://{router_addr}/v1/chat/completions"))
             .header("Authorization", format!("Bearer {KEY}"))
+            .header(crate::approvals::SCOPE_HEADER, grants::SCOPE)
             .header("x-api-key", OTHER)
             .header(header::CONTENT_TYPE, "application/json")
             .body(
@@ -1550,6 +1547,7 @@ mod tests {
         let encoded = reqwest::Client::new()
             .post(format!("http://{router_addr}/v1/chat/completions"))
             .header("Authorization", format!("Bearer {KEY}"))
+            .header(crate::approvals::SCOPE_HEADER, grants::SCOPE)
             .header(header::CONTENT_ENCODING, "gzip")
             .body("compressed")
             .send()
@@ -1584,10 +1582,11 @@ mod tests {
                 .into_response()
         }
         let seller = Router::new().route("/{*path}", post(completion));
-        let router_addr = serve_mock(seller).await?;
+        let router_addr = serve_mock(seller, BEARER).await?;
         let reply = reqwest::Client::new()
             .post(format!("http://{router_addr}/v1/chat/completions"))
             .header("Authorization", format!("Bearer {BEARER}"))
+            .header(crate::approvals::SCOPE_HEADER, grants::SCOPE)
             .header(header::CONTENT_TYPE, "application/json")
             .body(
                 serde_json::json!({
@@ -1631,10 +1630,11 @@ mod tests {
                 .into_response()
         }
         let seller = Router::new().route("/{*path}", post(failing));
-        let router_addr = serve_mock(seller).await?;
+        let router_addr = serve_mock(seller, BEARER).await?;
         let reply = reqwest::Client::new()
             .post(format!("http://{router_addr}/v1/chat/completions"))
             .header("Authorization", format!("Bearer {BEARER}"))
+            .header(crate::approvals::SCOPE_HEADER, grants::SCOPE)
             .header(header::CONTENT_TYPE, "application/json")
             .body(
                 serde_json::json!({
@@ -1685,12 +1685,13 @@ mod tests {
             response
         }
         let seller = Router::new().route("/{*path}", post(reply));
-        let router_addr = serve_mock(seller).await?;
+        let router_addr = serve_mock(seller, BEARER).await?;
         let client = reqwest::Client::new();
         let ask = |prompt: &str| {
             client
                 .post(format!("http://{router_addr}/v1/chat/completions"))
                 .header("Authorization", format!("Bearer {BEARER}"))
+                .header(crate::approvals::SCOPE_HEADER, grants::SCOPE)
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(
                     serde_json::json!({
@@ -1742,10 +1743,11 @@ mod tests {
         let seller = Router::new()
             .route("/{*path}", post(capture))
             .layer(Extension(Arc::clone(&captured)));
-        let router_addr = serve_mock(seller).await?;
+        let router_addr = serve_mock(seller, BEARER).await?;
         let reply = reqwest::Client::new()
             .post(format!("http://{router_addr}/v1/chat/completions"))
             .header("Authorization", format!("Bearer {BEARER}"))
+            .header(crate::approvals::SCOPE_HEADER, grants::SCOPE)
             .header(header::CONTENT_TYPE, "application/json")
             .body(
                 serde_json::json!({
@@ -1820,6 +1822,7 @@ mod tests {
         Ok(reqwest::Client::new()
             .post(format!("http://{router}/v1/chat/completions"))
             .header("Authorization", "Bearer e2e-ask-4f81c2d7")
+            .header(crate::approvals::SCOPE_HEADER, grants::SCOPE)
             .header(header::CONTENT_TYPE, "application/json")
             .body(body.to_string())
             .send()
@@ -1839,7 +1842,7 @@ mod tests {
                     r#"{"error":"plain"}"#,
                 ))
             };
-            let router = serve_mock(Router::new().route("/{*path}", post(failing))).await?;
+            let router = serve_mock(Router::new().route("/{*path}", post(failing)), "e2e-ask-4f81c2d7").await?;
             let reply = ask(router, "hello").await?;
             assert_eq!(reply.status(), StatusCode::BAD_GATEWAY);
             assert_eq!(reply.headers()[header::CONTENT_TYPE], "application/json");
@@ -1872,7 +1875,7 @@ mod tests {
             });
             (status, axum::Json(body)).into_response()
         }
-        let router = serve_mock(Router::new().route("/{*path}", post(reply))).await?;
+        let router = serve_mock(Router::new().route("/{*path}", post(reply)), "e2e-ask-4f81c2d7").await?;
         for (prompt, expected) in [
             ("hello".to_owned(), None),
             (format!("hello {GHP}"), Some("request")),

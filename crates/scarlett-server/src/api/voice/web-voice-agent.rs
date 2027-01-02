@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use super::{
     AUDIO_FILETYPES, PersistentReserveError, ProjectReads, Scope, api_keys, cors, key_for,
     native_json, provider, rate_limited_response, reserve_persistent_rate_limit, selection_in,
@@ -11,6 +9,11 @@ use axum::{
     response::Response,
 };
 use futures_util::StreamExt;
+use rig_core::{
+    audio_generation::{AudioEncoding, AudioGenerationRequest},
+    providers::openai::{OpenAIConfig, audio_generation::TTS_1, wire::Speech},
+    wire::{Mode, Wire},
+};
 use rig_reqwest::reqwest;
 use serde_json::{Map, Value, json};
 
@@ -118,7 +121,7 @@ async fn listen(
         selected.entry.resolver,
         &selected.api_key,
         selected.entry.model,
-        &audio,
+        audio,
         filetype,
         fields.get("options"),
     )
@@ -196,39 +199,56 @@ async fn speak(
     };
     let speaker = options
         .remove("speaker")
-        .or_else(|| body.remove("speakerId"))
-        .unwrap_or_else(|| json!("alloy"));
-    let format = options
-        .remove("responseFormat")
-        .unwrap_or_else(|| json!("mp3"));
-    if !matches!(
-        format.as_str(),
-        Some("mp3" | "wav" | "opus" | "aac" | "flac" | "pcm")
-    ) {
-        return user_error(headers, "Unsupported speech format.");
+        .or_else(|| body.remove("speakerId"));
+    let format = match options.remove("responseFormat").as_ref() {
+        None => AudioEncoding::Mp3,
+        Some(value) => match value.as_str() {
+            Some("mp3") => AudioEncoding::Mp3,
+            Some("wav") => AudioEncoding::Wav,
+            Some("opus") => AudioEncoding::Opus,
+            Some("aac") => AudioEncoding::Aac,
+            Some("flac") => AudioEncoding::Flac,
+            Some("pcm") => AudioEncoding::Pcm,
+            _ => return user_error(headers, "Unsupported speech format."),
+        },
+    };
+    for key in ["model", "input", "voice", "response_format"] {
+        options.remove(key);
     }
-    let text = body.remove("text").unwrap_or_default();
-    options.insert("input".into(), text);
-    options.insert("voice".into(), speaker);
-    options.insert("model".into(), json!("tts-1"));
-    options.insert("response_format".into(), format);
-    let url = format!(
-        "{}/audio/speech",
-        provider::openai_base_url().trim_end_matches('/')
-    );
-    let response = storage
-        .provider_check_client
-        .post(url)
-        .bearer_auth(key)
-        .json(&options)
-        .timeout(Duration::from_secs(60))
-        .send()
-        .await;
+    let text = match body.remove("text") {
+        Some(Value::String(text)) => text,
+        _ => return failed(StatusCode::INTERNAL_SERVER_ERROR, SPEECH_FAILED, headers),
+    };
+    let voice = match speaker {
+        Some(Value::String(voice)) => voice,
+        _ => "alloy".into(),
+    };
+    let request = AudioGenerationRequest::new(text, voice)
+    .format(format)
+    .additional_params(Value::Object(options));
+    let response = request_speech(
+        &storage.provider_check_client,
+        &provider::openai_base_url(),
+        key,
+        request,
+    ).await;
     relay_speech(response, headers).await
+}
+async fn request_speech(
+    client: &reqwest::Client,
+    base_url: &str,
+    key: &str,
+    request: AudioGenerationRequest,
+) -> Result<reqwest::Response, provider::Failure> {
+    let config = OpenAIConfig::new(key).with_base_url(base_url);
+    let encoded = Speech::new(config, TTS_1)
+        .encode(request, Mode::Streaming)
+        .map_err(|_| provider::Failure::unknown())?;
+    provider::send_encoded(client, encoded.request).await
 }
 
 async fn relay_speech(
-    response: Result<reqwest::Response, reqwest::Error>,
+    response: Result<reqwest::Response, provider::Failure>,
     headers: &HeaderMap,
 ) -> Response {
     let fail = || failed(StatusCode::INTERNAL_SERVER_ERROR, SPEECH_FAILED, headers);
@@ -269,7 +289,9 @@ async fn relay_speech(
     let rest = futures_util::stream::try_unfold(
         (response, remaining),
         |(mut response, remaining)| async move {
-            let Some(chunk) = response.chunk().await.map_err(std::io::Error::other)? else {
+            let Some(chunk) = response.chunk().await.map_err(|_| {
+                std::io::Error::other("Speech response ended before the provider finished")
+            })? else {
                 return Ok(None);
             };
             let remaining = remaining
@@ -289,8 +311,8 @@ async fn relay_speech(
 #[cfg(test)]
 mod streaming_tests {
     use super::*;
-    use axum::{Router, routing::get};
-    use std::{error::Error, io};
+    use axum::{Router, routing::post};
+    use std::{error::Error, io, time::Duration};
     use tokio::time::timeout;
 
     #[tokio::test]
@@ -298,8 +320,8 @@ mod streaming_tests {
     -> Result<(), Box<dyn Error>> {
         let app = Router::new()
             .route(
-                "/speech",
-                get(|| async {
+                "/speech/audio/speech",
+                post(|| async {
                     let first = futures_util::stream::once(async {
                         Ok::<_, io::Error>(Bytes::from_static(b"RIFF"))
                     });
@@ -310,8 +332,8 @@ mod streaming_tests {
                 }),
             )
             .route(
-                "/empty",
-                get(|| async { ([(header::CONTENT_TYPE, "audio/mpeg")], Body::empty()) }),
+                "/empty/audio/speech",
+                post(|| async { ([(header::CONTENT_TYPE, "audio/mpeg")], Body::empty()) }),
             );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
@@ -321,7 +343,13 @@ mod streaming_tests {
             .no_proxy()
             .timeout(Duration::from_secs(5))
             .build()?;
-        let request = |path| client.get(format!("http://{addr}/{path}")).send();
+        let request = |path| {
+            let client = &client;
+            async move {
+                request_speech(client, &format!("http://{addr}/{path}"), "fixture-key",
+                    AudioGenerationRequest::new("test", "alloy")).await
+            }
+        };
         let headers = HeaderMap::new();
         let reply = timeout(
             Duration::from_secs(2),

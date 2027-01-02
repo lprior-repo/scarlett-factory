@@ -394,7 +394,7 @@ pub fn steps() -> Vec<Step> {
             "/api/vault/requests/submit",
             json!({}),
         )
-        .status(&[501]).has("/error", json!("Not implemented")).has("/operation", json!("SUBMIT_VAULT_REQUEST_ROUTE")),
+        .status(&[404]).has("/error", json!("Credential request not found")),
         post(
             "POST /api/memory/threads",
             "/api/memory/threads?agentId=flow-agent",

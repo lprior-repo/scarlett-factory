@@ -10,7 +10,7 @@ pub(super) fn apply<'a>(prepared: &mut Prepared<'a>, config: &'a Value, inputs: 
     let Some(command) = prompt.strip_prefix('/') else { return Ok(()); };
     let end = command.find(char::is_whitespace).unwrap_or(command.len());
     let (name, arguments) = command.split_at(end);
-    let Some(template) = config.skills.and_then(|skills| skills.get(name)) else { return Ok(()); };
+    let Some(template) = config.skills.as_ref().and_then(|skills| skills.get(name)) else { return Ok(()); };
     let template = template.as_str().filter(|text| !text.trim().is_empty()).ok_or("model_config")?;
     let arguments = arguments.trim_start();
     let context = if inputs.is_empty() { None } else {

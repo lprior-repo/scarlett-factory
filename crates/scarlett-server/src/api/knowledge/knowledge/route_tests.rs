@@ -125,7 +125,7 @@ async fn search_results_identify_source_and_matching_terms() -> TestResult {
 #[tokio::test]
 async fn graph_cursor_preserves_walk_across_inserts_and_project_boundaries() -> TestResult {
     let mut fixture = fixture().await?;
-    scope(&fixture, "root", None, "Root").await?;
+    local_scope(&fixture, "root", None, "Root").await?;
     for id in ["b", "d", "f"] {
         page(&fixture, id, Some("root"), "root", id).await?;
     }
@@ -166,7 +166,7 @@ async fn graph_cursor_preserves_walk_across_inserts_and_project_boundaries() -> 
     fixture.project = other.to_string();
     sqlx::query("INSERT INTO scarlett_knowledge_instances (org_id,project_id,knowledge_key,id) VALUES ('local',$1,'main','other-kb')")
         .bind(&fixture.project).execute(&fixture.pool).await?;
-    scope(&fixture, "root", None, "Other root").await?;
+    local_scope(&fixture, "root", None, "Other root").await?;
     let (status, wrong_project) = request(&fixture, &second_url).await?;
     assert_eq!(status, 400);
     assert_eq!(wrong_project["issues"][0]["field"], "cursor");
@@ -219,9 +219,23 @@ async fn knowledge_routes_reject_unknown_keys_cross_project_keys_and_bad_limits(
 }
 
 #[tokio::test]
+async fn page_routes_reject_oversized_references_before_lookup() -> TestResult {
+    let fixture = fixture().await?;
+    let reference = "a".repeat(2049);
+    for suffix in ["", "/links", "/sequence", "/item-links"] {
+        let path = format!("/api/knowledge/main/pages/{reference}{suffix}");
+        let (status, body) = request(&fixture, &path).await?;
+        assert_eq!(status, 400, "{suffix}: {body}");
+        assert_eq!(body["error"], "Invalid page reference");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn knowledge_activity_pages_by_timestamp_and_id() -> TestResult {
     let fixture = fixture().await?;
-    page(&fixture, "page", None, "page", "Refunds").await?;
+    local_scope(&fixture, "scope", None, "Support").await?;
+    page(&fixture, "page", Some("scope"), "scope", "Refunds").await?;
     sqlx::query("INSERT INTO scarlett_knowledge_activity (org_id,project_id,instance_key,id,action,scope_id,page_id) VALUES ('local',$1,'main','a','create','page','page'),('local',$1,'main','b','update','page','page')")
         .bind(&fixture.project).execute(&fixture.pool).await?;
     let path = "/api/knowledge/main/activity?limit=1";

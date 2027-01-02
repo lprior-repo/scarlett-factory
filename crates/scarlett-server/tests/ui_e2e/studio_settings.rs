@@ -106,22 +106,22 @@ pub async fn studio_resources_lists_cards(world: &World) -> anyhow::Result<()> {
         .goto(&format!("/factories/{project}/studio/resources"))
         .await?;
     world.settled().await?;
-    world.wait_text("Scarlett APIs").await?;
-    for title in [
-        "Documentation",
-        "Github",
-        "Community",
-        "Share with your team",
-        "Talk to our Sales team",
-    ] {
-        world.wait_text(title).await?;
-    }
-    let external = world
-        .count("//a[@target='_blank' and contains(@class,'s9-resource-card')]")
-        .await?;
-    anyhow::ensure!(
-        external == 5,
-        "five external resource cards, got {external}"
-    );
+    const OPENAPI: &str = "/api/openapi.json";
+    let (status, spec) = world.api("GET", None, OPENAPI, None).await?;
+    anyhow::ensure!(status == 200, "API discovery returned {status}");
+    let count = spec["paths"].as_object().map_or(0, |paths| paths.len());
+    anyhow::ensure!(count > 0, "deployed API reference advertises no paths");
+    let available = format!("{count} REST API paths available.");
+    world.wait_text(&available).await?;
+    world.fail(OPENAPI, 403).await?;
+    world.reload().await?;
+    world.wait_text("You don't have access to this").await?;
+    world.wait_no_text(&available).await?;
+    world.heal().await?;
+    world.click(&button("Retry")).await?;
+    world.wait_text(&available).await?;
+    world.click("//a[@href='/swagger-ui' and not(@target)]/strong[normalize-space(.)='Scarlett APIs']").await?;
+    world.wait_path("/swagger-ui").await?;
+    world.find("//a[@href='/api/openapi.json']").await?;
     Ok(())
 }

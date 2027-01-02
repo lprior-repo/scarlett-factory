@@ -105,6 +105,25 @@ pub async fn lock_pending_steer(
             "invalid steer delivery parameters".into(),
         ));
     }
+    if !lock_run_before_step(tx, claim.key).await? {
+        return Ok(false);
+    }
+    let active = sqlx::query(
+        "SELECT 1 FROM flow.step WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4
+         AND state='running' AND claim_no=$5 AND claimed_by=$6 AND claim_until > clock_timestamp()
+         FOR UPDATE",
+    )
+    .bind(claim.key.run_id)
+    .bind(claim.key.execution)
+    .bind(claim.key.firing)
+    .bind(claim.key.attempt)
+    .bind(claim.claim_no)
+    .bind(&claim.owner)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if active.is_none() {
+        return Ok(false);
+    }
     let row = sqlx::query(
         "SELECT 1 FROM flow.run_signal
          WHERE command_id=$1 AND run_id=$2 AND execution=$3 AND firing=$4 AND attempt=$5
@@ -475,7 +494,16 @@ async fn complete_once(
     let until: chrono::DateTime<chrono::Utc> = locked.try_get("claim_until")?;
     let now: chrono::DateTime<chrono::Utc> = fetch_now(&mut tx).await?;
     let signal: Option<String> = locked.try_get("signal")?;
-    if until <= now || signal.is_some() {
+    let queue: String = locked.try_get("queue")?;
+    if queue == "publish" && !publication_completion_verified(&mut tx, claim, body).await? {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    let persisted: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM public.scarlett_stage_checkpoint_intents WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4 AND checkpoint_sha IS NOT NULL AND outcome=$5)",
+    ).bind(claim.key.run_id).bind(claim.key.execution).bind(claim.key.firing).bind(claim.key.attempt).bind(body)
+        .fetch_one(&mut *tx).await?;
+    if until <= now || (signal.is_some() && !persisted) {
         tx.rollback().await?;
         return Ok(false);
     }
@@ -484,7 +512,7 @@ async fn complete_once(
         tx.rollback().await?;
         return Ok(false);
     }
-    let row = update_complete(&mut tx, claim).await?;
+    let row = update_complete(&mut tx, claim, persisted).await?;
     let Some(_) = row else {
         tx.rollback().await?;
         return Ok(false);
@@ -506,6 +534,22 @@ async fn complete_once(
     Ok(inserted)
 }
 
+async fn publication_completion_verified(
+    tx: &mut Transaction<'_, Postgres>, claim: &StepClaim, body: &str,
+) -> Result<bool, sqlx::Error> {
+    let value: serde_json::Value = serde_json::from_str(body)
+        .map_err(|_| sqlx::Error::Protocol("invalid publication completion".into()))?;
+    let status = value.get("Finished").and_then(|v| v.get("outcome"))
+        .and_then(|v| v.get("status")).and_then(serde_json::Value::as_str);
+    match status {
+        Some("failure" | "timed_out" | "skipped" | "cancelled") => Ok(true),
+        Some("success" | "partial_success") => Ok(
+            super::effect_receipt::recorded(tx, claim.key, claim.claim_no).await?.as_deref() == Some(body),
+        ),
+        _ => Ok(false),
+    }
+}
+
 async fn lock_complete(
     tx: &mut Transaction<'_, Postgres>,
     claim: &StepClaim,
@@ -513,7 +557,7 @@ async fn lock_complete(
     assert!(claim.claim_no >= 1);
     assert!(!claim.owner.is_empty());
     let row = sqlx::query(
-        "SELECT signal, claim_until FROM flow.step
+        "SELECT signal, claim_until, queue FROM flow.step
          WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4
            AND state='running' AND claim_no=$5 AND claimed_by=$6
          FOR UPDATE",
@@ -560,6 +604,7 @@ async fn fetch_due(
 async fn update_complete(
     tx: &mut Transaction<'_, Postgres>,
     claim: &StepClaim,
+    persisted: bool,
 ) -> Result<Option<sqlx::postgres::PgRow>, sqlx::Error> {
     assert!(claim.claim_no >= 1);
     assert!(!claim.owner.is_empty());
@@ -567,7 +612,7 @@ async fn update_complete(
         "UPDATE flow.step SET state = 'done', claimed_by = NULL, claim_until = NULL, finished_at = clock_timestamp()
          WHERE run_id = $1 AND execution = $2 AND firing = $3 AND attempt = $4
            AND state = 'running' AND claim_no = $5 AND claimed_by = $6
-           AND signal IS NULL AND claim_until > clock_timestamp()
+           AND (signal IS NULL OR $7) AND claim_until > clock_timestamp()
            AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id=$1 AND t.execution=$2 AND t.firing=$3 AND t.attempt=$4 AND t.kind IN ('timeout','cancel_grace','stall','run_stall') AND t.due_at <= clock_timestamp())
          RETURNING execution, firing, attempt",
     )
@@ -577,6 +622,7 @@ async fn update_complete(
     .bind(claim.key.attempt)
     .bind(claim.claim_no)
     .bind(&claim.owner)
+    .bind(persisted)
     .fetch_optional(&mut **tx)
     .await?;
     Ok(row)

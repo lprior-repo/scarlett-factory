@@ -35,6 +35,12 @@ pub(super) async fn handle(
                     now_ms,
                     60_000,
                 );
+            let hourly_integrations =
+                scarlett_runtime::fleet_metrics::shipments::verified_shipments_in_window(
+                    storage.fleet_config.as_deref(),
+                    now_ms,
+                    3_600_000,
+                );
             native_json(
                 StatusCode::OK,
                 json!({
@@ -68,6 +74,7 @@ pub(super) async fn handle(
                         "leaseExpirations": snapshot.throughput.lease_expirations,
                         "verifiedShipments": verified_shipments.as_ref().map(|metrics| metrics.verified_shipments),
                         "verifiedShipmentsPerMinute": verified_shipments.as_ref().map(|metrics| metrics.verified_shipments_per_minute),
+                        "verifiedIntegrationsPerHour": hourly_integrations.as_ref().map(|metrics| metrics.verified_shipments),
                         "replenishments": snapshot.throughput.replenishments,
                         "replenishmentsPerMinute": snapshot.throughput.replenishments_per_minute,
                         "replenishmentDelaySamples": snapshot.throughput.replenishment_delay_samples,

@@ -19,7 +19,7 @@ use serde_json::json;
 #[cfg(target_os = "linux")]
 #[path = "github-publish.rs"]
 mod publish;
-pub(in crate::units) use publish::PullRequest;
+pub(in crate::units) use publish::{PullRequest, WriteAccess};
 
 const API_BASE: &str = "https://api.github.com";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -106,13 +106,30 @@ pub(crate) struct GithubTokenAuth {
 }
 
 impl super::ProjectReads {
+    pub(super) async fn stored_github_auth(&self, org: &str, reviewer: bool) -> Result<Option<GithubTokenAuth>, &'static str> {
+        let Some(token) = super::github_pat::stored_token(self, org, reviewer).await? else {
+            return Ok(None);
+        };
+        if let Some(auth) = &self.github_token {
+            return Ok(Some(GithubTokenAuth {
+                token,
+                client: auth.client.clone(),
+                #[cfg(any(test, feature = "e2e-lab"))]
+                api_base: auth.api_base.clone(),
+            }));
+        }
+        GithubTokenAuth::new(token, None).map(Some).map_err(|_| "Could not initialize GitHub client")
+    }
+
     pub(super) async fn github_get(
         &self,
+        org: &str,
         installation_id: f64,
         path: &str,
     ) -> Option<reqwest::Response> {
-        if let Some(token) = &self.github_token {
-            return token.get(path).send().await.ok();
+        let stored = self.stored_github_auth(org, false).await.ok()?;
+        if let Some(token) = stored.as_ref().or(self.github_token.as_deref()) {
+            return send_read(token.get(path)).await.ok();
         }
         self.github_app
             .as_ref()?
@@ -140,7 +157,7 @@ impl GithubTokenAuth {
         })
     }
 
-    fn get(&self, path: &str) -> reqwest::RequestBuilder {
+    pub(super) fn get(&self, path: &str) -> reqwest::RequestBuilder {
         #[cfg(not(any(test, feature = "e2e-lab")))]
         let api_base = API_BASE;
         #[cfg(any(test, feature = "e2e-lab"))]
@@ -233,7 +250,9 @@ impl GithubAppAuth {
         slug: String,
         extra_root: Option<reqwest::Certificate>,
     ) -> Result<Self, reqwest::Error> {
-        let mut builder = reqwest::Client::builder().timeout(REQUEST_TIMEOUT);
+        let mut builder = reqwest::Client::builder()
+            .timeout(REQUEST_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none());
         if let Some(root) = extra_root {
             builder = builder.add_root_certificate(root);
         }
@@ -337,52 +356,43 @@ impl GithubAppAuth {
 
     pub(super) async fn authorized_installation(
         &self,
-        client: &str,
-        secret: &str,
-        code: &str,
+        credentials: (&str, &str),
+        grant: (&str, &str, &str),
+        endpoints: (&str, &str),
         id: u64,
     ) -> Option<(String, String, String)> {
+        let (client, secret) = credentials;
+        let (code, verifier, redirect) = grant;
+        let (token_url, api_base) = endpoints;
         let form = form_urlencoded::Serializer::new(String::new())
             .extend_pairs([
                 ("client_id", client),
                 ("client_secret", secret),
                 ("code", code),
+                ("code_verifier", verifier),
+                ("redirect_uri", redirect),
             ])
             .finish();
-        let token = self
-            .client
-            .post("https://github.com/login/oauth/access_token")
+        let token: serde_json::Value = send_json(self.client.post(token_url)
             .header("accept", "application/json")
             .header("content-type", "application/x-www-form-urlencoded")
-            .body(form)
-            .send()
-            .await
-            .ok()?
-            .error_for_status()
-            .ok()?
-            .json::<serde_json::Value>()
-            .await
-            .ok()?;
+            .body(form)).await?;
         let bearer = token
             .get("access_token")?
             .as_str()
             .filter(|s| !s.is_empty())?;
         let app_id = self.app_id.parse::<u64>().ok()?;
         for page in 1..=50 {
-            let response = github_get(
+            let request = github_get_at(
                 &self.client,
                 bearer,
+                api_base,
                 &format!("/user/installations?per_page=100&page={page}"),
-            )
-            .send()
-            .await
-            .ok()?
-            .error_for_status()
-            .ok()?
-            .json::<serde_json::Value>()
-            .await
-            .ok()?;
-            let rows = response.get("installations")?.as_array()?;
+            );
+            let response = send_read(request).await.ok()?.error_for_status().ok()?;
+            let next = has_next_page(&response);
+            let body: serde_json::Value = read_json(response).await?;
+            let rows = body.get("installations")?.as_array()?;
             if let Some(row) = rows.iter().find(|row| {
                 row["id"] == id && row["app_id"] == app_id && row["suspended_at"].is_null()
             }) {
@@ -393,7 +403,7 @@ impl GithubAppAuth {
                     account.get("type")?.as_str()?.to_owned(),
                 ));
             }
-            if rows.len() < 100 {
+            if !next {
                 break;
             }
         }
@@ -409,8 +419,7 @@ impl GithubAppAuth {
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             return None;
         }
-        let body = response.error_for_status().ok()?.bytes().await.ok()?;
-        serde_json::from_slice(&body).ok()
+        read_json(response.error_for_status().ok()?).await
     }
 
     pub(crate) async fn installation_response(
@@ -420,9 +429,23 @@ impl GithubAppAuth {
     ) -> Option<reqwest::Response> {
         let key = js_number_string(installation_id);
         let token = self.installation_token(installation_id).await?;
-        let response = github_get(&self.client, &token, path).send().await.ok()?;
+        let response = send_read(github_get(&self.client, &token, path)).await.ok()?;
+        if response.status() != reqwest::StatusCode::UNAUTHORIZED {
+            return Some(response);
+        }
+        {
+            let mut cache = locked(&self.lookups.tokens);
+            if cache.get(&key, Instant::now()).as_deref() == Some(token.as_str()) {
+                cache.remove(&key);
+            }
+        }
+        let refreshed = self.installation_token(installation_id).await?;
+        let response = send_read(github_get(&self.client, &refreshed, path)).await.ok()?;
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-            locked(&self.lookups.tokens).remove(&key);
+            let mut cache = locked(&self.lookups.tokens);
+            if cache.get(&key, Instant::now()).as_deref() == Some(refreshed.as_str()) {
+                cache.remove(&key);
+            }
         }
         Some(response)
     }
@@ -456,15 +479,13 @@ impl GithubAppAuth {
                 .header(reqwest::header::USER_AGENT, "scarlett-factory"),
         )
         .await?;
-        let ttl_end = Instant::now() + INSTALLATION_TOKEN_CACHE_TTL;
-        let expires_at = DateTime::parse_from_rfc3339(&issued.expires_at)
-            .ok()
-            .map_or(ttl_end, |github| {
-                let remaining = (github.with_timezone(&Utc) - Utc::now())
-                    .to_std()
-                    .unwrap_or_default();
-                (Instant::now() + remaining).min(ttl_end)
-            });
+        let expiration = DateTime::parse_from_rfc3339(&issued.expires_at).ok()?;
+        let remaining = (expiration.with_timezone(&Utc) - Utc::now()).to_std().ok()?;
+        let usable = remaining.checked_sub(Duration::from_secs(30))?;
+        if issued.token.is_empty() || usable.is_zero() {
+            return None;
+        }
+        let expires_at = Instant::now() + usable.min(INSTALLATION_TOKEN_CACHE_TTL);
         locked(&self.lookups.tokens).insert(
             key,
             CachedToken {
@@ -511,16 +532,57 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 async fn send_json<T: DeserializeOwned>(request: reqwest::RequestBuilder) -> Option<T> {
-    let body = request
-        .send()
-        .await
-        .ok()?
-        .error_for_status()
-        .ok()?
-        .bytes()
-        .await
-        .ok()?;
+    read_json(request.send().await.ok()?.error_for_status().ok()?).await
+}
+
+pub(super) async fn read_json<T: DeserializeOwned>(mut response: reqwest::Response) -> Option<T> {
+    const MAX_BODY: usize = 4 * 1024 * 1024;
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if chunk.len() > MAX_BODY - body.len() {
+            return None;
+        }
+        body.extend_from_slice(&chunk);
+    }
     serde_json::from_slice(&body).ok()
+}
+
+pub(super) fn has_next_page(response: &reqwest::Response) -> bool {
+    response.headers().get_all(reqwest::header::LINK).iter().any(|header| {
+        header.to_str().is_ok_and(|link| link.split(',').any(|part| {
+            part.split(';').skip(1).any(|param| param.trim() == "rel=\"next\"")
+        }))
+    })
+}
+
+pub(super) fn rate_limited(response: &reqwest::Response) -> bool {
+    let headers = response.headers();
+    response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
+        || response.status() == reqwest::StatusCode::FORBIDDEN
+            && (headers.contains_key(reqwest::header::RETRY_AFTER)
+                || headers.get("x-ratelimit-remaining").is_some_and(|n| n == "0"))
+}
+
+pub(super) async fn send_read(request: reqwest::RequestBuilder) -> reqwest::Result<reqwest::Response> {
+    let retry = request.try_clone();
+    let response = request.send().await;
+    let delay = match &response {
+        Ok(response) if rate_limited(response) => response.headers()
+            .get(reqwest::header::RETRY_AFTER).and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<u64>().ok()).filter(|seconds| *seconds <= 1)
+            .map(Duration::from_secs),
+        Ok(response) if matches!(response.status().as_u16(), 502..=504) => Some(Duration::from_millis(100)),
+        Err(error) if error.is_timeout() || error.is_connect() => Some(Duration::from_millis(100)),
+        _ => None,
+    };
+    match (retry, delay) {
+        (Some(retry), Some(delay)) => {
+            drop(response);
+            tokio::time::sleep(delay).await;
+            retry.send().await
+        }
+        _ => response,
+    }
 }
 
 fn pem_der(pem: &str) -> Option<Vec<u8>> {

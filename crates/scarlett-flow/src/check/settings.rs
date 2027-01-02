@@ -186,7 +186,7 @@ fn valid_process(settings: &serde_json::Map<String, Value>) -> bool {
             "env" => {
                 if !value.as_object().is_some_and(|vars| {
                     vars.iter().all(|(name, value)| {
-                        !name.is_empty() && !name.contains(['=', '\0']) && value.is_string()
+                        !name.is_empty() && !name.contains(['=', '\0']) && (value.is_string() || is_secret_ref(value))
                     })
                 }) {
                     valid = false;

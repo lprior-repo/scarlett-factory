@@ -74,21 +74,25 @@ impl SlotPool {
     }
 }
 #[inline]
+#[cfg_attr(any(), scarlett_critical)]
 #[cfg_attr(flux, flux_rs::sig(fn(remaining: u32, cost: u32, available: u32) -> bool[remaining == 0 && cost > 0 && cost <= available]))]
 pub fn eligible(remaining: u32, cost: u32, available: u32) -> bool {
     remaining == 0 && cost > 0 && cost <= available
 }
 #[inline]
+#[cfg_attr(any(), scarlett_critical)]
 #[cfg_attr(flux, flux_rs::sig(fn(expected: u64, supplied: u64) -> bool[expected > 0 && expected == supplied]))]
 pub fn current(expected: u64, supplied: u64) -> bool {
     expected > 0 && expected == supplied
 }
 #[inline]
+#[cfg_attr(any(), scarlett_critical)]
 #[cfg_attr(flux, flux_rs::sig(fn(expected: u64, supplied: u64, verified: bool, same_tree: bool) -> bool[(expected > 0 && expected == supplied) && verified && same_tree]))]
 pub fn publish(expected: u64, supplied: u64, verified: bool, same_tree: bool) -> bool {
     current(expected, supplied) && verified && same_tree
 }
 #[inline]
+#[cfg_attr(any(), scarlett_critical)]
 #[cfg_attr(flux, flux_rs::sig(fn(previous: u64) -> Option<u64[previous + 1]>[previous + 1 <= u64::MAX]))]
 pub fn next_generation(previous: u64) -> Option<u64> {
     if previous < u64::MAX {

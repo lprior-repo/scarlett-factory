@@ -30,10 +30,31 @@ pub struct RevisionRequest {
 impl RevisionRequest {
     #[must_use]
     pub fn coordinate(&self) -> &str {
-        self.sha
-            .as_deref()
-            .or(self.tag.as_deref())
-            .unwrap_or(&self.branch)
+        self.selection().name()
+    }
+
+    fn selection(&self) -> RevisionSelection<'_> {
+        if let Some(sha) = &self.sha {
+            RevisionSelection::Commit(sha)
+        } else if let Some(tag) = &self.tag {
+            RevisionSelection::Tag(tag)
+        } else {
+            RevisionSelection::Branch(&self.branch)
+        }
+    }
+}
+
+enum RevisionSelection<'a> {
+    Commit(&'a str),
+    Tag(&'a str),
+    Branch(&'a str),
+}
+
+impl<'a> RevisionSelection<'a> {
+    fn name(&self) -> &'a str {
+        match *self {
+            Self::Commit(name) | Self::Tag(name) | Self::Branch(name) => name,
+        }
     }
 }
 
@@ -109,26 +130,55 @@ impl GitSource {
 
     pub fn resolve_revision(&self, revision: &str) -> Result<String, MaterializeError> {
         if is_full_sha(revision) {
-            validate_sha(revision)?;
-            let object = format!("{revision}^{{commit}}");
-            let output = self.git(&["cat-file", "-e", &object], MAX_REF_OUTPUT)?;
-            if output.status.success() {
-                return Ok(normalize_sha(revision));
-            }
-            return Err(MaterializeError::RevisionNotFound(revision.to_owned()));
+            return self.resolve_commit(revision);
         }
         validate_ref("revision", revision)?;
-        for reference in [
-            format!("refs/tags/{revision}"),
-            format!("refs/heads/{revision}"),
-        ] {
-            let object = format!("{reference}^{{commit}}");
-            let output = self.git(&["rev-parse", "--verify", &object], MAX_REF_OUTPUT)?;
-            if output.status.success() {
-                return parse_sha(&output.stdout);
-            }
+        if let Some(commit) = self.resolve_ref("tags", revision)? {
+            return Ok(commit);
         }
-        Err(MaterializeError::RevisionNotFound(revision.to_owned()))
+        self.resolve_ref("heads", revision)?
+            .ok_or_else(|| MaterializeError::RevisionNotFound(revision.to_owned()))
+    }
+
+    pub(super) fn resolve_request(
+        self,
+        request: &RevisionRequest,
+    ) -> Result<ResolvedRevision, MaterializeError> {
+        let selected = request.selection();
+        let name = selected.name();
+        let commit = match selected {
+            RevisionSelection::Commit(sha) => self.resolve_commit(sha)?,
+            RevisionSelection::Tag(tag) => self
+                .resolve_ref("tags", tag)?
+                .ok_or_else(|| MaterializeError::RevisionNotFound(tag.to_owned()))?,
+            RevisionSelection::Branch(branch) => self
+                .resolve_ref("heads", branch)?
+                .ok_or_else(|| MaterializeError::RevisionNotFound(branch.to_owned()))?,
+        };
+        Ok(ResolvedRevision {
+            source: self,
+            commit,
+            coordinate: name.to_owned(),
+        })
+    }
+
+    fn resolve_commit(&self, sha: &str) -> Result<String, MaterializeError> {
+        validate_sha(sha)?;
+        let object = format!("{sha}^{{commit}}");
+        let output = self.git(&["cat-file", "-e", &object], MAX_REF_OUTPUT)?;
+        if output.status.success() {
+            return Ok(normalize_sha(sha));
+        }
+        Err(MaterializeError::RevisionNotFound(sha.to_owned()))
+    }
+
+    fn resolve_ref(&self, namespace: &str, name: &str) -> Result<Option<String>, MaterializeError> {
+        let object = format!("refs/{namespace}/{name}^{{commit}}");
+        let output = self.git(&["rev-parse", "--verify", &object], MAX_REF_OUTPUT)?;
+        if output.status.success() {
+            return parse_sha(&output.stdout).map(Some);
+        }
+        Ok(None)
     }
 
     pub fn goal_file(&self, commit: &str, path: &str) -> Result<String, MaterializeError> {
@@ -225,14 +275,7 @@ pub async fn resolve_revision_at(
         validate_sha(sha)?;
     }
     let mirror = trusted_mirror(pool, scope, &request.repository).await?;
-    let coordinate = request.coordinate().to_owned();
-    let source = GitSource::open(mirror)?;
-    let commit = source.resolve_revision(&coordinate)?;
-    Ok(ResolvedRevision {
-        source,
-        commit,
-        coordinate,
-    })
+    GitSource::open(mirror)?.resolve_request(request)
 }
 
 pub fn pinned_provenance(

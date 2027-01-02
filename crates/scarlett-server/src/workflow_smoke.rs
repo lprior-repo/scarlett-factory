@@ -116,7 +116,9 @@ async fn execute(pool: &PgPool, base: &str) -> Result<Uuid> {
             base,
             env::var("SCARLETT_TURN_PROVIDER_KEY")?,
             PgPool::clone(pool),
-        )?),
+        )?.with_router_scope(super::model_router::scope_header([
+            "local", PROJECT, "smoke-worker",
+        ])?)),
         judge: None,
         publish: None,
         remote: None,

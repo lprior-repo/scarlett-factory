@@ -15,5 +15,11 @@ async fn contract_submission_rejects_out_of_order_clauses() -> Result<(), Box<dy
     assert_eq!(result["isError"], true);
     let missing = tools.prepare("submit_plan", &json!({"path":plan["path"],"contractPath":".artifacts/plans/review.contract.json","openDecisions":[]}), None).await;
     assert!(matches!(missing, Some(InteractiveTool::Result(value)) if value["isError"] == true));
+    let mut valid = invalid;
+    valid["contract"]["clauses"][0]["number"] = json!(1);
+    let saved = tools.write(&json!({"name":"review.contract.json","content":valid.to_string()}), &cancel).await;
+    assert_eq!(saved["isError"], false);
+    let submitted = tools.prepare("submit_plan", &json!({"path":plan["path"],"contractPath":saved["path"],"openDecisions":[]}), None).await;
+    assert!(matches!(submitted, Some(InteractiveTool::Suspend(value)) if value["contractDraft"] == valid));
     Ok(())
 }

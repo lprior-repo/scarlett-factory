@@ -9,6 +9,8 @@ use crate::pg::factory_dispatch_leases::{LeaseIdentity, pending_lease_claim_gene
 pub enum FactoryOpenRunsError {
     #[error(transparent)]
     Database(#[from] sqlx::Error),
+    #[error(transparent)]
+    Station(#[from] super::station_flow::Refusal),
 }
 
 const FACTORY_RUN_END_RETENTION_MS: i64 = 86_400_000;
@@ -298,6 +300,7 @@ pub async fn open_kickoff_run(
     run: &FactoryOpenRun,
     at: i64,
 ) -> Result<(), FactoryOpenRunsError> {
+    super::station_flow::reserve(transaction, run).await??;
     insert_run(transaction, run, at).await?;
     Ok(())
 }

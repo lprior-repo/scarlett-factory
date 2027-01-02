@@ -1,12 +1,5 @@
 #![forbid(unsafe_code)]
 
-//! Production mount for the project-scoped schedules API (`scarlett-schedules`).
-//!
-//! Requests carrying a verified project scope are served by the MA18 service;
-//! everything else keeps flowing through the legacy unscoped handlers. The MA18
-//! service owns the scoped rows (those with non-null `org_id`/`project_id`), so the
-//! legacy worker is explicitly excluded from them (see `schedule_worker.rs`).
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -45,6 +38,14 @@ use super::{ProjectReads, native_json};
 
 const CROSS_PROCESS_RECHECK: Duration = Duration::from_secs(5);
 const DISPATCH_DEADLINE: Duration = Duration::from_secs(30);
+pub(crate) const SCHEDULE_DRAIN_BUDGET: Duration = Duration::from_secs(37);
+
+#[derive(Clone, Default)]
+pub(crate) struct ScheduleDispatch {
+    wake: Arc<Notify>,
+    #[cfg(test)]
+    pub(in crate::units) endpoint: Option<generate::ProviderEndpointOverride>,
+}
 
 // ---------------------------------------------------------------------------
 // HTTP entry point
@@ -59,12 +60,19 @@ pub(super) async fn handle(projects: ProjectReads, request: Request) -> Response
             &headers,
         );
     }
+    let dispatch = request.extensions().get::<ScheduleDispatch>().cloned().unwrap_or_default();
+    let wakes_dispatch = request.method() != axum::http::Method::GET;
     use tower::ServiceExt;
-    match scarlett_schedules::http::router(http_state(&projects))
+    match scarlett_schedules::http::router(http_state(&projects, dispatch.clone()))
         .oneshot(request)
         .await
     {
-        Ok(response) => response,
+        Ok(response) => {
+            if wakes_dispatch && response.status().is_success() {
+                dispatch.wake.notify_one();
+            }
+            response
+        }
         Err(_) => native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
             serde_json::json!({"error": "Internal server error"}),
@@ -73,13 +81,17 @@ pub(super) async fn handle(projects: ProjectReads, request: Request) -> Response
     }
 }
 
-fn http_state(projects: &ProjectReads) -> HttpState {
+fn http_state(projects: &ProjectReads, dispatch: ScheduleDispatch) -> HttpState {
+    #[cfg(not(test))]
+    let _ = dispatch;
     let pool = projects.pool.clone();
     let store = Arc::new(PostgresStore::new(pool.clone()));
     let schedules = Arc::new(ScheduleService::new(
         store.clone(),
         Arc::new(ProductionScheduler {
             projects: projects.clone(),
+            #[cfg(test)]
+            endpoint: dispatch.endpoint,
         }),
         Arc::new(ProductionCatalog { pool: pool.clone() }),
         store.clone(),
@@ -101,8 +113,8 @@ fn http_state(projects: &ProjectReads) -> HttpState {
     }
 }
 
-pub(super) fn service(projects: &ProjectReads) -> Arc<ScheduleService> {
-    http_state(projects).schedules
+pub(in crate::units) fn service(projects: &ProjectReads) -> Arc<ScheduleService> {
+    http_state(projects, ScheduleDispatch::default()).schedules
 }
 
 // ---------------------------------------------------------------------------
@@ -298,6 +310,8 @@ fn wildcard_matches(pattern: &str, required: &str) -> bool {
 
 struct ProductionScheduler {
     projects: ProjectReads,
+    #[cfg(test)]
+    endpoint: Option<generate::ProviderEndpointOverride>,
 }
 
 #[async_trait]
@@ -310,7 +324,14 @@ impl Scheduler for ProductionScheduler {
     ) -> Result<FireOutcome, PortError> {
         match &schedule.target {
             Target::Workflow(target) => fire_workflow(&self.projects, schedule, target, fire).await,
-            Target::Agent(target) => fire_agent(&self.projects, scope, target, fire).await,
+            Target::Agent(target) => fire_agent(
+                &self.projects,
+                scope,
+                target,
+                fire,
+                #[cfg(test)]
+                self.endpoint.as_ref(),
+            ).await,
             Target::Report(kind) => fire_report(&self.projects, scope, kind, fire).await,
         }
     }
@@ -440,6 +461,7 @@ async fn fire_agent(
     scope: &ProjectScope,
     target: &AgentTarget,
     fire: &Fire,
+    #[cfg(test)] endpoint: Option<&generate::ProviderEndpointOverride>,
 ) -> Result<FireOutcome, PortError> {
     if target.agent_id.is_empty()
         || !target
@@ -499,6 +521,10 @@ async fn fire_agent(
     request
         .extensions_mut()
         .insert(StoredScope::new(scope.org.clone(), scope.project, "local"));
+    #[cfg(test)]
+    if let Some(endpoint) = endpoint {
+        request.extensions_mut().insert(endpoint.clone());
+    }
     let response = generate::dispatch(
         projects.clone(),
         None,
@@ -564,15 +590,13 @@ impl Ids for UuidIds {
 // Production dispatch loop: makes `dispatch_due` reachable outside tests
 // ---------------------------------------------------------------------------
 
-/// Enumerates the distinct scoped `(org_id, project_id)` pairs that have active
-/// schedules due and runs `ScheduleService::dispatch_due` for each. Scoped rows are
-/// invisible to the legacy worker, so this loop is their only firing path.
 pub(super) async fn run_due(
     projects: ProjectReads,
     shutdown: watch::Receiver<bool>,
-    wake: Arc<Notify>,
+    dispatch: ScheduleDispatch,
 ) -> u64 {
-    let service = service(&projects);
+    let wake = Arc::clone(&dispatch.wake);
+    let service = http_state(&projects, dispatch).schedules;
     let pool = projects.pool.clone();
     let fires = Arc::new(tokio::sync::Mutex::new(tokio::task::JoinSet::new()));
     let settled = route_dispatch_supervisor::run_owned(wake, shutdown, {

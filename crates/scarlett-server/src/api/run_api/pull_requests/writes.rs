@@ -24,7 +24,7 @@ struct ScopedRun {
 impl ScopedRun {
     async fn client(&self, slug: String, number: Option<u64>, action: &str, expected: Option<(String,String)>) -> Result<ReqwestGithubClient, ApiError> {
         let installation = github::access(&self.projects, &self.scope, &slug).await?;
-        let access = self.projects.github_write_access(Some(installation)).await.ok_or_else(github::unavailable)?;
+        let access = self.projects.github_write_access(self.scope.org_id(), Some(installation), false).await.map_err(internal)?.ok_or_else(github::unavailable)?;
         Ok(access.run_client().for_run(self.store.pool().clone(), &self.run, slug, number, action, expected))
     }
 

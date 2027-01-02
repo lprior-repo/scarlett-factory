@@ -4,11 +4,16 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use rig_core::catalog::Catalog;
+use rig_core::completion::{CachePoint, CacheRetention, OnUnsupported};
 use rig_core::providers::anthropic::AnthropicConfig;
 use rig_core::providers::openai::{OpenAIConfig, responses_api::wire::Responses as ResponsesWire};
 use rig_core::providers::registry::ProviderId;
 use rig_core::wire::{Body, Mode, Wire};
 
+use serde_json::json;
+
+use super::http_transport::ROUTER_SESSION_HEADER;
+use super::request_options::{PROMPT_CACHE_KEY_HASH_PREFIX, PROMPT_CACHE_KEY_MAX_LEN};
 use super::*;
 
 fn decode_encoded_json(encoded: rig_core::wire::Encoded) -> Value {

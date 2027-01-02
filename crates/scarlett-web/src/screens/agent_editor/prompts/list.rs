@@ -22,7 +22,7 @@ use crate::{
 };
 
 const ROW: &str = "prompt-row-";
-const DOCUMENTATION: &str = "https://docs.example.com/docs/editor/overview#prompt-blocks";
+const DOCUMENTATION: Option<&str> = option_env!("SCARLETT_DOCUMENTATION_URL");
 
 fn ancestors(event: &web_sys::KeyboardEvent) -> impl Iterator<Item = Ancestor> + use<> {
     let target = event
@@ -188,11 +188,15 @@ fn NoPrompts(can_create: bool, create: String) -> Element {
             } else {
                 "There are no prompt blocks yet. Prompt blocks are reusable content that can be referenced in your agent instructions."
             },
-            div { class: "actions",
-                if can_create {
-                    Link { to: create, class: "action primary", "aria-keyshortcuts": "C", {Icon::Add.draw()} "Create prompt" }
+            if can_create || crate::external_links::configured_https(DOCUMENTATION).is_some() {
+                div { class: "actions",
+                    if can_create {
+                        Link { to: create, class: "action primary", "aria-keyshortcuts": "C", {Icon::Add.draw()} "Create prompt" }
+                    }
+                    if let Some(href) = crate::external_links::configured_https(DOCUMENTATION) {
+                        a { class: "action", href, target: "_blank", rel: "noopener noreferrer", {Icon::Book.draw()} "Prompts documentation" }
+                    }
                 }
-                a { class: "action", href: DOCUMENTATION, target: "_blank", rel: "noopener noreferrer", {Icon::Book.draw()} "Prompts documentation" }
             }
         }
     }

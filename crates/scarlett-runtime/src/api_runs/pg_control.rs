@@ -153,6 +153,9 @@ fn projected_status(snapshot: &owner::ControlSnapshot) -> Result<Status, Control
         "cancelled" => Status::Failed {
             reason: Some("cancelled".to_owned()),
         },
+        "stalled" => Status::Failed {
+            reason: Some("run_inactivity_timeout".to_owned()),
+        },
         "halted" => Status::Failed {
             reason: Some("terminated".to_owned()),
         },
@@ -855,6 +858,20 @@ impl ControlStore for PgControlStore {
                 .await
                 .map_err(api_error)?
                 .ok_or(ControlError::NotFound)?;
+            let checkpoints: Vec<(i32, i64, i32, String)> = sqlx::query_as(
+                "SELECT execution, firing, attempt, checkpoint_sha FROM public.scarlett_api_run_stage_checkpoints WHERE org=$1 AND project_id=$2 AND run_id=$3 ORDER BY execution, firing, attempt LIMIT $4",
+            )
+            .bind(scope.org())
+            .bind(scope.project())
+            .bind(run_id)
+            .bind(i64::from(scarlett_flow::limits::MAX_LOG_RECORDS as u32))
+            .fetch_all(&self.pool)
+            .await
+            .map_err(store_error)?;
+            let checkpoints: std::collections::BTreeMap<_, _> = checkpoints
+                .into_iter()
+                .map(|(execution, firing, attempt, sha)| ((execution, firing, attempt), sha))
+                .collect();
             let entries = stages
                 .into_iter()
                 .zip(1_u64..)
@@ -868,7 +885,9 @@ impl ControlStore for PgControlStore {
                     visit: stage.visit,
                     stage: Some(stage.id),
                     workspace: None,
-                    run_commit_sha: None,
+                    run_commit_sha: i32::try_from(stage.attempt).ok().and_then(|attempt| {
+                        checkpoints.get(&(stage.execution, i64::from(stage.firing), attempt)).cloned()
+                    }),
                     diff_summary: None,
                 })
                 .collect();

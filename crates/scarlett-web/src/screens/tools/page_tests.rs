@@ -16,7 +16,7 @@ impl Transport for PageTransport {
         } else if request.url.ends_with("/processors/sanitize") {
             json!({"id":"sanitize", "name":"Sanitize message", "description":"Remove credentials", "phases":["inputStep"]})
         } else if request.url.ends_with("/servers/catalog") {
-            json!({"id":"catalog", "name":"Catalog connection", "version":"2.4", "description":"Internal catalog", "tasks_capability":false,"events_capability":false})
+            json!({"id":"catalog", "name":"Catalog connection", "version":"2.4", "description":"Internal catalog", "transports":["sse"], "tasks_capability":false,"events_capability":false})
         } else if request.url.ends_with("/servers") {
             json!({"servers":[{"id":"catalog", "name":"Catalog connection", "tools":[{"toolType":"agent"}]}]})
         } else {
@@ -128,8 +128,9 @@ fn server_list_shows_loaded_server_and_project_detail_link() {
 #[test]
 fn server_detail_shows_loaded_identity_connection_and_capability_state() {
     let (html, transport) = rendered("/factories/workshop/mcps/catalog");
-    for expected in ["Catalog connection", "Streamable HTTP", "Tools", "Events", "does not advertise event capability"] {
+    for expected in ["Catalog connection", "Available tools", "Events", "does not advertise event capability", "This MCP server supports SSE.", "https://scarlett.test/api/mcp/catalog/sse"] {
         assert!(html.contains(expected), "missing {expected}: {html}");
     }
+    assert!(!html.contains("https://scarlett.test/api/mcp/catalog/mcp"), "SSE-only server advertised an HTTP endpoint: {html}");
     requested(&transport, "/servers/catalog");
 }

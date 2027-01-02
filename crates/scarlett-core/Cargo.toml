@@ -25,6 +25,8 @@ scarlett-build-assets = { path = "../scarlett-build-assets" }
 
 [dev-dependencies]
 saphyr = "=0.0.6"
+sqlx = { version = "0.8", default-features = false, features = ["chrono", "derive", "json", "macros", "postgres", "runtime-tokio-rustls"] }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
 
 [lints]
 workspace = true

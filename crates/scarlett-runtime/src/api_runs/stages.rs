@@ -16,6 +16,7 @@ use crate::flow::owner::wire;
 use crate::flow::store::{codec, types};
 
 mod branches;
+pub mod catchup;
 mod output;
 
 pub use branches::{Branch, branch_slot};
@@ -63,6 +64,10 @@ pub struct Stage {
 }
 
 impl Stage {
+    pub fn coordinates(&self) -> (i32, u32, u32) {
+        (self.execution, self.firing, self.attempt)
+    }
+
     pub fn matches_id(&self, value: &str) -> bool {
         if self.id == value {
             return true;
@@ -73,11 +78,15 @@ impl Stage {
         let Some(branch) = &self.branch else {
             return false;
         };
-        let Some((group, name)) = value.strip_prefix("branch:").and_then(|v| v.split_once(':')).and_then(|(group, rest)| rest.split_once(':').map(|(_, name)| (group, name))) else {
+        let Some((group, rest)) = value.strip_prefix("branch:").and_then(|v| v.split_once(':')) else {
             return false;
         };
-        branch.firing == firing && branch.index == index
-            && branch.group_id.split_once('@').is_some_and(|(node, _)| group.rsplit_once('@').is_some_and(|(name, _)| node == name))
+        let Some((_, name)) = rest.split_once(':') else {
+            return false;
+        };
+        let group_node = group.rsplit_once('@').map(|(node, _)| node);
+        let stored_node = branch.group_id.rsplit_once('@').map(|(node, _)| node);
+        branch.firing == firing && branch.index == index && group_node == stored_node
             && self.node_id == name
     }
 }
@@ -216,11 +225,15 @@ async fn load_in(
     .bind(execution)
     .fetch_all(&mut **tx)
     .await?;
+    if rows.len() > 100_000 {
+        return Err(invalid("run history bounds exceeded"));
+    }
     let mut stored = Vec::<types::Record>::new();
     let mut times = Vec::<DateTime<Utc>>::new();
     let mut expected = 0i64;
     let mut bytes = 0i64;
     let mut total_bytes = 0i64;
+    let mut total_records = 0i64;
     let mut active_execution = None;
     let mut projections = Vec::new();
     let mut labels = BTreeSet::new();
@@ -250,7 +263,9 @@ async fn load_in(
         let body_bytes = i64::try_from(body.len()).map_err(|_| invalid("record bytes"))?;
         bytes = bytes.checked_add(body_bytes).ok_or_else(|| invalid("record byte overflow"))?;
         total_bytes = total_bytes.checked_add(body_bytes).ok_or_else(|| invalid("record byte overflow"))?;
-        if total_bytes > 64 * 1024 * 1024 || expected + i64::from(count) > 100_000 {
+        total_records = total_records.checked_add(i64::from(count))
+            .ok_or_else(|| invalid("record count overflow"))?;
+        if total_bytes > 64 * 1024 * 1024 || total_records > 100_000 {
             return Err(invalid("run history bounds exceeded"));
         }
         expected = expected
@@ -471,8 +486,14 @@ fn event_firing(record: &Record) -> Option<(u32, u32, bool, bool)> {
 fn stage_events(records: &[TimedRecord<'_>]) -> BTreeMap<u32, StageEvents> {
     let mut result = BTreeMap::<u32, StageEvents>::new();
     for timed in records {
+        update_event(&mut result, timed);
+    }
+    result
+}
+
+fn update_event(result: &mut BTreeMap<u32, StageEvents>, timed: &TimedRecord<'_>) {
         let Some((firing, attempt, started, finished)) = event_firing(timed.record) else {
-            continue;
+            return;
         };
         let entry = result.entry(firing).or_insert(StageEvents {
             first_seq: timed.seq.max(1),
@@ -486,18 +507,25 @@ fn stage_events(records: &[TimedRecord<'_>]) -> BTreeMap<u32, StageEvents> {
             entry.finished_at = Some(timed.recorded_at);
         }
         let _ = attempt;
-    }
-    result
 }
 
 fn project_with_usage(
     state: &State,
     records: &[TimedRecord<'_>],
     last_event_at: DateTime<Utc>,
+    usage: BTreeMap<u32, usage::StageUsage>,
+    branches: branches::Branches,
+) -> Projection {
+    project_events(state, stage_events(records), last_event_at, usage, branches)
+}
+
+fn project_events(
+    state: &State,
+    events: BTreeMap<u32, StageEvents>,
+    last_event_at: DateTime<Utc>,
     mut usage: BTreeMap<u32, usage::StageUsage>,
     mut branches: branches::Branches,
 ) -> Projection {
-    let events = stage_events(records);
     let graph = state.live().graph();
     let mut parent: BTreeMap<u32, u32> = BTreeMap::new();
     for firing in state.firing_snapshots() {

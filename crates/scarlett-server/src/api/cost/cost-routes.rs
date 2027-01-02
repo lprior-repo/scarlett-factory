@@ -20,6 +20,9 @@ use super::{ProjectReads, contract, native_json};
 
 #[path = "cost-routing-routes.rs"]
 pub(super) mod routing;
+#[path = "lane-capacity-routes.rs"]
+mod lane_capacity;
+pub(in crate::units) use lane_capacity::{capacity_grant, capacity_holds, planning_defer, planning_resume};
 
 pub(crate) use routing::{
     approve_approval, approve_recommendation, approvals, dismiss_approval,

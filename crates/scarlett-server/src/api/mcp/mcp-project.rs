@@ -106,7 +106,9 @@ impl Scope {
                 if project_id.is_empty() || project_id.len() > 128 || project_id.contains('\0') {
                     return Err(ScopeError::NoProject);
                 }
-                Some(project_id.to_owned())
+                Some(uuid::Uuid::parse_str(project_id)
+                    .map_err(|_| ScopeError::UnknownProject)?
+                    .to_string())
             }
             None => principal
                 .as_ref()

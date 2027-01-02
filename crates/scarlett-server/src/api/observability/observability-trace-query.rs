@@ -55,7 +55,7 @@ static ADMISSION: &tokio::sync::Semaphore =
 const GENERIC: &str = "The value does not match the trace-query request contract";
 const PAGINATION_CONFLICT: &str = "Trace queries cannot combine keyset and page pagination";
 const GROUP_PAGINATION: &str = "Grouped trace queries do not support page pagination";
-const AGGREGATED_ROOTS: &str = "Aggregated trace roots are not supported by this server";
+
 const NON_ENV_WHERE: &str = "The trace predicate is not supported by this server";
 const CHUNK_SORT_UNSUPPORTED: &str =
     "Sorting by time to first chunk is not supported by the configured observability store";
@@ -130,8 +130,15 @@ enum Rejection {
     Unsupported(String),
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RootSource {
+    Legacy,
+    Aggregated,
+}
+
 #[derive(Debug)]
 struct Plan {
+    root_source: RootSource,
     from_iso: String,
     to_iso: String,
     planned: Option<Planned>,
@@ -656,10 +663,10 @@ fn parse_query(parsed: Option<&Value>) -> Result<Plan, Rejection> {
         return Err(Rejection::Validation(issues));
     }
 
-    // aggregated root unsupported (before planning)
-    if root_source == Some("aggregated") {
-        return Err(Rejection::Unsupported(AGGREGATED_ROOTS.to_owned()));
-    }
+    let root_source = match root_source {
+        Some("aggregated") => RootSource::Aggregated,
+        _ => RootSource::Legacy,
+    };
 
     let Some((from_dt, to_dt)) = time_range else {
         return Err(Rejection::Validation(vec![Issue {
@@ -710,6 +717,7 @@ fn parse_query(parsed: Option<&Value>) -> Result<Plan, Rejection> {
 
     if mode_delta {
         return Ok(Plan {
+            root_source,
             from_iso,
             to_iso,
             planned,
@@ -743,6 +751,9 @@ fn parse_query(parsed: Option<&Value>) -> Result<Plan, Rejection> {
     }
     material.insert("timeRange".into(), json!({"from": from_iso, "to": to_iso}));
     material.insert("scope".into(), json!("local"));
+    if root_source == RootSource::Aggregated {
+        material.insert("rootSource".into(), json!("aggregated"));
+    }
     if let Some(p) = &planned {
         material.insert("where".into(), p.to_value());
     }
@@ -797,6 +808,7 @@ fn parse_query(parsed: Option<&Value>) -> Result<Plan, Rejection> {
             SortDirection::Desc
         };
         return Ok(Plan {
+            root_source,
             from_iso,
             to_iso,
             planned,
@@ -828,6 +840,7 @@ fn parse_query(parsed: Option<&Value>) -> Result<Plan, Rejection> {
         return Err(Rejection::Unsupported(NON_ENV_WHERE.to_owned()));
     }
     Ok(Plan {
+        root_source,
         from_iso,
         to_iso,
         planned,

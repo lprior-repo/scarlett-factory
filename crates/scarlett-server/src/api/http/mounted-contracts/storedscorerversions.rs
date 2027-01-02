@@ -215,6 +215,9 @@ async fn mounted_scorer_versions_create_compare_activate_restore_and_delete() ->
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{still_active}");
+    assert_eq!(still_active["id"], initial_id);
+    assert_eq!(still_active["instructions"], base_config["instructions"]);
+    assert_eq!(still_active["scoreRange"], base_config["scoreRange"]);
 
     let (status, deleted) = send(
         &router,

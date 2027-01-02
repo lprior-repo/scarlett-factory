@@ -58,7 +58,7 @@ impl StoredStatus {
             "running" => Ok(Self::Running),
             "success" => Ok(Self::Succeeded),
             "failed" => Ok(Self::Failed),
-            "cancelled" => Ok(Self::Cancelled),
+            "cancelled" | "stalled" => Ok(Self::Cancelled),
             "halted" => Ok(Self::Halted),
             _ => Err(sqlx::Error::Protocol("unknown stored run status".into())),
         }

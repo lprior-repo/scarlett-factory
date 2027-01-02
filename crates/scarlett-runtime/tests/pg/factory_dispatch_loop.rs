@@ -19,6 +19,7 @@ const LEASE: i64 = 30_000;
 #[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn boot_wake_on_empty_queue_runs_one_cycle_then_idles() -> TestResult {
     let (pool, schema) = fresh_factory_pool("loop-boot").await?;
+    sqlx::raw_sql(include_str!("support/dispatch_capacity_schema.sql")).execute(&pool).await?;
     let mut state = DispatchLoop::default();
     state.start();
     assert_eq!(state.wake(), WakeAction::StartCycle);
@@ -35,6 +36,7 @@ async fn boot_wake_on_empty_queue_runs_one_cycle_then_idles() -> TestResult {
 #[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn wake_during_a_cycle_runs_one_more_and_later_wakes_start_fresh() -> TestResult {
     let (pool, schema) = fresh_factory_pool("loop-wake-once").await?;
+    sqlx::raw_sql(include_str!("support/dispatch_capacity_schema.sql")).execute(&pool).await?;
     let mut state = DispatchLoop::default();
     state.start();
     assert_eq!(state.wake(), WakeAction::StartCycle);
@@ -58,6 +60,7 @@ async fn wake_during_a_cycle_runs_one_more_and_later_wakes_start_fresh() -> Test
 #[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn repeated_wakes_during_cycles_coalesce_into_one_run_each() -> TestResult {
     let (pool, schema) = fresh_factory_pool("loop-wake-many").await?;
+    sqlx::raw_sql(include_str!("support/dispatch_capacity_schema.sql")).execute(&pool).await?;
     let mut state = DispatchLoop::default();
     state.start();
     assert_eq!(state.wake(), WakeAction::StartCycle);

@@ -9,6 +9,7 @@ use sqlx::{
 use uuid::Uuid;
 
 mod descendants;
+mod ordered_records;
 mod progress;
 mod questions;
 mod tools;
@@ -45,7 +46,40 @@ pub async fn inspect_execution(
 ) -> Result<Value, sqlx::Error> {
     let mut report = inspect_single(pool, project, run, requested).await?;
     descendants::attach(pool, project, run, &mut report).await?;
+    if requested.is_none() {
+        attach_prior_failures(pool, project, run, &mut report).await?;
+    }
     Ok(report)
+}
+
+async fn attach_prior_failures(
+    pool: &PgPool,
+    project: &str,
+    run: Uuid,
+    report: &mut Value,
+) -> Result<(), sqlx::Error> {
+    let Some(execution) = report.get("execution").and_then(Value::as_i64) else { return Ok(()) };
+    if execution < 0 || usize::try_from(execution).map_err(|_| invalid())? >= limits::MAX_EXECUTIONS {
+        return Err(invalid());
+    }
+    let Some(current) = report.get_mut("step_failures").and_then(Value::as_array_mut) else { return Ok(()) };
+    let mut failures = Vec::new();
+    let mut bytes = 0usize;
+    for previous in 0..i32::try_from(execution).map_err(|_| invalid())? {
+        let mut detail = inspect_single(pool, project, run, Some(previous)).await?;
+        descendants::attach(pool, project, run, &mut detail).await?;
+        let entries = detail.get_mut("step_failures").and_then(Value::as_array_mut).ok_or_else(invalid)?;
+        for mut entry in entries.drain(..) {
+            set_field(&mut entry, "execution", json!(previous));
+            bytes = bytes.checked_add(serde_json::to_vec(&entry).map_err(|_| invalid())?.len()).ok_or_else(invalid)?;
+            if bytes > limits::MAX_LOG_BYTES || failures.len() >= limits::MAX_LOG_RECORDS { return Err(invalid()); }
+            failures.push(entry);
+        }
+    }
+    if failures.len().checked_add(current.len()).ok_or_else(invalid)? > limits::MAX_LOG_RECORDS { return Err(invalid()); }
+    failures.append(current);
+    *current = failures;
+    Ok(())
 }
 
 async fn inspect_single(
@@ -85,6 +119,12 @@ async fn inspect_single(
         set_field(&mut report, "history_error", json!("unsupported_version"));
         return Ok(report);
     }
+    let skill_homes: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT m.skills_home FROM flow.model_receipt m JOIN flow.run r USING (run_id)
+         WHERE r.project_id=$1 AND r.run_id=$2 AND m.execution=$3 AND m.skills_home IS NOT NULL
+         ORDER BY m.skills_home LIMIT 64"
+    ).bind(project).bind(run).bind(execution).fetch_all(&mut *tx).await?;
+    set_field(&mut report, "skills_homes", json!(skill_homes));
     let paused: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM flow.hold h JOIN flow.run r USING (run_id)
          WHERE r.project_id = $1 AND r.run_id = $2 AND r.execution = $3 AND h.reason = 'paused')",
@@ -117,6 +157,12 @@ async fn inspect_single(
     .fetch_one(&mut *tx)
     .await?;
     set_field(&mut report, "human_intervention_count", json!(interventions));
+    let work_provenance = match interventions {
+        Some(0) => "no_recorded_human_intervention",
+        Some(_) => "human_assisted",
+        None => "unknown",
+    };
+    set_field(&mut report, "work_provenance", json!(work_provenance));
     let frames = fetch_frames(&mut tx, project, run, execution, bytes).await?;
     let workspaces = workspace_records(&mut tx, project, run, execution).await?;
     set_field(&mut report, "workspace_records", Value::Array(workspaces));
@@ -126,9 +172,16 @@ async fn inspect_single(
         questions::Pending::new()
     };
     let rejected = rejections::list(&mut tx, run).await?;
+    let external = ordered_records::load(&mut tx, project, run, execution).await?;
+    let frame_times = frames.iter().map(|frame| frame.try_get("recorded_at")).collect::<Result<Vec<chrono::DateTime<chrono::Utc>>, _>>()?;
     tx.commit().await?;
     attach_result(&mut report, &row, execution, current)?;
     let mut merged = merge_projection(report, projection(&row, frames, length, bytes, &pending))?;
+    if let Some(timeline) = merged.get("timeline").and_then(Value::as_array) {
+        let active = execution == current && matches!(status, "running" | "waiting-budget");
+        let ordered = ordered_records::project(timeline, &frame_times, external, active)?;
+        set_field(&mut merged, "ordered_records", Value::Array(ordered));
+    }
     let dropped = rejected.dropped;
     let listed: Value = rejected
         .rows
@@ -217,7 +270,7 @@ async fn fetch_frames(
     let bound = bytes.min(cap);
     assert!(bound <= cap);
     let frames = sqlx::query(
-        "SELECT t.first_seq, t.count, t.recorded_at::text AS at,
+        "SELECT t.first_seq, t.count, t.recorded_at, t.recorded_at::text AS at,
                 COALESCE(t.settled_microusd, t.reserved_microusd) AS reserved_microusd,
                 CASE WHEN sum(octet_length(t.body)) OVER (ORDER BY t.first_seq) <= $4
                      THEN t.body END AS body

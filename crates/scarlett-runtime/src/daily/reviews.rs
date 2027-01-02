@@ -133,7 +133,7 @@ pub(super) async fn monthly_goals<Z: TimeZone>(
     Ok((!goals.is_empty()).then_some(MonthlyGoals { from, to, goals, improvement_share_percent: file.improvement_share_percent, improvement_started, total_started }))
 }
 
-fn monthly_bounds<Z: TimeZone>(
+pub(super) fn monthly_bounds<Z: TimeZone>(
     date: NaiveDate,
     zone: &Z,
 ) -> Option<(DateTime<Utc>, DateTime<Utc>)> {

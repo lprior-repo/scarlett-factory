@@ -159,6 +159,40 @@ async fn a_run_stored_before_the_set_guard_keeps_its_graph_and_launches_as_a_pin
 }
 
 #[tokio::test]
+async fn compiler_drift_replays_the_stored_graph() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let project = format!("legacy-replay-{}", Uuid::new_v4());
+    let run = owner::start_yaml(pool, &project, "key", CHILD, json!({})).await?;
+    make_legacy(pool, run).await?;
+    let digest: Vec<u8> = sqlx::query_scalar("SELECT graph_digest FROM flow.run WHERE run_id = $1")
+        .bind(run).fetch_one(pool).await?;
+    assert_eq!(owner::start_yaml(pool, &project, "key", CHILD, json!({})).await?, run);
+    let replayed: Vec<u8> = sqlx::query_scalar("SELECT graph_digest FROM flow.run WHERE run_id = $1")
+        .bind(run).fetch_one(pool).await?;
+    assert_eq!(replayed, digest);
+    Ok(())
+}
+
+#[tokio::test]
+async fn explicit_compiled_graph_mismatch_is_refused() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let project = format!("compiled-conflict-{}", Uuid::new_v4());
+    let run = owner::start_yaml(pool, &project, "key", CHILD, json!({})).await?;
+    let input: Vec<u8> = sqlx::query_scalar("SELECT body FROM flow.inbox WHERE run_id = $1 AND dedupe_key = 'start'")
+        .bind(run).fetch_one(pool).await?;
+    let input = scarlett_runtime::flow::store::codec::unpack(&input)?;
+    let result = scarlett_runtime::flow::store::runs::start_compiled(
+        pool, &project, "key", CHILD, b"{}", scarlett_runtime::flow::owner::ENGINE_VERSION, &input, None,
+    ).await;
+    assert!(matches!(result, Err(sqlx::Error::Protocol(reason)) if reason == "start conflict"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_refused_child_start_tells_the_parent_why() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;

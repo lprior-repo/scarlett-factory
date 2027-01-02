@@ -2,6 +2,28 @@ use super::*;
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs DATABASE_URL"]
+async fn goal_review_closes_old_unstarted_planned_work_without_touching_other_projects(pool: PgPool) {
+    schema(&pool).await;
+    sqlx::query("CREATE TABLE factory_run_bindings (org_id text, factory_project_id text, work_item_id text, status text)").execute(&pool).await.unwrap();
+    for (id, project, age, stage) in [(1,"p1",15,"intake"),(2,"p1",5,"intake"),(3,"p1",15,"execute"),(4,"p2",15,"intake")] {
+        sqlx::query("INSERT INTO factory_board_items (id,org_id,factory_project_id,work_item_id,stages,stage_history,sessions,metadata,created_by,created_at,updated_at,changed_at) VALUES ($1::uuid,'org',$2,gen_random_uuid()::text,jsonb_build_array($3::text),$4,'{}',$5,'owner',now()-make_interval(days=>$6),now(),now())")
+            .bind(format!("12345678-0000-4000-8000-{id:012}")).bind(project).bind(stage)
+            .bind(json!([{"stage":stage,"enteredAt":"2026-01-01T00:00:00Z"}]))
+            .bind(json!({"objectiveId":"delivery","flowItem":"feature","planType":"planned"})).bind(age).execute(&pool).await.unwrap();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("goals.json");
+    std::fs::write(&path,json!({"objectives":[{"id":"delivery","factory_project_id":"p1","title":"Delivery","domain":"incubation","since":"2026-01-01T00:00:00Z","key_results":[{"id":"success","metric":"run_success","target_percent":90}]}]}).to_string()).unwrap();
+    report(&pool, &path, "org", "p1").await.unwrap();
+    let plan: String = sqlx::query_scalar("SELECT metadata->>'planType' FROM factory_board_items WHERE id='12345678-0000-4000-8000-000000000001'::uuid").fetch_one(&pool).await.unwrap();
+    assert_eq!(plan, "planned");
+    assert_eq!(scarlett_runtime::goals::sweep_aged(&pool, &path, "org", "p1").await.unwrap(), 1);
+    let rows: Vec<(String,String)> = sqlx::query_as("SELECT metadata->>'planType',stages->>0 FROM factory_board_items ORDER BY id").fetch_all(&pool).await.unwrap();
+    assert_eq!(rows, vec![("aged".into(),"canceled".into()),("planned".into(),"intake".into()),("planned".into(),"execute".into()),("planned".into(),"intake".into())]);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "needs DATABASE_URL"]
 async fn goal_recommends_only_its_unstarted_cards_in_the_domain_mix(pool: PgPool) {
     schema(&pool).await;
     sqlx::raw_sql("CREATE TABLE factory_work_items (id uuid PRIMARY KEY, org_id text, factory_project_id text, title text);
@@ -25,7 +47,7 @@ async fn goal_recommends_only_its_unstarted_cards_in_the_domain_mix(pool: PgPool
         ) INSERT INTO factory_board_items (id,org_id,factory_project_id,work_item_id,board,stages,
             stage_history,sessions,metadata,created_by,created_at,updated_at)
         SELECT $1::uuid,'org','p1',id::text,'work',jsonb_build_array($3::text),'[]','{}',$4,'owner',
-               '2026-12-10'::timestamptz,'2026-12-10'::timestamptz FROM added")
+               now(),now() FROM added")
             .bind(id).bind(title).bind(stage)
             .bind(json!({"objectiveId": goal, "flowItem": kind, "planType": plan}))
             .execute(&pool).await.unwrap();

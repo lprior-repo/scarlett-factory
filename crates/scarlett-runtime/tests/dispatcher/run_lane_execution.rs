@@ -86,6 +86,7 @@ impl MaintenanceHandler for NoMaintenance {
 async fn ready_start_reaches_run_handler_and_is_settled() -> Result<(), Box<dyn std::error::Error>>
 {
     factory_schema::with_factory_pool("lane", |pool, _| async move {
+        sqlx::raw_sql(include_str!("../pg/support/dispatch_capacity_schema.sql")).execute(&pool).await?;
         sqlx::query("INSERT INTO factory_pending_starts (id, org_id, factory_project_id, binding_id, kickoff_key, message, status, attempts, available_at, created_at, updated_at) VALUES ($1::uuid, 'org-lane', $2, 'binding-lane', 'kick-lane', 'start work', 'pending', 0, now(), now(), now())")
             .bind(START)
             .bind(PROJECT)

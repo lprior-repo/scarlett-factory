@@ -7,6 +7,10 @@ use axum::response::Response;
 use serde_json::{Value, json};
 
 use super::{ProjectReads, factory_js_text, internal_error, native_json};
+use super::github_collaborator::{GithubTokenAuth, has_next_page, rate_limited, read_json, send_read};
+
+const MAX_INSTALLATIONS: usize = 64;
+const MAX_REPOSITORY_PAGES: u32 = 50;
 
 pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
@@ -31,16 +35,34 @@ pub(super) async fn handle(
     let n = factory_js_text::js_number(param("limit").as_deref());
     let limit = (n > 0.0 && n.fract() == 0.0).then(|| n.min(100.0) as usize);
     let Ok(installs) = sqlx::query_as::<_, (String, String)>(
-        "SELECT id::text, external_id FROM source_control_installations WHERE integration_id='github' AND org_id=$1",
-    ).bind(&auth.org_id).fetch_all(&storage.pool).await else {
+        "SELECT id::text, external_id FROM source_control_installations WHERE integration_id='github' AND org_id=$1 ORDER BY id LIMIT $2",
+    ).bind(&auth.org_id).bind(65_i64).fetch_all(&storage.pool).await else {
         return internal_error(headers);
     };
+    if installs.len() > MAX_INSTALLATIONS {
+        return internal_error(headers);
+    }
+    let stored = match storage.stored_github_auth(&auth.org_id, false).await {
+        Ok(stored) => stored,
+        Err(_) => return internal_error(headers),
+    };
+    let pat = stored.as_ref().or(storage.github_token.as_deref());
     let mut seen = HashSet::new();
     let mut repos = Vec::new();
     for (id, external) in installs {
         let installation = factory_js_text::js_number(Some(&external));
-        let Some(rows) = list(&storage, &auth.org_id, &id, installation).await else {
-            return internal_error(headers);
+        let rows = match list(&storage, pat, installation).await {
+            Ok(rows) => rows,
+            Err(InventoryError::RateLimited) => return native_json(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error":"github_rate_limited"}),
+                headers,
+            ),
+            Err(InventoryError::Provider) => return native_json(
+                StatusCode::BAD_GATEWAY,
+                json!({"error":"github_fetch_failed"}),
+                headers,
+            ),
         };
         repos.extend(
             summaries(rows, &id, &external, &search, limit)
@@ -93,51 +115,40 @@ fn summaries(
         })
 }
 
-async fn list(
-    storage: &ProjectReads,
-    org: &str,
-    id: &str,
-    installation: f64,
-) -> Option<Vec<Value>> {
-    let mut rows = Vec::new();
-    let mut page = 1u32;
-    loop {
-        let path = if storage.github_token.is_some() {
-            "/user/repos?per_page=100&affiliation=owner%2Ccollaborator%2Corganization_member&sort=pushed"
-        } else {
-            "/installation/repositories?per_page=100"
-        };
-        let response = storage
-            .github_get(installation, &format!("{path}&page={page}"))
-            .await?;
-        match response.status() {
-            StatusCode::FORBIDDEN => return Some(Vec::new()),
-            StatusCode::NOT_FOUND => {
-                sqlx::query("DELETE FROM source_control_installations WHERE org_id=$1 AND integration_id='github' AND id=$2::uuid")
-                    .bind(org).bind(id).execute(&storage.pool).await.ok()?;
-                return Some(Vec::new());
-            }
-            status if !status.is_success() => return None,
-            _ => {}
-        }
-        let next = response
-            .headers()
-            .get("link")
-            .and_then(|h| h.to_str().ok())
-            .is_some_and(|v| v.contains("rel=\"next\""));
-        let mut body: Value = serde_json::from_slice(&response.bytes().await.ok()?).ok()?;
-        let entries = if storage.github_token.is_some() {
-            &mut body
-        } else {
-            &mut body["repositories"]
-        };
-        rows.append(entries.as_array_mut()?);
-        if !next {
-            return Some(rows);
-        }
-        page = page.checked_add(1)?;
-    }
+enum InventoryError {
+    RateLimited,
+    Provider,
 }
 
-#[cfg(test)]
-mod tests {}
+async fn list(storage: &ProjectReads, pat: Option<&GithubTokenAuth>, installation: f64) -> Result<Vec<Value>, InventoryError> {
+    let mut rows = Vec::new();
+    let path = if pat.is_some() {
+        "/user/repos?per_page=100&affiliation=owner%2Ccollaborator%2Corganization_member&sort=pushed"
+    } else {
+        "/installation/repositories?per_page=100"
+    };
+    for page in 1..=MAX_REPOSITORY_PAGES {
+        let path = format!("{path}&page={page}");
+        let response = match pat {
+            Some(token) => send_read(token.get(&path)).await.ok(),
+            None => storage.github_app.as_ref().ok_or(InventoryError::Provider)?
+                .installation_response(installation, &path).await,
+        }.ok_or(InventoryError::Provider)?;
+        if rate_limited(&response) {
+            return Err(InventoryError::RateLimited);
+        }
+        if !response.status().is_success() {
+            return Err(InventoryError::Provider);
+        }
+        let next = has_next_page(&response);
+        let mut body: Value = read_json(response).await.ok_or(InventoryError::Provider)?;
+        let entries = if pat.is_some() { &mut body } else { &mut body["repositories"] };
+        let entries = entries.as_array_mut().filter(|rows| rows.len() <= 100)
+            .ok_or(InventoryError::Provider)?;
+        rows.append(entries);
+        if !next {
+            return Ok(rows);
+        }
+    }
+    Err(InventoryError::Provider)
+}

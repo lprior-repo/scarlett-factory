@@ -26,6 +26,8 @@ pub mod exchange;
 pub mod lookup;
 pub mod patch_format;
 mod publication;
+#[cfg(target_os = "linux")]
+pub(crate) mod outcome_snapshot;
 mod source_overlay;
 pub use publication::PublishError;
 
@@ -116,6 +118,7 @@ pub struct PublicationLease {
     pub task_id: String,
     pub generation: u64,
     pub worker_id: String,
+    pub worker_principal: String,
     pub pool: PgPool,
 }
 
@@ -124,6 +127,8 @@ pub struct SealedPublication {
     pub tree: String,
     pub parent: String,
     pub protected_effect_id: Option<String>,
+    pub verifier_enrollment: uuid::Uuid,
+    pub trial_verification: Option<serde_json::Value>,
     pub objects: Vec<u8>,
 }
 
@@ -857,6 +862,7 @@ impl Checkout {
             || self.toolchain_version(),
         )
         .await
+        .map(|_| ())
     }
 
     async fn require_receipt_with(
@@ -867,7 +873,7 @@ impl Checkout {
         passed: u64,
         key: impl FnOnce() -> Option<PathBuf>,
         toolchain_policy: impl FnOnce() -> Option<String>,
-    ) -> Result<(), String> {
+    ) -> Result<(uuid::Uuid, serde_json::Value), String> {
         let lease = self
             .publication_lease
             .as_ref()
@@ -888,6 +894,18 @@ impl Checkout {
         }
         match self.inspect_receipt_with(tree, branch, package, passed, key, toolchain_policy)? {
             Ok((evidence, toolchain, public_key)) => {
+                if let Some(contract) = crate::pg::clause_contracts::task_contract(
+                    &lease.pool, &self.mapping.org_id, &self.mapping.factory_project_id,
+                    &lease.task_id, lease.generation,
+                ).await.map_err(|error| error.to_string())? {
+                    let source = contract.draft["acceptance_test"].as_str()
+                        .ok_or("Locked acceptance test is missing")?;
+                    let key = format!("contract:{}", blake3::hash(source.as_bytes()).to_hex());
+                    let receipt: serde_json::Value = serde_json::from_slice(&evidence).map_err(|_| "Invalid verification receipt")?;
+                    if receipt["clause_evidence"][&key] != "tested" {
+                        return Err("Verification receipt does not cover the approved contract".to_owned());
+                    }
+                }
                 let reviewer = crate::pg::worker_keys::active_worker_for_key(
                     &lease.pool,
                     &self.mapping.factory_project_id,
@@ -895,15 +913,17 @@ impl Checkout {
                 )
                 .await
                 .map_err(|error| format!("worker identity registry unavailable: {error}"))?;
-                if reviewer.as_deref().is_none_or(|id| id == lease.worker_id) {
+                let Some(reviewer) = reviewer.filter(|identity| {
+                    !lease.worker_principal.is_empty() && identity.worker_id != lease.worker_principal
+                }) else {
                     return Err(Self::record_receipt_rejection(
                         lease,
                         tree,
                         RejectionCode::Authority,
-                        "Verifier key is not an active registered identity independent of the worker",
+                        "Verifier key is not enrolled for a different active worker; an operator can use dev verify enroll-worker",
                     )
                     .await);
-                }
+                };
                 let store = self
                     .artifact_store
                     .as_ref()
@@ -928,7 +948,9 @@ impl Checkout {
                 .map_err(|error| {
                     format!("could not publish verification evidence flight: {error}")
                 })?;
-                Ok(())
+                let trial_verification = serde_json::from_slice(&evidence)
+                    .map_err(|_| "Invalid verification receipt")?;
+                Ok((reviewer.enrollment_id, trial_verification))
             }
             Err((code, message)) => {
                 Err(Self::record_receipt_rejection(lease, tree, code, message).await)
@@ -1292,7 +1314,7 @@ impl Checkout {
         active: &mut F,
         key: K,
         toolchain_policy: T,
-    ) -> Result<(), publication::PublishError>
+    ) -> Result<(uuid::Uuid, serde_json::Value), publication::PublishError>
     where
         F: FnMut() -> Fut,
         Fut: Future<Output = bool>,
@@ -1523,7 +1545,7 @@ impl Checkout {
             };
         let receipt_branch = protected_authorization
             .map_or(branch, |authorization| authorization.candidate_branch.as_str());
-        self.require_delivery_integrity(
+        let (verifier_enrollment, trial_verification) = self.require_delivery_integrity(
             &git,
             tree,
             receipt_branch,
@@ -1561,6 +1583,8 @@ impl Checkout {
             tree: tree.to_owned(),
             parent: parent.clone(),
             protected_effect_id: protected_authorization.map(|_| effect_id.clone()),
+            verifier_enrollment,
+            trial_verification: Some(trial_verification),
             objects,
         })
         .await?

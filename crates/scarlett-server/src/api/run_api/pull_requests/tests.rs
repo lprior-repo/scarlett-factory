@@ -4,7 +4,7 @@ use crate::units::agent_controller::test_support::storage_at;
 use crate::units::contract::{ApiPrincipal, OPERATIONS, sample_path};
 use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
 use axum::body::{Body, to_bytes};
-use axum::http::Request;
+use axum::http::{Method, Request, header};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -109,10 +109,7 @@ async fn mounted_pull_requests_scope_writes_reconcile_lost_replies_and_apply_web
     crate::units::router::ensure_github_project_schema(&lab.pool).await.map_err(|e| std::io::Error::other(e.to_string()))?;
     let remote = Arc::new(Remote::default());
     let upstream = Router::new()
-        .route("/repos/octo/repo", get(|| async { Json(json!({"default_branch":"trunk","private":true})) }))
-        .route("/repos/octo/repo/pulls",get(list).post(open))
-        .route("/repos/octo/repo/pulls/{number}",get(detail).patch(shut))
-        .route("/repos/octo/repo/pulls/{number}/merge",axum::routing::put(combine))
+        .fallback(upstream_request)
         .with_state(remote.clone());
     let server = tokio::spawn(async move { axum::serve(listener, upstream).await });
     let app = crate::units::test_app(storage);
@@ -200,6 +197,7 @@ async fn mounted_pull_requests_scope_writes_reconcile_lost_replies_and_apply_web
     assert_eq!(status, StatusCode::OK);
     assert_eq!(accessible["default_branch"], "trunk");
     assert_eq!(accessible["private"], true);
+    assert_eq!(accessible["permissions"], json!({"push":true,"pull":true}));
     let (status, current) = call(&app, "GET", &path, scope.clone(), Value::Null).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(current["data"]["link"], expected);
@@ -255,10 +253,11 @@ async fn mounted_pull_requests_scope_writes_reconcile_lost_replies_and_apply_web
         }
     }).await??;
     assert_eq!(saved["id"],accepted["id"]);
+    assert_eq!(saved["status"], "succeeded");
     assert_eq!(saved["pull_request"]["number"],7,"{saved}");
     assert_eq!(call(&app,"POST",&path,scope.clone(),json!({"force":true})).await?.0,StatusCode::CONFLICT);
     assert_eq!(remote.posts.load(Ordering::SeqCst),1);
-    let method = json!({"method":"squash"});
+    let method = json!({"method":"squash","expected_head_sha":REVIEWED_HEAD});
     for _ in 0..2 {
         let (status,result) = call(&app,"POST",&merge,scope.clone(),method.clone()).await?;
         assert_eq!(status,StatusCode::OK,"{result}");
@@ -275,7 +274,10 @@ async fn mounted_pull_requests_scope_writes_reconcile_lost_replies_and_apply_web
     }
     assert_eq!(call(&app,"POST",&close,scope.clone(),Value::Null).await?.0,StatusCode::OK);
     assert_eq!(remote.closes.load(Ordering::SeqCst),2);
-    assert_eq!(call(&app,"GET",&path,scope.clone(),Value::Null).await?.1["data"]["details"]["state"],"open");
+    let (status, details) = call(&app, "GET", &path, scope.clone(), Value::Null).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(details["data"]["details"]["state"], "open");
+    assert_eq!(details["data"]["details"]["head_sha"], REVIEWED_HEAD);
     for (delivery,state,date) in [("closed","closed","2026-03-02"),("closed","open","2026-03-03"),("late","open","2026-03-01")] {
         let body = json!({"installation":{"id":7101},"repository":{"id":9901},"pull_request":{"number":9,"state":state,"updated_at":format!("{date}T00:00:00Z")}}).to_string();
         let signature = hex::encode(ring::hmac::sign(&key,body.as_bytes()).as_ref());
@@ -285,57 +287,141 @@ async fn mounted_pull_requests_scope_writes_reconcile_lost_replies_and_apply_web
         assert_eq!(response.status(),StatusCode::OK);
     }
     assert_eq!(call(&app,"GET",&path,scope,Value::Null).await?.1["data"]["details"]["state"],"closed");
+    assert_eq!(remote.unexpected.load(Ordering::SeqCst), 0, "unexpected GitHub request");
+    assert_eq!(remote.received.load(Ordering::SeqCst), EXPECTED.len());
     server.abort();
     lab.finish().await
 }
+
+const REVIEWED_HEAD: &str = "abcd1234abcd1234abcd1234abcd1234abcd1234";
+const MERGE_COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+const SEARCH: &str = "/repos/octo/repo/pulls?state=open&head=octo%3Awork&per_page=100&page=1";
+
+#[derive(Clone, Copy)]
+enum Exchange {
+    Repo,
+    Read(&'static str, &'static str),
+    Find(bool),
+    Open,
+    Merge,
+    Close(&'static str, StatusCode),
+}
+
+const EXPECTED: &[Exchange] = &[
+    Exchange::Repo,
+    Exchange::Read("/repos/octo/repo/pulls/4", "scarlett-factory"),
+    Exchange::Find(false),
+    Exchange::Open,
+    Exchange::Find(true),
+    Exchange::Read("/repos/octo/repo/pulls/7", "scarlett-server"),
+    Exchange::Merge,
+    Exchange::Read("/repos/octo/repo/pulls/7", "scarlett-server"),
+    Exchange::Close("/repos/octo/repo/pulls/8", StatusCode::BAD_GATEWAY),
+    Exchange::Read("/repos/octo/repo/pulls/8", "scarlett-server"),
+    Exchange::Close("/repos/octo/repo/pulls/9", StatusCode::OK),
+    Exchange::Read("/repos/octo/repo/pulls/9", "scarlett-factory"),
+    Exchange::Read("/repos/octo/repo/pulls/9", "scarlett-factory"),
+];
 
 #[derive(Default)]
 struct Remote {
     posts: AtomicUsize,
     merges: AtomicUsize,
     closes: AtomicUsize,
+    received: AtomicUsize,
+    unexpected: AtomicUsize,
 }
 
-async fn list(State(remote): State<Arc<Remote>>) -> Json<Value> {
-    if remote.posts.load(Ordering::SeqCst)==0 { return Json(json!([])); }
-    Json(json!([{"number":7,"html_url":"https://github.com/octo/repo/pull/7","state":"open",
-        "head":{"ref":"work","sha":"abcd1234","repo":{"full_name":"octo/repo"}},"base":{"ref":"trunk"}}]))
-}
-
-async fn open(State(remote): State<Arc<Remote>>, headers: axum::http::HeaderMap, Json(body): Json<Value>) -> StatusCode {
-    if headers.get("authorization").and_then(|v|v.to_str().ok()) != Some("Bearer fixture-token") || body["head"]!="work" || body["base"]!="trunk" || body["title"]!="links" {
-        return StatusCode::FORBIDDEN;
+impl Exchange {
+    fn request(self) -> (Method, &'static str, &'static str, Option<Value>) {
+        let writer = "scarlett-server";
+        match self {
+            Self::Repo => (Method::GET, "/repos/octo/repo", "scarlett-factory", None),
+            Self::Read(path, agent) => (Method::GET, path, agent, None),
+            Self::Find(_) => (Method::GET, SEARCH, writer, None),
+            Self::Open => (Method::POST, "/repos/octo/repo/pulls", writer, Some(json!({
+                "title":"links", "head":"work", "base":"trunk", "body":"links\n\n```diff\ndiff\n```\n"
+            }))),
+            Self::Merge => (Method::PUT, "/repos/octo/repo/pulls/7/merge", writer, Some(json!({
+                "merge_method":"squash", "sha":REVIEWED_HEAD
+            }))),
+            Self::Close(path, _) => (Method::PATCH, path, writer, Some(json!({"state":"closed"}))),
+        }
     }
-    remote.posts.fetch_add(1,Ordering::SeqCst);
-    StatusCode::BAD_GATEWAY
+
+    fn reply(self, remote: &Remote) -> Response {
+        match self {
+            Self::Repo => Json(json!({"default_branch":"trunk","private":true,
+                "permissions":{"push":true,"pull":true}})).into_response(),
+            Self::Find(false) => Json(json!([])).into_response(),
+            Self::Find(true) => Json(json!([{"number":7,"html_url":"https://github.com/octo/repo/pull/7",
+                "state":"open","head":{"ref":"work","sha":"abcd1234","repo":{"full_name":"octo/repo"}},
+                "base":{"ref":"trunk"}}])).into_response(),
+            Self::Open => {
+                remote.posts.fetch_add(1, Ordering::SeqCst);
+                StatusCode::BAD_GATEWAY.into_response()
+            }
+            Self::Read("/repos/octo/repo/pulls/4", _) => StatusCode::NOT_FOUND.into_response(),
+            Self::Read(path, _) => detail(path.ends_with("/7") && remote.merges.load(Ordering::SeqCst) > 0),
+            Self::Merge => {
+                remote.merges.fetch_add(1, Ordering::SeqCst);
+                StatusCode::BAD_GATEWAY.into_response()
+            }
+            Self::Close(_, status) => {
+                remote.closes.fetch_add(1, Ordering::SeqCst);
+                (status, Json(json!({"state":"closed"}))).into_response()
+            }
+        }
+    }
 }
 
-async fn detail(State(remote): State<Arc<Remote>>,Path(number): Path<u64>) -> Response {
-    if number==4 { return StatusCode::NOT_FOUND.into_response(); }
-    let merged = number==7 && remote.merges.load(Ordering::SeqCst)>0;
+fn detail(merged: bool) -> Response {
     Json(json!({"title":"links","state":if merged {"closed"} else {"open"},"merged":merged,"draft":false,
-        "user":{"login":"octo"},"head":{"ref":"work"},"base":{"ref":"trunk"},"additions":1,"deletions":0,
-        "changed_files":1,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"})).into_response()
+        "user":{"login":"octo"},"head":{"ref":"work","sha":REVIEWED_HEAD},"base":{"ref":"trunk"},
+        "additions":1,"deletions":0,"changed_files":1,"merge_commit_sha":merged.then_some(MERGE_COMMIT),
+        "created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"})).into_response()
 }
 
-async fn combine(State(remote): State<Arc<Remote>>,Path(number): Path<u64>,Json(body): Json<Value>) -> StatusCode {
-    if number!=7 || body["merge_method"]!="squash" { return StatusCode::FORBIDDEN; }
-    remote.merges.fetch_add(1,Ordering::SeqCst);
-    StatusCode::BAD_GATEWAY
+async fn upstream_request(State(remote): State<Arc<Remote>>, incoming: Request<Body>) -> Response {
+    let sequence = remote.received.fetch_add(1, Ordering::SeqCst);
+    if let Some(exchange) = EXPECTED.get(sequence).copied()
+        && request_matches(exchange, incoming).await
+    {
+        return exchange.reply(&remote);
+    }
+    remote.unexpected.fetch_add(1, Ordering::SeqCst);
+    StatusCode::BAD_REQUEST.into_response()
 }
 
-async fn shut(State(remote): State<Arc<Remote>>,Path(number): Path<u64>,Json(body): Json<Value>) -> Response {
-    remote.closes.fetch_add(1,Ordering::SeqCst);
-    if number!=9 || body["state"]!="closed" { return StatusCode::FORBIDDEN.into_response(); }
-    Json(json!({"state":"closed"})).into_response()
+async fn request_matches(exchange: Exchange, incoming: Request<Body>) -> bool {
+    let (request, body) = incoming.into_parts();
+    let (method, path, agent, json) = exchange.request();
+    let header_matches = |name, expected| {
+        let mut values = request.headers.get_all(name).iter();
+        values.next().and_then(|value| value.to_str().ok()) == expected && values.next().is_none()
+    };
+    if request.method != method
+        || request.uri.path_and_query().map(|uri| uri.as_str()) != Some(path)
+        || !header_matches(header::AUTHORIZATION, Some("Bearer fixture-token"))
+        || !header_matches(header::ACCEPT, Some("application/vnd.github+json"))
+        || !header_matches(header::USER_AGENT, Some(agent))
+        || !header_matches(header::CONTENT_TYPE, json.as_ref().map(|_| "application/json"))
+    {
+        return false;
+    }
+    let Ok(body) = to_bytes(body, 8_192).await else { return false; };
+    match json {
+        Some(expected) => serde_json::from_slice::<Value>(&body).is_ok_and(|actual| actual == expected),
+        None => body.is_empty(),
+    }
 }
 
 async fn captured(pool: &PgPool, project: &str, id: Uuid) -> Result<(),Error> {
     sqlx::query("DELETE FROM public.scarlett_api_run_pull_requests WHERE org_id='local' AND project_id=$1 AND run_id=$2 AND state='creation'").bind(project).bind(id).execute(pool).await?;
     sqlx::query("UPDATE flow.run SET status='success',finished_at=now() WHERE project_id=$1 AND run_id=$2").bind(project).bind(id).execute(pool).await?;
-    sqlx::query("INSERT INTO public.scarlett_api_run_lineage(org_id,project_id,run_id,repository,base_branch,base_commit,run_branch) VALUES('local',$1,$2,'https://github.com/octo/repo.git','trunk','1234abcd','work')").bind(project).bind(id).execute(pool).await?;
-    sqlx::query("INSERT INTO public.scarlett_api_blobs(hash,content,size) VALUES(repeat('a',64),'diff',4)").execute(pool).await?;
-    sqlx::query("INSERT INTO public.scarlett_api_blob_owners(org,project_id,run_id,hash) VALUES('local',$1,$2,repeat('a',64))").bind(project).bind(id).execute(pool).await?;
-    sqlx::query("INSERT INTO public.scarlett_api_run_changes(org,project_id,run_id,final_state,final_sha,final_diff_hash,concluded_at) VALUES('local',$1,$2,'captured','abcd1234',repeat('a',64),now())").bind(project).bind(id).execute(pool).await?;
+    sqlx::query("INSERT INTO public.scarlett_api_run_lineage(org_id,project_id,run_id,repository,base_branch,base_commit,run_branch) VALUES('local',$1,$2,'https://github.com/octo/repo.git','trunk','1234abcd','work') ON CONFLICT (org_id,project_id,run_id) DO NOTHING").bind(project).bind(id).execute(pool).await?;
+    sqlx::query("INSERT INTO public.scarlett_api_blobs(hash,content,size) VALUES(repeat('a',64),'diff',4) ON CONFLICT (hash) DO NOTHING").execute(pool).await?;
+    sqlx::query("INSERT INTO public.scarlett_api_blob_owners(org,project_id,run_id,hash) VALUES('local',$1,$2,repeat('a',64)) ON CONFLICT (run_id,hash) DO NOTHING").bind(project).bind(id).execute(pool).await?;
+    sqlx::query("INSERT INTO public.scarlett_api_run_changes(org,project_id,run_id,final_state,final_sha,final_diff_hash,concluded_at) VALUES('local',$1,$2,'captured','abcd1234',repeat('a',64),now()) ON CONFLICT (org,project_id,run_id) DO UPDATE SET final_state=EXCLUDED.final_state,final_sha=EXCLUDED.final_sha,final_diff_hash=EXCLUDED.final_diff_hash,concluded_at=EXCLUDED.concluded_at").bind(project).bind(id).execute(pool).await?;
     Ok(())
 }

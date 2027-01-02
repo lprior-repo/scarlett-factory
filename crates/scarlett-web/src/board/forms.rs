@@ -12,6 +12,8 @@ pub(super) fn CreateCardForm(
     let mut error = use_signal(|| None::<String>);
     let mut title = use_signal(String::new);
     let mut description = use_signal(String::new);
+    let mut flow_item = use_signal(String::new);
+    let mut plan_type = use_signal(String::new);
     let mut created = use_signal(|| None::<String>);
     use_effect(use_reactive!(|current_item| {
         if current_item.is_some() && current_item == *created.peek() {
@@ -43,13 +45,15 @@ pub(super) fn CreateCardForm(
                     if let Err(message) = crate::card_metadata::validate(&title.peek(), &description.peek()) { error.set(Some(message)); return; }
                     busy.set(true);
                     error.set(None);
-                    let result = api::create_card(&project_id, &board_id, &title(), &description()).await;
+                    let result = api::create_card(&project_id, &board_id, &title(), &description(), &flow_item(), &plan_type()).await;
                     busy.set(false);
                     match result {
                         Ok(card) => {
                             created.set(Some(card.id));
                             title.write().clear();
                             description.write().clear();
+                            flow_item.write().clear();
+                            plan_type.write().clear();
                             on_done.call(());
                         }
                         Err(failure) => error.set(Some(failure.to_string())),
@@ -62,6 +66,21 @@ pub(super) fn CreateCardForm(
             label { r#for: "new-card-description", "Description" }
             textarea { id: "new-card-description", name: "description", disabled: busy(),
                 value: "{description}", oninput: move |event| description.set(event.value()) }
+            label { r#for: "new-card-flow", "Work type" }
+            select { id: "new-card-flow", required: true, disabled: busy(), value: "{flow_item}", onchange: move |event| flow_item.set(event.value()),
+                option { value: "", "Select work type" }
+                option { value: "feature", "Feature" }
+                option { value: "defect", "Defect" }
+                option { value: "risk", "Risk" }
+                option { value: "debt", "Debt" }
+                option { value: "improvement", "Improvement" }
+            }
+            label { r#for: "new-card-plan", "Plan type" }
+            select { id: "new-card-plan", required: true, disabled: busy(), value: "{plan_type}", onchange: move |event| plan_type.set(event.value()),
+                option { value: "", "Select plan type" }
+                option { value: "planned", "Planned" }
+                option { value: "unplanned", "Unplanned" }
+            }
             Button { primary: true, submit: true, disabled: busy(), "Create work item" }
             if let Some(message) = error() { ErrorNotice { message } }
         }

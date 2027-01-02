@@ -60,7 +60,6 @@ async fn interrupted_agent_is_not_invoked_again() {
     let id = "agent-restart";
     let run_id = "agent-restart-run";
     let input = json!({"prompt":"Write a short passage"});
-    let output = json!({"content":"Restarted passage.","mediaType":"text/plain","maxChunkChars":256});
     let definition = native_tests::workflow(id, json!({}), json!([
         {"id":"sequence","type":"sequence","steps":[
             {"id":"compose","type":"agent","agentId":"workflow-writer","outputSchema":{"type":"object"}},
@@ -68,20 +67,6 @@ async fn interrupted_agent_is_not_invoked_again() {
         ]}
     ]));
     let (_db, storage, definition) = native_tests::fixture(id, definition, run_id).await;
-    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await.expect("connection")).await.expect("schema");
-    let project = uuid::Uuid::parse_str(native_tests::PROJECT).expect("project");
-    sqlx::query(r#"INSERT INTO scarlett_agents (id,status,"activeVersionId","authorId","createdAt","updatedAt",org_id,project_id) VALUES ('workflow-writer','published','workflow-writer-v1','local',now(),now(),'local',$1)"#)
-        .bind(project).execute(&storage.pool).await.expect("agent");
-    sqlx::query(r#"INSERT INTO scarlett_agent_versions (id,"agentId","versionNumber",name,instructions,model,"createdAt",org_id,project_id) VALUES ('workflow-writer-v1','workflow-writer',1,'Writer','Write the passage',$1,now(),'local',$2)"#)
-        .bind(json!({"provider":"openai","name":"gpt-4o-mini"})).bind(project).execute(&storage.pool).await.expect("version");
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("listener");
-    let base = format!("http://{}/v1", listener.local_addr().expect("address"));
-    let text = output.to_string();
-    let app = Router::new().route("/v1/responses", post(move || {
-        let text = text.clone();
-        async move { Json(json!({"id":"response","status":"completed","output":[{"type":"message","id":"message","role":"assistant","content":[{"type":"output_text","text":text}]}],"usage":{"input_tokens":3,"output_tokens":4,"total_tokens":7}})) }
-    }));
-    let _provider = Provider(tokio::spawn(async move { let _ = axum::serve(listener, app).await; }));
     let digest = engine::fingerprint(&definition).expect("fingerprint");
     let key = journal::RunKey { workflow: id, run: run_id, digest: &digest };
     let owner = claim_run_ownership(&storage.pool, run_id, "first-owner", 60000, false, None).await.expect("claim").record.expect("owner");
@@ -105,8 +90,15 @@ async fn interrupted_agent_is_not_invoked_again() {
     let services = Services { storage: &storage, extensions: &extensions, headers: &headers };
     let run = MountedRun { pool: &storage.pool, workflow_id: id, workflow: &definition, run_id, project_id: Some(native_tests::PROJECT) };
     let result = start(&services, run, &json!({"inputData":input}), true).await.expect("restart");
-    assert_eq!(result["status"], "failed", "{result}");
+    assert_eq!(result["status"], "suspended", "{result}");
+    assert_eq!(result["suspendPayload"]["reason"], "effect_outcome_uncertain");
+    assert_eq!(result["suspendedPaths"], json!({"compose":"0/0"}));
+    let detail = scarlett_runtime::pg::workflow_snapshot_compat::read_v2_workflow_run_detail_project(
+        &storage.pool, id, run_id, native_tests::PROJECT, None,
+    ).await.expect("checkpoint").expect("persisted run");
+    assert_eq!(detail.snapshot["status"], "suspended");
+    assert_eq!(detail.snapshot["context"]["compose"]["suspendPayload"]["reason"], "effect_outcome_uncertain");
     let events = journal::read(&storage.pool, key).await.expect("journal");
     assert_eq!(events.iter().filter(|event| event["instancePath"] == "0/0" && event["id"] == "compose").count(), 1);
-    assert_eq!(replay::inspect(&events).expect("replay")["status"], "failed");
+    assert_eq!(replay::inspect(&events).expect("replay")["status"], "in_flight");
 }

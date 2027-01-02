@@ -28,7 +28,6 @@ pub fn RunDetailScreen(
     let request_project = project.clone();
     let request_run_id = run_id.clone();
     let refresh = revision();
-    let (poll_api, poll_project, poll_run_id) = (api.clone(), project.clone(), run_id.clone());
     let resource = use_resource(use_reactive!(|(
         request_api,
         request_project,
@@ -38,27 +37,23 @@ pub fn RunDetailScreen(
         let _ = refresh;
         async move { request_api.run(&request_project, &request_run_id).await }
     }));
-    use_future(use_reactive!(|(poll_api, poll_project, poll_run_id)| {
-        async move {
-            let mut seen_status: Option<String> = None;
-            loop {
-                gloo_timers::future::TimeoutFuture::new(RUN_POLL_INTERVAL_MS).await;
-                let Ok(run) = poll_api.run(&poll_project, &poll_run_id).await else {
-                    continue;
-                };
-                let status = run.status().to_owned();
-                let changed = seen_status.as_ref().is_some_and(|seen| seen != &status);
-                seen_status = Some(status);
-                if changed {
-                    let next = revision.peek().wrapping_add(1);
-                    revision.set(next);
-                }
-                if run.terminal() && !run.needs_approval() {
-                    break;
-                }
-            }
+    use_effect(move || {
+        if resource.state()() != UseResourceState::Ready {
+            return;
         }
-    }));
+        if !resource.read().as_ref().is_some_and(|result| {
+            result.as_ref().is_ok_and(|run| !run.terminal() || run.needs_approval())
+        }) {
+            return;
+        }
+        let current = *revision.peek();
+        spawn(async move {
+            gloo_timers::future::TimeoutFuture::new(RUN_POLL_INTERVAL_MS).await;
+            if *revision.peek() == current {
+                revision.set(current.wrapping_add(1));
+            }
+        });
+    });
     let mut notice = use_signal(|| None::<ActionResult>);
     let mut confirm_action = use_signal(|| None::<String>);
     let loaded = resource.read();
@@ -117,6 +112,17 @@ pub fn RunDetailScreen(
                         ));
                     },
                     TitleEditor { project: project.clone(), api: api.clone(), run: run.clone(), on_saved: move |_| revision += 1 }
+                    if matches!(tab, RunTab::Overview | RunTab::PreviewGraph) {
+                        if let Some(question) = run.current_question.clone() {
+                            super::questions::QuestionForm {
+                                key: "{question.id}", project: project.clone(), api: api.clone(), run_id: id.clone(), question,
+                                on_answered: move |result| { notice.set(Some(result)); revision += 1; }
+                            }
+                        }
+                        if run.terminal() {
+                            super::pull_request::RunPullRequest { key: "{project}/{id}", project: project.clone(), api: api.clone(), run_id: id.clone() }
+                        }
+                    }
                     RunTabContent { project: project.clone(), api: api.clone(), run: run.clone(), tab, stage_id: stage_id.clone() }
                     if run.status() == "running" || run.current_question.is_some() {
                         Steering { project: project.clone(), api: api.clone(), run_id: run.id.clone(), enabled: run.status() == "running", on_sent: move |result| notice.set(Some(result)) }

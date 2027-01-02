@@ -56,12 +56,10 @@ pub(super) async fn opened(
     let mut targets = Vec::new();
     for (org, project) in linked {
         let Some(config) = get_config(pool, org, &["github"], true).await? else {
-            return Ok(GithubIngress::Acknowledged(true));
+            continue;
         };
-        match intake_selects(&config, slug) {
-            Some(false) => continue,
-            None => return Ok(GithubIngress::Acknowledged(true)),
-            Some(true) => {}
+        if intake_selects(&config, slug) != Some(true) {
+            continue;
         }
         let bound:bool=sqlx::query_scalar("SELECT EXISTS (SELECT FROM intake_source_subscriptions WHERE org_id=$1 AND factory_project_id=$2 AND integration_id='github' AND lower(source_id)=lower($3))").bind(org).bind(project).bind(slug).fetch_one(pool).await?;
         if bound {
@@ -108,7 +106,7 @@ pub(super) async fn opened(
             .find(|board| board.arrival.id == "work")
             .or_else(|| boards.first())
         else {
-            return Ok(GithubIngress::Acknowledged(true));
+            continue;
         };
         let auto_start = if let Some(created) = created {
             let start: chrono::DateTime<Utc> = sqlx::query_scalar(
@@ -132,10 +130,10 @@ pub(super) async fn opened(
         let ordered = uses_intake_order(pool, org, project).await?;
         let Some(resolution) = resolve_for(pool, org, project, arrival.value(), ordered).await?
         else {
-            return Ok(GithubIngress::Acknowledged(true));
+            continue;
         };
         if matches!(&resolution,Resolution::Placed(site) if !site.cold) {
-            return Ok(GithubIngress::Acknowledged(true));
+            continue;
         }
         plans.push(IntakePlan {
             org,
@@ -150,7 +148,7 @@ pub(super) async fn opened(
             },
         });
     }
-    if apply_intake(pool, feed, &identity, &actor, &plans).await? {
+    if plans.is_empty() || apply_intake(pool, feed, &identity, &actor, &plans).await? {
         Ok(GithubIngress::Acknowledged(true))
     } else {
         Ok(GithubIngress::Acknowledged(false))

@@ -1,8 +1,6 @@
 output.txt
 node_modules
 dist
-.mastr[a]
-src/mastr[a]/public/
 .env.development
 .env
 .env.local
@@ -25,4 +23,5 @@ test-pg-data/
 __pycache__/
 *.pyc
 /target/
+/target-*/
 /.moon/cache/

@@ -35,6 +35,8 @@ mod directworkspacereads;
 mod directworkspacesearch;
 #[path = "../http/mounted-contracts/workspaceskills.rs"]
 mod workspaceskills;
+#[path = "../http/mounted-contracts/workspace-registry-reads.rs"]
+mod registry_reads;
 
 const PUBLIC: &str = "workspace-public-session";
 const ROW: &str = "7b000000-0000-4000-8000-000000000001";
@@ -338,6 +340,19 @@ async fn hold_read(fixture: &Fixture, key: &str) -> TestResult<HeldRead> {
     }));
     timeout(IO_DEADLINE, ready).await??;
     Ok(HeldRead { release, task })
+}
+
+#[tokio::test]
+async fn workspace_discovery_and_detail_reject_other_methods() -> TestResult {
+    let fixture = Fixture::new().await?;
+    fixture.publish().await?;
+    for path in [PREFIX.to_owned(), format!("{PREFIX}/{KEY}")] {
+        let (status, _) = fixture.request(Method::POST, &path, None).await?;
+        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+        let (status, _) = fixture.request(Method::GET, &path, None).await?;
+        assert_eq!(status, StatusCode::OK);
+    }
+    Ok(())
 }
 
 #[tokio::test]

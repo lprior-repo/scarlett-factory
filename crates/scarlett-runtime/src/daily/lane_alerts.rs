@@ -5,11 +5,11 @@ use sqlx::PgPool;
 pub(super) async fn report(pool: &PgPool, org_id: &str, project_id: &str, to: DateTime<Utc>) -> Result<Vec<LaneDefectAlert>, sqlx::Error> {
     let rows: Vec<(String, i64, i64, i64)> = sqlx::query_as(
         "WITH features AS ( \
-           SELECT COALESCE(b.board,'work') AS lane, min((s->>'enteredAt')::timestamptz) AS merged \
+           SELECT COALESCE(b.board,'work') AS lane, min(scarlett.try_timestamptz(s->>'enteredAt')) AS merged \
            FROM factory_board_items b CROSS JOIN LATERAL jsonb_array_elements(b.stage_history) s \
            WHERE b.org_id=$1 AND b.factory_project_id=$2 AND b.metadata->>'flowItem'='feature' \
-             AND s->>'stage'='done' AND (s->>'enteredAt')::timestamptz >= $3 - interval '14 days' \
-             AND (s->>'enteredAt')::timestamptz < $3 \
+             AND s->>'stage'='done' AND scarlett.try_timestamptz(s->>'enteredAt') >= $3 - interval '14 days' \
+             AND scarlett.try_timestamptz(s->>'enteredAt') < $3 \
              AND NOT EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.id=b.id AND t.org_id=b.org_id AND t.factory_project_id=b.factory_project_id) \
            GROUP BY b.id,b.board \
          ), counts AS ( \

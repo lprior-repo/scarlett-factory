@@ -10,6 +10,11 @@ use tower::ServiceExt;
 mod route_tests;
 #[path = "knowledge/evidence_tests.rs"]
 mod evidence_tests;
+#[path = "knowledge/scope_read_tests.rs"]
+mod scope_read_tests;
+
+#[path = "knowledge/timeline_tests.rs"]
+mod timeline_tests;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -79,6 +84,17 @@ async fn scope(fixture: &Fixture, id: &str, parent: Option<&str>, name: &str) ->
         .bind(name)
         .execute(&fixture.pool)
         .await?;
+    Ok(())
+}
+
+async fn local_scope(fixture: &Fixture, id: &str, parent: Option<&str>, name: &str) -> TestResult {
+    scope(fixture, id, parent, name).await?;
+    let address = format!("area:{id}");
+    sqlx::query("INSERT INTO scarlett_knowledge_scope_declarations (org_id,project_id,instance_key,declaration_key,config) VALUES ('local',$1,'main','resource:$resourceId','{}'),('local',$1,'main','area:$areaId',$2) ON CONFLICT DO NOTHING")
+        .bind(&fixture.project).bind(json!({"access":[{"principal":"resource:local","role":"viewer"}]}))
+        .execute(&fixture.pool).await?;
+    sqlx::query("UPDATE scarlett_knowledge_pages SET address=$3 WHERE org_id='local' AND project_id=$1 AND instance_key='main' AND id=$2")
+        .bind(&fixture.project).bind(id).bind(address).execute(&fixture.pool).await?;
     Ok(())
 }
 
@@ -170,7 +186,7 @@ async fn knowledge_instances_are_tenant_scoped() -> TestResult {
 #[tokio::test]
 async fn knowledge_tree_and_page_expose_hierarchy() -> TestResult {
     let fixture = fixture().await?;
-    scope(&fixture, "support", None, "Support").await?;
+    local_scope(&fixture, "support", None, "Support").await?;
     page(&fixture, "refunds", Some("support"), "support", "Refunds").await?;
     let (status, body) = request(&fixture, "/api/knowledge/main/tree?parentId=support").await?;
     assert_eq!(status, 200);
@@ -189,7 +205,7 @@ async fn knowledge_tree_and_page_expose_hierarchy() -> TestResult {
 #[tokio::test]
 async fn knowledge_links_and_graph_follow_readable_pages() -> TestResult {
     let fixture = fixture().await?;
-    scope(&fixture, "support", None, "Support").await?;
+    local_scope(&fixture, "support", None, "Support").await?;
     page(&fixture, "refunds", Some("support"), "support", "Refunds").await?;
     page(&fixture, "roadmap", Some("refunds"), "support", "Roadmap").await?;
     sqlx::query("INSERT INTO scarlett_knowledge_notes (org_id,project_id,instance_key,id,page_id,mentions) VALUES ('local',$1,'main','n1','refunds',ARRAY['roadmap','missing'])")
@@ -256,7 +272,8 @@ async fn knowledge_links_and_graph_follow_readable_pages() -> TestResult {
 #[tokio::test]
 async fn knowledge_sequence_paginates_and_validates_cursor() -> TestResult {
     let fixture = fixture().await?;
-    page(&fixture, "channel", None, "channel", "Channel").await?;
+    local_scope(&fixture, "timeline", None, "Timeline").await?;
+    page(&fixture, "channel", Some("timeline"), "timeline", "Channel").await?;
     sqlx::query("INSERT INTO scarlett_knowledge_sequences (org_id,project_id,instance_key,page_id,order_by) VALUES ('local',$1,'main','channel','timeline')")
         .bind(&fixture.project).execute(&fixture.pool).await?;
     for (id, at) in [
@@ -319,8 +336,9 @@ async fn knowledge_sequence_paginates_and_validates_cursor() -> TestResult {
 #[tokio::test]
 async fn knowledge_item_links_split_limits_and_summarize_returned_edges() -> TestResult {
     let fixture = fixture().await?;
-    page(&fixture, "channel", None, "channel", "Channel").await?;
-    page(&fixture, "refunds", None, "channel", "Refunds").await?;
+    local_scope(&fixture, "timeline", None, "Timeline").await?;
+    page(&fixture, "channel", Some("timeline"), "timeline", "Channel").await?;
+    page(&fixture, "refunds", Some("timeline"), "timeline", "Refunds").await?;
     sqlx::query("INSERT INTO scarlett_knowledge_sequences (org_id,project_id,instance_key,page_id) VALUES ('local',$1,'main','channel')")
         .bind(&fixture.project).execute(&fixture.pool).await?;
     for id in ["m1", "m2", "m3"] {
@@ -370,8 +388,9 @@ async fn knowledge_item_links_split_limits_and_summarize_returned_edges() -> Tes
 #[tokio::test]
 async fn knowledge_item_links_skip_requested_item_ends() -> TestResult {
     let fixture = fixture().await?;
-    page(&fixture, "channel", None, "channel", "Channel").await?;
-    page(&fixture, "refunds", None, "channel", "Refunds").await?;
+    local_scope(&fixture, "timeline", None, "Timeline").await?;
+    page(&fixture, "channel", Some("timeline"), "timeline", "Channel").await?;
+    page(&fixture, "refunds", Some("timeline"), "timeline", "Refunds").await?;
     sqlx::query("INSERT INTO scarlett_knowledge_sequences (org_id,project_id,instance_key,page_id) VALUES ('local',$1,'main','channel')")
         .bind(&fixture.project).execute(&fixture.pool).await?;
     for id in ["m1", "m2", "m3"] {
@@ -481,7 +500,8 @@ async fn knowledge_search_reads_past_scan_window_and_skips_deleted() -> TestResu
 #[tokio::test]
 async fn knowledge_sequence_search_filters_live_typed_items() -> TestResult {
     let fixture = fixture().await?;
-    page(&fixture, "channel", None, "channel", "Channel").await?;
+    local_scope(&fixture, "timeline", None, "Timeline").await?;
+    page(&fixture, "channel", Some("timeline"), "timeline", "Channel").await?;
     sqlx::query("INSERT INTO scarlett_knowledge_sequences (org_id,project_id,instance_key,page_id,order_by) VALUES ('local',$1,'main','channel','timeline')")
         .bind(&fixture.project)
         .execute(&fixture.pool)
@@ -555,9 +575,9 @@ async fn knowledge_search_full_width_phrase_does_not_match_canonical_name() -> T
 #[tokio::test]
 async fn knowledge_graph_note_order_follows_walk_not_ids() -> TestResult {
     let fixture = fixture().await?;
-    scope(&fixture, "root", None, "Root").await?;
+    local_scope(&fixture, "root", None, "Root").await?;
     page(&fixture, "zzz", Some("root"), "root", "Zed").await?;
-    page(&fixture, "aaa", Some("zzz"), "zzz", "Ay").await?;
+    page(&fixture, "aaa", Some("zzz"), "root", "Ay").await?;
     page(&fixture, "target-a", None, "root", "Target A").await?;
     page(&fixture, "target-z", None, "root", "Target Z").await?;
     sqlx::query("INSERT INTO scarlett_knowledge_notes (org_id,project_id,instance_key,id,page_id,text,mentions) VALUES ('local',$1,'main','n-z1','zzz','zed note',ARRAY['target-z']),('local',$1,'main','n-a1','aaa','ay note',ARRAY['target-a'])")
@@ -571,7 +591,8 @@ async fn knowledge_graph_note_order_follows_walk_not_ids() -> TestResult {
 #[tokio::test]
 async fn knowledge_sequence_cursor_walks_nulls_and_ties_both_directions() -> TestResult {
     let fixture = fixture().await?;
-    page(&fixture, "channel", None, "channel", "Channel").await?;
+    local_scope(&fixture, "timeline", None, "Timeline").await?;
+    page(&fixture, "channel", Some("timeline"), "timeline", "Channel").await?;
     sqlx::query("INSERT INTO scarlett_knowledge_sequences (org_id,project_id,instance_key,page_id,order_by) VALUES ('local',$1,'main','channel','timeline')")
         .bind(&fixture.project).execute(&fixture.pool).await?;
     sqlx::query("INSERT INTO scarlett_knowledge_sequence_items (org_id,project_id,instance_key,id,sequence_id,external_id,occurred_at) VALUES ('local',$1,'main','n1','channel','n1',NULL),('local',$1,'main','n2','channel','n2',NULL),('local',$1,'main','n3','channel','n3',NULL),('local',$1,'main','m1','channel','m1','2026-01-01T00:00:00Z'),('local',$1,'main','m2','channel','m2','2026-01-02T00:00:00Z'),('local',$1,'main','m3','channel','m3','2026-01-03T00:00:00Z'),('local',$1,'main','m4','channel','m4','2026-01-04T00:00:00Z')")
@@ -630,7 +651,8 @@ async fn knowledge_sequence_cursor_walks_nulls_and_ties_both_directions() -> Tes
 #[tokio::test]
 async fn knowledge_sequence_position_cursor_walks_nulls_and_ties() -> TestResult {
     let fixture = fixture().await?;
-    page(&fixture, "board", None, "board", "Board").await?;
+    local_scope(&fixture, "boards", None, "Boards").await?;
+    page(&fixture, "board", Some("boards"), "boards", "Board").await?;
     sqlx::query("INSERT INTO scarlett_knowledge_sequences (org_id,project_id,instance_key,page_id,order_by) VALUES ('local',$1,'main','board','position')")
         .bind(&fixture.project).execute(&fixture.pool).await?;
     sqlx::query("INSERT INTO scarlett_knowledge_sequence_items (org_id,project_id,instance_key,id,sequence_id,external_id,position) VALUES ('local',$1,'main','p1','board','p1','a'),('local',$1,'main','p2','board','p2','a'),('local',$1,'main','p3','board','p3','b'),('local',$1,'main','p4','board','p4',NULL),('local',$1,'main','p5','board','p5',NULL),('local',$1,'main','p6','board','p6',NULL)")
@@ -687,7 +709,7 @@ async fn knowledge_sequence_position_cursor_walks_nulls_and_ties() -> TestResult
 #[tokio::test]
 async fn knowledge_graph_bounds_walk_and_skips_deleted_children() -> TestResult {
     let fixture = fixture().await?;
-    scope(&fixture, "support", None, "Support").await?;
+    local_scope(&fixture, "support", None, "Support").await?;
     page(&fixture, "a1", Some("support"), "support", "A1").await?;
     page(&fixture, "a2", Some("support"), "support", "A2").await?;
     sqlx::query("INSERT INTO scarlett_knowledge_pages (org_id,project_id,instance_key,id,scope_id,parent_id,is_scope,name,position,deleted_at) VALUES ('local',$1,'main','a3','support','support',FALSE,'A3','10',now())")
@@ -745,7 +767,8 @@ async fn knowledge_search_normalizes_name_before_collapsing_whitespace() -> Test
 #[tokio::test]
 async fn knowledge_sequence_cursor_round_trips_sub_millisecond_ties() -> TestResult {
     let fixture = fixture().await?;
-    page(&fixture, "channel", None, "channel", "Channel").await?;
+    local_scope(&fixture, "timeline", None, "Timeline").await?;
+    page(&fixture, "channel", Some("timeline"), "timeline", "Channel").await?;
     sqlx::query("INSERT INTO scarlett_knowledge_sequences (org_id,project_id,instance_key,page_id,order_by) VALUES ('local',$1,'main','channel','timeline')")
         .bind(&fixture.project).execute(&fixture.pool).await?;
     sqlx::query("INSERT INTO scarlett_knowledge_sequence_items (org_id,project_id,instance_key,id,sequence_id,external_id,occurred_at) VALUES ('local',$1,'main','s1','channel','s1','2026-01-01T00:00:00.000100Z'),('local',$1,'main','s2','channel','s2','2026-01-01T00:00:00.000900Z'),('local',$1,'main','s3','channel','s3','2026-01-01T00:00:00.001000Z')")
@@ -809,174 +832,6 @@ async fn knowledge_sequence_cursor_round_trips_sub_millisecond_ties() -> TestRes
         }
     }
     assert_eq!(seen, vec!["s3", "s2", "s1"]);
-    Ok(())
-}
-
-async fn timeline_fixture() -> TestResult<Fixture> {
-    let fixture = fixture().await?;
-    page(&fixture, "channel", None, "channel", "Channel").await?;
-    sqlx::query("INSERT INTO scarlett_knowledge_sequences (org_id,project_id,instance_key,page_id,order_by) VALUES ('local',$1,'main','channel','timeline')")
-        .bind(&fixture.project)
-        .execute(&fixture.pool)
-        .await?;
-    Ok(fixture)
-}
-
-#[tokio::test]
-async fn knowledge_sequence_cursor_keeps_pre_epoch_sub_millisecond_rows() -> TestResult {
-    let fixture = timeline_fixture().await?;
-    sqlx::query("INSERT INTO scarlett_knowledge_sequence_items (org_id,project_id,instance_key,id,sequence_id,external_id,occurred_at) VALUES ('local',$1,'main','a','channel','a','1969-12-31T23:59:59.999600Z'),('local',$1,'main','z','channel','z','1969-12-31T23:59:59.999700Z'),('local',$1,'main','b','channel','b','1970-01-01T00:00:00.000200Z')")
-        .bind(&fixture.project)
-        .execute(&fixture.pool)
-        .await?;
-    let ascending = sequence_walk(
-        &fixture,
-        "/api/knowledge/main/pages/channel/sequence?limit=1&order=asc",
-    )
-    .await?;
-    assert_eq!(walk_ids(&ascending), vec!["a", "z", "b"]);
-    assert_eq!(ascending[0]["occurredAt"], "1969-12-31T23:59:59.999Z");
-    assert_eq!(ascending[1]["occurredAt"], "1969-12-31T23:59:59.999Z");
-    assert_eq!(ascending[2]["occurredAt"], "1970-01-01T00:00:00.000Z");
-    assert_eq!(ascending[0]["nextCursor"], "t-1_a");
-    assert_eq!(ascending[1]["nextCursor"], "t-1_z");
-    assert_eq!(ascending[2]["nextCursor"], Value::Null);
-    let descending = sequence_walk(
-        &fixture,
-        "/api/knowledge/main/pages/channel/sequence?limit=1&order=desc",
-    )
-    .await?;
-    assert_eq!(walk_ids(&descending), vec!["b", "z", "a"]);
-    assert_eq!(descending[0]["nextCursor"], "t0_b");
-    assert_eq!(descending[1]["nextCursor"], "t-1_z");
-    assert_eq!(descending[2]["nextCursor"], Value::Null);
-    let (status, body) = request(
-        &fixture,
-        "/api/knowledge/main/pages/channel/sequence?itemId=a",
-    )
-    .await?;
-    assert_eq!(status, 200);
-    assert_eq!(body["items"][0]["occurredAt"], "1969-12-31T23:59:59.999Z");
-    Ok(())
-}
-
-#[tokio::test]
-async fn knowledge_sequence_orders_pre_epoch_rows_before_epoch_ties() -> TestResult {
-    let fixture = timeline_fixture().await?;
-    sqlx::query("INSERT INTO scarlett_knowledge_sequence_items (org_id,project_id,instance_key,id,sequence_id,external_id,occurred_at) VALUES ('local',$1,'main','a','channel','a','1970-01-01T00:00:00Z'),('local',$1,'main','z','channel','z','1969-12-31T23:59:59.999600Z')")
-        .bind(&fixture.project)
-        .execute(&fixture.pool)
-        .await?;
-    let ascending = sequence_walk(
-        &fixture,
-        "/api/knowledge/main/pages/channel/sequence?limit=1&order=asc",
-    )
-    .await?;
-    assert_eq!(walk_ids(&ascending), vec!["z", "a"]);
-    assert_eq!(ascending[0]["nextCursor"], "t-1_z");
-    assert_eq!(ascending[1]["nextCursor"], Value::Null);
-    Ok(())
-}
-
-#[tokio::test]
-async fn knowledge_sequence_range_uses_the_same_millisecond_key_as_cursors() -> TestResult {
-    let fixture = timeline_fixture().await?;
-    sqlx::query("INSERT INTO scarlett_knowledge_sequence_items (org_id,project_id,instance_key,id,sequence_id,external_id,occurred_at) VALUES ('local',$1,'main','neg','channel','neg','1969-12-31T23:59:59.998100Z'),('local',$1,'main','zero','channel','zero','1970-01-01T00:00:00.000200Z'),('local',$1,'main','pos','channel','pos','2026-01-01T00:00:00.000200Z')")
-        .bind(&fixture.project)
-        .execute(&fixture.pool)
-        .await?;
-    let (status, body) = request(
-        &fixture,
-        "/api/knowledge/main/pages/channel/sequence?order=asc&since=1969-12-31T23%3A59%3A59.999600Z",
-    )
-    .await?;
-    assert_eq!(status, 200);
-    assert_eq!(
-        body["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|item| item["id"].as_str().unwrap())
-            .collect::<Vec<_>>(),
-        vec!["zero", "pos"]
-    );
-    let (status, body) = request(
-        &fixture,
-        "/api/knowledge/main/pages/channel/sequence?order=asc&until=1970-01-01T00%3A00%3A00Z",
-    )
-    .await?;
-    assert_eq!(status, 200);
-    assert_eq!(body["items"][0]["id"], "neg");
-    assert_eq!(body["items"].as_array().unwrap().len(), 1);
-    let (status, body) = request(
-        &fixture,
-        "/api/knowledge/main/pages/channel/sequence?order=asc&since=1969-12-31T23%3A59%3A59.998600Z&until=1969-12-31T23%3A59%3A59.999600Z",
-    )
-    .await?;
-    assert_eq!(status, 200);
-    assert_eq!(body["items"][0]["id"], "neg");
-    assert_eq!(body["items"].as_array().unwrap().len(), 1);
-    assert_eq!(body["items"][0]["occurredAt"], "1969-12-31T23:59:59.998Z");
-    let (status, body) = request(
-        &fixture,
-        "/api/knowledge/main/pages/channel/sequence?order=asc&since=2026-01-01T00%3A00%3A00Z",
-    )
-    .await?;
-    assert_eq!(status, 200);
-    assert_eq!(body["items"][0]["id"], "pos");
-    assert_eq!(body["items"].as_array().unwrap().len(), 1);
-    Ok(())
-}
-
-#[tokio::test]
-async fn knowledge_sequence_range_boundary_matches_the_floored_item_key() -> TestResult {
-    let fixture = timeline_fixture().await?;
-    sqlx::query("INSERT INTO scarlett_knowledge_sequence_items (org_id,project_id,instance_key,id,sequence_id,external_id,occurred_at) VALUES ('local',$1,'main','edge','channel','edge','1969-12-31T23:59:59.999000Z'),('local',$1,'main','older','channel','older','1969-12-31T23:59:59.998600Z')")
-        .bind(&fixture.project)
-        .execute(&fixture.pool)
-        .await?;
-    let (status, body) = request(
-        &fixture,
-        "/api/knowledge/main/pages/channel/sequence?order=asc&until=1969-12-31T23%3A59%3A59.999600Z",
-    )
-    .await?;
-    assert_eq!(status, 200);
-    assert_eq!(walk_ids(body["items"].as_array().unwrap()), vec!["older"]);
-    let (status, body) = request(
-        &fixture,
-        "/api/knowledge/main/pages/channel/sequence?order=asc&since=1969-12-31T23%3A59%3A59.999600Z",
-    )
-    .await?;
-    assert_eq!(status, 200);
-    assert_eq!(walk_ids(body["items"].as_array().unwrap()), vec!["edge"]);
-    assert_eq!(body["items"][0]["occurredAt"], "1969-12-31T23:59:59.999Z");
-    Ok(())
-}
-
-#[tokio::test]
-async fn knowledge_sequence_null_dates_follow_millisecond_ties_in_both_directions() -> TestResult {
-    let fixture = timeline_fixture().await?;
-    sqlx::query("INSERT INTO scarlett_knowledge_sequence_items (org_id,project_id,instance_key,id,sequence_id,external_id,occurred_at) VALUES ('local',$1,'main','a','channel','a','1970-01-01T00:00:00.000200Z'),('local',$1,'main','b','channel','b','1970-01-01T00:00:00.000400Z'),('local',$1,'main','n1','channel','n1',NULL),('local',$1,'main','n2','channel','n2',NULL)")
-        .bind(&fixture.project)
-        .execute(&fixture.pool)
-        .await?;
-    let ascending = sequence_walk(
-        &fixture,
-        "/api/knowledge/main/pages/channel/sequence?limit=1&order=asc",
-    )
-    .await?;
-    assert_eq!(walk_ids(&ascending), vec!["a", "b", "n1", "n2"]);
-    assert_eq!(ascending[0]["nextCursor"], "t0_a");
-    assert_eq!(ascending[2]["nextCursor"], "nn1");
-    assert_eq!(ascending[3]["nextCursor"], Value::Null);
-    let descending = sequence_walk(
-        &fixture,
-        "/api/knowledge/main/pages/channel/sequence?limit=1&order=desc",
-    )
-    .await?;
-    assert_eq!(walk_ids(&descending), vec!["n2", "n1", "b", "a"]);
-    assert_eq!(descending[0]["nextCursor"], "nn2");
-    assert_eq!(descending[2]["nextCursor"], "t0_b");
     Ok(())
 }
 

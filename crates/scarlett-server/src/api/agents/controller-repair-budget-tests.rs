@@ -84,7 +84,7 @@ async fn exercise(root: &Path) -> RoleTestResult {
         VALUES ('{RUN}','{BINDING}','work','local','local','{PROJECT}','fixture','fixture-session','{THREAD}','work','{OWNER}',now());
     "#)).execute(pool).await?;
     let binding = RunBinding { id:BINDING.into(), session_id:"fixture-session".into(), thread_id:THREAD.into(), resource_id:PROJECT.into() };
-    let lease = PublicationLease { task_id:PENDING.into(), generation:1, worker_id:OWNER.into(), pool:pool.clone() };
+    let lease = PublicationLease { task_id:PENDING.into(), generation:1, worker_id:OWNER.into(), worker_principal:"factory:local".into(), pool:pool.clone() };
     let roots = AllowedRoots { worktree:root.join("worktree"), temp:root.join("temp") };
     let checkout = provision(pool, &binding, &roots, Some(lease), None, false, false).await?.ok_or("repository unavailable")?;
     let worktree = checkout.roots.worktree.clone();
@@ -105,6 +105,7 @@ async fn exercise(root: &Path) -> RoleTestResult {
         super::super::RigChatProvider::new("http://127.0.0.1:9/v1", "fixture")
     })), None, pool.clone());
     let mut tools = AuthorizedTools { provider:&guarded, tools:TurnTools {
+        contract_author: None, contract_smart: false,
         workspace: None,
         interactive:interactive::InteractiveTools::new(None, None, false),
         policies:tool_permissions::Scoped { pool:pool.clone(), hub:Arc::new(ApprovalHub::default()), thread:THREAD.into(), resource:PROJECT.into(), session:None, origin:tool_permissions::Origin::Dispatched },

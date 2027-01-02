@@ -29,14 +29,30 @@ impl Fixture {
             options.get_host(),
             "127.0.0.1" | "localhost" | "::1"
         ));
-        assert_ne!(options.get_port(), 5432);
-        let pool = PgPool::connect_with(options).await?;
+        assert!(!matches!(options.get_port(), 5432 | 54341));
+        let schema = format!("receipt_gate_{}", uuid::Uuid::new_v4().simple());
+        let search_path = format!("{schema},public");
+        let pool = PgPool::connect_with(options.options([("search_path", search_path.as_str())])).await?;
         let mut tx = pool.begin().await?;
+        sqlx::raw_sql(&format!("CREATE SCHEMA {schema}")).execute(&mut *tx).await?;
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('scarlett_verification_rejections_schema', 0))")
             .execute(&mut *tx)
             .await?;
         sqlx::raw_sql(include_str!(
             "../../../../../migrations/verification-rejections.sql"
+        ))
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(7383917204611)")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::raw_sql(include_str!("../../../../../migrations/0533-worker-identities.sql"))
+            .execute(&mut *tx)
+            .await?;
+        sqlx::raw_sql(concat!(
+            include_str!("../../../tests/pg/support/receipt_scope.sql"),
+            include_str!("../../../../../migrations/0534-clause-contracts.sql"),
+            include_str!("../../../../../migrations/0539-contract-submissions.sql"),
         ))
         .execute(&mut *tx)
         .await?;
@@ -69,7 +85,7 @@ impl Fixture {
         ])?;
         let mapping = Mapping {
             org_id: "org".into(),
-            factory_project_id: "project".into(),
+            factory_project_id: uuid::Uuid::new_v4().to_string(),
             project_repository_id: Some("repo".into()),
             mirror_path: Some(remote.clone()),
             remote_url: None,
@@ -83,7 +99,8 @@ impl Fixture {
         let lease = PublicationLease {
             task_id: uuid::Uuid::new_v4().to_string(),
             generation: 2,
-            worker_id: "candidate-worker".into(),
+            worker_id: "candidate-worker:1:2:00000000-0000-4000-8000-000000000001".into(),
+            worker_principal: "candidate-worker".into(),
             pool: pool.clone(),
         };
         let store = ArtifactStore::open(&root.path().join("artifacts"))?;
@@ -93,6 +110,10 @@ impl Fixture {
         checkout.receipt_root = Some(receipts);
         let key = key(7)?;
         fs::write(root.path().join("trusted.pub"), key.public_key().as_ref())?;
+        crate::pg::worker_keys::register_worker_key(
+            &pool, &checkout.mapping.factory_project_id, "verifier-worker",
+            key.public_key().as_ref(), 1,
+        ).await?;
         Ok(Self {
             checkout,
             remote,
@@ -167,7 +188,7 @@ impl Fixture {
                 || Some(self.root.path().join("trusted.pub")),
                 || Some(TOOLCHAIN.into()),
             )
-            .await)
+            .await.map(|_| ()))
     }
 
     async fn refused(&self, receipt: &Value, key: &Ed25519KeyPair, expected: &str) -> TestResult {
@@ -215,6 +236,27 @@ enum Change {
     Rename,
     Delete,
     Core(&'static str),
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL"]
+async fn candidate_cannot_be_its_own_verifier_across_claims() -> TestResult {
+    let mut fixture = Fixture::new().await?;
+    let valid = fixture.receipt_for(Change::Ordinary)?;
+    fixture.authorize(&valid, &fixture.key).await??;
+    let lease = fixture.checkout.publication_lease.as_mut().ok_or("lease")?;
+    lease.worker_principal = "verifier-worker".into();
+    fixture.refused(&valid, &fixture.key, "authority").await?;
+    let lease = fixture.checkout.publication_lease.as_mut().ok_or("lease")?;
+    lease.worker_id = "candidate-worker:2:3:00000000-0000-4000-8000-000000000002".into();
+    lease.generation = 3;
+    let mut retried = valid;
+    retried["worker_id"] = json!(lease.worker_id);
+    retried["author_id"] = json!(lease.worker_id);
+    retried["generation"] = json!(lease.generation);
+    let denied = fixture.authorize(&retried, &fixture.key).await?.expect_err("self-verification");
+    assert!(denied.starts_with("authority: "), "{denied}");
+    Ok(())
 }
 
 #[tokio::test]

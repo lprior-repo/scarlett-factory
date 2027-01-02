@@ -210,6 +210,11 @@ async fn stale_claimant_cannot_read_lock_or_acknowledge_a_steer() -> Result<(), 
 
     // The worker died: the attempt is re-queued and claimed by someone else.
     expire_step(pool, &key).await?;
+    let pending = steps::pending_steer(pool, &stale, 8).await?;
+    let command = pending.first().ok_or_else(|| sqlx::Error::Protocol("pending steer missing".into()))?;
+    let mut tx = pool.begin().await?;
+    assert!(!steps::lock_pending_steer(&mut tx, &stale, command).await?);
+    tx.rollback().await?;
     expiry::sweep(pool, 100).await?;
     let live = claim_step(pool, "owner-live").await?;
     assert!(live.claim_no > stale.claim_no);

@@ -34,15 +34,16 @@ jiff = { version = "1.1.1", features = ["serde"] }
 jsonschema = { version = "=0.42.2", default-features = false }
 indexmap = "2"
 log = "0.4"
-ort = { version = "=2.0.0-rc.9", default-features = false, features = ["load-dynamic"] }
-ort-sys = { version = "=2.0.0-rc.9", default-features = false }
+
 percent-encoding = "2.3.2"
 pty-process = { version = "0.5.4", features = ["async"] }
+quote = "1"
 regex = "=1.13.2"
 reqwest = { version = "=0.13.5", default-features = false, features = ["brotli", "deflate", "gzip", "rustls", "stream", "zstd"] }
-rig-core = { version = "=0.47.1", default-features = false, features = ["reqwest"] }
-rig-memory = "=0.47.1"
-rig-reqwest = "=0.47.1"
+rig-agent = { version = "=0.48.0", default-features = false }
+rig-core = { version = "=0.48.0", default-features = false, features = ["reqwest"] }
+rig-memory = "=0.48.0"
+rig-reqwest = "=0.48.0"
 rkyv = "0.8"
 rustix = { version = "1", features = ["fs", "process"] }
 ring = "0.17"
@@ -58,6 +59,7 @@ sha1 = "0.10"
 sha2 = "=0.10.9"
 sha2-modern = { version = "0.11", package = "sha2" }
 sqlx = { version = "0.8", default-features = false, features = ["chrono", "derive", "json", "macros", "postgres", "runtime-tokio", "runtime-tokio-rustls", "uuid"] }
+syn = { version = "=2.0.119", features = ["full"] }
 tar = { version = "0.4.46", default-features = false }
 tempfile = "3"
 thiserror = "2"
@@ -66,10 +68,10 @@ tokio-util = { version = "0.7", features = ["io", "rt"] }
 tracing = { version = "0.1", features = ["attributes"] }
 ulid = { version = "1.2.1", default-features = false, features = ["std"] }
 unicode-normalization-alignments = "=0.1.12"
-unicode_categories = "=0.1.1"
+
 url = "2.5.9"
 uuid = { version = "1", features = ["v4"] }
-xxhash-rust = { version = "0.8.21", features = ["xxh32", "xxh64"] }
+xxhash-rust = { version = "0.8.21", features = ["xxh32"] }
 
 [dev-dependencies]
 assert_cmd = "2"

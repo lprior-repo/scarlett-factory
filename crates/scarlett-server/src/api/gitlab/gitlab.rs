@@ -2,6 +2,7 @@ use rig_reqwest::reqwest;
 use scarlett_runtime::integration_core::Failure;
 #[path = "gitlab-config.rs"]
 mod configuration;
+pub(in crate::units) use configuration::validated_base_url;
 #[path = "gitlab-installation-store.rs"]
 mod installation_store;
 #[path = "gitlab-issue-read.rs"]
@@ -10,6 +11,9 @@ mod issue_read;
 mod issue_result;
 #[path = "gitlab-mr-read.rs"]
 mod mr_read;
+#[path = "gitlab-mr-actions.rs"]
+mod mr_actions;
+pub(in crate::units) use mr_actions::{handle as handle_merge_request_action, ensure_schema as ensure_action_schema};
 #[path = "gitlab-mr-result.rs"]
 mod mr_result;
 #[path = "gitlab-notes.rs"]
@@ -30,7 +34,7 @@ pub(super) async fn handle_issue(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    let head = native_head(&storage, &request);
+    let head = native_head(&request);
     let response = issue_read::handle(State(original), Extension(storage), request).await;
     if head {
         head_without_body(response)
@@ -44,7 +48,7 @@ pub(super) async fn handle_merge_request(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    let head = native_head(&storage, &request);
+    let head = native_head(&request);
     let response = mr_read::handle(State(original), Extension(storage), request).await;
     if head {
         head_without_body(response)
@@ -58,7 +62,7 @@ pub(super) async fn handle_subscriptions(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    let head = native_head(&storage, &request);
+    let head = native_head(&request);
     let response = subscriptions_read::handle(State(original), Extension(storage), request).await;
     if head {
         head_without_body(response)
@@ -70,8 +74,8 @@ pub(super) async fn handle_subscriptions(
 pub(super) use projects::handle as handle_projects;
 pub(super) use registration::handle as handle_registration;
 
-fn native_head(storage: &ProjectReads, request: &Request) -> bool {
-    request.method() == Method::HEAD && storage.gitlab.is_some()
+fn native_head(request: &Request) -> bool {
+    request.method() == Method::HEAD
 }
 
 fn head_without_body(response: Response) -> Response {
@@ -126,19 +130,38 @@ pub(crate) struct DirectGitLab {
     projects_url: Url,
     endpoint_host: String,
     token: HeaderValue,
+    oauth: bool,
+    oauth_connection_id: Option<uuid::Uuid>,
     current_username: OnceCell<String>,
 }
 
 impl DirectGitLab {
+    pub(crate) fn bind_oauth(mut self, id: uuid::Uuid) -> Self {
+        self.oauth_connection_id = Some(id);
+        self
+    }
+
+    pub(crate) fn oauth_connection_id(&self) -> Option<uuid::Uuid> {
+        self.oauth_connection_id
+    }
+
     pub(super) fn endpoint_host(&self) -> &str {
         &self.endpoint_host
     }
 
-    pub(super) fn serves(&self, host: &str) -> bool {
+    pub(in crate::units) fn serves(&self, host: &str) -> bool {
         self.endpoint_host == host
     }
 
     pub(crate) fn new(base_url: &str, access_token: &str) -> Result<Self, Box<dyn Error>> {
+        Self::with_auth(base_url, access_token, false)
+    }
+
+    pub(crate) fn with_oauth(base_url: &str, access_token: &str) -> Result<Self, Box<dyn Error>> {
+        Self::with_auth(base_url, access_token, true)
+    }
+
+    fn with_auth(base_url: &str, access_token: &str, oauth: bool) -> Result<Self, Box<dyn Error>> {
         let config = parse_gitlab_config(base_url)
             .ok_or("GitLab requires an HTTPS URL or loopback HTTP URL without credentials, query or fragment")?;
         let access_token = access_token.trim_matches(factory_js_text::is_whitespace);
@@ -164,6 +187,8 @@ impl DirectGitLab {
             projects_url: config.projects_url,
             endpoint_host: config.endpoint_host,
             token,
+            oauth,
+            oauth_connection_id: None,
             current_username: OnceCell::new(),
         })
     }
@@ -192,18 +217,25 @@ impl DirectGitLab {
     }
 
     async fn member_access(&self, project: &str, username: &str) -> Result<Option<i64>, String> {
-        let query = [("query", username), ("page", "1"), ("per_page", "100")];
-        let members = tokio::time::timeout(
-            Duration::from_secs(5),
-            self.read_project(project, &["members", "all"], &query),
-        )
-        .await
-        .map_err(|_| "GitLab member lookup timed out".to_owned())?
-        .map_err(|response| response.message())?;
-        let Some(members) = members else {
-            return Ok(None);
-        };
-        Ok(matching_member_access(&members, username))
+        tokio::time::timeout(Duration::from_secs(5), self.member_pages(project, username))
+            .await
+            .map_err(|_| "GitLab member lookup timed out".to_owned())?
+    }
+
+    async fn member_pages(&self, project: &str, username: &str) -> Result<Option<i64>, String> {
+        for page in 1..=4 {
+            let page = page.to_string();
+            let query = [("query", username), ("page", page.as_str()), ("per_page", "100")];
+            let Some(members) = self.read_project(project, &["members", "all"], &query)
+                .await.map_err(StatusResponse::message)?
+            else { return Ok(None) };
+            let count = members.as_array().ok_or("GitLab members response is not an array")?.len();
+            let access = matching_member_access(&members, username);
+            if access.is_some() || count < 100 {
+                return Ok(access);
+            }
+        }
+        Err("GitLab member lookup exceeded the pagination limit".to_owned())
     }
 
     async fn work_item(&self, project: &str, merge: bool, iid: u64) -> Option<Value> {
@@ -392,13 +424,47 @@ impl DirectGitLab {
         })
     }
 
+    pub(in crate::units) async fn board_merge_request(&self, project: i64, number: i64) -> Result<Value, String> {
+        self.read_required_project(&project.to_string(), &["merge_requests", &number.to_string()], &[])
+            .await.map_err(StatusResponse::message)?.ok_or_else(|| "Missing merge request".to_owned())
+    }
+
+    pub(in crate::units) async fn close_board_issue(&self, project: i64, issue: u64, key: uuid::Uuid) -> Result<(), String> {
+        let project = project.to_string();
+        let issue = issue.to_string();
+        let current = self.read_required_project(&project, &["issues", &issue], &[])
+            .await.map_err(StatusResponse::message)?.ok_or_else(|| "Missing issue".to_owned())?;
+        if current["iid"].as_u64() != issue.parse().ok() || current["project_id"].as_i64() != project.parse().ok() {
+            return Err("Wrong issue".to_owned());
+        }
+        if current["state"] == "closed" { return Ok(()); }
+        let mut url = self.projects_url.clone();
+        url.path_segments_mut().map_err(|_| "Invalid project URL")?.extend([project.as_str(), "issues", issue.as_str()]);
+        let mut permit = crate::gitlab_pacing::acquire(&self.endpoint_host).await?;
+        let mut response = self.authenticate(self.client.put(url)).header("idempotency-key", key.to_string())
+            .json(&serde_json::json!({"state_event":"close"})).send().await.map_err(|_| "Issue update unconfirmed")?;
+        let status = response.status();
+        permit.observe(status.as_u16(), response.headers().get(header::RETRY_AFTER).and_then(|v| v.to_str().ok()));
+        if !status.is_success() { return Err("Issue update rejected".to_owned()); }
+        let body: Value = serde_json::from_slice(&bounded_body(&mut response).await?).map_err(|_| "Invalid issue response")?;
+        if body["state"] != "closed" || body["iid"] != current["iid"] || body["project_id"] != current["project_id"] {
+            return Err("Issue closure unconfirmed".to_owned());
+        }
+        Ok(())
+    }
+
+    fn authenticate(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        if self.oauth {
+            request.bearer_auth(String::from_utf8_lossy(self.token.as_bytes()))
+        } else {
+            request.header("private-token", self.token.clone())
+        }
+    }
+
     async fn request(&self, url: Url) -> Result<(StatusCode, Vec<u8>), &'static str> {
         let mut permit = crate::gitlab_pacing::acquire(&self.endpoint_host).await?;
         let mut response = self
-            .client
-            .get(url)
-            .header(ACCEPT, "application/json")
-            .header("private-token", self.token.clone())
+            .authenticate(self.client.get(url).header(ACCEPT, "application/json"))
             .send()
             .await
             .map_err(|error| fetch_message(&error, "fetch failed"))?;
@@ -448,7 +514,7 @@ impl scarlett_runtime::gitlab::intake_lookup::GitLabIntakePorts for ProjectReads
         iid: f64,
     ) -> Result<Option<Value>, Failure> {
         let (Some(client), Some(project)) = (
-            self.gitlab.as_ref().filter(|c| c.serves(host)),
+            self.live_gitlab(LOCAL).await.map_err(|cause| Failure(cause.to_string()))?.filter(|c| c.serves(host)),
             project.as_str(),
         ) else {
             return Ok(None);
@@ -468,7 +534,7 @@ impl scarlett_runtime::gitlab::intake_lookup::GitLabIntakePorts for ProjectReads
         username: &Value,
     ) -> Result<Option<f64>, Failure> {
         let (Some(client), Some(project), Some(user)) = (
-            self.gitlab.as_ref().filter(|c| c.serves(host)),
+            self.live_gitlab(LOCAL).await.map_err(|cause| Failure(cause.to_string()))?.filter(|c| c.serves(host)),
             project.as_str(),
             username.as_str(),
         ) else {
@@ -589,7 +655,8 @@ fn auth_failure(message: &str) -> StatusResponse {
 
 fn tenant_refusal(request: &Request) -> Option<StatusResponse> {
     match resolve_request_auth(request) {
-        Ok(_) => None,
+        Ok(auth) if auth.org_id == LOCAL => None,
+        Ok(_) => Some(error(StatusCode::FORBIDDEN, "gitlab_local_connection_required")),
         Err(RequestAuthError::AuthRequired) => Some(StatusResponse {
             status: StatusCode::UNAUTHORIZED,
             body: json!({"error": "unauthorized", "reason": "auth_required"}),
@@ -691,16 +758,19 @@ fn fetch_message(error: &reqwest::Error, fallback: &'static str) -> &'static str
     }
 }
 
+async fn discovery(storage: &ProjectReads, request: &Request, method: Method) -> Option<std::sync::Arc<DirectGitLab>> {
+    if request.method() != method {
+        return None;
+    }
+    storage.live_gitlab(LOCAL).await.ok().flatten()
+}
+
 pub(super) async fn handle(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    let Some(status) = storage
-        .gitlab
-        .as_ref()
-        .filter(|_| request.method() == Method::GET)
-    else {
+    let Some(status) = discovery(&storage, &request, Method::GET).await else {
         return crate::units::route_registry_api::fallback(State(original), request).await;
     };
     if let Some(refusal) = tenant_refusal(&request) {

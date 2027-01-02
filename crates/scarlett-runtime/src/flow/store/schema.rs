@@ -25,8 +25,8 @@ const SEALED_PUBLICATIONS_SQL: &str =
     include_str!("../../../../../migrations/0480-sealed-publications.sql");
 const API_RUN_LOGS_SQL: &str = include_str!("../../../../../migrations/0250-api-run-logs.sql");
 
-fn migrations() -> [&'static str; 21] {
-    let migrations = [
+fn migrations() -> &'static [&'static str] {
+    &[
         SCHEMA_SQL,
         FLOW_AWAKEABLES_DDL,
         FLOW_PROMISES_DDL,
@@ -47,11 +47,18 @@ fn migrations() -> [&'static str; 21] {
         include_str!("../../../../../migrations/0514-flow-recovery-evidence.sql"),
         include_str!("../../../../../migrations/0524-flow-intervention-audit.sql"),
         include_str!("../../../../../migrations/0539-flow-version-bundles.sql"),
+        include_str!("../../../../../migrations/0540-flow-inline-bundles.sql"),
         include_str!("../../../../../migrations/0543-flow-stalled-recovery.sql"),
-    ];
-    assert!(migrations.len() == 21);
-    assert!(migrations.iter().all(|migration| !migration.is_empty()));
-    migrations
+        include_str!("../../../../../migrations/0544-run-stage-views.sql"),
+        include_str!("../../../../../migrations/0531-api-run-stage-checkpoints.sql"),
+        include_str!("../../../../../migrations/0538-stage-checkpoint-details.sql"),
+        include_str!("../../../../../migrations/0541-stage-checkpoint-intents.sql"),
+        include_str!("../../../../../migrations/0546-positioned-checkpoints.sql"),
+        include_str!("../../../../../migrations/0545-artifact-size-notices.sql"),
+        include_str!("../../../../../migrations/0549-checkpoint-run-diff.sql"),
+        include_str!("../../../../../migrations/0533-worker-identities.sql"),
+        include_str!("../../../../../migrations/0548-sealed-publication-verifiers.sql"),
+    ]
 }
 
 pub async fn install(pool: &PgPool) -> Result<(), sqlx::Error> {
@@ -62,13 +69,12 @@ pub async fn install(pool: &PgPool) -> Result<(), sqlx::Error> {
 
 pub async fn install_in(tx: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
     let migrations = migrations();
-    assert!(migrations.len() == 21);
     assert!(migrations.iter().all(|migration| !migration.is_empty()));
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(SCHEMA_LOCK_KEY)
         .execute(&mut **tx)
         .await?;
-    for migration in migrations {
+    for &migration in migrations {
         sqlx::raw_sql(migration).execute(&mut **tx).await?;
     }
     Ok(())

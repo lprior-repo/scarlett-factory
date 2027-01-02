@@ -243,6 +243,14 @@ impl Lab {
         output(self.pg("createdb").arg("witness"))?;
         Ok(guard)
     }
+    pub(super) fn enroll_verifier(&self, project: &str) -> Result<()> {
+        output(self.bin_cmd("dev")
+            .env("DATABASE_URL", format!("postgresql://factory:{}@127.0.0.1:55981/witness", self.password))
+            .args(["verify", "enroll-worker", "--project", project, "--worker", "witness-verifier", "--public-key"])
+            .arg(self.file("verifier.pub")))?;
+        Ok(())
+    }
+
     pub(super) fn sql(&self, sql: &str) -> Result<String> {
         output(
             self.pg("psql")

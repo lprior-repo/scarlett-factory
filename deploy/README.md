@@ -34,6 +34,12 @@ Choose one mode. Without either, agent turns stay off. `/ready` does not test in
 - **Direct:** set `SCARLETT_TURN_PROVIDER_URL` and `SCARLETT_TURN_MODEL`. Set `SCARLETT_TURN_PROVIDER_KEY` only if required. For local-only evaluation, use a local provider without marketplace forwarding.
 - **Embedded Auto:** set `SCARLETT_ROUTER_LISTEN=127.0.0.1:11410` and omit the direct URL. The [server](../crates/scarlett-server/src/model_router.rs) uses `http://127.0.0.1:11410/v1` and defaults to `auto` when `SCARLETT_TURN_MODEL` is unset. Match the endpoint in the funding policy. Supply a Surplus key in `SCARLETT_TURN_PROVIDER_KEY` for marketplace access. `SCARLETT_ROUTER_LOCAL=true` enables local GPU routes and permits startup without a key. It does **not** enforce local-only routing. Marketplace requests send prompts and code to third-party sellers.
 
+Embedded marketplace forwarding is denied unless `SCARLETT_ROUTER_DESTINATION_APPROVALS` points to a server-controlled JSON file loaded at startup. Only trusted administrators should be able to write it. Use a separate high-entropy provider key for each organization, project and approving principal. Each key may appear once. Set `credential_sha256` to the hex SHA-256 digest of the raw key without a newline, not the key itself. Restart after changes or revocation. Every eligible seller must be listed; a missing file setting allows only local routes. Invalid files prevent startup.
+
+```json
+[{"credential_sha256":"<64 hex digits>","organization":"org","project":"project-a","principal":"approver","gateway":"https://api.surplusintelligence.ai","sellers":["seller-a"]}]
+```
+
 Optional JSON profiles in `SCARLETT_ROLE_PLANNER`, `SCARLETT_ROLE_CODER`, `SCARLETT_ROLE_REVIEWER` and `SCARLETT_ROLE_REPAIR` can restrict tools. Explicit session model selections override a role's local model. Local sessions default to `~/.scarlettcode/web/sandboxes`; `SCARLETTCODE_LOCAL_SANDBOX_ROOT` overrides it. See [repository checkouts](../docs/repository-checkouts.md) for pinned runs and sandbox tools.
 
 ## Spending controls

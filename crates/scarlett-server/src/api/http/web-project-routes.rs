@@ -145,6 +145,10 @@ pub(super) fn router(boards: Router<Original>) -> Router<Original> {
             "/web/factory/projects/{id}/run-queue",
             any(run_queue_or_original),
         )
+        .route("/web/factory/projects/{id}/capacity-holds", any(route_registry_api::fallback).get(cost_routes::capacity_holds))
+        .route("/web/factory/projects/{id}/capacity-grants", any(route_registry_api::fallback).post(cost_routes::capacity_grant))
+        .route("/web/factory/projects/{id}/work-items/{item}/planning-defer", any(route_registry_api::fallback).post(cost_routes::planning_defer))
+        .route("/web/factory/projects/{id}/work-items/{item}/planning-resume", any(route_registry_api::fallback).post(cost_routes::planning_resume))
         .route(
             "/web/factory/projects/{id}/cost-budgets",
             any(route_registry_api::fallback)

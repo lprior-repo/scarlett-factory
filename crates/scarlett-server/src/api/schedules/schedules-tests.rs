@@ -50,6 +50,37 @@ pub(super) async fn request(
 }
 
 #[tokio::test]
+async fn legacy_routes_cannot_access_project_owned_schedules() -> Result<(), Box<dyn std::error::Error>> {
+    let (db, router) = mounted_router().await?;
+    let pool = sqlx::PgPool::connect(&db.url()).await?;
+    seed_schedule(&pool, "foreign-scoped", processor_target(json!({}))).await?;
+    sqlx::query("UPDATE public.scarlett_schedules SET org_id = 'foreign', project_id = $1 WHERE id = 'foreign-scoped'")
+        .bind(uuid::Uuid::parse_str("22222222-2222-2222-2222-222222222222")?)
+        .execute(&pool).await?;
+    let (status, list) = request(&router, Method::GET, "/api/schedules", None).await?;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["schedules"], json!([]));
+    for (method, path, body) in [
+        (Method::GET, "/api/schedules/foreign-scoped", None),
+        (Method::GET, "/api/schedules/foreign-scoped/triggers", None),
+        (Method::PATCH, "/api/schedules/foreign-scoped", Some(json!({"metadata":{"changed":true}}))),
+        (Method::POST, "/api/schedules/foreign-scoped/pause", None),
+        (Method::POST, "/api/schedules/foreign-scoped/resume", None),
+        (Method::POST, "/api/schedules/foreign-scoped/run", None),
+        (Method::DELETE, "/api/schedules/foreign-scoped", None),
+    ] {
+        let (status, response) = request(&router, method, path, body).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {response}");
+    }
+    let (status, metadata): (String, Option<sqlx::types::Json<Value>>) = sqlx::query_as(
+        "SELECT status, metadata FROM public.scarlett_schedules WHERE id = 'foreign-scoped'",
+    ).fetch_one(&pool).await?;
+    assert_eq!(status, "active");
+    assert!(metadata.is_none());
+    Ok(())
+}
+
+#[tokio::test]
 async fn schedule_creation_rejects_foreign_and_missing_agents() -> Result<(), Box<dyn std::error::Error>> {
     let (db, router) = mounted_router().await?;
     let pool = sqlx::PgPool::connect(&db.url()).await?;

@@ -75,8 +75,8 @@ pub async fn get_observational_memory(
     row.as_ref().map(record_from_row).transpose()
 }
 
-pub async fn get_observational_memory_tenant_scoped(
-    pool: &PgPool,
+pub async fn get_observational_memory_tenant_scoped<'e>(
+    executor: impl PgExecutor<'e>,
     scope: &MemoryScope,
     thread_id: Option<&str>,
     resource_id: &str,
@@ -88,7 +88,7 @@ pub async fn get_observational_memory_tenant_scoped(
     .bind(key)
     .bind(scope.org_id())
     .bind(scope.project_id())
-    .fetch_optional(pool)
+    .fetch_optional(executor)
     .await?;
     row.as_ref().map(record_from_row).transpose()
 }
@@ -98,8 +98,18 @@ pub async fn initialize_observational_memory_tenant_scoped(
     scope: &MemoryScope,
     input: InitializeInput<'_>,
 ) -> Result<ObservationalMemoryRecord, OmRecordError> {
-    let key = lookup_key(input.thread_id, input.resource_id);
     let mut tx = pool.begin().await?;
+    let record = initialize_observational_memory_tenant_scoped_in(&mut tx, scope, input).await?;
+    tx.commit().await?;
+    Ok(record)
+}
+
+pub async fn initialize_observational_memory_tenant_scoped_in(
+    tx: &mut sqlx::PgConnection,
+    scope: &MemoryScope,
+    input: InitializeInput<'_>,
+) -> Result<ObservationalMemoryRecord, OmRecordError> {
+    let key = lookup_key(input.thread_id, input.resource_id);
     lock_lookup_key(
         &mut *tx,
         &format!("{}:{}:{}", scope.org_id(), scope.project_id(), key),
@@ -114,13 +124,10 @@ pub async fn initialize_observational_memory_tenant_scoped(
     .fetch_optional(&mut *tx)
     .await?;
     if let Some(row) = existing {
-        let record = record_from_row(&row)?;
-        tx.commit().await?;
-        return Ok(record);
+        return record_from_row(&row);
     }
     let record = new_record(input);
     insert_observational_memory_record_tenant_scoped(&mut *tx, scope, &record).await?;
-    tx.commit().await?;
     Ok(record)
 }
 
@@ -221,13 +228,13 @@ async fn insert_record<'e, E: PgExecutor<'e>>(
           \"observedTimezone\", metadata, \"createdAt\", \"createdAtZ\", \"updatedAt\", \"updatedAtZ\",
           \"supersededBy\", org_id, project_id
         ) VALUES (
-          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+          $1, $2, $3, $4, $5, $6, $7, $8::bigint::integer, $9, $10, $11::bigint::integer,
           (to_timestamp($12::bigint::float8 / 1000.0) AT TIME ZONE 'UTC'), to_timestamp($13::bigint::float8 / 1000.0),
           NULL, NULL,
-          $14, $15, $16, $17, $18,
-          $19, $20, $21, $22,
+          $14::bigint::integer, $15::bigint::integer, $16::bigint::integer, $17, $18,
+          $19, $20::bigint::integer, $21::bigint::integer, $22::bigint::integer,
           $23, $24, $25, $26,
-          $27, (to_timestamp($28::bigint::float8 / 1000.0) AT TIME ZONE 'UTC'),
+          $27::bigint::integer, (to_timestamp($28::bigint::float8 / 1000.0) AT TIME ZONE 'UTC'),
           $29, $30,
           (to_timestamp($31::bigint::float8 / 1000.0) AT TIME ZONE 'UTC'), to_timestamp($32::bigint::float8 / 1000.0),
           (to_timestamp($33::bigint::float8 / 1000.0) AT TIME ZONE 'UTC'), to_timestamp($34::bigint::float8 / 1000.0),

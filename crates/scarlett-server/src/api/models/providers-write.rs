@@ -1,97 +1,141 @@
 use super::*;
-pub(super) async fn handle_tool_provider(
-    pool: &PgPool,
-    request: Request,
-    path: String,
-    config: &ProviderRegistryConfig,
-) -> Response {
-    let route = path
-        .strip_prefix("/api/tool-providers/")
-        .and_then(|tail| tail.split_once('/'));
-    let is_authorize =
-        request.method() == Method::POST && route.is_some_and(|(_, route)| route == "authorize");
-    let is_connection_status = request.method() == Method::POST
-        && route.is_some_and(|(_, route)| route == "connection-status");
-    let execute_slug = route.and_then(|(_, route)| route.strip_prefix("tools/"))
-        .and_then(|tail| tail.strip_suffix("/execute"));
-    let is_execution = request.method() == Method::POST && execute_slug.is_some();
-    let is_connection_update = request.method() == Method::PATCH
-        && route.is_some_and(|(_, route)| {
-            route
-                .strip_prefix("connections/")
-                .is_some_and(|connection_id| {
-                    !connection_id.is_empty() && !connection_id.contains('/')
-                })
-        });
-    if is_authorize || is_connection_status || is_connection_update || is_execution {
-        let auth = match resolve_request_auth(&request) {
-            Ok(auth) => auth,
-            Err(auth_error) => return request_auth_error(auth_error, request.headers()),
-        };
-        let (parts, body) = request.into_parts();
-        let Ok(parsed) = parse_provider_body(body).await else {
-            return error(
-                StatusCode::BAD_REQUEST,
-                "Invalid request body",
-                &parts.headers,
-            );
-        };
-        if is_execution {
-            let Some((provider, _)) = route else { return error(StatusCode::NOT_FOUND, "Not found", &parts.headers); };
-            if provider != "composio" { return error(StatusCode::NOT_FOUND, "Provider not found", &parts.headers); }
-            if let Err(response) = configured_tool_provider(config, provider, &parts.headers).await { return response; }
-            let Some(client) = &config.composio else { return composio::unconfigured(&parts.headers); };
-            let Some(slug) = execute_slug else { return error(StatusCode::NOT_FOUND, "Not found", &parts.headers); };
-            return composio::respond(client.execute_tool(pool, &auth, slug, &parsed).await, &parts.headers);
-        }
-        let issues = provider_body_issues(&parsed, is_authorize, is_connection_status);
-        if !issues.is_empty() {
-            return validation_errors("request body", issues, &parts.headers);
-        }
-        let Some((provider_id, route)) = route else {
-            return error(StatusCode::NOT_FOUND, "Not found", &parts.headers);
-        };
-        let id = crate::units::hono_decode_component(provider_id);
-        match route {
-            "authorize" => {
-                return authorize::dispatch(pool, &auth, &id, &parsed, config, &parts.headers)
-                    .await;
-            }
-            "connection-status" => {
-                return connection_status::dispatch(
-                    pool,
-                    &auth,
-                    &id,
-                    &parsed,
-                    config,
-                    &parts.headers,
-                )
-                .await;
-            }
-            _ => {
-                let Some((_, connection)) = connection_path_identity(&path) else {
-                    return error(StatusCode::NOT_FOUND, "Not found", &parts.headers);
-                };
-                let connection = crate::units::hono_decode_component(connection);
-                return update_connection::dispatch(
-                    pool,
-                    &auth,
-                    &id,
-                    &connection,
-                    &parsed,
-                    config,
-                    &parts.headers,
-                )
-                .await;
-            }
-        }
+use super::adapter::{Context, Failure, Operation};
+
+pub(super) async fn handle_tool_provider(pool: &PgPool, request: Request, path: String, config: &ProviderRegistryConfig) -> Response {
+    let headers = request.headers();
+    let auth = match project_auth(&request) {
+        Ok(auth) => auth,
+        Err(response) => return response,
+    };
+    if path == "/api/tool-providers" {
+        return list(pool, &auth, &request, config).await;
+    }
+    let Some((raw_id, route)) = path.strip_prefix("/api/tool-providers/").and_then(|tail| tail.split_once('/')) else {
+        return not_found(&request);
+    };
+    let id = crate::units::hono_decode_component(raw_id);
+    if request.method() == Method::POST || request.method() == Method::PATCH {
+        return write(pool, &auth, request, &id, route, config).await;
     }
     let issues = tool_provider_query_issues(&request, &path);
     if !issues.is_empty() {
-        return validation_errors("query parameters", issues, request.headers());
+        return validation_errors("query parameters", issues, headers);
     }
     if request.method() == Method::DELETE {
-        return delete_connection(pool, request, &path).await;
+        let Some((_, connection)) = connection_path_identity(&path) else {
+            return not_found(&request);
+        };
+        let connection = crate::units::hono_decode_component(connection);
+        return revoke::dispatch(pool, request, config, &id, &connection).await;
     }
-    provider_read(pool, &path, request, config).await
+    let query = if route == "tools" {
+        match query::parse_tools_query(&request) {
+            Ok(query) => Some(query),
+            Err(issues) => return validation_errors("query parameters", issues, headers),
+        }
+    } else { None };
+    let metadata = match configured_tool_provider(config, &id, headers).await {
+        Ok(metadata) => metadata,
+        Err(response) => return response,
+    };
+    let toolkit = query_value(&request, "toolkit");
+    if let Some(connection) = route.strip_prefix("connections/").and_then(|tail| tail.strip_suffix("/usage")) {
+        let connection = crate::units::hono_decode_component(connection);
+        return usage::read(pool, &id, &connection, &auth.user_id, &auth.org_id, auth.project_id, toolkit.as_deref(), headers).await;
+    }
+    let context = adapter::context(pool, &auth, &metadata, &request);
+    let result = read(config, &id, route, context, &request, query).await;
+    adapter::respond(result, headers)
+}
+
+async fn list(pool: &PgPool, auth: &RequestAuth, request: &Request, config: &ProviderRegistryConfig) -> Response {
+    let headers = request.headers();
+    let mut registry = match configured_registry(config).await {
+        Ok(Some(registry)) => registry,
+        Ok(None) => json!({"toolProviders":{}}),
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "Invalid provider registry", headers),
+    };
+    let Some(providers) = registry["toolProviders"].as_object_mut() else {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "Invalid provider registry", headers);
+    };
+    for id in ["composio", "mcp"] {
+        if providers.get(id).is_some_and(|p| p["enabled"] == false) { continue; }
+        let Some(default) = default_tool_provider(id, config) else { continue; };
+        let metadata = providers.get(id).map_or(&default, |value| value);
+        let context = adapter::context(pool, auth, metadata, request);
+        let Ok(client) = adapter::resolve(config, id) else { continue; };
+        let health = adapter::bounded(client.request(context, Operation::Health)).await;
+        if id == "mcp" && matches!(health, Err(Failure::Missing)) { continue; }
+        let provider = providers.entry(id).or_insert(default);
+        provider["capabilities"]["supportsRevoke"] = json!(client.supports_revoke());
+        provider["capabilities"]["batchConnectionStatus"] = json!(true);
+        provider["capabilities"]["reauthorizeReusesConnectionId"] = json!(true);
+        provider["capabilities"]["multipleConnectionsPerToolkit"] = json!(true);
+    }
+    match catalog_wire::providers(&registry) {
+        Ok(body) => native_json(StatusCode::OK, body, headers),
+        Err(()) => error(StatusCode::INTERNAL_SERVER_ERROR, "Invalid provider registry", headers),
+    }
+}
+
+async fn read(config: &ProviderRegistryConfig, id: &str, route: &str, context: Context<'_>, request: &Request, query: Option<query::ToolsQuery>) -> adapter::Result<Value> {
+    let client = adapter::resolve(config, id)?;
+    let toolkit = query_value(request, "toolkit");
+    let slug = route.strip_prefix("tools/").and_then(|tail| tail.strip_suffix("/schema"))
+        .or_else(|| route.strip_prefix("auth-status/")).map(crate::units::hono_decode_component);
+    let operation = match route {
+        "toolkits" => Operation::Toolkits,
+        "tools" => Operation::Tools(toolkit.as_deref()),
+        "connections" => Operation::Connections(query::ConnectionQuery::parse(request)),
+        "connection-fields" => Operation::Fields(toolkit.as_deref().ok_or(Failure::Invalid("Toolkit required"))?),
+        "health" => Operation::Health,
+        _ if route.starts_with("auth-status/") => Operation::AuthStatus(slug.as_deref().ok_or(Failure::Missing)?),
+        _ => Operation::Schema(slug.as_deref().ok_or(Failure::Missing)?),
+    };
+    let result = adapter::bounded(client.request(context, operation)).await?;
+    match query {
+        Some(query) => Ok(query::catalog_tools(result, &query)),
+        None => Ok(result),
+    }
+}
+
+async fn write(pool: &PgPool, auth: &RequestAuth, request: Request, id: &str, route: &str, config: &ProviderRegistryConfig) -> Response {
+    let (parts, body) = request.into_parts();
+    let headers = &parts.headers;
+    let Ok(body) = parse_provider_body(body).await else {
+        return error(StatusCode::BAD_REQUEST, "Invalid request body", headers);
+    };
+    let execution = route.strip_prefix("tools/").and_then(|tail| tail.strip_suffix("/execute"));
+    if execution.is_none() {
+        let issues = provider_body_issues(&body, route == "authorize", route == "connection-status");
+        if !issues.is_empty() { return validation_errors("request body", issues, headers); }
+    }
+    if let Some(connection) = route.strip_prefix("connections/") {
+        let connection = crate::units::hono_decode_component(connection);
+        return update_connection::dispatch(pool, auth, id, &connection, &body, config, headers).await;
+    }
+    let metadata = match configured_tool_provider(config, id, headers).await {
+        Ok(metadata) => metadata,
+        Err(response) => return response,
+    };
+    let client = match adapter::resolve(config, id) {
+        Ok(client) => client,
+        Err(reason) => return adapter::respond(Err(reason), headers),
+    };
+    if let Some(slug) = execution {
+        let Some(client) = config.composio.as_ref().filter(|_| id == "composio") else {
+            return adapter::respond(Err(Failure::Unavailable), headers);
+        };
+        return adapter::respond(adapter::bounded(client.execute_tool(pool, auth, slug, &body)).await, headers);
+    }
+    let context = Context { pool, auth, metadata: &metadata, headers, extensions: &parts.extensions };
+    let result = if route == "authorize" {
+        adapter::bounded(client.request(context, Operation::Authorize(&body))).await
+    } else {
+        match adapter::checked_items(&body) {
+            Ok((ids, toolkits)) => adapter::bounded(client.request(context, Operation::Status(&ids, &toolkits))).await,
+            Err(reason) => Err(reason),
+        }
+    };
+    adapter::respond(result, headers)
 }

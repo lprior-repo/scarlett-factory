@@ -4,12 +4,10 @@ use axum::{
     http::{HeaderMap, Method, StatusCode},
     response::Response,
 };
-use scarlett_runtime::pg::tool_provider_connections::{
-    Disconnection, ToolProviderConnectionKey, delete_tool_provider_connection_gated,
-};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::path::PathBuf;
+use tokio::io::AsyncReadExt;
 
 use super::request_auth::{RequestAuth, RequestAuthError, resolve_request_auth};
 use super::{ProjectReads, native_json};
@@ -70,14 +68,18 @@ impl ProviderRegistryConfig {
     }
 }
 
-#[path = "providers-authorize.rs"]
-mod authorize;
+#[path = "providers-adapter.rs"]
+mod adapter;
+#[path = "providers-mcp.rs"]
+mod mcp_adapter;
+#[path = "providers-query.rs"]
+mod query;
+#[path = "providers-revoke.rs"]
+mod revoke;
 #[path = "provider-catalog-wire.rs"]
 mod catalog_wire;
 #[path = "providers-composio.rs"]
 mod composio;
-#[path = "providers-connection-status.rs"]
-mod connection_status;
 #[path = "providers-update-connection.rs"]
 mod update_connection;
 #[path = "provider-usage.rs"]
@@ -125,11 +127,20 @@ async fn configured_registry(config: &ProviderRegistryConfig) -> Result<Option<V
     if !path.is_absolute() {
         return Err("SCARLETT_PROVIDER_REGISTRY must be an absolute path".into());
     }
-    let raw = tokio::fs::read_to_string(path)
+    const MAX_REGISTRY_BYTES: u64 = 4 * 1024 * 1024;
+    let file = tokio::fs::File::open(path)
         .await
         .map_err(|e| format!("Unable to read provider registry: {e}"))?;
+    let mut raw = Vec::new();
+    file.take(MAX_REGISTRY_BYTES + 1)
+        .read_to_end(&mut raw)
+        .await
+        .map_err(|e| format!("Unable to read provider registry: {e}"))?;
+    if raw.len() as u64 > MAX_REGISTRY_BYTES {
+        return Err("Provider registry exceeds size limit".into());
+    }
     let value: Value =
-        serde_json::from_str(&raw).map_err(|e| format!("Invalid provider registry JSON: {e}"))?;
+        serde_json::from_slice(&raw).map_err(|e| format!("Invalid provider registry JSON: {e}"))?;
     Ok(Some(validate_registry(value)?))
 }
 
@@ -487,177 +498,6 @@ fn positive_integer_query_issues(field: &str, value: &str, max: Option<f64>) -> 
     issues
 }
 
-struct ToolsQuery {
-    toolkit: Option<String>,
-    search: Option<String>,
-    page: ToolsIndex,
-    per_page: ToolsIndex,
-    apply: bool,
-}
-
-#[derive(Clone, Copy)]
-struct ToolsIndex {
-    numeric: f64,
-    exact: Option<u64>,
-}
-
-fn radix_tools_index(raw: &str) -> Option<u64> {
-    let value = raw.trim();
-    for (prefix, radix) in [
-        ("0x", 16_u64),
-        ("0X", 16),
-        ("0b", 2),
-        ("0B", 2),
-        ("0o", 8),
-        ("0O", 8),
-    ] {
-        if let Some(digits) = value.strip_prefix(prefix) {
-            if digits.is_empty() {
-                return None;
-            }
-            return digits.chars().try_fold(0_u64, |number, digit| {
-                number
-                    .checked_mul(radix)?
-                    .checked_add(u64::from(digit.to_digit(radix as u32)?))
-            });
-        }
-    }
-    None
-}
-
-fn tools_index_value(field: &str, raw: Option<&str>) -> Result<ToolsIndex, Value> {
-    let Some(raw) = raw else {
-        return Ok(ToolsIndex {
-            numeric: if field == "page" { 1.0 } else { 50.0 },
-            exact: Some(if field == "page" { 1_u64 } else { 50_u64 }),
-        });
-    };
-    let trimmed = raw.trim();
-    let exact = trimmed
-        .parse::<u64>()
-        .ok()
-        .or_else(|| radix_tools_index(trimmed));
-    let Some(number) = exact
-        .map(|value| value as f64)
-        .or_else(|| query_number_value(raw))
-        .filter(|number| number.is_finite())
-    else {
-        return Err(numeric_query_issue(field, raw));
-    };
-    if number.fract() != 0.0 {
-        return Err(field_issue(
-            field,
-            "Invalid input: expected int, received number",
-        ));
-    }
-    if number <= 0.0 {
-        return Err(field_issue(field, "Too small: expected number to be >0"));
-    }
-    Ok(ToolsIndex {
-        numeric: number,
-        exact,
-    })
-}
-
-fn parse_tools_query(request: &Request) -> Result<ToolsQuery, Vec<Value>> {
-    let Some(pairs) = super::query_pairs(request) else {
-        return Err(vec![field_issue("query", "Invalid query encoding")]);
-    };
-    let query_value = |name: &str| {
-        pairs
-            .iter()
-            .find_map(|(key, value)| (key == name).then(|| value.to_string()))
-    };
-    let toolkit = query_value("toolkit");
-    let search = query_value("search");
-    let raw_page = query_value("page");
-    let raw_per_page = query_value("perPage");
-    let page = tools_index_value("page", raw_page.as_deref());
-    let per_page = tools_index_value("perPage", raw_per_page.as_deref());
-    let (page, per_page) = match (page, per_page) {
-        (Ok(page), Ok(per_page)) => (page, per_page),
-        (page, per_page) => {
-            let issues = [page.err(), per_page.err()].into_iter().flatten().collect();
-            return Err(issues);
-        }
-    };
-    Ok(ToolsQuery {
-        apply: toolkit.is_some()
-            || search.is_some()
-            || raw_page.is_some()
-            || raw_per_page.is_some(),
-        toolkit,
-        search: search.map(|needle| needle.to_lowercase()),
-        page,
-        per_page,
-    })
-}
-
-fn tools_index_json(index: ToolsIndex) -> Value {
-    if let Some(integer) = index.exact {
-        Value::from(integer)
-    } else {
-        serde_json::Number::from_f64(index.numeric)
-            .map(Value::Number)
-            .unwrap_or(Value::Null)
-    }
-}
-
-fn tools_index_for_slice(index: ToolsIndex, page: bool) -> usize {
-    if let Some(integer) = index.exact {
-        integer
-            .saturating_sub(if page { 1 } else { 0 })
-            .min(usize::MAX as u64) as usize
-    } else {
-        let value = if page {
-            index.numeric - 1.0
-        } else {
-            index.numeric
-        };
-        value as usize
-    }
-}
-
-fn catalog_tools(mut value: Value, query: &ToolsQuery) -> Value {
-    if !query.apply {
-        return value;
-    }
-    let Some(items) = value.get_mut("data").and_then(Value::as_array_mut) else {
-        return value;
-    };
-    items.retain(|item| {
-        let toolkit_matches = query
-            .toolkit
-            .as_deref()
-            .is_none_or(|requested| item.get("toolkit").and_then(Value::as_str) == Some(requested));
-        let search_matches = query.search.as_deref().is_none_or(|needle| {
-            item.get("name")
-                .and_then(Value::as_str)
-                .is_some_and(|name| name.to_lowercase().contains(needle))
-                || item
-                    .get("description")
-                    .and_then(Value::as_str)
-                    .is_some_and(|description| description.to_lowercase().contains(needle))
-        });
-        toolkit_matches && search_matches
-    });
-    let total = items.len();
-    let page_index = tools_index_for_slice(query.page, true);
-    let per_page_index = tools_index_for_slice(query.per_page, false);
-    let offset = page_index.saturating_mul(per_page_index);
-    let start = offset.min(total);
-    let end = start.saturating_add(per_page_index).min(total);
-    items.drain(end..);
-    items.drain(..start);
-    value["pagination"] = json!({
-        "total": total,
-        "page": tools_index_json(query.page),
-        "perPage": tools_index_json(query.per_page),
-        "hasMore": end < total
-    });
-    value
-}
-
 fn tool_provider_query_issues(request: &Request, path: &str) -> Vec<Value> {
     let mut issues = Vec::new();
     if request.method() == Method::GET
@@ -700,197 +540,34 @@ fn tool_provider_query_issues(request: &Request, path: &str) -> Vec<Value> {
     }
     issues
 }
-async fn provider_read(
-    pool: &PgPool,
-    path: &str,
-    request: Request,
-    config: &ProviderRegistryConfig,
-) -> Response {
+async fn processor_provider_read(path: &str, request: Request, config: &ProviderRegistryConfig) -> Response {
     let headers = request.headers();
-    let key = editor_error_key(path).unwrap_or("toolProviders");
-    let tools_query = if request.method() == Method::GET && path.ends_with("/tools") {
-        match parse_tools_query(&request) {
-            Ok(query) => Some(query),
-            Err(issues) => {
-                return validation_errors("query parameters", issues, headers);
-            }
-        }
-    } else {
-        None
+    let registry = match configured_registry(config).await {
+        Ok(Some(registry)) => registry,
+        Ok(None) => return missing_editor("processorProviders", headers),
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "Invalid provider registry", headers),
     };
-    match configured_registry(config).await {
-        Ok(Some(registry)) => {
-            let Some(providers) = registry.get(key).and_then(Value::as_object) else {
-                return error(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Invalid provider registry",
-                    headers,
-                );
-            };
-            let tail = path
-                .strip_prefix(if key == "processorProviders" {
-                    "/api/processor-providers"
-                } else {
-                    "/api/tool-providers"
-                })
-                .unwrap_or("");
-            if tail.is_empty() {
-                let is_processor = key == "processorProviders";
-                if is_processor {
-                    let list = providers
-                        .values()
-                        .filter(|provider| {
-                            provider.get("enabled").and_then(Value::as_bool) != Some(false)
-                        })
-                        .map(|provider| provider_projection(provider, &["availablePhases"]))
-                        .collect::<Vec<_>>();
-                    return native_json(StatusCode::OK, json!({"providers": list}), headers);
-                }
-                return match catalog_wire::providers(&registry) {
-                    Ok(body) => native_json(StatusCode::OK, body, headers),
-                    Err(()) => error(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "Invalid provider registry",
-                        headers,
-                    ),
-                };
-            }
-            let Some(rest) = tail.strip_prefix('/') else {
-                return error(StatusCode::NOT_FOUND, "Not found", headers);
-            };
-            let (raw_id, route) = rest.split_once('/').unwrap_or((rest, ""));
-            let decoded_id = super::hono_decode_component(raw_id);
-            let id = decoded_id.as_ref();
-            let Some(provider) = providers.get(id) else {
-                return error(StatusCode::NOT_FOUND, "Provider not found", headers);
-            };
-            if provider.get("enabled").and_then(Value::as_bool) == Some(false) {
-                return error(StatusCode::NOT_FOUND, "Provider not found", headers);
-            }
-            if key == "processorProviders" {
-                if route.is_empty() {
-                    return native_json(
-                        StatusCode::OK,
-                        provider_projection(provider, &["availablePhases", "configSchema"]),
-                        headers,
-                    );
-                }
-                return error(StatusCode::NOT_FOUND, "Not found", headers);
-            }
-            if id == "composio" && composio::handles(route) {
-                let auth = match resolve_request_auth(&request) {
-                    Ok(auth) => auth,
-                    Err(reason) => return request_auth_error(reason, headers),
-                };
-                let Some(client) = &config.composio else {
-                    return composio::unconfigured(headers);
-                };
-                let query = composio::Query::parse(&request);
-                let result = client.read(pool, &auth, provider, route, query).await;
-                return composio::respond(result, headers);
-            }
-            let toolkit = query_value(&request, "toolkit");
-            let (field, subroute) = if route == "connections" {
-                ("connections", toolkit.as_deref().unwrap_or_default())
-            } else if let Some(x) = route.strip_prefix("auth-status/") {
-                ("authStatus", x)
-            } else if let Some(connection) = route
-                .strip_prefix("connections/")
-                .and_then(|tail| tail.strip_suffix("/usage"))
-            {
-                let auth = match resolve_request_auth(&request) {
-                    Ok(auth) => auth,
-                    Err(reason) => return request_auth_error(reason, headers),
-                };
-                let connection = super::hono_decode_component(connection);
-                return usage::read(
-                    pool,
-                    id,
-                    &connection,
-                    &auth.user_id,
-                    &auth.org_id,
-                    auth.project_id,
-                    toolkit.as_deref(),
-                    headers,
-                )
-                .await;
-            } else if let Some(x) = route
-                .strip_prefix("tools/")
-                .and_then(|x| x.strip_suffix("/schema"))
-            {
-                ("schemas", x)
-            } else {
-                (route, "")
-            };
-            if route == "tools" || route == "toolkits" {
-                let field = if route == "tools" {
-                    "tools"
-                } else {
-                    "toolkits"
-                };
-                let Some(value) = provider.get(field) else {
-                    return error(
-                        StatusCode::NOT_FOUND,
-                        "Provider resource not found",
-                        headers,
-                    );
-                };
-                let normalized = if route == "tools" {
-                    catalog_wire::tools(value)
-                } else {
-                    catalog_wire::toolkits(value)
-                };
-                return match normalized {
-                    Ok(value) => {
-                        let value = if route == "tools" {
-                            if let Some(query) = tools_query.as_ref() {
-                                catalog_tools(value, query)
-                            } else {
-                                value
-                            }
-                        } else {
-                            value
-                        };
-                        native_json(StatusCode::OK, value, headers)
-                    }
-                    Err(()) => error(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "Invalid provider registry",
-                        headers,
-                    ),
-                };
-            }
-            let value = provider.get(field).and_then(|v| {
-                if subroute.is_empty() {
-                    Some(v.clone())
-                } else {
-                    v.get(subroute).cloned()
-                }
-            });
-            match value {
-                Some(value) if field == "authStatus" => {
-                    native_json(StatusCode::OK, json!({"status":value}), headers)
-                }
-                Some(value) => native_json(StatusCode::OK, value, headers),
-                None => error(
-                    StatusCode::NOT_FOUND,
-                    "Provider resource not found",
-                    headers,
-                ),
-            }
-        }
-        Ok(None) => {
-            if request.method() == Method::GET && path == "/api/tool-providers" {
-                return native_json(StatusCode::OK, json!({"providers": []}), headers);
-            }
-            missing_editor(key, headers)
-        }
-        Err(_) => error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Invalid provider registry",
-            headers,
-        ),
+    let Some(providers) = registry["processorProviders"].as_object() else {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "Invalid provider registry", headers);
+    };
+    let Some(raw_id) = path.strip_prefix("/api/processor-providers/") else {
+        let list = providers.values().filter(|p| p["enabled"].as_bool() != Some(false))
+            .map(|p| provider_projection(p, &["availablePhases"])).collect::<Vec<_>>();
+        return native_json(StatusCode::OK, json!({"providers":list}), headers);
+    };
+    let id = super::hono_decode_component(raw_id);
+    match providers.get(id.as_ref()).filter(|p| p["enabled"].as_bool() != Some(false)) {
+        Some(provider) => native_json(StatusCode::OK, provider_projection(provider, &["availablePhases", "configSchema"]), headers),
+        None => error(StatusCode::NOT_FOUND, "Provider not found", headers),
     }
+}
+
+fn project_auth(request: &Request) -> Result<RequestAuth, Response> {
+    let auth = resolve_request_auth(request).map_err(|reason| request_auth_error(reason, request.headers()))?;
+    if auth.project_id.is_none() {
+        return Err(error(StatusCode::FORBIDDEN, "Project required", request.headers()));
+    }
+    Ok(auth)
 }
 
 fn missing_editor(key: &str, headers: &HeaderMap) -> Response {
@@ -909,39 +586,36 @@ fn missing_editor(key: &str, headers: &HeaderMap) -> Response {
     }
 }
 
-async fn configured_tool_provider(
-    config: &ProviderRegistryConfig,
-    provider_id: &str,
-    headers: &HeaderMap,
-) -> Result<Value, Response> {
-    let mut registry = match configured_registry(config).await {
-        Ok(Some(registry)) => registry,
-        Ok(None) => return Err(missing_editor("toolProviders", headers)),
-        Err(_) => {
-            return Err(error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Invalid provider registry",
-                headers,
-            ));
+fn default_tool_provider(id: &str, config: &ProviderRegistryConfig) -> Option<Value> {
+    let name = match id {
+        "composio" if config.composio.is_some() => "Composio",
+        "mcp" => "MCP",
+        _ => return None,
+    };
+    Some(json!({"info":{"id":id,"name":name},"capabilities":{
+        "multipleConnectionsPerToolkit":true,"batchConnectionStatus":true,
+        "reauthorizeReusesConnectionId":true,"supportsRevoke":id == "composio"
+    }}))
+}
+
+async fn configured_tool_provider(config: &ProviderRegistryConfig, provider_id: &str, headers: &HeaderMap) -> Result<Value, Response> {
+    match configured_registry(config).await {
+        Ok(Some(mut registry)) => {
+            let provider = registry["toolProviders"].as_object_mut().and_then(|p| p.remove(provider_id));
+            match provider {
+                Some(provider) if provider["enabled"].as_bool() != Some(false) => return Ok(provider),
+                Some(_) => return Err(error(StatusCode::NOT_FOUND, "Provider not found", headers)),
+                None => {}
+            }
         }
-    };
-    let Some(providers) = registry
-        .get_mut("toolProviders")
-        .and_then(Value::as_object_mut)
-    else {
-        return Err(error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Invalid provider registry",
-            headers,
-        ));
-    };
-    let Some(provider) = providers.remove(provider_id) else {
-        return Err(error(StatusCode::NOT_FOUND, "Provider not found", headers));
-    };
-    if provider.get("enabled").and_then(Value::as_bool) == Some(false) {
-        return Err(error(StatusCode::NOT_FOUND, "Provider not found", headers));
+        Ok(None) if !matches!(provider_id, "mcp" | "composio") => return Err(missing_editor("toolProviders", headers)),
+        Ok(None) => {}
+        Err(_) => return Err(error(StatusCode::INTERNAL_SERVER_ERROR, "Invalid provider registry", headers)),
     }
-    Ok(provider)
+    if provider_id == "composio" && config.composio.is_none() {
+        return Err(error(StatusCode::SERVICE_UNAVAILABLE, "Provider adapter unavailable", headers));
+    }
+    default_tool_provider(provider_id, config).ok_or_else(|| error(StatusCode::NOT_FOUND, "Provider not found", headers))
 }
 
 fn valid_processor_messages(value: &Value) -> bool {
@@ -1034,54 +708,6 @@ fn not_found(request: &Request) -> Response {
 #[path = "providers-write.rs"]
 mod write;
 use write::handle_tool_provider;
-async fn delete_connection(pool: &PgPool, request: Request, path: &str) -> Response {
-    let headers = request.headers().clone();
-    let auth = match resolve_request_auth(&request) {
-        Ok(auth) => auth,
-        Err(error) => return request_auth_error(error, &headers),
-    };
-    let Some((provider_id, connection_id)) = connection_path_identity(path) else {
-        return not_found(&request);
-    };
-    let provider_id = super::hono_decode_component(provider_id).into_owned();
-    let connection_id = super::hono_decode_component(connection_id).into_owned();
-    let Some(project_id) = auth.project_id else {
-        return error(StatusCode::FORBIDDEN, "Project required", &headers);
-    };
-    let toolkit = query_value(&request, "toolkit");
-    let force = query_value(&request, "force").is_some_and(|value| value == "true");
-    match delete_tool_provider_connection_gated(
-        pool,
-        ToolProviderConnectionKey {
-            author_id: &auth.user_id,
-            org_id: &auth.org_id,
-            project_id,
-            provider_id: &provider_id,
-            toolkit: toolkit.as_deref(),
-            connection_id: &connection_id,
-        },
-        force,
-    )
-    .await
-    {
-        Ok(Disconnection::Deleted) => native_json(
-            StatusCode::OK,
-            json!({"ok": true, "revoked": false}),
-            &headers,
-        ),
-        Ok(Disconnection::NotFound) => connection_not_found(&headers),
-        Ok(Disconnection::Pinned(count)) => connection_pinned(&connection_id, count, &headers),
-        Err(_) => connection_delete_failed(&headers),
-    }
-}
-
-fn connection_pinned(connection_id: &str, count: i64, headers: &HeaderMap) -> Response {
-    let message = format!(
-        "Connection {connection_id} is still pinned by {count} agent(s). Pass ?force=true to disconnect anyway."
-    );
-    native_json(StatusCode::CONFLICT, json!({"error": message}), headers)
-}
-
 fn request_auth_error(auth_error: RequestAuthError, headers: &HeaderMap) -> Response {
     match auth_error {
         RequestAuthError::AuthRequired => error(StatusCode::UNAUTHORIZED, "unauthorized", headers),
@@ -1089,22 +715,6 @@ fn request_auth_error(auth_error: RequestAuthError, headers: &HeaderMap) -> Resp
             error(StatusCode::FORBIDDEN, "organization_required", headers)
         }
     }
-}
-
-fn connection_not_found(headers: &HeaderMap) -> Response {
-    error(
-        StatusCode::FORBIDDEN,
-        "You do not have permission to disconnect this connection",
-        headers,
-    )
-}
-
-fn connection_delete_failed(headers: &HeaderMap) -> Response {
-    error(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "Error disconnecting tool provider connection",
-        headers,
-    )
 }
 
 fn connection_path_identity(path: &str) -> Option<(&str, &str)> {
@@ -1149,7 +759,7 @@ pub(super) async fn handle(
         if !processor_provider_route_matches(request.method(), &path) {
             return not_found(&request);
         }
-        return provider_read(&storage.pool, &path, request, &config).await;
+        return processor_provider_read(&path, request, &config).await;
     }
     if request.method() != Method::GET {
         return error(StatusCode::NOT_FOUND, "Not found", request.headers());
@@ -1305,8 +915,8 @@ mod configured_registry_tests {
             None,
         )
         .await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(body, json!({"status":"complete"}));
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body, json!({"error":"Provider connection adapter unavailable"}));
 
         let (status, body) = get(
             configured.clone(),

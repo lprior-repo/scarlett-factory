@@ -6,6 +6,10 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
+use crate::flow::steps::sandbox::stage_finish::MAX_FILE_BYTES;
+
+const MAX_WORKSPACE_ENTRIES: usize = 10_000;
+
 #[derive(Clone, Debug, Eq, PartialEq, Hash, PartialOrd, Ord)]
 pub struct BlobHash(String);
 
@@ -302,8 +306,9 @@ impl BlobStore {
         entry: &CaptureEntry,
         bytes: &[u8],
     ) -> Result<bool, BlobError> {
-        if entry.run_id != run.run_id || BlobHash::of(bytes) != entry.hash
-            || u64::try_from(bytes.len()).ok() != Some(entry.size)
+        let actual = u64::try_from(bytes.len()).map_err(|_| BlobError::InvalidEntry)?;
+        if actual > MAX_FILE_BYTES || actual != entry.size
+            || entry.run_id != run.run_id || BlobHash::of(bytes) != entry.hash
         {
             return Err(BlobError::InvalidEntry);
         }
@@ -455,6 +460,7 @@ pub async fn capture_workspace(
     let root = rustix::fs::open(root, rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::DIRECTORY | rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::CLOEXEC, rustix::fs::Mode::empty()).map_err(|_| BlobError::InvalidEntry)?;
     let mut found = Vec::new();
     collect_workspace_files(&root, std::path::Path::new(""), &mut found)?;
+    let per_file_max = per_file_max.min(MAX_FILE_BYTES);
     let selected = select_within_budget(found, per_file_max, total_budget);
     let mut captured = Vec::new();
     let mut used = 0u64;
@@ -497,14 +503,24 @@ fn collect_workspace_files(
     prefix: &std::path::Path,
     entries: &mut Vec<CaptureEntry>,
 ) -> Result<(), BlobError> {
+    let mut remaining = MAX_WORKSPACE_ENTRIES;
+    visit_workspace(dir, prefix, entries, &mut remaining)
+}
+
+fn visit_workspace(
+    dir: &impl std::os::fd::AsFd,
+    prefix: &std::path::Path,
+    entries: &mut Vec<CaptureEntry>,
+    remaining: &mut usize,
+) -> Result<(), BlobError> {
     use rustix::fs::{Dir, FileType, Mode, OFlags, ResolveFlags, fstat, openat2};
     let listing = Dir::read_from(dir).map_err(|_| BlobError::InvalidEntry)?;
     if prefix.components().count() > 32 { return Err(BlobError::InvalidEntry); }
     for item in listing {
-        if entries.len() >= 10_000 { return Err(BlobError::InvalidEntry); }
         let item = item.map_err(|_| BlobError::InvalidEntry)?;
         let name = item.file_name();
         if matches!(name.to_bytes(), b"." | b"..") { continue; }
+        *remaining = remaining.checked_sub(1).ok_or(BlobError::InvalidEntry)?;
         let name_str = name.to_str().map_err(|_| BlobError::InvalidEntry)?;
         let relative = prefix.join(name_str);
         let fd = openat2(dir, name, OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty(), ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS).map_err(|_| BlobError::InvalidEntry)?;
@@ -512,7 +528,7 @@ fn collect_workspace_files(
         match FileType::from_raw_mode(stat.st_mode) {
             FileType::Directory => {
                 let child = openat2(dir, name, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty(), ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS).map_err(|_| BlobError::InvalidEntry)?;
-                collect_workspace_files(&child, &relative, entries)?;
+                visit_workspace(&child, &relative, entries, remaining)?;
             }
             FileType::RegularFile => entries.push(CaptureEntry {
                 run_id: Uuid::new_v4(), stage_id: String::new(), retry: 0,

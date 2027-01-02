@@ -37,7 +37,8 @@ pub(in crate::units) async fn handle(
             headers,
         );
     };
-    let extensions = request.extensions().clone();
+    let mut extensions = request.extensions().clone();
+    extensions.insert(scope.clone());
     let body = match workflow_execution_body(request, headers, true).await {
         Ok(body) => body,
         Err(response) => return response,
@@ -94,11 +95,8 @@ async fn restart(
         return Err(inactive(headers));
     }
     let (workflow, admission_body) = pinned(workflow_id, &stored, headers)?;
-    let identity = stored.admission.as_ref().and_then(|value| value.get("executionIdentity"));
-    let caller = super::recovery::admission_identity(services, Some(scope.project_key()));
-    if identity.is_none() || caller.as_ref() != identity {
-        return Err(error(StatusCode::FORBIDDEN, "Workflow identity does not match the caller", headers));
-    }
+    let extensions = execution_extensions(services, scope, &stored).await?;
+    let execution = Services { extensions: &extensions, ..*services };
     let mut body = admission_body.clone();
     merge_request_context(&mut body, options);
     let run = MountedRun {
@@ -108,7 +106,29 @@ async fn restart(
         run_id,
         project_id: Some(scope.project_key()),
     };
-    recover_with_admission(services, run, &body, &admission_body).await
+    recover_with_admission(&execution, run, &body, &admission_body).await
+}
+
+async fn execution_extensions(
+    services: &Services<'_>,
+    scope: &StoredScope,
+    stored: &StoredRun,
+) -> Result<axum::http::Extensions, Response> {
+    use crate::units::contract::principal::ApiPrincipal;
+    let denied = || error(StatusCode::FORBIDDEN, "Workflow identity does not match the caller", services.headers);
+    if services.extensions.get::<ApiPrincipal>().is_some_and(|p| p.require_user().is_err()) {
+        return Err(denied());
+    }
+    let identity = stored.admission.as_ref().and_then(|value| value.get("executionIdentity")).ok_or_else(denied)?;
+    let caller = super::recovery::admission_identity(services, Some(scope.project_key())).ok_or_else(denied)?;
+    if identity["org"] != caller["org"] || identity["user"] != caller["user"] || identity["kind"] != caller["kind"] {
+        return Err(denied());
+    }
+    let mut extensions = services.extensions.clone();
+    super::recovery::restore_identity(services.storage, identity, scope.project_key(), &mut extensions)
+        .await
+        .map_err(|message| error(StatusCode::FORBIDDEN, &format!("Cannot restart: {message}"), services.headers))?;
+    Ok(extensions)
 }
 
 fn without_live_request_keys(context: &Map<String, Value>) -> Map<String, Value> {

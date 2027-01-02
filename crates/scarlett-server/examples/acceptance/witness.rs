@@ -333,6 +333,7 @@ pub(super) fn exercise(lab: &Lab) -> Result<()> {
     let builder=lab.app(4218,"http://127.0.0.1:11001",model,"You are editing Rust. Respond with only a corrected expression using variables a and b; optional Markdown inline backticks or a Rust code fence are allowed. No commentary or other code. No tool calls. /no_think")?;
     phases.mark("setup_ms");
     let (project, item, tree) = proposal::propose(lab, model, &pin).context("live proposal")?;
+    lab.enroll_verifier(&project)?;
     phases.mark("model_ms");
     drop(builder);
     let (url, executor, instructions, mut scripted) = proposal::provider(lab, model)?;

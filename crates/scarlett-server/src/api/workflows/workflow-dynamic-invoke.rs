@@ -6,7 +6,7 @@ use axum::{
 use serde_json::{Value, json};
 
 use super::{
-    ProjectReads, json_schema::matches_schema, agent_generate,
+    json_schema::matches_schema, agent_generate,
     agents, workflows::dynamic::Services,
 };
 
@@ -113,42 +113,40 @@ pub(super) fn invoke_agent<'a>(
     })
 }
 
-pub(super) fn invoke_tool(
-    storage: ProjectReads,
-    tool_id: String,
+pub(super) async fn invoke_tool(
+    services: &Services<'_>,
+    tool_id: &str,
     input: Value,
-    headers: HeaderMap,
-    context: Option<Value>,
-) -> futures_util::future::BoxFuture<'static, Result<Value, InvokeError>> {
-    Box::pin(async move {
-        let mut body = json!({"data": input});
-        if let Some(context) = context {
-            body["requestContext"] = context;
-        }
-        let request = request_with_body(
-            Method::POST,
-            &format!("/api/tools/{tool_id}/execute"),
-            body,
-            &headers,
-        )?;
-        let response = agents::execute_tool(
-            Extension(storage),
-            Path(tool_id),
-            request,
-        )
-        .await;
-        let (status, value) = response_json(response).await?;
-        if !status.is_success() {
-            return Err(InvokeError::Http {
-                status,
-                message: value
-                    .get("error")
-                    .and_then(Value::as_str)
-                    .map_or_else(|| value.to_string(), str::to_owned),
-            });
-        }
-        Ok(value)
-    })
+    context: Option<&Value>,
+) -> Result<Value, InvokeError> {
+    let mut body = json!({"data": input});
+    if let Some(context) = context {
+        body["requestContext"] = context.clone();
+    }
+    let mut request = request_with_body(
+        Method::POST,
+        &format!("/api/tools/{tool_id}/execute"),
+        body,
+        services.headers,
+    )?;
+    *request.extensions_mut() = services.extensions.clone();
+    let response = agents::execute_tool(
+        Extension(services.storage.clone()),
+        Path(tool_id.to_owned()),
+        request,
+    )
+    .await;
+    let (status, value) = response_json(response).await?;
+    if !status.is_success() {
+        return Err(InvokeError::Http {
+            status,
+            message: value
+                .get("error")
+                .and_then(Value::as_str)
+                .map_or_else(|| value.to_string(), str::to_owned),
+        });
+    }
+    Ok(value)
 }
 
 pub(super) fn request_with_body(

@@ -23,6 +23,7 @@ use super::store::{
 mod api;
 mod children;
 mod comparison;
+mod scheduler_replay;
 mod question_expiry;
 pub mod concurrency;
 pub mod policy;
@@ -35,7 +36,8 @@ mod visualization;
 pub(crate) mod wire;
 
 pub use api::*;
-pub use comparison::{compare_run, replay_run};
+pub use comparison::{compare_run, replay_run, replay_with_decisions};
+pub use scheduler_replay::replay_scheduler;
 pub use policy::*;
 pub use receipt_schema::{post_receipt_migrations, upgrade_receipts};
 pub use report::{inspect, inspect_execution};

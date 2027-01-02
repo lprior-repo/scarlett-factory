@@ -215,12 +215,18 @@ pub(super) async fn handle(
         return error(StatusCode::NOT_FOUND, "Not found", &request);
     };
     if tail.is_empty() || tail == "/" {
+        if request.method() != axum::http::Method::GET {
+            return error(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed", &request);
+        }
         return filesystem::discovery(&storage, &auth, request.headers()).await;
     }
     let Some(tail) = tail.strip_prefix('/') else {
         return error(StatusCode::NOT_FOUND, "Not found", &request);
     };
     let Some((workspace_id, rest)) = tail.split_once('/') else {
+        if request.method() != axum::http::Method::GET {
+            return error(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed", &request);
+        }
         return filesystem::detail(&storage, &auth, tail, request.headers()).await;
     };
     if workspace_id.is_empty() || workspace_id == "." || workspace_id == ".." {
@@ -253,6 +259,22 @@ pub(super) async fn handle(
         let workspace_id = workspace_id.to_owned();
         let workspace_rest = rest.to_owned();
         return filesystem::handle(&storage, &auth, &workspace_id, &workspace_rest, request).await;
+    }
+    #[cfg(target_os = "linux")]
+    if request.method() == axum::http::Method::GET
+        && matches!(rest, "skills-sh/search" | "skills-sh/preview")
+    {
+        match registrations::read(&storage, &auth, workspace_id, |_| ()).await {
+            Ok(Some(())) => {}
+            Ok(None) => return error(StatusCode::NOT_FOUND, "Workspace not found", &request),
+            Err(cause) => return registrations::unavailable(request.headers(), cause),
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    if request.method() == axum::http::Method::GET
+        && matches!(rest, "skills-sh/search" | "skills-sh/preview")
+    {
+        return error(StatusCode::NOT_FOUND, "Workspace not found", &request);
     }
     let rest = rest.to_owned();
     if request.method() == axum::http::Method::POST
@@ -377,9 +399,10 @@ async fn workspace_search(
     }
     #[cfg(not(target_os = "linux"))]
     let _ = (storage, auth, id, top_k, min_score);
-    ok_parts(
-        json!({"results": [], "query": search, "mode": mode}),
+    error_parts(
         &parts,
+        StatusCode::BAD_REQUEST,
+        "Workspace does not have search configured",
     )
 }
 
@@ -427,7 +450,7 @@ async fn search_registered(
             );
         }
         Ok(Some(Err(cause))) => return filesystem::failure(cause, "", &parts.headers),
-        Ok(None) => Vec::new(),
+        Ok(None) => return error_parts(parts, StatusCode::NOT_FOUND, "Workspace not found"),
         Err(cause) => return registrations::unavailable(&parts.headers, cause),
     };
     ok_parts(

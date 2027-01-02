@@ -253,6 +253,28 @@ async fn mounted_tool_provider_catalog_returns_registry_data() -> TestResult {
 }
 
 #[tokio::test]
+async fn unimplemented_provider_connections_never_disclose_registry_accounts() -> TestResult {
+    let db = start_db().await;
+    let mut registry: Value = serde_json::from_str(FIXTURE_JSON)?;
+    registry["toolProviders"]["sample-tools"]["connections"]["sample"] =
+        json!({"items":[{"connectionId":"private-account"}]});
+    registry["toolProviders"]["sample-tools"]["authStatus"]["private-account"] = json!("completed");
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("registry.json");
+    tokio::fs::write(&path, serde_json::to_vec(&registry)?).await?;
+    let router = mounted(&db.url(), ProviderRegistryConfig::new(Some(path)));
+    for path in [
+        "/api/tool-providers/sample-tools/connections?toolkit=sample",
+        "/api/tool-providers/sample-tools/auth-status/private-account",
+    ] {
+        let (status, body) = get(&router, path).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+        assert_eq!(body, json!({"error":"Provider connection adapter unavailable"}));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_tool_provider_catalog_rejects_nonnumeric_page() -> TestResult {
     let (_db, _dir, router) = catalog().await?;
 

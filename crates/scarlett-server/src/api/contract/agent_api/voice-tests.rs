@@ -921,7 +921,7 @@ async fn deprecated_speak_streams_audio_and_preserves_project_scope() -> TestRes
         let sent = serde_json::from_slice::<Value>(&seen[0].body)?;
         assert_eq!(
             sent,
-            json!({"input":"deprecated hello","voice":"alloy","model":"tts-1","response_format":"mp3"})
+            json!({"input":"deprecated hello","voice":"alloy","model":"tts-1","response_format":"mp3","speed":1.0})
         );
         return Ok(());
     }

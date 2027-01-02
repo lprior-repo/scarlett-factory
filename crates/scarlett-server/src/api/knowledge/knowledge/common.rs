@@ -465,7 +465,7 @@ pub(super) fn item_json(row: &PgRow) -> DbResult<Value> {
         "properties":properties,
         "version":row.try_get::<i32,_>("version").map_err(|cause|decode_error("Knowledge row could not be decoded",cause))?,
         "writtenBy":string(row,"written_by")?,"pageId":optional_text(optional_string(row,"page_id")?),
-        "placementIdentity":placement,"stampScopeIds":optional_strings(row,"stamp_scope_ids")?
+        "placementIdentity":placement,"stampScopeIds":optional_strings(row,"readable_stamps")?
     }))
 }
 

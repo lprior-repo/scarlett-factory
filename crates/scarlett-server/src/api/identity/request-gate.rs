@@ -11,6 +11,11 @@ struct Route {
 }
 
 const ROUTES: &[Route] = &[
+    Route { path: "/web/gitlab/projects/{id}/pr", methods: &["POST"] },
+    Route { path: "/web/gitlab/projects/{id}/prs/{number}", methods: &["GET", "PATCH"] },
+    Route { path: "/web/gitlab/projects/{id}/prs/{number}/merge", methods: &["POST"] },
+    Route { path: "/web/gitlab/projects/{id}/prs/{number}/discussions", methods: &["GET", "POST"] },
+    Route { path: "/web/gitlab/projects/{id}/prs/{number}/pipelines", methods: &["GET", "POST"] },
     Route {
         path: "/web/verification",
         methods: &["GET"],
@@ -356,6 +361,14 @@ pub(super) fn local_host<'a>(view: impl Into<crate::request_view::RequestView<'a
 }
 
 const BROWSER_READ_PATHS: &[&str] = &[
+    "/auth/gitlab/connect",
+    "/web/gitlab/status",
+    "/web/gitlab/projects",
+    "/web/gitlab/issues/{issue_id}",
+    "/web/gitlab/subscriptions",
+    "/web/gitlab/projects/{id}/prs/{number}",
+    "/web/gitlab/projects/{id}/prs/{number}/discussions",
+    "/web/gitlab/projects/{id}/prs/{number}/pipelines",
     "/web/factory/projects/{id}/run-queue",
     "/web/factory/projects/{id}/session-rows",
     "/web/factory/projects/{id}/work-items",
@@ -364,6 +377,7 @@ const BROWSER_READ_PATHS: &[&str] = &[
     "/web/factory/projects/{id}/health/thresholds",
     "/web/factory/projects/{id}/metrics",
     "/web/factory/projects/{id}/daily",
+    "/web/factory/projects/{id}/capacity-holds",
     "/web/factory/projects/{id}/events",
     "/web/factory/projects/{id}/goals",
     "/web/verification",

@@ -289,6 +289,8 @@ pub fn RunShell(
                 a { href: "{base}/children", aria_current: if active == "children" { "page" } else { "false" }, "Children" if run.children_count > 0 { span { class: "runs-badge", "{run.children_count}" } } }
                 a { href: "{base}/usage", aria_current: if active == "usage" { "page" } else { "false" }, "Usage" }
                 a { href: legacy_run_path(&project, &run.id, "/report"), "Report" }
+                Link { to: crate::Route::RunSource { project_id: project.clone(), run_id: run.id.clone() }, "Run source" }
+                Link { to: crate::Route::RunAskRunApi { project_id: project.clone(), run_id: run.id.clone(), query: String::new() }, "Ask Scarlett" }
             }
             RunActions { project: project.clone(), run: run.clone(), notice: notice.clone(), on_action }
             if let Some(notice) = notice {
@@ -366,6 +368,12 @@ fn RunActions(
                 }
             }
             if run.needs_approval() {
+                button {
+                    r#type: "button",
+                    disabled: pending,
+                    onclick: move |_| on_action.call("approve".to_owned()),
+                    {label("approve", "Approve run", "Approving…")}
+                }
                 button {
                     r#type: "button",
                     disabled: pending,

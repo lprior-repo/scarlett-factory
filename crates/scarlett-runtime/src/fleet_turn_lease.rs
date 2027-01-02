@@ -101,6 +101,7 @@ pub enum ReserveTurnOutcome {
 pub struct ReservedTurn {
     reservation: FleetReservation,
     request: OwnedRequest,
+    lane_org: Option<String>,
 }
 
 impl ReservedTurn {
@@ -192,6 +193,7 @@ pub async fn release_reserved_turn(
         schema,
         &reserved.reservation.fence,
         TerminalOutcome::Cancelled,
+        reserved.lane_org.as_deref().map(|org| (org, reserved.request.project_id.as_str())),
     )
     .await?;
     if receipt.is_some() {
@@ -206,11 +208,22 @@ pub async fn reserve_turn(
     schema: &str,
     request: ReserveRequest<'_>,
 ) -> Result<ReserveTurnOutcome, TurnLeaseError> {
+    reserve_turn_with_lane(pool, schema, request, None).await
+}
+
+pub async fn reserve_turn_with_lane(
+    pool: &PgPool,
+    schema: &str,
+    request: ReserveRequest<'_>,
+    lane: Option<fleet::LaneAdmission<'_>>,
+) -> Result<ReserveTurnOutcome, TurnLeaseError> {
     let request = OwnedRequest::from_request(&request);
-    match fleet::reserve(pool, schema, request.borrowed()).await? {
+    let lane_org = lane.as_ref().map(|value| value.org_id.to_owned());
+    match fleet::reserve_with_lane(pool, schema, request.borrowed(), lane).await? {
         ReserveOutcome::Granted(reservation) => Ok(ReserveTurnOutcome::Granted(ReservedTurn {
             reservation,
             request,
+            lane_org,
         })),
         ReserveOutcome::Waiting(_) => Ok(ReserveTurnOutcome::Waiting {
             available_at_ms: retry_at_ms(current_time_ms()),
@@ -307,6 +320,7 @@ where
     E: Send + 'static,
 {
     let request = &reserved.request;
+    let lane_context = reserved.lane_org.as_deref().map(|org| (org, request.project_id.as_str()));
     let reservation = reserved.reservation;
 
     if matches!(
@@ -318,6 +332,7 @@ where
             schema,
             &reservation.fence,
             TerminalOutcome::Cancelled,
+            lane_context,
         )
         .await?
         {
@@ -343,6 +358,7 @@ where
                 schema,
                 &reservation.fence,
                 TerminalOutcome::Cancelled,
+                lane_context,
             )
             .await?
             {
@@ -365,6 +381,7 @@ where
             schema,
             &reservation.fence,
             TerminalOutcome::Cancelled,
+            lane_context,
         )
         .await?
         {
@@ -386,6 +403,7 @@ where
                     schema,
                     &reservation.fence,
                     TerminalOutcome::Cancelled,
+                    lane_context,
                 )
                 .await?
                 {
@@ -577,10 +595,17 @@ async fn release_pre_provider(
     schema: &str,
     fence: &ReservationFence,
     outcome: TerminalOutcome,
+    lane: Option<(&str, &str)>,
 ) -> Result<Option<FleetReceipt>, TurnLeaseError> {
+    let release = async {
+        match lane {
+            Some((org, project)) => fleet::release_with_lane(pool, schema, fence, outcome, org, project).await,
+            None => fleet::release(pool, schema, fence, outcome).await,
+        }
+    };
     match timeout(
         CLEANUP_TIMEOUT,
-        fleet::release(pool, schema, fence, outcome),
+        release,
     )
     .await
     {
@@ -595,7 +620,7 @@ async fn release_after_provider(
     fence: &ReservationFence,
     outcome: TerminalOutcome,
 ) -> Result<Option<FleetReceipt>, TurnLeaseError> {
-    release_pre_provider(pool, schema, fence, outcome).await
+    release_pre_provider(pool, schema, fence, outcome, None).await
 }
 
 fn current_time_ms() -> i64 {

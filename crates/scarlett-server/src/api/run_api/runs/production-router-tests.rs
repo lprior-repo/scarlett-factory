@@ -33,6 +33,7 @@ struct Fixture {
     app: Router,
     pool: PgPool,
     project: Uuid,
+    _db: ReplayDb,
 }
 
 impl Fixture {
@@ -52,6 +53,8 @@ impl Fixture {
         owner::install(&pool).await?;
         for migration in [
             include_str!("../../../../../../migrations/0100-api-runs.sql"),
+            include_str!("../../../../../../migrations/0552-run-pairing.sql"),
+            include_str!("../../../../../../migrations/0370-api-run-control.sql"),
             include_str!("../../../../../../migrations/0456-run-admission.sql"),
             include_str!("../../../../../../migrations/0310-api-credentials.sql"),
             include_str!("../../../../../../migrations/0430-agent-run-tools.sql"),
@@ -102,7 +105,7 @@ impl Fixture {
             Original::Disabled,
             runtime,
         );
-        Ok(Self { app, pool, project })
+        Ok(Self { app, pool, project, _db: db })
     }
 
     fn scope(&self) -> Result<Scope, Box<dyn Error>> {
@@ -166,6 +169,157 @@ impl Fixture {
         ));
         Ok(decode(self.app.clone().oneshot(request).await?).await?)
     }
+}
+
+#[tokio::test]
+async fn pairing_routes_send_once_per_client_message_to_live_stage() -> TestResult {
+    use scarlett_runtime::api_runs::control::{Actor, Command, ControlStore, RunId as ControlRunId, Scope as ControlScope};
+    use scarlett_runtime::api_runs::pg_control::PgControlStore;
+    use scarlett_runtime::flow::{owner::{Owner, StandardPolicy}, store::steps};
+    let fixture = Fixture::new().await?;
+    let scope = fixture.scope()?;
+    sqlx::query("INSERT INTO flow.budget(project_id,ceiling) VALUES($1,1000) ON CONFLICT DO NOTHING")
+        .bind(scope.project()).execute(&fixture.pool).await?;
+    let run = api_runs::start(&fixture.pool, &scope, Start {
+        identity: Identity::Key("pair-live".into()), source:"finish: writer\nnodes: {writer: {step: model, config: {prompt: 'Write', session: true}}}".into(),
+        context:json!({}), title:"Pair".into(), parent:None, labels:json!({}), settings:json!({}), alias:None,
+    }).await?;
+    let control_scope = ControlScope::new("acme", fixture.project.to_string())?;
+    let run_id: ControlRunId = api_runs::uuid_to_ulid(run.id).to_string().parse()?;
+    PgControlStore::new(fixture.pool.clone()).apply(&control_scope, &run_id, &Actor::User("user".into()), Command::Start { resume:false }, None).await?;
+    let shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id=$1").bind(run.id).fetch_one(&fixture.pool).await?;
+    let mut owner = Owner::new(fixture.pool.clone(), "pair-owner".into(), "pair-machine".into(), StandardPolicy { model_cost:50, ..StandardPolicy::default() });
+    assert!(owner.claim(shard).await?);
+    let mut claimed = false;
+    for _ in 0..8 {
+        owner.tick().await?;
+        if steps::claim(&fixture.pool, "model", "pair-machine", "pair-worker", 30_000).await?.is_some() { claimed = true; break; }
+    }
+    assert!(claimed);
+    let base = format!("/api/v1/runs/{}/pair", id(&run));
+    let status = expect(&fixture, Method::GET, &base, None, StatusCode::OK).await?;
+    let stage = status["targets"][0]["stage_id"].as_str().ok_or("no target")?;
+    let pair = expect(&fixture, Method::POST, &base, Some(json!({"stage_id":stage})), StatusCode::OK).await?;
+    let path = format!("{base}/{}", pair["pair_id"].as_str().ok_or("no pair")?);
+    let body = json!({"text":"repeat","client_message_id":"one"});
+    let first = expect(&fixture, Method::POST, &format!("{path}/messages"), Some(body.clone()), StatusCode::ACCEPTED).await?;
+    let retry = expect(&fixture, Method::POST, &format!("{path}/messages"), Some(body), StatusCode::ACCEPTED).await?;
+    assert_eq!(first, retry);
+    let second = expect(&fixture, Method::POST, &format!("{path}/messages"), Some(json!({"text":"repeat","client_message_id":"two"})), StatusCode::ACCEPTED).await?;
+    assert_ne!(first["message_id"], second["message_id"]);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.run_signal WHERE run_id=$1 AND kind='steer'").bind(run.id).fetch_one(&fixture.pool).await?;
+    assert_eq!(count, 2);
+    assert_eq!(expect(&fixture, Method::DELETE, &path, None, StatusCode::OK).await?["status"], "ended");
+    expect(&fixture, Method::POST, &format!("{path}/messages"), Some(json!({"text":"late"})), StatusCode::CONFLICT).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn pairing_routes_scope_records_and_expose_incomplete_transcripts() -> TestResult {
+    let fixture = Fixture::new().await?;
+    let run = fixture.start("pair-route", "Pair").await?;
+    let pair = Uuid::new_v4();
+    let pair_id = native_id(pair);
+    sqlx::query("INSERT INTO public.scarlett_run_pairs (pair_id,org,project_id,run_id,stage_id,node_label,node,execution,firing,attempt,status) VALUES($1,'acme',$2,$3,'writer@1','Writer','writer',0,1,0,'active')")
+        .bind(pair).bind(fixture.project.to_string()).bind(run.id).execute(&fixture.pool).await?;
+    let root = format!("/api/v1/runs/{}/pair/{pair_id}", id(&run));
+    let record = expect(&fixture, Method::GET, &root, None, StatusCode::OK).await?;
+    assert_eq!(record["pair_id"], pair_id);
+    assert_eq!(record["target"]["stage_id"], "writer@1");
+    let transcript = expect(&fixture, Method::GET, &format!("{root}/transcript"), None, StatusCode::OK).await?;
+    assert_eq!(transcript["meta"]["complete"], false);
+    expect(&fixture, Method::GET, &format!("{root}/transcript?limit=0"), None, StatusCode::BAD_REQUEST).await?;
+    expect(&fixture, Method::GET, &format!("/api/v1/runs/{ABSENT}/pair/{pair_id}"), None, StatusCode::NOT_FOUND).await?;
+    Ok(())
+}
+
+async fn seed_graph(fixture: &Fixture, run: &Run) -> Result<(), Box<dyn Error>> {
+    use scarlett_runtime::api_runs::blobs::{BlobStore, RunScope};
+    use scarlett_runtime::api_runs::versions::{self, ProjectScope, WorkflowVersion};
+
+    for migration in [
+        include_str!("../../../../../../migrations/0120-api-workflow-versions.sql"),
+        include_str!("../../../../../../migrations/0537-run-definition-models.sql"),
+        include_str!("../../../../../../migrations/0130-api-blobs.sql"),
+        include_str!("../../../../../../migrations/0255-api-run-changes.sql"),
+    ] {
+        sqlx::raw_sql(migration).execute(&fixture.pool).await?;
+    }
+    let version = versions::create(
+        &fixture.pool,
+        &ProjectScope::new("acme", fixture.project),
+        &WorkflowVersion {
+            entrypoint: "workflow.yaml".to_owned(),
+            files: [("workflow.yaml".to_owned(), concat!(
+                "version: scarlett/v1\nname: Frozen Contract Graph\nwhen:\n  manual: {}\nsteps:\n",
+                "  - id: frozen_first\n    step: noop\n  - id: frozen_second\n    step: noop\n",
+            ).to_owned())].into(),
+            workflow_dependencies: Default::default(),
+        },
+    ).await?;
+    let project_key = fixture.project.to_string();
+    BlobStore::new(fixture.pool.clone()).write(
+        RunScope::new("acme", &project_key, run.id), &version.canonical_bytes,
+    ).await?;
+    sqlx::query(
+        "INSERT INTO public.scarlett_api_run_definitions
+            (org,project_id,run_id,workflow_version_id,workflow_name,workflow_slug,entrypoint,
+             source,graph_name,node_count,edge_count,title,target,environment_id,native_run_id,
+             started_at,request_digest)
+         SELECT org,$1,$2,$3,'Unfrozen name','unfrozen','workflow.yaml',$4,'unfrozen',1,0,title,
+                jsonb_build_object('kind','none'),'default',run_id,created_at,request_digest
+         FROM public.scarlett_api_runs WHERE org='acme' AND project_id=$5 AND run_id=$6",
+    )
+    .bind(fixture.project).bind(id(run)).bind(&version.id.as_bytes()[..]).bind(SOURCE)
+    .bind(project_key).bind(run.id).execute(&fixture.pool).await?;
+    Ok(())
+}
+
+async fn request_graph(
+    fixture: &Fixture, path: &str, project: Uuid, credential: &str,
+) -> Result<Response, Box<dyn Error>> {
+    Ok(fixture.app.clone().oneshot(Request::builder()
+        .method(Method::GET).uri(path)
+        .extension(crate::connection_metadata::loopback())
+        .header(header::HOST, "localhost:4111")
+        .header(header::ORIGIN, "http://localhost:4111")
+        .header(header::AUTHORIZATION, credential)
+        .header(ProjectScope::HEADER, project.to_string())
+        .body(Body::empty())?).await?)
+}
+
+#[tokio::test]
+async fn mounted_run_graph_only_renders_the_authorized_frozen_bundle() -> TestResult {
+    let fixture = Fixture::new().await?;
+    let run = fixture.start("graph-scope", "Graph scope").await?;
+    seed_graph(&fixture, &run).await?;
+    let path = format!("/api/v1/runs/{}/graph?direction=TB", id(&run));
+    let other = Uuid::new_v4();
+    sqlx::query("INSERT INTO projects VALUES ($1,'acme','user','other',now(),now())")
+        .bind(other).execute(&fixture.pool).await?;
+    CredentialStore::new(fixture.pool.clone()).insert(NewCredential {
+        id: Uuid::new_v4(), token: "graph-both-projects", kind: CredentialKind::Token,
+        org_id: "acme", user_id: "user", project_ids: &[fixture.project, other],
+        default_project_id: None, run_id: None, sandbox_inventory: false, run_tools: false,
+        expires_at: Timestamp::now().checked_add(1.hours())?, created_at: Timestamp::now(),
+    }).await?;
+    let credential = "Bearer graph-both-projects";
+    let response = request_graph(&fixture, &path, fixture.project, credential).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "image/svg+xml");
+    let svg = to_bytes(response.into_body(), 16_384).await?;
+    let svg = std::str::from_utf8(&svg)?;
+    assert!(svg.contains("Frozen Contract Graph"));
+    assert!(svg.contains("frozen_first"));
+    assert!(svg.contains("frozen_second"));
+    assert!(svg.contains("<line "));
+    let response = request_graph(&fixture, &path, other, credential).await?;
+    let (status, body) = decode(response).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["errors"][0]["detail"], "Graph not found.");
+    let denied = request_graph(&fixture, &path, fixture.project, "Bearer invalid").await?;
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+    Ok(())
 }
 
 async fn decode(response: Response) -> Result<(StatusCode, Value), Box<dyn Error>> {

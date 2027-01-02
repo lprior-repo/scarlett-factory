@@ -14,6 +14,9 @@ use thiserror::Error;
 #[path = "acceptance_test_review.rs"]
 mod acceptance;
 pub use acceptance::{AcceptanceTestCheck, AcceptanceTestReview};
+#[path = "review_discoveries.rs"]
+pub(crate) mod discoveries;
+pub use discoveries::{DiscoveryKind, ReviewDiscovery};
 
 const TOOL: &str = "factory_record_review_verdict";
 const MAX_FINDINGS_UTF16: usize = 20_000;
@@ -45,9 +48,11 @@ pub struct ReviewVerdictRequest<'a> {
     pub tool_call_id: Option<&'a str>,
     pub verdict: ReviewVerdict,
     pub reviewed_head_sha: &'a str,
+    pub reviewed_contract_version: Option<i32>,
     pub findings: Option<&'a str>,
     pub acceptance_tests: AcceptanceTestReview,
     pub rubric: &'a ReviewRubric,
+    pub discoveries: &'a [ReviewDiscovery],
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -89,8 +94,12 @@ pub enum ReviewVerdictError {
     NoPullRequestReviewPhase(String, String),
     #[error("reviewedHeadSha must be the full 40- or 64-character hexadecimal commit SHA.")]
     InvalidHeadSha,
+    #[error("The locked review contract is missing, changed or superseded.")]
+    StaleReviewContract,
     #[error("findings must contain non-whitespace text.")]
     InvalidFindings,
+    #[error("review discoveries are invalid or exceed their limits.")]
+    InvalidDiscoveries,
     #[error("Approval requires clear checks for weakened, skipped, and special-cased tests.")]
     AcceptanceTestsNotClear,
     #[error("Approval requires a yes on every review question.")]
@@ -147,9 +156,23 @@ pub async fn record_review_verdict(
     {
         return Err(ReviewVerdictError::InvalidFindings);
     }
+    if !discoveries::valid(request.discoveries) {
+        return Err(ReviewVerdictError::InvalidDiscoveries);
+    }
     let mut transaction = pool.begin().await?;
-    let role = lock_active_binding(&mut transaction, request).await?;
     let card = load_card(&mut transaction, request).await?;
+    let (role, locked) = lock_active_binding(&mut transaction, request).await?;
+    if locked.as_ref().map(|contract| contract.version) != request.reviewed_contract_version {
+        return Err(ReviewVerdictError::StaleReviewContract);
+    }
+    if locked.is_some() || (role == "review" && card.metadata["language"] == "rust") {
+        let current = super::clause_contracts::lock_for_dispatch(
+            &mut transaction, request.org_id, &card.project, &card.id, Some("factory-review"),
+        ).await?.map_err(|_| ReviewVerdictError::StaleReviewContract)?;
+        if locked.is_none() || current != locked {
+            return Err(ReviewVerdictError::StaleReviewContract);
+        }
+    }
     let board = load_board(&mut transaction, request.org_id, &card.project, &card.board).await?;
     let stage = granted_review_phase(&board, &card.stages, &role)?;
     let flow = board_flow(&board);
@@ -174,6 +197,7 @@ pub async fn record_review_verdict(
     } else {
         record_pull_request_review(&mut transaction, &context, has_pull_request).await?
     };
+    discoveries::file(&mut transaction, request.org_id, &card.project, &card.id, &head_sha, board.initial_phase(), request.discoveries).await?;
     bump_board_version(&mut transaction, request.org_id, &card.project).await?;
     transaction.commit().await?;
     Ok(recorded)
@@ -182,9 +206,9 @@ pub async fn record_review_verdict(
 async fn lock_active_binding(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     request: ReviewVerdictRequest<'_>,
-) -> Result<String, ReviewVerdictError> {
+) -> Result<(String, Option<super::clause_contracts::LockedContract>), ReviewVerdictError> {
     let binding = sqlx::query(
-        "SELECT work_item_id, role FROM factory_run_bindings \
+        "SELECT work_item_id, role, locked_contract FROM factory_run_bindings \
          WHERE id = $1::uuid AND org_id = $2 AND factory_project_id = $3 \
            AND thread_id = $4 AND resource_id = $5 AND session_id = $6 AND status = 'active' \
          FOR UPDATE",
@@ -203,7 +227,8 @@ async fn lock_active_binding(
     if bound_work_item != request.work_item_id {
         return Err(ReviewVerdictError::BindingUnavailable);
     }
-    Ok(role)
+    let contract: Option<Json<super::clause_contracts::LockedContract>> = binding.try_get("locked_contract")?;
+    Ok((role, contract.map(|value| value.0)))
 }
 
 fn is_self_review(
@@ -438,6 +463,7 @@ fn pull_request_review_metadata(
         context.request.verdict.as_str().into(),
     );
     metadata.insert("reviewedHeadSha".into(), context.head_sha.into());
+    metadata.insert("reviewedContractVersion".into(), json!(context.request.reviewed_contract_version));
     metadata.insert("reviewedAt".into(), recorded_at.into());
     metadata.insert("reviewFindings".into(), findings.into());
     metadata.insert("reviewRubric".into(), json!(context.request.rubric));

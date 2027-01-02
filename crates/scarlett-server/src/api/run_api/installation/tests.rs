@@ -331,6 +331,9 @@ async fn github_app_callback_is_single_use_and_persists_only_redacted_state() ->
         body["manifest"]["redirect_url"],
         "https://example.com/install/github/app/redirect"
     );
+    assert_eq!(body["manifest"]["callback_urls"][0], "https://example.com/auth/github/callback");
+    assert_eq!(body["manifest"]["setup_url"], "https://example.com/auth/github/callback");
+    assert_eq!(body["manifest"]["request_oauth_on_install"], false);
     let nonce = body["state"].as_str().ok_or("missing state")?.to_owned();
     let (status, headers, _) = request(
         &app,

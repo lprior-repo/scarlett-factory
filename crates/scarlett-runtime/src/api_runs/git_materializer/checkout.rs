@@ -1,7 +1,7 @@
 mod confined;
 mod host_workspace;
 
-pub(crate) use host_workspace::{checkpoint_local, initialize_empty};
+pub(crate) use host_workspace::{checkpoint_local, checkpoint_with_identity, find_checkpoint, initialize_empty};
 
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -277,7 +277,7 @@ mod tests {
         fs::write(workspace.join("source.txt"), b"changed\n").expect("change");
         checkpoint_local(&workspace, crate::api_runs::stage_checkpoints::StageAttempt {
             run_id: uuid::Uuid::nil(), execution: 0, firing: 0, attempt: 0,
-        }).await.expect("checkpoint");
+        }, None).await.expect("checkpoint");
         let output = std::process::Command::new("/usr/bin/git")
             .args(["-C", workspace.to_str().expect("workspace path"), "rev-parse", "HEAD^"])
             .output().expect("checkpoint parent");

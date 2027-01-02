@@ -15,9 +15,9 @@ async fn fallback_dispatch_keeps_model_controls() -> Result<(), Box<dyn std::err
             };
             Box::pin(async move {
                 let response = if index == 1 {
-                    reqwest::http::Response::builder().status(503).body("{}")
+                    http::Response::builder().status(503).body("{}")
                 } else {
-                    reqwest::http::Response::builder().status(200).body(r#"{"choices":[{"message":{"content":"backup answer"}}]}"#)
+                    http::Response::builder().status(200).body(r#"{"choices":[{"message":{"content":"backup answer"}}]}"#)
                 };
                 Ok(Response::from(response.unwrap()))
             })
@@ -44,7 +44,7 @@ async fn fallback_dispatch_keeps_model_controls() -> Result<(), Box<dyn std::err
         job: crate::flow::steps::Job {
             kind: "model".into(), node: "review".into(),
             config: json!({"model":"primary", "fallback":["backup"], "prompt":"question", "controls":{"reasoning_effort":"high", "speed":"fast"}}),
-            inputs: Vec::new(), generation: 0, scope: 0, workspace: None,
+            inputs: Vec::new(), generation: 0, scope: 0, workspace: None, stage_id: None,
         },
         claim_no: 7,
     };

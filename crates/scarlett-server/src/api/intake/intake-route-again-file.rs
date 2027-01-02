@@ -253,23 +253,10 @@ pub(super) async fn queue_run(
     status: &str,
     now: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO factory_deferred_decisions (id,org_id,factory_project_id,evaluation_id,
-            work_item_id,idempotency_key,causal_chain,decision,status,attempts,
-            delivery_generation,failure_occurrence,available_at,created_at,updated_at)
-         VALUES (gen_random_uuid(),$1,$2,$3,$4,$5,$6,$7,$9,0,0,0,$8,$8,$8)",
-    )
-    .bind(org)
-    .bind(project)
-    .bind(evaluation)
-    .bind(card)
-    .bind(required_text(decision, "idempotencyKey")?)
-    .bind(chain)
-    .bind(decision)
-    .bind(now)
-    .bind(status)
-    .execute(connection)
-    .await?;
+    scarlett_runtime::adapters::work_plan_admission::insert(connection, scarlett_runtime::adapters::work_plan_admission::Decision {
+        org, project, evaluation, work_item: Some(card), identity: required_text(decision, "idempotencyKey")?,
+        source: None, chain: &chain, actor: None, decision, status, now, completed: false,
+    }).await?;
     Ok(())
 }
 fn split_metadata<'a>(

@@ -302,37 +302,37 @@ pub const RESOURCE_CARDS: [ResourceCard; 6] = [
     ResourceCard {
         title: "Scarlett APIs",
         description: "Explore and test the available REST API endpoints with the interactive Swagger UI.",
-        href: "/swagger-ui",
+        href: Some("/swagger-ui"),
         external: false,
     },
     ResourceCard {
         title: "Documentation",
         description: "Read the official Scarlett documentation for guides, references, and tutorials.",
-        href: "https://docs.example.com/en/docs",
+        href: option_env!("SCARLETT_DOCUMENTATION_URL"),
         external: true,
     },
     ResourceCard {
         title: "Github",
         description: "Browse the source code, report issues, and contribute to the Scarlett project.",
-        href: "https://github.com/example-org/agents",
+        href: option_env!("SCARLETT_REPOSITORY_URL"),
         external: true,
     },
     ResourceCard {
         title: "Community",
         description: "Join the Scarlett Discord community for help, discussion, and collaboration.",
-        href: "https://discord.gg/example-org",
+        href: option_env!("SCARLETT_COMMUNITY_URL"),
         external: true,
     },
     ResourceCard {
         title: "Share with your team",
         description: "Running Scarlett Studio locally? Deploy to the cloud so your team can collaborate.",
-        href: "https://docs.example.com/cloud",
+        href: option_env!("SCARLETT_TEAM_URL"),
         external: true,
     },
     ResourceCard {
         title: "Talk to our Sales team",
         description: "Get a custom demo, discuss on-prem deployments, and how we can help you accelerate getting agents into production.",
-        href: "https://docs.example.com/contact?ref=studio",
+        href: option_env!("SCARLETT_CONTACT_URL"),
         external: true,
     },
 ];
@@ -341,26 +341,69 @@ pub const RESOURCE_CARDS: [ResourceCard; 6] = [
 pub struct ResourceCard {
     pub title: &'static str,
     pub description: &'static str,
-    pub href: &'static str,
+    pub href: Option<&'static str>,
     pub external: bool,
 }
 
+impl ResourceCard {
+    fn destination(self) -> Option<&'static str> {
+        if self.external {
+            crate::external_links::configured_https(self.href)
+        } else {
+            self.href
+        }
+    }
+}
+
 pub fn resources_screen() -> Element {
+    rsx! { StudioResources {} }
+}
+
+#[derive(Deserialize)]
+struct ApiDiscovery {
+    paths: BTreeMap<String, serde::de::IgnoredAny>,
+}
+
+#[component]
+fn StudioResources() -> Element {
+    let discovery = use_resource(|| crate::api::get::<ApiDiscovery>("/api/openapi.json"));
+    let status = crate::ui::resource_view(
+        discovery,
+        crate::ui::Wording {
+            loading: "Loading API reference…",
+            failure: "Could not load the API reference",
+        },
+        |discovery| {
+            let count = discovery.paths.len();
+            if count == 0 {
+                rsx! { p { "This deployment does not advertise any REST API paths." } }
+            } else {
+                rsx! { p { "{count} REST API paths available." } }
+            }
+        },
+    );
+    resource_cards(&RESOURCE_CARDS, status)
+}
+
+fn resource_cards(cards: &[ResourceCard], status: Element) -> Element {
     rsx! {
         main { class: "administration-agent-api-resources",
             nav { aria_label: "Breadcrumb", "Resources" }
             h1 { class: "administration-visually-hidden", "Resources" }
+            {status}
             div { class: "administration-resource-grid",
-                for card in RESOURCE_CARDS {
-                    a {
-                        key: "{card.title}",
-                        class: "administration-resource-card",
-                        href: "{card.href}",
-                        target: if card.external { "_blank" } else { "" },
-                        rel: if card.external { "noreferrer" } else { "" },
-                        strong { "{card.title}" }
-                        p { "{card.description}" }
-                        if card.external { span { aria_hidden: "true", "↗" } }
+                for card in cards {
+                    if let Some(href) = card.destination() {
+                        a {
+                            key: "{card.title}",
+                            class: "administration-resource-card",
+                            href,
+                            target: if card.external { Some("_blank") } else { None },
+                            rel: if card.external { Some("noopener noreferrer") } else { None },
+                            strong { "{card.title}" }
+                            p { "{card.description}" }
+                            if card.external { span { aria_hidden: "true", "↗" } }
+                        }
                     }
                 }
             }
@@ -452,19 +495,19 @@ mod tests {
     }
 
     #[test]
-    fn resources_list_all_cards_and_only_external_cards_open_new_tabs() {
-        assert_eq!(RESOURCE_CARDS.len(), 6);
-        assert_eq!(RESOURCE_CARDS[0].href, "/swagger-ui");
-        assert!(!RESOURCE_CARDS[0].external);
-        assert!(RESOURCE_CARDS[1..].iter().all(|card| card.external));
-        let text = super::super::components::render(resources_screen());
-        for card in RESOURCE_CARDS {
-            assert!(text.contains(card.title));
-            assert!(text.contains(card.description));
-            assert!(text.contains(card.href));
-        }
-        assert_eq!(text.matches("_blank").count(), 5);
-        assert_eq!(text.matches("noreferrer").count(), 5);
+    fn resources_render_only_configured_destinations() {
+        let cards = [RESOURCE_CARDS[0],
+            ResourceCard { href: Some("https://docs.example.test"), ..RESOURCE_CARDS[1] },
+            ResourceCard { href: None, ..RESOURCE_CARDS[2] },
+            ResourceCard { href: Some("javascript:alert(1)"), ..RESOURCE_CARDS[3] },
+        ];
+        let text = super::super::components::render(resource_cards(&cards, rsx! {}));
+        assert!(text.contains("href=\"/swagger-ui\""));
+        assert!(text.contains("href=\"https://docs.example.test\""));
+        assert!(text.contains("target=\"_blank\""));
+        assert!(text.contains("noopener noreferrer"));
+        assert!(!text.contains(cards[2].title));
+        assert!(!text.contains(cards[3].title));
     }
 
     #[test]

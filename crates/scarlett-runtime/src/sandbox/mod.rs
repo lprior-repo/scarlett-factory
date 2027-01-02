@@ -76,6 +76,10 @@ pub enum JobRequest {
         package: String,
         test: String,
     },
+    CargoBenchmark {
+        package: String,
+        target: String,
+    },
     CargoCheck {
         package: String,
     },

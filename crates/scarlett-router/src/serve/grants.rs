@@ -29,6 +29,10 @@ impl Upstream for Counted {
 }
 
 fn fixture() -> anyhow::Result<Shell<Counted>> {
+    fixture_with(approvals(crate::SURPLUS, &["a"], &["test"])?)
+}
+
+fn fixture_with(destination_approvals: crate::approvals::DestinationApprovals) -> anyhow::Result<Shell<Counted>> {
     let hub = new_hub_limited(
         reqwest::Client::new(),
         Counted::default(),
@@ -63,6 +67,7 @@ fn fixture() -> anyhow::Result<Shell<Counted>> {
         hub,
         tuning: Arc::new(Tuning {
             no_local: true,
+            destination_approvals,
             ..Tuning::default()
         }),
     })
@@ -75,59 +80,102 @@ fn grant(hub: &Hub<Counted>) {
     });
 }
 
-async fn request(shell: &Shell<Counted>) -> anyhow::Result<Response> {
-    request_with(shell, br#"{"model":"auto","messages":[{"role":"user","content":"hi"}]}"#, Some("a"), true).await
+pub(super) const SCOPE: &str = r#"["org","project-a","approver"]"#;
+const BODY: &str = r#"{"model":"auto","messages":[{"role":"user","content":"hi"}]}"#;
+
+pub(super) fn approvals(
+    gateway: &str,
+    sellers: &[&str],
+    keys: &[&str],
+) -> anyhow::Result<crate::approvals::DestinationApprovals> {
+    use sha2::{Digest, Sha256};
+    let records: Vec<_> = keys.iter().map(|key| serde_json::json!({
+        "credential_sha256": hex::encode(Sha256::digest(key)),
+        "organization": "org", "project": "project-a", "principal": "approver",
+        "gateway": gateway, "sellers": sellers,
+    })).collect();
+    Ok(crate::approvals::DestinationApprovals::from_json(&serde_json::to_vec(&records)?)?)
 }
 
-async fn request_with(shell: &Shell<Counted>, raw: &[u8], sellers: Option<&str>, gateway: bool) -> anyhow::Result<Response> {
-    let body = Request::parse(raw)?;
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        header::AUTHORIZATION,
-        HeaderValue::from_static("Bearer test"),
-    );
-    if let Some(sellers) = sellers {
-        headers.insert("x-scarlett-approved-sellers", HeaderValue::from_str(sellers)?);
+async fn request(shell: &Shell<Counted>) -> anyhow::Result<Response> {
+    request_with(shell, BODY, SCOPE, false).await
+}
+
+async fn request_with(
+    shell: &Shell<Counted>, raw: &str, scope: &str, forged: bool,
+) -> anyhow::Result<Response> {
+    use tower::ServiceExt;
+    let router = Router::new()
+        .route("/v1/chat/completions", post(telemetry::chat::<Counted>))
+        .with_state(shell.clone());
+    let mut request = axum::http::Request::post("/v1/chat/completions")
+        .header(header::AUTHORIZATION, "Bearer test")
+        .header(crate::approvals::SCOPE_HEADER, scope);
+    if forged {
+        request = request
+            .header("x-scarlett-approved-sellers", "a")
+            .header("x-scarlett-approved-gateway", crate::SURPLUS);
     }
-    if gateway {
-        headers.insert("x-scarlett-approved-gateway", HeaderValue::from_str(&shell.tuning.surplus)?);
-    }
-    let active = shell.hub.drain.enter()?;
-    Ok(execute(
-        shell,
-        Lease {
-            hub: Arc::clone(&shell.hub),
-            id: RequestId::new(1),
-            _active: active,
-            deadline: Instant::now() + REQUEST_LIMIT,
-        },
-        None,
-        &headers,
-        &body,
-        raw.len(),
-        &mut ai_deals_core::receipt::Receipt::default(),
-    )
-    .await)
+    Ok(router.oneshot(request.body(Body::from(raw.to_owned()))?).await?)
+}
+
+async fn decision(
+    stored: crate::approvals::DestinationApprovals, raw: &str, scope: &str, forged: bool,
+) -> anyhow::Result<(Response, u64)> {
+    let shell = fixture_with(stored)?;
+    tokio::time::advance(Duration::from_secs(10)).await;
+    let mut response = std::pin::pin!(request_with(&shell, raw, scope, forged));
+    assert!(poll!(&mut response).is_pending());
+    grant(&shell.hub);
+    Ok((response.await?, shell.hub.upstream.0.load(Ordering::Relaxed)))
+}
+
+async fn assert_refused(response: Response, sends: u64) -> anyhow::Result<()> {
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(sends, 0);
+    let bytes = axum::body::to_bytes(response.into_body(), 4096).await?;
+    let body: serde_json::Value = serde_json::from_slice(&bytes)?;
+    assert_eq!(body["error"]["code"], "disclosure_not_approved");
+    Ok(())
 }
 
 #[tokio::test(start_paused = true)]
-async fn cloud_disclosure_requires_destination_approval_and_no_remote_state() -> anyhow::Result<()> {
-    let normal = br#"{"model":"auto","messages":[{"role":"user","content":"hi"}]}"#;
-    let stateful = br#"{"model":"auto","messages":[{"role":"user","content":"hi"}],"previous_response_id":"remote"}"#;
-    for (raw, sellers, gateway, expected) in [
-        (normal.as_slice(), None, true, StatusCode::FORBIDDEN),
-        (normal.as_slice(), Some("other"), true, StatusCode::FORBIDDEN),
-        (normal.as_slice(), Some("a"), false, StatusCode::FORBIDDEN),
-        (stateful.as_slice(), Some("a"), true, StatusCode::FORBIDDEN),
-        (normal.as_slice(), Some("a"), true, StatusCode::OK),
+async fn forged_destination_approval_headers_are_refused() -> anyhow::Result<()> {
+    let (response, sends) = decision(Default::default(), BODY, SCOPE, true).await?;
+    assert_refused(response, sends).await
+}
+
+#[tokio::test(start_paused = true)]
+async fn stored_destination_approval_allows_cloud_chat() -> anyhow::Result<()> {
+    let stored = approvals(crate::SURPLUS, &["a"], &["test"])?;
+    let (response, sends) = decision(stored, BODY, SCOPE, false).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(sends, 1);
+    let bytes = axum::body::to_bytes(response.into_body(), 4096).await?;
+    let body: serde_json::Value = serde_json::from_slice(&bytes)?;
+    assert_eq!(body["choices"][0]["message"]["content"], "ok");
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn destination_approval_from_another_project_is_refused() -> anyhow::Result<()> {
+    let stored = approvals(crate::SURPLUS, &["a"], &["test"])?;
+    let other_project = r#"["org","project-b","approver"]"#;
+    let (response, sends) = decision(stored, BODY, other_project, false).await?;
+    assert_refused(response, sends).await
+}
+
+#[tokio::test(start_paused = true)]
+async fn cloud_disclosure_rejects_provider_state_and_unapproved_destinations() -> anyhow::Result<()> {
+    let stateful = r#"{"model":"auto","messages":[{"role":"user","content":"hi"}],"previous_response_id":"remote"}"#;
+    for (raw, gateway, sellers) in [
+        (stateful, crate::SURPLUS, &["a"][..]),
+        (BODY, crate::SURPLUS, &["other"][..]),
+        (BODY, "https://not-approved.example", &["a"][..]),
     ] {
-        let shell = fixture()?;
-        tokio::time::advance(Duration::from_secs(10)).await;
-        let mut response = std::pin::pin!(request_with(&shell, raw, sellers, gateway));
-        assert!(poll!(&mut response).is_pending());
-        grant(&shell.hub);
-        assert_eq!(response.await?.status(), expected);
-        assert_eq!(shell.hub.upstream.0.load(Ordering::Relaxed), u64::from(expected == StatusCode::OK));
+        let stored = approvals(gateway, sellers, &["test"])?;
+        let (response, sends) = decision(stored, raw, SCOPE, false).await?;
+        assert_refused(response, sends).await?;
     }
     Ok(())
 }

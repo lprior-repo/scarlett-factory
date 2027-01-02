@@ -29,6 +29,7 @@ pub mod responses_stream;
 pub mod responses_task_frames;
 pub mod responses_terminal;
 pub mod responses_tool_loop;
+mod rig_agent_loop;
 pub mod responses_tool_projection;
 pub mod responses_wire;
 pub mod retry;

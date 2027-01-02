@@ -216,7 +216,7 @@ async fn file_once(
         Some(value) => value,
     };
     let sessions = card_update::stamp_sessions(&sessions, user).map_err(Error::Session)?;
-    let board_metadata = if let Some(number) = number {
+    let mut board_metadata = if let Some(number) = number {
         let mut metadata = take_object(metadata);
         metadata.shift_remove("__proto__");
         metadata.insert("cardNumber".into(), number);
@@ -233,6 +233,17 @@ async fn file_once(
             _ => None,
         })
     };
+    if let Some(parent) = parent {
+        let started: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.org_id=$1 AND b.factory_project_id=$2 AND b.id::text=$3 AND (EXISTS (SELECT 1 FROM jsonb_array_elements(b.stage_history) s WHERE s->>'stage' IN ('execute','implement','in-progress')) OR EXISTS (SELECT 1 FROM scarlett.event e WHERE e.org_id=b.org_id AND e.factory_project_id=b.factory_project_id AND e.work_item_id=b.id::text AND e.kind='run_start')))"
+        ).bind(org).bind(project).bind(parent).fetch_one(&mut *tx).await?;
+        let explicit = board_metadata.as_ref().and_then(|metadata| metadata.0.get("discoveredFrom")).and_then(Value::as_str) == Some(parent);
+        if started || explicit {
+            let metadata = board_metadata.get_or_insert_with(|| Json(Map::new()));
+            metadata.0.insert("planType".into(), Value::String("unplanned".into()));
+            metadata.0.insert("discoveredFrom".into(), Value::String(parent.to_owned()));
+        }
+    }
     sqlx::query(
         "INSERT INTO factory_board_items \
            (id, org_id, factory_project_id, work_item_id, board, parent_board_item_id, stages, \

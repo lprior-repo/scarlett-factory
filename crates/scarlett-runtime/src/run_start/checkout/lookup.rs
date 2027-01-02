@@ -90,7 +90,12 @@ fn legacy(parent: &str, objects: &[u8]) -> bool {
     parent.is_empty() && objects.is_empty()
 }
 
-fn classify(observed: Option<&str>, effect: &Effect, parent: &str, protected: bool) -> Recovery {
+pub fn simulate_observation(
+    observed: Option<&str>,
+    effect: &Effect,
+    parent: &str,
+    protected: bool,
+) -> Recovery {
     match observed {
         Some(oid) if oid == effect.revision => Recovery::Published,
         Some(oid) if protected && oid == parent => Recovery::Finish,
@@ -148,7 +153,7 @@ async fn resolve_observed(
     if legacy(parent, objects) && observed.as_deref() != Some(effect.revision.as_str()) {
         return Recovery::Unreachable;
     }
-    let finding = classify(observed.as_deref(), effect, parent, protected);
+    let finding = simulate_observation(observed.as_deref(), effect, parent, protected);
     let Some(tip) = observed.as_deref() else {
         return finding;
     };

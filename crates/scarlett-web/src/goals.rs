@@ -74,6 +74,7 @@ fn Goal(goal: GoalReport, project_id: String, refresh: EventHandler<()>) -> Elem
         article { aria_label: "{goal.title}",
             h3 { "{goal.title}" }
             p { "Goal ID: {goal.id}" }
+            if let Some(owner) = &goal.owner { p { "Owner: {owner}" } }
             if goal.uncertain {
                 p { "Uncertain goal" }
             }
@@ -114,10 +115,14 @@ fn Goal(goal: GoalReport, project_id: String, refresh: EventHandler<()>) -> Elem
             }
             for result in goal.key_results.iter() {
                 div { key: "{result.id}",
+                    if let Some(spec) = &result.executable_spec {
+                        p { "Check: {spec.package} / {spec.target}" }
+                    }
                     if result.metric == Metric::HumanJudgment {
                         OwnerAssessment { project_id: project_id.clone(), objective_id: goal.id.clone(), result: result.clone(), refresh }
                     } else {
                     p { class: "muted", "{metric_label(result.metric)} · {progress(result)}" }
+                    if result.project_wide { p { "Project-wide measurement" } }
                     if let Some(parent) = &result.leads_to {
                         p { class: "muted", "Leading indicator for {parent}" }
                     }

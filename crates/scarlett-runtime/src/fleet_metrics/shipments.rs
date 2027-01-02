@@ -91,7 +91,7 @@ pub fn verified_shipments_in_window(
             let timestamp_ms = parse_timestamp(&receipt.verified_at)?.timestamp_millis();
             if timestamp_ms >= window_start
                 && timestamp_ms <= now_ms
-                && seen.insert((receipt.target, receipt.merge_sha))
+                && seen.insert((receipt.target, receipt.pull_request))
             {
                 count = count.checked_add(1)?;
             }

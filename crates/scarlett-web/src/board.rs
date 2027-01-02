@@ -497,6 +497,10 @@ fn CardDetails(
             h2 { "{card.read().title}" }
             p { class: "muted", "Stage: {stage}" }
             CardReview { card }
+            crate::lane_capacity::CapacityPanel {
+                project_id: project_id.clone(), item: Some(card.read().id.clone()),
+                alternate_item: card.read().work_item_id.clone(), revision: card_refresh,
+            }
             if let Some(description) = &card.read().description { p { class: "description", "{description}" } }
             board_start::StartWork {
                 project_id: project_id.clone(), card: card.read().clone(), phases: phases.clone(),

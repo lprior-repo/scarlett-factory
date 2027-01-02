@@ -130,6 +130,68 @@ fn local_mirror_resolves_branch_tag_and_packages_workflow() -> Result<(), Box<dy
     Ok(())
 }
 
+#[test]
+fn workflow_revision_keeps_colliding_branch_and_tag_distinct() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let root = directory.path();
+    let run = |args: &[&str]| -> Result<String, Box<dyn std::error::Error>> {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(root)
+            .output()?;
+        assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+    };
+    run(&["init", "-q", "-b", "release"])?;
+    run(&["config", "user.email", "test@example.invalid"])?;
+    run(&["config", "user.name", "Test"])?;
+    let entrypoint = "release.yaml";
+    let save = |marker: &str| -> Result<(String, String), Box<dyn std::error::Error>> {
+        let workflow = format!("finish: {marker}\nnodes:\n  {marker}:\n    step: noop\n    config: {{}}\n");
+        std::fs::write(root.join(entrypoint), &workflow)?;
+        run(&["add", "--", entrypoint])?;
+        run(&["commit", "-q", "-m", marker])?;
+        Ok((run(&["rev-parse", "HEAD"])?, workflow))
+    };
+    let sha_only = save("sha")?;
+    let tag = save("tag")?;
+    run(&["tag", "release"])?;
+    let branch = save("branch")?;
+    let url = "https://example.invalid/acme/project.git";
+    let trusted = TrustedMirror::new(
+        AuthorizedRepository {
+            link_id: "test".to_owned(),
+            slug: "acme/project".to_owned(),
+            clone_url: Some(url.to_owned()),
+            default_branch: "release".to_owned(),
+        },
+        Some(root.to_path_buf()),
+        None,
+        None,
+        url.to_owned(),
+    )?;
+    let mut request = RevisionRequest {
+        repository: "acme/project".to_owned(),
+        branch: "release".to_owned(),
+        tag: None,
+        sha: None,
+    };
+    let assert_packaged = |request: &RevisionRequest, expected: &(String, String)| -> Result<(), Box<dyn std::error::Error>> {
+        let resolved = GitSource::open(trusted.clone())?.resolve_request(request)?;
+        assert_eq!(resolved.commit, expected.0);
+        let version = resolved.source.package(&resolved.commit, "release")?;
+        assert_eq!(version.files.get(entrypoint), Some(&expected.1));
+        Ok(())
+    };
+    assert_packaged(&request, &branch)?;
+    request.tag = Some("release".to_owned());
+    assert_packaged(&request, &tag)?;
+    request.sha = Some(sha_only.0.clone());
+    assert_packaged(&request, &sha_only)?;
+    assert_eq!(GitSource::open(trusted)?.resolve_revision("release")?, tag.0);
+    Ok(())
+}
+
 #[tokio::test]
 async fn scoped_provenance_round_trip_and_foreign_reads() -> Result<(), Box<dyn std::error::Error>>
 {

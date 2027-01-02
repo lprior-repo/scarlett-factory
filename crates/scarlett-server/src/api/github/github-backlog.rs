@@ -77,7 +77,7 @@ async fn page(
         "/repositories/{rid}/issues?state=open&sort=created&direction=asc&per_page=30&page={page}"
     );
     let mut response = storage
-        .github_get(iid as f64, &path)
+        .github_get("local", iid as f64, &path)
         .await
         .ok_or("GitHub issue listing failed")?
         .error_for_status()?;

@@ -12,10 +12,15 @@ use crate::flow::store::{StoreError, load};
 use crate::goals::{self, GoalReadError};
 
 mod bets;
+mod budget;
+mod capacity;
 mod debt_capacity;
 mod lane_alerts;
+pub mod improvement_work;
 mod mixes;
+pub mod monthly_learning;
 mod near_misses;
+mod outcome_cost;
 mod routing;
 mod reviews;
 mod station_failures;
@@ -284,6 +289,9 @@ pub async fn report<Z: TimeZone>(
         routing_proposals,
         monthly_goals,
         monthly_distributions: mixes::monthly(pool, goals_file.as_ref(), org_id, project_id, date, zone).await?,
+        monthly_capacity: capacity::report(pool, org_id, project_id, date, zone).await?,
+        monthly_budgets: budget::report(pool, org_id, project_id, date, to).await?,
+        monthly_outcome_costs: outcome_cost::report(pool, org_id, project_id, date, zone, to).await?,
         review_replay: scarlett_core::daily::ReviewReplay {
             cards,
             priced,
@@ -415,7 +423,7 @@ async fn daily_goals(
         let key_results = goal.key_results.into_iter().filter_map(|result| {
             let target_percent = result.target_percent?;
             let previous_percent = previous.and_then(|old| old.key_results.iter().find(|item| item.id == result.id)).and_then(|item| item.current_percent);
-            Some(scarlett_core::daily::DailyKeyResult { id: result.id, target_percent, current_percent: result.current_percent, previous_percent })
+            Some(scarlett_core::daily::DailyKeyResult { id: result.id, project_wide: result.project_wide, target_percent, current_percent: result.current_percent, previous_percent })
         }).collect::<Vec<_>>();
         (!key_results.is_empty()).then_some(DailyGoal { id: goal.id, title: goal.title, key_results })
     }).collect())
@@ -452,6 +460,9 @@ fn daily_boards(flows: &[FlowReport]) -> Vec<DailyBoard> {
                 completed: measure(|board| Some(f64::from(board.completed))),
                 completed_by_kind: board.completed_by_kind.clone(),
                 flow_time_p50_ms: measure(|board| board.flow_time_p50_ms.map(|ms| ms as f64)),
+                flow_time_consistently_fast: flows.len() >= 4 && flows.iter().rev().take(4).all(|flow| {
+                    flow.boards.get(index).and_then(|board| board.flow_time_p50_ms).is_some_and(|ms| ms <= 86_400_000)
+                }),
                 efficiency_percent: measure(|board| board.efficiency.map(|part| part * 100.0)),
                 load: waiting
                     .map(|phase| Station {

@@ -122,22 +122,40 @@ pub struct Catalog {
 }
 
 impl Catalog {
-    pub(crate) fn admit_run_model(&self, model: Option<&str>, provider: Option<&str>) -> Result<(String, String), String> {
-        let selected = provider.map(|value| self.provider(value).ok_or_else(|| format!("unknown model provider '{value}'"))).transpose()?;
-        let (qualified, name) = match model.and_then(|value| value.split_once('/')) {
-            Some((prefix, name)) if self.provider(prefix).is_some() => (self.provider(prefix), Some(name)),
-            _ => (None, model),
-        };
-        if let (Some(explicit), Some(qualified)) = (selected, qualified) {
-            if explicit.id != qualified.id {
+    pub(crate) fn admit_run_model(
+        &self,
+        model: Option<&str>,
+        provider: Option<&str>,
+    ) -> Result<(String, String), String> {
+        let explicit = provider
+            .map(|value| {
+                self.provider(value)
+                    .ok_or_else(|| format!("unknown model provider '{value}'"))
+            })
+            .transpose()?;
+        if let (Some(provider), Some(selector)) = (explicit, model)
+            && let Some(offering) = provider.models.iter().find(|model| model.id == selector)
+        {
+            return Ok((provider.id.clone(), offering.id.clone()));
+        }
+        let qualified = model
+            .and_then(|value| value.split_once('/'))
+            .and_then(|(prefix, name)| self.provider(prefix).map(|provider| (provider, name)));
+        let (selected, name) = match qualified {
+            Some((provider, _)) if explicit.is_some_and(|explicit| explicit.id != provider.id) => {
                 return Err("model provider conflicts with model selector".to_owned());
             }
-        }
-        let selected = selected.or(qualified);
-        let found = self.enabled().filter(|entry| selected.is_none_or(|provider| provider.id == entry.id)).find_map(|entry| {
-            let name = name.or(entry.default_model.as_deref())?;
-            self.model(&entry.id, name).map(|model| (entry.id.clone(), model.id.clone()))
-        });
+            Some((provider, name)) => (Some(provider), Some(name)),
+            None => (explicit, model),
+        };
+        let admit = |entry: &ProviderEntry| {
+            let selector = name.or(entry.default_model.as_deref())?;
+            Self::offering(entry, selector).map(|model| (entry.id.clone(), model.id.clone()))
+        };
+        let found = match selected {
+            Some(provider) => admit(provider),
+            None => self.enabled().find_map(admit),
+        };
         found.ok_or_else(|| format!("unknown model selector '{}'", model.unwrap_or("<default>")))
     }
 
@@ -169,7 +187,11 @@ impl Catalog {
     }
 
     fn model(&self, provider: &str, selector: &str) -> Option<&ModelEntry> {
-        self.provider(provider)?.models.iter().find(|model| {
+        Self::offering(self.provider(provider)?, selector)
+    }
+
+    fn offering<'a>(provider: &'a ProviderEntry, selector: &str) -> Option<&'a ModelEntry> {
+        provider.models.iter().find(|model| {
             model.id == selector || model.aliases.iter().any(|alias| alias == selector)
         })
     }

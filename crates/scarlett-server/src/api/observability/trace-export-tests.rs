@@ -176,16 +176,56 @@ async fn shutdown_delivers_committed_hierarchy_in_one_scrubbed_authenticated_bat
 }
 
 #[tokio::test]
-async fn restarted_exporter_resumes_from_saved_cursor() -> TestResult {
+async fn shutdown_and_restart_do_not_skip_an_older_open_transaction() -> TestResult {
+    const FIRST: &str = "0123456789abcdef0123456789abcdef";
+    const OLDER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const NEWER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let pool = PgPool::connect(&db.url()).await?;
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-    let (first, _) = cursor::load(&pool, "endpoint").await?;
-    cursor::save(&pool, "endpoint", "42", 7).await?;
-    let (second, position) = cursor::load(&pool, "endpoint").await?;
-    assert_eq!((second.as_str(), position), ("42", 7));
-    assert_eq!(first, "0");
+    super::super::install_for_test(&pool).await?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}/v1/traces", listener.local_addr()?);
+    let (send, mut received) = mpsc::channel(16);
+    let app = Router::new().route("/v1/traces", post(move |Json(payload): Json<Value>| {
+        let send = send.clone();
+        async move {
+            send.send(payload).await.expect("collector receiver is live");
+            Json(json!({}))
+        }
+    }));
+    let mut server = tokio::task::JoinSet::new();
+    server.spawn(async move { axum::serve(listener, app).await });
+    let destination = || {
+        destination::destination(|key| {
+            (key == "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT").then(|| endpoint.clone())
+        }).expect("valid collector settings").expect("collector configured")
+    };
+    let project = super::super::FIXTURE_PROJECT;
+    sqlx::query(INSERT).bind(project).execute(&pool).await?;
+    let mut older = pool.begin().await?;
+    sqlx::query(&INSERT.replace(FIRST, OLDER)).bind(project).execute(&mut *older).await?;
+    sqlx::query(&INSERT.replace(FIRST, NEWER)).bind(project).execute(&pool).await?;
+
+    TraceExport::launch(pool.clone(), destination()).await?.shutdown().await;
+    assert_eq!(received_trace_ids(&mut received), [FIRST; 4]);
+
+    older.commit().await?;
+    TraceExport::launch(pool, destination()).await?.shutdown().await;
+    let mut trace_ids = received_trace_ids(&mut received);
+    trace_ids.sort_unstable();
+    assert_eq!(trace_ids, [OLDER, OLDER, OLDER, OLDER, NEWER, NEWER, NEWER, NEWER]);
     Ok(())
+}
+
+fn received_trace_ids(received: &mut mpsc::Receiver<Value>) -> Vec<String> {
+    let mut ids = Vec::new();
+    while let Ok(body) = received.try_recv() {
+        for span in body["resourceSpans"][0]["scopeSpans"][0]["spans"].as_array().expect("OTLP spans") {
+            ids.push(span["traceId"].as_str().expect("OTLP trace ID").to_owned());
+        }
+    }
+    ids
 }
 
 #[tokio::test]
@@ -229,7 +269,7 @@ async fn later_transaction_wins_when_its_sequence_is_smaller() -> TestResult {
         .bind(super::super::FIXTURE_PROJECT).execute(&mut *old).await?;
     old.commit().await?;
     let rows = sqlx::query_as::<_, Record>(PAGE).bind(&old_id).bind(0_i64)
-        .bind(false).bind(true).bind(PAGE_LIMIT).fetch_all(&pool).await?;
+        .bind(false).bind(PAGE_LIMIT).fetch_all(&pool).await?;
     let exported: Vec<_> = rows.into_iter().filter(|row| row.span_id.is_some()).collect();
     assert_eq!(exported.len(), 1);
     assert_ne!(exported[0].transaction_id, old_id);

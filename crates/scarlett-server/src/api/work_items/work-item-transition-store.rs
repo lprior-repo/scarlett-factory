@@ -1271,25 +1271,12 @@ async fn settle(
         // A person's move is only accepted while no run is open or queued, so its stage message has
         // no reader: keep it as a settled record instead of leaving the card in the run queue.
         queued = decision["type"] != "sendMessage";
-        sqlx::query(
-            "INSERT INTO factory_deferred_decisions (id, org_id, factory_project_id, evaluation_id,
-                 work_item_id, idempotency_key, causal_chain, decision, status, attempts,
-                 delivery_generation, failure_occurrence, available_at, created_at, updated_at,
-                 completed_at)
-             VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, '[]'::jsonb, $6,
-                 CASE WHEN $8 THEN 'pending' ELSE 'succeeded' END, 0, 0, 0, $7, $7, $7,
-                 CASE WHEN NOT $8 THEN $7 END)",
-        )
-        .bind(request.org)
-        .bind(request.project)
-        .bind(evaluation)
-        .bind(result["itemId"].as_str())
-        .bind(decision["idempotencyKey"].as_str())
-        .bind(decision)
-        .bind(now)
-        .bind(queued)
-        .execute(&mut *tx)
-        .await?;
+        scarlett_runtime::adapters::work_plan_admission::insert(&mut tx, scarlett_runtime::adapters::work_plan_admission::Decision {
+            org: request.org, project: request.project, evaluation: &evaluation,
+            work_item: result["itemId"].as_str(), identity: decision["idempotencyKey"].as_str().unwrap_or_default(),
+            source: None, chain: &json!([]), actor: None, decision,
+            status: if queued { "pending" } else { "succeeded" }, now, completed: !queued,
+        }).await?;
     }
     if changed {
         bump_board_version(&mut *tx, request.org, request.project).await?;

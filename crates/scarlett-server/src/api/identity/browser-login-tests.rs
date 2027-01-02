@@ -134,6 +134,26 @@ fn login_limits_distinct_accounts_independently() {
 }
 
 #[tokio::test]
+async fn sso_rate_limit_is_isolated_by_connection_peer() -> Result {
+    let Some(lab) = crate::fresh_schema::tests::Lab::open("browser_sso_peer_limit").await? else { return Ok(()) };
+    let base = Url::parse("https://rate-limit.example/")?;
+    let provider = Provider { authorize:base.join("authorize")?, token:base.join("token")?, profile:base.join("profile")?,
+        client:uuid::Uuid::new_v4().to_string(), secret:"test-only".into(), origin:"https://studio.example".into() };
+    let send = |address: [u8; 4], port: u16| {
+        let metadata = crate::connection_metadata::ConnectionMetadata::new(
+            std::net::SocketAddr::from((address, port)), std::net::SocketAddr::from(([127, 0, 0, 1], 4111)));
+        unconfigured_auth(Request::builder().extension(metadata).extension(lab.pool.clone())
+            .extension(provider.clone()).uri("/api/auth/sso/login").body(Body::empty()).unwrap())
+    };
+    for port in 10000..10010 {
+        assert_eq!(send([192, 0, 2, 1], port).await.status(), StatusCode::FOUND);
+    }
+    assert_eq!(send([192, 0, 2, 1], 11000).await.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(send([192, 0, 2, 2], 10000).await.status(), StatusCode::FOUND);
+    lab.finish().await
+}
+
+#[tokio::test]
 async fn credential_mutations_require_trusted_browser_metadata() -> Result {
     let pool = sqlx::postgres::PgPoolOptions::new().connect_lazy("postgres://localhost/unused")?;
     let body = json!({"email":"origin@example.test","password":"long enough password"}).to_string();

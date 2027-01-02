@@ -1,11 +1,17 @@
-use std::sync::Mutex;
+use std::future::Future;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::AtomicBool;
+use std::time::SystemTime;
 
 use rig_core::driver::Model;
-use rig_core::http_client::{
-    self, BoxedStream, Bytes, HttpClientExt, LazyBody, MultipartForm, Request, Response,
-    StreamingResponse,
-};
+use rig_core::http_client::{self, Bytes, HttpClientExt, Request, RequestBody, Response, ResponseBody};
+
+use rig_core::completion::CompletionRequest;
+use rig_core::operation::Completion;
+use rig_core::prelude::ProviderError;
+use rig_core::streaming::Streamed;
+use rig_core::wire::Mode;
+use serde_json::{Value, json};
 
 use super::*;
 
@@ -32,24 +38,17 @@ struct FixtureTransport(Bytes);
 impl HttpClientExt for FixtureTransport {
     fn send(
         &self,
-        _: Request<Bytes>,
-    ) -> impl Future<Output = http_client::Result<Response<LazyBody>>> + 'static {
-        async { panic!("fixture supports only SSE streaming") }
-    }
-
-    fn send_multipart(
-        &self,
-        _: Request<MultipartForm>,
-    ) -> impl Future<Output = http_client::Result<Response<LazyBody>>> + 'static {
-        async { panic!("fixture supports only SSE streaming") }
-    }
-
-    async fn send_streaming(&self, _: Request<Bytes>) -> http_client::Result<StreamingResponse> {
-        let body: BoxedStream = Box::pin(futures::stream::iter([Ok(self.0.clone())]));
-        Response::builder()
-            .header("content-type", "text/event-stream")
-            .body(body)
-            .map_err(http_client::Error::Protocol)
+        request: Request<RequestBody>,
+    ) -> impl Future<Output = Result<Response<ResponseBody>, http_client::Error>> + 'static {
+        let bytes = self.0.clone();
+        let streaming = request.extensions().get::<Mode>() == Some(&Mode::Streaming);
+        async move {
+            assert!(streaming, "fixture supports only SSE streaming");
+            Response::builder()
+                .header("content-type", "text/event-stream")
+                .body(ResponseBody::Complete(bytes))
+                .map_err(http_client::Error::Protocol)
+        }
     }
 }
 
@@ -64,7 +63,7 @@ struct Replay {
 impl Replay {
     fn new(
         provider: &str,
-        stream: impl FnOnce(CapturedUsage) -> Result<CompletionStream, ProviderError>,
+        stream: impl FnOnce(CapturedUsage) -> Result<Streamed<Completion>, ProviderError>,
     ) -> Self {
         let samples = Arc::new(Mutex::new(Vec::new()));
         let observed = Arc::clone(&samples);
@@ -347,7 +346,7 @@ fn interrupted_usage_is_observed_once_after_truncation_or_cancellation() {
 
     let mut replay = Replay::anthropic("fixture-request-model", ANTHROPIC);
     replay.text_only();
-    replay.stream.cancel.store(true, Ordering::Relaxed);
+    replay.stream.cancel();
     assert!(matches!(replay.stream.next(), Some(Err(_))));
     assert!(replay.stream.next().is_none());
     assert!(replay.samples().is_empty());
@@ -366,7 +365,7 @@ fn interrupted_usage_is_observed_once_after_truncation_or_cancellation() {
 #[test]
 fn immediate_cancellation_records_only_available_partial_usage() {
     let mut replay = Replay::anthropic("fixture-request-model", ANTHROPIC);
-    replay.stream.cancel.store(true, Ordering::Relaxed);
+    replay.stream.cancel();
     assert!(matches!(replay.stream.next(), Some(Err(_))));
     assert!(replay.stream.next().is_none());
     assert!(replay.samples().is_empty());

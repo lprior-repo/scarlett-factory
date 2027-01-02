@@ -9,7 +9,7 @@ mod types;
 pub use http::routes;
 pub use runtime::{TurnCommandSender, TurnRuntimes, acknowledge_capture, capture_sink};
 pub use service::{
-    ControllerRequest, ModelDirectory, SessionService, StaticModels, TurnEngine, TurnEventSink,
+    ControllerRequest, ListOrder, ModelDirectory, SessionService, StaticModels, TurnEngine, TurnEventSink,
     TurnFailure, TurnOutcome, TurnRequest, TurnRunFuture,
 };
 pub use store::{
@@ -18,7 +18,7 @@ pub use store::{
 };
 pub use types::{
     ProjectedSession, RunSessionMetadata, Scope, SessionDetail, SessionEvent, SessionStatus,
-    SessionTurn, Ulid, project_session, project_sessions,
+    SessionTurn, Ulid, project_session,
 };
 
 use std::fmt;

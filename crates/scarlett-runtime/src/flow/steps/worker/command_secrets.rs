@@ -9,8 +9,8 @@ use crate::api_vault::{VaultScope, VaultStore, run_secrets::{RunSecrets, SecretE
 use crate::flow::steps::{failure, remote};
 
 fn declarations(config: &Value) -> Result<Vec<(&str, &str)>, Outcome> {
-    let Some(value) = config.get("secrets") else { return Ok(Vec::new()); };
     let mut names = Vec::new();
+    if let Some(value) = config.get("secrets") {
     match value {
         Value::Array(items) if items.len() <= remote::MAX_ENVIRONMENT_VARIABLES => {
             for item in items {
@@ -25,6 +25,19 @@ fn declarations(config: &Value) -> Result<Vec<(&str, &str)>, Outcome> {
         }
         _ => return Err(failure("process_config")),
     }
+    }
+    if let Some(env) = config.get("env") {
+        let env = env.as_object().ok_or_else(|| failure("process_config"))?;
+        if env.len() > remote::MAX_ENVIRONMENT_VARIABLES { return Err(failure("process_config")); }
+        for (variable, value) in env {
+            if let Some(object) = value.as_object() {
+                if object.len() != 1 { return Err(failure("process_config")); }
+                let name = object.get("$secret").and_then(Value::as_str).ok_or_else(|| failure("process_config"))?;
+                names.push((variable.as_str(), name));
+            }
+        }
+    }
+    if names.len() > remote::MAX_ENVIRONMENT_VARIABLES { return Err(failure("process_config")); }
     if names.iter().any(|(variable, name)| variable.is_empty() || variable.len() > 255 || name.is_empty() || name.len() > 255 || name.chars().any(|c| !(c.is_ascii_alphanumeric() || c == '_'))) {
         return Err(failure("process_config"));
     }
@@ -52,7 +65,7 @@ pub(super) async fn for_run(pool: &PgPool, run: Uuid, config: &Value) -> Result<
     Ok(Some(RunSecrets::new(store, scope)))
 }
 
-pub(super) async fn resolve(config: &Value, environment: &mut BTreeMap<String, String>, secrets: Option<&RunSecrets>) -> Result<Option<SecretMasker>, Outcome> {
+pub(in crate::flow::steps) async fn resolve(config: &Value, environment: &mut BTreeMap<String, String>, secrets: Option<&RunSecrets>) -> Result<Option<SecretMasker>, Outcome> {
     let names = declarations(config)?;
     for (variable, name) in names {
         let Some(secrets) = secrets else { return Err(missing(name)); };
@@ -67,14 +80,18 @@ pub(super) async fn resolve(config: &Value, environment: &mut BTreeMap<String, S
     Ok(secrets.map(RunSecrets::masker))
 }
 
-pub(super) fn mask(mut outcome: Outcome, masker: Option<&SecretMasker>) -> Outcome {
+pub(in crate::flow::steps) fn mask(mut outcome: Outcome, masker: Option<&SecretMasker>) -> Outcome {
     let Some(masker) = masker else { return outcome; };
-    let masked = serde_json::to_string(outcome.output.as_ref()).ok()
-        .and_then(|text| masker.mask(&text).ok())
-        .and_then(|text| serde_json::from_str(&text).ok());
-    match masked {
-        Some(output) => outcome.output = std::rc::Rc::new(output),
-        None => return failure("secret_masking"),
+    let Some(object) = std::rc::Rc::make_mut(&mut outcome.output).as_object_mut() else {
+        return failure("secret_masking");
+    };
+    for name in ["stdout", "stderr"] {
+        if let Some(Value::String(text)) = object.get_mut(name) {
+            match masker.mask(text) {
+                Ok(masked) => *text = masked,
+                Err(_) => return failure("secret_masking"),
+            }
+        }
     }
     outcome
 }

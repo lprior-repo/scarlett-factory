@@ -290,6 +290,7 @@ async fn ma09_capabilities_advertise_served_query_flags() -> Result<(), Box<dyn 
     let flags = &caps["capabilities"];
     for flag in [
         "traceQuery",
+        "traceQueryAggregatedRoots",
         "spanQuery",
         "spanQueryContextFields",
         "spanQueryDurationSort",

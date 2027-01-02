@@ -51,6 +51,8 @@ pub struct VerificationRequest {
     pub package: String,
     pub passed: u64,
     pub artifact_id: String,
+    #[serde(default)]
+    pub contract_test: Option<String>,
     pub task_id: String,
     pub generation: u64,
     pub worker_id: String,
@@ -79,6 +81,7 @@ impl VerificationRequest {
             || validate_revision(&self.tree).is_err()
             || validate_revision(&self.base).is_err()
             || !digest(&self.artifact_id)
+            || self.contract_test.as_deref().is_some_and(|value| !digest(value))
             || !printable(&self.package, 64)
             || self.passed == 0
             || Uuid::parse_str(&self.task_id).is_err()
@@ -295,6 +298,7 @@ fn verification_request(
             .applied_artifact
             .clone()
             .ok_or("Applied patch artifact is unavailable")?,
+        contract_test: None,
         task_id: lease.task_id.clone(),
         generation: lease.generation,
         worker_id: lease.worker_id.clone(),
@@ -324,6 +328,9 @@ fn wait_expired(seconds: u64, limit: u64) -> String {
 }
 
 mod near_miss;
+#[cfg(test)]
+#[path = "exchange/near_miss_tests.rs"]
+mod near_miss_tests;
 
 #[derive(Debug, thiserror::Error)]
 pub enum VerificationFailure {
@@ -426,11 +433,22 @@ impl Checkout {
             return Ok(());
         };
         let (limit, seconds, root) = verification_wait(self, &requests, turn_ends)?;
-        let request = verification_request(self, tree, branch, package, passed, seconds)?;
+        let mut request = verification_request(self, tree, branch, package, passed, seconds)?;
+        if let Some(lease) = &self.publication_lease {
+            if let Some(contract) = crate::pg::clause_contracts::task_contract(
+                &lease.pool, &self.mapping.org_id, &self.mapping.factory_project_id,
+                &lease.task_id, lease.generation,
+            ).await.map_err(|error| error.to_string())? {
+                let source = contract.draft["acceptance_test"].as_str()
+                    .ok_or("Locked acceptance test is missing")?;
+                let store = self.artifact_store.as_ref().ok_or("Approved contract requires an artifact store")?;
+                request.contract_test = Some(store.put_scoped(&self.artifact_access, source.as_bytes()).map_err(|_| "Could not store the approved contract test")?);
+            }
+        }
         let deadline = tokio::time::Instant::now() + Duration::from_secs(seconds);
         let mut submission = None;
         for _ in 0..=seconds {
-            if matches!(
+            if request.contract_test.is_none() && matches!(
                 self.inspect_receipt(tree, branch, package, passed),
                 Ok(Ok(()))
             ) {
@@ -710,6 +728,7 @@ mod tests {
             package: "fixture".into(),
             passed: 1,
             artifact_id: "c".repeat(64),
+            contract_test: None,
             task_id: Uuid::new_v4().to_string(),
             generation: 1,
             worker_id: "worker:1".into(),

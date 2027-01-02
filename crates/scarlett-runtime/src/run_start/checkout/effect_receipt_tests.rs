@@ -177,6 +177,7 @@ struct Fixture {
     database: String,
     pool: PgPool,
     run: Uuid,
+    verifier_enrollment: Uuid,
 }
 
 impl Drop for Fixture {
@@ -190,7 +191,7 @@ impl Drop for Fixture {
 fn options(database: &str) -> TestResult<PgConnectOptions> {
     let options: PgConnectOptions = std::env::var("SCARLETT_PG_WORKFLOW_TEST_URL")?.parse()?;
     assert_eq!(std::env::var("SCARLETT_PG_WORKFLOW_DISPOSABLE_DB")?, "yes");
-    assert_ne!(options.get_port(), 5432);
+    assert!(!matches!(options.get_port(), 5432 | 54341));
     Ok(options.database(database))
 }
 
@@ -249,7 +250,17 @@ impl Fixture {
         ))
         .execute(&pool)
         .await?;
+        sqlx::raw_sql(concat!(
+            include_str!("../../../tests/pg/support/receipt_scope.sql"),
+            include_str!("../../../../../migrations/0534-clause-contracts.sql"),
+            include_str!("../../../../../migrations/0539-contract-submissions.sql"),
+        ))
+        .execute(&pool)
+        .await?;
         owner::install(&pool).await?;
+        let verifier_enrollment = crate::pg::worker_keys::register_worker_key(
+            &pool, "project", "verifier-worker", signer()?.public_key().as_ref(), 1,
+        ).await?;
         let run = owner::start_yaml(
             &pool,
             PROJECT,
@@ -287,6 +298,7 @@ impl Fixture {
             database,
             pool,
             run,
+            verifier_enrollment,
         })
     }
 
@@ -435,6 +447,7 @@ fn candidate(root: &Path, pool: &PgPool, run: Uuid) -> TestResult<Checkout> {
         task_id: run.to_string(),
         generation: 2,
         worker_id: "candidate-worker".into(),
+        worker_principal: "candidate-worker".into(),
         pool: pool.clone(),
     };
     let store = ArtifactStore::open(&root.join("artifacts"))?;
@@ -664,6 +677,9 @@ async fn killed_after_the_external_commit_is_proved_by_the_remote() -> TestResul
     published_once(Kill::AfterCommit).await
 }
 
+#[path = "effect_twin_tests.rs"]
+mod effect_twin_tests;
+
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL"]
 async fn killed_after_the_receipt_returns_the_recorded_outcome() -> TestResult {
@@ -698,6 +714,8 @@ impl Fixture {
             tree: "b".repeat(40),
             parent: "c".repeat(40),
             protected_effect_id: None,
+            verifier_enrollment: self.verifier_enrollment,
+            trial_verification: None,
             objects: vec![0; 8],
         }
     }

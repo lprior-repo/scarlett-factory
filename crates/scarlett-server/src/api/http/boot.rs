@@ -42,6 +42,9 @@ pub(crate) async fn initialize(pool: &PgPool) -> Result<(), BootError> {
     crate::units::router::ensure_github_project_schema(pool)
         .await
         .map_err(boot_error)?;
+    crate::units::gitlab::ensure_action_schema(pool)
+        .await
+        .map_err(boot_error)?;
     scarlett_runtime::pg::workflow_schema::initialize_public_workflow_schema(pool)
         .await
         .map_err(boot_error)?;
@@ -61,6 +64,7 @@ mod tests {
     const CATALOG_TABLES: &[&str] = &[
         #[cfg(target_os = "linux")]
         "scarlett_session_pull_receipts",
+        "scarlett_gitlab_action_receipts",
         "custom_providers",
         "user_custom_providers",
         "model_provider_credentials",
@@ -94,6 +98,30 @@ mod tests {
         "scarlett_workflow_definitions",
         "scarlett_scorer_definition_versions",
     ];
+
+    #[tokio::test]
+    async fn startup_upgrades_run_definitions_to_store_models()
+    -> Result<(), Box<dyn Error + Send + Sync>> {
+        let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+        let pool = PgPool::connect(&db.url()).await?;
+        let mut connection = pool.acquire().await?;
+        crate::fresh_schema::ensure_public_schema(&mut connection).await?;
+        sqlx::query("ALTER TABLE public.scarlett_api_run_definitions DROP COLUMN IF EXISTS models")
+            .execute(&mut *connection)
+            .await?;
+        crate::fresh_schema::ensure_public_schema(&mut connection).await?;
+        let (data_type, nullable, default): (String, String, Option<String>) = sqlx::query_as(
+            "SELECT data_type, is_nullable, column_default FROM information_schema.columns
+             WHERE table_schema = 'public' AND table_name = 'scarlett_api_run_definitions'
+               AND column_name = 'models'",
+        )
+        .fetch_one(&mut *connection)
+        .await?;
+        assert_eq!(data_type, "jsonb");
+        assert_eq!(nullable, "NO");
+        assert_eq!(default.as_deref(), Some("'[]'::jsonb"));
+        Ok(())
+    }
 
     #[tokio::test]
     async fn startup_catalog_installs_application_schemas()

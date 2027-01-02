@@ -265,6 +265,7 @@ pub(super) async fn handle(
     .await;
     let reply = match enqueue {
         Ok(Enqueue::Committed) => Reply::queued(false),
+        Ok(Enqueue::Refused) => Reply::rejected("committed", Some("plan_required")),
         Ok(Enqueue::Missing) => return error(StatusCode::NOT_FOUND, NOT_FOUND, &parts.headers),
         Ok(Enqueue::Stale) => Reply::rejected("stale", Some("stale")),
         Ok(Enqueue::Replayed(result)) => {
@@ -311,6 +312,8 @@ fn replay_reply(
         Reply::rejected("replayed", Some("request_id_conflict"))
     } else if result["status"].as_str().unwrap_or("accepted") == "accepted" {
         Reply::queued(true)
+    } else if result["code"] == "plan_required" {
+        Reply::rejected("replayed", Some("plan_required"))
     } else {
         Reply::rejected("replayed", None)
     }
@@ -419,6 +422,9 @@ impl<'a> Reply<'a> {
             json!({"status": if self.result == "accepted" { self.commit } else { self.result }});
         if let Some(code) = self.code {
             body["code"] = json!(code);
+            if code == "plan_required" {
+                body["message"] = json!(scarlett_runtime::adapters::work_plan_admission::REFUSED);
+            }
         }
         body["requestId"] = json!(input.request_id);
         native_json(self.status, body, headers)
