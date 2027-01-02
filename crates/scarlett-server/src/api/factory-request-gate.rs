@@ -1068,26 +1068,27 @@ mod tests {
 
     #[test]
     fn install_gate_rejects_remote_loopback_host_rebinding() {
-        let mut rebound = Request::builder()
-            .method(Method::PUT)
-            .uri("/install/server")
-            .header("host", "127.0.0.1:4111")
-            .header("origin", "http://127.0.0.1:4111")
-            .body(Body::empty())
-            .expect("valid request");
-        rebound.extensions_mut().insert(ConnectionMetadata::new(
-            SocketAddr::new(IpAddr::from([203, 0, 113, 9]), 12345),
-            SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 4111),
-        ));
+        let rebound = |method: Method| {
+            let mut request = Request::builder()
+                .method(method)
+                .uri("/install/server")
+                .header("host", "127.0.0.1:4111")
+                .header("origin", "http://127.0.0.1:4111")
+                .body(Body::empty())
+                .expect("valid request");
+            request.extensions_mut().insert(ConnectionMetadata::new(
+                SocketAddr::new(IpAddr::from([203, 0, 113, 9]), 12345),
+                SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 4111),
+            ));
+            request
+        };
         assert_eq!(
-            response(&rebound)
+            response(&rebound(Method::PUT))
                 .expect("remote loopback rebound must be rejected")
                 .status(),
             StatusCode::UNAUTHORIZED
         );
-        let mut read = rebound.clone();
-        *read.method_mut() = Method::GET;
-        assert!(response(&read).is_none());
+        assert!(response(&rebound(Method::GET)).is_none());
     }
 
     #[test]
