@@ -593,7 +593,7 @@ pub fn TerminalScreen(
     let mut measured_size = use_signal(|| (0.0, 0.0));
     let resize_active = active;
     let resize_status = status;
-    let mut resize_failure = failure;
+    let resize_failure = failure;
     let send_resize = Rc::new(move |width: f64, height: f64| {
         if !should_send_resize(*resize_status.peek(), width, height) {
             return;
@@ -605,7 +605,8 @@ pub fn TerminalScreen(
                 .borrow_mut()
                 .send(TerminalFrame::Resize { cols, rows })
         });
-        record_resize(result, &mut resize_failure);
+        let mut failure = resize_failure;
+        record_resize(result, &mut failure);
     });
     let mut active_drop = active;
     use_drop(move || {
