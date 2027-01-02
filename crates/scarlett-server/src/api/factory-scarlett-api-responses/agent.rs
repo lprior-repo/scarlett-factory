@@ -10,6 +10,7 @@ use super::super::factory_scarlett_api_stored_agents::{
     models::Selections,
     tool_policy::{ToolPolicy, ToolSupport},
 };
+use super::super::factory_scarlett_api_stored_resources::requested_project;
 use super::{
     Create, body_issue, compose, empty_container, error, internal, plain_memory, unsupported,
     valid_model_id,
@@ -74,6 +75,7 @@ pub(super) async fn resolve(
         &mut config["instructions"],
         compose::Inputs {
             scope: caller,
+            project: requested_project(headers),
             body: input.request_context,
             query,
         },

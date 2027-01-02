@@ -20,3 +20,4 @@ pub(crate) mod ma19;
 pub(crate) mod ma20;
 pub(crate) mod ma21;
 pub(crate) mod ma22;
+mod voice;
