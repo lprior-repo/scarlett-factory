@@ -509,7 +509,7 @@ pub(super) async fn skills_sh_search(request: Request) -> Response {
             .map_err(|message| UpstreamError::Failed(js_units(&message)));
         return match body {
             Ok(body) => native_raw_json(StatusCode::OK, body, request.headers()),
-            Err(error) => upstream_error(error, &request),
+            Err(error) => upstream_error(error, SKILLS_SH_TIMEOUT, &request),
         };
     }
     let url = format!(
@@ -518,7 +518,7 @@ pub(super) async fn skills_sh_search(request: Request) -> Response {
         encode_uri_component(&search),
         js_number_string(number_param(&request, "limit", 10.0))
     );
-    skills_sh_get(&url, request, |data| {
+    skills_sh_get(&url, SKILLS_SH_TIMEOUT, request, |data| {
         let skills = skill_list(data)?;
         search_body(&search, skills, data)
     })
@@ -541,7 +541,7 @@ pub(super) async fn skills_sh_popular(request: Request) -> Response {
     let offset = number_param(&request, "offset", 0.0);
     match popular_window(skills_base(&request), limit, offset).await {
         Ok(text) => native_raw_json(StatusCode::OK, text, request.headers()),
-        Err(failure) => upstream_error(failure, &request),
+        Err(failure) => upstream_error(failure, POPULAR_SKILLS_SH_TIMEOUT, &request),
     }
 }
 
@@ -553,6 +553,13 @@ async fn popular_window(base: &str, limit: f64, offset: f64) -> Result<String, U
     let take = limit as usize;
     let data = popular_page(base, page).await?;
     let count = response_count(&data, "total").map_err(invalid_registry_response)?;
+    let has_more = data
+        .get("hasMore")
+        .and_then(|value| match value {
+            JsValue::Bool(value) => Some(*value),
+            _ => None,
+        })
+        .ok_or_else(|| invalid_registry_response("Invalid hasMore".to_owned()))?;
     let JsValue::Number(total) = count else {
         return Err(invalid_registry_response("Invalid total".to_owned()));
     };
@@ -562,7 +569,7 @@ async fn popular_window(base: &str, limit: f64, offset: f64) -> Result<String, U
         .skip(skip)
         .take(take)
         .collect();
-    if skip + take > PAGE_SIZE as usize && (page + 1.0) * PAGE_SIZE < total {
+    if skip + take > PAGE_SIZE as usize && has_more {
         let next = popular_page(base, page + 1.0).await?;
         let remaining = take - skills.len();
         skills.extend(
@@ -577,7 +584,7 @@ async fn popular_window(base: &str, limit: f64, offset: f64) -> Result<String, U
 
 async fn popular_page(base: &str, page: f64) -> Result<JsValue, UpstreamError> {
     let url = format!("{base}/api/skills/all-time/{}", js_number_string(page));
-    fetch_skills_sh(&url).await
+    fetch_skills_sh(&url, POPULAR_SKILLS_SH_TIMEOUT).await
 }
 
 fn invalid_registry_response(message: String) -> UpstreamError {
@@ -597,8 +604,7 @@ pub(super) async fn skills_sh_preview(request: Request) -> Response {
             .collect::<Vec<_>>();
         return invalid_query(issues, &request);
     };
-    let (api, raw) = skills_registry_github(&request);
-    match skill_bundle::preview_github(api, raw, &owner, &repo, &skill_name).await {
+    match skill_bundle::preview_registry(skills_base(&request), &owner, &repo, &skill_name).await {
         Ok(content) => native_json(
             StatusCode::OK,
             json!({"content":content}),
@@ -612,6 +618,7 @@ const SKILLS_SH_API_URL: &str = "https://skills.sh";
 const GITHUB_API_URL: &str = "https://api.github.com";
 const GITHUB_RAW_URL: &str = "https://raw.githubusercontent.com";
 const SKILLS_SH_TIMEOUT: Duration = Duration::from_secs(10);
+const POPULAR_SKILLS_SH_TIMEOUT: Duration = Duration::from_secs(30);
 static SKILLS_SH_CLIENT: LazyLock<Result<reqwest::Client, ()>> = LazyLock::new(|| {
     reqwest::Client::builder()
         .user_agent("scarlett-factory/1.0")
@@ -660,16 +667,29 @@ pub(super) async fn registry_bytes(url: &str, timeout: Duration) -> Result<Vec<u
     .map_err(|_| UpstreamError::Timeout)?
 }
 
-async fn fetch_skills_sh(url: &str) -> Result<JsValue, UpstreamError> {
-    let bytes = registry_bytes(url, SKILLS_SH_TIMEOUT).await?;
-    factory_js_text::json_value(&bytes).map_err(UpstreamError::Failed)
+async fn fetch_skills_sh(url: &str, timeout: Duration) -> Result<JsValue, UpstreamError> {
+    let bytes = registry_bytes(url, timeout)
+        .await
+        .map_err(skills_request_failure)?;
+    factory_js_text::json_value(&bytes)
+        .map_err(|message| skills_request_failure(UpstreamError::Failed(message)))
 }
 
-fn upstream_error(failure: UpstreamError, request: &Request) -> Response {
+fn skills_request_failure(failure: UpstreamError) -> UpstreamError {
+    match failure {
+        UpstreamError::Failed(message) => UpstreamError::Failed(js_units(&format!(
+            "Skills API request failed: {}",
+            String::from_utf16_lossy(&message)
+        ))),
+        other => other,
+    }
+}
+
+fn upstream_error(failure: UpstreamError, timeout: Duration, request: &Request) -> Response {
     match failure {
         UpstreamError::Timeout => error(
-            StatusCode::BAD_GATEWAY,
-            "Skills API request timed out",
+            StatusCode::GATEWAY_TIMEOUT,
+            format!("Skills API timed out after {}s", timeout.as_secs()),
             request,
         ),
         UpstreamError::Status(status) => error(
@@ -691,12 +711,13 @@ fn upstream_error(failure: UpstreamError, request: &Request) -> Response {
 
 async fn skills_sh_get(
     url: &str,
+    timeout: Duration,
     request: Request,
     body: impl FnOnce(&JsValue) -> Result<String, String>,
 ) -> Response {
-    let data = match fetch_skills_sh(url).await {
+    let data = match fetch_skills_sh(url, timeout).await {
         Ok(data) => data,
-        Err(failure) => return upstream_error(failure, &request),
+        Err(failure) => return upstream_error(failure, timeout, &request),
     };
     match body(&data) {
         Ok(text) => native_raw_json(StatusCode::OK, text, request.headers()),
