@@ -119,7 +119,7 @@ JOIN scarlett_threads child ON child."parentThreadId"=parent.id AND child.org_id
 WHERE parent.id=ANY($1) AND parent.org_id=$2 AND parent.project_id=$3
 "#;
 
-const STORED_MESSAGE_STATE: &str = r#"SELECT COALESCE("createdAtZ","createdAt" AT TIME ZONE 'UTC'),content=$2::jsonb AND role=$3 FROM scarlett_messages WHERE id=$1 AND thread_id=$4 AND org_id=$5 AND project_id=$6"#;
+const STORED_MESSAGE_STATE: &str = r#"SELECT COALESCE("createdAtZ","createdAt" AT TIME ZONE 'UTC'),public.scarlett_message_content(content)=public.scarlett_message_content($2) AND role=$3 FROM scarlett_messages WHERE id=$1 AND thread_id=$4 AND org_id=$5 AND project_id=$6"#;
 
 const STORED_MESSAGE_TIME: &str = r#"SELECT COALESCE("createdAtZ","createdAt" AT TIME ZONE 'UTC') FROM scarlett_messages WHERE id=$1 AND thread_id=$2 AND org_id=$3 AND project_id=$4"#;
 
