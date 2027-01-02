@@ -13,6 +13,8 @@ use super::questions::Questions;
 use super::usage::UsageView;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 
+const RUN_POLL_INTERVAL_MS: u32 = 5_000;
+
 #[component]
 pub fn RunDetailScreen(
     project: String,
@@ -35,8 +37,32 @@ pub fn RunDetailScreen(
         let _ = refresh;
         async move { request_api.run(&request_project, &request_run_id).await }
     }));
+    use_future(use_reactive!(|(
+        request_api,
+        request_project,
+        request_run_id,
+    )| {
+        async move {
+            let mut seen_status: Option<String> = None;
+            loop {
+                gloo_timers::future::TimeoutFuture::new(RUN_POLL_INTERVAL_MS).await;
+                let Ok(run) = request_api.run(&request_project, &request_run_id).await else {
+                    continue;
+                };
+                let status = run.status().to_owned();
+                let changed = seen_status.as_ref().is_some_and(|seen| seen != &status);
+                seen_status = Some(status);
+                if changed {
+                    revision.set(revision.peek().wrapping_add(1));
+                }
+                if run.terminal() && !run.needs_approval() {
+                    break;
+                }
+            }
+        }
+    }));
     let mut notice = use_signal(|| None::<ActionResult>);
-    let mut confirm_delete = use_signal(|| false);
+    let mut confirm_action = use_signal(|| None::<String>);
     let loaded = resource.read();
     match &*loaded {
         None => rsx! { Loading { label: "Loading run…" } },
@@ -46,8 +72,10 @@ pub fn RunDetailScreen(
         Some(Ok(run)) => {
             let run = run.clone();
             let id = run.id.clone();
+            let action_run_id = id.clone();
             let project_id = project.clone();
             let api_for_actions = api.clone();
+            let confirmation_action = confirm_action();
             rsx! {
                 RunShell {
                     project: project.clone(),
@@ -55,35 +83,20 @@ pub fn RunDetailScreen(
                     notice: notice(),
                     active: tab.path_suffix().to_owned(),
                     on_action: move |action: String| {
-                        if action == "delete-confirm" {
-                            confirm_delete.set(true);
+                        if let Some(confirmed) = confirmation_for(&action) {
+                            confirm_action.set(Some(confirmed.to_owned()));
                             return;
                         }
+                        confirm_action.set(None);
                         notice.set(Some(ActionResult::pending(&action)));
-                        let api = api_for_actions.clone();
-                        let project = project_id.clone();
-                        let id = id.clone();
-                        spawn(async move {
-                            let result = perform_action(&api, &project, &id, &action).await;
-                            match result {
-                                Ok(ActionOutcome::Refresh(message)) => notice.set(Some(ActionResult::success(&action, message))),
-                                Ok(ActionOutcome::Navigate(path, message)) => {
-                                    if navigate_local(&path) {
-                                        notice.set(Some(ActionResult::success(&action, message)));
-                                    } else {
-                                        notice.set(Some(ActionResult::failure(&action, "The action succeeded, but this browser could not open the returned local page. Refresh to see the result.")));
-                                    }
-                                }
-                                Ok(ActionOutcome::Deleted) => {
-                                    let path = runs_path(&project);
-                                    if !navigate_local(&path) {
-                                        notice.set(Some(ActionResult::failure("delete", "Run deleted. Open the runs list to continue.")));
-                                    }
-                                }
-                                Err(error) => notice.set(Some(ActionResult::failure(&action, action_message(&error, &action)))),
-                            }
-                            revision += 1;
-                        });
+                        spawn(run_action(
+                            api_for_actions.clone(),
+                            project_id.clone(),
+                            action_run_id.clone(),
+                            action,
+                            notice,
+                            revision,
+                        ));
                     },
                     TitleEditor { project: project.clone(), api: api.clone(), run: run.clone(), on_saved: move |_| revision += 1 }
                     RunTabContent { project: project.clone(), api: api.clone(), run: run.clone(), tab, stage_id: stage_id.clone() }
@@ -91,31 +104,105 @@ pub fn RunDetailScreen(
                         Steering { project: project.clone(), api: api.clone(), run_id: run.id.clone(), enabled: run.status() == "running", on_sent: move |result| notice.set(Some(result)) }
                     }
                 }
-                if confirm_delete() {
-                    div { class: "s4-dialog-backdrop", role: "presentation",
-                        section { class: "s4-dialog", role: "dialog", aria_modal: "true", aria_labelledby: "s4-delete-title",
-                            h2 { id: "s4-delete-title", "Delete this run?" }
-                            p { "This permanently removes {run.title} and its durable state. This action cannot be undone." }
-                            button { r#type: "button", onclick: move |_| confirm_delete.set(false), "Keep run" }
-                            button { r#type: "button", onclick: move |_| {
-                                confirm_delete.set(false);
-                                notice.set(Some(ActionResult::pending("delete")));
+                if let Some(confirmed) = confirmation_action {
+                    let (title, description, confirm_label) = match confirmed.as_str() {
+                        "delete" => (
+                            "Delete this run?".to_owned(),
+                            format!("This permanently removes {} and its durable state. This action cannot be undone.", run.title),
+                            "Delete run",
+                        ),
+                        "cancel" => (
+                            "Cancel this run?".to_owned(),
+                            "This requests cancellation of the running agent. This cannot be undone.".to_owned(),
+                            "Cancel run",
+                        ),
+                        _ => (
+                            "Deny this run?".to_owned(),
+                            "This denies the pending approval request. This cannot be undone.".to_owned(),
+                            "Deny run",
+                        ),
+                    };
+                    crate::ui::Dialog {
+                        title,
+                        on_close: move |_| confirm_action.set(None),
+                        p { "{description}" }
+                        div { class: "s4-dialog-actions",
+                            button { r#type: "button", onclick: move |_| confirm_action.set(None), if confirmed == "delete" { "Keep run" } else { "Back" } }
+                            button { r#type: "button", onclick: {
+                                let id = id.clone();
                                 let api = api.clone();
                                 let project = project.clone();
-                                let id = run.id.clone();
-                                spawn(async move {
-                                    match api.delete(&project, &id).await {
-                                        Ok(()) => { navigate_local(&runs_path(&project)); }
-                                        Err(error) => notice.set(Some(ActionResult::failure("delete", action_message(&error, "delete")))),
-                                    }
-                                });
-                            }, "Delete run" }
+                                move |_| {
+                                    confirm_action.set(None);
+                                    notice.set(Some(ActionResult::pending(&confirmed)));
+                                    spawn(run_action(
+                                        api.clone(),
+                                        project.clone(),
+                                        id.clone(),
+                                        confirmed.clone(),
+                                        notice,
+                                        revision,
+                                    ));
+                                }
+                            }, confirm_label }
                         }
                     }
                 }
             }
         }
     }
+}
+
+fn confirmation_for(action: &str) -> Option<&str> {
+    action
+        .strip_suffix("-confirm")
+        .filter(|confirmed| matches!(*confirmed, "delete" | "cancel" | "deny"))
+}
+
+async fn run_action(
+    api: Api,
+    project: String,
+    id: String,
+    action: String,
+    mut notice: Signal<Option<ActionResult>>,
+    mut revision: Signal<u64>,
+) {
+    let outcome = if action == "delete" {
+        api.delete(&project, &id)
+            .await
+            .map(|()| ActionOutcome::Deleted)
+    } else {
+        perform_action(&api, &project, &id, &action).await
+    };
+    match outcome {
+        Ok(ActionOutcome::Refresh(message)) => {
+            notice.set(Some(ActionResult::success(&action, message)))
+        }
+        Ok(ActionOutcome::Navigate(path, message)) => {
+            if navigate_local(&path) {
+                notice.set(Some(ActionResult::success(&action, message)));
+            } else {
+                notice.set(Some(ActionResult::failure(
+                    &action,
+                    "The action succeeded, but this browser could not open the returned local page. Refresh to see the result.",
+                )));
+            }
+        }
+        Ok(ActionOutcome::Deleted) => {
+            let path = runs_path(&project);
+            if !navigate_local(&path) {
+                notice.set(Some(ActionResult::failure(
+                    "delete",
+                    "Run deleted. Open the runs list to continue.",
+                )));
+            }
+        }
+        Err(error) => notice.set(Some(ActionResult::failure(
+            &action,
+            action_message(&error, &action),
+        ))),
+    }
+    revision += 1;
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -188,9 +275,19 @@ pub fn GraphScreen(project: String, api: Api, run_id: String) -> Element {
     )| {
         let _ = refresh;
         async move {
-            let stages = request_api.stages(&request_project, &request_run_id).await?;
-            let svg = request_api.graph_svg(&request_project, &request_run_id, selected_direction.as_str()).await?;
-            let dot = request_api.graph_source(&request_project, &request_run_id).await?;
+            let stages = request_api
+                .stages(&request_project, &request_run_id)
+                .await?;
+            let svg = request_api
+                .graph_svg(
+                    &request_project,
+                    &request_run_id,
+                    selected_direction.as_str(),
+                )
+                .await?;
+            let dot = request_api
+                .graph_source(&request_project, &request_run_id)
+                .await?;
             Ok::<_, ApiError>((stages, svg, dot))
         }
     }));
@@ -537,6 +634,16 @@ mod tests {
     }
 
     #[test]
+    fn only_the_three_destructive_actions_require_confirmation() {
+        assert_eq!(confirmation_for("delete-confirm"), Some("delete"));
+        assert_eq!(confirmation_for("cancel-confirm"), Some("cancel"));
+        assert_eq!(confirmation_for("deny-confirm"), Some("deny"));
+        assert_eq!(confirmation_for("retry-confirm"), None);
+        assert_eq!(confirmation_for("delete"), None);
+        assert_eq!(confirmation_for("cancel"), None);
+    }
+
+    #[test]
     fn stage_sidebar_keeps_mounted_and_existing_destinations_separate() {
         let stage: Stage = serde_json::from_value(json!({
             "id": "build@1", "name": "build", "handler": "command", "status": "running", "usage": {}
@@ -548,9 +655,18 @@ mod tests {
         let mut dom = VirtualDom::new_with_props(fixture, stage);
         dom.rebuild_in_place();
         let html = dioxus_ssr::render(&dom);
-        assert!(html.contains("/dioxus/factories/project/fabro/runs/run%401/stages/build%401"), "{html}");
-        assert!(html.contains("/dioxus/factories/project/runs/run%401/files") == false, "{html}");
-        assert!(html.contains("/dioxus/factories/project/runs/run%401/source"), "{html}");
+        assert!(
+            html.contains("/dioxus/factories/project/fabro/runs/run%401/stages/build%401"),
+            "{html}"
+        );
+        assert!(
+            html.contains("/dioxus/factories/project/runs/run%401/files") == false,
+            "{html}"
+        );
+        assert!(
+            html.contains("/dioxus/factories/project/runs/run%401/source"),
+            "{html}"
+        );
     }
 
     #[test]

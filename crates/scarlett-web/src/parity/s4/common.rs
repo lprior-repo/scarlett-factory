@@ -58,7 +58,7 @@ pub fn RunLoadError(
             "The server could not provide this run. Check the error and try again.",
         ),
     };
-    let return_to = run_path(&project, &run_id);
+    let return_to = signin_return_to(&run_path(&project, &run_id));
     rsx! {
         section { class: "s4-error", role: "alert",
             h2 { "{title}" }
@@ -123,8 +123,16 @@ pub fn action_message(error: &ApiError, action: &str) -> String {
     }
 }
 
+pub fn signin_return_to(path: &str) -> String {
+    path.strip_prefix("/dioxus").unwrap_or(path).to_owned()
+}
+
 pub fn run_path(project: &str, id: &str) -> String {
-    format!("/dioxus/factories/{}/fabro/runs/{}", encode(project), encode(id))
+    format!(
+        "/dioxus/factories/{}/fabro/runs/{}",
+        encode(project),
+        encode(id)
+    )
 }
 
 pub fn runs_path(project: &str) -> String {
@@ -194,6 +202,15 @@ mod tests {
     }
 
     #[test]
+    fn signin_return_to_strips_only_the_router_prefix() {
+        assert_eq!(
+            signin_return_to("/dioxus/factories/project/fabro/runs/run%401"),
+            "/factories/project/fabro/runs/run%401"
+        );
+        assert_eq!(signin_return_to("/factories/project"), "/factories/project");
+    }
+
+    #[test]
     fn run_load_errors_distinguish_auth_access_missing_and_server_failures() {
         for (status, expected) in [
             (401, "Sign in required"),
@@ -208,6 +225,7 @@ mod tests {
             if status == 401 {
                 assert!(html.contains("/signin?returnTo="), "{html}");
                 assert!(html.contains("project"), "{html}");
+                assert!(!html.contains("returnTo=%2Fdioxus"), "{html}");
             } else {
                 assert!(!html.contains("/signin?"), "{html}");
             }
@@ -318,7 +336,7 @@ fn RunActions(
                 button {
                     r#type: "button",
                     disabled: pending,
-                    onclick: move |_| on_action.call("cancel".to_owned()),
+                    onclick: move |_| on_action.call("cancel-confirm".to_owned()),
                     {label("cancel", "Cancel", "Cancelling…")}
                 }
             }
@@ -350,7 +368,7 @@ fn RunActions(
                 button {
                     r#type: "button",
                     disabled: pending,
-                    onclick: move |_| on_action.call("deny".to_owned()),
+                    onclick: move |_| on_action.call("deny-confirm".to_owned()),
                     {label("deny", "Deny", "Denying…")}
                 }
             }
@@ -402,10 +420,19 @@ pub fn TitleEditor(project: String, api: Api, run: Run, on_saved: EventHandler<R
     let mut error = use_signal(|| None::<String>);
     let id = run.id.clone();
     let original = run.title.clone();
+    let escape_draft = original.clone();
     rsx! {
         div { class: "s4-title-editor",
             if editing() {
                 form {
+                    onkeydown: move |event| {
+                        if event.key() == Key::Escape && !busy() {
+                            event.prevent_default();
+                            editing.set(false);
+                            draft.set(escape_draft.clone());
+                            error.set(None);
+                        }
+                    },
                     onsubmit: move |event| {
                         event.prevent_default();
                         let title = draft().trim().to_owned();
