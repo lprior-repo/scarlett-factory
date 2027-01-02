@@ -238,6 +238,8 @@ mod mcptasks;
 mod mcptools;
 #[path = "factory-mounted-contracts/memoryclone.rs"]
 mod memoryclone;
+#[path = "factory-mounted-contracts/memoryma07.rs"]
+mod memoryma07;
 #[path = "factory-mounted-contracts/memorymessages.rs"]
 mod memorymessages;
 #[path = "factory-mounted-contracts/memoryobservation.rs"]
