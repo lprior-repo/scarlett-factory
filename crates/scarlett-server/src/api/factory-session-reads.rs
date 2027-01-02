@@ -141,6 +141,22 @@ pub(super) async fn guarded_session_resource_with_live(
     guarded_session_resource_with_policy(pool, session_id, integrations, live_resource, false).await
 }
 
+pub(super) async fn guarded_session_resource_with_live_on(
+    connection: &mut PgConnection,
+    session_id: &str,
+    integrations: &[&str],
+    live_resource: Option<&str>,
+) -> Result<Option<String>, sqlx::Error> {
+    guarded_session_resource_with_policy_on(
+        connection,
+        session_id,
+        integrations,
+        live_resource,
+        false,
+    )
+    .await
+}
+
 pub(super) async fn guarded_session_resource_with_live_strict(
     pool: &PgPool,
     session_id: &str,
@@ -158,14 +174,31 @@ async fn guarded_session_resource_with_policy(
     require_existing_session: bool,
 ) -> Result<Option<String>, sqlx::Error> {
     let mut connection = pool.acquire().await?;
-    let session = session_row_on(&mut connection, session_id, integrations).await?;
+    guarded_session_resource_with_policy_on(
+        &mut connection,
+        session_id,
+        integrations,
+        live_resource,
+        require_existing_session,
+    )
+    .await
+}
+
+async fn guarded_session_resource_with_policy_on(
+    connection: &mut PgConnection,
+    session_id: &str,
+    integrations: &[&str],
+    live_resource: Option<&str>,
+    require_existing_session: bool,
+) -> Result<Option<String>, sqlx::Error> {
+    let session = session_row_on(connection, session_id, integrations).await?;
     if session.as_ref().is_some_and(|session| !can_view(session)) {
         return Ok(None);
     }
     let (thread, resource) = match live_resource {
         Some(resource) => (None, resource.to_owned()),
         None => {
-            let thread = thread_row_on(&mut connection, session_id).await?;
+            let thread = thread_row_on(connection, session_id).await?;
             let resource = thread
                 .as_ref()
                 .and_then(|thread| thread.resource_id.clone())
@@ -179,7 +212,7 @@ async fn guarded_session_resource_with_policy(
     }
     if !resource.is_empty()
         && resource != session_id
-        && !reaches_resource_on(&mut connection, &resource, integrations).await?
+        && !reaches_resource_on(connection, &resource, integrations).await?
     {
         return Ok(None);
     }
