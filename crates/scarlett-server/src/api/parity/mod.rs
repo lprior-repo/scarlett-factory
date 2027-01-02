@@ -1,3 +1,28 @@
+pub mod error;
+pub mod page;
+pub mod principal;
+pub mod project;
+pub mod request_id;
+pub mod scope_audit;
+#[cfg(test)]
+mod tests;
+
+pub use error::{ApiError, ErrorIssue, HttpError, ValidationContext};
+pub use page::{Page, PageCursor, PageRequest};
+pub use principal::{ApiPrincipal, CredentialStore, NewCredential, PrincipalKind};
+pub use project::ProjectScope;
+pub use request_id::RequestId;
+
+pub async fn authorize_request(
+    pool: &sqlx::PgPool,
+    request: &Request,
+) -> Result<(ApiPrincipal, ProjectScope), ApiError> {
+    let principal = ApiPrincipal::resolve(pool, request, jiff::Timestamp::now()).await?;
+    let scope = ProjectScope::from_headers(pool, &principal, request.headers()).await?;
+    principal.confine_worker_dispatch(request.method(), request.uri().path())?;
+    Ok((principal, scope))
+}
+
 use std::cmp::Ordering;
 
 use axum::{
@@ -283,7 +308,7 @@ pub(crate) async fn outside_api_dispatch(request: Request, next: Next) -> Respon
 }
 
 #[cfg(test)]
-mod tests {
+mod registry_tests {
     use std::collections::HashSet;
 
     use axum::{
