@@ -78,45 +78,71 @@ pub fn access_label(provider: Option<&str>) -> Option<&'static str> {
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(default, rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
 pub struct SandboxDetails {
     pub sandbox: Sandbox,
     pub status: SandboxStatus,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(default, rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
 pub struct Sandbox {
     pub provider: String,
-    pub runtime: Option<SandboxRuntime>,
+    pub runtime: SandboxRuntime,
+    #[serde(default)]
     pub image: Option<String>,
+    #[serde(default)]
     pub snapshot: Option<String>,
+    #[serde(default)]
     pub ready_duration_ms: Option<u64>,
+    #[serde(default)]
     pub retained: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(default, rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
 pub struct SandboxRuntime {
-    pub id: Option<String>,
-    pub working_directory: Option<String>,
+    pub id: String,
+    pub working_directory: String,
+    pub repo_cloned: Option<bool>,
+    pub clone_origin_url: Option<String>,
+    pub clone_branch: Option<String>,
+    #[serde(default)]
+    pub workspace_root: Option<String>,
+    #[serde(default)]
+    pub repos_root: Option<String>,
+    #[serde(default)]
+    pub primary_repo_path: Option<String>,
+    #[serde(default)]
+    pub primary_repo_link: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(default, rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
 pub struct SandboxStatus {
-    pub id: Option<String>,
+    pub id: String,
     pub state: String,
+    #[serde(default)]
     pub provider_state: Option<String>,
+    #[serde(default)]
     pub region: Option<String>,
+    #[serde(default)]
     pub image: Option<String>,
+    #[serde(default)]
     pub snapshot: Option<String>,
+    #[serde(default)]
     pub sandbox_kind: Option<String>,
+    #[serde(default)]
     pub web_url: Option<String>,
+    #[serde(default)]
     pub created_at: Option<String>,
+    #[serde(default)]
     pub updated_at: Option<String>,
+    #[serde(default)]
     pub resources: Option<SandboxResources>,
+    #[serde(default)]
     pub network: Option<NetworkPolicy>,
+    #[serde(default)]
     pub labels: BTreeMap<String, String>,
 }
 
@@ -148,7 +174,7 @@ pub struct DomainAllowList {
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(default, rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
 pub struct SandboxService {
     pub port: u16,
     pub addresses: Vec<String>,
@@ -157,17 +183,18 @@ pub struct SandboxService {
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(default, rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
 pub struct SandboxFileEntry {
     pub name: String,
     pub is_dir: bool,
+    #[serde(default)]
     pub size: Option<u64>,
     #[serde(default)]
     pub path: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(default, rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
 pub struct VncPreview {
     pub url: String,
     pub provider: String,
@@ -348,6 +375,7 @@ pub fn breadcrumbs(path: &str) -> Vec<Breadcrumb> {
 pub fn SandboxScreen(
     registration: Registration,
     project_id: Option<String>,
+    workflow_id: String,
     run_id: String,
     mode: Option<String>,
 ) -> Element {
@@ -364,12 +392,16 @@ pub fn SandboxScreen(
         .and_then(|result| result.as_ref().ok())
         .and_then(Option::as_ref)
         .map(|details| details.sandbox.provider.clone());
-    let initial = SandboxMode::normalize(mode.as_deref(), provider.as_deref());
-    let selected = use_signal(|| initial);
+    let selected = SandboxMode::normalize(mode.as_deref(), provider.as_deref());
+    let navigator = use_navigator();
     let toggle = || {
-        let mut selected = selected;
+        let navigator = navigator;
+        let workflow_id = workflow_id.clone();
+        let run_id = run_id.clone();
         rsx! {
-            ModeToggle { selected: *selected.read(), provider: provider.clone(), onchange: EventHandler::new(move |mode| selected.set(mode)) }
+            ModeToggle { selected, provider: provider.clone(), onchange: EventHandler::new(move |mode| {
+                navigator.replace(super::routes::sandbox_path(&workflow_id, &run_id, mode));
+            }) }
         }
     };
     rsx! {
@@ -385,7 +417,7 @@ pub fn SandboxScreen(
                 }
             }
             main { class: "min-w-0 flex-1 border-line lg:border-l lg:pl-6",
-                match *selected.read() {
+                match selected {
                     SandboxMode::Terminal => rsx! {
                         super::terminal::TerminalScreen {
                             registration: registration.clone(),
@@ -397,7 +429,10 @@ pub fn SandboxScreen(
                         }
                     },
                     SandboxMode::Services => rsx! { ServicesPanel { registration: registration.clone(), run_id: run_id.clone(), leading: toggle() } },
-                    SandboxMode::Filesystem => rsx! { FilesystemPanel { registration: registration.clone(), run_id: run_id.clone(), leading: toggle() } },
+                    SandboxMode::Filesystem => {
+                        let start_directory = provider_details_directory(&details_resource);
+                        rsx! { FilesystemPanel { key: "{start_directory}", registration: registration.clone(), run_id: run_id.clone(), initial_directory: start_directory, leading: toggle() } }
+                    },
                     SandboxMode::Vnc => rsx! { VncPanel { registration: registration.clone(), run_id: run_id.clone(), provider: provider.clone(), leading: toggle() } },
                 }
             }
@@ -434,11 +469,12 @@ fn ModeToggle(
 fn SandboxDetailsView(details: SandboxDetails) -> Element {
     let status = &details.status;
     let sandbox = &details.sandbox;
-    let runtime = sandbox.runtime.as_ref();
-    let id = status
-        .id
-        .as_ref()
-        .or(runtime.and_then(|runtime| runtime.id.as_ref()));
+    let runtime = &sandbox.runtime;
+    let id = if status.id.is_empty() {
+        Some(&runtime.id)
+    } else {
+        Some(&status.id)
+    };
     let region = status
         .region
         .clone()
@@ -461,7 +497,7 @@ fn SandboxDetailsView(details: SandboxDetails) -> Element {
             }
             DetailsPanel { title: "Overview",
                 DetailRow { label: "ID", value: id.cloned().unwrap_or_else(|| "—".to_owned()) }
-                DetailRow { label: "Working directory", value: runtime.and_then(|runtime| runtime.working_directory.clone()).unwrap_or_else(|| "—".to_owned()) }
+                DetailRow { label: "Working directory", value: runtime.working_directory.clone() }
                 DetailRow { label: "Region", value: region.unwrap_or_else(|| "—".to_owned()) }
                 DetailRow { label: "Image", value: image.cloned().unwrap_or_else(|| "—".to_owned()) }
                 if let Some(kind) = &status.sandbox_kind { DetailRow { label: "Kind", value: kind.clone() } }
@@ -607,9 +643,27 @@ fn ServiceRow(
     }
 }
 
+fn provider_details_directory(
+    details: &Resource<Result<Option<SandboxDetails>, ClientError>>,
+) -> String {
+    details
+        .read()
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .and_then(Option::as_ref)
+        .map(|details| details.sandbox.runtime.working_directory.clone())
+        .filter(|directory| !directory.is_empty())
+        .unwrap_or_else(|| "/".to_owned())
+}
+
 #[component]
-fn FilesystemPanel(registration: Registration, run_id: String, leading: Element) -> Element {
-    let mut directory = use_signal(|| "/".to_owned());
+fn FilesystemPanel(
+    registration: Registration,
+    run_id: String,
+    initial_directory: String,
+    leading: Element,
+) -> Element {
+    let mut directory = use_signal(|| initial_directory);
     let mut selected = use_signal(|| None::<SandboxFileEntry>);
     let mut revision = use_signal(|| 0_u64);
     let api = registration.sandbox.clone();

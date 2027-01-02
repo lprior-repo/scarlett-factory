@@ -484,12 +484,11 @@ pub fn TerminalScreen(
         .and_then(|result| result.as_ref().ok())
         .and_then(Option::as_ref)
         .and_then(|details| {
-            details
-                .sandbox
-                .runtime
-                .as_ref()
-                .and_then(|runtime| runtime.id.clone())
-                .or_else(|| Some(details.sandbox.provider.clone()))
+            Some(if details.sandbox.runtime.id.is_empty() {
+                details.sandbox.provider.clone()
+            } else {
+                details.sandbox.runtime.id.clone()
+            })
         });
     let access = super::sandbox::access_label(provider.as_deref());
     let mut copy_error = use_signal(|| None::<String>);

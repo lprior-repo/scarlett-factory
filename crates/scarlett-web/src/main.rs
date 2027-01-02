@@ -31,6 +31,7 @@ mod models;
 mod new_session;
 mod operations;
 mod overview;
+mod parity;
 mod rule_decisions;
 mod schedules;
 mod sessions;
@@ -46,6 +47,7 @@ use std::str::FromStr;
 use api::{BoardCatalog, Project};
 use board::BoardScreen;
 use new_session::{CardNewSession, NewSession, UserNewSession, WorkspaceNewSession};
+use parity::{RunSandbox, RunTerminal, RunWorkspace, RunWorkspaces};
 use ui::{Icon, NavItem};
 use workflow_runs::{WorkflowDefinition, WorkflowRun, WorkflowRuns, WorkflowSegment, Workflows};
 
@@ -269,6 +271,28 @@ enum Route {
         workflow_id: WorkflowSegment,
         run_id: WorkflowSegment,
     },
+    #[route("/workflows/:workflow_id/runs/:run_id/sandbox?:mode")]
+    RunSandbox {
+        workflow_id: WorkflowSegment,
+        run_id: WorkflowSegment,
+        mode: Option<String>,
+    },
+    #[route("/workflows/:workflow_id/runs/:run_id/terminal")]
+    RunTerminal {
+        workflow_id: WorkflowSegment,
+        run_id: WorkflowSegment,
+    },
+    #[route("/factories/:project_id/workspaces?:file")]
+    RunWorkspaces {
+        project_id: String,
+        file: Option<String>,
+    },
+    #[route("/factories/:project_id/workspaces/:workspace_id?:file")]
+    RunWorkspace {
+        project_id: String,
+        workspace_id: String,
+        file: Option<String>,
+    },
     #[route("/:..segments")]
     NotFound { segments: Vec<String> },
 }
@@ -287,6 +311,7 @@ fn App() -> Element {
     let features = use_resource(api::features);
     use_context_provider(|| features);
     use_context_provider(|| Signal::new(card_metadata::Drafts::default()));
+    use_context_provider(|| parity::SelectedProject(Signal::new(None)));
     rsx! {
         document::Stylesheet { href: asset!("/assets/factory.css") }
         document::Link { rel: "icon", href: asset!("/assets/favicon.svg"), r#type: "image/svg+xml" }
@@ -1011,7 +1036,7 @@ fn Sidebar(active: String) -> Element {
 }
 
 #[component]
-fn ErrorNotice(message: String) -> Element {
+pub(crate) fn ErrorNotice(message: String) -> Element {
     rsx! { p { class: "error", role: "alert", "{message}" } }
 }
 
@@ -1154,6 +1179,55 @@ mod tests {
             route("/factories/f1/boards/ops/config")
         );
         assert!(matches!(route("/nowhere/at/all"), Route::NotFound { .. }));
+    }
+
+    #[test]
+    fn run_sandbox_terminal_and_workspace_routes_parse() {
+        assert!(matches!(
+            route("/workflows/wf/runs/run-1/sandbox"),
+            Route::RunSandbox { workflow_id, run_id, mode: None }
+                if workflow_id.as_str() == "wf" && run_id.as_str() == "run-1"
+        ));
+        assert!(matches!(
+            route("/workflows/wf/runs/run-1/sandbox?mode=services"),
+            Route::RunSandbox { mode: Some(mode), .. } if mode == "services"
+        ));
+        assert!(matches!(
+            route("/workflows/wf/runs/run-1/sandbox?mode=vnc"),
+            Route::RunSandbox { mode: Some(mode), .. } if mode == "vnc"
+        ));
+        assert!(matches!(
+            route("/workflows/wf/runs/run-1/terminal"),
+            Route::RunTerminal { workflow_id, run_id }
+                if workflow_id.as_str() == "wf" && run_id.as_str() == "run-1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/workspaces"),
+            Route::RunWorkspaces { project_id, file: None } if project_id == "f1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/workspaces?file=docs/a.md"),
+            Route::RunWorkspaces { project_id, file: Some(file) }
+                if project_id == "f1" && file == "docs/a.md"
+        ));
+        assert!(matches!(
+            route("/factories/f1/workspaces/ws-1"),
+            Route::RunWorkspace { project_id, workspace_id, file: None }
+                if project_id == "f1" && workspace_id == "ws-1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/workspaces/ws-1?file=README.md"),
+            Route::RunWorkspace { workspace_id, file: Some(file), .. }
+                if workspace_id == "ws-1" && file == "README.md"
+        ));
+        assert!(matches!(
+            route("/factories/f1/workspaces/ws-1/threads/t1"),
+            Route::WorkspaceSession { .. }
+        ));
+        assert!(matches!(
+            route("/factories/f1/workspaces/ws-1/new/draft-1"),
+            Route::WorkspaceNewSession { .. }
+        ));
     }
 
     #[test]

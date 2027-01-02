@@ -1,3 +1,6 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use dioxus::{core::Mutation, prelude::*};
 
 use super::*;
@@ -146,24 +149,27 @@ fn workspace_file_formats_and_tree_keys_follow_contract() {
 #[test]
 fn sandbox_preview_limits_and_network_states_are_consumable() {
     assert!(matches!(
-        declared_preview(Some(256 * 1024 + 1)),
+        sandbox::declared_preview(Some(256 * 1024 + 1)),
         Some(sandbox::FilePreview::TooLarge(_))
     ));
-    assert_eq!(classify_preview(b""), sandbox::FilePreview::Empty);
-    assert_eq!(classify_preview(b"a\0b"), sandbox::FilePreview::Binary);
+    assert_eq!(sandbox::classify_preview(b""), sandbox::FilePreview::Empty);
     assert_eq!(
-        classify_preview(b"hello"),
+        sandbox::classify_preview(b"a\0b"),
+        sandbox::FilePreview::Binary
+    );
+    assert_eq!(
+        sandbox::classify_preview(b"hello"),
         sandbox::FilePreview::Text("hello".to_owned())
     );
     assert_eq!(
-        network_description(Some(&NetworkPolicy::Cidr {
+        sandbox::network_description(Some(&sandbox::NetworkPolicy::Cidr {
             cidr_allow_list: sandbox::CidrAllowList {
                 cidrs: vec!["10.0.0.0/8".to_owned()]
             }
         })),
         (
             "CIDR allow list".to_owned(),
-            Some(("Allowed CIDRs".to_owned(), "10.0.0.0/8".to_owned()))
+            Some(("Allowed CIDRs", "10.0.0.0/8".to_owned()))
         )
     );
 }
@@ -189,11 +195,20 @@ fn workspace_loading_and_retry_render_consumer_text() {
     );
 }
 
+thread_local! {
+    static FIXTURE_PROJECT: RefCell<Option<Signal<Option<String>>>> = const { RefCell::new(None) };
+}
+
 #[derive(Default)]
 struct FakeTransport {
     calls: std::sync::Mutex<Vec<(String, Option<String>)>>,
     sockets: std::sync::Mutex<Vec<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
-    selected_project: std::sync::Mutex<Option<Signal<Option<String>>>>,
+}
+
+impl PartialEq for FakeTransport {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
 }
 
 struct FakeSocket {
@@ -258,7 +273,7 @@ impl api::SandboxApi for UnavailableSandbox {
         _run_id: &'a str,
         _path: &'a str,
     ) -> api::BoxFuture<'a, Result<Vec<u8>, ClientError>> {
-        Box::pin(async { Err(ClientError::transport("unavailable")) })
+        Box::pin(async { Err(ClientError::transport("unavailable".to_owned())) })
     }
 
     fn preview<'a>(
@@ -266,18 +281,18 @@ impl api::SandboxApi for UnavailableSandbox {
         _run_id: &'a str,
         _port: u16,
     ) -> api::BoxFuture<'a, Result<String, ClientError>> {
-        Box::pin(async { Err(ClientError::transport("unavailable")) })
+        Box::pin(async { Err(ClientError::transport("unavailable".to_owned())) })
     }
 
     fn vnc<'a>(&'a self, _run_id: &'a str) -> api::BoxFuture<'a, Result<VncPreview, ClientError>> {
-        Box::pin(async { Err(ClientError::transport("unavailable")) })
+        Box::pin(async { Err(ClientError::transport("unavailable".to_owned())) })
     }
 
     fn access_command<'a>(
         &'a self,
         _run_id: &'a str,
     ) -> api::BoxFuture<'a, Result<String, ClientError>> {
-        Box::pin(async { Err(ClientError::transport("unavailable")) })
+        Box::pin(async { Err(ClientError::transport("unavailable".to_owned())) })
     }
 }
 
@@ -306,7 +321,7 @@ impl api::WorkspaceApi for UnavailableWorkspace {
         _path: &'a str,
         _encoding: Option<&'a str>,
     ) -> api::BoxFuture<'a, Result<WorkspaceFile, ClientError>> {
-        Box::pin(async { Err(ClientError::transport("unavailable")) })
+        Box::pin(async { Err(ClientError::transport("unavailable".to_owned())) })
     }
 
     fn mkdir<'a>(
@@ -345,7 +360,7 @@ impl api::WorkspaceApi for UnavailableWorkspace {
 #[component]
 fn TerminalFixture(transport: Arc<FakeTransport>, initial_project: Option<String>) -> Element {
     let selected_project = use_signal(|| initial_project.clone());
-    *transport.selected_project.lock().unwrap() = Some(selected_project);
+    FIXTURE_PROJECT.with(|slot| *slot.borrow_mut() = Some(selected_project));
     TerminalScreen(terminal::TerminalScreenProps {
         registration: registration(
             Arc::new(UnavailableSandbox),
@@ -379,12 +394,16 @@ fn terminal_does_not_connect_without_a_project() {
         },
     );
     dom.rebuild_in_place();
-    settle(&mut dom);
+    let mut text = Vec::new();
+    for _ in 0..8 {
+        text.extend(texts(dom.render_immediate_to_vec()));
+        dom.process_events();
+    }
     assert!(transport.calls.lock().unwrap().is_empty());
-    let text = texts(dom.render_immediate_to_vec());
     assert!(
         text.iter()
-            .any(|text| text.contains("Choose a project before opening the terminal."))
+            .any(|text| text.contains("Choose a project before opening the terminal.")),
+        "rendered text: {text:?}"
     );
 }
 
@@ -400,11 +419,7 @@ fn changing_terminal_project_closes_the_old_socket_and_connects_the_new_one() {
     );
     dom.rebuild_in_place();
     settle(&mut dom);
-    let selected_project = transport
-        .selected_project
-        .lock()
-        .unwrap()
-        .expect("fixture signal");
+    let mut selected_project = FIXTURE_PROJECT.with(|slot| slot.borrow().expect("fixture signal"));
     selected_project.set(Some("project-two".to_owned()));
     settle(&mut dom);
     assert_eq!(
@@ -418,4 +433,173 @@ fn changing_terminal_project_closes_the_old_socket_and_connects_the_new_one() {
     assert_eq!(sockets.len(), 2);
     assert!(sockets[0].load(std::sync::atomic::Ordering::SeqCst));
     assert!(!sockets[1].load(std::sync::atomic::Ordering::SeqCst));
+}
+
+fn valid_sandbox_details_json() -> serde_json::Value {
+    serde_json::json!({
+        "sandbox": {
+            "provider": "docker",
+            "runtime": {
+                "id": "runtime-1",
+                "working_directory": "/work",
+                "repo_cloned": true,
+                "clone_origin_url": "https://example.com/repo.git",
+                "clone_branch": "main"
+            },
+            "image": null,
+            "snapshot": null,
+            "ready_duration_ms": 120,
+            "retained": false
+        },
+        "status": {
+            "id": "sandbox-1",
+            "state": "running",
+            "provider_state": "running",
+            "region": "local",
+            "labels": {},
+            "resources": null,
+            "network": null
+        }
+    })
+}
+
+#[test]
+fn sandbox_payloads_reject_missing_required_fields() {
+    let empty = serde_json::json!({});
+    assert!(serde_json::from_value::<SandboxDetails>(empty.clone()).is_err());
+    assert!(serde_json::from_value::<Sandbox>(empty.clone()).is_err());
+    assert!(serde_json::from_value::<SandboxRuntime>(empty.clone()).is_err());
+    assert!(serde_json::from_value::<SandboxStatus>(empty.clone()).is_err());
+    assert!(serde_json::from_value::<SandboxService>(empty.clone()).is_err());
+    assert!(serde_json::from_value::<VncPreview>(empty.clone()).is_err());
+    assert!(serde_json::from_value::<SandboxFileEntry>(empty).is_err());
+
+    let details = valid_sandbox_details_json();
+    for key in ["sandbox", "status"] {
+        let mut payload = details.clone();
+        payload.as_object_mut().unwrap().remove(key);
+        assert!(
+            serde_json::from_value::<SandboxDetails>(payload).is_err(),
+            "missing {key} must be rejected"
+        );
+    }
+    for key in ["provider", "runtime"] {
+        let mut payload = details.clone();
+        payload["sandbox"].as_object_mut().unwrap().remove(key);
+        assert!(
+            serde_json::from_value::<SandboxDetails>(payload).is_err(),
+            "missing sandbox.{key} must be rejected"
+        );
+    }
+    for key in ["id", "working_directory"] {
+        let mut payload = details.clone();
+        payload["sandbox"]["runtime"]
+            .as_object_mut()
+            .unwrap()
+            .remove(key);
+        assert!(
+            serde_json::from_value::<SandboxDetails>(payload).is_err(),
+            "missing runtime.{key} must be rejected"
+        );
+    }
+    for key in ["id", "state"] {
+        let mut payload = details.clone();
+        payload["status"].as_object_mut().unwrap().remove(key);
+        assert!(
+            serde_json::from_value::<SandboxDetails>(payload).is_err(),
+            "missing status.{key} must be rejected"
+        );
+    }
+
+    for key in ["port", "addresses", "processes", "preview_supported"] {
+        let mut payload = serde_json::json!({
+            "port": 3000,
+            "addresses": ["127.0.0.1:3000"],
+            "processes": ["node"],
+            "preview_supported": true
+        });
+        payload.as_object_mut().unwrap().remove(key);
+        assert!(
+            serde_json::from_value::<SandboxService>(payload).is_err(),
+            "missing service.{key} must be rejected"
+        );
+    }
+
+    for key in ["url", "provider", "port", "expires_in_secs"] {
+        let mut payload = serde_json::json!({
+            "url": "https://preview.example.com/sb/6080?token=**redacted**",
+            "provider": "daytona",
+            "port": 6080,
+            "expires_in_secs": 3600
+        });
+        payload.as_object_mut().unwrap().remove(key);
+        assert!(
+            serde_json::from_value::<VncPreview>(payload).is_err(),
+            "missing vnc.{key} must be rejected"
+        );
+    }
+
+    for key in ["name", "is_dir"] {
+        let mut payload = serde_json::json!({"name": "src", "is_dir": true, "size": 12});
+        payload.as_object_mut().unwrap().remove(key);
+        assert!(
+            serde_json::from_value::<SandboxFileEntry>(payload).is_err(),
+            "missing file entry.{key} must be rejected"
+        );
+    }
+}
+
+#[test]
+fn sandbox_payloads_accept_valid_and_nullable_fields() {
+    let details: SandboxDetails =
+        serde_json::from_value(valid_sandbox_details_json()).expect("valid sandbox details");
+    assert_eq!(details.sandbox.provider, "docker");
+    assert_eq!(details.sandbox.runtime.id, "runtime-1");
+    assert_eq!(details.sandbox.runtime.repo_cloned, Some(true));
+    assert_eq!(details.status.id, "sandbox-1");
+    assert_eq!(details.status.state, "running");
+
+    let mut nullable = valid_sandbox_details_json();
+    nullable["sandbox"]["runtime"]["repo_cloned"] = serde_json::Value::Null;
+    nullable["sandbox"]["runtime"]["clone_origin_url"] = serde_json::Value::Null;
+    nullable["sandbox"]["runtime"]["clone_branch"] = serde_json::Value::Null;
+    let details: SandboxDetails =
+        serde_json::from_value(nullable).expect("nullable required fields stay valid");
+    assert_eq!(details.sandbox.runtime.repo_cloned, None);
+    assert_eq!(details.sandbox.runtime.clone_origin_url, None);
+    assert_eq!(details.sandbox.runtime.clone_branch, None);
+
+    let service: SandboxService = serde_json::from_value(serde_json::json!({
+        "port": 3000,
+        "addresses": [],
+        "processes": [],
+        "preview_supported": false
+    }))
+    .expect("empty collections are valid");
+    assert_eq!(service.port, 3000);
+    assert!(service.addresses.is_empty());
+
+    let entry: SandboxFileEntry =
+        serde_json::from_value(serde_json::json!({"name": "src", "is_dir": true}))
+            .expect("optional size and path may be absent");
+    assert_eq!(entry.name, "src");
+    assert!(entry.is_dir);
+    assert_eq!(entry.size, None);
+
+    let mut absent_optional = valid_sandbox_details_json();
+    let runtime = absent_optional["sandbox"]["runtime"]
+        .as_object_mut()
+        .unwrap();
+    runtime.remove("repo_cloned");
+    runtime.remove("clone_origin_url");
+    runtime.remove("clone_branch");
+    let details: SandboxDetails =
+        serde_json::from_value(absent_optional).expect("absent Option fields deserialize as None");
+    assert_eq!(details.sandbox.runtime.repo_cloned, None);
+    assert_eq!(details.sandbox.runtime.clone_origin_url, None);
+    assert_eq!(details.sandbox.runtime.clone_branch, None);
+
+    let resources: SandboxResources =
+        serde_json::from_value(serde_json::json!({})).expect("every resource field is optional");
+    assert_eq!(resources.cpu_cores, None);
 }

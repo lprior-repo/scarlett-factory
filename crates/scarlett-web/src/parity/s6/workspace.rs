@@ -341,6 +341,17 @@ fn WorkspaceBrowser(
             .unwrap_or_default()
     });
     let mut selected_file = use_signal(|| file.clone());
+    let navigator = use_navigator();
+    let reactive_workspace = workspace_id.clone();
+    let reactive_file = file.clone();
+    use_effect(use_reactive!(|reactive_workspace, reactive_file| {
+        if let Some(id) = reactive_workspace {
+            if *selected_id.peek() != id {
+                selected_id.set(id);
+                selected_file.set(reactive_file);
+            }
+        }
+    }));
     let api = registration.workspace.clone();
     let mut info_resource = use_resource(move || {
         let api = api.clone();
@@ -383,9 +394,10 @@ fn WorkspaceBrowser(
                     class: "w-full rounded border border-line bg-panel px-3 py-2 sm:w-auto",
                     value: selected_id.read().clone(),
                     onchange: move |event| {
-                        let _ = project_id.clone();
-                        selected_id.set(event.value());
+                        let id = event.value();
+                        selected_id.set(id.clone());
                         selected_file.set(None);
+                        navigator.push(super::routes::workspace_path(&project_id, Some(&id), None));
                     },
                     for workspace in &workspaces {
                         option { key: "{workspace.id}", value: workspace.id.clone(), selected: workspace.id == *selected_id.read(),
@@ -407,7 +419,15 @@ fn WorkspaceBrowser(
                             if permissions.can_manage_skills { button { r#type: "button", aria_label: "Add skill", class: "rounded border px-2 py-1 text-xs", "Add skill" } }
                         }
                     }
-                    WorkspaceTree { registration: registration.clone(), workspace_id: selected_id.read().clone(), selected_file: selected_file.read().clone(), can_remove: permissions.can_remove, can_write: permissions.can_write }
+                    WorkspaceTree {
+                        registration: registration.clone(),
+                        project_id: project_id.clone(),
+                        workspace_id: selected_id.read().clone(),
+                        selected_file: selected_file.read().clone(),
+                        onopen: EventHandler::new(move |path: String| selected_file.set(Some(path))),
+                        can_remove: permissions.can_remove,
+                        can_write: permissions.can_write,
+                    }
                 }
                 main { class: "min-w-0 overflow-auto rounded-md border border-line",
                     if let Some(file) = selected_file.read().clone() {
@@ -424,8 +444,10 @@ fn WorkspaceBrowser(
 #[component]
 fn WorkspaceTree(
     registration: super::Registration,
+    project_id: String,
     workspace_id: String,
     selected_file: Option<String>,
+    onopen: EventHandler<String>,
     can_remove: bool,
     can_write: bool,
 ) -> Element {
@@ -433,6 +455,18 @@ fn WorkspaceTree(
     let mut cursor = use_signal(|| 0_usize);
     let mut listings = use_signal(std::collections::BTreeMap::<String, Vec<WorkspaceItem>>::new);
     let mut selected = use_signal(|| selected_file);
+    let navigator = use_navigator();
+    let open_project_id = project_id.clone();
+    let open_workspace_id = workspace_id.clone();
+    let open_file = EventHandler::new(move |path: String| {
+        selected.set(Some(path.clone()));
+        onopen.call(path.clone());
+        navigator.push(super::routes::workspace_path(
+            &open_project_id,
+            Some(&open_workspace_id),
+            Some(&path),
+        ));
+    });
     let revision = use_signal(|| 0_u64);
     let api = registration.workspace.clone();
     let id = workspace_id.clone();
@@ -462,7 +496,7 @@ fn WorkspaceTree(
                 if key == "Enter" || key == " " {
                     if let Some(row) = key_rows.get(cursor.read().min(key_rows.len().saturating_sub(1))) {
                         if !row.is_dir {
-                            selected.set(Some(row.path.clone()));
+                            open_file.call(row.path.clone());
                         }
                     }
                     return;
@@ -498,6 +532,7 @@ fn WorkspaceTree(
                             cursor,
                             expanded,
                             selected_file: selected,
+                            onopen: open_file,
                             can_write,
                             can_remove,
                         }
@@ -517,6 +552,7 @@ fn WorkspaceTreeRow(
     mut cursor: Signal<usize>,
     mut expanded: Signal<std::collections::BTreeSet<String>>,
     mut selected_file: Signal<Option<String>>,
+    onopen: EventHandler<String>,
     can_write: bool,
     can_remove: bool,
 ) -> Element {
@@ -541,6 +577,7 @@ fn WorkspaceTreeRow(
                     }
                 } else {
                     selected_file.set(Some(action_path.clone()));
+                    onopen.call(action_path.clone());
                 }
             },
             span { class: "min-w-0 flex-1 truncate", "{row.name}" if row.is_dir { "/" } }

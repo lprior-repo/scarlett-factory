@@ -20,7 +20,7 @@ struct RunRow {
 }
 
 #[component]
-pub(super) fn ProjectPicker(project: Signal<String>, onproject: EventHandler<String>) -> Element {
+pub(crate) fn ProjectPicker(project: Signal<String>, onproject: EventHandler<String>) -> Element {
     let projects = use_resource(api::projects);
     rsx! {
         label { r#for: "native-project-picker", "Browse Factory project" }

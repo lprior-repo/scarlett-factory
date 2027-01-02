@@ -9,7 +9,7 @@ pub(super) const PROJECTS: &str = "/web/factory/projects";
 const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'~');
 
 #[derive(Debug)]
-pub(super) enum ApiError {
+pub(crate) enum ApiError {
     Transport(gloo_net::Error),
     Http {
         status: u16,
@@ -175,7 +175,7 @@ pub(super) fn board_path(id: &str, key: &str) -> String {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
-pub(super) struct Project {
+pub(crate) struct Project {
     pub id: String,
     pub name: String,
 }
@@ -206,7 +206,7 @@ async fn board_read<T: DeserializeOwned>(url: &str) -> Result<T, ApiError> {
     decode(response).await
 }
 
-pub(super) async fn projects() -> Result<Vec<Project>, ApiError> {
+pub(crate) async fn projects() -> Result<Vec<Project>, ApiError> {
     Ok(board_read::<ProjectList>(PROJECTS).await?.projects)
 }
 

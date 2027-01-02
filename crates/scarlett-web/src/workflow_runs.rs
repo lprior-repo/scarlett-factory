@@ -9,6 +9,7 @@ use crate::{ErrorNotice, Route};
 use reads::{PAGE_SIZE, RunDetail, RunPage, run_detail, run_page, workflows};
 
 pub(super) use definition::WorkflowDefinition;
+pub(crate) use native::picker::ProjectPicker;
 pub(super) use reads::WorkflowSegment;
 
 #[component]
@@ -154,6 +155,10 @@ fn RunDetails(workflow_id: WorkflowSegment, run_id: WorkflowSegment) -> Element 
                 dd { "{workflow_id.as_str()}" }
                 dt { "Run ID" }
                 dd { "{run_id.as_str()}" }
+            }
+            nav { aria_label: "Run screens", class: "flex flex-wrap gap-3",
+                Link { to: Route::RunSandbox { workflow_id: workflow_id.clone(), run_id: run_id.clone(), mode: None }, "Sandbox" }
+                Link { to: Route::RunTerminal { workflow_id: workflow_id.clone(), run_id: run_id.clone() }, "Terminal" }
             }
             RunMonitor { workflow_id, run_id }
         }
