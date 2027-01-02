@@ -13,9 +13,12 @@ const HOST_WRAPPER_BYTES: usize = b"{\"Host\":}".len();
 const LIMIT_RECORD_BYTES: usize = b"{\"Error\":\"Limit\"}".len();
 const MAX_DRAIN_NODES: usize = 1_048_576;
 
-const _: () = assert!(MAX_DEPTH >= 1 && MAX_DEPTH <= 1024);
-const _: () = assert!(HOST_WRAPPER_BYTES >= 1 && HOST_WRAPPER_BYTES <= 1024);
-const _: () = assert!(LIMIT_RECORD_BYTES >= 1 && LIMIT_RECORD_BYTES <= 1024);
+const _: () = assert!(MAX_DEPTH >= 1);
+const _: () = assert!(MAX_DEPTH <= 1024);
+const _: () = assert!(HOST_WRAPPER_BYTES >= 1);
+const _: () = assert!(HOST_WRAPPER_BYTES <= 1024);
+const _: () = assert!(LIMIT_RECORD_BYTES >= 1);
+const _: () = assert!(LIMIT_RECORD_BYTES <= 1024);
 const _: () = assert!(MAX_DRAIN_NODES >= 1);
 
 struct Counter {
