@@ -156,10 +156,22 @@ pub fn decode_cost_budgets(bytes: &[u8]) -> Result<CostBudgets, String> {
     })
 }
 
+pub fn validate_recommendation_cursor(value: &str) -> Result<(), String> {
+    let valid = value.len() == 36
+        && value.bytes().enumerate().all(|(index, byte)| match index {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        });
+    if valid {
+        Ok(())
+    } else {
+        Err("Recommendation cursor must be a hyphenated UUID".into())
+    }
+}
+
 pub fn decode_recommendations(bytes: &[u8]) -> Result<RoutingRecommendations, String> {
     let dto: RecommendationsDto = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-    Ok(RoutingRecommendations {
-        recommendations: dto.recommendations.into_iter().map(|recommendation| {
+    let recommendations = dto.recommendations.into_iter().map(|recommendation| {
             let evidence = recommendation.evidence;
             let cost = evidence.cost_per_outcome_point;
             Recommendation {
@@ -182,7 +194,18 @@ pub fn decode_recommendations(bytes: &[u8]) -> Result<RoutingRecommendations, St
                 },
                 created_at: recommendation.created_at,
             }
-        }).collect(),
+        }).collect::<Vec<_>>();
+    for recommendation in &recommendations {
+        validate_recommendation_cursor(&recommendation.recommendation_id)?;
+    }
+    if let Some(cursor) = &dto.next_cursor {
+        validate_recommendation_cursor(cursor)?;
+        if recommendations.last().map(|row| &row.recommendation_id) != Some(cursor) {
+            return Err("nextCursor must identify the last returned recommendation".into());
+        }
+    }
+    Ok(RoutingRecommendations {
+        recommendations,
         next_cursor: dto.next_cursor,
     })
 }
@@ -203,7 +226,7 @@ mod tests {
 
     #[test]
     fn recommendation_evidence_preserves_nullable_values() {
-        let report = decode_recommendations(br#"{"recommendations":[{"recommendationId":"r1","revision":3,"status":"pending","taskType":"review","repoArea":null,"current":{"tier":"smart","model":null},"proposed":{"tier":"cheap","model":"local"},"reasonCodes":["low_cost"],"evidence":{"from":"2027-01-01T00:00:00Z","to":"2027-01-02T00:00:00Z","samples":0,"escalationRate":null,"spend":null,"costPerOutcomePoint":null},"createdAt":"2027-01-02T00:00:00Z"}],"nextCursor":null}"#).unwrap();
+        let report = decode_recommendations(br#"{"recommendations":[{"recommendationId":"00000000-0000-0000-0000-000000000001","revision":3,"status":"pending","taskType":"review","repoArea":null,"current":{"tier":"smart","model":null},"proposed":{"tier":"cheap","model":"local"},"reasonCodes":["low_cost"],"evidence":{"from":"2027-01-01T00:00:00Z","to":"2027-01-02T00:00:00Z","samples":0,"escalationRate":null,"spend":null,"costPerOutcomePoint":null},"createdAt":"2027-01-02T00:00:00Z"}],"nextCursor":null}"#).unwrap();
         let recommendation = &report.recommendations[0];
         assert_eq!(recommendation.evidence.samples, 0);
         assert_eq!(recommendation.evidence.spend_micro_usd, None);
@@ -213,14 +236,22 @@ mod tests {
 
     #[test]
     fn populated_recommendation_evidence_preserves_decimal_strings() {
-        let report = decode_recommendations(br#"{"recommendations":[{"recommendationId":"r1","revision":3,"status":"pending","taskType":"review","repoArea":"api","current":{"tier":"smart","model":"remote"},"proposed":{"tier":"cheap","model":"local"},"reasonCodes":["low_cost"],"evidence":{"from":"2027-01-01T00:00:00Z","to":"2027-01-02T00:00:00Z","samples":12,"escalationRate":0.25,"spend":{"microUsd":"1250000"},"costPerOutcomePoint":{"microUsd":"125","outcomePoints":"10000.00"}},"createdAt":"2027-01-02T00:00:00Z"}],"nextCursor":"next"}"#).unwrap();
+        let report = decode_recommendations(br#"{"recommendations":[{"recommendationId":"00000000-0000-0000-0000-000000000001","revision":3,"status":"pending","taskType":"review","repoArea":"api","current":{"tier":"smart","model":"remote"},"proposed":{"tier":"cheap","model":"local"},"reasonCodes":["low_cost"],"evidence":{"from":"2027-01-01T00:00:00Z","to":"2027-01-02T00:00:00Z","samples":12,"escalationRate":0.25,"spend":{"microUsd":"1250000"},"costPerOutcomePoint":{"microUsd":"125","outcomePoints":"10000.00"}},"createdAt":"2027-01-02T00:00:00Z"}],"nextCursor":"00000000-0000-0000-0000-000000000001"}"#).unwrap();
         let evidence = &report.recommendations[0].evidence;
         assert_eq!(evidence.samples, 12);
         assert_eq!(evidence.escalation_rate, Some(0.25));
         assert_eq!(evidence.spend_micro_usd.as_deref(), Some("1250000"));
         assert_eq!(evidence.cost_per_outcome_micro_usd.as_deref(), Some("125"));
         assert_eq!(evidence.outcome_points.as_deref(), Some("10000.00"));
-        assert_eq!(report.next_cursor.as_deref(), Some("next"));
+        assert_eq!(report.next_cursor.as_deref(), Some("00000000-0000-0000-0000-000000000001"));
+    }
+
+    #[test]
+    fn malformed_or_mismatched_recommendation_cursors_are_rejected() {
+        assert!(validate_recommendation_cursor("00000000-0000-0000-0000-00000000000G").is_err());
+        assert!(validate_recommendation_cursor("00000000-0000-0000-0000-00000000000A").is_ok());
+        let mismatched = decode_recommendations(br#"{"recommendations":[],"nextCursor":"00000000-0000-0000-0000-000000000001"}"#);
+        assert!(mismatched.is_err());
     }
 
     #[test]

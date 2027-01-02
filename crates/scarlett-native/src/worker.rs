@@ -1,4 +1,7 @@
-use crate::cost_controls::{CostBudgets, RoutingRecommendations, decode_cost_budgets, decode_recommendations};
+use crate::cost_controls::{
+    CostBudgets, RoutingRecommendations, decode_cost_budgets, decode_recommendations,
+    validate_recommendation_cursor,
+};
 use crate::fence::Selection;
 use crate::model::{
     ApiError, DailyCost, FlowRun, Goal, Project, RunFilter, decode_daily, decode_goals,
@@ -41,6 +44,7 @@ pub enum Command {
         request: u64,
         project: String,
         status: String,
+        before: Option<String>,
     },
 }
 
@@ -76,6 +80,7 @@ pub enum Message {
         selection: Selection,
         request: u64,
         status: String,
+        before: Option<String>,
         result: Result<RoutingRecommendations, ApiError>,
     },
 }
@@ -175,10 +180,11 @@ fn run(
                 request,
                 project,
                 status,
+                before,
             } => {
-                let result = recommendations_path(&project, &status)
+                let result = recommendations_path(&project, &status, before.as_deref())
                     .and_then(|path| get(&url, &path, false, decode_recommendations));
-                Message::RoutingRecommendations { selection, request, status, result }
+                Message::RoutingRecommendations { selection, request, status, before, result }
             }
             Command::RunDetail {
                 selection,
@@ -305,10 +311,19 @@ fn cost_budgets_path(project: &str) -> Result<String, ApiError> {
     Ok(format!("/web/factory/projects/{project}/cost-budgets"))
 }
 
-fn recommendations_path(project: &str, status: &str) -> Result<String, ApiError> {
+fn recommendations_path(project: &str, status: &str, before: Option<&str>) -> Result<String, ApiError> {
     let project = encode_segment(project)?;
     encode_recommendation_status(status)?;
-    Ok(format!("/web/factory/projects/{project}/routing-recommendations?status={status}&limit=25"))
+    let mut path = format!("/web/factory/projects/{project}/routing-recommendations?status={status}&limit=25");
+    if let Some(before) = before {
+        validate_recommendation_cursor(before).map_err(|message| ApiError {
+            code: "invalid_cursor".into(),
+            message,
+        })?;
+        path.push_str("&before=");
+        path.push_str(before);
+    }
+    Ok(path)
 }
 
 fn encode_recommendation_status(value: &str) -> Result<(), ApiError> {
@@ -373,10 +388,17 @@ mod tests {
     fn cost_control_paths_match_settled_routes() {
         assert_eq!(cost_budgets_path("p1").unwrap(), "/web/factory/projects/p1/cost-budgets");
         assert_eq!(
-            recommendations_path("p1", "pending").unwrap(),
+            recommendations_path("p1", "pending", None).unwrap(),
             "/web/factory/projects/p1/routing-recommendations?status=pending&limit=25"
         );
-        assert!(recommendations_path("p1", "unknown").is_err());
+        let cursor = "00000000-0000-0000-0000-000000000001";
+        assert_eq!(
+            recommendations_path("p1", "pending", Some(cursor)).unwrap(),
+            "/web/factory/projects/p1/routing-recommendations?status=pending&limit=25&before=00000000-0000-0000-0000-000000000001"
+        );
+        assert!(recommendations_path("p1", "unknown", None).is_err());
+        assert!(recommendations_path("p1", "pending", Some("ABC")).is_err());
+        assert!(recommendations_path("p1", "pending", Some("00000000-0000-0000-0000-00000000000G")).is_err());
     }
 
     #[test]
