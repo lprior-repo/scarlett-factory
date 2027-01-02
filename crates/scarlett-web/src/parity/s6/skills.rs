@@ -251,13 +251,16 @@ mod tests {
             metadata: Some(serde_json::json!({"owner": "acme", "repo": "skills"})),
             ..InstalledSkill::default()
         };
-        assert!(is_installed(&registry, &[by_metadata]));
+        assert!(is_installed(&registry, std::slice::from_ref(&by_metadata)));
         assert!(!is_installed(&registry, &[]));
         assert_eq!(
             installed_source_id(&by_metadata),
             Some("acme/skills/pdf".to_owned())
         );
-        assert!(is_installed(&skill("other/skills", "pdf"), &[by_metadata]));
+        assert!(is_installed(
+            &skill("other/skills", "pdf"),
+            std::slice::from_ref(&by_metadata)
+        ));
     }
 
     #[test]

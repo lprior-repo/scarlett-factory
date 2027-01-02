@@ -32,10 +32,11 @@ pub fn RunsListScreen(
     let mut revision = use_signal(|| 0u64);
     let request_project = project.clone();
     let refresh = revision();
-    let resource = use_resource(use_reactive!(|(api, request_project, refresh)| {
+    let resource_api = api.clone();
+    let resource = use_resource(use_reactive!(|(resource_api, request_project, refresh)| {
         let _ = refresh;
         let query = query();
-        async move { api.list_runs(&request_project, &query).await }
+        async move { resource_api.list_runs(&request_project, &query).await }
     }));
     let mut search = use_signal(|| search);
     let mut phase = use_signal(|| phase);
@@ -487,7 +488,7 @@ mod tests {
         assert!(initial.query.include_archived);
         assert_eq!(initial.query.limit, 100);
         assert_eq!(initial.query.offset, 50);
-        assert_eq!(initial.query.direction, super::model::Direction::Asc);
+        assert_eq!(initial.query.direction, super::super::model::Direction::Asc);
     }
 }
 

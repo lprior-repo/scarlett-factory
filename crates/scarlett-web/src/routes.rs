@@ -733,7 +733,7 @@ pub(crate) fn return_to_route(raw: Option<&str>) -> Option<Route> {
 mod tests {
     use std::str::FromStr;
 
-    use super::{Route, config_route, return_to_route};
+    use super::{Route, config_route, raw_query, return_to_route};
     use crate::parity;
 
     fn route(path: &str) -> Route {
@@ -1090,7 +1090,8 @@ mod tests {
             Route::ExperimentItem { experiment_id, item_id, .. } if experiment_id == "e1" && item_id == "i1"
         ));
         let raw = "search=a%2Fb+c&contender=one&contender=two%26three";
-        let query = raw_query(&format!("/factories/f1/experiments/compare?{raw}"));
+        let path = format!("/factories/f1/experiments/compare?{raw}");
+        let query = raw_query(&path);
         let pairs = crate::parity::s16::query_pairs(query);
         assert_eq!(crate::parity::s16::first(&pairs, "search"), Some("a/b c"));
         assert_eq!(crate::parity::s16::first(&pairs, "contender"), Some("one"));

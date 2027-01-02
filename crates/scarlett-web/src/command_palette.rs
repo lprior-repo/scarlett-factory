@@ -374,17 +374,17 @@ mod tests {
     -> Result<(), serde_json::Error> {
         let late_a = catalog("a")?;
         assert!(!work_board_from_snapshot(&late_a, Some("b")));
-        let commands = commands(Some("b"), &[], false, &knowledge_flags()?);
-        assert!(!commands.iter().any(|command| command.label == "Go to Work"));
+        let loading_commands = commands(Some("b"), &[], false, &knowledge_flags()?);
+        assert!(!loading_commands.iter().any(|command| command.label == "Go to Work"));
         assert!(
-            commands
+            loading_commands
                 .iter()
                 .all(|command| !command.route.to_string().contains("/factories/a"))
         );
         let loaded_b = catalog("b")?;
         assert!(work_board_from_snapshot(&loaded_b, Some("b")));
-        let commands = commands(Some("b"), &[], true, &knowledge_flags()?);
-        assert!(commands.iter().any(|command| {
+        let loaded_commands = commands(Some("b"), &[], true, &knowledge_flags()?);
+        assert!(loaded_commands.iter().any(|command| {
             command.label == "Go to Work"
                 && command.route
                     == (Route::Work {

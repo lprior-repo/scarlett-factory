@@ -33,7 +33,7 @@ impl SelectedProject {
         try_consume_context::<Self>().and_then(Self::get)
     }
 
-    fn get(self) -> Option<String> {
+    pub(crate) fn get(self) -> Option<String> {
         self.0.read().clone()
     }
 
@@ -125,11 +125,13 @@ pub(crate) fn RunTerminal(
     run_id: WorkflowSegment,
     project: Option<String>,
 ) -> Element {
-    RunTerminalPage {
-        workflow_id,
-        run_id,
-        project,
-        chromeless: false,
+    rsx! {
+        RunTerminalPage {
+            workflow_id,
+            run_id,
+            project,
+            chromeless: false,
+        }
     }
 }
 
@@ -139,11 +141,13 @@ pub(crate) fn RunTerminalFull(
     run_id: WorkflowSegment,
     project: Option<String>,
 ) -> Element {
-    RunTerminalPage {
-        workflow_id,
-        run_id,
-        project,
-        chromeless: true,
+    rsx! {
+        RunTerminalPage {
+            workflow_id,
+            run_id,
+            project,
+            chromeless: true,
+        }
     }
 }
 
@@ -659,8 +663,8 @@ mod tests {
         ));
         FIXTURE_HISTORY.with(|slot| *slot.borrow_mut() = Some(history.clone()));
         dioxus::history::provide_history_context(history);
-        let workflow_id = WorkflowSegment::from("wf".to_owned());
-        let run_id = WorkflowSegment::from("run-one".to_owned());
+        let workflow_id = WorkflowSegment::try_from("wf".to_owned()).unwrap();
+        let run_id = WorkflowSegment::try_from("run-one".to_owned()).unwrap();
         if props.sandbox {
             rsx! { RunSandbox { workflow_id, run_id, mode: None } }
         } else {
@@ -683,13 +687,10 @@ mod tests {
         (dom, apis)
     }
 
-    fn change_event(value: &str) -> Rc<dyn std::any::Any> {
-        Rc::new(Event::new(
-            dioxus::html::FormData::new(TestFormData {
-                value: value.to_owned(),
-            }),
-            true,
-        ))
+    fn change_event(value: &str) -> Rc<dioxus::html::FormData> {
+        Rc::new(dioxus::html::FormData::new(TestFormData {
+            value: value.to_owned(),
+        }))
     }
 
     struct TestFormData {
@@ -715,14 +716,12 @@ mod tests {
     }
 
     impl dioxus::html::HasFileData for TestFormData {
-        fn files(&self) -> Option<Vec<dioxus::html::FileData>> {
-            None
+        fn files(&self) -> Vec<dioxus::html::FileData> {
+            Vec::new()
         }
     }
 
     fn select_project(dom: &VirtualDom, value: &str) {
-        let mut nodes = dom.base_scope().child_views();
-        let _ = &mut nodes;
         dom.handle_event(
             "onchange",
             change_event(value),
