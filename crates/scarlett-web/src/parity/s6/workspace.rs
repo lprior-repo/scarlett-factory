@@ -92,10 +92,21 @@ pub struct WorkspacePermissions {
 
 pub fn normalize_folder_path(path: &str) -> String {
     path.trim()
-        .trim_start_matches("./")
-        .trim_start_matches('/')
-        .trim_end_matches('/')
-        .to_owned()
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .take_while(|part| *part != "..")
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+pub fn valid_workspace_mutation_path(path: &str) -> bool {
+    let normalized = normalize_folder_path(path);
+    !normalized.is_empty()
+        && path
+            .trim()
+            .split('/')
+            .filter(|part| !part.is_empty() && *part != ".")
+            .all(|part| part != "..")
 }
 
 pub fn describe_workspace_error(error: &super::ClientError, fallback: &str) -> String {
@@ -505,11 +516,9 @@ fn WorkspaceTree(
     let mut folder_dialog = use_signal(|| None::<String>);
     let mut delete_target = use_signal(|| None::<(String, String, bool)>);
     let open_file = onopen;
-    let revision = use_signal(|| 0_u64);
     let api = registration.workspace.clone();
     let id = workspace_id.clone();
     let root = use_resource(move || {
-        revision.read();
         let api = api.clone();
         let id = id.clone();
         async move { api.directory(&id, "").await }
@@ -533,7 +542,10 @@ fn WorkspaceTree(
                     listing_errors.write().remove(&path);
                 }
                 Err(error) => {
-                    listing_errors.write().insert(path, describe_workspace_error(&error, "Could not load folder."));
+                    listing_errors.write().insert(
+                        path,
+                        describe_workspace_error(&error, "Could not load folder."),
+                    );
                 }
             }
         });
@@ -601,7 +613,7 @@ fn WorkspaceTree(
                     workspace_id: workspace_id.clone(),
                     parent: Some(parent),
                     onclose: EventHandler::new(move |_| folder_dialog.set(None)),
-                    oncreated: EventHandler::new(move |_| { onrevision.call(()); root.restart(); }),
+                    oncreated: EventHandler::new(move |_| onrevision.call(())),
                 }
             }
             if let Some((path, name, is_dir)) = delete_target.read().clone() {
@@ -612,7 +624,7 @@ fn WorkspaceTree(
                     name,
                     is_dir,
                     onclose: EventHandler::new(move |_| delete_target.set(None)),
-                    ondeleted: EventHandler::new(move |_| { onrevision.call(()); root.restart(); listings.write().clear(); }),
+                    ondeleted: EventHandler::new(move |_| onrevision.call(())),
                 }
             }
         }
@@ -643,7 +655,7 @@ fn WorkspaceTreeRow(
     selected: bool,
     mut cursor: Signal<usize>,
     mut expanded: Signal<std::collections::BTreeSet<String>>,
-    mut     selected_file: Signal<Option<String>>,
+    mut selected_file: Signal<Option<String>>,
     onopen: EventHandler<String>,
     onexpand: EventHandler<String>,
     onnewfolder: EventHandler<String>,

@@ -5,7 +5,7 @@ use super::skills::{
     REGISTRY_PAGE_SIZE, RegistrySkill, format_installs, installed_skill_id, is_installed,
     parse_skill_source, searches_registry, skill_directory_name, skill_repository, update_summary,
 };
-use super::workspace::{mutation_error, normalize_folder_path};
+use super::workspace::{mutation_error, normalize_folder_path, valid_workspace_mutation_path};
 use super::{ClientError, Registration, empty_state, loading_state};
 
 fn joined_path(parent: &str, name: &str) -> String {
@@ -31,6 +31,11 @@ pub fn NewFolderDialog(
     let mut failure = use_signal(|| None::<String>);
     let normalized = normalize_folder_path(&path.read());
     let destination = joined_path(parent.as_deref().unwrap_or_default(), &normalized);
+    let valid = !destination.is_empty()
+        && parent
+            .as_deref()
+            .is_none_or(|parent| parent.is_empty() || valid_workspace_mutation_path(parent))
+        && (path.read().trim().is_empty() || valid_workspace_mutation_path(&path.read()));
     rsx! {
         div { class: "fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4", role: "presentation",
             section { role: "dialog", aria_modal: "true", aria_labelledby: "new-folder-title", class: "w-full max-w-md rounded-md border border-line bg-panel p-5",
@@ -38,7 +43,7 @@ pub fn NewFolderDialog(
                 form {
                     onsubmit: move |event| {
                         event.prevent_default();
-                        if destination.is_empty() || *pending.peek() {
+                        if !valid || *pending.peek() {
                             return;
                         }
                         pending.set(true);
@@ -73,12 +78,15 @@ pub fn NewFolderDialog(
                     if destination != normalized && !parent.as_deref().unwrap_or_default().is_empty() {
                         p { class: "mt-2 font-mono text-xs", "Creates {destination}" }
                     }
+                    if !valid && !path.read().trim().is_empty() {
+                        p { role: "alert", class: "mt-3 text-sm text-coral", "Enter a relative folder path without parent traversal." }
+                    }
                     if let Some(message) = failure.read().as_ref() {
                         p { role: "alert", class: "mt-3 text-sm text-coral", "{message}" }
                     }
                     div { class: "mt-5 flex justify-end gap-2",
                         button { r#type: "button", class: "rounded border px-3 py-2 text-sm", disabled: *pending.read(), onclick: move |_| onclose.call(()), "Cancel" }
-                        button { r#type: "submit", class: "rounded border px-3 py-2 text-sm", disabled: destination.is_empty() || *pending.read(), "Create" }
+                        button { r#type: "submit", class: "rounded border px-3 py-2 text-sm", disabled: !valid || *pending.read(), "Create" }
                     }
                 }
             }
@@ -99,6 +107,7 @@ pub fn DeleteDialog(
     let mut pending = use_signal(|| false);
     let mut failure = use_signal(|| None::<String>);
     let normalized = normalize_folder_path(&path);
+    let valid = valid_workspace_mutation_path(&path);
     rsx! {
         div { class: "fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4",
             section { role: "alertdialog", aria_modal: "true", aria_labelledby: "delete-title", class: "w-full max-w-md rounded-md border border-line bg-panel p-5",
@@ -113,15 +122,18 @@ pub fn DeleteDialog(
                 if let Some(message) = failure.read().as_ref() {
                     p { role: "alert", class: "mt-3 text-sm text-coral", "{message}" }
                 }
+                if !valid {
+                    p { role: "alert", class: "mt-3 text-sm text-coral", "This path is outside the workspace and cannot be deleted." }
+                }
                 div { class: "mt-5 flex justify-end gap-2",
                     button { r#type: "button", class: "rounded border px-3 py-2 text-sm", disabled: *pending.read(), onclick: move |_| onclose.call(()), "Cancel" }
                     button {
                         r#type: "button",
                         aria_label: "Confirm delete",
                         class: "rounded border border-coral px-3 py-2 text-sm text-coral",
-                        disabled: *pending.read(),
+                        disabled: *pending.read() || !valid,
                         onclick: move |_| {
-                            if *pending.peek() { return; }
+                            if *pending.peek() || !valid { return; }
                             pending.set(true);
                             failure.set(None);
                             let api = registration.workspace.clone();
@@ -153,19 +165,34 @@ pub fn DeleteDialog(
     }
 }
 
+#[derive(Default)]
+struct SearchOutcome {
+    hits: Vec<WorkspaceSearchHit>,
+    warning: Option<String>,
+}
+
 async fn search_workspace(
     registration: Registration,
     workspace_id: String,
     query: String,
-) -> Result<Vec<WorkspaceSearchHit>, ClientError> {
+) -> Result<SearchOutcome, ClientError> {
     let api = registration.workspace;
     let files = api.search(&workspace_id, &query);
     let skills = api.search_skills(&workspace_id, &query);
     let (files, skills) = futures::future::join(files, skills).await;
     match (files, skills) {
-        (Ok(files), Ok(skills)) => Ok(merge_search_hits(files, skills)),
-        (Ok(files), Err(_)) => Ok(merge_search_hits(files, Vec::new())),
-        (Err(_), Ok(skills)) => Ok(merge_search_hits(Vec::new(), skills)),
+        (Ok(files), Ok(skills)) => Ok(SearchOutcome {
+            hits: merge_search_hits(files, skills),
+            warning: None,
+        }),
+        (Ok(files), Err(error)) => Ok(SearchOutcome {
+            hits: merge_search_hits(files, Vec::new()),
+            warning: Some(format!("Skill search failed. {error}")),
+        }),
+        (Err(error), Ok(skills)) => Ok(SearchOutcome {
+            hits: merge_search_hits(Vec::new(), skills),
+            warning: Some(format!("File search failed. {error}")),
+        }),
         (Err(error), Err(_)) => Err(error),
     }
 }
@@ -185,7 +212,7 @@ pub fn WorkspaceSearch(
         let registration = registration.clone();
         async move {
             if query.is_empty() {
-                Ok(Vec::new())
+                Ok(SearchOutcome::default())
             } else {
                 search_workspace(registration, id, query).await
             }
@@ -209,13 +236,18 @@ pub fn WorkspaceSearch(
             if query.read().trim().is_empty() {
                 {empty_state("Search files and skills", "Type to find matching content.")}
             } else {
+                if let Some(Ok(outcome)) = results.read().as_ref() {
+                    if let Some(warning) = &outcome.warning {
+                        p { role: "status", class: "p-2 text-sm text-coral", "{warning}" }
+                    }
+                }
                 match &*results.read() {
                     None => rsx! { {loading_state("Searching…")} },
                     Some(Err(error)) => rsx! { p { role: "alert", class: "p-2 text-sm text-coral", "Search failed. {error}" } },
-                    Some(Ok(hits)) if hits.is_empty() => rsx! { {empty_state("No results", "Try a different search.")} },
-                    Some(Ok(hits)) => rsx! {
+                    Some(Ok(outcome)) if outcome.hits.is_empty() => rsx! { {empty_state("No results", "Try a different search.")} },
+                    Some(Ok(outcome)) => rsx! {
                         ul { aria_label: "Search results", class: "mt-2",
-                            for hit in hits {
+                            for hit in &outcome.hits {
                                 li { key: "{hit.path}",
                                     button {
                                         r#type: "button",
@@ -278,7 +310,9 @@ pub fn AddSkillDialog(
         async move {
             let Some(skill) = skill else { return Ok(None) };
             let Some(source) = skill_repository(&skill) else {
-                return Err(ClientError::transport("This skill has no valid registry source.".to_owned()));
+                return Err(ClientError::transport(
+                    "This skill has no valid registry source.".to_owned(),
+                ));
             };
             api.skills_sh_preview(&id, &source.owner, &source.repo, &source.path)
                 .await
@@ -315,7 +349,7 @@ pub fn AddSkillDialog(
                         h3 { class: "font-medium", if searches_registry(&query.read()) { "Search Results" } else { "Popular Skills" } }
                         match &*registry.read() {
                             None => rsx! { {loading_state("Loading skills…")} },
-                            Some(Err(_)) => rsx! { {empty_state("No skills found", "Try another search.")} },
+                            Some(Err(error)) => rsx! { p { role: "alert", class: "p-3 text-sm text-coral", "Could not load skills: {error}" } },
                             Some(Ok(registry)) if registry.skills.is_empty() => rsx! { {empty_state("No skills found", "Try another search.")} },
                             Some(Ok(registry)) => rsx! {
                                 ul { class: "mt-2",
@@ -418,7 +452,7 @@ pub fn UpdateSkillsButton(
                                 notice.set(Some(if failed.is_empty() {
                                     format!("{succeeded} skill(s) updated")
                                 } else {
-                                    format!("Failed to update {}", failed.join(", "))
+                                    format!("Updated {succeeded} skill(s); failed to update {}", failed.join(", "))
                                 }));
                                 onupdated.call(());
                             }

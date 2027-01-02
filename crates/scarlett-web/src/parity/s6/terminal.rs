@@ -168,8 +168,8 @@ impl Utf8Decoder {
                 Err(error) => {
                     let valid_up_to = error.valid_up_to();
                     if valid_up_to > 0 {
-                        let valid = std::str::from_utf8(&self.pending[..valid_up_to])
-                            .unwrap_or_default();
+                        let valid =
+                            std::str::from_utf8(&self.pending[..valid_up_to]).unwrap_or_default();
                         text.push_str(valid);
                         self.pending.drain(..valid_up_to);
                     }
@@ -203,49 +203,23 @@ pub fn terminal_dimensions(width_px: f64, height_px: f64) -> (u16, u16) {
     )
 }
 
-pub fn window_dimensions() -> Option<(u16, u16)> {
-    let window = web_sys::window()?;
-    let width = window.inner_width().ok()?.as_f64()?;
-    let height = window.inner_height().ok()?.as_f64()?;
-    Some(terminal_dimensions(width, height))
-}
-
-pub fn close_socket(socket: &TerminalSocketBox) {
+pub fn close_socket(socket: &TerminalSocketBox) -> Result<(), ClientError> {
     let mut socket = socket.0.borrow_mut();
-    let _ = socket.send(TerminalFrame::Close);
+    let result = socket.send(TerminalFrame::Close);
     socket.close();
+    result
 }
 
-struct WindowResizeListener {
-    window: web_sys::Window,
-    callback: Rc<Closure<dyn FnMut(JsValue)>>,
-}
-
-impl WindowResizeListener {
-    fn new(mut on_resize: impl FnMut() + 'static) -> Result<Self, ClientError> {
-        let window = web_sys::window()
-            .ok_or_else(|| ClientError::transport("Browser window is unavailable.".to_owned()))?;
-        let callback = Rc::new(Closure::<dyn FnMut(JsValue)>::new(move |_| on_resize()));
-        let add = function(window.as_ref(), "addEventListener").map_err(ClientError::transport)?;
-        add.call2(
-            window.as_ref(),
-            &JsValue::from_str("resize"),
-            AsRef::<JsValue>::as_ref(callback.as_ref()),
-        )
-        .map_err(|error| ClientError::transport(js_error(error)))?;
-        Ok(Self { window, callback })
-    }
-}
-
-impl Drop for WindowResizeListener {
-    fn drop(&mut self) {
-        if let Ok(remove) = function(self.window.as_ref(), "removeEventListener") {
-            let _ = remove.call2(
-                self.window.as_ref(),
-                &JsValue::from_str("resize"),
-                AsRef::<JsValue>::as_ref(self.callback.as_ref()),
-            );
-        }
+fn record_resize(
+    result: Option<Result<(), ClientError>>,
+    failure: &mut Signal<Option<TerminalFailure>>,
+) {
+    match result {
+        Some(Err(error)) => failure.set(Some(TerminalFailure {
+            message: error.description("Could not resize the terminal."),
+            recoverable: true,
+        })),
+        Some(Ok(())) | None => {}
     }
 }
 
@@ -605,37 +579,27 @@ pub fn TerminalScreen(
     let selected_project = project_id.or_else(|| registration.project_id.clone());
     let mut generation = use_signal(|| 0_u64);
     let mut decoder = use_signal(Utf8Decoder::default);
-    let mut resize_error = use_signal(|| None::<String>);
+    let mut measured_size = use_signal(|| (0.0, 0.0));
     let resize_active = active;
     let resize_status = status;
-    let send_resize = Rc::new(move || {
+    let mut resize_failure = failure;
+    let send_resize = Rc::new(move |width: f64, height: f64| {
         if *resize_status.peek() != TerminalStatus::Connected {
             return;
         }
-        let Some((cols, rows)) = window_dimensions() else {
-            return;
-        };
-        if let Some(socket) = resize_active.read().as_ref() {
-            let _ = socket
+        let (cols, rows) = terminal_dimensions(width, height);
+        let result = resize_active.read().as_ref().map(|socket| {
+            socket
                 .0
                 .borrow_mut()
-                .send(TerminalFrame::Resize { cols, rows });
-        }
+                .send(TerminalFrame::Resize { cols, rows })
+        });
+        record_resize(result, &mut resize_failure);
     });
-    let listener_resize = send_resize.clone();
-    let resize_listener = use_memo(move || {
-        let on_resize = listener_resize.clone();
-        WindowResizeListener::new(move || on_resize())
-            .map(Rc::new)
-            .map_err(|error| error.description("Could not watch terminal size."))
-    });
-    if let Some(Err(error)) = &*resize_listener.read() {
-        resize_error.set(Some(error.clone()));
-    }
     let mut active_drop = active;
     use_drop(move || {
         if let Some(socket) = active_drop.write().take() {
-            close_socket(&socket);
+            let _ = close_socket(&socket);
         }
     });
     let reactive_project = selected_project.clone();
@@ -651,7 +615,7 @@ pub fn TerminalScreen(
         let project_id = reactive_project.clone();
         let id = reactive_run_id.clone();
         if let Some(socket) = active.write().take() {
-            close_socket(&socket);
+            let _ = close_socket(&socket);
         }
         output.set(String::new());
         decoder.set(Utf8Decoder::default());
@@ -692,7 +656,7 @@ pub fn TerminalScreen(
             match api.connect(&id, project_id.as_deref(), events).await {
                 Ok(socket) => {
                     if *generation.peek() != current_generation {
-                        close_socket(&socket);
+                        let _ = close_socket(&socket);
                         return;
                     }
                     active.set(Some(socket));
@@ -720,7 +684,8 @@ pub fn TerminalScreen(
     let connected_resize = send_resize.clone();
     use_effect(move || {
         if *status.read() == TerminalStatus::Connected {
-            connected_resize();
+            let (width, height) = *measured_size.read();
+            connected_resize(width, height);
         }
     });
     rsx! {
@@ -778,9 +743,6 @@ pub fn TerminalScreen(
             if let Some(error) = copy_error.read().as_ref() {
                 p { role: "alert", class: "text-sm text-coral", "{error}" }
             }
-            if let Some(error) = resize_error.read().as_ref() {
-                p { role: "alert", class: "text-sm text-coral", "{error}" }
-            }
             if let Some(message) = failure.read().as_ref() {
                 {error_state("Terminal unavailable", &message.message, message.recoverable.then(|| {
                     let mut connection = connection;
@@ -794,6 +756,12 @@ pub fn TerminalScreen(
                 role: "log",
                 aria_label: "Terminal output",
                 tabindex: 0,
+                onresize: move |event| {
+                    if let Ok(size) = event.get_content_box_size() {
+                        measured_size.set((size.width, size.height));
+                        send_resize(size.width, size.height);
+                    }
+                },
                 onkeydown: move |event| {
                     if *status.read() != TerminalStatus::Connected {
                         return;

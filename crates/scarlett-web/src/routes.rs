@@ -3,7 +3,7 @@ use std::str::FromStr;
 
 use crate::new_session::{CardNewSession, NewSession, UserNewSession, WorkspaceNewSession};
 use crate::pages::*;
-use crate::parity::{RunSandbox, RunTerminal, RunWorkspace, RunWorkspaces};
+use crate::parity::{RunSandbox, RunTerminal, RunTerminalFull, RunWorkspace, RunWorkspaces};
 use crate::shell::AppShell;
 use crate::workflow_runs::{
     WorkflowDefinition, WorkflowRun, WorkflowRuns, WorkflowSegment, Workflows,
@@ -240,6 +240,11 @@ pub(crate) enum Route {
         workflow_id: WorkflowSegment,
         run_id: WorkflowSegment,
     },
+    #[route("/workflows/:workflow_id/runs/:run_id/terminal/full")]
+    RunTerminalFull {
+        workflow_id: WorkflowSegment,
+        run_id: WorkflowSegment,
+    },
     #[route("/factories/:project_id/workspaces?:file")]
     RunWorkspaces {
         project_id: String,
@@ -448,6 +453,19 @@ mod tests {
             route("/factories/f1/workspaces/ws1/new/draft1"),
             Route::WorkspaceNewSession { project_id, workspace_id, draft_session_id }
                 if project_id == "f1" && workspace_id == "ws1" && draft_session_id == "draft1"
+        ));
+    }
+
+    #[test]
+    fn full_terminal_route_parses_without_becoming_the_normal_terminal() {
+        assert!(matches!(
+            route("/workflows/wf/runs/run/terminal/full"),
+            Route::RunTerminalFull { workflow_id, run_id }
+                if workflow_id.as_str() == "wf" && run_id.as_str() == "run"
+        ));
+        assert!(matches!(
+            route("/workflows/wf/runs/run/terminal"),
+            Route::RunTerminal { .. }
         ));
     }
 

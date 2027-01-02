@@ -864,7 +864,9 @@ fn download_bytes(bytes: &[u8], name: &str) -> Result<(), super::ClientError> {
     let result = (|| {
         let document = web_sys::window()
             .and_then(|window| window.document())
-            .ok_or_else(|| super::ClientError::transport("Browser document is unavailable.".to_owned()))?;
+            .ok_or_else(|| {
+                super::ClientError::transport("Browser document is unavailable.".to_owned())
+            })?;
         let anchor = document
             .create_element("a")
             .map_err(|error| super::ClientError::transport(format!("{error:?}")))?

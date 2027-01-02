@@ -28,9 +28,8 @@ impl SelectedProject {
 }
 
 type RegistrationFactory = Arc<dyn Fn(&str) -> Registration>;
-type ProjectLoader = Arc<
-    dyn Fn() -> s6::api::BoxFuture<'static, Result<Vec<api::Project>, api::ApiError>>,
->;
+type ProjectLoader =
+    Arc<dyn Fn() -> s6::api::BoxFuture<'static, Result<Vec<api::Project>, api::ApiError>>>;
 
 #[derive(Clone)]
 pub(crate) struct RunScreens {
@@ -105,11 +104,49 @@ pub(crate) fn RunSandbox(
 
 #[component]
 pub(crate) fn RunTerminal(workflow_id: WorkflowSegment, run_id: WorkflowSegment) -> Element {
+    RunTerminalPage {
+        workflow_id,
+        run_id,
+        chromeless: false,
+    }
+}
+
+#[component]
+pub(crate) fn RunTerminalFull(workflow_id: WorkflowSegment, run_id: WorkflowSegment) -> Element {
+    RunTerminalPage {
+        workflow_id,
+        run_id,
+        chromeless: true,
+    }
+}
+
+#[component]
+fn RunTerminalPage(
+    workflow_id: WorkflowSegment,
+    run_id: WorkflowSegment,
+    chromeless: bool,
+) -> Element {
     let screens = use_context::<RunScreens>();
     let selected_project = use_context::<SelectedProject>();
     let project_id = selected_project.get();
     let workflow = workflow_id.as_str().to_owned();
     let run = run_id.as_str().to_owned();
+    if chromeless {
+        return rsx! {
+            ProjectRequired { project_id: project_id.clone() }
+            if let Some(project_id) = project_id {
+                TerminalScreen {
+                    key: "{project_id}/{workflow}/{run}",
+                    registration: screens.registration(&project_id),
+                    project_id: Some(project_id),
+                    run_id: run,
+                    workflow_id: Some(workflow),
+                    leading: None,
+                    chromeless: true,
+                }
+            }
+        };
+    }
     rsx! {
         main { class: "workflow-history",
             RunNav { workflow_id, run_id, project_id: project_id.clone() }
@@ -370,9 +407,7 @@ mod tests {
     struct FakeWorkspace;
 
     impl WorkspaceApi for FakeWorkspace {
-        fn list<'a>(
-            &'a self,
-        ) -> s6::api::BoxFuture<'a, Result<Vec<Workspace>, ClientError>> {
+        fn list<'a>(&'a self) -> s6::api::BoxFuture<'a, Result<Vec<Workspace>, ClientError>> {
             Box::pin(async { Ok(Vec::new()) })
         }
 
@@ -653,7 +688,12 @@ mod tests {
     fn select_project(dom: &VirtualDom, value: &str) {
         let mut nodes = dom.base_scope().child_views();
         let _ = &mut nodes;
-        dom.handle_event("onchange", change_event(value), dioxus::core::ElementId(2), true);
+        dom.handle_event(
+            "onchange",
+            change_event(value),
+            dioxus::core::ElementId(2),
+            true,
+        );
     }
 
     #[test]

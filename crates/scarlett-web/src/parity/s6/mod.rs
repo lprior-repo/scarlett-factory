@@ -7,6 +7,8 @@ pub mod workspace;
 pub mod workspace_actions;
 
 #[cfg(test)]
+mod regression;
+#[cfg(test)]
 mod tests;
 
 use std::fmt::{self, Display};

@@ -3,9 +3,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use super::sandbox::{SandboxDetails, SandboxFileEntry, SandboxService, VncPreview};
-use super::skills::{
-    RegistrySkills, SkillInstallResult, SkillUpdates, WorkspaceSkills,
-};
+use super::skills::{RegistrySkills, SkillInstallResult, SkillUpdates, WorkspaceSkills};
 use super::{ClientError, Workspace, WorkspaceInfo, WorkspaceItem};
 
 pub trait SandboxApi: Send + Sync {
@@ -62,10 +60,7 @@ pub trait WorkspaceApi: Send + Sync {
         id: &'a str,
         query: &'a str,
     ) -> BoxFuture<'a, Result<Vec<SkillSearchResult>, ClientError>>;
-    fn skills<'a>(
-        &'a self,
-        id: &'a str,
-    ) -> BoxFuture<'a, Result<WorkspaceSkills, ClientError>>;
+    fn skills<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<WorkspaceSkills, ClientError>>;
     fn skills_sh_search<'a>(
         &'a self,
         id: &'a str,
@@ -652,7 +647,12 @@ impl HttpWorkspaceApi {
             "repo": repo,
             "skillName": skill_name,
         });
-        post(&workspace_url(id, "/skills-sh/install"), &self.project_id, &body).await
+        post(
+            &workspace_url(id, "/skills-sh/install"),
+            &self.project_id,
+            &body,
+        )
+        .await
     }
 
     async fn skills_sh_update(
@@ -664,7 +664,12 @@ impl HttpWorkspaceApi {
             Some(skill_name) => serde_json::json!({"skillName": skill_name}),
             None => serde_json::json!({}),
         };
-        post(&workspace_url(id, "/skills-sh/update"), &self.project_id, &body).await
+        post(
+            &workspace_url(id, "/skills-sh/update"),
+            &self.project_id,
+            &body,
+        )
+        .await
     }
 
     async fn skills_sh_remove(
@@ -673,7 +678,12 @@ impl HttpWorkspaceApi {
         skill_name: &str,
     ) -> Result<SkillInstallResult, ClientError> {
         let body = serde_json::json!({"skillName": skill_name});
-        post(&workspace_url(id, "/skills-sh/remove"), &self.project_id, &body).await
+        post(
+            &workspace_url(id, "/skills-sh/remove"),
+            &self.project_id,
+            &body,
+        )
+        .await
     }
 }
 

@@ -113,8 +113,12 @@ pub fn installed_skill_id(skill: &RegistrySkill) -> Option<String> {
 }
 
 pub fn skills_sh_url(skill: &RegistrySkill) -> Option<String> {
-    skill_repository(skill)
-        .map(|source| format!("https://skills.sh/{}/{}/{}", source.owner, source.repo, skill.name))
+    skill_repository(skill).map(|source| {
+        format!(
+            "https://skills.sh/{}/{}/{}",
+            source.owner, source.repo, skill.name
+        )
+    })
 }
 
 pub fn installed_source_id(skill: &InstalledSkill) -> Option<String> {
@@ -202,7 +206,10 @@ mod tests {
             "https://github.com/anthropics/skills/frontend-design/",
             Some("ignored"),
         );
-        assert_eq!(source.map(|source| source.path), Some("frontend-design".into()));
+        assert_eq!(
+            source.map(|source| source.path),
+            Some("frontend-design".into())
+        );
         assert_eq!(
             parse_skill_source("github.com/anthropics/skills", None).map(|source| source.path),
             None
