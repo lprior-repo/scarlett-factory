@@ -175,6 +175,7 @@ pub(super) fn build_sql(plan: &Plan, scope: &ObservabilityScope) -> (String, Vec
     let limit_idx = idx;
     let roots = completed_current_roots_where(scope);
     let projection = wire_projection();
+    let projection_scope = scope.span_predicate("p.");
     let sql = format!(
         r#"WITH keys AS MATERIALIZED (
     SELECT c."traceId", c."spanId", c."startedAt"
@@ -191,7 +192,7 @@ pub(super) fn build_sql(plan: &Plan, scope: &ObservabilityScope) -> (String, Vec
 SELECT k.position, CASE WHEN k.position = ${limit_idx}::bigint THEN NULL ELSE {projection} END AS trace
 FROM page k
 LEFT JOIN public.scarlett_ai_spans p ON k.position < ${limit_idx}::bigint
-    AND p."traceId" = k."traceId" AND p."spanId" = k."spanId"
+    AND p."traceId" = k."traceId" AND p."spanId" = k."spanId" AND {projection_scope}
 )
 SELECT position = ${limit_idx}::bigint AS lookahead,
        CASE WHEN octet_length(trace) <= {MAX_TRACE_BYTES} THEN trace END AS trace
@@ -259,9 +260,8 @@ pub(super) fn build_offset_sql(
         SortDirection::Desc => "DESC",
     };
     let roots = completed_current_roots_where(scope);
-    let selection = format!(
-        "FROM public.scarlett_ai_spans c WHERE {roots}\n{where_conj}"
-    );
+    let projection_scope = scope.span_predicate("p.");
+    let selection = format!("FROM public.scarlett_ai_spans c WHERE {roots}\n{where_conj}");
     let order = format!(r#"{sort_col} {direction} NULLS LAST, "traceId" ASC"#);
     let projection = wire_projection();
     let count_sql = format!("SELECT COUNT(*)::bigint AS total {selection}");
@@ -276,7 +276,7 @@ pub(super) fn build_offset_sql(
 ), wire AS MATERIALIZED (
     SELECT k.position, {projection} AS trace
     FROM page k
-    JOIN public.scarlett_ai_spans p ON p."traceId" = k."traceId" AND p."spanId" = k."spanId"
+    JOIN public.scarlett_ai_spans p ON p."traceId" = k."traceId" AND p."spanId" = k."spanId" AND {projection_scope}
 )
 SELECT CASE WHEN octet_length(trace) <= {MAX_TRACE_BYTES} THEN trace END AS trace
 FROM wire ORDER BY position"#
