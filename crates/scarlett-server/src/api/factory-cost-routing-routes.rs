@@ -490,15 +490,15 @@ async fn approval_decision(
             )
             .await
             .map_err(map_approval_error)?;
-            tx.commit().await.map_err(|_| database())?;
             cost_approvals::requeue_approved_start(
-                &storage.pool,
+                &mut tx,
                 &scope.org,
                 scope.project,
                 approval_id,
             )
             .await
             .map_err(map_approval_error)?;
+            tx.commit().await.map_err(|_| database())?;
             approval_decision_json(response)
         } else {
             let response = cost_approvals::dismiss_approval(

@@ -3,12 +3,14 @@ use std::{error::Error, sync::Arc};
 use jiff::Timestamp;
 use scarlett_runtime::pg::{
     cost_approvals::{
-        CostApproval, approve_approval, requeue_approved_start, request_increase,
+        CostApproval, DispatchAuthorization, approve_approval,
+        authorize_or_request_dispatch_in, list_approvals, requeue_approved_start, request_increase,
     },
     cost_control::{
         BudgetInput, CostBudget, CostError, DispatchCostContext, authorize_dispatch_in,
-        create_budget, get_budget, release_attempt_grant_in,
+        create_budget, get_budget,
     },
+    cost_provider_calls::release_attempt_grant_in,
     work_item_funding::{
         AttemptIdentity, CallStatus, FundingError, end_attempts_in, fund_attempt_with_cost_in,
         hold_dead_lease_tickets, mark_unknown_in, release_ended_attempts, reserve_next_call_in,
@@ -39,6 +41,9 @@ fn context(project: Uuid, approval_id: Uuid, at: Timestamp) -> DispatchCostConte
         requested_by: REQUESTER,
         owner_id: OWNER,
         approval_id,
+        provider: "test-provider",
+        model: "test-model",
+        grant_microusd: GRANT,
         at,
     }
 }
@@ -56,6 +61,9 @@ async fn schema(pool: &PgPool) -> TestResult {
         .execute(pool)
         .await?;
     sqlx::raw_sql(include_str!("../../../../migrations/0461-cost-approval-consumption.sql"))
+        .execute(pool)
+        .await?;
+    sqlx::raw_sql(include_str!("../../../../migrations/0462-cost-dispatch-approval.sql"))
         .execute(pool)
         .await?;
     Ok(())
@@ -248,8 +256,8 @@ async fn approve(
         "request-hash",
     )
     .await?;
+    requeue_approved_start(&mut tx, work_item_funding::ORG, project, approval.approval_id).await?;
     tx.commit().await?;
-    requeue_approved_start(pool, work_item_funding::ORG, project, approval.approval_id).await?;
     Ok(())
 }
 
@@ -316,9 +324,8 @@ async fn concurrent_starts_competing_for_the_last_budget_never_overspend() -> Te
         )));
         let snapshot = budget_snapshot(&pool, project, budget.id).await?;
         assert_eq!(snapshot.reserved, GRANT);
-        assert_eq!(snapshot.spent, Some(GRANT));
+        assert_eq!(snapshot.spent, Some(0));
         assert_eq!(snapshot.remaining, Some(0));
-        assert!(snapshot.spent.unwrap() <= budget.limit_amount);
         let grants: i64 = sqlx::query_scalar(
             "SELECT count(*)::bigint FROM factory_cost_attempt_grants WHERE budget_id=$1",
         )
@@ -497,14 +504,14 @@ async fn crash_recovery_preserves_the_call_and_never_double_charges_it() -> Test
         funded(&pool, &next, project, Uuid::nil()).await?;
         let snapshot = budget_snapshot(&pool, project, budget.id).await?;
         assert_eq!(snapshot.reserved, GRANT + 50);
-        assert_eq!(snapshot.spent, Some(GRANT + 50));
+        assert_eq!(snapshot.spent, Some(0));
         for _ in 0..2 {
             let mut tx = pool.begin().await?;
             settle_call_in(&mut tx, &ticket.ticket_id, 20).await?;
             tx.commit().await?;
         }
         let snapshot = budget_snapshot(&pool, project, budget.id).await?;
-        assert_eq!(snapshot.spent, Some(GRANT + 20));
+        assert_eq!(snapshot.spent, Some(20));
         assert_eq!(snapshot.reserved, GRANT);
         let charged: i64 = sqlx::query_scalar(
             "SELECT COALESCE(sum(actual),0)::bigint FROM factory_cost_calls \

@@ -754,7 +754,7 @@ async fn reserve_call_number_in(
         .ok_or(FundingError::AttemptAllowanceExceeded)?
     };
     let ticket_id = Uuid::new_v4().to_string();
-    crate::pg::cost_control::reserve_provider_call_in(
+    crate::pg::cost_provider_calls::reserve_provider_call_in(
         tx,
         &ticket_id,
         identity,
@@ -938,7 +938,7 @@ pub(crate) async fn settle_call_in_inner(
     if updated != 1 {
         return Err(FundingError::SettlementConflict);
     }
-    crate::pg::cost_control::settle_provider_call_in(
+    crate::pg::cost_provider_calls::settle_provider_call_in(
         tx,
         ticket_id,
         actual_microusd,
@@ -996,7 +996,7 @@ pub async fn mark_unknown_in(
     .bind(reason)
     .execute(&mut **tx)
     .await?;
-    crate::pg::cost_control::mark_provider_call_unknown_in(tx, ticket_id).await?;
+    crate::pg::cost_provider_calls::mark_provider_call_unknown_in(tx, ticket_id).await?;
     read_ticket(tx, ticket_id, false)
         .await?
         .ok_or(FundingError::TicketConflict)
@@ -1113,7 +1113,7 @@ pub async fn end_attempts_in(
         .bind(row.try_get::<i64, _>("attempt_ordinal")?)
         .execute(&mut **tx)
         .await?;
-        crate::pg::cost_control::release_attempt_grant_in(
+        crate::pg::cost_provider_calls::release_attempt_grant_in(
             tx,
             pending_start_id,
             row.try_get::<i64, _>("work_item_generation")?,
@@ -1349,7 +1349,7 @@ pub async fn release_retry_in(
             return Err(FundingError::MissingPolicy);
         }
     }
-    crate::pg::cost_control::release_attempt_grant_in(
+    crate::pg::cost_provider_calls::release_attempt_grant_in(
         tx,
         &identity.pending_start_id,
         identity.work_item_generation,

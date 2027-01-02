@@ -1,17 +1,19 @@
 use jiff::Timestamp;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::{FromRow, PgPool, Postgres, Transaction, types::chrono::{DateTime, Utc}};
+use sqlx::{FromRow, Postgres, Transaction, types::chrono::{DateTime, Utc}};
 use uuid::Uuid;
 
 use super::cost_control::{CostBudget, CostError, DispatchCostContext, get_budget, period_bounds};
 use super::work_item_funding::AttemptIdentity;
 
+pub use super::cost_dispatch_approval::{DispatchAuthorization, authorize_or_request_dispatch_in};
+
 const MAX_LIMIT: i64 = 100;
-const APPROVAL_COLUMNS: &str = "a.id,a.budget_id,b.goal_id,b.tier,b.unit,b.period,\
+pub(super) const APPROVAL_COLUMNS: &str = "a.id,a.budget_id,b.goal_id,b.tier,b.unit,b.period,\
     a.current_limit,a.requested_limit,a.spent,a.blocked_work_item_ids,a.reason,\
     a.requested_by,a.status,a.revision,a.pending_start_id,a.created_at,a.expires_at,\
-    a.decided_at,a.decided_by,a.consumed_at";
+    a.decided_at,a.decided_by,a.consumed_at,a.provider,a.model,a.grant_microusd";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +39,9 @@ pub struct CostApproval {
     pub decided_at: Option<Timestamp>,
     pub decided_by: Option<String>,
     pub consumed_at: Option<Timestamp>,
+    pub provider: String,
+    pub model: String,
+    pub grant_microusd: i64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -47,27 +52,30 @@ pub struct CostApprovalDecision {
 }
 
 #[derive(FromRow)]
-struct ApprovalRow {
-    id: Uuid,
-    budget_id: Uuid,
+pub(super) struct ApprovalRow {
+    pub(super) id: Uuid,
+    pub(super) budget_id: Uuid,
     goal_id: Option<String>,
     tier: String,
     unit: String,
     period: String,
-    current_limit: i64,
-    requested_limit: i64,
-    spent: Option<i64>,
-    blocked_work_item_ids: Value,
-    reason: String,
-    requested_by: String,
-    status: String,
-    revision: i64,
-    pending_start_id: Option<Uuid>,
-    created_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
-    decided_at: Option<DateTime<Utc>>,
-    decided_by: Option<String>,
-    consumed_at: Option<DateTime<Utc>>,
+    pub(super) current_limit: i64,
+    pub(super) requested_limit: i64,
+    pub(super) spent: Option<i64>,
+    pub(super) blocked_work_item_ids: Value,
+    pub(super) reason: String,
+    pub(super) requested_by: String,
+    pub(super) status: String,
+    pub(super) revision: i64,
+    pub(super) pending_start_id: Option<Uuid>,
+    pub(super) created_at: DateTime<Utc>,
+    pub(super) expires_at: DateTime<Utc>,
+    pub(super) decided_at: Option<DateTime<Utc>>,
+    pub(super) decided_by: Option<String>,
+    pub(super) consumed_at: Option<DateTime<Utc>>,
+    pub(super) provider: String,
+    pub(super) model: String,
+    pub(super) grant_microusd: i64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -117,7 +125,7 @@ fn json_error(error: serde_json::Error) -> CostError {
     CostError::Database(sqlx::Error::Decode(Box::new(error)))
 }
 
-fn approval_dto(row: ApprovalRow, at: Timestamp) -> Result<CostApproval, CostError> {
+pub(super) fn approval_dto(row: ApprovalRow, at: Timestamp) -> Result<CostApproval, CostError> {
     let (period_from, period_to) = period_bounds(&row.period, at)?;
     let expires_at = from_db(row.expires_at)?;
     let status = if row.status == "pending" && expires_at <= at {
@@ -147,10 +155,13 @@ fn approval_dto(row: ApprovalRow, at: Timestamp) -> Result<CostApproval, CostErr
         decided_at: row.decided_at.map(from_db).transpose()?,
         decided_by: row.decided_by,
         consumed_at: row.consumed_at.map(from_db).transpose()?,
+        provider: row.provider,
+        model: row.model,
+        grant_microusd: row.grant_microusd,
     })
 }
 
-async fn lock_project(tx: &mut Transaction<'_, Postgres>, org: &str, project: Uuid) -> Result<String, CostError> {
+pub(super) async fn lock_project(tx: &mut Transaction<'_, Postgres>, org: &str, project: Uuid) -> Result<String, CostError> {
     let owner: Option<String> = sqlx::query_scalar("SELECT created_by FROM factory_projects WHERE org_id=$1 AND id=$2")
         .bind(org).bind(project).fetch_optional(&mut **tx).await?;
     let owner = owner.ok_or(CostError::NotFound)?;
@@ -161,13 +172,13 @@ async fn lock_project(tx: &mut Transaction<'_, Postgres>, org: &str, project: Uu
     Ok(owner)
 }
 
-async fn bump_project(tx: &mut Transaction<'_, Postgres>, org: &str, project: Uuid) -> Result<(), CostError> {
+pub(super) async fn bump_project(tx: &mut Transaction<'_, Postgres>, org: &str, project: Uuid) -> Result<(), CostError> {
     sqlx::query("UPDATE factory_cost_project_state SET revision=revision+1 WHERE org_id=$1 AND project_id=$2")
         .bind(org).bind(project).execute(&mut **tx).await?;
     Ok(())
 }
 
-async fn lock_approval(tx: &mut Transaction<'_, Postgres>, org: &str, project: Uuid, id: Uuid) -> Result<ApprovalRow, CostError> {
+pub(super) async fn lock_approval(tx: &mut Transaction<'_, Postgres>, org: &str, project: Uuid, id: Uuid) -> Result<ApprovalRow, CostError> {
     let sql = format!("SELECT {APPROVAL_COLUMNS} FROM factory_cost_approvals a JOIN factory_cost_budgets b ON b.id=a.budget_id \
         WHERE a.org_id=$1 AND a.project_id=$2 AND a.id=$3 AND b.org_id=$1 AND b.project_id=$2 FOR UPDATE OF a");
     sqlx::query_as(&sql).bind(org).bind(project).bind(id).fetch_optional(&mut **tx).await?.ok_or(CostError::NotFound)
@@ -284,7 +295,8 @@ pub async fn request_increase(
     let pending_start = Uuid::parse_str(&identity.pending_start_id).map_err(|_| CostError::InvalidInput)?;
     if project != context.project_id || requested_limit <= 0 || !valid_text(reason, 1024)
         || !valid_text(context.requested_by, 256) || !valid_text(context.owner_id, 256)
-        || !matches!(context.tier, "cheap" | "mid" | "smart")
+        || !valid_text(context.provider, 256) || !valid_text(context.model, 256)
+        || context.grant_microusd <= 0 || !matches!(context.tier, "cheap" | "mid" | "smart")
     {
         return Err(CostError::InvalidInput);
     }
@@ -299,17 +311,14 @@ pub async fn request_increase(
          WHERE org_id=$1 AND project_id=$2 AND goal_id IS NULL AND tier=$3 ORDER BY id FOR UPDATE",
     )
     .bind(&identity.org_id).bind(project).bind(context.tier).fetch_all(&mut **tx).await?;
-    let grant: Option<i64> = sqlx::query_scalar("SELECT granted_microusd FROM factory_work_item_funding_reservations \
-        WHERE pending_start_id=$1::uuid AND work_item_generation=$2 AND attempt_ordinal=$3")
-        .bind(pending_start).bind(identity.work_item_generation).bind(identity.attempt_ordinal)
-        .fetch_optional(&mut **tx).await?;
     for (budget, unit, period, current_limit) in budgets {
         let money = match unit.as_str() { "microUsd" => true, "calls" => false, _ => return Err(CostError::EnforcementUnavailable) };
         let (from, to) = period_bounds(&period, context.at)?;
         let current = usage(tx, budget, from, to, money).await?;
-        let amount = if money { grant.ok_or(CostError::EnforcementUnavailable)? } else { 1 };
+        let amount = if money { context.grant_microusd } else { 1 };
         let required = current.spent.saturating_add(current.reserved).saturating_add(amount);
         if required <= current_limit { continue; }
+        let requested_limit = requested_limit.max(super::cost_control::approval_target(current_limit, required));
         if requested_limit <= current_limit || requested_limit < required { return Err(CostError::InvalidInput); }
         sqlx::query("UPDATE factory_cost_approvals SET status='expired',revision=revision+1 \
             WHERE org_id=$1 AND project_id=$2 AND budget_id=$3 AND pending_start_id=$4 AND status='pending' AND expires_at<=$5")
@@ -320,16 +329,34 @@ pub async fn request_increase(
             AND a.pending_start_id=$4 AND a.status='pending' AND b.org_id=$1 AND b.project_id=$2"))
             .bind(&identity.org_id).bind(project).bind(budget).bind(pending_start)
             .fetch_optional(&mut **tx).await?;
-        if let Some(existing) = existing { return approval_dto(existing, context.at); }
+        if let Some(existing) = existing {
+            if existing.provider == context.provider && existing.model == context.model
+                && existing.grant_microusd >= context.grant_microusd && existing.requested_limit >= required
+            {
+                return approval_dto(existing, context.at);
+            }
+            let updated = sqlx::query_as::<_, ApprovalRow>(&format!(
+                "UPDATE factory_cost_approvals a SET provider=$4,model=$5,grant_microusd=$6,requested_limit=$7,revision=revision+1 \
+                 FROM factory_cost_budgets b WHERE a.org_id=$1 AND a.project_id=$2 AND a.id=$3 AND b.id=a.budget_id \
+                 RETURNING {APPROVAL_COLUMNS}"
+            ))
+            .bind(&identity.org_id).bind(project).bind(existing.id).bind(context.provider)
+            .bind(context.model).bind(context.grant_microusd)
+.bind(requested_limit.max(required).max(existing.requested_limit))
+            .fetch_one(&mut **tx).await?;
+            bump_project(tx, &identity.org_id, project).await?;
+            return approval_dto(updated, context.at);
+        }
         let spent = (current.unknown == 0).then_some(current.spent + current.reserved);
         let expires_at = context.at.checked_add(jiff::Span::new().minutes(15)).map_err(|_| CostError::InvalidInput)?;
         let inserted: Uuid = sqlx::query_scalar("INSERT INTO factory_cost_approvals \
-            (id,org_id,project_id,budget_id,owner_id,requested_by,current_limit,requested_limit,spent,blocked_work_item_ids,reason,pending_start_id,created_at,expires_at) \
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id")
+            (id,org_id,project_id,budget_id,owner_id,requested_by,current_limit,requested_limit,spent,blocked_work_item_ids,reason,pending_start_id,created_at,expires_at,provider,model,grant_microusd) \
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id")
             .bind(Uuid::new_v4()).bind(&identity.org_id).bind(project).bind(budget).bind(&owner)
             .bind(context.requested_by).bind(current_limit).bind(requested_limit).bind(spent)
             .bind(serde_json::to_value([&identity.work_item_id]).map_err(json_error)?).bind(reason)
-            .bind(pending_start).bind(to_db(context.at)?).bind(to_db(expires_at)?).fetch_one(&mut **tx).await?;
+            .bind(pending_start).bind(to_db(context.at)?).bind(to_db(expires_at)?)
+            .bind(context.provider).bind(context.model).bind(context.grant_microusd).fetch_one(&mut **tx).await?;
         bump_project(tx, &identity.org_id, project).await?;
         return approval_dto(lock_approval(tx, &identity.org_id, project, inserted).await?, context.at);
     }
@@ -404,7 +431,7 @@ pub async fn approve_approval(
     .bind(row.budget_id).bind(org).bind(project).fetch_one(&mut **tx).await?;
     if budget.0 != row.current_limit { return Err(CostError::RevisionConflict); }
     let updated = sqlx::query_as::<_, ApprovalRow>(&format!(
-        "UPDATE factory_cost_approvals a SET status='approved',revision=revision+1,decided_at=$4,decided_by=$5 \
+        "UPDATE factory_cost_approvals a SET status='approved',revision=revision+1,decided_at=$4,decided_by=$5,expires_at=$4+interval '15 minutes' \
          FROM factory_cost_budgets b WHERE a.org_id=$1 AND a.project_id=$2 AND a.id=$3 AND b.id=a.budget_id \
          RETURNING {APPROVAL_COLUMNS}"
     ))
@@ -417,7 +444,7 @@ pub async fn approve_approval(
 }
 
 pub async fn requeue_approved_start(
-    pool: &PgPool,
+    tx: &mut Transaction<'_, Postgres>,
     org: &str,
     project: Uuid,
     id: Uuid,
@@ -429,7 +456,7 @@ pub async fn requeue_approved_start(
     .bind(org)
     .bind(project)
     .bind(id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut **tx)
     .await?
     .ok_or(CostError::NotFound)?;
     let pending_start = pending_start.ok_or(CostError::EnforcementUnavailable)?;
@@ -442,7 +469,7 @@ pub async fn requeue_approved_start(
     .bind(pending_start)
     .bind(org)
     .bind(project.to_string())
-    .execute(pool)
+    .execute(&mut **tx)
     .await?
     .rows_affected();
     if changed == 1 {
@@ -455,7 +482,7 @@ pub async fn requeue_approved_start(
     .bind(pending_start)
     .bind(org)
     .bind(project.to_string())
-    .fetch_one(pool)
+    .fetch_one(&mut **tx)
     .await?;
     if retrying {
         Ok(())
