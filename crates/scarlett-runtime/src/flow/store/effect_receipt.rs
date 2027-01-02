@@ -3,6 +3,7 @@ use uuid::Uuid;
 
 use super::codec::{pack, unpack};
 use super::types::StepKey;
+use crate::run_start::checkout::SealedPublication;
 
 const LOOKUP_GRACE_SECS: f64 = 60.0;
 
@@ -32,6 +33,8 @@ pub(crate) struct Open {
     claim_no: i64,
     #[sqlx(flatten)]
     pub effect: Effect,
+    pub parent: String,
+    pub objects: Vec<u8>,
 }
 
 impl Open {
@@ -47,11 +50,15 @@ impl Open {
 
 pub(crate) enum Finding<'a> {
     Committed(&'a str),
-    Unproven,
     Unreachable,
 }
 
-pub async fn seal(pool: &PgPool, claim: Claimed<'_>, effect: &Effect) -> Result<bool, sqlx::Error> {
+pub async fn seal(
+    pool: &PgPool,
+    claim: Claimed<'_>,
+    sealed: &SealedPublication,
+) -> Result<bool, sqlx::Error> {
+    let effect = &sealed.effect;
     let inserted = sqlx::query(
         "WITH claimed AS MATERIALIZED (
              SELECT run_id, execution, firing, attempt, claim_no, claim_until FROM flow.step
@@ -61,8 +68,9 @@ pub async fn seal(pool: &PgPool, claim: Claimed<'_>, effect: &Effect) -> Result<
          )
          INSERT INTO flow.effect_receipt
              (run_id, execution, firing, attempt, claim_no,
-              org_id, project_id, repository_id, remote, target, revision)
-         SELECT run_id, execution, firing, attempt, claim_no, $7, $8, $9, $10, $11, $12
+              org_id, project_id, repository_id, remote, target, revision, parent, objects)
+         SELECT run_id, execution, firing, attempt, claim_no,
+                $7, $8, $9, $10, $11, $12, $13, $14
          FROM claimed WHERE claim_until > clock_timestamp()
          ON CONFLICT DO NOTHING",
     )
@@ -78,6 +86,8 @@ pub async fn seal(pool: &PgPool, claim: Claimed<'_>, effect: &Effect) -> Result<
     .bind(&effect.remote)
     .bind(&effect.target)
     .bind(&effect.revision)
+    .bind(&sealed.parent)
+    .bind(&sealed.objects)
     .execute(pool)
     .await?
     .rows_affected();
@@ -138,7 +148,8 @@ pub(crate) async fn open(
 ) -> Result<Vec<Open>, sqlx::Error> {
     sqlx::query_as(
         "SELECT e.run_id, e.execution, e.firing, e.attempt, e.claim_no,
-                e.org_id, e.project_id, e.repository_id, e.remote, e.target, e.revision
+                e.org_id, e.project_id, e.repository_id, e.remote, e.target, e.revision,
+                COALESCE(e.parent, ''), COALESCE(e.objects, ''::bytea)
          FROM flow.step s
          JOIN flow.run r USING (run_id, execution, shard)
          JOIN flow.effect_receipt e USING (run_id, execution, firing, attempt, claim_no)
@@ -162,7 +173,6 @@ pub(crate) async fn conclude(
 ) -> Result<(), sqlx::Error> {
     let (outcome, unreachable) = match finding {
         Finding::Committed(body) => (Some(pack(body)?), false),
-        Finding::Unproven => (None, false),
         Finding::Unreachable => (None, true),
     };
     sqlx::query(

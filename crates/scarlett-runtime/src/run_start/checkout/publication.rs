@@ -299,6 +299,7 @@ pub enum PublishError {
     MovedParentAtDelivery { observed_parent: String },
     Interrupted,
     RemoteProbeFailed,
+    SealStorage,
 }
 
 impl From<String> for PublishError {
@@ -342,6 +343,7 @@ impl PublishError {
             Self::MovedParentAtDelivery { .. } => "The repository parent moved during publication; the current attempt must be retired and reverified against the new parent".to_owned(),
             Self::Interrupted => "Git push interrupted, verify the remote branch before retrying".to_owned(),
             Self::RemoteProbeFailed => "Git push failed and the target branch could not be inspected".to_owned(),
+            Self::SealStorage => "Publication storage failed while sealing; retry the publication".to_owned(),
         }
     }
 }
@@ -431,6 +433,133 @@ impl ProcessGroupGuard {
 impl Drop for ProcessGroupGuard {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+const MAX_SEALED_OBJECTS: usize = 64 * 1024 * 1024;
+const PACK_LIMIT: Duration = Duration::from_secs(120);
+
+pub(super) async fn sealed_objects<F, Fut>(
+    command: Command,
+    commit: &str,
+    parent: &str,
+    active: &mut F,
+) -> Result<Vec<u8>, PublishError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    if !active().await {
+        return Err(PublishError::InactiveBinding);
+    }
+    super::validate_revision(commit).map_err(PublishError::InvalidRequest)?;
+    super::validate_revision(parent).map_err(PublishError::InvalidRequest)?;
+    let mut command = AsyncCommand::from(command);
+    command
+        .args(["pack-objects", "--stdout", "--revs"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let input = format!("{commit}\n^{parent}\n");
+    let objects = pack(command, input.as_bytes(), MAX_SEALED_OBJECTS, active).await?;
+    if objects.is_empty() {
+        return Err(PublishError::PushFailed);
+    }
+    Ok(objects)
+}
+
+pub(super) async fn import_objects<F, Fut>(
+    command: Command,
+    objects: &[u8],
+    active: &mut F,
+) -> Result<(), PublishError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    if !active().await {
+        return Err(PublishError::InactiveBinding);
+    }
+    if objects.is_empty() || objects.len() > MAX_SEALED_OBJECTS {
+        return Err(PublishError::OutputLimitExceeded);
+    }
+    let mut command = AsyncCommand::from(command);
+    command
+        .args(["index-pack", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    pack(command, objects, 0, active).await?;
+    Ok(())
+}
+
+async fn pack<F, Fut>(
+    mut command: AsyncCommand,
+    input: &[u8],
+    limit: usize,
+    active: &mut F,
+) -> Result<Vec<u8>, PublishError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    use tokio::io::AsyncWriteExt;
+    command.process_group(0);
+    let mut child = command
+        .spawn()
+        .map_err(|error| PublishError::GitStart(error.to_string()))?;
+    let mut group = ProcessGroupGuard::new(&child);
+    let result = tokio::time::timeout(PACK_LIMIT, async {
+        let mut stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| PublishError::GitStart("stdin".into()))?;
+        stdin
+            .write_all(input)
+            .await
+            .map_err(|_| PublishError::PushFailed)?;
+        drop(stdin);
+        let mut bytes = Vec::new();
+        if limit > 0 {
+            let stdout = child.stdout.take().ok_or(PublishError::PushFailed)?;
+            let mut limited = stdout.take((limit + 1) as u64);
+            limited
+                .read_to_end(&mut bytes)
+                .await
+                .map_err(|_| PublishError::PushFailed)?;
+            if bytes.len() > limit {
+                return Err(PublishError::OutputLimitExceeded);
+            }
+        }
+        let status = child.wait().await.map_err(|_| PublishError::PushFailed)?;
+        Ok::<_, PublishError>((status, bytes))
+    })
+    .await;
+    match result {
+        Ok(Ok((status, bytes))) => {
+            group.disarm();
+            if !active().await {
+                return Err(PublishError::Interrupted);
+            }
+            if !status.success() {
+                return Err(PublishError::PushFailed);
+            }
+            Ok(bytes)
+        }
+        Ok(Err(error)) => {
+            group.stop();
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            Err(error)
+        }
+        Err(_) => {
+            group.stop();
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            Err(PublishError::Interrupted)
+        }
     }
 }
 

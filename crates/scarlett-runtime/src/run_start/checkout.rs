@@ -118,6 +118,14 @@ pub struct PublicationLease {
     pub pool: PgPool,
 }
 
+pub struct SealedPublication {
+    pub effect: Effect,
+    pub tree: String,
+    pub parent: String,
+    pub protected_effect_id: Option<String>,
+    pub objects: Vec<u8>,
+}
+
 pub struct Checkout {
     pub roots: AllowedRoots,
     workspace: TempDir,
@@ -1320,8 +1328,8 @@ impl Checkout {
     where
         F: FnMut() -> Fut,
         Fut: Future<Output = bool>,
-        S: FnOnce(Effect) -> Sealed,
-        Sealed: Future<Output = bool>,
+        S: FnOnce(SealedPublication) -> Sealed,
+        Sealed: Future<Output = Result<bool, publication::PublishError>>,
     {
         let mut active = active;
         let expected_tree = self
@@ -1502,7 +1510,26 @@ impl Checkout {
             target: target.clone(),
             revision: commit.clone(),
         };
-        if !seal(effect).await {
+        let parent = protected_authorization.map_or(&self.mapping.revision, |authorization| {
+            &authorization.expected_head
+        });
+        let objects = publication::sealed_objects(
+            git.command(None)
+                .map_err(publication::PublishError::GitStart)?,
+            &commit,
+            parent,
+            &mut active,
+        )
+        .await?;
+        if !seal(SealedPublication {
+            effect,
+            tree: tree.to_owned(),
+            parent: parent.clone(),
+            protected_effect_id: protected_authorization.map(|_| effect_id.clone()),
+            objects,
+        })
+        .await?
+        {
             return Err(publication::PublishError::InactiveBinding);
         }
         if let Some(authorization) = protected_authorization {

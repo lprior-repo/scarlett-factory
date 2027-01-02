@@ -10,6 +10,8 @@ CREATE TABLE IF NOT EXISTS flow.effect_receipt (
     remote text NOT NULL CHECK (remote <> ''),
     target text NOT NULL CHECK (target <> ''),
     revision text NOT NULL CHECK (revision ~ '^([0-9a-f]{40}|[0-9a-f]{64})$'),
+    parent text NOT NULL CHECK (parent ~ '^([0-9a-f]{40}|[0-9a-f]{64})$'),
+    objects bytea NOT NULL CHECK (octet_length(objects) <= 67108864),
     sealed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     checked_at timestamptz,
     outcome bytea CHECK (octet_length(outcome) <= 262144),
@@ -17,3 +19,7 @@ CREATE TABLE IF NOT EXISTS flow.effect_receipt (
     FOREIGN KEY (run_id, execution, firing, attempt)
         REFERENCES flow.step (run_id, execution, firing, attempt) ON DELETE CASCADE
 );
+
+ALTER TABLE flow.effect_receipt ADD COLUMN IF NOT EXISTS parent text;
+
+ALTER TABLE flow.effect_receipt ADD COLUMN IF NOT EXISTS objects bytea;
