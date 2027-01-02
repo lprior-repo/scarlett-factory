@@ -153,7 +153,7 @@ async fn save_rejects_foreign_grant_and_transfer_delete_clears_it() -> TestResul
     ));
     let mut transaction = storage.pool.begin().await?;
     assert_eq!(
-        tool_grants::delete_for_transfer(&mut transaction, RESOURCE, THREAD).await?,
+        tool_grants::delete_for_transfer(&mut *transaction, RESOURCE, THREAD).await?,
         1
     );
     transaction.commit().await?;

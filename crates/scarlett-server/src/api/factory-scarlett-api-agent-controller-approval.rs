@@ -456,7 +456,8 @@ async fn durable_response(
             &wait.tool_name,
             true,
         )
-        .await?;
+        .await
+        .map_err(sqlx::Error::from)?;
     }
     if live {
         return Ok(None);
