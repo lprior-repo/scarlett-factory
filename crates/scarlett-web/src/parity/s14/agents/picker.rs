@@ -48,7 +48,7 @@ pub(crate) fn PromptPickerView(
                 || block.description.to_lowercase().contains(&needle)
         })
         .collect();
-    let more = raw["hasMore"].as_bool() == Some(true);
+    let more = raw.get("hasMore").and_then(|value| value.as_bool()) == Some(true);
     rsx! {
         Dialog { title: "Shared prompt", description: "Choose a prompt block to reference.", on_close,
             Search { label: "Search prompt blocks", value: search,
