@@ -38,11 +38,15 @@ const PREFIX: &str = "/api/v1/responses";
 const ITEM_PREFIX: &str = "/api/v1/responses/";
 
 pub(super) async fn dispatch(request: Request, path: &str) -> Response {
-    let project_id =
-        match super::factory_scarlett_api_conversations::resolve_project(&request).await {
-            Ok(project_id) => project_id,
-            Err(response) => return response,
-        };
+    let project_id = match super::factory_scarlett_api_conversations::resolve_project(
+        request.headers(),
+        request.extensions(),
+    )
+    .await
+    {
+        Ok(project_id) => project_id,
+        Err(response) => return response,
+    };
     if path == PREFIX && request.method() == Method::POST {
         return create(request, project_id).await;
     }
@@ -281,7 +285,11 @@ fn text_content(text: &str) -> Value {
 
 fn storage_error(headers: &HeaderMap, source: &storage::Error) -> Response {
     match source {
-        storage::Error::Denied | storage::Error::NotFound => branch_not_found(headers),
+        // Create/save ownership failures stay 403 (contract section 0 ownership check and
+        // "Resolved open items: Create on foreign resource"). Only lookups hide a foreign
+        // row, and they do so by returning Ok(None), never through this error.
+        storage::Error::Denied => error(StatusCode::FORBIDDEN, headers, source.to_string()),
+        storage::Error::NotFound => branch_not_found(headers),
         storage::Error::Mismatch(field) => {
             body_issue(headers, field, "Does not match the previous response")
         }

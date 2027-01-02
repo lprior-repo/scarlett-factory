@@ -635,13 +635,39 @@ async fn check_lifecycle(fixture: &Fixture) -> TestResult {
     let (status, frozen) = frozen_result?;
     assert_eq!(status, StatusCode::OK, "{frozen}");
     assert_eq!(frozen, response);
+    // D4 (contract section 2/3, ruling D4): a foreign resource GET/DELETE is 404
+    // BRANCH_NOT_FOUND. This is decided by storage::lookup returning Ok(None) for
+    // caller != row.resource_id (storage.rs), before storage_error is ever involved.
     for method in [Method::GET, Method::DELETE] {
         let (status, body) = fixture
             .send(method, &path, Some("other-resource"), None)
             .await?;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(body["error"]["code"], "BRANCH_NOT_FOUND");
+        assert_eq!(
+            body["error"]["message"],
+            "Thread branch was not found or is not accessible."
+        );
     }
+    // D4 does not extend to create: POST with a conversation_id owned by another
+    // resource stays 403 (contract section 0 ownership check; section 4 and
+    // "Resolved open items: Create on foreign resource"). storage::conversation
+    // returns Error::Denied here, which storage_error maps to FORBIDDEN.
+    let (status, denied) = fixture
+        .send(
+            Method::POST,
+            RESPONSES,
+            Some("other-resource"),
+            Some(json!({
+                "agent_id":AGENT,"input":"Foreign create.","conversation_id":thread,"store":true
+            })),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{denied}");
+    assert_eq!(
+        denied,
+        json!({"error":"Access denied: thread belongs to a different resource"})
+    );
     assert_eq!(fixture.counts().await?, (1, 2));
     assert_eq!(
         fixture

@@ -79,8 +79,9 @@ pub(in super::super) async fn resolve(
         return Err(Error::Limit);
     }
     let ids = references(blocks)?;
-    let context = Context::new(inputs.body, inputs.query)?;
     let published = load_published(pool, &ids, inputs.scope).await?;
+    // Keep the !Send rule-work counter out of the future suspended by this lookup.
+    let context = Context::new(inputs.body, inputs.query)?;
     let mut output = String::new();
     let mut part = String::new();
     for block in blocks {

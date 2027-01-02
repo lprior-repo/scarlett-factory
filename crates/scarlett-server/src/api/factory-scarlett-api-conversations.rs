@@ -1,5 +1,5 @@
 use axum::extract::Request;
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::{Extensions, HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
 use sqlx::Row;
@@ -38,18 +38,21 @@ fn project_unknown(headers: &HeaderMap) -> Response {
     )
 }
 
-pub(super) async fn resolve_project(request: &Request) -> Result<Uuid, Response> {
+pub(super) async fn resolve_project(
+    headers: &HeaderMap,
+    extensions: &Extensions,
+) -> Result<Uuid, Response> {
     #[cfg(not(test))]
     {
+        let _ = extensions;
         Err(native_json(
             StatusCode::NOT_FOUND,
             json!({"error":"Not found"}),
-            request.headers(),
+            headers,
         ))
     }
     #[cfg(test)]
     {
-        let headers = request.headers();
         let Some(value) = headers
             .get("x-scarlett-project")
             .and_then(|value| value.to_str().ok())
@@ -64,7 +67,7 @@ pub(super) async fn resolve_project(request: &Request) -> Result<Uuid, Response>
         let Ok(project_id) = Uuid::parse_str(value) else {
             return Err(project_unknown(headers));
         };
-        let Some(pool) = request.extensions().get::<ProjectReads>() else {
+        let Some(pool) = extensions.get::<ProjectReads>() else {
             return Err(internal_error(headers));
         };
         match sqlx::query_scalar::<_, bool>(
@@ -85,7 +88,7 @@ pub(super) async fn resolve_project(request: &Request) -> Result<Uuid, Response>
 }
 
 pub(super) async fn dispatch(request: Request, path: &str) -> Response {
-    let project_id = match resolve_project(&request).await {
+    let project_id = match resolve_project(request.headers(), request.extensions()).await {
         Ok(project_id) => project_id,
         Err(response) => return response,
     };

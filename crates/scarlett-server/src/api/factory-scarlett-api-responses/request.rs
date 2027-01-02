@@ -283,7 +283,7 @@ mod tests {
         });
         let input =
             parse(body.as_object().expect("request object")).expect("empty message content");
-        assert_eq!(input.messages, json!([{"role":"user","content":""}]));
+        assert_eq!(input.messages, vec![json!({"role":"user","content":""})]);
     }
 
     #[test]
