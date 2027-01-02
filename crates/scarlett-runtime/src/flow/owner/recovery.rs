@@ -555,7 +555,7 @@ pub(super) async fn load(
             recovered.keys,
         ),
         Err(Error::Protocol(reason)) if corrupt(&reason) => {
-            group::halt(pool, &lease, INVALID).await?;
+            group::halt(pool, &lease, &store::host_chain::reason(INVALID)).await?;
             return Ok(None);
         }
         Err(Error::Protocol(reason))

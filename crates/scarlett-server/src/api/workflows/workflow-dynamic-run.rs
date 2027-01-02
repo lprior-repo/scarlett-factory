@@ -43,11 +43,17 @@ mod agent_step_tests;
 #[path = "workflow-dynamic-run/agent_tool_flow_tests.rs"]
 mod agent_tool_flow_tests;
 #[cfg(test)]
+#[path = "workflow-dynamic-run/classifier_node_tests.rs"]
+mod classifier_node_tests;
+#[cfg(test)]
 #[path = "workflow-dynamic-run/step_schema_tests.rs"]
 mod step_schema_tests;
 #[cfg(test)]
 #[path = "workflow-dynamic-run/persistence_tests.rs"]
 mod persistence_tests;
+#[cfg(test)]
+#[path = "workflow-dynamic-run/concurrency_tests.rs"]
+mod concurrency_tests;
 #[path = "workflow-dynamic-run/recovery.rs"]
 pub(in crate::units) mod recovery;
 #[cfg(test)]
@@ -56,6 +62,9 @@ mod recovery_tests;
 #[cfg(test)]
 #[path = "workflow-dynamic-run/composite_tests.rs"]
 mod composite_tests;
+#[cfg(test)]
+#[path = "workflow-dynamic-run/loop_limit_tests.rs"]
+mod loop_limit_tests;
 #[cfg(test)]
 #[path = "workflow-dynamic-run/step_recovery_tests.rs"]
 mod step_recovery_tests;
@@ -144,6 +153,7 @@ async fn checkpoint(
     super::check_engine_pin(&mut tx, run, Some(digest)).await?;
     let starting = terminal_seq.is_none();
     let existing = mode == StartMode::Existing;
+    let adopt = mode == StartMode::Fork && same_replay_plan(&mut tx, run, body).await?;
     match run_admission(&mut *tx, run.workflow_id, run.run_id, run.project_id, true).await? {
         None if (mode == StartMode::Recover) || existing || !starting => return Ok(false),
         Some((_, false)) => return Err(StartError::ForeignRun),
@@ -153,9 +163,9 @@ async fn checkpoint(
             return Ok(true);
         }
         None if mode == StartMode::Resume => return Ok(false),
-        Some(_) if starting && mode == StartMode::Fork => return Err(StartError::OwnedRun),
+        Some(_) if starting && mode == StartMode::Fork && !adopt => return Err(StartError::OwnedRun),
         Some((status, true))
-            if (existing || mode == StartMode::Recover) && starting && status == "running" =>
+            if (existing || adopt || mode == StartMode::Recover) && starting && status == "running" =>
         {
             tx.commit().await?;
             return Ok(true);
@@ -210,6 +220,24 @@ async fn checkpoint(
     Ok(true)
 }
 
+async fn same_replay_plan(
+    tx: &mut Transaction<'_, Postgres>,
+    run: MountedRun<'_>,
+    body: &Value,
+) -> Result<bool, StartError> {
+    let same: Option<bool> = sqlx::query_scalar(
+        "SELECT header->'scarlettReplay' = $4::jsonb FROM public.scarlett_workflow_runs
+          WHERE workflow_name = $1 AND run_id = $2 AND ($3::text IS NULL OR project_id = $3)",
+    )
+    .bind(run.workflow_id)
+    .bind(run.run_id)
+    .bind(run.project_id)
+    .bind(&body["scarlettReplay"])
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(same.unwrap_or(false))
+}
+
 async fn claim_waiting(
     tx: &mut Transaction<'_, Postgres>,
     run: MountedRun<'_>,
@@ -245,6 +273,10 @@ async fn execute(
     let mut result = json!({"runId":run.run_id,"status":"running","steps":{},"stepExecutionPath":[],"input":input});
     if !checkpoint(services, run, fence, body, &result, digest, None, mode).await? {
         return Ok(None);
+    }
+    #[cfg(test)]
+    if services.extensions.get::<timetravel::AdmissionInterrupt>().is_some() && mode == StartMode::Fork {
+        return Err(StartError::StartState("Interrupted after admission".to_owned()));
     }
     let execution = Execution {
         replay: None,

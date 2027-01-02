@@ -168,6 +168,26 @@ async fn journal_state(fx: &Fixture, run_id: &str) -> TestResult<(String, i64)> 
 }
 
 #[tokio::test]
+async fn stored_restart_rejects_a_different_execution_identity() -> TestResult {
+    let fx = fixture().await?;
+    scarlett_runtime::pg::workflow_schema::initialize_public_workflow_schema(&fx.pool).await?;
+    let router = router_for(&fx).await?;
+    save(&router).await?;
+    create(&router, "restart-identity-source").await?;
+    let (status, started) = send(&router, Method::POST, &format!("{BASE}/start-async?runId=restart-identity-source"), Some(json!({"inputData":{}}))).await?;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    let (mut admitted, digest) = source_admission(&fx, "restart-identity-source").await?;
+    admitted["executionIdentity"] = json!({"kind":"operator","org":"local","user":"operator","credential":null});
+    create(&router, "restart-identity-target").await?;
+    seed_active(&fx, "restart-identity-target", &admitted, &digest).await?;
+    let before = journal_state(&fx, "restart-identity-target").await?;
+    let (status, body) = send(&router, Method::POST, &format!("{BASE}/restart?runId=restart-identity-target"), Some(json!({}))).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(journal_state(&fx, "restart-identity-target").await?, before);
+    Ok(())
+}
+
+#[tokio::test]
 async fn stored_restart_replays_only_the_unfinished_suffix() -> TestResult {
     let fx = fixture().await?;
     scarlett_runtime::pg::workflow_schema::initialize_public_workflow_schema(&fx.pool).await?;

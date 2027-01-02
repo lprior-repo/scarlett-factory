@@ -502,6 +502,8 @@ enum ReadError {
     UnsupportedPostgresVersion,
     #[error("Background task reads are busy")]
     Busy,
+    #[error("Background task identities conflict")]
+    IdentityConflict,
     #[error("Background task read timed out")]
     Timeout,
     #[error(transparent)]
@@ -698,6 +700,12 @@ async fn read_list(
     scope: &super::contract::ProjectScope,
 ) -> Result<TaskList, ReadError> {
     let mut tx = snapshot(connection).await?;
+    let prefix = scarlett_schedules::postgres::physical_id(&scarlett_schedules::ProjectScope { org: scope.org_id().to_owned(), project: scope.project_id() }, "");
+    let collision: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM public.scarlett_background_tasks legacy JOIN public.scarlett_background_tasks scoped ON scoped.org_id = legacy.org_id AND scoped.project_id = legacy.project_id AND scoped.id = $3 || legacy.id WHERE legacy.org_id = $1 AND legacy.project_id = $2)")
+        .bind(scope.org_id()).bind(scope.project_id()).bind(&prefix).fetch_one(&mut *tx).await?;
+    if collision {
+        return Err(ReadError::IdentityConflict);
+    }
     let mut count = QueryBuilder::new("SELECT COUNT(*) FROM ");
     count.push(TABLE);
     filters.push_where(&mut count, scope);
@@ -728,7 +736,6 @@ async fn read_list(
     };
     tx.rollback().await?;
     let mut tasks = tasks?;
-    let prefix = scarlett_schedules::postgres::physical_id(&scarlett_schedules::ProjectScope { org: scope.org_id().to_owned(), project: scope.project_id() }, "");
     for task in &mut tasks {
         if let Some(id) = task.id.strip_prefix(&prefix) {
             task.id = id.to_owned();
@@ -740,6 +747,11 @@ async fn read_list(
 async fn read_task(connection: &mut PgConnection, id: &str, scope: &super::contract::ProjectScope) -> Result<Option<Task>, ReadError> {
     let mut tx = snapshot(connection).await?;
     let physical_id = scarlett_schedules::postgres::physical_id(&scarlett_schedules::ProjectScope { org: scope.org_id().to_owned(), project: scope.project_id() }, id);
+    let collision: bool = sqlx::query_scalar("SELECT COUNT(*) > 1 FROM public.scarlett_background_tasks WHERE org_id = $1 AND project_id = $2 AND id IN ($3, $4)")
+        .bind(scope.org_id()).bind(scope.project_id()).bind(id).bind(&physical_id).fetch_one(&mut *tx).await?;
+    if collision {
+        return Err(ReadError::IdentityConflict);
+    }
     let tasks = bounded_tasks(&mut tx, Selection::Task { id, physical_id: &physical_id, scope }).await;
     tx.rollback().await?;
     let mut task = tasks?.pop();
@@ -794,6 +806,11 @@ fn read_error(error: ReadError, headers: &HeaderMap) -> Response {
         ReadError::Busy | ReadError::UnsupportedPostgresVersion => native_json(
             StatusCode::SERVICE_UNAVAILABLE,
             json!({"error": error.to_string()}),
+            headers,
+        ),
+        ReadError::IdentityConflict => native_json(
+            StatusCode::CONFLICT,
+            json!({"error": "Background task identities conflict"}),
             headers,
         ),
         ReadError::Timeout => native_json(

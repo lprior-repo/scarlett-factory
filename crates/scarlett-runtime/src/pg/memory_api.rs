@@ -177,24 +177,18 @@ async fn write_append_messages(
     threads.sort_unstable();
     threads.dedup();
     for (thread_id, resource_id) in threads {
-        let owned = sqlx::query_scalar::<_, bool>(
-            r#"SELECT "resourceId"=$1 FROM scarlett_threads WHERE id=$2 AND org_id=$3 AND project_id=$4"#,
+        let updated = sqlx::query(
+            r#"UPDATE scarlett_threads SET "updatedAt"=NOW(),"updatedAtZ"=NOW() WHERE id=$1 AND "resourceId"=$2 AND org_id=$3 AND project_id=$4"#,
         )
-        .bind(resource_id)
         .bind(thread_id)
+        .bind(resource_id)
         .bind(scope.org_id())
         .bind(scope.project_id())
-        .fetch_optional(&mut **tx)
+        .execute(&mut **tx)
         .await?;
-        if owned != Some(true) {
+        if updated.rows_affected() != 1 {
             return Err(MemoryError::ThreadNotFound(thread_id.to_owned()));
         }
-        sqlx::query(BUMP_THREAD)
-            .bind(thread_id)
-            .bind(scope.org_id())
-            .bind(scope.project_id())
-            .execute(&mut **tx)
-            .await?;
     }
     for message in messages {
         if let Some(prior) = prior.filter(|prior| prior["id"] == message.id) {
@@ -227,7 +221,7 @@ async fn write_append_messages(
             "VALUES ($1,$2,$3,$4,",
             "CASE WHEN $4='signal' THEN COALESCE($3::text::json #>> '{metadata,signal,tagName}','v2') ",
             "WHEN $4='assistant' AND $3::text::json #>> '{parts,0,type}'='data-om-observation-start' THEN 'text' ELSE 'v2' END,",
-            "COALESCE($5::timestamptz,NOW()) AT TIME ZONE 'UTC',COALESCE($5::timestamptz,NOW()),$6,$7,$8) ",
+            "COALESCE($5::text::timestamptz,NOW()) AT TIME ZONE 'UTC',COALESCE($5::text::timestamptz,NOW()),$6,$7,$8) ",
             "ON CONFLICT (id) DO UPDATE SET content=EXCLUDED.content,role=EXCLUDED.role,type=EXCLUDED.type ",
             "WHERE scarlett_messages.thread_id=EXCLUDED.thread_id AND scarlett_messages.\"resourceId\"=EXCLUDED.\"resourceId\" ",
             "AND scarlett_messages.org_id=EXCLUDED.org_id AND scarlett_messages.project_id=EXCLUDED.project_id"
@@ -328,7 +322,7 @@ const INSERT_MESSAGE: &str = concat!(
     "VALUES ($1,$2,$3,$4,",
     "CASE WHEN $4 = 'signal' THEN COALESCE($3::text::json #>> '{metadata,signal,tagName}', 'v2') ",
     "WHEN $4 = 'assistant' AND $3::text::json #>> '{parts,0,type}' = 'data-om-observation-start' THEN 'text' ",
-    "ELSE 'v2' END, COALESCE($5::timestamptz,NOW()) AT TIME ZONE 'UTC',COALESCE($5::timestamptz,NOW()),$6,$7,$8) ",
+    "ELSE 'v2' END, COALESCE($5::text::timestamptz,NOW()) AT TIME ZONE 'UTC',COALESCE($5::text::timestamptz,NOW()),$6,$7,$8) ",
     "ON CONFLICT (id) DO NOTHING",
 );
 

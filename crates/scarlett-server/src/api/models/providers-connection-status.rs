@@ -73,6 +73,7 @@ pub(super) async fn dispatch(
                       WHERE connection."providerId" = $1
                         AND connection."connectionId" = requested.connection_id
                         AND connection.toolkit = requested.toolkit
+                        AND connection.org_id = $5 AND connection.project_id = $6
                         AND (
                             (connection."authorId" = $4 AND connection.scope = 'per-author')
                             OR (connection."authorId" = 'shared' AND connection.scope = 'shared')
@@ -84,6 +85,8 @@ pub(super) async fn dispatch(
     .bind(connection_ids)
     .bind(toolkits)
     .bind(&auth.user_id)
+    .bind(&auth.org_id)
+    .bind(auth.project_id)
     .fetch_all(pool)
     .await;
     let Ok(rows) = rows else {

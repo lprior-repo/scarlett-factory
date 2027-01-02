@@ -696,6 +696,7 @@ mod persistence;
 mod routing;
 use persistence::{Failure, failed_resume_stream, failure, memory_error, next_event, persist_events, restore_claimed_cursor};
 use routing::{memory_ids, message_text, parse_decision, primitive_catalog, routing_prompt};
+pub(in crate::units) use routing::DelegationStart;
 impl Network {
     fn event(&mut self, kind: &str, payload: Value) {
         self.events
@@ -736,6 +737,8 @@ impl Network {
             is_stream: false,
             resume: None,
             funding_scope: self.parts.extensions.get().cloned(),
+            stop_when: None,
+            on_suspended: None,
         };
         let (status, body) = invoke::response_json(super::execute(job, None, None).await)
             .await
@@ -925,6 +928,7 @@ impl Network {
                 if let Some(context) = self.input.get("requestContext") {
                     body["requestContext"] = context.clone();
                 }
+                routing::apply_delegation_hook(&self.parts.extensions, id, &mut body).map_err(failure)?;
                 if let Some(version) = self.input["versions"]["agents"].get(id) {
                     body["versions"]["agents"][id] = version.clone();
                 }
@@ -970,6 +974,7 @@ impl Network {
                     id.to_owned(),
                     args,
                     services.headers.clone(),
+                    self.input.get("requestContext").cloned(),
                 )
                     .await
                     .map_err(failure)
@@ -987,12 +992,5 @@ impl Network {
             }
             _ => Err(failure("Unknown network primitive")),
         }
-    }
-    async fn finish(&mut self, text: &str) -> Result<(), Failure> {
-        self.terminal_memory = self.write_memory.then(|| text.to_owned());
-        self.finished = true;
-        let results = std::mem::take(&mut self.results);
-        self.event("finish", json!({"text":text,"steps":results}));
-        Ok(())
     }
 }

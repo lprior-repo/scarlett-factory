@@ -8,6 +8,9 @@ use sqlx::{PgPool, Row};
 pub const WORK_BOARD_KEY: &str = "work";
 
 pub const FACTORY_SKILL_NAMES: &[&str] = &[
+    "skill-writer",
+    "test-reviewer",
+    "rust-contract",
     "configure-factory-rules",
     "factory-build",
     "factory-gitlab-rereview",

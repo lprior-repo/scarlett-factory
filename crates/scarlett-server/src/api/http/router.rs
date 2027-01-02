@@ -1116,6 +1116,7 @@ pub(super) fn router_with_provider_registry(
             stored_agents::models::Selections::new(projects.pool.clone()),
         )))
         .layer(Extension(Arc::new(board_cursors::Cache::default())))
+        .layer(Extension(Arc::new(super::processor_registry::ProcessorRegistry::builtins())))
         .layer(Extension(runtime.registry))
         .layer(Extension(runtime.turns))
         .layer(Extension(runtime.live_runs))

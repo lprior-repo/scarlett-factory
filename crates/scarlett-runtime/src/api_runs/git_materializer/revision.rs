@@ -119,8 +119,8 @@ impl GitSource {
         }
         validate_ref("revision", revision)?;
         for reference in [
-            format!("refs/heads/{revision}"),
             format!("refs/tags/{revision}"),
+            format!("refs/heads/{revision}"),
         ] {
             let object = format!("{reference}^{{commit}}");
             let output = self.git(&["rev-parse", "--verify", &object], MAX_REF_OUTPUT)?;

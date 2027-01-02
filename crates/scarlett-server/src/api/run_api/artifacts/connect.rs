@@ -121,8 +121,11 @@ impl ArtifactStorePort for PgStore {
         hash: &str,
     ) -> Result<Option<Vec<u8>>, ArtifactError> {
         let scope = scope(caller)?;
+        let Ok(hash) = hash.parse::<BlobHash>() else {
+            return Ok(None);
+        };
         self.blobs
-            .read(run_scope(&scope, run_id), &blob_hash(hash)?)
+            .read(run_scope(&scope, run_id), &hash)
             .await
             .map_err(blob_error)
     }

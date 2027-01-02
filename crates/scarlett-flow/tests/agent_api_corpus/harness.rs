@@ -132,6 +132,7 @@ pub struct Report {
     pub started: Vec<Started>,
     pub finished: Vec<(String, Status, Value)>,
     pub messages: BTreeMap<String, String>,
+    pub first_failure: Option<String>,
     pub retry_delays: Vec<u64>,
     pub max_inflight: usize,
     pub never_ran: Vec<String>,
@@ -163,6 +164,7 @@ impl<'a> Host<'a> {
                 started: Vec::new(),
                 finished: Vec::new(),
                 messages: BTreeMap::new(),
+                first_failure: None,
                 retry_delays: Vec::new(),
                 max_inflight: 0,
                 never_ran: Vec::new(),
@@ -426,6 +428,10 @@ impl<'a> Host<'a> {
                 .result(node)
                 .map(|result| result.output.as_ref().clone())
         });
+        self.report.first_failure = state
+            .completions()
+            .find(|(_, _, _, outcome)| outcome.status == Status::Failure)
+            .and_then(|(_, _, _, outcome)| outcome.message.clone());
         self.report.errors = state.errors().len();
         self.report.state = state.kv().clone();
         if state.finished() {

@@ -5,7 +5,10 @@ use std::path::{Component, Path, PathBuf};
 use crate::boards::board::Board;
 use crate::boards::phase::PhaseKind;
 
-const FACTORY_SKILL_NAMES: [&str; 9] = [
+const FACTORY_SKILL_NAMES: [&str; 12] = [
+    "skill-writer",
+    "test-reviewer",
+    "rust-contract",
     "configure-factory-rules",
     "factory-build",
     "factory-gitlab-rereview",

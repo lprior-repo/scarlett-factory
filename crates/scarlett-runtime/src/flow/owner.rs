@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::{Duration, Instant as StdInstant, SystemTime};
+use std::time::{Duration, SystemTime};
+use std::sync::Arc;
 
 use scarlett_durable::timer_queue::TimerQueue;
 use scarlett_flow::{Event, State, ids::FiringId, limits::MAX_RUNNING_STEPS};
@@ -11,7 +12,7 @@ use uuid::Uuid;
 use self::concurrency::{ConcurrencyController, ConcurrencyError, DispatchAction, RateLimiter};
 use super::steps::{Job, Noop, Signals, StepInput, StepKind, results};
 use super::store::{
-    budget, controls, group, holds, inbox,
+    budget, controls, group, holds, host_chain, inbox,
     observability::Counters,
     rejections::{self, Rejection},
     runs, shard, timers,
@@ -22,6 +23,7 @@ use super::store::{
 mod api;
 mod children;
 mod comparison;
+mod question_expiry;
 pub mod concurrency;
 pub mod policy;
 mod receipt_schema;
@@ -97,8 +99,21 @@ struct Partition {
     local: BTreeMap<Uuid, Vec<(StepKey, Event)>>,
 }
 
+pub trait Clock: Send + Sync {
+    fn monotonic(&self) -> Instant;
+    fn wall(&self) -> SystemTime;
+}
+
+struct SystemClock;
+
+impl Clock for SystemClock {
+    fn monotonic(&self) -> Instant { Instant::now() }
+    fn wall(&self) -> SystemTime { SystemTime::now() }
+}
+
 pub struct Owner<P: Policy> {
     pool: PgPool,
+    clock: Arc<dyn Clock>,
     owner: String,
     machine: String,
     policy: P,
@@ -116,6 +131,7 @@ impl<P: Policy> Owner<P> {
         assert!(!machine.trim().is_empty());
         let owner = Self {
             pool,
+            clock: Arc::new(SystemClock),
             owner,
             machine,
             policy,
@@ -129,6 +145,11 @@ impl<P: Policy> Owner<P> {
         assert_eq!(owner.cursor, 0);
         assert!(owner.shards.is_empty());
         owner
+    }
+
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = clock;
+        self
     }
 
     pub fn with_concurrency(mut self, controller: ConcurrencyController) -> Self {
@@ -175,7 +196,7 @@ impl<P: Policy> Owner<P> {
         let allowed = self
             .rate_limiter
             .as_mut()
-            .map_or(true, |limiter| limiter.allow(key, StdInstant::now()));
+            .map_or(true, |limiter| limiter.allow(key, self.clock.monotonic().into_std()));
         assert!(allowed || self.rate_limiter.is_some());
         allowed
     }
@@ -186,7 +207,7 @@ impl<P: Policy> Owner<P> {
 
     pub async fn claim(&mut self, id: i16) -> Result<bool, sqlx::Error> {
         assert!(!self.owner.trim().is_empty());
-        let renewed = Instant::now();
+        let renewed = self.clock.monotonic();
         let Some(lease) =
             shard::claim(&self.pool, id, &self.owner, &[ENGINE_VERSION], TTL_MS).await?
         else {
@@ -205,7 +226,7 @@ impl<P: Policy> Owner<P> {
             lease,
             renewed,
             timers: TimerQueue::with_capacity(TIMER_QUEUE_CAPACITY),
-            timer_poll: Instant::now(),
+            timer_poll: self.clock.monotonic(),
             timer_refresh: false,
             cold,
             active: BTreeMap::new(),
@@ -289,7 +310,7 @@ impl<P: Policy> Owner<P> {
         for (run, input) in inputs.into_iter().take(*remaining) {
             assert!(*remaining > 0);
             *remaining -= 1;
-            if !part.renew_if_due(&self.pool).await? {
+            if !part.renew_if_due(&self.pool, self.clock.as_ref()).await? {
                 return Ok((0, false));
             }
             let Some(mut active) = self.load(part, run).await? else {
@@ -305,7 +326,7 @@ impl<P: Policy> Owner<P> {
                         return Err(error);
                     }
                     error => {
-                        group::halt(&self.pool, &active.lease, &error.to_string()).await?;
+                        group::halt(&self.pool, &active.lease, &host_chain::failure(&error)).await?;
                         self.counters.refused(1);
                         part.local.remove(&run);
                         continue;
@@ -401,7 +422,7 @@ impl<P: Policy> Owner<P> {
     }
 
     async fn prepare_timers(&self, part: &mut Partition) -> Result<Option<bool>, sqlx::Error> {
-        let now = Instant::now();
+        let now = self.clock.monotonic();
         let due = part
             .timers
             .next_payload()
@@ -413,7 +434,7 @@ impl<P: Policy> Owner<P> {
                 return Ok(None);
             }
         }
-        let now = Instant::now();
+        let now = self.clock.monotonic();
         Ok(Some(
             part.timers
                 .next_payload()
@@ -426,8 +447,8 @@ impl<P: Policy> Owner<P> {
         else {
             return Ok(false);
         };
-        let now = Instant::now();
-        let wall_now = SystemTime::now();
+        let now = self.clock.monotonic();
+        let wall_now = self.clock.wall();
         let hints = timer_hints(delays, now, wall_now);
         part.timer_poll = next_timer_poll(&hints, now);
         part.timers = hints;
@@ -643,7 +664,7 @@ impl<P: Policy> Owner<P> {
     }
 
     async fn halt(&self, lease: &Lease) -> Result<(), sqlx::Error> {
-        group::halt(&self.pool, lease, "invalid workflow turn").await?;
+        group::halt(&self.pool, lease, &host_chain::reason("invalid workflow turn")).await?;
         self.counters.refused(1);
         Ok(())
     }
@@ -689,7 +710,9 @@ impl Inputs {
         }
         for (key, kind) in self.timers {
             if current(active, key) && settled.insert((key.firing, i64::from(key.attempt))) {
-                wire::timer(key, kind, &mut ready)?;
+                if kind != "timeout" || !question_expiry::apply(pool, active, key, &mut ready).await? {
+                    wire::timer(key, kind, &mut ready)?;
+                }
             }
         }
         if let Some(local) = local {

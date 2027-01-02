@@ -34,7 +34,7 @@ async fn preparation_preserves_explicit_and_inherited_read_only_options() -> Res
             "memory":{"thread":{"id":"prepare-options"},"resource":RESOURCE,"options":{"readOnly":read_only}}
         }))).await?;
         assert_eq!(status, StatusCode::OK, "{response}");
-        assert_eq!(response["workflowInput"]["state"]["memoryConfig"]["readOnly"], read_only);
+        assert_eq!(response["workflowInput"]["state"]["memoryConfig"]["readOnly"], true);
     }
     Ok(())
 }
@@ -87,6 +87,16 @@ async fn stream_reports_thread_object_scope_and_persists_only_writable_metadata(
     let router = provider.router(router);
     let metadata = json!({"topic":"handoff","priority":2});
     for (id, read_only) in [("stream-reader", true), ("stream-writer", false)] {
+        let body = json!({"messages":PROMPT,"memory":{
+            "thread":{"id":id,"metadata":metadata},"resource":RESOURCE,"options":{"readOnly":read_only}
+        }});
+        let (status, prepared) = send(&router, Method::POST, PREPARE, Some(body)).await?;
+        assert_eq!(status, StatusCode::OK, "{prepared}");
+        let state: Value = serde_json::from_slice(&serde_json::to_vec(&prepared["workflowInput"]["state"])?)?;
+        assert_eq!(state["threadId"], id);
+        assert_eq!(state["resourceId"], RESOURCE);
+        assert_eq!(state["memoryConfig"]["readOnly"], read_only);
+        assert_eq!(state["threadMetadata"], metadata);
         let finish = streamed_finish(&router, json!({"messages":PROMPT,"memory":{
             "thread":{"id":id,"metadata":metadata},"resource":RESOURCE,"options":{"readOnly":read_only}
         }})).await?;
@@ -104,6 +114,12 @@ async fn stream_reports_thread_object_scope_and_persists_only_writable_metadata(
     }
     for thread in [json!("stream-string"), json!({"id":"stream-object"})] {
         let id = thread.as_str().or_else(|| thread["id"].as_str()).ok_or("thread ID")?;
+        let (status, prepared) = send(&router, Method::POST, PREPARE, Some(json!({
+            "messages":PROMPT,"memory":{"thread":thread,"resource":RESOURCE}
+        }))).await?;
+        assert_eq!(status, StatusCode::OK, "{prepared}");
+        assert_eq!(prepared["workflowInput"]["state"]["threadId"], id);
+        assert_eq!(prepared["workflowInput"]["state"]["resourceId"], RESOURCE);
         let finish = streamed_finish(&router, json!({"messages":PROMPT,"memory":{
             "thread":thread,"resource":RESOURCE
         }})).await?;

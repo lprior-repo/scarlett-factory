@@ -95,7 +95,7 @@ fn apply(ledger: &SlotsLedger, limits: DispatchLimits, op: &Op, model: &mut Slot
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: ProptestConfig::default().cases.max(1_000), failure_persistence: None, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: ProptestConfig::default().cases.max(1_000), ..ProptestConfig::default() })]
 
     /// The ledger agrees with a plain counter model after every operation,
     /// holds no reservation once each cycle is done, and never exceeds a lane

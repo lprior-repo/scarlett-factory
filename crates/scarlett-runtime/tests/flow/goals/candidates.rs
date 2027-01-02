@@ -16,6 +16,7 @@ async fn goal_recommends_only_its_unstarted_cards_in_the_domain_mix(pool: PgPool
         (5, "Known bug", "defect", "planned", "delivery", "intake"),
         (6, "More features", "feature", "unplanned", "delivery", "intake"),
         (7, "Maintenance", "debt", "unplanned", "delivery", "intake"),
+        (8, "Improve flow", "improvement", "planned", "delivery", "intake"),
     ] {
         let id = format!("12345678-0000-4000-8000-{id:012}");
         sqlx::query("WITH added AS (
@@ -41,13 +42,14 @@ async fn goal_recommends_only_its_unstarted_cards_in_the_domain_mix(pool: PgPool
         "key_results":[{"id":"success","metric":"run_success","target_percent":90}]
     }]});
     for (domain, titles) in [
-        ("platform", ["Product change", "Known bug"]),
-        ("incubation", ["More features", "Product change"]),
+        ("platform", ["Maintenance", "Improve flow"]),
+        ("incubation", ["Product change", "Improve flow"]),
     ] {
         body["objectives"][0]["domain"] = json!(domain);
         std::fs::write(&path, body.to_string()).unwrap();
         let wire = serde_json::to_value(report(&pool, &path, "org", "p1").await.unwrap()).unwrap();
         assert_eq!(wire["goals"][0]["candidatePlan"]["inputs"], body["objectives"][0]["planning_inputs"]);
+        assert_eq!(wire["goals"][0]["candidatePlan"]["reservedImprovement"], 1);
         let plan = wire["goals"][0]["candidatePlan"]["candidates"].as_array().unwrap();
         assert_eq!(plan.iter().map(|c| c["title"].as_str().unwrap()).collect::<Vec<_>>(), titles);
     }

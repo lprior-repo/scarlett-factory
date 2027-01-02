@@ -32,7 +32,11 @@ pub(super) async fn project(
         "defaultGenerateOptionsLegacy": {}, "defaultStreamOptionsLegacy": {},
     });
     let mut browser_tools = json!({"tools": {}});
-    browser::add_tools(extensions, id, &mut browser_tools);
+    if browser::enabled(&agent["browser"]) && extensions.get::<std::sync::Arc<browser::Runtime>>().is_some() {
+        browser::add_stored_tools(&mut browser_tools);
+    } else {
+        browser::add_tools(extensions, id, &mut browser_tools);
+    }
     if let Some(descriptors) = browser_tools["tools"]
         .as_object()
         .filter(|tools| !tools.is_empty())

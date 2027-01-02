@@ -70,7 +70,7 @@ async fn blobs_and_captures_follow_the_run_through_archive_and_delete() -> anyho
     let bad = stack
         .get(&owner, &format!("/api/v1/runs/{run}/blobs/xyz"))
         .await?;
-    if bad.status != 400 || !bad.text.contains("Invalid blob hash.") {
+    if bad.status != 404 || !bad.text.contains("Blob not found.") {
         failures.push(format!("bad hash: {} {}", bad.status, bad.text));
     }
     let unknown = stack

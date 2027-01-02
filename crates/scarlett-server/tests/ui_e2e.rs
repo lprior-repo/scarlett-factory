@@ -215,6 +215,10 @@ browser_case!(
     catalog_navigation::schedules_catalog_navigation
 );
 browser_case!(
+    workflow_schedules_catalog_navigation,
+    catalog_navigation::workflow_schedules_catalog_navigation
+);
+browser_case!(
     trace_catalog_navigation,
     catalog_navigation::trace_catalog_navigation
 );
@@ -228,6 +232,28 @@ browser_case!(chat_detail_loaded, web_screens::chat_detail);
 browser_case!(new_chat_loaded, web_screens::new_chat);
 browser_case!(insights_retry_loaded, web_screens::insights);
 browser_case!(signin_return_destination, web_screens::signin);
+browser_case!(
+    root_redirects_to_the_first_factory,
+    web_screens::root_redirects_to_the_first_factory
+);
+browser_case!(run_detail_opens_the_run, web_screens::run_detail_opens_the_run);
+browser_case!(
+    settings_index_redirects_to_account,
+    web_screens::settings_index_redirects_to_account
+);
+browser_case!(
+    setup_welcome_opens_the_server_step,
+    web_screens::setup_welcome_opens_the_server_step
+);
+browser_case!(start_selects_a_workflow, web_screens::start_selects_a_workflow);
+browser_case!(home_lists_factory_actions, web_screens::home_lists_factory_actions);
+browser_case!(playground_agents_list_and_open, web_screens::playground_agents_list_and_open);
+browser_case!(playground_agent_detail_loads, web_screens::playground_agent_detail_loads);
+browser_case!(playground_thread_loads, web_screens::playground_thread_loads);
+browser_case!(dataset_item_versions_loads, web_screens::dataset_item_versions_loads);
+browser_case!(dataset_versions_loads, web_screens::dataset_versions_loads);
+browser_case!(integrations_loads, web_screens::integrations_loads);
+browser_case!(mcp_servers_loads, web_screens::mcp_servers_loads);
 browser_case!(experiments_rename_and_delete, data_eval::experiments_crud);
 browser_case!(review_queue_and_result_review, data_eval::review_queue);
 browser_case!(scorers_create_edit_and_publish, data_eval::scorers_crud);

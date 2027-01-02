@@ -21,6 +21,7 @@ pub(super) async fn attach(
     let execution = i32::try_from(execution).map_err(|_| invalid())?;
     let mut pending = vec![(run, execution, String::new(), 0usize)];
     let mut failures = Vec::new();
+    let mut failure_bytes = 0usize;
     let mut visited = 0usize;
     while let Some((parent, execution, prefix, depth)) = pending.pop() {
         let mut cursor = Uuid::nil();
@@ -48,16 +49,24 @@ pub(super) async fn attach(
                 let name = if results::safe(&json!(job.node)) { job.node } else { String::from("step") };
                 let path = if prefix.is_empty() { name } else { format!("{prefix}.{name}") };
                 let child_execution: i32 = row.try_get("execution")?;
-                let detail = inspect_single(pool, project, child, Some(child_execution)).await?;
-                let entries = detail.get("step_failures").and_then(Value::as_array).ok_or_else(invalid)?;
-                for entry in entries {
-                    let child_path = entry.get("path").and_then(Value::as_str).ok_or_else(invalid)?;
-                    let mut entry = entry.clone();
-                    entry["path"] = json!(format!("{path}.{child_path}"));
-                    if !results::safe(&entry) { return Err(invalid()); }
-                    failures.push(entry);
+                if child_execution < 0 || usize::try_from(child_execution).map_err(|_| invalid())? >= limits::MAX_EXECUTIONS {
+                    return Err(invalid());
                 }
-                pending.push((child, child_execution, path, depth + 1));
+                for child_execution in 0..=child_execution {
+                    let detail = inspect_single(pool, project, child, Some(child_execution)).await?;
+                    let entries = detail.get("step_failures").and_then(Value::as_array).ok_or_else(invalid)?;
+                    for entry in entries {
+                        let child_path = entry.get("path").and_then(Value::as_str).ok_or_else(invalid)?;
+                        let mut entry = entry.clone();
+                        entry["path"] = json!(format!("{path}.{child_path}"));
+                        if !results::safe(&entry) { return Err(invalid()); }
+                        let size = serde_json::to_vec(&entry).map_err(|_| invalid())?.len();
+                        failure_bytes = failure_bytes.checked_add(size).ok_or_else(invalid)?;
+                        if failure_bytes > limits::MAX_LOG_BYTES { return Err(invalid()); }
+                        failures.push(entry);
+                    }
+                    pending.push((child, child_execution, path.clone(), depth + 1));
+                }
             }
             if !more { break; }
         }

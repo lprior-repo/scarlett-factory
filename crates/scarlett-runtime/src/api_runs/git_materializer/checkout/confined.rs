@@ -245,10 +245,10 @@ async fn collect_output(child: &mut Child) -> Result<Output, MaterializeError> {
         .stderr
         .take()
         .ok_or_else(|| git_error("confined Git stderr is unavailable"))?;
-    let (stdout, stderr) = tokio::join!(read_limited(stdout), read_limited(stderr));
+    let (stdout, stderr) = tokio::join!(read_limited(stdout), read_tail(stderr));
     let stdout = stdout.map_err(|error| io_error("confined Git stdout", error))?;
     let stderr = stderr.map_err(|error| io_error("confined Git stderr", error))?;
-    if stdout.len() > OUTPUT_LIMIT || stderr.len() > OUTPUT_LIMIT {
+    if stdout.len() > OUTPUT_LIMIT {
         return Err(git_error("confined Git output exceeded its limit"));
     }
     let status = child
@@ -269,12 +269,26 @@ async fn read_limited<R: tokio::io::AsyncRead + Unpin>(reader: R) -> io::Result<
     Ok(bytes)
 }
 
+async fn read_tail<R: tokio::io::AsyncRead + Unpin>(mut reader: R) -> io::Result<Vec<u8>> {
+    let mut tail = std::collections::VecDeque::with_capacity(OUTPUT_LIMIT);
+    let mut buffer = [0u8; 4096];
+    loop {
+        let count = reader.read(&mut buffer).await?;
+        if count == 0 { break; }
+        let excess = tail.len().saturating_add(count).saturating_sub(OUTPUT_LIMIT);
+        tail.drain(..excess);
+        tail.extend(&buffer[..count]);
+    }
+    Ok(tail.into())
+}
+
 fn diagnostic(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes)
-        .chars()
+    let text = String::from_utf8_lossy(bytes);
+    let suffix: String = text.chars().rev()
         .filter(|character| !character.is_control())
         .take(256)
-        .collect()
+        .collect();
+    suffix.chars().rev().collect()
 }
 
 fn git_error(message: &str) -> MaterializeError {
@@ -288,6 +302,17 @@ fn sandbox_error(error: crate::sandbox::SandboxError) -> MaterializeError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn failed_command_reports_the_end_of_long_stderr() {
+        let mut command = Command::new("/usr/bin/sh");
+        command.args(["-c", "head -c 70000 /dev/zero | tr '\\0' x >&2; printf ' final-cause' >&2; exit 1"])
+            .stdout(Stdio::piped()).stderr(Stdio::piped());
+        let error = run_bounded(&mut command).await.expect_err("command fails");
+        let message = error.to_string();
+        assert!(message.ends_with("final-cause"));
+        assert!(message.len() < 400);
+    }
 
     #[test]
     fn diagnostics_are_bounded_and_single_line() {

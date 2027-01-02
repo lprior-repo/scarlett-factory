@@ -34,14 +34,14 @@ fn finish_one_step(salt: u64) -> Result<(u64, State)> {
         let commands = std::mem::take(&mut out.commands);
         if let Some((firing, attempt)) = started_step(&commands) {
             step = Some((firing, attempt));
-            let event = Event::StepStarted { firing, attempt };
-            (state, out) = apply(state, black_box(event), out);
             break;
         }
         let event = admission(&commands).ok_or_else(|| engine("no admission or start command"))?;
         (state, out) = apply(state, black_box(event), out);
     }
     let (firing, attempt) = step.ok_or_else(|| engine("step never started"))?;
+    let event = Event::StepStarted { firing, attempt };
+    (state, out) = apply(state, black_box(event), out);
     let outcome = Outcome::new(Status::Success, json!(null));
     let event = Event::Finished {
         firing,

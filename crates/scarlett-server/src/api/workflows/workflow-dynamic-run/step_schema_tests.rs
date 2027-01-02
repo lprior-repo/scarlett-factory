@@ -20,6 +20,23 @@ async fn declared_step_input_is_checked_before_tool_execution() {
 }
 
 #[test]
+fn admission_checks_loop_feedback_before_second_iteration() {
+    let mut definition = json!({
+        "id":"loop-contract", "inputSchema":{"type":"string"}, "outputSchema":{},
+        "graph":[{"type":"loop","loopType":"dowhile","condition":true,"maxIterations":2,
+            "step":{"id":"child","type":"workflow","workflowId":"other",
+                "inputSchema":{"type":"string"},"outputSchema":{"type":"number"}}}]
+    });
+    let error = scarlett_core::workflows::prepare(&definition).expect_err("incompatible feedback");
+    assert!(error.contains("graph.0.step.inputSchema"));
+    definition["graph"][0]["maxIterations"] = json!(1);
+    assert!(scarlett_core::workflows::prepare(&definition).is_ok());
+    definition["graph"][0]["maxIterations"] = json!(2);
+    definition["graph"][0]["step"]["outputSchema"]["type"] = json!("string");
+    assert!(scarlett_core::workflows::prepare(&definition).is_ok());
+}
+
+#[test]
 fn admission_checks_input_schema_against_previous_output() {
     let mut definition = json!({
         "id":"step-contract", "inputSchema":{"type":"string"}, "outputSchema":{},

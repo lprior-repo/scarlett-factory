@@ -59,8 +59,8 @@ fn compare_file(path: &std::path::Path) -> Result<()> {
         ]
     );
     let mut misses = Vec::new();
-    saved.compare(&row("engine_start", 1, 2), &mut misses);
-    assert_eq!(misses, ["engine_start is missing from the saved baseline"]);
+    saved.compare_run(&[row("engine_start", 1, 2)], &mut misses);
+    assert_eq!(misses, ["engine_start is missing from the saved baseline", "engine_step from the saved baseline was not measured"]);
     assert!(SavedBaseline::open(path, &config, "production").is_err());
     assert!(SavedBaseline::save(path, &config, "release", &[row("engine_step", 1, 2)]).is_err());
     Ok(())

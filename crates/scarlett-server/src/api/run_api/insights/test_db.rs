@@ -7,6 +7,13 @@ use super::Scope;
 use super::runs::StoredRuns;
 use super::store::PostgresInsightsStore;
 
+static RUNTIME_INSTALL: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+
+pub async fn install_runtime(pool: &PgPool) {
+    let _permit = RUNTIME_INSTALL.acquire().await.expect("runtime installation permit");
+    scarlett_runtime::flow::owner::install(pool).await.expect("runtime installation");
+}
+
 pub const MIGRATION: &str =
     include_str!("../../../../../../migrations/0190-scarlett-api-insights.sql");
 

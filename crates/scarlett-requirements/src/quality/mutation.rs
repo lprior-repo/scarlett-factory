@@ -74,7 +74,7 @@ fn check(report: &Value, discovered: u64) -> Result<bool> {
     }
     let viable = caught + missed;
     println!("Changed-code mutation score: {caught}/{viable} caught; {unviable} unviable (minimum {MINIMUM_CAUGHT_PERCENT}%)");
-    Ok(viable > 0 && caught * 100 >= viable * MINIMUM_CAUGHT_PERCENT)
+    Ok(viable > 0 && missed == 0 && caught * 100 >= viable * MINIMUM_CAUGHT_PERCENT)
 }
 
 #[cfg(test)]

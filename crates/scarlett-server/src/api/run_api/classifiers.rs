@@ -156,22 +156,25 @@ async fn by_name(
     Extension(caller): Extension<Caller>,
     Path(name): Path<String>,
 ) -> Result<Json<Classifier>, ApiError> {
-    let classifier = sqlx::query_as(
+    Ok(Json(named(&registry.pool, &caller, &name).await?))
+}
+
+async fn named(pool: &PgPool, caller: &Caller, name: &str) -> Result<Classifier, ApiError> {
+    sqlx::query_as(
         "SELECT id, name, provider, model, instructions, labels FROM public.scarlett_project_classifiers \
          WHERE org_id = $1 AND project_id = $2 AND name = $3",
     )
     .bind(&caller.org_id).bind(caller.scope.project_id()).bind(name)
-    .fetch_optional(&registry.pool).await.map_err(storage_error)?.ok_or_else(not_found)?;
-    Ok(Json(classifier))
+    .fetch_optional(pool).await.map_err(storage_error)?.ok_or_else(not_found)
 }
 
-async fn lookup(registry: &Registry, caller: &Caller, id: Uuid) -> Result<Classifier, ApiError> {
+async fn lookup(pool: &PgPool, caller: &Caller, id: Uuid) -> Result<Classifier, ApiError> {
     sqlx::query_as(
         "SELECT id, name, provider, model, instructions, labels FROM public.scarlett_project_classifiers \
          WHERE org_id = $1 AND project_id = $2 AND id = $3",
     )
     .bind(&caller.org_id).bind(caller.scope.project_id()).bind(id)
-    .fetch_optional(&registry.pool).await.map_err(storage_error)?.ok_or_else(not_found)
+    .fetch_optional(pool).await.map_err(storage_error)?.ok_or_else(not_found)
 }
 
 async fn by_id(
@@ -179,7 +182,7 @@ async fn by_id(
     Extension(caller): Extension<Caller>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Classifier>, ApiError> {
-    Ok(Json(lookup(&registry, &caller, id).await?))
+    Ok(Json(lookup(&registry.pool, &caller, id).await?))
 }
 
 async fn delete(
@@ -198,30 +201,47 @@ async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
+pub(in crate::units) async fn classify_by_reference(
+    pool: &PgPool,
+    models: &ModelsService,
+    caller: &Caller,
+    reference: &str,
+    input: String,
+) -> Result<Value, ApiError> {
+    if !bounded(&input, MAX_INPUT_BYTES) {
+        return Err(ApiError::bad_request(
+            "Classification input must be 1 to 32768 bytes",
+        ));
+    }
+    let classifier = match Uuid::parse_str(reference) {
+        Ok(id) => lookup(pool, caller, id).await?,
+        Err(_) => named(pool, caller, reference).await?,
+    };
+    let request = classifier.request(input);
+    let completion = models.prepare_completion(caller, &request).await?;
+    let output = models
+        .structured_output(completion)
+        .await
+        .map_err(|_| invalid_result())?
+        .ok_or_else(invalid_result)?;
+    classifier.result(&output)
+}
+
 async fn classify(
     State(registry): State<Registry>,
     Extension(caller): Extension<Caller>,
     Path(id): Path<Uuid>,
     Json(input): Json<Input>,
 ) -> Result<Json<Value>, ApiError> {
-    if !bounded(&input.input, MAX_INPUT_BYTES) {
-        return Err(ApiError::bad_request(
-            "Classification input must be 1 to 32768 bytes",
-        ));
-    }
-    let classifier = lookup(&registry, &caller, id).await?;
-    let request = classifier.request(input.input);
-    let completion = registry
-        .models
-        .prepare_completion(&caller, &request)
-        .await?;
-    let output = registry
-        .models
-        .structured_output(completion)
-        .await
-        .map_err(|_| invalid_result())?
-        .ok_or_else(invalid_result)?;
-    Ok(Json(classifier.result(&output)?))
+    let output = classify_by_reference(
+        &registry.pool,
+        &registry.models,
+        &caller,
+        &id.to_string(),
+        input.input,
+    )
+    .await?;
+    Ok(Json(output))
 }
 
 impl Classifier {

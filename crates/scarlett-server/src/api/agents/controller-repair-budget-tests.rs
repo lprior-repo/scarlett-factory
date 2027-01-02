@@ -105,6 +105,7 @@ async fn exercise(root: &Path) -> RoleTestResult {
         super::super::RigChatProvider::new("http://127.0.0.1:9/v1", "fixture")
     })), None, pool.clone());
     let mut tools = AuthorizedTools { provider:&guarded, tools:TurnTools {
+        workspace: None,
         interactive:interactive::InteractiveTools::new(None, None, false),
         policies:tool_permissions::Scoped { pool:pool.clone(), hub:Arc::new(ApprovalHub::default()), thread:THREAD.into(), resource:PROJECT.into(), session:None, origin:tool_permissions::Origin::Dispatched },
         cancel:Arc::clone(&cancel), sandbox:Some(sandbox), outcome:None, repository:Some(repository), review:None, read_tools:None,
@@ -130,6 +131,12 @@ async fn exercise(root: &Path) -> RoleTestResult {
     let events = events.0.lock().map_err(|_| "events lock")?;
     let tool = |call| events.iter().find(|event| event["type"] == "tool_end" && event["toolCallId"] == call)
         .map(|event| &event["result"]).ok_or("missing tool result");
+    for (call, diagnostic) in [("initial", "initial failure"), ("repair", "last repair failure")] {
+        let gate = &tool(call)?["gate"];
+        assert_eq!(gate["status"], "failed", "{gate:?}");
+        assert!(gate["stdout"].as_str().is_some_and(|log| log.contains(diagnostic)), "{gate:?}");
+        assert_eq!(gate["locked_test_gate"]["status"], "rejected");
+    }
     assert_eq!(tool("first-check")?["status"], "failed", "{:?}", tool("first-check")?);
     let checked = tool("final-check")?;
     assert_eq!(checked["status"], "failed", "{checked:?}");

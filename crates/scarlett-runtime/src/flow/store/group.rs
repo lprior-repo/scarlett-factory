@@ -156,10 +156,10 @@ async fn revoke(
     }
 }
 
-pub(crate) async fn halt(pool: &PgPool, lease: &Lease, reason: &str) -> Result<bool, sqlx::Error> {
-    assert!(reason.len() >= 1);
-    assert!(reason.len() <= 4096);
-    match halt_fenced(pool, lease, reason).await {
+pub(crate) async fn halt(pool: &PgPool, lease: &Lease, conclusion: &str) -> Result<bool, sqlx::Error> {
+    assert!(conclusion.len() >= 1);
+    assert!(conclusion.len() <= 64 * 1024);
+    match halt_fenced(pool, lease, conclusion).await {
         Err(error) if ambiguous(&error) => {
             Err(revoke(pool, &BTreeSet::from([authority(lease)]), error).await)
         }
@@ -167,9 +167,9 @@ pub(crate) async fn halt(pool: &PgPool, lease: &Lease, reason: &str) -> Result<b
     }
 }
 
-async fn halt_fenced(pool: &PgPool, lease: &Lease, reason: &str) -> Result<bool, sqlx::Error> {
-    assert!(reason.len() >= 1);
-    assert!(reason.len() <= 4096);
+async fn halt_fenced(pool: &PgPool, lease: &Lease, conclusion: &str) -> Result<bool, sqlx::Error> {
+    assert!(conclusion.len() >= 1);
+    assert!(conclusion.len() <= 64 * 1024);
     let mut tx = pool.begin().await?;
     let fence = ShardLease {
         shard: lease.shard,
@@ -182,12 +182,7 @@ async fn halt_fenced(pool: &PgPool, lease: &Lease, reason: &str) -> Result<bool,
         tx.rollback().await?;
         return Ok(false);
     }
-    halt_locked(
-        tx,
-        lease,
-        fence,
-        serde_json::json!({"error": reason}).to_string(),
-    )
+    halt_locked(tx, lease, fence, conclusion.to_owned())
     .await
 }
 

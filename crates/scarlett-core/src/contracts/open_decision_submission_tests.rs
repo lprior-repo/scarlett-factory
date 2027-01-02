@@ -19,6 +19,19 @@ fn submission() -> Value {
 }
 
 #[test]
+fn reordered_question_cannot_be_submitted_twice() {
+    let first = submission();
+    let mut second = submission();
+    second["id"] = json!("same-question");
+    second["question"] = json!("Should large inputs be handled how?");
+    assert!(parse_submission(&json!([first, second])).is_err());
+    let mut distinct = submission();
+    distinct["id"] = json!("different-question");
+    distinct["question"] = json!("How should large inputs be handled now?");
+    assert!(parse_submission(&json!([submission(), distinct])).is_ok());
+}
+
+#[test]
 fn any_consequence_requires_owner_approval_after_reloading_the_plan() {
     for field in [
         "observableBehavior",
@@ -84,6 +97,15 @@ fn answered_records_cannot_be_reloaded_as_pending() {
     assert_eq!(contract["openDecisions"][0]["status"], "answered");
     assert_eq!(contract["openDecisions"][0]["answer"], "Stream the input");
     assert!(parse_pending(&contract["openDecisions"]).is_err());
+}
+
+#[test]
+fn pending_reload_requires_an_explicit_pending_status() {
+    let decisions = parse_submission(&json!([submission()])).unwrap();
+    let mut records = json!(pending_records(&decisions, None).unwrap());
+    assert!(parse_pending(&records).is_ok());
+    records[0].as_object_mut().unwrap().remove("status");
+    assert!(parse_pending(&records).is_err());
 }
 
 #[test]

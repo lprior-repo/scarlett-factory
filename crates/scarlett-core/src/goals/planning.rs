@@ -50,6 +50,13 @@ pub struct PlanningTargets {
 }
 
 impl PlanningTargets {
+    pub fn valid(self) -> bool {
+        self.planned_share_min_percent <= self.planned_share_max_percent
+            && self.planned_share_max_percent <= 100
+            && u16::from(self.feature_percent) + u16::from(self.defect_percent)
+                + u16::from(self.risk_percent) + u16::from(self.debt_percent) == 100
+    }
+
     pub fn for_domain(domain: Domain) -> Self {
         use PlanningCycle::{Monthly, Weekly};
         let (cycle, [min, max], [feature, defect, risk, debt]) = match domain {

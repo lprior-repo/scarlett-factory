@@ -36,6 +36,11 @@ pub(super) async fn run(
     let first = records.first().ok_or_else(|| {
         StartError::StartState("Scarlett workflow journal is missing admitted record".to_owned())
     })?;
+    if let Some(identity) = first.get("executionIdentity") {
+        if super::recovery::admission_identity(services, run.project_id).as_ref() != Some(identity) {
+            return Err(StartError::StartState("Scarlett workflow execution identity conflicts with caller".to_owned()));
+        }
+    }
     let mut comparable = first.clone();
     if let Some(record) = comparable.as_object_mut() {
         record.remove("executionIdentity");
@@ -119,6 +124,7 @@ async fn drive(
         StartError::StartState("Scarlett workflow journal sequence overflow".to_owned())
     })? + 1;
     let mut in_flight: Option<(usize, i64)> = None;
+    let mut in_flight_date: Option<String> = None;
     for record in records.iter().skip(1) {
         match record["type"].as_str() {
             Some("started") => {
@@ -135,7 +141,9 @@ async fn drive(
                         "Scarlett workflow started record is missing startedAtMs".to_owned(),
                     )
                 })?;
+                super::timetravel::restore_retained(&mut execution, &index.to_string());
                 in_flight = Some((index, started));
+                in_flight_date = record["date"].as_str().map(str::to_owned);
             }
             Some("progress") => {
                 if record["index"].as_u64().is_some_and(|index| Some(index) < state["nextIndex"].as_u64())
@@ -206,14 +214,16 @@ async fn drive(
                 "Scarlett workflow in-flight index conflicts with machine state".to_owned(),
             ));
         }
+        let pending_date = if pending.is_some() { in_flight_date.take() } else { None };
         let now = Utc::now().timestamp_millis();
         let timer = matches!(graph[index]["type"].as_str(), Some("sleep" | "sleepUntil"));
         let retained = execution.replay.as_deref().is_some_and(|plan| {
             plan["retained"].get(index.to_string()).is_some()
         });
+        let (entry, timer_date) = super::durable_timer::fixed_timer(&graph[index], pending_date.as_deref(), &current, &execution);
         if mode == StartMode::Recover && timer && !retained {
             let started_at = pending.map_or(now, |(_, started)| started);
-            if let Some(wake) = super::durable_timer::wake_at(&graph[index], started_at, now)
+            if let Some(wake) = super::durable_timer::wake_at(entry.as_ref(), started_at, now)
                 .map_err(StartError::StartState)?
             {
                 if pending.is_none() {
@@ -222,7 +232,7 @@ async fn drive(
                         key,
                         fence,
                         sequence,
-                        &json!({"type":"started","index":index,"startedAtMs":now}),
+                        &started_event(index, now, timer_date.as_deref()),
                     )
                     .await?;
                     sequence += 1;
@@ -241,13 +251,13 @@ async fn drive(
                 key,
                 fence,
                 sequence,
-                &json!({"type":"started","index":index,"startedAtMs":started}),
+                &started_event(index, started, timer_date.as_deref()),
             )
             .await?;
             sequence += 1;
             started
         };
-        let anchored = super::durable_timer::anchored_entry(&graph[index], started_at, now)
+        let anchored = super::durable_timer::anchored_entry(entry.as_ref(), started_at, now)
             .map_err(StartError::StartState)?;
         let instance = index.to_string();
         let mut outcome = if let Some(output) = super::timetravel::before_entry(
@@ -256,7 +266,7 @@ async fn drive(
             Ok(output)
         } else {
             let progress = super::graph::Progress::new(services, key, fence, records, index, sequence, mode);
-            let result = progress.execute(&mut execution, &graph[index], current, instance, started_at).await;
+            let result = progress.execute(&mut execution, entry.as_ref(), current, instance, started_at).await;
             sequence = progress.sequence();
             match result {
                 Ok(value) => Ok(value),
@@ -291,6 +301,14 @@ async fn drive(
             return Ok(Driven::Suspended(execution));
         }
     }
+}
+
+fn started_event(index: usize, started: i64, date: Option<&str>) -> Value {
+    let mut event = json!({"type":"started","index":index,"startedAtMs":started});
+    if let Some(date) = date {
+        event["date"] = json!(date);
+    }
+    event
 }
 
 async fn defer(

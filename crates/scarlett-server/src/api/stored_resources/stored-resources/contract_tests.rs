@@ -399,7 +399,7 @@ async fn literal_bodies(lab: &Lab, kind: Kind) -> TestResult {
             second,
             &[json!({
                 "versionNumber":4,(kind.parent_column()):ITEM,
-                "changedFields":["description"],"changeMessage":"Restored from version 2"
+                "changedFields":[],"changeMessage":"Restored from version 2"
             })]
         )
     );

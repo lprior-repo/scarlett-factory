@@ -11,13 +11,23 @@ pub(in super::super) fn decode_json(bytes: &[u8]) -> Option<Value> {
     serde_json::from_slice(bytes).ok()
 }
 
-pub(super) fn create_experiment_version(value: &Value) -> Result<Option<i32>, Vec<Value>> {
+pub(super) fn create_experiment_version(value: &Value, legacy_trial: bool) -> Result<Option<i32>, Vec<Value>> {
     if !value.is_object() {
         return Err(vec![
             json!({"field":"root","message":format!("Invalid input: expected object, received {}", json_type_name(Some(value)))}),
         ]);
     }
     let mut issues = Vec::new();
+    let protocol = value.pointer("/metadata/trialProtocol");
+    let trial = value.pointer("/grouping/trialIndex").and_then(Value::as_i64)
+        .and_then(|index| i32::try_from(index).ok()).is_some_and(|index| index >= 0);
+    if (trial && !legacy_trial) || protocol.is_some() {
+        for field in ["claim", "workload", "incumbent", "intervention", "metric", "guardrails", "budget", "stoppingRule"] {
+            if protocol.and_then(|protocol| protocol.get(field)).and_then(Value::as_str).is_none_or(|text| text.trim().is_empty() || text.len() > 4096) {
+                issues.push(json!({"field":format!("metadata.trialProtocol.{field}"),"code":"trial_protocol_required","message":"Expected a non-empty string of at most 4096 bytes"}));
+            }
+        }
+    }
     if let Some(start) = value.get("start").filter(|start| !start.is_boolean()) {
         issues.push(json!({"field":"start","message":format!("Invalid input: expected boolean, received {}", json_type_name(Some(start)))}));
     }

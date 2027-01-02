@@ -14,6 +14,8 @@ use super::remote::RemoteLauncher;
 use super::sandbox::{Judge, Process};
 use super::{Job, Noop, Repeat, Signals, StepInput, StepKind, failure, queue, repeat, results};
 use crate::api_runs::run_settings::{RunSettingsError, resolve};
+use crate::api_runs::stage_checkpoints::Capture;
+use super::sandbox::stage_finish::RunWorkspace;
 use crate::flow::owner::{self, ENGINE_VERSION, SignalMode};
 use crate::flow::store::{
     steps,
@@ -21,6 +23,7 @@ use crate::flow::store::{
 };
 
 mod activity;
+pub(super) mod command_secrets;
 
 pub(super) use activity::output;
 
@@ -91,6 +94,13 @@ impl Worker {
         Ok(())
     }
 
+    pub async fn report_activity(&self, claim: &StepClaim) -> Result<bool, sqlx::Error> {
+        if claim.owner != self.owner {
+            return Ok(false);
+        }
+        activity::refresh(&self.pool, claim).await
+    }
+
     pub async fn tick(&self, requested_queue: &str) -> Result<bool, sqlx::Error> {
         assert!(CLAIM_MS > 0);
         assert!(CLAIM_MS < i64::MAX);
@@ -139,7 +149,11 @@ impl Worker {
         assert!(Duration::from_secs(2) > Duration::ZERO);
         let signals = Signals::default();
         let output = Arc::new(tokio::sync::Notify::new());
-        let work = activity::OUTPUT.scope(output.clone(), self.execute(&claim, requested_queue, signals.clone()));
+        let work = activity::OUTPUT.scope(output.clone(), async {
+            let mut capture = None;
+            let outcome = self.execute(&claim, requested_queue, signals.clone(), &mut capture).await?;
+            Ok::<_, sqlx::Error>((outcome, capture))
+        });
         tokio::pin!(work);
         let stopped = tokio::select! {
             biased;
@@ -148,7 +162,7 @@ impl Worker {
             outcome = &mut work => Ok(outcome),
             () = expire(deadline) => Err(Ok(false)),
         };
-        let outcome = match stopped {
+        let (outcome, capture) = match stopped {
             Ok(Ok(outcome)) => outcome,
             Ok(Err(error)) => {
                 signals.kill.cancel();
@@ -167,7 +181,13 @@ impl Worker {
             steps::acknowledge_cancel(&self.pool, &claim).await?
         } else {
             let body = results::finish(claim.key, outcome)?;
-            steps::complete(&self.pool, &claim, &body).await?
+            match steps::complete_with_capture(&self.pool, &claim, &body, capture.as_ref()).await {
+                Err(_) if capture.is_some() => {
+                    let body = results::finish(claim.key, failure("workspace_checkpoint_failed"))?;
+                    steps::complete(&self.pool, &claim, &body).await?
+                }
+                result => result?,
+            }
         };
         if finished {
             self.ack_finished(claim.key).await?;
@@ -339,6 +359,7 @@ impl Worker {
         claim: &StepClaim,
         requested_queue: &str,
         signals: Signals,
+        capture: &mut Option<Capture>,
     ) -> Result<Outcome, sqlx::Error> {
         let job = match serde_json::from_str::<Job>(&claim.body) {
             Ok(job) => job,
@@ -364,9 +385,17 @@ impl Worker {
             Process::NAME => match resolve(&self.pool, claim.key.run_id).await {
                 Ok(settings) => match settings.environment_variables() {
                     Ok(environment) => {
-                        Process::new(self.remote.clone())
-                            .run_with_checkpoint(input, signals, &environment, settings.dry_run)
-                            .await
+                        let secrets = command_secrets::for_run(&self.pool, claim.key.run_id, &input.job.config).await;
+                        match secrets {
+                            Ok(secrets) => {
+                                let process = Process::new(self.remote.clone());
+                                match RunWorkspace::load(&self.pool, claim.key.run_id).await? {
+                                    Some(run) => process.run_stage(input, signals, &environment, run, capture, secrets.as_ref(), &self.pool).await,
+                                    None => process.run_with_secrets(input, signals, &environment, settings.dry_run, secrets.as_ref()).await,
+                                }
+                            }
+                            Err(outcome) => outcome,
+                        }
                     }
                     Err(_) => failure("run_configuration_missing"),
                 },

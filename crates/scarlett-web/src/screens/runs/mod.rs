@@ -6,6 +6,7 @@ pub mod list;
 pub mod logs;
 pub mod model;
 pub mod questions;
+pub mod report;
 pub mod screens;
 #[cfg(test)]
 mod tests;

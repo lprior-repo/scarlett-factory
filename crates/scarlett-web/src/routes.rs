@@ -345,6 +345,8 @@ pub(crate) enum Route {
         run_id: String,
         query: String,
     },
+    #[route("/factories/:project_id/runs/:run_id/report")]
+    RunReport { project_id: String, run_id: String },
     #[route("/factories/:project_id/runs/:run_id/source")]
     RunSource { project_id: String, run_id: String },
     #[route("/factories/:project_id/runs/:run_id/ask?:..query")]
@@ -879,8 +881,8 @@ pub(crate) enum Route {
     WorkflowGraph { id: WorkflowSegment, project: Option<String> },
     #[route("/workflows/:id/graph/:run_id?:project", crate::playground::workflows::WorkflowGraphRun)]
     WorkflowGraphRun { id: WorkflowSegment, run_id: WorkflowSegment, project: Option<String> },
-    #[route("/workflows/:id/traces?:project", crate::playground::workflows::WorkflowTraces)]
-    WorkflowTraces { id: WorkflowSegment, project: Option<String> },
+    #[route("/workflows/:id/traces?:project&:run_id", crate::playground::workflows::WorkflowTraces)]
+    WorkflowTraces { id: WorkflowSegment, project: Option<String>, run_id: Option<WorkflowSegment> },
     #[route("/workspaces/:workspace_id/skills/:skill_name?:project&:path", crate::playground::workspace_skill::WorkspaceSkill)]
     WorkspaceSkill { workspace_id: String, skill_name: String, project: Option<String>, path: Option<String> },
     #[route("/stored-agents")]

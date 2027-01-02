@@ -394,7 +394,7 @@ async fn insert_timers(
                 CASE WHEN e.kind IN ('stall','run_stall') THEN e.delay_ms END,\
                 CASE WHEN e.kind IN ('stall','run_stall') AND flow.activity_waiting(e.run_id,e.execution,e.firing,e.attempt,e.kind)
                      THEN 'infinity'::timestamptz
-                     ELSE statement_timestamp() + (e.delay_ms::double precision * interval '1 millisecond') END\
+                     ELSE statement_timestamp() + (e.delay_ms::double precision * interval '1 millisecond') END \
          FROM unnest($1::uuid[],$2::int[],$3::bigint[],$4::int[],$5::text[],$6::bigint[])
             AS e(run_id,execution,firing,attempt,kind,delay_ms)
          JOIN flow.run r ON r.run_id=e.run_id

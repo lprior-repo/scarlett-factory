@@ -2,28 +2,33 @@ use super::scarlett_task_list::{
     Answer, Mutation, Status, TASK_STATE_TYPE, Task, TaskInput, apply, check,
 };
 use super::scarlett_task_tools::TaskTool;
-use chrono::{SecondsFormat, Utc};
+use chrono::Utc;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use scarlett_runtime::pg::memory_api::MemoryScope;
 
 const READ_TASKS: &str = r#"SELECT "value"::text FROM scarlett_thread_state
-    WHERE "threadId" = $1 AND "type" = $2 LIMIT 1"#;
+    WHERE "threadId" = $1 AND "type" = $2 AND org_id = $3 AND project_id = $4 LIMIT 1"#;
 
 const WRITE_TASKS: &str = r#"INSERT INTO scarlett_thread_state
-    ("threadId", "type", "value", "createdAt", "createdAtZ", "updatedAt", "updatedAtZ")
-    VALUES ($1, $2, $3::text::jsonb, $4::timestamp, $5::timestamptz, $4::timestamp, $5::timestamptz)
+    ("threadId", "type", "value", "createdAt", "createdAtZ", "updatedAt", "updatedAtZ", org_id, project_id)
+    VALUES ($1, $2, $3::text::jsonb, $4::timestamp, $5::timestamptz, $4::timestamp, $5::timestamptz, $6, $7)
     ON CONFLICT ("threadId", "type")
     DO UPDATE SET "value" = EXCLUDED."value",
                   "updatedAt" = EXCLUDED."updatedAt",
-                  "updatedAtZ" = EXCLUDED."updatedAtZ""#;
+                  "updatedAtZ" = EXCLUDED."updatedAtZ"
+    WHERE scarlett_thread_state.org_id = EXCLUDED.org_id
+      AND scarlett_thread_state.project_id = EXCLUDED.project_id"#;
 
 const LOCK_THREAD: &str =
     "SELECT pg_advisory_xact_lock(hashtextextended('scarlett:task:' || $1, 0))";
 
-async fn read_tasks(conn: &mut sqlx::PgConnection, thread_id: &str) -> Result<Vec<Task>, String> {
+async fn read_tasks(conn: &mut sqlx::PgConnection, scope: &MemoryScope, thread_id: &str) -> Result<Vec<Task>, String> {
     let row: Option<(Option<String>,)> = sqlx::query_as(READ_TASKS)
         .bind(thread_id)
         .bind(TASK_STATE_TYPE)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
         .fetch_optional(conn)
         .await
         .map_err(|error| error.to_string())?;
@@ -44,34 +49,37 @@ async fn read_tasks(conn: &mut sqlx::PgConnection, thread_id: &str) -> Result<Ve
 
 async fn write_tasks(
     conn: &mut sqlx::PgConnection,
+    scope: &MemoryScope,
     thread_id: &str,
     tasks: &[Task],
 ) -> Result<(), String> {
     let value = Value::Array(tasks.iter().map(Task::to_json).collect()).to_string();
-    let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+    let now = Utc::now();
     sqlx::query(WRITE_TASKS)
         .bind(thread_id)
         .bind(TASK_STATE_TYPE)
         .bind(value)
-        .bind(&now)
-        .bind(&now)
+        .bind(now.naive_utc())
+        .bind(now)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
         .execute(conn)
         .await
-        .map(|_| ())
         .map_err(|error| error.to_string())
+        .and_then(|result| if result.rows_affected() == 1 { Ok(()) } else { Err("Task state belongs to another project".to_owned()) })
 }
 
-async fn mutate(pool: &PgPool, thread_id: &str, mutation: Mutation) -> Result<Answer, String> {
+async fn mutate(pool: &PgPool, scope: &MemoryScope, thread_id: &str, mutation: Mutation) -> Result<Answer, String> {
     let mut tx = pool.begin().await.map_err(|error| error.to_string())?;
     sqlx::query(LOCK_THREAD)
         .bind(thread_id)
         .execute(&mut *tx)
         .await
         .map_err(|error| error.to_string())?;
-    let current = read_tasks(&mut tx, thread_id).await?;
+    let current = read_tasks(&mut tx, scope, thread_id).await?;
     let answer = apply(current, mutation);
     if !answer.is_error {
-        write_tasks(&mut tx, thread_id, &answer.tasks).await?;
+        write_tasks(&mut tx, scope, thread_id, &answer.tasks).await?;
     }
     tx.commit().await.map_err(|error| error.to_string())?;
     Ok(answer)
@@ -124,19 +132,19 @@ fn mutation_for(tool: TaskTool, data: &Value) -> Result<Mutation, String> {
     }
 }
 
-pub(super) async fn answer(pool: &PgPool, thread_id: &str, tool: TaskTool, data: &Value) -> Value {
+pub(super) async fn answer(pool: &PgPool, scope: &MemoryScope, thread_id: &str, tool: TaskTool, data: &Value) -> Value {
     if matches!(tool, TaskTool::Check) {
         let mut conn = match pool.acquire().await {
             Ok(conn) => conn,
             Err(error) => return check_failure(&error.to_string()),
         };
-        return match read_tasks(&mut conn, thread_id).await {
+        return match read_tasks(&mut conn, scope, thread_id).await {
             Ok(tasks) => check(&tasks),
             Err(message) => check_failure(&message),
         };
     }
     let outcome = match mutation_for(tool, data) {
-        Ok(mutation) => mutate(pool, thread_id, mutation).await,
+        Ok(mutation) => mutate(pool, scope, thread_id, mutation).await,
         Err(message) => Err(message),
     };
     match outcome {

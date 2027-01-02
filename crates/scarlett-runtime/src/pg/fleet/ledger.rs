@@ -107,7 +107,7 @@ async fn prepare_waiter(
         .bind(now)
         .execute(&mut **tx)
         .await?;
-    let existing = sqlx::query(&format!("SELECT first_seen_ms,owner_id,repo_id,reservation_id,role,provider,model,effort,model_tier,resource_builds,resource_gpu_slots,resource_memory_bytes::text AS memory_bytes,resource_disk_bytes::text AS disk_bytes FROM {waiting} WHERE work_id=$1 FOR UPDATE"))
+    let existing = sqlx::query(&format!("SELECT first_seen_ms,project_id,owner_id,repo_id,reservation_id,role,provider,model,effort,model_tier,resource_builds,resource_gpu_slots,resource_memory_bytes::text AS memory_bytes,resource_disk_bytes::text AS disk_bytes FROM {waiting} WHERE work_id=$1 FOR UPDATE"))
         .bind(request.work_id).fetch_optional(&mut **tx).await?;
     let existing_waiter = existing.is_some();
     let first_seen = match existing {
@@ -131,7 +131,8 @@ async fn prepare_waiter(
 }
 
 fn same_waiter(row: &PgRow, request: &ReserveRequest<'_>) -> Result<bool, FleetError> {
-    Ok(row.try_get::<String, _>("owner_id")? == request.owner_id
+    Ok(row.try_get::<Option<String>, _>("project_id")?.as_deref() == Some(request.project_id)
+        && row.try_get::<String, _>("owner_id")? == request.owner_id
         && row.try_get::<String, _>("repo_id")? == request.repo_id
         && row.try_get::<String, _>("reservation_id")? == request.reservation_id
         && row.try_get::<String, _>("role")? == request.role
@@ -168,6 +169,8 @@ async fn upsert_waiter(
         .bind(request.resources.disk_bytes.to_string())
         .bind(first_seen).bind(now).bind(now.checked_add(request.lease_ms).ok_or(FleetError::InvalidLease)?)
         .execute(&mut **tx).await?;
+    sqlx::query(&format!("UPDATE {waiting} SET project_id=$1 WHERE work_id=$2"))
+        .bind(request.project_id).bind(request.work_id).execute(&mut **tx).await?;
     Ok(())
 }
 
@@ -202,6 +205,8 @@ async fn apply_plan(
                 .bind(request.resources.memory_bytes.to_string())
                 .bind(request.resources.disk_bytes.to_string())
                 .bind(expires).bind(now).execute(&mut **tx).await?;
+            sqlx::query(&format!("UPDATE {reservations} SET project_id=$1 WHERE reservation_id=$2"))
+                .bind(request.project_id).bind(request.reservation_id).execute(&mut **tx).await?;
             sqlx::query(&format!("DELETE FROM {waiting} WHERE work_id=$1"))
                 .bind(request.work_id)
                 .execute(&mut **tx)
@@ -260,7 +265,10 @@ async fn existing_reservation_outcome(
     let Some(existing) = get_reservation_tx(tx, reservations, request.reservation_id).await? else {
         return Ok(None);
     };
-    if existing.state == ReservationState::Reserved
+    let project: Option<String> = sqlx::query_scalar(&format!("SELECT project_id FROM {reservations} WHERE reservation_id=$1"))
+        .bind(request.reservation_id).fetch_one(&mut **tx).await?;
+    if project.as_deref() == Some(request.project_id)
+        && existing.state == ReservationState::Reserved
         && existing.lease_expires_at_ms > now
         && existing.fence.owner_id == request.owner_id
         && existing.fence.work_id == request.work_id
@@ -696,6 +704,7 @@ async fn record_observation(
 
 fn validate_reserve_request(request: &ReserveRequest<'_>) -> Result<(), FleetError> {
     for value in [
+        request.project_id,
         request.reservation_id,
         request.work_id,
         request.owner_id,

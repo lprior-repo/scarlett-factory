@@ -12,6 +12,8 @@ async fn stream_uses_the_requested_instructions_instead_of_the_saved_instruction
     let provider = super::stored_input_tests::streaming_provider().await?;
     let router = provider.router(router);
     let instructions = "Use only the reporting instructions for this turn.";
+    let prepared = prepare(&router, json!({"messages":PROMPT,"instructions":instructions})).await?;
+    assert_eq!(prepared["workflowInput"]["messageListState"]["instructions"], json!([instructions]));
     let events = super::stored_input_tests::stream_events(
         &router,
         STREAM,
@@ -27,6 +29,26 @@ async fn stream_uses_the_requested_instructions_instead_of_the_saved_instruction
     Ok(())
 }
 
+#[tokio::test]
+async fn serialized_preparation_preserves_instructions_in_model_execution() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    seed(&pool).await?;
+    let provider = Loopback::start().await?;
+    let router = provider.router(router);
+    let response = prepare(&router, json!({"messages":"A specific question"})).await?;
+    let prepared: Value = serde_json::from_slice(&serde_json::to_vec(&response["workflowInput"])?)?;
+    assert_eq!(prepared["messageListState"]["instructions"], json!([INSTRUCTIONS]));
+    let (status, output) = generate(&router, "stored-native-agent", json!({"messages":prepared["messages"]})).await?;
+    assert_eq!(status, StatusCode::OK, "{output}");
+    assert_eq!(output["text"], ANSWER);
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].to_string().contains(INSTRUCTIONS));
+    assert!(requests[0].to_string().contains("A specific question"));
+    Ok(())
+}
+
 async fn prepare(router: &Router, body: Value) -> Result<Value, Box<dyn Error>> {
     let (status, response) = send(router, Method::POST, PREPARE, Some(body)).await?;
     assert_eq!(status, StatusCode::OK, "{response}");
@@ -38,6 +60,8 @@ async fn concurrent_conversations_have_independent_run_and_message_ids() -> Resu
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
     seed(&pool).await?;
+    let provider = Loopback::start().await?;
+    let router = provider.router(router);
     let mut runs = std::collections::HashSet::new();
     let mut messages = std::collections::HashSet::new();
     let requests = (0..10).map(|index| {
@@ -54,6 +78,18 @@ async fn concurrent_conversations_have_independent_run_and_message_ids() -> Resu
         assert_eq!(state["messages"], format!("question {index}"));
         assert_eq!(state["context"], format!("history {index}"));
         assert_eq!(state["instructions"], json!([format!("policy {index}")]));
+        let (status, output) = generate(&router, "stored-native-agent", json!({
+            "messages":state["messages"], "context":state["context"], "instructions":format!("policy {index}")
+        })).await?;
+        assert_eq!(status, StatusCode::OK, "{output}");
+        assert_eq!(output["text"], ANSWER);
+    }
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 10);
+    for (index, request) in requests.iter().enumerate() {
+        let request = request.to_string();
+        assert!(request.contains(&format!("question {index}")));
+        assert!(request.contains(&format!("policy {index}")));
     }
     Ok(())
 }
@@ -77,6 +113,18 @@ async fn concurrent_explicit_runs_preserve_independent_preparations() -> Result<
         assert_eq!(input["messageListState"]["context"], json!([format!("history {index}"),format!("detail {index}")]));
         assert_eq!(input["messageListState"]["instructions"], json!([format!("policy {index}")]));
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn preparation_preserves_empty_messages_and_metadata() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    seed(&pool).await?;
+    let messages = json!([{"id":"empty","role":"user","metadata":{"source":"editor"}}, {"role":"assistant","content":"","metadata":{"reviewed":true}}]);
+    let response = prepare(&router, json!({"messages":messages})).await?;
+    assert_eq!(response["workflowInput"]["messages"], messages);
+    assert_eq!(response["workflowInput"]["messageListState"]["messages"], messages);
     Ok(())
 }
 
@@ -195,6 +243,15 @@ async fn explicit_identity_and_empty_instructions_survive_preparation() -> Resul
     assert_eq!(input["messageListState"]["instructions"], json!([]));
     assert_eq!(input["state"]["threadId"], "review");
     assert!(input["state"].get("resourceId").is_none());
+    let provider = Loopback::start().await?;
+    let router = provider.router(router);
+    let (status, output) = generate(&router, id, json!({"messages":"Identity check"})).await?;
+    assert_eq!(status, StatusCode::OK, "{output}");
+    assert_eq!(output["text"], ANSWER);
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].to_string().contains("Identity check"));
+    assert!(!requests[0].to_string().contains(INSTRUCTIONS));
     Ok(())
 }
 

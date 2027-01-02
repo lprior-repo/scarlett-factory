@@ -1,19 +1,24 @@
 mod check;
 mod error;
+mod economy;
 mod exclusions;
 mod extract;
 mod fuzz;
 mod git;
 mod ledger;
+mod loom_gate;
 mod manifest;
+mod merge_ci;
 mod options;
 mod quality;
 mod record;
 mod report;
 mod results;
 mod row;
+mod scoped_evidence;
 mod source;
 mod tests_index;
+mod test_stages;
 mod text;
 
 use check::{Checkout, Violation};
@@ -111,6 +116,7 @@ fn run_check(options: &Options) -> Result<bool> {
     ));
     print_violations(&violations, rows.len());
     print!("{}", report::categories(&rows, &violations));
+    print!("{}", economy::render(&options.repo, &rows, &violations, violations.is_empty())?);
     Ok(violations.is_empty())
 }
 
@@ -151,10 +157,31 @@ fn run(args: &[String]) -> Result<bool> {
     let options = options::parse(args)?;
     match options.command.as_str() {
         "library-panics" => quality::library_panics(&options.repo),
+        "unsafe-evidence" => quality::unsafe_evidence(&options.repo),
+        "loom-evidence" => loom_gate::run(&options.repo),
+        "pedantic" => quality::pedantic(&options.repo),
         "public-api" => quality::public_api(&options.repo),
         "dependencies" => quality::dependencies(&options.repo),
+        "compatibility-and-dependencies" => quality::compatibility_and_dependencies(&options.repo),
         "mutation-score" => quality::mutation_score(&options.repo),
+        "test-clauses" => test_stages::run(&options.repo, "clauses"),
+        "test-remaining" => test_stages::run(&options.repo, "remaining"),
+        "test-docs" => test_stages::run(&options.repo, "docs"),
+        "test-properties" => test_stages::run(&options.repo, "properties"),
+        "record-merge-ci" => {
+            let output = options.out.as_deref().ok_or_else(|| usage("record-merge-ci needs --out"))?;
+            merge_ci::record(&options.repo, output)
+        }
+        "verify-merge-ci" => {
+            let [input] = options.results.as_slice() else { return Err(usage("verify-merge-ci needs exactly one --results")); };
+            merge_ci::verify(&options.repo, input)
+        }
+        "scoped-evidence" => {
+            let [path] = options.results.as_slice() else { return Err(usage("scoped-evidence needs exactly one --results file")); };
+            scoped_evidence::inspect(&options.repo, path)
+        },
         "fuzz-pr" => fuzz::run(&options.repo, fuzz::Campaign::PullRequest),
+        "fuzz-touched" => fuzz::run(&options.repo, fuzz::Campaign::Touched),
         "fuzz-nightly" => fuzz::run(&options.repo, fuzz::Campaign::Nightly),
         "generate" => generate(&options).map(|()| true),
         "check" => run_check(&options),

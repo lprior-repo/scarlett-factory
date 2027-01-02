@@ -9529,6 +9529,20 @@ components:
           type: string
           description: Optional inline goal override.
 
+    RunGitIdentity:
+      type: object
+      additionalProperties: false
+      required: [name, email]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 256
+        email:
+          type: string
+          minLength: 1
+          maxLength: 256
+
     RunIntentArgs:
       description: Structured run overrides accepted by workflow-version creation.
       type: object
@@ -9566,6 +9580,15 @@ components:
           description: >-
             Overrides `run.environment.lifecycle.preserve`; omission inherits
             the lower-precedence setting.
+        git_identity:
+          $ref: "#/components/schemas/RunGitIdentity"
+        artifact_include:
+          type: array
+          maxItems: 32
+          items:
+            type: string
+            maxLength: 256
+          description: Relative globs for files to capture at workspace checkpoints.
 
     RunTarget:
       description: Workspace content and location requested for a run.
@@ -14023,6 +14046,18 @@ components:
         git_commit_sha:
           type: string
           description: SHA of the git commit created at this checkpoint.
+        stage_id:
+          $ref: "#/components/schemas/StageId"
+        attempt:
+          type: integer
+          minimum: 1
+        parent_sha:
+          type: string
+        branch:
+          type: string
+        artifact_warning:
+          type: string
+          enum: [all_matches_oversized]
 
     # ── Stage / Turn Schemas ─────────────────────────────────────────────
 
@@ -14293,6 +14328,10 @@ components:
       description: Patch text and aggregate counts captured for a run-level diff.
       type: object
       properties:
+        blob:
+          $ref: "#/components/schemas/BlobHash"
+        truncated:
+          type: boolean
         patch:
           type: ["string", "null"]
         summary:

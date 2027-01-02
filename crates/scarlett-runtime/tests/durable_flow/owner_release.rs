@@ -103,6 +103,8 @@ async fn release_after_lock(lock_shared: bool) -> Test {
     lock.unlock()?;
     assert!(worker.tick().await?);
     assert!(!location.exists());
+    assert!(!worker.tick().await?);
+    assert!(!location.exists());
     Ok(())
 }
 

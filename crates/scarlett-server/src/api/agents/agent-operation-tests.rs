@@ -453,9 +453,18 @@ async fn agents_of_another_project_or_organization_are_invisible() -> TestResult
     let user = crate::units::request_auth::LOCAL_USER_ID;
     let detail = format!("/api/agents/{KIT}");
     let (_, before) = send(&own, Method::GET, &detail, None).await?;
+    let other_project = Uuid::from_u128(7);
+    let other_org_project = Uuid::from_u128(8);
+    for (project, org) in [(other_project, test_support::ORG), (other_org_project, "another-org")] {
+        sqlx::query("INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1, $2, 'local', 'Other fixture', now(), now())")
+            .bind(project)
+            .bind(org)
+            .execute(&fx.pool)
+            .await?;
+    }
     for scope in [
-        StoredScope::new(test_support::ORG, Uuid::from_u128(7), user),
-        StoredScope::new("another-org", test_support::PROJECT, user),
+        StoredScope::new(test_support::ORG, other_project, user),
+        StoredScope::new("another-org", other_org_project, user),
     ] {
         let other = router_as(&fx, scope);
         for (method, path, body) in operations() {

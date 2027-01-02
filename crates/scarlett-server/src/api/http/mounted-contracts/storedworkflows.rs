@@ -53,6 +53,16 @@ async fn mounted_stored_workflow_crud_round_trips_and_filters_definitions() -> T
                 "metadata": []
             }),
         ),
+        (
+            "mounted-invalid-author-workflow",
+            json!({
+                "id": "mounted-invalid-author-workflow",
+                "inputSchema": {},
+                "outputSchema": {},
+                "graph": [{"type": "sleep", "id": "pause", "duration": 1}],
+                "authorId": 42
+            }),
+        ),
     ];
     for (id, invalid) in invalid_bodies {
         let (status, body) = send(
@@ -366,19 +376,19 @@ async fn save_workflow_persists_and_reads_back_definition() -> TestResult {
 
 #[tokio::test]
 async fn stored_workflows_are_isolated_by_org_and_project() -> TestResult {
-    use crate::units::contract::agent_api::stored_scope::StoredScope;
-
     let fx = fixture().await?;
-    let project_id = |id: &str| uuid::Uuid::parse_str(id).expect("valid project id");
-    let router_for_scope = |org: &str, project: &str| {
-        integration_router(&fx, &[]).layer(axum::Extension(StoredScope::new(
-            org,
-            project_id(project),
-            "local",
-        )))
-    };
-    let first = router_for_scope("local", "00000000-0000-4000-8000-000000000001");
-    let second = router_for_scope("org", "11111111-1111-1111-1111-111111111111");
+    let second_project = "11111111-1111-4111-8111-111111111111";
+    seed_mcp_project(&fx, "local", second_project).await?;
+    let first = integration_router(&fx, &[]);
+    let second = integration_router(&fx, &[]).layer(axum::middleware::map_request(
+        move |mut request: Request<Body>| async move {
+            request.headers_mut().insert(
+                "x-scarlett-project",
+                header::HeaderValue::from_static(second_project),
+            );
+            request
+        },
+    ));
     let id = "scope-isolated-workflow";
     let definition = |description: &str| {
         json!({

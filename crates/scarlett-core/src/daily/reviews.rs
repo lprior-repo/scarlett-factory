@@ -32,6 +32,16 @@ pub struct WeeklyImprovement {
     pub counterweight_percent: Option<f64>,
     pub counterweight_floor_percent: f64,
     pub decision: Option<ImprovementDecision>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trial: Option<ImprovementTrial>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImprovementTrial {
+    pub baseline_percent: Option<f64>,
+    pub trial_percent: Option<f64>,
+    pub improved: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -39,6 +49,68 @@ pub struct WeeklyImprovement {
 pub struct RecordImprovementDecision {
     pub objective_id: String,
     pub decision: ImprovementDecision,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BetVerdict {
+    Confirmed,
+    Refuted,
+    Inconclusive,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RecordBetVerdict {
+    pub objective_id: String,
+    pub work_item_id: String,
+    pub verdict: BetVerdict,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoalBetScorecard {
+    pub objective_id: String,
+    pub title: String,
+    pub confirmed: i64,
+    pub refuted: i64,
+    pub inconclusive: i64,
+    pub confirmed_percent: Option<f64>,
+    pub refuted_percent: Option<f64>,
+    pub rethink_strategy: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TierRoutingReview {
+    pub starting_tier: String,
+    pub runs: i64,
+    pub escalated: i64,
+    pub escalation_percent: f64,
+    pub outcome_points: i64,
+    pub cost_per_outcome_usd: Option<f64>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutingProposal {
+    pub role: String,
+    pub from_model: String,
+    pub to_model: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonthlyDistribution {
+    pub objective_id: String,
+    pub title: String,
+    pub from: DateTime<Utc>,
+    pub to: DateTime<Utc>,
+    pub targets: crate::goals::PlanningTargets,
+    pub flow_counts: std::collections::BTreeMap<String, i64>,
+    pub plan_counts: std::collections::BTreeMap<String, i64>,
+    pub previous_plan_counts: std::collections::BTreeMap<String, i64>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -63,15 +135,19 @@ pub fn constraint(weeks: &[Week]) -> Option<ConstraintReview> {
     let mut completed: Vec<_> = weeks.iter().filter(|week| !week.partial).collect();
     completed.sort_unstable_by_key(|week| std::cmp::Reverse(week.to));
     let current = *completed.first()?;
-    let top = current.waits.iter().filter(|wait| wait.wait_ms > 0).max_by_key(|wait| wait.wait_ms)?;
+    let mut totals = std::collections::BTreeMap::<(&str, &str), i64>::new();
+    for wait in &current.waits {
+        let total = totals.entry((&wait.board, &wait.phase)).or_default();
+        *total = total.saturating_add(wait.wait_ms);
+    }
+    let ((board, phase), _) = totals.into_iter().filter(|(_, wait)| *wait > 0).max_by_key(|(_, wait)| *wait)?;
     let weeks = completed.into_iter()
         .take(4)
         .map(|week| {
-            let observed = week
-                .waits
-                .iter()
-                .find(|wait| wait.board == top.board && wait.phase == top.phase);
-            let wait_ms = observed.map(|wait| wait.wait_ms);
+            let wait_ms = week.waits.iter()
+                .filter(|wait| wait.board == board && wait.phase == phase)
+                .map(|wait| wait.wait_ms)
+                .reduce(i64::saturating_add);
             StationWeek {
                 from: week.from,
                 to: week.to,
@@ -81,12 +157,12 @@ pub fn constraint(weeks: &[Week]) -> Option<ConstraintReview> {
         })
         .collect();
     Some(ConstraintReview {
-        board: top.board.clone(),
-        phase: top.phase.clone(),
+        board: board.to_owned(),
+        phase: phase.to_owned(),
         weeks,
         proposed_fix: format!(
             "Prioritize the oldest queued work at {} / {} before admitting more work upstream; compare waiting at this station next week.",
-            top.board, top.phase
+            board, phase
         ),
     })
 }
@@ -166,6 +242,9 @@ mod tests {
 pub struct MonthlyGoals {
     pub from: DateTime<Utc>,
     pub to: DateTime<Utc>,
+    pub improvement_share_percent: u8,
+    pub improvement_started: u64,
+    pub total_started: u64,
     pub goals: Vec<GoalProgress>,
 }
 
@@ -182,8 +261,10 @@ pub struct GoalProgress {
 pub struct KeyResultProgress {
     pub id: String,
     pub metric: Metric,
-    pub target_percent: f64,
+    pub target_percent: Option<f64>,
     pub progress_percent: Measure,
+    pub assessment: Option<Assessment>,
+    pub previous_assessment: Option<Assessment>,
     pub cards: Option<CardPublishes>,
     pub previous_cards: Option<CardPublishes>,
     pub runs: Option<GoalRuns>,

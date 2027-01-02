@@ -29,6 +29,35 @@ fn failed(label: &str, cause: impl std::fmt::Display) -> RequirementError {
     RequirementError::Command(format!("{label}: {cause}"))
 }
 
+pub fn pedantic(repo: &Path) -> Result<bool> {
+    run(
+        cargo(repo).args([
+            "clippy", "--locked", "-p", "scarlett-core", "-p", "scarlett-runtime",
+            "-p", "scarlett-server", "--", "-Dwarnings", "-Wclippy::pedantic",
+        ]),
+        "core and platform lint",
+    )
+    .map(|status| status.success())
+}
+
+pub fn unsafe_evidence(repo: &Path) -> Result<bool> {
+    let documented = run(
+        cargo(repo).args([
+            "clippy", "--locked", "--workspace", "--all-targets", "--",
+            "-Fclippy::undocumented_unsafe_blocks",
+        ]),
+        "unsafe documentation lint",
+    )?;
+    if !documented.success() {
+        return Ok(false);
+    }
+    run(
+        cargo(repo).args(["+nightly", "miri", "test", "--locked", "--workspace"]),
+        "Miri workspace tests",
+    )
+    .map(|status| status.success())
+}
+
 pub fn library_panics(repo: &Path) -> Result<bool> {
     run(
         cargo(repo).args([
@@ -97,6 +126,13 @@ pub fn public_api(repo: &Path) -> Result<bool> {
         command.arg("--package").arg(package);
     }
     run(&mut command, "public Rust API compatibility").map(|status| status.success())
+}
+
+pub fn compatibility_and_dependencies(repo: &Path) -> Result<bool> {
+    if !public_api(repo)? {
+        return Ok(false);
+    }
+    dependencies(repo)
 }
 
 pub fn dependencies(repo: &Path) -> Result<bool> {

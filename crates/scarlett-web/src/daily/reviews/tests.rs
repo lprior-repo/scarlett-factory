@@ -27,8 +27,10 @@ fn fixture(_: ()) -> Element {
     let result = |id: &str, metric, previous, current| KeyResultProgress {
         id: id.into(),
         metric,
-        target_percent: 85.0,
+        target_percent: Some(85.0),
         progress_percent: Measure::of(&[previous, current]),
+        assessment: None,
+        previous_assessment: None,
         cards: None,
         previous_cards: None,
         runs: None,
@@ -37,6 +39,9 @@ fn fixture(_: ()) -> Element {
     let monthly = MonthlyGoals {
         from,
         to,
+        improvement_share_percent: 20,
+        improvement_started: 1,
+        total_started: 5,
         goals: vec![GoalProgress {
             id: "delivery".into(),
             title: "Reliable delivery".into(),

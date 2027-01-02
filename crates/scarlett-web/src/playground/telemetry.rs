@@ -2,11 +2,16 @@ use dioxus::prelude::*;
 use serde::Deserialize;
 
 use super::ProjectPage;
-use crate::{api, screens::workflows::{ObservabilityFilters, ObservabilityTraces}, workflow_runs::workflow_project};
+use crate::{api, routes::Route, screens::workflows::{ObservabilityFilters, ObservabilityTraces}, workflow_runs::workflow_project};
 
 #[component]
 pub(crate) fn Spans(project: Option<String>) -> Element {
-    rsx! { ProjectPage { project, title: "Spans", active: "agents", ObservabilityTraces { filters: ObservabilityFilters::default() } } }
+    rsx! { ProjectPage { project, title: "Spans", active: "agents", SpanExplorer {} } }
+}
+
+#[component]
+fn SpanExplorer() -> Element {
+    rsx! { nav { Link { to: Route::Logs { project: Some(workflow_project().0) }, "Logs" } } ObservabilityTraces { filters: ObservabilityFilters::default() } }
 }
 
 #[component]
@@ -36,6 +41,7 @@ fn LogList() -> Element {
     let mut logs = use_resource(move || { let project = project.clone(); let current = page(); async move { load_logs(&project, current).await } });
     rsx! { main { class: "workflow-history",
         h1 { "Logs" }
+        Link { to: Route::Spans { project: Some(workflow_project().0) }, "Spans" }
         match &*logs.read() {
             None => rsx! { p { role: "status", "Loading logs…" } },
             Some(Err(error)) => rsx! { p { role: "alert", "{error}" } button { onclick: move |_| logs.restart(), "Try again" } },

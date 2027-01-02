@@ -45,14 +45,17 @@ pub struct ImprovementReview {
 
 impl ImprovementReview {
     pub fn from_results(metrics: &ImprovementMetrics, results: &[KeyResultReport]) -> Self {
-        let current = results
-            .iter()
-            .find(|result| result.metric == metrics.counterweight)
-            .and_then(|result| result.current_percent);
-        let non_regression = match current {
+        let result = results.iter().find(|result| result.metric == metrics.counterweight);
+        let non_regression = match result.and_then(|result| result.current_percent) {
             None => NonRegression::Unmeasured,
-            Some(value) if value < metrics.baseline_percent => NonRegression::Regressed,
-            Some(_) => NonRegression::Maintained,
+            Some(value) => {
+                let decreased = result.is_some_and(|result| result.direction == Some(super::GoalDirection::Decrease));
+                if (decreased && value > metrics.baseline_percent) || (!decreased && value < metrics.baseline_percent) {
+                    NonRegression::Regressed
+                } else {
+                    NonRegression::Maintained
+                }
+            }
         };
         Self {
             loop_metric: metrics.loop_metric,

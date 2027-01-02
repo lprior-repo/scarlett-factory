@@ -69,6 +69,7 @@ pub fn AgentApiWorkflows() -> Element {
                     oninput: move |event| search.set(event.value())
                 }
                 Link { to: workflows_route("agent_api"), "Workflow sources" }
+                Link { to: Route::Spans { project: Some(project.clone()) }, "Spans" }
             }
             match &*catalog.read() {
                 _ if catalog_pending => rsx! { div { role: "status", aria_label: "Loading workflows", "Loading workflows" } },
@@ -333,7 +334,7 @@ pub fn AgentApiWorkflow(
                             PackageState::Failed(error) => rsx! { ReadFailure { error: error.clone(), on_retry: retry_packages } },
                             PackageState::Enabled => rsx! {
                                 for (key, workflow_id) in [(format!("{project}/{workflow_id}"), workflow_id.clone())] {
-                                    AgentApiWorkflowTraces { key: "{key}", workflow_id }
+                                    AgentApiWorkflowTraces { key: "{key}", workflow_id, run_id: run_id.clone() }
                                 }
                             },
                         }
@@ -705,7 +706,7 @@ fn DeleteDialog(on_cancel: EventHandler<()>, on_confirm: EventHandler<()>) -> El
 }
 
 #[component]
-pub fn AgentApiWorkflowTraces(workflow_id: String) -> Element {
+pub fn AgentApiWorkflowTraces(workflow_id: String, #[props(default)] run_id: Option<String>) -> Element {
     let project = workflow_project().0;
     let mut page_number = use_signal(|| 0_u64);
     let resource_id = workflow_id.clone();
@@ -714,7 +715,8 @@ pub fn AgentApiWorkflowTraces(workflow_id: String) -> Element {
         let page = page_number();
         let id = resource_id.clone();
         let project = resource_project.clone();
-        async move { workflow_traces(&id, page, &project).await }
+        let run_id = run_id.clone();
+        async move { workflow_traces(&id, run_id.as_deref(), page, &project).await }
     });
     rsx! {
         section { class: "workflows-traces", aria_label: "Workflow traces",

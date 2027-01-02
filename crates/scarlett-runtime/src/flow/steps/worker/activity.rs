@@ -33,6 +33,19 @@ pub(super) async fn watch(
     }
 }
 
+pub(super) async fn refresh(pool: &PgPool, claim: &StepClaim) -> Result<bool, sqlx::Error> {
+    let key = claim.key;
+    let result = sqlx::query(
+        "SELECT flow.refresh_activity(run_id,firing,attempt) FROM flow.step
+         WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4
+           AND claim_no=$5 AND claimed_by=$6 AND state='running' AND signal IS NULL
+           AND claim_until>clock_timestamp() FOR UPDATE",
+    )
+    .bind(key.run_id).bind(key.execution).bind(key.firing).bind(key.attempt)
+    .bind(claim.claim_no).bind(&claim.owner).execute(pool).await?;
+    Ok(result.rows_affected() == 1)
+}
+
 async fn next_deadline(
     pool: &PgPool,
     claim: &StepClaim,
@@ -41,14 +54,11 @@ async fn next_deadline(
     let key = claim.key;
     let mut tx = pool.begin().await?;
     if refresh {
-        sqlx::query(
-            "SELECT flow.refresh_activity(run_id,firing,attempt) FROM flow.step
-             WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4
-               AND claim_no=$5 AND claimed_by=$6 AND state='running' AND signal IS NULL
-               AND claim_until>clock_timestamp() FOR UPDATE",
-        )
-        .bind(key.run_id).bind(key.execution).bind(key.firing).bind(key.attempt)
-        .bind(claim.claim_no).bind(&claim.owner).execute(&mut *tx).await?;
+        tx.rollback().await?;
+        if !self::refresh(pool, claim).await? {
+            return Ok(Some(0));
+        }
+        tx = pool.begin().await?;
     }
     let delay = sqlx::query_scalar::<_, Option<i64>>(
         "WITH RECURSIVE lineage AS (

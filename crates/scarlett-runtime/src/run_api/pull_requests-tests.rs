@@ -79,12 +79,12 @@ impl RunFacade for FakeRuns {
         &self,
         scope: &RunScope,
         requested_at: Timestamp,
-    ) -> impl Future<Output = ()> + Send {
+    ) -> impl Future<Output = Result<(), RunFacadeError>> + Send {
         self.enqueued
             .lock()
             .unwrap()
             .push((scope.clone(), requested_at));
-        async move {}
+        async move { Ok(()) }
     }
 }
 
@@ -209,6 +209,7 @@ impl GithubClient for FakeGithub {
 fn merged_details() -> PullRequestDetails {
     PullRequestDetails {
         merged: true,
+        merge_commit_sha: Some("a".repeat(40)),
         ..details()
     }
 }
@@ -260,6 +261,7 @@ fn details() -> PullRequestDetails {
         },
         body: None,
         merged_at: None,
+        merge_commit_sha: None,
         mergeable: Some(true),
     }
 }
@@ -611,6 +613,7 @@ fn response_wire_format_omits_only_absent_optional_fields() {
 async fn merge_and_close_surface_github_errors_for_safe_retry() {
     let github = FakeGithub {
         merge: Some(Ok(())),
+        pull_request_sequence: Arc::new(Mutex::new(vec![Ok(details()), Ok(merged_details())])),
         close: Some(Ok(())),
         ..FakeGithub::default()
     };

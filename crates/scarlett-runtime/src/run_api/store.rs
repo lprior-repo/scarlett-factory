@@ -180,6 +180,8 @@ pub struct MergeRequest {
     pub updated_at: Timestamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_commit_sha: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -234,7 +236,7 @@ pub trait RunFacade: Send + Sync + 'static {
         &self,
         scope: &RunScope,
         requested_at: Timestamp,
-    ) -> impl Future<Output = ()> + Send;
+    ) -> impl Future<Output = Result<(), RunFacadeError>> + Send;
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -279,7 +281,15 @@ impl PullRequestStore {
         &self.pool
     }
 
-    pub async fn install_schema(&self) -> Result<(), sqlx::Error> {
+    #[cfg(test)]
+    pub(crate) async fn install_schema(&self) -> Result<(), sqlx::Error> {
+        static INSTALLED: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+        INSTALLED.get_or_try_init(|| self.apply_schema()).await?;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    async fn apply_schema(&self) -> Result<(), sqlx::Error> {
         let mut transaction = self.pool.begin().await?;
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
             .bind("scarlett_api_run_pull_requests_schema")
@@ -298,7 +308,11 @@ impl PullRequestStore {
         ))
         .execute(&mut *transaction)
         .await?;
-        transaction.commit().await
+        sqlx::raw_sql(include_str!("../../../../migrations/0540-post-merge-checks.sql"))
+            .execute(&mut *transaction)
+            .await?;
+        transaction.commit().await?;
+        Ok(())
     }
 
     pub async fn link(&self, scope: &RunScope) -> Result<Option<PullRequestLink>, StoreError> {
@@ -578,21 +592,33 @@ impl PullRequestStore {
             requested_at: now,
             updated_at: now,
             error: None,
+            merge_commit_sha: None,
         })
     }
 
-    pub async fn complete_merge(&self, scope: &RunScope, now: Timestamp) -> Result<(), StoreError> {
-        sqlx::query(
-            "UPDATE scarlett_api_run_pull_request_merges SET status='merged',error=NULL,\
+    pub async fn complete_merge(&self, scope: &RunScope, sha: &str, now: Timestamp) -> Result<(), StoreError> {
+        if !matches!(sha.len(), 40 | 64) || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(StoreError::InvalidInput("invalid merge commit identity".to_owned()));
+        }
+        let mut tx = self.pool.begin().await?;
+        let updated = sqlx::query(
+            "UPDATE scarlett_api_run_pull_request_merges SET status='merged',error=NULL, merge_commit_sha=$5,\
              updated_at=to_timestamp($4/1000.0) \
-             WHERE org_id=$1 AND project_id=$2 AND run_id=$3",
+             WHERE org_id=$1 AND project_id=$2 AND run_id=$3 AND (merge_commit_sha IS NULL OR merge_commit_sha=$5)",
         )
-        .bind(&scope.org_id)
-        .bind(&scope.project_id)
-        .bind(scope.run_id)
-        .bind(now.as_millisecond())
-        .execute(&self.pool)
-        .await?;
+        .bind(&scope.org_id).bind(&scope.project_id).bind(scope.run_id)
+        .bind(now.as_millisecond()).bind(sha).execute(&mut *tx).await?;
+        if updated.rows_affected() != 1 {
+            return Err(StoreError::InvalidData("merge record is missing or has a different commit".to_owned()));
+        }
+        sqlx::query(
+            "INSERT INTO scarlett_post_merge_checks (org_id,project_id,run_id,merge_commit_sha,check_kind) \
+             SELECT $1,$2,$3,$4,kind FROM unnest(ARRAY['specification','mutation','benchmark']) AS kind \
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(&scope.org_id).bind(&scope.project_id).bind(scope.run_id).bind(sha)
+        .execute(&mut *tx).await?;
+        tx.commit().await?;
         Ok(())
     }
 
@@ -729,7 +755,7 @@ fn validate_merge_method(method: &str) -> Result<(), StoreError> {
 const MERGE_SELECT: &str = "SELECT method,status,\
      floor(extract(epoch FROM requested_at)*1000)::bigint AS requested_at,\
      floor(extract(epoch FROM updated_at)*1000)::bigint AS updated_at,\
-     error FROM scarlett_api_run_pull_request_merges \
+     error,merge_commit_sha FROM scarlett_api_run_pull_request_merges \
      WHERE org_id=$1 AND project_id=$2 AND run_id=$3";
 
 async fn read_merge(
@@ -860,6 +886,7 @@ struct MergeRow {
     requested_at: i64,
     updated_at: i64,
     error: Option<String>,
+    merge_commit_sha: Option<String>,
 }
 
 impl MergeRow {
@@ -872,6 +899,7 @@ impl MergeRow {
             updated_at: Timestamp::from_millisecond(self.updated_at)
                 .map_err(|error| StoreError::InvalidData(error.to_string()))?,
             error: self.error,
+            merge_commit_sha: self.merge_commit_sha,
         })
     }
 }

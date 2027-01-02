@@ -135,6 +135,7 @@ async fn head(pool: &PgPool) -> Result<ObservationalMemoryRecord, Box<dyn Error>
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn applies_on_the_live_origin_without_recomposing() -> Result<(), Box<dyn Error>> {
     with_database(|pool| async move {
         let r1 = init_r1(&pool).await?;
@@ -170,6 +171,7 @@ async fn applies_on_the_live_origin_without_recomposing() -> Result<(), Box<dyn 
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn recomposes_against_the_newer_generation_when_the_origin_is_superseded()
 -> Result<(), Box<dyn Error>> {
     with_database(|pool| async move {
@@ -222,6 +224,7 @@ async fn recomposes_against_the_newer_generation_when_the_origin_is_superseded()
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn reports_already_covered_when_the_head_observed_every_message() -> Result<(), Box<dyn Error>>
 {
     with_database(|pool| async move {
@@ -281,6 +284,7 @@ async fn reports_already_covered_when_the_head_observed_every_message() -> Resul
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn recomposes_when_the_same_generation_changed_under_the_cycle() -> Result<(), Box<dyn Error>>
 {
     with_database(|pool| async move {
@@ -330,6 +334,7 @@ async fn recomposes_when_the_same_generation_changed_under_the_cycle() -> Result
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn reports_no_live_head_when_the_lineage_was_cleared() -> Result<(), Box<dyn Error>> {
     with_database(|pool| async move {
         let r1 = init_r1(&pool).await?;

@@ -98,7 +98,7 @@ async fn expired_generate_and_stream_claims_cannot_dispatch() -> TestResult {
     let knowledge = KnowledgeExecutionContext::new(ORG, tenant.project_id());
     let resolver = BuilderResolver {
         registered: &["other"], builder: &store, approval: Some(&gate), task_tools: false,
-        task_thread: None, task_read_only: false, knowledge: &knowledge,
+        task_thread: None, task_scope: None, task_read_only: false, knowledge: &knowledge,
     };
     assert!(resolver.resolve_for_call(1, "next", "other", "not json").await.is_err());
     assert!(stored(&pool, WORKFLOW, "expired").await?.get("executionStarted").is_none());

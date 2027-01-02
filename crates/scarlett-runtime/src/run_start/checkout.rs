@@ -213,6 +213,14 @@ pub fn require_unchanged_verification_policy(
             ":(glob)**/Cargo.toml",
             ":(glob)**/Cargo.lock",
             ":(glob)**/.scarlett-verification-policy.json",
+            ":(glob)**/goals/**",
+            ":(glob)**/budgets/**",
+            ":(glob)**/ledger/**",
+            ":(glob)**/gates/**",
+            ":(glob)**/holdouts/**",
+            ":(glob)**/event-log/**",
+            ":(glob)**/merge-rules/**",
+            ":(glob)**/authority/**",
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -879,7 +887,23 @@ impl Checkout {
             );
         }
         match self.inspect_receipt_with(tree, branch, package, passed, key, toolchain_policy)? {
-            Ok((evidence, toolchain)) => {
+            Ok((evidence, toolchain, public_key)) => {
+                let reviewer = crate::pg::worker_keys::active_worker_for_key(
+                    &lease.pool,
+                    &self.mapping.factory_project_id,
+                    &public_key,
+                )
+                .await
+                .map_err(|error| format!("worker identity registry unavailable: {error}"))?;
+                if reviewer.as_deref().is_none_or(|id| id == lease.worker_id) {
+                    return Err(Self::record_receipt_rejection(
+                        lease,
+                        tree,
+                        RejectionCode::Authority,
+                        "Verifier key is not an active registered identity independent of the worker",
+                    )
+                    .await);
+                }
                 let store = self
                     .artifact_store
                     .as_ref()
@@ -939,7 +963,7 @@ impl Checkout {
         passed: u64,
         key: impl FnOnce() -> Option<PathBuf>,
         toolchain_policy: impl FnOnce() -> Option<String>,
-    ) -> Result<Result<(Vec<u8>, String), (RejectionCode, &'static str)>, String> {
+    ) -> Result<Result<(Vec<u8>, String, Vec<u8>), (RejectionCode, &'static str)>, String> {
         let lease = self
             .publication_lease
             .as_ref()
@@ -1003,7 +1027,7 @@ impl Checkout {
                 now: chrono::Utc::now().timestamp(),
             },
         ) {
-            Ok(()) => Ok(Ok((receipt_bytes, toolchain))),
+            Ok(()) => Ok(Ok((receipt_bytes, toolchain, public_key))),
             Err(rejection) => {
                 let code = RejectionCode::parse(rejection.code())
                     .ok_or_else(|| "Receipt rejection code is not registered".to_owned())?;

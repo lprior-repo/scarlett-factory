@@ -57,7 +57,8 @@ pub(crate) async fn lock_run(
     .fetch_optional(&mut **tx)
     .await?;
     if status.is_some() {
-        sqlx::query("SELECT run_id FROM flow.step WHERE run_id = $1 FOR UPDATE")
+        sqlx::query("SELECT s.run_id FROM flow.step s JOIN flow.run r ON r.run_id = s.run_id WHERE r.project_id = $1 AND r.run_id = $2 FOR UPDATE OF s")
+            .bind(project)
             .bind(run)
             .fetch_all(&mut **tx)
             .await?;

@@ -326,6 +326,10 @@ fn local_native_id(path: &str) -> Result<&str, PortError> {
         .ok_or_else(|| PortError::Reconnect("local workspace is inaccessible".to_string()))
 }
 
+fn workspace_open_error(error: Errno) -> PortError {
+    PortError::Reconnect(format!("local workspace is inaccessible: {error}"))
+}
+
 fn local_status(id: &str, path: &str) -> Result<SandboxStatus, PortError> {
     LocalSandbox::new(path)?
         .describe_sync()
@@ -366,10 +370,10 @@ impl LocalSandbox {
             return Err(PortError::PathEscape);
         }
         let system_root = fs::open("/", DIRECTORY, Mode::empty())
-            .map_err(|_| PortError::Reconnect("local workspace is inaccessible".to_string()))?;
+            .map_err(workspace_open_error)?;
         let relative = path.strip_prefix("/").map_err(|_| PortError::PathEscape)?;
         let root = fs::openat2(&system_root, relative, DIRECTORY, Mode::empty(), WORKSPACE_ANCHOR)
-            .map_err(|_| PortError::Reconnect("local workspace is inaccessible".to_string()))?;
+            .map_err(workspace_open_error)?;
         let id = local_native_id(path.to_str().ok_or(PortError::PathEscape)?)?.to_string();
         Ok(Self { root, path, id })
     }
@@ -751,6 +755,23 @@ mod tests {
         assert_eq!(sandbox.download("hardlink").await?, b"outside");
         let entries = sandbox.list_dir(".", 1).await?;
         assert!(entries.iter().any(|entry| entry.path == "hardlink"));
+        Ok(())
+    }
+
+    #[test]
+    fn local_workspace_open_failure_reports_os_error() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let missing = directory.path().join("missing");
+        let error = match LocalSandbox::new(missing.to_str().ok_or("path")?) {
+            Ok(_) => return Err("missing workspace opened successfully".into()),
+            Err(error) => error,
+        };
+        match error {
+            PortError::Reconnect(message) => {
+                assert!(message.contains(&Errno::NOENT.to_string()), "{message}");
+            }
+            other => return Err(format!("unexpected error: {other:?}").into()),
+        }
         Ok(())
     }
 

@@ -1,7 +1,10 @@
 use super::{Repeat, Signals, StepInput, StepKind, failure, results};
 pub mod session;
+mod environment;
+mod skills;
 mod streaming;
 use session::Provider;
+use environment::endpoint;
 use crate::flow::store::types::StepKey;
 use reqwest::{Client, Response, header, redirect, retry};
 use scarlett_flow::engine::{Outcome, Status};
@@ -10,10 +13,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{Error, PgPool, Postgres, Transaction};
 use std::borrow::Cow;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
-use url::{Host, Url};
 
 const UNCERTAIN: &str = "uncertain";
+const MAX_FALLBACK_ROUTES: usize = 4;
 
 pub async fn install_in(tx: &mut Transaction<'_, Postgres>) -> Result<(), Error> {
     sqlx::query(
@@ -51,6 +57,7 @@ pub async fn install_in(tx: &mut Transaction<'_, Postgres>) -> Result<(), Error>
         "started_at timestamptz",
         "finished_at timestamptz",
         "cost_microusd bigint",
+        "fallback_usage jsonb NOT NULL DEFAULT '[]'::jsonb",
     ] {
         sqlx::query(&format!(
             "ALTER TABLE flow.model_receipt ADD COLUMN IF NOT EXISTS {column}"
@@ -61,43 +68,33 @@ pub async fn install_in(tx: &mut Transaction<'_, Postgres>) -> Result<(), Error>
     Ok(())
 }
 
+pub trait ModelTransport: Send + Sync {
+    fn send(&self, request: reqwest::Request) -> Pin<Box<dyn Future<Output = Result<Response, reqwest::Error>> + Send + '_>>;
+}
+
+impl ModelTransport for Client {
+    fn send(&self, request: reqwest::Request) -> Pin<Box<dyn Future<Output = Result<Response, reqwest::Error>> + Send + '_>> {
+        Box::pin(self.execute(request))
+    }
+}
+
 pub struct Model {
     base: String,
     bearer: String,
     client: Client,
+    transport: Arc<dyn ModelTransport>,
     pool: PgPool,
-}
-
-fn endpoint(base_url: &str) -> Result<String, Error> {
-    let invalid = || Error::Protocol("invalid embedded model endpoint".into());
-    if base_url.is_empty() {
-        return Err(invalid());
-    }
-    let mut url = Url::parse(base_url).map_err(|_| invalid())?;
-    let loopback = match url.host() {
-        Some(Host::Ipv4(ip)) => ip.is_loopback(),
-        Some(Host::Ipv6(ip)) => ip.is_loopback(),
-        _ => false,
-    };
-    if !loopback
-        || url.scheme() != "http"
-        || url.port() == Some(0)
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || !matches!(url.path(), "/" | "/v1" | "/v1/")
-    {
-        return Err(invalid());
-    }
-    url.set_path("/v1");
-    Ok(url.into())
+    home: Option<std::path::PathBuf>,
+    vault_project: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Config<'a> {
     model: Option<&'a str>,
+    fallback: Option<Vec<&'a str>>,
+    #[serde(borrow)]
+    controls: Option<Controls<'a>>,
     system: Option<&'a str>,
     prompt: Option<&'a str>,
     input: Option<&'a str>,
@@ -106,12 +103,25 @@ struct Config<'a> {
     live_edit: Option<bool>,
     background_turns: Option<bool>,
     output_format: Option<&'a str>,
+    output_schema: Option<&'a Value>,
+    skills: Option<&'a serde_json::Map<String, Value>>,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Controls<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_effort: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    speed: Option<&'a str>,
 }
 
 /// Validated model configuration. Session turns carry an owned input because
 /// queued steers may be folded into it before the request is serialized.
 struct Prepared<'a> {
     model: &'a str,
+    fallback: Vec<&'a str>,
+    controls: Controls<'a>,
     system: Option<&'a str>,
     input: String,
     messages: Option<Vec<Message<'a>>>,
@@ -123,10 +133,23 @@ fn prepare(config: &Value) -> Result<Prepared<'_>, &'static str> {
     }
     let config = Config::deserialize(config).map_err(|_| "model_config")?;
     let model = config.model.unwrap_or("auto");
+    if config.output_schema.is_some_and(|schema| jsonschema::validator_for(schema).is_err()) {
+        return Err("model_config");
+    }
     if !matches!(config.output_format, None | Some("text") | Some("json")) {
         return Err("model_config");
     }
     if model.trim().is_empty() {
+        return Err("model_config");
+    }
+    let controls = config.controls.unwrap_or_default();
+    if [controls.reasoning_effort, controls.speed].into_iter().flatten()
+        .any(|value| value.trim().is_empty() || value.len() > 64)
+    {
+        return Err("model_config");
+    }
+    let fallback = config.fallback.unwrap_or_default();
+    if fallback.len() > MAX_FALLBACK_ROUTES || fallback.iter().any(|route| route.trim().is_empty()) {
         return Err("model_config");
     }
     let requested = [
@@ -140,6 +163,9 @@ fn prepare(config: &Value) -> Result<Prepared<'_>, &'static str> {
         .require(requested)
         .map_err(|_| "model_capability")?;
     if config.session.unwrap_or(false) {
+        if !fallback.is_empty() {
+            return Err("model_config");
+        }
         let input = [config.prompt, config.input]
             .into_iter()
             .flatten()
@@ -150,6 +176,8 @@ fn prepare(config: &Value) -> Result<Prepared<'_>, &'static str> {
         }
         return Ok(Prepared {
             model,
+            fallback: Vec::new(),
+            controls,
             system: config.system,
             input,
             messages: None,
@@ -176,13 +204,15 @@ fn prepare(config: &Value) -> Result<Prepared<'_>, &'static str> {
     }
     Ok(Prepared {
         model,
+        fallback,
+        controls,
         system: None,
         input: String::new(),
         messages: Some(messages),
     })
 }
 
-fn chat_body(model: &str, messages: Vec<session::ReplayMessage>, stream: bool) -> Result<Vec<u8>, &'static str> {
+fn chat_body(model: &str, messages: Vec<session::ReplayMessage>, stream: bool, controls: Controls<'_>) -> Result<Vec<u8>, &'static str> {
     let messages = messages
         .into_iter()
         .map(|message| Message {
@@ -190,14 +220,15 @@ fn chat_body(model: &str, messages: Vec<session::ReplayMessage>, stream: bool) -
             content: Cow::Owned(message.content),
         })
         .collect();
-    body_for(model, messages, stream)
+    body_for(model, messages, stream, controls)
 }
 
-fn body_for(model: &str, messages: Vec<Message<'_>>, stream: bool) -> Result<Vec<u8>, &'static str> {
+fn body_for(model: &str, messages: Vec<Message<'_>>, stream: bool, controls: Controls<'_>) -> Result<Vec<u8>, &'static str> {
     let body = serde_json::to_vec(&Chat {
         model,
         messages,
         stream,
+        controls,
     })
     .map_err(|_| "model_config")?;
     if body.is_empty() {
@@ -206,7 +237,7 @@ fn body_for(model: &str, messages: Vec<Message<'_>>, stream: bool) -> Result<Vec
     Ok(body)
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 struct Usage {
     model: Option<String>,
     input_tokens: Option<i64>,
@@ -243,7 +274,7 @@ fn response_usage(response: &Value) -> Usage {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct Message<'a> {
     role: &'static str,
     content: Cow<'a, str>,
@@ -254,6 +285,8 @@ struct Chat<'a> {
     model: &'a str,
     messages: Vec<Message<'a>>,
     stream: bool,
+    #[serde(flatten)]
+    controls: Controls<'a>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -364,24 +397,35 @@ fn encode(
     result: Result<String, &'static str>,
     credential: Option<&str>,
 ) -> Result<Vec<u8>, &'static str> {
-    encode_output(result, credential, false)
+    encode_output(result, credential, false, None)
 }
 
 fn encode_output(
     result: Result<String, &'static str>,
     credential: Option<&str>,
     structured: bool,
+    schema: Option<&Value>,
 ) -> Result<Vec<u8>, &'static str> {
     if credential.is_some_and(str::is_empty) {
         return Err("model_config");
     }
     let outcome = match result {
         Ok(text) if credential.is_some_and(|key| text.contains(key)) => failure("secret_result"),
-        Ok(text) if structured => match serde_json::from_str(&text) {
-            Ok(value) => Outcome::new(Status::Success, value),
-            Err(_) => failure("model_output_json"),
-        },
-        Ok(text) => Outcome::new(Status::Success, Value::String(text)),
+        Ok(text) => {
+            let value = if structured {
+                match serde_json::from_str(&text) {
+                    Ok(value) => value,
+                    Err(_) => return encode(Err("model_output_json"), credential),
+                }
+            } else {
+                Value::String(text)
+            };
+            match schema {
+                Some(schema) if !jsonschema::validator_for(schema)
+                    .map_err(|_| "model_config")?.is_valid(&value) => failure("model_output_schema"),
+                _ => Outcome::new(Status::Success, value),
+            }
+        }
         Err(UNCERTAIN) => return Err(UNCERTAIN),
         Err(class) => failure(class),
     };
@@ -420,10 +464,18 @@ impl Model {
         let model = Self {
             base,
             bearer,
+            transport: Arc::new(client.clone()),
             client,
             pool,
+            home: None,
+            vault_project: None,
         };
         Ok(model)
+    }
+
+    pub fn with_transport(mut self, transport: Arc<dyn ModelTransport>) -> Self {
+        self.transport = transport;
+        self
     }
 
     fn loopback_credential(&self) -> Option<&str> {
@@ -502,8 +554,7 @@ impl Model {
                    started_at=coalesce(excluded.started_at,r.started_at),
                    finished_at=coalesce(excluded.finished_at,r.finished_at),
                    cost_microusd=coalesce(excluded.cost_microusd,r.cost_microusd)
-             WHERE r.outcome IS NULL AND (excluded.outcome IS NOT NULL OR
-                 (r.request_id IS NULL AND excluded.request_id IS NOT NULL))
+             WHERE r.outcome IS NULL AND (excluded.outcome IS NOT NULL OR r.request_id IS NULL)
                AND (SELECT claim_until FROM claimed) > clock_timestamp()",
         )
         .bind(key.run_id)
@@ -527,6 +578,31 @@ impl Model {
         .await
         .map_err(|_| UNCERTAIN)?;
         Ok(result.rows_affected() == 1)
+    }
+
+    async fn record_fallback(
+        &self,
+        input: &StepInput,
+        route: &str,
+        usage: &Usage,
+    ) -> Result<(), &'static str> {
+        let key = input.key;
+        let model = usage.model.as_deref().unwrap_or(route);
+        let row = serde_json::json!({"provider": "embedded", "model": model, "usage": usage});
+        let result = sqlx::query(
+            "UPDATE flow.model_receipt r SET fallback_usage = fallback_usage || jsonb_build_array($6::jsonb),
+                 request_id = NULL
+             FROM flow.step s
+             WHERE r.run_id=$1 AND r.execution=$2 AND r.firing=$3 AND r.attempt=$4
+               AND s.run_id=r.run_id AND s.execution=r.execution AND s.firing=r.firing
+               AND s.attempt=r.attempt AND s.claim_no=$5 AND s.state='running'
+               AND s.signal IS NULL AND s.claim_until > clock_timestamp()
+               AND r.outcome IS NULL AND jsonb_array_length(r.fallback_usage) < 4",
+        )
+        .bind(key.run_id).bind(key.execution).bind(key.firing).bind(key.attempt)
+        .bind(input.claim_no).bind(row).execute(&self.pool).await.map_err(|_| UNCERTAIN)?;
+        if result.rows_affected() != 1 { return Err(UNCERTAIN); }
+        Ok(())
     }
 
     async fn cancel(&self, key: StepKey, claim_no: i64) -> Result<(), &'static str> {
@@ -589,13 +665,9 @@ impl Model {
         if !self.valid_id(id) {
             return Err(UNCERTAIN);
         }
-        let response = self
-            .client
-            .get(format!("{}/requests/{id}", self.base))
-            .bearer_auth(&self.bearer)
-            .send()
-            .await
-            .map_err(|_| UNCERTAIN)?;
+        let request = self.client.get(format!("{}/requests/{id}", self.base))
+            .bearer_auth(&self.bearer).build().map_err(|_| UNCERTAIN)?;
+        let response = self.transport.send(request).await.map_err(|_| UNCERTAIN)?;
         if !response.status().is_success() {
             return Err(UNCERTAIN);
         }
@@ -610,7 +682,7 @@ impl Model {
                 let finished_at = chrono::Utc::now();
                 self.save(
                     input,
-                    encode_output(Ok(text), self.loopback_credential(), input.job.config["output_format"] == "json")?,
+                    encode_output(Ok(text), self.loopback_credential(), input.job.config["output_format"] == "json", input.job.config.get("output_schema"))?,
                     usage.model.as_deref(),
                     Some(&usage),
                     None,
@@ -655,16 +727,17 @@ impl Model {
         body: Vec<u8>,
         model: &str,
         started_at: chrono::DateTime<chrono::Utc>,
+        route_index: usize,
     ) -> Result<(String, Usage), (&'static str, Usage)> {
-        let response = self
-            .client
-            .post(format!("{}/chat/completions", self.base))
+        let effect_key = if route_index == 0 { input.effect_key() } else { format!("{}:{route_index}", input.effect_key()) };
+        let request = self.client.post(format!("{}/chat/completions", self.base))
             .bearer_auth(&self.bearer)
-            .header("Idempotency-Key", input.effect_key())
+            .header("Idempotency-Key", effect_key)
+            .header("x-session-id", input.key.run_id.to_string())
             .header(header::CONTENT_TYPE, "application/json")
             .body(body)
-            .send()
-            .await
+            .build().map_err(|_| (UNCERTAIN, Usage::default()))?;
+        let response = self.transport.send(request).await
             .map_err(|_| (UNCERTAIN, Usage::default()))?;
         if let Some(header) = response.headers().get("x-request-id") {
             let id = header.to_str().map_err(|_| (UNCERTAIN, Usage::default()))?;
@@ -715,7 +788,7 @@ impl Model {
         .map_err(|_| UNCERTAIN)?;
         let messages = session::replay_messages(prepared.system, &turn.history, &turn.input)
             .map_err(|_| "model_config")?;
-        let body = chat_body(prepared.model, messages, input.job.config["stream"] == true)?;
+        let body = chat_body(prepared.model, messages, input.job.config["stream"] == true, prepared.controls)?;
         let started_at = chrono::Utc::now();
         if !self
             .update(
@@ -733,12 +806,12 @@ impl Model {
             return self.recover_and_settle(input, receipt).await;
         }
         let result = self
-            .dispatch(input, body, prepared.model, started_at)
+            .dispatch(input, body, prepared.model, started_at, 0)
             .await;
         let (encoded, end, output, usage) = match result {
             Ok((text, usage)) => {
                 let structured = input.job.config["output_format"] == "json";
-                let encoded = encode_output(Ok(text), self.loopback_credential(), structured)?;
+                let encoded = encode_output(Ok(text), self.loopback_credential(), structured, input.job.config.get("output_schema"))?;
                 let (end, output) = session_result(&encoded, structured)?;
                 (encoded, end, output, usage)
             }
@@ -776,11 +849,16 @@ impl Model {
         Ok(saved)
     }
 
-    async fn execute(&self, input: StepInput) -> Result<Vec<u8>, &'static str> {
+    async fn execute(&self, mut input: StepInput) -> Result<Vec<u8>, &'static str> {
         if input.claim_no < 0 {
             return Err("model_step");
         }
         let key = input.key;
+        if let Some(project) = &self.vault_project {
+            let authorized: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM flow.run WHERE run_id=$1 AND project_id=$2)")
+                .bind(key.run_id).bind(project).fetch_one(&self.pool).await.map_err(|_| UNCERTAIN)?;
+            if !authorized { return Err("model_scope"); }
+        }
         if input.claim_no > 1
             && let Some(receipt) = self.receipt(key).await?
         {
@@ -789,41 +867,57 @@ impl Model {
         if !results::safe(&input.job.config) {
             return Err("model_config");
         }
-        let prepared = prepare(&input.job.config)?;
+        environment::load_skill(self.home.as_deref(), &mut input.job.config).await?;
+        let mut prepared = prepare(&input.job.config)?;
+        skills::apply(&mut prepared, &input.job.config, &input.job.inputs)?;
         if prepared.messages.is_none() {
             return self.execute_session(&input, prepared).await;
         }
-        let model = prepared.model;
-        let body = body_for(model, prepared.messages.ok_or("model_config")?, input.job.config["stream"] == true)?;
+        let messages = prepared.messages.ok_or("model_config")?;
+        let stream = input.job.config["stream"] == true;
         let started_at = chrono::Utc::now();
-        if !self
-            .update(
-                &input,
-                None,
-                None,
-                Some(model),
-                None,
-                Some(started_at),
-                None,
-            )
-            .await?
-        {
-            let receipt = self.receipt(key).await?.ok_or(UNCERTAIN)?;
-            return self.recover_and_settle(&input, receipt).await;
+        // Fallback routes reuse the same messages and controls. A deterministic
+        // failure moves to the next route; uncertainty aborts the attempt.
+        let mut attempt = None;
+        for (index, route) in std::iter::once(prepared.model).chain(prepared.fallback.iter().copied()).enumerate() {
+            let body = body_for(route, messages.clone(), stream, prepared.controls)?;
+            if index == 0 && !self
+                .update(
+                    &input,
+                    None,
+                    None,
+                    Some(route),
+                    None,
+                    Some(started_at),
+                    None,
+                )
+                .await?
+            {
+                let receipt = self.receipt(key).await?.ok_or(UNCERTAIN)?;
+                return self.recover_and_settle(&input, receipt).await;
+            }
+            match self.dispatch(&input, body, route, started_at, index).await {
+                Ok((text, usage)) => {
+                    attempt = Some((route, Ok(text), usage));
+                    break;
+                }
+                Err((UNCERTAIN, _)) => return Err(UNCERTAIN),
+                Err((_error, usage)) if index < prepared.fallback.len() => {
+                    self.record_fallback(&input, route, &usage).await?;
+                }
+                Err((error, usage)) => attempt = Some((route, Err(error), usage)),
+            }
         }
         // One-shot steps keep their original contract: deterministic provider
         // failures are encoded as failure outcomes and saved, never returned
         // as execution errors. Only uncertainty aborts the attempt.
-        let (result, usage) = match self.dispatch(&input, body, model, started_at).await {
-            Ok((text, usage)) => (Ok(text), usage),
-            Err((error, usage)) => (Err(error), usage),
-        };
+        let (model, result, usage) = attempt.ok_or("model_config")?;
         let finished_at = chrono::Utc::now();
         let usage = Usage {
             model: usage.model.or_else(|| Some(model.to_owned())),
             ..usage
         };
-        let encoded = encode_output(result, self.loopback_credential(), input.job.config["output_format"] == "json")?;
+        let encoded = encode_output(result, self.loopback_credential(), input.job.config["output_format"] == "json", input.job.config.get("output_schema"))?;
         if encoded.is_empty() {
             return Err(UNCERTAIN);
         }
@@ -890,3 +984,5 @@ impl StepKind for Model {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod controls_tests;

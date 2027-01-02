@@ -8,8 +8,17 @@ use uuid::Uuid;
 use super::Scope;
 
 const RESOLVE_SQL: &str = "
+WITH RECURSIVE lineage AS (
+    SELECT run_id, parent_run, project_id, 0 AS depth
+    FROM flow.run WHERE run_id = $1
+    UNION ALL
+    SELECT p.run_id, p.parent_run, p.project_id, l.depth + 1
+    FROM lineage l JOIN flow.run p ON p.run_id = l.parent_run AND p.project_id = l.project_id
+    WHERE l.depth < 8
+)
 SELECT
     r.context->'manifest_settings' AS manifest,
+    r.context->'args'->'git_identity' AS git_identity,
     r.context->'args'->'dry_run' = 'true'::jsonb AS dry_run,
     (
         SELECT to_jsonb(e)
@@ -39,9 +48,13 @@ SELECT
             AND m.revision = refs.value->>'revision'
     ) AS mcp_servers
 FROM public.scarlett_api_runs r
-WHERE r.run_id = $1
+WHERE (r.run_id = $1 OR EXISTS (
+        SELECT 1 FROM lineage l WHERE l.run_id = r.run_id AND l.project_id = r.project_id
+    ))
     AND ($2::text IS NULL OR r.org = $2)
     AND ($3::text IS NULL OR r.project_id = $3)
+ORDER BY CASE WHEN r.run_id = $1 THEN 0 ELSE 1 END
+LIMIT 1
 ";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -50,6 +63,7 @@ pub struct RunSettings {
     pub referenced: bool,
     pub environment: Value,
     pub mcp_servers: Vec<Value>,
+    pub git_identity: Option<super::definitions::GitIdentity>,
 }
 
 impl RunSettings {
@@ -65,14 +79,23 @@ impl RunSettings {
     }
 
     pub fn environment_variables(&self) -> Result<BTreeMap<String, String>, RunSettingsError> {
-        if !self.referenced {
-            return Ok(BTreeMap::new());
+        let mut variables: BTreeMap<String, String> = if self.referenced {
+            let env = self.environment.get("env_json").ok_or(RunSettingsError::Malformed)?;
+            serde_json::from_value(env.clone()).map_err(|_| RunSettingsError::Malformed)?
+        } else {
+            BTreeMap::new()
+        };
+        if let Some(identity) = &self.git_identity {
+            for (key, value) in [
+                ("GIT_AUTHOR_NAME", &identity.name),
+                ("GIT_AUTHOR_EMAIL", &identity.email),
+                ("GIT_COMMITTER_NAME", &identity.name),
+                ("GIT_COMMITTER_EMAIL", &identity.email),
+            ] {
+                variables.insert(key.to_owned(), value.clone());
+            }
         }
-        let env = self
-            .environment
-            .get("env_json")
-            .ok_or(RunSettingsError::Malformed)?;
-        serde_json::from_value(env.clone()).map_err(|_| RunSettingsError::Malformed)
+        Ok(variables)
     }
 }
 
@@ -162,9 +185,13 @@ async fn resolve_inner(
             referenced: false,
             environment: Value::Null,
             mcp_servers: Vec::new(),
+            git_identity: None,
         });
     };
     let dry_run = row.try_get::<Option<bool>, _>("dry_run")? == Some(true);
+    let identity: Option<Value> = row.try_get("git_identity")?;
+    let git_identity = identity.filter(|value| !value.is_null())
+        .map(serde_json::from_value).transpose().map_err(|_| RunSettingsError::Malformed)?;
     let manifest: Option<Value> = row.try_get("manifest")?;
     if dry_run && manifest.as_ref().is_none_or(Value::is_null) {
         return Err(RunSettingsError::DryRunNotAllowed);
@@ -175,6 +202,7 @@ async fn resolve_inner(
             referenced: false,
             environment: Value::Null,
             mcp_servers: Vec::new(),
+            git_identity,
         });
     };
     if manifest.is_null() {
@@ -183,6 +211,7 @@ async fn resolve_inner(
             referenced: false,
             environment: Value::Null,
             mcp_servers: Vec::new(),
+            git_identity,
         });
     }
     let environment_ref = reference(
@@ -242,5 +271,6 @@ async fn resolve_inner(
         referenced: true,
         environment,
         mcp_servers,
+        git_identity,
     })
 }

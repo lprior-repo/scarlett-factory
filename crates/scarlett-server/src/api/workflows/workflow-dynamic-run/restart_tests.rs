@@ -7,6 +7,28 @@ use scarlett_runtime::{
 use serde_json::json;
 
 #[tokio::test]
+async fn restart_rejects_admission_without_identity() {
+    let id = "restart-no-identity";
+    let run_id = "restart-no-identity-run";
+    let definition = native_tests::workflow(id, json!({}), json!([{"id":"wait","type":"sleep","duration":0}]));
+    let (_db, storage, definition) = native_tests::fixture(id, definition, run_id).await;
+    let digest = engine::fingerprint(&definition).expect("fingerprint");
+    let mut header = execution_header(&json!({"runId":run_id,"status":"running","steps":{},"stepExecutionPath":[],"input":{}}), None, &definition, chrono::Utc::now());
+    header["scarlettEngine"] = json!("scarlett-v1");
+    header["scarlettDigest"] = json!(&digest);
+    sqlx::query("UPDATE public.scarlett_workflow_runs SET status='running', header=$3 WHERE workflow_name=$1 AND run_id=$2 AND project_id=$4")
+        .bind(id).bind(run_id).bind(header).bind(native_tests::PROJECT).execute(&storage.pool).await.expect("running");
+    let owner = "restart-identity-owner";
+    with_workflow_run_lease(&storage.pool, WorkflowLeaseRequest { run_id, owner_id: owner, lease_ttl_ms: Some(30_000.0), force: true, back_off: false }, async |fence| {
+        journal::append(&storage.pool, journal::RunKey { workflow:id, run:run_id, digest:&digest }, fence, 1, &native::admitted(&definition, &json!({}), &json!({"inputData":{}}))).await.expect("admission");
+    }).await.expect("lease");
+    let scope = StoredScope::new("local", native_tests::PROJECT.parse().expect("project"), "local");
+    let request = axum::http::Request::builder().body(axum::body::Body::from("{}")).expect("request");
+    let response = restart::handle(&storage, &scope, id, Some(run_id), "restart-async", request, &HeaderMap::new()).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
 async fn pinned_running_run_restarts_from_journal() {
     restart_with_timer(json!({"id":"wait","type":"sleep","duration":3600000})).await;
 }

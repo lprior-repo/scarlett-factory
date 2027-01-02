@@ -3,7 +3,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::runs::StoredRuns;
-use super::test_db::{database, scope, store};
+use super::test_db::{database, install_runtime, scope, store};
 use super::{RunApiError, InsightsStore, RunRecords, Scope, UsageWindow};
 
 const RUN_RECORDS: &str = include_str!("../../../../../../migrations/0100-api-runs.sql");
@@ -24,7 +24,7 @@ pub(super) async fn seed_run_parents(pool: &PgPool) {
 
 async fn with_run_records() -> PgPool {
     let pool = database().await;
-    scarlett_runtime::flow::owner::install(&pool).await.unwrap();
+    install_runtime(&pool).await;
     seed_run_parents(&pool).await;
     install_api_runs(&pool).await;
     pool
@@ -104,6 +104,7 @@ pub(super) async fn add_step_kind(
         generation: 0,
         scope: 0,
         workspace: None,
+        stage_id: None,
     };
     let body =
         scarlett_runtime::flow::store::codec::pack(&serde_json::to_string(&job).unwrap()).unwrap();

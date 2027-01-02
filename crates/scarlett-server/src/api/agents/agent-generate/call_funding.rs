@@ -5,10 +5,10 @@ use super::AgentProvider;
 
 fn direct_tier(provider: &str, model: &str) -> &'static str {
     let model = model.rsplit('/').next().map_or(model, str::trim);
-    if provider.starts_with("local-") || provider.starts_with("glimmer-") {
-        "cheap"
-    } else if model.starts_with("gpt-6") && (model.contains("-sol") || model.contains("-astra")) {
+    if model.starts_with("gpt-6") && (model.contains("-sol") || model.contains("-astra")) {
         "smart"
+    } else if provider.starts_with("local-") || provider.starts_with("glimmer-") {
+        "cheap"
     } else {
         "mid"
     }
@@ -78,5 +78,6 @@ mod tests {
         assert_eq!(direct_tier("surplus", "openai/gpt-6-luna"), "mid");
         assert_eq!(direct_tier("openai-codex", "gpt-6.2-sol"), "smart");
         assert_eq!(direct_tier("topapi", "gpt-6.2-astra"), "smart");
+        assert_eq!(direct_tier("local-cloud-relay", "gpt-6.2-sol"), "smart");
     }
 }

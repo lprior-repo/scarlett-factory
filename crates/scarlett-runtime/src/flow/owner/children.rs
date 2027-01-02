@@ -9,7 +9,7 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use super::ENGINE_VERSION;
-use crate::flow::steps::{Job, failure, results};
+use crate::flow::steps::{self, Job, failure, results};
 use crate::flow::store::types::{ShardLease, StepKey};
 use crate::flow::store::{codec, holds, shard, waits};
 
@@ -66,6 +66,9 @@ fn assemble(
     }
     if !graph.nodes.iter().all(|node| results::safe(&node.config)) {
         return Err(refused("child workflow config is not safe to store"));
+    }
+    if graph.nodes.iter().any(|node| node.kind.len() > 64 || steps::repeat(&node.kind).is_err()) {
+        return Err(refused("child workflow has an unknown step kind"));
     }
     let context = scarlett_flow::yaml::inputs::resolve(graph, context)
         .map_err(|error| format!("child workflow input rejected: {error}"))?;
@@ -181,6 +184,34 @@ async fn approved_parent(
 
 type Pin = (String, Vec<u8>, Vec<u8>);
 
+async fn bundle_pin(
+    pool: &PgPool,
+    project: &str,
+    run: Uuid,
+    parent_digest: &[u8],
+    name: &str,
+) -> Result<Option<Result<Pin, String>>, sqlx::Error> {
+    let root: Option<Uuid> = sqlx::query_scalar(
+        "WITH RECURSIVE lineage AS (
+             SELECT run_id,parent_run,0 AS depth FROM flow.run WHERE run_id=$1 AND project_id=$2
+             UNION ALL
+             SELECT p.run_id,p.parent_run,l.depth+1 FROM lineage l JOIN flow.run p ON p.run_id=l.parent_run
+             WHERE p.project_id=$2 AND l.depth < $3
+         ) SELECT b.run_id FROM lineage l JOIN flow.version_bundle b ON b.run_id=l.run_id
+           WHERE b.project_id=$2 LIMIT 1",
+    )
+    .bind(run).bind(project)
+    .bind(i32::try_from(MAX_NESTED_RUN_DEPTH).map_err(|_| invalid())?)
+    .fetch_optional(pool).await?;
+    let Some(root) = root else { return Ok(None) };
+    let pin = sqlx::query_as::<_, Pin>(
+        "SELECT g.source,g.body,g.digest FROM flow.version_dependency d
+         JOIN flow.graph g ON g.digest=d.child_digest
+         WHERE d.run_id=$1 AND d.parent_digest=$2 AND d.name=$3",
+    ).bind(root).bind(parent_digest).bind(name).fetch_optional(pool).await?;
+    Ok(Some(pin.ok_or_else(|| format!("frozen child workflow `{name}` is not declared"))))
+}
+
 async fn stored_pin(
     pool: &PgPool,
     project: &str,
@@ -250,9 +281,14 @@ async fn prepare(
         Err(reason) => return Ok(Err(reason)),
     };
     let named = job.config.get("name").is_some();
-    let pin = match stored_pin(pool, project, request, named).await? {
-        Ok(pin) => pin,
-        Err(reason) => return Ok(Err(reason)),
+    let frozen = if named { bundle_pin(pool, project, key.run_id, &digest, request).await? } else { None };
+    let pin = match frozen {
+        Some(Ok(pin)) => Some(pin),
+        Some(Err(reason)) => return Ok(Err(reason)),
+        None => match stored_pin(pool, project, request, named).await? {
+            Ok(pin) => pin,
+            Err(reason) => return Ok(Err(reason)),
+        },
     };
     let inline = match job.config.get_mut("workflow").map(Value::take) {
         Some(Value::String(source)) => Some(source),

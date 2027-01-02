@@ -33,7 +33,7 @@ impl ReviewTools {
             let page = json!({"base":self.change.base,"head":self.change.head,
                 "offset":offset,"nextOffset":next,"diff":&diff[offset..end],
                 "truncated":next.is_some() || self.change.truncated,
-                "mutationRequired":self.needs_mutation,"changedTests":self.changed_tests});
+                "mutationRequired":self.needs_mutation,"changedTests":self.test_diff.changed});
             if page.to_string().len() <= WIRE_TOOL_RESULT_MAX_BYTES {
                 *progress = Some(through.max(end));
                 return Ok(page);

@@ -450,7 +450,9 @@ fn tool_provider_route_matches(method: &Method, path: &str) -> bool {
                     .and_then(|tail| tail.strip_suffix("/usage"))
                     .is_some_and(|id| !id.is_empty() && !id.contains('/'))
         }
-        "POST" => matches!(route, "authorize" | "connection-status"),
+        "POST" => matches!(route, "authorize" | "connection-status") || route.strip_prefix("tools/")
+            .and_then(|tail| tail.strip_suffix("/execute"))
+            .is_some_and(|slug| !slug.is_empty() && !slug.contains('/')),
         "PATCH" | "DELETE" => {
             connection_id.is_some_and(|id| !id.contains('/') && !id.ends_with("/usage"))
         }
@@ -806,6 +808,8 @@ async fn provider_read(
                     id,
                     &connection,
                     &auth.user_id,
+                    &auth.org_id,
+                    auth.project_id,
                     toolkit.as_deref(),
                     headers,
                 )
@@ -1006,39 +1010,21 @@ async fn execute_processor(request: Request, processor_id: &str) -> Response {
             "llmRequest phase cannot be executed directly. It runs on the provider prompt during an agent call.",
         );
     }
-    let Some(processor) = registry_value().ok().and_then(|snapshot| {
-        snapshot
-            .get("processorDetails")
-            .and_then(|details| details.get(processor_id).cloned())
-    }) else {
-        return error(StatusCode::NOT_FOUND, "Processor not found", &parts.headers);
-    };
-    if phase == "outputStream" {
-        return invalid("outputStream phase cannot be executed directly. Use streaming instead.");
+    let processors = parts.extensions.get::<std::sync::Arc<super::processor_registry::ProcessorRegistry>>();
+    if let Some(processor) = processors.and_then(|registry| registry.resolve(processor_id)) {
+        if phase != "input" && phase != "inputStep" {
+            return invalid(&format!("Processor does not support {phase} phase"));
+        }
+        let mut messages = messages.clone();
+        if processor.run(&body["config"], &mut messages).is_err() {
+            return invalid("Invalid processor configuration or messages");
+        }
+        return native_json(StatusCode::OK, json!({
+            "success":true, "phase":phase, "messages":messages,
+            "messageList":{"messages":messages}
+        }), &parts.headers);
     }
-    let supports_phase = processor
-        .get("phases")
-        .and_then(Value::as_array)
-        .is_some_and(|phases| phases.iter().any(|entry| entry.as_str() == Some(phase)));
-    if phase == "inputStep" && supports_phase {
-        let messages = messages.clone();
-        return native_json(
-            StatusCode::OK,
-            json!({
-                "success": true,
-                "phase": phase,
-                "messages": messages,
-                "messageList": {"messages": messages}
-            }),
-            &parts.headers,
-        );
-    }
-    let message = if phase == "toolResult" {
-        format!("Unknown phase: {phase}")
-    } else {
-        format!("Processor does not support {phase} phase")
-    };
-    invalid(&message)
+    error(StatusCode::NOT_FOUND, "Processor not found", &parts.headers)
 }
 
 fn not_found(request: &Request) -> Response {
@@ -1059,12 +1045,17 @@ async fn delete_connection(pool: &PgPool, request: Request, path: &str) -> Respo
     };
     let provider_id = super::hono_decode_component(provider_id).into_owned();
     let connection_id = super::hono_decode_component(connection_id).into_owned();
+    let Some(project_id) = auth.project_id else {
+        return error(StatusCode::FORBIDDEN, "Project required", &headers);
+    };
     let toolkit = query_value(&request, "toolkit");
     let force = query_value(&request, "force").is_some_and(|value| value == "true");
     match delete_tool_provider_connection_gated(
         pool,
         ToolProviderConnectionKey {
             author_id: &auth.user_id,
+            org_id: &auth.org_id,
+            project_id,
             provider_id: &provider_id,
             toolkit: toolkit.as_deref(),
             connection_id: &connection_id,
@@ -1163,33 +1154,26 @@ pub(super) async fn handle(
     if request.method() != Method::GET {
         return error(StatusCode::NOT_FOUND, "Not found", request.headers());
     }
-    let parsed = registry_value().and_then(|snapshot| {
-        if let Some(processor_id) = processor_id.as_deref().filter(|_| processor_detail) {
-            let detail = snapshot
-                .get("processorDetails")
-                .and_then(|details| details.get(processor_id));
-            return match detail {
-                Some(detail) => Ok((StatusCode::OK, detail.clone())),
-                None => Ok((
-                    StatusCode::NOT_FOUND,
-                    json!({"error": "Processor not found"}),
-                )),
+    if path == "/api/processors" || processor_detail {
+        let catalog = request.extensions()
+            .get::<std::sync::Arc<super::processor_registry::ProcessorRegistry>>()
+            .map(|registry| registry.catalog());
+        let Some(catalog) = catalog else {
+            return error(StatusCode::SERVICE_UNAVAILABLE, "Processor registry unavailable", request.headers());
+        };
+        if let Some(id) = processor_id.as_deref() {
+            return match catalog.get(id) {
+                Some(detail) => native_json(StatusCode::OK, detail.clone(), request.headers()),
+                None => error(StatusCode::NOT_FOUND, "Processor not found", request.headers()),
             };
         }
-        let key = match editor_error_key(&path) {
-            Some(key) => key,
-            None if path == "/api/embedders" => "embedders",
-            None => "processors",
-        };
-        let status = if provider_route {
-            StatusCode::INTERNAL_SERVER_ERROR
-        } else {
-            StatusCode::OK
-        };
+        return native_json(StatusCode::OK, catalog, request.headers());
+    }
+    let parsed = registry_value().and_then(|snapshot| {
         snapshot
-            .get(key)
+            .get("embedders")
             .cloned()
-            .map(|body| (status, body))
+            .map(|body| (StatusCode::OK, body))
             .ok_or_else(|| {
                 serde_json::Error::io(std::io::Error::other("missing Scarlett API registry entry"))
             })

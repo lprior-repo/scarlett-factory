@@ -22,6 +22,8 @@ pub struct CandidatePlan {
     #[serde(default)]
     pub inputs: Option<PlanningInputs>,
     pub candidates: Vec<PlanningCandidate>,
+    #[serde(default)]
+    pub reserved_improvement: u16,
 }
 
 fn customer_kind(kind: FlowItem) -> Option<usize> {
@@ -69,7 +71,7 @@ pub fn select_candidates(
             selected.push(candidate);
         }
     }
-    CandidatePlan { capacity, inputs: None, candidates: selected }
+    CandidatePlan { capacity, inputs: None, candidates: selected, reserved_improvement: 0 }
 }
 
 fn next_candidate(

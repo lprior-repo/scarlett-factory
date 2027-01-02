@@ -8,6 +8,8 @@ use tower::ServiceExt;
 
 #[path = "knowledge/route_tests.rs"]
 mod route_tests;
+#[path = "knowledge/evidence_tests.rs"]
+mod evidence_tests;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -28,6 +30,9 @@ async fn fixture() -> TestResult<Fixture> {
         .execute(&pool)
         .await?;
     sqlx::raw_sql(include_str!("../../../../../migrations/0490-knowledge.sql"))
+        .execute(&pool)
+        .await?;
+    sqlx::raw_sql(include_str!("../../../../../migrations/0526-knowledge-evidence.sql"))
         .execute(&pool)
         .await?;
     let project = uuid::Uuid::new_v4().to_string();

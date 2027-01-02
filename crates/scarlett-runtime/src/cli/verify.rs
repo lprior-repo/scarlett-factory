@@ -811,12 +811,8 @@ async fn check_holdouts(
     temp: &Path,
     cancel: &tokio::sync::watch::Receiver<bool>,
 ) -> Result<()> {
-    if holdouts.is_empty() || holdouts_pass(v, package, holdouts, visible, temp, cancel).await? {
-        return Ok(());
-    }
     for holdout in holdouts {
-        let alone = std::slice::from_ref(holdout);
-        if holdouts.len() == 1 || !holdouts_pass(v, package, alone, visible, temp, cancel).await? {
+        if !holdouts_pass(v, package, std::slice::from_ref(holdout), visible, temp, cancel).await? {
             return Err(report_detailed_rejection(
                 &v.store,
                 RejectionCode::HoldoutFailed,
@@ -824,8 +820,10 @@ async fn check_holdouts(
             ));
         }
     }
-    eprintln!("The hidden tests fail together, but each clause passes alone");
-    reject(&v.store, RejectionCode::VerificationFailed)
+    if holdouts.len() > 1 && !holdouts_pass(v, package, holdouts, visible, temp, cancel).await? {
+        return reject(&v.store, RejectionCode::VerificationFailed);
+    }
+    Ok(())
 }
 
 async fn holdouts_pass(
@@ -990,7 +988,10 @@ async fn verify_patch(
     )
     .await?;
     let mut evidence = json!({"tree":v.tree, "base":v.base, "toolchain":toolchain, "policy":"scarlett-cargo-v1",
-        "artifact_id":artifact, "package":v.package, "failed":0, "ignored":0, "formatted":true});
+        "artifact_id":artifact, "package":v.package, "failed":0, "ignored":0, "formatted":true,
+        "clause_evidence": candidate.holdouts.iter().map(|holdout| {
+            (&holdout.clause, scarlett_types::EvidenceLevel::Tested)
+        }).collect::<std::collections::BTreeMap<_, _>>()});
     if !v.require_tests.is_empty() {
         evidence["required_tests"] = required_tests_json;
     }

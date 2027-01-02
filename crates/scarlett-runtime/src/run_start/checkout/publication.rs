@@ -51,6 +51,8 @@ struct RawReceipt {
     artifact_id: Option<String>,
     #[serde(default)]
     required_tests: Option<Vec<String>>,
+    #[serde(default, rename = "clause_evidence")]
+    _clause_evidence: Option<std::collections::BTreeMap<String, scarlett_types::EvidenceLevel>>,
 }
 
 struct Receipt {
@@ -1746,6 +1748,19 @@ mod tests {
             "artifact_id":binding.artifact_id
         }))
         .expect("test receipt serializes")
+    }
+
+    #[test]
+    fn signed_receipt_accepts_distinct_clause_evidence_and_rejects_unknown_levels() {
+        let expected = binding();
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&receipt(expected)).expect("valid receipt");
+        value["clause_evidence"] = json!({"first": "tested", "second": "proven"});
+        let bytes = serde_json::to_vec(&value).expect("valid receipt");
+        assert!(verify_signed_typed(&bytes, expected).is_ok());
+        value["clause_evidence"]["first"] = json!("unknown");
+        let bytes = serde_json::to_vec(&value).expect("valid receipt");
+        assert_eq!(verify_signed_typed(&bytes, expected), Err(ReceiptRejection::InvalidReceipt));
     }
 
     #[test]

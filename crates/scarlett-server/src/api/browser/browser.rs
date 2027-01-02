@@ -75,6 +75,21 @@ pub(super) fn definition(ext: &Extensions, agent: &str, id: &str) -> Option<Valu
         .find(|(name, _)| *name == id)
         .map(|(_, description)| descriptor(id, description))
 }
+pub(super) fn enabled(config: &Value) -> bool {
+    config == true || config.as_object().is_some_and(|object| object.len() == 1 && config["enabled"] == true)
+}
+
+pub(super) fn add_stored_tools(value: &mut Value) {
+    if !value["tools"].is_object() {
+        value["tools"] = json!({});
+    }
+    if let Some(tools) = value["tools"].as_object_mut() {
+        for (id, description) in TOOLS {
+            tools.insert(id.into(), descriptor(id, description));
+        }
+    }
+}
+
 pub(super) fn add_tools(ext: &Extensions, agent: &str, value: &mut Value) {
     if runtime(ext, agent).is_some()
         && let Some(tools) = value.get_mut("tools").and_then(Value::as_object_mut)
@@ -161,10 +176,10 @@ impl Runtime {
         }
         scope
     }
-    pub(super) fn tools(self: &Arc<Self>, auth: &StoredScope, thread: Option<&str>) -> Tools {
+    pub(super) fn tools(self: &Arc<Self>, auth: &StoredScope, agent: &str, thread: Option<&str>) -> Tools {
         Tools {
             runtime: self.clone(),
-            scope: self.session_key(BrowserScope::new(auth, AGENT, thread)),
+            scope: self.session_key(BrowserScope::new(auth, agent, thread)),
         }
     }
     async fn lookup(&self, scope: &BrowserScope) -> Option<Arc<BrowserSession>> {

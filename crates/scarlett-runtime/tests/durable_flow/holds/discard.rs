@@ -76,7 +76,7 @@ async fn discard_and_approve_race_with_exactly_one_winner_in_both_orders() -> Te
     hold(pool, run, HoldReason::Approval).await?;
     let mut winner = pool.begin().await?;
     assert_eq!(
-        owner::release(&mut winner, PROJECT, run, HoldReason::Approval).await?,
+        owner::release(&mut winner, PROJECT, run, HoldReason::Approval, &scarlett_runtime::api_runs::control::Actor::System("test".into())).await?,
         HoldChange::Changed
     );
     let racing = pool.to_owned();

@@ -82,6 +82,14 @@ async fn complete_one(pool: &PgPool) -> Result<bool, Box<dyn std::error::Error>>
     let Some(claim) = steps::claim(pool, "model", MACHINE, "readmit-worker", 30_000).await? else {
         return Ok(false);
     };
+    sqlx::query("INSERT INTO flow.model_receipt (run_id, execution, firing, attempt, cost_microusd) VALUES ($1, $2, $3, $4, $5)")
+        .bind(claim.key.run_id)
+        .bind(claim.key.execution)
+        .bind(claim.key.firing)
+        .bind(claim.key.attempt)
+        .bind(COST)
+        .execute(pool)
+        .await?;
     let body = results::finish(claim.key, Outcome::new(Status::Success, json!("done")))?;
     assert!(steps::complete(pool, &claim, &body).await?);
     Ok(true)

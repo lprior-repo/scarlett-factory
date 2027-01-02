@@ -84,6 +84,32 @@ pub async fn schedules_catalog_navigation(world: &World) -> anyhow::Result<()> {
     Ok(())
 }
 
+pub async fn workflow_schedules_catalog_navigation(world: &World) -> anyhow::Result<()> {
+    let project = world.project;
+    let schedule = world.seed("schedule_id")?;
+    world
+        .goto(&format!(
+            "/factories/{project}/workflows/code-agent-input-processor/schedules"
+        ))
+        .await?;
+    world.settled().await?;
+    world
+        .find("//*[@data-testid='schedules-list-screen']")
+        .await?;
+    world.wait_text(&schedule).await?;
+    world.fill("//*[@id='schedule-search']", &schedule).await?;
+    world
+        .click(&format!(
+            "//tr[td/code[normalize-space(.)='{schedule}']]//a"
+        ))
+        .await?;
+    world.wait_path(&format!("/schedules/{schedule}")).await?;
+    world
+        .find("//*[@data-testid='schedule-toggle-button']")
+        .await?;
+    Ok(())
+}
+
 pub async fn trace_catalog_navigation(world: &World) -> anyhow::Result<()> {
     let project = world.project;
     let trace = format!("catalog-{}", Uuid::new_v4());

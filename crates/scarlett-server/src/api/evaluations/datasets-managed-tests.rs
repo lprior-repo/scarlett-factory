@@ -423,7 +423,7 @@ async fn agent_fixture(
     )
     .bind(base)
     .bind(key)
-    .bind(json!(["fixture-model"]))
+    .bind(json!(["fixture-model", "replacement-model"]))
     .execute(&pool)
     .await?;
     Ok((router, pool, seen, server))
@@ -519,6 +519,33 @@ fn agent_body() -> Value {
         "id":"managed","start":true,"targetType":"agent","targetId":"code-agent",
         "agentModel":{"provider":"router","modelId":"fixture-model"}
     })
+}
+
+#[tokio::test]
+async fn targeted_agent_runs_the_same_item_with_each_model_override() -> TestResult {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, _pool, seen, server) = agent_fixture(&db).await?;
+    let item = add_item(&router, json!({"messages":[{"role":"user","content":"Say hello"}]})).await?;
+    let (status, created) = create_managed(&router, json!({
+        "id":"targeted-agent", "start":false, "targetType":"agent", "targetId":"code-agent"
+    })).await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let path = format!("/api/datasets/ds/experiments/targeted-agent/items/{item}/run");
+    for (attempt, model) in ["fixture-model", "replacement-model"].into_iter().enumerate() {
+        let (status, response) = path_request(&router, Method::POST, &path, json!({
+            "attempt":attempt, "agentModel":{"provider":"router","modelId":model}
+        })).await?;
+        assert_eq!(status, StatusCode::OK, "{response}");
+        assert_eq!(response["result"]["output"]["text"], "hello back");
+        assert_eq!(response["result"]["output"]["model"], format!("router/{model}"));
+    }
+    server.abort();
+    let seen = seen.lock().map_err(|_| "request lock poisoned")?;
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0]["model"], "fixture-model");
+    assert_eq!(seen[1]["model"], "replacement-model");
+    assert_eq!(seen[0]["messages"], seen[1]["messages"]);
+    Ok(())
 }
 
 #[tokio::test]

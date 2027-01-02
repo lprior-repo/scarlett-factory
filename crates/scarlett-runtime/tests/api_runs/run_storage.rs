@@ -50,3 +50,22 @@ async fn durable_event_bodies_preserve_embedded_nul() -> TestResult {
     )));
     Ok(())
 }
+
+#[tokio::test]
+async fn shard_claim_refuses_an_owner_with_a_nul() -> TestResult {
+    let pool = pool().await?;
+    let project = scope("nul-owner")?;
+    let shard_id = shard::for_project(project.project());
+    let error = shard::claim(
+        &pool,
+        shard_id,
+        "record\0writer",
+        &[scarlett_runtime::flow::owner::ENGINE_VERSION],
+        30_000,
+    )
+    .await
+    .err()
+    .ok_or("claim with a NUL owner was admitted")?;
+    assert!(error.to_string().contains("owner_id contains a NUL character"));
+    Ok(())
+}

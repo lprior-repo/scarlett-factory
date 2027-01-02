@@ -46,6 +46,7 @@ const ROOT_FIELDS: &[&str] = &[
     "id",
     "description",
     "metadata",
+    "authorId",
     "inputSchema",
     "outputSchema",
     "stateSchema",
@@ -80,6 +81,7 @@ fn definition_valid(definition: &Value, root: bool) -> bool {
         && definition["id"].as_str().is_some_and(workflow_id_valid)
         && definition.get("description").is_none_or(Value::is_string)
         && definition.get("metadata").is_none_or(Value::is_object)
+        && definition.get("authorId").is_none_or(Value::is_string)
         && definition["inputSchema"].is_object()
         && definition["outputSchema"].is_object()
         && definition.get("stateSchema").is_none_or(Value::is_object)
@@ -103,7 +105,7 @@ const SAVE: &str = r#"INSERT INTO scarlett_workflow_definitions
         "inputSchema"=EXCLUDED."inputSchema", "outputSchema"=EXCLUDED."outputSchema",
         "stateSchema"=EXCLUDED."stateSchema", "requestContextSchema"=EXCLUDED."requestContextSchema",
         graph=EXCLUDED.graph, schedule=EXCLUDED.schedule,
-        "authorId"=EXCLUDED."authorId", org_id=EXCLUDED.org_id,
+        "authorId"=COALESCE(EXCLUDED."authorId",scarlett_workflow_definitions."authorId"), org_id=EXCLUDED.org_id,
         project_id=EXCLUDED.project_id, "updatedAt"=now()
         WHERE scarlett_workflow_definitions.org_id=$11
           AND scarlett_workflow_definitions.project_id=$12::uuid"#;

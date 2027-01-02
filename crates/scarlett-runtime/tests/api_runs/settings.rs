@@ -73,6 +73,7 @@ fn legacy_environment_rows_deny_local_execution() -> TestResult {
         referenced: true,
         environment: json!({"provider": "local"}),
         mcp_servers: Vec::new(),
+        git_identity: None,
     };
     assert!(!legacy.allow_local()?);
 
@@ -124,6 +125,27 @@ async fn scoped_resolution_rejects_foreign_and_unknown_runs() -> TestResult {
         resolve_scoped(&pool, &own, Uuid::new_v4()).await,
         Err(RunSettingsError::NotFound)
     ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn configured_identity_overrides_environment_conflicts() -> TestResult {
+    let pool = pool().await?;
+    insert_environment(&pool, "identity", "default", "rev-a", "retained").await?;
+    sqlx::query("UPDATE public.scarlett_environment_revisions SET env_json = $1 WHERE org_id = 'acme' AND project_id = $2 AND id = 'default' AND revision = 'rev-a'")
+        .bind(json!({"GIT_AUTHOR_NAME":"old", "GIT_AUTHOR_EMAIL":"old", "GIT_COMMITTER_NAME":"old", "GIT_COMMITTER_EMAIL":"old", "OTHER":"retained"}))
+        .bind("identity").execute(&pool).await?;
+    let mut context = manifest("default", "rev-a", json!([]));
+    context["args"] = json!({"git_identity":{"name":"Run Author", "email":"run@example.invalid"}});
+    let run = start_with_context(&pool, "identity", context).await?;
+    let variables = resolve(&pool, run).await?.environment_variables()?;
+    for key in ["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"] {
+        assert_eq!(variables.get(key).map(String::as_str), Some("Run Author"));
+    }
+    for key in ["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"] {
+        assert_eq!(variables.get(key).map(String::as_str), Some("run@example.invalid"));
+    }
+    assert_eq!(variables.get("OTHER").map(String::as_str), Some("retained"));
     Ok(())
 }
 

@@ -130,7 +130,13 @@ pub(super) async fn reserve_batch(
                          WHEN s.run_id IS NULL THEN 0::bigint
                          WHEN s.queue <> 'model' THEN s.reserved_microusd
                          WHEN m.run_id IS NULL THEN 0::bigint
-                         WHEN m.cost_microusd >= 0 THEN m.cost_microusd
+                         WHEN m.cost_microusd >= 0 AND NOT EXISTS (
+                             SELECT 1 FROM jsonb_array_elements(m.fallback_usage) a
+                             WHERE a->'usage'->>'cost_microusd' IS NULL
+                         ) THEN m.cost_microusd + COALESCE((
+                             SELECT sum((a->'usage'->>'cost_microusd')::bigint)
+                             FROM jsonb_array_elements(m.fallback_usage) a
+                         ), 0)
                          ELSE s.reserved_microusd
                      END), 0))::bigint AS spend
              FROM flow.record t

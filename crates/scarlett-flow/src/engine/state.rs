@@ -451,6 +451,12 @@ impl State {
         })
     }
 
+    pub fn firing_visit(&self, id: FiringId) -> Option<u32> {
+        let node = self.firing(id)?.node;
+        let index = usize::try_from(id.get().checked_sub(1)?).ok()?;
+        u32::try_from(self.firings.get(..=index)?.iter().filter(|firing| firing.node == node).count()).ok()
+    }
+
     pub fn firing_node(&self, id: FiringId) -> Option<NodeId> {
         self.firing(id).map(|firing| firing.node)
     }

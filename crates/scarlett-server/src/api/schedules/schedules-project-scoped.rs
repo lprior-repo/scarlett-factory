@@ -214,15 +214,18 @@ impl TargetCatalog for ProductionCatalog {
         id: &str,
         access: TargetAccess,
     ) -> Result<bool, PortError> {
+        if kind == TargetKind::Report { return Ok(matches!(id, "daily" | "weekly")); }
         if match kind {
             TargetKind::Workflow => workflow_is_registered(id),
             TargetKind::Agent => agent_is_registered(id),
+            TargetKind::Report => false,
         } {
             return Ok(true);
         }
         let resource = match kind {
             TargetKind::Workflow => "stored-workflows",
             TargetKind::Agent => "stored-agents",
+            TargetKind::Report => return Ok(false),
         };
         let row = match kind {
             TargetKind::Workflow => sqlx::query(
@@ -231,6 +234,7 @@ impl TargetCatalog for ProductionCatalog {
             TargetKind::Agent => sqlx::query(
                 "SELECT \"authorId\" AS author, visibility FROM public.scarlett_agents WHERE id = $1 AND org_id = $2 AND project_id = $3 AND status = 'published'",
             ),
+            TargetKind::Report => return Ok(false),
         }
         .bind(id)
         .bind(&scope.org)
@@ -248,6 +252,11 @@ impl TargetCatalog for ProductionCatalog {
         let visibility: Option<String> = row
             .try_get("visibility")
             .map_err(|error| PortError::Internal(error.to_string()))?;
+        if matches!(kind, TargetKind::Agent) {
+            return Ok(author.is_none()
+                || visibility.as_deref() == Some("public")
+                || author.as_deref() == Some(principal.user.as_str()));
+        }
         Ok(author.is_none()
             || visibility.as_deref() == Some("public")
             || author.as_deref() == Some(principal.user.as_str())
@@ -302,8 +311,22 @@ impl Scheduler for ProductionScheduler {
         match &schedule.target {
             Target::Workflow(target) => fire_workflow(&self.projects, schedule, target, fire).await,
             Target::Agent(target) => fire_agent(&self.projects, scope, target, fire).await,
+            Target::Report(kind) => fire_report(&self.projects, scope, kind, fire).await,
         }
     }
+}
+
+async fn fire_report(projects: &ProjectReads, scope: &ProjectScope, kind: &str, fire: &Fire) -> Result<FireOutcome, PortError> {
+    let now = chrono::DateTime::from_timestamp_millis(fire.scheduled_fire_at)
+        .ok_or_else(|| PortError::Invalid("Invalid report time".into()))?;
+    let path = std::env::var_os(scarlett_runtime::goals::GOALS_FILE_ENV).map(std::path::PathBuf::from);
+    let report = scarlett_runtime::daily::report(&projects.pool, path.as_deref(), &scope.org, &scope.project.to_string(), None, (now, &chrono::Local))
+        .await.map_err(|error| PortError::Internal(error.to_string()))?;
+    let value = serde_json::to_value(report).map_err(|error| PortError::Internal(error.to_string()))?;
+    sqlx::query("INSERT INTO public.factory_scheduled_reports (org_id,project_id,claim_id,report_kind,scheduled_at,report) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (org_id,project_id,claim_id) DO NOTHING")
+        .bind(&scope.org).bind(scope.project).bind(&fire.claim_id).bind(kind).bind(now).bind(value)
+        .execute(&projects.pool).await.map_err(|error| PortError::Internal(error.to_string()))?;
+    Ok(FireOutcome { run_id: Some(fire.claim_id.clone()), outcome: TriggerOutcome::Published, error: None })
 }
 
 async fn fire_workflow(

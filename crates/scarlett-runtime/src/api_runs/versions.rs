@@ -8,6 +8,8 @@ use sqlx::{PgConnection, PgPool, Postgres, Row};
 use thiserror::Error;
 use uuid::Uuid;
 
+mod bundle;
+pub use bundle::freeze_bundle_in;
 pub(super) mod prompt_files;
 
 pub const MAX_FILES: usize = 512;
@@ -67,6 +69,8 @@ pub enum VersionError {
     VersionCollision(WorkflowVersionId),
     #[error("workflow dependency closure exceeds 512 versions")]
     DependencyClosureTooLarge,
+    #[error("workflow dependency closure exceeds the nested run depth limit")]
+    DependencyDepthExceeded,
     #[error("workflow version `{0}` was not found")]
     NotFound(WorkflowVersionId),
     #[error("invalid workflow version id")]
@@ -110,7 +114,7 @@ impl FromStr for WorkflowVersionId {
     type Err = VersionError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        if value.len() != 64 {
+        if value.len() != 64 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(VersionError::InvalidId);
         }
         let mut bytes = [0_u8; 32];

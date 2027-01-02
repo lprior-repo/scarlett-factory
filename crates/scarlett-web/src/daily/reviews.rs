@@ -42,6 +42,7 @@ pub(super) fn monthly_goals(report: &MonthlyGoals) -> Element {
         p { class: "muted",
             "{report.from} to {report.to}. Numeric progress is measured from each goal’s start."
         }
+        p { "Improvement allocation: {report.improvement_started} of {report.total_started} started cards · target {report.improvement_share_percent}%" }
         table { aria_label: "Monthly key results by goal",
             thead { tr { th { "Goal" } th { "Key results" } } }
             tbody {
@@ -52,7 +53,13 @@ pub(super) fn monthly_goals(report: &MonthlyGoals) -> Element {
                             ul {
                                 for result in &goal.key_results {
                                     li { key: "{result.id}",
-                                        "{metric_label(result.metric)} ({result.id}): {progress(result.progress_percent)} · target {percent(result.target_percent)}"
+                                        if let Some(assessment) = &result.assessment {
+                                            "{metric_label(result.metric)} ({result.id}): {assessment.judgment.label()} · {assessment.assessor} · {crate::dates::decision_time(&assessment.assessed_at.to_rfc3339())}"
+                                        } else if let Some(target) = result.target_percent {
+                                            "{metric_label(result.metric)} ({result.id}): {progress(result.progress_percent)} · target {percent(target)}"
+                                        } else {
+                                            "{metric_label(result.metric)} ({result.id}): Not assessed"
+                                        }
                                     }
                                 }
                             }

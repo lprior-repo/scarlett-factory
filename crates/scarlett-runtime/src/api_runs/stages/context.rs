@@ -27,7 +27,7 @@ async fn receipt(
                 r.cache_write_tokens, r.finished_at
          FROM public.scarlett_api_runs m
          JOIN flow.run f ON f.run_id = m.run_id AND f.project_id = m.project_id
-         JOIN flow.model_receipt r ON r.run_id = f.run_id AND r.execution = f.execution
+         JOIN flow.model_receipt r ON r.run_id = f.run_id
          WHERE m.org = $1 AND m.project_id = $2 AND m.run_id = $3
            AND r.execution = $4 AND r.firing = $5 AND r.attempt = $6
            AND r.input_tokens IS NOT NULL",
@@ -100,15 +100,15 @@ pub async fn context_window(
     stage_id: &str,
 ) -> Result<Option<Value>, ApiRunError> {
     let mut tx = read_transaction(pool).await?;
-    let (loaded, execution) = load_in(&mut tx, scope, run, false)
+    let (loaded, _) = load_in(&mut tx, scope, run, false)
         .await?
         .ok_or(ApiRunError::NotFound)?;
-    let Some(stage) = loaded.projection.stages.iter().find(|stage| stage.id == stage_id) else {
+    let Some(stage) = loaded.projection.stages.iter().find(|stage| stage.matches_id(stage_id)) else {
         tx.commit().await?;
         return Ok(None);
     };
     let result = if stage.handler == "agent" {
-        match receipt(&mut tx, scope, run, execution, stage).await? {
+        match receipt(&mut tx, scope, run, stage.execution, stage).await? {
             Some(observed) => snapshot(stage, observed)?,
             None => unavailable(stage),
         }

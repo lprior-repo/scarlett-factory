@@ -49,7 +49,7 @@ pub fn router(storage: ProjectReads) -> Router<Original> {
         .with_state::<Original>(())
 }
 
-pub(super) fn service(storage: Arc<ProjectReads>) -> ModelsService {
+pub(crate) fn service(storage: Arc<ProjectReads>) -> ModelsService {
     let catalog = registry_catalog();
     ModelsService::new(
         Arc::clone(&catalog),

@@ -723,7 +723,7 @@ mod tests {
             .await;
         server.abort();
         let error = result.expect_err("oversized response was accepted");
-        assert!(error.message.contains("64 KiB limit"));
+        assert_eq!(error.message, "Daytona response exceeded the 64 KiB limit");
     }
 
     #[test]

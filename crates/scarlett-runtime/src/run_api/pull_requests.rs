@@ -219,13 +219,12 @@ where
                 RequestCreationError::Store(error) => error.into(),
                 RequestCreationError::Prepare(error) => error,
             })? {
-            RequestCreation::Accepted(creation) => {
+            RequestCreation::Accepted(creation) | RequestCreation::Pending(creation) => {
                 self.runs
                     .enqueue_pull_request_creation(&scope, creation.requested_at)
-                    .await;
+                    .await?;
                 Ok((202, creation))
             }
-            RequestCreation::Pending(creation) => Ok((202, creation)),
             RequestCreation::AlreadyLinked(link) => Err(pull_request_exists(&link)),
         }
     }
@@ -329,11 +328,11 @@ where
             html_url: link.html_url(),
             method: request.method,
         };
-        if intent.status == MergeStatus::Merged {
+        if intent.status == MergeStatus::Merged && intent.merge_commit_sha.is_some() {
             return Ok(response);
         }
-        if self.is_merged(github, &link).await {
-            self.store.complete_merge(&scope, (self.clock)()).await?;
+        if let Some(sha) = self.merged_commit(github, &link).await {
+            self.store.complete_merge(&scope, &sha, (self.clock)()).await?;
             return Ok(response);
         }
         match github
@@ -346,12 +345,14 @@ where
             .await
         {
             Ok(()) => {
-                self.store.complete_merge(&scope, (self.clock)()).await?;
+                let sha = self.merged_commit(github, &link).await.ok_or_else(||
+                    ApiError::new(ApiErrorKind::BadGateway, None, "Merge succeeded but its commit identity is unavailable; retry to reconcile."))?;
+                self.store.complete_merge(&scope, &sha, (self.clock)()).await?;
                 Ok(response)
             }
             Err(error) => {
-                if self.is_merged(github, &link).await {
-                    self.store.complete_merge(&scope, (self.clock)()).await?;
+                if let Some(sha) = self.merged_commit(github, &link).await {
+                    self.store.complete_merge(&scope, &sha, (self.clock)()).await?;
                     return Ok(response);
                 }
                 self.store
@@ -362,13 +363,9 @@ where
         }
     }
 
-    async fn is_merged(&self, github: &G, link: &PullRequestLink) -> bool {
-        matches!(
-            github
-                .pull_request(&link.owner, &link.repo, link.number)
-                .await,
-            Ok(details) if details.merged
-        )
+    async fn merged_commit(&self, github: &G, link: &PullRequestLink) -> Option<String> {
+        let details = github.pull_request(&link.owner, &link.repo, link.number).await.ok()?;
+        if details.merged { details.merge_commit_sha } else { None }
     }
 
     pub async fn close(

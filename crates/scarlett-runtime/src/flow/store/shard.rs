@@ -58,6 +58,11 @@ pub async fn claim(
     versions: &[i32],
     ttl_ms: i64,
 ) -> Result<Option<ShardLease>, sqlx::Error> {
+    if owner.contains('\0') {
+        return Err(sqlx::Error::Protocol(
+            "owner_id contains a NUL character".to_owned(),
+        ));
+    }
     if !claim_valid(shard, owner, versions, ttl_ms) {
         return Err(sqlx::Error::Protocol("invalid shard claim".to_owned()));
     }

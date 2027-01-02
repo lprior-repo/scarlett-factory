@@ -8,6 +8,7 @@ use scarlett_runtime::api_runs::{self, Run, RunStatus, stages};
 use serde_json::{Map, Value, json};
 
 use super::{Context, database, internal, run_id, runtime};
+mod workspace_history;
 use crate::units::contract::{ApiError, ProjectScope};
 
 pub(super) async fn get(
@@ -45,7 +46,13 @@ pub(super) async fn get(
     stages::offload_outputs(&context.pool, &scope, id, &mut loaded.projection.stages)
         .await
         .map_err(runtime)?;
-    let body = projection(&facts, &loaded, automation).map_err(internal)?;
+    let mut body = projection(&facts, &loaded, automation).map_err(internal)?;
+    if matches!(run.lifecycle, RunStatus::Failed(api_runs::FailureReason::WorkflowError)) {
+        let report = scarlett_runtime::flow::owner::inspect(&context.pool, scope.project(), id)
+            .await
+            .map_err(database)?;
+        body["conclusion"] = failed_conclusion(&report, loaded.projection.last_event_at);
+    }
     Ok(super::json(body))
 }
 
@@ -225,11 +232,32 @@ impl Facts<'_> {
                 "hooks": [],
                 "scm": {"provider": null, "owner": null, "repository": null, "github": null},
                 "pull_request": null,
-                "artifacts": {"include": []},
+                "artifacts": {"include": self.run.context.as_ref().and_then(|context| context.pointer("/args/artifact_include")).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default()},
                 "integrations": {"github": {"permissions": {}}},
             },
         })
     }
+}
+
+fn failed_conclusion(report: &Value, timestamp: chrono::DateTime<chrono::Utc>) -> Value {
+    let root = report.pointer("/result/error").and_then(Value::as_str)
+        .or_else(|| report.pointer("/step_failures/0/message").and_then(Value::as_str))
+        .unwrap_or("Workflow failed");
+    let incomplete = report.get("execution_finished").and_then(Value::as_bool) == Some(false);
+    let message = if incomplete {
+        let execution = report.get("execution").and_then(Value::as_i64).unwrap_or(0);
+        format!("{root}; execution {execution} did not finish")
+    } else {
+        root.to_owned()
+    };
+    let wall = report.get("elapsed_ms").and_then(Value::as_u64).unwrap_or(0);
+    json!({
+        "timestamp": timestamp,
+        "status": "failed",
+        "timing": {"wall_time_ms": wall, "inference_time_ms": 0, "tool_time_ms": 0, "active_time_ms": 0},
+        "failure": {"reason": "workflow_error", "detail": {"message": message, "category": "structural"}},
+        "stages": [], "total_retries": 0, "diff": {"patch": null, "summary": null}
+    })
 }
 
 fn status(status: RunStatus) -> Value {
@@ -503,6 +531,7 @@ mod tests {
             environment_id: "default".to_owned(),
             parent_id: None,
             labels: BTreeMap::new(),
+            models: Vec::new(),
             created_at: 1_700_000_000,
         }
     }

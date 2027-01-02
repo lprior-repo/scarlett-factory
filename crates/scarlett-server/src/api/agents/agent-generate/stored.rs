@@ -82,6 +82,7 @@ pub(super) struct Options<'a> {
     model: Option<&'a str>,
     versions: Option<&'a Value>,
     selections: Option<&'a Selections>,
+    processors: Option<&'a super::super::processor_registry::ProcessorRegistry>,
     compose: bool,
     resource: &'a str,
     request_context: Option<&'a Value>,
@@ -105,6 +106,7 @@ impl<'a> Options<'a> {
                 .extensions
                 .get::<std::sync::Arc<Selections>>()
                 .map(AsRef::as_ref),
+            processors: parts.extensions.get::<std::sync::Arc<super::super::processor_registry::ProcessorRegistry>>().map(AsRef::as_ref),
             compose: matches!(action, "generate" | "network" | "prepare" | "stream" | "stream-until-idle"),
             resource: compose::scope(&parts.extensions),
             request_context: input.get("requestContext"),
@@ -120,9 +122,9 @@ pub(super) async fn resolve(
     options: Options<'_>,
 ) -> Result<StoredAgent, StoredAgentError> {
     let selector = options.versions.and_then(|v| v["agents"].get(agent_id));
-    let version = selector.and_then(|s| s["versionId"].as_str()).or_else(|| {
-        options.request_context.and_then(|context| context["agentVersionId"].as_str())
-    });
+    let selected_version = selector.and_then(|s| s["versionId"].as_str());
+    let context_version = options.request_context.and_then(|context| context["agentVersionId"].as_str());
+    let version = selected_version.or(context_version);
     let status = selector
         .and_then(|s| s["status"].as_str())
         .or_else(|| options.versions.and_then(|v| v["defaultStatus"].as_str()));
@@ -142,6 +144,8 @@ pub(super) async fn resolve(
     })?
     .filter(|config| {
         config["status"] == "published"
+            && (selected_version.is_some() || context_version.is_none()
+                || config["activeVersionId"] == config["resolvedVersionId"])
             && (!pinned
                 || config["authorId"].as_str() == Some(caller)
                 || (status != Some("draft")
@@ -183,7 +187,7 @@ pub(super) async fn resolve(
     .map_err(StoredAgentError::RequestContext)?;
     let tool_policy = ToolPolicy::resolve(&config, ToolSupport::NativeListings)
         .map_err(StoredAgentError::Unsupported)?;
-    check_config(&config, options.compose, options.network)?;
+    check_config(&config, options.compose, options.network, options.processors)?;
     let model = Selections::generation_config(options.selections, scope, agent_id, &mut config, pinned)
         .await
         .map_err(|error| {
@@ -243,19 +247,21 @@ fn check_config(
     config: &Value,
     compose_blocks: bool,
     network: bool,
+    processors: Option<&super::super::processor_registry::ProcessorRegistry>,
 ) -> Result<(), StoredAgentError> {
     for field in UNSUPPORTED_FIELDS {
         if network && matches!(field, "agents" | "workflows") {
             continue;
         }
         if !matches!(config.get(field), None | Some(Value::Null))
-            && !empty_container(&config[field])
+            && (field == "browser" || !empty_container(&config[field]))
             && !(field == "inputProcessors"
                 && ((config[field].as_object().is_some_and(|object| object.len() == 1)
                     && config[field]["steps"].as_array().is_some_and(Vec::is_empty))
                     || super::skill_context::search_limit(config).is_some()
                     || super::skill_context::configured_skills(config)
-                    || super::personal_data::configured(config)))
+                    || (!network && processors.is_some_and(|registry| super::personal_data::configured(config, registry)))))
+            && !(field == "browser" && !network && super::super::browser::enabled(&config[field]))
             && !(matches!(field, "browser" | "durable") && config[field] == false)
         {
             return Err(StoredAgentError::Unsupported(field));

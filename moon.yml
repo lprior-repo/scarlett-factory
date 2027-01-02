@@ -10,13 +10,31 @@ tasks:
     options: &quality
       cache: false
       runInCI: true
+  unsafe-evidence:
+    command: 'cargo run --locked -p scarlett-requirements -- unsafe-evidence'
+    inputs: ['@group(rust)', '@group(dependencies)']
+    options: *quality
+  loom-evidence:
+    command: 'cargo run --locked -p scarlett-requirements -- loom-evidence'
+    inputs: ['@group(rust)', '@group(dependencies)']
+    options: *quality
   public-api-compatibility:
     command: 'cargo run --locked -p scarlett-requirements -- public-api'
+    inputs: ['@group(rust)', '@group(dependencies)']
+    options: *quality
+  compatibility-and-dependencies:
+    command: 'cargo run --locked -p scarlett-requirements -- compatibility-and-dependencies'
+    deps: ['~:fuzz-touched']
     inputs: ['@group(rust)', '@group(dependencies)']
     options: *quality
   changed-mutation-score:
     command: 'cargo run --locked -p scarlett-requirements -- mutation-score'
     deps: ['~:test-properties']
+    inputs: ['@group(rust)', '@group(dependencies)']
+    options: *quality
+  fuzz-touched:
+    command: 'cargo run --locked -p scarlett-requirements -- fuzz-touched'
+    deps: ['~:changed-mutation-score']
     inputs: ['@group(rust)', '@group(dependencies)']
     options: *quality
   test:

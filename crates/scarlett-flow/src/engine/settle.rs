@@ -81,7 +81,7 @@ fn assert_status_precedence(s: &State, status: RunStatus) {
         assert!(!s.root_kill);
     }
     if status == RunStatus::Failed && s.errors.is_empty() && !s.untolerated {
-        assert!(s.live.graph().finish.is_some());
+        assert!(s.live.graph().finish.is_some() || publication_failed(s));
     }
 }
 
@@ -108,6 +108,9 @@ fn compute_status(s: &State) -> RunStatus {
     if !s.errors.is_empty() {
         return RunStatus::Failed;
     }
+    if publication_failed(s) {
+        return RunStatus::Failed;
+    }
     if s.live.graph().finish.is_some() {
         return finish_node_status(s);
     }
@@ -115,6 +118,13 @@ fn compute_status(s: &State) -> RunStatus {
         return RunStatus::Failed;
     }
     RunStatus::Success
+}
+
+fn publication_failed(s: &State) -> bool {
+    s.firings.iter().any(|firing| {
+        s.live.graph().nodes.get(firing.node.as_usize()).is_some_and(|node| node.kind == "publish")
+            && firing.outcome.as_ref().is_some_and(|outcome| outcome.status.failed())
+    })
 }
 
 fn finish_node_status(s: &State) -> RunStatus {

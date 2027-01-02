@@ -300,7 +300,14 @@ impl CreatedRun {
                 edge_count: definition.edge_count,
             },
             automation: None,
-            repository: None,
+            repository: match &definition.target {
+                RunTarget::Git { repo, .. } => Some(RepositoryRef {
+                    name: repo.clone(),
+                    origin_url: None,
+                    provider: RepositoryProvider::Unknown,
+                }),
+                _ => None,
+            },
             created_by: principal,
             labels: definition.labels.clone(),
             status: RunStatus::Submitted,
@@ -310,7 +317,7 @@ impl CreatedRun {
             error: None,
             archived: false,
             archived_at: None,
-            models: Vec::new(),
+            models: definition.models.clone(),
             source_directory: None,
             created_at,
             started_at: None,
@@ -426,6 +433,7 @@ pub struct PreparedDefinition {
     pub environment_id: String,
     pub parent_id: Option<Ulid>,
     pub labels: BTreeMap<String, String>,
+    pub models: Vec<RunModel>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -480,6 +488,13 @@ impl RunTarget {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GitIdentity {
+    pub name: String,
+    pub email: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RunIntentArgs {
@@ -490,6 +505,9 @@ pub struct RunIntentArgs {
     pub dry_run: Option<bool>,
     pub auto_approve: Option<bool>,
     pub preserve_sandbox: Option<bool>,
+    pub git_identity: Option<GitIdentity>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub artifact_include: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -528,6 +546,16 @@ impl RunIntent {
     pub fn validate(&self) -> Result<Option<String>, DefinitionError> {
         self.target.validate()?;
         self.environment()?;
+        if self.args.git_identity.as_ref().is_some_and(|identity| {
+            [&identity.name, &identity.email].iter().any(|value| {
+                value.trim().is_empty() || value.len() > 256 || value.chars().any(char::is_control)
+            })
+        }) {
+            return Err(DefinitionError::InvalidTarget);
+        }
+        if crate::flow::steps::sandbox::stage_finish::patterns(&self.args.artifact_include).is_none() {
+            return Err(DefinitionError::InvalidTarget);
+        }
         if self.args.inputs.values().any(|value| {
             !matches!(
                 value,
@@ -576,6 +604,7 @@ pub struct StoredDefinition {
     pub environment_id: String,
     pub parent_id: Option<Ulid>,
     pub labels: BTreeMap<String, String>,
+    pub models: Vec<RunModel>,
     pub created_at: i64,
 }
 
@@ -606,7 +635,24 @@ pub fn prepare(
             "A run cannot be its own parent.".to_owned(),
         ));
     }
-    let source = version_source(version)?;
+    if intent.workflow_version_id != version.id
+        || WorkflowVersionId::from_bytes(&version.canonical_bytes) != version.id
+    {
+        return Err(DefinitionError::UnusableVersion(
+            version.id,
+            "workflow version identity does not match its frozen content".to_owned(),
+        ));
+    }
+    let workflow: super::versions::WorkflowVersion = serde_json::from_slice(&version.canonical_bytes)
+        .map_err(|error| DefinitionError::UnusableVersion(version.id, error.to_string()))?;
+    if workflow.entrypoint != version.entrypoint || workflow.workflow_dependencies != version.dependencies {
+        return Err(DefinitionError::UnusableVersion(
+            version.id,
+            "workflow version metadata does not match its frozen content".to_owned(),
+        ));
+    }
+    workflow.validate().map_err(|error| DefinitionError::UnusableVersion(version.id, error.to_string()))?;
+    let source = workflow.execution_source().map_err(|error| DefinitionError::UnusableVersion(version.id, error.to_string()))?;
     let graph = scarlett_flow::yaml::load(&source).map_err(|error| {
         DefinitionError::UnusableVersion(
             version.id,
@@ -617,6 +663,14 @@ pub fn prepare(
         )
     })?;
     let native = graph.graph();
+    if let Some(super::host_processes::HostProcess::Unreadable { node, field }) =
+        super::host_processes::discover(native).into_iter().next()
+    {
+        return Err(DefinitionError::UnusableVersion(
+            version.id,
+            format!("node {node}: unreadable {field}"),
+        ));
+    }
     let graph_name = super::versions::workflow_name(&version.entrypoint, &source);
     Ok(PreparedDefinition {
         run_id,
@@ -634,6 +688,16 @@ pub fn prepare(
         environment_id: intent.environment()?,
         parent_id: intent.parent_id,
         labels: intent.args.labels.clone(),
+        models: intent
+            .args
+            .model
+            .as_ref()
+            .map(|name| RunModel {
+                provider: intent.args.provider.clone(),
+                name: name.clone(),
+            })
+            .into_iter()
+            .collect(),
     })
 }
 
@@ -648,8 +712,8 @@ pub async fn store_definition(
         "INSERT INTO public.scarlett_api_run_definitions AS d
          (org, project_id, run_id, workflow_version_id, workflow_name, workflow_slug,
           entrypoint, source, graph_name, node_count, edge_count, title, goal,
-          target, environment_id, parent_id, labels, created_by, request_digest)
-         SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+          target, environment_id, parent_id, labels, created_by, request_digest, models)
+         SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $21
          WHERE NOT EXISTS (
              SELECT 1 FROM public.scarlett_api_runs
              WHERE org = $1 AND project_id = $2::text AND run_id = $20
@@ -673,7 +737,8 @@ pub async fn store_definition(
              created_at = now(),
              native_run_id = NULL,
              started_at = NULL,
-             request_digest = EXCLUDED.request_digest
+             request_digest = EXCLUDED.request_digest,
+             models = EXCLUDED.models
          WHERE d.started_at IS NULL
            AND NOT EXISTS (
                SELECT 1 FROM public.scarlett_api_runs n
@@ -710,6 +775,10 @@ pub async fn store_definition(
     )
     .bind(digest.as_slice())
     .bind(super::ulid_to_uuid(definition.run_id.0))
+    .bind(
+        serde_json::to_value(&definition.models)
+            .map_err(|error| DefinitionError::RunPort(error.to_string()))?,
+    )
     .fetch_optional(&mut *connection)
     .await?;
     if row.is_none() {
@@ -747,7 +816,7 @@ pub async fn get_in(
     let row = sqlx::query(
         "SELECT d.run_id, d.workflow_version_id, d.workflow_name, d.workflow_slug, d.entrypoint,
                 d.source, d.graph_name, d.node_count, d.edge_count, d.title, d.goal, d.target,
-                d.environment_id, d.parent_id, d.labels, d.created_by,
+                d.environment_id, d.parent_id, d.labels, d.models, d.created_by,
                 EXTRACT(EPOCH FROM d.created_at)::BIGINT AS created_at
          FROM public.scarlett_api_run_definitions d
          WHERE d.org = $1 AND d.project_id = $2 AND d.run_id = $3
@@ -801,6 +870,8 @@ pub(crate) fn decode_definition(
             })
             .transpose()?,
         labels: serde_json::from_value(row.try_get("labels")?)
+            .map_err(|error| DefinitionError::RunPort(error.to_string()))?,
+        models: serde_json::from_value(row.try_get("models")?)
             .map_err(|error| DefinitionError::RunPort(error.to_string()))?,
         created_at: row.try_get("created_at")?,
     })

@@ -123,7 +123,7 @@ pub async fn record(pool: &PgPool, claim: Claimed<'_>, body: &str) -> Result<boo
          UPDATE flow.effect_receipt e SET outcome=$7 FROM claimed c
          WHERE (e.run_id, e.execution, e.firing, e.attempt, e.claim_no) =
                (c.run_id, c.execution, c.firing, c.attempt, c.claim_no)
-           AND e.outcome IS NULL",
+           AND e.outcome IS NULL AND e.checked_at IS NULL",
     )
     .bind(claim.key.run_id)
     .bind(claim.key.execution)

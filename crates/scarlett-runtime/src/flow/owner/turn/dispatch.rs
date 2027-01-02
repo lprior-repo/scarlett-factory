@@ -81,6 +81,7 @@ fn build_job(
             Some(path) => Some(path.to_owned()),
             None => None,
         },
+        stage_id: None,
     }
 }
 
@@ -140,7 +141,19 @@ fn prepare_start(active: &Active, command: Command) -> Result<PreparedStart, Err
         Some((_, path)) => Some(path.as_str()),
         None => None,
     };
-    let job = build_job(step, &config, inputs, generation, scope, workspace);
+    let mut job = build_job(step, &config, inputs, generation, scope, workspace);
+    if job.kind == "ask" && active.context.get("auto_answer") == Some(&Value::Bool(true)) {
+        let settings = job.config.as_object_mut().ok_or_else(|| invalid("invalid question settings"))?;
+        let spec = scarlett_flow::question::QuestionSpec::from_settings(settings)
+            .map_err(|_| invalid("invalid question settings"))?;
+        if spec.default.is_some() {
+            settings.insert("auto_answer".into(), Value::Bool(true));
+        }
+    }
+    if workspace.is_some() {
+        let visit = active.state.firing_visit(firing).ok_or_else(|| invalid("missing stage visit"))?;
+        job.stage_id = Some(crate::api_runs::stages::stage_id(&step.name, visit));
+    }
     let body = serde_json::to_string(&job).map_err(|_| invalid("invalid step job"))?;
     let failure = payload_failure(&body, &job);
     Ok(PreparedStart {

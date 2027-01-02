@@ -128,7 +128,7 @@ async fn create_reservation_tables(
     sqlx::query(&format!("CREATE TABLE IF NOT EXISTS {reservations} (reservation_id TEXT PRIMARY KEY, generation BIGINT NOT NULL, work_id TEXT NOT NULL, owner_id TEXT NOT NULL, repo_id TEXT NOT NULL, role TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, effort TEXT, model_tier TEXT NOT NULL, resource_builds INTEGER NOT NULL, resource_gpu_slots INTEGER NOT NULL, resource_memory_bytes NUMERIC(20,0) NOT NULL, resource_disk_bytes NUMERIC(20,0) NOT NULL, reserved_slots SMALLINT NOT NULL, status TEXT NOT NULL, lease_expires_at_ms BIGINT NOT NULL, created_at_ms BIGINT NOT NULL, updated_at_ms BIGINT NOT NULL, started_at_ms BIGINT, ended_at_ms BIGINT, worker_id TEXT, provider_run_id TEXT, outcome TEXT, released_by TEXT, release_reason TEXT)"))
         .execute(&mut *tx)
         .await?;
-    sqlx::query(&format!("ALTER TABLE {reservations} ADD COLUMN IF NOT EXISTS released_by TEXT, ADD COLUMN IF NOT EXISTS release_reason TEXT"))
+    sqlx::query(&format!("ALTER TABLE {reservations} ADD COLUMN IF NOT EXISTS project_id TEXT, ADD COLUMN IF NOT EXISTS released_by TEXT, ADD COLUMN IF NOT EXISTS release_reason TEXT"))
         .execute(&mut *tx)
         .await?;
     sqlx::query(&format!("CREATE UNIQUE INDEX IF NOT EXISTS scarlett_fleet_active_work_idx ON {reservations}(work_id) WHERE status IN ('reserved','running')"))
@@ -173,6 +173,9 @@ async fn create_work_tables(tx: &mut PgConnection, tables: &FleetTables) -> Resu
     let events = &tables.events;
     let rollups = &tables.rollups;
     sqlx::query(&format!("CREATE TABLE IF NOT EXISTS {waiting} (work_id TEXT PRIMARY KEY, reservation_id TEXT NOT NULL, owner_id TEXT NOT NULL, repo_id TEXT NOT NULL, role TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, effort TEXT, model_tier TEXT NOT NULL, resource_builds INTEGER NOT NULL, resource_gpu_slots INTEGER NOT NULL, resource_memory_bytes NUMERIC(20,0) NOT NULL, resource_disk_bytes NUMERIC(20,0) NOT NULL, reserved_slots SMALLINT NOT NULL, first_seen_ms BIGINT NOT NULL, last_seen_ms BIGINT NOT NULL, expires_at_ms BIGINT NOT NULL, work_state TEXT NOT NULL DEFAULT 'ready')"))
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(&format!("ALTER TABLE {waiting} ADD COLUMN IF NOT EXISTS project_id TEXT"))
         .execute(&mut *tx)
         .await?;
     sqlx::query(&format!("CREATE INDEX IF NOT EXISTS scarlett_fleet_waiting_order_idx ON {waiting}(first_seen_ms,role,repo_id,work_id)"))

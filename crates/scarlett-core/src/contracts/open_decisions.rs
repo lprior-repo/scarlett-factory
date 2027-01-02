@@ -100,7 +100,7 @@ pub fn parse_pending(value: &Value) -> Result<Vec<OpenDecision>, String> {
     parse_list(value, |entry| {
         let mut entry = entry.clone();
         let object = entry.as_object_mut().ok_or_else(|| serde::de::Error::custom("invalid pending decision"))?;
-        if object.contains_key("answer") || object.get("status").is_some_and(|status| status != "pending" && status != "needs_owner") {
+        if object.contains_key("answer") || !object.get("status").is_some_and(|status| status == "pending" || status == "needs_owner") {
             return Err(serde::de::Error::custom("decision is not pending"));
         }
         object.remove("status");
@@ -249,10 +249,17 @@ fn repeated(earlier: &Value, decision: &OpenDecision) -> bool {
 }
 
 fn same_question(left: &str, right: &str) -> bool {
-    let mut right = right.trim().trim_end_matches('?').split_whitespace();
-    left.trim().trim_end_matches('?').split_whitespace().all(|word| {
-        right.next().is_some_and(|other| word.eq_ignore_ascii_case(other))
-    }) && right.next().is_none()
+    let words = |text: &str| {
+        let mut words: Vec<String> = text.split_whitespace()
+            .map(|word| word.trim_matches(|ch: char| ch.is_ascii_punctuation()).to_ascii_lowercase())
+            .filter(|word| !word.is_empty()).collect();
+        if words.first().is_some_and(|word| word == "how") && words.len() > 1 {
+            let first = words.remove(0);
+            words.push(first);
+        }
+        words
+    };
+    words(left) == words(right)
 }
 
 pub fn pending_records(
@@ -379,7 +386,7 @@ mod tests {
 
     fn decision(id: &str, impact: &str) -> Value {
         json!({"id":id,"kind":"unspecified","question":format!("What about {id}?"),
-            "default":"reject it","impact":impact})
+            "default":"reject it","impact":impact,"status":"pending"})
     }
 
     #[test]

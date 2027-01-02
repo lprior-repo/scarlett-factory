@@ -311,11 +311,8 @@ async fn report_run(config: &Config, profile: &str) -> Result<report::Verdict> {
         cpus: report::cpus()?,
     };
     let mut verdict = report::render(config, profile, &rows, &environment)?;
-    let gated = rows.iter().filter(|row| row.plan.gated);
     if let Some(baseline) = baseline {
-        for row in gated {
-            baseline.compare(row, &mut verdict.misses);
-        }
+        baseline.compare_run(&rows, &mut verdict.misses);
     }
     if let saved_baseline::BaselineMode::Save(path) = &config.baseline
         && verdict.misses.is_empty()

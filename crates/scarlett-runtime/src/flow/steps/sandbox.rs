@@ -18,7 +18,12 @@ use super::{Job, Repeat, Signals, StepInput, StepKind, failure, remote, results}
 use crate::sandbox::bwrap;
 
 mod frozen_tree;
+pub(crate) mod stage_finish;
 mod verdict;
+#[cfg(test)]
+mod checkpoint_tests;
+#[cfg(test)]
+mod secret_tests;
 
 const ROOT: &str = "/workspace";
 pub(super) const PROCESS_DEADLINE: Duration = Duration::from_secs(900);
@@ -99,6 +104,33 @@ impl Process {
         environment: &BTreeMap<String, String>,
         checkpoint: bool,
     ) -> Outcome {
+        self.run_with_secrets(input, signals, environment, checkpoint, None).await
+    }
+
+    pub(super) async fn run_with_secrets(
+        &self,
+        input: StepInput,
+        signals: Signals,
+        environment: &BTreeMap<String, String>,
+        checkpoint: bool,
+        secrets: Option<&crate::api_vault::run_secrets::RunSecrets>,
+    ) -> Outcome {
+        let mut environment = environment.clone();
+        let masker = match super::worker::command_secrets::resolve(&input.job.config, &mut environment, secrets).await {
+            Ok(masker) => masker,
+            Err(error) => return error,
+        };
+        let result = self.run_resolved(input, signals, &environment, checkpoint).await;
+        super::worker::command_secrets::mask(result, masker.as_ref())
+    }
+
+    async fn run_resolved(
+        &self,
+        input: StepInput,
+        signals: Signals,
+        environment: &BTreeMap<String, String>,
+        checkpoint: bool,
+    ) -> Outcome {
         if let Some(launcher) = &self.launcher {
             match launch(launcher, &input, &signals, environment).await {
                 Ok(output) => return remote_outcome(output),
@@ -106,7 +138,46 @@ impl Process {
                 Err(error) => return failure(error.class()),
             }
         }
-        outcome(process(&input.job, &signals, environment, checkpoint).await)
+        let stage = checkpoint.then_some(crate::api_runs::stage_checkpoints::StageAttempt {
+            run_id: input.key.run_id,
+            execution: input.key.execution,
+            firing: input.key.firing,
+            attempt: input.key.attempt,
+        });
+        outcome(process_stage(&input.job, &signals, environment, stage).await)
+    }
+}
+
+impl Process {
+    pub(super) async fn run_stage(
+        &self, input: StepInput, signals: Signals, environment: &BTreeMap<String, String>,
+        run: stage_finish::RunWorkspace, capture: &mut Option<crate::api_runs::stage_checkpoints::Capture>,
+        secrets: Option<&crate::api_vault::run_secrets::RunSecrets>, pool: &sqlx::PgPool,
+    ) -> Outcome {
+        let mut environment = environment.clone();
+        let masker = match super::worker::command_secrets::resolve(&input.job.config, &mut environment, secrets).await {
+            Ok(masker) => masker,
+            Err(error) => return error,
+        };
+        let environment = &environment;
+        if let Some(launcher) = &self.launcher {
+            match launch(launcher, &input, &signals, environment).await {
+                Ok(output) => return super::worker::command_secrets::mask(remote_outcome(output), masker.as_ref()),
+                Err(RemoteFailure::LocalSelected) => {}
+                Err(error) => return failure(error.class()),
+            }
+        }
+        let Ok(path) = workspace_path(&input.job) else { return failure("workspace_checkpoint_failed"); };
+        let Ok(workspace) = lock_workspace(path, FlockOperation::NonBlockingLockExclusive, &signals).await else {
+            return failure("workspace_checkpoint_failed");
+        };
+        let result = execute_process(&input.job, &signals, environment, &workspace).await;
+        let Some(stage_id) = input.job.stage_id.clone() else { return failure("workspace_checkpoint_failed"); };
+        match run.capture(pool, path, &workspace, stage_id, input.key).await {
+            Ok(record) => *capture = Some(record),
+            Err(class) => return failure(class),
+        }
+        super::worker::command_secrets::mask(outcome(result), masker.as_ref())
     }
 }
 
@@ -261,19 +332,42 @@ fn process_args(child: &mut Command, config: &Value) -> StepResult<()> {
     Ok(())
 }
 
+#[cfg(test)]
 async fn process(
     job: &Job,
     signals: &Signals,
     environment: &BTreeMap<String, String>,
     checkpoint: bool,
 ) -> StepResult<Output> {
+    let stage = checkpoint.then_some(crate::api_runs::stage_checkpoints::StageAttempt {
+        run_id: uuid::Uuid::nil(), execution: 0, firing: 0, attempt: 0,
+    });
+    process_stage(job, signals, environment, stage).await
+}
+
+async fn process_stage(
+    job: &Job,
+    signals: &Signals,
+    environment: &BTreeMap<String, String>,
+    checkpoint: Option<crate::api_runs::stage_checkpoints::StageAttempt>,
+) -> StepResult<Output> {
     let path = workspace_path(job)?;
-    let lock = if checkpoint {
+    let lock = if checkpoint.is_some() {
         FlockOperation::NonBlockingLockExclusive
     } else {
         FlockOperation::NonBlockingLockShared
     };
     let workspace = lock_workspace(path, lock, signals).await?;
+    let output = execute_process(job, signals, environment, &workspace).await?;
+    if let Some(stage) = checkpoint {
+        checkpoint_after_process(signals, async {
+            crate::api_runs::git_materializer::checkpoint_local(path, stage).await.map(|_| ())
+        }).await?;
+    }
+    Ok(output)
+}
+
+async fn execute_process(job: &Job, signals: &Signals, environment: &BTreeMap<String, String>, workspace: &File) -> StepResult<Output> {
     let cwd = match job.config.get("cwd") {
         Some(value) => sandbox_cwd(&workspace, text(value)?)?,
         None => PathBuf::from(ROOT),
@@ -281,18 +375,19 @@ async fn process(
     let variables = process_environment(&job.config, environment)?;
     let mut child = command(&workspace, &cwd, None, &variables)?;
     process_args(&mut child, &job.config)?;
-    let output = execute(child, signals, MAX_PAYLOAD_BYTES, PROCESS_DEADLINE).await?;
-    if checkpoint && output.status.success() {
-        tokio::select! {
-            biased;
-            () = signals.kill.cancelled() => return Err("killed"),
-            () = signals.cancel.cancelled() => return Err("cancelled"),
-            result = crate::api_runs::git_materializer::checkpoint_local(path) => {
-                result.map_err(|_| "checkpoint_failed")?;
-            }
-        }
+    execute(child, signals, MAX_PAYLOAD_BYTES, PROCESS_DEADLINE).await
+}
+
+async fn checkpoint_after_process<E>(
+    signals: &Signals,
+    checkpoint: impl Future<Output = Result<(), E>>,
+) -> StepResult<()> {
+    tokio::select! {
+        biased;
+        () = signals.kill.cancelled() => Err("uncertain"),
+        () = signals.cancel.cancelled() => Err("uncertain"),
+        result = checkpoint => result.map_err(|_| "checkpoint"),
     }
-    Ok(output)
 }
 
 fn exact_commit(config: &Value) -> StepResult<&str> {
@@ -514,7 +609,53 @@ mod tests {
             generation: 0,
             scope: 0,
             workspace: path.to_str().map(str::to_owned),
+            stage_id: None,
         }
+    }
+
+    #[tokio::test]
+    async fn process_receives_run_identity_over_conflicting_step_environment() -> Result<(), Box<dyn Error>> {
+        bwrap::ensure_isolated_root().map_err(std::io::Error::other)?;
+        let root = tempfile::tempdir()?;
+        let step = job(root.path(), json!({
+            "command": "printf '%s|%s|%s|%s|%s' \"$GIT_AUTHOR_NAME\" \"$GIT_AUTHOR_EMAIL\" \"$GIT_COMMITTER_NAME\" \"$GIT_COMMITTER_EMAIL\" \"$OTHER\"",
+            "env": {"GIT_AUTHOR_NAME":"old", "GIT_AUTHOR_EMAIL":"old", "GIT_COMMITTER_NAME":"old", "GIT_COMMITTER_EMAIL":"old", "OTHER":"kept"}
+        }));
+        let pinned = BTreeMap::from([
+            ("GIT_AUTHOR_NAME".to_owned(), "Run Author".to_owned()),
+            ("GIT_AUTHOR_EMAIL".to_owned(), "run@example.invalid".to_owned()),
+            ("GIT_COMMITTER_NAME".to_owned(), "Run Author".to_owned()),
+            ("GIT_COMMITTER_EMAIL".to_owned(), "run@example.invalid".to_owned()),
+        ]);
+        let output = process(&step, &Signals::default(), &pinned, false).await?;
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"Run Author|run@example.invalid|Run Author|run@example.invalid|kept");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn checkpoint_commit_contains_stage_identity_and_changes() -> Result<(), Box<dyn Error>> {
+        bwrap::ensure_isolated_root().map_err(std::io::Error::other)?;
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir()?;
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;
+        crate::api_runs::git_materializer::initialize_empty(root.path()).await?;
+        let stage = crate::api_runs::stage_checkpoints::StageAttempt {
+            run_id: uuid::Uuid::new_v4(), execution: 2, firing: 17, attempt: 3,
+        };
+        let step = job(root.path(), json!({"command":"printf data > result.txt"}));
+        let result = process_stage(&step, &Signals::default(), &BTreeMap::new(), Some(stage)).await?;
+        assert!(result.status.success());
+        let message = std::process::Command::new("git").current_dir(root.path())
+            .args(["log", "-1", "--format=%B"]).output()?;
+        assert!(message.status.success());
+        let message = String::from_utf8(message.stdout)?;
+        assert_eq!(message.trim_end(), format!("Record stage checkpoint\n\nRun-Id: {}\nExecution: 2\nFiring: 17\nAttempt: 3", stage.run_id));
+        let content = std::process::Command::new("git").current_dir(root.path())
+            .args(["show", "HEAD:result.txt"]).output()?;
+        assert!(content.status.success());
+        assert_eq!(content.stdout, b"data");
+        Ok(())
     }
 
     #[tokio::test]
@@ -533,6 +674,53 @@ mod tests {
             .output()?;
         assert!(content.status.success());
         assert_eq!(content.stdout, b"checkpoint contents");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn process_reports_checkpoint_failure_after_execution() -> Result<(), Box<dyn Error>> {
+        bwrap::ensure_isolated_root().map_err(std::io::Error::other)?;
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir()?;
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;
+        let step = job(root.path(), json!({"command":"printf completed > result.txt"}));
+        let result = outcome(process(&step, &Signals::default(), &BTreeMap::new(), true).await);
+        assert_eq!(result.status, Status::Failure);
+        assert_eq!(result.class.as_deref(), Some("checkpoint"));
+        assert_eq!(std::fs::read(root.path().join("result.txt"))?, b"completed");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn dry_workspace_checkpoints_a_failed_process_output() -> Result<(), Box<dyn Error>> {
+        bwrap::ensure_isolated_root().map_err(std::io::Error::other)?;
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir()?;
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;
+        crate::api_runs::git_materializer::initialize_empty(root.path()).await?;
+        let step = job(root.path(), json!({"command":"printf 'partial' > result.txt; exit 3"}));
+        let output = process(&step, &Signals::default(), &BTreeMap::new(), true).await?;
+        assert!(!output.status.success());
+        let content = std::process::Command::new("git")
+            .current_dir(root.path())
+            .args(["show", "HEAD:result.txt"])
+            .output()?;
+        assert!(content.status.success());
+        assert_eq!(content.stdout, b"partial");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn dry_workspace_without_a_repository_fails_the_finish() -> Result<(), Box<dyn Error>> {
+        bwrap::ensure_isolated_root().map_err(std::io::Error::other)?;
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir()?;
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;
+        let step = job(root.path(), json!({"command":"printf 'partial' > result.txt"}));
+        let result = outcome(process(&step, &Signals::default(), &BTreeMap::new(), true).await);
+        assert_eq!(result.status, Status::Failure);
+        assert_eq!(result.class.as_deref(), Some("checkpoint"));
+        assert_eq!(std::fs::read(root.path().join("result.txt"))?, b"partial");
         Ok(())
     }
 

@@ -329,6 +329,7 @@ fn hex4(bytes: &[u8]) -> Result<u16, String> {
         assert!(digit <= 15);
         value = value.checked_mul(16).ok_or("invalid escape")?;
         value = value.checked_add(digit).ok_or("invalid escape")?;
+        steps += 1;
         assert!(steps <= bytes.len());
     }
     assert!(steps == bytes.len());

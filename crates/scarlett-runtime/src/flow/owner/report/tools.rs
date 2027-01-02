@@ -1,6 +1,55 @@
+use std::collections::BTreeSet;
+
 use serde_json::{Value, json};
 
 use super::results;
+
+pub(super) fn invoked(value: &Value) -> Option<&str> {
+    if value.get("kind")?.as_str()? != "tool_invoked" {
+        return None;
+    }
+    value.get("name")?.as_str()
+}
+
+pub(super) fn mark_invoked(timeline: &mut [Value]) {
+    let mut called = BTreeSet::new();
+    for frame in timeline.iter() {
+        let Some(events) = frame.get("events").and_then(Value::as_array) else {
+            continue;
+        };
+        for event in events {
+            if let (Some(firing), Some(name)) = (
+                event.get("firing").and_then(Value::as_u64),
+                event.get("invoked_tool").and_then(Value::as_str),
+            ) {
+                called.insert((firing, name.to_owned()));
+            }
+        }
+    }
+    for frame in timeline.iter_mut() {
+        let Some(events) = frame.get_mut("events").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        for event in events {
+            let Some(firing) = event.get("firing").and_then(Value::as_u64) else {
+                continue;
+            };
+            let Some(offered) = event.get_mut("offered_tools").and_then(Value::as_array_mut) else {
+                continue;
+            };
+            for tool in offered {
+                let Some(name) = tool.get("name").and_then(Value::as_str) else {
+                    continue;
+                };
+                if called.contains(&(firing, name.to_owned())) {
+                    if let Some(object) = tool.as_object_mut() {
+                        object.insert("invoked".to_owned(), Value::Bool(true));
+                    }
+                }
+            }
+        }
+    }
+}
 
 pub(super) fn offered(value: &Value) -> Option<Vec<Value>> {
     if value.get("kind")?.as_str()? != "tools" {

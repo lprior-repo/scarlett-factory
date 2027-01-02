@@ -5,7 +5,7 @@ async fn graph_filters_hidden_scopes_edges_and_summaries() -> TestResult {
     let fixture = fixture().await?;
     for (key, config) in [
         ("resource:$resourceId", json!({"access":[{"principal":"self","role":"owner"}]})),
-        ("area:$areaId", json!({"access":[{"principal":"resource:local","role":"viewer"}]})),
+        ("area:$areaId", json!({"access":[{"principal":"resource:local","role":"viewer"},{"principal":"resource:other","role":"none"}]})),
         ("secret:$secretId", json!({"access":[{"principal":"self","role":"owner"}]})),
     ] {
         sqlx::query("INSERT INTO scarlett_knowledge_scope_declarations (org_id,project_id,instance_key,declaration_key,config) VALUES ('local',$1,'main',$2,$3)")
@@ -31,8 +31,73 @@ async fn graph_filters_hidden_scopes_edges_and_summaries() -> TestResult {
     assert!(pages.iter().all(|p| p["id"] != "private-page" && p["id"] != "hidden"));
     assert!(!body.to_string().contains("private-page"));
     assert_eq!(body["outsideIds"], json!([]));
+    assert!(body["grants"].as_array().ok_or("missing grants")?.iter().any(|grant| grant["target"] == "visible" && grant["principal"] == "resource:local" && grant["role"] == "viewer"));
+    assert!(body["denials"].as_array().ok_or("missing denials")?.iter().any(|denial| denial["target"] == "visible" && denial["principal"] == "resource:other"));
     let (status, _) = request(&fixture, "/api/knowledge/main/graph?rootId=hidden").await?;
     assert_eq!(status, 404);
+    Ok(())
+}
+
+#[tokio::test]
+async fn graph_grants_only_the_authenticated_organization() -> TestResult {
+    let fixture = fixture().await?;
+    sqlx::query("INSERT INTO scarlett_knowledge_scope_declarations (org_id,project_id,instance_key,declaration_key,config) VALUES ('local',$1,'main','org:$orgId',$2)")
+        .bind(&fixture.project).bind(json!({"access":[{"principal":"self","role":"viewer"}]})).execute(&fixture.pool).await?;
+    scope(&fixture, "own-org", None, "Own").await?;
+    scope(&fixture, "other-org", None, "Other").await?;
+    sqlx::query("UPDATE scarlett_knowledge_pages SET address=CASE id WHEN 'own-org' THEN 'org:local' ELSE 'org:other' END WHERE org_id='local' AND project_id=$1 AND instance_key='main' AND id=ANY($2)")
+        .bind(&fixture.project).bind(&["own-org", "other-org"]).execute(&fixture.pool).await?;
+    let (status, body) = request(&fixture, "/api/knowledge/main/graph?rootId=own-org").await?;
+    assert_eq!(status, 200, "{body}");
+    assert!(body["pages"].as_array().ok_or("missing pages")?.iter().any(|page| page["id"] == "own-org"));
+    let (status, _) = request(&fixture, "/api/knowledge/main/graph?rootId=other-org").await?;
+    assert_eq!(status, 404);
+    Ok(())
+}
+#[tokio::test]
+async fn graph_resolves_readable_principals_outside_the_walk() -> TestResult {
+    let fixture = fixture().await?;
+    for (key, config) in [
+        ("resource:$resourceId", json!({"displayLabel":"Person $resourceId","access":[{"principal":"resource:local","role":"viewer"}]})),
+        ("area:$areaId", json!({"access":[{"principal":"resource:local","role":"viewer"},{"principal":"resource:other","role":"none"}]})),
+    ] {
+        sqlx::query("INSERT INTO scarlett_knowledge_scope_declarations (org_id,project_id,instance_key,declaration_key,config) VALUES ('local',$1,'main',$2,$3)")
+            .bind(&fixture.project).bind(key).bind(config).execute(&fixture.pool).await?;
+    }
+    scope(&fixture, "area", None, "Area").await?;
+    scope(&fixture, "local-person", None, "Local").await?;
+    scope(&fixture, "other-person", None, "Other").await?;
+    sqlx::query("UPDATE scarlett_knowledge_pages SET address=CASE id WHEN 'area' THEN 'area:public' WHEN 'local-person' THEN 'resource:local' ELSE 'resource:other' END WHERE org_id='local' AND project_id=$1 AND instance_key='main' AND id=ANY($2)")
+        .bind(&fixture.project).bind(&["area", "local-person", "other-person"]).execute(&fixture.pool).await?;
+    let (status, body) = request(&fixture, "/api/knowledge/main/graph?rootId=area").await?;
+    assert_eq!(status, 200, "{body}");
+    assert!(body["grants"].as_array().ok_or("missing grants")?.iter().any(|grant| grant["principal"] == "resource:local" && grant["principalId"] == "local-person"));
+    assert!(body["denials"].as_array().ok_or("missing denials")?.iter().any(|denial| denial["principal"] == "resource:other" && denial["principalId"] == "other-person" && denial["principalLabel"] == "Person other"));
+    assert!(body["pages"].as_array().ok_or("missing pages")?.iter().all(|page| page["id"] != "local-person" && page["id"] != "other-person"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn graph_binds_parent_dependent_denials_to_parent_scope() -> TestResult {
+    let fixture = fixture().await?;
+    for (key, config) in [
+        ("resource:$resourceId", json!({"access":[{"principal":"resource:local","role":"viewer"}]})),
+        ("project:$projectId", json!({"belongsTo":"resource:$resourceId","access":[{"principal":"resource:local","role":"viewer"},{"principal":"resource:$resourceId","role":"none"}]})),
+    ] {
+        sqlx::query("INSERT INTO scarlett_knowledge_scope_declarations (org_id,project_id,instance_key,declaration_key,config) VALUES ('local',$1,'main',$2,$3)")
+            .bind(&fixture.project).bind(key).bind(config).execute(&fixture.pool).await?;
+    }
+    scope(&fixture, "parent-local", None, "Local").await?;
+    scope(&fixture, "parent-other", None, "Other").await?;
+    scope(&fixture, "denied", Some("parent-local"), "Denied").await?;
+    scope(&fixture, "allowed", Some("parent-other"), "Allowed").await?;
+    sqlx::query("UPDATE scarlett_knowledge_pages SET address=CASE id WHEN 'parent-local' THEN 'resource:local' WHEN 'parent-other' THEN 'resource:other' WHEN 'denied' THEN 'project:denied' ELSE 'project:allowed' END WHERE org_id='local' AND project_id=$1 AND instance_key='main' AND id=ANY($2)")
+        .bind(&fixture.project).bind(&["parent-local", "parent-other", "denied", "allowed"]).execute(&fixture.pool).await?;
+    let (status, _) = request(&fixture, "/api/knowledge/main/graph?rootId=denied").await?;
+    assert_eq!(status, 404);
+    let (status, body) = request(&fixture, "/api/knowledge/main/graph?rootId=allowed").await?;
+    assert_eq!(status, 200, "{body}");
+    assert!(body["pages"].as_array().ok_or("missing pages")?.iter().any(|page| page["id"] == "allowed"));
     Ok(())
 }
 

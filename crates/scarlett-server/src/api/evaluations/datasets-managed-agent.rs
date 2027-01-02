@@ -100,7 +100,7 @@ impl AgentRun {
     }
 
     /// The outcome and how many retries it took.
-    pub(super) async fn execute(
+    pub(in super::super) async fn execute(
         &self,
         project: &ProjectReads,
         input: &Value,

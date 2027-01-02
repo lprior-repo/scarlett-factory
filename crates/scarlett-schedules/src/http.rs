@@ -635,20 +635,26 @@ fn create_body(fields: Map<String, Value>) -> Result<CreateSchedule, Response> {
         "resourceId",
         "metadata",
     ];
-    let agent = fields.contains_key("agentId") && !fields.contains_key("workflowId");
-    let workflow = fields.contains_key("workflowId") && !fields.contains_key("agentId");
+    const REPORT: &[&str] = &["id", "reportKind", "cron", "runAt", "endAt", "timezone", "metadata"];
+    let agent = fields.contains_key("agentId");
+    let workflow = fields.contains_key("workflowId");
+    let report = fields.contains_key("reportKind");
     let mut issues = Vec::new();
-    if !agent && !workflow {
+    if usize::from(agent) + usize::from(workflow) + usize::from(report) != 1 {
         return Err(body_error(vec![issue("root", "Invalid input")]));
     }
-    unknown_fields(&fields, if agent { AGENT } else { WORKFLOW }, &mut issues);
+    unknown_fields(&fields, if agent { AGENT } else if workflow { WORKFLOW } else { REPORT }, &mut issues);
     let id = string_field(&fields, "id", false, &mut issues);
     let end_at = epoch_field(&fields, "endAt", false, &mut issues).flatten();
     let cron_timing = timing(&fields, end_at, &mut issues);
     let timezone = string_field(&fields, "timezone", false, &mut issues);
     let metadata = value_field(&fields, "metadata", &mut issues);
     let resource_id = string_field(&fields, "resourceId", false, &mut issues);
-    let target = if agent {
+    let target = if report {
+        let kind = string_field(&fields, "reportKind", true, &mut issues).unwrap_or_default();
+        if !matches!(kind.as_str(), "daily" | "weekly") { issues.push(issue("reportKind", "Expected daily or weekly")); }
+        Target::Report(kind)
+    } else if agent {
         let agent_id = string_field(&fields, "agentId", true, &mut issues).unwrap_or_default();
         if agent_id.is_empty() && fields.contains_key("agentId") {
             issues.push(issue(

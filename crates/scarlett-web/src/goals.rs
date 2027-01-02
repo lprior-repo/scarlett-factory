@@ -63,8 +63,7 @@ pub(super) fn GoalsPanel(project_id: String) -> Element {
 #[component]
 fn Goal(goal: GoalReport, project_id: String, refresh: EventHandler<()>) -> Element {
     let since = crate::dates::decision_time(&goal.since.to_rfc3339());
-    let targets = goal.planning;
-    let cycle = targets.cycle.label();
+    let cycle = goal.planning.map_or("", |targets| targets.cycle.label());
     let domain = goal.domain.to_string();
     rsx! {
         article { aria_label: "{goal.title}",
@@ -83,14 +82,19 @@ fn Goal(goal: GoalReport, project_id: String, refresh: EventHandler<()>) -> Elem
                     }
                 }
             }
-            p { "{domain} · {cycle} planning · {targets.planned_share_min_percent}–{targets.planned_share_max_percent}% planned" }
-            p { "Target mix: {targets.feature_percent}% features, {targets.defect_percent}% defects, {targets.risk_percent}% risk, {targets.debt_percent}% debt" }
+            if let Some(targets) = goal.planning {
+                p { "{domain} · {cycle} planning · {targets.planned_share_min_percent}–{targets.planned_share_max_percent}% planned" }
+                p { "Target mix: {targets.feature_percent}% features, {targets.defect_percent}% defects, {targets.risk_percent}% risk, {targets.debt_percent}% debt" }
+            }
             if let Some(inputs) = &goal.planning_inputs {
                 p { "Strategy: {inputs.strategy}" }
                 p { "Budget (micro USD): agents {inputs.budget.agent_micro_usd}, hosting {inputs.budget.hosting_micro_usd}, inference {inputs.budget.inference_micro_usd}" }
             }
             if let Some(plan) = &goal.candidate_plan {
                 {candidates::selection(plan, &project_id)}
+            }
+            if let Some(outcome) = &goal.business_outcome {
+                p { "Customer: " {outcome.customer.label()} " · Employee: " {outcome.employee.label()} " · Business: " {outcome.business.label()} }
             }
             if let Some(review) = &goal.improvement {
                 p { strong { "Improvement objective" } " · Targets {metric_label(review.loop_metric)}" }

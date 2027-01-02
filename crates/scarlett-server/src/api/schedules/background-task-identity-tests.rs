@@ -1,7 +1,7 @@
 use super::*;
 
 #[tokio::test]
-async fn scoped_task_takes_precedence_over_legacy_identity() -> TestResult {
+async fn conflicting_task_identities_are_not_aliased() -> TestResult {
     use scarlett_schedules::{ProjectScope, postgres::physical_id};
 
     let (db, reader, _serial) = fixture("").await?;
@@ -16,9 +16,18 @@ async fn scoped_task_takes_precedence_over_legacy_identity() -> TestResult {
             .bind(id).bind(project).bind(status).execute(&writer).await?;
     }
     let (_, router) = mounted_router(&reader, Some("yes"));
+    let task = get(&router, "/api/background-tasks/collision", StatusCode::CONFLICT).await?;
+    assert_eq!(task["error"], "Background task identities conflict");
+    let list = get(&router, "/api/background-tasks", StatusCode::CONFLICT).await?;
+    assert_eq!(list["error"], "Background task identities conflict");
+    sqlx::query("DELETE FROM public.scarlett_background_tasks WHERE id = $1")
+        .bind("collision").execute(&writer).await?;
     let task = get(&router, "/api/background-tasks/collision", StatusCode::OK).await?;
     assert_eq!(task["id"], "collision");
     assert_eq!(task["status"], "suspended");
+    let list = get(&router, "/api/background-tasks", StatusCode::OK).await?;
+    assert_eq!(list["tasks"][0]["id"], "collision");
+    assert_eq!(list["total"], 1);
     writer.close().await;
     Ok(())
 }

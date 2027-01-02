@@ -1,7 +1,7 @@
-use std::sync::{Arc, Mutex, OnceLock, atomic::{AtomicBool, Ordering}};
+use std::{str::FromStr, sync::{Arc, Mutex, OnceLock, atomic::{AtomicBool, Ordering}}};
 use axum::{Json, Router, body::Body, http::{HeaderMap, Request, StatusCode}, routing::post};
 use serde_json::{Value, json};
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tower::ServiceExt;
 use uuid::Uuid;
 use super::{Registry, configured_routes};
@@ -96,9 +96,12 @@ async fn slack_installations_reconcile_and_disconnect_only_in_their_project() ->
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let registry = Registry::slack(format!("http://{}", listener.local_addr()?))?;
     let server = tokio::spawn(async move { axum::serve(listener, fake).await });
-    let pool = PgPoolOptions::new().max_connections(1)
-        .connect(&std::env::var("SCARLETT_PG_TEST_URL")?).await?;
-    sqlx::query(r#"CREATE TEMP TABLE scarlett_channel_installations (
+    let schema = format!("channel_test_{}", Uuid::new_v4().simple());
+    let options = PgConnectOptions::from_str(&std::env::var("SCARLETT_PG_TEST_URL")?)?
+        .options([("search_path", schema.as_str())]);
+    let pool = PgPoolOptions::new().max_connections(4).connect_with(options).await?;
+    sqlx::query(&format!("CREATE SCHEMA {schema}")).execute(&pool).await?;
+    sqlx::query(r#"CREATE TABLE scarlett_channel_installations (
         id text PRIMARY KEY, platform text, "agentId" text, status text, data jsonb,
         "configHash" text, "createdAt" timestamp, "updatedAt" timestamp,
         "createdAtZ" timestamptz DEFAULT now())"#).execute(&pool).await?;
@@ -119,7 +122,7 @@ async fn slack_installations_reconcile_and_disconnect_only_in_their_project() ->
         .fetch_all(&pool).await?;
     assert_eq!(stored.len(), 2);
     assert!(stored.iter().all(|row| !row.contains("xoxb-") && row.contains("scarlett:factory-secret:")));
-    sqlx::query(r#"UPDATE scarlett_channel_installations SET "createdAtZ" = NULL WHERE id = $1"#)
+    sqlx::query(r#"UPDATE scarlett_channel_installations SET "createdAtZ" = NULL, "createdAt" = '2020-02-03 04:05:06' WHERE id = $1"#)
         .bind(a["installationId"].as_str()).execute(&pool).await?;
     let list = invoke(&app, first, "installations", Value::Null).await?;
     assert_eq!(list.as_array().unwrap().len(), 1);
@@ -128,6 +131,17 @@ async fn slack_installations_reconcile_and_disconnect_only_in_their_project() ->
     let reply = invoke(&app, first, "code-agent/messages", json!({"channel":"C1","text":"hello","threadTs":"100.1"})).await?;
     assert_eq!(reply, json!({"channel":"C1","timestamp":"123.456"}));
     assert_eq!(*sent.lock().unwrap(), vec![json!({"channel":"C1","text":"hello","thread_ts":"100.1"})]);
+    for body in [json!({"channel":"  ","text":"hello"}), json!({"channel":"C1","text":"hello","threadTs":"\n"})] {
+        let rejected = app.clone().oneshot(Request::builder()
+            .extension(crate::connection_metadata::loopback())
+            .extension(ApiPrincipal::local(vec![first], Some(first)))
+            .extension(ProjectScope::new("local", first))
+            .method("POST").uri("/api/channels/slack/code-agent/messages")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))?).await?;
+        assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(sent.lock().unwrap().len(), 1);
     let other = Uuid::new_v4();
     let denied = app.clone().oneshot(Request::builder()
         .extension(crate::connection_metadata::loopback())
@@ -138,7 +152,7 @@ async fn slack_installations_reconcile_and_disconnect_only_in_their_project() ->
         .body(Body::from(json!({"channel":"C1","text":"hello"}).to_string()))?).await?;
     assert_eq!(denied.status(), StatusCode::NOT_FOUND);
     assert_eq!(sent.lock().unwrap().len(), 1);
-    assert!(list[0]["installedAt"].as_str().is_some());
+    assert_eq!(list[0]["installedAt"], "2020-02-03T04:05:06+00:00");
     active.lock().unwrap().remove(0);
     assert_eq!(invoke(&app, first, "code-agent/reconcile", Value::Null).await?, Value::Null);
     assert_eq!(invoke(&app, first, "installations", Value::Null).await?, json!([]));
@@ -182,6 +196,7 @@ async fn slack_installations_reconcile_and_disconnect_only_in_their_project() ->
     assert_eq!(sending.await??["timestamp"], "123.456");
     assert_eq!(disconnecting.await??, json!({"success":true}));
     assert_eq!(invoke(&app, first, "installations", Value::Null).await?, json!([]));
+    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE")).execute(&pool).await?;
     server.abort();
     Ok(())
 }

@@ -7,7 +7,7 @@ use super::GoalReadError;
 
 const CANDIDATES_SQL: &str = "
 SELECT candidate.id, candidate.title, kinds.kind, plans.plan
-FROM (VALUES ('feature'), ('defect'), ('risk'), ('debt')) AS kinds(kind)
+FROM (VALUES ('feature'), ('defect'), ('risk'), ('debt'), ('improvement')) AS kinds(kind)
 CROSS JOIN (VALUES ('planned'), ('unplanned')) AS plans(plan)
 CROSS JOIN LATERAL (
     SELECT b.id::text AS id, w.title, b.created_at
@@ -45,11 +45,14 @@ pub(super) async fn candidate_plan(
     project_id: &str,
     targets: PlanningTargets,
     capacity: u16,
+    improvement_share_percent: u8,
 ) -> Result<CandidatePlan, GoalReadError> {
+    let reserved = (u32::from(capacity) * u32::from(improvement_share_percent)).div_ceil(100) as u16;
     let now = Utc::now();
     if objective.since > now {
         let mut plan = select_candidates(targets, capacity, []);
         plan.inputs = objective.planning_inputs.clone();
+        plan.reserved_improvement = reserved;
         return Ok(plan);
     }
     let rows: Vec<(String, String, String, String)> = sqlx::query_as(CANDIDATES_SQL)
@@ -68,7 +71,19 @@ pub(super) async fn candidate_plan(
             plan_type: plan.parse::<PlanType>().ok()?,
         })
     });
-    let mut plan = select_candidates(targets, capacity, candidates);
+    let mut improvement = Vec::new();
+    let mut ordinary = Vec::new();
+    for candidate in candidates {
+        if candidate.flow_item == FlowItem::Improvement {
+            if improvement.len() < usize::from(reserved) { improvement.push(candidate); }
+        } else {
+            ordinary.push(candidate);
+        }
+    }
+    let mut plan = select_candidates(targets, capacity.saturating_sub(reserved), ordinary);
+    plan.capacity = capacity;
+    plan.reserved_improvement = reserved;
+    plan.candidates.extend(improvement);
     plan.inputs = objective.planning_inputs.clone();
     Ok(plan)
 }

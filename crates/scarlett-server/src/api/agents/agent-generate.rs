@@ -28,10 +28,12 @@ mod completion;
 pub(super) mod enhance;
 #[path = "agent-generate/idle.rs"]
 mod idle;
+#[path = "agent-generate/hooks.rs"]
+pub(in crate::units) mod hooks;
 #[path = "agent-generate/memory.rs"]
 mod memory;
 #[path = "agent-generate/personal_data.rs"]
-mod personal_data;
+pub(in crate::units) mod personal_data;
 #[path = "agent-generate/thread_metadata.rs"]
 mod thread_metadata;
 #[path = "agent-generate/preparation.rs"]
@@ -466,7 +468,7 @@ pub(super) async fn dispatch(
                 auth.user_id.clone(),
             )
         });
-    let (agent, stored_model, tool_policy) = match rendered {
+    let (mut agent, stored_model, tool_policy) = match rendered {
         Some(mut agent) => {
             browser::add_tools(&parts.extensions, agent_id, &mut agent);
             use super::stored_agents::models::Selections;
@@ -500,6 +502,13 @@ pub(super) async fn dispatch(
             Err(error) => return stored::error_response(error, agent_id, &headers),
         },
     };
+    let configured_browser = agent_id != "code-agent" && browser::enabled(&agent["browser"]);
+    if configured_browser {
+        if parts.extensions.get::<std::sync::Arc<browser::Runtime>>().is_none() {
+            return native_json(StatusCode::SERVICE_UNAVAILABLE, json!({"error":"Browser runtime is unavailable"}), &headers);
+        }
+        browser::add_stored_tools(&mut agent);
+    }
     #[cfg(test)]
     let tool_policy = parts
         .extensions
@@ -507,11 +516,16 @@ pub(super) async fn dispatch(
         .copied()
         .unwrap_or(tool_policy);
     let mut input = input;
-    if personal_data::configured(&agent) {
+    let registry = parts.extensions.get::<std::sync::Arc<super::processor_registry::ProcessorRegistry>>();
+    if personal_data::declared(&agent) && !registry.is_some_and(|registry| personal_data::configured(&agent, registry)) {
+        return invalid_request(&headers, "messages", "Invalid personal data processor configuration");
+    }
+    if let Some(registry) = registry
+        && personal_data::configured(&agent, registry) {
         if pending.is_some() || recovery.is_some() || resume.is_some() {
             return invalid_request(&headers, "messages", "Personal data filtering is unavailable for queued or resumed runs");
         }
-        if personal_data::apply(&agent, &mut input).is_err() {
+        if personal_data::apply(&mut agent, &mut input, registry).is_err() {
             return invalid_request(&headers, "messages", "Personal data filtering requires text-only messages");
         }
     }
@@ -541,7 +555,7 @@ pub(super) async fn dispatch(
     }
     let job = queue::Generation {
         storage,
-        browser: browser::runtime(&parts.extensions, agent_id).cloned(),
+        browser: if configured_browser { parts.extensions.get::<std::sync::Arc<browser::Runtime>>().cloned() } else { browser::runtime(&parts.extensions, agent_id).cloned() },
         browser_scope: Some(stored_scope),
         auth,
         scope,
@@ -558,6 +572,8 @@ pub(super) async fn dispatch(
         is_stream: matches!(action, "stream" | "stream-until-idle"),
         resume,
         funding_scope: parts.extensions.get().cloned(),
+        stop_when: parts.extensions.get().cloned(),
+        on_suspended: parts.extensions.get().cloned(),
     };
     if until_idle {
         return idle::handle(job, reservation).await;
@@ -646,6 +662,7 @@ async fn tool_run_result(
             approval,
             task_tools: code_agent_generate,
             task_thread: memory.as_ref().and_then(|(_, run)| run.task_thread()),
+            task_scope: memory.as_ref().map(|(_, run)| run.task_tenant()),
             task_read_only: memory.as_ref().is_some_and(|(_, run)| run.read_only()),
             knowledge,
         },

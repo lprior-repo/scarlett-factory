@@ -168,6 +168,12 @@ fn post(project: &str, url: &str) -> gloo_net::http::RequestBuilder {
 }
 
 pub(crate) async fn agents(project: &str) -> Result<Vec<Agent>, String> {
+    #[cfg(test)]
+    if let Some(response) = api::test_request("GET", "/api/agents?partial=true", None, Some(project)) {
+        let mut entries = serde_json::from_value::<std::collections::BTreeMap<String, Agent>>(response.await.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?.into_values().collect::<Vec<_>>();
+        entries.sort_by(|left, right| left.name.cmp(&right.name).then(left.id.cmp(&right.id)));
+        return Ok(entries);
+    }
     let mut entries = send::<std::collections::BTreeMap<String, Agent>>(get(
         project,
         "/api/agents?partial=true",
@@ -181,6 +187,8 @@ pub(crate) async fn agents(project: &str) -> Result<Vec<Agent>, String> {
 
 pub(crate) async fn agent(project: &str, agent_id: &str) -> Result<Agent, String> {
     let url = format!("/api/agents/{}", api::encode(agent_id));
+    #[cfg(test)]
+    if let Some(response) = api::test_request("GET", &url, None, Some(project)) { return serde_json::from_value(response.await.map_err(|e| e.to_string())?).map_err(|e| e.to_string()); }
     send(get(project, &url)?).await
 }
 
@@ -199,12 +207,16 @@ pub(crate) async fn create_thread(
         "title": title,
         "metadata": agent_metadata(agent_id),
     });
+    #[cfg(test)]
+    if let Some(response) = api::test_request("POST", &url, Some(body.clone()), Some(project)) { return serde_json::from_value(response.await.map_err(|e| e.to_string())?).map_err(|e| e.to_string()); }
     let request = post(project, &url).json(&body).map_err(|error| error.to_string())?;
     send(request).await
 }
 
 pub(crate) async fn load_thread(project: &str, thread_id: &str) -> Result<Thread, String> {
     let url = format!("/api/memory/threads/{}", api::encode(thread_id));
+    #[cfg(test)]
+    if let Some(response) = api::test_request("GET", &url, None, Some(project)) { return serde_json::from_value(response.await.map_err(|e| e.to_string())?).map_err(|e| e.to_string()); }
     send(get(project, &url)?).await
 }
 
@@ -218,6 +230,11 @@ pub(crate) async fn load_messages(
         api::encode(thread_id),
         api::encode(agent_id)
     );
+    #[cfg(test)]
+    let page = if let Some(response) = api::test_request("GET", &url, None, Some(project)) {
+        serde_json::from_value::<MessagePage>(response.await.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?
+    } else { send::<MessagePage>(get(project, &url)?).await? };
+    #[cfg(not(test))]
     let page = send::<MessagePage>(get(project, &url)?).await?;
     if page.messages.len() > MAX_MESSAGES {
         return Err("This conversation exceeds the display limit.".into());
@@ -240,6 +257,11 @@ pub(crate) async fn save_message(
         "content": stored_content(text),
     });
     let url = format!("/api/memory/save-messages?agentId={}", api::encode(agent_id));
+    #[cfg(test)]
+    if let Some(response) = api::test_request("POST", &url, Some(json!({"messages": [message.clone()]})), Some(project)) {
+        let saved = serde_json::from_value::<SavedMessages>(response.await.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        return saved.messages.into_iter().next().ok_or_else(|| "The server did not return the saved message.".to_owned());
+    }
     let request = post(project, &url)
         .json(&json!({"messages": [message]}))
         .map_err(|error| error.to_string())?;
@@ -263,6 +285,8 @@ pub(crate) async fn abort(
     if let Some(run_id) = run_id {
         body["expectedRunId"] = json!(run_id);
     }
+    #[cfg(test)]
+    if let Some(response) = api::test_request("POST", &url, Some(body.clone()), Some(project)) { return serde_json::from_value(response.await.map_err(|e| e.to_string())?).map_err(|e| e.to_string()); }
     let request = post(project, &url).json(&body).map_err(|error| error.to_string())?;
     send(request).await
 }

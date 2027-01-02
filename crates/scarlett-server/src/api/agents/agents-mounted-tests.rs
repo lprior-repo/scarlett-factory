@@ -19,27 +19,28 @@ async fn fixture() -> Result<Fixture, Box<dyn Error + Send + Sync>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let mut storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
-    crate::units::contract::agent_api::stored_scope::test_support::scope_raw_inserts(&storage.pool)
+    sqlx::query("INSERT INTO projects (id, org_id, created_by, name) VALUES ('00000000-0000-4000-8000-000000000001', 'local', 'local', 'Read fixture')")
+        .execute(&storage.pool)
         .await?;
     sqlx::raw_sql(
         r#"INSERT INTO scarlett_agents
-           (id, status, "activeVersionId", "authorId", visibility, "createdAt", "updatedAt")
+           (id, status, "activeVersionId", "authorId", visibility, "createdAt", "updatedAt", org_id, project_id)
            VALUES ('mounted-read-only-agent', 'published', 'mounted-read-only-version',
-                   'local', 'private', now(), now());
+                   'local', 'private', now(), now(), 'local', '00000000-0000-4000-8000-000000000001');
            INSERT INTO scarlett_agent_versions
-           (id, "agentId", "versionNumber", name, instructions, model, skills, "createdAt")
+           (id, "agentId", "versionNumber", name, instructions, model, skills, "createdAt", org_id, project_id)
            VALUES ('mounted-read-only-version', 'mounted-read-only-agent', 1,
                    'Mounted Read Only', 'Read only', '{}'::jsonb,
-                   '{"mounted-read-skill":{"strategy":"latest"}}'::jsonb, now());
+                   '{"mounted-read-skill":{"strategy":"latest"}}'::jsonb, now(), 'local', '00000000-0000-4000-8000-000000000001');
            INSERT INTO scarlett_skills
-           (id, status, "activeVersionId", "authorId", visibility, "createdAt", "updatedAt")
+           (id, status, "activeVersionId", "authorId", visibility, "createdAt", "updatedAt", org_id, project_id)
            VALUES ('mounted-read-skill', 'published', 'mounted-read-skill-version',
-                   'local', 'private', now(), now());
+                   'local', 'private', now(), now(), 'local', '00000000-0000-4000-8000-000000000001');
            INSERT INTO scarlett_skill_versions
-           (id, "skillId", "versionNumber", name, description, instructions, tree, "createdAt")
+           (id, "skillId", "versionNumber", name, description, instructions, tree, "createdAt", org_id, project_id)
            VALUES ('mounted-read-skill-version', 'mounted-read-skill', 1,
                    'mounted-read-skill', 'Mounted skill', 'Use mounted skill',
-                   '{"entries":["SKILL.md"]}'::jsonb, now());"#,
+                   '{"entries":["SKILL.md"]}'::jsonb, now(), 'local', '00000000-0000-4000-8000-000000000001');"#,
     )
     .execute(&storage.pool)
     .await?;
@@ -64,7 +65,8 @@ async fn send(
         .method(method)
         .uri(uri)
         .header("origin", "http://localhost")
-        .header(header::HOST, "localhost");
+        .header(header::HOST, "localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001");
     let request = match body {
         Some(value) => builder
             .header(header::CONTENT_TYPE, "application/json")

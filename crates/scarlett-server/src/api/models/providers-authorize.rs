@@ -42,7 +42,12 @@ pub(super) async fn dispatch(
         let Some(client) = &config.composio else {
             return composio::unconfigured(headers);
         };
+        let Some(project) = auth.project_id else {
+            return error(StatusCode::FORBIDDEN, "Project required", headers);
+        };
         let link = composio::Authorization {
+            org: &auth.org_id,
+            project,
             owner: if scope == "shared" {
                 "shared"
             } else {

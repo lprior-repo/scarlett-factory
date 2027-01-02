@@ -124,6 +124,10 @@ impl ToolPermission {
     }
 }
 
+pub struct ToolInvocationContext<'a> {
+    pub workspace: Option<&'a Value>,
+}
+
 pub trait AsyncToolRunner: Send {
     fn tool_permission<'a>(&'a mut self, _name: &'a str) -> TurnFuture<'a, ToolPermission> {
         Box::pin(async { ToolPermission::Default })
@@ -155,6 +159,20 @@ pub trait AsyncToolRunner: Send {
                 .await
                 .map(InteractiveTool::Result)
         })
+    }
+
+    fn invocation_workspace(&self) -> Option<&Value> {
+        None
+    }
+
+    fn execute_with_context<'a>(
+        &'a mut self,
+        name: &'a str,
+        args: &'a Value,
+        remaining_rounds: usize,
+        _context: ToolInvocationContext<'a>,
+    ) -> TurnFuture<'a, Result<InteractiveTool, FactoryError>> {
+        self.execute_in_round(name, args, remaining_rounds)
     }
 
     fn take_failed_repair(&mut self) -> Option<FailedRepairEvidence> {
@@ -190,6 +208,7 @@ pub enum ApprovalDecision {
 pub enum WaitKind {
     Approval,
     Interactive(Value),
+    InteractiveSchema { payload: Value, schema: Value },
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -242,6 +261,10 @@ pub trait AsyncApprovalGate: Send {
 
     fn arm_interactive(&mut self, _call: &str, _name: &str) -> Result<String, FactoryError> {
         Err(FactoryError::new("interactive gate unavailable"))
+    }
+
+    fn arm_interactive_schema(&mut self, call: &str, name: &str, _schema: Option<&Value>) -> Result<String, FactoryError> {
+        self.arm_interactive(call, name)
     }
 
     fn await_interactive<'a>(

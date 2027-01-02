@@ -66,6 +66,33 @@ async fn password_login_rotates_and_logout_blocks_refresh() -> Result {
     lab.finish().await
 }
 
+#[test]
+fn absent_password_digest_never_matches() {
+    assert!(!super::login::password_matches(None, &[0; 32]));
+    assert!(super::login::password_matches(Some(&[0; 32]), &[0; 32]));
+}
+
+#[tokio::test]
+async fn passwordless_account_and_duplicate_registration_are_rejected() -> Result {
+    let Some(lab) = crate::fresh_schema::tests::Lab::open("browser_passwordless").await? else { return Ok(()) };
+    let pool = &lab.pool;
+    let email = "passwordless-regression@example.test";
+    super::login::lookup(pool, "password", email).await?;
+    let id = uuid::Uuid::new_v4();
+    super::login::register(pool, "password", email, id, None).await?.ok_or("registration failed")?;
+    let body = json!({"email":email,"password":"my long password"}).to_string();
+    for path in ["credentials/sign-in", "credentials/sign-up"] {
+        let response = unconfigured_auth(request(pool, path, "", body.clone())).await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert!(!response.headers().contains_key(header::SET_COOKIE));
+    }
+    let account: (uuid::Uuid, Option<Vec<u8>>) = sqlx::query_as("SELECT id, digest FROM scarlett_login_accounts WHERE issuer=$1 AND subject=$2")
+        .bind("password").bind(email).fetch_one(pool).await?;
+    assert_eq!(account.0, id);
+    assert!(account.1.is_none());
+    lab.finish().await
+}
+
 #[tokio::test]
 async fn refresh_failure_preserves_session_and_concurrent_refresh_has_one_winner() -> Result {
     let Some(lab) = crate::fresh_schema::tests::Lab::open("browser_rotation_atomic").await? else { return Ok(()) };

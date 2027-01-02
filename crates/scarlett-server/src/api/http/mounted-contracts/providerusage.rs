@@ -97,6 +97,10 @@ async fn mounted_tool_provider_usage_lists_only_resolved_agent_pins_in_requested
     .execute(&storage.pool)
     .await
     .expect("seed resolved agent configurations");
+    for table in ["scarlett_tool_provider_connections", "scarlett_agents", "scarlett_agent_versions"] {
+        sqlx::query(&format!("UPDATE {table} SET org_id = 'local', project_id = $1::uuid"))
+            .bind(PROJECT_ID).execute(&storage.pool).await.expect("scope usage fixture");
+    }
 
     let router = mounted(&url, config);
     let (status, scoped) = get(

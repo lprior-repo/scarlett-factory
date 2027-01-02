@@ -32,6 +32,20 @@ async fn insert_root(
     Ok(())
 }
 
+#[tokio::test]
+async fn trace_list_filters_by_run_within_project() -> TestResult {
+    let lab = Lab::start().await?;
+    insert_root(&lab, PROJECT_A, "trace-run-a", "root-run-a", "thread-a").await?;
+    insert_root(&lab, PROJECT_A, "trace-run-b", "root-run-b", "thread-b").await?;
+    insert_root(&lab, PROJECT_B, "trace-foreign", "root-foreign", "thread-c").await?;
+    sqlx::query(r#"UPDATE scarlett_ai_spans SET "runId" = CASE WHEN "traceId" = 'trace-run-b' THEN 'run-b' ELSE 'run-a' END WHERE "traceId" IN ('trace-run-a','trace-run-b','trace-foreign')"#).execute(lab.pool()).await?;
+    let selected = lab.get(PROJECT_A, "/api/observability/traces?runId=run-a").await?;
+    assert_eq!(ids(&selected, "spans", "traceId")?, ["trace-run-a"]);
+    let other = lab.get(PROJECT_A, "/api/observability/traces?runId=run-b").await?;
+    assert_eq!(ids(&other, "spans", "traceId")?, ["trace-run-b"]);
+    Ok(())
+}
+
 async fn insert_usage(
     lab: &Lab,
     project: Uuid,

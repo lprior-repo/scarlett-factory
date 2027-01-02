@@ -72,12 +72,12 @@ impl RunFacade for FakeRuns {
         &self,
         scope: &RunScope,
         requested_at: Timestamp,
-    ) -> impl Future<Output = ()> + Send {
+    ) -> impl Future<Output = Result<(), RunFacadeError>> + Send {
         self.enqueued
             .lock()
             .unwrap()
             .push((scope.clone(), requested_at));
-        async move {}
+        async move { Ok(()) }
     }
 }
 

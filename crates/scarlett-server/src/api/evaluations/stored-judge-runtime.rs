@@ -375,6 +375,35 @@ pub(super) fn trace_scorer_id(scorer: &TraceScorer) -> &str {
     &scorer.definition.id
 }
 
+pub(super) async fn score_candidates(
+    pool: &PgPool,
+    config: &StoredJudgeConfig,
+    scope: &StoredScope,
+    reference: &str,
+    query: &Value,
+    candidates: &[Value],
+) -> Result<Vec<f64>, &'static str> {
+    let deadline = Instant::now() + TOTAL_BUDGET;
+    timeout_at(deadline, async {
+        let _permit = ADMISSION.try_acquire().map_err(|_| "Scorer is busy")?;
+        let scorer = resolve_trace_scorer(pool, config, scope, reference).await
+            .map_err(|_| "Scorer unavailable in this project")?;
+        use futures_util::{StreamExt, TryStreamExt, stream};
+        stream::iter(candidates.iter().map(|candidate| async {
+            let definition = &scorer.definition;
+            if builtin::registered(&definition.id) {
+                return builtin::score(definition, scorer.gateway.as_deref(), query, candidate, &Value::Null)
+                    .await.map(|(output, _)| output.score);
+            }
+            let prompt = scoring_prompt(query, candidate).map_err(|_| "Scoring input too large")?;
+            evaluate(scorer.gateway.as_deref().ok_or("Scorer unavailable")?,
+                definition.model().ok_or("Invalid scorer model")?, &definition.id,
+                definition.instructions.trim(), &prompt, scope.org_id(), scope.project_key(),
+                definition.range().ok_or("Invalid scorer range")?).await.map(|(output, _)| output.score)
+        })).buffered(3).try_collect().await
+    }).await.map_err(|_| "Scoring deadline expired")?
+}
+
 pub(super) async fn execute_trace_scoring(
     pool: PgPool,
     scorer: TraceScorer,

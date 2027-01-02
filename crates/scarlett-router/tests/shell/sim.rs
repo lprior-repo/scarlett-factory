@@ -336,6 +336,27 @@ pub async fn send_request(
     body: Option<&str>,
     extra: &[(&str, &str)],
 ) -> Hit {
+    send_request_with_surplus(
+        router,
+        method,
+        path,
+        bearer,
+        body,
+        extra,
+        18443 + (router.port() - 11400),
+    )
+    .await
+}
+
+pub async fn send_request_with_surplus(
+    router: SocketAddr,
+    method: &str,
+    path: &str,
+    bearer: Option<&str>,
+    body: Option<&str>,
+    extra: &[(&str, &str)],
+    surplus_port: u16,
+) -> Hit {
     let bearer = bearer.unwrap_or("sk-test");
     let stream = connect_retry(router).await;
     let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
@@ -349,6 +370,14 @@ pub async fn send_request(
     for (key, value) in extra {
         builder = builder.header(*key, *value);
     }
+    builder = builder.header(
+        "x-scarlett-approved-sellers",
+        "s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,expensive",
+    );
+    builder = builder.header(
+        "x-scarlett-approved-gateway",
+        format!("http://{SURPLUS_IP}:{surplus_port}"),
+    );
     builder = builder.header(header::AUTHORIZATION, format!("Bearer {bearer}"));
     let request = match body {
         Some(body) => builder

@@ -315,6 +315,7 @@ fn question(id: &str, text: &str) -> Question {
         text: text.to_owned(),
         stage: "gate".to_owned(),
         question_type: QuestionType::YesNo,
+        default_answer: None,
         options: Vec::new(),
         allow_freeform: false,
         timeout_seconds: None,

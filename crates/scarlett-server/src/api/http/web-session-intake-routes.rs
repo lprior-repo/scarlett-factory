@@ -108,6 +108,18 @@ pub(super) fn router() -> Router<Original> {
             any(route_registry_api::fallback).post(goals_route::assessment::record),
         )
         .route(
+            "/web/factory/projects/{id}/goals/outcome-samples",
+            any(route_registry_api::fallback).post(goals_route::outcome_samples::record),
+        )
+        .route(
+            "/web/factory/projects/{id}/goals/improvement-decisions",
+            any(route_registry_api::fallback).post(goals_route::improvement::record),
+        )
+        .route(
+            "/web/factory/projects/{id}/goals/bet-verdicts",
+            any(route_registry_api::fallback).post(goals_route::bets::record),
+        )
+        .route(
             "/web/factory/projects/{id}/daily",
             any(goals_route::daily),
         )

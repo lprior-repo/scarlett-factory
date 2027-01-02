@@ -22,11 +22,21 @@ pub(super) struct Item {
     pub work_item_id: Option<String>,
     pub title: String,
     pub description: Option<String>,
+    #[serde(default)]
+    metadata: Option<ItemMetadata>,
     pub revision: u64,
     #[serde(rename = "workItem")]
     work: WorkRevision,
     #[serde(rename = "stageHistory")]
     pub stage_history: StageHistory,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct ItemMetadata {
+    objective_id: Option<String>,
+    flow_item: Option<String>,
+    plan_type: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -35,6 +45,18 @@ struct WorkRevision {
 }
 
 impl Item {
+    fn objective(&self) -> &str {
+        self.metadata.as_ref().and_then(|m| m.objective_id.as_deref()).unwrap_or_default()
+    }
+
+    fn flow_item(&self) -> &str {
+        self.metadata.as_ref().and_then(|m| m.flow_item.as_deref()).unwrap_or_default()
+    }
+
+    fn plan_type(&self) -> &str {
+        self.metadata.as_ref().and_then(|m| m.plan_type.as_deref()).unwrap_or_default()
+    }
+
     fn version(&self) -> (u64, u64) {
         (self.revision, self.work.revision)
     }
@@ -58,6 +80,8 @@ struct Patch<'a> {
     title: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    metadata: Option<serde_json::Value>,
 }
 
 pub(super) async fn load(project_id: &str, work_item_id: &str) -> Result<Item, ApiError> {
@@ -88,12 +112,21 @@ async fn save(
     (revision, work): (u64, u64),
     title: Option<&str>,
     description: Option<&str>,
+    objective: Option<&str>,
+    flow_item: Option<&str>,
+    plan_type: Option<&str>,
 ) -> Result<Saved, ApiError> {
+    let mut metadata = serde_json::Map::new();
+    for (key, value) in [("objectiveId", objective), ("flowItem", flow_item), ("planType", plan_type)] {
+        if let Some(value) = value {
+            metadata.insert(key.to_owned(), if value.is_empty() { serde_json::Value::Null } else { serde_json::Value::String(value.to_owned()) });
+        }
+    }
     let path = format!("{WORK_ITEMS}/{}", encode(work_item_id));
     let response = Request::patch(&path)
         .header("accept", "application/json")
         .header("x-factory-revision", &format!("{revision}:{work}"))
-        .json(&Patch { title, description })?
+        .json(&Patch { title, description, metadata: (!metadata.is_empty()).then_some(serde_json::Value::Object(metadata)) })?
         .send()
         .await?;
     if response.status() == 409 {
@@ -137,6 +170,9 @@ pub(super) struct PendingEdit {
     base: Item,
     title: String,
     description: String,
+    objective: String,
+    flow_item: String,
+    plan_type: String,
 }
 
 pub(super) type Drafts = std::collections::HashMap<(String, String), PendingEdit>;
@@ -152,6 +188,9 @@ struct Draft {
     base: Signal<Option<Item>>,
     title: Signal<String>,
     description: Signal<String>,
+    objective: Signal<String>,
+    flow_item: Signal<String>,
+    plan_type: Signal<String>,
 }
 
 impl Draft {
@@ -162,12 +201,18 @@ impl Draft {
         };
         text::trim(&self.title.read()) != base.title
             || text::normalize_description(&self.description.read()) != base.description
+            || self.objective.read().trim() != base.objective()
+            || self.flow_item.read().as_str() != base.flow_item()
+            || self.plan_type.read().as_str() != base.plan_type()
     }
 
     fn adopt(mut self, item: Item) {
         self.title.set(item.title.clone());
         self.description
             .set(item.description.clone().unwrap_or_default());
+        self.objective.set(item.objective().to_owned());
+        self.flow_item.set(item.flow_item().to_owned());
+        self.plan_type.set(item.plan_type().to_owned());
         self.base.set(Some(item));
     }
 }
@@ -185,7 +230,14 @@ pub(super) fn CardMetadataEditor(
         base: use_signal(|| None),
         title: use_signal(String::new),
         description: use_signal(String::new),
+        objective: use_signal(String::new),
+        flow_item: use_signal(String::new),
+        plan_type: use_signal(String::new),
     };
+    let goals = use_resource(use_reactive!(|project_id| async move {
+        let path = format!("{PROJECTS}/{}/goals", encode(&project_id));
+        crate::api::get::<scarlett_core::goals::GoalsReport>(&path).await
+    }));
     let mut latest = use_signal(|| None::<Item>);
     let stale = use_memo(move || {
         draft.base.read().as_ref().map(Item::version) != latest.read().as_ref().map(Item::version)
@@ -206,6 +258,9 @@ pub(super) fn CardMetadataEditor(
                     base: base.clone(),
                     title: draft.title.peek().clone(),
                     description: draft.description.peek().clone(),
+                    objective: draft.objective.peek().clone(),
+                    flow_item: draft.flow_item.peek().clone(),
+                    plan_type: draft.plan_type.peek().clone(),
                 },
             );
         }
@@ -237,6 +292,9 @@ pub(super) fn CardMetadataEditor(
             draft.base.set(Some(saved.base));
             draft.title.set(saved.title);
             draft.description.set(saved.description);
+            draft.objective.set(saved.objective);
+            draft.flow_item.set(saved.flow_item);
+            draft.plan_type.set(saved.plan_type);
         } else if !draft.is_dirty() {
             draft.adopt(item);
         }
@@ -263,7 +321,17 @@ pub(super) fn CardMetadataEditor(
         let new_description = text::normalize_description(&raw_description);
         let description_patch =
             (new_description != base.description).then(|| new_description.unwrap_or_default());
-        if title_patch.is_none() && description_patch.is_none() {
+        let objective = draft.objective.peek().trim().to_owned();
+        if objective.chars().count() > 256 {
+            notice.set(Some(Notice::Error("Goal ID must be at most 256 characters".to_string())));
+            return;
+        }
+        let objective_patch = (objective != base.objective()).then_some(objective);
+        let flow = draft.flow_item.peek().clone();
+        let plan = draft.plan_type.peek().clone();
+        let flow_patch = (flow != base.flow_item()).then_some(flow);
+        let plan_patch = (plan != base.plan_type()).then_some(plan);
+        if title_patch.is_none() && description_patch.is_none() && objective_patch.is_none() && flow_patch.is_none() && plan_patch.is_none() {
             notice.set(Some(Notice::Message("No changes to save".to_string())));
             return;
         }
@@ -278,6 +346,9 @@ pub(super) fn CardMetadataEditor(
                 base.version(),
                 title_patch.as_deref(),
                 description_patch.as_deref(),
+                objective_patch.as_deref(),
+                flow_patch.as_deref(),
+                plan_patch.as_deref(),
             )
             .await
             {
@@ -301,6 +372,9 @@ pub(super) fn CardMetadataEditor(
 
     let mut title = draft.title;
     let mut description = draft.description;
+    let mut objective = draft.objective;
+    let mut flow_item = draft.flow_item;
+    let mut plan_type = draft.plan_type;
     let Some(revision) = draft.base.read().as_ref().map(|item| item.revision) else {
         return match &*loaded.read() {
             Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
@@ -328,6 +402,15 @@ pub(super) fn CardMetadataEditor(
             }
             if text::normalize_description(&description.peek()) == base.description {
                 description.set(server.description.clone().unwrap_or_default());
+            }
+            if objective.peek().trim() == base.objective() {
+                objective.set(server.objective().to_owned());
+            }
+            if flow_item.peek().as_str() == base.flow_item() {
+                flow_item.set(server.flow_item().to_owned());
+            }
+            if plan_type.peek().as_str() == base.plan_type() {
+                plan_type.set(server.plan_type().to_owned());
             }
             draft.base.set(Some(server));
             notice.set(None);
@@ -371,6 +454,34 @@ pub(super) fn CardMetadataEditor(
             label { r#for: "card-description", "Description" }
             textarea { id: "card-description", name: "description", rows: 6, value: "{description}", disabled: busy(),
                 oninput: move |event| description.set(event.value()) }
+            label { r#for: "card-objective", "Goal" }
+            select { id: "card-objective", name: "objective", value: "{objective}", disabled: busy() || !matches!(&*goals.read(), Some(Ok(_))),
+                onchange: move |event| objective.set(event.value()),
+                option { value: "", "No goal" }
+                if let Some(Ok(report)) = &*goals.read() {
+                    for goal in &report.goals {
+                        option { key: "{goal.id}", value: "{goal.id}", "{goal.title}" }
+                    }
+                }
+            }
+            if let Some(Err(error)) = &*goals.read() {
+                p { role: "alert", "Goals unavailable: {error}" }
+            }
+            label { r#for: "card-flow-item", "Work type" }
+            select { id: "card-flow-item", value: "{flow_item}", disabled: busy(), onchange: move |event| flow_item.set(event.value()),
+                option { value: "", "Not classified" }
+                option { value: "feature", "Feature" }
+                option { value: "defect", "Defect" }
+                option { value: "risk", "Risk" }
+                option { value: "debt", "Debt" }
+                option { value: "improvement", "Improvement" }
+            }
+            label { r#for: "card-plan-type", "Planning" }
+            select { id: "card-plan-type", value: "{plan_type}", disabled: busy(), onchange: move |event| plan_type.set(event.value()),
+                option { value: "", "Not classified" }
+                option { value: "planned", "Planned" }
+                option { value: "unplanned", "Unplanned" }
+            }
             p { class: "muted", "Revision {revision}" }
             if dirty { span { class: "dirty", "Unsaved changes" } }
             if stale {

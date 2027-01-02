@@ -2057,6 +2057,10 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "POST",
+        path: "/api/tool-providers/:providerId/tools/:toolSlug/execute",
+    },
+    Route {
+        method: "POST",
         path: "/api/tools/:toolId/execute",
     },
     Route {

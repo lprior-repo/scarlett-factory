@@ -1,6 +1,7 @@
 use crate::expr;
 use crate::graph::{Fanout, Join, Node, Permission, Retry};
 use crate::ids::{NodeId, ScopeId};
+use crate::question::{QUESTION_SETTING_KEYS, QuestionSpec};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -135,7 +136,7 @@ fn validate_noop_config(config: Option<&Value>) -> Result<(), String> {
 fn validate_settings(kind: &str, settings: &Map<String, Value>) -> Result<(), String> {
     let (required, optional): (&[&str], &[&str]) = match kind {
         "process" => (&["command"], &["shell", "cwd"]),
-        "model" => (&["prompt", "input"], &["model", "system"]),
+        "model" => (&["prompt", "input"], &["model", "system", "output_format"]),
         "ask" => (&["question"], &["prompt", "label"]),
         "judge" => (&["commit"], &[]),
         "publish" => (&["branch"], &["repository", "title", "body"]),
@@ -154,15 +155,40 @@ fn validate_settings(kind: &str, settings: &Map<String, Value>) -> Result<(), St
         }
         validate_standard_setting(kind, key, value, required, optional)?;
     }
+    if kind == "ask" {
+        QuestionSpec::from_settings(settings)?;
+    }
     Ok(())
 }
 
 fn validate_special_setting(kind: &str, key: &str, value: &Value) -> Result<bool, String> {
+    if kind == "model" && key == "session" {
+        if !value.is_null() {
+            boolean(value, key)?;
+        }
+        return Ok(true);
+    }
     if kind == "model" && key == "stream" {
         boolean(value, key)?;
         return Ok(true);
     }
+    if kind == "model" && key == "skills" {
+        let skills = value.as_object().ok_or("skills must be an object")?;
+        if skills.len() > 128 || skills.iter().any(|(name, value)| {
+            name.is_empty() || name.len() > 64 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                || !value.as_str().is_some_and(|text| !text.trim().is_empty())
+        }) {
+            return Err("invalid skills".to_owned());
+        }
+        return Ok(true);
+    }
+    if kind == "model" && key == "output_schema" {
+        return Ok(true);
+    }
     if kind == "workflow" && (key == "context" || key == "input") {
+        return Ok(true);
+    }
+    if kind == "ask" && QUESTION_SETTING_KEYS.contains(&key) {
         return Ok(true);
     }
     if kind == "process" {

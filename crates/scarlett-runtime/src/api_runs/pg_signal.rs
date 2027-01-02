@@ -1,7 +1,7 @@
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
-use super::control::{Acknowledgement, ControlError, ControlOutcome};
+use super::control::{Acknowledgement, Actor, ControlError, ControlOutcome, SteerError};
 use super::pg_control::{coded_conflict, store_error};
 use crate::flow::owner::{self, SignalKind, SignalMode, SignalOutcome, SignalRequest};
 use crate::flow::steps::model::Model;
@@ -170,7 +170,11 @@ fn ended(kind: SignalKind) -> ControlError {
     } else {
         "run_not_steerable"
     };
-    coded_conflict("Run is no longer running.", code)
+    if kind == SignalKind::Steer {
+        SteerError::Finished.conflict("Run is no longer running.")
+    } else {
+        coded_conflict("Run is no longer running.", code)
+    }
 }
 
 fn stored_ack(
@@ -234,16 +238,14 @@ fn candidates(
     text: Option<&str>,
 ) -> Result<Vec<Candidate>, ControlError> {
     if stage.is_some_and(|stage| targets.iter().all(|target| target.node != stage)) {
-        return Err(coded_conflict(
-            "The selected stage is not live.",
-            "no_such_stage",
-        ));
+        return Err(SteerError::NoSuchStage.conflict("The selected stage is not live."));
     }
     if targets.is_empty() {
-        return Err(coded_conflict(
-            "Run has no live model turn.",
-            "no_live_turn",
-        ));
+        return Err(if kind == SignalKind::Steer {
+            SteerError::NoLiveAgent.conflict("Run has no live agent.")
+        } else {
+            SteerError::NoLiveTurn.conflict("Run has no live model turn.")
+        });
     }
     Ok(targets
         .into_iter()
@@ -279,10 +281,7 @@ async fn find_stored(
         return Ok(None);
     }
     if rows.len() > 1 {
-        return Err(coded_conflict(
-            "Stage must identify exactly one live model turn.",
-            "ambiguous_stage",
-        ));
+        return Err(ambiguous(kind));
     }
     let (command_id, outcome) = rows
         .first()
@@ -295,6 +294,15 @@ async fn find_stored(
     stored_ack(outcome.as_deref(), kind, node).map(Some)
 }
 
+fn ambiguous(kind: SignalKind) -> ControlError {
+    let detail = "Stage must identify exactly one live model turn.";
+    if kind == SignalKind::Steer {
+        SteerError::SeveralLiveAgents.conflict(detail)
+    } else {
+        coded_conflict(detail, "ambiguous_stage")
+    }
+}
+
 fn select_target(
     candidates: Vec<Candidate>,
     kind: SignalKind,
@@ -303,10 +311,7 @@ fn select_target(
         .iter()
         .all(|candidate| candidate.target.signalled)
     {
-        return Err(coded_conflict(
-            "Run has no live model turn.",
-            "no_live_turn",
-        ));
+        return Err(SteerError::NoLiveTurn.conflict("Run has no live model turn."));
     }
     let mut matching = candidates.into_iter().filter(|candidate| {
         !candidate.target.signalled && (kind == SignalKind::Interrupt || candidate.target.session)
@@ -318,10 +323,7 @@ fn select_target(
         ));
     };
     if matching.next().is_some() {
-        return Err(coded_conflict(
-            "Stage must identify exactly one live model turn.",
-            "ambiguous_stage",
-        ));
+        return Err(ambiguous(kind));
     }
     Ok(target)
 }
@@ -334,16 +336,14 @@ pub(super) async fn record(
     stage: Option<&str>,
     text: Option<String>,
     mode: SignalMode,
+    actor: &Actor,
 ) -> Result<Acknowledgement, ControlError> {
     let stage = signal_stage(stage)?;
     let targets = model_targets(tx, project, run).await?;
     let found = candidates(targets, stage, kind, mode, text.as_deref())?;
     if let Some(ack) = find_stored(tx, run, &found, kind).await? {
         if found.len() > 1 {
-            return Err(coded_conflict(
-                "Stage must identify exactly one live model turn.",
-                "ambiguous_stage",
-            ));
+            return Err(ambiguous(kind));
         }
         return Ok(ack);
     }
@@ -366,7 +366,7 @@ pub(super) async fn record(
         dedupe_key,
         mode,
     };
-    match owner::request_signal_in(tx, project, &request)
+    match owner::request_signal_in(tx, project, &request, actor)
         .await
         .map_err(store_error)?
     {

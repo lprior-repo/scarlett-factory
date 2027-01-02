@@ -109,11 +109,7 @@ pub(super) fn owned_configuration<'a>(
 
 pub(super) fn normalize_browser(config: &mut Value) {
     match config.get("browser").and_then(Value::as_bool) {
-        Some(true) => {
-            if let Some(config) = config.as_object_mut() {
-                config.remove("browser");
-            }
-        }
+        Some(true) => config["browser"] = serde_json::json!({"enabled":true}),
         Some(false) => config["browser"] = Value::Null,
         None => {}
     }

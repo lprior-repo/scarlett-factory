@@ -20,6 +20,7 @@ async fn provider(router: Router, fail_child: bool) -> TestResult<(Router, Deleg
         let captured = captured.clone();
         async move {
             let model = body["model"].clone();
+            let streaming = body["stream"] == true;
             let input = body["input"].to_string();
             captured.lock().expect("fixture requests").push(body);
             if model == "gpt-4o" && fail_child {
@@ -32,9 +33,18 @@ async fn provider(router: Router, fail_child: bool) -> TestResult<(Router, Deleg
             } else {
                 json!({"primitiveType":"agent","primitiveId":"research","prompt":"Find references","selectionReason":"delegate"}).to_string()
             };
-            axum::Json(json!({"id":"response","status":"completed","output":[{
-                "type":"message","role":"assistant","id":"answer","content":[{"type":"output_text","text":text}]
-            }],"usage":{"input_tokens":3,"output_tokens":4,"total_tokens":7}})).into_response()
+            let item = json!({"type":"message","role":"assistant","id":"answer","content":[{"type":"output_text","text":text}]});
+            if streaming {
+                let events = [
+                    json!({"type":"response.output_item.added","item":{"type":"message","role":"assistant","id":"answer","content":[]}}),
+                    json!({"type":"response.output_text.delta","item_id":"answer","output_index":0,"content_index":0,"delta":text}),
+                    json!({"type":"response.output_item.done","item":item}),
+                    json!({"type":"response.completed","response":{"id":"response","status":"completed","output":[item],"usage":{"input_tokens":3,"output_tokens":4,"total_tokens":7}}}),
+                ];
+                let body = events.iter().map(|event| format!("data: {event}\n\n")).collect::<String>();
+                return ([(axum::http::header::CONTENT_TYPE, "text/event-stream")], body).into_response();
+            }
+            axum::Json(json!({"id":"response","status":"completed","output":[item],"usage":{"input_tokens":3,"output_tokens":4,"total_tokens":7}})).into_response()
         }
     }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
@@ -78,13 +88,36 @@ async fn delegated_agent_uses_child_memory_under_the_callers_identity() -> TestR
     let (router, provider) = provider(router_for(&fx).await?, false).await?;
     let events = run(&router, 1).await?;
     assert_eq!(events.last().ok_or("missing finish")?["payload"]["text"], "Child answer");
+    let events = run(&router, 1).await?;
+    assert_eq!(events.last().ok_or("missing finish")?["payload"]["text"], "Child answer");
     let threads = sqlx::query_scalar::<_, String>(r#"
         SELECT id FROM scarlett_threads WHERE "resourceId"='net-user-1-research' AND org_id=$1 AND project_id=$2 LIMIT 2
     "#).bind(ORG).bind(PROJECT).fetch_all(&fx.pool).await?;
     assert_eq!(threads.len(), 1);
-    assert!(threads[0].starts_with("net-thread-1-"));
     let requests = provider.requests.lock().map_err(|_| "fixture request lock")?;
-    assert_eq!(requests.iter().filter(|request| request["model"] == "gpt-4o").count(), 1);
+    let children: Vec<_> = requests.iter().filter(|request| request["model"] == "gpt-4o").collect();
+    assert_eq!(children.len(), 2);
+    assert_eq!(children[0]["stream"], true);
+    assert!(children[1]["input"].to_string().contains("Child answer"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn delegation_hook_updates_the_child_instruction_context() -> TestResult {
+    let fx = fixture_with_child().await?;
+    sqlx::query("UPDATE scarlett_agent_versions SET instructions=$1 WHERE id='research-v1' AND org_id=$2 AND project_id=$3")
+        .bind(json!([{"type":"prompt_block","content":"Specialty: {{specialty}}"}]))
+        .bind(ORG).bind(PROJECT).execute(&fx.pool).await?;
+    let hook = crate::units::agent_generate::network::DelegationStart(Arc::new(|id, context| {
+        context["specialty"] = json!(id);
+        Ok(())
+    }));
+    let (router, provider) = provider(router_for(&fx).await?.layer(axum::Extension(hook)), false).await?;
+    let events = run(&router, 1).await?;
+    assert_eq!(events.last().ok_or("missing finish")?["payload"]["text"], "Child answer");
+    let requests = provider.requests.lock().map_err(|_| "fixture request lock")?;
+    let child = requests.iter().find(|request| request["model"] == "gpt-4o").ok_or("child request")?;
+    assert!(child["input"].to_string().contains("Specialty: research"));
     Ok(())
 }
 

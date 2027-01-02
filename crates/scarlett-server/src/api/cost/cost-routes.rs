@@ -330,7 +330,12 @@ pub(super) fn map_cost_error(error: CostError) -> Failure {
             "Budget scope cannot be enforced.",
         ),
         CostError::IneligibleModel => model_not_eligible(),
-        CostError::InvalidInput | CostError::LimitExceeded => invalid_budget(),
+        CostError::LimitExceeded => Failure::new(
+            StatusCode::CONFLICT,
+            "budget_limit_exceeded",
+            "Budget limit exceeded; owner approval or a budget change is required.",
+        ),
+        CostError::InvalidInput => invalid_budget(),
         CostError::Database(_) => database(),
     }
 }

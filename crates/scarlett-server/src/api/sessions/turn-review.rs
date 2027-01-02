@@ -4,7 +4,8 @@ use std::sync::{Mutex, atomic::Ordering};
 use std::time::Duration;
 
 use scarlett_runtime::pg::factory_review_verdict::{
-    AcceptanceTestReview, ReviewVerdict, ReviewVerdictRequest, record_review_verdict,
+    AcceptanceTestCheck, AcceptanceTestReview, ReviewVerdict, ReviewVerdictRequest,
+    record_review_verdict,
 };
 use scarlett_runtime::run_start::checkout::{Checkout, ReviewChange, validate_revision};
 use scarlett_runtime::run_start::session::RunBinding;
@@ -190,7 +191,7 @@ pub(super) struct ReviewTools {
     toolchain: Option<Toolchain>,
     cancel: CancelFlag,
     needs_mutation: bool,
-    changed_tests: Vec<String>,
+    test_diff: test_changes::TestDiff,
     mutation_head: Mutex<Option<String>>,
 }
 
@@ -227,6 +228,25 @@ fn validate_approval_test_evidence(
         return Ok(());
     }
     Err("Approving this change requires observed mutation evidence: use factory_review_mutation to run the same named test on the head and on a mutation of the production rule.".into())
+}
+
+fn validate_test_claims(
+    diff: &test_changes::TestDiff,
+    claims: &AcceptanceTestReview,
+) -> Result<(), String> {
+    if claims.weakened == AcceptanceTestCheck::Clear && !diff.removed.is_empty() {
+        return Err(format!(
+            "acceptance tests cannot be reported as not weakened: this change removes {}",
+            diff.removed.join(", ")
+        ));
+    }
+    if claims.skipped == AcceptanceTestCheck::Clear && !diff.ignored.is_empty() {
+        return Err(format!(
+            "acceptance tests cannot be reported as not skipped: this change ignores {}",
+            diff.ignored.join(", ")
+        ));
+    }
+    Ok(())
 }
 
 fn exact_result(outcome: &JobOutcome, test: &str, passed: bool) -> bool {
@@ -401,11 +421,11 @@ impl ReviewTools {
             return Err("GitLab merge request review requires factory_review_source".into());
         }
         let change = checkout.review_change(base_branch.as_deref()).await?;
-        let mut changed_tests = Vec::new();
+        let mut test_diff = test_changes::TestDiff::default();
         let needs_mutation = test_changes::requires_mutation(
             &change,
             |revision, path| checkout.review_file_at(revision, path),
-            &mut changed_tests,
+            &mut test_diff,
         );
         if offered.iter().any(|name| name == VERDICT) {
             offered.push(MUTATION.to_owned());
@@ -421,7 +441,7 @@ impl ReviewTools {
             toolchain: checkout.toolchain(),
             cancel,
             needs_mutation,
-            changed_tests,
+            test_diff,
             progress: Mutex::new(None),
             mutation_head: Mutex::new(None),
         }))
@@ -505,7 +525,7 @@ impl ReviewTools {
     async fn mutate(&self, args: &Value) -> Result<Value, String> {
         let input = Mutation::deserialize(args).map_err(|error| error.to_string())?;
         if self.needs_mutation
-            && !self.changed_tests.iter().any(|name| {
+            && !self.test_diff.changed.iter().any(|name| {
                 input
                     .test
                     .strip_suffix(name)
@@ -613,6 +633,7 @@ impl ReviewTools {
             ));
         }
         self.require_complete_source()?;
+        validate_test_claims(&self.test_diff, &input.acceptance_tests)?;
         validate_approval_test_evidence(
             self.needs_mutation,
             verdict,
@@ -688,7 +709,7 @@ mod tests {
             toolchain: None,
             cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             needs_mutation: false,
-            changed_tests: Vec::new(),
+            test_diff: test_changes::TestDiff::default(),
             progress: Mutex::new(None),
             mutation_head: Mutex::new(None),
         }
@@ -703,12 +724,38 @@ mod tests {
         assert_eq!(first_schema, second_schema);
     }
 
+    #[test]
+    fn test_claims_must_match_removed_and_ignored_tests() {
+        let clear = AcceptanceTestReview {
+            weakened: AcceptanceTestCheck::Clear,
+            skipped: AcceptanceTestCheck::Clear,
+            special_cased: AcceptanceTestCheck::Clear,
+        };
+        let removed = test_changes::TestDiff {
+            removed: vec!["bounds::reject".into()],
+            ..Default::default()
+        };
+        assert!(validate_test_claims(&removed, &clear).is_err());
+        let found = AcceptanceTestReview {
+            weakened: AcceptanceTestCheck::Found,
+            ..clear
+        };
+        assert!(validate_test_claims(&removed, &found).is_ok());
+        let ignored = test_changes::TestDiff {
+            ignored: vec!["bounds::reject".into()],
+            ..Default::default()
+        };
+        assert!(validate_test_claims(&ignored, &clear).is_err());
+        assert!(validate_test_claims(&ignored, &found).is_ok());
+        assert!(validate_test_claims(&test_changes::TestDiff::default(), &clear).is_ok());
+    }
+
     #[tokio::test]
     async fn test_only_approval_rejects_keyword_and_prior_head_evidence() {
         let head = "1111111111111111111111111111111111111111";
         let mut tools = review_tools(head);
         tools.needs_mutation = true;
-        tools.changed_tests.push("bounds::reject".into());
+        tools.test_diff.changed.push("bounds::reject".into());
         let unrelated = tools
             .mutate(&json!({
                 "file":"src/lib.rs","from":"2","to":"3","package":"bounds","test":"unrelated"
@@ -773,17 +820,34 @@ mod tests {
             test_changes::requires_mutation(
                 change,
                 |revision, _| Ok(if revision == "base" { base } else { head }.to_owned()),
-                &mut Vec::new(),
+                &mut test_changes::TestDiff::default(),
             )
         };
         assert!(check(&change, &head));
-        let mut names = Vec::new();
+        let mut names = test_changes::TestDiff::default();
         assert!(test_changes::requires_mutation(
             &change,
             |revision, _| { Ok(if revision == "base" { base } else { &head }.to_owned()) },
             &mut names
         ));
-        assert_eq!(names, ["nested::tests::bound"]);
+        assert_eq!(names.changed, ["nested::tests::bound"]);
+        assert!(names.removed.is_empty() && names.ignored.is_empty());
+        let mut removal = test_changes::TestDiff::default();
+        let removed_head = head.replace("#[test] fn bound() { assert_eq!(super::super::limit(), 2); }", "");
+        assert!(test_changes::requires_mutation(
+            &change,
+            |revision, _| Ok(if revision == "base" { base } else { &removed_head }.to_owned()),
+            &mut removal
+        ));
+        assert_eq!(removal.removed, ["nested::tests::bound"]);
+        let mut ignore = test_changes::TestDiff::default();
+        let ignored_head = head.replace("#[test] fn bound()", "#[test] #[ignore] fn bound()");
+        assert!(test_changes::requires_mutation(
+            &change,
+            |revision, _| Ok(if revision == "base" { base } else { &ignored_head }.to_owned()),
+            &mut ignore
+        ));
+        assert_eq!(ignore.ignored, ["nested::tests::bound"]);
         assert!(!check(&change, &head.replace("{ 2 }", "{ 3 }")));
         let production = "fn limit() -> u32 { 2 } mod nested {}";
         assert!(check(&change, production));

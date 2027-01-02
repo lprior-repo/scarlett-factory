@@ -33,6 +33,12 @@ use scarlett_runtime::turn::turn_wire::WireKind;
 
 #[path = "task_stream.rs"]
 mod tasks;
+#[path = "stream_transport.rs"]
+mod transport;
+#[path = "stream_chat.rs"]
+mod chat;
+use chat::ChatState;
+pub(super) use transport::relay;
 
 const DONE: &str = "data: [DONE]\n\n";
 
@@ -96,6 +102,7 @@ struct Projection {
     reminder: Option<Value>,
     boundary: Vec<Value>,
     tasks: Option<Box<tasks::Turn>>,
+    structured_schema: Option<Value>,
 }
 
 fn prepend_boundary(payload: &mut Value, boundary: &[Value]) {
@@ -204,7 +211,7 @@ impl Projection {
     ) {
         self.start(out);
         js_numbers(&mut response);
-        let step = match self.provider {
+        let mut step = match self.provider {
             AgentProvider::Native(WireKind::OpenAi) => {
                 if self.text_id.is_none() {
                     let (text, id) = output_text_item(&response).unwrap_or_default();
@@ -225,6 +232,26 @@ impl Projection {
             }
         };
         self.end_text(out);
+        if !continuing {
+            if let Some(schema) = &self.structured_schema {
+                let text = if matches!(self.provider, AgentProvider::Native(WireKind::OpenAi)) {
+                    output_text(&response).unwrap_or(reply_text)
+                } else {
+                    reply_text
+                };
+                match serde_json::from_str::<Value>(text) {
+                    Ok(value) if crate::units::json_schema::matches_schema(&value, schema) => {
+                        step["output"]["object"] = value.clone();
+                        event(out, json!({"type":"object","runId":self.run_id,"from":"AGENT","payload":{"object":value}}));
+                    }
+                    _ => {
+                        event(out, json!({"type":"error","runId":self.run_id,"from":"AGENT","payload":{"error":{"message":"Structured output does not match the requested schema"}}}));
+                        self.finish_run(out, step, memory, "error");
+                        return;
+                    }
+                }
+            }
+        }
         if continuing {
             event(
                 out,
@@ -341,14 +368,6 @@ enum ProviderDecoder {
     Chat(ChatState),
 }
 
-#[derive(Default)]
-struct ChatState {
-    id: Value,
-    text: String,
-    usage: Value,
-    finish_reason: Option<String>,
-}
-
 enum End {
     Complete(Completion),
     OpenAiFailed(Option<FailedEvent>),
@@ -432,88 +451,6 @@ impl ProviderDecoder {
             },
             Self::Chat(state) => state.event(data, projection, out),
         }
-    }
-}
-
-impl ChatState {
-    fn finish(&mut self) -> Progress {
-        if self.finish_reason.is_none() && self.text.is_empty() {
-            return invalid();
-        }
-        ControlFlow::Break(End::Complete(Completion::Messages {
-            response: json!({"id":self.id,"usage":self.usage,"choices":[{"finish_reason":self.finish_reason}]}),
-            text: std::mem::take(&mut self.text),
-        }))
-    }
-
-    fn event(&mut self, data: String, projection: &mut Projection, out: &mut String) -> Progress {
-        if data.trim() == "[DONE]" {
-            return self.finish();
-        }
-        let Ok(mut frame) = serde_json::from_str::<Value>(&data) else {
-            return invalid();
-        };
-        if frame["id"].is_string() {
-            self.id = frame["id"].take();
-        }
-        let usage = frame["usage"].is_object();
-        if usage {
-            self.usage = frame["usage"].take();
-        }
-        let Some(choices) = frame["choices"].as_array() else {
-            return invalid();
-        };
-        if choices.is_empty() && usage {
-            return ControlFlow::Continue(());
-        }
-        let Some(choice) = choices.first() else {
-            return invalid();
-        };
-        let delta = &choice["delta"];
-        if self.finish_reason.is_some()
-            || !delta.is_object()
-            || text_completion::has_tool_calls(delta)
-        {
-            return invalid();
-        }
-        let offset = self.text.len();
-        match &delta["content"] {
-            Value::Null => {}
-            Value::String(text) => self.text.push_str(text),
-            Value::Array(parts) => {
-                for part in parts {
-                    match part["type"].as_str() {
-                        Some("text") => {
-                            let Some(text) = part["text"].as_str() else {
-                                return invalid();
-                            };
-                            self.text.push_str(text);
-                        }
-                        Some("image_url" | "reference") => {}
-                        _ => return invalid(),
-                    }
-                }
-            }
-            _ => return invalid(),
-        }
-        if self.text.len() > offset {
-            let id = match projection.provider {
-                AgentProvider::Chat(super::ChatProvider::OpenRouter) => self
-                    .id
-                    .as_str()
-                    .map_or(TextPartId::Generated, TextPartId::Provider),
-                AgentProvider::Chat(super::ChatProvider::Mistral) => TextPartId::Generated,
-                _ => TextPartId::Provider("txt-0"),
-            };
-            projection.text(out, id, &self.text[offset..]);
-        }
-        if !choice["finish_reason"].is_null() {
-            let Some(reason) = choice["finish_reason"].as_str() else {
-                return invalid();
-            };
-            self.finish_reason = Some(reason.to_owned());
-        }
-        ControlFlow::Continue(())
     }
 }
 
@@ -612,6 +549,9 @@ struct Relay {
     approval: Option<super::approval::Gate>,
     resume: Option<super::approval::Cursor>,
     suspended: bool,
+    stop_when: Option<super::hooks::StopWhen>,
+    on_suspended: Option<super::hooks::OnSuspended>,
+    events: Option<(scarlett_runtime::stream::run_events::RunEvents, scarlett_runtime::stream::run_events::RunTopic)>,
 }
 
 #[derive(Clone, Copy)]
@@ -671,6 +611,13 @@ impl Relay {
                     .projection
                     .failure(String::new(), StreamFailure::Storage);
                 delivery = Delivery::Failed;
+            }
+        }
+        if let (Some((events, topic)), Ok(output)) = (&self.events, &result) {
+            for line in output.lines().filter_map(|line| line.strip_prefix("data: ")) {
+                if let Ok(event) = serde_json::from_str::<Value>(line) {
+                    events.publish(topic, event).await;
+                }
             }
         }
         if matches!(delivery, Delivery::More) {
@@ -786,11 +733,32 @@ impl Relay {
                     retry.pending = true;
                     return (Ok(out), Delivery::More);
                 }
+                if let Some(schema) = &self.projection.structured_schema {
+                    let text = match &completion {
+                        Completion::Responses(response) => output_text(response),
+                        Completion::Messages { text, .. } => Some(text.as_str()),
+                        Completion::OlderMessages => None,
+                    };
+                    let valid = text.and_then(|text| serde_json::from_str::<Value>(text).ok())
+                        .is_some_and(|value| crate::units::json_schema::matches_schema(&value, schema));
+                    if !valid {
+                        event(&mut out, json!({"type":"error","runId":self.projection.run_id,"from":"AGENT","payload":{"error":{"message":"Structured output does not match the requested schema"}}}));
+                        return (Ok(out), Delivery::Failed);
+                    }
+                }
                 let memory = match Self::persist(self.memory.as_ref(), completion.outcome()).await {
                     Ok(memory) => memory,
                     Err(error) => return (self.projection.failure(out, error), Delivery::Failed),
                 };
                 completion.project(&mut self.projection, &mut out, memory);
+                if let Some(hook) = &self.stop_when {
+                    let steps = out.lines().filter_map(|line| line.strip_prefix("data: "))
+                        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                        .find(|event| event["type"] == "step-finish")
+                        .and_then(|event| event["payload"]["output"]["steps"].as_array().cloned())
+                        .unwrap_or_default();
+                    (hook.0)(steps).await;
+                }
                 (Ok(out), Delivery::Complete)
             }
             ControlFlow::Break(End::OpenAiFailed(failure)) => {
@@ -964,7 +932,11 @@ pub(super) struct RelayInput<'a> {
     pub(super) subscription: Option<ThreadRunGuard>,
     pub(super) journal: Option<Journal>,
     pub(super) builder: Option<super::BuilderStore>,
+    pub(super) structured_schema: Option<Value>,
     pub(super) run_id: &'a str,
+    pub(super) stop_when: Option<super::hooks::StopWhen>,
+    pub(super) on_suspended: Option<super::hooks::OnSuspended>,
+    pub(super) events: Option<(scarlett_runtime::stream::run_events::RunEvents, scarlett_runtime::stream::run_events::RunTopic)>,
 }
 
 fn start_relay(input: RelayInput<'_>) -> Relay {
@@ -977,6 +949,7 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
         retry,
         mut memory,
         subscription,
+        structured_schema,
         run_id,
         ..
     } = input;
@@ -1035,6 +1008,7 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
             tasks: retry
                 .as_ref()
                 .and_then(|(_, wire)| tasks::Turn::new(wire, memory.as_ref())),
+            structured_schema,
         },
         older_anthropic_json,
         retry: retry.map(|(http, wire)| Retry {
@@ -1050,6 +1024,9 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
         resume: input.resume,
         suspended: false,
         memory,
+        events: input.events,
+        stop_when: input.stop_when,
+        on_suspended: input.on_suspended,
     }
 }
 
@@ -1062,79 +1039,9 @@ fn is_json(headers: &HeaderMap) -> bool {
 }
 
 #[cfg(test)]
-#[tokio::test]
-async fn slow_receiver_does_not_stop_the_relay() {
-    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
-    let processed = std::cell::Cell::new(0);
-    let chunks = stream::iter(0..4).inspect(|_| processed.set(processed.get() + 1));
-    drain_relay(chunks, tx, std::time::Duration::ZERO).await;
-    assert_eq!(processed.get(), 4);
-    assert_eq!(rx.recv().await, Some(0));
-    assert_eq!(rx.recv().await, None);
-}
-
-async fn drain_relay<T>(
-    mut chunks: impl futures_util::Stream<Item = T> + Unpin,
-    tx: tokio::sync::mpsc::Sender<T>,
-    idle: std::time::Duration,
-) {
-    let mut output = Some(tx);
-    while let Ok(Some(chunk)) = tokio::time::timeout(idle, chunks.next()).await {
-        if let Some(tx) = &output
-            && (tx.is_closed()
-                || !matches!(tokio::time::timeout(idle, tx.send(chunk)).await, Ok(Ok(()))))
-        {
-            output = None;
-        }
-    }
-}
-
-pub(super) async fn relay(input: RelayInput<'_>, pacing: Option<super::stream_pacing::Pacing>, batching: Option<super::stream_batch::StreamBatch>) -> Response {
-    let headers = input.headers;
-    let relay = start_relay(input);
-    let chunks = stream::unfold(
-        Some(relay),
-        |state| async move { Some(state?.next().await) },
-    )
-    .filter_map(|chunk| {
-        future::ready(match chunk {
-            Ok(chunk) if chunk.is_empty() => None,
-            chunk => Some(chunk),
-        })
-    });
-    let mut chunks = Box::pin(chunks);
-    let first = match chunks.next().await.unwrap_or(Err(StreamFailure::Invalid)) {
-        Ok(chunk) => chunk,
-        Err(error) => {
-            let status = match error {
-                StreamFailure::Storage => StatusCode::INTERNAL_SERVER_ERROR,
-                StreamFailure::Transport | StreamFailure::Invalid => StatusCode::BAD_GATEWAY,
-            };
-            return native_json(status, json!({"error":error.message()}), headers);
-        }
-    };
-    let (tx, rx) = tokio::sync::mpsc::channel(8);
-    scarlett_runtime::background::spawn(drain_relay(chunks, tx, std::time::Duration::from_secs(300)));
-    let remaining = stream::unfold(rx, |mut rx| async move { Some((rx.recv().await?, rx)) });
-    let chunks = stream::once(future::ready(Ok(first))).chain(remaining).map(|chunk| {
-        chunk.map_err(|error| std::io::Error::other(error.message()))
-    });
-    let chunks: std::pin::Pin<Box<dyn futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Send>> = match pacing {
-        Some(pacing) => Box::pin(pacing.apply(chunks)),
-        None => Box::pin(chunks.map(|chunk| chunk.map(Bytes::from))),
-    };
-    let body = match batching {
-        Some(batching) => Body::from_stream(batching.apply(chunks)),
-        None => Body::from_stream(chunks),
-    };
-    let mut downstream = native_raw_json(StatusCode::OK, body, headers);
-    downstream.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("text/event-stream"),
-    );
-    downstream
-}
-
-#[cfg(test)]
 #[path = "stream_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "structured_stream_tests.rs"]
+mod structured_tests;

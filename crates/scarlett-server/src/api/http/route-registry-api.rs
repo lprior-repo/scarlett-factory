@@ -75,6 +75,8 @@ pub(super) fn is_registered_decoded(method: &Method, path: &DecodedPath) -> bool
                     "/api/flow/:project/runs/:run/pause",
                     "/api/flow/:project/runs/:run/resume",
                     "/web/factory/projects/:id/goals/assessments",
+                    "/web/factory/projects/:id/goals/improvement-decisions",
+                    "/web/factory/projects/:id/goals/bet-verdicts",
                     "/web/user-sessions/:id/title",
                     "/api/agents/:agentId/network/approval",
                     "/api/agents/:agentId/approve-network-tool-call",

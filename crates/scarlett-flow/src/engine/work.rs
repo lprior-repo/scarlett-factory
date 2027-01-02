@@ -151,6 +151,13 @@ pub(super) fn finished(s: &mut State, id: FiringId, attempt: u32, outcome: Outco
         complete(s, id, outcome, o);
         return;
     }
+    if outcome.status == Status::Failure
+        && matches!(outcome.class.as_deref(), Some("checkpoint" | "workspace_checkpoint_failed"))
+    {
+        stopped(s, id, outcome, &firing, o);
+        stop::checkpoint_failed(s, o);
+        return;
+    }
     resolved(s, id, outcome, &firing, o);
 }
 
@@ -376,9 +383,6 @@ pub(super) fn complete(s: &mut State, id: FiringId, outcome: Outcome, o: &mut Ou
 }
 
 fn stopped(s: &mut State, id: FiringId, outcome: Outcome, firing: &FiringView, o: &mut Out) {
-    if !firing.killed {
-        assert!(firing.restart);
-    }
     if firing.killed {
         if !s.live.active(firing.node) {
             state::close(s, id);
@@ -414,6 +418,7 @@ fn routed(s: &mut State, id: FiringId, outcome: Outcome, firing: &FiringView, o:
         return;
     };
     let status = outcome.status;
+    let checkpoint_failed = outcome.class.as_deref() == Some("checkpoint");
     record_final(s, id, firing, &outcome);
     if status.failed() && !tolerates_failure {
         s.untolerated = true;
@@ -425,11 +430,15 @@ fn routed(s: &mut State, id: FiringId, outcome: Outcome, firing: &FiringView, o:
         s.running = s.running.saturating_sub(1);
     }
     let mut errors = Vec::new();
-    let proposals = match choose::propose(s, id, &mut errors) {
-        Ok(proposals) => proposals,
-        Err(kind) => {
-            s.error(kind, o);
-            Vec::new()
+    let proposals = if checkpoint_failed {
+        Vec::new()
+    } else {
+        match choose::propose(s, id, &mut errors) {
+            Ok(proposals) => proposals,
+            Err(kind) => {
+                s.error(kind, o);
+                Vec::new()
+            }
         }
     };
     for kind in errors {

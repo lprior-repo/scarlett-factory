@@ -66,8 +66,8 @@ impl RunFacade for FakeRuns {
         &self,
         _scope: &RunScope,
         _requested_at: Timestamp,
-    ) -> impl Future<Output = ()> + Send {
-        async move {}
+    ) -> impl Future<Output = Result<(), RunFacadeError>> + Send {
+        async move { Ok(()) }
     }
 }
 

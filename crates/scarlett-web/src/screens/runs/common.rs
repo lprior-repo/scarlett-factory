@@ -288,6 +288,7 @@ pub fn RunShell(
                 a { href: legacy_run_path(&project, &run.id, "/files"), aria_current: if active == "files" { "page" } else { "false" }, "Files Changed" if changes > 0 { span { class: "runs-badge", "{changes}" } } }
                 a { href: "{base}/children", aria_current: if active == "children" { "page" } else { "false" }, "Children" if run.children_count > 0 { span { class: "runs-badge", "{run.children_count}" } } }
                 a { href: "{base}/usage", aria_current: if active == "usage" { "page" } else { "false" }, "Usage" }
+                a { href: legacy_run_path(&project, &run.id, "/report"), "Report" }
             }
             RunActions { project: project.clone(), run: run.clone(), notice: notice.clone(), on_action }
             if let Some(notice) = notice {

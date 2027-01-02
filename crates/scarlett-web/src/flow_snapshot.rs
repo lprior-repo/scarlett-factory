@@ -415,7 +415,7 @@ fn render_board(board: &Board) -> Element {
                 p { class: "muted", "No phases recorded." }
             } else {
                 table { class: "overview-table",
-                    caption { "Load and dwell by phase; station cycles count handoffs directly between working phases" }
+                    caption { "Load and dwell by phase; station cycle time measures direct handoffs between working stations" }
                     thead { tr {
                         th { scope: "col", "Phase" }
                         th { scope: "col", "Type" }

@@ -244,6 +244,7 @@ pub async fn request_signal_in(
     tx: &mut Transaction<'_, Postgres>,
     project: &str,
     request: &SignalRequest,
+    actor: &crate::api_runs::control::Actor,
 ) -> Result<SignalOutcome, sqlx::Error> {
     request.validate()?;
     if project.is_empty() || project.len() > 256 {
@@ -317,6 +318,9 @@ pub async fn request_signal_in(
     .execute(&mut **tx)
     .await?;
     if inserted.rows_affected() == 1 {
+        if request.kind == SignalKind::Steer {
+            super::audit::record_intervention(tx, project, request.key.run_id, request.stage.as_deref(), "steering", actor).await?;
+        }
         return Ok(SignalOutcome::Accepted);
     }
     existing_signal(tx, request)
@@ -329,9 +333,10 @@ pub async fn request_signal(
     pool: &PgPool,
     project: &str,
     request: &SignalRequest,
+    actor: &crate::api_runs::control::Actor,
 ) -> Result<SignalOutcome, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let outcome = request_signal_in(&mut tx, project, request).await?;
+    let outcome = request_signal_in(&mut tx, project, request, actor).await?;
     tx.commit().await?;
     Ok(outcome)
 }

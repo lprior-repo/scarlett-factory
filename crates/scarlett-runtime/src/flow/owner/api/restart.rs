@@ -12,6 +12,7 @@ pub enum Restarted {
     Owned,
     AwaitingTakeover(Vec<StepKey>),
     Idle,
+    Cancelled,
     Resumed {
         requeued: Vec<StepKey>,
         failed: Vec<StepKey>,
@@ -233,6 +234,37 @@ async fn classify_steps(
     Ok(outcomes)
 }
 
+async fn stall_before_root(
+    tx: &mut Transaction<'_, Postgres>,
+    project: &str,
+    run: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let row = sqlx::query_as::<_, (Vec<u8>, i64)>(
+        "SELECT g.body, GREATEST(0, floor(extract(epoch FROM (clock_timestamp() - r.created_at)) * 1000))::bigint
+         FROM flow.run r JOIN flow.graph g ON g.digest = r.graph_digest
+         WHERE r.project_id = $1 AND r.run_id = $2 AND r.engine_version = $3
+           AND r.status = 'running' AND r.execution = 0 AND r.next_seq = 0
+           AND NOT EXISTS (SELECT 1 FROM flow.record WHERE run_id = r.run_id)
+           AND NOT EXISTS (SELECT 1 FROM flow.step WHERE run_id = r.run_id)
+           AND NOT EXISTS (SELECT 1 FROM flow.hold WHERE run_id = r.run_id)
+           AND EXISTS (SELECT 1 FROM flow.inbox WHERE run_id = r.run_id AND dedupe_key = 'start' AND applied_at IS NULL)",
+    ).bind(project).bind(run).bind(ENGINE_VERSION).fetch_optional(&mut **tx).await?;
+    let Some((body, elapsed)) = row else { return Ok(false) };
+    let graph: scarlett_flow::graph::Graph = serde_json::from_slice(&body)
+        .map_err(|_| invalid("invalid workflow recovery"))?;
+    let limit = graph.nodes.iter().filter_map(|node| node.run_stall_ms).find(|limit| *limit > 0);
+    let Some(limit) = limit else { return Ok(false) };
+    if u64::try_from(elapsed).map_err(|_| invalid("invalid elapsed time"))? < limit {
+        return Ok(false);
+    }
+    sqlx::query("UPDATE flow.run SET status = 'stalled', result = $3, finished_at = clock_timestamp() WHERE project_id = $1 AND run_id = $2")
+        .bind(project).bind(run).bind(store::codec::pack(r#"{"reason":"run_inactivity_timeout"}"#)?)
+        .execute(&mut **tx).await?;
+    sqlx::query("UPDATE flow.inbox SET applied_at = clock_timestamp() WHERE run_id = $1 AND applied_at IS NULL")
+        .bind(run).execute(&mut **tx).await?;
+    Ok(true)
+}
+
 pub async fn restart(pool: &PgPool, project: &str, run: Uuid) -> Result<Restarted, sqlx::Error> {
     if !valid_name(project) {
         return Err(invalid("invalid restart project"));
@@ -272,6 +304,10 @@ pub async fn restart(pool: &PgPool, project: &str, run: Uuid) -> Result<Restarte
         return Ok(Restarted::AwaitingTakeover(local));
     }
     if before.is_empty() {
+        if stall_before_root(&mut tx, project, run).await? {
+            tx.commit().await?;
+            return Ok(Restarted::Cancelled);
+        }
         tx.rollback().await?;
         return Ok(Restarted::Idle);
     }

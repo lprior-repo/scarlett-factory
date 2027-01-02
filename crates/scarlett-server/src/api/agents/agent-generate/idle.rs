@@ -665,6 +665,8 @@ fn clone_generation(job: &Generation) -> Generation {
         is_stream: true,
         resume: None,
         funding_scope: job.funding_scope.clone(),
+        stop_when: job.stop_when.clone(),
+        on_suspended: job.on_suspended.clone(),
     }
 }
 

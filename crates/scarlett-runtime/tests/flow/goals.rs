@@ -10,6 +10,10 @@ const T: i64 = 1_797_120_000_000;
 
 #[path = "goals/assessment.rs"]
 mod assessment;
+#[path = "goals/direction.rs"]
+mod direction;
+#[path = "goals/outcome_samples.rs"]
+mod outcome_samples;
 #[path = "goals/improvement.rs"]
 mod improvement;
 #[path = "goals/candidates.rs"]

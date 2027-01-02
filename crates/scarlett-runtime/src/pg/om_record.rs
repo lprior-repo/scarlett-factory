@@ -222,15 +222,15 @@ async fn insert_record<'e, E: PgExecutor<'e>>(
           \"supersededBy\", org_id, project_id
         ) VALUES (
           $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
-          (to_timestamp($12::float8 / 1000.0) AT TIME ZONE 'UTC'), to_timestamp($13::float8 / 1000.0),
+          (to_timestamp($12::bigint::float8 / 1000.0) AT TIME ZONE 'UTC'), to_timestamp($13::bigint::float8 / 1000.0),
           NULL, NULL,
           $14, $15, $16, $17, $18,
           $19, $20, $21, $22,
           $23, $24, $25, $26,
-          $27, (to_timestamp($28::float8 / 1000.0) AT TIME ZONE 'UTC'),
+          $27, (to_timestamp($28::bigint::float8 / 1000.0) AT TIME ZONE 'UTC'),
           $29, $30,
-          (to_timestamp($31::float8 / 1000.0) AT TIME ZONE 'UTC'), to_timestamp($32::float8 / 1000.0),
-          (to_timestamp($33::float8 / 1000.0) AT TIME ZONE 'UTC'), to_timestamp($34::float8 / 1000.0),
+          (to_timestamp($31::bigint::float8 / 1000.0) AT TIME ZONE 'UTC'), to_timestamp($32::bigint::float8 / 1000.0),
+          (to_timestamp($33::bigint::float8 / 1000.0) AT TIME ZONE 'UTC'), to_timestamp($34::bigint::float8 / 1000.0),
           $35, $36, $37
         )"
     );

@@ -4,10 +4,13 @@ use crate::extract::registry::REGISTRY_FILE;
 use std::path::PathBuf;
 
 const USAGE: &str = "scarlett-requirements generate|check|report|import-design|record
-  library-panics | public-api | dependencies | mutation-score | fuzz-pr | fuzz-nightly
+  library-panics | unsafe-evidence | loom-evidence | pedantic | public-api | dependencies | compatibility-and-dependencies
+  mutation-score | fuzz-pr | fuzz-touched | fuzz-nightly | record-merge-ci | verify-merge-ci
+  test-clauses | test-remaining | test-docs | test-properties
   generate --run-api-src DIR --agent-api-src DIR [--registry FILE]
   check --run-api-src DIR --agent-api-src DIR --results FILE... [--registry FILE]
   report
+  scoped-evidence --results FILE
   import-design TABLE.md...
   record --out FILE -- cargo nextest run --message-format libtest-json-plus ...
 common: [--repo DIR] [--docs DIR]";

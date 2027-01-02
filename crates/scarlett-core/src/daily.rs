@@ -113,6 +113,12 @@ fn signal(value: f64, earlier: &[Option<f64>]) -> Signal {
 pub struct DailyGoal {
     pub id: String,
     pub title: String,
+    pub key_results: Vec<DailyKeyResult>,
+}
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyKeyResult {
+    pub id: String,
     pub target_percent: f64,
     pub current_percent: Option<f64>,
     pub previous_percent: Option<f64>,
@@ -133,6 +139,14 @@ pub struct DailyBoard {
     pub load: Vec<Station>,
     pub biggest_wait: Option<String>,
 }
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NearMissReview {
+    pub clause: String,
+    pub count: u64,
+    pub implementation_fix_required: bool,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DailyReport {
@@ -144,6 +158,14 @@ pub struct DailyReport {
     pub goals: Vec<DailyGoal>,
     #[serde(default)]
     pub planning_budgets: Vec<DailyPlanningBudget>,
+    #[serde(default)]
+    pub work_mixes: Vec<DailyWorkMix>,
+    #[serde(default)]
+    pub lane_defect_alerts: Vec<LaneDefectAlert>,
+    #[serde(default)]
+    pub weekly_near_misses: Vec<NearMissReview>,
+    #[serde(default)]
+    pub debt_capacity: Vec<DebtCapacityReview>,
     pub published: Measure,
     pub runs_started: Measure,
     pub run_success_percent: Measure,
@@ -166,8 +188,16 @@ pub struct DailyReport {
     pub weekly_feedback: Vec<reviews::WeeklyFeedback>,
     #[serde(default)]
     pub weekly_improvements: Vec<reviews::WeeklyImprovement>,
+    #[serde(default)]
+    pub weekly_bet_scorecards: Vec<reviews::GoalBetScorecard>,
+    #[serde(default)]
+    pub weekly_routing: Vec<reviews::TierRoutingReview>,
+    #[serde(default)]
+    pub routing_proposals: Vec<reviews::RoutingProposal>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub monthly_goals: Option<reviews::MonthlyGoals>,
+    #[serde(default)]
+    pub monthly_distributions: Vec<reviews::MonthlyDistribution>,
     #[serde(default)]
     pub review_replay: ReviewReplay,
 }
@@ -177,6 +207,36 @@ pub struct DailyPlanningBudget {
     pub objective_id: String,
     pub title: String,
     pub budget: crate::goals::PlanningBudget,
+}
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyWorkMix {
+    pub objective_id: String,
+    pub title: String,
+    pub from: DateTime<Utc>,
+    pub to: DateTime<Utc>,
+    pub targets: crate::goals::PlanningTargets,
+    pub counts: BTreeMap<String, i64>,
+}
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaneDefectAlert {
+    pub lane: String,
+    pub recent_features: i64,
+    pub previous_features: i64,
+    pub defects: i64,
+}
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DebtCapacityReview {
+    pub objective_id: String,
+    pub title: String,
+    pub from: DateTime<Utc>,
+    pub to: DateTime<Utc>,
+    pub debt_cycles: [i64; 2],
+    pub earlier_features: i64,
+    pub later_features: i64,
+    pub capacity_increased: Option<bool>,
 }
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

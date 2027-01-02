@@ -107,6 +107,18 @@ async fn send_json(
     json_response(response).await
 }
 
+#[tokio::test]
+async fn processor_execution_redacts_messages_and_rejects_unknown_names() {
+    let db = start_db().await;
+    let router = mounted(&db.url(), ProviderRegistryConfig::default());
+    let body = json!({"phase":"input", "messages":[{"role":"user","content":"Email alice@example.com"}], "config":{"patterns":["alice@example\\.com"]}});
+    let (status, result) = send_json(&router, Method::POST, "/api/processors/personal-data-filter/execute", body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["messages"][0]["content"], "Email [REDACTED]");
+    let (status, _) = send_json(&router, Method::POST, "/api/processors/unknown-processor/execute", body).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
 async fn delete(router: &Router, path: &str) -> axum::response::Response {
     router
         .clone()
@@ -320,6 +332,8 @@ async fn mounted_configured_provider_status_and_updates_require_native_authoriza
     .execute(&storage.pool)
     .await
     .expect("seed provider connections");
+    sqlx::query("UPDATE scarlett_tool_provider_connections SET org_id = 'local', project_id = $1::uuid WHERE \"providerId\" = 'sample-tools'")
+        .bind(PROJECT_ID).execute(&storage.pool).await.expect("scope provider connections");
 
     let (status, body) = send_json(
         &router,
@@ -825,6 +839,8 @@ async fn mounted_disconnect_deletes_only_the_callers_own_connection_row() {
     .execute(&storage.pool)
     .await
     .expect("seed disconnect fixture rows");
+    sqlx::query("UPDATE scarlett_tool_provider_connections SET org_id = 'local', project_id = $1::uuid WHERE \"providerId\" LIKE 'disconnect-fixture%'")
+        .bind(PROJECT_ID).execute(&storage.pool).await.expect("scope disconnect connections");
     let router = mounted(&url, ProviderRegistryConfig::default());
     let disconnect = |uri: &'static str| {
         let router = router.clone();
@@ -928,6 +944,8 @@ async fn mounted_disconnect_honors_resolved_agent_pins_and_force() {
     .execute(&storage.pool)
     .await
     .expect("seed connection rows");
+    sqlx::query("UPDATE scarlett_tool_provider_connections SET org_id = 'local', project_id = $1::uuid WHERE \"providerId\" = 'disconnect-pins-fixture'")
+        .bind(PROJECT_ID).execute(&storage.pool).await.expect("scope pinned connections");
     crate::units::contract::agent_api::stored_scope::test_support::scope_raw_inserts(&storage.pool)
         .await
         .expect("scope seeded rows");
@@ -973,6 +991,10 @@ async fn mounted_disconnect_honors_resolved_agent_pins_and_force() {
     .execute(&storage.pool)
     .await
     .expect("seed resolved agent versions");
+    sqlx::query("UPDATE scarlett_agents SET org_id = 'local', project_id = $1::uuid WHERE id LIKE 'pin-%'")
+        .bind(PROJECT_ID).execute(&storage.pool).await.expect("scope pinned agents");
+    sqlx::query("UPDATE scarlett_agent_versions SET org_id = 'local', project_id = $1::uuid WHERE id LIKE 'pin-%'")
+        .bind(PROJECT_ID).execute(&storage.pool).await.expect("scope pinned versions");
 
     let router = mounted(&url, ProviderRegistryConfig::default());
     let (status, body) = json_response(

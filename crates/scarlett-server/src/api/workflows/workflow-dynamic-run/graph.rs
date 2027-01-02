@@ -102,7 +102,8 @@ pub(super) struct Progress<'a> {
 pub(super) fn restore(execution: &mut Execution, event: &Value, step: &Value) {
     let (Some(id), Some(key)) = (event["id"].as_str(), event["key"].as_str()) else { return };
     execution.step_results.insert(id.to_owned(), step["output"].clone());
-    if execution.steps.insert(key.to_owned(), step.clone()).is_none() {
+    execution.steps.insert(key.to_owned(), step.clone());
+    if !execution.path.iter().any(|item| item == key) {
         execution.path.push(key.to_owned());
     }
 }
@@ -159,7 +160,13 @@ impl<'a> Progress<'a> {
             let id = entry["id"].as_str();
             let key = id.map(|id| if repeated { format!("{id}@{instance}") } else { id.to_owned() });
             let kind = entry["type"].as_str().ok_or_else(|| Stop::failure("Missing operation"))?;
-            let effect = matches!(kind, "agent" | "tool" | "workflow");
+            if prior.is_some() && matches!(kind, "agent" | "tool" | "classifier") && timetravel::resume_data(execution, entry, &instance).is_none() {
+                let key = key.clone().ok_or_else(|| Stop::failure("Missing operation id"))?;
+                execution.path.push(key.clone());
+                execution.steps.insert(key, json!({"status":"suspended","startedAt":started,"input":input,"suspendPayload":{"reason":"effect_outcome_uncertain"},"instancePath":instance}));
+                return Err(Stop::Suspended);
+            }
+            let effect = matches!(kind, "agent" | "tool" | "classifier" | "workflow");
             let timer = matches!(kind, "sleep" | "sleepUntil");
             if root.is_some() && (timer || kind == "mapping") {
                 let anchored = super::durable_timer::anchored_entry(entry, started, Utc::now().timestamp_millis()).map_err(Stop::failure)?;
@@ -221,7 +228,7 @@ impl<'a> Progress<'a> {
                         Err(stop) => Err(stop),
                     }
                 }
-                "agent" | "tool" => {
+                "agent" | "tool" | "classifier" => {
                     if let Some(output) = timetravel::resume_data(execution, entry, &instance) {
                         Ok(output.clone())
                     } else {

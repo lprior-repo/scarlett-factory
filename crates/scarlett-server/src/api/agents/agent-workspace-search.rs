@@ -5,6 +5,9 @@ use regex::{Regex, RegexBuilder};
 use scarlett_runtime::session_runtime::workspace_fs::{Entry, EntryKind};
 use std::fmt::Write as _;
 
+#[path = "agent-workspace-structural.rs"]
+mod structural;
+
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_MATCHES: usize = 1000;
 const MAX_ENTRIES: usize = 4096;
@@ -27,6 +30,8 @@ enum Action {
         regex: Regex,
         context: usize,
         per_file: usize,
+        structural: Option<String>,
+        symbol: Option<String>,
     },
 }
 
@@ -103,7 +108,26 @@ pub(super) fn parse(tool: &str, data: &Value) -> Result<Query, &'static str> {
     if raw.chars().count() > 1000 {
         return Err("Pattern is too long");
     }
-    let regex = RegexBuilder::new(raw)
+    let structural = flag("structural", false)?;
+    let symbol = flag("symbol", false)?;
+    if structural && symbol {
+        return Err("Choose one search mode");
+    }
+    if symbol && syn::parse_str::<syn::Ident>(raw).is_err() {
+        return Err("Symbol must be a Rust identifier");
+    }
+    if structural && syn::parse_str::<syn::Item>(raw).is_err() {
+        return Err("Structural pattern must be a Rust item");
+    }
+    let literal = flag("literal", false)?;
+    let escaped;
+    let expression = if literal || structural || symbol {
+        escaped = regex::escape(raw);
+        escaped.as_str()
+    } else {
+        raw
+    };
+    let regex = RegexBuilder::new(expression)
         .case_insensitive(!flag("caseSensitive", true)?)
         .build()
         .map_err(|_| "Invalid regular expression")?;
@@ -130,8 +154,31 @@ pub(super) fn parse(tool: &str, data: &Value) -> Result<Query, &'static str> {
             regex,
             context: number("contextLines", 0)?.min(500),
             per_file,
+            structural: structural.then(|| raw.to_owned()),
+            symbol: symbol.then(|| raw.to_owned()),
         },
     })
+}
+
+pub(super) fn decision_queries(data: &Value) -> Result<Vec<(&'static str, Query)>, &'static str> {
+    let args = data.as_object().ok_or("Expected a tool argument object")?;
+    let mut queries = Vec::new();
+    let mut literal = args.clone();
+    literal.insert("literal".into(), Value::Bool(true));
+    literal.remove("structural");
+    literal.remove("symbol");
+    queries.push(("literal", parse("search_content", &Value::Object(literal))?));
+    for (field, mode) in [("structuralPattern", "structural"), ("symbolName", "symbol")] {
+        if let Some(pattern) = args.get(field) {
+            let mut options = args.clone();
+            options.insert("pattern".into(), pattern.clone());
+            options.remove("structural");
+            options.remove("symbol");
+            options.insert(mode.into(), Value::Bool(true));
+            queries.push((mode, parse("search_content", &Value::Object(options))?));
+        }
+    }
+    Ok(queries)
 }
 
 fn is_text_file(path: &str) -> bool {
@@ -418,6 +465,8 @@ impl Walk<'_> {
             regex,
             context,
             per_file,
+            structural,
+            symbol,
         } = &self.query.action
         else {
             return Err(FsError::Unsafe);
@@ -429,6 +478,19 @@ impl Walk<'_> {
             return Ok(());
         };
         if text.contains('\0') {
+            return Ok(());
+        }
+        if let Some(pattern) = structural.as_ref().or(symbol.as_ref()) {
+            let found = if structural.is_some() {
+                structural::matches(text, pattern)
+            } else {
+                structural::symbol(text, pattern)
+            };
+            if path.ends_with(".rs") && found {
+                self.files += 1;
+                self.matches += 1;
+                let _ = write!(self.output, "\n{path}: {pattern}");
+            }
             return Ok(());
         }
         let limit = (*per_file).min(MAX_MATCHES - self.matches);

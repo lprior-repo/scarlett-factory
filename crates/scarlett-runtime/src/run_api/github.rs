@@ -31,6 +31,7 @@ pub struct PullRequestDetails {
     pub timestamps: PullRequestTimestamps,
     pub body: Option<String>,
     pub merged_at: Option<String>,
+    pub merge_commit_sha: Option<String>,
     pub mergeable: Option<bool>,
 }
 
@@ -380,6 +381,7 @@ struct GithubPullRequest {
     updated_at: String,
     body: Option<String>,
     merged_at: Option<String>,
+    merge_commit_sha: Option<String>,
     mergeable: Option<bool>,
 }
 
@@ -438,6 +440,7 @@ impl GithubPullRequest {
             },
             body: self.body,
             merged_at: self.merged_at,
+            merge_commit_sha: self.merge_commit_sha,
             mergeable: self.mergeable,
         }
     }

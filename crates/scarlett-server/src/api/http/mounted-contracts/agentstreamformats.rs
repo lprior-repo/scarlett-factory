@@ -239,13 +239,14 @@ async fn stream_and_empty_messages_work_with_a_custom_provider() -> TestResult {
             "messages":messages,"model":"fixture-router/fixture-model","activeTools":[]
         })
     };
-    let (status, _, body) = send_text(
+    let (status, headers, body) = send_text(
         &router,
         "/api/agents/workflow-builder/stream",
         request(json!([{"role":"user","content":"stream please"}])),
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(headers[header::CONTENT_TYPE].to_str()?.starts_with("text/event-stream"));
     assert!(
         body.contains("custom ") && body.contains("stream"),
         "{body}"

@@ -80,7 +80,7 @@ async fn child() -> TestResult {
     );
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
-    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let server = tokio::spawn(async move { axum::serve(listener, app.layer(axum::Extension(crate::connection_metadata::loopback()))).await });
     let client = rig_reqwest::reqwest::Client::builder()
         .default_headers(axum::http::HeaderMap::from_iter([
             (axum::http::header::ORIGIN, axum::http::HeaderValue::from_str(&format!("http://{addr}"))?),
@@ -275,8 +275,8 @@ async fn generate_run_id_front_door_preserves_opaque_ids_over_sse() -> TestResul
             }
             if Instant::now() >= deadline {
                 child.kill()?;
-                let _ = child.wait();
-                return Err(std::io::Error::other("run-id front-door child timed out"));
+                let output = child.wait_with_output()?;
+                return Err(std::io::Error::other(format!("run-id front-door child timed out; stdout: {}; stderr: {}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr))));
             }
             std::thread::sleep(Duration::from_millis(25));
         }

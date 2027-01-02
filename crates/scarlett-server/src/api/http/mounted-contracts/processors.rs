@@ -8,40 +8,19 @@ async fn mounted_processor_catalog_details_and_provider_routes_match_consumer_co
 
     let (status, catalog) = send(&router, Method::GET, "/api/processors", None).await?;
     assert_eq!(status, StatusCode::OK, "{catalog}");
-    for id in ["plan-rejection-abort", "agents-md-injector"] {
-        assert_eq!(catalog[id]["id"], id, "{catalog}");
-        assert_eq!(catalog[id]["phases"], json!(["inputStep"]), "{catalog}");
-        assert_eq!(catalog[id]["isWorkflow"], false, "{catalog}");
-        assert_eq!(catalog[id]["agentIds"], json!(["code-agent"]), "{catalog}");
-        assert_eq!(
-            catalog[id]["configurations"][0]["type"], "input",
-            "{catalog}"
-        );
-    }
-    assert_eq!(catalog["agents-md-injector"]["name"], "Agents.md Injector");
-    assert_eq!(
-        catalog["agents-md-injector"]["description"],
-        "Injects AGENTS.md reminders when instruction file operations are detected"
-    );
+    assert_eq!(catalog["personal-data-filter"]["id"], "personal-data-filter");
+    assert!(catalog.get("plan-rejection-abort").is_none());
 
     let (status, detail) = send(
         &router,
         Method::GET,
-        "/api/processors/plan-rejection-abort",
+        "/api/processors/personal-data-filter",
         None,
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{detail}");
-    assert_eq!(detail["id"], "plan-rejection-abort");
-    assert_eq!(detail["phases"], json!(["inputStep"]));
-    assert_eq!(
-        detail["configurations"],
-        json!([{
-            "agentId":"code-agent",
-            "agentName":"Code Agent",
-            "type":"input"
-        }])
-    );
+    assert_eq!(detail["id"], "personal-data-filter");
+    assert_eq!(detail["phases"], json!(["input", "inputStep"]));
 
     let (status, missing) =
         send(&router, Method::GET, "/api/processors/does-not-exist", None).await?;
@@ -69,31 +48,14 @@ async fn mounted_processor_execute_handles_messages_phases_and_missing_processor
         {"role":"user","content":{"parts":[{"type":"text","text":"Review this patch."}]}}
     ]);
 
-    let (status, executed) = send(
+    let (status, unsupported) = send(
         &router,
         Method::POST,
         "/api/processors/plan-rejection-abort/execute",
         Some(json!({"phase":"inputStep","messages":messages})),
     )
     .await?;
-    assert_eq!(status, StatusCode::OK, "{executed}");
-    assert_eq!(executed["success"], true);
-    assert_eq!(executed["phase"], "inputStep");
-    assert_eq!(executed["messages"], messages);
-    assert_eq!(executed["messageList"]["messages"], messages);
-
-    let (status, unsupported) = send(
-        &router,
-        Method::POST,
-        "/api/processors/plan-rejection-abort/execute",
-        Some(json!({"phase":"input","messages":messages})),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        unsupported,
-        json!({"error":"Processor does not support input phase"})
-    );
+    assert_eq!(status, StatusCode::NOT_FOUND, "{unsupported}");
 
     let (status, missing) = send(
         &router,

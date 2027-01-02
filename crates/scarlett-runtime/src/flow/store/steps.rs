@@ -418,11 +418,12 @@ async fn renew_update(
 
 async fn lock_run_before_step(
     tx: &mut Transaction<'_, Postgres>,
-    run: Uuid,
+    key: StepKey,
 ) -> Result<bool, sqlx::Error> {
-    assert!(run != Uuid::nil());
-    Ok(sqlx::query("SELECT 1 FROM flow.run WHERE run_id = $1 FOR UPDATE")
-        .bind(run)
+    assert!(key.run_id != Uuid::nil());
+    Ok(sqlx::query("SELECT 1 FROM flow.run WHERE run_id = $1 AND execution = $2 AND status IN ('running','waiting-budget') FOR UPDATE")
+        .bind(key.run_id)
+        .bind(key.execution)
         .fetch_optional(&mut **tx)
         .await?
         .is_some())
@@ -434,9 +435,16 @@ fn is_retryable_deadlock(error: &sqlx::Error) -> bool {
 }
 
 pub async fn complete(pool: &PgPool, claim: &StepClaim, body: &str) -> Result<bool, sqlx::Error> {
+    complete_with_capture(pool, claim, body, None).await
+}
+
+pub(crate) async fn complete_with_capture(
+    pool: &PgPool, claim: &StepClaim, body: &str,
+    capture: Option<&crate::api_runs::stage_checkpoints::Capture>,
+) -> Result<bool, sqlx::Error> {
     let mut attempt = 0;
     loop {
-        match complete_once(pool, claim, body).await {
+        match complete_once(pool, claim, body, capture).await {
             Ok(done) => return Ok(done),
             Err(error) if is_retryable_deadlock(&error) && attempt < 3 => attempt += 1,
             Err(error) => return Err(error),
@@ -444,7 +452,10 @@ pub async fn complete(pool: &PgPool, claim: &StepClaim, body: &str) -> Result<bo
     }
 }
 
-async fn complete_once(pool: &PgPool, claim: &StepClaim, body: &str) -> Result<bool, sqlx::Error> {
+async fn complete_once(
+    pool: &PgPool, claim: &StepClaim, body: &str,
+    capture: Option<&crate::api_runs::stage_checkpoints::Capture>,
+) -> Result<bool, sqlx::Error> {
     validate_json(body, super::types::MAX_PAYLOAD)?;
     assert!(body.len() > 0);
     if claim.claim_no < 1 || claim.owner.is_empty() {
@@ -452,7 +463,7 @@ async fn complete_once(pool: &PgPool, claim: &StepClaim, body: &str) -> Result<b
     }
     assert!(claim.claim_no >= 1);
     let mut tx: Transaction<'_, Postgres> = pool.begin().await?;
-    if !lock_run_before_step(&mut tx, claim.key.run_id).await? {
+    if !lock_run_before_step(&mut tx, claim.key).await? {
         tx.rollback().await?;
         return Ok(false);
     }
@@ -478,6 +489,12 @@ async fn complete_once(pool: &PgPool, claim: &StepClaim, body: &str) -> Result<b
         tx.rollback().await?;
         return Ok(false);
     };
+    if let Some(capture) = capture {
+        capture.record(pool, &mut tx, claim.key).await.map_err(|error| match error {
+            crate::api_runs::blobs::BlobError::Database(error) => error,
+            _ => sqlx::Error::Protocol("could not record workspace checkpoint".into()),
+        })?;
+    }
     let key = step_key(claim);
     let inserted = enqueue_locked(&mut tx, claim.key.run_id, &key, body).await?;
     if !inserted {
@@ -687,7 +704,7 @@ async fn acknowledge_signal_once(
     }
     assert!(claim.claim_no >= 1);
     let mut tx = pool.begin().await?;
-    if !lock_run_before_step(&mut tx, claim.key.run_id).await? {
+    if !lock_run_before_step(&mut tx, claim.key).await? {
         tx.rollback().await?;
         return Ok(false);
     }

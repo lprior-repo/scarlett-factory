@@ -70,6 +70,29 @@ pub(super) fn recommendation_json(
     }))
 }
 
+async fn attributed_evidence(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: &Scope,
+    recommendation: &RoutingRecommendation,
+) -> RouteResult<Option<(i64, i64)>> {
+    let row: (Option<i64>, i64) = sqlx::query_as(
+        "WITH accepted AS (SELECT DISTINCT run_id FROM public.factory_accepted_goal_runs WHERE org_id=$1 AND project_id=$2), agent_calls AS (SELECT c.call_id,c.run_id,max(c.actual) AS actual FROM public.factory_agent_calls c JOIN accepted a ON a.run_id=c.run_id LEFT JOIN public.factory_cost_budgets b ON b.id=c.budget_id WHERE c.org_id=$1 AND c.project_id=$3 AND c.provider=$4 AND c.model=$5 AND c.role=$6 AND c.state='settled' AND (c.budget_id IS NULL OR b.unit='microUsd') GROUP BY c.call_id,c.run_id), factory_calls AS (SELECT a.run_id,t.actual_microusd AS actual FROM accepted a JOIN public.factory_open_runs r ON r.kickoff_id=a.run_id AND r.org_id=$1 AND r.factory_project_id=$2 AND r.role=$6 JOIN public.factory_pending_starts s ON s.org_id=r.org_id AND s.factory_project_id=r.factory_project_id AND s.binding_id=r.binding_id AND r.kickoff_id LIKE 'factory-kickoff:'||s.id::text||':%' JOIN public.factory_work_item_funding_tickets t ON t.pending_start_id=s.id AND t.org_id=$1 AND t.factory_project_id=$2 AND t.attempt_ordinal=substring(r.kickoff_id from ':([0-9]+)$')::bigint WHERE t.provider=$4 AND t.model=$5 AND t.status='settled' AND t.actual_microusd IS NOT NULL), workflow_calls AS (SELECT a.run_id,c.actual FROM accepted a JOIN public.scarlett_api_runs r ON r.org=$1 AND r.project_id=$2 AND r.run_id::text=a.run_id JOIN flow.model_receipt m ON m.run_id=r.run_id AND m.provider=$4 AND m.model=$5 JOIN public.factory_cost_calls c ON c.org_id=$1 AND c.project_id=$3 AND c.external_reference=a.run_id AND c.role=$6 AND c.state='settled' JOIN public.factory_cost_budgets b ON b.id=c.budget_id AND b.unit='microUsd' GROUP BY a.run_id,c.id,c.actual), calls AS (SELECT run_id,actual FROM agent_calls UNION ALL SELECT run_id,actual FROM factory_calls UNION ALL SELECT run_id,actual FROM workflow_calls) SELECT sum(actual)::bigint,count(DISTINCT run_id)::bigint FROM calls",
+    ).bind(&scope.org).bind(scope.project.to_string()).bind(scope.project)
+        .bind(&recommendation.proposed.provider).bind(&recommendation.proposed.model)
+        .bind(&recommendation.task_type).fetch_one(&mut **tx).await.map_err(|_| database())?;
+    Ok(row.0.map(|spend| (spend, row.1)))
+}
+
+async fn recommendation_with_evidence(
+    tx: &mut Transaction<'_, Postgres>, scope: &Scope, recommendation: &RoutingRecommendation,
+) -> RouteResult<Value> {
+    let mut value = recommendation_json(recommendation)?;
+    if let Some((spend, outcomes)) = attributed_evidence(tx, scope, recommendation).await? {
+        value["evidence"]["costPerOutcomePoint"] = json!({"microUsd":spend.to_string(),"outcomePoints":outcomes.to_string()});
+    }
+    Ok(value)
+}
+
 pub(super) fn approval_json(approval: &CostApproval) -> RouteResult<Value> {
     let mut value = to_value(approval)?;
     let object = value.as_object_mut().ok_or_else(database)?;
@@ -119,11 +142,11 @@ pub(crate) async fn recommendations(
         )
         .await
         .map_err(map_routing_error)?;
+        let mut recommendations = Vec::with_capacity(rows.len());
+        for row in &rows {
+            recommendations.push(recommendation_with_evidence(&mut tx, &scope, row).await?);
+        }
         tx.commit().await.map_err(|_| database())?;
-        let recommendations = rows
-            .iter()
-            .map(recommendation_json)
-            .collect::<RouteResult<Vec<_>>>()?;
         Ok(json!({"recommendations": recommendations, "nextCursor": next}))
     }
     .await;
@@ -209,7 +232,7 @@ pub(crate) async fn project_routing(
                 let object = entry.as_object_mut().ok_or_else(database)?;
                 object.insert("status".into(), json!(recommendation.status));
                 object.insert("reasonCodes".into(), json!(recommendation.reason_codes));
-                object.insert("evidence".into(), recommendation_json(&recommendation)?["evidence"].clone());
+                object.insert("evidence".into(), recommendation_with_evidence(&mut tx, &scope, &recommendation).await?["evidence"].clone());
             }
             entries.push(entry);
         }

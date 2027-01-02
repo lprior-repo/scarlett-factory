@@ -11,6 +11,8 @@ pub(super) async fn read(
     provider: &str,
     connection: &str,
     user: &str,
+    org: &str,
+    project: Option<uuid::Uuid>,
     toolkit: Option<&str>,
     headers: &HeaderMap,
 ) -> Response {
@@ -21,11 +23,11 @@ pub(super) async fn read(
              JOIN LATERAL (
                  SELECT name, "toolProviders" -> $1::text -> 'connections' AS slots
                  FROM public.scarlett_agent_versions
-                 WHERE "agentId" = a.id
+                 WHERE "agentId" = a.id AND org_id = $5 AND project_id = $6
                  ORDER BY (id = a."activeVersionId") DESC NULLS LAST, "versionNumber" DESC
                  LIMIT 1
              ) v ON true
-             WHERE EXISTS (
+             WHERE a.org_id = $5 AND a.project_id = $6 AND EXISTS (
                  SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(v.slots) = 'object' THEN v.slots ELSE '{}'::jsonb END) slot
                  WHERE ($4::text IS NULL OR slot.key = $4)
                    AND jsonb_typeof(slot.value) = 'array'
@@ -33,13 +35,16 @@ pub(super) async fn read(
              )
            ) WHERE EXISTS (
              SELECT 1 FROM public.scarlett_tool_provider_connections
-             WHERE "providerId" = $1 AND "connectionId" = $2 AND ("authorId" = $3 OR scope = 'shared')
+             WHERE "providerId" = $1 AND "connectionId" = $2 AND org_id = $5 AND project_id = $6
+               AND (("authorId" = $3 AND scope = 'per-author') OR ("authorId" = 'shared' AND scope = 'shared'))
            )"#,
     )
     .bind(provider)
     .bind(connection)
     .bind(user)
     .bind(toolkit.filter(|key| !key.is_empty()))
+    .bind(org)
+    .bind(project)
     .fetch_optional(pool)
     .await;
     match agents {

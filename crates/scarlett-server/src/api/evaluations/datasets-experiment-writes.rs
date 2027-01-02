@@ -61,8 +61,8 @@ pub(in super::super) async fn update_experiment(
             transaction.rollback().await?;
             return Ok::<_, sqlx::Error>(None);
         }
-        let exists = sqlx::query_scalar::<_, i32>(
-            "SELECT 1 FROM scarlett_experiments WHERE id=$1 AND \"datasetId\"=$2 AND \"organizationId\"=$3 AND \"projectId\"=$4 FOR UPDATE",
+        let exists = sqlx::query_scalar::<_, Option<Value>>(
+            "SELECT metadata FROM scarlett_experiments WHERE id=$1 AND \"datasetId\"=$2 AND \"organizationId\"=$3 AND \"projectId\"=$4 FOR UPDATE",
         )
         .bind(experiment_id)
         .bind(dataset_id)
@@ -73,6 +73,13 @@ pub(in super::super) async fn update_experiment(
         if exists.is_none() {
             transaction.rollback().await?;
             return Ok(None);
+        }
+        if let Some(metadata) = value.get("metadata") {
+            let frozen = exists.as_ref().and_then(|stored| stored.as_ref()).and_then(|stored| stored.get("trialProtocol"));
+            if frozen.is_some() && frozen != metadata.get("trialProtocol") {
+                transaction.rollback().await?;
+                return Ok(Some(false));
+            }
         }
         let managed = sqlx::query_scalar::<_, bool>(r#"SELECT EXISTS(SELECT 1 FROM scarlett_dataset_run_jobs WHERE "datasetId"=$1 AND "experimentId"=$2)"#)
             .bind(dataset_id).bind(experiment_id).fetch_one(&mut *transaction).await?;

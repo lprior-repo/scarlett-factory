@@ -30,6 +30,10 @@ Add the two printed settings to the [service environment](../deploy/README.md), 
 
 On a dedicated single-user database, `SCARLETT_LOCAL_OBSERVABILITY=1` records review spans, duration, logs and verdict scores. The local API includes unscoped records. `SCARLETT_PROVIDER_REGISTRY` names a read-only JSON file of public provider metadata; it does not authorize model calls.
 
+## Fuzz campaigns
+
+The Fuzz workflow runs all registered targets for 60 seconds per pull request and one hour per target nightly. A crash fails the campaign. To run the same checks locally with a nightly toolchain and `cargo-fuzz` 0.13.1 installed, run `cargo run --locked -p scarlett-requirements -- fuzz-pr` or substitute `fuzz-nightly`. Crash inputs are written locally under `verification/fuzz/artifacts/`.
+
 ## Focused checks
 
 | Area | Command |

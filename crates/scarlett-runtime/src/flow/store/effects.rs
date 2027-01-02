@@ -2,6 +2,7 @@ use sqlx::{Postgres, Transaction};
 
 use super::types::{Lease, MAX_PAYLOAD, Save, validate_json};
 
+mod auto_answer;
 mod clocks;
 mod completion;
 mod dispatch;
@@ -171,6 +172,9 @@ pub(super) async fn write_batch(
     completion::apply(tx, batch).await?;
     signals::apply(tx, batch).await?;
     dispatch::apply(tx, batch).await?;
+    if !auto_answer::apply(tx, batch).await? {
+        return Ok(false);
+    }
     spaces::apply(tx, batch).await?;
     terminal::apply(tx, batch).await?;
     Ok(true)

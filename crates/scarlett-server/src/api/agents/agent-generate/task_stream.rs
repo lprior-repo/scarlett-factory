@@ -247,7 +247,7 @@ async fn resolve_task(
         ));
     }
     let result = match memory.and_then(|memory| memory.task_scope()) {
-        Some((pool, thread)) => answer(pool, thread, tool, args).await,
+        Some((pool, scope, thread)) => answer(pool, scope, thread, tool, args).await,
         None => {
             serde_json::from_str(&tool.http_answer(args)).map_err(|_| StreamFailure::Invalid)?
         }
@@ -443,6 +443,9 @@ impl Relay {
                     tracing::warn!(%error,"Could not persist stream approval");
                     StreamFailure::Storage
                 })?;
+            if let Some(hook) = &self.on_suspended {
+                (hook.0)(&self.projection.run_id, &state.output());
+            }
             out.push_str(&state.stream_output());
             self.suspended = true;
             return Ok(false);
@@ -500,7 +503,7 @@ impl Relay {
         turn.remaining -= 1;
         let more = turn.remaining > 0;
         if more
-            && let Some((_, thread)) = self.memory.as_ref().and_then(|memory| memory.task_scope())
+            && let Some((_, _, thread)) = self.memory.as_ref().and_then(|memory| memory.task_scope())
             && let Some(result) = results
                 .iter()
                 .rev()
@@ -531,6 +534,11 @@ impl Relay {
         if let Some(message_id) = tool_message_id {
             step["messageId"] = json!(message_id);
         }
+        let stopped = match &self.stop_when {
+            Some(hook) => (hook.0)(turn.steps.snapshot()).await,
+            None => false,
+        };
+        let more = more && !stopped;
         step["stepResult"]["isContinued"] = more.into();
         if more {
             super::prepend_boundary(&mut step, &self.projection.boundary);
@@ -572,7 +580,7 @@ impl Relay {
             turn.frames = TaskFrames::default();
         } else {
             let saved = Self::persist(self.memory.as_ref(), StreamOutcome::Tools).await?;
-            self.projection.finish_run(out, step, saved, "max_steps");
+            self.projection.finish_run(out, step, saved, if stopped { "stop_condition" } else { "max_steps" });
         }
         Ok(more)
     }
@@ -737,7 +745,11 @@ mod tests {
             subscription: None,
             journal: None,
             builder: None,
+            structured_schema: None,
             run_id: "run",
+            stop_when: None,
+            on_suspended: None,
+            events: None,
         })
     }
 

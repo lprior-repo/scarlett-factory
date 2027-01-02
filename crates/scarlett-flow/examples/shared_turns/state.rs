@@ -357,6 +357,7 @@ fn error_name(error: ErrorKind) -> &'static str {
         ErrorKind::RoutingBlocked => "RoutingBlocked",
         ErrorKind::Fallthrough => "NoArmMatched",
         ErrorKind::ScopeFailed => "ScopeFailed",
+        ErrorKind::WorkspaceCheckpoint => "WorkspaceCheckpoint",
         ErrorKind::Expansion => "ItemsNotArray",
         ErrorKind::Limit => "Limit",
         ErrorKind::RestartLimit => "RestartLimit",

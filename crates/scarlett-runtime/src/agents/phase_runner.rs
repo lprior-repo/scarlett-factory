@@ -81,6 +81,8 @@ pub struct InvokeSkill {
     pub idempotency_key: String,
     pub role: String,
     pub skill_name: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub additional_skills: Vec<String>,
     pub arguments: String,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub starts_after_own_move: bool,
@@ -122,6 +124,15 @@ pub fn phase_run_decision(
         idempotency_key: format!("{}:{phase_key}:{skill}", rule.ingress_id),
         role: phase.runner.context.clone(),
         skill_name: skill.to_owned(),
+        additional_skills: if phase_key == "review" {
+            ["test-reviewer", "architectural-drift"]
+                .into_iter()
+                .filter(|name| *name != skill)
+                .map(str::to_owned)
+                .collect()
+        } else {
+            Vec::new()
+        },
         arguments,
         starts_after_own_move: !same_stage,
         cancel_in_flight: reentry,

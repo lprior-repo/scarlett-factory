@@ -204,6 +204,27 @@ fn scope() -> ProjectScope {
     ProjectScope::new("org", Uuid::new_v4())
 }
 
+struct UnservedConnector;
+
+#[async_trait]
+impl ProviderConnector for UnservedConnector {
+    async fn connect(
+        &self,
+        _scope: &ProjectScope,
+        _provider: RemoteProvider,
+    ) -> Result<Option<Arc<dyn ProviderClient>>, PortError> {
+        Ok(None)
+    }
+}
+
+#[tokio::test]
+async fn unserved_provider_is_refused_before_provisioning_store_access() {
+    let store = FakeStore::default();
+    let result = ensure(&UnservedConnector, &store, &scope(), Uuid::new_v4(), &environment()).await;
+    assert!(matches!(result, Err(EnsureSandboxError::Permanent("sandbox provider is not configured"))));
+    assert_eq!(*store.claims.lock().expect("claims lock"), 0);
+}
+
 #[tokio::test]
 async fn a_ready_row_is_returned_without_calling_the_provider() {
     let (connector, client) = fixture();

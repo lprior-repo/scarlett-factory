@@ -29,7 +29,15 @@ pub struct Goal {
     pub id: String,
     pub title: String,
     pub rust_quality: Option<RustQuality>,
+    pub business_outcome: Option<BusinessOutcome>,
     pub key_results: Vec<KeyResult>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct BusinessOutcome {
+    pub customer: String,
+    pub employee: String,
+    pub business: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -139,6 +147,7 @@ struct GoalDto {
     id: String,
     title: String,
     rust_quality: Option<RustQuality>,
+    business_outcome: Option<BusinessOutcome>,
     key_results: Vec<KeyResultDto>,
 }
 
@@ -287,6 +296,7 @@ pub fn decode_goals(bytes: &[u8]) -> Result<Vec<Goal>, String> {
             id: goal.id,
             title: goal.title,
             rust_quality: goal.rust_quality,
+            business_outcome: goal.business_outcome,
             key_results: goal
                 .key_results
                 .into_iter()

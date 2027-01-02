@@ -1,6 +1,38 @@
 use super::*;
 use super::super::{StoredScope, run_with_id};
 use crate::units::workflow_dynamic_invoke;
+use crate::units::contract::ProjectScope;
+use crate::units::run_api::{classifiers, model_routes, models::Caller};
+use std::sync::Arc;
+
+async fn replay_child(services: &Services<'_>, workflow: &str, request: &Value) -> Result<Value, Stop> {
+    let scope = StoredScope::of(services.extensions).ok_or_else(|| Stop::failure("Missing child workflow project scope"))?;
+    let source = request["source"].as_str().ok_or_else(|| Stop::failure("Missing child source"))?;
+    let fork = request["fork"].as_str().ok_or_else(|| Stop::failure("Missing child fork"))?;
+    let resume = request["resume"].as_bool().ok_or_else(|| Stop::failure("Missing child replay mode"))?;
+    let depth = request["depth"].as_u64().and_then(|value| u8::try_from(value).ok())
+        .ok_or_else(|| Stop::failure("Invalid child replay depth"))?;
+    if request["workflow"].as_str() != Some(workflow) {
+        return Err(Stop::failure("Child workflow mismatch"));
+    }
+    let target = if resume { source } else { fork };
+    let status: Option<String> = sqlx::query_scalar("SELECT status FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2 AND project_id=$3")
+        .bind(workflow).bind(target).bind(scope.project_key()).fetch_optional(&services.storage.pool).await
+        .map_err(|error| Stop::Storage(StartError::Database(error)))?;
+    if let Some(status) = status.as_deref() {
+        if matches!(status, "running" | "waiting") {
+            super::recovery::recover_one(services.storage, workflow, target).await.map_err(Stop::failure)?;
+            return Err(Stop::Sleep(Utc::now().timestamp_millis() + 1000));
+        }
+        if !resume || status != "suspended" {
+            return super::restart::stored_result(services.storage, scope, workflow, target, services.headers)
+                .await.map_err(|response| Stop::failure(response.status()));
+        }
+    }
+    let (result, _) = Box::pin(timetravel::replay_at_depth(services, scope, workflow, source, resume,
+        &request["options"], Some(fork), depth)).await.map_err(|response| Stop::failure(response.status()))?;
+    Ok(result)
+}
 
 fn operand<'a>(value: &'a Value, input: &'a Value) -> &'a Value {
     let Some(path) = value["path"].as_str() else { return value.get("value").unwrap_or(value) };
@@ -44,11 +76,29 @@ impl Progress<'_> {
                 services, entry["agentId"].as_str().ok_or_else(|| Stop::failure("Missing agent"))?,
                 self.key.workflow, self.key.run, instance, input, entry.get("outputSchema").filter(|schema| !schema.is_null()), &execution.request_context,
             ).await.map_err(Stop::failure)?,
+            Some("classifier") => {
+                let scope = StoredScope::of(services.extensions).ok_or_else(|| Stop::failure("Missing classifier project scope"))?;
+                let caller = Caller {
+                    org_id: scope.org_id().to_owned(),
+                    user_id: scope.user_id().to_owned(),
+                    project_id: scope.project_key().to_owned(),
+                    scope: ProjectScope::new(scope.org_id().to_owned(), scope.project_id()),
+                };
+                let reference = entry["classifierId"].as_str().ok_or_else(|| Stop::failure("Missing classifier"))?;
+                let text = input.as_str().map_or_else(|| input.to_string(), str::to_owned);
+                let models = model_routes::service(Arc::new(services.storage.clone()));
+                classifiers::classify_by_reference(&services.storage.pool, &models, &caller, reference, text)
+                    .await.map_err(Stop::failure)?
+            }
             Some("tool") => {
                 let id = entry["toolId"].as_str().ok_or_else(|| Stop::failure("Missing tool"))?;
+                let mut body = json!({"data":input});
+                if !execution.request_context.is_null() {
+                    body["requestContext"] = execution.request_context.clone();
+                }
                 let mut request = workflow_dynamic_invoke::request_with_body(
                     axum::http::Method::POST, &format!("/api/tools/{id}/execute"),
-                    json!({"data":input}), services.headers,
+                    body, services.headers,
                 ).map_err(Stop::failure)?;
                 *request.extensions_mut() = services.extensions.clone();
                 let response = crate::units::agents::execute_tool(
@@ -69,6 +119,9 @@ impl Progress<'_> {
         }
         let services = self.services;
         let id = entry["workflowId"].as_str().ok_or_else(|| Stop::failure("Missing workflow id"))?;
+        if let Some(request) = execution.replay.as_deref().and_then(|plan| plan["childRequests"].get(instance)) {
+            return replay_child(services, id, request).await;
+        }
         let project = services.headers.get("x-scarlett-project").and_then(|value| value.to_str().ok())
             .ok_or_else(|| Stop::failure("Missing child project"))?;
         if self.previous.contains_key(instance) {
@@ -105,11 +158,12 @@ impl Progress<'_> {
             }
             Some("loop") => {
                 let mut value = input.clone();
-                for index in 0..entry["maxIterations"].as_u64().unwrap_or(100) {
+                let limit = entry["maxIterations"].as_u64().unwrap_or(100);
+                for index in 0..limit {
                     value = self.visit(execution, &entry["step"], value, format!("{instance}/{index}"), true, None).await?;
                     if matches(&entry["condition"], &value) == (entry["loopType"] == "dountil") { return Ok(value); }
                 }
-                Err(Stop::failure("Loop exceeded its iteration limit"))
+                Err(Stop::failure(format!("Loop exceeded its iteration limit of {limit}")))
             }
             Some("parallel" | "foreach") => {
                 let each = entry["type"] == "foreach";
@@ -148,7 +202,15 @@ impl Progress<'_> {
                                 if bytes > super::super::super::MAX_EXECUTION_BODY_BYTES { return Err(Stop::failure("Composite output exceeds payload limit")); }
                                 outputs.push(output);
                             }
-                            Err(stop) => if stopped.is_none() || matches!(&stop, Stop::Storage(_)) { stopped = Some(stop); },
+                            Err(stop) => {
+                                stopped = match (stopped, stop) {
+                                    (Some(Stop::Storage(error)), _) | (_, Stop::Storage(error)) => Some(Stop::Storage(error)),
+                                    (Some(Stop::Failed(error)), _) | (_, Stop::Failed(error)) => Some(Stop::Failed(error)),
+                                    (Some(Stop::Suspended), _) | (_, Stop::Suspended) => Some(Stop::Suspended),
+                                    (Some(Stop::Sleep(first)), Stop::Sleep(next)) => Some(Stop::Sleep(first.min(next))),
+                                    (None, stop) => Some(stop),
+                                };
+                            }
                         }
                     }
                     if let Some(stop) = stopped { return Err(stop); }

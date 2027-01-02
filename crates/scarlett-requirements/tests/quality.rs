@@ -35,6 +35,53 @@ fn library(repo: &Path) -> Checked {
 }
 
 #[test]
+#[ignore = "requires cargo-nextest"]
+fn staged_test_commands_report_real_failing_tests() -> Checked {
+    let dir = tempdir()?;
+    let repo = dir.path();
+    library(repo)?;
+    fs::write(repo.join("src/lib.rs"), "#[test] fn spec_123_failure() { assert_eq!(1, 2); }\n#[test] fn ordinary_failure() { assert_eq!(1, 2); }\n")?;
+    for stage in ["test-clauses", "test-remaining"] {
+        let output = gate(repo, stage)?;
+        assert!(!output.status.success(), "{stage}");
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires cargo-nextest"]
+fn property_stage_reports_failure_from_property_suite() -> Checked {
+    let dir = tempdir()?;
+    let repo = dir.path();
+    library(repo)?;
+    fs::write(repo.join("src/lib.rs"), "pub fn value() {}\n")?;
+    fs::create_dir(repo.join("tests"))?;
+    fs::write(repo.join("tests/props.rs"), "#[test] fn property_failure() { assert_eq!(std::env::var(\"PROPTEST_CASES\").as_deref(), Ok(\"1000\")); assert_eq!(1, 2); }\n")?;
+    let output = gate(repo, "test-properties")?;
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("property_failure"));
+    Ok(())
+}
+
+#[test]
+fn documentation_stage_reports_a_real_doctest_failure() -> Checked {
+    let dir = tempdir()?;
+    let repo = dir.path();
+    fs::write(repo.join("Cargo.toml"), "[workspace]\nresolver='2'\nmembers=['core','runtime','server']\n")?;
+    for name in ["core", "runtime", "server"] {
+        let package = repo.join(name);
+        fs::create_dir_all(package.join("src"))?;
+        fs::write(package.join("Cargo.toml"), format!("[package]\nname='scarlett-{name}'\nversion='0.1.0'\nedition='2024'\n"))?;
+        fs::write(package.join("src/lib.rs"), "/// ```\n/// assert_eq!(1, 2);\n/// ```\npub fn value() {}\n")?;
+    }
+    fs::write(repo.join("Cargo.lock"), "version = 4\n[[package]]\nname = 'scarlett-core'\nversion = '0.1.0'\n[[package]]\nname = 'scarlett-runtime'\nversion = '0.1.0'\n[[package]]\nname = 'scarlett-server'\nversion = '0.1.0'\n")?;
+    let output = gate(repo, "test-docs")?;
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("FAILED"));
+    Ok(())
+}
+
+#[test]
 fn library_gate_rejects_locally_allowed_panics_but_not_test_panics() -> Checked {
     let dir = tempdir()?;
     let repo = dir.path();
@@ -54,6 +101,45 @@ fn library_gate_rejects_locally_allowed_panics_but_not_test_panics() -> Checked 
 }
 
 #[test]
+fn pedantic_gate_rejects_a_core_warning() -> Checked {
+    let dir = tempdir()?;
+    let repo = dir.path();
+    fs::write(repo.join("Cargo.toml"), "[workspace]\nresolver='2'\nmembers=['core','runtime','server']\n")?;
+    for name in ["core", "runtime", "server"] {
+        let package = repo.join(name);
+        fs::create_dir_all(package.join("src"))?;
+        fs::write(package.join("Cargo.toml"), format!("[package]\nname='scarlett-{name}'\nversion='0.1.0'\nedition='2024'\n"))?;
+        let source = if name == "core" { "pub fn result() -> Result<(), ()> { Ok(()) }" } else { "pub fn value() {}" };
+        fs::write(package.join("src/lib.rs"), source)?;
+    }
+    let lock = "version = 4\n[[package]]\nname = 'scarlett-core'\nversion = '0.1.0'\n[[package]]\nname = 'scarlett-runtime'\nversion = '0.1.0'\n[[package]]\nname = 'scarlett-server'\nversion = '0.1.0'\n";
+    fs::write(repo.join("Cargo.lock"), lock)?;
+    let rejected = gate(repo, "pedantic")?;
+    assert_eq!(rejected.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("missing_errors_doc"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires nightly with Miri"]
+fn unsafe_evidence_rejects_missing_safety_notes_and_failing_miri_tests() -> Checked {
+    let dir = tempdir()?;
+    let repo = dir.path();
+    library(repo)?;
+    let source = repo.join("src/lib.rs");
+    fs::write(&source, "pub fn value() -> u8 { unsafe { std::ptr::read(&1u8) } }\n")?;
+    let undocumented = gate(repo, "unsafe-evidence")?;
+    assert_eq!(undocumented.status.code(), Some(1));
+    fs::write(&source, "pub fn value() -> u8 {\n    // SAFETY: the pointer refers to a live byte.\n    unsafe { std::ptr::read(&1u8) }\n}\n#[test] fn fails() { assert_eq!(value(), 2); }\n")?;
+    let failing = gate(repo, "unsafe-evidence")?;
+    assert_eq!(failing.status.code(), Some(1));
+    fs::write(&source, "pub fn value() -> u8 {\n    // SAFETY: the pointer refers to a live byte.\n    unsafe { std::ptr::read(&1u8) }\n}\n#[test] fn passes() { assert_eq!(value(), 1); }\n")?;
+    let clean = gate(repo, "unsafe-evidence")?;
+    assert!(clean.status.success(), "{}", String::from_utf8_lossy(&clean.stderr));
+    Ok(())
+}
+
+#[test]
 #[ignore = "requires cargo-semver-checks"]
 fn compatibility_gate_detects_removed_public_items_in_private_packages() -> Checked {
     let dir = tempdir()?;
@@ -69,7 +155,7 @@ fn compatibility_gate_detects_removed_public_items_in_private_packages() -> Chec
     let compatible = gate(repo, "public-api")?;
     assert!(compatible.status.success(), "{}", String::from_utf8_lossy(&compatible.stderr));
     fs::write(&source, "pub fn extra() -> bool { true }")?;
-    let incompatible = gate(repo, "public-api")?;
+    let incompatible = gate(repo, "compatibility-and-dependencies")?;
     assert_eq!(incompatible.status.code(), Some(1));
     assert!(String::from_utf8(incompatible.stderr)?.contains("function_missing"));
     Ok(())

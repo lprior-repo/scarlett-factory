@@ -400,6 +400,31 @@ async fn abandoned_occurrence_is_recovered_and_stale_worker_cannot_settle_it() {
 }
 
 #[tokio::test]
+async fn abandoned_agent_occurrence_is_failed_without_replay() {
+    use scarlett_schedules::domain::{AgentTarget, Target};
+    let store = MemoryStore::default();
+    let mut schedule = workflow_schedule("agent_a", scope(1).project, 1_000);
+    schedule.target = Target::Agent(AgentTarget {
+        agent_id: "agent-a".into(), prompt: "hello".into(), name: None,
+        thread_id: None, resource_id: None, signal_type: None, tag_name: None,
+        attributes: None, if_active: None, if_idle: None, provider_options: None,
+    });
+    schedule.next_fire_at = 9_000;
+    store.insert(&scope(1), schedule).await.unwrap();
+    assert_eq!(store.enqueue_due(&scope(1), 10_000, 10).await.unwrap(), 1);
+    let abandoned = store.take_pending(&scope(1), 10_000, None).await.unwrap().unwrap();
+    assert!(store.take_pending(&scope(1), 10_000 + RECOVERY_LEASE_MS, None).await.unwrap().is_none());
+    assert!(!store.finish_pending(&scope(1), &abandoned.trigger, FireOutcome {
+        run_id: Some("late".into()), outcome: TriggerOutcome::Succeeded, error: None,
+    }, 10_000 + RECOVERY_LEASE_MS).await.unwrap());
+    let triggers = store.list_triggers(&scope(1), "agent_a", &TriggerFilter::default()).await.unwrap();
+    assert_eq!(triggers.len(), 1);
+    assert_eq!(triggers[0].outcome, TriggerOutcome::Failed);
+    assert_eq!(triggers[0].error.as_deref(), Some("Scheduled agent worker stopped; provider outcome is unknown"));
+    assert!(triggers[0].run_id.is_none());
+}
+
+#[tokio::test]
 async fn stale_update_conflicts_and_pause_preserves_claim() {
     let store = MemoryStore::default();
     let service = schedules(&store, 1_000);

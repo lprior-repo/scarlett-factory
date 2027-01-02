@@ -323,8 +323,8 @@ fn MetricsBody(metrics: Metrics) -> Element {
             dl { class: "metrics-tiles",
                 div { dt { "Completed work items" } dd { "{completed}" } }
                 div { dt { "Work in progress" } dd { "{metrics.wip_total}" } }
-                div { dt { "Median lead time" } dd { class: if lead.median_ms.is_none() { "unmeasured" }, {optional_duration(lead.median_ms)} } }
-                div { dt { "P90 lead time" } dd { class: if lead.p90_ms.is_none() { "unmeasured" }, {optional_duration(lead.p90_ms)} } }
+                div { dt { "Median request-to-delivery time" } dd { class: if lead.median_ms.is_none() { "unmeasured" }, {optional_duration(lead.median_ms)} } }
+                div { dt { "P90 request-to-delivery time" } dd { class: if lead.p90_ms.is_none() { "unmeasured" }, {optional_duration(lead.p90_ms)} } }
             }
             p { class: "muted metrics-sample", "{metrics.days_covered} days covered · {lead.samples} lead-time samples" }
         }

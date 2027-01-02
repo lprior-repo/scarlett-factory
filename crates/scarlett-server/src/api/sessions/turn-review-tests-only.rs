@@ -27,13 +27,22 @@ fn side<'a>(line: &'a str, prefix: &str) -> Option<Option<&'a str>> {
     (!path.is_empty()).then_some(Some(path.trim_end_matches('\t')))
 }
 
+#[derive(Default)]
+pub(super) struct TestDiff {
+    pub(super) changed: Vec<String>,
+    pub(super) removed: Vec<String>,
+    pub(super) ignored: Vec<String>,
+}
+
 pub(super) fn requires_mutation(
     change: &ReviewChange,
     mut read: impl FnMut(&str, &str) -> Result<String, String>,
-    changed: &mut Vec<String>,
+    diff: &mut TestDiff,
 ) -> bool {
     let mut tests = false;
     let mut unknown = false;
+    let mut before_names = std::collections::BTreeSet::new();
+    let mut after_names = std::collections::BTreeSet::new();
     for (index, section) in change.diff.split("\ndiff --git ").enumerate() {
         if section.is_empty() {
             continue;
@@ -66,13 +75,19 @@ pub(super) fn requires_mutation(
             };
             match (project(before, &change.base), project(after, &change.head)) {
                 (Some(old), Some(new)) => {
-                    if !test_path && old.production != new.production && !change.truncated {
-                        return false;
+                    before_names.extend(old.named.keys().cloned());
+                    for (name, body) in &new.named {
+                        after_names.insert(name.clone());
+                        if new_ignored(body) && !old.named.get(name).is_some_and(|old| new_ignored(old)) {
+                            diff.ignored.push(name.clone());
+                        }
                     }
-                    tests |= test_path || old.tests != new.tests;
-                    for (name, body) in new.named {
-                        if old.named.get(&name) != Some(&body) {
-                            changed.push(name);
+                    if test_path || change.truncated || old.production == new.production {
+                        tests |= test_path || old.tests != new.tests;
+                        for (name, body) in new.named {
+                            if old.named.get(&name) != Some(&body) {
+                                diff.changed.push(name);
+                            }
                         }
                     }
                 }
@@ -80,7 +95,12 @@ pub(super) fn requires_mutation(
             }
         }
     }
+    diff.removed = before_names.difference(&after_names).cloned().collect();
     tests || unknown || change.truncated
+}
+
+fn new_ignored(body: &str) -> bool {
+    body.contains("[ignore")
 }
 
 pub(super) struct RustParts {

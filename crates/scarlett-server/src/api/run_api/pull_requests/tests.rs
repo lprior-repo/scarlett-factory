@@ -213,6 +213,8 @@ async fn mounted_pull_requests_scope_writes_reconcile_lost_replies_and_apply_web
         (StatusCode::OK, expected)
     );
     assert_eq!(call(&app,"GET",&path,scope.clone(),Value::Null).await?.1["errors"][0]["code"], "no_stored_record");
+    assert_eq!(call(&app,"POST",&path,scope.clone(),json!({"force":false})).await?.0,StatusCode::FORBIDDEN);
+    assert_eq!(remote.posts.load(Ordering::SeqCst),0);
     let other = ProjectScope::new("local",Uuid::new_v4());
     sqlx::query("INSERT INTO public.scarlett_api_run_pull_requests(org_id,project_id,run_id,state,status,creation_id,model,force,requested_at,updated_at) VALUES ('local',$1,$2,'creation','pending','other-request','test',false,now(),now())")
         .bind(other.project_id().to_string()).bind(id).execute(&lab.pool).await?;
@@ -230,6 +232,13 @@ async fn mounted_pull_requests_scope_writes_reconcile_lost_replies_and_apply_web
     assert_eq!(pending["id"],"another-user-request");
     assert_eq!(remote.posts.load(Ordering::SeqCst),0);
     captured(&lab.pool,&project,id).await?;
+    let permits = writes::ACTIVE.acquire_many(8).await?;
+    let (status, _) = call(&app,"POST",&path,scope.clone(),json!({"force":false})).await?;
+    assert_eq!(status,StatusCode::SERVICE_UNAVAILABLE);
+    let (status, _) = call(&app,"POST",&path,scope.clone(),json!({"force":false})).await?;
+    assert_eq!(status,StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(remote.posts.load(Ordering::SeqCst),0);
+    drop(permits);
     let merge = format!("{path}/merge");
     let close = format!("{path}/close");
     for target in [&path,&merge,&close] {

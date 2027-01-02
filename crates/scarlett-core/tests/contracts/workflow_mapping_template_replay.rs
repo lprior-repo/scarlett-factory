@@ -168,7 +168,7 @@ fn missing_step_reference_is_rejected() {
         context(None, None, None, &Map::new()),
         &outputs,
     );
-    assert!(result.is_err());
+    assert!(matches!(&result, Err(error) if error.to_string().contains("references stepResults.missing but step \"missing\" has no successful output")));
     assert_eq!(
         resolve_template(
             "${stepResults.known.value}",

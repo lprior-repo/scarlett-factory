@@ -57,6 +57,18 @@ const NATIVE_STYLES: &str = r#"
 }
 "#;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TargetError { Project, Run }
+
+impl TargetError {
+    fn message(self) -> &'static str {
+        match self {
+            Self::Project => "Enter the UUID of a registered Factory project.",
+            Self::Run => "Enter a run UUID in the form xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx.",
+        }
+    }
+}
+
 #[derive(Clone, PartialEq)]
 struct RunTarget {
     project: String,
@@ -64,14 +76,14 @@ struct RunTarget {
 }
 
 impl RunTarget {
-    fn parse(project: &str, run: &str) -> Result<Self, &'static str> {
+    fn parse(project: &str, run: &str) -> Result<Self, TargetError> {
         let project = project.trim();
         let run = run.trim();
         if !valid_uuid(project) {
-            return Err("Enter the UUID of a registered Factory project.");
+            return Err(TargetError::Project);
         }
         if !valid_uuid(run) {
-            return Err("Enter a run UUID in the form xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx.");
+            return Err(TargetError::Run);
         }
         Ok(Self {
             project: project.to_ascii_lowercase(),
@@ -104,7 +116,7 @@ pub(super) fn NativeInspector(#[props(default)] initial_project: Option<String>)
     let mut project = use_signal(|| initial_project.clone().unwrap_or_default());
     let mut run = use_signal(String::new);
     let mut selected = use_signal(|| None::<RunTarget>);
-    let mut error = use_signal(|| None::<&'static str>);
+    let mut error = use_signal(|| None::<TargetError>);
     rsx! {
         section { class: "native-inspector", aria_labelledby: "native-run-heading",
             style { "{NATIVE_STYLES}" }
@@ -138,20 +150,23 @@ pub(super) fn NativeInspector(#[props(default)] initial_project: Option<String>)
                 if initial_project.is_none() {
                     label { r#for: "native-project-id", "Factory project UUID" }
                     input { id: "native-project-id", name: "project", required: true,
-                        aria_describedby: "native-project-help", maxlength: 36,
+                        aria_invalid: if error() == Some(TargetError::Project) { "true" } else { "false" },
+                        aria_describedby: if error() == Some(TargetError::Project) { "native-project-help native-inspect-error" } else { "native-project-help" }, maxlength: 36,
                         value: "{project}", oninput: move |event| {
                             project.set(event.value()); selected.set(None); error.set(None);
                         } }
                 }
                 label { r#for: "native-run-id", "Run UUID" }
                 input { id: "native-run-id", name: "run", required: true,
+                    aria_invalid: if error() == Some(TargetError::Run) { "true" } else { "false" },
+                    aria_describedby: if error() == Some(TargetError::Run) { "native-inspect-error" } else { "" },
                     maxlength: 36, value: "{run}", oninput: move |event| {
                         run.set(event.value()); selected.set(None); error.set(None);
                     } }
                 button { r#type: "submit", "Inspect native run" }
             }
-            if let Some(message) = error() {
-                ErrorNotice { message: message.to_owned() }
+            if let Some(error) = error() {
+                p { id: "native-inspect-error", role: "alert", {error.message()} }
             }
             if let Some(target) = selected() {
                 NativeRun { key: "{target.path()}", target }
@@ -356,7 +371,7 @@ mod tests {
     }
 
     #[test]
-    fn native_target_builds_scoped_path_and_normalizes_uuid() -> Result<(), &'static str> {
+    fn native_target_builds_scoped_path_and_normalizes_uuid() -> Result<(), TargetError> {
         let target = RunTarget::parse(
             "FEDCBA98-7654-3210-FEDC-BA9876543210",
             "01234567-89AB-CDEF-0123-456789ABCDEF",

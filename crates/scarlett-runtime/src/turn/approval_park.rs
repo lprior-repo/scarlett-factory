@@ -78,6 +78,7 @@ struct Gate {
 struct Suspension {
     owner: Owner,
     tool_name: String,
+    resume_schema: Option<Value>,
     claimed: bool,
 }
 
@@ -362,6 +363,7 @@ impl ApprovalRegistry {
         self.suspensions.push(Suspension {
             owner,
             tool_name: tool_name.to_owned(),
+            resume_schema: None,
             claimed: false,
         });
     }
@@ -458,6 +460,11 @@ impl ApprovalRegistry {
     ) -> Option<String> {
         let index = self.resolve_suspension(call, thread, run)?;
         Some(self.suspensions.get(index)?.tool_name.clone())
+    }
+
+    pub fn suspension_resume_schema(&self, call: Option<&str>, thread: Option<&str>, run: Option<&str>) -> Option<&Value> {
+        let index = self.resolve_suspension(call, thread, run)?;
+        self.suspensions.get(index)?.resume_schema.as_ref()
     }
 
     pub fn resumes(&self) -> &[Resume] {
@@ -746,6 +753,21 @@ async fn interactive_answer_is_single_use_and_cancelled_waiter_refuses_answers()
 }
 
 impl AsyncApprovalGate for ParkingApprovalGate {
+    fn arm_interactive_schema(&mut self, call: &str, name: &str, schema: Option<&Value>) -> Result<String, FactoryError> {
+        self.hub.with_state(|state| {
+            if !state.closed && !self.cancel.load(Ordering::Relaxed) {
+                state.register_suspension_named(call, &self.thread, &self.run, name);
+                if let Some(index) = state.resolve_suspension(Some(call), Some(&self.thread), Some(&self.run)) {
+                    if let Some(suspension) = state.suspensions.get_mut(index) {
+                        suspension.resume_schema = schema.cloned();
+                    }
+                }
+            }
+        })?;
+        self.interactive = Some(call.to_owned());
+        Ok(self.run.clone())
+    }
+
     fn arm_interactive(&mut self, call: &str, name: &str) -> Result<String, FactoryError> {
         self.hub.with_state(|state| {
             if !state.closed && !self.cancel.load(Ordering::Relaxed) {

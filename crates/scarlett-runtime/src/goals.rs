@@ -1,5 +1,9 @@
 mod assessment;
-mod improvement_decisions;
+mod outcome_samples;
+pub use outcome_samples::{OutcomeSample, RecordOutcomeSample, record_outcome_sample};
+mod bet_verdicts;
+pub use bet_verdicts::record_bet_verdict;
+pub(crate) mod improvement_decisions;
 pub use improvement_decisions::record_improvement_decision;
 mod candidates;
 pub use assessment::record_assessment;
@@ -30,6 +34,8 @@ pub enum GoalReadError {
     Count,
     #[error("invalid goal assessment")]
     InvalidAssessment,
+    #[error("monthly goal reporting period is outside the supported date range")]
+    InvalidReportingPeriod,
 }
 
 /// Audit rows and run events both name a card by its board item id. A publish
@@ -38,9 +44,12 @@ pub enum GoalReadError {
 const CARD_PUBLISHES_SQL: &str = "WITH params AS ( \
   SELECT COALESCE($4::timestamptz, CURRENT_TIMESTAMP) AS cutoff \
 ), started AS ( \
-  SELECT work_item_id, min(at) AS at FROM scarlett.event, params \
+  SELECT e.work_item_id, min(e.at) AS at FROM scarlett.event e, params \
   WHERE kind = 'run_start' AND work_item_id IS NOT NULL AND org_id = $1 AND factory_project_id = $2 \
     AND at < params.cutoff \
+    AND ($5::text IS NULL OR EXISTS (SELECT 1 FROM public.factory_board_items b \
+      WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.id::text = e.work_item_id \
+        AND b.metadata->>'objectiveId' = $5)) \
   GROUP BY work_item_id HAVING min(at) >= $3 \
 ), published AS ( \
   SELECT s.work_item_id, min(p.at) AS at FROM started s \
@@ -73,11 +82,23 @@ pub async fn card_publishes(
     since: DateTime<Utc>,
     until: Option<DateTime<Utc>>,
 ) -> Result<CardPublishes, GoalReadError> {
+    objective_card_publishes(pool, org_id, project_id, since, until, None).await
+}
+
+async fn objective_card_publishes(
+    pool: &PgPool,
+    org_id: &str,
+    project_id: &str,
+    since: DateTime<Utc>,
+    until: Option<DateTime<Utc>>,
+    objective_id: Option<&str>,
+) -> Result<CardPublishes, GoalReadError> {
     let (started, published, unaided): (i64, i64, i64) = sqlx::query_as(CARD_PUBLISHES_SQL)
         .bind(org_id)
         .bind(project_id)
         .bind(since)
         .bind(until)
+        .bind(objective_id)
         .fetch_one(pool)
         .await?;
     let count = |value: i64| u64::try_from(value).map_err(|_| GoalReadError::Count);
@@ -94,16 +115,21 @@ async fn finished_runs(
     project_id: &str,
     since: DateTime<Utc>,
     until: Option<DateTime<Utc>>,
+    objective_id: Option<&str>,
 ) -> Result<GoalRuns, GoalReadError> {
     let (finished, successful): (i64, i64) = sqlx::query_as(
-        "SELECT count(*), count(*) FILTER (WHERE outcome = 'complete') FROM scarlett.event \
+        "SELECT count(*), count(*) FILTER (WHERE outcome = 'complete') FROM scarlett.event e \
          WHERE org_id = $1 AND factory_project_id = $2 AND kind = 'run_end' \
-           AND at >= $3 AND at < COALESCE($4, CURRENT_TIMESTAMP)",
+           AND at >= $3 AND at < COALESCE($4, CURRENT_TIMESTAMP) \
+           AND ($5::text IS NULL OR EXISTS (SELECT 1 FROM public.factory_board_items b \
+             WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.id::text = e.work_item_id \
+               AND b.metadata->>'objectiveId' = $5))",
     )
     .bind(org_id)
     .bind(project_id)
     .bind(since)
     .bind(until)
+    .bind(objective_id)
     .fetch_one(pool)
     .await?;
     let count = |value| u64::try_from(value).map_err(|_| GoalReadError::Count);
@@ -155,10 +181,10 @@ pub(crate) async fn measure(
         let improvement = objective.improvement.as_ref().map(|metrics| {
             ImprovementReview::from_results(metrics, &key_results)
         });
-        let planning = PlanningTargets::for_domain(objective.domain);
+        let planning = objective.planning_targets.unwrap_or_else(|| PlanningTargets::for_domain(objective.domain));
         let candidate_plan = match (until, objective.planning_capacity) {
             (None, Some(capacity)) => Some(candidates::candidate_plan(
-                pool, objective, org_id, project_id, planning, capacity,
+                pool, objective, org_id, project_id, planning, capacity, file.improvement_share_percent,
             ).await?),
             _ => None,
         };
@@ -166,12 +192,13 @@ pub(crate) async fn measure(
             domain: objective.domain,
             rust_quality: Some(scarlett_core::goals::RustQualityGoals::for_domain(objective.domain)),
             uncertain: objective.uncertain,
-            planning,
+            planning: Some(planning),
             candidate_plan,
             planning_inputs: objective.planning_inputs.clone(),
             id: objective.id.clone(),
             title: objective.title.clone(),
             since: objective.since,
+            business_outcome: scarlett_core::goals::BusinessOutcome::from_results(&key_results),
             key_results,
             improvement,
         });
@@ -194,31 +221,53 @@ async fn measure_results(
         let (card_sample, run_sample) = match result.metric {
             Metric::CardsPublishedUnaided => {
                 if cards.is_none() {
-                    cards = Some(card_publishes(pool, org_id, project_id, objective.since, until).await?);
+                    cards = Some(objective_card_publishes(pool, org_id, project_id, objective.since, until,
+                        objective.improvement.as_ref().map(|_| objective.id.as_str())).await?);
                 }
                 (cards, None)
             }
             Metric::RunSuccess => {
                 if runs.is_none() {
-                    runs = Some(finished_runs(pool, org_id, project_id, objective.since, until).await?);
+                    runs = Some(finished_runs(pool, org_id, project_id, objective.since, until,
+                        objective.improvement.as_ref().map(|_| objective.id.as_str())).await?);
                 }
                 (None, runs)
             }
             Metric::HumanJudgment => {
-                if until.is_some() {
-                    continue;
-                }
-                assessment = assessment::assessment(pool, org_id, project_id, objective, &result.id).await?;
+                assessment = assessment::assessment(pool, org_id, project_id, objective, &result.id, until).await?;
                 (None, None)
             }
+        };
+        let current_percent = card_sample.and_then(CardPublishes::unaided_percent)
+            .or_else(|| run_sample.and_then(GoalRuns::success_percent));
+        let missed = match (current_percent, result.target_percent) {
+            (Some(current), Some(target)) => match result.direction {
+                Some(scarlett_core::goals::GoalDirection::Decrease) => current > target,
+                _ => current < target,
+            },
+            _ => assessment.as_ref().is_some_and(|value| value.judgment == scarlett_core::goals::Judgment::NeedsWork),
+        };
+        let progress_percent = match (result.baseline, result.target_percent, current_percent) {
+            (Some(baseline), Some(target), Some(current)) if target != baseline => {
+                let distance = match result.direction {
+                    Some(scarlett_core::goals::GoalDirection::Decrease) => (baseline - current, baseline - target),
+                    _ => (current - baseline, target - baseline),
+                };
+                (distance.1 > 0.0).then_some(100.0 * distance.0 / distance.1)
+            }
+            _ => None,
         };
         reports.push(KeyResultReport {
             id: result.id.clone(),
             metric: result.metric,
+            outcome_group: result.outcome_group,
             target_percent: result.target_percent,
             assessment,
-            current_percent: card_sample.and_then(CardPublishes::unaided_percent)
-                .or_else(|| run_sample.and_then(GoalRuns::success_percent)),
+            current_percent,
+            baseline: result.baseline,
+            direction: result.direction,
+            progress_percent,
+            controller_action: missed.then_some(scarlett_core::controller_action::ControllerAction::ReconsiderOutcome),
             cards: card_sample,
             runs: run_sample,
             leads_to: result.leads_to.clone(),

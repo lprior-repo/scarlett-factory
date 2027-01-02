@@ -619,7 +619,9 @@ async fn commit_once(
     if changed {
         sqlx::query(
             "UPDATE factory_board_items SET autonomy_armed_at = NULL,
-                 metadata = CASE WHEN $7::bool THEN
+                 metadata = CASE WHEN $2 AND $8::text = 'canceled' AND metadata->>'planType' = 'planned' THEN
+                   jsonb_set((CASE WHEN $7::bool THEN metadata::jsonb - 'reviewRounds' ELSE metadata::jsonb END), '{planType}', to_jsonb('canceled'::text))
+                   WHEN $7::bool THEN
                    (CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END)
                      - 'reviewRounds'
                    ELSE metadata::jsonb END,
@@ -637,6 +639,7 @@ async fn commit_once(
         .bind(next_revision)
         .bind(now)
         .bind(review_reset)
+        .bind(request.stage)
         .execute(&mut *tx)
         .await?;
     }
@@ -1555,6 +1558,26 @@ mod tests {
     const WORK: &str = "72000000-0000-4000-8000-000000000002";
     const CARD: &str = "72000000-0000-4000-8000-000000000003";
     const BINDING: &str = "72000000-0000-4000-8000-000000000004";
+
+    #[test]
+    fn review_transition_records_both_additional_skills() {
+        let runner = json!({"context":"review","skill":"factory-review"});
+        let decisions = phase_decisions(
+            &runner, "review", "building", "human:test", false, local_facts("Fixture"),
+        );
+        assert_eq!(decisions[0]["skillName"], "factory-review");
+        assert_eq!(decisions[0]["additionalSkills"], json!(["test-reviewer", "architectural-drift"]));
+    }
+
+    #[test]
+    fn contract_transition_records_selected_skill() {
+        let runner = json!({"context":"work","skill":"rust-contract"});
+        let decisions = phase_decisions(
+            &runner, "contract", "planning", "human:test", false, local_facts("Fixture"),
+        );
+        assert_eq!(decisions[0]["skillName"], "rust-contract");
+        assert_eq!(decisions[0]["type"], "invokeSkill");
+    }
 
     #[test]
     fn phase_decisions_skip_same_stage_without_reenter() {

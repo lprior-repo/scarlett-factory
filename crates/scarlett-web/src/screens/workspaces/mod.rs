@@ -9,6 +9,8 @@ pub mod workspace;
 pub mod workspace_actions;
 
 #[cfg(test)]
+mod catalog_tests;
+#[cfg(test)]
 mod regression;
 #[cfg(test)]
 mod tests;

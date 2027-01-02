@@ -287,6 +287,9 @@ pub(super) async fn run() -> Result<(), Box<dyn Error>> {
     if let Err(error) = units::migrate_sessions(&pool).await {
         tracing::warn!(%error, "Could not load sessions for resource migration");
     }
+    if let Some(directory) = launch_environment::var("SCARLETT_AGENT_DIRECTORY") {
+        units::stored_agents::file_agents::load(&pool, std::path::Path::new(&directory)).await?;
+    }
     let retired = workflow_import_boot::complete(&pool).await?;
     eprintln!(
         "workflow history import complete; confirmed retirement of {retired} legacy snapshot(s)"

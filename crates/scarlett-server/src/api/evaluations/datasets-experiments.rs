@@ -120,7 +120,19 @@ pub(super) async fn create_experiment(
             );
         }
     };
-    let requested_version = match create_experiment_version(&value) {
+    let legacy_trial = if value.pointer("/grouping/trialIndex").is_some()
+        && value.pointer("/metadata/trialProtocol").is_none()
+    {
+        if let Some(id) = value.get("id").and_then(Value::as_str) {
+            match sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM scarlett_experiments WHERE id=$1 AND \"datasetId\"=$2 AND \"organizationId\"=$3 AND \"projectId\"=$4 AND metadata->'trialProtocol' IS NULL)",
+            ).bind(id).bind(dataset_id).bind(scope.org_id()).bind(scope.project_key()).fetch_one(pool).await {
+                Ok(exists) => exists,
+                Err(_) => return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error reading experiment"}), &headers),
+            }
+        } else { false }
+    } else { false };
+    let requested_version = match create_experiment_version(&value, legacy_trial) {
         Ok(version) => version,
         Err(issues) => {
             return native_json(
@@ -151,6 +163,12 @@ pub(super) async fn create_experiment(
         if !managed_start {
             return native_json(StatusCode::BAD_REQUEST,
                 json!({"error":"Starting and waiting requires an agent or workflow target and cannot be create-only"}), &headers);
+        }
+        if !value.get("id").and_then(Value::as_str)
+            .is_some_and(|id| !id.trim().is_empty() && id.len() <= 256)
+        {
+            return native_json(StatusCode::BAD_REQUEST,
+                json!({"error":"Starting and waiting requires an experiment id of 1 to 256 bytes for retries"}), &headers);
         }
         match completion::WAITERS.try_acquire() {
             Ok(permit) => Some(permit),

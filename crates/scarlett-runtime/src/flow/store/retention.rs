@@ -26,129 +26,91 @@ pub async fn purge(pool: &PgPool, age_ms: i64, limit: i64) -> Result<usize, sqlx
     purge_inner(pool, age_ms, limit, None).await
 }
 
+const PURGE_RUNS_MAX: i64 = 4096;
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PurgeReport {
+    pub deleted: usize,
+    pub skipped_lineages: usize,
+}
+
+pub async fn purge_report(pool: &PgPool, age_ms: i64, limit: i64) -> Result<PurgeReport, sqlx::Error> {
+    purge_lineages(pool, age_ms, limit, None).await
+}
+
 async fn purge_inner(
     pool: &PgPool,
     age_ms: i64,
     limit: i64,
     version: Option<i32>,
 ) -> Result<usize, sqlx::Error> {
+    Ok(purge_lineages(pool, age_ms, limit, version).await?.deleted)
+}
+
+async fn purge_lineages(
+    pool: &PgPool,
+    age_ms: i64,
+    limit: i64,
+    version: Option<i32>,
+) -> Result<PurgeReport, sqlx::Error> {
+    let mut report = PurgeReport::default();
     if age_ms < 0 || limit <= 0 {
-        return Ok(0);
+        return Ok(report);
     }
-    assert!(limit > 0, "purge requires a positive batch limit");
-    let limit_usize = match usize::try_from(limit) {
-        Ok(value) => value,
-        Err(_) => return Ok(0),
-    };
-    assert!(
-        limit_usize > 0,
-        "purge requires a representable batch limit"
-    );
+    let limit = limit.min(PURGE_RUNS_MAX);
     let mut tx = pool.begin().await?;
-    let mut deleted = 0usize;
-    let mut purged_graph_digests = Vec::new();
-    for _ in 0..limit_usize {
-        if !purge_one(
-            &mut tx,
-            age_ms,
-            version,
-            limit_usize,
-            &mut deleted,
-            &mut purged_graph_digests,
-        )
-        .await?
-        {
-            break;
+    let roots: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT r.run_id FROM flow.run r JOIN flow.shard h USING (shard, engine_version) \
+         WHERE r.parent_run IS NULL AND r.status IN ('success','failed','cancelled') \
+         AND r.finished_at <= now() - make_interval(secs => ($1::bigint)::double precision / 1000.0) \
+         AND ($2::integer IS NULL OR r.engine_version=$2) \
+         ORDER BY r.finished_at, r.run_id LIMIT $3 FOR UPDATE OF r SKIP LOCKED",
+    ).bind(age_ms).bind(version).bind(PURGE_RUNS_MAX).fetch_all(&mut *tx).await?;
+    let mut digests = Vec::new();
+    for root in roots {
+        let remaining = limit - i64::try_from(report.deleted).map_err(|_| sqlx::Error::Protocol("purge count overflow".into()))?;
+        if remaining == 0 { break; }
+        let rows = sqlx::query(
+            "WITH RECURSIVE family AS (SELECT run_id, 0 AS depth FROM flow.run WHERE run_id=$1 \
+             UNION ALL SELECT child.run_id, f.depth + 1 FROM flow.run child JOIN family f ON child.parent_run=f.run_id WHERE f.depth < 9) \
+             SELECT r.run_id, r.graph_digest, f.depth, \
+             (r.status IN ('success','failed','cancelled') AND r.finished_at IS NOT NULL \
+              AND r.finished_at <= now() - make_interval(secs => ($2::bigint)::double precision / 1000.0) \
+              AND ($3::integer IS NULL OR r.engine_version=$3) \
+              AND EXISTS (SELECT 1 FROM flow.shard h WHERE h.shard=r.shard AND h.engine_version=r.engine_version) \
+              AND NOT EXISTS (SELECT 1 FROM flow.step s WHERE s.run_id=r.run_id AND s.state IN ('queued','running')) \
+              AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id=r.run_id) \
+              AND NOT EXISTS (SELECT 1 FROM flow.scope sc WHERE sc.run_id=r.run_id AND (sc.state IN ('acquiring','held','releasing') OR sc.sandbox_ref IS NOT NULL)) \
+              AND (f.depth < 9 OR NOT EXISTS (SELECT 1 FROM flow.run c WHERE c.parent_run=r.run_id))) AS eligible \
+             FROM flow.run r JOIN family f USING (run_id) LIMIT $4 FOR UPDATE OF r",
+        ).bind(root).bind(age_ms).bind(version).bind(remaining + 1).fetch_all(&mut *tx).await?;
+        if rows.len() > usize::try_from(remaining).map_err(|_| sqlx::Error::Protocol("purge limit overflow".into()))? {
+            report.skipped_lineages += 1;
+            continue;
         }
+        let mut levels = vec![Vec::new(); 10];
+        let mut family_digests = Vec::new();
+        let mut eligible = true;
+        for row in rows {
+            eligible &= row.try_get::<bool, _>("eligible")?;
+            let depth = usize::try_from(row.try_get::<i32, _>("depth")?)
+                .map_err(|_| sqlx::Error::Protocol("invalid lineage depth".into()))?;
+            levels.get_mut(depth).ok_or_else(|| sqlx::Error::Protocol("invalid lineage depth".into()))?
+                .push(row.try_get::<Uuid, _>("run_id")?);
+            if version.is_some() { family_digests.push(row.try_get::<Vec<u8>, _>("graph_digest")?); }
+        }
+        if !eligible { continue; }
+        for ids in levels.iter().rev().filter(|ids| !ids.is_empty()) {
+            let removed = sqlx::query("DELETE FROM flow.run WHERE run_id = ANY($1)")
+                .bind(ids).execute(&mut *tx).await?.rows_affected();
+            report.deleted += usize::try_from(removed).map_err(|_| sqlx::Error::Protocol("purge count overflow".into()))?;
+        }
+        digests.extend(family_digests);
     }
-    let graph_rows = purge_graph_rows(&mut tx, version, &purged_graph_digests, limit).await?;
+    let graph_rows = purge_graph_rows(&mut tx, version, &digests, limit).await?;
     purge_graphs(&mut tx, graph_rows).await?;
     tx.commit().await?;
-    Ok(deleted)
-}
-
-async fn purge_one(
-    tx: &mut Transaction<'_, Postgres>,
-    age_ms: i64,
-    version: Option<i32>,
-    limit_usize: usize,
-    deleted: &mut usize,
-    purged_graph_digests: &mut Vec<Vec<u8>>,
-) -> Result<bool, sqlx::Error> {
-    let (run_id, graph_digest) = match purge_candidate(&mut *tx, age_ms, version).await? {
-        Some(pair) => pair,
-        None => return Ok(false),
-    };
-    let removed = sqlx::query(
-        "DELETE FROM flow.run r USING flow.shard h WHERE r.run_id = $1 \
-         AND h.shard=r.shard AND h.engine_version=r.engine_version \
-         AND r.status IN ('success', 'failed', 'cancelled') \
-         AND r.finished_at IS NOT NULL \
-         AND r.finished_at <= now() - make_interval(secs => ($2::bigint)::double precision / 1000.0) \
-         AND ($3::integer IS NULL OR r.engine_version = $3) \
-         AND NOT EXISTS (SELECT 1 FROM flow.run child WHERE child.parent_run = r.run_id) \
-         AND NOT EXISTS (SELECT 1 FROM flow.run parent \
-                         WHERE parent.run_id = r.parent_run \
-                           AND (parent.status IN ('running', 'halted') \
-                                OR EXISTS (SELECT 1 FROM flow.scope psc \
-                                           WHERE psc.run_id = parent.run_id \
-                                             AND (psc.state IN ('acquiring', 'held', 'releasing') OR psc.sandbox_ref IS NOT NULL)))) \
-         AND NOT EXISTS (SELECT 1 FROM flow.step s WHERE s.run_id = r.run_id AND s.state IN ('queued', 'running')) \
-         AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id = r.run_id) \
-         AND NOT EXISTS (SELECT 1 FROM flow.scope sc WHERE sc.run_id = r.run_id AND (sc.state IN ('acquiring', 'held', 'releasing') OR sc.sandbox_ref IS NOT NULL))",
-    )
-    .bind(run_id)
-    .bind(age_ms)
-    .bind(version)
-    .execute(&mut **tx)
-    .await?
-    .rows_affected();
-    if removed != 1 {
-        return Ok(false);
-    }
-    *deleted += 1;
-    assert!(
-        *deleted <= limit_usize,
-        "purge deleted more runs than requested"
-    );
-    if version.is_some() {
-        purged_graph_digests.push(graph_digest);
-    }
-    Ok(true)
-}
-
-async fn purge_candidate(
-    tx: &mut Transaction<'_, Postgres>,
-    age_ms: i64,
-    version: Option<i32>,
-) -> Result<Option<(Uuid, Vec<u8>)>, sqlx::Error> {
-    let candidate = sqlx::query(
-        "SELECT r.run_id, r.graph_digest FROM flow.run r \
-         JOIN flow.shard h USING (shard, engine_version) \
-         WHERE r.status IN ('success', 'failed', 'cancelled') \
-           AND r.finished_at IS NOT NULL \
-           AND r.finished_at <= now() - make_interval(secs => ($1::bigint)::double precision / 1000.0) \
-           AND ($2::integer IS NULL OR r.engine_version = $2) \
-           AND NOT EXISTS (SELECT 1 FROM flow.run child WHERE child.parent_run = r.run_id) \
-           AND NOT EXISTS (SELECT 1 FROM flow.run parent \
-                           WHERE parent.run_id = r.parent_run \
-                             AND (parent.status IN ('running', 'halted') \
-                                  OR EXISTS (SELECT 1 FROM flow.scope psc \
-                                             WHERE psc.run_id = parent.run_id \
-                                               AND (psc.state IN ('acquiring', 'held', 'releasing') OR psc.sandbox_ref IS NOT NULL)))) \
-           AND NOT EXISTS (SELECT 1 FROM flow.step s WHERE s.run_id = r.run_id AND s.state IN ('queued', 'running')) \
-           AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id = r.run_id) \
-           AND NOT EXISTS (SELECT 1 FROM flow.scope sc WHERE sc.run_id = r.run_id AND (sc.state IN ('acquiring', 'held', 'releasing') OR sc.sandbox_ref IS NOT NULL)) \
-         ORDER BY r.finished_at ASC, r.run_id ASC LIMIT 1 FOR UPDATE OF r SKIP LOCKED",
-    )
-    .bind(age_ms)
-    .bind(version)
-    .fetch_optional(&mut **tx)
-    .await?;
-    let Some(row) = candidate else {
-        return Ok(None);
-    };
-    Ok(Some((row.try_get("run_id")?, row.try_get("graph_digest")?)))
+    Ok(report)
 }
 
 async fn purge_graph_rows(

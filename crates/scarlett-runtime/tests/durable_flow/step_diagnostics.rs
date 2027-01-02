@@ -43,6 +43,40 @@ async fn failed_step_detail_preserves_safe_diagnostic_after_owner_takeover() -> 
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn empty_failure_diagnostic_has_stable_fallback_after_takeover() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    budget(pool).await?;
+    let run = owner::start_yaml(pool, PROJECT, "empty-diagnostic", "nodes: {work: {step: model, config: {prompt: go}}}", json!({})).await?;
+    let mut first = driver(pool, run, "empty-first").await?;
+    for _ in 0..100 {
+        first.tick().await?;
+        if let Some(claim) = steps::claim(pool, "model", PROJECT, "empty-worker", 30_000).await? {
+            let mut outcome = Outcome::new(Status::Failure, json!(null));
+            outcome.class = Some(" ".into());
+            outcome.message = Some(String::new());
+            assert!(steps::complete(pool, &claim, &results::finish(claim.key, outcome)?).await?);
+        }
+        if status(pool, run).await? != "running" { break; }
+    }
+    let before = owner::inspect(pool, PROJECT, run).await?;
+    assert_eq!(before["status"], "failed");
+    assert_eq!(before["outcomes"][0]["error"], json!({"code": "step_failed", "path": "work", "message": "Step failed"}));
+    assert_eq!(before["step_failures"][0]["code"], "step_failed");
+    assert_eq!(before["step_failures"][0]["message"], "Step failed");
+    let shard = super::agent_api_support::shard_of(pool, run).await?;
+    drop(first);
+    super::expire(pool, shard).await?;
+    let mut second = driver(pool, run, "empty-second").await?;
+    second.tick().await?;
+    let after = owner::inspect(pool, PROJECT, run).await?;
+    assert_eq!(after["step_failures"], before["step_failures"]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn retry_failure_remains_visible_after_success_and_takeover() -> Test {
     let db = super::fixture().await?;
     let pool = &db.pool;
@@ -96,7 +130,7 @@ async fn successful_nested_retry_remains_visible_after_takeover() -> Test {
     let pool = &db.pool;
     owner::install(pool).await?;
     budget(pool).await?;
-    let source = "nodes:\n  nested:\n    step: workflow\n    config:\n      workflow: |\n        nodes: {work: {step: model, config: {prompt: go}, retry: {attempts: 2, delay: 1ms, factor: 1}}}\n";
+    let source = "nodes:\n  nested:\n    step: workflow\n    config:\n      workflow: |\n        nodes:\n          inner:\n            step: workflow\n            config:\n              workflow: |\n                nodes: {work: {step: model, config: {prompt: go}, retry: {attempts: 2, delay: 1ms, factor: 1}}}\n";
     let run = owner::start_yaml(pool, PROJECT, "nested-retry", source, json!({})).await?;
     let mut first = driver(pool, run, "nested-retry-first").await?;
     let mut attempts = 0;
@@ -115,7 +149,7 @@ async fn successful_nested_retry_remains_visible_after_takeover() -> Test {
             }
             assert!(steps::complete(pool, &claim, &results::finish(claim.key, outcome)?).await?);
         }
-        sqlx::query("UPDATE flow.timer t SET due_at=clock_timestamp()-interval '1 second' FROM flow.run r WHERE t.run_id=r.run_id AND r.project_id=$1 AND (r.run_id=$2 OR r.parent_run=$2) AND t.kind='retry'")
+        sqlx::query("WITH RECURSIVE family AS (SELECT run_id FROM flow.run WHERE project_id=$1 AND run_id=$2 UNION ALL SELECT r.run_id FROM flow.run r JOIN family f ON r.parent_run=f.run_id WHERE r.project_id=$1) UPDATE flow.timer SET due_at=clock_timestamp()-interval '1 second' WHERE run_id IN (SELECT run_id FROM family) AND kind='retry'")
             .bind(PROJECT).bind(run).execute(pool).await?;
         if status(pool, run).await? != "running" { break; }
     }
@@ -123,10 +157,15 @@ async fn successful_nested_retry_remains_visible_after_takeover() -> Test {
     let before = owner::inspect(pool, PROJECT, run).await?;
     assert_eq!(before["status"], "success");
     let failures = before["step_failures"].as_array().ok_or("missing failures")?;
-    assert!(failures.iter().any(|failure| failure["path"] == "nested.work"
+    assert!(failures.iter().any(|failure| failure["path"] == "nested.inner.work"
         && failure["code"] == "model_failed"
         && failure["message"] == "Model service unavailable"
         && failure["attempt"] == 1));
+    sqlx::query("WITH RECURSIVE family AS (SELECT run_id FROM flow.run WHERE project_id=$1 AND run_id=$2 UNION ALL SELECT r.run_id FROM flow.run r JOIN family f ON r.parent_run=f.run_id WHERE r.project_id=$1) UPDATE flow.run SET finished_at=now()-interval '2 days' WHERE project_id=$1 AND run_id IN (SELECT run_id FROM family WHERE run_id<>$2)")
+        .bind(PROJECT).bind(run).execute(pool).await?;
+    scarlett_runtime::flow::store::retention::purge(pool, 60 * 60 * 1000, 100).await?;
+    let retained = owner::inspect(pool, PROJECT, run).await?;
+    assert_eq!(retained["step_failures"], before["step_failures"]);
     let shard = super::agent_api_support::shard_of(pool, run).await?;
     drop(first);
     super::expire(pool, shard).await?;
@@ -134,6 +173,11 @@ async fn successful_nested_retry_remains_visible_after_takeover() -> Test {
     second.tick().await?;
     let after = owner::inspect(pool, PROJECT, run).await?;
     assert_eq!(after["step_failures"], before["step_failures"]);
+    sqlx::query("UPDATE flow.run SET finished_at=now()-interval '2 days' WHERE project_id=$1 AND run_id=$2")
+        .bind(PROJECT).bind(run).execute(pool).await?;
+    scarlett_runtime::flow::store::retention::purge(pool, 60 * 60 * 1000, 1).await?;
+    let retained = owner::inspect(pool, PROJECT, run).await?;
+    assert_eq!(retained["step_failures"], before["step_failures"]);
     Ok(())
 }
 #[tokio::test]
@@ -178,6 +222,47 @@ async fn nested_large_retry_history_survives_owner_takeover() -> Test {
     drop(first);
     super::expire(pool, shard).await?;
     let mut second = driver(pool, run, "large-second").await?;
+    second.tick().await?;
+    let after = owner::inspect(pool, PROJECT, run).await?;
+    assert_eq!(after["step_failures"], before["step_failures"]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn nested_restart_preserves_prior_execution_failures_after_takeover() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    budget(pool).await?;
+    let source = "nodes:\n  nested:\n    step: workflow\n    config:\n      workflow: |\n        nodes:\n          work:\n            step: model\n            config: {prompt: go}\n            retry: {attempts: 2, delay: 1ms, factor: 1}\n            next: {to: done, restart: true}\n          done: {step: noop}\n";
+    let run = owner::start_yaml(pool, PROJECT, "nested-restart-diagnostics", source, json!({})).await?;
+    let mut first = driver(pool, run, "nested-restart-first").await?;
+    let mut attempts = 0;
+    for _ in 0..200 {
+        first.tick().await?;
+        while let Some(claim) = steps::claim(pool, "model", PROJECT, "nested-restart-worker", 30_000).await? {
+            attempts += 1;
+            let mut outcome = if attempts == 1 { Outcome::new(Status::Failure, json!(null)) } else { Outcome::new(Status::Success, json!("done")) };
+            if attempts == 1 {
+                outcome.class = Some("model_failed".into());
+                outcome.message = Some("Model service unavailable".into());
+            }
+            assert!(steps::complete(pool, &claim, &results::finish(claim.key, outcome)?).await?);
+        }
+        sqlx::query("UPDATE flow.timer t SET due_at=clock_timestamp()-interval '1 second' FROM flow.run r WHERE t.run_id=r.run_id AND r.project_id=$1 AND r.parent_run=$2 AND t.kind='retry'")
+            .bind(PROJECT).bind(run).execute(pool).await?;
+        if status(pool, run).await? != "running" { break; }
+    }
+    assert_eq!(attempts, 2);
+    let before = owner::inspect(pool, PROJECT, run).await?;
+    assert_eq!(before["status"], "success");
+    let failures = before["step_failures"].as_array().ok_or("missing failures")?;
+    assert!(failures.iter().any(|failure| failure["path"] == "nested.work" && failure["code"] == "model_failed" && failure["message"] == "Model service unavailable" && failure["attempt"] == 1));
+    let shard = super::agent_api_support::shard_of(pool, run).await?;
+    drop(first);
+    super::expire(pool, shard).await?;
+    let mut second = driver(pool, run, "nested-restart-second").await?;
     second.tick().await?;
     let after = owner::inspect(pool, PROJECT, run).await?;
     assert_eq!(after["step_failures"], before["step_failures"]);

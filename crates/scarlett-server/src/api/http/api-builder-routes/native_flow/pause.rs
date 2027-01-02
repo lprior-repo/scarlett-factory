@@ -31,12 +31,20 @@ async fn handle(pool: &PgPool, project: String, run: &str, request: Request, pau
         Ok(scope) => scope,
         Err(response) => return private(response),
     };
+    let auth = match super::request_auth::resolve_request_auth(&request) {
+        Ok(auth) => auth,
+        Err(_) => return private(failure(StatusCode::UNAUTHORIZED, "unauthorized", request.headers())),
+    };
+    let actor = match super::answer::request_actor(&request, auth.user_id) {
+        Ok(actor) => actor,
+        Err(response) => return private(response),
+    };
     let (parts, body) = request.into_parts();
     let headers = &parts.headers;
     let response = match tokio::time::timeout(READ_TIMEOUT, to_bytes(body, 1024)).await {
         Ok(Ok(bytes)) => match serde_json::from_slice::<RunControl>(&bytes) {
             Ok(control) if control.execution >= 0 => {
-                change(pool, &scope, control.execution, paused, headers).await
+                change(pool, &scope, control.execution, paused, &actor, headers).await
             }
             _ => failure(StatusCode::BAD_REQUEST, "Invalid run control body", headers),
         },
@@ -45,10 +53,10 @@ async fn handle(pool: &PgPool, project: String, run: &str, request: Request, pau
     private(response)
 }
 
-async fn change(pool: &PgPool, scope: &Scope, execution: i32, paused: bool, headers: &HeaderMap) -> Response {
+async fn change(pool: &PgPool, scope: &Scope, execution: i32, paused: bool, actor: &scarlett_runtime::api_runs::control::Actor, headers: &HeaderMap) -> Response {
     let change = async {
         authorize(pool, scope).await?;
-        owner::set_execution_paused(pool, &scope.project, scope.run, execution, paused).await
+        owner::set_execution_paused(pool, &scope.project, scope.run, execution, paused, actor).await
     };
     use owner::HoldChange;
     match tokio::time::timeout(READ_TIMEOUT, change).await {

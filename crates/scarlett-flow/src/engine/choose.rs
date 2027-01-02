@@ -13,7 +13,12 @@ pub(super) fn propose(
         .get(firing.node.as_usize())
         .ok_or(ErrorKind::UnknownFiring)?;
     let context = env::after(s, id)?;
-    propose_groups(s, node, &context, &|_| true, errors)
+    let failed = !node.tolerates_failure
+        && firing.outcome.as_ref().is_some_and(|outcome| outcome.status.failed());
+    propose_groups(s, node, &context, &|edge| {
+        !failed || s.live().graph().nodes.get(edge.to.as_usize())
+            .is_some_and(|target| target.kind != "publish")
+    }, errors)
 }
 
 pub(super) fn propose_groups(

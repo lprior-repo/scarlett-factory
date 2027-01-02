@@ -187,11 +187,13 @@ pub async fn resume(
     match verdict {
         Decision::Queue => {
             let accepted = store::waits::answer_locked(&mut tx, project, key, &body).await?;
-            Ok(if accepted {
-                Resumed::Accepted
+            if accepted {
+                tx.commit().await?;
+                Ok(Resumed::Accepted)
             } else {
-                Resumed::NotSuspended
-            })
+                tx.rollback().await?;
+                Ok(Resumed::NotSuspended)
+            }
         }
         Decision::Final(result) => {
             tx.rollback().await?;

@@ -55,6 +55,8 @@ struct Builder<'a> {
     outputs: BTreeMap<String, String>,
     hidden: BTreeSet<String>,
     tails: Vec<String>,
+    heads: Vec<String>,
+    head_first: bool,
     guarded: BTreeSet<String>,
     fan_in: bool,
     ended: bool,
@@ -82,6 +84,8 @@ fn build(steps: Vec<Value>, path: &mut String) -> Result<(Fields, String), &'sta
         hidden: BTreeSet::new(),
         order: Vec::new(),
         tails: Vec::new(),
+        heads: Vec::new(),
+        head_first: true,
         guarded: BTreeSet::new(),
         fan_in: false,
         ended: false,
@@ -132,6 +136,11 @@ impl Builder<'_> {
                 .ok_or("invalid node")?
                 .insert("join".into(), Value::from("any"));
         }
+        if self.head_first {
+            self.heads.push(id.clone());
+            self.head_first = false;
+        }
+        let heads = std::mem::take(&mut self.heads);
         for tail in std::mem::take(&mut self.tails) {
             let guarded = self.guarded.contains(&tail);
             let parent = self
@@ -139,13 +148,18 @@ impl Builder<'_> {
                 .get_mut(&tail)
                 .and_then(Value::as_object_mut)
                 .ok_or("invalid predecessor")?;
+            let target = if heads.is_empty() {
+                id.as_str().into()
+            } else {
+                heads[0].as_str().into()
+            };
             if guarded {
                 parent.insert(
                     "parallel".into(),
-                    Value::from([super::policy::success_route(&id)]),
+                    Value::from([super::policy::success_route(&target)]),
                 );
             } else {
-                parent.insert("next".into(), Value::String(id.as_str().into()));
+                parent.insert("next".into(), Value::String(target));
             }
         }
         self.tails.push(id.as_str().into());
@@ -301,6 +315,8 @@ impl Builder<'_> {
     fn run_branch(&mut self, steps: Vec<Value>, base: &str) -> Result<Exit, &'static str> {
         let mark = self.order.len();
         self.tails.clear();
+        self.heads.clear();
+        self.head_first = true;
         self.fan_in = false;
         self.ended = false;
         self.sequence(steps, base)?;
@@ -316,6 +332,8 @@ impl Builder<'_> {
             ended: self.ended,
             new,
         };
+        self.heads.clear();
+        self.head_first = true;
         self.ended = false;
         Ok(exit)
     }

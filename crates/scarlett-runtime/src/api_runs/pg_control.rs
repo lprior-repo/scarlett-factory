@@ -6,9 +6,12 @@ use serde_json::Value;
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
+use scarlett_flow::question::QuestionKind;
+
 use super::control::{
     Actor, Answer, Applied, Command, ControlChannel, ControlError, ControlKind, ControlStore,
-    Question, QuestionId, QuestionType, ResultKind, Run, RunId, Scope, Status, Timeline,
+    InterviewOption, Question, QuestionId, QuestionType, ResultKind, Run, RunId, Scope, Status,
+    Timeline, TimelineEntry,
 };
 use super::pg_signal::{LiveChannel, live_channel};
 use super::{ApiRunError, ulid_to_uuid, uuid_to_ulid};
@@ -78,10 +81,12 @@ fn ensure_controllable(run: &Run, interrupt: bool) -> Result<(), ControlError> {
         }
         Status::Running | Status::Blocked => {}
         Status::Removing | Status::Failed { .. } | Status::Succeeded | Status::Dead => {
-            return Err(coded_conflict(
-                format!("Run no longer accepts a {noun}."),
-                code,
-            ));
+            let detail = format!("Run no longer accepts a {noun}.");
+            return Err(if interrupt {
+                coded_conflict(detail, code)
+            } else {
+                super::control::SteerError::Finished.conflict(detail)
+            });
         }
         _ => return Err(coded_conflict("Run is not currently running.", code)),
     }
@@ -180,6 +185,16 @@ fn projected_status(snapshot: &owner::ControlSnapshot) -> Result<Status, Control
     Ok(status)
 }
 
+fn api_question_type(kind: QuestionKind) -> QuestionType {
+    match kind {
+        QuestionKind::Freeform => QuestionType::Freeform,
+        QuestionKind::YesNo => QuestionType::YesNo,
+        QuestionKind::Confirmation => QuestionType::Confirmation,
+        QuestionKind::MultipleChoice => QuestionType::MultipleChoice,
+        QuestionKind::MultiSelect => QuestionType::MultiSelect,
+    }
+}
+
 fn project(
     metadata: super::store::ControlRun,
     snapshot: owner::ControlSnapshot,
@@ -202,14 +217,25 @@ fn project(
         .questions
         .iter()
         .map(|question| {
+            let spec = &question.spec;
             Ok(Question {
                 id: question_id(question.key)?,
                 text: question.text.clone(),
                 stage: question.node.clone(),
-                question_type: QuestionType::Freeform,
-                options: Vec::new(),
-                allow_freeform: false,
-                timeout_seconds: None,
+                question_type: api_question_type(spec.kind),
+                options: spec
+                    .options
+                    .iter()
+                    .map(|option| InterviewOption {
+                        key: option.key.clone(),
+                        label: option.label.clone(),
+                        description: option.description.clone(),
+                        preview: None,
+                    })
+                    .collect(),
+                allow_freeform: spec.allow_freeform,
+                default_answer: spec.default.clone(),
+                timeout_seconds: question.timeout_seconds,
                 context_display: None,
             })
         })
@@ -324,7 +350,7 @@ fn unarchived(run: &Run) -> Result<(), ControlError> {
 
 fn authorize(run: &Run, actor: &Actor, command: &Command) -> Result<(), ControlError> {
     if command.user_only() {
-        if matches!(actor, Actor::Worker { .. }) {
+        if !matches!(actor, Actor::User(_)) {
             return Err(ControlError::UserRequired);
         }
         return Ok(());
@@ -414,6 +440,7 @@ async fn signal(
     scope: &Scope,
     id: &RunId,
     run: Run,
+    actor: &Actor,
     kind: SignalKind,
     stage: Option<&str>,
     text: Option<String>,
@@ -428,7 +455,7 @@ async fn signal(
     }
     let run_id = decode_id(id)?;
     let ack =
-        super::pg_signal::record(tx, scope.project(), run_id, kind, stage, text, mode).await?;
+        super::pg_signal::record(tx, scope.project(), run_id, kind, stage, text, mode, actor).await?;
     let mut applied = completed(run);
     applied.result = ResultKind::Control(ack);
     Ok(applied)
@@ -448,6 +475,45 @@ async fn request_pending(
     } else {
         Err(conflict("Run is already terminal."))
     }
+}
+
+async fn record_completed_control(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: &Scope,
+    id: &RunId,
+    command: &str,
+) -> Result<(), ControlError> {
+    sqlx::query(
+        "INSERT INTO flow.run_control (run_id, command, requested_at, acknowledged_at)
+         SELECT run_id, $3, clock_timestamp(), clock_timestamp() FROM flow.run
+         WHERE project_id = $1 AND run_id = $2
+         ON CONFLICT (run_id) DO UPDATE SET command = EXCLUDED.command,
+         requested_at = EXCLUDED.requested_at, acknowledged_at = EXCLUDED.acknowledged_at",
+    )
+    .bind(scope.project())
+    .bind(decode_id(id)?)
+    .bind(command)
+    .execute(&mut **tx)
+    .await
+    .map_err(store_error)?;
+    Ok(())
+}
+
+async fn completed_unpause(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: &Scope,
+    id: &RunId,
+) -> Result<bool, ControlError> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM flow.run_control c JOIN flow.run r ON r.run_id = c.run_id
+         WHERE r.project_id = $1 AND r.run_id = $2 AND c.command = 'unpause'
+         AND c.acknowledged_at IS NOT NULL)",
+    )
+    .bind(scope.project())
+    .bind(decode_id(id)?)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(store_error)
 }
 
 async fn start(
@@ -477,7 +543,7 @@ async fn start(
         )?;
     }
     hold_result(
-        owner::release(tx, scope.project(), decode_id(id)?, HoldReason::Submitted)
+        owner::release(tx, scope.project(), decode_id(id)?, HoldReason::Submitted, actor)
             .await
             .map_err(store_error)?,
     )?;
@@ -490,6 +556,7 @@ async fn answer_question(
     id: &RunId,
     question_id: &QuestionId,
     answer: &Answer,
+    actor: &Actor,
 ) -> Result<Applied, ControlError> {
     let run = get_in(tx, scope, id).await?;
     unarchived(&run)?;
@@ -510,13 +577,15 @@ async fn answer_question(
                 conflict("Question no longer exists or was already answered.")
             }
         })?;
-    let Answer::Text(text) = answer else {
-        return Err(ControlError::Invalid {
-            detail: "Flow ask steps accept only nonempty text answers.".to_owned(),
-        });
-    };
     super::control::validate_answer(question, answer)?;
-    if text.len() > 4096 {
+    let value = match answer {
+        Answer::Yes => Value::Bool(true),
+        Answer::No => Value::Bool(false),
+        Answer::Selected(text) | Answer::Text(text) => Value::String(text.clone()),
+        Answer::MultiSelected(keys) => serde_json::json!(keys),
+        _ => return Err(ControlError::Invalid { detail: "Answer does not match question type.".to_owned() }),
+    };
+    if serde_json::to_vec(&value).map_err(store_error)?.len() > 4096 {
         return Err(ControlError::Invalid {
             detail: "Answer text must be at most 4096 bytes.".to_owned(),
         });
@@ -529,9 +598,12 @@ async fn answer_question(
         attempt,
     };
     let accepted =
-        owner::answer_execution_in(tx, scope.project(), key, Value::String(text.clone()))
+        owner::answer_execution_in(tx, scope.project(), key, value, actor)
             .await
-            .map_err(store_error)?;
+            .map_err(|error| match error {
+                sqlx::Error::Protocol(detail) if detail == "invalid answer for question type or option" => ControlError::Invalid { detail },
+                other => store_error(other),
+            })?;
     if !accepted {
         return Err(ControlError::RevisionConflict);
     }
@@ -547,6 +619,7 @@ async fn retry(
     scope: &Scope,
     id: &RunId,
     new_id: &RunId,
+    actor: &Actor,
 ) -> Result<Applied, ControlError> {
     if id == new_id {
         return Err(ControlError::Invalid {
@@ -555,7 +628,7 @@ async fn retry(
     }
     let source_id = decode_id(id)?;
     let inserted_id = decode_id(new_id)?;
-    super::store::retry_in(tx, scope, source_id, inserted_id)
+    super::store::retry_in(tx, scope, source_id, inserted_id, actor)
         .await
         .map_err(|error| match error {
             ApiRunError::Active => conflict(format!("run {} must be terminal to retry", id)),
@@ -603,7 +676,7 @@ impl ControlStore for PgControlStore {
                 authorize(&run, actor, &command)?;
                 match command {
                     Command::Cancel => cancel(&mut tx, scope, id).await,
-                    Command::Retry { new_id } => retry(&mut tx, scope, id, &new_id).await,
+                    Command::Retry { new_id } => retry(&mut tx, scope, id, &new_id, actor).await,
                     Command::Start { resume } => start(&mut tx, scope, id, actor, resume).await,
                     Command::Approve => {
                         let run = get_in(&mut tx, scope, id).await?;
@@ -619,6 +692,7 @@ impl ControlStore for PgControlStore {
                                 scope.project(),
                                 decode_id(id)?,
                                 HoldReason::Approval,
+                                actor,
                             )
                             .await
                             .map_err(store_error)?,
@@ -632,7 +706,7 @@ impl ControlStore for PgControlStore {
                             return Err(conflict("Run is not pending approval."));
                         }
                         let reason = super::control::denial_reason(reason.as_deref())?;
-                        match owner::deny_api(&mut tx, scope.project(), decode_id(id)?, &reason)
+                        match owner::deny_api(&mut tx, scope.project(), decode_id(id)?, &reason, actor)
                             .await
                             .map_err(store_error)?
                         {
@@ -668,6 +742,7 @@ impl ControlStore for PgControlStore {
                             Status::Paused { .. } => Ok(completed(run)),
                             Status::Submitted | Status::Runnable => {
                                 hold_result(owner::hold(&mut tx, scope.project(), decode_id(id)?, HoldReason::Paused).await.map_err(store_error)?)?;
+                                record_completed_control(&mut tx, scope, id, "pause").await?;
                                 Ok(completed(get_in(&mut tx, scope, id).await?))
                             }
                             Status::Running if run.channel == ControlChannel::None => {
@@ -693,10 +768,14 @@ impl ControlStore for PgControlStore {
                             return Err(conflict("Run control request is already pending."));
                         }
                         let Status::Paused { prior } = &run.status else {
+                            if completed_unpause(&mut tx, scope, id).await? {
+                                return Ok(completed(run));
+                            }
                             return Err(conflict("Run is not paused."));
                         };
                         if matches!(prior.as_ref(), Status::Submitted | Status::Runnable) {
-                            hold_result(owner::release(&mut tx, scope.project(), decode_id(id)?, HoldReason::Paused).await.map_err(store_error)?)?;
+                            hold_result(owner::release(&mut tx, scope.project(), decode_id(id)?, HoldReason::Paused, actor).await.map_err(store_error)?)?;
+                            record_completed_control(&mut tx, scope, id, "unpause").await?;
                             return Ok(completed(get_in(&mut tx, scope, id).await?));
                         }
                         request_pending(&mut tx, scope, id, "unpause").await?;
@@ -721,6 +800,7 @@ impl ControlStore for PgControlStore {
                             scope,
                             id,
                             run,
+                            actor,
                             SignalKind::Steer,
                             stage.as_deref(),
                             Some(text),
@@ -734,6 +814,7 @@ impl ControlStore for PgControlStore {
                             scope,
                             id,
                             run,
+                            actor,
                             SignalKind::Interrupt,
                             stage.as_deref(),
                             text,
@@ -742,7 +823,7 @@ impl ControlStore for PgControlStore {
                         .await
                     }
                     Command::Answer { question, answer } => {
-                        answer_question(&mut tx, scope, id, &question, &answer).await
+                        answer_question(&mut tx, scope, id, &question, &answer, actor).await
                     }
                     Command::Fork { .. } | Command::Rewind { .. } => {
                         Err(unsupported("Checkpoint lineage"))
@@ -769,8 +850,32 @@ impl ControlStore for PgControlStore {
         id: &'a RunId,
     ) -> Pin<Box<dyn Future<Output = Result<Timeline, ControlError>> + Send + 'a>> {
         Box::pin(async move {
-            let _ = self.get(scope, id).await?;
-            Err(unsupported("Checkpoint timelines"))
+            let run_id = decode_id(id)?;
+            let (_, stages) = super::stages::completed_stages(&self.pool, scope, run_id)
+                .await
+                .map_err(api_error)?
+                .ok_or(ControlError::NotFound)?;
+            let entries = stages
+                .into_iter()
+                .zip(1_u64..)
+                .map(|(stage, ordinal)| TimelineEntry {
+                    ordinal,
+                    checkpoint_seq: stage.first_event_seq,
+                    execution: stage.execution as u64,
+                    firing: u64::from(stage.firing),
+                    attempt: stage.attempt,
+                    node_name: stage.name,
+                    visit: stage.visit,
+                    stage: Some(stage.id),
+                    workspace: None,
+                    run_commit_sha: None,
+                    diff_summary: None,
+                })
+                .collect();
+            Ok(Timeline {
+                entries,
+                forked_from: None,
+            })
         })
     }
 }

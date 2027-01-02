@@ -111,6 +111,11 @@ impl Fixture {
             Change::Add => fs::write(cwd.join("tests/new.rs"), b"new test\n")?,
             Change::Rename => fs::rename(cwd.join("tests/example.rs"), cwd.join("outside.rs"))?,
             Change::Delete => fs::remove_file(cwd.join("tests/example.rs"))?,
+            Change::Core(path) => {
+                let target = cwd.join(path);
+                fs::create_dir_all(target.parent().ok_or("core parent")?)?;
+                fs::write(target, b"proposed change\n")?;
+            }
         }
         git.local(&["add", "--all"])?;
         let tree = git.local(&["write-tree"])?;
@@ -209,6 +214,7 @@ enum Change {
     Add,
     Rename,
     Delete,
+    Core(&'static str),
 }
 
 #[tokio::test]
@@ -269,7 +275,19 @@ async fn release_without_receipt_files_records_reason() -> TestResult {
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL"]
 async fn protected_policy_edit_requires_independent_review_before_seal() -> TestResult {
-    for change in [Change::Add, Change::Rename, Change::Delete] {
+    for change in [
+        Change::Add,
+        Change::Rename,
+        Change::Delete,
+        Change::Core("goals/product.yaml"),
+        Change::Core("budgets/daily.yaml"),
+        Change::Core("ledger/period.json"),
+        Change::Core("gates/config.yaml"),
+        Change::Core("holdouts/private.rs"),
+        Change::Core("event-log/events.json"),
+        Change::Core("merge-rules/policy.yaml"),
+        Change::Core("authority/owners.yaml"),
+    ] {
         let mut fixture = Fixture::new().await?;
         let protected = fixture.receipt_for(change)?;
         fixture

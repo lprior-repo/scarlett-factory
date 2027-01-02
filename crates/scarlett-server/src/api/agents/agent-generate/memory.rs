@@ -96,6 +96,10 @@ impl Run {
         self.owns_thread.then_some(&self.thread)
     }
 
+    pub(super) fn task_tenant(&self) -> &MemoryScope {
+        &self.scope
+    }
+
     pub(super) fn read_only(&self) -> bool {
         self.read_only
     }
@@ -179,7 +183,13 @@ pub(super) fn read_only_option(request: &Value, config: &Value) -> Option<bool> 
             .or_else(|| memory.pointer("/config/options/readOnly"))
             .or_else(|| memory.pointer("/options/readOnly"))
     }
-    configured(request).or_else(|| configured(config)).and_then(Value::as_bool)
+    let requested = configured(request).and_then(Value::as_bool);
+    let inherited = configured(config).and_then(Value::as_bool);
+    if requested == Some(true) || inherited == Some(true) {
+        Some(true)
+    } else {
+        requested.or(inherited)
+    }
 }
 
 pub(super) fn semantic_recall_error(headers: &HeaderMap) -> Response {
@@ -249,8 +259,7 @@ pub(super) async fn prepare(
         return Err(storage_failure(headers));
     };
     let exists = stored_thread.is_some();
-    if call.read_only
-        && !exists
+    if !exists
         && thread_owned_by_another_resource(pool, scope, thread, resource)
             .await
             .map_err(|_| storage_failure(headers))?
@@ -1388,8 +1397,8 @@ impl StreamTurn {
         self.run.task_steps.first().map(|step| step.id.as_str())
     }
 
-    pub(super) fn task_scope(&self) -> Option<(&PgPool, &str)> {
-        self.run.task_thread().map(|thread| (&self.pool, thread))
+    pub(super) fn task_scope(&self) -> Option<(&PgPool, &MemoryScope, &str)> {
+        self.run.task_thread().map(|thread| (&self.pool, self.run.task_tenant(), thread))
     }
 
     pub(super) fn read_only(&self) -> bool {

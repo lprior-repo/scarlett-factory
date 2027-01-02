@@ -156,12 +156,17 @@ async fn legacy_session_rejects_invalid_submissions_and_bounds_pending_replies()
     for id in [1, 2] {
         assert_eq!(raw(&router, Method::POST, &endpoint, Some(ping(id))).await?.0, StatusCode::ACCEPTED);
     }
-    assert_eq!(send(&router, Method::POST, &endpoint, Some(ping(3))).await?.0, StatusCode::TOO_MANY_REQUESTS);
+    let third = {
+        let router = router.clone();
+        let endpoint = endpoint.clone();
+        tokio::spawn(async move { raw(&router, Method::POST, &endpoint, Some(ping(3))).await })
+    };
     assert_eq!(raw(&router, Method::POST, &endpoint, Some(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))).await?.0, StatusCode::ACCEPTED);
     for id in [1, 2] {
         let response: Value = serde_json::from_str(&frame(&mut stream, "message").await?)?;
         assert_eq!(response, json!({"jsonrpc":"2.0","id":id,"result":{}}));
     }
-    assert_eq!(message(&router, &endpoint, &mut stream, ping(3)).await?, json!({"jsonrpc":"2.0","id":3,"result":{}}));
+    assert_eq!(timeout(Duration::from_secs(3), third).await???.0, StatusCode::ACCEPTED);
+    assert_eq!(serde_json::from_str::<Value>(&frame(&mut stream, "message").await?)?, json!({"jsonrpc":"2.0","id":3,"result":{}}));
     Ok(())
 }

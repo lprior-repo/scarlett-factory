@@ -110,10 +110,14 @@ async fn collector_transient_failure_retries_batch() -> TestResult {
         started: Some(time), ended: Some(time), failed: false, input: None, output: None,
         project_id: None, run_id: None, session_id: None, provider: None, model: None,
     };
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let pool = PgPool::connect(&db.url()).await?;
+    crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     let (queue, receiver) = mpsc::channel(1);
-    queue.send(row.convert(None, &[]).unwrap()).await?;
+    let span = row.convert(None, &[]);
+    queue.send(Delivery { span, transaction: "1".into(), cursor: 1 }).await?;
     drop(queue);
-    timeout(Duration::from_secs(10), deliver(destination.exporter, receiver)).await?;
+    timeout(Duration::from_secs(10), deliver(destination.exporter, receiver, pool, "retry".into())).await?;
     let body = received.try_recv()?;
     assert_eq!(body["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["name"], "agent_run");
     assert!(attempts.load(Ordering::SeqCst) >= 5);
@@ -142,12 +146,12 @@ async fn shutdown_delivers_committed_hierarchy_in_one_scrubbed_authenticated_bat
         "OTEL_EXPORTER_OTLP_ENDPOINT" => Some(base.clone()),
         _ => settings(key),
     }).unwrap().unwrap();
-    let worker = TraceExport::launch(pool.clone(), destination).await?;
     let mut rollback = pool.begin().await?;
     let discarded = INSERT.replace("0123456789abcdef0123456789abcdef", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
     sqlx::query(&discarded).bind(super::super::FIXTURE_PROJECT).execute(&mut *rollback).await?;
     rollback.rollback().await?;
     sqlx::query(INSERT).bind(super::super::FIXTURE_PROJECT).execute(&pool).await?;
+    let worker = TraceExport::launch(pool.clone(), destination).await?;
     worker.shutdown().await;
     server.abort();
     let (headers, body) = received.try_recv()?;
@@ -172,6 +176,19 @@ async fn shutdown_delivers_committed_hierarchy_in_one_scrubbed_authenticated_bat
 }
 
 #[tokio::test]
+async fn restarted_exporter_resumes_from_saved_cursor() -> TestResult {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let pool = PgPool::connect(&db.url()).await?;
+    crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    let (first, _) = cursor::load(&pool, "endpoint").await?;
+    cursor::save(&pool, "endpoint", "42", 7).await?;
+    let (second, position) = cursor::load(&pool, "endpoint").await?;
+    assert_eq!((second.as_str(), position), ("42", 7));
+    assert_eq!(first, "0");
+    Ok(())
+}
+
+#[tokio::test]
 async fn full_queue_waits_until_all_spans_are_received() -> TestResult {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let pool = PgPool::connect(&db.url()).await?;
@@ -182,11 +199,11 @@ async fn full_queue_waits_until_all_spans_are_received() -> TestResult {
     sqlx::query(INSERT).bind(super::super::FIXTURE_PROJECT).execute(&pool).await?;
     let (queue, mut receiver) = mpsc::channel(1);
     let (stop, shutdown) = oneshot::channel();
-    let worker = tokio::spawn(forward(pool, start, None, Vec::new(), queue, shutdown));
+    let worker = tokio::spawn(forward(pool, start, 0, None, Vec::new(), queue, shutdown));
     tokio::time::sleep(Duration::from_millis(500)).await;
     let mut ids = Vec::new();
     for _ in 0..4 {
-        let span = timeout(Duration::from_secs(3), receiver.recv()).await?.ok_or("feed closed")?;
+        let span = timeout(Duration::from_secs(3), receiver.recv()).await?.ok_or("feed closed")?.span.ok_or("no span")?;
         ids.push(span.span_context.span_id().to_string());
     }
     ids.sort();

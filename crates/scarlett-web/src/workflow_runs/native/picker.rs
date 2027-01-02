@@ -118,7 +118,7 @@ fn run_table(project: &str, runs: &[RunRow], onselect: EventHandler<RunTarget>) 
                             Ok(target) => rsx! { button { r#type: "button", "data-native-run": "{row.run_id}",
                                 onclick: move |_| onselect.call(target.clone()), "{row.run_id}"
                             } },
-                            Err(message) => rsx! { span { role: "alert", "Invalid run entry: {message}" } },
+                            Err(error) => rsx! { span { role: "alert", "Invalid run entry: " {error.message()} } },
                         }
                     }
                     td { "{row.status}" } td { "{row.execution}" }

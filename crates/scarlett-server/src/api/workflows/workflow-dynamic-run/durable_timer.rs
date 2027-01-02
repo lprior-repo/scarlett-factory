@@ -3,6 +3,7 @@ use std::borrow::Cow;
 use chrono::{TimeZone, Utc};
 use serde_json::Value;
 
+use scarlett_core::contracts::workflow_mapping_template::{TemplateContext, resolve_template};
 use scarlett_core::contracts::workflow_recovery::{timer_duration_from_ms, timer_duration_until};
 
 pub(super) fn wake_at(
@@ -64,6 +65,54 @@ pub(super) fn anchored_entry(
 ) -> Result<Cow<'_, Value>, String> {
     let elapsed_ms = now_ms.saturating_sub(started_at_ms).max(0) as f64;
     anchor(entry, elapsed_ms, now_ms)
+}
+
+pub(super) fn fixed_timer<'a>(
+    entry: &'a Value,
+    recorded: Option<&str>,
+    input: &Value,
+    execution: &super::Execution,
+) -> (Cow<'a, Value>, Option<String>) {
+    let template = entry
+        .get("date")
+        .and_then(Value::as_str)
+        .filter(|_| entry.get("type").and_then(Value::as_str) == Some("sleepUntil"))
+        .filter(|date| date.contains("${"));
+    let Some(template) = template else {
+        return (Cow::Borrowed(entry), None);
+    };
+    let date = match recorded {
+        Some(date) => date.to_owned(),
+        None => match resolve_date(template, input, execution) {
+            Some(date) => date,
+            None => return (Cow::Borrowed(entry), None),
+        },
+    };
+    let Some(object) = entry.as_object() else {
+        return (Cow::Borrowed(entry), None);
+    };
+    if chrono::DateTime::parse_from_rfc3339(&date).is_err() {
+        return (Cow::Borrowed(entry), None);
+    }
+    let mut object = object.clone();
+    object.insert("date".to_owned(), Value::String(date.clone()));
+    (Cow::Owned(Value::Object(object)), Some(date))
+}
+
+fn resolve_date(template: &str, input: &Value, execution: &super::Execution) -> Option<String> {
+    let empty = serde_json::Map::new();
+    let request_context = execution.request_context.as_object().unwrap_or(&empty);
+    resolve_template(
+        template,
+        TemplateContext {
+            input_data: Some(input),
+            init_data: Some(&execution.init_data),
+            state: Some(&execution.state),
+            request_context,
+        },
+        &execution.step_results,
+    )
+    .ok()
 }
 
 fn anchor(entry: &Value, elapsed_ms: f64, now_ms: i64) -> Result<Cow<'_, Value>, String> {

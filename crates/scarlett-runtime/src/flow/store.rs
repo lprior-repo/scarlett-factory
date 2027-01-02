@@ -19,6 +19,7 @@ pub mod expiry;
 pub mod group;
 pub mod history;
 pub mod holds;
+pub mod host_chain;
 pub mod inbox;
 pub mod machines;
 pub mod observability;

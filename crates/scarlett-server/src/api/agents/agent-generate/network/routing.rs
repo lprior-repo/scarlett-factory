@@ -1,5 +1,30 @@
 use super::*;
 
+#[derive(Clone)]
+pub(in crate::units) struct DelegationStart(
+    pub std::sync::Arc<dyn Fn(&str, &mut Value) -> Result<(), String> + Send + Sync>,
+);
+
+pub(super) fn apply_delegation_hook(extensions: &axum::http::Extensions, id: &str, body: &mut Value) -> Result<(), String> {
+    if let Some(hook) = extensions.get::<DelegationStart>() {
+        if body.get("requestContext").is_none() {
+            body["requestContext"] = json!({});
+        }
+        (hook.0)(id, &mut body["requestContext"])?;
+    }
+    Ok(())
+}
+
+impl Network {
+    pub(super) async fn finish(&mut self, text: &str) -> Result<(), Failure> {
+        self.terminal_memory = self.write_memory.then(|| text.to_owned());
+        self.finished = true;
+        let results = std::mem::take(&mut self.results);
+        self.event("finish", json!({"text":text,"steps":results}));
+        Ok(())
+    }
+}
+
 pub(super) fn primitive_catalog(root: &Value) -> serde_json::Map<String, Value> {
     let mut primitives = serde_json::Map::new();
     for (name, child) in root
@@ -123,7 +148,12 @@ pub(super) fn memory_ids(input: &Value, run_id: &str, owner: &str) -> (String, S
 }
 
 pub(super) fn delegated_memory(thread: &str, resource: &str, agent: &str, read_only: bool) -> Value {
-    json!({"thread":format!("{thread}-{}",uuid::Uuid::new_v4()),"resource":format!("{resource}-{agent}"),"readOnly":read_only})
+    let mut hash = blake3::Hasher::new();
+    for part in [thread, resource, agent] {
+        hash.update(&(part.len() as u64).to_le_bytes());
+        hash.update(part.as_bytes());
+    }
+    json!({"thread":format!("delegation-{}",hash.finalize().to_hex()),"resource":format!("{resource}-{agent}"),"readOnly":read_only})
 }
 
 pub(super) fn streamed_text(bytes: &[u8]) -> Result<String, &'static str> {

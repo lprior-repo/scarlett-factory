@@ -440,6 +440,7 @@ pub enum ErrorKind {
     RoutingBlocked,
     Fallthrough,
     ScopeFailed,
+    WorkspaceCheckpoint,
     Expansion,
     Limit,
     RestartLimit,

@@ -31,8 +31,9 @@ impl FromStr for LogId {
             "resources" => Ok(Self::Resources),
             _ => {
                 let digits = text.strip_prefix("execution ").ok_or(InvalidLogId)?;
-                if digits.len() > 10
-                    || digits.starts_with('+')
+                if digits.is_empty()
+                    || digits.len() > 10
+                    || !digits.bytes().all(|byte| byte.is_ascii_digit())
                     || (digits.len() > 1 && digits.starts_with('0'))
                 {
                     return Err(InvalidLogId);
@@ -66,6 +67,9 @@ mod tests {
             "",
             "execution",
             "execution x",
+            "execution ",
+            "execution ١",
+            "execution -0",
             "engine 1",
             "execution -1",
             "execution +1",

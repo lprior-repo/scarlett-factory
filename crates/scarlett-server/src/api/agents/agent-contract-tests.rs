@@ -18,6 +18,9 @@ use uuid::Uuid;
 #[path = "agent-operation-tests.rs"]
 mod operations;
 
+#[path = "agent-tool-context-tests.rs"]
+mod tool_context;
+
 #[tokio::test]
 async fn production_router_resolves_only_an_existing_project_in_the_callers_org() -> TestResult {
     let fx = fixture().await?;
@@ -103,12 +106,17 @@ async fn fixture() -> TestResult<Fixture> {
     let storage = crate::units::agent_controller::test_support::storage_at(&url);
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    sqlx::query("INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1, $2, 'local', 'Agent fixture', now(), now())")
+        .bind(test_support::PROJECT)
+        .bind(test_support::ORG)
+        .execute(&pool)
+        .await?;
     test_support::scope_raw_inserts(&pool).await?;
     Ok(Fixture { pool, url, _db: db })
 }
 
 fn router(fx: &Fixture) -> Router {
-    unscoped_router(fx).layer(axum::Extension(test_support::scope()))
+    router_as(fx, test_support::scope())
 }
 
 fn production_router(fx: &Fixture) -> Router {
@@ -116,7 +124,18 @@ fn production_router(fx: &Fixture) -> Router {
 }
 
 fn router_as(fx: &Fixture, scope: StoredScope) -> Router {
-    unscoped_router(fx).layer(axum::Extension(scope))
+    let principal = crate::units::contract::ApiPrincipal::new(
+        scope.org_id(),
+        scope.user_id(),
+        vec![scope.project_id()],
+        Some(scope.project_id()),
+        crate::units::contract::PrincipalKind::Local,
+    );
+    let project = crate::units::contract::ProjectScope::new(scope.org_id(), scope.project_id());
+    unscoped_router(fx)
+        .layer(axum::Extension(scope))
+        .layer(axum::Extension(project))
+        .layer(axum::Extension(principal))
 }
 
 fn unscoped_router(fx: &Fixture) -> Router {

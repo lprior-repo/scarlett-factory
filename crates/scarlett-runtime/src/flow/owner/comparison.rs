@@ -52,6 +52,36 @@ pub async fn replay_run(
     }))
 }
 
+pub async fn replay_with_decisions(
+    pool: &PgPool,
+    project: &str,
+    run: Uuid,
+    execution: Option<i32>,
+    decisions: Vec<Vec<scarlett_flow::engine::Choice>>,
+) -> Result<Value, Error> {
+    let history = api::read_log(pool, project, run, execution, false)
+        .await?
+        .ok_or(Error::RowNotFound)?;
+    let mut decisions = decisions.into_iter();
+    let mut missing = false;
+    let replay = scarlett_flow::replay::replay_alternative(history.graph, &history.records, |_| {
+        match decisions.next() {
+            Some(choices) => Some(choices),
+            None => { missing = true; None }
+        }
+    }).map_err(|_| invalid())?;
+    if missing || decisions.next().is_some() {
+        return Err(invalid());
+    }
+    Ok(json!({
+        "execution": history.execution,
+        "records": history.records.len(),
+        "finished": replay.state.finished(),
+        "status": replay.state.finished().then(|| replay.state.status()),
+        "commands": replay.commands.len(),
+    }))
+}
+
 fn effect<'a>(state: &'a State, command: &Command) -> Option<(&'a str, &'a str, Option<u64>)> {
     assert!(!state.live().graph().nodes.is_empty());
     assert!(!state.live().graph().scopes.is_empty());

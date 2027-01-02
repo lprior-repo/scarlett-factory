@@ -343,6 +343,9 @@ async fn initialize(
     sqlx::raw_sql(include_str!("../../../../../migrations/0490-knowledge.sql"))
         .execute(&mut *transaction)
         .await?;
+    sqlx::raw_sql(include_str!("../../../../../migrations/0526-knowledge-evidence.sql"))
+        .execute(&mut *transaction)
+        .await?;
     sqlx::query(
         r#"CREATE TABLE IF NOT EXISTS public.scarlett_provider_accounts (
             "authorId" text NOT NULL, "providerId" text NOT NULL, "connectionId" text NOT NULL,

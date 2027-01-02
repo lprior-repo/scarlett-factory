@@ -94,12 +94,11 @@ async fn restart(
         return Err(inactive(headers));
     }
     let (workflow, admission_body) = pinned(workflow_id, &stored, headers)?;
-    let mut extensions = services.extensions.clone();
-    if let Some(identity) = stored.admission.as_ref().and_then(|value| value.get("executionIdentity")) {
-        super::recovery::restore_identity(services.storage, identity, scope.project_key(), &mut extensions)
-            .await.map_err(|_| error(StatusCode::FORBIDDEN, "Workflow identity is no longer authorized", headers))?;
+    let identity = stored.admission.as_ref().and_then(|value| value.get("executionIdentity"));
+    let caller = super::recovery::admission_identity(services, Some(scope.project_key()));
+    if identity.is_none() || caller.as_ref() != identity {
+        return Err(error(StatusCode::FORBIDDEN, "Workflow identity does not match the caller", headers));
     }
-    let services = Services { storage: services.storage, extensions: &extensions, headers };
     let mut body = admission_body.clone();
     merge_request_context(&mut body, options);
     let run = MountedRun {
@@ -109,7 +108,7 @@ async fn restart(
         run_id,
         project_id: Some(scope.project_key()),
     };
-    recover_with_admission(&services, run, &body, &admission_body).await
+    recover_with_admission(services, run, &body, &admission_body).await
 }
 
 fn without_live_request_keys(context: &Map<String, Value>) -> Map<String, Value> {
@@ -161,7 +160,7 @@ pub(super) fn merge_request_context(body: &mut Value, options: &Value) {
     body["requestContext"] = Value::Object(context);
 }
 
-async fn stored_result(
+pub(super) async fn stored_result(
     storage: &ProjectReads,
     scope: &StoredScope,
     workflow_id: &str,

@@ -1261,6 +1261,23 @@ fn result_lines_written_by_candidate_code_are_rejected() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn each_hidden_clause_must_run_independently() -> TestResult {
+    let lab = Lab::new()?;
+    lab.hide_tests(&[
+        ("missing", "pub fn no_test() {}\n"),
+        ("multiple", "#[test] fn first() {}\n#[test] fn second() {}\n"),
+    ])?;
+    let request = lab.candidate(&fixed())?;
+    let server = lab.serve()?;
+    lab.submit(&request)?;
+    let answer = lab.answer(&request)?;
+    assert!(matches!(answer, VerificationAnswer::Rejected { .. }), "{answer:?}");
+    assert_eq!(lab.receipts()?, 0);
+    assert!(server.terminate()?.success());
+    Ok(())
+}
+
 const ADDS_LARGE: &str =
     "#[test]\nfn adds_large_numbers() {\n    assert_eq!(fixture::add(700, 41), 741);\n}\n";
 const ADDS_NEGATIVE: &str =
@@ -1268,6 +1285,30 @@ const ADDS_NEGATIVE: &str =
 
 #[path = "verify_serve_cli/holdout_misses.rs"]
 mod holdout_misses;
+
+#[test]
+fn verifier_replays_private_counterexamples_for_each_candidate() -> TestResult {
+    let lab = Lab::new()?;
+    let replay = lab.file("replay.rs");
+    fs::write(&replay, ADDS_NEGATIVE)?;
+    fs::set_permissions(&replay, fs::Permissions::from_mode(0o600))?;
+    let mut package = Lab::package();
+    package["replay"] = json!([{ "clause": "negative-case", "file": replay }]);
+    lab.write_package_policy(&package)?;
+    let source = fixed().replace("a + b", "if a < 0 { 0 } else { a + b }");
+    let answer = judge(&lab, |checkout| {
+        Ok(fs::write(checkout.join("src/lib.rs"), source)?)
+    })?;
+    assert_eq!(answer, VerificationAnswer::Rejected {
+        code: RejectionCode::HoldoutFailed,
+        detail: "negative-case".into(),
+    });
+    let answer = judge(&lab, |checkout| {
+        Ok(fs::write(checkout.join("src/lib.rs"), fixed())?)
+    })?;
+    assert_eq!(answer, VerificationAnswer::Issued);
+    Ok(())
+}
 
 #[test]
 fn a_candidate_that_only_fits_the_visible_tests_learns_only_the_clause() -> TestResult {

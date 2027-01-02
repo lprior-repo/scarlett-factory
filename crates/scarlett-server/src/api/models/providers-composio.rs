@@ -65,6 +65,8 @@ pub(super) fn respond(result: Result<Value>, headers: &HeaderMap) -> Response {
 }
 
 pub(super) struct Authorization<'a> {
+    pub org: &'a str,
+    pub project: uuid::Uuid,
     pub owner: &'a str,
     pub scope: &'a str,
     pub toolkit: &'a str,

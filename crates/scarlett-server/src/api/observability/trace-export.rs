@@ -10,6 +10,8 @@ use tokio::{sync::{mpsc, oneshot}, task::JoinHandle, time::{interval, timeout, M
 
 #[path = "trace-destination.rs"]
 mod destination;
+#[path = "trace-export-cursor.rs"]
+mod cursor;
 
 const BATCH: usize = 64;
 const PAGE_LIMIT: i64 = 64;
@@ -44,12 +46,12 @@ pub(crate) async fn start(pool: &PgPool, offline: bool) -> Option<TraceExport> {
 
 impl TraceExport {
     async fn launch(pool: PgPool, destination: destination::Destination) -> sqlx::Result<Self> {
-        let start: String = sqlx::query_scalar("SELECT pg_snapshot_xmax(pg_current_snapshot())::text")
-            .fetch_one(&pool).await?;
+        let key = identity(&destination.endpoint);
+        let (start, position) = cursor::load(&pool, &key).await?;
         let (stop, shutdown) = oneshot::channel();
         let (queue, receiver) = mpsc::channel(QUEUE);
-        let reader = tokio::spawn(forward(pool, start, destination.content, destination.fields, queue, shutdown));
-        let sender = tokio::spawn(deliver(destination.exporter, receiver));
+        let reader = tokio::spawn(forward(pool.clone(), start, position, destination.content, destination.fields, queue, shutdown));
+        let sender = tokio::spawn(deliver(destination.exporter, receiver, pool, key));
         Ok(Self { stop, reader, sender })
     }
 
@@ -66,7 +68,13 @@ impl TraceExport {
     }
 }
 
-async fn deliver(exporter: impl SpanExporter, mut receiver: mpsc::Receiver<SpanData>) {
+struct Delivery {
+    span: Option<SpanData>,
+    transaction: String,
+    cursor: i64,
+}
+
+async fn deliver(exporter: impl SpanExporter, mut receiver: mpsc::Receiver<Delivery>, pool: PgPool, key: String) {
     loop {
         let mut batch = Vec::with_capacity(BATCH);
         if receiver.recv_many(&mut batch, BATCH).await == 0 { break; }
@@ -78,13 +86,23 @@ async fn deliver(exporter: impl SpanExporter, mut receiver: mpsc::Receiver<SpanD
                 Ok(_) => (),
             }
         }
+        let Some((transaction, position)) = batch.last().map(|last| (last.transaction.clone(), last.cursor)) else { continue; };
+        let spans: Vec<SpanData> = batch.into_iter().filter_map(|delivery| delivery.span).collect();
         let mut reported = false;
-        loop {
-            if matches!(timeout(SEND_TIMEOUT, exporter.export(batch.clone())).await, Ok(Ok(()))) {
+        while !spans.is_empty() {
+            if matches!(timeout(SEND_TIMEOUT, exporter.export(spans.clone())).await, Ok(Ok(()))) {
                 break;
             }
             if !reported {
-                tracing::warn!(count = batch.len(), "Collector unavailable; retrying trace batch");
+                tracing::warn!(count = spans.len(), "Collector unavailable; retrying trace batch");
+                reported = true;
+            }
+            tokio::time::sleep(POLL).await;
+        }
+        let mut reported = false;
+        while cursor::save(&pool, &key, &transaction, position).await.is_err() {
+            if !reported {
+                tracing::warn!("Trace export cursor save failed; retrying");
                 reported = true;
             }
             tokio::time::sleep(POLL).await;
@@ -146,9 +164,8 @@ struct Record {
     model: Option<String>,
 }
 
-async fn forward(pool: PgPool, mut xid: String, content: Option<Redactor>, fields: Vec<String>,
-    queue: mpsc::Sender<SpanData>, mut shutdown: oneshot::Receiver<()>) {
-    let mut cursor = 0;
+async fn forward(pool: PgPool, mut xid: String, mut cursor: i64, content: Option<Redactor>, fields: Vec<String>,
+    queue: mpsc::Sender<Delivery>, mut shutdown: oneshot::Receiver<()>) {
     let mut ticks = interval(POLL);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut draining = false;
@@ -174,9 +191,8 @@ async fn forward(pool: PgPool, mut xid: String, content: Option<Redactor>, field
         for mut row in page {
             let next_xid = std::mem::take(&mut row.transaction_id);
             let next_cursor = row.cursor_id;
-            if let Some(span) = row.convert(content.as_ref(), &fields) {
-                if queue.send(span).await.is_err() { return; }
-            }
+            let delivery = Delivery { span: row.convert(content.as_ref(), &fields), transaction: next_xid.clone(), cursor: next_cursor };
+            if queue.send(delivery).await.is_err() { return; }
             xid = next_xid;
             cursor = next_cursor;
         }

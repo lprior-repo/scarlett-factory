@@ -41,7 +41,11 @@ pub(in super::super) async fn record(
         Ok(false) => return error(StatusCode::FORBIDDEN, "Only the project owner can assess this goal"),
         Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "Owner lookup failed"),
     }
-    let Some(file) = goals_file() else { return missing(&headers) };
+    #[cfg(test)]
+    let test_file = request.extensions().get::<std::path::PathBuf>().cloned();
+    #[cfg(not(test))]
+    let test_file: Option<std::path::PathBuf> = None;
+    let Some(file) = test_file.or_else(goals_file) else { return missing(&headers) };
     let Ok(bytes) = to_bytes(request.into_body(), 2048).await else {
         return error(StatusCode::BAD_REQUEST, "Assessment body is unreadable or too large");
     };

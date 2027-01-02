@@ -345,13 +345,13 @@ fn link_wire_format_matches_run_api_and_rejects_legacy_fields() {
             "owner": "example-org",
             "repo": "run_api",
             "number": 270,
-            "html_url": "https://github.com/example-org/engine/pull/270"
+            "html_url": "https://github.com/example-org/run_api/pull/270"
         })
     );
     assert!(
         serde_json::from_value::<PullRequestLink>(serde_json::json!({
             "provider": "github",
-            "html_url": "https://github.com/example-org/engine/pull/270",
+            "html_url": "https://github.com/example-org/run_api/pull/270",
             "number": 270,
             "owner": "example-org",
             "repo": "run_api"
@@ -370,10 +370,15 @@ async fn merge_intent_is_recorded_once_and_completes_idempotently() {
     assert_eq!(first.method, "squash");
     let replay = store.request_merge(&run, "rebase", at(21)).await.unwrap();
     assert_eq!(replay, first);
-    store.complete_merge(&run, at(22)).await.unwrap();
+    store.complete_merge(&run, &"a".repeat(40), at(22)).await.unwrap();
     let merged = store.read_merge(&run).await.unwrap().unwrap();
     assert_eq!(merged.status, MergeStatus::Merged);
     assert_eq!(merged.error, None);
+    assert_eq!(merged.merge_commit_sha.as_deref(), Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+    let checks: Vec<String> = sqlx::query_scalar("SELECT check_kind FROM scarlett_post_merge_checks WHERE org_id=$1 AND project_id=$2 AND run_id=$3 AND merge_commit_sha=$4 ORDER BY check_kind")
+        .bind(&run.org_id).bind(&run.project_id).bind(run.run_id).bind("a".repeat(40))
+        .fetch_all(store.pool()).await.unwrap();
+    assert_eq!(checks, vec!["benchmark", "mutation", "specification"]);
     assert_eq!(merged.requested_at, at(20));
     assert_eq!(merged.updated_at, at(22));
     let still_merged = store.request_merge(&run, "merge", at(23)).await.unwrap();
@@ -398,7 +403,7 @@ async fn failed_merge_intent_records_the_error_and_allows_a_retry() {
     assert_eq!(failed.error.as_deref(), Some("GitHub unavailable"));
     let retry = store.request_merge(&run, "merge", at(32)).await.unwrap();
     assert_eq!(retry.status, MergeStatus::Failed);
-    store.complete_merge(&run, at(33)).await.unwrap();
+    store.complete_merge(&run, &"a".repeat(40), at(33)).await.unwrap();
     let merged = store.read_merge(&run).await.unwrap().unwrap();
     assert_eq!(merged.status, MergeStatus::Merged);
     assert_eq!(merged.error, None);

@@ -2,6 +2,13 @@ use scarlett_core::contracts::open_decisions::{self, OpenDecision, SettledDecisi
 use scarlett_runtime::turn::{controller_chat::CancelFlag, controller_turn::InteractiveTool};
 use serde_json::{Value, json};
 
+#[path = "controller-contract-draft.rs"]
+mod contract_draft;
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "controller-contract-draft-tests.rs"]
+mod contract_draft_tests;
+
 #[cfg(target_os = "linux")]
 use scarlett_runtime::session_runtime::workspace_fs::{
     PLAN_LIMIT, WorkspacePath, read_checkout_file, write_checkout_plan,
@@ -174,10 +181,14 @@ impl InteractiveTools {
         self.offered.iter().filter_map(|name| match *name {
             super::repository::READ => Some(super::repository::read_schema()),
             "factory_write_plan" => Some(json!({"type":"function","function":{
-                "name":"factory_write_plan", "description":"Write or replace a private Markdown plan, then pass the returned path to submit_plan for review.",
+                "name":"factory_write_plan", "description":"Write a private Markdown plan or a JSON contract draft. Pass their paths to submit_plan.",
                 "parameters":{"type":"object","required":["name","content"],"additionalProperties":false,
-                    "properties":{"name":{"type":"string","description":"One filename stem (without .md)"},"content":{"type":"string","minLength":1}}}
+                    "properties":{"name":{"type":"string","description":"Filename stem; add .contract.json for a contract draft"},"content":{"type":"string","minLength":1}}}
             }})),
+            "submit_plan" => scarlett_runtime::turn::builtin_tools::controller_tool_schema(name).map(|mut schema| {
+                schema["function"]["parameters"]["properties"]["contractPath"] = json!({"type":"string","description":"Path to the contract JSON draft alongside the plan"});
+                schema
+            }),
             name => scarlett_runtime::turn::builtin_tools::controller_tool_schema(name),
         })
     }
@@ -234,12 +245,19 @@ impl InteractiveTools {
         ) && !name.trim().is_empty()
             && !matches!(name, "." | "..")
             && !name.ends_with(".md")
-            && name.len() <= 252
+            && name.len() <= 240
             && !name.contains(['/', '\\', '\0'])
             && !content.trim().is_empty()
             && content.len() <= PLAN_LIMIT
         {
-            let path = format!(".artifacts/plans/{name}.md");
+            let path = if name.ends_with(".contract.json") {
+                if let Err(message) = contract_draft::ContractDraft::parse(content) {
+                    return json!({"isError":true,"content":message});
+                }
+                format!(".artifacts/plans/{name}")
+            } else {
+                format!(".artifacts/plans/{name}.md")
+            };
             if workspace
                 .write(
                     path.clone(),
@@ -273,9 +291,31 @@ impl InteractiveTools {
             && let Some(plan) = workspace.capture(relative, PLAN_LIMIT).await
             && !plan.trim().is_empty()
         {
-            return InteractiveTool::Suspend(
-                json!({"path":path,"plan":plan,"openDecisions":decisions}),
-            );
+            let mut payload = json!({"path":path,"plan":plan,"openDecisions":decisions});
+            if let Some(contract_path) = args.get("contractPath") {
+                let Some(contract_path) = contract_path.as_str() else {
+                    return reject("Contract path must be a string.");
+                };
+                let Some(name) = contract_path.strip_prefix(".artifacts/plans/") else {
+                    return reject("Contract must be in the plans directory.");
+                };
+                if !name.ends_with(".contract.json") || name.contains(['/', '\\', '\0']) {
+                    return reject("Contract must be a JSON draft in the plans directory.");
+                }
+                let Ok(relative) = WorkspacePath::parse(contract_path) else {
+                    return reject("Invalid contract path.");
+                };
+                let Some(content) = workspace.capture(relative, PLAN_LIMIT).await else {
+                    return reject("Contract draft cannot be read.");
+                };
+                let draft = match contract_draft::ContractDraft::parse(&content) {
+                    Ok(draft) => draft,
+                    Err(message) => return reject(message),
+                };
+                payload["contractPath"] = json!(contract_path);
+                payload["contractDraft"] = json!(draft);
+            }
+            return InteractiveTool::Suspend(payload);
         }
         let _ = decisions;
         reject(

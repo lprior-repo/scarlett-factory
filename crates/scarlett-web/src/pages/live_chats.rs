@@ -330,6 +330,12 @@ fn Conversation(project_id: String, loaded: Loaded, new_route: Route) -> Element
                     p { role: "status", "Read-only memory: turns are not saved or included in later history." }
                 }
                 Link { to: new_route, "New conversation" }
+                if let Some(run_id) = state.run_id.read().clone() {
+                    Link {
+                        to: Route::RunDetail { project_id: project_id.clone(), run_id, query: String::new() },
+                        "View run"
+                    }
+                }
                 button {
                     r#type: "button",
                     onclick: move |_| {

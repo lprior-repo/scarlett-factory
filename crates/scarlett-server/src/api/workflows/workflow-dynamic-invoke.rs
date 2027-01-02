@@ -118,12 +118,17 @@ pub(super) fn invoke_tool(
     tool_id: String,
     input: Value,
     headers: HeaderMap,
+    context: Option<Value>,
 ) -> futures_util::future::BoxFuture<'static, Result<Value, InvokeError>> {
     Box::pin(async move {
+        let mut body = json!({"data": input});
+        if let Some(context) = context {
+            body["requestContext"] = context;
+        }
         let request = request_with_body(
             Method::POST,
             &format!("/api/tools/{tool_id}/execute"),
-            json!({"data": input}),
+            body,
             &headers,
         )?;
         let response = agents::execute_tool(

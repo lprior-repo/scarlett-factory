@@ -22,6 +22,28 @@ const CHAIN: &str = r#"nodes:
 "#;
 
 #[tokio::test]
+async fn resume_before_root_declaration_uses_the_fallback_policy() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let source = "stall_timeout: 1000\nnodes:\n  work:\n    step: noop\n";
+    let run = owner::start_yaml(pool, PROJECT, "before-root", source, json!({})).await?;
+    sqlx::query("UPDATE flow.run SET created_at = clock_timestamp() - interval '2 seconds' WHERE project_id = $1 AND run_id = $2")
+        .bind(PROJECT).bind(run).execute(pool).await?;
+    assert_eq!(owner::restart(pool, "other", run).await?, Restarted::Missing);
+    assert_eq!(owner::restart(pool, PROJECT, run).await?, Restarted::Cancelled);
+    let (state, bytes): (String, Vec<u8>) = sqlx::query_as("SELECT status, result FROM flow.run WHERE project_id = $1 AND run_id = $2")
+        .bind(PROJECT).bind(run).fetch_one(pool).await?;
+    assert_eq!(state, "stalled");
+    assert_eq!(scarlett_runtime::flow::store::codec::unpack(&bytes)?, r#"{"reason":"run_inactivity_timeout"}"#);
+    let tasks: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.step WHERE run_id = $1 AND state IN ('queued', 'running')")
+        .bind(run).fetch_one(pool).await?;
+    assert_eq!(tasks, 0);
+    assert_eq!(owner::restart(pool, PROJECT, run).await?, Restarted::Settled("stalled".into()));
+    Ok(())
+}
+
+#[tokio::test]
 async fn finished_and_foreign_runs_are_not_restarted() -> Test {
     let db = super::fixture().await?;
     let pool = &db.pool;

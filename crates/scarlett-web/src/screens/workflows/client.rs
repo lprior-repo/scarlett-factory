@@ -75,6 +75,13 @@ pub async fn request<T: DeserializeOwned>(
     project: &str,
 ) -> Result<T, RequestError> {
     let name = method.to_string();
+    #[cfg(test)]
+    if let Some(method_name) = match method { Method::GET => Some("GET"), Method::POST => Some("POST"), Method::PUT => Some("PUT"), Method::PATCH => Some("PATCH"), Method::DELETE => Some("DELETE"), _ => None } {
+        if let Some(response) = crate::api::test_request(method_name, path, body.cloned(), Some(project)) {
+            let value = response.await.map_err(|error| RequestError { method: name.clone(), path: path.to_owned(), status: error.status, detail: Some(error.message), unauthorized: error.status == Some(401) })?;
+            return serde_json::from_value(value).map_err(|_| RequestError::new(&name, path.to_owned(), "The server returned invalid JSON".to_owned()));
+        }
+    }
     let failure = |status: Option<u16>, detail: Option<String>| RequestError {
         method: name.clone(),
         path: path.to_owned(),

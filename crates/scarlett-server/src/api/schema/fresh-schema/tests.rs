@@ -16,6 +16,8 @@ use uuid::Uuid;
 mod workspace_timeout_tests;
 #[path = "project-schema-tests.rs"]
 mod project_schema_tests;
+#[path = "retire-worker-records-tests.rs"]
+mod retire_worker_records_tests;
 
 pub(crate) struct Lab {
     pub(crate) pool: PgPool,

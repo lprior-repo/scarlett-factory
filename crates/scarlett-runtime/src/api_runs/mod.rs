@@ -2,6 +2,7 @@ pub mod definitions;
 #[path = "definitions-pg.rs"]
 mod definitions_pg;
 pub mod git_materializer;
+pub mod host_processes;
 pub mod run_settings;
 pub use definitions_pg::{PgRunDefinitions, reconcile_interrupted};
 mod alias;
@@ -15,6 +16,7 @@ pub mod pg_control;
 mod pg_signal;
 mod pg_source;
 pub mod run_changes;
+pub mod stage_checkpoints;
 pub mod run_lineage;
 pub mod run_logs;
 pub mod stages;

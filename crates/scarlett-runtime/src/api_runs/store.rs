@@ -447,6 +447,7 @@ pub async fn retry_in(
     scope: &Scope,
     source_id: Uuid,
     new_id: Uuid,
+    actor: &super::control::Actor,
 ) -> Result<(), ApiRunError> {
     if source_id == new_id {
         return Err(ApiRunError::Conflict);
@@ -541,6 +542,7 @@ pub async fn retry_in(
     .bind(source_id)
     .execute(&mut **tx)
     .await?;
+    owner::record_intervention(tx, scope.project(), source_id, None, "manual retry", actor).await?;
     Ok(())
 }
 

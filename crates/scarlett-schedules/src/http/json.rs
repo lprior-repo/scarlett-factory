@@ -81,6 +81,7 @@ pub(super) fn schedule_json(schedule: &Schedule, run: Option<&RunSummary>) -> Va
     insert_optional(&mut fields, "lastRunId", schedule.last_run_id.clone());
     insert_optional(&mut fields, "metadata", schedule.metadata.clone());
     match &schedule.target {
+        Target::Report(kind) => { fields.insert("reportKind".to_owned(), json!(kind)); }
         Target::Agent(agent) => {
             fields.insert("agentId".to_owned(), json!(agent.agent_id));
             fields.insert("prompt".to_owned(), json!(agent.prompt));

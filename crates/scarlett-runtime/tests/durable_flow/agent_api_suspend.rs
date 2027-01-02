@@ -50,6 +50,25 @@ const PARALLEL: &str = r#"nodes:
 "#;
 
 #[tokio::test]
+async fn automatic_answer_closes_question_and_reaches_next_step() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    budget(pool).await?;
+    let source = "nodes:\n  gate: {step: ask, config: {question: 'approve?', auto_answer: true, default: approved}, next: step2}\n  step2: {step: model, config: {prompt: two, input: '${{ nodes.gate.output }}'}}\n";
+    let run = owner::start_yaml(pool, PROJECT, "automatic-answer", source, json!({})).await?;
+    let mut o = driver(pool, run, "automatic-owner").await?;
+    assert_eq!(drive(&mut o, pool, run).await?, ["step2"]);
+    assert_eq!(status(pool, run).await?, "success");
+    assert_eq!(result(pool, run).await?, json!({"node": "step2", "saw": "approved"}));
+    assert!(owner::suspensions(pool, PROJECT, run).await?.is_empty());
+    let state: String = sqlx::query_scalar("SELECT state FROM flow.step WHERE run_id=$1 AND queue='wait'")
+        .bind(run).fetch_one(pool).await?;
+    assert_eq!(state, "done");
+    Ok(())
+}
+
+#[tokio::test]
 async fn suspend_then_resume_delivers_data_to_next_step() -> Test {
     let db = super::fixture().await?;
     let pool = &db.pool;

@@ -169,13 +169,13 @@ impl Channel {
     }
 
     pub(super) async fn send(&self, agent: &str, body: &Value) -> Reply {
-        let channel = body["channel"].as_str().filter(|v| !v.is_empty() && v.len() <= 256)
+        let channel = body["channel"].as_str().filter(|v| !v.trim().is_empty() && v.len() <= 256 && !v.chars().any(char::is_control))
             .ok_or_else(|| failure(StatusCode::BAD_REQUEST, "Channel is required"))?;
         let text = body["text"].as_str().filter(|v| !v.is_empty() && v.len() <= 40000)
             .ok_or_else(|| failure(StatusCode::BAD_REQUEST, "Message text is required"))?;
         let thread = match body.get("threadTs") {
             None | Some(Value::Null) => None,
-            Some(Value::String(value)) if !value.is_empty() && value.len() <= 256 => Some(value.as_str()),
+            Some(Value::String(value)) if !value.trim().is_empty() && value.len() <= 256 && !value.chars().any(char::is_control) => Some(value.as_str()),
             _ => return Err(failure(StatusCode::BAD_REQUEST, "Invalid thread timestamp")),
         };
         let mut tx = self.storage.pool.begin().await.map_err(storage_error)?;

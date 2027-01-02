@@ -35,6 +35,24 @@ async fn unpublished_agent_is_not_dispatched() -> Result<(), Box<dyn std::error:
     Ok(())
 }
 
+#[tokio::test]
+async fn private_agent_of_another_owner_cannot_be_scheduled() -> Result<(), Box<dyn std::error::Error>> {
+    let (db, router) = super::super::tests::mounted_router().await?;
+    let pool = sqlx::PgPool::connect(&db.url()).await?;
+    let project = uuid::Uuid::parse_str(super::super::tests::PROJECT)?;
+    sqlx::query(r#"INSERT INTO public.scarlett_agents (id, status, "authorId", visibility, "createdAt", "updatedAt", org_id, project_id) VALUES ('private-schedule-agent', 'published', 'another-owner', 'private', now(), now(), 'local', $1)"#)
+        .bind(project).execute(&pool).await?;
+    let (status, body) = super::super::tests::request(&router, Method::POST, "/api/schedules", Some(json!({
+        "id":"private-check", "agentId":"private-schedule-agent", "prompt":"Hello",
+        "runAt":chrono::Utc::now().timestamp_millis() + 60_000
+    }))).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let (status, body) = super::super::tests::request(&router, Method::GET, "/api/schedules", None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["schedules"], json!([]));
+    Ok(())
+}
+
 #[test]
 fn agent_error_with_partial_text_is_not_recorded_as_success() {
     let failed = agent_result(&json!({

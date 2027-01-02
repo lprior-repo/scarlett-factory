@@ -10,6 +10,7 @@ use scarlett_scrub::{Policy, Redactor};
 use super::SEND_TIMEOUT;
 
 pub(super) struct Destination {
+    pub endpoint: String,
     pub exporter: SpanExporter,
     pub content: Option<Redactor>,
     pub fields: Vec<String>,
@@ -112,5 +113,5 @@ pub(super) fn destination(get: impl Fn(&str) -> Option<String>) -> Result<Option
         resource = resource.with_attribute(opentelemetry::KeyValue::new("deployment.environment.name", environment));
     }
     exporter.set_resource(&resource.build());
-    Ok(Some(Destination { exporter, content, fields }))
+    Ok(Some(Destination { endpoint: url.to_string(), exporter, content, fields }))
 }

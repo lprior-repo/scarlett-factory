@@ -209,6 +209,12 @@ pub(crate) fn RunDetail(project_id: String, run_id: String, query: String) -> El
 }
 
 #[component]
+pub(crate) fn RunReport(project_id: String, run_id: String) -> Element {
+    let child = rsx! { screens::runs::report::RunReportScreen { project: project_id.clone(), run_id } };
+    rsx! { FactoryShell { project_id, active: "runs".to_string(), board_context: false, child } }
+}
+
+#[component]
 pub(crate) fn RunAskRunApi(project_id: String, run_id: String, query: String) -> Element {
     let _ = query;
     let child = rsx! { live_ask::Ask { project_id: project_id.clone(), run_id: Some(run_id) } };

@@ -95,6 +95,7 @@ pub(super) async fn start_auto_baseline(pool: &sqlx::PgPool) -> TestResult {
             pool,
             "public",
             ReserveRequest {
+                project_id: "fixture-project",
                 reservation_id: &reservation_id,
                 work_id: &work_id,
                 owner_id: &owner_id,

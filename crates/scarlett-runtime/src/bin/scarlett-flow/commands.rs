@@ -490,9 +490,25 @@ pub(crate) async fn execute(command: Command) -> Result<Value> {
             let model = if model {
                 let base =
                     std::env::var("SCARLETT_FLOW_ROUTER_URL").map_err(|_| "router URL required")?;
-                let token = std::env::var("SCARLETT_FLOW_ROUTER_TOKEN")
-                    .map_err(|_| "router token required")?;
-                Some(Model::new(&base, token, pool.clone()).map_err(failed)?)
+                let model = match std::env::var("SCARLETT_FLOW_ROUTER_SECRET") {
+                    Ok(name) => {
+                        use scarlett_runtime::api_vault::{VaultScope, VaultStore};
+                        let key = std::env::var("SCARLETT_VAULT_ENCRYPTION_KEY").map_err(|_| "vault key required")?;
+                        let org = std::env::var("SCARLETT_FLOW_VAULT_ORG").map_err(|_| "vault organization required")?;
+                        let project = std::env::var("SCARLETT_FLOW_VAULT_PROJECT").map_err(|_| "vault project required")?;
+                        let home = std::env::var_os("SCARLETT_HOME").ok_or("home required")?;
+                        let vault = VaultStore::from_config_key(pool.clone(), &key).map_err(|_| "vault initialization failed")?;
+                        let scope = VaultScope::new(org, project).map_err(|_| "invalid vault scope")?;
+                        Model::from_vault(&base, pool.clone(), &vault, &scope, &name, home.into())
+                            .await.map_err(|_| "model environment unavailable")?
+                    }
+                    Err(std::env::VarError::NotPresent) => {
+                        let token = std::env::var("SCARLETT_FLOW_ROUTER_TOKEN").map_err(|_| "router token required")?;
+                        Model::new(&base, token, pool.clone()).map_err(failed)?
+                    }
+                    Err(_) => return Err("invalid router secret name"),
+                };
+                Some(model)
             } else {
                 None
             };

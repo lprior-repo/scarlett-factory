@@ -13,6 +13,13 @@ async fn context_version_selects_stored_configuration() -> Result<(), Box<dyn Er
     let (status, response) = generate(&router, "stored-native-agent", json!({
         "requestContext":{"agentVersionId":"ver-context-selected"}
     })).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{response}");
+    assert!(provider.requests().is_empty());
+    sqlx::query(r#"UPDATE scarlett_agents SET "activeVersionId"='ver-context-selected' WHERE id='stored-native-agent' AND org_id=$1 AND project_id=$2"#)
+        .bind(ORG).bind(PROJECT).execute(&pool).await?;
+    let (status, response) = generate(&router, "stored-native-agent", json!({
+        "requestContext":{"agentVersionId":"ver-context-selected"}
+    })).await?;
     assert_eq!(status, StatusCode::OK, "{response}");
     assert_eq!(response["text"], ANSWER);
     let requests = provider.requests();

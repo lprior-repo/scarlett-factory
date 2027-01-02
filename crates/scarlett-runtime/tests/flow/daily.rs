@@ -34,10 +34,48 @@ async fn schema(pool: &PgPool) {
         include_str!("../../src/events/schema.sql"),
         include_str!("../../../../migrations/0513-goal-assessment-history.sql"),
         include_str!("../../../../migrations/0515-improvement-decisions.sql"),
+        include_str!("../../../../migrations/0521-improvement-comparison.sql"),
+        include_str!("../../../../migrations/0517-goal-bet-verdicts.sql"),
+        include_str!("../../../../migrations/0518-accepted-outcomes.sql"),
+        "CREATE TABLE factory_pending_starts (id uuid PRIMARY KEY, org_id text, factory_project_id text)",
+        include_str!("../../../../migrations/verification-rejections.sql"),
+        include_str!("../../../../migrations/0512-verification-holdout-misses.sql"),
+        "CREATE TABLE factory_agent_calls (call_id uuid, org_id text, project_id uuid, run_id text, tier text, requested_at timestamptz, actual bigint, state text)",
+        "CREATE TABLE factory_routing_recommendations (id uuid, org_id text, project_id uuid, role text, from_model text, to_model text, reason text, status text, created_at timestamptz)",
         "CREATE TABLE audit_events (org_id text, factory_project_id text, actor_type text, targets jsonb, occurred_at timestamptz)",
     ] {
         sqlx::raw_sql(sql).execute(pool).await.unwrap();
     }
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "needs DATABASE_URL"]
+async fn weekly_near_misses_are_project_scoped_and_flag_repeated_clauses(pool: PgPool) {
+    schema(&pool).await;
+    let task = uuid::Uuid::new_v4();
+    let other = uuid::Uuid::new_v4();
+    sqlx::query("INSERT INTO factory_pending_starts VALUES ($1, 'org', 'p1'), ($2, 'org', 'p2')")
+        .bind(task).bind(other).execute(&pool).await.unwrap();
+    for (owner, generation, clause, timestamp) in [
+        (task, 1_i64, "bounds", "2026-12-21T12:00:00Z"),
+        (task, 2, "bounds", "2026-12-22T12:00:00Z"),
+        (task, 3, "identity", "2026-12-22T13:00:00Z"),
+        (other, 1, "bounds", "2026-12-22T12:00:00Z"),
+        (task, 4, "bounds", "2026-12-01T12:00:00Z"),
+    ] {
+        sqlx::query("INSERT INTO factory_verification_rejections (id, category, code, message, task_id, generation, tree, clause, created_at) VALUES ($1, 'verification', 'holdout_failed', 'check rejected candidate', $2, $3, 'tree', $4, $5)")
+            .bind(uuid::Uuid::new_v4()).bind(owner).bind(generation).bind(clause).bind(at(timestamp))
+            .execute(&pool).await.unwrap();
+    }
+    let zone = FixedOffset::east_opt(0).unwrap();
+    let result = report(&pool, None, "org", "p1", Some(day("2026-12-23")),
+        (at("2026-12-24T09:00:00Z"), &zone)).await.unwrap();
+    assert_eq!(result.weekly_near_misses.len(), 2);
+    assert_eq!(result.weekly_near_misses[0].clause, "bounds");
+    assert_eq!(result.weekly_near_misses[0].count, 2);
+    assert!(result.weekly_near_misses[0].implementation_fix_required);
+    assert_eq!(result.weekly_near_misses[1].clause, "identity");
+    assert!(!result.weekly_near_misses[1].implementation_fix_required);
 }
 
 async fn start(pool: &PgPool, project: &str, id: &str, card: &str, when: &str) {
@@ -346,7 +384,7 @@ async fn goals_and_boards_show_the_end_of_the_day_not_the_present(pool: PgPool) 
     }]));
     let goal = report.goals.first().unwrap();
     assert_eq!(
-        (goal.current_percent, goal.previous_percent),
+        (goal.key_results[0].current_percent, goal.key_results[0].previous_percent),
         (Some(25.0), Some(0.0))
     );
     assert_eq!(report.weeks[0].waits[0].phase, "pr-review");

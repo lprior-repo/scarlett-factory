@@ -215,6 +215,22 @@ fn second_failing_iteration_does_not_replace_the_first_failure() -> Res {
         .run()?;
     assert_eq!(run.status, RunStatus::Failed);
     assert_eq!(run.messages.get("boom#0").map(String::as_str), Some("first failure"));
+    assert_eq!(run.first_failure.as_deref(), Some("first failure"));
+    assert!(!run.ran("collect"));
+    Ok(())
+}
+
+#[test]
+fn run_failure_is_the_earliest_failing_iteration_in_completion_order() -> Res {
+    let run = Plan::new(BOOM)
+        .input(json!([{"n": 1}, {"n": 2}]))
+        .fault("boom", Fault::Always)
+        .detail_on("boom", json!(1), "first failure")
+        .detail_on("boom", json!(2), "second failure")
+        .order(Order::Reverse)
+        .run()?;
+    assert_eq!(run.status, RunStatus::Failed);
+    assert_eq!(run.first_failure.as_deref(), Some("second failure"));
     assert!(!run.ran("collect"));
     Ok(())
 }

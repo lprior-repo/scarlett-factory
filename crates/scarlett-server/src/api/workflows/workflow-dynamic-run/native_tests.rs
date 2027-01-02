@@ -282,6 +282,37 @@ async fn absolute_timer_completes_and_passes_input_to_the_next_step() {
 
 #[tokio::test]
 #[ignore]
+async fn input_expression_timer_resolves_its_date_once_and_passes_input_on() {
+    let id = "expression-timer-integration";
+    let run_id = "expression-timer-run";
+    let graph = json!([
+        {"id":"wait","type":"sleepUntil","date":"${inputData.when}"},
+        {"id":"consume","type":"mapping","mapConfig":"{\"seen\":{\"step\":\"wait\",\"path\":\"marker\"}}"}
+    ]);
+    let (_db, storage, definition) = fixture(
+        id,
+        workflow(id, json!({"scarlettEngine":"scarlett-v1"}), graph),
+        run_id,
+    ).await;
+    let headers = HeaderMap::new();
+    let extensions = axum::http::Extensions::new();
+    let services = Services { storage: &storage, extensions: &extensions, headers: &headers };
+    let run = MountedRun {
+        pool: &storage.pool,
+        workflow_id: id,
+        workflow: &definition,
+        run_id,
+        project_id: Some(PROJECT),
+    };
+    let result = start(&services, run, &json!({"inputData":{"when":"2000-01-01T00:00:00Z","marker":"kept"}}), false)
+        .await.expect("start expression timer");
+    assert_eq!(result["status"], "success");
+    assert_eq!(result["steps"]["wait"]["output"], json!({"when":"2000-01-01T00:00:00Z","marker":"kept"}));
+    assert_eq!(result["result"], json!({"seen":"kept"}));
+}
+
+#[tokio::test]
+#[ignore]
 async fn native_start_writes_output_path_storage_and_replay() {
     let id = "native-dynamic-integration";
     let run_id = "native-run";
@@ -358,7 +389,6 @@ async fn native_start_writes_output_path_storage_and_replay() {
 }
 
 #[tokio::test]
-#[ignore]
 async fn native_start_preserves_request_context_across_steps_and_sleep() {
     let id = "context-timer-integration";
     let run_id = "context-timer-run";
@@ -391,7 +421,62 @@ async fn native_start_preserves_request_context_across_steps_and_sleep() {
 }
 
 #[tokio::test]
-#[ignore]
+async fn native_sleep_step_passes_its_input_through_and_records_the_step() {
+    let id = "sleep-step-integration";
+    let run_id = "sleep-step-run";
+    let graph = json!([{ "id":"nap", "type":"sleep", "duration":0 }]);
+    let (db, storage, definition) = fixture(
+        id, workflow(id, json!({"scarlettEngine":"scarlett-v1"}), graph), run_id,
+    ).await;
+    let run = MountedRun {
+        pool: &storage.pool, workflow_id: id, workflow: &definition,
+        run_id, project_id: Some(PROJECT),
+    };
+    let headers = HeaderMap::new();
+    let extensions = axum::http::Extensions::new();
+    let services = Services { storage: &storage, extensions: &extensions, headers: &headers };
+    let result = start(&services, run, &json!({"inputData":{"marker":"kept"}}), false)
+        .await.expect("start");
+    assert_eq!(result["status"], "success");
+    assert_eq!(result["result"], json!({"marker":"kept"}));
+    assert_eq!(result["steps"]["nap"]["status"], "success");
+    assert_eq!(result["steps"]["nap"]["output"], json!({"marker":"kept"}));
+    assert_eq!(result["stepExecutionPath"], json!(["nap"]));
+    drop(db);
+}
+
+#[tokio::test]
+async fn native_sleep_inside_selected_conditional_branch_runs_and_skips_the_other() {
+    let id = "conditional-sleep-integration";
+    let run_id = "conditional-sleep-run";
+    let graph = json!([
+        {"id":"choice","type":"conditional","predicates":[true,false],"steps":[
+            {"id":"nap","type":"sleep","duration":0},
+            {"id":"skipped","type":"sleep","duration":0}
+        ]},
+        {"id":"result","type":"mapping","mapConfig":"{\"seen\":{\"step\":\"nap\",\"path\":\"marker\"}}"}
+    ]);
+    let (db, storage, definition) = fixture(
+        id, workflow(id, json!({"scarlettEngine":"scarlett-v1"}), graph), run_id,
+    ).await;
+    let run = MountedRun {
+        pool: &storage.pool, workflow_id: id, workflow: &definition,
+        run_id, project_id: Some(PROJECT),
+    };
+    let headers = HeaderMap::new();
+    let extensions = axum::http::Extensions::new();
+    let services = Services { storage: &storage, extensions: &extensions, headers: &headers };
+    let result = start(&services, run, &json!({"inputData":{"marker":"kept"}}), false)
+        .await.expect("start");
+    assert_eq!(result["status"], "success");
+    assert_eq!(result["steps"]["nap"]["output"], json!({"marker":"kept"}));
+    assert!(result["steps"].get("skipped").is_none());
+    assert_eq!(result["result"], json!({"seen":"kept"}));
+    assert_eq!(result["stepExecutionPath"], json!(["choice", "nap", "result"]));
+    drop(db);
+}
+
+#[tokio::test]
 async fn native_step_failure_retains_input_and_timestamps() {
     let id = "mapping-failure-integration";
     let run_id = "mapping-failure-run";
@@ -416,7 +501,7 @@ async fn native_step_failure_retains_input_and_timestamps() {
     let failure = &result["steps"]["failure"];
     assert_eq!(failure["status"], "failed");
     assert_eq!(failure["input"], json!({"value":"original"}));
-    assert!(failure["error"]["message"].as_str().is_some_and(|message| message.contains("missing")));
+    assert!(failure["error"]["message"].as_str().is_some_and(|message| message.contains("is missing from request context")));
     let started = failure["startedAt"].as_i64().expect("started timestamp");
     let ended = failure["endedAt"].as_i64().expect("ended timestamp");
     assert!(ended >= started);

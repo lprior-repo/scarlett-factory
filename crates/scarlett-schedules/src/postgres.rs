@@ -150,6 +150,7 @@ fn optional_attributes(value: Option<&Value>) -> Result<Option<Attributes>, Port
 
 fn decode_target(value: Value) -> Result<Target, PortError> {
     match value.get("type").and_then(Value::as_str) {
+        Some("report") => Ok(Target::Report(string(&value, "reportKind")?.to_owned())),
         Some("workflow") => Ok(Target::Workflow(WorkflowTarget {
             workflow_id: string(&value, "workflowId")?.to_owned(),
             input_data: optional_value(&value, "inputData"),
@@ -248,6 +249,10 @@ fn attributes_value(attributes: &Option<Attributes>) -> Option<Value> {
 fn encode_target(target: &Target) -> Value {
     let mut output = Map::new();
     match target {
+        Target::Report(kind) => {
+            output.insert("type".to_owned(), json!("report"));
+            output.insert("reportKind".to_owned(), json!(kind));
+        }
         Target::Workflow(target) => {
             output.insert("type".to_owned(), json!("workflow"));
             output.insert("workflowId".to_owned(), json!(target.workflow_id));

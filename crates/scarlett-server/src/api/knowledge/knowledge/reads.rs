@@ -497,48 +497,6 @@ pub(super) async fn graph(pool: &PgPool, tenant: &Tenant, params: &Params, user:
 const GRAPH_NOTE_LIMIT: usize = 5_000;
 const GRAPH_OUTSIDE_LIMIT: usize = 50;
 
-async fn pages_by_ids(
-    pool: &PgPool,
-    tenant: &Tenant,
-    ids: &[String],
-) -> DbResult<HashMap<String, Page>> {
-    if ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let rows = sqlx::query("SELECT * FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND id=ANY($4) AND deleted_at IS NULL AND merged_into IS NULL ORDER BY id")
-        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(ids)
-        .fetch_all(pool).await
-        .map_err(|cause| internal("Error reading Knowledge graph", cause))?;
-    let mut pages = HashMap::new();
-    for row in &rows {
-        let page = page(row)?;
-        pages.insert(page.id.clone(), page);
-    }
-    Ok(pages)
-}
-
-async fn pages_by_address(
-    pool: &PgPool,
-    tenant: &Tenant,
-    addresses: &[String],
-) -> DbResult<HashMap<String, Page>> {
-    if addresses.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let rows = sqlx::query("SELECT * FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND address=ANY($4) AND deleted_at IS NULL AND merged_into IS NULL ORDER BY id")
-        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(addresses)
-        .fetch_all(pool).await
-        .map_err(|cause| internal("Error reading Knowledge scope access", cause))?;
-    let mut pages = HashMap::new();
-    for row in &rows {
-        let page = page(row)?;
-        if let Some(address) = &page.address {
-            pages.entry(address.clone()).or_insert(page);
-        }
-    }
-    Ok(pages)
-}
-
 #[derive(serde::Deserialize, serde::Serialize)]
 struct GraphCursor {
     user: String,
@@ -746,7 +704,8 @@ pub(super) async fn graph_result(
         .filter(|id| pinned_ids.contains(*id))
         .cloned()
         .collect::<Vec<_>>();
-    Ok(json!({"pages":page_values,"outsideIds":outside,"edges":edges,"pinnedIds":pinned,"truncated":truncated,"grants":[],"nextCursor":next}))
+    let (grants, denials) = scope_access(pool, tenant, &pages, &included, &allowed).await?;
+    Ok(json!({"pages":page_values,"outsideIds":outside,"edges":edges,"pinnedIds":pinned,"truncated":truncated,"grants":grants,"denials":denials,"nextCursor":next}))
 }
 
 pub(super) fn bind_principal(principal: &str, params: &HashMap<String, String>) -> String {
@@ -762,6 +721,7 @@ pub(super) async fn scope_access(
     tenant: &Tenant,
     pages: &HashMap<String, Page>,
     included: &[String],
+    allowed: &[String],
 ) -> DbResult<(Vec<Value>, Vec<Value>)> {
     let declarations = declarations(pool, tenant).await?;
     let mut rules: Vec<(String, String, String, String)> = Vec::new();
@@ -802,18 +762,24 @@ pub(super) async fn scope_access(
             rules.push((id.clone(), key.to_owned(), principal, role));
         }
     }
-    let mut addresses: Vec<String> = Vec::new();
-    let mut seen = HashSet::new();
-    for (_, _, principal, _) in &rules {
-        if seen.insert(principal.clone()) {
-            addresses.push(principal.clone());
+    let addresses: Vec<&str> = rules.iter().map(|(_, _, principal, _)| principal.as_str()).collect();
+    let rows = sqlx::query("SELECT * FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND address=ANY($4) AND scope_id=ANY($5) AND deleted_at IS NULL AND merged_into IS NULL ORDER BY id LIMIT 10001")
+        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(&addresses).bind(allowed)
+        .fetch_all(pool).await.map_err(|cause| internal("Error reading Knowledge access", cause))?;
+    if rows.len() > 10000 {
+        return Err(error(StatusCode::SERVICE_UNAVAILABLE, "Knowledge access limit exceeded"));
+    }
+    let mut principals = HashMap::new();
+    for row in &rows {
+        let principal_page = page(row)?;
+        if let Some(address) = principal_page.address.clone() {
+            principals.insert(address, principal_page);
         }
     }
-    let principals = pages_by_address(pool, tenant, &addresses).await?;
     let mut grants = Vec::new();
     let mut denials = Vec::new();
     for (target, key, principal, role) in rules {
-        let principal_page = principals.get(&principal);
+        let principal_page = principals.get(principal.as_str());
         let principal_id = principal_page.map(|page| page.id.clone());
         if role == "none" {
             let mut denial = json!({"principal":principal,"target":target,"declaredOn":key});

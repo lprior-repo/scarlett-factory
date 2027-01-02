@@ -47,7 +47,7 @@ pub(in crate::units) async fn execute_tool(
     }
     let scope = if matches!(
         tool_id.as_str(),
-        "save-workflow" | "list-available-workflows" | "list-available-classifiers"
+        "save-workflow" | "list-available-workflows" | "list-available-classifiers" | "run-workflow" | "query-vectors" | "retrieve-graph"
     ) {
         match StoredScope::resolve_for(&request, &storage.pool).await {
             Ok(scope) => Some(scope),
@@ -56,10 +56,19 @@ pub(in crate::units) async fn execute_tool(
     } else {
         None
     };
-    let (data, headers) = match read_tool_call(request).await {
+    let extensions = request.extensions().clone();
+    let (data, headers, context) = match read_tool_call(request).await {
         Ok(call) => call,
         Err(response) => return response,
     };
+    if let Some(scope) = scope.as_ref().filter(|_| tool_id == "run-workflow") {
+        let services = crate::units::workflows::dynamic::Services {
+            storage: &storage,
+            extensions: &extensions,
+            headers: &headers,
+        };
+        return workflow_management::run(&services, scope, data, context).await;
+    }
     dispatch_tool(
         &tool_id,
         &data,
@@ -72,7 +81,9 @@ pub(in crate::units) async fn execute_tool(
     .await
 }
 
-pub(super) async fn read_tool_call(request: Request) -> Result<(Value, HeaderMap), Response> {
+pub(super) async fn read_tool_call(
+    request: Request,
+) -> Result<(Value, HeaderMap, Option<Value>), Response> {
     let (parts, body) = request.into_parts();
     let bytes = match axum::body::to_bytes(body, 1_048_576).await {
         Ok(bytes) => bytes,
@@ -84,8 +95,8 @@ pub(super) async fn read_tool_call(request: Request) -> Result<(Value, HeaderMap
             ));
         }
     };
-    let data = tool_data(&bytes, &parts.headers)?;
-    Ok((data, parts.headers))
+    let (data, context) = tool_data(&bytes, &parts.headers)?;
+    Ok((data, parts.headers, context))
 }
 
 fn parse_tool_body(
@@ -103,7 +114,7 @@ fn parse_tool_body(
     }
 }
 
-fn tool_data(bytes: &[u8], headers: &HeaderMap) -> Result<Value, Response> {
+fn tool_data(bytes: &[u8], headers: &HeaderMap) -> Result<(Value, Option<Value>), Response> {
     let mut object = parse_tool_body(bytes, headers)?;
     let data = object.remove("data").ok_or_else(|| {
         native_json(
@@ -123,7 +134,17 @@ fn tool_data(bytes: &[u8], headers: &HeaderMap) -> Result<Value, Response> {
             headers,
         ));
     }
-    Ok(data)
+    let context = object.remove("requestContext");
+    if let Some(value) = &context
+        && !value.is_object()
+    {
+        return Err(native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "Invalid request body", "issues": [{"field": "requestContext", "message": "Invalid input: expected record"}]}),
+            headers,
+        ));
+    }
+    Ok((data, context))
 }
 
 async fn dispatch_tool(
@@ -142,6 +163,9 @@ async fn dispatch_tool(
     if tool_id == super::script_tool::ID {
         let (status, body) = super::script_tool::execute(data).await;
         return native_json(status, body, headers);
+    }
+    if matches!(tool_id, "query-vectors" | "retrieve-graph") {
+        return super::vector_tool::execute(storage, scope, headers, data, tool_id == "retrieve-graph").await;
     }
     if tool_id == "notification-inbox" {
         return direct_inbox::execute(storage, auth, agent_id, data, headers).await;
@@ -237,6 +261,7 @@ pub(in crate::units) struct BuilderResolver<'a> {
     pub approval: Option<&'a crate::units::agent_generate::approval::Gate>,
     pub task_tools: bool,
     pub task_thread: Option<&'a str>,
+    pub task_scope: Option<&'a scarlett_runtime::pg::memory_api::MemoryScope>,
     pub task_read_only: bool,
     pub knowledge: &'a KnowledgeExecutionContext,
 }
@@ -335,9 +360,10 @@ impl scarlett_runtime::turn::responses_tool_loop::Resolver for BuilderResolver<'
             {
                 return Ok(Some(Err("Task memory is read-only".to_owned())));
             }
-            let result = if let Some(thread) = self.task_thread {
+            let result = if let (Some(thread), Some(scope)) = (self.task_thread, self.task_scope) {
                 crate::units::scarlett_task_store::answer(
                     &self.builder.pool,
+                    scope,
                     thread,
                     tool,
                     &args,
@@ -486,6 +512,13 @@ pub(in crate::units) async fn get_agent_tool(
     if let Some(tool) = browser::definition(request.extensions(), &agent_id, &tool_id) {
         return native_json(StatusCode::OK, tool, request.headers());
     }
+    if browser::enabled(&agent["browser"]) && request.extensions().get::<std::sync::Arc<browser::Runtime>>().is_some() {
+        let mut definitions = json!({"tools":{}});
+        browser::add_stored_tools(&mut definitions);
+        if let Some(tool) = definitions["tools"].get(&tool_id) {
+            return native_json(StatusCode::OK, tool.clone(), request.headers());
+        }
+    }
     let tool = if agent["source"] == "stored" {
         match serialized_read::project(
             &storage,
@@ -583,6 +616,7 @@ pub(in crate::units) async fn execute_agent_tool(
         Ok(None) => return not_found(format!("Agent with id {agent_id} not found"), &request),
         Err(_) => return snapshot_unavailable(&request),
     };
+    let configured_browser = browser::enabled(&agent["browser"]);
     let tools = if agent["source"] == "stored" {
         match serialized_read::project(
             &storage,
@@ -602,7 +636,7 @@ pub(in crate::units) async fn execute_agent_tool(
         agent["tools"].clone()
     };
     if browser::tool_name(&tool_id).is_some()
-        && let Some(runtime) = browser::runtime(request.extensions(), &agent_id)
+        && let Some(runtime) = if configured_browser { request.extensions().get::<std::sync::Arc<browser::Runtime>>() } else { browser::runtime(request.extensions(), &agent_id) }
     {
         let thread = object
             .get("requestContext")
@@ -611,7 +645,7 @@ pub(in crate::units) async fn execute_agent_tool(
                     .or_else(|| ctx.get("scarlett__threadId"))
             })
             .and_then(Value::as_str);
-        let tools = runtime.tools(&scope, thread);
+        let tools = runtime.tools(&scope, &agent_id, thread);
         let (status, result) = match tools.call(&tool_id, &data).await {
             Ok(result) => (StatusCode::OK, result),
             Err(error) => (StatusCode::BAD_REQUEST, json!({"error":error})),

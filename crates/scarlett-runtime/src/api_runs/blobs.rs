@@ -1,4 +1,5 @@
 use std::fmt;
+use std::io::Read;
 use std::str::FromStr;
 
 use sha2::{Digest, Sha256};
@@ -130,12 +131,7 @@ impl BlobStore {
         run: RunScope<'_>,
         bytes: &[u8],
     ) -> Result<BlobHash, BlobError> {
-        let hash = BlobHash::of(bytes);
-        let size = stored_usize(bytes.len())?;
-        prepare_write(transaction, run).await?;
-        store_blob(transaction, &hash, bytes, size).await?;
-        insert_owner(transaction, run, &hash).await?;
-        Ok(hash)
+        write_scoped_within(transaction, run, bytes).await
     }
 
     pub async fn give(
@@ -247,7 +243,17 @@ impl BlobStore {
         }
         let size = stored_u64(entry.size)?;
         let mut transaction = self.begin_write(run).await?;
-        if entry.source == CaptureSource::Blob && !owns(&mut transaction, run, &entry.hash).await? {
+        let exists = match entry.source {
+            CaptureSource::Blob => owns(&mut transaction, run, &entry.hash).await?,
+            CaptureSource::Object => sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM public.scarlett_api_artifact_captures
+                 WHERE org = $1 AND project_id = $2 AND run_id = $3 AND hash = $4 AND size = $5)",
+            )
+            .bind(run.org).bind(run.project).bind(run.run_id)
+            .bind(entry.hash.as_str()).bind(size)
+            .fetch_one(&mut *transaction).await?,
+        };
+        if !exists {
             return Err(BlobError::NotOwned);
         }
         sqlx::query(
@@ -279,22 +285,63 @@ impl BlobStore {
         entry: &CaptureEntry,
         bytes: &[u8],
     ) -> Result<bool, BlobError> {
-        if entry.run_id != run.run_id || BlobHash::of(bytes) != entry.hash {
+        let mut transaction = self.begin_write(run).await?;
+        let inserted = self.capture_bytes_within(&mut transaction, run, entry, bytes).await?;
+        if inserted {
+            transaction.commit().await?;
+        } else {
+            transaction.rollback().await?;
+        }
+        Ok(inserted)
+    }
+
+    pub(crate) async fn capture_bytes_within(
+        &self,
+        transaction: &mut Transaction<'_, Postgres>,
+        run: RunScope<'_>,
+        entry: &CaptureEntry,
+        bytes: &[u8],
+    ) -> Result<bool, BlobError> {
+        if entry.run_id != run.run_id || BlobHash::of(bytes) != entry.hash
+            || u64::try_from(bytes.len()).ok() != Some(entry.size)
+        {
             return Err(BlobError::InvalidEntry);
         }
         let size = stored_usize(bytes.len())?;
-        let mut transaction = self.begin_write(run).await?;
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 131))")
             .bind(format!("{}:{}:{}:{}", run.run_id, entry.stage_id, entry.retry, entry.relative_path))
-            .execute(&mut *transaction)
+            .execute(&mut **transaction)
             .await?;
-        store_blob(&mut transaction, &entry.hash, bytes, size).await?;
-        insert_owner(&mut transaction, run, &entry.hash).await?;
+        let unchanged: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM public.scarlett_api_blob_captures
+             WHERE org = $1 AND project_id = $2 AND run_id = $3 AND stage_id = $4
+               AND retry = $5 AND relative_path = $6 AND hash = $7 AND size = $8)",
+        )
+        .bind(run.org)
+        .bind(run.project)
+        .bind(run.run_id)
+        .bind(&entry.stage_id)
+        .bind(i64::from(entry.retry))
+        .bind(&entry.relative_path)
+        .bind(entry.hash.as_str())
+        .bind(size)
+        .fetch_one(&mut **transaction)
+        .await?;
+        if unchanged {
+            return Ok(false);
+        }
+        store_blob(transaction, &entry.hash, bytes, size).await?;
+        insert_owner(transaction, run, &entry.hash).await?;
         let inserted = sqlx::query(
             "INSERT INTO public.scarlett_api_blob_captures
                  (org, project_id, run_id, stage_id, retry, relative_path, hash, size, source)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-             ON CONFLICT (run_id, stage_id, retry, relative_path) DO NOTHING",
+             ON CONFLICT (run_id, stage_id, retry, relative_path) DO UPDATE
+             SET hash = EXCLUDED.hash, size = EXCLUDED.size, source = EXCLUDED.source
+             WHERE scarlett_api_blob_captures.org = EXCLUDED.org
+               AND scarlett_api_blob_captures.project_id = EXCLUDED.project_id
+               AND (scarlett_api_blob_captures.hash, scarlett_api_blob_captures.size)
+                   IS DISTINCT FROM (EXCLUDED.hash, EXCLUDED.size)",
         )
         .bind(run.org)
         .bind(run.project)
@@ -305,15 +352,9 @@ impl BlobStore {
         .bind(entry.hash.as_str())
         .bind(size)
         .bind(source_name(entry.source))
-        .execute(&mut *transaction)
+        .execute(&mut **transaction)
         .await?;
-        let inserted = inserted.rows_affected() == 1;
-        if inserted {
-            transaction.commit().await?;
-        } else {
-            transaction.rollback().await?;
-        }
-        Ok(inserted)
+        Ok(inserted.rows_affected() == 1)
     }
 
     pub async fn list_captures(&self, run: RunScope<'_>) -> Result<Vec<CaptureEntry>, BlobError> {
@@ -392,8 +433,8 @@ pub fn select_within_budget(
     entries.sort_by_key(|entry| entry.size);
     let mut used = 0u64;
     entries.retain(|entry| {
-        if used + entry.size <= total_budget {
-            used += entry.size;
+        if let Some(next) = used.checked_add(entry.size).filter(|next| *next <= total_budget) {
+            used = next;
             true
         } else {
             false
@@ -411,12 +452,18 @@ pub async fn capture_workspace(
     per_file_max: u64,
     total_budget: u64,
 ) -> Result<Vec<CaptureEntry>, BlobError> {
+    let root = rustix::fs::open(root, rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::DIRECTORY | rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::CLOEXEC, rustix::fs::Mode::empty()).map_err(|_| BlobError::InvalidEntry)?;
     let mut found = Vec::new();
-    collect_workspace_files(root, root, &mut found)?;
+    collect_workspace_files(&root, std::path::Path::new(""), &mut found)?;
     let selected = select_within_budget(found, per_file_max, total_budget);
     let mut captured = Vec::new();
+    let mut used = 0u64;
     for mut entry in selected {
-        let bytes = std::fs::read(root.join(&entry.relative_path)).map_err(|_| BlobError::InvalidEntry)?;
+        let limit = per_file_max.min(total_budget - used);
+        let Some(bytes) = read_capture_file(&root, std::path::Path::new(&entry.relative_path), limit)? else {
+            continue;
+        };
+        used += bytes.len() as u64;
         entry.run_id = run.run_id;
         entry.hash = BlobHash::of(&bytes);
         entry.size = bytes.len() as u64;
@@ -430,32 +477,49 @@ pub async fn capture_workspace(
     Ok(captured)
 }
 
+fn read_capture_file(root: &impl std::os::fd::AsFd, path: &std::path::Path, limit: u64) -> Result<Option<Vec<u8>>, BlobError> {
+    use rustix::fs::{openat2, Mode, OFlags, ResolveFlags};
+    let fd = openat2(root, path, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC, Mode::empty(), ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS).map_err(|_| BlobError::InvalidEntry)?;
+    let file = std::fs::File::from(fd);
+    if !file.metadata().map_err(|_| BlobError::InvalidEntry)?.is_file() {
+        return Err(BlobError::InvalidEntry);
+    }
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1)).read_to_end(&mut bytes).map_err(|_| BlobError::InvalidEntry)?;
+    if bytes.len() as u64 > limit {
+        return Ok(None);
+    }
+    Ok(Some(bytes))
+}
+
 fn collect_workspace_files(
-    root: &std::path::Path,
-    dir: &std::path::Path,
+    dir: &impl std::os::fd::AsFd,
+    prefix: &std::path::Path,
     entries: &mut Vec<CaptureEntry>,
 ) -> Result<(), BlobError> {
-    for item in std::fs::read_dir(dir).map_err(|_| BlobError::InvalidEntry)? {
+    use rustix::fs::{Dir, FileType, Mode, OFlags, ResolveFlags, fstat, openat2};
+    let listing = Dir::read_from(dir).map_err(|_| BlobError::InvalidEntry)?;
+    if prefix.components().count() > 32 { return Err(BlobError::InvalidEntry); }
+    for item in listing {
+        if entries.len() >= 10_000 { return Err(BlobError::InvalidEntry); }
         let item = item.map_err(|_| BlobError::InvalidEntry)?;
-        let kind = item.file_type().map_err(|_| BlobError::InvalidEntry)?;
-        if kind.is_symlink() {
-            continue;
-        }
-        let path = item.path();
-        if kind.is_dir() {
-            collect_workspace_files(root, &path, entries)?;
-        } else {
-            let relative = path.strip_prefix(root).map_err(|_| BlobError::InvalidEntry)?;
-            let size = std::fs::metadata(&path).map_err(|_| BlobError::InvalidEntry)?.len();
-            entries.push(CaptureEntry {
-                run_id: Uuid::new_v4(),
-                stage_id: String::new(),
-                retry: 0,
-                relative_path: relative.to_string_lossy().into_owned(),
-                hash: BlobHash::of(&[]),
-                size,
-                source: CaptureSource::Blob,
-            });
+        let name = item.file_name();
+        if matches!(name.to_bytes(), b"." | b"..") { continue; }
+        let name_str = name.to_str().map_err(|_| BlobError::InvalidEntry)?;
+        let relative = prefix.join(name_str);
+        let fd = openat2(dir, name, OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty(), ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS).map_err(|_| BlobError::InvalidEntry)?;
+        let stat = fstat(&fd).map_err(|_| BlobError::InvalidEntry)?;
+        match FileType::from_raw_mode(stat.st_mode) {
+            FileType::Directory => {
+                let child = openat2(dir, name, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty(), ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS).map_err(|_| BlobError::InvalidEntry)?;
+                collect_workspace_files(&child, &relative, entries)?;
+            }
+            FileType::RegularFile => entries.push(CaptureEntry {
+                run_id: Uuid::new_v4(), stage_id: String::new(), retry: 0,
+                relative_path: relative.to_string_lossy().into_owned(), hash: BlobHash::of(&[]),
+                size: u64::try_from(stat.st_size).map_err(|_| BlobError::InvalidEntry)?, source: CaptureSource::Blob,
+            }),
+            _ => {}
         }
     }
     Ok(())
@@ -500,6 +564,19 @@ impl BlobStore {
         }
         Ok(())
     }
+}
+
+pub(super) async fn write_scoped_within(
+    transaction: &mut Transaction<'_, Postgres>,
+    run: RunScope<'_>,
+    bytes: &[u8],
+) -> Result<BlobHash, BlobError> {
+    let hash = BlobHash::of(bytes);
+    let size = stored_usize(bytes.len())?;
+    prepare_write(transaction, run).await?;
+    store_blob(transaction, &hash, bytes, size).await?;
+    insert_owner(transaction, run, &hash).await?;
+    Ok(hash)
 }
 
 async fn prepare_write(
@@ -600,16 +677,20 @@ async fn store_blob(
     bytes: &[u8],
     size: i64,
 ) -> Result<(), BlobError> {
-    let _: String = sqlx::query_scalar(
+    let stored: Option<String> = sqlx::query_scalar(
         "INSERT INTO public.scarlett_api_blobs (hash, content, size) VALUES ($1, $2, $3)
          ON CONFLICT (hash) DO UPDATE SET hash = EXCLUDED.hash
+         WHERE scarlett_api_blobs.content = EXCLUDED.content AND scarlett_api_blobs.size = EXCLUDED.size
          RETURNING hash",
     )
     .bind(hash.as_str())
     .bind(bytes)
     .bind(size)
-    .fetch_one(&mut **transaction)
+    .fetch_optional(&mut **transaction)
     .await?;
+    if stored.is_none() {
+        return Err(BlobError::InvalidEntry);
+    }
     Ok(())
 }
 

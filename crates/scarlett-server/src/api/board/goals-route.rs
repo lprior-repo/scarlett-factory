@@ -17,6 +17,15 @@ use super::{ProjectReads, native_json};
 #[path = "goals-route/assessment.rs"]
 pub(super) mod assessment;
 
+#[path = "goals-route/outcome_samples.rs"]
+pub(super) mod outcome_samples;
+
+#[path = "goals-route/improvement.rs"]
+pub(super) mod improvement;
+
+#[path = "goals-route/bets.rs"]
+pub(super) mod bets;
+
 #[derive(Deserialize)]
 pub(super) struct EventQuery {
     after: Option<i64>,
@@ -30,6 +39,10 @@ pub(super) async fn events(
 ) -> Response {
     const UNAVAILABLE: &str = "events_unavailable";
     let headers = request.headers();
+    let auth = match super::request_auth::resolve_request_auth(&request) {
+        Ok(auth) => auth,
+        Err(_) => return native_json(StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"}), headers),
+    };
     let Ok(Query(query)) = query else {
         return native_json(StatusCode::BAD_REQUEST, json!({"error": "invalid_cursor"}), headers);
     };
@@ -37,11 +50,23 @@ pub(super) async fn events(
     if after < 0 {
         return native_json(StatusCode::BAD_REQUEST, json!({"error": "invalid_cursor"}), headers);
     }
-    let id = match known_project(&storage, path, UNAVAILABLE, headers).await {
-        Ok(id) => id,
-        Err(response) => return response,
+    let Some(id) = path.ok().and_then(|Path(id)| uuid::Uuid::parse_str(&id).ok()) else {
+        return missing(headers);
     };
-    match scarlett_runtime::events::projection::list(&storage.pool, "local", &id, after).await {
+    if request.extensions().get::<super::contract::principal::ApiPrincipal>()
+        .is_some_and(|principal| !principal.allows_project(id)) {
+        return missing(headers);
+    }
+    let known = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM projects WHERE org_id = $1 AND id = $2)",
+    ).bind(&auth.org_id).bind(id).fetch_one(&storage.pool).await;
+    match known {
+        Ok(true) => {},
+        Ok(false) => return missing(headers),
+        Err(error) => return unavailable(UNAVAILABLE, &id.to_string(), &error, headers),
+    }
+    let id = id.to_string();
+    match scarlett_runtime::events::projection::list(&storage.pool, &auth.org_id, &id, after).await {
         Ok(events) => native_json(StatusCode::OK, json!({"events": events}), headers),
         Err(error) => unavailable(UNAVAILABLE, &id, &error, headers),
     }

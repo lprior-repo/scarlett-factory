@@ -17,6 +17,8 @@ pub(super) use scarlett_core::domain::stored_agent_schema::{
     received, received_or_undefined, rule_group_valid, snapshot_config_issues,
 };
 
+#[path = "file-agents.rs"]
+pub(crate) mod file_agents;
 #[path = "stored-agents-editor.rs"]
 pub(super) mod editor;
 #[path = "stored-agents-export.rs"]

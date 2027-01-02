@@ -108,7 +108,7 @@ async fn child() -> TestResult {
     );
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
-    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let server = tokio::spawn(async move { axum::serve(listener, app.layer(axum::Extension(crate::connection_metadata::loopback()))).await });
     let client = rig_reqwest::reqwest::Client::builder()
         .default_headers(axum::http::HeaderMap::from_iter([
             (axum::http::header::ORIGIN, axum::http::HeaderValue::from_str(&format!("http://{addr}"))?),
@@ -298,7 +298,7 @@ async fn openai_child() -> TestResult {
     );
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
-    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let server = tokio::spawn(async move { axum::serve(listener, app.layer(axum::Extension(crate::connection_metadata::loopback()))).await });
     let client = rig_reqwest::reqwest::Client::builder()
         .default_headers(axum::http::HeaderMap::from_iter([
             (axum::http::header::ORIGIN, axum::http::HeaderValue::from_str(&format!("http://{addr}"))?),
@@ -413,8 +413,8 @@ async fn anthropic_listing_front_door_stream_and_failure() -> TestResult {
             }
             if Instant::now() >= deadline {
                 child.kill()?;
-                let _ = child.wait();
-                return Err(std::io::Error::other("front-door child timed out"));
+                let output = child.wait_with_output()?;
+                return Err(std::io::Error::other(format!("front-door child timed out; stdout: {}; stderr: {}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr))));
             }
             std::thread::sleep(Duration::from_millis(25));
         }
@@ -575,8 +575,8 @@ async fn openai_listing_front_door_preserves_multi_tool_order() -> TestResult {
             }
             if Instant::now() >= deadline {
                 child.kill()?;
-                let _ = child.wait();
-                return Err(std::io::Error::other("OpenAI child timed out"));
+                let output = child.wait_with_output()?;
+                return Err(std::io::Error::other(format!("OpenAI child timed out; stdout: {}; stderr: {}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr))));
             }
             std::thread::sleep(Duration::from_millis(25));
         }

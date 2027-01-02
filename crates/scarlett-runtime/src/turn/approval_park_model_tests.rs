@@ -107,7 +107,7 @@ fn newly_resolved(
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 2048, failure_persistence: None, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: 2048, ..ProptestConfig::default() })]
 
     #[test]
     fn a_turn_only_receives_decisions_given_to_its_exact_gate(ops in prop::collection::vec(op(), 0..40)) {

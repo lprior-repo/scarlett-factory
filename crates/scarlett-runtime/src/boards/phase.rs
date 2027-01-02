@@ -233,7 +233,19 @@ fn resolve_runner(key: &str, phase: &PhaseDecl) -> BoardResult<PhaseRunner> {
     let label = format!("Phase \"{key}\"");
     let context = resolve_context(key, phase)?;
     let declared = phase.runner.as_ref();
-    let skill = declared.and_then(|runner| runner.skill.clone());
+    let mut skill = declared.and_then(|runner| runner.skill.clone());
+    let required_skill = match key {
+        "contract" => Some("rust-contract"),
+        "gate" => Some("test-reviewer"),
+        "improvement" => Some("skill-writer"),
+        _ => None,
+    };
+    if let Some(required) = required_skill {
+        if skill.as_deref().is_some_and(|name| name != required) {
+            return refuse(format!("{label} requires the {required} skill."));
+        }
+        skill = Some(required.to_owned());
+    }
     if skill.as_deref().is_some_and(|name| !is_skill_name(name)) {
         return refuse(format!("{label} runner.skill must be a skill name."));
     }

@@ -65,8 +65,13 @@ pub async fn release(
     project: &str,
     run: Uuid,
     reason: HoldReason,
+    actor: &crate::api_runs::control::Actor,
 ) -> Result<HoldChange, sqlx::Error> {
-    change(tx, project, run, reason, false).await
+    let changed = change(tx, project, run, reason, false).await?;
+    if changed == HoldChange::Changed {
+        super::audit::record_intervention(tx, project, run, None, "release", actor).await?;
+    }
+    Ok(changed)
 }
 
 async fn change(
@@ -109,6 +114,7 @@ pub async fn set_execution_paused(
     run: Uuid,
     execution: i32,
     paused: bool,
+    actor: &crate::api_runs::control::Actor,
 ) -> Result<HoldChange, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let Some(locked) = lock(&mut tx, project, run).await? else {
@@ -118,6 +124,9 @@ pub async fn set_execution_paused(
         return Ok(HoldChange::Ended);
     }
     let changed = change_locked(&mut tx, run, HoldReason::Paused, paused).await?;
+    if !paused && changed == HoldChange::Changed {
+        super::audit::record_intervention(&mut tx, project, run, None, "release", actor).await?;
+    }
     tx.commit().await?;
     Ok(changed)
 }
@@ -148,6 +157,7 @@ pub async fn deny_api(
     project: &str,
     run: Uuid,
     reason: &str,
+    actor: &crate::api_runs::control::Actor,
 ) -> Result<Discarded, sqlx::Error> {
     let Some(locked) = lock(tx, project, run).await? else {
         return Ok(Discarded::Missing);
@@ -165,6 +175,7 @@ pub async fn deny_api(
     }))
     .map_err(|_| super::invalid("invalid denial result"))?;
     if holds::finish(tx, run, Some(locked.parent), "failed", &result).await? {
+        super::audit::record_intervention(tx, project, run, None, "denial", actor).await?;
         Ok(Discarded::Discarded)
     } else {
         Ok(Discarded::Started)

@@ -12,6 +12,9 @@ pub(super) async fn handle_tool_provider(
         request.method() == Method::POST && route.is_some_and(|(_, route)| route == "authorize");
     let is_connection_status = request.method() == Method::POST
         && route.is_some_and(|(_, route)| route == "connection-status");
+    let execute_slug = route.and_then(|(_, route)| route.strip_prefix("tools/"))
+        .and_then(|tail| tail.strip_suffix("/execute"));
+    let is_execution = request.method() == Method::POST && execute_slug.is_some();
     let is_connection_update = request.method() == Method::PATCH
         && route.is_some_and(|(_, route)| {
             route
@@ -20,7 +23,7 @@ pub(super) async fn handle_tool_provider(
                     !connection_id.is_empty() && !connection_id.contains('/')
                 })
         });
-    if is_authorize || is_connection_status || is_connection_update {
+    if is_authorize || is_connection_status || is_connection_update || is_execution {
         let auth = match resolve_request_auth(&request) {
             Ok(auth) => auth,
             Err(auth_error) => return request_auth_error(auth_error, request.headers()),
@@ -33,6 +36,14 @@ pub(super) async fn handle_tool_provider(
                 &parts.headers,
             );
         };
+        if is_execution {
+            let Some((provider, _)) = route else { return error(StatusCode::NOT_FOUND, "Not found", &parts.headers); };
+            if provider != "composio" { return error(StatusCode::NOT_FOUND, "Provider not found", &parts.headers); }
+            if let Err(response) = configured_tool_provider(config, provider, &parts.headers).await { return response; }
+            let Some(client) = &config.composio else { return composio::unconfigured(&parts.headers); };
+            let Some(slug) = execute_slug else { return error(StatusCode::NOT_FOUND, "Not found", &parts.headers); };
+            return composio::respond(client.execute_tool(pool, &auth, slug, &parsed).await, &parts.headers);
+        }
         let issues = provider_body_issues(&parsed, is_authorize, is_connection_status);
         if !issues.is_empty() {
             return validation_errors("request body", issues, &parts.headers);

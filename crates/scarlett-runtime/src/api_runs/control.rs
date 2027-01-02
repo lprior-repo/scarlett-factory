@@ -125,6 +125,7 @@ pub use super::Scope;
 pub enum Actor {
     User(String),
     Worker { run_id: RunId, run_tools: bool },
+    System(String),
 }
 
 impl Actor {
@@ -257,6 +258,8 @@ pub struct Question {
     pub question_type: QuestionType,
     pub options: Vec<InterviewOption>,
     pub allow_freeform: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_answer: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_seconds: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -500,6 +503,29 @@ pub struct Applied {
     pub result: ResultKind,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SteerError {
+    NoLiveTurn,
+    NoSuchStage,
+    NoLiveAgent,
+    SeveralLiveAgents,
+    Finished,
+}
+
+impl SteerError {
+    pub fn code(self) -> Option<&'static str> {
+        match self {
+            Self::NoLiveTurn => Some("no_live_turn"),
+            Self::NoSuchStage => Some("no_such_stage"),
+            Self::NoLiveAgent | Self::SeveralLiveAgents | Self::Finished => None,
+        }
+    }
+
+    pub(super) fn conflict(self, detail: impl Into<String>) -> ControlError {
+        ControlError::Conflict { detail: detail.into(), code: self.code() }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ControlError {
     UserRequired,
@@ -659,7 +685,7 @@ pub async fn get_timeline(
 fn require_user(actor: &Actor) -> Result<(), ControlError> {
     match actor {
         Actor::User(_) => Ok(()),
-        Actor::Worker { .. } => Err(ControlError::UserRequired),
+        Actor::Worker { .. } | Actor::System(_) => Err(ControlError::UserRequired),
     }
 }
 
@@ -669,6 +695,7 @@ fn read_authorized(run: &Run, actor: &Actor) -> bool {
             *run_tools || run.id == *run_id || run.parent_id.as_ref() == Some(run_id)
         }
         Actor::User(_) => true,
+        Actor::System(_) => false,
     }
 }
 

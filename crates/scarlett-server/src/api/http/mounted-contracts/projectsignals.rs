@@ -27,6 +27,15 @@ async fn project_event_feed_preserves_attribution_and_scope() -> TestResult {
     sqlx::query("INSERT INTO scarlett.event (idem_key, kind, at, org_id, factory_project_id, work_item_id, run_id, role, attempt, detail) VALUES ('event-feed-other', 'run_start', now(), 'local', $1, 'other', 'other-run', 'build', 1, '{}')")
         .bind(OTHER_PROJECT).execute(&fx.pool).await?;
     let uri = format!("/web/factory/projects/{PROJECT}/events");
+    let foreign = crate::units::contract::principal::ApiPrincipal::new(
+        "foreign", "user", vec![PROJECT.parse()?], None,
+        crate::units::contract::principal::PrincipalKind::Operator,
+    );
+    let request = axum::http::Request::builder().method(Method::GET).uri(&uri)
+        .header("host", "localhost").header("origin", "http://localhost")
+        .extension(foreign).body(axum::body::Body::empty())?;
+    let response = tower::ServiceExt::oneshot(router.clone(), request).await?;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
     let (status, body) = send(&router, Method::GET, &uri, None).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     let events = body["events"].as_array().unwrap();

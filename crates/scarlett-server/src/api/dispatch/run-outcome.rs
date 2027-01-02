@@ -494,6 +494,7 @@ impl OutcomeTool {
         feed: &Feed,
         claim: &OutcomeClaim,
         settled: &[SettledDecision],
+        reviewed_contract: Option<Value>,
     ) -> Result<(), String> {
         if self.plan_exit() {
             let at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
@@ -504,6 +505,9 @@ impl OutcomeTool {
             let mut update = open_decisions::contract_update(&self.card.id, &self.card.metadata["openDecisions"], settled)?;
             update["phaseExit"] = stamp;
             update["planApprovedAt"] = Value::from(at);
+            if let Some(contract) = reviewed_contract {
+                update["reviewedContract"] = contract;
+            }
             self.card.revision = self.persist(storage, claim, update.clone(), None).await?;
             self.card.metadata["phaseExit"] = update["phaseExit"].take();
             self.card.metadata["openDecisions"] = update["openDecisions"].take();
@@ -587,6 +591,21 @@ impl OutcomeTool {
             .verify(&mut tx, &card.project, &self.binding.id)
             .await?;
         let mut stamp = stamp;
+        if let Some(contract) = stamp.get("reviewedContract") {
+            let version = contract["draft"]["contract"]["version"].as_i64().ok_or("Invalid contract version")?;
+            let reviewer = contract["reviewer"].as_str().filter(|id| !id.is_empty()).ok_or("Missing reviewer")?;
+            let clauses = &contract["draft"]["contract"]["clauses"];
+            let work_item: String = sqlx::query_scalar("SELECT work_item_id FROM factory_board_items WHERE org_id=$1 AND factory_project_id=$2 AND id::text=$3")
+                .bind(LOCAL).bind(&card.project).bind(&card.id).fetch_one(&mut *tx).await.map_err(|error| error.to_string())?;
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+                .bind(format!("{}:{}:{}", LOCAL, card.project, work_item)).execute(&mut *tx).await.map_err(|error| error.to_string())?;
+            sqlx::query("UPDATE factory_clause_contracts SET state='superseded' WHERE org_id=$1 AND factory_project_id=$2 AND work_item_id=$3 AND state='accepted'")
+                .bind(LOCAL).bind(&card.project).bind(&work_item).execute(&mut *tx).await.map_err(|error| error.to_string())?;
+            sqlx::query("INSERT INTO factory_clause_contracts (org_id,factory_project_id,work_item_id,version,state,clauses) VALUES ($1,$2,$3,$4,'accepted',$5)")
+                .bind(LOCAL).bind(&card.project).bind(&work_item).bind(i32::try_from(version).map_err(|_| "Invalid contract version")?).bind(clauses).execute(&mut *tx).await.map_err(|error| error.to_string())?;
+            sqlx::query("INSERT INTO factory_contract_submissions (org_id,factory_project_id,work_item_id,version,author_run_id,draft,reviewer_id,reviewed_at) VALUES ($1,$2,$3,$4,$5,$6,$7,now())")
+                .bind(LOCAL).bind(&card.project).bind(&work_item).bind(i32::try_from(version).map_err(|_| "Invalid contract version")?).bind(&self.run_id).bind(&contract["draft"]).bind(reviewer).execute(&mut *tx).await.map_err(|error| error.to_string())?;
+        }
         if pull.is_some_and(|pull| {
             card.metadata["openPullRequestNumber"].as_u64() != Some(pull.number)
         }) {

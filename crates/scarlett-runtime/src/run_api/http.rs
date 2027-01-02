@@ -194,7 +194,7 @@ where
         &self,
         scope: &RunScope,
         requested_at: Timestamp,
-    ) -> impl Future<Output = ()> + Send {
+    ) -> impl Future<Output = Result<(), RunFacadeError>> + Send {
         self.inner
             .enqueue_pull_request_creation(scope, requested_at)
     }

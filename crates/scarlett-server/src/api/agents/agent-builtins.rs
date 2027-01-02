@@ -51,9 +51,9 @@ fn code_tools() -> Vec<Value> {
         tool(
             "search_content",
             "Search workspace file contents using a regular expression and return matching lines.",
-            json!({"pattern":{"type":"string","minLength":1},"path":{"type":"string"},"contextLines":{"type":"integer","minimum":0},"maxCount":{"type":"integer","minimum":1},"caseSensitive":{"type":"boolean"}}),
+            json!({"pattern":{"type":"string","minLength":1},"path":{"type":"string"},"contextLines":{"type":"integer","minimum":0},"maxCount":{"type":"integer","minimum":1},"caseSensitive":{"type":"boolean"},"literal":{"type":"boolean"},"structural":{"type":"boolean"},"symbol":{"type":"boolean"},"decisionPackage":{"type":"boolean"},"structuralPattern":{"type":"string"},"symbolName":{"type":"string"}}),
             &["pattern"],
-            json!({"type":"string"}),
+            json!({"anyOf":[{"type":"string"},{"type":"object"}]}),
         ),
     ];
     let browser_tools = [
@@ -354,6 +354,14 @@ pub(super) fn registry() -> Value {
     );
     tools.insert(super::script_tool::ID.to_owned(), script_tool.clone());
     registry_tools.insert(super::script_tool::ID.to_owned(), script_tool);
+    for (id, description) in [
+        ("query-vectors", "Query a project vector index using an embedding."),
+        ("retrieve-graph", "Retrieve linked project vectors from nearest matching seeds."),
+    ] {
+        let definition = tool(id, description, json!({"indexName":{"type":"string"},"queryVector":{"type":"array","items":{"type":"number"}},"topK":{"type":"integer"},"filter":{"type":"object"},"graph":{"type":"object"}}), &["indexName", "queryVector"], json!({"type":"array"}));
+        tools.insert(id.to_owned(), definition.clone());
+        registry_tools.insert(id.to_owned(), definition);
+    }
     json!({
         "agents":agents, "agentDetails":agents, "partialAgents":agents,
         "tools":registry_tools, "toolDetails":tools,

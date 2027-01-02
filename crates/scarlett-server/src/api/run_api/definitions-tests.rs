@@ -16,6 +16,10 @@ use super::*;
 mod workflow_reads;
 #[path = "definitions-source-tests.rs"]
 mod source_tests;
+#[path = "definitions-dry-run-tests.rs"]
+mod dry_run_tests;
+#[path = "definitions-model-tests.rs"]
+mod model_tests;
 
 fn test_principal() -> Principal {
     Principal::user(
@@ -73,6 +77,7 @@ fn isolated_app(pool: PgPool) -> (Router, ProjectScope) {
     let scope = ProjectScope::new("org-1".to_owned(), project_id);
     let state = AppState {
         configuration: Arc::new(PgConfigurationStore::new(pool.clone(), false)),
+        model_catalog: None,
         runs: Arc::new(PgRunDefinitions::new(pool.clone())),
         pool,
         authority: Arc::new(ProjectAuthority { project_id }),
@@ -150,6 +155,9 @@ async fn db_pool() -> PgPool {
     .execute(&pool)
     .await
     .unwrap();
+    for migration in [include_str!("../../../../../migrations/0130-api-blobs.sql"), include_str!("../../../../../migrations/0255-api-run-changes.sql")] {
+        sqlx::raw_sql(migration).execute(&pool).await.unwrap();
+    }
     sqlx::raw_sql(include_str!(
         "../../../../../migrations/0170-fb12-catalog.sql"
     ))
@@ -168,12 +176,17 @@ async fn db_pool() -> PgPool {
     .execute(&pool)
     .await
     .unwrap();
+    sqlx::raw_sql(include_str!("../../../../../migrations/0537-run-definition-models.sql"))
+        .execute(&pool)
+        .await
+        .unwrap();
     pool
 }
 
 fn app_with_runs(pool: PgPool, runs: Arc<FakeRuns>) -> Router {
     router(AppState {
         configuration: Arc::new(PgConfigurationStore::new(pool.clone(), false)),
+        model_catalog: None,
         pool,
         runs,
         authority: Arc::new(FakeAuthority),
@@ -518,8 +531,18 @@ async fn db_run_graph_returns_saved_workflow_image() {
     assert_eq!(status, StatusCode::CREATED);
     let created: Value = serde_json::from_slice(&bytes).unwrap();
     let id = created["id"].as_str().unwrap();
+    let run_id = id.parse::<Ulid>().unwrap();
+    let hash = version.id.to_string().parse().unwrap();
+    let project = scope.project().to_string();
+    let blob_scope = scarlett_runtime::api_runs::blobs::RunScope::new(scope.org(), &project, Uuid::from_bytes(run_id.0.to_bytes()));
+    let blobs = scarlett_runtime::api_runs::blobs::BlobStore::new(pool.clone());
+    let bytes = blobs.read(blob_scope, &hash).await.unwrap().unwrap();
+    assert_eq!(bytes, version.canonical_bytes);
+    let bundle: WorkflowVersion = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(bundle.files["workflow.yaml"], valid_yaml());
+    assert!(bundle.workflow_dependencies.is_empty());
     let (status, headers, bytes) = send(
-        app,
+        app.clone(),
         "GET",
         &format!("/api/v1/runs/{id}/graph?direction=TB"),
         None,
@@ -530,6 +553,11 @@ async fn db_run_graph_returns_saved_workflow_image() {
     let image = std::str::from_utf8(&bytes).unwrap();
     assert!(image.starts_with("<svg"));
     assert!(image.contains("start"));
+    sqlx::query("DELETE FROM public.scarlett_api_blob_owners WHERE org = $1 AND project_id = $2 AND run_id = $3 AND hash = $4")
+        .bind(scope.org()).bind(&project).bind(blob_scope.run_id).bind(version.id.to_string())
+        .execute(&pool).await.unwrap();
+    let (status, _, _) = send(app, "GET", &format!("/api/v1/runs/{id}/graph"), None).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
 }
 
 #[tokio::test]
@@ -550,6 +578,7 @@ async fn run_response_serializes_run_api_shape() {
         environment_id: "default".to_owned(),
         parent_id: None,
         labels: BTreeMap::new(),
+        models: Vec::new(),
     };
     let run = CreatedRun::submitted(&definition, test_principal(), 1_700_000_000);
     let body = serde_json::to_value(RunResponse::from_run(&run)).unwrap();
@@ -968,6 +997,17 @@ async fn db_unknown_version_is_not_found() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     let body: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(body["errors"][0]["code"], "workflow_version_not_found");
+}
+
+#[tokio::test]
+async fn db_run_rejects_non_ascii_version_identifier_without_panicking() {
+    let pool = db_pool().await;
+    let mut intent = serde_json::to_value(run_intent(WorkflowVersionId::from_bytes(b"valid"), None)).unwrap();
+    intent["workflow_version_id"] = json!(format!("a{}{}", "é", "a".repeat(61)));
+    let (status, _, bytes) = send(app(pool), "POST", "/api/v1/runs", Some(intent)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["errors"][0]["code"], "run_intent_invalid");
 }
 
 #[tokio::test]

@@ -25,6 +25,18 @@ async fn scope(
         Ok(auth) => auth,
         Err(response) => return Err(*response),
     };
+    if agent != AGENT && request.extensions().get::<Arc<Runtime>>().is_some() {
+        let Some(storage) = request.extensions().get::<crate::units::ProjectReads>() else {
+            return Err(route_registry_api::not_found(request.headers()));
+        };
+        let permitted = match crate::units::stored_agents::published_agent_in(&storage.pool, Some(&auth), agent).await {
+            Ok(record) => record.is_some_and(|record| super::enabled(&record["browser"])),
+            Err(_) => return Err(native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Browser authorization failed"}), request.headers())),
+        };
+        if !permitted {
+            return Err(native_json(StatusCode::NOT_FOUND, json!({"error":"No browser session for this agent"}), request.headers()));
+        }
+    }
     let mut thread = query(&request, "threadId");
     let (parts, body) = request.into_parts();
     if with_body {
@@ -51,7 +63,7 @@ pub(in crate::units) async fn session(Path(agent): Path<String>, request: Reques
     };
     let runtime = parts.extensions.get::<Arc<Runtime>>();
     let active = match runtime {
-        Some(rt) if agent == AGENT && key.thread_id.is_some() => {
+        Some(rt) if key.thread_id.is_some() => {
             rt.lookup(&rt.session_key(key)).await.is_some()
         }
         _ => false,
@@ -70,13 +82,6 @@ pub(in crate::units) async fn ticket(Path(agent): Path<String>, request: Request
     let Some(rt) = parts.extensions.get::<Arc<Runtime>>() else {
         return route_registry_api::not_found(&parts.headers);
     };
-    if agent != AGENT {
-        return native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error":"No browser session for this agent"}),
-            &parts.headers,
-        );
-    }
     let key = rt.session_key(key);
     let result = rt.tickets.lock().await.issue(key, Instant::now());
     match result {
@@ -92,13 +97,6 @@ pub(in crate::units) async fn close(Path(agent): Path<String>, request: Request)
     let Some(rt) = parts.extensions.get::<Arc<Runtime>>() else {
         return route_registry_api::not_found(&parts.headers);
     };
-    if agent != AGENT {
-        return native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error":"No browser session for this agent"}),
-            &parts.headers,
-        );
-    }
     match rt.close(&rt.session_key(key)).await {
         Ok(true) => native_json(StatusCode::OK, json!({"success":true}), &parts.headers),
         Ok(false) => route_registry_api::not_found(&parts.headers),
@@ -124,13 +122,6 @@ pub(in crate::units) async fn stream(Path(agent): Path<String>, request: Request
     let Some(rt) = parts.extensions.get::<Arc<Runtime>>().cloned() else {
         return route_registry_api::not_found(&parts.headers);
     };
-    if agent != AGENT {
-        return native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error":"No browser session for this agent"}),
-            &parts.headers,
-        );
-    }
     let key = rt.session_key(key);
     if !stream_allowed(&rt, &key, ticket.as_deref()).await {
         return route_registry_api::not_found(&parts.headers);

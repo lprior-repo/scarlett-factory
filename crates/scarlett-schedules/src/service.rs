@@ -219,6 +219,7 @@ impl ScheduleService {
         let prefix = match schedule.target {
             Target::Agent(_) => "manual",
             Target::Workflow(_) => "sched",
+            Target::Report(_) => "report",
         };
         let fire = Fire {
             schedule_id: schedule.id.clone(),
@@ -644,6 +645,7 @@ fn apply_target_update(
     };
     let mut next = current;
     match &mut next {
+        crate::Target::Report(_) => return Err(invalid_update("Report targets cannot be changed.")),
         crate::Target::Agent(agent) => {
             if update.input_data.is_some()
                 || update.initial_state.is_some()

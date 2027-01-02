@@ -40,6 +40,38 @@ async fn nested_command_output_keeps_both_ancestors_alive() -> Result<(), Box<dy
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL and SCARLETT_FLOW_SANDBOX_TEST=yes"]
+async fn shell_execution_records_root_workspace() -> Result<(), Box<dyn std::error::Error>> {
+    use scarlett_runtime::flow::steps::{Worker, workspace::Workspaces};
+    if std::env::var("SCARLETT_FLOW_SANDBOX_TEST").as_deref() != Ok("yes") {
+        return Err("SCARLETT_FLOW_SANDBOX_TEST=yes is required".into());
+    }
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let project = format!("root-workspace-{}", Uuid::new_v4());
+    let run = owner::start_yaml(pool, &project, "root", "nodes:\n  task:\n    run: echo ready\n", json!({})).await?;
+    let (mut driver, _) = driver(pool, run, "root-workspace-owner").await?;
+    let root = tempfile::tempdir()?;
+    let spaces = Workspaces::new(pool.clone(), "root-machine".into(), "root-spaces".into(), root.path().to_owned(), None).await?;
+    spaces.heartbeat().await?;
+    for _ in 0..8 { driver.tick().await?; spaces.tick().await?; }
+    let workspace: String = sqlx::query_scalar("SELECT sandbox_ref FROM flow.scope WHERE run_id=$1 AND execution=0 AND scope=0 AND instance=1")
+        .bind(run).fetch_one(pool).await?;
+    assert!(std::path::Path::new(&workspace).starts_with(root.path()));
+    let worker = Worker { pool: pool.clone(), machine: "root-machine".into(), owner: "root-worker".into(), model: None, judge: None, publish: None, remote: None };
+    assert!(worker.tick("sandbox").await?);
+    for _ in 0..16 { driver.tick().await?; spaces.tick().await?; }
+    let report = owner::inspect(pool, &project, run).await?;
+    assert_eq!(report["workspace_records"], json!([{ "execution": 0, "scope": 0, "workspace": workspace }]));
+    let executions = report["executions"].as_array().ok_or("missing executions")?;
+    assert_eq!(executions.len(), 1);
+    assert_eq!(executions[0]["status"], "finished");
+    Ok(())
+}
+
 fn nested_workflow(depth: usize, leaf: &str) -> String {
     let mut source = leaf.to_owned();
     for index in (0..depth).rev() {

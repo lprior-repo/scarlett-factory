@@ -218,12 +218,8 @@ impl FixedPaths {
             Some("is a Cargo manifest or lockfile")
         } else if name.starts_with("rust-toolchain") {
             Some("selects the toolchain")
-        } else if path.split('/').zip(path.split('/').skip(1)).any(
-            |(directory, child)| {
-                directory == "tests" && matches!(child, "acceptance" | "acceptance.rs")
-            },
-        ) {
-            Some("belongs to the trusted acceptance tests")
+        } else if path.split('/').any(|directory| directory == "tests") {
+            Some("belongs to the trusted tests")
         } else if path.split('/').zip(path.split('/').skip(1)).any(
             |(directory, child)| directory == ".scarlett" && child == "contracts",
         ) {
@@ -902,6 +898,17 @@ mod tests {
                 .check(&format!("{}{}", edit("app/src/a.rs"), edit("x")))
                 .is_err()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn candidate_cannot_change_clause_tests_under_explicit_edit_policy() -> TestResult {
+        let root = tempfile::tempdir()?;
+        let root = root.path().canonicalize()?;
+        let rules = workspace(&root)?.rules("app", &["**".into()])?;
+        assert!(rules.check(&edit("app/tests/spec_001_behavior.rs")).is_err());
+        assert!(rules.check(&edit(".scarlett/contracts/1.json")).is_err());
+        assert!(rules.check(&edit("app/src/lib.rs")).is_ok());
         Ok(())
     }
 

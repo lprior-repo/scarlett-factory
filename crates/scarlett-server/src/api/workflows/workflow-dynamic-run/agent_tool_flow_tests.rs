@@ -55,7 +55,7 @@ async fn stored_agent_output_is_consumed_by_tool_and_replayed() {
 }
 
 #[tokio::test]
-async fn interrupted_agent_restarts_and_feeds_tool() {
+async fn interrupted_agent_is_not_invoked_again() {
     use scarlett_runtime::pg::workflow_owner_leases::{claim_run_ownership, release_run_ownership};
     let id = "agent-restart";
     let run_id = "agent-restart-run";
@@ -105,9 +105,8 @@ async fn interrupted_agent_restarts_and_feeds_tool() {
     let services = Services { storage: &storage, extensions: &extensions, headers: &headers };
     let run = MountedRun { pool: &storage.pool, workflow_id: id, workflow: &definition, run_id, project_id: Some(native_tests::PROJECT) };
     let result = start(&services, run, &json!({"inputData":input}), true).await.expect("restart");
-    assert_eq!(result["status"], "success", "{result}");
-    assert_eq!(result["steps"]["chunk"]["input"], output);
-    assert_eq!(result["result"], json!({"chunks":["Restarted passage."]}));
+    assert_eq!(result["status"], "failed", "{result}");
     let events = journal::read(&storage.pool, key).await.expect("journal");
-    assert_eq!(replay::inspect(&events).expect("replay")["result"], result["result"]);
+    assert_eq!(events.iter().filter(|event| event["instancePath"] == "0/0" && event["id"] == "compose").count(), 1);
+    assert_eq!(replay::inspect(&events).expect("replay")["status"], "failed");
 }

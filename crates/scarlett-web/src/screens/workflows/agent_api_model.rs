@@ -553,6 +553,7 @@ pub fn traces_path(entity_id: &str, page: u64) -> String {
 
 pub async fn workflow_traces(
     workflow_id: &str,
+    run_id: Option<&str>,
     page: u64,
     project: &str,
 ) -> Result<(String, TracePage), RequestError> {
@@ -562,7 +563,11 @@ pub async fn workflow_traces(
         .ok()
         .and_then(|workflow| workflow.name.clone())
         .unwrap_or_else(|| workflow_id.to_owned());
-    let traces = get(&traces_path(&entity_id, page), project).await?;
+    let mut path = traces_path(&entity_id, page);
+    if let Some(run_id) = run_id {
+        path.push_str(&format!("&runId={}", encode(run_id)));
+    }
+    let traces = get(&path, project).await?;
     Ok((entity_id, traces))
 }
 

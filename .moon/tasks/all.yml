@@ -42,33 +42,30 @@ tasks:
     options:
       runInCI: true
   lint-core-platform:
-    command: 'cargo clippy --locked -p scarlett-core -p scarlett-runtime -p scarlett-server -- -D warnings -W clippy::pedantic'
+    command: 'cargo run --locked -p scarlett-requirements -- pedantic'
     deps: ['~:check']
     inputs: *inputs
     options:
       runInCI: true
   test-clauses:
-    command: cargo
-    args: ['nextest', 'run', '--locked', '--workspace', '-E', 'binary(=contracts) | binary(/^gate4_/) | test(/(^|::)spec_[0-9]+_/)']
+    command: 'cargo run --locked -p scarlett-requirements -- test-clauses'
     deps: ['~:lint-src', '~:lint-core-platform', '~:lint-library-panics']
     inputs: *inputs
     options: &uncachedCi
       cache: false
       runInCI: true
   test-remaining:
-    command: cargo
-    args: ['nextest', 'run', '--locked', '--workspace', '-E', '!(binary(=contracts) | binary(/^gate4_/) | test(/(^|::)spec_[0-9]+_/))']
+    command: 'cargo run --locked -p scarlett-requirements -- test-remaining'
     deps: ['~:test-clauses']
     inputs: *inputs
     options: *uncachedCi
   test-docs:
-    command: 'cargo test --locked --doc -p scarlett-core -p scarlett-runtime -p scarlett-server'
+    command: 'cargo run --locked -p scarlett-requirements -- test-docs'
     deps: ['~:test-remaining']
     inputs: *inputs
     options: *uncachedCi
   test-properties:
-    command: cargo
-    args: ['nextest', 'run', '--locked', '--workspace', '-E', 'binary(=props) | binary(=gate4_property_growth) | binary(=gate4_expr_bytecodeoracle) | test(/(^|::)(model_tests|sim_tests|stream_fault_tests)::/) | test(/(^|::)(a_failure_after_tools_ran_keeps_every_completed_round|spec_304_start_and_end_keys_never_collide|spec_106_any_input_gives_a_sane_report|spec_106_input_order_does_not_matter|spec_001_valid_ids_round_trip|spec_001_parse_never_panics)$/)']
+    command: 'cargo run --locked -p scarlett-requirements -- test-properties'
     env:
       PROPTEST_CASES: '1000'
     deps: ['~:test-docs']

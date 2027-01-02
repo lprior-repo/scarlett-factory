@@ -78,6 +78,8 @@ pub(super) async fn execute(
         is_stream,
         mut resume,
         funding_scope,
+        stop_when,
+        on_suspended,
     } = job;
     let agent_id = agent_id.as_str();
     let cache_ttl = match super::response_cache::ttl(&input) {
@@ -283,7 +285,7 @@ pub(super) async fn execute(
     });
     let browser = match (browser_runtime, browser_scope.as_ref()) {
         (Some(runtime), Some(scope)) => {
-            Some(runtime.tools(scope, thread_target.and_then(Value::as_str)))
+            Some(runtime.tools(scope, agent_id, thread_target.and_then(Value::as_str)))
         }
         (Some(_), None) => {
             return native_json(
@@ -360,6 +362,22 @@ pub(super) async fn execute(
     };
     let cancelled = thread_guard.cancelled();
     let work: Pin<Box<dyn Future<Output = Response> + Send + '_>> = Box::pin(async {
+        let mut claim = Claim {
+            resume: resume.is_some(),
+            pool: &storage.pool,
+            agent_id,
+            run_id: &run_id,
+            owner: &auth.user_id,
+            scope: thread_guard.scope(),
+            tenant: &scope,
+            headers: &headers,
+            journal: None,
+        };
+        if input.get("memory").is_some() {
+            if let Err(response) = claim.take().await {
+                return response;
+            }
+        }
         let memory = if input.get("memory").is_some() {
             let AgentProvider::Native(provider) = provider else {
                 return unavailable(&headers);
@@ -437,6 +455,9 @@ pub(super) async fn execute(
             }
         };
         super::model_settings::apply(&input, &agent, provider, &mut wire.body);
+        if let Some(schema) = input.get("structuredOutput").and_then(|output| output.get("schema")) {
+            response_text::apply_json_schema(provider, &mut wire.body, schema, true, "response", None);
+        }
         if matches!(provider, AgentProvider::Native(WireKind::OpenAi)) {
             response_text::apply_openai_instruction_roles(model_id, &mut wire.body);
         }
@@ -492,17 +513,6 @@ pub(super) async fn execute(
             Some(Ok(http)) => http,
             Some(Err(error)) => return provider_transport_error(&error, &headers),
         };
-        let mut claim = Claim {
-            resume: resume.is_some(),
-            pool: &storage.pool,
-            agent_id,
-            run_id: &run_id,
-            owner: &auth.user_id,
-            scope: thread_guard.scope(),
-            tenant: &scope,
-            headers: &headers,
-            journal: None,
-        };
         if is_stream {
             let memory = match stored {
                 Some((run, call)) => {
@@ -532,7 +542,7 @@ pub(super) async fn execute(
                 Err(response) => return response,
             };
             if let AgentProvider::Native(kind) = provider
-                && (task_stream || (builder_stream && matches!(kind, WireKind::Anthropic)))
+                && (task_stream || browser_only || (builder_stream && matches!(kind, WireKind::Anthropic)))
             {
                 task_wire::attach(&mut wire, &tools, kind);
             }
@@ -555,6 +565,7 @@ pub(super) async fn execute(
                 );
             }
             let mut selected_model_id = model_id;
+            let mut selected_provider = provider;
             let response = if let Some(state) = resume.as_mut() {
                 wire.body = state.wire.take();
                 None
@@ -589,21 +600,49 @@ pub(super) async fn execute(
                         journal.settle("failed").await;
                         return failure.1;
                     };
-                    if next_provider != provider_name || next_model.is_empty() {
+                    if next_provider.is_empty() || next_model.is_empty() {
                         journal.settle("failed").await;
                         return failure.1;
                     }
+                    let next_route = match route::Route::resolve(&storage, &auth.user_id, next_provider, key_override.is_some(), &headers).await {
+                        Ok(Some(route)) => route,
+                        _ => {
+                            journal.settle("failed").await;
+                            return failure.1;
+                        }
+                    };
+                    selected_provider = next_route.provider();
+                    wire = match provider_request(selected_provider, next_model, &instructions, &turns, true, &[], key_override) {
+                        Ok(wire) => wire,
+                        Err(_) => {
+                            journal.settle("failed").await;
+                            return failure.1;
+                        }
+                    };
+                    super::model_settings::apply(&input, &agent, selected_provider, &mut wire.body);
+                    if matches!(selected_provider, AgentProvider::Native(WireKind::OpenAi)) {
+                        response_text::apply_openai_instruction_roles(next_model, &mut wire.body);
+                    }
+                    tool_policy.apply(&mut wire.body);
+                    if let AgentProvider::Native(kind) = selected_provider {
+                        request::apply_cache(kind, &system, request::CacheContext {
+                            model_id: next_model,
+                            resource_id: None,
+                            thread_id: None,
+                            explicit_key: None,
+                            allow_anthropic_top_up: false,
+                        }, &mut wire.body);
+                    }
                     selected_model_id = next_model;
-                    wire.body["model"] = json!(next_model);
                     let qualified = format!("{next_provider}/{next_model}");
-                    let funding = call_funding::for_call(&storage.pool, funding_scope.as_ref(), provider, &qualified, agent_id, &run_id);
-                    let policy = format!("agent-generation:{}:{}:{}:{}", provider.name(), next_model, is_stream, key_override.is_some());
+                    let funding = call_funding::for_call(&storage.pool, funding_scope.as_ref(), selected_provider, &qualified, agent_id, &run_id);
+                    let policy = format!("agent-generation:{}:{}:{}:{}", selected_provider.name(), next_model, is_stream, key_override.is_some());
                     #[cfg(not(test))]
-                    let endpoint = route.http(&mut wire, &tenant, &policy, funding);
+                    let endpoint = next_route.http(&mut wire, &tenant, &policy, funding);
                     #[cfg(test)]
                     let endpoint = match endpoint_override {
                         Some(fixture) => Some(provider::loopback_http(&fixture.base, &mut wire)),
-                        None => route.http(&mut wire, &tenant, &policy, funding),
+                        None => next_route.http(&mut wire, &tenant, &policy, funding),
                     };
                     http = match endpoint {
                         Some(Ok(http)) => http,
@@ -617,7 +656,7 @@ pub(super) async fn execute(
                 }
             };
             return stream::relay(stream::RelayInput {
-                provider,
+                provider: selected_provider,
                 upstream: response,
                 approval,
                 resume,
@@ -628,7 +667,7 @@ pub(super) async fn execute(
                 retry: (task_stream
                     || thread_guard.scope().is_some()
                     || builder_stream
-                    || matches!(provider, AgentProvider::Native(WireKind::OpenAi)))
+                    || matches!(selected_provider, AgentProvider::Native(WireKind::OpenAi)))
                 .then_some((http, wire)),
                 memory,
                 subscription: Some(thread_guard),
@@ -640,7 +679,18 @@ pub(super) async fn execute(
                         scope: browser_scope.clone(),
                     }
                 }),
+                structured_schema: input.get("structuredOutput").and_then(|output| output.get("schema")).cloned(),
                 run_id: &run_id,
+                stop_when,
+                on_suspended,
+                events: Some((
+                    scarlett_runtime::stream::run_events::RunEvents::shared().clone(),
+                    scarlett_runtime::stream::run_events::RunTopic {
+                        organization: scope.org_id().to_owned(),
+                        project: scope.project_id(),
+                        run: run_id.clone(),
+                    },
+                )),
             }, pacing, batching)
             .await;
         }
@@ -674,7 +724,7 @@ pub(super) async fn execute(
         let scoring = scoring::Selection::new(&input, &judge, thread_scope)
             .map(|selection| selection.with_project_id(scope.project_id().to_string()));
         let cache_key = cache_ttl.filter(|_| cache_eligible && tools.is_empty()).and_then(|ttl| {
-            let provider_key = format!("{}:{}", provider.name(), ttl.as_secs());
+            let provider_key = format!("{}:{}:{}", provider.name(), model_id, ttl.as_secs());
             super::response_cache::key(scope.org_id(), &scope.project_id().to_string(), &auth.user_id, agent_id, &provider_key, &wire.body)
         });
         let mut cache_hit = false;
@@ -714,12 +764,17 @@ pub(super) async fn execute(
         };
         let has_tool_calls = matches!(provider, AgentProvider::Native(WireKind::OpenAi))
             && responses_tool_loop::has_tool_calls(&provider_response);
+        let unchanged_cache_key = cache_ttl.and_then(|ttl| {
+            let provider_key = format!("{}:{}:{}", provider.name(), model_id, ttl.as_secs());
+            super::response_cache::key(scope.org_id(), &scope.project_id().to_string(), &auth.user_id, agent_id, &provider_key, &wire.body)
+        });
         let cache_response = if !cache_hit && !has_tool_calls && cache_key.is_some()
+            && cache_key == unchanged_cache_key
             && provider_response["status"] != "incomplete"
             && provider_response["status"] != "failed"
             && provider_response["stop_reason"] != "max_tokens"
         {
-            Some(provider_response.clone())
+            Some((provider_headers.clone(), provider_response.clone()))
         } else {
             None
         };
@@ -847,7 +902,7 @@ pub(super) async fn execute(
         if result.as_ref().is_ok_and(|body| body["finishReason"] == "stop")
             && let (Some(key), Some(ttl), Some(response)) = (cache_key, cache_ttl, cache_response.as_ref())
         {
-            super::response_cache::insert(key, ttl, HeaderMap::new(), response);
+            super::response_cache::insert(key, ttl, response.0.clone(), &response.1);
         }
         if result
             .as_ref()

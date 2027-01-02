@@ -31,4 +31,8 @@ pub struct RecordAssessment {
     pub objective_id: String,
     pub key_result_id: String,
     pub judgment: Judgment,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation_id: Option<String>,
 }

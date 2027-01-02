@@ -405,7 +405,7 @@ async fn sending_a_message_starts_the_addressed_idle_thread() -> TestResult {
     assert!(contains_provider_text(&request, message), "{request}");
     assert_eq!(request["model"], MODEL_NAME);
     let run = response["runId"].as_str().ok_or("missing run")?;
-    let frame = tokio::time::timeout(WAIT, stream.next()).await?.ok_or("missing event")??;
+    let frame = tokio::time::timeout(WAIT, stream.next()).await.map_err(|_| "timed out waiting for subscribed thread event")?.ok_or("missing event")??;
     let data = std::str::from_utf8(&frame)?.lines().find_map(|line| line.strip_prefix("data: ")).ok_or("missing frame")?;
     let event: Value = serde_json::from_str(data)?;
     assert_eq!(event["runId"], run);
@@ -715,7 +715,7 @@ async fn mounted_queue_recovery_redispatches_expired_work() -> TestResult {
             }),
         ),
     )
-    .await??;
+    .await.map_err(|_| "timed out waiting for queued recovery admission")??;
     assert_eq!(status, StatusCode::OK, "{queued}");
     assert_eq!(queued["accepted"], true, "{queued}");
     let durable_run = queued["runId"]
@@ -772,7 +772,7 @@ async fn mounted_queue_recovery_redispatches_expired_work() -> TestResult {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
     })
-    .await??;
+    .await.map_err(|_| "timed out waiting for recovered work to settle")??;
     assert_eq!(settled, "done");
     assert_eq!(
         crate::units::agent_generate::recover_agent_queue_due(&crashed, None).await?,
@@ -816,7 +816,7 @@ async fn mounted_queue_recovery_rotates_run_id_with_a_suspended_approval() -> Te
             }),
         ),
     )
-    .await??;
+    .await.map_err(|_| "timed out waiting for approval recovery admission")??;
     assert_eq!(status, StatusCode::OK, "{queued}");
     let durable_run = queued["runId"]
         .as_str()
@@ -878,7 +878,7 @@ async fn mounted_queue_recovery_rotates_run_id_with_a_suspended_approval() -> Te
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
     })
-    .await??;
+    .await.map_err(|_| "timed out waiting for rotated recovery to settle")??;
     assert_ne!(recovered_run, durable_run);
     assert_eq!(
         crate::units::agent_generate::agent_queue_status(&fixture.pool, &scope(), &durable_run,)

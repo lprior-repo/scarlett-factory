@@ -31,6 +31,38 @@ fn selection_is_smallest_first_and_inclusive() {
 }
 
 #[test]
+fn capture_read_obeys_actual_file_size_after_selection() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("growing");
+    std::fs::write(&path, b"small").unwrap();
+    let root = std::fs::File::open(directory.path()).unwrap();
+    assert_eq!(read_capture_file(&root, std::path::Path::new("growing"), 5).unwrap().as_deref(), Some(b"small".as_slice()));
+    std::fs::write(&path, b"larger").unwrap();
+    assert_eq!(read_capture_file(&root, std::path::Path::new("growing"), 5).unwrap(), None);
+    assert_eq!(read_capture_file(&root, std::path::Path::new("growing"), 3).unwrap(), None);
+}
+
+#[test]
+fn capture_rejects_replaced_symlinks() {
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("secret"), b"secret").unwrap();
+    std::fs::create_dir(root.path().join("nested")).unwrap();
+    std::fs::write(root.path().join("nested/file"), b"safe").unwrap();
+    let handle = std::fs::File::open(root.path()).unwrap();
+    let mut entries = Vec::new();
+    collect_workspace_files(&handle, std::path::Path::new(""), &mut entries).unwrap();
+    assert_eq!(entries.len(), 1);
+    std::fs::remove_file(root.path().join("nested/file")).unwrap();
+    std::os::unix::fs::symlink(outside.path().join("secret"), root.path().join("nested/file")).unwrap();
+    assert!(read_capture_file(&handle, std::path::Path::new("nested/file"), 100).is_err());
+    std::fs::remove_file(root.path().join("nested/file")).unwrap();
+    std::fs::remove_dir(root.path().join("nested")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), root.path().join("nested")).unwrap();
+    assert!(read_capture_file(&handle, std::path::Path::new("nested/secret"), 100).is_err());
+}
+
+#[test]
 fn hashes_are_lowercase_and_case_insensitive() {
     let hash = BlobHash::of(b"hello");
     assert_eq!(
@@ -209,6 +241,147 @@ async fn restoring_missing_history_does_not_create_an_empty_object() {
 }
 
 #[tokio::test]
+async fn workspace_upload_failure_rolls_back_and_retry_preserves_source() {
+    let fixture = Fixture::new().await;
+    let store = BlobStore::new(fixture.pool.clone());
+    let run = Uuid::new_v4();
+    fixture.register(run).await;
+    let scope = fixture.scope(run);
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("result.txt");
+    std::fs::write(&path, b"hello").unwrap();
+    sqlx::raw_sql("CREATE FUNCTION reject_capture() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'upload failed'; END $$; CREATE TRIGGER reject_capture BEFORE INSERT ON public.scarlett_api_blobs FOR EACH ROW EXECUTE FUNCTION reject_capture()")
+        .execute(&fixture.pool).await.unwrap();
+    assert!(capture_workspace(&store, scope, "verify@1", 1, directory.path(), 100, 100).await.is_err());
+    assert!(store.list_captures(scope).await.unwrap().is_empty());
+    assert_eq!(store.read(scope, &BlobHash::of(b"hello")).await.unwrap(), None);
+    assert_eq!(std::fs::read(&path).unwrap(), b"hello");
+    sqlx::query("DROP TRIGGER reject_capture ON public.scarlett_api_blobs")
+        .execute(&fixture.pool).await.unwrap();
+    let captured = capture_workspace(&store, scope, "verify@1", 1, directory.path(), 100, 100).await.unwrap();
+    assert_eq!(captured.len(), 1);
+    assert_eq!(store.list_captures(scope).await.unwrap(), captured);
+    assert_eq!(store.read(scope, &BlobHash::of(b"hello")).await.unwrap().as_deref(), Some(b"hello".as_slice()));
+    assert_eq!(std::fs::read(&path).unwrap(), b"hello");
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn failed_artifact_upload_preserves_source_and_retry_records_capture() {
+    let fixture = Fixture::new().await;
+    let store = BlobStore::new(fixture.pool.clone());
+    let run = Uuid::new_v4();
+    fixture.register(run).await;
+    let scope = fixture.scope(run);
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("result.txt");
+    std::fs::write(&path, b"hello").unwrap();
+    let hash = BlobHash::of(b"hello");
+    let mut entry = capture(run, &hash);
+    entry.relative_path = "result.txt".into();
+    entry.source = CaptureSource::Object;
+    assert!(!store.put_capture(scope, &hash, b"wrong").await.unwrap());
+    assert!(matches!(store.record_capture(scope, &entry).await, Err(BlobError::NotOwned)));
+    assert!(store.list_captures(scope).await.unwrap().is_empty());
+    assert_eq!(std::fs::read(&path).unwrap(), b"hello");
+    let bytes = std::fs::read(&path).unwrap();
+    assert!(store.put_capture(scope, &hash, &bytes).await.unwrap());
+    store.record_capture(scope, &entry).await.unwrap();
+    assert_eq!(store.list_captures(scope).await.unwrap(), vec![entry]);
+    assert_eq!(store.read_capture(scope, &hash).await.unwrap(), Some(bytes));
+    assert_eq!(std::fs::read(&path).unwrap(), b"hello");
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn workspace_capture_keeps_smallest_files_within_budgets() {
+    let fixture = Fixture::new().await;
+    let store = BlobStore::new(fixture.pool.clone());
+    let run = Uuid::new_v4();
+    fixture.register(run).await;
+    let scope = fixture.scope(run);
+    let directory = tempfile::tempdir().unwrap();
+    for (path, bytes) in [("a-large", &b"12345678"[..]), ("b-small", &b"123"[..]),
+        ("c-medium", &b"12345"[..]), ("d-oversize", &b"123456789"[..])] {
+        std::fs::write(directory.path().join(path), bytes).unwrap();
+    }
+    let captured = capture_workspace(&store, scope, "verify@1", 1, directory.path(), 8, 8).await.unwrap();
+    let paths: Vec<_> = captured.iter().map(|entry| entry.relative_path.as_str()).collect();
+    assert_eq!(paths, ["b-small", "c-medium"]);
+    let stored = store.list_captures(scope).await.unwrap();
+    assert_eq!(stored.len(), 2);
+    for entry in &captured {
+        assert!(stored.contains(entry));
+        let content = store.read(scope, &entry.hash).await.unwrap().unwrap();
+        assert_eq!(content.len() as u64, entry.size);
+    }
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn resumed_capture_preserves_historical_source_and_isolates_new_run() {
+    let fixture = Fixture::new().await;
+    let store = BlobStore::new(fixture.pool.clone());
+    let resumed = Uuid::new_v4();
+    let fresh = Uuid::new_v4();
+    fixture.register(resumed).await;
+    fixture.register(fresh).await;
+    let old_run = fixture.scope(resumed);
+    let new_run = fixture.scope(fresh);
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("result.txt"), b"hello").unwrap();
+    let historical_key = ArtifactKey {
+        stage_id: "verify@1".into(), retry: 1, relative_path: "result.txt".into(),
+    };
+    store.put_historical(old_run, &historical_key, b"hello").await.unwrap();
+    let historical = CaptureEntry {
+        run_id: resumed, stage_id: historical_key.stage_id.clone(), retry: 1,
+        relative_path: historical_key.relative_path.clone(), hash: BlobHash::of(b"hello"),
+        size: 5, source: CaptureSource::Object,
+    };
+    store.record_capture(old_run, &historical).await.unwrap();
+    let captured = capture_workspace(&store, old_run, "verify@1", 1, directory.path(), 100, 100).await.unwrap();
+    assert!(captured.is_empty());
+    assert_eq!(store.list_captures(old_run).await.unwrap(), vec![historical.clone()]);
+    assert_eq!(store.read_historical(old_run, &historical_key).await.unwrap().as_deref(), Some(b"hello".as_slice()));
+    assert_eq!(store.read(old_run, &historical.hash).await.unwrap(), None);
+    let captured = capture_workspace(&store, new_run, "verify@1", 1, directory.path(), 100, 100).await.unwrap();
+    assert_eq!(captured.len(), 1);
+    assert_eq!(captured[0].source, CaptureSource::Blob);
+    assert_eq!(store.read(new_run, &captured[0].hash).await.unwrap().as_deref(), Some(b"hello".as_slice()));
+    assert_eq!(store.read_historical(new_run, &historical_key).await.unwrap(), None);
+    assert_eq!(store.list_captures(old_run).await.unwrap(), vec![historical]);
+    fixture.close().await;
+}
+#[tokio::test]
+async fn concurrent_workspace_captures_upload_and_record_once() {
+    let fixture = Fixture::new().await;
+    let store = BlobStore::new(fixture.pool.clone());
+    let run = Uuid::new_v4();
+    fixture.register(run).await;
+    let scope = fixture.scope(run);
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("result.txt"), b"concurrent").unwrap();
+    sqlx::raw_sql("CREATE SEQUENCE capture_upload_count; CREATE FUNCTION count_capture_upload() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM nextval('capture_upload_count'); RETURN NEW; END $$; CREATE TRIGGER count_capture_upload BEFORE INSERT OR UPDATE ON public.scarlett_api_blobs FOR EACH ROW EXECUTE FUNCTION count_capture_upload();")
+        .execute(&fixture.pool).await.unwrap();
+    let (first, second) = tokio::join!(
+        capture_workspace(&store, scope, "verify@1", 1, directory.path(), 100, 100),
+        capture_workspace(&store, scope, "verify@1", 1, directory.path(), 100, 100),
+    );
+    let first = first.unwrap();
+    let second = second.unwrap();
+    assert_eq!(first.len() + second.len(), 1);
+    let entries = store.list_captures(scope).await.unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].relative_path, "result.txt");
+    assert_eq!(store.read(scope, &entries[0].hash).await.unwrap().as_deref(), Some(b"concurrent".as_slice()));
+    let uploads: i64 = sqlx::query_scalar("SELECT last_value FROM capture_upload_count")
+        .fetch_one(&fixture.pool).await.unwrap();
+    assert_eq!(uploads, 1);
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn workspace_capture_reports_only_new_entries() {
     let fixture = Fixture::new().await;
     let store = BlobStore::new(fixture.pool.clone());
@@ -221,10 +394,11 @@ async fn workspace_capture_reports_only_new_entries() {
     assert_eq!(first.len(), 1);
     std::fs::write(directory.path().join("result.txt"), b"second").unwrap();
     let second = capture_workspace(&store, scope, "verify@1", 1, directory.path(), 100, 100).await.unwrap();
-    assert!(second.is_empty());
-    assert_eq!(store.list_captures(scope).await.unwrap(), first);
-    assert_eq!(store.read(scope, &first[0].hash).await.unwrap().as_deref(), Some(b"first".as_slice()));
-    assert_eq!(store.read(scope, &BlobHash::of(b"second")).await.unwrap(), None);
+    assert_eq!(second.len(), 1);
+    assert_eq!(store.list_captures(scope).await.unwrap(), second);
+    assert_eq!(store.read(scope, &second[0].hash).await.unwrap().as_deref(), Some(b"second".as_slice()));
+    let third = capture_workspace(&store, scope, "verify@1", 1, directory.path(), 100, 100).await.unwrap();
+    assert!(third.is_empty());
     fixture.close().await;
 }
 
@@ -242,7 +416,10 @@ async fn capture_size_matches_stored_content() {
     let mut foreign = entry.clone();
     foreign.run_id = Uuid::new_v4();
     assert!(matches!(store.capture_bytes(scope, &foreign, bytes).await, Err(BlobError::InvalidEntry)));
+    assert!(matches!(store.capture_bytes(scope, &entry, bytes).await, Err(BlobError::InvalidEntry)));
     assert!(store.list_captures(scope).await.unwrap().is_empty());
+    assert_eq!(store.read(scope, &entry.hash).await.unwrap(), None);
+    entry.size = 5;
     assert!(store.capture_bytes(scope, &entry, bytes).await.unwrap());
     let entries = store.list_captures(scope).await.unwrap();
     assert_eq!(entries.len(), 1);
@@ -439,9 +616,9 @@ async fn an_upload_to_another_run_recreates_content_after_a_racing_delete() {
     loop {
         let waiting: bool = sqlx::query_scalar(
             "SELECT EXISTS (
-                 SELECT 1 FROM pg_locks
-                 WHERE NOT granted
-                   AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+                 SELECT 1 FROM pg_stat_activity
+                 WHERE datname = current_database()
+                   AND wait_event_type = 'Lock'
              )",
         )
         .fetch_one(&fixture.pool)

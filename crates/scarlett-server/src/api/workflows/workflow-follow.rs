@@ -181,6 +181,7 @@ struct Follow {
     older_data: bool,
     started: bool,
     seen: HashMap<Call, SeenCall>,
+    state: Option<Value>,
     remaining: usize,
     skip_events: usize,
     initial: Option<Bytes>,
@@ -204,6 +205,7 @@ impl Follow {
             older_data,
             started: false,
             seen: HashMap::new(),
+            state: None,
             remaining: MAX_OUTPUT_BYTES,
             skip_events: offset,
             initial: None,
@@ -222,6 +224,13 @@ impl Follow {
         let mut batch = String::new();
         if !self.older_data {
             self.start(&mut batch)?;
+            if let Some(state) = run.get("value").filter(|state| !state.is_null()) {
+                if self.state.as_ref() != Some(state) {
+                    let event = serde_json::json!({"type":"workflow-state", "runId":self.run_id, "from":"WORKFLOW", "payload":{"state":state}}).to_string();
+                    self.emit(&mut batch, &event)?;
+                    self.state = Some(state.clone());
+                }
+            }
         }
         let path = wire::executed_step_ids(run).enumerate();
         for (index, id) in path {
@@ -703,6 +712,39 @@ mod tests {
         );
         assert!(timeout(TEST_TIMEOUT, a.next()).await?.is_none());
         assert!(timeout(TEST_TIMEOUT, b.next()).await?.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn v2_observer_streams_committed_state_changes() -> TestResult {
+        let (_db, pool) = database().await?;
+        let run_id = "follow-state-changes";
+        let mut tx = pool.begin().await?;
+        let header = json!({"status":"running", "runId":run_id, "stepExecutionPath":[]});
+        let steps = Map::new();
+        let initial = json!({"count":1});
+        write_workflow_run_checkpoint_in_tx(&mut tx, WorkflowRunCheckpointRequest {
+            workflow_name: WORKFLOW, run_id, resource_id: None, project_id: Some(PROJECT),
+            thread_id: None, header: &header, steps: &steps, state: Some(&initial),
+            state_base: None, state_patch: None, expected_status: None, fence: None,
+        }).await?.ok_or("initial state not written")?;
+        tx.commit().await?;
+        let mut body = open_v2(&pool, run_id, 0).await;
+        let first = frames(&body.next().await.ok_or("missing initial state")??)?;
+        assert_eq!(types(&first), ["workflow-start", "workflow-state"]);
+        assert_eq!(first[1]["payload"]["state"], initial);
+        let changed = json!({"count":2});
+        let mut tx = pool.begin().await?;
+        write_workflow_run_checkpoint_in_tx(&mut tx, WorkflowRunCheckpointRequest {
+            workflow_name: WORKFLOW, run_id, resource_id: None, project_id: Some(PROJECT),
+            thread_id: None, header: &header, steps: &steps, state: Some(&changed),
+            state_base: None, state_patch: None, expected_status: None, fence: None,
+        }).await?.ok_or("updated state not written")?;
+        tx.commit().await?;
+        let update = timeout(TEST_TIMEOUT, body.next()).await?.ok_or("missing state update")??;
+        let update = frames(&update)?;
+        assert_eq!(types(&update), ["workflow-state"]);
+        assert_eq!(update[0]["payload"]["state"], changed);
         Ok(())
     }
 

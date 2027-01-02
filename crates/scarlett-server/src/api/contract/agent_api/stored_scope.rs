@@ -73,6 +73,10 @@ impl StoredScope {
         &self.org_id
     }
 
+    pub(crate) fn user_id(&self) -> &str {
+        &self.user_id
+    }
+
     pub(crate) const fn project_id(&self) -> Uuid {
         self.project_id
     }

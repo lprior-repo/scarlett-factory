@@ -108,6 +108,16 @@ pub(crate) const OPERATIONS: &[Operation] = &[
     },
     Operation {
         family: crate::units::contract::Family::AgentApi,
+        operation: "EXECUTE_CONNECTED_TOOL_ROUTE",
+        method: "POST",
+        path: "/api/tool-providers/:providerId/tools/:toolSlug/execute",
+        slice: "PROVIDER",
+        state: crate::units::contract::State::ExistingSurface,
+        public: false,
+        body_limit: 1048576,
+    },
+    Operation {
+        family: crate::units::contract::Family::AgentApi,
         operation: "AUTHORIZE_TOOL_PROVIDER_ROUTE",
         method: "POST",
         path: "/api/tool-providers/:providerId/authorize",

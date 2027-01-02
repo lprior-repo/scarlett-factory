@@ -1,6 +1,6 @@
 mod usage;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
 use scarlett_flow::engine::{Outcome, Status};
@@ -18,7 +18,7 @@ use crate::flow::store::{codec, types};
 mod branches;
 mod output;
 
-pub use branches::Branch;
+pub use branches::{Branch, branch_slot};
 pub use output::offload_outputs;
 
 mod context;
@@ -46,9 +46,11 @@ pub struct Stage {
     pub node_id: String,
     pub visit: u32,
     #[serde(skip)]
-    firing: u32,
+    pub(crate) execution: i32,
     #[serde(skip)]
-    attempt: u32,
+    pub(crate) firing: u32,
+    #[serde(skip)]
+    pub(crate) attempt: u32,
     pub first_event_seq: u64,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
@@ -58,6 +60,26 @@ pub struct Stage {
     pub output_bytes: Option<usize>,
     #[serde(default)]
     pub usage_by_model: Vec<Value>,
+}
+
+impl Stage {
+    pub fn matches_id(&self, value: &str) -> bool {
+        if self.id == value {
+            return true;
+        }
+        let Some((firing, index)) = branch_slot(value) else {
+            return false;
+        };
+        let Some(branch) = &self.branch else {
+            return false;
+        };
+        let Some((group, name)) = value.strip_prefix("branch:").and_then(|v| v.split_once(':')).and_then(|(group, rest)| rest.split_once(':').map(|(_, name)| (group, name))) else {
+            return false;
+        };
+        branch.firing == firing && branch.index == index
+            && branch.group_id.split_once('@').is_some_and(|(node, _)| group.rsplit_once('@').is_some_and(|(name, _)| node == name))
+            && self.node_id == name
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -121,6 +143,26 @@ pub async fn load_with_usage(
     load_projection(pool, scope, run_id, true).await
 }
 
+pub async fn completed_stages(
+    pool: &PgPool,
+    scope: &Scope,
+    run_id: Uuid,
+) -> Result<Option<(i32, Vec<Stage>)>, ApiRunError> {
+    let mut tx = read_transaction(pool).await?;
+    let loaded = load_in(&mut tx, scope, run_id, false).await?;
+    tx.commit().await?;
+    Ok(loaded.map(|(loaded, execution)| {
+        let mut stages: Vec<Stage> = loaded
+            .projection
+            .stages
+            .into_iter()
+            .filter(|stage| matches!(stage.status, StageState::Succeeded | StageState::PartiallySucceeded))
+            .collect();
+        stages.sort_by_key(|stage| (stage.execution, stage.finished_at, stage.first_event_seq));
+        (execution, stages)
+    }))
+}
+
 async fn load_projection(
     pool: &PgPool,
     scope: &Scope,
@@ -167,8 +209,8 @@ async fn load_in(
         return Err(invalid("invalid run projection bounds"));
     }
     let rows = sqlx::query(
-        "SELECT first_seq, count, body, recorded_at FROM flow.record
-         WHERE run_id = $1 AND execution = $2 ORDER BY first_seq",
+        "SELECT execution, first_seq, count, body, recorded_at FROM flow.record
+         WHERE run_id = $1 AND execution <= $2 ORDER BY execution, first_seq LIMIT 100001",
     )
     .bind(run_id)
     .bind(execution)
@@ -178,7 +220,23 @@ async fn load_in(
     let mut times = Vec::<DateTime<Utc>>::new();
     let mut expected = 0i64;
     let mut bytes = 0i64;
+    let mut total_bytes = 0i64;
+    let mut active_execution = None;
+    let mut projections = Vec::new();
+    let mut labels = BTreeSet::new();
     for row in rows {
+        let record_execution: i32 = row.try_get("execution")?;
+        if active_execution != Some(record_execution) {
+            if let Some(previous) = active_execution {
+                append_execution(tx, scope, run_id, previous, with_usage, &compiled,
+                    &stored, &times, &mut projections, &mut labels).await?;
+                stored.clear();
+                times.clear();
+            }
+            active_execution = Some(record_execution);
+            expected = 0;
+            bytes = 0;
+        }
         let first_seq: i64 = row.try_get("first_seq")?;
         let count: i32 = row.try_get("count")?;
         let body: Vec<u8> = row.try_get("body")?;
@@ -189,9 +247,12 @@ async fn load_in(
         if batch.len() != usize::try_from(count).map_err(|_| invalid("record count"))? {
             return Err(invalid("run record count mismatch"));
         }
-        bytes = bytes
-            .checked_add(i64::try_from(body.len()).map_err(|_| invalid("record bytes"))?)
-            .ok_or_else(|| invalid("record byte overflow"))?;
+        let body_bytes = i64::try_from(body.len()).map_err(|_| invalid("record bytes"))?;
+        bytes = bytes.checked_add(body_bytes).ok_or_else(|| invalid("record byte overflow"))?;
+        total_bytes = total_bytes.checked_add(body_bytes).ok_or_else(|| invalid("record byte overflow"))?;
+        if total_bytes > 64 * 1024 * 1024 || expected + i64::from(count) > 100_000 {
+            return Err(invalid("run history bounds exceeded"));
+        }
         expected = expected
             .checked_add(i64::from(count))
             .ok_or_else(|| invalid("record sequence overflow"))?;
@@ -201,15 +262,54 @@ async fn load_in(
             times.push(recorded_at);
         }
     }
-    if expected != next_seq || bytes != log_bytes || stored.len() > 100_000 {
+    if active_execution == Some(execution) {
+        if expected != next_seq || bytes != log_bytes {
+            return Err(invalid("run log bounds mismatch"));
+        }
+    } else if next_seq != 0 || log_bytes != 0 {
         return Err(invalid("run log bounds mismatch"));
     }
-    let usage = if with_usage {
-        usage::load(tx, scope, run_id, execution).await?
-    } else {
-        BTreeMap::new()
-    };
-    assemble(compiled, &stored, &times, usage).map(|loaded| Some((loaded, execution)))
+    if let Some(previous) = active_execution {
+        append_execution(tx, scope, run_id, previous, with_usage, &compiled,
+            &stored, &times, &mut projections, &mut labels).await?;
+    }
+    let mut loaded = assemble(compiled, &[], &[], BTreeMap::new())?;
+    loaded.projection.stages = projections;
+    if let Some(last) = times.last() {
+        loaded.projection.last_event_at = *last;
+    }
+    Ok(Some((loaded, execution)))
+}
+
+async fn append_execution(
+    tx: &mut Transaction<'_, Postgres>, scope: &Scope, run_id: Uuid, execution: i32,
+    with_usage: bool, compiled: &[u8], stored: &[types::Record], times: &[DateTime<Utc>],
+    stages: &mut Vec<Stage>, labels: &mut BTreeSet<String>,
+) -> Result<(), ApiRunError> {
+    if stages.len().saturating_add(stored.len()) > 100_000 {
+        return Err(invalid("run history bounds exceeded"));
+    }
+    let usage = if with_usage { usage::load(tx, scope, run_id, execution).await? } else { BTreeMap::new() };
+    let mut projection = assemble(compiled.to_vec(), stored, times, usage)?.projection;
+    let mut renamed = BTreeMap::new();
+    for stage in &mut projection.stages {
+        stage.execution = execution;
+        let original = stage.id.clone();
+        if labels.contains(&stage.id) {
+            stage.id = format!("{}/e{}@{}", stage.node_id, execution, stage.visit);
+        }
+        if !labels.insert(stage.id.clone()) {
+            return Err(invalid("duplicate stage label"));
+        }
+        renamed.insert(original, stage.id.clone());
+        if let Some(branch) = &mut stage.branch {
+            if let Some(id) = renamed.get(&branch.group_id) {
+                branch.group_id = id.clone();
+            }
+        }
+    }
+    stages.extend(projection.stages);
+    Ok(())
 }
 
 fn assemble(
@@ -405,6 +505,17 @@ fn project_with_usage(
             parent.insert(firing.id.get(), from.get());
         }
     }
+    for firing in state.firing_snapshots() {
+        if usage.contains_key(&firing.id.get()) {
+            continue;
+        }
+        if let Some(totals) = firing.outcome.as_ref()
+            .and_then(|outcome| outcome.metrics.get("prompt.usage"))
+            .and_then(usage::StageUsage::from_prompt_metric)
+        {
+            usage.insert(firing.id.get(), totals);
+        }
+    }
     let mut root_usage: BTreeMap<u32, usage::StageUsage> = BTreeMap::new();
     for (firing, totals) in usage {
         let root = usage_root(firing, &parent);
@@ -449,6 +560,7 @@ fn project_with_usage(
             status,
             node_id: node.name.clone(),
             visit,
+            execution: 0,
             firing: firing.id.get(),
             attempt: firing.attempt,
             first_event_seq: timing.first_seq,

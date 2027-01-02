@@ -7,7 +7,23 @@ use std::path::{Path, PathBuf};
 
 use super::skill_overrides_read::{Origin, Original};
 
-const BUNDLED: [(&str, &str); 9] = [
+const BUNDLED: [(&str, &str); 13] = [
+    (
+        "skill-writer",
+        "---\nname: skill-writer\ndescription: Improve skills using measured failures and reflective evaluation\n---\nPrioritize the skills with the most failed runs in the supplied project evidence. Preserve each skill's baseline and evaluate realistic tasks with explicit expectations. Use GEPA-style reflective optimization: capture trajectories and actionable failure feedback, propose bounded candidate revisions, evaluate against the same baseline tasks and separate held-out tasks, and retain improvements only when supported by evidence. Record candidates, per-task scores, safety findings and unavailable measurements; never claim an evaluation ran when it did not.\n",
+    ),
+    (
+        "architectural-drift",
+        "---\nname: architectural-drift\ndescription: Review changes for architectural drift\n---\nTrace changed behavior through its real callers and persistence boundaries. Compare domain ownership, dependency direction, public contracts, failure handling, resource limits and security boundaries with the existing architecture. Report concrete reachable regressions and evidence-backed drift, including missing integration coverage.\n",
+    ),
+    (
+        "test-reviewer",
+        "---\nname: test-reviewer\ndescription: Review evidence and design effective verification gates\n---\nExamine each requirement and its observable outcomes. Design independent acceptance, boundary, failure and property checks that exercise real entry points. Identify missing coverage, weakened assertions, nondeterminism and tests that merely repeat implementation details. Specify gate commands and evidence needed to detect regressions, and report unresolved gaps explicitly.\n",
+    ),
+    (
+        "rust-contract",
+        "---\nname: rust-contract\ndescription: Specify and verify Rust behavior contracts\n---\nFor each requirement, identify the observable behavior, preconditions, postconditions, invariants, failure cases, and resource limits. Model domain states and invalid transitions in Rust types. Write acceptance tests exercising the public entry point, including boundary and failure cases, and property tests for applicable invariants. Identify proof obligations and suitable verification methods. Record traceability from each requirement to its tests and production functions. Avoid prescribing architecture unless required by the behavior.\n",
+    ),
     (
         "configure-factory-rules",
         include_str!(

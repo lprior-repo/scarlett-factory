@@ -11,7 +11,7 @@ pub(super) fn selection(plan: &CandidatePlan, project_id: &str) -> Element {
             p { "Strategy: {inputs.strategy}" }
             p { "Agent: {inputs.budget.agent_micro_usd} micro USD · Hosting: {inputs.budget.hosting_micro_usd} micro USD · Inference: {inputs.budget.inference_micro_usd} micro USD" }
         }
-        p { "{selected} of {plan.capacity} planning slots filled" }
+        p { "{selected} of {plan.capacity} planning slots filled · {plan.reserved_improvement} reserved for improvement" }
         if plan.candidates.is_empty() {
             p { "No eligible work is waiting for this goal." }
         }

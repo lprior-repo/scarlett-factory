@@ -477,6 +477,61 @@ async fn direct_workspace_search_respects_globs_ignores_and_per_file_limits() ->
 }
 
 #[tokio::test]
+async fn direct_workspace_literal_search_treats_metacharacters_as_text() -> TestResult {
+    let fixture = Fixture::new().await?;
+    fixture.publish().await?;
+    fs::write(fixture.checkout.join("literal.rs"), "call(a.b)\ncall(axb)\n")?;
+    let path = format!("/api/tools/search_content/execute?workspaceId={}", fixture.binding.key());
+    let (status, results) = fixture.request(Method::POST, &path, Some(json!({"data":{"pattern":"a.b","path":"literal.rs","literal":true}}))).await?;
+    assert_eq!(status, StatusCode::OK, "{results}");
+    assert_eq!(results, "1 match across 1 file\n---\nliteral.rs:1:6: call(a.b)");
+    Ok(())
+}
+
+#[tokio::test]
+async fn direct_workspace_structural_search_ignores_formatting_and_comments() -> TestResult {
+    let fixture = Fixture::new().await?;
+    fixture.publish().await?;
+    fs::write(fixture.checkout.join("structure.rs"), "fn retry() { /* ignore */ settle(); }\nfn other() { reserve(); }\n")?;
+    let path = format!("/api/tools/search_content/execute?workspaceId={}", fixture.binding.key());
+    let (status, results) = fixture.request(Method::POST, &path, Some(json!({"data":{"pattern":"fn retry(){settle();}","path":"structure.rs","structural":true}}))).await?;
+    assert_eq!(status, StatusCode::OK, "{results}");
+    assert_eq!(results, "1 match across 1 file\n---\nstructure.rs: fn retry(){settle();}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn direct_workspace_symbol_search_finds_declarations_not_mentions() -> TestResult {
+    let fixture = Fixture::new().await?;
+    fixture.publish().await?;
+    fs::write(fixture.checkout.join("symbols.rs"), "fn settle() {}\nfn caller() { settle(); }\n")?;
+    fs::write(fixture.checkout.join("mentions.rs"), "fn caller() { settle(); }\n")?;
+    let path = format!("/api/tools/search_content/execute?workspaceId={}", fixture.binding.key());
+    let (status, results) = fixture.request(Method::POST, &path, Some(json!({"data":{"pattern":"settle","symbol":true}}))).await?;
+    assert_eq!(status, StatusCode::OK, "{results}");
+    assert_eq!(results, "1 match across 1 file\n---\nsymbols.rs: settle");
+    Ok(())
+}
+
+#[tokio::test]
+async fn decision_search_combines_workspace_evidence_and_reports_unavailable_sources() -> TestResult {
+    let fixture = Fixture::new().await?;
+    fixture.publish().await?;
+    fs::write(fixture.checkout.join("decision.rs"), "fn settle() { reserve(); }\n")?;
+    let path = format!("/api/tools/search_content/execute?workspaceId={}", fixture.binding.key());
+    let (status, result) = fixture.request(Method::POST, &path, Some(json!({"data":{
+        "pattern":"reserve", "decisionPackage":true,
+        "structuralPattern":"fn settle(){reserve();}", "symbolName":"settle"
+    }}))).await?;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert!(result["results"]["literal"].as_str().is_some_and(|s| s.contains("decision.rs:1")));
+    assert!(result["results"]["structural"].as_str().is_some_and(|s| s.contains("decision.rs")));
+    assert!(result["results"]["symbol"].as_str().is_some_and(|s| s.contains("decision.rs")));
+    assert!(result["unavailable"].as_array().is_some_and(|v| v.contains(&json!("resolved_symbols"))));
+    Ok(())
+}
+
+#[tokio::test]
 async fn direct_workspace_listing_scopes_nested_ignore_rules_and_explicit_targets() -> TestResult {
     let fixture = Fixture::new().await?;
     fixture.publish().await?;

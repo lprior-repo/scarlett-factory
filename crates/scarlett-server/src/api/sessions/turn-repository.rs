@@ -193,6 +193,28 @@ impl Repository {
         &self.checkout
     }
 
+    pub(super) fn gate_package(&self, args: &Value) -> Result<String, FactoryError> {
+        if let Some(package) = args.get("package").and_then(Value::as_str) {
+            if !package.is_empty() && package.len() <= 128 {
+                self.checkout.required_verification_tests(package)
+                    .map_err(|code| FactoryError::new(code.safe_message()))?;
+                return Ok(package.to_owned());
+            }
+            return Err(FactoryError::new("Invalid gate package"));
+        }
+        let manifest = std::fs::read_to_string(self.checkout.roots.worktree.join("Cargo.toml"))
+            .map_err(|_| FactoryError::new("Gate package must be specified"))?;
+        if manifest.len() > 1024 * 1024 {
+            return Err(FactoryError::new("Gate manifest is too large"));
+        }
+        let manifest: toml::Value = toml::from_str(&manifest)
+            .map_err(|_| FactoryError::new("Gate manifest is invalid"))?;
+        manifest.get("package").and_then(|p| p.get("name")).and_then(toml::Value::as_str)
+            .filter(|name| !name.is_empty() && name.len() <= 128)
+            .map(str::to_owned)
+            .ok_or_else(|| FactoryError::new("Gate package must be specified"))
+    }
+
     /// Set once this attempt has published, or was retired while publishing.
     pub(super) fn published(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.published)
@@ -402,7 +424,7 @@ impl Repository {
     pub(super) async fn schemas(&self, tools: &mut Vec<Value>) -> Result<(), FactoryError> {
         tools.push(read_schema());
         if self.writable().await? {
-            tools.push(tool(APPLY,"Add, edit or delete ordinary files. This run started from a fresh checkout of the base branch: edits from earlier runs in this conversation, published or not, are not in it. Send either *** Begin Patch with *** Add File, *** Update File and *** Delete File sections, closed by *** End Patch, or a unified diff. A refused patch changes nothing and returns the reason. The independent verifier accepts only paths that its operator allows, by default the .rs files in the src directory of the verified package. Repair a failed unfiltered root run_cargo_test with another diff. After each edit rerun unfiltered run_cargo_test and obtain independent verification for the exact new tree before publishing.",json!({"patch":{"type":"string"}})));
+            tools.push(tool(APPLY,"Apply a patch and run the unfiltered gate for the specified package. Independent verification is still required before publication.",json!({"patch":{"type":"string"},"package":{"type":"string","description":"Package whose locked tests must run"}})));
             if self
                 .checkout
                 .publish_branch()
@@ -468,6 +490,27 @@ impl Repository {
         command.count_with_required(stdout, &required)
     }
 
+    pub(super) fn visible_test_gate(&self, name: &str, args: &Value, result: &mut Value) {
+        if name != RUN_CARGO_TEST {
+            return;
+        }
+        let Some(package) = args["package"].as_str() else {
+            return;
+        };
+        match self.checkout.required_verification_tests(package) {
+            Ok(required) => {
+                let gate = self.build_evidence_for_publish(name, args, result);
+                result["locked_test_gate"] = match gate {
+                    Ok(count) => json!({"required_tests":required,"status":"passed","passed":count}),
+                    Err(code) => json!({"required_tests":required,"status":"rejected","code":code.as_str(),"message":code.safe_message()}),
+                };
+            }
+            Err(code) => {
+                result["locked_test_gate"] = json!({"status":"unavailable","code":code.as_str(),"message":code.safe_message()});
+            }
+        }
+    }
+
     pub(super) fn take_failed_repair(&mut self) -> Option<FailedRepairEvidence> {
         let checked = self.checked_tree.take()?;
         let CheckedResult::Failed {
@@ -497,8 +540,8 @@ impl Repository {
         let argument = |key: &str| {
             args[key]
                 .as_str()
-                .filter(|_| args.as_object().is_some_and(|object| object.len() == 1))
-                .ok_or_else(|| FactoryError::new(format!("Expected only {key}")))
+                .filter(|_| args.as_object().is_some_and(|object| object.keys().all(|field| field == key || (name == APPLY && field == "package"))))
+                .ok_or_else(|| FactoryError::new(format!("Expected {key}")))
         };
         if name == READ {
             return Ok(argument("path")
@@ -1923,6 +1966,14 @@ mod publication_wait_tests {
                 "{refusal}"
             );
         }
+        let mut gate_output = json!({"status": "succeeded", "exit_code": 0, "stdout": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"});
+        repository.visible_test_gate(RUN_CARGO_TEST, &json!({"package":"fixture"}), &mut gate_output);
+        assert_eq!(gate_output["locked_test_gate"]["status"], "passed");
+        assert_eq!(gate_output["locked_test_gate"]["required_tests"], json!([]));
+        let mut filtered = json!({"status":"succeeded","exit_code":0,"stdout":""});
+        repository.visible_test_gate(RUN_CARGO_TEST, &json!({"package":"fixture","filter":"example"}), &mut filtered);
+        assert_eq!(filtered["locked_test_gate"]["status"], "rejected");
+        assert_eq!(filtered["locked_test_gate"]["code"], "tests_filtered");
         repository.record_build(
             RUN_CARGO_TEST,
             &json!({"package": "fixture"}),

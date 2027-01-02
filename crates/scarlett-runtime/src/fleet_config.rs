@@ -670,6 +670,17 @@ impl FleetRoute {
         self.escalation.is_some() || self.exploration.is_some()
     }
 
+    pub fn choose_for_difficulty(&self, work_item_id: &str, failed_tries: u32, difficulty: Option<crate::pg::difficulty_routing::Difficulty>) -> Option<(RouteTier, &FleetRoute)> {
+        use crate::pg::difficulty_routing::Difficulty;
+        match difficulty {
+            None => Some(self.choose(work_item_id, failed_tries)),
+            Some(Difficulty::Routine) if failed_tries == 0 => Some((RouteTier::Base, self)),
+            Some(Difficulty::Moderate) if failed_tries == 0 => Some((RouteTier::Base, self)),
+            Some(Difficulty::Moderate) | Some(Difficulty::Hard) => self.escalation.as_ref().map(|tier| (RouteTier::Escalated, tier.route.as_ref())),
+            Some(Difficulty::Routine) => Some(self.choose(work_item_id, failed_tries)),
+        }
+    }
+
     pub fn choose(&self, work_item_id: &str, failed_tries: u32) -> (RouteTier, &FleetRoute) {
         if let Some(escalation) = &self.escalation
             && failed_tries >= escalation.after_failures
@@ -860,6 +871,20 @@ mod tests {
         let path = temp.join("fleet.json");
         fs::write(&path, value.to_string()).expect("config file");
         FleetConfig::load(&path)
+    }
+
+    #[test]
+    fn difficulty_selects_the_starting_route_and_early_escalation() {
+        use crate::pg::difficulty_routing::Difficulty;
+        let temp = tempdir().expect("temporary root");
+        let root = temp.path().join("workspace");
+        fs::create_dir(&root).expect("workspace directory");
+        let parsed = load(temp.path(), &tiered(&root)).expect("tiered config");
+        let route = parsed.route_for_role("p1", "work").expect("route");
+        assert_eq!(route.choose_for_difficulty("card", 0, Some(Difficulty::Routine)).unwrap().0, RouteTier::Base);
+        assert_eq!(route.choose_for_difficulty("card", 0, Some(Difficulty::Moderate)).unwrap().0, RouteTier::Base);
+        assert_eq!(route.choose_for_difficulty("card", 1, Some(Difficulty::Moderate)).unwrap().0, RouteTier::Escalated);
+        assert_eq!(route.choose_for_difficulty("card", 0, Some(Difficulty::Hard)).unwrap().0, RouteTier::Escalated);
     }
 
     #[test]

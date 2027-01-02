@@ -11,6 +11,12 @@ use sqlx::PgPool;
 use crate::flow::store::{StoreError, load};
 use crate::goals::{self, GoalReadError};
 
+mod bets;
+mod debt_capacity;
+mod lane_alerts;
+mod mixes;
+mod near_misses;
+mod routing;
 mod reviews;
 mod station_failures;
 
@@ -214,6 +220,7 @@ pub async fn report<Z: TimeZone>(
     let station_failures = station_failures::rank(pool, org_id, project_id, from, to).await?;
     let weeks = weeks(&loaded, &days, &windows, date, zone, first);
     let weekly_constraint = scarlett_core::daily::reviews::constraint(&weeks);
+    let (weekly_routing, routing_proposals) = routing::review(pool, org_id, project_id, date, zone).await?;
     let goals_file = match goals_file {
         Some(path) => Some(goals::load(path).await?),
         None => None,
@@ -243,6 +250,10 @@ pub async fn report<Z: TimeZone>(
                 })
             }).collect()
         }),
+        work_mixes: mixes::report(pool, goals_file.as_ref(), org_id, project_id, to).await?,
+        lane_defect_alerts: lane_alerts::report(pool, org_id, project_id, to).await?,
+        weekly_near_misses: near_misses::report(pool, org_id, project_id, to).await?,
+        debt_capacity: debt_capacity::report(pool, goals_file.as_ref(), org_id, project_id, to).await?,
         published: measure(|day| Some(f64::from(day.published))),
         runs_started: Measure::of(&started),
         run_success_percent: measure(Day::success_percent),
@@ -267,8 +278,12 @@ pub async fn report<Z: TimeZone>(
         weeks,
         weekly_constraint,
         weekly_feedback,
-        weekly_improvements: reviews::weekly_improvements(pool, goals_file.as_ref(), org_id, project_id, to).await?,
+        weekly_improvements: reviews::weekly_improvements(pool, goals_file.as_ref(), org_id, project_id, to, if date == newest { now } else { to }).await?,
+        weekly_bet_scorecards: bets::scorecards(pool, goals_file.as_ref(), org_id, project_id, date, zone).await?,
+        weekly_routing,
+        routing_proposals,
         monthly_goals,
+        monthly_distributions: mixes::monthly(pool, goals_file.as_ref(), org_id, project_id, date, zone).await?,
         review_replay: scarlett_core::daily::ReviewReplay {
             cards,
             priced,
@@ -394,24 +409,16 @@ async fn daily_goals(
     };
     let now = goals::measure(pool, file, org_id, project_id, Some(to)).await?;
     let then = goals::measure(pool, file, org_id, project_id, Some(from)).await?;
-    let results = |report: scarlett_core::goals::GoalsReport| {
-        report.goals.into_iter().flat_map(|goal| {
-            let title = goal.title;
-            goal.key_results
-                .into_iter()
-                .map(move |result| (title.clone(), result))
-        })
-    };
-    Ok(results(now)
-        .zip(results(then))
-        .filter_map(|((title, now), (_, then))| Some(DailyGoal {
-            id: now.id,
-            title,
-            target_percent: now.target_percent?,
-            current_percent: now.current_percent,
-            previous_percent: then.current_percent,
-        }))
-        .collect())
+    Ok(now.goals.into_iter().filter_map(|goal| {
+        if goal.since >= to { return None; }
+        let previous = then.goals.iter().find(|old| old.id == goal.id && old.since == goal.since);
+        let key_results = goal.key_results.into_iter().filter_map(|result| {
+            let target_percent = result.target_percent?;
+            let previous_percent = previous.and_then(|old| old.key_results.iter().find(|item| item.id == result.id)).and_then(|item| item.current_percent);
+            Some(scarlett_core::daily::DailyKeyResult { id: result.id, target_percent, current_percent: result.current_percent, previous_percent })
+        }).collect::<Vec<_>>();
+        (!key_results.is_empty()).then_some(DailyGoal { id: goal.id, title: goal.title, key_results })
+    }).collect())
 }
 
 /// Every flow report lists the same boards in the same order.

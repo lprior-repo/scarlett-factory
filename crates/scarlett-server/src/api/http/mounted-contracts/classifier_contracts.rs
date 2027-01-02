@@ -131,6 +131,7 @@ async fn gateway_catalogue_exposes_gateway_identity_without_credentials() -> Tes
         body,
         json!({"data":[{"id":"netlify","providers":["netlify"],"configured":false}]})
     );
+    assert_eq!(with_project(&app, Method::GET, path, &project, None).await?, (status, body.clone()));
     let unknown = uuid::Uuid::new_v4().to_string();
     assert_eq!(
         with_project(&app, Method::GET, path, &unknown, None)

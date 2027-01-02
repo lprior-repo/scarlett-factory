@@ -49,8 +49,20 @@ pub fn apply(mut state: State, event: Event, mut out: Out) -> (State, Out) {
     (state, out)
 }
 
-pub fn audit(state: &State) -> Result<(), String> {
-    invariants::check(state)
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("Engine error: {message}")]
+pub struct EngineError {
+    message: String,
+}
+
+impl EngineError {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self { message: message.into() }
+    }
+}
+
+pub fn audit(state: &State) -> Result<(), EngineError> {
+    invariants::check(state).map_err(EngineError::new)
 }
 
 fn advance(state: &mut State, event: Event, out: &mut Out) {
@@ -275,14 +287,29 @@ mod audit_tests {
     }
 
     #[test]
+    fn engine_error_displays_message() {
+        assert_eq!(EngineError::new("no outgoing edge").to_string(), "Engine error: no outgoing edge");
+        assert_eq!(EngineError::new("invalid route").to_string(), "Engine error: invalid route");
+    }
+
+    #[test]
+    fn audit_displays_engine_error() -> Result<(), String> {
+        let mut state = admitted_state()?;
+        state.running = 1;
+        let error = audit(&state).err().ok_or("expected audit failure")?;
+        assert_eq!(error.to_string(), "Engine error: running does not match running firings");
+        Ok(())
+    }
+
+    #[test]
     fn audit_detects_historical_firing_corruption() -> Result<(), String> {
         let mut state = admitted_state()?;
-        audit(&state)?;
+        audit(&state).map_err(|error| error.to_string())?;
         let item = state.firings.first_mut().ok_or("missing entry firing")?;
         item.node = NodeId::new(u32::MAX);
         assert_eq!(
             audit(&state),
-            Err("firing references an unknown node".to_owned())
+            Err(EngineError::new("firing references an unknown node"))
         );
         Ok(())
     }
@@ -290,13 +317,13 @@ mod audit_tests {
     #[test]
     fn audit_detects_running_counter_drift() -> Result<(), String> {
         let mut state = admitted_state()?;
-        audit(&state)?;
+        audit(&state).map_err(|error| error.to_string())?;
         assert_eq!(state.open, 1);
         assert_eq!(state.running, 0);
         state.running = 1;
         assert_eq!(
             audit(&state),
-            Err("running does not match running firings".to_owned())
+            Err(EngineError::new("running does not match running firings"))
         );
         Ok(())
     }

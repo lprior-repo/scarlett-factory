@@ -13,38 +13,57 @@ fn scope(project: Uuid) -> ProjectScope {
     ProjectScope::new("org", project)
 }
 
-static MIGRATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static MIGRATION: tokio::sync::Mutex<bool> = tokio::sync::Mutex::const_new();
 
 async fn pool() -> PgPool {
     pool_with(8).await
 }
 
 async fn pool_with(connections: u32) -> PgPool {
-    let migration = MIGRATION.lock().await;
     let url = std::env::var("SCARLETT_PG_TEST_URL").expect("SCARLETT_PG_TEST_URL is required");
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(connections)
         .connect(&url)
         .await
         .unwrap();
-    crate::flow::owner::install(&pool).await.unwrap();
-    sqlx::raw_sql(include_str!("../../../../migrations/0100-api-runs.sql"))
+    let mut migrated = MIGRATION.lock().await;
+    if !*migrated {
+        crate::flow::owner::install(&pool).await.unwrap();
+        sqlx::raw_sql(include_str!("../../../../migrations/0100-api-runs.sql"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::raw_sql(include_str!(
+            "../../../../migrations/0120-api-workflow-versions.sql"
+        ))
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::raw_sql(include_str!(
-        "../../../../migrations/0120-api-workflow-versions.sql"
-    ))
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::raw_sql(include_str!(
-        "../../../../migrations/0456-run-admission.sql"
-    ))
-    .execute(&pool)
-    .await
-    .unwrap();
-    drop(migration);
+        sqlx::raw_sql(include_str!(
+            "../../../../migrations/0456-run-admission.sql"
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::raw_sql(include_str!("../../../../migrations/0130-api-blobs.sql"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::raw_sql(include_str!(
+            "../../../../migrations/0255-api-run-changes.sql"
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::raw_sql(include_str!(
+            "../../../../migrations/0486-fb07-capture-coverage.sql"
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
+        *migrated = true;
+    }
+    drop(migrated);
     pool
 }
 
@@ -282,6 +301,22 @@ async fn invalid_native_workflow_does_not_persist_a_definition() {
         get(&pool, &project, run_id).await,
         Err(DefinitionError::NotFound(_))
     ));
+}
+
+#[tokio::test]
+async fn admission_rejects_altered_frozen_workflow_before_run_creation() {
+    let pool = pool().await;
+    let project = scope(Uuid::new_v4());
+    let mut stored = version(&pool, &project).await;
+    let run_id = Ulid(ulid::Ulid::new());
+    let mut workflow: WorkflowVersion = serde_json::from_slice(&stored.canonical_bytes).unwrap();
+    workflow.files.insert("workflow.yaml".to_owned(), YAML.replace("hello", "changed"));
+    stored.canonical_bytes = serde_json::to_vec(&workflow).unwrap();
+    assert!(matches!(
+        freeze(&pool, &project, run_id, &intent(stored.id), &stored, "title".to_owned(), principal()).await,
+        Err(DefinitionError::UnusableVersion(_, _))
+    ));
+    assert!(matches!(get(&pool, &project, run_id).await, Err(DefinitionError::NotFound(_))));
 }
 
 fn principal() -> Principal {

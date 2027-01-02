@@ -10,7 +10,7 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 use super::runs_tests::{add_receipt, add_run, add_step, install_api_runs, seed_run_parents};
-use super::test_db::{connect, create, options};
+use super::test_db::{connect, create, install_runtime, options, MIGRATION};
 use super::{InsightsState, Scope, routes};
 
 const QUERIES: &str = "/api/v1/insights/queries";
@@ -39,10 +39,10 @@ async fn mounted() -> (Router, Uuid, Uuid) {
 async fn mounted_with_pool() -> (Router, Uuid, Uuid, PgPool) {
     let name = create(None).await;
     let pool = connect(options().database(&name), 4).await;
-    crate::fresh_schema::ensure_public_schema(&mut pool.acquire().await.unwrap())
-        .await
-        .unwrap();
-    scarlett_runtime::flow::owner::install(&pool).await.unwrap();
+    sqlx::raw_sql(include_str!("../../../../../../migrations/whole-schema-projects-runs.sql"))
+        .execute(&pool).await.unwrap();
+    sqlx::raw_sql(MIGRATION).execute(&pool).await.unwrap();
+    install_runtime(&pool).await;
     let first = add_project(&pool, "org-1").await;
     let second = add_project(&pool, "org-2").await;
     let app = routes(InsightsState::postgres(pool.clone()))

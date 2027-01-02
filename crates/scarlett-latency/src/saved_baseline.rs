@@ -106,6 +106,17 @@ impl SavedBaseline {
         Ok(())
     }
 
+    pub fn compare_run(&self, measured: &[Measured], misses: &mut Vec<String>) {
+        for row in measured.iter().filter(|row| row.plan.gated) {
+            self.compare(row, misses);
+        }
+        for name in self.0.keys() {
+            if !measured.iter().any(|row| row.plan.gated && row.plan.name == name) {
+                misses.push(format!("{name} from the saved baseline was not measured"));
+            }
+        }
+    }
+
     pub fn compare(&self, measured: &Measured, misses: &mut Vec<String>) {
         let name = measured.plan.name;
         let Some(prior) = self.0.get(name) else {

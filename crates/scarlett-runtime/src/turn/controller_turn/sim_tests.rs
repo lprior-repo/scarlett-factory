@@ -45,6 +45,7 @@ enum ToolKind {
     /// `pick`: an interactive tool that suspends for the user's answer.
     Pick,
     Deferred,
+    Workspace,
 }
 
 impl ToolKind {
@@ -59,6 +60,7 @@ impl ToolKind {
             Self::OffRole => "offrole",
             Self::Pick => "pick",
             Self::Deferred => "deferred",
+            Self::Workspace => "workspace_probe",
         }
     }
 
@@ -349,12 +351,24 @@ impl AsyncToolRunner for SimTools {
     ) -> TurnFuture<'a, Result<InteractiveTool, FactoryError>> {
         Box::pin(async move {
             if name == "deferred" {
-                self.record_run(name);
                 Ok(InteractiveTool::Suspend(json!({"question":"which?"})))
             } else {
                 self.run_in_round(name, args, remaining_rounds).await.map(InteractiveTool::Result)
             }
         })
+    }
+
+    fn execute_with_context<'a>(
+        &'a mut self,
+        name: &'a str,
+        args: &'a Value,
+        remaining_rounds: usize,
+        context: ToolInvocationContext<'a>,
+    ) -> TurnFuture<'a, Result<InteractiveTool, FactoryError>> {
+        if name == "workspace_probe" {
+            return Box::pin(async move { Ok(InteractiveTool::Result(json!({"workspace":context.workspace}))) });
+        }
+        self.execute_in_round(name, args, remaining_rounds)
     }
 
     fn take_failed_repair(&mut self) -> Option<FailedRepairEvidence> {
@@ -709,7 +723,7 @@ fn run_scenario(scenario: &Scenario) -> Outcome {
         let state: TurnCheckpoint = serde_json::from_value(state).expect("checkpoint decodes");
         let kind: WaitKind = serde_json::from_value(kind).expect("wait kind decodes");
         let answer = match (&kind, answer) {
-            (WaitKind::Interactive(_), _) => WaitAnswer::Interactive(json!("resumed choice")),
+            (WaitKind::Interactive(_) | WaitKind::InteractiveSchema { .. }, _) => WaitAnswer::Interactive(json!("resumed choice")),
             (WaitKind::Approval, Answer::Approve) => WaitAnswer::Approved,
             (WaitKind::Approval, Answer::Detach) => WaitAnswer::AlwaysApproved,
             (WaitKind::Approval, _) => WaitAnswer::Denied("declined later".to_owned()),
@@ -1038,7 +1052,6 @@ proptest! {
             .and_then(|cases| cases.parse().ok())
             .unwrap_or(2048)
             .max(1_000),
-        failure_persistence: None,
         .. ProptestConfig::default()
     })]
 
@@ -2058,6 +2071,14 @@ fn resumed_approval_respects_a_permission_revoked_meanwhile() {
     assert_eq!(terminal(&run.result), Some(&TurnTerminalReason::Complete));
     assert!(run.log.runs.is_empty(), "a revoked tool never runs");
     assert_eq!(tool_end(&run.log, "call-1")["denied"], true);
+}
+
+#[test]
+fn tool_without_workspace_receives_no_workspace() {
+    let config = sim_config(3, false);
+    let mut gate = DefaultGate;
+    let run = quick(&config, vec![one_call(ToolKind::Workspace), text("done")], &mut gate, Entry::Plain, None, None);
+    assert_eq!(tool_end(&run.log, "call-1")["result"]["workspace"], Value::Null);
 }
 
 #[test]

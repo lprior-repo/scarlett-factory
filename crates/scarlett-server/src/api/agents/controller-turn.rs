@@ -1189,6 +1189,16 @@ impl TurnRuntime {
         snapshot: &PressureSnapshot,
         failed_tries: u32,
     ) -> Result<Option<FleetDispatchPlan>, FleetPreflightError> {
+        self.fleet_preflight_for_difficulty(run, snapshot, failed_tries, None)
+    }
+
+    fn fleet_preflight_for_difficulty(
+        &self,
+        run: &scarlett_runtime::pg::factory_open_runs::FactoryOpenRun,
+        snapshot: &PressureSnapshot,
+        failed_tries: u32,
+        difficulty: Option<scarlett_runtime::pg::difficulty_routing::Difficulty>,
+    ) -> Result<Option<FleetDispatchPlan>, FleetPreflightError> {
         let Some(config) = &self.fleet_config else {
             return Ok(None);
         };
@@ -1202,7 +1212,8 @@ impl TurnRuntime {
             }
             Err(_) => return Err(FleetPreflightError::MissingRoute),
         };
-        let (tier, route) = route.choose(&run.work_item_id, failed_tries);
+        let (tier, route) = route.choose_for_difficulty(&run.work_item_id, failed_tries, difficulty)
+            .ok_or(FleetPreflightError::MissingRoute)?;
         let lane = config
             .lane(&run.factory_project_id)
             .ok_or(FleetPreflightError::MissingRoute)?;
@@ -1275,8 +1286,10 @@ impl TurnRuntime {
             .route(&run.role)
             .ok_or(FleetPreflightError::MissingRoute)?;
         let failed_tries = self.failed_tries(run, route).await?;
+        let difficulty = scarlett_runtime::pg::difficulty_routing::work_item_difficulty(&self.pool, &run.org_id, &run.factory_project_id, &run.work_item_id)
+            .await.map_err(|error| FleetPreflightError::FailedTries(error.into()))?;
         let snapshot = self.pressure_snapshot(lane)?;
-        self.fleet_preflight(run, &snapshot, failed_tries)
+        self.fleet_preflight_for_difficulty(run, &snapshot, failed_tries, difficulty)
     }
 
     pub(in crate::units) async fn reserve_fleet_turn(
@@ -1294,6 +1307,7 @@ impl TurnRuntime {
         };
         let identity = plan.route_identity();
         let request = ReserveRequest {
+            project_id: &run.factory_project_id,
             reservation_id: kickoff_id,
             work_id: work_item_id,
             owner_id: plan.lane.owner_id(),
@@ -1445,7 +1459,10 @@ impl TurnRuntime {
                         .failed_tries(run, route)
                         .await
                         .map_err(|_| TurnReadinessError::Internal)?;
-                    Some(route.choose(&run.work_item_id, failed_tries).1)
+                    let difficulty = scarlett_runtime::pg::difficulty_routing::work_item_difficulty(&self.pool, &run.org_id, &run.factory_project_id, &run.work_item_id)
+                        .await.map_err(|_| TurnReadinessError::Internal)?;
+                    Some(route.choose_for_difficulty(&run.work_item_id, failed_tries, difficulty)
+                        .ok_or(TurnReadinessError::MissingFleetRoute)?.1)
                 }
                 _ => None,
             },
@@ -2935,6 +2952,7 @@ impl TurnRuntime {
             .map(Repository::published)
             .unwrap_or_default();
         let tools = TurnTools {
+            workspace: workspace_scope.clone(),
             interactive: interactive_tools,
             policies,
             cancel: Arc::clone(&cancel),
@@ -4825,6 +4843,7 @@ fn consent_failure(error: sqlx::Error) -> TurnStartError {
 }
 
 struct TurnTools {
+    workspace: Option<Value>,
     interactive: interactive::InteractiveTools,
     policies: tool_permissions::Scoped,
     cancel: CancelFlag,
@@ -4856,11 +4875,19 @@ impl TurnTools {
         } else {
             Vec::new()
         };
+        let reviewed_contract = if approved && !payload["contractDraft"].is_null() {
+            let Some(reviewer) = answer["_reviewer"].as_str().filter(|value| !value.is_empty()) else {
+                return json!({"toolId":name,"isError":true,"content":"An authenticated independent reviewer must approve the contract."});
+            };
+            Some(json!({"draft":payload["contractDraft"],"reviewer":reviewer}))
+        } else {
+            None
+        };
         if approved
             && let Some(report) = &mut self.outcome
             && let Err(error) = report
                 .tool
-                .approve_plan(&report.storage, &report.feed, &report.claim, &settled)
+                .approve_plan(&report.storage, &report.feed, &report.claim, &settled, reviewed_contract)
                 .await
         {
             tracing::warn!(%error, "failed to save approved plan phase exit");
@@ -4944,6 +4971,10 @@ struct AuthorizedTools<'a> {
 }
 
 impl AsyncToolRunner for AuthorizedTools<'_> {
+    fn invocation_workspace(&self) -> Option<&Value> {
+        self.tools.workspace.as_ref()
+    }
+
     fn tool_permission<'a>(
         &'a mut self,
         name: &'a str,
@@ -4983,6 +5014,7 @@ impl AsyncToolRunner for AuthorizedTools<'_> {
             let approves = match &self.tools.outcome {
                 Some(report)
                     if name == "submit_plan"
+                        && payload["contractDraft"].is_null()
                         && interactive::plan_decisions(&payload)
                             .is_ok_and(|decisions| !open_decisions::needs_owner(&decisions)) =>
                 {
@@ -5071,7 +5103,29 @@ impl AsyncToolRunner for AuthorizedTools<'_> {
                 repository::READ | repository::APPLY | repository::PUBLISH
             ) && let Some(repository) = &mut tools.repository
             {
+                let gate_args = if name == repository::APPLY {
+                    let package = repository.gate_package(args)?;
+                    if tools.sandbox.is_none() {
+                        return Err(FactoryError::new("A sandbox is required to run the implementation gate"));
+                    }
+                    Some(json!({"package": package}))
+                } else {
+                    None
+                };
                 let mut result = repository.run(name, args, remaining_rounds).await?;
+                if result["status"] == "applied" {
+                    if let (Some(gate_args), Some(sandbox)) = (gate_args, tools.sandbox.as_mut()) {
+                        let mut gate = sandbox.run(RUN_CARGO_TEST, &gate_args).await;
+                        if let Ok(output) = &mut gate {
+                            repository.visible_test_gate(RUN_CARGO_TEST, &gate_args, output);
+                        }
+                        repository.record_build(RUN_CARGO_TEST, &gate_args, &gate);
+                        result["gate"] = match gate {
+                            Ok(output) => output,
+                            Err(_) => json!({"status":"unavailable","isError":true,"content":"Implementation gate could not run"}),
+                        };
+                    }
+                }
                 if name == repository::PUBLISH {
                     tools.attach_pull_request(args, &mut result).await;
                 }
@@ -5096,6 +5150,9 @@ impl AsyncToolRunner for AuthorizedTools<'_> {
                     "unsupported tool: {name}. This run has no sandbox available.")}));
             };
             let mut result = sandbox.run(name, args).await;
+            if let (Some(repository), Ok(output)) = (&tools.repository, &mut result) {
+                repository.visible_test_gate(name, args, output);
+            }
             if let Some(repository) = &mut tools.repository
                 && repository.record_build(name, args, &result)
                 && let Ok(output) = &mut result

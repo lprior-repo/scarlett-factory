@@ -1,5 +1,6 @@
 use crate::graph::{Graph, Node};
 use crate::limits::MAX_PAYLOAD_BYTES;
+use crate::question::{QUESTION_SETTING_KEYS, QuestionSpec};
 use serde_json::Value;
 
 use super::Issue;
@@ -75,8 +76,16 @@ fn valid_settings(node: &Node) -> bool {
             } else {
                 match node.kind.as_str() {
                     "process" => valid_process(settings),
-                    "model" => valid_required(settings, &["prompt", "input"], &["model", "system", "stream"]),
-                    "ask" => valid_required(settings, &["question"], &["prompt", "label"]),
+                    "model" => valid_model(settings),
+                    "ask" => {
+                        let text_settings: serde_json::Map<String, Value> = settings
+                            .iter()
+                            .filter(|(key, _)| !QUESTION_SETTING_KEYS.contains(&key.as_str()))
+                            .map(|(key, value)| (key.clone(), value.clone()))
+                            .collect();
+                        valid_required(&text_settings, &["question"], &["prompt", "label"])
+                            && QuestionSpec::from_settings(settings).is_ok()
+                    }
                     "judge" => {
                         settings.len() == 1 && settings.get("commit").is_some_and(valid_commit)
                     }
@@ -95,6 +104,20 @@ fn valid_settings(node: &Node) -> bool {
         Value::String(_) => false,
         Value::Bool(_) | Value::Number(_) | Value::Array(_) => false,
     }
+}
+
+fn valid_model(settings: &serde_json::Map<String, Value>) -> bool {
+    let mut ordinary = settings.clone();
+    let skills = ordinary.remove("skills");
+    ordinary.remove("output_schema");
+    if let Some(skills) = skills {
+        let Some(skills) = skills.as_object() else { return false; };
+        if skills.len() > 128 || skills.iter().any(|(name, value)| {
+            name.is_empty() || name.len() > 64 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                || !value.as_str().is_some_and(|text| !text.trim().is_empty())
+        }) { return false; }
+    }
+    valid_required(&ordinary, &["prompt", "input"], &["model", "system", "stream", "output_format"])
 }
 
 fn valid_commit(value: &Value) -> bool {
@@ -155,6 +178,11 @@ fn valid_process(settings: &serde_json::Map<String, Value>) -> bool {
                     valid = false;
                 }
             }
+            "secrets" => {
+                if !valid_secrets(value) {
+                    valid = false;
+                }
+            }
             "env" => {
                 if !value.as_object().is_some_and(|vars| {
                     vars.iter().all(|(name, value)| {
@@ -168,6 +196,18 @@ fn valid_process(settings: &serde_json::Map<String, Value>) -> bool {
         }
     }
     valid && found
+}
+
+fn valid_secrets(value: &Value) -> bool {
+    fn name(value: &str) -> bool {
+        !value.is_empty() && value.len() <= 255
+            && value.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+    }
+    match value {
+        Value::Array(items) => items.len() <= 256 && items.iter().all(|v| v.as_str().is_some_and(name)),
+        Value::Object(items) => items.len() <= 256 && items.iter().all(|(key, value)| name(key) && value.as_str().is_some_and(name)),
+        _ => false,
+    }
 }
 
 fn valid_workflow(settings: &serde_json::Map<String, Value>) -> bool {

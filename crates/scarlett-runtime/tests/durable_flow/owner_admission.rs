@@ -79,6 +79,7 @@ nodes:
   verify: {run: 'exit 0', scope: shared}
 "#;
     let (mut d, run) = begin(pool, "zz-ack", src, json!({})).await?;
+    sqlx::query("UPDATE flow.budget SET ceiling = 0 WHERE project_id = 'zz-ack'").execute(pool).await?;
     for _ in 0..3 { d.tick().await?; }
     let acq = "SELECT count(*) FROM flow.scope WHERE run_id=$1 AND state='acquiring'";
     assert_eq!(n(pool, acq, run).await?, 0);

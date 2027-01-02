@@ -156,9 +156,14 @@ fn validate_kind<'a>(
             let date = object
                 .get("date")
                 .and_then(Value::as_str)
-                .ok_or_else(|| format!("{path}.date must be an RFC3339 timestamp."))?;
-            chrono::DateTime::parse_from_rfc3339(date)
-                .map_err(|_| format!("{path}.date must be an RFC3339 timestamp."))?;
+                .ok_or_else(|| format!("{path}.date must be an RFC3339 timestamp or a ${{input}} expression."))?;
+            if date.contains("${") {
+                crate::contracts::workflow_mapping_template::validate_template(date)
+                    .map_err(|error| format!("{path}.date: {error}"))?;
+            } else {
+                chrono::DateTime::parse_from_rfc3339(date)
+                    .map_err(|_| format!("{path}.date must be an RFC3339 timestamp."))?;
+            }
         }
         "agent" | "tool" | "workflow" => {
             let field = format!("{kind}Id");

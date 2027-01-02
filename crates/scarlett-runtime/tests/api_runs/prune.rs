@@ -225,7 +225,7 @@ async fn retained_start_inbox_and_result_are_included_in_reclaimed_bytes() -> Te
         .bind(run)
         .execute(&pool)
         .await?;
-    let result = vec![0x5a; 8 * 1024];
+    let result = vec![0x5au8; 8 * 1024];
     sqlx::query("UPDATE flow.run SET result = $2 WHERE run_id = $1")
         .bind(run)
         .bind(&result)
@@ -339,6 +339,9 @@ async fn project_rows_accept_null_labels_and_can_prune_the_run() -> TestResult {
     let pool = pool().await?;
     let scope = scope("demo")?;
     let run = finished(&pool, &scope, "null-labels").await?;
+    sqlx::query("ALTER TABLE public.scarlett_api_runs ALTER COLUMN labels DROP NOT NULL")
+        .execute(&pool)
+        .await?;
     sqlx::query("UPDATE public.scarlett_api_runs SET labels = NULL WHERE run_id = $1")
         .bind(run)
         .execute(&pool)
@@ -372,6 +375,9 @@ async fn project_rows_report_orphans_labels_sizes_and_unstarted_runs() -> TestRe
         .execute(&pool)
         .await?;
     let unstarted = finished(&pool, &scope, "unstarted").await?;
+    sqlx::query("ALTER TABLE public.scarlett_api_runs DROP CONSTRAINT scarlett_api_runs_flow_run_fk")
+        .execute(&pool)
+        .await?;
     sqlx::query("DELETE FROM flow.run WHERE run_id = $1")
         .bind(unstarted)
         .execute(&pool)

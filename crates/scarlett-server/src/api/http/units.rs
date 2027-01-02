@@ -18,6 +18,8 @@ use scarlett_runtime::adapters::{
     skill_overrides_write as factory_skill_overrides_write,
     source_control_settings_write as factory_source_control_settings_write,
 };
+#[path = "../agents/processor-registry.rs"]
+mod processor_registry;
 #[path = "../schedules/background-tasks.rs"]
 pub(crate) mod background_tasks;
 #[path = "../run_api/definitions.rs"]
@@ -476,7 +478,7 @@ pub(crate) async fn run_lease_recovery(
 mod scores;
 
 #[path = "../stored_resources/stored-agents.rs"]
-mod stored_agents;
+pub(crate) mod stored_agents;
 #[path = "../stored_resources/stored-extra.rs"]
 mod stored_extra;
 #[path = "../stored_resources/stored-resources.rs"]

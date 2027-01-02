@@ -750,6 +750,32 @@ async fn a_stale_owners_receipt_is_not_applied_to_a_newer_claim() -> TestResult 
 
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL"]
+async fn late_worker_cannot_reverse_an_uncertain_reconciliation() -> TestResult {
+    let fixture = Fixture::new(Kill::AfterInbox).await?;
+    let pool = &fixture.pool;
+    let key = fixture.claim("worker").await?;
+    let worker = claimed(key, 1, "worker");
+    assert!(effect_receipt::seal(pool, worker, &fixture.effect(&"a".repeat(40))).await?);
+    fixture.lapse().await?;
+    sqlx::query("UPDATE flow.step SET claim_until = clock_timestamp() - interval '2 minutes' WHERE run_id=$1")
+        .bind(fixture.run)
+        .execute(pool)
+        .await?;
+    let version: i32 = sqlx::query_scalar("SELECT engine_version FROM flow.run WHERE run_id=$1")
+        .bind(fixture.run)
+        .fetch_one(pool)
+        .await?;
+    let open = effect_receipt::open(pool, Some(fixture.run), version, 10).await?;
+    let receipt = open.first().ok_or("receipt not open")?;
+    effect_receipt::conclude(pool, receipt, effect_receipt::Finding::Unreachable).await?;
+    assert!(!effect_receipt::record(pool, worker, r#"{"from":"late"}"#).await?);
+    assert_eq!(expiry::sweep(pool, 10).await?, 1);
+    assert_eq!(fixture.message().await?["class"], "uncertain");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL"]
 async fn an_orphan_receipt_changes_nothing() -> TestResult {
     let fixture = Fixture::new(Kill::AfterInbox).await?;
     let pool = &fixture.pool;

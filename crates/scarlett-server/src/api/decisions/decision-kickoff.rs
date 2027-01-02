@@ -359,7 +359,35 @@ async fn invoke_skill(
             message,
         })?;
     }
-    let instructions = resolve_skill(pool, &row.factory_project_id, skill).await?;
+    let mut instructions = resolve_skill(pool, &row.factory_project_id, skill).await?;
+    if skill == "skill-writer" {
+        let failures: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT decision->>'skillName', count(*) FROM factory_deferred_decisions \
+             WHERE org_id = $1 AND factory_project_id = $2 AND status = 'failed' \
+             AND decision->>'type' = 'invokeSkill' AND decision->>'skillName' IS NOT NULL \
+             GROUP BY decision->>'skillName' ORDER BY count(*) DESC, decision->>'skillName' LIMIT 20",
+        )
+        .bind(&row.org_id)
+        .bind(&row.factory_project_id)
+        .fetch_all(pool)
+        .await
+        .map_err(storage_error)?;
+        instructions.push_str("\n\nProject skill failures (skill, count): ");
+        instructions.push_str(&serde_json::to_string(&failures).map_err(failed)?);
+    }
+    if let Some(additional) = decision.get("additionalSkills") {
+        let names = additional.as_array().ok_or_else(|| AttemptError::plain("invalid additional skills"))?;
+        if names.len() > 2 {
+            return Err(AttemptError::plain("too many additional skills"));
+        }
+        for value in names {
+            let name = value.as_str().filter(|name| matches!(*name, "test-reviewer" | "architectural-drift"))
+                .ok_or_else(|| AttemptError::plain("invalid additional skill"))?;
+            let content = resolve_skill(pool, &row.factory_project_id, name).await?;
+            instructions.push_str("\n\n");
+            instructions.push_str(&content);
+        }
+    }
     let review_branch = if pull_request_review {
         super::run_review_scope::review_branch(pool, item, &row.factory_project_id)
             .await

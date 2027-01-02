@@ -122,6 +122,25 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    pub(crate) fn admit_run_model(&self, model: Option<&str>, provider: Option<&str>) -> Result<(String, String), String> {
+        let selected = provider.map(|value| self.provider(value).ok_or_else(|| format!("unknown model provider '{value}'"))).transpose()?;
+        let (qualified, name) = match model.and_then(|value| value.split_once('/')) {
+            Some((prefix, name)) if self.provider(prefix).is_some() => (self.provider(prefix), Some(name)),
+            _ => (None, model),
+        };
+        if let (Some(explicit), Some(qualified)) = (selected, qualified) {
+            if explicit.id != qualified.id {
+                return Err("model provider conflicts with model selector".to_owned());
+            }
+        }
+        let selected = selected.or(qualified);
+        let found = self.enabled().filter(|entry| selected.is_none_or(|provider| provider.id == entry.id)).find_map(|entry| {
+            let name = name.or(entry.default_model.as_deref())?;
+            self.model(&entry.id, name).map(|model| (entry.id.clone(), model.id.clone()))
+        });
+        found.ok_or_else(|| format!("unknown model selector '{}'", model.unwrap_or("<default>")))
+    }
+
     pub fn provider(&self, selector: &str) -> Option<&ProviderEntry> {
         self.providers.iter().find(|provider| {
             provider.enabled

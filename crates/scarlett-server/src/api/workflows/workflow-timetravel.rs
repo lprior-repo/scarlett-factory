@@ -5,8 +5,13 @@ use axum::{extract::Request, http::{HeaderMap, StatusCode}, response::Response};
 use chrono::Utc;
 use scarlett_runtime::pg::workflow_run_checkpoints::RunWriteFence;
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Transaction};
 use std::sync::Arc;
+
+#[cfg(test)]
+#[derive(Clone)]
+pub(super) struct AdmissionInterrupt;
 
 pub(in crate::units::workflows) async fn handle(
     storage: &ProjectReads, scope: &StoredScope, workflow_id: &str, requested: Option<&str>,
@@ -45,12 +50,19 @@ async fn replay(
     services: &Services<'_>, scope: &StoredScope, workflow_id: &str, id: &str,
     resume: bool, options: &Value,
 ) -> Result<(Value, Map<String, Value>), Response> {
-    replay_at_depth(services, scope, workflow_id, id, resume, options, 0).await
+    replay_at_depth(services, scope, workflow_id, id, resume, options, None, 0).await
 }
 
-async fn replay_at_depth(
+fn fork_id(parts: &[&str]) -> String {
+    let digest = Sha256::digest(parts.join("|").as_bytes());
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    uuid::Builder::from_random_bytes(bytes).into_uuid().to_string()
+}
+
+pub(super) async fn replay_at_depth(
     services: &Services<'_>, scope: &StoredScope, workflow_id: &str, id: &str,
-    resume: bool, options: &Value, depth: u8,
+    resume: bool, options: &Value, given_fork: Option<&str>, depth: u8,
 ) -> Result<(Value, Map<String, Value>), Response> {
     let headers = services.headers;
     if depth >= 16 {
@@ -64,9 +76,13 @@ async fn replay_at_depth(
     let (workflow, admission) = restart::pinned(workflow_id, &stored, headers)?;
     let pool = &services.storage.pool;
     let mut tx = begin_execution(pool).await.map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "Cannot read workflow", headers))?;
+    if resume {
+        sqlx::query("UPDATE public.scarlett_workflow_runs SET header=jsonb_set(header,'{scarlettSuspension}',to_jsonb($4::text)) WHERE workflow_name=$1 AND run_id=$2 AND project_id=$3 AND status='suspended' AND header->>'scarlettSuspension' IS NULL")
+            .bind(workflow_id).bind(id).bind(scope.project_key()).bind(uuid::Uuid::new_v4().to_string())
+            .execute(&mut *tx).await.map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "Cannot update workflow checkpoint", headers))?;
+    }
     let snapshot = super::super::checked_detail(&mut tx, workflow_id, id, Some(scope.project_key())).await
         .map_err(|cause| super::checkpoint_failure(cause, "Cannot read workflow checkpoint", headers))?.snapshot;
-    drop(tx);
     if snapshot["status"] != stored.status || snapshot["scarlettDigest"] != stored.header["scarlettDigest"] {
         return Err(error(StatusCode::CONFLICT, "Workflow checkpoint changed", headers));
     }
@@ -86,17 +102,21 @@ async fn replay_at_depth(
     }
     let (mut plan, retained) = prepare(&workflow, &snapshot, &parent_options, resume, &mut body)
         .map_err(|reason| error(StatusCode::BAD_REQUEST, &reason, headers))?;
+    tx.commit().await.map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "Cannot read workflow checkpoint", headers))?;
+    let fork = if resume { id.to_owned() } else if let Some(fork) = given_fork { fork.to_owned() } else {
+        uuid::Uuid::new_v4().to_string()
+    };
     if let Some((_, instance, child_workflow, child_run, nested)) = child {
         for (name, schema) in [("initialState", "stateSchema"), ("requestContext", "requestContextSchema")] {
             if !workflow[schema].is_null() && !matches_schema(&body[name], &workflow[schema]) {
                 return Err(error(StatusCode::BAD_REQUEST, "Invalid parent workflow context", headers));
             }
         }
-        let (outcome, _) = Box::pin(replay_at_depth(services, scope, child_workflow, child_run, resume, &nested, depth + 1)).await?;
-        plan["children"][instance] = outcome;
+        let nested_fork = fork_id(&[fork.as_str(), instance, child_run]);
+        plan["childRequests"][instance] = json!({"workflow":child_workflow,"source":child_run,
+            "fork":nested_fork,"resume":resume,"options":nested,"depth":depth + 1});
     }
     body["scarlettReplay"] = plan;
-    let fork = if resume { id.to_owned() } else { uuid::Uuid::new_v4().to_string() };
     let run = MountedRun { pool, workflow_id, workflow: &workflow, run_id: &fork, project_id: Some(scope.project_key()) };
     let (mode, expected) = if resume { (StartMode::Resume, &admission) } else { (StartMode::Fork, &body) };
     let result = start_mode(services, run, &body, expected, mode).await?;
@@ -116,13 +136,17 @@ fn child_target<'a>(workflow: &'a Value, snapshot: &'a Value, options: &Value, r
         if resume && record["status"] != "suspended" { continue; }
         open += 1;
         let Some(child) = record["childRunId"].as_str() else { continue };
-        let instance = record["instancePath"].as_str()?;
-        let nodes = node_path(workflow, instance)?;
-        if !matches_item(&nodes, instance, options["forEachIndex"].as_u64()) { continue; }
-        let node = nodes.last()?;
+        let Some(instance) = record["instancePath"].as_str() else { continue };
+        let Some(nodes) = node_path(workflow, instance) else { continue };
+        if !matches_item(&nodes, instance, options["forEachIndex"].as_u64(), "foreach")
+            || !matches_item(&nodes, instance, options["loopIndex"].as_u64(), "loop") { continue; }
+        let Some(node) = nodes.last() else { continue };
         let mut nested = options.clone();
         if nodes.iter().any(|node| node["type"] == "foreach") {
             nested.as_object_mut()?.remove("forEachIndex");
+        }
+        if nodes.iter().any(|node| node["type"] == "loop") {
+            nested.as_object_mut()?.remove("loopIndex");
         }
         let ids = nodes.iter().filter_map(|node| node["id"].as_str()).collect::<Vec<_>>();
         match options.get("step") {
@@ -132,14 +156,16 @@ fn child_target<'a>(workflow: &'a Value, snapshot: &'a Value, options: &Value, r
                 if rest.is_empty() { nested.as_object_mut()?.remove("step"); } else { nested["step"] = json!(rest); }
             }
             Some(Value::String(name)) if resume && (name == key || node["id"] == *name) => { nested.as_object_mut()?.remove("step"); }
+            Some(Value::String(name)) if resume && record["steps"].get(name).is_some() => {}
             None if resume => {}
             _ => continue,
         }
+        let Some(child_workflow) = node["workflowId"].as_str() else { continue };
         if found.is_some() { return Some(Err("Ambiguous child workflow selection")); }
-        found = Some((key, instance, node["workflowId"].as_str()?, child, nested));
+        found = Some((key, instance, child_workflow, child, nested));
     }
     if found.is_some() && resume && options.get("step").is_none()
-        && options.get("forEachIndex").is_none() && open > 1 {
+        && options.get("forEachIndex").is_none() && options.get("loopIndex").is_none() && open > 1 {
         return Some(Err("Ambiguous child workflow selection"));
     }
     found.map(Ok)
@@ -173,10 +199,10 @@ fn named(nodes: &[&Value], step: &Value, key: &str, resume: bool) -> bool {
     }
 }
 
-fn matches_item(nodes: &[&Value], instance: &str, index: Option<u64>) -> bool {
+fn matches_item(nodes: &[&Value], instance: &str, index: Option<u64>, kind: &str) -> bool {
     let Some(index) = index else { return true };
     nodes.iter().zip(instance.split('/').skip(1)).any(|(node, part)| {
-        node["type"] == "foreach" && part.parse::<u64>().ok() == Some(index)
+        node["type"] == kind && part.parse::<u64>().ok() == Some(index)
     })
 }
 
@@ -206,7 +232,7 @@ fn validate_options(options: &Value, resume: bool) -> Result<(), String> {
             "inputData" => !resume,
             "perStep" => !resume && value.is_boolean(),
             "resumeLabel" => value.as_str().is_some_and(|s| !s.is_empty()),
-            "forEachIndex" => value.is_u64(),
+            "forEachIndex" | "loopIndex" => value.is_u64(),
             "resumeAll" => resume && value.is_boolean(),
             _ => false,
         };
@@ -219,6 +245,34 @@ fn validate_options(options: &Value, resume: bool) -> Result<(), String> {
 fn label<'a>(node: &'a Value, record: &'a Value) -> Option<&'a str> {
     record.get("resumeLabel").or_else(|| node.get("resumeLabel"))
         .or_else(|| record["suspendPayload"].get("resumeLabel")).and_then(Value::as_str)
+}
+
+#[derive(Debug, thiserror::Error)]
+enum BulkAnswerError {
+    #[error("Expected a foreach index for bulk resume")]
+    MissingIndex,
+    #[error("Bulk resumeData length does not match foreach input")]
+    LengthMismatch,
+}
+
+fn bulk_answer<'a>(workflow: &Value, snapshot: &Value, instance: &str, items: &'a [Value]) -> Result<&'a Value, BulkAnswerError> {
+    let nodes = node_path(workflow, instance).ok_or(BulkAnswerError::MissingIndex)?;
+    let mut prefix = String::new();
+    for (node, part) in nodes.iter().zip(instance.split('/')) {
+        if !prefix.is_empty() { prefix.push('/'); }
+        prefix.push_str(part);
+        if node["type"] != "foreach" { continue; }
+        let index = instance.strip_prefix(&prefix).and_then(|rest| rest.strip_prefix('/'))
+            .and_then(|rest| rest.split('/').next()).and_then(|part| part.parse::<usize>().ok())
+            .ok_or(BulkAnswerError::MissingIndex)?;
+        let input = snapshot["context"].as_object().and_then(|context| context.values().find(|record| record["instancePath"] == prefix))
+            .and_then(|record| record.get("input"))
+            .or_else(|| (prefix == "0").then(|| &snapshot["input"]))
+            .and_then(Value::as_array).ok_or(BulkAnswerError::MissingIndex)?;
+        if input.len() != items.len() { return Err(BulkAnswerError::LengthMismatch); }
+        return items.get(index).ok_or(BulkAnswerError::LengthMismatch);
+    }
+    Err(BulkAnswerError::MissingIndex)
 }
 
 fn prepare(workflow: &Value, snapshot: &Value, options: &Value, resume: bool, body: &mut Value)
@@ -237,7 +291,8 @@ fn prepare(workflow: &Value, snapshot: &Value, options: &Value, resume: bool, bo
         if (!resume || record["status"] == "suspended" && (node["type"] == "suspend" || record.get("childRunId").is_some() || record["suspendPayload"]["reason"] == "effect_outcome_uncertain"))
             && options.get("step").is_none_or(|step| named(&nodes, step, key, resume))
             && options["resumeLabel"].as_str().is_none_or(|name| label(node, record) == Some(name))
-            && matches_item(&nodes, &instance, options["forEachIndex"].as_u64()) {
+            && matches_item(&nodes, &instance, options["forEachIndex"].as_u64(), "foreach")
+            && matches_item(&nodes, &instance, options["loopIndex"].as_u64(), "loop") {
             selected.push(records.len());
         }
         records.push((key, instance, record, node));
@@ -278,7 +333,12 @@ fn prepare(workflow: &Value, snapshot: &Value, options: &Value, resume: bool, bo
     plan["state"] = body["initialState"].clone();
     let mut retained = Map::new();
     for (index, (key, instance, record, node)) in records.iter().enumerate() {
-        if record["status"] == "success" && (resume || target.is_some_and(|t| independent_or_prior(workflow, instance, &t.1))) {
+        if record["status"] == "success" && (paused || if resume {
+            selected.iter().filter_map(|&index| records.get(index))
+                .all(|selected| independent_or_prior(workflow, instance, &selected.1))
+        } else {
+            target.is_some_and(|t| independent_or_prior(workflow, instance, &t.1))
+        }) {
             plan["retained"][instance.as_str()] = json!({"key":key,"record":record,"id":node["id"]});
             plan["order"].as_array_mut().ok_or("Invalid replay order")?.push(json!(instance));
             retained.insert((*key).to_owned(), Value::Null);
@@ -293,6 +353,9 @@ fn prepare(workflow: &Value, snapshot: &Value, options: &Value, resume: bool, bo
                 && target.is_some_and(|t| t.1 == *instance || descendant(instance, &t.1) || !independent_or_prior(workflow, instance, &t.1))) {
                 let answer = if record["suspendPayload"]["reason"] == "effect_outcome_uncertain" {
                     let data = options.get("resumeData").ok_or("An uncertain effect requires its confirmed result in resumeData")?;
+                    let data = if options["resumeAll"] == true && let Some(items) = data.as_array() {
+                        bulk_answer(workflow, snapshot, instance, items).map_err(|error| error.to_string())?
+                    } else { data };
                     if !node["outputSchema"].is_null() && !matches_schema(data, &node["outputSchema"]) {
                         return Err(format!("Invalid effect result for step {}", node["id"]));
                     }
@@ -394,7 +457,7 @@ pub(super) fn stop_after(execution: &Execution, instance: &str) -> bool {
 
 pub(super) async fn claim_resume(tx: &mut Transaction<'_, Postgres>, run: MountedRun<'_>, body: &Value, status: &str) -> Result<(), StartError> {
     if status != "suspended" { return Err(StartError::StartState(status.to_owned())); }
-    let changed = sqlx::query("UPDATE public.scarlett_workflow_runs SET status='running', header=jsonb_set(jsonb_set(header,'{status}','\"running\"'),'{scarlettReplay}',$4) WHERE workflow_name=$1 AND run_id=$2 AND project_id=$3 AND status='suspended' AND header->>'scarlettSuspension' IS NOT DISTINCT FROM $5")
+    let changed = sqlx::query("UPDATE public.scarlett_workflow_runs SET status='running', header=jsonb_set(jsonb_set(header,'{status}','\"running\"'),'{scarlettReplay}',$4) WHERE workflow_name=$1 AND run_id=$2 AND project_id=$3 AND status='suspended' AND header->>'scarlettSuspension' = $5")
         .bind(run.workflow_id).bind(run.run_id).bind(run.project_id).bind(&body["scarlettReplay"])
         .bind(body["scarlettReplay"]["revision"].as_str()).execute(&mut **tx).await?;
     if changed.rows_affected() != 1 { return Err(StartError::OwnedRun); }
@@ -468,6 +531,29 @@ mod tests {
     use super::super::{native_tests::{fixture, workflow, PROJECT}, start};
 
     #[tokio::test]
+    async fn loop_iteration_fork_preserves_failed_source() {
+        let id = "loop-iteration-fork";
+        let graph = json!([{"id":"repeat","type":"loop","loopType":"dowhile","maxIterations":2,
+            "condition":{"op":"truthy","value":{"path":"again"}},
+            "step":{"id":"item","type":"sleep","duration":0}}]);
+        let (_db, storage, definition) = fixture(id, workflow(id, json!({}), graph), "source").await;
+        let scope = StoredScope::new("org", PROJECT.parse().expect("project"), "user");
+        let services = Services { storage: &storage, extensions: &Default::default(), headers: &HeaderMap::new() };
+        let run = MountedRun { pool: &storage.pool, workflow_id:id, workflow:&definition, run_id:"source", project_id:Some(PROJECT) };
+        let original = start(&services, run, &json!({"inputData":{"again":true}}), false).await.expect("source");
+        assert_eq!(original["status"], "failed");
+        let before = restart::load(&storage, &scope, id, "source", services.headers).await.expect("source");
+        let (fork, _) = replay(&services, &scope, id, "source", false,
+            &json!({"step":["repeat","item"],"loopIndex":1,"inputData":{"again":false}})).await.expect("fork");
+        assert_ne!(fork["runId"], "source");
+        assert_eq!(fork["status"], "success");
+        assert_eq!(fork["result"], json!({"again":false}));
+        assert_eq!(fork["steps"]["item@0/0"], original["steps"]["item@0/0"]);
+        let after = restart::load(&storage, &scope, id, "source", services.headers).await.expect("source");
+        assert_eq!(after.header, before.header);
+    }
+
+    #[tokio::test]
     async fn nested_parallel_fork_keeps_sibling_and_original_and_recomputes_suffix() {
         let id = "parallel-fork";
         let graph = json!([
@@ -515,7 +601,7 @@ mod tests {
             .bind(&child_definition["requestContextSchema"]).bind(&child_definition["graph"])
             .bind(&child_definition["schedule"]).bind("active").bind("test").bind(Option::<String>::None)
             .execute(&storage.pool).await.expect("child definition");
-        let scope = StoredScope::new("org", PROJECT.parse().expect("project"), "user");
+        let scope = StoredScope::new("local", PROJECT.parse().expect("project"), "local");
         let mut extensions = axum::http::Extensions::new();
         extensions.insert(scope.clone());
         let mut headers = HeaderMap::new();
@@ -524,13 +610,42 @@ mod tests {
         let run = MountedRun { pool: &storage.pool, workflow_id: id, workflow: &definition, run_id: "source", project_id: Some(PROJECT) };
         let original = start(&services, run, &json!({"inputData":[1,2]}), false).await.expect("source");
         assert_eq!(original["result"], json!([1,2]));
+        let source_before = restart::load(&storage, &scope, id, "source", &headers).await.expect("source");
+        let child_id = original["steps"]["child@0/1"]["childRunId"].as_str().expect("source child");
+        let child_before = restart::load(&storage, &scope, child, child_id, &headers).await.expect("source child");
+        let mut interrupted = extensions.clone();
+        interrupted.insert(AdmissionInterrupt);
+        let interrupted_services = Services { storage: &storage, extensions: &interrupted, headers: &headers };
+        let response = replay_at_depth(&interrupted_services, &scope, id, "source", false,
+            &json!({"step":["items","child","copy"],"forEachIndex":1,"inputData":9}), Some("interrupted-fork"), 0).await;
+        assert!(response.is_err());
+        let parent = restart::load(&storage, &scope, id, "interrupted-fork", &headers).await.expect("admitted parent");
+        assert_eq!(parent.status, "running");
+        let child_fork = parent.header["scarlettReplay"]["childRequests"]["0/1"]["fork"].as_str().expect("child intent").to_owned();
+        let before: i64 = sqlx::query_scalar("SELECT count(*) FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2 AND project_id=$3")
+            .bind(child).bind(&child_fork).bind(PROJECT).fetch_one(&storage.pool).await.expect("child count");
+        assert_eq!(before, 0);
+        super::super::recovery::recover_one(&storage, id, "interrupted-fork").await.expect("recover parent");
+        let parent = restart::load(&storage, &scope, id, "interrupted-fork", &headers).await.expect("completed parent");
+        assert_eq!(parent.header["result"], json!([1,9]));
+        let after: i64 = sqlx::query_scalar("SELECT count(*) FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2 AND project_id=$3")
+            .bind(child).bind(&child_fork).bind(PROJECT).fetch_one(&storage.pool).await.expect("child count");
+        assert_eq!(after, 1);
         let (fork, _) = replay(&services, &scope, id, "source", false,
             &json!({"step":["items","child","copy"],"forEachIndex":1,"inputData":9})).await.expect("fork");
         assert_ne!(fork["runId"], "source");
         assert_eq!(fork["result"], json!([1,9]));
         assert_eq!(fork["steps"]["child@0/0"], original["steps"]["child@0/0"]);
+        let (second, _) = replay(&services, &scope, id, "source", false,
+            &json!({"step":["items","child","copy"],"forEachIndex":1,"inputData":8})).await.expect("second fork");
+        assert_ne!(second["runId"], fork["runId"]);
+        assert_eq!(second["result"], json!([1,8]));
+        let first = restart::load(&storage, &scope, id, fork["runId"].as_str().expect("fork id"), &headers).await.expect("first fork");
+        assert_eq!(first.header["result"], json!([1,9]));
         let source = restart::load(&storage, &scope, id, "source", &headers).await.expect("source");
-        assert_eq!(source.header["result"], json!([1,2]));
+        assert_eq!(source.header, source_before.header);
+        let source_child = restart::load(&storage, &scope, child, child_id, &headers).await.expect("source child");
+        assert_eq!(source_child.header, child_before.header);
     }
     #[tokio::test]
     async fn bulk_resume_only_answers_open_items_and_preserves_their_individual_results() {

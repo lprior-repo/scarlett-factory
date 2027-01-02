@@ -279,6 +279,7 @@ pub(super) fn parse_turns(input: &Value) -> Turns<'_> {
         _ => return Turns::Invalid,
     };
     let messages = match input.get("messages") {
+        None if !turns.is_empty() => return Turns::Native(turns),
         Some(Value::String(text)) if text.is_empty() => Turns::EmptyMessages,
         Some(Value::String(text)) => Turns::Native(vec![Turn::from_text("user", text)]),
         Some(Value::Array(messages)) => parse_message_array(messages),
@@ -319,7 +320,8 @@ pub(super) fn parse_message_array(messages: &[Value]) -> Turns<'_> {
             _ => return Turns::Failed(format!("Unsupported role: {raw_role}")),
         };
         let Some(content) = message.get("content").or_else(|| message.get("parts")) else {
-            return Turns::Invalid;
+            turns.push(Turn { role, parts: Vec::new(), metadata: message.get("metadata") });
+            continue;
         };
         match parse_content(content, role) {
             Ok(parts) => turns.push(Turn { role, parts, metadata: message.get("metadata") }),

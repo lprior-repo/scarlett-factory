@@ -47,7 +47,7 @@ impl Wait {
         match &self.kind.0 {
             WaitKind::Approval => json!({"type":"tool_approval_required","threadId":self.thread_id,
                 "toolCallId":self.call_id,"toolName":self.tool_name,"args":self.args}),
-            WaitKind::Interactive(payload) => {
+            WaitKind::Interactive(payload) | WaitKind::InteractiveSchema { payload, .. } => {
                 json!({"type":"tool_suspended","threadId":self.thread_id,
                 "runId":self.run_id,"toolCallId":self.call_id,"toolName":self.tool_name,
                 "args":self.args,"suspendPayload":payload})
@@ -224,6 +224,10 @@ impl AsyncApprovalGate for Gate<'_> {
 
     fn arm_interactive(&mut self, call: &str, name: &str) -> Result<String, FactoryError> {
         self.live.arm_interactive(call, name)
+    }
+
+    fn arm_interactive_schema(&mut self, call: &str, name: &str, schema: Option<&Value>) -> Result<String, FactoryError> {
+        self.live.arm_interactive_schema(call, name, schema)
     }
 
     fn await_interactive<'a>(

@@ -29,6 +29,7 @@ impl StoredDefinition {
             environment_id: self.environment_id.clone(),
             parent_id: self.parent_id,
             labels: self.labels.clone(),
+            models: self.models.clone(),
         };
         CreatedRun::submitted(&definition, self.created_by.clone(), self.created_at)
     }
@@ -276,6 +277,13 @@ pub(crate) async fn start_native_run_in(
     )
     .await
     .map_err(|error| run_error(error, definition))?;
+    super::versions::freeze_bundle_in(
+        transaction,
+        scope,
+        super::ulid_to_uuid(definition.run_id.0),
+        definition.workflow_version_id,
+    )
+    .await?;
     if !mark_started_in(&mut **transaction, scope, definition.run_id, &digest).await? {
         return Err(DefinitionError::AlreadyExists(definition.run_id));
     }

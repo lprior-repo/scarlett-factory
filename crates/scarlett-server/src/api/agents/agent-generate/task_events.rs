@@ -11,6 +11,10 @@ pub(super) struct Steps {
 }
 
 impl Steps {
+    pub(super) fn snapshot(&self) -> Vec<Value> {
+        self.steps.clone()
+    }
+
     pub(super) fn new(stored: bool) -> Self {
         Self {
             stored,

@@ -44,13 +44,21 @@ async fn a_met_loop_target_does_not_hide_a_counterweight_regression(pool: PgPool
         serde_json::to_value(report(&pool, &path, "org", "p1").await.unwrap()).unwrap()
     };
     assert_eq!(snapshot().await["goals"][0]["improvement"]["nonRegression"], "unmeasured");
-    start(&pool, "first", "a", T).await;
-    end(&pool, "first", "a", T + 2, "complete").await;
+    for id in ["12345678-0000-4000-8000-000000000001", "12345678-0000-4000-8000-000000000002"] {
+        sqlx::query("INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, stages, stage_history, sessions, metadata, created_by, created_at, updated_at) VALUES ($1::text::uuid, 'org', 'p1', $1::text, '[]', '[]', '{}', '{\"objectiveId\":\"delivery\"}', 'owner', now(), now())")
+            .bind(id).execute(&pool).await.unwrap();
+    }
+    start(&pool, "foreign", "unlinked", T).await;
+    end(&pool, "foreign", "unlinked", T + 1, "failed").await;
+    start(&pool, "first", "12345678-0000-4000-8000-000000000001", T).await;
+    end(&pool, "first", "12345678-0000-4000-8000-000000000001", T + 2, "complete").await;
     let measured = snapshot().await;
     assert_eq!(measured["goals"][0]["keyResults"][0]["currentPercent"], 100.0);
+    assert_eq!(measured["goals"][0]["keyResults"][0].get("controllerAction"), None);
+    assert_eq!(measured["goals"][0]["keyResults"][1]["controllerAction"], "reconsider_outcome");
     assert_eq!(measured["goals"][0]["improvement"]["nonRegression"], "regressed");
-    start(&pool, "second", "b", T + 3).await;
-    publish(&pool, "second", "b", T + 4).await;
-    end(&pool, "second", "b", T + 5, "complete").await;
+    start(&pool, "second", "12345678-0000-4000-8000-000000000002", T + 3).await;
+    publish(&pool, "second", "12345678-0000-4000-8000-000000000002", T + 4).await;
+    end(&pool, "second", "12345678-0000-4000-8000-000000000002", T + 5, "complete").await;
     assert_eq!(snapshot().await["goals"][0]["improvement"]["nonRegression"], "maintained");
 }

@@ -176,6 +176,46 @@ async fn ledger(
     Ok(())
 }
 
+#[tokio::test]
+async fn routing_cost_includes_only_accepted_project_runs() -> TestResult<()> {
+    let fx = cost_fixture().await?;
+    project(&fx.pool, COST_PROJECT).await?;
+    project(&fx.pool, COST_OTHER_PROJECT).await?;
+    sqlx::query("INSERT INTO factory_routing_recommendations (id,org_id,project_id,owner_id,requested_by,role,from_provider,from_model,to_provider,to_model,reason,samples,escalation_rate) VALUES (gen_random_uuid(),'local',$1::uuid,'local','local','work','old','old','provider-a','model-a','cost',1,0)")
+        .bind(COST_PROJECT).execute(&fx.pool).await?;
+    for (project, run, cost) in [(COST_PROJECT,"accepted",125_i64),(COST_PROJECT,"unaccepted",900),(COST_OTHER_PROJECT,"accepted",700)] {
+        sqlx::query("INSERT INTO factory_agent_calls (id,call_id,org_id,project_id,agent_id,run_id,role,tier,provider,model,requested_at,state,actual,actual_at,settled_at) VALUES (gen_random_uuid(),gen_random_uuid(),'local',$1::uuid,'agent',$2,'work','mid','provider-a','model-a',now(),'settled',$3,now(),now())")
+            .bind(project).bind(run).bind(cost).execute(&fx.pool).await?;
+    }
+    let directory = tempfile::tempdir()?;
+    let goals = directory.path().join("goals.json");
+    std::fs::write(&goals, json!({"objectives":[{"id":"goal","factory_project_id":COST_PROJECT,"domain":"core","title":"Quality","since":"2026-01-01T00:00:00Z","key_results":[{"id":"quality","metric":"human_judgment"}]}]}).to_string())?;
+    let router = router_for(&fx).await?.layer(axum::Extension(goals));
+    let path = format!("/web/factory/projects/{COST_PROJECT}/routing-recommendations");
+    let read = || async { raw_project(&router, Method::GET, &path, Some(COST_PROJECT), None).await };
+    let (status, _, body) = read().await?;
+    assert_eq!(status, StatusCode::OK);
+    let before: Value = serde_json::from_slice(&body)?;
+    assert!(before["recommendations"][0]["evidence"]["costPerOutcomePoint"].is_null());
+    let assessment = format!("/web/factory/projects/{COST_PROJECT}/goals/assessments");
+    let request = json!({"objectiveId":"goal","keyResultId":"quality","judgment":"meets_expectation","runId":"accepted","operationId":"judgment-1"});
+    let (status, _, first) = raw_project(&router, Method::POST, &assessment, Some(COST_PROJECT), Some(request.clone())).await?;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, repeated) = raw_project(&router, Method::POST, &assessment, Some(COST_PROJECT), Some(request)).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(serde_json::from_slice::<Value>(&first)?, serde_json::from_slice::<Value>(&repeated)?);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM factory_goal_assessment_history WHERE org_id='local' AND project_id=$1 AND operation_id='judgment-1'")
+        .bind(COST_PROJECT).fetch_one(&fx.pool).await?;
+    assert_eq!(count, 1);
+    sqlx::query("INSERT INTO factory_accepted_goal_runs (org_id,project_id,objective_id,key_result_id,run_id,assessor) VALUES ('local',$1,'goal','quality','accepted','local')")
+        .bind(COST_OTHER_PROJECT).execute(&fx.pool).await?;
+    let (status, _, body) = read().await?;
+    assert_eq!(status, StatusCode::OK);
+    let after: Value = serde_json::from_slice(&body)?;
+    assert_eq!(after["recommendations"][0]["evidence"]["costPerOutcomePoint"], json!({"microUsd":"125","outcomePoints":"1"}));
+    Ok(())
+}
+
 async fn get(router: &Router, project: &str, suffix: &str) -> TestResult<(StatusCode, Value)> {
     let (status, _, bytes) = raw_project(
         router,

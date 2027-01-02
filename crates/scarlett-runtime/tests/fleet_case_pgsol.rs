@@ -22,6 +22,7 @@ fn sol_request<'a>(
     owner_id: &'a str,
 ) -> ReserveRequest<'a> {
     ReserveRequest {
+        project_id: "fixture-project",
         reservation_id,
         work_id,
         owner_id,
@@ -43,6 +44,7 @@ fn auto_request<'a>(
     owner_id: &'a str,
 ) -> ReserveRequest<'a> {
     ReserveRequest {
+        project_id: "fixture-project",
         reservation_id,
         work_id,
         owner_id,

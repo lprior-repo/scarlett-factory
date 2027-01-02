@@ -40,6 +40,14 @@
         methods: &["POST"],
     },
     Route {
+        path: "/web/factory/projects/{id}/goals/improvement-decisions",
+        methods: &["POST"],
+    },
+    Route {
+        path: "/web/factory/projects/{id}/goals/bet-verdicts",
+        methods: &["POST"],
+    },
+    Route {
         path: "/web/factory/projects/{id}/daily",
         methods: &["GET"],
     },

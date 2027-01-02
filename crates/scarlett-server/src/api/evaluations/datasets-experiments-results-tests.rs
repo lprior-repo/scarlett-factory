@@ -92,15 +92,49 @@ async fn experiment_version_and_trial_never_wrap_or_silently_default() -> Result
         );
     }
     seed_item(&pool, "ds", "it-1", 0, r#"{"q":"a"}"#, None).await?;
-    let (status, created) = path_request(&router, Method::POST, path, json!({"start":false,"version":"0","grouping":{"trialIndex":3},"metadata":{"source":"native"}})).await?;
+    let (status, created) = path_request(&router, Method::POST, path, json!({"start":false,"version":"0","metadata":{"source":"native"}})).await?;
     assert_eq!(status, StatusCode::OK, "{created}");
     assert_eq!(created["datasetVersion"], 0);
-    let persisted: Vec<(i32, Value)> = sqlx::query_as(
+    let persisted: Vec<(Option<i32>, Value)> = sqlx::query_as(
         "SELECT \"trialIndex\",metadata FROM scarlett_experiments WHERE \"datasetId\"='ds'",
     )
     .fetch_all(&pool)
     .await?;
-    assert_eq!(persisted, [(3, json!({"source":"native"}))]);
+    assert_eq!(persisted, [(None, json!({"source":"native"}))]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn trial_protocol_is_required_and_frozen() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    seed_item(&pool, "ds", "trial-item", 0, r#"{"q":"a"}"#, None).await?;
+    let path = "/api/datasets/ds/experiments";
+    let (status, rejected) = path_request(&router, Method::POST, path,
+        json!({"start":false,"grouping":{"trialIndex":0}})).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(rejected["issues"][0]["code"], "trial_protocol_required");
+    let (status, legacy) = path_request(&router, Method::POST, path,
+        json!({"id":"legacy-trial","start":false})).await?;
+    assert_eq!(status, StatusCode::OK, "{legacy}");
+    sqlx::query("UPDATE scarlett_experiments SET \"trialIndex\"=0 WHERE id=$1")
+        .bind("legacy-trial").execute(&pool).await?;
+    let (status, retried) = path_request(&router, Method::POST, path,
+        json!({"id":"legacy-trial","start":false,"grouping":{"trialIndex":0}})).await?;
+    assert_eq!(status, StatusCode::OK, "{retried}");
+    assert_eq!(retried["experimentId"], "legacy-trial");
+    let protocol = json!({"claim":"improve latency","workload":"held workload","incumbent":"baseline","intervention":"candidate","metric":"p95","guardrails":"errors","budget":"100 runs","stoppingRule":"100 samples"});
+    let (status, created) = path_request(&router, Method::POST, path,
+        json!({"start":false,"grouping":{"trialIndex":0},"metadata":{"trialProtocol":protocol}})).await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let id = created["experimentId"].as_str().ok_or("experimentId missing")?;
+    let detail_path = format!("{path}/{id}");
+    let (status, _) = path_request(&router, Method::PATCH, &detail_path,
+        json!({"metadata":{"trialProtocol":{"claim":"changed"}}})).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, detail) = path_request(&router, Method::GET, &detail_path, Value::Null).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["metadata"]["trialProtocol"], protocol);
     Ok(())
 }
 

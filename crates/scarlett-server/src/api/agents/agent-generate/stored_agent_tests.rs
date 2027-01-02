@@ -156,7 +156,7 @@ async fn responses(
             let sse = frames.iter().map(|frame| format!("data: {frame}\n\n")).collect::<String>();
             return ([(header::CONTENT_TYPE, "text/event-stream")], sse).into_response();
         }
-        return Json(reply).into_response();
+        return ([("x-provider-request-id", "fixture-request")], Json(reply)).into_response();
     }
     let call = json!({"type":"function_call","id":"fc_fixture","call_id":"call_fixture",
         "name":if other_tool { "list-available-tools" } else { LIST_TOOL },"arguments":"{}"});
@@ -278,6 +278,8 @@ async fn response_cache_reuses_identical_turns_and_separates_prompts() -> Result
     let (status, second) = generate(&router, "stored-native-agent", option).await?;
     assert_eq!(status, StatusCode::OK, "{second}");
     assert_eq!(second["text"], ANSWER);
+    assert_eq!(first["response"]["headers"]["x-provider-request-id"], "fixture-request");
+    assert_eq!(second["response"]["headers"]["x-provider-request-id"], "fixture-request");
     assert_ne!(first["runId"], second["runId"]);
     assert_eq!(model.requests().len(), 1);
     let (status, third) = generate(&router, "stored-native-agent", json!({"messages":"A different prompt", "responseCache":{"ttlSeconds":60}})).await?;
@@ -789,6 +791,10 @@ async fn published_agent_without_explicit_model_config_is_rejected() -> Result<(
 #[path = "approval_batch_tests.rs"]
 mod approval_batch_tests;
 
+#[path = "file_agent_tests.rs"]
+mod file_agent_tests;
+#[path = "stored_browser_tests.rs"]
+mod stored_browser_tests;
 #[path = "stored_skill_tests.rs"]
 mod stored_skill_tests;
 #[path = "personal_data_tests.rs"]
@@ -821,6 +827,9 @@ mod model_options_tests;
 
 #[path = "stream_admission_tests.rs"]
 mod stream_admission_tests;
+
+#[path = "stream_abort_tests.rs"]
+mod stream_abort_tests;
 
 #[path = "prepared_conversation_tests.rs"]
 mod prepared_conversation_tests;

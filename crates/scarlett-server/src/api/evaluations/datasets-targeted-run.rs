@@ -14,14 +14,17 @@ use super::*;
 const UNSUPPORTED_SCORING: &str = "Native targeted experiment scoring is not supported";
 
 pub(in super::super) async fn run_experiment_item(
-    pool: &PgPool,
+    project: &ProjectReads,
     request: Request,
     dataset_id: &str,
     experiment_id: &str,
     item_id: &str,
     scope: &StoredScope,
 ) -> Response {
+    let pool = &project.pool;
     let headers = request.headers().clone();
+    let selections = request.extensions().get::<std::sync::Arc<super::super::super::stored_agents::models::Selections>>().cloned();
+    let project_scope = request.extensions().get::<super::super::contract::ProjectScope>().cloned();
     let scoring = request.extensions().get::<ScoringRuntime>().cloned();
     let auth = scoring.as_ref().map(|_| RequestAuth {
             user_id: scope.user_id().to_string(),
@@ -48,21 +51,38 @@ pub(in super::super) async fn run_experiment_item(
     };
     let auth = auth.filter(|_| scoring.as_ref().is_some_and(ScoringRuntime::enabled)
         || capture.scorer_ids().is_some_and(crate::units::stored_judge_runtime::builtin::local_only));
-    if let Err((status, message)) = admit(&capture, agent_model, auth.as_ref()) {
+    if let Err((status, message)) = admit(&capture, agent_model.is_some(), auth.as_ref()) {
         return failure(&headers, status, message);
     }
-    let started_at = Utc::now();
-    let outcome = capture.purge_metadata.is_none().then(|| {
-        if let Some(Value::Object(item)) = &capture.revision.context {
-            context.extend(item.iter().map(|(key, value)| (key.clone(), value.clone())));
+    let agent = if capture.binding.target_type.as_deref() == Some("agent") && capture.purge_metadata.is_none() {
+        let Some(id) = capture.binding.target_id.as_deref() else {
+            return failure(&headers, StatusCode::INTERNAL_SERVER_ERROR, "Targeted experiment binding is incomplete");
+        };
+        let options = json!({"agentModel": agent_model});
+        match super::super::managed::AgentRun::admit(pool, selections.as_deref(), Some(scope), id, &options, &headers, project_scope.as_ref()).await {
+            Ok(agent) => Some(agent),
+            Err(response) => return response,
         }
-        output_processor::execute(&capture.revision.input, &context)
-    });
+    } else {
+        None
+    };
+    let started_at = Utc::now();
+    if let Some(Value::Object(item)) = &capture.revision.context {
+        context.extend(item.iter().map(|(key, value)| (key.clone(), value.clone())));
+    }
+    let (outcome, retries) = if capture.purge_metadata.is_some() {
+        (None, 0)
+    } else if let Some(agent) = agent {
+        let (outcome, retries) = agent.execute(project, &capture.revision.input, Some(&Value::Object(context)), project_scope.as_ref()).await;
+        (Some(outcome), retries)
+    } else {
+        (Some(output_processor::execute(&capture.revision.input, &context)), 0)
+    };
     let execution = Execution {
         started_at,
         completed_at: Utc::now(),
         outcome,
-        retries: 0,
+        retries,
     };
     #[cfg(test)]
     if let Ok(hook) = BEFORE_SETTLEMENT.try_with(Clone::clone) {
@@ -128,7 +148,7 @@ tokio::task_local! {
 struct RunOptions {
     attempt: i32,
     context: Map<String, Value>,
-    agent_model: bool,
+    agent_model: Option<Value>,
 }
 
 impl RunOptions {
@@ -150,7 +170,7 @@ impl RunOptions {
             None => 0,
         };
         let agent_model = match fields.get("agentModel") {
-            None => false,
+            None => None,
             Some(model) => {
                 let named = |field: &str| {
                     model
@@ -161,7 +181,7 @@ impl RunOptions {
                 if !named("provider") || !named("modelId") {
                     return None;
                 }
-                true
+                Some(model.clone())
             }
         };
         Some(Self {
@@ -214,7 +234,7 @@ fn admit(
             format!("Target not found: {target_type} \"{target_id}\""),
         ));
     }
-    if (target_type, target_id) != ("workflow", output_processor::TARGET_ID) {
+    if target_type != "agent" && (target_type, target_id) != ("workflow", output_processor::TARGET_ID) {
         return Err((
             StatusCode::NOT_IMPLEMENTED,
             "native_route_unavailable".to_owned(),
@@ -223,7 +243,7 @@ fn admit(
     if capture.purge_metadata.is_some() {
         return Ok(());
     }
-    if !output_processor::supports_input(&capture.revision.input) {
+    if target_type == "workflow" && !output_processor::supports_input(&capture.revision.input) {
         return Err((
             StatusCode::NOT_IMPLEMENTED,
             "Native output processor requires outputStep with empty messages and systemMessages"

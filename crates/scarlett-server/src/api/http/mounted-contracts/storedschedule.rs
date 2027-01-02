@@ -1,6 +1,22 @@
 use super::*;
 
 #[tokio::test]
+async fn report_schedule_round_trips_through_production_handler() -> TestResult {
+    let fx = fixture().await?;
+    let router = stored_router(&fx).await?;
+    let body = json!({"id":"daily-review","reportKind":"daily","cron":"0 8 * * *","timezone":"UTC"});
+    let (status, created) = send(&router, Method::POST, "/api/schedules", Some(body)).await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["reportKind"], "daily");
+    let id = created["id"].as_str().ok_or("missing report schedule id")?;
+    let (status, fetched) = send(&router, Method::GET, &format!("/api/schedules/{id}"), None).await?;
+    assert_eq!(status, StatusCode::OK, "{fetched}");
+    assert_eq!(fetched["reportKind"], "daily");
+    assert_eq!(fetched["cron"], "0 8 * * *");
+    Ok(())
+}
+
+#[tokio::test]
 async fn production_router_creates_and_reads_normalized_workflow_schedule() -> TestResult {
     let fx = fixture().await?;
     let router = stored_router(&fx).await?;

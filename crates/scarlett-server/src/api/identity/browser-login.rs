@@ -219,6 +219,11 @@ async fn password_digest(password: String, id: Uuid) -> Result<[u8; 32], ()> {
     }).await.map_err(|_| ())?
 }
 
+pub(super) fn password_matches(expected: Option<&[u8]>, digest: &[u8; 32]) -> bool {
+    let comparison = match expected { Some(value) => value, None => &[0; 32] };
+    bool::from(comparison.ct_eq(digest)) && expected.is_some()
+}
+
 pub(super) async fn credentials(parts: Parts, value: Option<Value>, signup: bool) -> Response {
     let headers = &parts.headers;
     let policy = policy(&parts.extensions);
@@ -252,8 +257,8 @@ pub(super) async fn credentials(parts: Parts, value: Option<Value>, signup: bool
             Err(_) => unavailable(headers),
         };
     }
-    let expected = account.as_ref().and_then(|user| user.digest.as_deref()).unwrap_or(&[0; 32]);
-    if !bool::from(expected.ct_eq(&digest)) { return rejected() }
+    let expected = account.as_ref().and_then(|user| user.digest.as_deref());
+    if !password_matches(expected, &digest) { return rejected() }
     match account {
         Some(account) => signed_in(pool, account, headers).await,
         None => rejected(),

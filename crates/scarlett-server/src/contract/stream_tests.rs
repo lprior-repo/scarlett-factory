@@ -78,6 +78,21 @@ fn run_api_failure_reasons_and_record_items() {
 }
 
 #[test]
+fn run_api_log_identifier_round_trips_from_event_page() {
+    use scarlett_runtime::api_runs::run_logs::LogId;
+
+    let page = run_api_page(&[record(5)], false, None).expect("event page");
+    let text = page["data"][0]["item"]["log_id"].as_str().expect("log identifier");
+    assert_eq!(text, "execution 0");
+    let id: LogId = text.parse().expect("canonical identifier");
+    assert_eq!(id, LogId::Execution(0));
+    assert_eq!(id.to_string(), text);
+    for invalid in ["execution 00", "execution +0", "execution 4294967296", "unknown"] {
+        assert!(invalid.parse::<LogId>().is_err());
+    }
+}
+
+#[test]
 fn run_api_page_carries_the_contract_version_and_no_total() {
     let page = run_api_page(&[lifecycle(1, RunStatus::Running)], true, None).unwrap();
     assert_eq!(page["event_contract_version"], 6);

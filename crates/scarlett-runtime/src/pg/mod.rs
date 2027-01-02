@@ -1,9 +1,13 @@
 pub mod agent_turn_admission;
 pub mod collection;
+pub mod clause_contracts;
 pub mod controller_turn_budget;
 pub mod controller_turn_messages;
 pub mod dataset_items;
+pub mod difficulty_routing;
 pub mod fleet;
+
+pub mod worker_keys;
 
 pub mod factory_dispatch_cycle;
 pub mod factory_dispatch_lease_renewal;

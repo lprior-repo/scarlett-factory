@@ -1,10 +1,41 @@
 use std::fmt::{self, Display};
+#[cfg(test)]
+use std::future::Future;
 
 use gloo_net::http::{Method, Request, RequestBuilder, Response};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::cards::MoveResult;
+
+#[cfg(test)]
+thread_local! {
+    static TEST_TRANSPORT: std::cell::RefCell<Option<std::sync::Arc<dyn crate::screens::agent_builder::Transport>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_transport(transport: Option<std::sync::Arc<dyn crate::screens::agent_builder::Transport>>) {
+    TEST_TRANSPORT.with(|slot| *slot.borrow_mut() = transport);
+}
+
+#[cfg(test)]
+pub(crate) fn test_request(method: &'static str, url: &str, body: Option<serde_json::Value>, project: Option<&str>) -> Option<impl Future<Output = Result<serde_json::Value, crate::screens::agent_builder::ClientError>>> {
+    let transport = TEST_TRANSPORT.with(|slot| slot.borrow().clone())?;
+    let request = crate::screens::agent_builder::RequestSpec { method, url: url.to_owned(), body, project_id: project.map(str::to_owned) };
+    Some(transport.execute(request))
+}
+
+#[cfg(test)]
+pub(crate) fn test_stream(url: &str, body: serde_json::Value, project: &str) -> Option<impl Future<Output = Result<Vec<crate::screens::agent_builder::StreamEvent>, crate::screens::agent_builder::ClientError>>> {
+    let transport = TEST_TRANSPORT.with(|slot| slot.borrow().clone())?;
+    Some(transport.stream(crate::screens::agent_builder::RequestSpec { method: "POST", url: url.to_owned(), body: Some(body), project_id: Some(project.to_owned()) }))
+}
+
+#[cfg(test)]
+async fn test_decode<T: DeserializeOwned>(response: impl Future<Output = Result<serde_json::Value, crate::screens::agent_builder::ClientError>>) -> Result<T, ApiError> {
+    let value = response.await.map_err(|error| ApiError::Http { status: error.status.unwrap_or(500), message: Some(error.message) })?;
+    serde_json::from_value(value).map_err(|error| ApiError::Http { status: 500, message: Some(error.to_string()) })
+}
 
 pub(crate) const PROJECTS: &str = "/web/factory/projects";
 const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'~');
@@ -94,6 +125,8 @@ pub(crate) async fn get_for_project<T: DeserializeOwned>(
     url: &str,
     project: Option<&str>,
 ) -> Result<T, ApiError> {
+    #[cfg(test)]
+    if let Some(response) = test_request("GET", url, None, project) { return test_decode(response).await; }
     send(Request::get(url), project).await
 }
 
@@ -112,6 +145,8 @@ pub(crate) async fn get_project<T: DeserializeOwned>(
     project_id: &str,
 ) -> Result<T, ApiError> {
     let (name, value) = project_header(project_id)?;
+    #[cfg(test)]
+    if let Some(response) = test_request("GET", url, None, Some(project_id)) { return test_decode(response).await; }
     decode(
         Request::get(url)
             .header("accept", "application/json")
@@ -128,6 +163,8 @@ pub(crate) async fn post_project<T: DeserializeOwned>(
     data: &impl Serialize,
 ) -> Result<T, ApiError> {
     let (name, value) = project_header(project_id)?;
+    #[cfg(test)]
+    if let Some(response) = test_request("POST", url, serde_json::to_value(data).ok(), Some(project_id)) { return test_decode(response).await; }
     decode(
         Request::post(url)
             .header("accept", "application/json")
@@ -151,6 +188,8 @@ pub(crate) async fn post_for_project<T: DeserializeOwned>(
     data: &impl Serialize,
     project: Option<&str>,
 ) -> Result<T, ApiError> {
+    #[cfg(test)]
+    if let Some(response) = test_request("POST", url, serde_json::to_value(data).ok(), project) { return test_decode(response).await; }
     let request = scoped(
         Request::post(url).header("accept", "application/json"),
         project,
@@ -237,6 +276,8 @@ pub(crate) fn board_path(id: &str, key: &str) -> String {
 }
 
 pub(crate) async fn board_read<T: DeserializeOwned>(url: &str) -> Result<T, ApiError> {
+    #[cfg(test)]
+    if let Some(response) = test_request("QUERY", url, None, None) { return test_decode(response).await; }
     let response = RequestBuilder::new(url)
         .method(Method::QUERY)
         .header("accept", "application/json")

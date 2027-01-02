@@ -18,6 +18,8 @@ use reads::{graph, link_counts, page_links, page_view, resolve_page, tree};
 mod common;
 #[path = "knowledge/events.rs"]
 mod events;
+#[path = "knowledge/evidence.rs"]
+mod evidence;
 #[path = "knowledge/graph_access.rs"]
 mod graph_access;
 #[path = "knowledge/item_links.rs"]
@@ -36,7 +38,7 @@ pub(crate) async fn handle(
     request: Request,
 ) -> Response {
     let method = request.method().clone();
-    if method != Method::GET {
+    if method != Method::GET && method != Method::POST {
         return error(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed");
     }
     let path = request
@@ -50,6 +52,7 @@ pub(crate) async fn handle(
         Err(cause) => return cause.encode_agent_api(),
     };
     if path.is_empty() {
+        if method != Method::GET { return error(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed"); }
         return list_instances(&storage.pool, &org, &project, &params).await;
     }
     let segments = path.split('/').collect::<Vec<_>>();
@@ -69,10 +72,20 @@ pub(crate) async fn handle(
         Ok(false) => return error(StatusCode::NOT_FOUND, format!("Knowledge {key} not found")),
         Err(response) => return response,
     }
+    if method == Method::POST {
+        if matches!(segments.as_slice(), [_, "evidence-links"]) {
+            return evidence::write(&storage.pool, &tenant, principal.user_id(), request).await;
+        }
+        return error(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed");
+    }
     if let Err(response) = common::limit(&params, "limit", 100) {
         return response;
     }
     match segments.as_slice() {
+        [_, "pages", id, direction @ ("evidence" | "dependents")] => {
+            let Some(id) = decode_path(id) else { return error(StatusCode::BAD_REQUEST, "Invalid page reference"); };
+            evidence::read(&storage.pool, &tenant, principal.user_id(), &id, *direction == "dependents").await
+        }
         [_, "tree"] => tree(&storage.pool, &tenant, &params).await,
         [_, "link-counts"] => link_counts(&storage.pool, &tenant, &params).await,
         [_, "graph"] => graph(&storage.pool, &tenant, &params, principal.user_id()).await,

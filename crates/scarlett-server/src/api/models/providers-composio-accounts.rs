@@ -10,12 +10,14 @@ impl Authorization<'_> {
             r#"SELECT EXISTS (
             SELECT 1 FROM public.scarlett_tool_provider_connections
             WHERE "providerId" = 'composio' AND "authorId" = $1 AND "connectionId" = $2
-            AND toolkit = $3 AND scope = $4)"#,
+            AND toolkit = $3 AND scope = $4 AND org_id = $5 AND project_id = $6)"#,
         )
         .bind(self.owner)
         .bind(existing)
         .bind(self.toolkit)
         .bind(self.scope)
+        .bind(self.org)
+        .bind(self.project)
         .fetch_one(pool)
         .await?;
         if !owned {
@@ -31,13 +33,15 @@ impl Authorization<'_> {
                 r#"UPDATE public.scarlett_tool_provider_connections
                 SET label = $5, "updatedAt" = now(), "updatedAtZ" = now()
                 WHERE "providerId" = 'composio' AND "authorId" = $1 AND "connectionId" = $2
-                AND toolkit = $3 AND scope = $4"#,
+                AND toolkit = $3 AND scope = $4 AND org_id = $6 AND project_id = $7"#,
             )
             .bind(self.owner)
             .bind(existing)
             .bind(self.toolkit)
             .bind(self.scope)
             .bind(self.label)
+            .bind(self.org)
+            .bind(self.project)
             .execute(&mut *tx)
             .await?;
             if updated.rows_affected() != 1 {
@@ -45,9 +49,9 @@ impl Authorization<'_> {
             }
         } else {
             sqlx::query(r#"INSERT INTO public.scarlett_tool_provider_connections
-                ("authorId", "providerId", "connectionId", toolkit, scope, label, "createdAt", "updatedAt")
-                VALUES ($1, 'composio', $2, $3, $4, $5, now(), now())"#)
-                .bind(self.owner).bind(remote).bind(self.toolkit).bind(self.scope).bind(self.label)
+                ("authorId", "providerId", "connectionId", toolkit, scope, label, org_id, project_id, "createdAt", "updatedAt")
+                VALUES ($1, 'composio', $2, $3, $4, $5, $6, $7, now(), now())"#)
+                .bind(self.owner).bind(remote).bind(self.toolkit).bind(self.scope).bind(self.label).bind(self.org).bind(self.project)
                 .execute(&mut *tx).await?;
         }
         sqlx::query(r#"INSERT INTO public.scarlett_provider_accounts
@@ -100,19 +104,45 @@ const VISIBLE: &str = r#"SELECT c."connectionId" AS id, coalesce(a.account_id, c
     c."authorId" AS owner, c.toolkit, c.scope, c.label
     FROM public.scarlett_tool_provider_connections c
     LEFT JOIN public.scarlett_provider_accounts a USING ("providerId", "authorId", "connectionId")
-    WHERE c."providerId" = 'composio' AND ((c."authorId" = $1 AND c.scope = 'per-author')
+    WHERE c."providerId" = 'composio' AND c.org_id = $5 AND c.project_id = $6
+        AND ((c."authorId" = $1 AND c.scope = 'per-author')
         OR (c."authorId" = 'shared' AND c.scope = 'shared'))"#;
 
 impl Client {
+    pub(in super::super) async fn execute_tool(&self, pool: &PgPool, auth: &RequestAuth, slug: &str, body: &Value) -> Result<Value> {
+        let connection = body["connectionId"].as_str().filter(|id| valid_id(id)).ok_or(Failure::Invalid("Invalid connection"))?;
+        let arguments = body["arguments"].as_object().ok_or(Failure::Invalid("Arguments must be an object"))?;
+        if !valid_id(slug) { return Err(Failure::Invalid("Invalid tool")); }
+        let row: Connection = sqlx::query_as(&format!(r#"{VISIBLE} AND c."connectionId" = $2 AND $3::text IS NULL AND $4::text IS NULL"#))
+            .bind(&auth.user_id).bind(connection).bind(Option::<&str>::None).bind(Option::<&str>::None)
+            .bind(&auth.org_id).bind(auth.project_id).fetch_optional(pool).await?.ok_or(Failure::Missing)?;
+        let account: Account = self.send(self.http.get(self.url(&format!("connected_accounts/{}", row.remote))?)).await?;
+        if account.id != row.remote || !account.matches_toolkit(&row.toolkit) || account.state() != "active" {
+            return Err(Failure::Missing);
+        }
+        let tool: Value = self.send(self.http.get(self.url(&format!("tools/{slug}"))?)).await?;
+        if tool["slug"].as_str() != Some(slug) || tool["toolkit"]["slug"].as_str() != Some(row.toolkit.as_str()) {
+            return Err(Failure::Missing);
+        }
+        let response: Value = self.send(self.http.post(self.url(&format!("tools/execute/{slug}"))?)
+            .json(&json!({"connected_account_id":row.remote,"arguments":arguments}))).await?;
+        if response["successful"] != true { return Err(Failure::Upstream); }
+        Ok(json!({"data":response["data"]}))
+    }
+
     pub(super) async fn poll(&self, pool: &PgPool, auth: &RequestAuth, id: &str) -> Result<Value> {
         if !valid_id(id) {
             return Err(Failure::Missing);
         }
         let row: Connection = sqlx::query_as(&format!(
-            r#"{VISIBLE} AND coalesce(a.account_id, c."connectionId") = $2"#
+            r#"{VISIBLE} AND coalesce(a.account_id, c."connectionId") = $2 AND $3::text IS NULL AND $4::text IS NULL"#
         ))
         .bind(&auth.user_id)
         .bind(id)
+        .bind(Option::<&str>::None)
+        .bind(Option::<&str>::None)
+        .bind(&auth.org_id)
+        .bind(auth.project_id)
         .fetch_optional(pool)
         .await?
         .ok_or(Failure::Missing)?;
@@ -171,11 +201,14 @@ impl Client {
     ) -> Result<Value> {
         let rows: Vec<Connection> = sqlx::query_as(&format!(
             r#"{VISIBLE} AND (c."connectionId", c.toolkit) IN
-            (SELECT * FROM unnest($2::text[], $3::text[])) LIMIT 1001"#
+            (SELECT * FROM unnest($2::text[], $3::text[])) AND $4::text IS NULL LIMIT 1001"#
         ))
         .bind(&auth.user_id)
         .bind(ids)
         .bind(toolkits)
+        .bind(Option::<&str>::None)
+        .bind(&auth.org_id)
+        .bind(auth.project_id)
         .fetch_all(pool)
         .await?;
         if rows.len() > 1000 {
@@ -219,12 +252,14 @@ impl Client {
             .ok_or(Failure::Invalid("Page is too large"))?;
         let mut rows: Vec<Connection> = sqlx::query_as(&format!(
             r#"{VISIBLE} AND c.toolkit = $2 AND ($3::text IS NULL OR c.scope = $3)
-            ORDER BY c."createdAt" DESC, c."connectionId", c."authorId" LIMIT $4 OFFSET $5"#
+            ORDER BY c."createdAt" DESC, c."connectionId", c."authorId" LIMIT $4 OFFSET $7"#
         ))
         .bind(&auth.user_id)
         .bind(&query.toolkit)
         .bind(query.scope)
         .bind(limit)
+        .bind(&auth.org_id)
+        .bind(auth.project_id)
         .bind(offset)
         .fetch_all(pool)
         .await?;

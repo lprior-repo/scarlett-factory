@@ -4,7 +4,7 @@ pub(super) fn eligible(retry: &Retry, outcome: &Outcome) -> bool {
     let failed = outcome.status.failed();
     let lossy = matches!(
         outcome.class.as_deref(),
-        Some("uncertain" | "worker_lost" | "workspace_lost")
+        Some("uncertain" | "worker_lost" | "workspace_lost" | "checkpoint")
     );
     if !failed || lossy {
         return false;

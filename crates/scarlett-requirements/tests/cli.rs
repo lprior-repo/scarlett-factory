@@ -154,6 +154,7 @@ impl Fixture {
         );
         fixture.cover_pending_rows()?;
         commit(&fixture.repo())?;
+        git(&fixture.repo(), &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
         fixture.record_all(&[(WORKS, "ok")])?;
         Ok(fixture)
     }
@@ -255,6 +256,36 @@ impl Fixture {
 #[test]
 fn a_complete_ledger_exits_zero() -> Checked {
     assert_eq!(Fixture::complete()?.check()?, (Some(0), Vec::new()));
+    Ok(())
+}
+
+#[test]
+fn check_reports_proven_density_and_only_credits_green_deletions() -> Checked {
+    let fixture = Fixture::complete()?;
+    fixture.edit("crates/demo/src/lib.rs", |text| text.replace("#[test]\nfn lonely() {}\n", ""))?;
+    let mut args = fixture.sources();
+    args.extend(["--results".into(), fixture.path("run.jsonl").display().to_string()]);
+    let green = fixture.parity("check", &args)?;
+    assert!(green.status.success());
+    let text = String::from_utf8(green.stdout)?;
+    assert!(text.contains("proven clauses per 1000 non-test lines = "));
+    assert!(text.contains("green deleted lines = 2"));
+    fixture.record_all(&[(WORKS, "failed")])?;
+    let failed = fixture.parity("check", &args)?;
+    assert_eq!(failed.status.code(), Some(1));
+    assert!(String::from_utf8(failed.stdout)?.contains("green deleted lines = unavailable"));
+    Ok(())
+}
+
+#[test]
+fn merge_ci_rejects_stale_evidence() -> Checked {
+    let fixture = Fixture::complete()?;
+    let evidence = fixture.path("merge-ci.txt");
+    fs::write(&evidence, git(&fixture.repo(), &["rev-parse", "HEAD"])?)?;
+    let args = vec!["--results".into(), evidence.display().to_string()];
+    assert!(fixture.parity("verify-merge-ci", &args)?.status.success());
+    fixture.edit("crates/demo/src/lib.rs", |text| format!("{text}\n"))?;
+    assert_eq!(fixture.parity("verify-merge-ci", &args)?.status.code(), Some(1));
     Ok(())
 }
 

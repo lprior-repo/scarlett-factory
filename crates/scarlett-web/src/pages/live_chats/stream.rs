@@ -42,9 +42,19 @@ pub(super) async fn send(
     project: &str,
     agent_id: &str,
     body: &Value,
-    on_update: impl FnMut(StreamUpdate),
+    mut on_update: impl FnMut(StreamUpdate),
 ) -> Result<StreamTurn, String> {
     let url = format!("/api/agents/{}/stream", api::encode(agent_id));
+    #[cfg(test)]
+    if let Some(events) = api::test_stream(&url, body.clone(), project) {
+        let mut state = StreamState::default();
+        for event in events.await.map_err(|error| error.to_string())? {
+            if let crate::screens::agent_builder::StreamEvent::Data(value) = event {
+                accept_frame(&format!("data: {value}"), &mut state, &mut on_update)?;
+            }
+        }
+        return finish_state(state);
+    }
     let response = Request::post(&url)
         .header("accept", "text/event-stream")
         .header("x-scarlett-project", project)
@@ -217,7 +227,7 @@ fn next_frame(pending: &str) -> Option<(usize, usize)> {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 fn accept_frame(
     frame: &str,
     state: &mut StreamState,

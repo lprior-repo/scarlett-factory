@@ -8,7 +8,7 @@ async fn live_model(key: &str) -> Result<(PgPool, Scope, PgControlStore, Uuid), 
     sqlx::query("INSERT INTO flow.budget (project_id, ceiling) VALUES ($1, 1000) ON CONFLICT (project_id) DO NOTHING")
         .bind(scope.project()).execute(&pool).await?;
     let mut input = request(key, key);
-    input.source = "nodes: {writer: {step: model, config: {prompt: 'Write', session: true}}}".to_owned();
+    input.source = "finish: writer\nnodes: {writer: {step: model, config: {prompt: 'Write', session: true}}}".to_owned();
     let run = start(&pool, &api_scope, input).await?.id;
     let store = PgControlStore::new(pool.clone());
     must_apply(&store, &scope, run, Command::Start { resume: false }).await;
@@ -25,6 +25,30 @@ async fn live_model(key: &str) -> Result<(PgPool, Scope, PgControlStore, Uuid), 
         }
     }
     Err("model stage did not start".into())
+}
+
+#[tokio::test]
+async fn steering_refusals_expose_only_reason_codes() -> TestResult {
+    use scarlett_runtime::api_runs::control::SteerError;
+    for (reason, code) in [
+        (SteerError::NoLiveTurn, Some("no_live_turn")),
+        (SteerError::NoSuchStage, Some("no_such_stage")),
+        (SteerError::NoLiveAgent, None),
+        (SteerError::SeveralLiveAgents, None),
+        (SteerError::Finished, None),
+    ] {
+        assert_eq!(reason.code(), code);
+    }
+    let (pool, scope, store, run) = live_model("refusal-codes").await?;
+    let steer = || Command::Steer { text: "change".to_owned(), stage: None, interrupt: false };
+    sqlx::query("UPDATE flow.step SET claim_until=clock_timestamp() - interval '1 second' WHERE run_id=$1 AND queue='model'")
+        .bind(run).execute(&pool).await?;
+    assert!(matches!(apply(&store, &scope, run, steer()).await,
+        Err(ControlError::Conflict { code: None, .. })));
+    finish(&pool, run, "succeeded").await?;
+    assert!(matches!(apply(&store, &scope, run, steer()).await,
+        Err(ControlError::Conflict { code: None, .. })));
+    Ok(())
 }
 
 #[tokio::test]

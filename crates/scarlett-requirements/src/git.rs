@@ -28,6 +28,23 @@ pub fn comparison_base(checkout: &Path, branch: &str) -> Result<String> {
     run(checkout, &["merge-base", branch, "HEAD"])
 }
 
+pub fn changed_paths(checkout: &Path, branch: &str) -> Result<Vec<String>> {
+    let base = comparison_base(checkout, branch)?;
+    let output = run(checkout, &["diff", "--name-only", "--no-renames", &base, "--"])?;
+    Ok(output.lines().map(str::to_owned).collect())
+}
+
+pub fn deleted_lines(checkout: &Path, branch: &str) -> Result<u64> {
+    let base = comparison_base(checkout, branch)?;
+    let stats = run(checkout, &["diff", "--numstat", "--no-renames", &base, "--", "*.rs"])?;
+    stats.lines().try_fold(0_u64, |sum, line| {
+        let mut columns = line.split('\t');
+        let _added = columns.next();
+        let removed = columns.next().and_then(|value| value.parse::<u64>().ok()).ok_or_else(|| RequirementError::Git { path: checkout.to_path_buf(), reason: "invalid deletion statistics".into() })?;
+        sum.checked_add(removed).ok_or_else(|| RequirementError::Git { path: checkout.to_path_buf(), reason: "deletion count overflow".into() })
+    })
+}
+
 pub fn head(checkout: &Path) -> Result<String> {
     run(checkout, &["rev-parse", "HEAD"])
 }

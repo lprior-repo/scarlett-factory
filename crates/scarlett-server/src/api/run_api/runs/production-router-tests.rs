@@ -201,6 +201,32 @@ async fn expect(
 }
 
 #[tokio::test]
+async fn mounted_context_window_returns_project_scoped_stage_state() -> TestResult {
+    let fixture = Fixture::new().await?;
+    let run = fixture.start("context-stage", "context stage").await?;
+    let mut tx = fixture.pool.begin().await?;
+    scarlett_runtime::flow::owner::release(
+        &mut tx, &fixture.project.to_string(), run.id,
+        scarlett_runtime::flow::owner::HoldReason::Submitted,
+    ).await?;
+    tx.commit().await?;
+    let shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE project_id = $1 AND run_id = $2")
+        .bind(fixture.project.to_string()).bind(run.id).fetch_one(&fixture.pool).await?;
+    let mut owner = owner::Owner::new(fixture.pool.clone(), "context-owner".into(), "context-machine".into(), owner::StandardPolicy::default());
+    assert!(owner.claim(shard).await?);
+    for _ in 0..8 { owner.tick().await?; }
+    let path = format!("/api/v1/runs/{}/stages/done%401/context-window", id(&run));
+    let body = expect(&fixture, Method::GET, &path, None, StatusCode::OK).await?;
+    assert_eq!(body["stage_id"], "done@1");
+    assert_eq!(body["available"], false);
+    assert_eq!(body["unavailable_reason"], "not_agent_stage");
+    expect(&fixture, Method::POST, &path, None, StatusCode::METHOD_NOT_ALLOWED).await?;
+    let absent = format!("/api/v1/runs/{}/stages/missing%401/context-window", id(&run));
+    expect(&fixture, Method::GET, &absent, None, StatusCode::NOT_FOUND).await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn every_run_operation_uses_the_full_mounted_production_router() -> TestResult {
     let fixture = Fixture::new().await?;
     let child = fixture.start("child", "child").await?;

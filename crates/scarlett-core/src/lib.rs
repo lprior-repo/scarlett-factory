@@ -1,7 +1,9 @@
 pub mod admission;
 pub mod board_engine;
 pub mod catalog;
+pub mod contract_clauses;
 pub mod contracts;
+pub mod controller_action;
 pub mod daily;
 pub mod decisions;
 pub mod domain;

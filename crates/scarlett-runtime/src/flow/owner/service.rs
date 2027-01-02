@@ -1,10 +1,9 @@
 use std::time::Duration;
 
 use sqlx::PgPool;
-use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use super::{BATCH, ENGINE_VERSION, Owner, Partition, Policy, TTL, TTL_MS};
+use super::{BATCH, Clock, ENGINE_VERSION, Owner, Partition, Policy, TTL, TTL_MS};
 use crate::flow::steps::published;
 use crate::flow::store::{budget, expiry, inbox, machines, observability, retention, shard};
 
@@ -20,24 +19,24 @@ fn outcome_held(outcome: shard::RenewOutcome, elapsed: Duration) -> bool {
 }
 
 impl Partition {
-    pub(super) async fn renew_if_due(&mut self, pool: &PgPool) -> Result<bool, sqlx::Error> {
+    pub(super) async fn renew_if_due(&mut self, pool: &PgPool, clock: &dyn Clock) -> Result<bool, sqlx::Error> {
         assert!(TTL_MS > 0);
         assert!(RENEW > Duration::ZERO);
-        if self.renewed.elapsed() < RENEW {
+        if clock.monotonic().saturating_duration_since(self.renewed) < RENEW {
             return Ok(true);
         }
         let prior = self.renewed;
-        let outcome = self.renew(pool).await?;
+        let outcome = self.renew(pool, clock).await?;
         if outcome == shard::RenewOutcome::Renewed {
             assert!(self.renewed >= prior);
         }
-        Ok(outcome_held(outcome, self.renewed.elapsed()))
+        Ok(outcome_held(outcome, clock.monotonic().saturating_duration_since(self.renewed)))
     }
 
-    async fn renew(&mut self, pool: &PgPool) -> Result<shard::RenewOutcome, sqlx::Error> {
+    async fn renew(&mut self, pool: &PgPool, clock: &dyn Clock) -> Result<shard::RenewOutcome, sqlx::Error> {
         assert!(self.lease.shard >= 0);
         assert!(!self.lease.owner.is_empty());
-        let now = Instant::now();
+        let now = clock.monotonic();
         let outcome = shard::renew_outcome(pool, &self.lease, TTL_MS).await?;
         if outcome == shard::RenewOutcome::Renewed {
             self.renewed = now;
@@ -55,9 +54,9 @@ impl<P: Policy> Owner<P> {
     async fn renew_leases(&mut self, force: bool) -> Result<bool, sqlx::Error> {
         let mut lost = Vec::new();
         for (&id, part) in &mut self.shards {
-            if force || part.renewed.elapsed() >= RENEW {
-                let outcome = part.renew(&self.pool).await?;
-                if !outcome_held(outcome, part.renewed.elapsed()) {
+            if force || self.clock.monotonic().saturating_duration_since(part.renewed) >= RENEW {
+                let outcome = part.renew(&self.pool, self.clock.as_ref()).await?;
+                if !outcome_held(outcome, self.clock.monotonic().saturating_duration_since(part.renewed)) {
                     lost.push(id);
                 }
             }
@@ -95,12 +94,12 @@ impl<P: Policy> Owner<P> {
             return Ok(());
         }
         let mut listener = inbox::listen(&self.pool).await?;
-        let mut discover = Instant::now();
+        let mut discover = self.clock.monotonic();
         let mut sweep = discover;
         let mut purge = discover;
         while !shutdown.is_cancelled() {
             self.renew_leases(false).await?;
-            let now = Instant::now();
+            let now = self.clock.monotonic();
             if now >= discover {
                 self.discover().await?;
                 discover = now + POLL;
@@ -134,9 +133,9 @@ impl<P: Policy> Owner<P> {
                 });
             tokio::select! {
                 _ = shutdown.cancelled() => break,
-                notified = inbox::wait(&mut listener, deadline.saturating_duration_since(Instant::now())) => {
+                notified = inbox::wait(&mut listener, deadline.saturating_duration_since(self.clock.monotonic())) => {
                     if notified? {
-                        discover = Instant::now();
+                        discover = self.clock.monotonic();
                         for part in self.shards.values_mut() {
                             part.timer_refresh = true;
                         }

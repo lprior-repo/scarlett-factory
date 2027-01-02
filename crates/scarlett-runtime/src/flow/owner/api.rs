@@ -1,4 +1,5 @@
 mod answer;
+mod audit;
 mod calculation;
 mod control;
 mod diagnostic;
@@ -11,6 +12,7 @@ mod suspend;
 
 pub use super::visualization::preview_with_diagnostics;
 pub use answer::{answer_execution, answer_execution_in};
+pub use audit::record_intervention;
 pub use calculation::PreparedCalculation;
 pub use control::{
     ControlQuestion, ControlSnapshot, control_snapshot, control_snapshot_in, request_control_in,
@@ -113,8 +115,17 @@ pub(super) fn checked_definition(source: &str) -> Result<CheckedGraph, SourceDia
         if node.name.len() > 256 {
             return Err(SourceDiagnostic::new("node name exceeds limit"));
         }
+        if node.kind.len() > 64 || steps::repeat(&node.kind).is_err() {
+            return Err(SourceDiagnostic::new("unknown step kind"));
+        }
         if !results::safe(&node.config) {
             return Err(SourceDiagnostic::new("unsafe flow configuration"));
+        }
+        if node.kind == "model"
+            && let Some(schema) = node.config.get("output_schema")
+            && jsonschema::validator_for(schema).is_err()
+        {
+            return Err(SourceDiagnostic::new("invalid model output schema"));
         }
     }
     Ok(checked)
@@ -817,6 +828,10 @@ pub async fn recheck(
     if !valid_name(project) || !valid_name(request_id) {
         return Err(invalid("invalid review identity"));
     }
+    let label = format!("external:recheck:{}:{request_id}", key.execution);
+    if label.len() > 256 {
+        return Err(invalid("invalid review identity"));
+    }
     let firing = integer::<u32>(key.firing).map_err(|_| invalid("invalid review identity"))?;
     let attempt = integer::<u32>(key.attempt).map_err(|_| invalid("invalid review identity"))?;
     let firing = FiringId::new(firing);
@@ -833,10 +848,6 @@ pub async fn recheck(
         })
     {
         return Ok(false);
-    }
-    let label = format!("external:recheck:{execution}:{request_id}");
-    if label.len() > 256 {
-        return Err(invalid("invalid review identity"));
     }
     assert!(label.len() > 0);
     let body =

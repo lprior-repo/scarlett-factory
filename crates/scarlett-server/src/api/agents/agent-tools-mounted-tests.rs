@@ -66,9 +66,22 @@ fn workflows_listing() -> Value {
     ]})
 }
 
+async fn assert_workflow_listing(router: &Router) {
+    let response = send(
+        router,
+        Method::POST,
+        WORKFLOW_BUILDER_EXECUTE,
+        Some(json!({"data": {}})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_json(response).await, workflows_listing());
+}
+
 #[tokio::test]
 async fn builder_lists_registered_workflows_with_supported_input_contexts() {
     let (_fx, router) = router().await;
+    assert_workflow_listing(&router).await;
     for payload in [
         json!({"data":{}}),
         json!({"data":null}),
@@ -111,6 +124,7 @@ async fn non_object_root_is_rejected() {
 #[tokio::test]
 async fn request_context_must_be_a_record() {
     let (_fx, router) = router().await;
+    assert_workflow_listing(&router).await;
     let response = send(
         &router,
         Method::POST,
@@ -128,6 +142,7 @@ async fn request_context_must_be_a_record() {
 #[tokio::test]
 async fn unknown_agent_is_rejected() {
     let (_fx, router) = router().await;
+    assert_workflow_listing(&router).await;
     let response = send(
         &router,
         Method::POST,
@@ -145,6 +160,7 @@ async fn unknown_agent_is_rejected() {
 #[tokio::test]
 async fn unknown_tool_for_known_agent_is_rejected() {
     let (_fx, router) = router().await;
+    assert_workflow_listing(&router).await;
     let response = send(
         &router,
         Method::POST,
@@ -162,6 +178,7 @@ async fn unknown_tool_for_known_agent_is_rejected() {
 #[tokio::test]
 async fn tool_not_assigned_to_agent_is_rejected() {
     let (_fx, router) = router().await;
+    assert_workflow_listing(&router).await;
     let response = send(
         &router,
         Method::POST,

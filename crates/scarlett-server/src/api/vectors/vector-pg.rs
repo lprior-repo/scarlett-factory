@@ -1039,7 +1039,11 @@ impl VectorPgStore {
     }
 
     pub async fn query(&self, body: &Value) -> Result<String, VectorPgError> {
-        self.query_checked(body, None).await
+        self.query_checked(body, None, None, &Default::default()).await
+    }
+
+    pub(in crate::units) async fn query_scoped(&self, body: &Value, scope: &crate::units::contract::agent_api::stored_scope::StoredScope, config: &crate::units::stored_judge_runtime::StoredJudgeConfig) -> Result<String, VectorPgError> {
+        self.query_checked(body, None, Some(scope), config).await
     }
 
     #[cfg_attr(
@@ -1055,13 +1059,15 @@ impl VectorPgStore {
         request: SemanticIndexRequest<'_>,
         identity: LocalEmbedderIdentity<'_>,
     ) -> Result<String, VectorPgError> {
-        self.query_checked(body, Some((request, identity))).await
+        self.query_checked(body, Some((request, identity)), None, &Default::default()).await
     }
 
     async fn query_checked(
         &self,
         body: &Value,
         semantic: Option<(SemanticIndexRequest<'_>, LocalEmbedderIdentity<'_>)>,
+        scope: Option<&crate::units::contract::agent_api::stored_scope::StoredScope>,
+        config: &crate::units::stored_judge_runtime::StoredJudgeConfig,
     ) -> Result<String, VectorPgError> {
         let name = self.index_name(index_name(body)?)?;
         let mut input = QueryInput::parse(body, &self.config)?;
@@ -1103,7 +1109,7 @@ impl VectorPgStore {
         })
         .await?;
         match reranking {
-            Some(options) => options.apply(&response, top_k),
+            Some(options) => options.apply(&response, top_k, &self.pool, scope, config).await,
             None => Ok(response),
         }
     }

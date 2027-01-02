@@ -299,6 +299,7 @@ fn render_view(
             let targets = move_targets(board_id, board, &card.stages);
             let reenter = reenter_target(board_id, board, &card.stages);
             rsx! {
+                { drag::phases(board, data, &cards, project, board_id, positions, actions) }
                 CardDetails { key: "{card.id}", project_id: project.to_string(), board_id: board_id.to_string(),
             card: (**card).clone(), targets, reenter, phases: board.phases.clone(), settlements: actions.settlements,
             card_refresh: (actions.card_refresh)(), on_refresh: actions.refresh } }
@@ -459,6 +460,7 @@ fn CardDetails(
 ) -> Element {
     let mut status = use_signal(|| MoveStatus::Ready);
     let mut deleted = use_signal(|| false);
+    let mut expanded = use_signal(|| false);
     let navigator = use_navigator();
     let project = project_id.clone();
     let board = board_id.clone();
@@ -485,7 +487,12 @@ fn CardDetails(
     let submitting = matches!(status(), MoveStatus::Sending | MoveStatus::Waiting(_));
     let stage = stage_names(&card.read().stages, &phases);
     rsx! {
-        article { class: "card-detail", "data-testid": "card-detail",
+        article {
+            class: "card-detail", "data-testid": "card-detail",
+            style: if expanded() { "position:fixed;inset:0;z-index:100;overflow:auto;margin:0" } else { "position:fixed;right:0;top:0;bottom:0;z-index:100;width:min(36rem, 100vw);min-width:min(20rem, 100vw);max-width:100vw;resize:horizontal;overflow:auto;margin:0" },
+            button { r#type: "button", title: if expanded() { "Restore side panel" } else { "Expand workspace" },
+                "aria-label": if expanded() { "Restore side panel" } else { "Expand workspace" },
+                onclick: move |_| expanded.toggle(), {Icon::Work.draw()} }
             Link { to: board_route(&project_id, &board_id, None), "Back to board" }
             h2 { "{card.read().title}" }
             p { class: "muted", "Stage: {stage}" }

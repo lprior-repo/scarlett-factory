@@ -28,10 +28,15 @@ pub(super) async fn run(
         body["inputData"] = input.take();
     }
     if let Some(mut context) = context {
-        let thread = uuid::Uuid::new_v4().to_string();
+        let thread = context.get("scarlett__threadId")
+            .or_else(|| context.pointer("/ScarlettMemory/thread/id"))
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let resource = context
-            .pointer("/ScarlettMemory/resourceId")
-            .or_else(|| context.get("scarlett__resourceId"))
+            .get("scarlett__resourceId")
+            .or_else(|| context.pointer("/ScarlettMemory/resourceId"))
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();

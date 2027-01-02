@@ -10,7 +10,7 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response, Sse, sse::{Event, KeepAlive}};
 use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{Semaphore, mpsc};
 use tokio::time::{Instant, timeout_at};
 use uuid::Uuid;
 
@@ -22,6 +22,7 @@ use crate::units::add_cors;
 
 const MAX_SESSIONS: usize = 64;
 const PENDING_REPLIES: usize = 2;
+const MAX_IN_FLIGHT_DISPATCHES: usize = 8;
 const MAX_REPLY_BYTES: usize = 2 * 1024 * 1024;
 const SESSION_LIFETIME: Duration = Duration::from_secs(900);
 const REVISION: &[&str] = &["2024-11-05"];
@@ -34,6 +35,7 @@ struct Session {
     principal: Option<super::ApiPrincipal>,
     catalogue: Catalogue,
     replies: mpsc::Sender<Event>,
+    dispatch: Semaphore,
     deadline: Instant,
 }
 
@@ -66,7 +68,14 @@ impl Sessions {
             return None;
         };
         let (replies, receiver) = mpsc::channel(PENDING_REPLIES);
-        entry.insert(Arc::new(Session { project: scope.project, principal: scope.principal, catalogue, replies, deadline: Instant::now() + SESSION_LIFETIME }));
+        entry.insert(Arc::new(Session {
+            project: scope.project,
+            principal: scope.principal,
+            catalogue,
+            replies,
+            dispatch: Semaphore::new(MAX_IN_FLIGHT_DISPATCHES),
+            deadline: Instant::now() + SESSION_LIFETIME,
+        }));
         Some((Registration { sessions: Arc::clone(self), id }, receiver))
     }
 
@@ -136,14 +145,8 @@ pub(super) async fn submit(request: Request, server: &Server) -> Response {
         add_cors(&headers, response.headers_mut());
         return response;
     }
-    let permit = match session.replies.try_reserve() {
-        Ok(permit) => permit,
-        Err(mpsc::error::TrySendError::Full(())) => {
-            return error(StatusCode::TOO_MANY_REQUESTS, "MCP session reply queue is full", &headers);
-        }
-        Err(mpsc::error::TrySendError::Closed(())) => {
-            return error(StatusCode::NOT_FOUND, "MCP session not found", &headers);
-        }
+    let Ok(_dispatch) = session.dispatch.try_acquire() else {
+        return error(StatusCode::TOO_MANY_REQUESTS, "MCP session has too many requests in flight", &headers);
     };
     if session.replies.is_closed() {
         return error(StatusCode::NOT_FOUND, "MCP session not found", &headers);
@@ -153,7 +156,10 @@ pub(super) async fn submit(request: Request, server: &Server) -> Response {
         if session.replies.is_closed() {
             return error(StatusCode::GONE, "MCP session disconnected during request", &headers);
         }
-        permit.send(message_event(reply));
+        let sent = timeout_at(session.deadline, session.replies.send(message_event(reply))).await;
+        if !matches!(sent, Ok(Ok(()))) {
+            return error(StatusCode::GONE, "MCP session disconnected during request", &headers);
+        }
     }
     let mut response = StatusCode::ACCEPTED.into_response();
     add_cors(&headers, response.headers_mut());

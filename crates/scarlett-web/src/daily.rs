@@ -1,4 +1,8 @@
 mod reviews;
+mod improvements;
+mod bets;
+mod routing;
+mod distributions;
 
 use dioxus::prelude::*;
 use scarlett_core::daily::{
@@ -129,8 +133,8 @@ pub(super) fn DailyPanel(project_id: String) -> Element {
                     ErrorNotice { message: format!("Daily report unavailable: {error}") }
                     button { r#type: "button", onclick: move |_| report.restart(), "Retry daily report" }
                 },
-                Some(Ok(report)) => {
-                    let (earlier, later) = (report.earlier, report.later);
+                Some(Ok(snapshot)) => {
+                    let (earlier, later) = (snapshot.earlier, snapshot.later);
                     rsx! {
                         div { class: "flow-snapshot-controls",
                             button { r#type: "button", disabled: earlier.is_none(),
@@ -138,12 +142,21 @@ pub(super) fn DailyPanel(project_id: String) -> Element {
                             button { r#type: "button", disabled: later.is_none(),
                                 onclick: move |_| date.set(later), "Later day" }
                         }
-                        Report { report: report.clone() }
+                        Report { report: snapshot.clone(), project_id: project_id.clone(), refresh: move |_| report.restart() }
                     }
                 },
             }
         }
     }
+}
+
+fn work_mix_share(mix: &scarlett_core::daily::DailyWorkMix, kind: &str) -> String {
+    let total: i64 = mix.counts.values().sum();
+    if total == 0 {
+        return "No delivered work".to_owned();
+    }
+    let count = mix.counts.get(kind).copied().unwrap_or(0);
+    format!("{count} ({:.1}%)", count as f64 * 100.0 / total as f64)
 }
 
 fn card_cost_amount(usd: Option<f64>, unpriced_runs: i64) -> String {
@@ -157,7 +170,7 @@ fn card_cost_amount(usd: Option<f64>, unpriced_runs: i64) -> String {
 }
 
 #[component]
-fn Report(report: DailyReport) -> Element {
+fn Report(report: DailyReport, project_id: String, refresh: EventHandler<()>) -> Element {
     let from = crate::dates::decision_time(&report.from.to_rfc3339());
     let to = crate::dates::decision_time(&report.to.to_rfc3339());
     let measures = [&report.published, &report.runs_started];
@@ -190,6 +203,52 @@ fn Report(report: DailyReport) -> Element {
                 }
             }
         }
+        if !report.debt_capacity.is_empty() {
+            h3 { "Debt and feature capacity" }
+            ul {
+                for review in &report.debt_capacity {
+                    li { key: "{review.objective_id}",
+                        "{review.title}: debt deliveries {review.debt_cycles[0]} and {review.debt_cycles[1]}; feature deliveries before {review.earlier_features}, after {review.later_features}. "
+                        match review.capacity_increased {
+                            Some(true) => "Feature throughput increased",
+                            Some(false) => "Feature throughput did not increase",
+                            None => "Insufficient debt delivery across both cycles",
+                        }
+                    }
+                }
+            }
+        }
+        if !report.lane_defect_alerts.is_empty() {
+            h3 { "Feature and defect alerts" }
+            ul {
+                for alert in &report.lane_defect_alerts {
+                    li { key: "{alert.lane}",
+                        "{alert.lane}: {alert.recent_features} feature deliveries, up from {alert.previous_features}; {alert.defects} defects followed within 72 hours"
+                    }
+                }
+            }
+        }
+        if !report.work_mixes.is_empty() {
+            h3 { "Work mix by objective" }
+            for mix in &report.work_mixes {
+                section { key: "{mix.objective_id}",
+                    h4 { "{mix.title}" }
+                    p { "{mix.from} to {mix.to}" }
+                    table {
+                        thead { tr { th { "Work type" } th { "Target" } th { "Delivered" } } }
+                        tbody {
+                            for (kind, target) in [("feature", mix.targets.feature_percent), ("defect", mix.targets.defect_percent), ("risk", mix.targets.risk_percent), ("debt", mix.targets.debt_percent)] {
+                                tr {
+                                    td { "{kind}" }
+                                    td { "{target}%" }
+                                    td { "{work_mix_share(mix, kind)}" }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if !report.card_costs.is_empty() {
             details {
                 summary { "Cost by card (up to 100 cards with runs ending that day)" }
@@ -217,6 +276,21 @@ fn Report(report: DailyReport) -> Element {
                 for failure in &report.station_failures {
                     li { "{failure.station} · {failure_name(Some(&failure.class))} · {failure.runs}" }
                 }
+            }
+        }
+        if !report.weekly_routing.is_empty() || !report.routing_proposals.is_empty() {
+            {routing::review(&report.weekly_routing, &report.routing_proposals)}
+        }
+        if !report.weekly_bet_scorecards.is_empty() {
+            h3 { "Weekly bet scorecard" }
+            for scorecard in &report.weekly_bet_scorecards {
+                bets::Scorecard { key: "{scorecard.objective_id}", scorecard: scorecard.clone(), project_id: project_id.clone(), refresh, editable: report.later.is_none() }
+            }
+        }
+        if !report.weekly_improvements.is_empty() {
+            h3 { "Weekly improvement experiments" }
+            for item in &report.weekly_improvements {
+                improvements::Improvement { key: "{item.objective_id}", review: item.clone(), project_id: project_id.clone(), refresh, editable: report.later.is_none() }
             }
         }
         if !report.weekly_feedback.is_empty() {
@@ -272,6 +346,9 @@ fn Report(report: DailyReport) -> Element {
                     }
                 }
             }
+        }
+        if !report.monthly_distributions.is_empty() {
+            {distributions::monthly(&report.monthly_distributions)}
         }
         if let Some(monthly) = &report.monthly_goals {
             {reviews::monthly_goals(monthly)}

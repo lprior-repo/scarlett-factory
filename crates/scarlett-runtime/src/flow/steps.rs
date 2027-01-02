@@ -27,6 +27,8 @@ pub struct Job {
     pub generation: u32,
     pub scope: u32,
     pub workspace: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_id: Option<String>,
 }
 
 pub struct StepInput {
@@ -185,6 +187,7 @@ mod tests {
                 generation: 0,
                 scope: 0,
                 workspace: None,
+                stage_id: None,
             },
             claim_no: 0,
         }

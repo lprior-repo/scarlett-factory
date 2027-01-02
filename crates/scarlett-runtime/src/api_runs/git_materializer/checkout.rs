@@ -87,7 +87,7 @@ async fn run_sequence(
     pin: &PinnedProvenance,
 ) -> Result<(), MaterializeError> {
     let limits = Limits::new()?;
-    clone_mirror(mirror, workspace, &limits).await?;
+    clone_mirror(mirror, workspace, &limits, &pin.base_commit).await?;
     let base = format!("{}^{{commit}}", pin.base_commit);
     verify_revision(mirror, workspace, &limits, &base, &pin.base_commit).await?;
     let branch = format!("refs/heads/{}", pin.run_branch);
@@ -122,13 +122,6 @@ async fn run_sequence(
     .await?;
     verify_revision(mirror, workspace, &limits, "HEAD", &pin.base_commit).await?;
     verify_revision(mirror, workspace, &limits, &branch, &pin.base_commit).await?;
-    run_git(
-        mirror,
-        workspace,
-        &limits,
-        &["-C", "/workspace", "remote", "remove", "origin"],
-    )
-    .await?;
     Ok(())
 }
 
@@ -136,21 +129,16 @@ async fn clone_mirror(
     mirror: &Path,
     workspace: &Path,
     limits: &Limits,
+    revision: &str,
 ) -> Result<(), MaterializeError> {
+    run_git(mirror, workspace, limits, &["init", "--quiet", "--template=", "/workspace"]).await?;
     run_git(
         mirror,
         workspace,
         limits,
         &[
-            "clone",
-            "--quiet",
-            "--no-local",
-            "--no-hardlinks",
-            "--no-checkout",
-            "--no-tags",
-            "--template=",
-            "/mirror",
-            "/workspace",
+            "-C", "/workspace", "-c", "uploadpack.allowAnySHA1InWant=true",
+            "fetch", "--quiet", "--depth=1", "--no-tags", "/mirror", revision,
         ],
     )
     .await?;
@@ -252,6 +240,9 @@ mod tests {
             "user.email",
             "fixture@example.invalid",
         ]);
+        fs::write(root.path().join("seed/source.txt"), b"earlier\n").expect("source");
+        git(&["-C", seed, "add", "source.txt"]);
+        git(&["-C", seed, "commit", "-qm", "earlier"]);
         fs::write(root.path().join("seed/source.txt"), b"pinned\n").expect("source");
         git(&["-C", seed, "add", "source.txt"]);
         git(&["-C", seed, "commit", "-qm", "fixture"]);
@@ -277,6 +268,21 @@ mod tests {
             fs::read(workspace.join("source.txt")).expect("checked out source"),
             b"pinned\n"
         );
+        assert!(workspace.join(".git/shallow").is_file());
+        let history = std::process::Command::new("/usr/bin/git")
+            .args(["-C", workspace.to_str().expect("workspace path"), "rev-list", "--count", "HEAD"])
+            .output().expect("workspace history");
+        assert!(history.status.success());
+        assert_eq!(String::from_utf8(history.stdout).expect("history count").trim(), "1");
+        fs::write(workspace.join("source.txt"), b"changed\n").expect("change");
+        checkpoint_local(&workspace, crate::api_runs::stage_checkpoints::StageAttempt {
+            run_id: uuid::Uuid::nil(), execution: 0, firing: 0, attempt: 0,
+        }).await.expect("checkpoint");
+        let output = std::process::Command::new("/usr/bin/git")
+            .args(["-C", workspace.to_str().expect("workspace path"), "rev-parse", "HEAD^"])
+            .output().expect("checkpoint parent");
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8(output.stdout).expect("parent").trim(), sha);
         let unavailable = root.path().join("unavailable");
         fs::create_dir(&unavailable).expect("workspace");
         let missing = PinnedProvenance {

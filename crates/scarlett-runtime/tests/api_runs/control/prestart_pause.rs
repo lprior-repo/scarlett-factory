@@ -29,7 +29,11 @@ async fn concurrent_repeated_controls_are_idempotent() -> TestResult {
     let resumes = simultaneous(&store, &scope, run, Command::Unpause, Command::Unpause).await?;
     for result in resumes { assert_eq!(result?.result, ResultKind::Accepted); }
     owner.tick().await?;
-    assert!(!matches!(store.get(&scope, &id(run)?).await?.status, Status::Paused { .. }));
+    let resumed = store.get(&scope, &id(run)?).await?;
+    assert!(!matches!(resumed.status, Status::Paused { .. }));
+    let retry = must_apply(&store, &scope, run, Command::Unpause).await;
+    assert_eq!(retry.result, ResultKind::Completed);
+    assert_eq!(retry.run, resumed);
     let cancellations = simultaneous(&store, &scope, run, Command::Cancel, Command::Cancel).await?;
     for result in cancellations { assert_eq!(result?.result, ResultKind::Accepted); }
     assert_eq!(cancels(&pool, run).await?, 1);
@@ -71,6 +75,8 @@ async fn submitted_pause_blocks_dispatch_until_unpaused_and_started() -> TestRes
     assert!(store.get(&scope, &id(created.id)?).await?.questions.is_empty());
     let resumed = must_apply(&store, &scope, created.id, Command::Unpause).await;
     assert_eq!(resumed.run.status, Status::Submitted);
+    let retry = must_apply(&store, &scope, created.id, Command::Unpause).await;
+    assert_eq!(retry.run, resumed.run);
     must_apply(&store, &scope, created.id, Command::Start { resume: false }).await;
     for _ in 0..40 {
         owner.tick().await?;

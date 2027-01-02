@@ -284,7 +284,7 @@ pub(in super::super) async fn execute(
     }
 }
 
-fn apply_json_schema(
+pub(super) fn apply_json_schema(
     provider: AgentProvider,
     body: &mut Value,
     schema: &Value,

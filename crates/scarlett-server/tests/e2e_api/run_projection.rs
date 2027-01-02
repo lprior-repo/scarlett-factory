@@ -63,6 +63,15 @@ async fn parallel_workflow_projects_distinct_child_executions() -> Result<()> {
         assert_eq!(stage(id)?["parallel_branch_index"], index);
     }
     assert!(stage("combine@1")?.get("parallel_group_id").is_none());
+    let slot = scarlett_runtime::api_runs::stages::branch_slot;
+    assert_eq!(slot("branch:fan@7:2:review"), Some((7, 2)));
+    assert_eq!(slot("branch:fan@7:no:review"), None);
+    assert_eq!(slot("fan@7:2:review"), None);
+    let response = stack.get(&owner, &format!("/api/v1/runs/{run}/stages/branch%3Asplit%402%3A0%3Adouble/context-window")).await?;
+    ensure!(response.status == 200, "branch context: {} {}", response.status, response.text);
+    assert_eq!(response.json["stage_id"], "double@1");
+    let invalid = stack.get(&owner, &format!("/api/v1/runs/{run}/stages/branch%3Asplit%402%3Ano%3Adouble/context-window")).await?;
+    assert_eq!(invalid.status, 404);
     Ok(())
 }
 

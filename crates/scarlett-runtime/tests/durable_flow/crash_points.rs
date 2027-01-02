@@ -1,6 +1,7 @@
-use scarlett_flow::{Event, engine::Target};
+use scarlett_flow::{Event, engine::{Outcome, Status, Target}};
 use scarlett_runtime::flow::owner::{self, Owner, StandardPolicy};
-use scarlett_runtime::flow::store::{projects, types::StepKey};
+use scarlett_runtime::flow::store::{expiry, projects, steps, types::StepKey};
+use scarlett_runtime::flow::steps::results;
 use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -60,6 +61,88 @@ async fn finish(pool: &PgPool, run: Uuid, expected: &str) -> Test {
     }
     let report = owner::inspect(pool, PROJECT, run).await?;
     assert_eq!(report["status"], expected, "{report}");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn provider_failure_disconnect_and_owner_loss_preserve_retry() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 14, 0)")
+        .bind(PROJECT).execute(pool).await?;
+    let source = "nodes: {work: {step: model, config: {prompt: go}, retry: {attempts: 2, delay: 1ms, factor: 1}}}";
+    let run = owner::start_yaml(pool, PROJECT, "combined-faults", source, json!({})).await?;
+    let mut first = driver(pool, run, "first").await?;
+    first.tick().await?;
+    let abandoned = steps::claim(pool, "model", "station", "lost-worker", 30_000).await?
+        .ok_or_else(|| sqlx::Error::Protocol("model step not queued".into()))?;
+    sqlx::query("UPDATE flow.step SET claim_until=clock_timestamp()-interval '1 second' WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4")
+        .bind(run).bind(abandoned.key.execution).bind(abandoned.key.firing).bind(abandoned.key.attempt)
+        .execute(pool).await?;
+    let late = results::finish(abandoned.key, Outcome::new(Status::Success, json!("stale")))?;
+    assert!(!steps::complete(pool, &abandoned, &late).await?);
+    expiry::sweep(pool, 10).await?;
+    let claim = steps::claim(pool, "model", "station", "worker", 30_000).await?
+        .ok_or_else(|| sqlx::Error::Protocol("expired work not recovered".into()))?;
+    assert_eq!(claim.claim_no, abandoned.claim_no + 1);
+    assert!(!steps::complete(pool, &abandoned, &late).await?);
+    let mut failure = Outcome::new(Status::Failure, json!(null));
+    failure.class = Some("model_failed".into());
+    failure.message = Some("Model service unavailable".into());
+    let result = results::finish(claim.key, failure)?;
+    assert!(steps::complete(pool, &claim, &result).await?);
+    assert!(!steps::complete(pool, &claim, &result).await?);
+    disconnect_at_commit(pool, first).await?;
+    let mut successor = driver(pool, run, "successor").await?;
+    let mut completed = 0;
+    for _ in 0..200 {
+        successor.tick().await?;
+        sqlx::query("UPDATE flow.timer SET due_at=clock_timestamp()-interval '1 second' WHERE run_id=$1 AND kind='retry' AND EXISTS (SELECT 1 FROM flow.run WHERE run_id=$1 AND project_id=$2)")
+            .bind(run).bind(PROJECT).execute(pool).await?;
+        while let Some(next) = steps::claim(pool, "model", "station", "worker", 30_000).await? {
+            completed += 1;
+            assert_eq!(next.key.run_id, run);
+            assert_eq!(next.key.attempt, 2);
+            let result = results::finish(next.key, Outcome::new(Status::Success, json!("recovered")))?;
+            assert!(steps::complete(pool, &next, &result).await?);
+            assert!(!steps::complete(pool, &next, &result).await?);
+        }
+        if projects::status(pool, PROJECT, run).await?.as_deref() == Some("success") { break; }
+    }
+    let report = owner::inspect(pool, PROJECT, run).await?;
+    assert_eq!(report["status"], "success", "{report}");
+    assert_eq!(report["outcomes"][0]["attempts"], 2);
+    assert_eq!(report["outcomes"][0]["output"], "recovered");
+    assert_eq!(completed, 1);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.step s JOIN flow.run r ON r.run_id=s.run_id WHERE r.project_id=$1 AND s.run_id=$2")
+        .bind(PROJECT).bind(run).fetch_one(pool).await?;
+    assert_eq!(count, 2);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn terminal_run_refuses_late_worker_completion() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 7, 0)")
+        .bind(PROJECT).execute(pool).await?;
+    let source = "nodes: {work: {step: model, config: {prompt: go}}}";
+    let run = owner::start_yaml(pool, PROJECT, "terminal-fence", source, json!({})).await?;
+    let mut scheduler = driver(pool, run, "owner").await?;
+    scheduler.tick().await?;
+    let claim = steps::claim(pool, "model", "station", "worker", 30_000).await?
+        .ok_or_else(|| sqlx::Error::Protocol("model step not queued".into()))?;
+    sqlx::query("UPDATE flow.run SET status='cancelled' WHERE project_id=$1 AND run_id=$2")
+        .bind(PROJECT).bind(run).execute(pool).await?;
+    let result = results::finish(claim.key, Outcome::new(Status::Success, json!("late")))?;
+    assert!(!steps::complete(pool, &claim, &result).await?);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.inbox i JOIN flow.run r ON r.run_id=i.run_id WHERE r.project_id=$1 AND r.run_id=$2 AND i.dedupe_key LIKE 'step:%'")
+        .bind(PROJECT).bind(run).fetch_one(pool).await?;
+    assert_eq!(count, 0);
     Ok(())
 }
 

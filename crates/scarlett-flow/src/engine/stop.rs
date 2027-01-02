@@ -319,6 +319,14 @@ fn resume_parked(s: &mut State, o: &mut Out) {
     }
 }
 
+pub(super) fn checkpoint_failed(s: &mut State, o: &mut Out) {
+    s.error(ErrorKind::WorkspaceCheckpoint, o);
+    s.restart = None;
+    s.parked.clear();
+    cancel_slots(s, None, true);
+    cancel_firings(s, None, true, o);
+}
+
 pub(super) fn scope(s: &mut State, target: Target, kill: bool, o: &mut Out) {
     assert_scope_preconditions(s);
     if matches!(target, Target::Root) {

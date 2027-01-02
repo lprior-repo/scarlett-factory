@@ -97,4 +97,22 @@ mod tests {
             "Subject\n\nRun: 123\nFiring: 4\n");
         Ok(())
     }
+
+    #[test]
+    fn appends_trailer_to_simple_message_after_blank_line() -> Result<(), String> {
+        assert_eq!(
+            append_trailer("Initial commit", "My-Checkpoint", "abc123")?,
+            "Initial commit\n\nMy-Checkpoint: abc123\n"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn formats_body_and_trailer_paragraphs() -> Result<(), String> {
+        assert_eq!(
+            format("Initial commit", Some("Description here"), &[("My-Checkpoint", "abc123")])?,
+            "Initial commit\n\nDescription here\n\nMy-Checkpoint: abc123\n"
+        );
+        Ok(())
+    }
 }

@@ -136,11 +136,12 @@ async fn skill_search_selects_only_relevant_authorized_assignments() -> Result<(
         ("astronomy", "astronomy nebula", "Look up star coordinates.", "local"),
         ("gardening", "gardening soil", "Measure soil moisture.", "local"),
         ("hidden", "astronomy nebula", "Hidden instruction.", "other"),
+        ("zoology", "astronomy nebula", "Observe wildlife.", "local"),
     ] {
         seed_skill(&pool, id, description, text, author, &scope).await?;
     }
     sqlx::query(r#"UPDATE scarlett_agent_versions SET skills=$1,"inputProcessors"=$2 WHERE id='ver-stored-native' AND org_id=$3 AND project_id=$4"#)
-        .bind(json!({"astronomy":{"strategy":"latest"},"gardening":{"strategy":"latest"},"hidden":{"strategy":"latest"}}))
+        .bind(json!({"astronomy":{"strategy":"latest"},"gardening":{"strategy":"latest"},"hidden":{"strategy":"latest"},"zoology":{"strategy":"latest"}}))
         .bind(json!({"steps":[{"type":"step","step":{"id":"search","providerId":"skill-search","config":{"topK":1},"enabledPhases":["processInput"]}}]}))
         .bind(scope.org_id()).bind(scope.project_id()).execute(&pool).await?;
     let provider = Loopback::start().await?;
@@ -152,6 +153,7 @@ async fn skill_search_selects_only_relevant_authorized_assignments() -> Result<(
         assert!(wire.contains(expected));
         assert!(!wire.contains(excluded));
         assert!(!wire.contains("Hidden instruction."));
+        assert!(!wire.contains("Observe wildlife."));
     }
     Ok(())
 }

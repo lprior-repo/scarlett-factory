@@ -136,7 +136,11 @@ async fn test_relay(
             subscription: None,
             journal: None,
             builder: None,
+            structured_schema: None,
             run_id: "run-1",
+            stop_when: None,
+            on_suspended: None,
+            events: None,
         }, None, None),
     )
     .await
@@ -173,7 +177,7 @@ async fn interrupted_stream_retries_before_output_without_repeating_visible_text
             provider: AgentProvider::Native(WireKind::OpenAi), upstream: Some(upstream),
             approval: None, resume: None, agent_id: "agent", model_id: "model", turns: &[],
             headers: &HeaderMap::new(), retry: Some((http, wire)), memory: None,
-            subscription: None, journal: None, builder: None, run_id: "run-1",
+            subscription: None, journal: None, builder: None, structured_schema: None, run_id: "run-1", stop_when: None, on_suspended: None, events: None,
         }, None, None).await;
         let bytes = timeout(WAIT, to_bytes(response.into_body(), 64 * 1024)).await??;
         let result = events(&bytes)?;
@@ -219,7 +223,7 @@ async fn interrupted_tool_input_is_not_replayed() -> TestResult {
         provider: AgentProvider::Native(WireKind::Anthropic), upstream: Some(upstream),
         approval: None, resume: None, agent_id: "agent", model_id: "model", turns: &[],
         headers: &HeaderMap::new(), retry: Some((http, wire)), memory: None,
-        subscription: None, journal: None, builder: None, run_id: "run-1",
+            subscription: None, journal: None, builder: None, structured_schema: None, run_id: "run-1", stop_when: None, on_suspended: None, events: None,
     }, None, None).await;
     let bytes = timeout(WAIT, to_bytes(response.into_body(), 64 * 1024)).await??;
     let result = events(&bytes)?;
@@ -521,8 +525,8 @@ async fn reserved_queue_threads_refuse_on_all_generate_mounts() -> TestResult {
             }
             if Instant::now() >= deadline {
                 child.kill()?;
-                let _ = child.wait();
-                return Err(std::io::Error::other("reserved-queue child timed out"));
+                let output = child.wait_with_output()?;
+                return Err(std::io::Error::other(format!("reserved-queue child timed out; stdout: {}; stderr: {}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr))));
             }
             std::thread::sleep(Duration::from_millis(25));
         }
@@ -561,7 +565,7 @@ async fn reserved_child() -> TestResult {
     );
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
-    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let server = tokio::spawn(async move { axum::serve(listener, app.layer(axum::Extension(crate::connection_metadata::loopback()))).await });
     let client = rig_reqwest::reqwest::Client::builder()
         .default_headers(axum::http::HeaderMap::from_iter([
             (axum::http::header::ORIGIN, axum::http::HeaderValue::from_str(&format!("http://{addr}"))?),

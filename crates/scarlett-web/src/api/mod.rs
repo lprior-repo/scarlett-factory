@@ -3,6 +3,9 @@ mod factory;
 mod sessions;
 mod transport;
 
+#[cfg(test)]
+pub(crate) use transport::{set_test_transport, test_request, test_stream};
+
 pub(crate) use cards::{
     Card, MoveResponse, MoveResult, automation_request_id, card_for_route, create_card,
     latest_work_item_decision, move_card, start_automation_run,

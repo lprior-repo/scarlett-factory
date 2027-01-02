@@ -863,6 +863,7 @@ pub(super) async fn handle(
         )
         .await;
     }
+    let reviewer = super::request_auth::resolve_request_auth(&request).ok().map(|auth| auth.user_id);
     let (parts, body) = request.into_parts();
     if parts.method == Method::POST
         && let [
@@ -1104,6 +1105,7 @@ pub(super) async fn handle(
             raw_body.as_deref(),
             &parts.headers,
             scope.as_ref(),
+            reviewer.as_deref(),
         )
         .await;
     }

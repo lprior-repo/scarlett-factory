@@ -28,7 +28,7 @@ pub(super) async fn dispatch(
     let record: Result<Option<(String, String, String)>, sqlx::Error> = sqlx::query_as(
         r#"SELECT "authorId", scope, toolkit
            FROM public.scarlett_tool_provider_connections
-           WHERE "providerId" = $1 AND "connectionId" = $2
+           WHERE "providerId" = $1 AND "connectionId" = $2 AND org_id = $4 AND project_id = $5
            ORDER BY ("authorId" = $3) DESC,
                     ("authorId" = 'shared' AND scope = 'shared') DESC,
                     "authorId"
@@ -37,6 +37,8 @@ pub(super) async fn dispatch(
     .bind(provider_id)
     .bind(connection_id)
     .bind(&auth.user_id)
+    .bind(&auth.org_id)
+    .bind(auth.project_id)
     .fetch_optional(&mut *transaction)
     .await;
     let record = match record {
@@ -69,13 +71,15 @@ pub(super) async fn dispatch(
         r#"UPDATE public.scarlett_tool_provider_connections
            SET label = $5, "updatedAt" = now(), "updatedAtZ" = now()
            WHERE "authorId" = $1 AND "providerId" = $2 AND "connectionId" = $3 AND toolkit = $4
-             AND label IS DISTINCT FROM $5"#,
+             AND label IS DISTINCT FROM $5 AND org_id = $6 AND project_id = $7"#,
     )
     .bind(&owner_id)
     .bind(provider_id)
     .bind(connection_id)
     .bind(&toolkit)
     .bind(label)
+    .bind(&auth.org_id)
+    .bind(auth.project_id)
     .execute(&mut *transaction)
     .await;
     match updated {

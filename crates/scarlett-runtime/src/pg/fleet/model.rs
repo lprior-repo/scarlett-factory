@@ -24,6 +24,7 @@ pub struct IntakePauseState {
 
 #[derive(Clone, Debug)]
 pub struct ReserveRequest<'a> {
+    pub project_id: &'a str,
     pub reservation_id: &'a str,
     pub work_id: &'a str,
     pub owner_id: &'a str,

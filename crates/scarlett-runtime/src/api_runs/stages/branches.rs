@@ -9,6 +9,21 @@ use serde::{Deserialize, Serialize};
 pub struct Branch {
     pub group_id: String,
     pub index: u32,
+    #[serde(skip)]
+    pub firing: u32,
+}
+
+pub fn branch_slot(value: &str) -> Option<(u32, u32)> {
+    if value.len() > 512 || value.chars().any(char::is_control) {
+        return None;
+    }
+    let (group, rest) = value.strip_prefix("branch:")?.split_once(':')?;
+    let (_, firing) = super::parse_stage_id(group)?;
+    let (index, name) = rest.split_once(':')?;
+    if name.is_empty() {
+        return None;
+    }
+    Some((firing, super::stage_number(index)?))
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -64,6 +79,7 @@ impl Branches {
         Some(Branch {
             group_id: self.stages.get(&branch.parent)?.clone(),
             index: branch.index,
+            firing: branch.parent.get(),
         })
     }
 

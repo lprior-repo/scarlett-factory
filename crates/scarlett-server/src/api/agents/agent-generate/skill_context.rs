@@ -99,6 +99,10 @@ fn rank(skills: Vec<Value>, input: &Value, limit: usize) -> Vec<Value> {
             .filter(|term| wanted.contains(term)).collect();
         (!matched.is_empty()).then(|| (std::cmp::Reverse(matched.len()), skill))
     }).collect();
-    ranked.sort_by_key(|(score, _)| *score);
+    ranked.sort_by(|(left_score, left), (right_score, right)| {
+        left_score.cmp(right_score).then_with(|| {
+            left["name"].as_str().cmp(&right["name"].as_str())
+        }).then_with(|| left["id"].as_str().cmp(&right["id"].as_str()))
+    });
     ranked.into_iter().take(limit).map(|(_, skill)| skill).collect()
 }

@@ -6754,6 +6754,7 @@ dependencies = [
  "icu_provider_blob",
  "indexmap 2.14.2",
  "jiff 1.1.1",
+ "jsonschema",
  "log",
  "ort",
  "ort-sys",

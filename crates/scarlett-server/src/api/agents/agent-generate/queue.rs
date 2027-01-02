@@ -126,6 +126,8 @@ pub(super) struct Generation {
     pub is_stream: bool,
     pub resume: Option<super::approval::Cursor>,
     pub funding_scope: Option<ProjectScope>,
+    pub stop_when: Option<super::hooks::StopWhen>,
+    pub on_suspended: Option<super::hooks::OnSuspended>,
 }
 
 pub(super) struct Pending {
@@ -627,7 +629,9 @@ pub(super) struct RecoveryDispatch {
 }
 
 fn recovered_agent_path(agent_id: &str) -> String {
-    let encoded: String = url::form_urlencoded::byte_serialize(agent_id.as_bytes()).collect();
+    let encoded = url::form_urlencoded::byte_serialize(agent_id.as_bytes())
+        .collect::<String>()
+        .replace('+', "%20");
     format!("/api/agents/{encoded}/generate")
 }
 

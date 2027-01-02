@@ -481,9 +481,14 @@ async fn prior_execution_is_project_scoped_and_replayed_separately() -> Result<(
         .bind(run)
         .execute(pool)
         .await?;
+    sqlx::query("INSERT INTO flow.run_signal (command_id, run_id, execution, firing, attempt, claim_no, kind, stage, text, dedupe_key) VALUES ($1, $2, 0, 1, 0, 1, 'steer', 'first', 'prior', 'prior'), ($3, $2, 1, 1, 0, 1, 'steer', 'second', 'current', 'current'), ($4, $2, 1, 1, 0, 1, 'steer', 'second', 'current', 'current-2')")
+        .bind(Uuid::new_v4()).bind(run).bind(Uuid::new_v4()).bind(Uuid::new_v4())
+        .execute(pool).await?;
     let paused = owner::inspect(pool, "restart-history", run).await?;
     assert_eq!(paused["paused"], true);
+    assert_eq!(paused["recorded_steering_count"], 2);
     let prior = owner::inspect_execution(pool, "restart-history", run, Some(0)).await?;
+    assert_eq!(prior["recorded_steering_count"], 1);
     assert_eq!(prior["paused"], false);
     assert_eq!(prior["current_execution"], 1);
     assert_eq!(prior["execution"], 0);

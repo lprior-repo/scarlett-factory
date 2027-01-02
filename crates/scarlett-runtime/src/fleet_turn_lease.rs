@@ -115,6 +115,7 @@ impl ReservedTurn {
 
 #[derive(Clone, Debug)]
 struct OwnedRequest {
+    project_id: String,
     reservation_id: String,
     work_id: String,
     owner_id: String,
@@ -132,6 +133,7 @@ struct OwnedRequest {
 impl OwnedRequest {
     fn from_request(request: &ReserveRequest<'_>) -> Self {
         Self {
+            project_id: request.project_id.to_owned(),
             reservation_id: request.reservation_id.to_owned(),
             work_id: request.work_id.to_owned(),
             owner_id: work_scoped_owner_id(request.owner_id, request.work_id),
@@ -149,6 +151,7 @@ impl OwnedRequest {
 
     fn borrowed(&self) -> ReserveRequest<'_> {
         ReserveRequest {
+            project_id: &self.project_id,
             reservation_id: &self.reservation_id,
             work_id: &self.work_id,
             owner_id: &self.owner_id,

@@ -51,6 +51,61 @@ fn explicit_failure_edge_recovers_the_run() -> TestResult {
 }
 
 #[test]
+fn checkpoint_failure_stops_even_a_tolerated_failure_route() -> TestResult {
+    let source = LINEAR.replace(
+        "implement: {run: ./implement.sh, next: verify}",
+        "implement: {run: ./implement.sh, tolerates_failure: true, next: verify}",
+    );
+    let script = Script::new().node("implement", vec![Reply::class(Status::Failure, "checkpoint")]);
+    let run = run(&source, &script)?;
+    assert_eq!(run.order()?, ["plan", "implement"]);
+    assert_eq!(run.run_status()?, RunStatus::Failed);
+    assert!(!run.ran("verify")?);
+    assert!(!run.ran("done")?);
+    Ok(())
+}
+
+#[test]
+fn checkpoint_failure_prevents_publication() -> TestResult {
+    let source = r#"name: publish-checkpoint
+finish: publish
+nodes:
+  work: {run: ./work.sh, next: publish}
+  publish: {step: publish, config: {branch: release}}
+"#;
+    let failed = Script::new().node("work", vec![Reply::class(Status::Failure, "checkpoint")]);
+    let failed_run = run(source, &failed)?;
+    assert_eq!(failed_run.run_status()?, RunStatus::Failed);
+    assert_eq!(failed_run.order()?, ["work"]);
+    assert!(!failed_run.ran("publish")?);
+    assert!(failed_run.errors()?.contains(&scarlett_flow::engine::ErrorKind::WorkspaceCheckpoint));
+    let successful = run(source, &Script::new())?;
+    assert_eq!(successful.run_status()?, RunStatus::Success);
+    assert!(successful.ran("publish")?);
+    Ok(())
+}
+
+#[test]
+fn failed_work_does_not_publish_but_successful_work_does() -> TestResult {
+    let source = r#"name: publish-result
+finish: publish
+nodes:
+  work: {run: ./work.sh, next: publish}
+  publish: {step: publish, config: {branch: release}}
+"#;
+    for status in [Status::Failure, Status::TimedOut] {
+        let script = Script::new().node("work", vec![Reply::status(status)]);
+        let failed = run(source, &script)?;
+        assert_eq!(failed.run_status()?, RunStatus::Failed);
+        assert!(!failed.ran("publish")?);
+    }
+    let successful = run(source, &Script::new())?;
+    assert_eq!(successful.run_status()?, RunStatus::Success);
+    assert!(successful.ran("publish")?);
+    Ok(())
+}
+
+#[test]
 fn tolerated_failure_does_not_block_the_run() -> TestResult {
     let source = LINEAR.replace(
         "implement: {run: ./implement.sh, next: verify}",

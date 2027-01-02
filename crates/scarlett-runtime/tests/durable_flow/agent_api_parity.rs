@@ -186,11 +186,11 @@ async fn textual_gate_answers_reach_the_following_step() -> Test {
     assert!(fleet.drive(pool, run).await?.is_empty());
     let first = owner::suspensions(pool, PROJECT, run).await?;
     assert_eq!(first.len(), 1);
-    assert!(owner::answer_execution(pool, PROJECT, first[0].key, json!("yes")).await?);
+    assert!(owner::answer_execution(pool, PROJECT, first[0].key, json!("yes"), &scarlett_runtime::api_runs::control::Actor::System("test".into())).await?);
     assert!(fleet.drive(pool, run).await?.is_empty());
     let second = owner::suspensions(pool, PROJECT, run).await?;
     assert_eq!(second.len(), 1);
-    assert!(owner::answer_execution(pool, PROJECT, second[0].key, json!("selected option")).await?);
+    assert!(owner::answer_execution(pool, PROJECT, second[0].key, json!("selected option"), &scarlett_runtime::api_runs::control::Actor::System("test".into())).await?);
     assert_eq!(fleet.drive(pool, run).await?, ["combine"]);
     assert_eq!(status(pool, run).await?, "success");
     assert_eq!(result(pool, run).await?, json!({"node": "combine", "saw": "yes-selected option"}));

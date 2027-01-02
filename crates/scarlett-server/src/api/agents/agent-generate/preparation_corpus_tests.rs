@@ -132,6 +132,21 @@ async fn preparation_omits_auth_token_from_context_snapshot() -> Result<(), Box<
 }
 
 #[tokio::test]
+async fn preparation_accepts_request_context_option() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    seed(&pool).await?;
+    let (status, response) = send(&router, Method::POST,
+        "/api/agents/stored-native-agent/prepare", Some(json!({
+            "messages":PROMPT,"requestContext":{"region":"east"}
+        }))).await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["workflowInput"]["requestContext"], json!({"region":"east","scarlett__scopes":[]}));
+    assert!(response["workflowInput"]["state"]["threadId"].is_null());
+    Ok(())
+}
+
+#[tokio::test]
 async fn preparation_uses_nested_context_in_instructions() -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
@@ -176,6 +191,8 @@ async fn preparation_selects_context_version_model() -> Result<(), Box<dyn Error
         .bind(ORG)
         .bind(PROJECT)
         .execute(&pool).await?;
+    sqlx::query(r#"UPDATE scarlett_agents SET "activeVersionId"='ver-prepared-context' WHERE id='stored-native-agent' AND org_id=$1 AND project_id=$2"#)
+        .bind(ORG).bind(PROJECT).execute(&pool).await?;
     let (status, response) = send(
         &router,
         Method::POST,

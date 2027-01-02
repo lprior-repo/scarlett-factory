@@ -12,12 +12,18 @@ permissions:
 jobs:
   fuzz:
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 30 || 180 }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@nightly
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo install cargo-fuzz --version 0.13.1 --locked
+      - run: rustup toolchain install 1.97.1 --profile minimal
+      - run: cargo +nightly install cargo-fuzz --version 0.13.1 --locked
+      - name: Replay regression corpus
+        run: cargo run --locked --manifest-path verification/fuzz/smoke/Cargo.toml
+      - name: Verify crash reporting
+        run: cargo test --locked -p scarlett-requirements --test fuzz_campaign -- --ignored
       - name: Pull request campaign
         if: github.event_name == 'pull_request'
         run: cargo run --locked -p scarlett-requirements -- fuzz-pr

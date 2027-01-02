@@ -120,12 +120,14 @@ async fn dispatch_store(
     route: BodyRoute,
     body: &Value,
     headers: &HeaderMap,
+    scope: &crate::units::contract::agent_api::stored_scope::StoredScope,
+    judge: &crate::units::stored_judge_runtime::StoredJudgeConfig,
 ) -> Response {
     let result = match route {
         BodyRoute::CreateIndex => store.create_index(body).await,
         BodyRoute::Upsert => store.upsert(body).await,
         BodyRoute::Query => {
-            return match store.query(body).await {
+            return match store.query_scoped(body, scope, judge).await {
                 Ok(body) => expose_vector_headers(native_raw_json(StatusCode::OK, body, headers)),
                 Err(error) => store_error(error, headers),
             };
@@ -431,7 +433,13 @@ pub(super) async fn vector_post(
         Ok(store) => store,
         Err(response) => return response,
     };
-    dispatch_store(&store, route, &body, &parts.headers).await
+    let project = match resolve_project(&projects, &parts.headers).await {
+        Ok(project) => project,
+        Err(error) => return project_error(error, &parts.headers),
+    };
+    let scope = crate::units::contract::agent_api::stored_scope::StoredScope::new("local", project, "local");
+    let judge = parts.extensions.get::<crate::units::stored_judge_runtime::StoredJudgeConfig>().cloned().unwrap_or_default();
+    dispatch_store(&store, route, &body, &parts.headers, &scope, &judge).await
 }
 
 fn invalid_json_body(headers: &HeaderMap) -> Response {

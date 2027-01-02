@@ -351,8 +351,12 @@ fn rejected_answer(code: RejectionCode, detail: &str) -> VerificationFailure {
         .filter(|character| !character.is_control())
         .take(MAX_DETAIL_CHARS)
         .collect();
+    let action = match code.controller_action() {
+        Some(scarlett_core::controller_action::ControllerAction::RepairClause) => " Controller action: repair_clause.",
+        _ => "",
+    };
     format!(
-        "{}: {}. The independent verifier rejected this candidate: {detail}",
+        "{}: {}. The independent verifier rejected this candidate: {detail}{action}",
         code.as_str(),
         code.safe_message()
     )
@@ -509,6 +513,8 @@ pub struct VerifiedPackage {
     /// Tests the agent never sees. A failure tells it only the clause.
     #[serde(default)]
     holdouts: Vec<HoldoutFile>,
+    #[serde(default)]
+    replay: Vec<HoldoutFile>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -526,13 +532,14 @@ pub struct Holdout {
 
 impl VerifiedPackage {
     pub fn holdout_files(&self) -> impl Iterator<Item = &Path> {
-        self.holdouts.iter().map(|holdout| holdout.file.as_path())
+        self.holdouts.iter().chain(&self.replay).map(|holdout| holdout.file.as_path())
     }
 
     /// Only the verifier may call this: the server must not hold the contents.
     pub fn read_holdouts(&self) -> Result<Vec<Holdout>, String> {
         self.holdouts
             .iter()
+            .chain(&self.replay)
             .map(|HoldoutFile { clause, file }| {
                 let (source, metadata) = read_regular(file, MAX_HOLDOUT_BYTES)
                     .map_err(|error| format!("holdout test {clause} is unavailable: {error}"))?;
@@ -551,8 +558,8 @@ impl VerifiedPackage {
 
     fn validate_holdouts(&self) -> Result<(), String> {
         let mut clauses = BTreeSet::new();
-        let valid = self.holdouts.len() <= MAX_HOLDOUTS
-            && self.holdouts.iter().all(|HoldoutFile { clause, file }| {
+        let valid = self.holdouts.len().saturating_add(self.replay.len()) <= MAX_HOLDOUTS
+            && self.holdouts.iter().chain(&self.replay).all(|HoldoutFile { clause, file }| {
                 near_miss::valid_clause(clause) && file.is_absolute() && clauses.insert(clause)
             });
         valid.then_some(()).ok_or_else(|| {
@@ -710,6 +717,14 @@ mod tests {
             branch: "scarlett/topic".into(),
             expires: 1_100,
         }
+    }
+
+    #[test]
+    fn failed_required_clause_reports_repair_action() {
+        let failure = rejected_answer(RejectionCode::RequiredTestFailed, "contract check failed");
+        assert!(failure.to_string().contains("repair_clause"));
+        let failure = rejected_answer(RejectionCode::InvalidSignature, "invalid receipt");
+        assert!(!failure.to_string().contains("repair_clause"));
     }
 
     #[test]

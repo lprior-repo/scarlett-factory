@@ -11,6 +11,7 @@ pub const TARGET_WORKFLOW: &str = "workflow";
 pub enum TargetKind {
     Agent,
     Workflow,
+    Report,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -191,6 +192,7 @@ pub struct WorkflowTarget {
 pub enum Target {
     Agent(AgentTarget),
     Workflow(WorkflowTarget),
+    Report(String),
 }
 
 impl Target {
@@ -198,6 +200,7 @@ impl Target {
         match self {
             Self::Agent(_) => TargetKind::Agent,
             Self::Workflow(_) => TargetKind::Workflow,
+            Self::Report(_) => TargetKind::Report,
         }
     }
 
@@ -205,6 +208,7 @@ impl Target {
         match self {
             Self::Agent(target) => &target.agent_id,
             Self::Workflow(target) => &target.workflow_id,
+            Self::Report(kind) => kind,
         }
     }
 
@@ -212,6 +216,7 @@ impl Target {
         match self {
             Self::Agent(target) => target.resource_id.as_deref(),
             Self::Workflow(target) => target.resource_id.as_deref(),
+            Self::Report(_) => None,
         }
     }
 }
@@ -253,6 +258,7 @@ impl Schedule {
         match target {
             TargetKind::Agent => "agent_",
             TargetKind::Workflow => "schedule_",
+            TargetKind::Report => "report_",
         }
     }
 

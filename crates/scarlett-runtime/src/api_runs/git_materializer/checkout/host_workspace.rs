@@ -16,11 +16,10 @@ pub(crate) async fn initialize_empty(workspace: &Path) -> Result<(), Materialize
         Err(error) => return Err(io_error("workspace create", error)),
     }
     let workspace = validate_private_workspace(workspace)?;
-    let limits = Limits::new()?;
     if workspace.join(".git").exists() {
-        run_workspace_git(&workspace, &limits, &["rev-parse", "--verify", "HEAD"]).await?;
         return Ok(());
     }
+    let limits = Limits::new()?;
     run_workspace_git(
         &workspace,
         &limits,
@@ -31,10 +30,35 @@ pub(crate) async fn initialize_empty(workspace: &Path) -> Result<(), Materialize
     commit(&workspace, &limits, "Initialize run workspace").await
 }
 
-pub(crate) async fn checkpoint_local(workspace: &Path) -> Result<(), MaterializeError> {
+pub(crate) async fn checkpoint_local(
+    workspace: &Path,
+    stage: crate::api_runs::stage_checkpoints::StageAttempt,
+) -> Result<(String, String), MaterializeError> {
+    let message = crate::run_start::checkout::commit_message::format(
+        "Record stage checkpoint",
+        None,
+        &[
+            ("Run-Id", &stage.run_id.to_string()),
+            ("Execution", &stage.execution.to_string()),
+            ("Firing", &stage.firing.to_string()),
+            ("Attempt", &stage.attempt.to_string()),
+        ],
+    ).map_err(MaterializeError::Git)?;
     let limits = Limits::new()?;
+    let parent = head(workspace, &limits).await?;
+    let reference = format!("refs/heads/{}", crate::api_runs::git_materializer::run_branch(stage.run_id));
+    run_workspace_git(workspace, &limits, &["update-ref", &reference, &parent]).await?;
+    run_workspace_git(workspace, &limits, &["symbolic-ref", "HEAD", &reference]).await?;
     run_workspace_git(workspace, &limits, &["add", "--all", "--", "."]).await?;
-    commit(workspace, &limits, "Record dry-run checkpoint").await
+    commit(workspace, &limits, &message).await?;
+    Ok((parent, head(workspace, &limits).await?))
+}
+
+async fn head(workspace: &Path, limits: &Limits) -> Result<String, MaterializeError> {
+    let bytes = run_workspace_git(workspace, limits, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
+    let sha = std::str::from_utf8(&bytes).map_err(|_| super::git_error("invalid commit output"))?.trim();
+    super::validate_sha(sha)?;
+    Ok(sha.to_owned())
 }
 
 #[cfg(test)]

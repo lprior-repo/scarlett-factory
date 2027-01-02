@@ -334,11 +334,19 @@ async fn keyboard_only_narrow_viewport_inspects_native_run() -> anyhow::Result<(
         browser.press_until("Tab", "#native-project-id").await?;
         browser.type_text(&runs.project.to_string()).await?;
         browser.press_until("Tab", "#native-run-id").await?;
-        browser.type_text(&runs.run.to_string()).await?;
+        browser.type_text("invalid").await?;
         browser
             .press_until("Tab", &format!("{SECTION} button[type=submit]"))
             .await?;
         browser.press_key("Enter").await?;
+        browser.visible_text("#native-inspect-error", "Enter a run UUID").await?;
+        let accessibility = browser.command(Method::POST, "/goog/cdp/execute", json!({"cmd": "Accessibility.getFullAXTree", "params": {}})).await?;
+        let nodes = accessibility["nodes"].as_array().ok_or_else(|| anyhow::anyhow!("accessibility tree missing"))?;
+        anyhow::ensure!(nodes.len() <= 20_000, "accessibility tree exceeds bound");
+        anyhow::ensure!(nodes.iter().any(|node| node["ignored"] == false && node["role"]["value"] == "textbox" && node["name"]["value"] == "Run UUID" && node["description"]["value"].as_str().is_some_and(|value| value.contains("Enter a run UUID"))), "accessible run field lacks validation description");
+        browser.fill("#native-run-id", &runs.run.to_string()).await?;
+        absent(&browser, "#native-inspect-error").await?;
+        browser.click(&format!("{SECTION} button[type=submit]")).await?;
         browser
             .visible_text(&format!("{SECTION} > h3"), &runs.run.to_string())
             .await?;

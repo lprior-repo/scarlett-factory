@@ -1,6 +1,29 @@
 use super::*;
 
 #[tokio::test]
+async fn competing_thread_lease_rejects_generation_before_creating_memory() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    seed(&pool).await?;
+    let provider = Loopback::start().await?;
+    let router = provider.router(router);
+    let project = crate::units::contract::agent_api::stored_scope::test_support::PROJECT;
+    sqlx::query(r#"INSERT INTO public.scarlett_agent_thread_leases
+        (org_id,project_id,agent_id,resource_id,thread_id,owner,run_id,fence,expires_at,abort_requested)
+        VALUES ('local',$1,'stored-native-agent','resource','new-thread',$2,'other-run',1,now()+interval '1 minute',false)"#)
+        .bind(project).bind(uuid::Uuid::new_v4()).execute(&pool).await?;
+    let (status, body) = generate(&router, "stored-native-agent", json!({
+        "memory":{"thread":"new-thread","resource":"resource"}, "messages":"Hello"
+    })).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let threads: i64 = sqlx::query_scalar("SELECT count(*) FROM scarlett_threads WHERE id='new-thread'")
+        .fetch_one(&pool).await?;
+    assert_eq!(threads, 0);
+    assert!(provider.requests().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn message_forms_preserve_provider_roles_and_text() -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
@@ -46,6 +69,20 @@ async fn context_reaches_provider_before_current_message() -> Result<(), Box<dyn
         let expected: Vec<_> = expected.into_iter().map(|text| ("user".to_owned(), text.to_owned())).collect();
         assert_eq!(actual, expected);
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn context_without_messages_reaches_provider() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    seed(&pool).await?;
+    let provider = Loopback::start().await?;
+    let router = provider.router(router);
+    let (status, result) = send(&router, Method::POST, "/api/agents/stored-native-agent/generate", Some(json!({"context":[{"role":"user","content":"context prompt"}]}))).await?;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["text"], ANSWER);
+    assert_eq!(provider_text(&provider.requests()[0]), vec![("user".to_owned(), "context prompt".to_owned())]);
     Ok(())
 }
 
@@ -190,6 +227,60 @@ async fn stream_version_override_selects_the_requested_stored_configuration() ->
     assert_eq!(requests[0]["model"], PUBLIC_MODEL);
     assert!(requests[0].to_string().contains("Use the selected revision"));
     assert!(!requests[0].to_string().contains(INSTRUCTIONS));
+    Ok(())
+}
+
+#[tokio::test]
+async fn stop_predicate_controls_tool_round_continuation() -> Result<(), Box<dyn Error>> {
+    use super::super::hooks::StopWhen;
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    seed(&pool).await?;
+    let tools = json!({(LIST_TOOL):{"id":LIST_TOOL,"description":"List agents","inputSchema":"{\"type\":\"object\",\"properties\":{}}"}});
+    sqlx::query("UPDATE scarlett_agent_versions SET tools=$1 WHERE id='ver-stored-native'").bind(tools).execute(&pool).await?;
+    let provider = Loopback::start().await?;
+    for should_stop in [true, false] {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let captured = seen.clone();
+        let hook = StopWhen(Arc::new(move |steps| {
+            captured.lock().unwrap().push(steps);
+            Box::pin(async move { tokio::task::yield_now().await; should_stop })
+        }));
+        let hooked = provider.router(router.clone().layer(Extension(hook)));
+        let before = provider.requests().len();
+        let events = stream_events(&hooked, "/api/agents/stored-native-agent/stream", json!({"messages":REQUEST_TOOL,"activeTools":[LIST_TOOL]})).await?;
+        assert_eq!(events.last().ok_or("missing finish")?["type"], "finish");
+        assert_eq!(provider.requests().len() - before, if should_stop { 1 } else { 2 });
+        let observed = seen.lock().map_err(|_| "predicate lock")?;
+        assert_eq!(observed.len(), if should_stop { 1 } else { 2 });
+        assert_eq!(observed[0].len(), 1);
+        if !should_stop {
+            assert!(events.iter().any(|event| event["type"] == "text-delta" && event["payload"]["text"] == ANSWER));
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn suspension_hook_receives_the_persisted_approval() -> Result<(), Box<dyn Error>> {
+    use super::super::hooks::OnSuspended;
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    seed(&pool).await?;
+    let tools = json!({(LIST_TOOL):{"id":LIST_TOOL,"description":"List agents","inputSchema":"{\"type\":\"object\",\"properties\":{}}"}});
+    sqlx::query("UPDATE scarlett_agent_versions SET tools=$1 WHERE id='ver-stored-native'").bind(tools).execute(&pool).await?;
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let observed = captured.clone();
+    let hook = OnSuspended(Arc::new(move |run, payload| observed.lock().unwrap().push((run.to_owned(), payload.clone()))));
+    let provider = Loopback::start().await?;
+    let router = provider.router(router.layer(Extension(hook)));
+    let run = format!("suspend-hook-{}", uuid::Uuid::new_v4());
+    let events = stream_events(&router, "/api/agents/stored-native-agent/stream", json!({"messages":REQUEST_TOOL,"runId":run,"requireToolApproval":true,"activeTools":[LIST_TOOL]})).await?;
+    assert_eq!(events.last().ok_or("missing finish")?["payload"]["finishReason"], "suspended");
+    let observed = captured.lock().map_err(|_| "suspension lock")?;
+    assert_eq!(observed.len(), 1);
+    assert_eq!(observed[0].0, run);
+    assert_eq!(observed[0].1["suspendPayload"]["requireToolApproval"]["toolName"], LIST_TOOL);
     Ok(())
 }
 

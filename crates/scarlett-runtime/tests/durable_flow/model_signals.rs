@@ -82,7 +82,7 @@ async fn send_request(
     key: &StepKey,
     request: &SignalRequest,
 ) -> Result<SignalOutcome, sqlx::Error> {
-    owner::request_signal(pool, &project_for(key), request).await
+    owner::request_signal(pool, &project_for(key), request, &scarlett_runtime::api_runs::control::Actor::System("test".into())).await
 }
 
 async fn signal_row(

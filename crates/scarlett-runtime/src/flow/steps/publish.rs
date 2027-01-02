@@ -281,6 +281,7 @@ mod tests {
                 generation: 0,
                 scope: 0,
                 workspace: None,
+                stage_id: None,
             },
             claim_no: 1,
         }

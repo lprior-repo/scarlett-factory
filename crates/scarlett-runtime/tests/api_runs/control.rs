@@ -8,7 +8,7 @@ use scarlett_runtime::api_runs::{self, Parent, Start, start};
 use scarlett_runtime::flow::owner::{Owner, Restarted, StandardPolicy, restart};
 use scarlett_runtime::flow::store::{
     self, shard as shard_store, turn,
-    types::{Lease, Save},
+    types::{Lease, Record, Save},
 };
 use sqlx::PgPool;
 use std::str::FromStr;
@@ -19,6 +19,9 @@ use uuid::Uuid;
 
 #[path = "control/early_answer.rs"]
 mod early_answer;
+
+#[path = "control/typed_answer.rs"]
+mod typed_answer;
 
 #[path = "control/prestart_pause.rs"]
 mod prestart_pause;
@@ -454,6 +457,7 @@ async fn pause_racing_engine_finish_never_resurrects_a_terminal_run() -> TestRes
         tokio::spawn(async move {
             barrier.wait().await;
             let save = Save {
+                records: vec![Record { origin: "engine".to_owned(), body: "{}".to_owned() }],
                 finish: Some(("success".to_owned(), "null".to_owned())),
                 ..Save::default()
             };
@@ -523,7 +527,7 @@ async fn cancel_while_paused_before_start_discards_the_run() -> TestResult {
     let store = PgControlStore::new(pool.clone());
     let created = start(&pool, &api_scope, request("a", "Paused")).await?;
     must_apply(&store, &scope, created.id, Command::Start { resume: false }).await;
-    sqlx::query("INSERT INTO flow.hold (run_id, reason) VALUES ($1, 'paused')")
+    sqlx::query("INSERT INTO flow.hold (run_id, reason, since) VALUES ($1, 'paused', now())")
         .bind(created.id)
         .execute(&pool)
         .await?;
@@ -731,6 +735,41 @@ async fn run_tools_worker_controls_runs_only_inside_its_project() -> TestResult 
             .await,
         Err(ControlError::UserRequired)
     ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn intervention_report_counts_release_and_manual_retry_not_automatic_retry() -> TestResult {
+    let pool = pool().await?;
+    let api_scope = scope("demo")?;
+    let scope = Scope::new("acme", "demo")?;
+    let store = PgControlStore::new(pool.clone());
+    let mut body = request("audit-retry", "Audit retry");
+    body.source = "nodes:\n  check:\n    step: judge\n    config: {prompt: one}\n    budget: {timeout: 5m}\n    retry: {attempts: 2, initial: 1m, max: 2m}\n".to_owned();
+    let source = start(&pool, &api_scope, body).await?;
+    must_apply(&store, &scope, source.id, Command::Start { resume: false }).await;
+    let shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE project_id=$1 AND run_id=$2")
+        .bind("demo").bind(source.id).fetch_one(&pool).await?;
+    let mut driver = Owner::new(pool.clone(), "audit-owner".into(), "test".into(), StandardPolicy::default());
+    assert!(driver.claim(shard).await?);
+    for _ in 0..8 { driver.tick().await?; }
+    let first = store::steps::claim(&pool, "judge", "test", "audit-worker", 30_000).await?
+        .ok_or("first attempt not queued")?;
+    sqlx::query("UPDATE flow.timer SET due_at=clock_timestamp() WHERE run_id=$1 AND kind='timeout'")
+        .bind(source.id).execute(&pool).await?;
+    for _ in 0..8 { driver.tick().await?; }
+    sqlx::query("UPDATE flow.timer SET due_at=clock_timestamp() WHERE run_id=$1 AND kind='retry'")
+        .bind(source.id).execute(&pool).await?;
+    for _ in 0..8 { driver.tick().await?; }
+    let second = store::steps::claim(&pool, "judge", "test", "audit-worker", 30_000).await?
+        .ok_or("retry attempt not queued")?;
+    assert_eq!(first.key.run_id, source.id);
+    assert_eq!(second.key.attempt, 2);
+    assert_eq!(scarlett_runtime::flow::owner::inspect(&pool, "demo", source.id).await?["human_intervention_count"], 1);
+    finish(&pool, source.id, "failed").await?;
+    must_apply(&store, &scope, source.id, Command::Retry { new_id: id(api_runs::ulid_to_uuid(Ulid::new()))? }).await;
+    assert_eq!(scarlett_runtime::flow::owner::inspect(&pool, "demo", source.id).await?["human_intervention_count"], 2);
+    assert!(matches!(scarlett_runtime::flow::owner::inspect(&pool, "other", source.id).await, Err(sqlx::Error::RowNotFound)));
     Ok(())
 }
 

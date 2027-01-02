@@ -460,6 +460,7 @@ struct Inference<'a> {
     input: Rc<Schema>,
     context: Option<&'a Value>,
     outputs: HashMap<&'a str, Rc<Schema>>,
+    checking_feedback: bool,
 }
 
 impl<'a> Inference<'a> {
@@ -478,12 +479,14 @@ impl<'a> Inference<'a> {
                 let mut properties = HashMap::new();
                 let mut alternatives = vec![Rc::clone(&current)];
                 let previous = self.outputs.clone();
+                let mut child_outputs = HashMap::new();
                 for (position, child) in entry["steps"].as_array().into_iter().flatten().enumerate() {
                     if entry["type"] != "sequence" {
                         self.outputs.clone_from(&previous);
                         last = Rc::clone(&current);
                     }
                     last = self.infer(child, &format!("{path}.steps.{position}"), last, issues);
+                    child_outputs.extend(self.outputs.iter().filter(|(id, _)| !previous.contains_key(*id)).map(|(&id, schema)| (id, Rc::clone(schema))));
                     alternatives.push(Rc::clone(&last));
                     if let Some(id) = child["id"].as_str() {
                         properties.insert(id, Rc::clone(&last));
@@ -498,18 +501,29 @@ impl<'a> Inference<'a> {
                     Some("sequence") => last,
                     _ => {
                         self.outputs = previous;
+                        self.outputs.extend(child_outputs);
                         Rc::new(Schema::Alternatives(alternatives))
                     }
                 }
             }
             Some("foreach") => {
                 let item = current.at_path("0").unwrap_or_else(|| Schema::json(json!({})));
-                let previous = self.outputs.clone();
                 let child = self.infer(&entry["step"], &format!("{path}.step"), item, issues);
-                self.outputs = previous;
                 Rc::new(Schema::Array(child))
             }
-            Some("loop") => self.infer(&entry["step"], &format!("{path}.step"), current, issues),
+            Some("loop") => {
+                let previous = self.outputs.clone();
+                let result = self.infer(&entry["step"], &format!("{path}.step"), current, issues);
+                if !self.checking_feedback && entry.get("maxIterations").and_then(Value::as_u64) != Some(1) {
+                    let first_outputs = self.outputs.clone();
+                    self.outputs = previous;
+                    self.checking_feedback = true;
+                    self.infer(&entry["step"], &format!("{path}.step"), Rc::clone(&result), issues);
+                    self.checking_feedback = false;
+                    self.outputs = first_outputs;
+                }
+                result
+            },
             _ => {
                 let field = if entry["type"] == "suspend" { "resumeSchema" } else { "outputSchema" };
                 if let Some(schema) = entry.get(field) {
@@ -535,6 +549,7 @@ pub(super) fn infer_graph_schemas(member: &Definition<'_>, issues: &mut Vec<Issu
         input: Rc::clone(&current),
         context: member.request_context,
         outputs: HashMap::new(),
+        checking_feedback: false,
     };
     for (index, entry) in member.graph.iter().enumerate() {
         current = inference.infer(entry, &format!("graph.{index}"), current, issues);
@@ -684,6 +699,22 @@ mod tests {
             assert_eq!(prepare(&definition), Ok(vec![0]));
             definition["inputSchema"]["type"] = json!("integer");
             assert!(prepare(&definition).unwrap_err().contains("incompatible-schema"));
+        }
+    }
+
+    #[test]
+    fn downstream_mapping_can_reference_nested_executed_steps() {
+        for kind in ["conditional", "branch", "foreach"] {
+            let child = json!({"type":"tool","id":"child","toolId":"tool","outputSchema":{"type":"object","properties":{"value":{"type":"string"}}}});
+            let container = if kind == "foreach" {
+                json!({"type":kind,"step":child})
+            } else {
+                json!({"type":kind,"steps":[child],"predicates":[{"op":"truthy","value":{"path":"inputData"}}]})
+            };
+            let mut definition = json!({"id":"workflow","inputSchema":{},"outputSchema":{"type":"object","properties":{"value":{"type":"string"}}},"graph":[container,{"type":"mapping","id":"mapped","mapConfig":"{\"value\":{\"step\":\"child\",\"path\":\"value\"}}"}]});
+            assert_eq!(prepare(&definition), Ok(vec![0]), "{kind}");
+            definition["outputSchema"]["properties"]["value"]["type"] = json!("integer");
+            assert!(prepare(&definition).unwrap_err().contains("incompatible-schema"), "{kind}");
         }
     }
 

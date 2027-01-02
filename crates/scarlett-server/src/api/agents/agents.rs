@@ -50,6 +50,8 @@ mod builtins;
 mod document_tool;
 #[path = "agent-script-tool.rs"]
 mod script_tool;
+#[path = "agent-vector-tool.rs"]
+mod vector_tool;
 #[path = "agent-serialized-read.rs"]
 mod serialized_read;
 const AGENT_BODY_LIMIT: usize = 4_718_592;

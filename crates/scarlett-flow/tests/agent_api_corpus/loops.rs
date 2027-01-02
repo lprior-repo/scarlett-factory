@@ -146,3 +146,31 @@ nodes:
     assert_eq!(run.errors, 1);
     Ok(())
 }
+
+#[test]
+fn multiple_steps_keep_their_own_run_counts_in_a_loop() -> Res {
+    let yaml = r#"
+entry: prepare
+finish: final
+nodes:
+  prepare: {step: noop, config: {value: 0}, next: increment}
+  increment:
+    step: noop
+    config: {value: "${{ input.value + 1 }}"}
+    join: any
+    budget: {max_firings: 20}
+    select:
+      - when: "output.value < 3"
+        to: increment
+        back: true
+      - to: final
+  final: {step: noop, config: {finalValue: "${{ input.value }}"}}
+"#;
+    let run = Plan::new(yaml).input(json!({})).run()?;
+    assert_eq!(run.status, RunStatus::Success);
+    assert_eq!(run.count("prepare"), 1);
+    assert_eq!(run.count("increment"), 3);
+    assert_eq!(run.count("final"), 1);
+    assert_eq!(run.result, Some(json!({"finalValue": 3})));
+    Ok(())
+}

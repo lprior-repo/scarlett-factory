@@ -194,13 +194,32 @@ async fn settle(
         }
     }
     assert!(pending.is_empty());
-    for lease in deferred_expiry {
+    expire_abandoned(acknowledgements, deferred_expiry, |lease| async move {
         expire(pool, &lease).await;
-    }
+    }).await;
+}
+
+async fn expire_abandoned<F, Fut>(
+    acknowledgements: Vec<(Lease, oneshot::Receiver<()>)>,
+    deferred: Vec<Lease>,
+    expire_lease: F,
+) where
+    F: Fn(Lease) -> Fut,
+    Fut: Future<Output = ()>,
+{
     let mut waits = acknowledgement_waits(acknowledgements);
-    while let Some(lease) = waits.next().await {
-        if let Some(lease) = lease {
-            expire(pool, &lease).await;
+    let mut expiries = FuturesUnordered::new();
+    for lease in deferred {
+        expiries.push(expire_lease(lease));
+    }
+    while !waits.is_empty() || !expiries.is_empty() {
+        tokio::select! {
+            Some(lease) = waits.next(), if !waits.is_empty() => {
+                if let Some(lease) = lease {
+                    expiries.push(expire_lease(lease));
+                }
+            }
+            Some(()) = expiries.next(), if !expiries.is_empty() => {}
         }
     }
 }
@@ -246,6 +265,33 @@ mod tests {
             digest: vec![],
             version: 1,
         }
+    }
+
+    #[tokio::test]
+    async fn blocked_expiry_does_not_delay_other_abandoned_receipts() {
+        let (lost, acknowledgement) = oneshot::channel();
+        drop(lost);
+        let (started, mut observed) = mpsc::unbounded_channel();
+        let (release, blocked) = tokio::sync::watch::channel(false);
+        let task = tokio::spawn(expire_abandoned(
+            vec![(lease(2), acknowledgement)],
+            vec![lease(1)],
+            move |lease| {
+                let started = started.clone();
+                let mut blocked = blocked.clone();
+                async move {
+                    let _ = started.send(lease.shard);
+                    if lease.shard == 1 {
+                        let _ = blocked.changed().await;
+                    }
+                }
+            },
+        ));
+        let first = observed.recv().await.expect("first expiry");
+        let second = observed.recv().await.expect("second expiry");
+        assert_ne!(first, second);
+        release.send(true).expect("release expiry");
+        task.await.expect("expiry task");
     }
 
     #[tokio::test(start_paused = true)]

@@ -90,6 +90,18 @@ async fn state(pool: &PgPool) -> TestResult<(Option<String>, Option<String>, i32
 }
 
 #[tokio::test]
+async fn objective_assignment_persists_on_the_board_card() -> TestResult {
+    let (_db, router, pool) = fixture().await?;
+    let (status, payload) = edit(&router, CARD, "3:1", json!({"metadata":{"objectiveId":"delivery"}})).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(payload["workItem"]["metadata"]["objectiveId"], "delivery");
+    let objective: Option<String> = sqlx::query_scalar("SELECT metadata->>'objectiveId' FROM factory_board_items WHERE id=$1::uuid AND org_id='local' AND factory_project_id=$2")
+        .bind(CARD).bind(PROJECT).fetch_one(&pool).await?;
+    assert_eq!(objective.as_deref(), Some("delivery"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn ordinary_patch_uses_normalized_card_and_parent_after_boot() -> TestResult {
     let (db, router, pool) = fixture().await?;
     db.apply(

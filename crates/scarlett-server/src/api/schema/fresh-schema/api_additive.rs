@@ -11,10 +11,21 @@ pub const ADDITIVE_MIGRATIONS: &[&str] = &[
     include_str!("../../../../../../migrations/0487-ma16-vault-grants.sql"),
     include_str!("../../../../../../migrations/0452-a2a-tasks.sql"),
     include_str!("../../../../../../migrations/0488-experiment-request-context.sql"),
+    include_str!("../../../../../../migrations/0510-project-classifiers.sql"),
     include_str!("../../../../../../migrations/0511-goal-assessments.sql"),
     include_str!("../../../../../../migrations/0512-verification-holdout-misses.sql"),
     include_str!("../../../../../../migrations/0513-goal-assessment-history.sql"),
     include_str!("../../../../../../migrations/0515-improvement-decisions.sql"),
+    include_str!("../../../../../../migrations/0521-improvement-comparison.sql"),
+    include_str!("../../../../../../migrations/0517-goal-bet-verdicts.sql"),
+    include_str!("../../../../../../migrations/0516-provider-project-scope.sql"),
+    include_str!("../../../../../../migrations/0518-accepted-outcomes.sql"),
+    include_str!("../../../../../../migrations/0520-trace-export-cursors.sql"),
+    include_str!("../../../../../../migrations/0534-clause-contracts.sql"),
+    include_str!("../../../../../../migrations/0536-fleet-project-identity.sql"),
+    include_str!("../../../../../../migrations/0538-goal-assessment-operations.sql"),
+    include_str!("../../../../../../migrations/0539-contract-submissions.sql"),
+    include_str!("../../../../../../migrations/0542-scheduled-reports.sql"),
 ];
 use sqlx::{Postgres, Transaction};
 

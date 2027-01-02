@@ -282,7 +282,7 @@ fn empty_piece(
     }
 }
 
-fn clone_node(source: &Node, old: NodeId, start: NodeId, _new_id: NodeId, copy: usize) -> Node {
+fn clone_node(source: &Node, old: NodeId, start: NodeId, name: String) -> Node {
     let keep_fanout = old != start;
     let fanout = if keep_fanout {
         source.fanout.as_ref().map(|fanout| fanout.to_owned())
@@ -290,7 +290,7 @@ fn clone_node(source: &Node, old: NodeId, start: NodeId, _new_id: NodeId, copy: 
         None
     };
     let node = Node {
-        name: format!("{}#{}", source.name, copy),
+        name,
         scope: source.scope,
         kind: source.kind.to_owned(),
         config: Rc::clone(&source.config),
@@ -336,7 +336,15 @@ fn copy_nodes(
         assert!(graph.scopes.get(source.scope.as_usize()).is_some());
         let offset = u32::try_from(growth.nodes.len()).map_err(|_| ErrorKind::Limit)?;
         let new_id = NodeId::new(plan.node_base.checked_add(offset).ok_or(ErrorKind::Limit)?);
-        let node = clone_node(source, old, plan.start, new_id, copy);
+        let base = format!("{}#{}", source.name, copy);
+        let name = if graph.nodes.iter().any(|node| node.name == base)
+            || growth.nodes.iter().any(|node| node.name == base)
+        {
+            format!("{}#{}", base, new_id.get())
+        } else {
+            base
+        };
+        let node = clone_node(source, old, plan.start, name);
         assert!(graph.nodes.get(new_id.as_usize()).is_none());
         map.insert(old, new_id);
         member.push(new_id);

@@ -21,6 +21,7 @@ fn policy() -> Result<FleetPolicy, scarlett_core::fleet::FleetError> {
 
 fn request<'a>(reservation_id: &'a str, work_id: &'a str, owner_id: &'a str) -> ReserveRequest<'a> {
     ReserveRequest {
+        project_id: "fixture-project",
         reservation_id,
         work_id,
         owner_id,

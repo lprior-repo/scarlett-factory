@@ -174,6 +174,7 @@ pub(super) async fn handle(
     raw_body: Option<&[u8]>,
     headers: &HeaderMap,
     scope: Option<&crate::units::contract::ProjectScope>,
+    reviewer: Option<&str>,
 ) -> Response {
     let parsed_body = match gate_body(raw_body, headers) {
         BodyGate::TooLarge => {
@@ -196,7 +197,7 @@ pub(super) async fn handle(
         "tool-approval" => parse_approval(parsed_body.as_ref()),
         _ => parse_suspension(parsed_body.as_ref()),
     };
-    let parsed = match parsed {
+    let mut parsed = match parsed {
         Ok(parsed) => parsed,
         Err(issues) => {
             return native_json(
@@ -206,6 +207,12 @@ pub(super) async fn handle(
             );
         }
     };
+    if route == "tool-suspension" && let Some(data) = parsed.resume_data.as_object_mut() {
+        data.remove("_reviewer");
+        if let Some(reviewer) = reviewer {
+            data.insert("_reviewer".to_owned(), Value::String(reviewer.to_owned()));
+        }
+    }
     let controller = hono_decode_component(controller);
     if controller != "code" {
         return native_json(
@@ -381,7 +388,7 @@ async fn durable_response(
     let Some(wait) = super::pending::Wait::load(&storage.pool, resource, thread).await? else {
         return Ok(None);
     };
-    let interactive = matches!(wait.kind.0, WaitKind::Interactive(_));
+    let interactive = matches!(&wait.kind.0, WaitKind::Interactive(_) | WaitKind::InteractiveSchema { .. });
     let not_pending = || {
         Some((
             StatusCode::OK,
@@ -425,7 +432,8 @@ async fn durable_response(
         return Ok(not_pending());
     }
     let answer = if interactive {
-        if let Some(message) = invalid_resume(&wait.tool_name, &parsed.resume_data) {
+        let schema = match &wait.kind.0 { WaitKind::InteractiveSchema { schema, .. } => Some(schema), _ => None };
+        if let Some(message) = invalid_resume_schema(schema, &parsed.resume_data).or_else(|| invalid_resume(&wait.tool_name, &parsed.resume_data)) {
             return Ok(Some((
                 StatusCode::BAD_REQUEST,
                 json!({"ok":false,"reason":"invalid_resume_data"}),
@@ -696,7 +704,7 @@ fn suspension_response(
                 None,
             );
         };
-        if let Some(message) = invalid_resume(&name, &parsed.resume_data) {
+        if let Some(message) = invalid_resume_schema(state.suspension_resume_schema(call, thread, run), &parsed.resume_data).or_else(|| invalid_resume(&name, &parsed.resume_data)) {
             return (
                 StatusCode::BAD_REQUEST,
                 json!({"ok":false,"reason":"invalid_resume_data"}),
@@ -754,6 +762,15 @@ async fn emit_resume_error(
     }
 }
 
+fn invalid_resume_schema(schema: Option<&Value>, data: &Value) -> Option<String> {
+    let mut data = data.clone();
+    if let Some(fields) = data.as_object_mut() {
+        fields.remove("_reviewer");
+    }
+    schema.filter(|schema| !crate::units::json_schema::matches_schema(&data, schema))
+        .map(|_| "Resume data does not match the tool schema; the run remains suspended.".to_owned())
+}
+
 fn invalid_resume(name: &str, data: &Value) -> Option<String> {
     match name {
         "ask_user" if !resume_valid(data) => Some(resume_error_message(data)),
@@ -795,6 +812,10 @@ fn truncate_for_logging(data: &Value) -> String {
     truncated.push_str("... (truncated)");
     truncated
 }
+
+#[cfg(test)]
+#[path = "controller_resume_schema_tests.rs"]
+mod resume_schema_tests;
 
 #[cfg(test)]
 mod tests {

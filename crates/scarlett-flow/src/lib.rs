@@ -2,12 +2,14 @@
 
 pub mod check;
 pub mod engine;
+pub mod error;
 pub mod expr;
 pub mod frame;
 pub mod graph;
 pub mod ids;
 pub mod limits;
 pub mod primitives;
+pub mod question;
 pub mod program;
 pub mod replay;
 pub mod simulation;

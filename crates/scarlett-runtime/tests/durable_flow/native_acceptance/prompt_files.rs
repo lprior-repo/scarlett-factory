@@ -37,6 +37,51 @@ fn missing_prompt_is_rejected_at_its_source_location() {
 }
 
 #[tokio::test]
+async fn admitted_child_version_is_unchanged_by_later_publication() -> Test {
+    let db = crate::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    for sql in [
+        include_str!("../../../../../migrations/0100-api-runs.sql"),
+        include_str!("../../../../../migrations/0120-api-workflow-versions.sql"),
+        include_str!("../../../../../migrations/0130-api-blobs.sql"),
+        include_str!("../../../../../migrations/0255-api-run-changes.sql"),
+        include_str!("../../../../../migrations/0456-run-admission.sql"),
+    ] {
+        sqlx::raw_sql(sql).execute(pool).await?;
+    }
+    let project = ProjectScope::new("org", Uuid::new_v4());
+    let child = |value: &str| WorkflowVersion {
+        entrypoint: "child.yaml".into(),
+        files: BTreeMap::from([("child.yaml".into(), format!("nodes: {{done: {{step: noop, config: {{value: '{value}'}}}}}}"))]),
+        workflow_dependencies: BTreeMap::new(),
+    };
+    let first = versions::create(pool, &project, &child("original")).await?;
+    let parent = WorkflowVersion {
+        entrypoint: "parent.yaml".into(),
+        files: BTreeMap::from([("parent.yaml".into(), "nodes: {child: {step: workflow, config: {name: child.yaml}}}".into())]),
+        workflow_dependencies: BTreeMap::from([("child.yaml".into(), first.id)]),
+    };
+    let parent = versions::create(pool, &project, &parent).await?;
+    let admitted = create_run(pool, &PgRunDefinitions::new(pool.clone()), &project, RunIntent {
+        workflow_version_id: parent.id, target: RunTarget::None {}, args: Default::default(),
+        environment_id: None, manifest_settings: None, parent_id: None, title: None, goal: None,
+    }, Principal::System { system_kind: SystemActorKind::Engine }).await?;
+    let changed = versions::create(pool, &project, &child("changed")).await?;
+    assert_ne!(first.id, changed.id);
+    let run = api_runs::ulid_to_uuid(admitted.id.0);
+    let mut driver = driver(pool, run, "frozen-child").await?;
+    for _ in 0..24 {
+        driver.tick().await?;
+        if owner::inspect(pool, &project.project().to_string(), run).await?["status"] == "success" { break; }
+    }
+    let report = owner::inspect(pool, &project.project().to_string(), run).await?;
+    assert_eq!(report["status"], "success");
+    assert_eq!(report["result"]["result"]["value"], "original");
+    Ok(())
+}
+
+#[tokio::test]
 async fn edited_prompt_does_not_change_the_admitted_model_request() -> Test {
     let db = crate::fixture().await?;
     let pool = &db.pool;
@@ -44,6 +89,8 @@ async fn edited_prompt_does_not_change_the_admitted_model_request() -> Test {
     for sql in [
         include_str!("../../../../../migrations/0100-api-runs.sql"),
         include_str!("../../../../../migrations/0120-api-workflow-versions.sql"),
+        include_str!("../../../../../migrations/0130-api-blobs.sql"),
+        include_str!("../../../../../migrations/0255-api-run-changes.sql"),
         include_str!("../../../../../migrations/0456-run-admission.sql"),
     ] {
         sqlx::raw_sql(sql).execute(pool).await?;

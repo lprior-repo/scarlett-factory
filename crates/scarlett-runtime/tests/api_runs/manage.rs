@@ -476,6 +476,11 @@ async fn delete_with_absent_flow_row_is_absent_and_preserves_metadata() -> TestR
     .execute(&pool)
     .await?;
     set_title(&pool, &scope, run.id, "orphaned").await?;
+    let records_before: i64 = sqlx::query_scalar("SELECT count(*) FROM public.scarlett_api_run_records WHERE org = 'acme' AND project_id = 'demo' AND run_id = $1")
+        .bind(run.id)
+        .fetch_one(&pool)
+        .await?;
+    assert!(records_before >= 1);
     sqlx::query(
         "ALTER TABLE public.scarlett_api_runs
          DROP CONSTRAINT scarlett_api_runs_flow_run_fk",
@@ -502,7 +507,8 @@ async fn delete_with_absent_flow_row_is_absent_and_preserves_metadata() -> TestR
         .bind(run.id)
         .fetch_one(&pool)
         .await?;
-        assert_eq!(remaining, 1);
+        let expected = if table == "public.scarlett_api_run_records" { records_before } else { 1 };
+        assert_eq!(remaining, expected);
     }
     Ok(())
 }

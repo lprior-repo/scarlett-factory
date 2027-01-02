@@ -63,7 +63,7 @@ async fn hold(pool: &PgPool, run: Uuid, reason: HoldReason) -> Result<HoldChange
 
 async fn release(pool: &PgPool, run: Uuid, reason: HoldReason) -> Result<HoldChange, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let change = owner::release(&mut tx, PROJECT, run, reason).await?;
+    let change = owner::release(&mut tx, PROJECT, run, reason, &scarlett_runtime::api_runs::control::Actor::System("test".into())).await?;
     tx.commit().await?;
     Ok(change)
 }
@@ -164,6 +164,31 @@ async fn an_unstarted_run_waits_until_its_last_hold_is_released() -> Test {
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn rolled_back_release_leaves_no_audit_and_report_is_scoped() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let run = begin(pool, TWO_JUDGES).await?;
+    hold(pool, run, HoldReason::Paused).await?;
+    let actor = scarlett_runtime::api_runs::control::Actor::User("operator".into());
+    let mut tx = pool.begin().await?;
+    assert_eq!(owner::release(&mut tx, PROJECT, run, HoldReason::Paused, &actor).await?, HoldChange::Changed);
+    tx.rollback().await?;
+    assert_eq!(owner::inspect(pool, PROJECT, run).await?["human_intervention_count"], 0);
+    assert_eq!(owner::holds(pool, PROJECT, run).await?, [HoldReason::Paused]);
+    assert!(matches!(owner::inspect(pool, "other", run).await, Err(sqlx::Error::RowNotFound)));
+    let mut tx = pool.begin().await?;
+    assert_eq!(owner::release(&mut tx, PROJECT, run, HoldReason::Paused, &actor).await?, HoldChange::Changed);
+    tx.commit().await?;
+    assert_eq!(owner::inspect(pool, PROJECT, run).await?["human_intervention_count"], 1);
+    sqlx::query("UPDATE flow.run SET intervention_audit_enabled = false WHERE project_id = $1 AND run_id = $2")
+        .bind(PROJECT).bind(run).execute(pool).await?;
+    assert!(owner::inspect(pool, PROJECT, run).await?["human_intervention_count"].is_null());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn another_project_cannot_see_or_change_a_hold() -> Test {
     let db = super::fixture().await?;
     let pool = &db.pool;
@@ -172,7 +197,7 @@ async fn another_project_cannot_see_or_change_a_hold() -> Test {
     hold(pool, run, HoldReason::Paused).await?;
     let mut tx = pool.begin().await?;
     assert_eq!(
-        owner::release(&mut tx, "other", run, HoldReason::Paused).await?,
+        owner::release(&mut tx, "other", run, HoldReason::Paused, &scarlett_runtime::api_runs::control::Actor::System("test".into())).await?,
         HoldChange::Missing
     );
     assert_eq!(

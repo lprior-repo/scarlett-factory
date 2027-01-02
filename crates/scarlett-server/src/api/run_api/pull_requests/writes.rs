@@ -10,7 +10,7 @@ use scarlett_runtime::run_api::{
 use jiff::Timestamp;
 use tokio::sync::Semaphore;
 
-static ACTIVE: Semaphore = Semaphore::const_new(8);
+pub(super) static ACTIVE: Semaphore = Semaphore::const_new(8);
 
 #[derive(Clone)]
 struct ScopedRun {
@@ -49,11 +49,11 @@ impl ScopedRun {
 
     async fn resume(self, creation: &PullRequestCreation) -> Result<bool, ApiError> {
         if creation.status != PullRequestCreationStatus::Pending { return Ok(false); }
-        let authorized: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM public.scarlett_api_run_pull_requests WHERE org_id=$1 AND project_id=$2 AND run_id=$3 AND state='creation' AND creation_id=$4 AND status='pending' AND (requested_by=$5 OR requested_by IS NULL))")
+        let authorized: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM public.scarlett_api_run_pull_requests WHERE org_id=$1 AND project_id=$2 AND run_id=$3 AND state='creation' AND creation_id=$4 AND status='pending' AND requested_by=$5)")
             .bind(&self.run.org_id).bind(&self.run.project_id).bind(self.run.run_id).bind(&creation.id).bind(&self.user)
             .fetch_one(self.store.pool()).await.map_err(internal)?;
         if !authorized { return Ok(false); }
-        let Ok(permit) = ACTIVE.try_acquire() else { return Ok(true); };
+        let permit = ACTIVE.try_acquire().map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "Pull request publication is busy; retry the request."))?;
         let id = creation.id.clone();
         tokio::spawn(async move {
             let _permit = permit;
@@ -133,10 +133,10 @@ impl RunFacade for ScopedRun {
             .map(str::to_owned).ok_or_else(failed)
     }
 
-    async fn enqueue_pull_request_creation(&self, scope: &RunScope, _: Timestamp) {
-        if let Ok(Some(creation)) = self.store.creation(scope).await {
-            let _ = self.clone().resume(&creation).await;
-        }
+    async fn enqueue_pull_request_creation(&self, scope: &RunScope, _: Timestamp) -> Result<(), RunFacadeError> {
+        let unavailable = || RunFacadeError::Unavailable("Pull request publication could not be scheduled; retry the request.".to_owned());
+        let creation = self.store.creation(scope).await.map_err(|_| unavailable())?.ok_or_else(unavailable)?;
+        if self.clone().resume(&creation).await.map_err(|_| unavailable())? { Ok(()) } else { Err(unavailable()) }
     }
 }
 

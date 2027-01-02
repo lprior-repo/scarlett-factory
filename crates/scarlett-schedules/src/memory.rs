@@ -295,6 +295,14 @@ impl ScheduleStore for MemoryStore {
                 .get_mut(&key)
                 .and_then(|triggers| triggers.get_mut(index))
                 .ok_or_else(|| PortError::NotFound("Trigger not found".to_owned()))?;
+            if matches!(&schedule.target, Target::Agent(_))
+                && trigger.outcome == TriggerOutcome::Running
+            {
+                trigger.outcome = TriggerOutcome::Failed;
+                trigger.run_id = None;
+                trigger.error = Some("Scheduled agent worker stopped; provider outcome is unknown".to_owned());
+                continue;
+            }
             trigger.outcome = TriggerOutcome::Running;
             trigger.actual_fire_at = now;
             let fire = Fire {

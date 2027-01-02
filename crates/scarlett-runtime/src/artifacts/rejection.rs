@@ -205,6 +205,13 @@ impl CargoVerificationCommand {
 }
 
 impl RejectionCode {
+    pub fn controller_action(self) -> Option<scarlett_core::controller_action::ControllerAction> {
+        match self {
+            Self::RequiredTestFailed | Self::HoldoutFailed => Some(scarlett_core::controller_action::ControllerAction::RepairClause),
+            _ => None,
+        }
+    }
+
     pub fn from_test_evidence(error: scarlett_core::verification::TestEvidenceError) -> Self {
         use scarlett_core::verification::TestEvidenceError;
         match error {

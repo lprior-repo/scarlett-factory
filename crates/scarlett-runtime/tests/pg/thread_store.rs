@@ -45,9 +45,7 @@ where
     if std::env::var("SCARLETT_PG_WORKFLOW_DISPOSABLE_DB").as_deref() != Ok("yes")
         || std::env::var("SCARLETT_PG_WORKFLOW_TEST_URL").as_deref() != Ok(marker.as_str())
     {
-        return Err(
-            io::Error::other("thread store tests require the disposable PostgreSQL lab").into(),
-        );
+        return Err(io::Error::other("thread store tests require the disposable PostgreSQL lab").into());
     }
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -110,6 +108,7 @@ fn object(value: Value) -> Result<Map<String, Value>, Box<dyn Error>> {
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn get_returns_the_thread_and_honours_the_resource_scope() -> Result<(), Box<dyn Error>> {
     with_database(|pool| async move {
         seed(&pool, "t1", "r1", Some("first"), Some(json!({"k": 1}))).await?;
@@ -136,6 +135,7 @@ async fn get_returns_the_thread_and_honours_the_resource_scope() -> Result<(), B
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn patch_title_only_keeps_metadata_and_bumps_updated_at() -> Result<(), Box<dyn Error>> {
     with_database(|pool| async move {
         seed(&pool, "t1", "r1", Some("old"), Some(json!({"keep": true}))).await?;
@@ -158,6 +158,7 @@ async fn patch_title_only_keeps_metadata_and_bumps_updated_at() -> Result<(), Bo
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn patch_at_stamps_the_supplied_updated_at() -> Result<(), Box<dyn Error>> {
     with_database(|pool| async move {
         seed(&pool, "t1", "r1", Some("old"), None).await?;
@@ -173,6 +174,7 @@ async fn patch_at_stamps_the_supplied_updated_at() -> Result<(), Box<dyn Error>>
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn patch_metadata_merges_top_level_keys_and_leaves_title_alone() -> Result<(), Box<dyn Error>>
 {
     with_database(|pool| async move {
@@ -202,6 +204,7 @@ async fn patch_metadata_merges_top_level_keys_and_leaves_title_alone() -> Result
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn patch_metadata_over_null_metadata_starts_from_an_empty_object()
 -> Result<(), Box<dyn Error>> {
     with_database(|pool| async move {
@@ -219,6 +222,7 @@ async fn patch_metadata_over_null_metadata_starts_from_an_empty_object()
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn scoped_patch_rejects_a_thread_already_moved_to_another_resource()
 -> Result<(), Box<dyn Error>> {
     with_database(|pool| async move {
@@ -251,6 +255,7 @@ async fn scoped_patch_rejects_a_thread_already_moved_to_another_resource()
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn scoped_patch_plans_after_waiting_for_a_concurrent_metadata_update()
 -> Result<(), Box<dyn Error>> {
     with_database(|pool| async move {
@@ -331,6 +336,7 @@ async fn scoped_patch_plans_after_waiting_for_a_concurrent_metadata_update()
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn patch_of_an_unknown_thread_returns_none_and_writes_nothing() -> Result<(), Box<dyn Error>>
 {
     with_database(|pool| async move {

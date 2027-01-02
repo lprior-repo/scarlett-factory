@@ -9,6 +9,7 @@ use sqlx::{
 use uuid::Uuid;
 
 mod descendants;
+mod progress;
 mod questions;
 mod tools;
 
@@ -74,7 +75,7 @@ async fn inspect_single(
         return Err(invalid());
     }
     let summaries = fetch_summaries(&mut tx, project, run).await?;
-    let (total, selected, executions) = summarize_executions(summaries, execution)?;
+    let (total, selected, executions) = summarize_executions(summaries, execution, current, status)?;
     let (length, bytes, cost) = select_current(&row, execution, current, selected)?;
     let mut report = build_base_report(
         &row, project, run, version, execution, current, status, total, cost, executions, length,
@@ -94,7 +95,31 @@ async fn inspect_single(
     .fetch_one(&mut *tx)
     .await?;
     set_field(&mut report, "paused", json!(paused));
+    let steers: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM flow.run_signal s JOIN flow.run r USING (run_id)
+         WHERE r.project_id = $1 AND r.run_id = $2 AND s.kind = 'steer' AND s.execution = $3",
+    )
+    .bind(project)
+    .bind(run)
+    .bind(execution)
+    .fetch_one(&mut *tx)
+    .await?;
+    set_field(&mut report, "recorded_steering_count", json!(steers));
+    let interventions: Option<i64> = sqlx::query_scalar(
+        "SELECT CASE WHEN r.intervention_audit_enabled THEN
+            (SELECT count(*) FROM flow.intervention_audit a
+             WHERE a.project_id = r.project_id AND a.run_id = r.run_id
+               AND NOT a.system_actor)
+         ELSE NULL END FROM flow.run r WHERE r.project_id = $1 AND r.run_id = $2",
+    )
+    .bind(project)
+    .bind(run)
+    .fetch_one(&mut *tx)
+    .await?;
+    set_field(&mut report, "human_intervention_count", json!(interventions));
     let frames = fetch_frames(&mut tx, project, run, execution, bytes).await?;
+    let workspaces = workspace_records(&mut tx, project, run, execution).await?;
+    set_field(&mut report, "workspace_records", Value::Array(workspaces));
     let pending = if execution == current && matches!(status, "running" | "waiting-budget") {
         questions::pending(&mut tx, project, run, execution).await?
     } else {
@@ -142,7 +167,10 @@ async fn fetch_run_row(
         "SELECT r.engine_version, r.execution, r.next_seq, r.log_bytes, r.status,
                 CASE WHEN octet_length(r.result) > $3::bigint THEN ''::bytea ELSE r.result END AS result,
                 encode(r.graph_digest, 'hex') AS digest,
-                CASE WHEN sha256(g.body) = r.graph_digest THEN g.body END AS graph
+                CASE WHEN sha256(g.body) = r.graph_digest THEN g.body END AS graph,
+                CASE WHEN r.finished_at IS NOT NULL THEN
+                    GREATEST(0, floor(extract(epoch FROM (r.finished_at - r.created_at)) * 1000))::bigint
+                END AS elapsed_ms
          FROM flow.run r JOIN flow.graph g ON g.digest = r.graph_digest
          WHERE r.project_id = $1 AND r.run_id = $2",
     )
@@ -152,7 +180,7 @@ async fn fetch_run_row(
     .fetch_one(&mut **tx)
     .await?;
     assert!(row.len() > 0);
-    assert!(row.len() <= 8);
+    assert!(row.len() <= 9);
     Ok(row)
 }
 
@@ -208,6 +236,8 @@ async fn fetch_frames(
 fn summarize_executions(
     summaries: Vec<(i32, i64, i64, i64)>,
     execution: i32,
+    current: i32,
+    status: &str,
 ) -> Result<(i64, Option<(i64, i64, i64)>, Vec<Value>), sqlx::Error> {
     assert!(summaries.len() <= 32);
     assert!(summaries.len() <= limits::MAX_EXECUTIONS);
@@ -219,11 +249,38 @@ fn summarize_executions(
         if id == execution {
             selected = Some((count, size, cost));
         }
-        executions.push(json!({"execution":id,"records":count,"cost_microusd":cost}));
+        let execution_status = if id != current { "restarted" } else if status == "success" { "finished" } else { status };
+        executions.push(json!({"execution":id,"records":count,"cost_microusd":cost,"status":execution_status}));
     }
     assert!(executions.len() <= 32);
     assert!(executions.len() <= limits::MAX_EXECUTIONS);
     Ok((total, selected, executions))
+}
+
+async fn workspace_records(
+    tx: &mut sqlx::Transaction<'_, Postgres>,
+    project: &str,
+    run: Uuid,
+    execution: i32,
+) -> Result<Vec<Value>, sqlx::Error> {
+    let prefix = format!("scope:{execution}:%");
+    let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT i.body FROM flow.inbox i JOIN flow.run r USING (run_id)
+         WHERE r.project_id=$1 AND r.run_id=$2 AND i.applied_at IS NOT NULL
+           AND i.dedupe_key LIKE $3 AND i.dedupe_key NOT LIKE '%:lost'
+         ORDER BY i.inbox_id LIMIT 1025",
+    ).bind(project).bind(run).bind(prefix).fetch_all(&mut **tx).await?;
+    if rows.len() > 1024 { return Err(invalid()); }
+    let mut records = Vec::new();
+    for body in rows {
+        let text = codec::unpack(&body)?;
+        let value: Value = serde_json::from_str(&text).map_err(|_| invalid())?;
+        if value.get("state").and_then(Value::as_str) == Some("acquired") {
+            let workspace = value.get("sandbox_ref").and_then(Value::as_str).ok_or_else(invalid)?;
+            records.push(json!({"execution": execution, "scope": value["scope"], "workspace": workspace}));
+        }
+    }
+    Ok(records)
 }
 
 fn select_current(
@@ -263,6 +320,7 @@ fn build_base_report(
         "run_id": run.to_string(), "project": project, "engine_version": version,
         "execution": execution, "current_execution": current, "status": status, "digest": digest,
         "cost_microusd": total, "execution_cost_microusd":cost, "executions":executions, "next_seq": length,
+        "elapsed_ms": row.try_get::<Option<i64>, _>("elapsed_ms")?,
         "questions": []
     });
     assert!(report.is_object());
@@ -359,11 +417,12 @@ fn projection(
         return Err(invalid());
     }
     let commands = owed(&state);
+    let finished = state.finished();
     let questions = questions::project(state.live().graph(), &commands, pending);
     let (active, never_ran) = activity(&state, &log, commands)?;
     let outcomes = outcome_values(&state)?;
     let failures = failure_values(&state, &log)?;
-    let mut report = json!({"errors": state.errors()});
+    let mut report = json!({"errors": state.errors(), "execution_finished": finished});
     assert!(report.is_object());
     assert!(report["errors"].is_array());
     set_field(&mut report, "questions", Value::Array(questions));
@@ -382,11 +441,11 @@ fn failure_values(state: &State, log: &[Record]) -> Result<Vec<Value>, sqlx::Err
         let node = state.firing_node(*firing).ok_or_else(invalid)?;
         let path = node_name(state.live().graph(), node)?;
         if !outcome.status.failed() { continue; }
-        let code = match outcome.class.as_deref().filter(|text| results::safe(&json!(text))) {
+        let code = match outcome.class.as_deref().filter(|text| !text.trim().is_empty() && results::safe(&json!(text))) {
             Some(code) => code,
             None => "step_failed",
         };
-        let message = match outcome.message.as_deref().filter(|text| results::safe(&json!(text))) {
+        let message = match outcome.message.as_deref().filter(|text| !text.trim().is_empty() && results::safe(&json!(text))) {
             Some(message) => message,
             None => "Step failed",
         };
@@ -438,6 +497,7 @@ fn decode_frames(
         }
         timeline.push(json!({"first_seq": first, "count": count, "at": at, "cost_microusd": cost, "events": events}));
     }
+    tools::mark_invoked(&mut timeline);
     Ok((log, timeline, total))
 }
 
@@ -448,11 +508,11 @@ fn outcome_values(state: &State) -> Result<Vec<Value>, sqlx::Error> {
         let mut value = json!({"node": name, "generation": generation, "attempts": attempts, "status": status_value(outcome.status)?});
         if outcome.status.failed() {
             let code = match outcome.class.as_deref() {
-                Some(class) if results::safe(&json!(class)) => class,
+                Some(class) if !class.trim().is_empty() && results::safe(&json!(class)) => class,
                 _ => "step_failed",
             };
             let message = match outcome.message.as_deref() {
-                Some(message) if results::safe(&json!(message)) => message,
+                Some(message) if !message.trim().is_empty() && results::safe(&json!(message)) => message,
                 _ => "Step failed",
             };
             set_field(&mut value, "error", json!({"code": code, "path": name, "message": message}));
@@ -532,9 +592,12 @@ fn event_summary(event: &Event, seq: usize) -> Value {
         Event::Progress {
             firing, attempt, value,
         } => {
-            let mut summary = json!({"seq":seq, "kind":"progress", "firing":firing.get(), "attempt":attempt});
+            let mut summary = json!({"seq":seq, "kind":"progress", "firing":firing.get(), "attempt":attempt, "progress_kind":progress::kind(value)});
             if let Some(offered) = tools::offered(value) {
                 set_field(&mut summary, "offered_tools", Value::Array(offered));
+            }
+            if let Some(name) = tools::invoked(value) {
+                set_field(&mut summary, "invoked_tool", Value::String(name.to_owned()));
             }
             summary
         }

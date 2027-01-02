@@ -16,6 +16,69 @@ use scarlett_runtime::boards::semantics::{
 };
 use serde_json::{Map, Value, json};
 
+#[test]
+fn improvement_station_selects_skill_writer() {
+    let declaration = BoardDecl {
+        id: "work".into(),
+        name: Some("Work".into()),
+        initial_phase: "intake".into(),
+        phases: vec![
+            ("intake".into(), make_phase("Intake", "resting", vec!["improvement"])),
+            ("improvement".into(), make_phase("Improvement", "working", vec!["done"])),
+            ("done".into(), make_phase("Done", "terminal", vec![])),
+        ],
+        ..Default::default()
+    };
+    let board = Board::define(&declaration).expect("improvement board");
+    assert_eq!(board.phase("improvement").and_then(|phase| phase.runner.as_ref()).and_then(|runner| runner.skill.as_deref()), Some("skill-writer"));
+}
+
+#[test]
+fn gate_station_selects_and_protects_its_skill() {
+    let mut declaration = BoardDecl {
+        id: "work".into(),
+        name: Some("Work".into()),
+        initial_phase: "intake".into(),
+        phases: vec![
+            ("intake".into(), make_phase("Intake", "resting", vec!["gate"])),
+            ("gate".into(), make_phase("Gate", "working", vec!["done"])),
+            ("done".into(), make_phase("Done", "terminal", vec![])),
+        ],
+        ..Default::default()
+    };
+    let board = Board::define(&declaration).expect("gate board");
+    assert_eq!(board.phase("gate").and_then(|phase| phase.runner.as_ref()).and_then(|runner| runner.skill.as_deref()), Some("test-reviewer"));
+    declaration.phases[1].1.runner = Some(scarlett_runtime::boards::decl::RunnerDecl {
+        skill: Some("other".into()),
+        ..Default::default()
+    });
+    assert!(Board::define(&declaration).is_err());
+}
+
+#[test]
+fn contract_station_selects_and_protects_its_skill() {
+    let mut contract = make_phase("Contract", "working", vec!["done"]);
+    let mut declaration = BoardDecl {
+        id: "work".into(),
+        name: Some("Work".into()),
+        initial_phase: "intake".into(),
+        phases: vec![
+            ("intake".into(), make_phase("Intake", "resting", vec!["contract"])),
+            ("contract".into(), contract.clone()),
+            ("done".into(), make_phase("Done", "terminal", vec![])),
+        ],
+        ..Default::default()
+    };
+    let board = Board::define(&declaration).expect("contract board");
+    assert_eq!(board.phase("contract").and_then(|phase| phase.runner.as_ref()).and_then(|runner| runner.skill.as_deref()), Some("rust-contract"));
+    contract.runner = Some(scarlett_runtime::boards::decl::RunnerDecl {
+        skill: Some("other".into()),
+        ..Default::default()
+    });
+    declaration.phases[1].1 = contract;
+    assert!(Board::define(&declaration).is_err());
+}
+
 fn load_fixtures() -> Vec<Value> {
     load()
 }

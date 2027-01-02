@@ -24,11 +24,19 @@ const MAX_TEXT: usize = 256;
 #[serde(deny_unknown_fields)]
 pub struct GoalsFile {
     pub objectives: Vec<Objective>,
+    #[serde(default = "default_improvement_share")]
+    pub improvement_share_percent: u8,
 }
+
+fn default_improvement_share() -> u8 { 20 }
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Objective {
     pub domain: Domain,
+    #[serde(default)]
+    pub stretch: bool,
+    #[serde(default)]
+    pub budget_share: Option<f64>,
     #[serde(default)]
     pub uncertain: bool,
     pub id: String,
@@ -39,16 +47,89 @@ pub struct Objective {
     pub improvement: Option<ImprovementMetrics>,
     pub planning_capacity: Option<u16>,
     pub planning_inputs: Option<PlanningInputs>,
+    #[serde(default)]
+    pub planning_targets: Option<PlanningTargets>,
 }
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KeyResult {
     pub id: String,
     pub metric: Metric,
+    #[serde(default)]
+    pub baseline: Option<f64>,
+    #[serde(default)]
+    pub direction: Option<GoalDirection>,
     pub target_percent: Option<f64>,
     pub leads_to: Option<String>,
     #[serde(default)]
     pub executable_spec: Option<ExecutableSpec>,
+    #[serde(default)]
+    pub outcome_group: Option<OutcomeGroup>,
+}
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalDirection {
+    Increase,
+    Decrease,
+}
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutcomeGroup {
+    Customer,
+    Employee,
+}
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutcomeStatus {
+    Unmeasured,
+    NeedsWork,
+    MeetsExpectation,
+}
+impl OutcomeStatus {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Unmeasured => "Not measured",
+            Self::NeedsWork => "Needs work",
+            Self::MeetsExpectation => "Meets expectation",
+        }
+    }
+}
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BusinessOutcome {
+    pub customer: OutcomeStatus,
+    pub employee: OutcomeStatus,
+    pub business: OutcomeStatus,
+}
+impl BusinessOutcome {
+    pub fn from_results(results: &[KeyResultReport]) -> Option<Self> {
+        let status = |group| {
+            let mut found = false;
+            let mut missing = false;
+            for result in results.iter().filter(|result| result.outcome_group == Some(group)) {
+                found = true;
+                match result.assessment.as_ref().map(|assessment| assessment.judgment) {
+                    Some(Judgment::NeedsWork) => return OutcomeStatus::NeedsWork,
+                    Some(Judgment::MeetsExpectation) => (),
+                    None => missing = true,
+                }
+            }
+            if !found || missing { OutcomeStatus::Unmeasured } else { OutcomeStatus::MeetsExpectation }
+        };
+        if !results.iter().any(|result| result.outcome_group.is_some()) {
+            return None;
+        }
+        let customer = status(OutcomeGroup::Customer);
+        let employee = status(OutcomeGroup::Employee);
+        let business = if customer == OutcomeStatus::NeedsWork || employee == OutcomeStatus::NeedsWork {
+            OutcomeStatus::NeedsWork
+        } else if customer == OutcomeStatus::MeetsExpectation && employee == OutcomeStatus::MeetsExpectation {
+            OutcomeStatus::MeetsExpectation
+        } else {
+            OutcomeStatus::Unmeasured
+        };
+        Some(Self { customer, employee, business })
+    }
 }
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -60,6 +141,8 @@ pub enum Metric {
 
 #[derive(Debug, thiserror::Error)]
 pub enum GoalsError {
+    #[error("improvement capacity share must be between 15 and 20 percent")]
+    InvalidImprovementShare,
     #[error("the goals file is not valid: {0}")]
     Json(#[from] serde_json::Error),
     #[error("{0} is empty, too long or contains control characters")]
@@ -72,6 +155,8 @@ pub enum GoalsError {
     NoKeyResult(String),
     #[error("objective {0} must have planning capacity between 1 and {MAX_PLANNING_CAPACITY}")]
     InvalidPlanningCapacity(String),
+    #[error("objective {0} has invalid planning targets")]
+    InvalidPlanningTargets(String),
     #[error("improvement objective {0} must name a key result and a different counterweight metric")]
     InvalidImprovement(String),
     #[error("objective {0} has more than {MAX_KEY_RESULTS_PER_OBJECTIVE} key results")]
@@ -84,6 +169,12 @@ pub enum GoalsError {
     AdvisoryTarget(String),
     #[error("key result {0} has an invalid executable specification")]
     InvalidExecutableSpec(String),
+    #[error("outcome measure {0} must use human judgment")]
+    InvalidOutcomeMeasure(String),
+    #[error("objective {0} has an invalid budget share")]
+    InvalidBudgetShare(String),
+    #[error("key result {0} has an invalid baseline")]
+    InvalidBaseline(String),
 }
 fn check_text(name: &'static str, value: &str) -> Result<(), GoalsError> {
     if value.trim().is_empty() || value.len() > MAX_TEXT || value.chars().any(char::is_control) {
@@ -94,11 +185,20 @@ fn check_text(name: &'static str, value: &str) -> Result<(), GoalsError> {
 impl GoalsFile {
     pub fn parse(source: &[u8]) -> Result<Self, GoalsError> {
         let file: Self = serde_json::from_slice(source)?;
+        if !(15..=20).contains(&file.improvement_share_percent) {
+            return Err(GoalsError::InvalidImprovementShare);
+        }
         let mut ids = BTreeSet::new();
         for objective in &file.objectives {
             check_text("an objective id", &objective.id)?;
             check_text("an objective project", &objective.factory_project_id)?;
             check_text("an objective title", &objective.title)?;
+            if objective.budget_share.is_some_and(|share| !share.is_finite() || !(0.0..=1.0).contains(&share)) {
+                return Err(GoalsError::InvalidBudgetShare(objective.id.clone()));
+            }
+            if objective.planning_targets.is_some_and(|targets| !targets.valid()) {
+                return Err(GoalsError::InvalidPlanningTargets(objective.id.clone()));
+            }
             if let Some(inputs) = &objective.planning_inputs {
                 check_text("a planning strategy", &inputs.strategy)?;
             }
@@ -140,6 +240,12 @@ fn validate_key_results(objective: &Objective) -> Result<(), GoalsError> {
     }
     for result in results {
         check_text("a key result id", &result.id)?;
+        if result.baseline.is_some_and(|value| !value.is_finite() || !(0.0..=100.0).contains(&value)) {
+            return Err(GoalsError::InvalidBaseline(result.id.clone()));
+        }
+        if result.outcome_group.is_some() && result.metric != Metric::HumanJudgment {
+            return Err(GoalsError::InvalidOutcomeMeasure(result.id.clone()));
+        }
         if result.executable_spec.as_ref().is_some_and(|spec| !spec.is_valid()) {
             return Err(GoalsError::InvalidExecutableSpec(result.id.clone()));
         }
@@ -151,6 +257,13 @@ fn validate_key_results(objective: &Objective) -> Result<(), GoalsError> {
         }
         if !result.target_percent.is_some_and(|target| target > 0.0 && target <= 100.0) {
             return Err(GoalsError::Target(result.id.clone()));
+        }
+        if let (Some(baseline), Some(target), Some(direction)) = (result.baseline, result.target_percent, result.direction) {
+            let valid = match direction {
+                GoalDirection::Increase => target > baseline,
+                GoalDirection::Decrease => target < baseline,
+            };
+            if !valid { return Err(GoalsError::InvalidBaseline(result.id.clone())); }
         }
         if let Some(parent) = &result.leads_to
             && !results.iter().any(|candidate| {
@@ -197,7 +310,8 @@ pub struct GoalReport {
     pub rust_quality: Option<RustQualityGoals>,
     #[serde(default)]
     pub uncertain: bool,
-    pub planning: PlanningTargets,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planning: Option<PlanningTargets>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub candidate_plan: Option<CandidatePlan>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -206,6 +320,8 @@ pub struct GoalReport {
     pub title: String,
     pub since: DateTime<Utc>,
     pub key_results: Vec<KeyResultReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub business_outcome: Option<BusinessOutcome>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub improvement: Option<ImprovementReview>,
 }
@@ -214,9 +330,19 @@ pub struct GoalReport {
 pub struct KeyResultReport {
     pub id: String,
     pub metric: Metric,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome_group: Option<OutcomeGroup>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_percent: Option<f64>,
     pub current_percent: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<GoalDirection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress_percent: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub controller_action: Option<crate::controller_action::ControllerAction>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub assessment: Option<Assessment>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -254,6 +380,15 @@ mod tests {
         }
         parse(vec![changed])
     }
+    #[test]
+    fn legacy_goal_report_without_planning_can_be_read() {
+        let report: GoalReport = serde_json::from_value(json!({
+            "domain":"core", "id":"delivery", "title":"Delivery",
+            "since":"2026-12-24T00:00:00Z", "keyResults":[]
+        })).unwrap();
+        assert_eq!(report.planning, None);
+    }
+
     #[test]
     fn domain_is_required_and_selects_the_planning_cycle() -> Result<(), GoalsError> {
         let mut missing = objective("o1");

@@ -117,6 +117,12 @@ impl Fixture {
                 route_get(|Path(id): Path<String>| async move { Json(account(&id)) }),
             )
             .route("/api/v3.1/connected_accounts", route_get(accounts))
+            .route("/api/v3.1/tools/{slug}", route_get(|Path(slug): Path<String>| async move {
+                Json(json!({"slug":slug,"toolkit":{"slug":"sample"}}))
+            }))
+            .route("/api/v3.1/tools/execute/{slug}", post(|Path(slug): Path<String>, Json(body): Json<Value>| async move {
+                Json(json!({"successful":true,"data":{"tool":slug,"account":body["connected_account_id"],"result":body["arguments"]["value"]}}))
+            }))
             .with_state(calls.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let config =
@@ -275,8 +281,8 @@ async fn oauth_links_persist_across_routers_and_reauthorization_preserves_the_pi
 #[tokio::test]
 async fn account_status_requires_a_matching_owner_toolkit_and_live_enabled_account() {
     let fixture = Fixture::start().await;
-    sqlx::query(r#"INSERT INTO scarlett_tool_provider_connections ("authorId","providerId","connectionId",toolkit,scope,"createdAt","updatedAt")
-        SELECT owner,'composio',id,'sample',scope,now(),now() FROM (VALUES ('local','ca_disabled','per-author'),('local','ca_expired','per-author'),
+    sqlx::query(r#"INSERT INTO scarlett_tool_provider_connections ("authorId","providerId","connectionId",toolkit,scope,org_id,project_id,"createdAt","updatedAt")
+        SELECT owner,'composio',id,'sample',scope,'local','00000000-0000-4000-8000-000000000001',now(),now() FROM (VALUES ('local','ca_disabled','per-author'),('local','ca_expired','per-author'),
         ('local','ca_removed','per-author'),('another','ca_private','per-author'),('shared','ca_shared','shared'),('another','ca_spoof','shared')) AS seed(owner,id,scope)"#)
         .execute(&fixture.pool).await.unwrap();
     let router = fixture.router();
@@ -340,6 +346,57 @@ async fn account_status_requires_a_matching_owner_toolkit_and_live_enabled_accou
         );
     }
     assert!(fixture.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn connected_tool_execution_uses_only_the_project_account_and_matching_toolkit() {
+    let fixture = Fixture::start().await;
+    sqlx::query(r#"INSERT INTO scarlett_tool_provider_connections ("authorId","providerId","connectionId",toolkit,scope,org_id,project_id,"createdAt","updatedAt")
+        VALUES ('local','composio','ca_active','sample','per-author','local','00000000-0000-4000-8000-000000000001',now(),now()),
+               ('local','composio','ca_other','other','per-author','local','00000000-0000-4000-8000-000000000001',now(),now()),
+               ('local','composio','ca_legacy','sample','per-author',NULL,NULL,now(),now())"#)
+        .execute(&fixture.pool).await.unwrap();
+    let router = fixture.router();
+    let path = "/api/tool-providers/composio/tools/SAMPLE_TOOL/execute";
+    assert_eq!(send_json(&router, Method::POST, path, json!({"connectionId":"ca_active","arguments":{"value":42}})).await,
+        (StatusCode::OK, json!({"data":{"tool":"SAMPLE_TOOL","account":"ca_active","result":42}})));
+    for id in ["ca_other", "ca_legacy", "missing"] {
+        assert_eq!(send_json(&router, Method::POST, path, json!({"connectionId":id,"arguments":{}})).await.0, StatusCode::NOT_FOUND);
+    }
+}
+
+#[tokio::test]
+async fn provider_accounts_are_invisible_to_other_projects() {
+    let fixture = Fixture::start().await;
+    let router = fixture.router();
+    assert_eq!(send_json(&router, Method::POST, AUTHORIZE, json!({"toolkit":"sample"})).await.0, StatusCode::OK);
+    let other = "00000000-0000-4000-8000-000000000002";
+    sqlx::query("INSERT INTO public.projects (id,org_id,created_by,name,created_at,updated_at) VALUES ($1::uuid,'local','local','Other',now(),now())")
+        .bind(other).execute(&fixture.pool).await.unwrap();
+    for (method, path, body) in [
+        (Method::GET, LIST, None),
+        (Method::GET, "/api/tool-providers/composio/auth-status/ca_1", None),
+        (Method::POST, AUTHORIZE, Some(json!({"toolkit":"sample","connectionId":"ca_1"}))),
+        (Method::POST, "/api/tool-providers/composio/tools/SAMPLE_TOOL/execute", Some(json!({"connectionId":"ca_1","arguments":{}}))),
+        (Method::PATCH, "/api/tool-providers/composio/connections/ca_1", Some(json!({"label":"stolen"}))),
+        (Method::DELETE, "/api/tool-providers/composio/connections/ca_1?force=true", None),
+    ] {
+        let request = axum::http::Request::builder()
+            .extension(crate::connection_metadata::loopback())
+            .method(method).uri(path).header("origin", "http://localhost")
+            .header("host", "localhost").header("x-scarlett-project", other)
+            .header("content-type", "application/json")
+            .body(Body::from(body.map_or_else(Vec::new, |value| serde_json::to_vec(&value).unwrap())))
+            .unwrap();
+        let (status, response) = json_response(router.clone().oneshot(request).await.unwrap()).await;
+        if path == LIST {
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(response["items"], json!([]));
+        } else {
+            assert!(matches!(status, StatusCode::NOT_FOUND | StatusCode::FORBIDDEN), "{status} {response}");
+        }
+    }
+    assert_eq!(get(&router, LIST).await.1["items"][0]["connectionId"], "ca_1");
 }
 
 #[tokio::test]

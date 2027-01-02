@@ -161,6 +161,7 @@ fn question(kind: QuestionType) -> Question {
         text: "Should we proceed?".to_owned(),
         stage: "gate".to_owned(),
         question_type: kind,
+        default_answer: None,
         options: vec![
             InterviewOption {
                 key: "option_a".to_owned(),

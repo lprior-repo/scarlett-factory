@@ -39,9 +39,16 @@ impl RunSandboxLauncher {
 
     async fn scope(&self, run_id: Uuid) -> Result<ProjectScope, RemoteFailure> {
         let rows = sqlx::query_as::<_, (String, String)>(
-            "SELECT DISTINCT m.org, m.project_id FROM public.scarlett_api_runs m
-             JOIN flow.run f ON f.run_id=m.run_id AND f.project_id=m.project_id
-             WHERE m.run_id=$1 AND f.status='running'",
+            "WITH RECURSIVE lineage AS (
+                SELECT run_id, parent_run, project_id, 0 AS depth FROM flow.run
+                WHERE run_id=$1 AND status='running'
+                UNION ALL
+                SELECT p.run_id, p.parent_run, p.project_id, l.depth+1
+                FROM lineage l JOIN flow.run p ON p.run_id=l.parent_run AND p.project_id=l.project_id
+                WHERE l.depth < 8
+             )
+             SELECT DISTINCT m.org, m.project_id FROM lineage l
+             JOIN public.scarlett_api_runs m ON m.run_id=l.run_id AND m.project_id=l.project_id",
         )
         .bind(run_id)
         .fetch_all(&self.pool)
@@ -195,18 +202,15 @@ impl RemoteLauncher for RunSandboxLauncher {
     > {
         Box::pin(async move {
             let scope = self.scope(command.run_id).await?;
-            let dry_run: bool = sqlx::query_scalar(
-                "SELECT coalesce(context->'args'->'dry_run' = 'true'::jsonb, false)
-                 FROM public.scarlett_api_runs WHERE org=$1 AND project_id=$2 AND run_id=$3",
-            )
-            .bind(scope.org_id())
-            .bind(scope.project_id().to_string())
-            .bind(command.run_id)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(|_| RemoteFailure::Retry)?
-            .ok_or(RemoteFailure::RunEnded)?;
+            let run_scope = scarlett_runtime::api_runs::Scope::new(scope.org_id(), scope.project_id().to_string())
+                .map_err(|_| RemoteFailure::RunEnded)?;
+            let settings = scarlett_runtime::api_runs::run_settings::resolve_scoped(&self.pool, &run_scope, command.run_id)
+                .await.map_err(|_| RemoteFailure::RunEnded)?;
+            let dry_run = settings.dry_run;
             permit_dry_run(dry_run, self.local_enabled)?;
+            if dry_run {
+                return Err(RemoteFailure::LocalSelected);
+            }
             if !dry_run && let Some(trusted) = self.trusted.as_ref().map_err(|error| *error)? {
                 return trusted.launch(command).await;
             }
@@ -244,6 +248,32 @@ mod tests {
             cancel: tokio_util::sync::CancellationToken::new(),
             kill: tokio_util::sync::CancellationToken::new(),
         }
+    }
+
+    #[test]
+    fn container_command_receives_run_identity_over_step_conflicts() {
+        let pinned = BTreeMap::from([
+            ("GIT_AUTHOR_NAME".to_owned(), "Run Author".to_owned()),
+            ("GIT_AUTHOR_EMAIL".to_owned(), "run@example.invalid".to_owned()),
+            ("GIT_COMMITTER_NAME".to_owned(), "Run Author".to_owned()),
+            ("GIT_COMMITTER_EMAIL".to_owned(), "run@example.invalid".to_owned()),
+        ]);
+        let command = scarlett_runtime::flow::steps::remote::command(
+            Uuid::nil(),
+            &serde_json::json!({"command":"env", "env": {
+                "GIT_AUTHOR_NAME":"old", "GIT_AUTHOR_EMAIL":"old",
+                "GIT_COMMITTER_NAME":"old", "GIT_COMMITTER_EMAIL":"old", "OTHER":"kept"
+            }}),
+            &pinned,
+        ).unwrap();
+        let spec = exec_spec(&command, "/workspace").unwrap();
+        for key in ["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"] {
+            assert_eq!(spec.env.get(key).map(String::as_str), Some("Run Author"));
+        }
+        for key in ["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"] {
+            assert_eq!(spec.env.get(key).map(String::as_str), Some("run@example.invalid"));
+        }
+        assert_eq!(spec.env.get("OTHER").map(String::as_str), Some("kept"));
     }
 
     #[test]

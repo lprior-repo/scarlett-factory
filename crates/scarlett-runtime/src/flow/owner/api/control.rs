@@ -1,5 +1,6 @@
 use super::{ENGINE_VERSION, PgPool, Postgres, Transaction, Uuid};
 use crate::flow::steps::Job;
+use scarlett_flow::question::QuestionSpec;
 use crate::flow::store::codec;
 use crate::flow::store::types::StepKey;
 use sqlx::Row;
@@ -11,6 +12,8 @@ pub struct ControlQuestion {
     pub key: StepKey,
     pub node: String,
     pub text: String,
+    pub spec: QuestionSpec,
+    pub timeout_seconds: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -138,7 +141,12 @@ async fn pending_questions(
     let execution =
         i32::try_from(execution).map_err(|_| super::invalid("invalid execution width"))?;
     let rows = sqlx::query(
-        "SELECT s.firing, s.attempt, s.body FROM flow.step s
+        "SELECT s.firing, s.attempt, s.body,
+                (SELECT GREATEST(0, CEIL(EXTRACT(EPOCH FROM (t.due_at - statement_timestamp()))))::bigint
+                 FROM flow.timer t WHERE t.run_id = s.run_id AND t.execution = s.execution
+                   AND t.firing = s.firing AND t.attempt = s.attempt AND t.kind = 'timeout'
+                   AND isfinite(t.due_at)) AS timeout_seconds
+         FROM flow.step s
          JOIN flow.run r ON r.run_id = s.run_id AND r.execution = s.execution AND r.shard = s.shard
          WHERE r.project_id = $1 AND r.run_id = $2 AND r.execution = $3
            AND r.engine_version = $4 AND r.status IN ('running','waiting-budget')
@@ -174,7 +182,16 @@ async fn pending_questions(
         let Some(text) = job.config.get("question").and_then(|value| value.as_str()) else {
             continue;
         };
+        let settings = job
+            .config
+            .as_object()
+            .ok_or_else(|| sqlx::Error::Protocol("question config is not an object".to_owned()))?;
+        let spec = QuestionSpec::from_settings(settings)
+            .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+        let timeout_seconds: Option<i64> = row.try_get("timeout_seconds")?;
         questions.push(ControlQuestion {
+            spec,
+            timeout_seconds: timeout_seconds.and_then(|seconds| u64::try_from(seconds).ok()),
             key: StepKey {
                 run_id: run,
                 execution,

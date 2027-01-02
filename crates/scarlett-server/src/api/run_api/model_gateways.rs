@@ -40,7 +40,9 @@ async fn list(
         gateway.providers.push(provider);
         gateway.configured |= ready.contains(provider.as_str());
     }
-    Ok(Json(
-        json!({"data": gateways.into_values().collect::<Vec<_>>()}),
-    ))
+    let data = gateways.into_values().map(|mut gateway| {
+        gateway.providers.sort_unstable();
+        gateway
+    }).collect::<Vec<_>>();
+    Ok(Json(json!({"data": data})))
 }

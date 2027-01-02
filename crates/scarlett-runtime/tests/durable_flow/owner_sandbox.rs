@@ -75,6 +75,38 @@ async fn location(pool: &PgPool, run: Uuid) -> Result<PathBuf, sqlx::Error> {
 
 #[tokio::test]
 #[ignore]
+async fn prepared_workspace_keeps_uncommitted_files_and_unborn_branch() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let tmp = tempfile::tempdir()?;
+    let source = tmp.path().join("source");
+    std::fs::create_dir(&source)?;
+    let git = std::process::Command::new("git")
+        .args(["init", "--quiet", "--initial-branch=prepared"])
+        .current_dir(&source)
+        .status()?;
+    assert!(git.success());
+    std::fs::write(source.join("draft.txt"), "preserve me")?;
+    owner::install(pool).await?;
+    let id = owner::start_yaml(pool, PROJECT, "prepared", "nodes: {build: {run: 'true'}}", json!({})).await?;
+    let shard = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id=$1")
+        .bind(id).fetch_one(pool).await?;
+    let mut driver = Owner::new(pool.to_owned(), "prepared-owner".into(), "scheduler".into(), StandardPolicy::default());
+    assert!(driver.claim(shard).await?);
+    let spaces = Workspaces::new(pool.to_owned(), MACHINE.into(), "spaces".into(), tmp.path().join("workspaces"), Some(source)).await?;
+    spaces.heartbeat().await?;
+    driver.tick().await?;
+    assert!(spaces.tick().await?);
+    let workspace = location(pool, id).await?;
+    assert_eq!(std::fs::read_to_string(workspace.join("draft.txt"))?, "preserve me");
+    assert_eq!(std::fs::read_to_string(workspace.join(".git/HEAD"))?, "ref: refs/heads/prepared\n");
+    assert!(!workspace.join("README.md").exists());
+    assert!(!workspace.join(".git/index").exists());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
 async fn process_rejects_a_missing_workspace_without_recreating_it() -> Test {
     let db = super::fixture().await?;
     let pool = &db.pool;

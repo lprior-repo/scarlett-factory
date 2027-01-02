@@ -478,7 +478,7 @@ pub(super) async fn handle(
             ],
         ) => {
             targeted_run::run_experiment_item(
-                &storage.pool,
+                &storage,
                 request,
                 dataset_id,
                 experiment_id,

@@ -5,7 +5,38 @@ use scarlett_runtime::pg::{
 };
 
 #[tokio::test]
-async fn interrupted_nested_tool_is_retried_after_owner_takeover() {
+async fn existing_run_rejects_a_different_execution_identity() {
+    let id = "identity-admission";
+    let run_id = "identity-admission-run";
+    let definition = native_tests::workflow(id, json!({}), json!([
+        {"type":"sleep","id":"wait","duration":0}
+    ]));
+    let (_db, storage, workflow) = native_tests::fixture(id, definition, run_id).await;
+    let digest = engine::fingerprint(&workflow).expect("fingerprint");
+    let owner = claim_run_ownership(&storage.pool, run_id, "identity-owner", 60000, false, None)
+        .await.expect("claim").record.expect("owner");
+    let fence = RunWriteFence { run_id, owner_id: &owner.owner_id, generation: owner.generation };
+    let mut header = execution_header(&json!({"runId":run_id,"status":"running","steps":{},"stepExecutionPath":[],"input":{}}), None, &workflow, Utc::now());
+    header["scarlettEngine"] = json!("scarlett-v1");
+    header["scarlettDigest"] = json!(&digest);
+    sqlx::query("UPDATE public.scarlett_workflow_runs SET status='running', header=$3 WHERE workflow_name=$1 AND run_id=$2 AND project_id=$4")
+        .bind(id).bind(run_id).bind(header).bind(native_tests::PROJECT).execute(&storage.pool).await.expect("running");
+    let mut admission = native::admitted(&workflow, &json!({}), &json!({"inputData":{}}));
+    admission["executionIdentity"] = json!({"kind":"local","org":"local","user":"local","credential":null});
+    let key = journal::RunKey { workflow: id, run: run_id, digest: &digest };
+    journal::append(&storage.pool, key, fence, 1, &admission).await.expect("admission");
+    release_run_ownership(&storage.pool, run_id, owner.generation, &owner.owner_id).await.expect("release");
+    let headers = axum::http::HeaderMap::new();
+    let extensions = axum::http::Extensions::new();
+    let services = Services { storage: &storage, extensions: &extensions, headers: &headers };
+    let mounted = MountedRun { pool: &storage.pool, workflow_id: id, workflow: &workflow, run_id, project_id: Some(native_tests::PROJECT) };
+    assert!(start(&services, mounted, &json!({"inputData":{}}), true).await.is_err());
+    let records = journal::read(&storage.pool, key).await.expect("journal");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0], admission);
+}
+#[tokio::test]
+async fn interrupted_nested_tool_is_not_repeated_after_owner_takeover() {
     let id = "interrupted-tool";
     let run = "interrupted-tool-run";
     let input = json!({"content":"Recovered passage.","mediaType":"text/plain","maxChunkChars":256});
@@ -35,9 +66,10 @@ async fn interrupted_nested_tool_is_retried_after_owner_takeover() {
     release_run_ownership(&storage.pool, run, owner.generation, &owner.owner_id).await.expect("release");
     recovery::recover_one(&storage, id, run).await.expect("recover");
     let records = journal::read(&storage.pool, key).await.expect("journal");
-    let result = scarlett_runtime::workflow::replay::inspect(&records).expect("replay");
-    assert_eq!(result["status"], "success", "{result}");
-    assert_eq!(result["result"], json!({"chunks":["Recovered passage."]}));
+    let detail = read_v2_workflow_run_detail(&storage.pool, id, run).await.expect("detail").expect("run");
+    assert_eq!(detail.snapshot["status"], "suspended");
+    assert_eq!(detail.snapshot["context"]["chunk"]["suspendPayload"]["reason"], "effect_outcome_uncertain");
+    assert_eq!(records.iter().filter(|event| event["instancePath"] == "0/0" && event["id"] == "chunk").count(), 1);
 }
 
 #[tokio::test]
@@ -161,6 +193,12 @@ async fn nested_parallel_resume_rejects_invalid_answer_and_keeps_finished_branch
     let result = start(&services, MountedRun { pool: &storage.pool, workflow_id: id, workflow: &workflow, run_id: run, project_id: Some(native_tests::PROJECT) }, &json!({"inputData":{}}), false).await.expect("start");
     assert_eq!(result["status"], "suspended");
     assert_eq!(result["steps"]["finished"]["output"], json!({"value":17}));
+    let original = result["steps"]["finished"].clone();
+    let digest = engine::fingerprint(&workflow).expect("fingerprint");
+    let key = journal::RunKey { workflow: id, run, digest: &digest };
+    let before = journal::read(&storage.pool, key).await.expect("journal");
+    let receipts: Vec<_> = before.iter().filter(|event| event["id"] == "finished").cloned().collect();
+    assert!(!receipts.is_empty());
     let scope = StoredScope::new("org", uuid::Uuid::parse_str(native_tests::PROJECT).expect("project"), "test");
     let request = axum::http::Request::builder().body(axum::body::Body::from(json!({"step":"approval","resumeData":{"approved":"yes"}}).to_string())).expect("request");
     let response = timetravel::handle(&storage, &scope, id, Some(run), "resume-async", request, &headers).await;
@@ -172,4 +210,7 @@ async fn nested_parallel_resume_rejects_invalid_answer_and_keeps_finished_branch
     let result: Value = serde_json::from_slice(&body).expect("JSON");
     assert_eq!(result["status"], "success");
     assert_eq!(result["result"], json!({"review":{"approved":true},"finished":{"value":17}}));
+    assert_eq!(result["steps"]["finished"], original);
+    let after = journal::read(&storage.pool, key).await.expect("journal");
+    assert_eq!(after.iter().filter(|event| event["id"] == "finished").cloned().collect::<Vec<_>>(), receipts);
 }

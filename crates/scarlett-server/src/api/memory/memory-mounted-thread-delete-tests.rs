@@ -238,6 +238,30 @@ async fn concurrent_thread_creation_is_serialized_before_delete() -> Result<(), 
 }
 
 #[tokio::test]
+async fn append_waiting_for_deleted_thread_does_not_create_orphan() -> Result<(), Box<dyn Error + Send + Sync>> {
+    let fx = fixture().await?;
+    seed_thread(&fx.pool, RAW_THREAD, "local").await?;
+    let mut blocker = Blocker::new(&fx.blocker).await?;
+    sqlx::query("DELETE FROM scarlett_threads WHERE id=$1 AND org_id=$2 AND project_id=$3")
+        .bind(RAW_THREAD)
+        .bind(super::ORG)
+        .bind(uuid::Uuid::parse_str(super::PROJECT)?)
+        .execute(&mut *blocker.tx).await?;
+    let pool = fx.pool.clone();
+    let writer = tokio::spawn(async move {
+        let scope = scarlett_runtime::pg::memory_api::MemoryScope::new(super::ORG, uuid::Uuid::parse_str(super::PROJECT)?);
+        let message = NewMessage { id: MSG, thread_id: RAW_THREAD, resource_id: "local", role: "user", content: CONTENT, created_at: Some(AT) };
+        Ok::<_, Box<dyn Error + Send + Sync>>(scarlett_runtime::pg::memory_api::append_turn(&pool, &scope, &[message], None).await)
+    });
+    wait_blocked(&fx.observer, "%UPDATE scarlett_threads SET%", blocker.pid).await?;
+    blocker.tx.commit().await?;
+    let result = tokio::time::timeout(std::time::Duration::from_secs(15), writer).await???;
+    assert!(result.is_err());
+    assert!(message_row(&fx.pool, MSG).await?.is_none());
+    Ok(())
+}
+
+#[tokio::test]
 async fn missing_raw_parent_preserves_its_orphan() -> Result<(), Box<dyn Error + Send + Sync>> {
     let fx = fixture().await?;
     seed_message(&fx.pool, MSG, RAW_THREAD, "local", "user", CONTENT, AT).await?;

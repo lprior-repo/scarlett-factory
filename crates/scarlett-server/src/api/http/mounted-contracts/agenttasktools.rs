@@ -7,6 +7,9 @@ const THREAD: &str = "thread-task-tool";
 const RESOURCE: &str = "resource-task-tool";
 const WRITE: &str = r#"{"tasks":[{"content":"Verify persisted task","status":"pending","activeForm":"Verifying task"}]}"#;
 
+#[path = "agenttasktools_storage.rs"]
+mod storage_tests;
+
 #[derive(Clone)]
 struct ProviderState {
     requests: Arc<Mutex<Vec<Value>>>,
@@ -210,11 +213,51 @@ fn assert_provider_continuation(requests: &Mutex<Vec<Value>>) -> TestResult<Valu
 
 async fn stored_tasks(fx: &Fixture) -> TestResult<Option<Value>> {
     Ok(sqlx::query_scalar(
-        r#"SELECT value FROM scarlett_thread_state WHERE "threadId" = $1 AND "type" = 'task'"#,
+        r#"SELECT value FROM scarlett_thread_state WHERE "threadId" = $1 AND "type" = 'task' AND org_id = 'local' AND project_id = $2"#,
     )
     .bind(THREAD)
+    .bind(uuid::Uuid::parse_str(V1_PROJECT)?)
     .fetch_optional(&fx.pool)
     .await?)
+}
+
+#[tokio::test]
+async fn task_write_persists_and_reads_back_for_the_selected_project() -> TestResult {
+    let fx = fixture().await?;
+    seed_thread(&fx).await?;
+    let scope = scarlett_runtime::pg::memory_api::MemoryScope::new(
+        "local",
+        uuid::Uuid::parse_str(V1_PROJECT)?,
+    );
+    let written = crate::units::scarlett_task_store::answer(
+        &fx.pool, &scope, THREAD, crate::units::scarlett_task_tools::TaskTool::Write,
+        &serde_json::from_str::<Value>(WRITE)?,
+    ).await;
+    assert_eq!(written["isError"], false, "{written}");
+    let read = crate::units::scarlett_task_store::answer(
+        &fx.pool, &scope, THREAD, crate::units::scarlett_task_tools::TaskTool::Check, &json!({}),
+    ).await;
+    assert_eq!(read["tasks"], written["tasks"]);
+    assert_eq!(stored_tasks(&fx).await?, Some(written["tasks"].clone()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn task_state_cannot_be_read_or_replaced_by_another_project() -> TestResult {
+    let fx = fixture().await?;
+    let original = seed_older_task(&fx).await?;
+    let other = scarlett_runtime::pg::memory_api::MemoryScope::new("local", uuid::Uuid::new_v4());
+    let check = crate::units::scarlett_task_store::answer(
+        &fx.pool, &other, THREAD, crate::units::scarlett_task_tools::TaskTool::Check, &json!({}),
+    ).await;
+    assert_eq!(check["tasks"], json!([]));
+    let write = crate::units::scarlett_task_store::answer(
+        &fx.pool, &other, THREAD, crate::units::scarlett_task_tools::TaskTool::Write,
+        &serde_json::from_str::<Value>(WRITE)?,
+    ).await;
+    assert_eq!(write["isError"], true);
+    assert_eq!(stored_tasks(&fx).await?, Some(original));
+    Ok(())
 }
 
 async fn seed_thread(fx: &Fixture) -> TestResult {
@@ -281,7 +324,7 @@ async fn code_agent_stream_executes_task_write_and_persists_task_store() -> Test
     )
     .await?;
 
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&bytes));
     let events = String::from_utf8(bytes.to_vec())?;
     assert!(events.contains("Verify persisted task"), "{events}");
     assert!(events.contains("Task persisted"), "{events}");
@@ -320,6 +363,8 @@ async fn foreign_resource_cannot_read_or_write_task_state() -> TestResult {
 
     for (path, tool, read_only) in [
         ("generate", "task_check", true),
+        ("generate", "task_write", false),
+        ("stream", "task_check", true),
         ("stream", "task_write", false),
     ] {
         let mut body = generate_body(Some((THREAD, "another-resource")));

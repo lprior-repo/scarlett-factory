@@ -153,7 +153,7 @@ impl AsyncTurn<'_, '_, '_> {
                 };
                 Ok((Some(decision), None))
             }
-            (WaitKind::Interactive(payload), WaitAnswer::Interactive(answer))
+            (WaitKind::Interactive(payload) | WaitKind::InteractiveSchema { payload, .. }, WaitAnswer::Interactive(answer))
                 if denied_reason.is_none() && !self.cancelled() =>
             {
                 self.begin_effect().await?;
@@ -165,7 +165,7 @@ impl AsyncTurn<'_, '_, '_> {
                     .map_err(|error| ControllerRoundError::Persist(StepFailure::tool(error)))?;
                 Ok((None, Some(value)))
             }
-            (WaitKind::Interactive(_), WaitAnswer::Interactive(_)) => Ok((None, None)),
+            (WaitKind::Interactive(_) | WaitKind::InteractiveSchema { .. }, WaitAnswer::Interactive(_)) => Ok((None, None)),
             _ => Err(ControllerRoundError::Direct(FactoryError::new(
                 "controller answer does not match checkpoint",
             ))),
@@ -214,21 +214,28 @@ impl AsyncTurn<'_, '_, '_> {
         payload: Value,
         denied_reason: &mut Option<&'static str>,
     ) -> Result<Option<Value>, ControllerRoundError> {
+        let schema = self.config.tools.iter().find(|tool| {
+            tool["name"].as_str() == Some(call.name.as_str()) || tool["function"]["name"].as_str() == Some(call.name.as_str())
+        }).and_then(|tool| tool.get("resumeSchema")).cloned();
         if self.deps.approval.durable() {
+            let kind = match &schema {
+                Some(schema) => WaitKind::InteractiveSchema { payload: payload.clone(), schema: schema.clone() },
+                None => WaitKind::Interactive(payload.clone()),
+            };
             self.checkpoint(
                 chat,
                 remaining,
                 batch,
                 call,
                 args,
-                WaitKind::Interactive(payload.clone()),
+                kind,
             )
             .await?;
         }
         let run = self
             .deps
             .approval
-            .arm_interactive(&call.id, &call.name)
+            .arm_interactive_schema(&call.id, &call.name, schema.as_ref())
             .map_err(|error| ControllerRoundError::Persist(StepFailure::approval(error)))?;
         if !self.cancelled() {
             self.emit(json!({
@@ -418,10 +425,11 @@ impl AsyncTurn<'_, '_, '_> {
         args: &Value,
         remaining: &RequestBudget,
     ) -> Result<InteractiveTool, ControllerRoundError> {
+        let workspace = self.deps.tools.invocation_workspace().cloned();
         match self
             .deps
             .tools
-            .execute_in_round(&call.name, args, remaining.remaining_rounds)
+            .execute_with_context(&call.name, args, remaining.remaining_rounds, ToolInvocationContext { workspace: workspace.as_ref() })
             .await
         {
             Ok(result) => Ok(result),

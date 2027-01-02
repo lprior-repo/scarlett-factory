@@ -324,6 +324,8 @@ async fn assert_stop_frees_the_card(pool: &PgPool, app: &Router) -> TestResult {
           AND r.closed_at IS NOT NULL)",
     )
     .await?;
+    sqlx::query("UPDATE factory_board_items SET metadata=jsonb_set(COALESCE(metadata, '{}'::jsonb), '{planType}', to_jsonb('planned'::text)) WHERE id=$1::uuid")
+        .bind(CARD).execute(pool).await?;
     let revision: i32 =
         sqlx::query_scalar("SELECT revision FROM factory_board_items WHERE id = $1::uuid")
             .bind(CARD)
@@ -340,6 +342,9 @@ async fn assert_stop_frees_the_card(pool: &PgPool, app: &Router) -> TestResult {
     )
     .await?;
     assert_eq!(moved["result"]["stage"], "canceled");
+    let plan: String = sqlx::query_scalar("SELECT metadata->>'planType' FROM factory_board_items WHERE id=$1::uuid")
+        .bind(CARD).fetch_one(pool).await?;
+    assert_eq!(plan, "canceled");
     Ok(())
 }
 

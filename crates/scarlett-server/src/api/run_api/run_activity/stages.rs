@@ -49,11 +49,14 @@ pub(super) async fn list(
 }
 
 pub(super) async fn context_window(
-    _request: RequestView<'_>,
+    request: RequestView<'_>,
     context: &Context,
     id: &str,
     stage_id: &str,
 ) -> Result<Response, ApiError> {
+    if *request.method != axum::http::Method::GET {
+        return Err(ApiError::new(axum::http::StatusCode::METHOD_NOT_ALLOWED, "Method not allowed."));
+    }
     let id = run_id(id)?;
     let scope = context.run_scope()?;
     let stage_id = crate::spa::percent_decode(stage_id)

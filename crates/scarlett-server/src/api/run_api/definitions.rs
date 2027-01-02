@@ -144,6 +144,7 @@ pub fn production_state(pool: PgPool) -> AppState {
         runs: Arc::new(PgRunDefinitions::new(pool.clone())),
         authority: Arc::new(LocalAuthority::new(pool.clone())),
         configuration: Arc::new(PgConfigurationStore::new(pool.clone(), local_enabled)),
+        model_catalog: Some(super::model_catalog::registry_catalog()),
         pool,
     }
 }
@@ -154,6 +155,7 @@ pub struct AppState {
     pub runs: Arc<dyn RunDefinitions>,
     pub authority: Arc<dyn Authority>,
     pub configuration: Arc<PgConfigurationStore>,
+    pub model_catalog: Option<Arc<super::models::Catalog>>,
 }
 
 #[derive(Debug)]
@@ -665,6 +667,12 @@ async fn create_run(
     }
     let scope = actor.scope();
     let mut intent = intent;
+    if let Some(catalog) = &state.model_catalog {
+        let (provider, model) = catalog.admit_run_model(intent.args.model.as_deref(), intent.args.provider.as_deref())
+            .map_err(|error| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "model_invalid", error))?;
+        intent.args.provider = Some(provider);
+        intent.args.model = Some(model);
+    }
     let mut transaction = state.pool.begin().await.map_err(|error| {
         ApiError::without_code(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -675,6 +683,13 @@ async fn create_run(
         .await
         .map_err(version_error)?;
     if intent.args.dry_run == Some(true) {
+        if intent.environment_id.as_deref().is_some_and(|id| id != "local") {
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "dry_run_environment_invalid",
+                "Dry runs require the local environment.",
+            ));
+        }
         if !state.configuration.local_enabled() {
             return Err(ApiError::new(
                 StatusCode::FORBIDDEN,
@@ -683,31 +698,30 @@ async fn create_run(
             ));
         }
         intent.environment_id = Some("local".to_owned());
-    } else {
-        let defaults = state
-            .configuration
-            .resolve_run_defaults_for(
-                Scope::new(scope.org().to_owned(), scope.project()),
-                &mut transaction,
-                intent.environment_id.as_deref(),
-            )
-            .await
-            .map_err(configuration_error)?;
-        let environment = selected_environment(&defaults, intent.environment_id.as_deref())?;
-        intent.manifest_settings = Some(manifest_snapshot(&defaults, environment)?);
-        state
-            .configuration
-            .record_run_revisions(
-                Scope::new(scope.org().to_owned(), scope.project()),
-                &mut transaction,
-                environment,
-                &defaults.mcp_servers,
-            )
-            .await
-            .map_err(configuration_error)?;
-        if intent.environment_id.is_none() {
-            intent.environment_id = Some("default".to_owned());
-        }
+    }
+    let defaults = state
+        .configuration
+        .resolve_run_defaults_for(
+            Scope::new(scope.org().to_owned(), scope.project()),
+            &mut transaction,
+            intent.environment_id.as_deref(),
+        )
+        .await
+        .map_err(configuration_error)?;
+    let environment = selected_environment(&defaults, intent.environment_id.as_deref())?;
+    intent.manifest_settings = Some(manifest_snapshot(&defaults, environment)?);
+    state
+        .configuration
+        .record_run_revisions(
+            Scope::new(scope.org().to_owned(), scope.project()),
+            &mut transaction,
+            environment,
+            &defaults.mcp_servers,
+        )
+        .await
+        .map_err(configuration_error)?;
+    if intent.environment_id.is_none() {
+        intent.environment_id = Some("default".to_owned());
     }
     transaction.commit().await.map_err(|error| {
         ApiError::without_code(
@@ -1014,9 +1028,26 @@ async fn load_run_graph(
             }
             other => definition_error(other),
         })?;
-    let graph = scarlett_flow::yaml::load(&definition.source)
-        .map_err(|_| ApiError::without_code(StatusCode::NOT_FOUND, "Graph not found."))?;
-    let name = versions::workflow_name("workflow.yaml", &definition.source);
+    let hash: scarlett_runtime::api_runs::blobs::BlobHash = definition.workflow_version_id.to_string().parse()
+        .map_err(|_| ApiError::without_code(StatusCode::INTERNAL_SERVER_ERROR, "Stored bundle digest is invalid."))?;
+    let project = actor.scope().project().to_string();
+    let scope = scarlett_runtime::api_runs::blobs::RunScope::new(
+        &actor.organization_id, &project, Uuid::from_bytes(run_id.0.to_bytes()),
+    );
+    let bytes = scarlett_runtime::api_runs::blobs::BlobStore::new(state.pool.clone())
+        .read(scope, &hash).await
+        .map_err(|_| ApiError::without_code(StatusCode::INTERNAL_SERVER_ERROR, "Stored bundle could not be read."))?
+        .ok_or_else(|| ApiError::without_code(StatusCode::INTERNAL_SERVER_ERROR, "Stored bundle is missing."))?;
+    if scarlett_runtime::api_runs::blobs::BlobHash::of(&bytes) != hash {
+        return Err(ApiError::without_code(StatusCode::INTERNAL_SERVER_ERROR, "Stored bundle digest mismatch."));
+    }
+    let bundle: WorkflowVersion = serde_json::from_slice(&bytes)
+        .map_err(|_| ApiError::without_code(StatusCode::INTERNAL_SERVER_ERROR, "Stored bundle is invalid."))?;
+    let source = bundle.execution_source()
+        .map_err(|_| ApiError::without_code(StatusCode::INTERNAL_SERVER_ERROR, "Stored bundle is invalid."))?;
+    let graph = versions::load_workflow(&bundle.entrypoint, &source)
+        .map_err(|_| ApiError::without_code(StatusCode::INTERNAL_SERVER_ERROR, "Stored graph is invalid."))?;
+    let name = versions::workflow_name(&bundle.entrypoint, &source);
     Ok((name, graph))
 }
 

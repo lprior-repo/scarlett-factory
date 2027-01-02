@@ -175,6 +175,48 @@ async fn takeover_skips_retained_timer_in_fork() {
 }
 
 #[tokio::test]
+async fn takeover_keeps_latest_foreach_result_after_retained_item() {
+    let id = "replay-foreach-takeover";
+    let source = "foreach-source";
+    let fork = "foreach-fork";
+    let definition = native_tests::workflow(id, json!({}), json!([
+        {"id":"items","type":"foreach","opts":{"concurrency":2},"step":{"id":"item","type":"sleep","duration":0}},
+        {"id":"finish","type":"mapping","mapConfig":"{\"value\":{\"step\":\"item\",\"path\":\"value\"}}"}
+    ]));
+    let (_db, storage, workflow) = native_tests::fixture(id, definition, source).await;
+    let headers = axum::http::HeaderMap::new();
+    let extensions = axum::http::Extensions::new();
+    let services = Services { storage: &storage, extensions: &extensions, headers: &headers };
+    let input = json!([{"value":1},{"value":2}]);
+    let original = start(&services, MountedRun { pool:&storage.pool, workflow_id:id, workflow:&workflow, run_id:source, project_id:Some(native_tests::PROJECT) }, &json!({"inputData":input}), false).await.expect("source");
+    crate::units::workflows::persist_prepared_run(MountedRun { pool:&storage.pool, workflow_id:id, workflow:&workflow, run_id:fork, project_id:Some(native_tests::PROJECT) }, None).await.expect("prepare fork");
+    let digest = engine::fingerprint(&workflow).expect("fingerprint");
+    let key = journal::RunKey { workflow:id, run:fork, digest:&digest };
+    let owner = claim_run_ownership(&storage.pool, fork, "first-owner", 60000, false, None).await.expect("claim").record.expect("owner");
+    let fence = RunWriteFence { run_id:fork, owner_id:&owner.owner_id, generation:owner.generation };
+    let retained = original["steps"]["item@0/0"].clone();
+    let plan = json!({"source":source,"target":"0/1","retained":{"0/0":{"key":"item@0/0","id":"item","record":retained}},"order":["0/0"]});
+    let mut header = execution_header(&json!({"runId":fork,"status":"running","steps":{},"stepExecutionPath":[],"input":input}), None, &workflow, chrono::Utc::now());
+    header["scarlettEngine"] = json!("scarlett-v1");
+    header["scarlettDigest"] = json!(&digest);
+    header["scarlettReplay"] = plan;
+    sqlx::query("UPDATE public.scarlett_workflow_runs SET status='running',header=$3 WHERE workflow_name=$1 AND run_id=$2 AND project_id=$4").bind(id).bind(fork).bind(header).bind(native_tests::PROJECT).execute(&storage.pool).await.expect("running fork");
+    journal::append(&storage.pool, key, fence, 1, &native::admitted(&workflow, &input, &json!({"inputData":input}))).await.expect("admission");
+    journal::append(&storage.pool, key, fence, 2, &json!({"type":"started","index":0,"startedAtMs":1})).await.expect("started");
+    journal::append(&storage.pool, key, fence, 3, &json!({"type":"progress","index":0,"instancePath":"0/1","id":"item","key":"item@0/1","startedAtMs":1,"step":{"status":"success","input":{"value":2},"output":{"value":9},"startedAt":1,"endedAt":2,"instancePath":"0/1"}})).await.expect("item receipt");
+    journal::append(&storage.pool, key, fence, 4, &json!({"type":"completed","index":0,"output":[{"value":1},{"value":9}],"startedAtMs":1,"endedAtMs":2})).await.expect("completed");
+    release_run_ownership(&storage.pool, fork, owner.generation, &owner.owner_id).await.expect("release");
+    recovery::recover_one(&storage, id, fork).await.expect("takeover");
+    let resumed = read_v2_workflow_run_detail(&storage.pool, id, fork).await.expect("read fork").expect("fork");
+    assert_eq!(resumed.snapshot["status"], "success");
+    assert_eq!(resumed.snapshot["result"], json!({"value":9}));
+    assert_eq!(resumed.snapshot["steps"]["item@0/0"], retained);
+    let unchanged = read_v2_workflow_run_detail(&storage.pool, id, source).await.expect("read source").expect("source");
+    assert_eq!(unchanged.snapshot["steps"], original["steps"]);
+    assert_eq!(unchanged.snapshot["result"], original["result"]);
+}
+
+#[tokio::test]
 async fn takeover_preserves_retained_steps_in_completed_nested_composite() {
     let id = "replay-composite-takeover";
     let source = "replay-source";

@@ -13,6 +13,8 @@ pub(crate) mod workflows;
 pub(crate) mod workspace_skill;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod routed_tests;
 
 macro_rules! route_tabs {
     ($name:ident { $($tab:ident => $path:literal),+ $(,)? }) => {

@@ -58,7 +58,7 @@ pub(super) async fn execute(
         };
         id.into_owned()
     };
-    let (data, headers) = match super::tool_calls::read_tool_call(request).await {
+    let (data, headers, _) = match super::tool_calls::read_tool_call(request).await {
         Ok(call) => call,
         Err(response) => return response,
     };
@@ -87,6 +87,7 @@ pub(super) async fn execute(
 enum Operation {
     Read(Tool, Arguments),
     Search(search::Query),
+    Decision(Vec<(&'static str, search::Query)>),
 }
 
 #[derive(Clone, Copy)]
@@ -113,6 +114,9 @@ enum Encoding {
 
 fn parse(tool_id: &str, data: &Value) -> Result<Operation, &'static str> {
     let tool = match tool_id {
+        "search_content" if data.get("decisionPackage") == Some(&Value::Bool(true)) => {
+            return search::decision_queries(data).map(Operation::Decision);
+        }
         "find_files" | "search_content" => {
             return search::parse(tool_id, data).map(Operation::Search);
         }
@@ -197,6 +201,16 @@ fn optional_encoding(object: &Map<String, Value>) -> Result<Option<Encoding>, &'
 fn perform(checkout: &Checkout, operation: Operation) -> Result<Value, FsError> {
     let (tool, arguments) = match operation {
         Operation::Search(query) => return search::run(checkout, query).map(Value::String),
+        Operation::Decision(queries) => {
+            let mut results = serde_json::Map::new();
+            for (kind, query) in queries {
+                results.insert(kind.to_owned(), Value::String(search::run(checkout, query)?));
+            }
+            return Ok(serde_json::json!({
+                "results": results,
+                "unavailable": ["resolved_symbols", "ranked", "vector", "dependency", "type", "dataflow", "trace", "history", "proof"]
+            }));
+        }
         Operation::Read(tool, args) => (tool, args),
     };
     let path = checkout.resolve_path(&arguments.path)?;

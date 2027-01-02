@@ -999,7 +999,10 @@ async fn the_mounted_server_routes_the_terminal_path() -> TestResult {
         (None, StatusCode::UNAUTHORIZED, "Authentication required."),
     ] {
         let mut request = axum::http::Request::builder()
-            .extension(crate::connection_metadata::loopback())
+            .extension(crate::connection_metadata::ConnectionMetadata::new(
+                SocketAddr::from(([192, 0, 2, 10], 50000)),
+                SocketAddr::from(([192, 0, 2, 20], 4111)),
+            ))
             .uri(format!("/api/v1/runs/{RUN}/terminal"))
             .header(header::HOST, "localhost");
         if let Some(origin) = origin {

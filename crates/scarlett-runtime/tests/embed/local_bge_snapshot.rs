@@ -80,6 +80,7 @@ fn cosine(a: &[f64], b: &[f64]) -> f64 {
 }
 
 #[test]
+#[ignore = "requires a local ONNX Runtime library via SCARLETT_EMBED_ORT_DYLIB"]
 fn batch_embeddings_match_individual_inputs_in_order() -> TestResult {
     let model = LocalBge::load(
         &path_or_home_default(
@@ -108,6 +109,7 @@ fn batch_embeddings_match_individual_inputs_in_order() -> TestResult {
 }
 
 #[test]
+#[ignore = "requires a local ONNX Runtime library via SCARLETT_EMBED_ORT_DYLIB"]
 fn local_bge_matches_recorded_snapshot() -> TestResult {
     let desc = descriptor()?;
     let model = LocalBge::load(

@@ -2,12 +2,12 @@ use super::check;
 use serde_json::json;
 
 #[test]
-fn exactly_ninety_percent_passes_but_rounding_up_does_not() {
+fn surviving_mutants_fail_even_above_the_score_threshold() {
     let mut report = json!({
         "caught": 9, "missed": 1, "unviable": 5, "success": 0,
         "total_mutants": 15, "timeout": 0, "end_time": "2026-12-01T00:00:00Z"
     });
-    assert!(check(&report, 15).unwrap());
+    assert!(!check(&report, 15).unwrap());
     report["caught"] = json!(899);
     report["missed"] = json!(101);
     report["total_mutants"] = json!(1005);

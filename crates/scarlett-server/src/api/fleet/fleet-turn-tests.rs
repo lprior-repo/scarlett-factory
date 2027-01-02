@@ -724,6 +724,7 @@ fn reserve_request<'a>(
 ) -> ReserveRequest<'a> {
     let identity = plan.route_identity();
     ReserveRequest {
+        project_id: "fixture-project",
         reservation_id,
         work_id,
         owner_id: "fixture-owner",

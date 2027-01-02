@@ -11,6 +11,20 @@ fn rejected(source: &str) -> yaml_guard::Error {
 }
 
 #[test]
+fn model_session_accepts_boolean_or_null_and_rejects_other_settings() -> TestResult {
+    for (setting, expected) in [("true", json!(true)), ("false", json!(false)), ("null", json!(null))] {
+        let source = format!("nodes: {{writer: {{step: model, config: {{prompt: hi, session: {setting}}}}}}}");
+        let graph = yaml::load(&source)?;
+        assert_eq!(graph.graph().nodes[0].config["session"], expected);
+    }
+    let absent = yaml::load("nodes: {writer: {step: model, config: {prompt: hi}}}")?;
+    assert!(absent.graph().nodes[0].config.get("session").is_none());
+    assert!(yaml::load("nodes: {writer: {step: model, config: {prompt: hi, session: enabled}}}").is_err());
+    assert!(yaml::load("nodes: {writer: {step: model, config: {prompt: hi, unrelated: true}}}").is_err());
+    Ok(())
+}
+
+#[test]
 fn top_level_context_defaults_are_loaded() -> TestResult {
     let checked = yaml::load(
         r#"params:
