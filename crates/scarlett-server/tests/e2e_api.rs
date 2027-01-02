@@ -6,6 +6,7 @@ mod isolation;
 mod fabro;
 mod journeys;
 mod safety;
+mod schedules;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
