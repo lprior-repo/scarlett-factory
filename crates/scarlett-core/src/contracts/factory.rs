@@ -42,7 +42,10 @@ fn positive_safe_integer(digits: &str) -> Option<u64> {
     if !positive_decimal(digits) {
         return None;
     }
-    let integer = digits.parse().ok()?;
+    let integer = match digits.parse() {
+        Ok(integer) => integer,
+        Err(_) => return None,
+    };
     (integer <= 9_007_199_254_740_991).then_some(integer)
 }
 

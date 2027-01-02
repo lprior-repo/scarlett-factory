@@ -99,8 +99,8 @@ fn valid_uuid(value: &str) -> bool {
 }
 
 #[component]
-pub(super) fn NativeInspector() -> Element {
-    let mut project = use_signal(String::new);
+pub(super) fn NativeInspector(#[props(default)] initial_project: Option<String>) -> Element {
+    let mut project = use_signal(|| initial_project.clone().unwrap_or_default());
     let mut run = use_signal(String::new);
     let mut selected = use_signal(|| None::<RunTarget>);
     let mut error = use_signal(|| None::<&'static str>);
@@ -109,9 +109,11 @@ pub(super) fn NativeInspector() -> Element {
             style { "{NATIVE_STYLES}" }
             h2 { id: "native-run-heading", "Native workflow run" }
             p { id: "native-project-help", "Only registered Factory projects are accessible here. Standalone project labels are not supported." }
-            ProjectPicker { project, onproject: move |value: String| {
-                project.set(value); run.set(String::new()); selected.set(None); error.set(None);
-            } }
+            if initial_project.is_none() {
+                ProjectPicker { project, onproject: move |value: String| {
+                    project.set(value); run.set(String::new()); selected.set(None); error.set(None);
+                } }
+            }
             if valid_uuid(&project.read()) {
                 div { key: "{project}",
                     YamlPreview { project, onselect: move |target: RunTarget| {
@@ -132,12 +134,14 @@ pub(super) fn NativeInspector() -> Element {
                         Err(message) => { selected.set(None); error.set(Some(message)); }
                     }
                 },
-                label { r#for: "native-project-id", "Factory project UUID" }
-                input { id: "native-project-id", name: "project", required: true,
-                    aria_describedby: "native-project-help", maxlength: 36,
-                    value: "{project}", oninput: move |event| {
-                        project.set(event.value()); selected.set(None); error.set(None);
-                    } }
+                if initial_project.is_none() {
+                    label { r#for: "native-project-id", "Factory project UUID" }
+                    input { id: "native-project-id", name: "project", required: true,
+                        aria_describedby: "native-project-help", maxlength: 36,
+                        value: "{project}", oninput: move |event| {
+                            project.set(event.value()); selected.set(None); error.set(None);
+                        } }
+                }
                 label { r#for: "native-run-id", "Run UUID" }
                 input { id: "native-run-id", name: "run", required: true,
                     maxlength: 36, value: "{run}", oninput: move |event| {

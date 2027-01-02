@@ -4,12 +4,14 @@ use axum::{
     middleware::{Next, from_fn},
     response::IntoResponse as _,
 };
-use scarlett_runtime::pg::mcp_server::{NewTask, ProjectRef, insert_task};
+use scarlett_runtime::pg::mcp_server::{
+    NewTask, ProjectRef, TaskFilter, TaskStatus, insert_task, list_tasks, recover_expired,
+};
 use std::sync::{Arc, Mutex, PoisonError};
 
 const TASKS: &str = "/api/mcp/scarlett/tasks";
 const TASKS_EXTENSION: &str = "io.modelcontextprotocol/tasks";
-const ANONYMOUS: &str = "Lxg6TmRJOvPzd_dF7aUCNjzT5-9uTSZtREdY3gqF_Mg";
+
 const ASK: &str = "8BIKpKRdi6FMio68DbxJYwPVRZb7yBA5xGx1qkyI40Y";
 
 type Calls = Arc<Mutex<Vec<(String, Value)>>>;
@@ -94,6 +96,19 @@ fn with_approval_workflow(router: Router, pool: sqlx::PgPool, calls: Calls) -> R
 }
 
 async fn seed(pool: &sqlx::PgPool, project: &str, key: &str, status: &str) -> TestResult {
+    seed_leased(pool, project, key, status, "fixture-server", -1_000).await
+}
+
+async fn seed_leased(
+    pool: &sqlx::PgPool,
+    project: &str,
+    key: &str,
+    status: &str,
+    owner_id: &str,
+    lease_ms: i64,
+) -> TestResult {
+    let identity = mcp_identity(project)?;
+    let owner = crate::units::builtin_mcp::tasks::hash(&identity);
     sqlx::query(
         r#"INSERT INTO public.scarlett_workflow_runs
             (workflow_name, run_id, status, header, "lastSeq", "startStateSeq", "stateShared",
@@ -118,9 +133,11 @@ async fn seed(pool: &sqlx::PgPool, project: &str, key: &str, status: &str) -> Te
             surface: "start_workflow",
             workflow_name: "approval",
             run_id: &format!("run-{key}"),
-            principal_key: ANONYMOUS,
-            client_label: Some("anonymous"),
+            principal_key: &owner,
+            client_label: Some(&identity),
             ttl_ms: 86_400_000,
+            owner_id,
+            lease_ms,
         },
     )
     .await?;
@@ -204,8 +221,8 @@ async fn a_started_workflow_is_a_task_that_outlives_the_server() -> TestResult {
     let task = &found["task"];
     assert_eq!(task["status"], "completed");
     assert_eq!(task["surface"], "start_workflow");
-    assert_eq!(task["principalKey"], ANONYMOUS);
-    assert_eq!(task["clientLabel"], "anonymous");
+    assert_eq!(task["principalKey"], mcp_owner(PROJECT)?);
+    assert_eq!(task["clientLabel"], mcp_identity(PROJECT)?);
     assert_eq!(task["result"], finished["result"]);
     let (status, listed) = send(&restarted, Method::GET, TASKS, None).await?;
     assert_eq!(status, StatusCode::OK, "{listed}");
@@ -249,7 +266,8 @@ async fn a_started_workflow_is_a_task_that_outlives_the_server() -> TestResult {
     assert_eq!(refused["result"]["isError"], true, "{refused}");
     assert_eq!(keys(&neighbour, "").await?.0, Vec::<String>::new());
 
-    let (status, refused) = post(&server, "find", json!({"taskId":id})).await?;
+    let projectless = mcp_authenticated(&fx, server, PROJECT).await?;
+    let (status, refused) = post(&projectless, "find", json!({"taskId":id})).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(refused["code"], "project_required");
     let read_only = in_project(
@@ -260,6 +278,31 @@ async fn a_started_workflow_is_a_task_that_outlives_the_server() -> TestResult {
     .await?;
     let (_, narrowed) = send(&read_only, Method::GET, TASKS, None).await?;
     assert_eq!(narrowed, json!({"surfaces":[],"tasks":[]}));
+    Ok(())
+}
+
+const PEER: &str = "a7100000-0000-4000-8000-000000000009";
+
+#[tokio::test]
+async fn another_credential_in_the_same_project_cannot_read_or_list_tasks() -> TestResult {
+    let fx = fixture().await?;
+    let base = with_approval_workflow(router_for(&fx).await?, fx.pool.clone(), Calls::default());
+    let server = hosted(base, HostOptions::default());
+    let router = in_project(&fx, server.clone(), PROJECT).await?;
+    let peer = in_project_as(&fx, server, PEER, PROJECT).await?;
+    let task_id = "credential-owned-task-id";
+    let key = crate::units::builtin_mcp::tasks::hash(task_id);
+    seed(&fx.pool, PROJECT, &key, "success").await?;
+    assert_eq!(keys(&router, "").await?.0, [key.clone()]);
+    assert_eq!(keys(&peer, "").await?.0, Vec::<String>::new());
+    let (status, found) = post(&router, "find", json!({"taskId":task_id})).await?;
+    assert_eq!(status, StatusCode::OK, "{found}");
+    let (status, hidden) = post(&peer, "find", json!({"taskId":task_id})).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{hidden}");
+    assert_eq!(hidden, json!({"error":"Task not found"}));
+    let (status, hidden) = post(&peer, &format!("{key}/cancel"), json!({})).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{hidden}");
+    assert_eq!(hidden, json!({"error":"Task not found"}));
     Ok(())
 }
 
@@ -288,8 +331,6 @@ async fn task_lists_filter_and_page_inside_one_project() -> TestResult {
         keys(&router, "limit=2&cursor=middle").await?,
         (vec!["oldest".to_owned()], Value::Null)
     );
-    let other = "client=someone-else";
-    let own = format!("client={ANONYMOUS}&status=working");
     for (query, expected) in [
         ("status=input_required", vec!["oldest"]),
         ("status=completed", vec!["middle"]),
@@ -297,8 +338,8 @@ async fn task_lists_filter_and_page_inside_one_project() -> TestResult {
         ("surface=another", vec![]),
         ("key=hidden", vec![]),
         ("cursor=hidden", vec![]),
-        (other, vec![]),
-        (own.as_str(), vec!["newest"]),
+        ("client=someone-else", vec!["newest"]),
+        ("client=someone-else&status=working", vec![]),
     ] {
         assert_eq!(keys(&router, query).await?.0, expected, "{query}");
     }
@@ -424,5 +465,124 @@ async fn answers_resume_or_cancel_the_waiting_run_once() -> TestResult {
         assert_eq!(refused, missing, "{path}");
     }
     assert_eq!(taken(&calls), []);
+    Ok(())
+}
+
+#[tokio::test]
+async fn recovery_fails_only_expired_start_leases_and_never_restarts_them() -> TestResult {
+    let fx = fixture().await?;
+    let calls = Calls::default();
+    let base = with_approval_workflow(router_for(&fx).await?, fx.pool.clone(), Arc::clone(&calls));
+    let router = in_project(&fx, hosted(base, HostOptions::default()), PROJECT).await?;
+    seed(&fx.pool, PROJECT, "crashed", "pending").await?;
+    seed_leased(
+        &fx.pool,
+        PROJECT,
+        "own-orphan",
+        "pending",
+        crate::server_process::owner_id(),
+        -1_000,
+    )
+    .await?;
+    insert_task(
+        &fx.pool,
+        ProjectRef {
+            org_id: "local",
+            project_id: PROJECT,
+        },
+        &NewTask {
+            task_key: "live",
+            server_id: "scarlett",
+            surface: "start_workflow",
+            workflow_name: "approval",
+            run_id: "run-live",
+            principal_key: ANONYMOUS,
+            client_label: Some("anonymous"),
+            ttl_ms: 86_400_000,
+            owner_id: crate::server_process::owner_id(),
+            lease_ms: 60_000,
+        },
+    )
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO public.scarlett_workflow_runs
+            (workflow_name, run_id, status, header, "lastSeq", "startStateSeq", "stateShared",
+             "stateSeq", "statePatchCount", "statePatchBytes", "runToken",
+             "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+         VALUES ('approval', 'run-live', 'pending', jsonb_build_object('status', 'pending'), 1, 0,
+             false, 0, 0, 0, 'test-token', now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC',
+             now(), now())"#,
+    )
+    .execute(&fx.pool)
+    .await?;
+
+    let project = ProjectRef {
+        org_id: "local",
+        project_id: PROJECT,
+    };
+    let failed = recover_expired(&fx.pool).await?;
+    assert_eq!(failed, 2);
+
+    let tasks = list_tasks(&fx.pool, project, "scarlett", &TaskFilter {
+        limit: 50,
+        ..TaskFilter::default()
+    })
+    .await?;
+    let crashed = tasks
+        .iter()
+        .find(|task| task.task_key == "crashed")
+        .ok_or("crashed task missing")?;
+    assert_eq!(crashed.status, TaskStatus::Failed);
+    assert!(
+        crashed
+            .failure
+            .as_deref()
+            .is_some_and(|message| message.contains("was not restarted")),
+        "{crashed:?}"
+    );
+    let own_orphan = tasks
+        .iter()
+        .find(|task| task.task_key == "own-orphan")
+        .ok_or("own-orphan task missing")?;
+    assert_eq!(own_orphan.status, TaskStatus::Failed);
+    let live = tasks
+        .iter()
+        .find(|task| task.task_key == "live")
+        .ok_or("live task missing")?;
+    assert_eq!(live.status, TaskStatus::Working, "{live:?}");
+
+    let statuses: Vec<(String, String)> = sqlx::query_as(
+        "SELECT run_id, status FROM public.scarlett_workflow_runs
+         WHERE workflow_name = 'approval'
+           AND run_id IN ('run-crashed', 'run-live', 'run-own-orphan')
+         ORDER BY run_id",
+    )
+    .fetch_all(&fx.pool)
+    .await?;
+    assert_eq!(
+        statuses,
+        [
+            ("run-crashed".to_owned(), "failed".to_owned()),
+            ("run-live".to_owned(), "pending".to_owned()),
+            ("run-own-orphan".to_owned(), "failed".to_owned())
+        ]
+    );
+    let (_, listed) = send(&router, Method::GET, &format!("{TASKS}?key=crashed"), None).await?;
+    assert_eq!(listed["tasks"][0]["status"], "failed", "{listed}");
+    assert!(
+        listed["tasks"][0]["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("was not restarted")),
+        "{listed}"
+    );
+
+    assert_eq!(recover_expired(&fx.pool).await?, 0);
+    assert!(taken(&calls).is_empty());
+    let runs: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.scarlett_workflow_runs WHERE workflow_name = 'approval'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(runs, 3);
     Ok(())
 }

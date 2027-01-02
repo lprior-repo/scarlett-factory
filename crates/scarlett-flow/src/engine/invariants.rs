@@ -67,13 +67,20 @@ pub(super) fn assert_changed_firings(s: &State, firing: Option<FiringId>, prior:
     let graph = s.live.graph();
     if let Some(item) = firing.and_then(|id| s.firing(id)) {
         assert!(graph.nodes.get(item.node.as_usize()).is_some());
-        assert!(item.stage != Stage::Running || s.running != 0);
+        if item.stage == Stage::Running {
+            assert!(s.running != 0);
+        }
     }
     assert!(prior <= s.firings.len());
     if let Some(added) = s.firings.get(prior..) {
         assert!(added.iter().all(|item| {
-            graph.nodes.get(item.node.as_usize()).is_some()
-                && (item.stage != Stage::Running || s.running != 0)
+            if graph.nodes.get(item.node.as_usize()).is_none() {
+                return false;
+            }
+            match item.stage {
+                Stage::Running => s.running != 0,
+                _ => true,
+            }
         }));
     }
 }

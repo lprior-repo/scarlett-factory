@@ -20,6 +20,8 @@ const TEMPLATE: &str = "agent-builder-template";
 const PROCESSOR: &str = "code-agent-input-processor";
 const BUILDER_RUNS: &str = "/api/agent-builder/merge-template/runs";
 const GENERIC_RUNS: &str = "/api/workflows/code-agent-input-processor/runs";
+const PROJECT: &str = "11111111-1111-1111-1111-111111111111";
+const OTHER_PROJECT: &str = "22222222-2222-2222-2222-222222222222";
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -29,15 +31,37 @@ async fn mounted() -> TestResult<(ReplayDb, PgPool, Router)> {
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name) VALUES ($1::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(PROJECT)
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name) VALUES ($1::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(OTHER_PROJECT)
+    .execute(&pool)
+    .await?;
     let router = crate::units::test_app(storage);
     Ok((db, pool, router))
 }
 
 async fn get(router: &Router, path: &str, status: StatusCode) -> TestResult<Value> {
+    get_as(router, path, status, PROJECT).await
+}
+
+async fn get_as(
+    router: &Router,
+    path: &str,
+    status: StatusCode,
+    project: &str,
+) -> TestResult<Value> {
     let request = Request::builder()
         .uri(path)
         .header("host", "localhost")
         .header("origin", "http://localhost")
+        .header("x-scarlett-project", project)
         .header("x-resource-id", "spoofed-resource")
         .body(Body::empty())?;
     let response = router.clone().oneshot(request).await?;
@@ -53,6 +77,17 @@ async fn checkpoint(
     run: &str,
     state: Option<&Value>,
     state_base: Option<&Value>,
+) -> TestResult<i32> {
+    checkpoint_as(pool, workflow, run, state, state_base, PROJECT).await
+}
+
+async fn checkpoint_as(
+    pool: &PgPool,
+    workflow: &str,
+    run: &str,
+    state: Option<&Value>,
+    state_base: Option<&Value>,
+    project: &str,
 ) -> TestResult<i32> {
     let header = json!({
         "status":"suspended",
@@ -79,6 +114,7 @@ async fn checkpoint(
             workflow_name: workflow,
             run_id: run,
             resource_id: Some("journal-owner"),
+            project_id: Some(project),
             thread_id: None,
             header: &header,
             steps: &steps,
@@ -381,9 +417,9 @@ async fn older_source(pool: &PgPool) -> TestResult {
 async fn seed_older(pool: &PgPool, workflow: &str, run: &str, stamp: &str) -> TestResult {
     sqlx::query(
         r#"
-        INSERT INTO public.scarlett_workflow_snapshot (workflow_name, run_id, "resourceId", snapshot,
+        INSERT INTO public.scarlett_workflow_snapshot (workflow_name, run_id, "resourceId", project_id, snapshot,
             "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
-        VALUES ($1, $2, 'legacy-owner', $3, $4::text::timestamp,
+        VALUES ($1, $2, 'legacy-owner', $5, $3, $4::text::timestamp,
             '2035-01-02', '2035-01-01T00:00:00Z', '2035-01-02T00:00:00Z')
     "#,
     )
@@ -398,6 +434,22 @@ async fn seed_older(pool: &PgPool, workflow: &str, run: &str, stamp: &str) -> Te
         }
     }))
     .bind(stamp)
+    .bind(PROJECT)
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        r#"
+        INSERT INTO public.factory_run_bindings
+            (id, org_id, factory_project_id, work_item_id, role, thread_id, resource_id,
+             session_id, branch, status, created_at)
+        VALUES (md5($1 || ':' || $2)::uuid, 'org', $3::uuid, 'legacy', 'legacy', '',
+                'legacy-owner', '', 'legacy', 'active', now())
+        ON CONFLICT (id) DO NOTHING
+        "#,
+    )
+    .bind(workflow)
+    .bind(run)
+    .bind(PROJECT)
     .execute(pool)
     .await?;
     Ok(())
@@ -653,6 +705,48 @@ async fn detail_rejects_oversized_checkpoint_even_with_an_unimported_older_match
     assert_eq!(
         get(&router, &path, StatusCode::INTERNAL_SERVER_ERROR).await?,
         json!({"error":"Error getting agent builder action run"})
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn detail_run_in_other_project_returns_not_found() -> TestResult {
+    let (_db, pool, router) = mounted().await?;
+    checkpoint_as(
+        &pool,
+        TEMPLATE,
+        "run-other-project",
+        None,
+        None,
+        OTHER_PROJECT,
+    )
+    .await?;
+    checkpoint_as(
+        &pool,
+        PROCESSOR,
+        "run-other-project-generic",
+        None,
+        None,
+        OTHER_PROJECT,
+    )
+    .await?;
+    let path = format!("{BUILDER_RUNS}/run-other-project");
+    assert_eq!(
+        get(&router, &path, StatusCode::NOT_FOUND).await?,
+        json!({"error":"Workflow run not found"})
+    );
+    assert_eq!(
+        get_as(&router, &path, StatusCode::OK, OTHER_PROJECT).await?["runId"],
+        json!("run-other-project")
+    );
+    let generic_path = format!("{GENERIC_RUNS}/run-other-project-generic");
+    assert_eq!(
+        get(&router, &generic_path, StatusCode::NOT_FOUND).await?,
+        json!({"error":"Workflow run not found"})
+    );
+    assert_eq!(
+        get_as(&router, &generic_path, StatusCode::OK, OTHER_PROJECT).await?["runId"],
+        json!("run-other-project-generic")
     );
     Ok(())
 }

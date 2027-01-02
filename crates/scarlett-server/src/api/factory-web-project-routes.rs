@@ -145,4 +145,44 @@ pub(super) fn router(boards: Router<Original>) -> Router<Original> {
             "/web/factory/projects/{id}/run-queue",
             any(run_queue_or_original),
         )
+        .route(
+            "/web/factory/projects/{id}/cost-budgets",
+            any(factory_route_registry::fallback)
+                .get(factory_cost_routes::budgets)
+                .post(factory_cost_routes::create_budget),
+        )
+        .route(
+            "/web/factory/projects/{id}/cost-budgets/{budgetId}",
+            any(factory_route_registry::fallback)
+                .put(factory_cost_routes::update_budget)
+                .delete(factory_cost_routes::delete_budget),
+        )
+        .route(
+            "/web/factory/projects/{id}/cost-approvals",
+            any(factory_route_registry::fallback).get(factory_cost_routes::approvals),
+        )
+        .route(
+            "/web/factory/projects/{id}/cost-approvals/{approvalId}/approve",
+            any(factory_route_registry::fallback).post(factory_cost_routes::approve_approval),
+        )
+        .route(
+            "/web/factory/projects/{id}/cost-approvals/{approvalId}/dismiss",
+            any(factory_route_registry::fallback).post(factory_cost_routes::dismiss_approval),
+        )
+        .route(
+            "/web/factory/projects/{id}/cost-routing",
+            any(factory_route_registry::fallback).get(factory_cost_routes::project_routing),
+        )
+        .route(
+            "/web/factory/projects/{id}/routing-recommendations",
+            any(factory_route_registry::fallback).get(factory_cost_routes::recommendations),
+        )
+        .route(
+            "/web/factory/projects/{id}/routing-recommendations/{recommendationId}/approve",
+            any(factory_route_registry::fallback).post(factory_cost_routes::approve_recommendation),
+        )
+        .route(
+            "/web/factory/projects/{id}/routing-recommendations/{recommendationId}/dismiss",
+            any(factory_route_registry::fallback).post(factory_cost_routes::dismiss_recommendation),
+        )
 }

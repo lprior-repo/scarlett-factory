@@ -48,6 +48,9 @@ pub fn requests_changes_verdict(body: Option<&str>) -> bool {
     let Some(rest) = normalized.strip_prefix("verdict:") else {
         return false;
     };
-    let verdict = rest.strip_prefix(' ').unwrap_or(rest);
+    let verdict = match rest.strip_prefix(' ') {
+        Some(verdict) => verdict,
+        None => rest,
+    };
     verdict == "request changes" || verdict == "changes requested"
 }

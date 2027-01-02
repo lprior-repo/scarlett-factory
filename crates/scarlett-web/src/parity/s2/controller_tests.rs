@@ -183,12 +183,21 @@ impl InstallClient for FakeClient {
 }
 
 #[test]
-fn restart_redirects_accept_only_single_slash_local_paths() {
+fn restart_redirects_accept_local_paths_and_http_urls() {
     assert_eq!(
         local_redirect_path(" /install/welcome ").as_deref(),
         Some("/install/welcome")
     );
-    assert_eq!(local_redirect_path("https://example.com"), None);
+    assert_eq!(
+        local_redirect_path("https://example.com/").as_deref(),
+        Some("https://example.com/")
+    );
+    assert_eq!(
+        local_redirect_path("http://localhost:3000/install").as_deref(),
+        Some("http://localhost:3000/install")
+    );
+    assert_eq!(local_redirect_path("https://"), None);
+    assert_eq!(local_redirect_path("javascript://example.com"), None);
     assert_eq!(local_redirect_path("//example.com"), None);
     assert_eq!(local_redirect_path("relative"), None);
 }

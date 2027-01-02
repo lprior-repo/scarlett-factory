@@ -21,7 +21,7 @@ impl FromRequest<RunsState> for Call {
     type Rejection = ApiError;
 
     async fn from_request(request: Request, state: &RunsState) -> Result<Self, ApiError> {
-        let caller = state.access.authenticate(&request).await?;
+        let caller = state.access.authenticate(&request)?;
         let (parts, body) = request.into_parts();
         Ok(Self {
             caller,

@@ -143,6 +143,8 @@ CREATE TABLE IF NOT EXISTS flow.step (
     claim_no bigint NOT NULL DEFAULT 0 CHECK (claim_no >= 0),
     claimed_by text,
     claim_until timestamptz,
+    started_at timestamptz,
+    finished_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (run_id, execution, firing, attempt),
     CONSTRAINT step_run_shard_fk FOREIGN KEY (run_id, shard) REFERENCES flow.run (run_id, shard) ON DELETE CASCADE,
@@ -206,6 +208,8 @@ CREATE TABLE IF NOT EXISTS flow.timer (
 
 CREATE INDEX IF NOT EXISTS timer_shard_due
     ON flow.timer (shard, due_at, run_id, execution, firing, attempt, kind);
+CREATE INDEX IF NOT EXISTS timer_step_due
+    ON flow.timer (run_id, execution, firing, attempt, kind, due_at);
 
 CREATE OR REPLACE FUNCTION flow.notify_timer() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -370,3 +374,13 @@ CREATE TABLE IF NOT EXISTS flow.rejection_overflow (
     run_id uuid PRIMARY KEY REFERENCES flow.run ON DELETE CASCADE,
     dropped bigint NOT NULL CHECK (dropped > 0)
 );
+
+CREATE TABLE IF NOT EXISTS flow.hold (
+    run_id uuid NOT NULL REFERENCES flow.run ON DELETE CASCADE,
+    reason text NOT NULL CHECK (reason IN ('submitted', 'approval', 'paused', 'ancestor')),
+    since timestamptz NOT NULL,
+    placed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (run_id, reason)
+);
+
+CREATE INDEX IF NOT EXISTS run_parent ON flow.run (parent_run) WHERE parent_run IS NOT NULL;

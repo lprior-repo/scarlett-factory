@@ -36,7 +36,6 @@ mod pages;
 mod parity;
 mod routes;
 mod rule_decisions;
-mod s3;
 mod schedules;
 mod sessions;
 mod settings;

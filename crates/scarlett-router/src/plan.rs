@@ -16,7 +16,7 @@ pub struct Tuning {
     pub idle: Duration,
     pub tick: Duration,
     pub poll: Duration,
-    pub redaction: crate::scrub::Policy,
+    pub redaction: scarlett_scrub::Policy,
 }
 
 impl Default for Tuning {
@@ -29,7 +29,7 @@ impl Default for Tuning {
             idle: Duration::from_secs(300),
             tick: Duration::from_secs(30),
             poll: Duration::from_secs(30),
-            redaction: crate::scrub::Policy::default(),
+            redaction: scarlett_scrub::Policy::default(),
         }
     }
 }

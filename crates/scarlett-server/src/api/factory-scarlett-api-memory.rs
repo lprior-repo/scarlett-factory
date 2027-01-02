@@ -84,7 +84,8 @@ pub(super) async fn handle(
         .cloned()
         .unwrap_or_else(|| memory_scope::production_principal(storage.pool.clone(), auth.org_id));
     let headers = request.headers().clone();
-    let raw_path = request.uri().path();
+    let raw_path = request.uri().path().to_owned();
+    let raw_path = raw_path.as_str();
     // Network aliases are dispatched per route, not by prefix rewriting: the
     // status alias takes no resource/thread params and the alias query schemas
     // differ from the plain routes (contract sections 20/21/23).
@@ -101,7 +102,7 @@ pub(super) async fn handle(
     };
     let path = path.as_ref();
     let method = request.method().clone();
-    let scope = match memory_scope::resolve(resolver.as_ref(), &headers).await {
+    let scope = match memory_scope::resolve(Some(&resolver), &headers).await {
         Ok(scope) => scope,
         Err(response) => return response,
     };

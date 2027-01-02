@@ -120,10 +120,7 @@ enum Outcome {
     Unresolved,
 }
 
-async fn outcome(
-    tx: &mut Transaction<'_, Postgres>,
-    key: StepKey,
-) -> Result<Outcome, sqlx::Error> {
+async fn outcome(tx: &mut Transaction<'_, Postgres>, key: StepKey) -> Result<Outcome, sqlx::Error> {
     let state: String = sqlx::query_scalar(
         "SELECT state FROM flow.step
          WHERE run_id = $1 AND execution = $2 AND firing = $3 AND attempt = $4",
@@ -141,14 +138,19 @@ async fn outcome(
     }
 }
 
-async fn recorded(tx: &mut Transaction<'_, Postgres>, key: StepKey) -> Result<Outcome, sqlx::Error> {
-    let body: Option<Vec<u8>> = sqlx::query_scalar(
-        "SELECT body FROM flow.inbox WHERE run_id = $1 AND dedupe_key = $2",
-    )
-    .bind(key.run_id)
-    .bind(format!("step:{}:{}:{}", key.execution, key.firing, key.attempt))
-    .fetch_optional(&mut **tx)
-    .await?;
+async fn recorded(
+    tx: &mut Transaction<'_, Postgres>,
+    key: StepKey,
+) -> Result<Outcome, sqlx::Error> {
+    let body: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT body FROM flow.inbox WHERE run_id = $1 AND dedupe_key = $2")
+            .bind(key.run_id)
+            .bind(format!(
+                "step:{}:{}:{}",
+                key.execution, key.firing, key.attempt
+            ))
+            .fetch_optional(&mut **tx)
+            .await?;
     let Some(body) = body else {
         return Err(invalid("finished step has no recorded outcome"));
     };
@@ -164,6 +166,71 @@ async fn recorded(tx: &mut Transaction<'_, Postgres>, key: StepKey) -> Result<Ou
         Some("uncertain") => Ok(Outcome::Stopped(Stop::Uncertain)),
         _ => Err(invalid("unknown recorded step class")),
     }
+}
+
+#[derive(Default)]
+struct Outcomes {
+    requeued: Vec<StepKey>,
+    failed: Vec<StepKey>,
+    stopped: Vec<(StepKey, Stop)>,
+    completed: Vec<StepKey>,
+    unresolved: Vec<StepKey>,
+}
+
+impl Outcomes {
+    fn push(&mut self, key: StepKey, outcome: Outcome) {
+        match outcome {
+            Outcome::Requeued => self.requeued.push(key),
+            Outcome::Failed => self.failed.push(key),
+            Outcome::Stopped(stop) => self.stopped.push((key, stop)),
+            Outcome::Completed => self.completed.push(key),
+            Outcome::Unresolved => self.unresolved.push(key),
+        }
+    }
+
+    fn into_restarted(self) -> Restarted {
+        if !self.unresolved.is_empty() {
+            return Restarted::Uncertain {
+                requeued: self.requeued,
+                failed: self.failed,
+                stopped: self.stopped,
+                completed: self.completed,
+                unresolved: self.unresolved,
+            };
+        }
+        if !self.completed.is_empty() {
+            return Restarted::Recovered {
+                requeued: self.requeued,
+                failed: self.failed,
+                stopped: self.stopped,
+                completed: self.completed,
+            };
+        }
+        if self.stopped.is_empty() {
+            Restarted::Resumed {
+                requeued: self.requeued,
+                failed: self.failed,
+            }
+        } else {
+            Restarted::Interrupted {
+                requeued: self.requeued,
+                failed: self.failed,
+                stopped: self.stopped,
+            }
+        }
+    }
+}
+
+async fn classify_steps(
+    tx: &mut Transaction<'_, Postgres>,
+    before: Vec<InFlight>,
+) -> Result<Outcomes, sqlx::Error> {
+    let mut outcomes = Outcomes::default();
+    for step in before {
+        let result = outcome(tx, step.key).await?;
+        outcomes.push(step.key, result);
+    }
+    Ok(outcomes)
 }
 
 pub async fn restart(pool: &PgPool, project: &str, run: Uuid) -> Result<Restarted, sqlx::Error> {
@@ -195,7 +262,11 @@ pub async fn restart(pool: &PgPool, project: &str, run: Uuid) -> Result<Restarte
         tx.rollback().await?;
         return Ok(Restarted::Owned);
     }
-    let local: Vec<StepKey> = before.iter().filter(|step| step.local).map(|step| step.key).collect();
+    let local: Vec<StepKey> = before
+        .iter()
+        .filter(|step| step.local)
+        .map(|step| step.key)
+        .collect();
     if !local.is_empty() {
         tx.rollback().await?;
         return Ok(Restarted::AwaitingTakeover(local));
@@ -205,44 +276,13 @@ pub async fn restart(pool: &PgPool, project: &str, run: Uuid) -> Result<Restarte
         return Ok(Restarted::Idle);
     }
     store::expiry::resolve_run(&mut tx, run, ENGINE_VERSION, MAX_IN_FLIGHT).await?;
-    let mut requeued = Vec::new();
-    let mut failed = Vec::new();
-    let mut stopped = Vec::new();
-    let mut completed = Vec::new();
-    let mut unresolved = Vec::new();
-    for step in before {
-        match outcome(&mut tx, step.key).await? {
-            Outcome::Requeued => requeued.push(step.key),
-            Outcome::Failed => failed.push(step.key),
-            Outcome::Stopped(stop) => stopped.push((step.key, stop)),
-            Outcome::Completed => completed.push(step.key),
-            Outcome::Unresolved => unresolved.push(step.key),
-        }
-    }
-    sqlx::query("SELECT pg_notify('scarlett_flow', r.shard::text) FROM flow.run r WHERE r.run_id = $1")
-        .bind(run)
-        .execute(&mut *tx)
-        .await?;
+    let outcomes = classify_steps(&mut tx, before).await?;
+    sqlx::query(
+        "SELECT pg_notify('scarlett_flow', r.shard::text) FROM flow.run r WHERE r.run_id = $1",
+    )
+    .bind(run)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
-    if unresolved.is_empty() {
-        return Ok(if !completed.is_empty() {
-            Restarted::Recovered {
-                requeued,
-                failed,
-                stopped,
-                completed,
-            }
-        } else if stopped.is_empty() {
-            Restarted::Resumed { requeued, failed }
-        } else {
-            Restarted::Interrupted { requeued, failed, stopped }
-        });
-    }
-    Ok(Restarted::Uncertain {
-        requeued,
-        failed,
-        stopped,
-        completed,
-        unresolved,
-    })
+    Ok(outcomes.into_restarted())
 }

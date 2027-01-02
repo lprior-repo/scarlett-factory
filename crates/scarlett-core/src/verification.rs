@@ -1,5 +1,8 @@
 pub fn passed_tests(stdout: &str) -> Option<u64> {
-    test_evidence(stdout).ok()
+    match test_evidence(stdout) {
+        Ok(count) => Some(count),
+        Err(_) => None,
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TestEvidenceError {
@@ -21,7 +24,10 @@ pub fn test_evidence(stdout: &str) -> Result<u64, TestEvidenceError> {
             continue;
         };
         let rest = summary.strip_prefix("ok. ").ok_or(Invalid)?;
-        let rest = rest.strip_suffix(';').unwrap_or(rest);
+        let rest = match rest.strip_suffix(';') {
+            Some(stripped) => stripped,
+            None => rest,
+        };
         let mut passed = None;
         let mut failed = None;
         let mut ignored = None;
@@ -59,7 +65,7 @@ pub fn test_evidence(stdout: &str) -> Result<u64, TestEvidenceError> {
             _ => return Err(Invalid),
         }
     }
-    (count > 0).then_some(count).ok_or(Empty)
+    if count > 0 { Ok(count) } else { Err(Empty) }
 }
 pub fn complete_harness_runs(stdout: &str) -> Option<u64> {
     let total = passed_tests(stdout)?;
@@ -72,7 +78,10 @@ pub fn complete_harness_runs(stdout: &str) -> Option<u64> {
                 rest.strip_suffix(" tests")
                     .or_else(|| rest.strip_suffix(" test"))
             })
-            .and_then(|size| size.parse().ok())
+            .and_then(|size| match size.parse::<u64>() {
+                Ok(size) => Some(size),
+                Err(_) => None,
+            })
         {
             if open.is_some() {
                 return None;
@@ -80,13 +89,16 @@ pub fn complete_harness_runs(stdout: &str) -> Option<u64> {
             open = Some((size, std::collections::BTreeSet::new()));
         } else if let Some(summary) = line.strip_prefix("test result: ") {
             let (size, names) = open.take()?;
-            let passed = summary
-                .strip_prefix("ok. ")?
-                .split_once(" passed;")?
-                .0
-                .parse::<u64>()
-                .ok()?;
-            if passed != size || u64::try_from(names.len()).ok()? != size {
+            let raw_passed = summary.strip_prefix("ok. ")?.split_once(" passed;")?.0;
+            let passed = match raw_passed.parse::<u64>() {
+                Ok(passed) => passed,
+                Err(_) => return None,
+            };
+            let listed_names = match u64::try_from(names.len()) {
+                Ok(listed_names) => listed_names,
+                Err(_) => return None,
+            };
+            if passed != size || listed_names != size {
                 return None;
             }
             listed = listed.checked_add(size)?;

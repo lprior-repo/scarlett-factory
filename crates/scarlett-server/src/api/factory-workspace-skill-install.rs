@@ -3,6 +3,7 @@ use super::*;
 use rustix::io::Errno;
 use scarlett_runtime::session_runtime::{
     workspace_fs::WorkspaceWriter, workspace_registration::WorkspaceRegistration,
+    workspace_scope::WorkspaceScope,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -14,7 +15,7 @@ use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 struct Session<'a> {
     entry: Arc<WorkspaceRegistration>,
     storage: &'a ProjectReads,
-    auth: &'a RequestAuth,
+    scope: WorkspaceScope,
     parts: &'a Parts,
 }
 
@@ -48,8 +49,7 @@ impl Session<'_> {
             .run_mutation(
                 &self.storage.pool,
                 self.storage.integrations,
-                &self.auth.org_id,
-                &self.auth.user_id,
+                &self.scope,
                 op,
             )
             .await
@@ -74,14 +74,17 @@ pub(in crate::units::factory_scarlett_api_workspaces) async fn handle(
     body: Value,
     parts: &Parts,
 ) -> Response {
-    let Some(entry) = storage.sessions.registered_workspace(id) else {
+    let Some(scope) = auth.workspace_scope() else {
+        return error_parts(parts, StatusCode::NOT_FOUND, "Workspace not found");
+    };
+    let Some(entry) = storage.sessions.registered_workspace(id, &scope) else {
         return error_parts(parts, StatusCode::NOT_FOUND, "Workspace not found");
     };
     let writable = entry.can_write(&auth.user_id);
     let skill = body.get("skillName").and_then(Value::as_str);
     let updating = route == "skills-sh/update";
     let name = skill.map(str::to_owned);
-    let targets = match registrations::read_entry(storage, auth, entry.clone(), move |checkout| {
+    let targets = match registrations::read_entry(storage, &scope, entry.clone(), move |checkout| {
         if !writable || !updating {
             return Ok(Vec::new());
         }
@@ -123,7 +126,7 @@ pub(in crate::units::factory_scarlett_api_workspaces) async fn handle(
     let session = Session {
         entry,
         storage,
-        auth,
+        scope,
         parts,
     };
     if route != "skills-sh/install"
@@ -219,11 +222,14 @@ pub(in crate::units::factory_scarlett_api_workspaces) async fn handle(
         );
     }
     let meta = json!({"skillName":name,"owner":owner,"repo":repo});
-    match session.write(move |writer| {
-        let path = format!("{SKILLS_ROOT}/{name}");
-        let count = apply(writer, &path, bundle, meta, false)?;
-        Ok(json!({"success":true,"skillName":name,"installedPath":path,"filesWritten":count}))
-    }).await {
+    match session
+        .write(move |writer| {
+            let path = format!("{SKILLS_ROOT}/{name}");
+            let count = apply(writer, &path, bundle, meta, false)?;
+            Ok(json!({"success":true,"skillName":name,"installedPath":path,"filesWritten":count}))
+        })
+        .await
+    {
         Ok(result) => ok_parts(result, parts),
         Err(response) => response,
     }

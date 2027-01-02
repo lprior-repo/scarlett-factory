@@ -14,6 +14,14 @@ enum RunState {
     Running,
     Success(Value, String),
     Failed(String),
+    Invalid(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct ToolRunRequest {
+    tool_id: String,
+    data: Value,
+    context: Value,
 }
 
 #[component]
@@ -54,6 +62,7 @@ fn ToolDrawer(context: ScreenContext, id: String, onclose: EventHandler<()>) -> 
     let mut expanded = use_signal(|| false);
     let mut retry = use_signal(|| 0usize);
     let mut run_generation = use_signal(|| 0u64);
+    let mut last_run = use_signal(|| None::<ToolRunRequest>);
     use_drop(move || run_generation += 1);
     let agents_client = context.client.clone();
     let mut agents_retry = use_signal(|| 0usize);
@@ -74,6 +83,42 @@ fn ToolDrawer(context: ScreenContext, id: String, onclose: EventHandler<()>) -> 
     let selected_tab = if can_run { tab() } else { 0 };
     let missing_id = id.clone();
     let action_client = context.client.clone();
+    let run_tool = use_callback(move |request: ToolRunRequest| {
+        run.set(RunState::Running);
+        last_run.set(Some(request.clone()));
+        run_generation += 1;
+        let current = run_generation();
+        let client = action_client.clone();
+        let run_id = request_id();
+        let started = js_sys::Date::now();
+        spawn(async move {
+            let ToolRunRequest {
+                tool_id,
+                data,
+                context,
+            } = request;
+            let response = client.execute_tool(&tool_id, &run_id, data, context).await;
+            if run_generation() != current {
+                return;
+            }
+            match response {
+                Ok(value) => run.set(RunState::Success(
+                    value,
+                    duration(js_sys::Date::now() - started),
+                )),
+                Err(error) => run.set(RunState::Failed(error.to_string())),
+            }
+        });
+    });
+    let run_tool_retry = run_tool.clone();
+    let retry_run = move |_: ()| {
+        let request = last_run.peek().clone();
+        if let Some(request) = request {
+            run_tool_retry.call(request);
+        } else {
+            run.set(RunState::Idle);
+        }
+    };
     let content = match loaded {
         None => rsx! { Loading { label: "tool" } },
         Some(Err(error)) => {
@@ -120,23 +165,9 @@ fn ToolDrawer(context: ScreenContext, id: String, onclose: EventHandler<()>) -> 
                         }
                         if !has_input { p { "This tool takes no input. Run it as is." } }
                         button { r#type: "button", disabled: matches!(run(), RunState::Running), onclick: move |_| {
-                            let data = match parse_object(&input()) { Ok(value) => value, Err(error) => { run.set(RunState::Failed(error)); return; } };
-                            let context = match parse_object(&request_context()) { Ok(value) => value, Err(error) => { run.set(RunState::Failed(error)); return; } };
-                            run.set(RunState::Running);
-                            run_generation += 1;
-                            let current = run_generation();
-                            let client = action_client.clone();
-                            let tool_id = text(&tool, "id").to_owned();
-                            let run_id = request_id();
-                            let started = js_sys::Date::now();
-                            spawn(async move {
-                                let response = client.execute_tool(&tool_id, &run_id, data, context).await;
-                                if run_generation() != current { return; }
-                                match response {
-                                    Ok(value) => run.set(RunState::Success(value, duration(js_sys::Date::now() - started))),
-                                    Err(error) => run.set(RunState::Failed(error.to_string())),
-                                }
-                            });
+                            let data = match parse_object(&input()) { Ok(value) => value, Err(error) => { last_run.set(None); run.set(RunState::Invalid(error)); return; } };
+                            let context = match parse_object(&request_context()) { Ok(value) => value, Err(error) => { last_run.set(None); run.set(RunState::Invalid(error)); return; } };
+                            run_tool.call(ToolRunRequest { tool_id: text(&tool, "id").to_owned(), data, context });
                         }, "Run" }
                         match run() {
                             RunState::Idle => rsx! { section { h3 { "No response yet" } p { "Run the tool to see its output here." } } },
@@ -149,7 +180,11 @@ fn ToolDrawer(context: ScreenContext, id: String, onclose: EventHandler<()>) -> 
                             RunState::Failed(error) => rsx! { section {
                                 span { class: "parity-badge", "Error" }
                                 JsonView { value: json!({"error": error}) }
-                                ErrorNotice { message: "Tool execution failed".to_owned(), onretry: move |_| run.set(RunState::Idle) }
+                                ErrorNotice { message: "Tool execution failed".to_owned(), onretry: retry_run }
+                            } },
+                            RunState::Invalid(error) => rsx! { section {
+                                span { class: "parity-badge", "Error" }
+                                JsonView { value: json!({"error": error}) }
                             } },
                         }
                     }
@@ -157,7 +192,10 @@ fn ToolDrawer(context: ScreenContext, id: String, onclose: EventHandler<()>) -> 
             }
         }
     };
-    rsx! { aside { class: "parity-drawer", role: "dialog", aria_label: "Tool details",
+    rsx! { aside { class: "parity-drawer", role: "dialog", aria_label: "Tool details", tabindex: "0",
+        onmounted: move |event| async move {
+            let _ = event.data().set_focus(true).await;
+        },
         onkeydown: move |event: Event<KeyboardData>| if event.key() == Key::Escape { event.prevent_default(); onclose.call(()); },
         button { r#type: "button", onclick: move |_| onclose.call(()), "Close" }
         {content}
@@ -213,6 +251,10 @@ pub fn ToolsScreen(context: ScreenContext, tool: Option<String>) -> Element {
     };
     rsx! {
         section { class: "parity-screen parity-tools", {content} }
-        if let Some(id) = selected_tool { ToolDrawer { key: "{id}", context: context.clone(), id, onclose: move |_| close_navigation.push("/tools") } }
+        if let Some(id) = selected_tool {
+            for key in [id.clone()] {
+                ToolDrawer { key: "{key}", context: context.clone(), id: key.clone(), onclose: move |_| close_navigation.push("/tools") }
+            }
+        }
     }
 }

@@ -94,12 +94,9 @@ impl Client<'_> {
         after: Option<&str>,
         filter: &IssueFilter<'_>,
     ) -> Result<Value, LinearError> {
-        let state_types: Vec<String> = match filter.state_types {
-            Some(types) => types.to_vec(),
-            None => ACTIVE_ISSUE_STATE_TYPES
-                .iter()
-                .map(|t| (*t).to_owned())
-                .collect(),
+        let state_types: Vec<&str> = match filter.state_types {
+            Some(types) => types.iter().map(String::as_str).collect(),
+            None => ACTIVE_ISSUE_STATE_TYPES.iter().copied().collect(),
         };
         let projects = non_empty(filter.project_ids);
         let teams = non_empty(filter.team_ids);
@@ -283,7 +280,10 @@ fn nodes_of(value: &Value) -> Result<&Vec<Value>, LinearError> {
 }
 
 fn pick_one(value: &Value, key: &str) -> Value {
-    value.get(key).cloned().unwrap_or(Value::Null)
+    match value.get(key) {
+        Some(value) => value.clone(),
+        None => Value::Null,
+    }
 }
 
 fn nullish(value: Option<&Value>) -> Value {

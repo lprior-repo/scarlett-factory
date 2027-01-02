@@ -12,7 +12,10 @@ pub fn select_api_key_env_var(
     let Some(env_vars) = env_vars else {
         return Ok(fallback);
     };
-    let length = js_length(env_vars).unwrap_or(0.0);
+    let length = match js_length(env_vars) {
+        Some(length) => length,
+        None => 0.0,
+    };
     if length.is_nan() || length == 0.0 {
         return Ok(fallback);
     }

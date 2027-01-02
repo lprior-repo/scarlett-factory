@@ -3,6 +3,7 @@ use std::sync::Arc;
 use axum::{extract::Request, http::StatusCode, response::Response};
 use scarlett_runtime::session_runtime::{
     workspace_fs::Checkout, workspace_registration::WorkspaceRegistration,
+    workspace_scope::WorkspaceScope,
 };
 use serde_json::Value;
 
@@ -122,7 +123,8 @@ pub(super) async fn handle(
     } else {
         String::new()
     };
-    match registrations::read_entry(storage, &auth, entry, move |checkout| {
+    let scope = WorkspaceScope::new(&auth.org_id, entry.binding().project_id, &auth.user_id);
+    match registrations::read_entry(storage, &scope, entry, move |checkout| {
         operation.inspect(checkout, &workspace, &branch)
     })
     .await

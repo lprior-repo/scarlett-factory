@@ -56,9 +56,10 @@ pub fn format_observer_tool_arguments(
     match args {
         None => maybe_truncate("[arguments unavailable]", max_characters).into_owned(),
         Some(value) => {
-            let limit = max_characters
-                .filter(|&n| n > 0)
-                .unwrap_or(UNBOUNDED_CHARACTERS);
+            let limit = match max_characters.filter(|&n| n > 0) {
+                Some(limit) => limit,
+                None => UNBOUNDED_CHARACTERS,
+            };
             format_tool_arguments(value, limit)
         }
     }
@@ -123,7 +124,10 @@ fn format_scalar(value: &Value) -> String {
 }
 
 fn format_number(number: &Number) -> String {
-    let value = number.as_f64().unwrap_or(f64::NAN);
+    let value = match number.as_f64() {
+        Some(value) => value,
+        None => f64::NAN,
+    };
     if value == 0.0 && value.is_sign_negative() {
         "-0".to_owned()
     } else {
@@ -145,8 +149,11 @@ fn read_children(value: &Value) -> (Vec<(Key<'_>, &Value)>, bool) {
     match value {
         Value::Array(items) => {
             let shown = items.len().min(MAX_ENTRIES_PER_CONTAINER);
-            let children = (0..shown)
-                .map(|index| (Key::Index(index), &items[index]))
+            let children = items
+                .iter()
+                .take(shown)
+                .enumerate()
+                .map(|(index, value)| (Key::Index(index), value))
                 .collect();
             (children, items.len() > shown)
         }
@@ -156,7 +163,10 @@ fn read_children(value: &Value) -> (Vec<(Key<'_>, &Value)>, bool) {
             let children = keys
                 .into_iter()
                 .take(MAX_ENTRIES_PER_CONTAINER)
-                .map(|key| (Key::Name(key), &map[key]))
+                .filter_map(|key| {
+                    map.get_key_value(key)
+                        .map(|(key, value)| (Key::Name(key), value))
+                })
                 .collect();
             (children, has_more)
         }
@@ -186,7 +196,10 @@ fn array_index(key: &str) -> Option<u32> {
     if !digits || (key.len() > 1 && key.starts_with('0')) {
         return None;
     }
-    key.parse::<u32>().ok().filter(|&index| index < u32::MAX)
+    match key.parse::<u32>() {
+        Ok(index) if index < u32::MAX => Some(index),
+        _ => None,
+    }
 }
 
 fn path_digest(path: &str) -> String {
@@ -208,7 +221,10 @@ fn safe_tail(text: &str, units: usize) -> &str {
         taken = next;
         start = index;
     }
-    &text[start..]
+    match text.get(start..) {
+        Some(tail) => tail,
+        None => text,
+    }
 }
 
 fn truncate_path(path: String) -> String {
@@ -268,11 +284,21 @@ fn format_preview(path: &str, value: &str, limits: Limits, prefix: &str) -> Stri
         format!("{path}:\n{}{note}", indent_preview(visible))
     };
     let mut low: i64 = 0;
-    let mut high = total as i64;
+    let mut high = match i64::try_from(total) {
+        Ok(high) => high,
+        Err(_) => i64::MAX,
+    };
     let mut best = String::new();
-    while low <= high {
+    for _ in 0..=i64::BITS {
+        if low > high {
+            break;
+        }
         let mid = (low + high) / 2;
-        let candidate = marker(safe_slice_units(value, mid as usize));
+        let units = match usize::try_from(mid) {
+            Ok(units) => units,
+            Err(_) => usize::MAX,
+        };
+        let candidate = marker(safe_slice_units(value, units));
         let fits = if prefix.is_empty() {
             limits.fits(&candidate)
         } else {
@@ -303,7 +329,7 @@ fn append_within_budget(base: &str, addition: &str, limits: Limits) -> Option<St
 fn render_outline(entries: &[OutlineEntry], selected: &[usize], marker: Option<&str>) -> String {
     let mut lines: Vec<&str> = selected
         .iter()
-        .map(|&index| entries[index].text.as_str())
+        .filter_map(|&index| entries.get(index).map(|entry| entry.text.as_str()))
         .collect();
     if let Some(marker) = marker {
         lines.push(marker);
@@ -319,16 +345,25 @@ fn select_outline(entries: &[OutlineEntry], limits: Limits) -> String {
     }
     let mut candidates = every;
     candidates.sort_by(|&a, &b| {
-        let (left, right) = (&entries[a], &entries[b]);
-        left.depth
-            .cmp(&right.depth)
-            .then_with(|| estimate_token_count(&left.text).cmp(&estimate_token_count(&right.text)))
-            .then_with(|| utf16_len(&left.text).cmp(&utf16_len(&right.text)))
-            .then_with(|| a.cmp(&b))
+        let left = entries.get(a);
+        let right = entries.get(b);
+        match (left, right) {
+            (Some(left), Some(right)) => left
+                .depth
+                .cmp(&right.depth)
+                .then_with(|| {
+                    estimate_token_count(&left.text).cmp(&estimate_token_count(&right.text))
+                })
+                .then_with(|| utf16_len(&left.text).cmp(&utf16_len(&right.text)))
+                .then_with(|| a.cmp(&b)),
+            _ => a.cmp(&b),
+        }
     });
     let mut selected: Vec<usize> = Vec::new();
     for candidate in candidates {
-        let position = selected.binary_search(&candidate).unwrap_or_else(|at| at);
+        let position = match selected.binary_search(&candidate) {
+            Ok(position) | Err(position) => position,
+        };
         selected.insert(position, candidate);
         if !limits.fits(&render_outline(
             entries,
@@ -348,20 +383,46 @@ fn select_outline(entries: &[OutlineEntry], limits: Limits) -> String {
     ellipsis_or_empty(limits)
 }
 
-fn format_container<'a>(root: &'a Value, limits: Limits) -> String {
-    let mut outline: Vec<OutlineEntry> = Vec::new();
-    let mut previews: Vec<(String, &'a str)> = Vec::new();
-    let mut pending: VecDeque<Pending<'a>> = VecDeque::from([Pending {
-        path: String::new(),
-        value: root,
-        depth: 0,
-    }]);
-    let mut structural_limit = false;
+struct ContainerWalk<'a> {
+    outline: Vec<OutlineEntry>,
+    previews: Vec<(String, &'a str)>,
+    pending: VecDeque<Pending<'a>>,
+    structural_limit: bool,
+}
 
-    while outline.len() < MAX_OUTLINE_ENTRIES {
-        let Some(current) = pending.pop_front() else {
-            break;
-        };
+impl<'a> ContainerWalk<'a> {
+    fn new(root: &'a Value) -> Self {
+        Self {
+            outline: Vec::new(),
+            previews: Vec::new(),
+            pending: VecDeque::from([Pending {
+                path: String::new(),
+                value: root,
+                depth: 0,
+            }]),
+            structural_limit: false,
+        }
+    }
+
+    fn walk(&mut self) {
+        for _ in 0..MAX_OUTLINE_ENTRIES {
+            if self.outline.len() >= MAX_OUTLINE_ENTRIES {
+                break;
+            }
+            let Some(current) = self.pending.pop_front() else {
+                break;
+            };
+            self.visit(current);
+        }
+        if !self.pending.is_empty() || self.structural_limit {
+            self.outline.push(OutlineEntry {
+                text: OMITTED_STRUCTURE_MARKER.to_owned(),
+                depth: STRUCTURE_MARKER_DEPTH,
+            });
+        }
+    }
+
+    fn visit(&mut self, current: Pending<'a>) {
         let is_array = current.value.is_array();
         let subject = if current.path.is_empty() {
             "arguments"
@@ -371,11 +432,11 @@ fn format_container<'a>(root: &'a Value, limits: Limits) -> String {
         let (children, has_more) = read_children(current.value);
         if children.is_empty() && !has_more {
             let kind = if is_array { "array" } else { "object" };
-            outline.push(OutlineEntry {
+            self.outline.push(OutlineEntry {
                 text: format!("{subject}: [empty {kind}]"),
                 depth: current.depth,
             });
-            continue;
+            return;
         }
         if has_more {
             let fallback = if is_array { "items" } else { "fields" };
@@ -384,68 +445,82 @@ fn format_container<'a>(root: &'a Value, limits: Limits) -> String {
             } else {
                 current.path.as_str()
             };
-            outline.push(OutlineEntry {
+            self.outline.push(OutlineEntry {
                 text: format!("{name}: ... [additional entries omitted]"),
                 depth: current.depth,
             });
         }
         for (key, child) in children {
-            if outline.len() >= MAX_OUTLINE_ENTRIES {
-                structural_limit = true;
+            if self.outline.len() >= MAX_OUTLINE_ENTRIES {
+                self.structural_limit = true;
                 break;
             }
-            let path = match key {
-                Key::Index(index) => array_path(&current.path, index),
-                Key::Name(name) => object_path(&current.path, name),
-            };
-            match child {
-                Value::String(text) if utf16_len(text) > INLINE_STRING_MAX_CHARS => {
-                    outline.push(OutlineEntry {
-                        text: format!(
-                            "{path}: <string, {} characters; preview size-limited>",
-                            utf16_len(text)
-                        ),
-                        depth: current.depth,
-                    });
-                    previews.push((path, text.as_str()));
-                }
-                Value::Array(_) | Value::Object(_) => {
-                    let summary = container_summary(child);
-                    if current.depth >= MAX_DEPTH {
-                        outline.push(OutlineEntry {
-                            text: format!("{path}: {summary} [max depth reached]"),
-                            depth: current.depth,
-                        });
-                    } else {
-                        outline.push(OutlineEntry {
-                            text: format!("{path}: {summary}"),
-                            depth: current.depth,
-                        });
-                        pending.push_back(Pending {
-                            path,
-                            value: child,
-                            depth: current.depth + 1,
-                        });
-                    }
-                }
-                scalar => outline.push(OutlineEntry {
-                    text: format!("{path}: {}", format_scalar(scalar)),
-                    depth: current.depth,
-                }),
-            }
+            self.visit_child(&current, key, child);
         }
     }
-    if !pending.is_empty() || structural_limit {
-        outline.push(OutlineEntry {
-            text: OMITTED_STRUCTURE_MARKER.to_owned(),
-            depth: STRUCTURE_MARKER_DEPTH,
-        });
-    }
 
-    let rendered_outline = select_outline(&outline, limits);
-    if previews.is_empty() {
-        return rendered_outline;
+    fn visit_child(&mut self, current: &Pending<'a>, key: Key<'_>, child: &'a Value) {
+        let path = match key {
+            Key::Index(index) => array_path(&current.path, index),
+            Key::Name(name) => object_path(&current.path, name),
+        };
+        match child {
+            Value::String(text) if utf16_len(text) > INLINE_STRING_MAX_CHARS => {
+                self.outline.push(OutlineEntry {
+                    text: format!(
+                        "{path}: <string, {} characters; preview size-limited>",
+                        utf16_len(text)
+                    ),
+                    depth: current.depth,
+                });
+                self.previews.push((path, text.as_str()));
+            }
+            Value::Array(_) | Value::Object(_) => {
+                let summary = container_summary(child);
+                if current.depth >= MAX_DEPTH {
+                    self.outline.push(OutlineEntry {
+                        text: format!("{path}: {summary} [max depth reached]"),
+                        depth: current.depth,
+                    });
+                } else {
+                    self.outline.push(OutlineEntry {
+                        text: format!("{path}: {summary}"),
+                        depth: current.depth,
+                    });
+                    self.pending.push_back(Pending {
+                        path,
+                        value: child,
+                        depth: current.depth + 1,
+                    });
+                }
+            }
+            scalar => self.outline.push(OutlineEntry {
+                text: format!("{path}: {}", format_scalar(scalar)),
+                depth: current.depth,
+            }),
+        }
     }
+}
+
+fn preview_limits(rendered: &str, remaining_count: usize, limits: Limits) -> Limits {
+    let rendered_tokens = estimate_token_count(rendered);
+    let rendered_chars = utf16_len(rendered) + 1;
+    let remaining_tokens = limits.max_tokens.saturating_sub(rendered_tokens);
+    let remaining_chars = limits.max_characters.saturating_sub(rendered_chars);
+    Limits {
+        max_tokens: match u64::try_from(remaining_count) {
+            Ok(count) => rendered_tokens + remaining_tokens / count,
+            Err(_) => rendered_tokens,
+        },
+        max_characters: rendered_chars.saturating_add(remaining_chars / remaining_count),
+    }
+}
+
+fn render_previews(
+    rendered_outline: String,
+    previews: &[(String, &str)],
+    limits: Limits,
+) -> String {
     let Some(mut rendered) = append_within_budget(&rendered_outline, PREVIEW_HEADER, limits) else {
         return rendered_outline;
     };
@@ -454,14 +529,7 @@ fn format_container<'a>(root: &'a Value, limits: Limits) -> String {
     let total_previews = previews.len();
     for (index, (path, value)) in previews.iter().enumerate() {
         let remaining_count = total_previews - index;
-        let rendered_tokens = estimate_token_count(&rendered);
-        let rendered_chars = utf16_len(&rendered) + 1;
-        let remaining_tokens = limits.max_tokens.saturating_sub(rendered_tokens);
-        let remaining_chars = limits.max_characters.saturating_sub(rendered_chars);
-        let preview_limits = Limits {
-            max_tokens: rendered_tokens + remaining_tokens / remaining_count as u64,
-            max_characters: rendered_chars.saturating_add(remaining_chars / remaining_count),
-        };
+        let preview_limits = preview_limits(&rendered, remaining_count, limits);
         let preview = format_preview(path, value, preview_limits, &rendered);
         let Some(with_preview) = append_within_budget(&rendered, &preview, limits) else {
             omitted_previews += 1;
@@ -480,7 +548,21 @@ fn format_container<'a>(root: &'a Value, limits: Limits) -> String {
             "previews"
         };
         let marker = format!("... [{omitted_previews} large string {noun} omitted]");
-        rendered = append_within_budget(&rendered, &marker, limits).unwrap_or(rendered);
+        rendered = match append_within_budget(&rendered, &marker, limits) {
+            Some(with_marker) => with_marker,
+            None => rendered,
+        };
     }
     rendered
+}
+
+fn format_container<'a>(root: &'a Value, limits: Limits) -> String {
+    let mut walk = ContainerWalk::new(root);
+    walk.walk();
+    let rendered_outline = select_outline(&walk.outline, limits);
+    if walk.previews.is_empty() {
+        rendered_outline
+    } else {
+        render_previews(rendered_outline, &walk.previews, limits)
+    }
 }

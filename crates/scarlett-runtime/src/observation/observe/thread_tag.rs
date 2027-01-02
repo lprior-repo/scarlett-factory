@@ -28,7 +28,7 @@ fn thread_tag_end(text: &str, start: usize) -> Option<usize> {
         return None;
     }
     let mut units = 0usize;
-    for (offset, ch) in text[i..].char_indices() {
+    for (offset, ch) in text.get(i..)?.char_indices() {
         if ch == '>' {
             return Some(i + offset + 1);
         }
@@ -44,18 +44,25 @@ pub fn strip_thread_tags(observations: &str) -> String {
     let mut out = String::with_capacity(observations.len());
     let mut copied = 0;
     let mut pos = 0;
-    while let Some(offset) = observations[pos..].find('<') {
+    for _ in 0..=observations.len() {
+        let Some(offset) = observations.get(pos..).and_then(|rest| rest.find('<')) else {
+            break;
+        };
         let start = pos + offset;
         match thread_tag_end(observations, start) {
             Some(end) => {
-                out.push_str(&observations[copied..start]);
+                if let Some(prefix) = observations.get(copied..start) {
+                    out.push_str(prefix);
+                }
                 copied = end;
                 pos = end;
             }
             None => pos = start + 1,
         }
     }
-    out.push_str(&observations[copied..]);
+    if let Some(suffix) = observations.get(copied..) {
+        out.push_str(suffix);
+    }
     js_trim(&out).to_owned()
 }
 
@@ -112,12 +119,19 @@ pub fn wrap_observations(
     scope: ObservationScope,
     obscure_thread_ids: bool,
 ) -> String {
-    let separator = last_observed_at_iso.map_or_else(|| "\n\n".to_owned(), message_boundary);
+    let separator = match last_observed_at_iso {
+        Some(timestamp) => message_boundary(timestamp),
+        None => "\n\n".to_owned(),
+    };
     match scope {
         ObservationScope::Resource => {
             let section =
                 wrap_with_thread_tag(thread_id, raw_observations, group, obscure_thread_ids);
-            replace_or_append_thread_section(existing.unwrap_or(""), &section, &separator)
+            let existing = match existing {
+                Some(existing) => existing,
+                None => "",
+            };
+            replace_or_append_thread_section(existing, &section, &separator)
         }
         ObservationScope::Thread => {
             let grouped = match group {

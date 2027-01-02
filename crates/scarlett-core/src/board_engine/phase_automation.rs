@@ -23,7 +23,10 @@ pub struct WorkItem {
 
 impl WorkItem {
     fn board_key(&self) -> &str {
-        self.board.as_deref().unwrap_or(DEFAULT_BOARD)
+        match self.board.as_deref() {
+            Some(board) => board,
+            None => DEFAULT_BOARD,
+        }
     }
 }
 
@@ -111,7 +114,8 @@ pub fn auto_approved_exit_tool<'b, R: RuleEvaluator>(
 }
 
 fn parse_instant(text: &str) -> Option<i64> {
-    DateTime::parse_from_rfc3339(text)
-        .ok()
-        .map(|instant| instant.timestamp_millis())
+    match DateTime::parse_from_rfc3339(text) {
+        Ok(instant) => Some(instant.timestamp_millis()),
+        Err(_) => None,
+    }
 }

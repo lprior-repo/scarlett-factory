@@ -121,10 +121,13 @@ pub(super) fn adapter_for(source: &Value) -> Adapter {
         return Adapter::Slack;
     }
     let integration = field(source, "integrationId").and_then(Value::as_str);
-    MATCHED
+    match MATCHED
         .into_iter()
         .find(|adapter| Some(adapter.name()) == integration)
-        .unwrap_or(Adapter::Custom)
+    {
+        Some(adapter) => adapter,
+        None => Adapter::Custom,
+    }
 }
 
 pub(super) struct Normalized {
@@ -144,7 +147,10 @@ fn merged_state(facts: &Value) -> Option<String> {
 }
 
 pub(super) fn normalize(adapter: Adapter, source: &Value, metadata: Option<&Value>) -> Normalized {
-    let facts = present(metadata).unwrap_or(&NULL);
+    let facts = match present(metadata) {
+        Some(value) => value,
+        None => &NULL,
+    };
     let key = match adapter {
         Adapter::Github => github_key(source, facts),
         Adapter::Gitlab => gitlab_key(source, facts),

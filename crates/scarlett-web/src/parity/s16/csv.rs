@@ -1,6 +1,10 @@
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
+pub(super) const MAX_CSV_BYTES: usize = 4_000_000;
+pub const MAX_CSV_ROWS: usize = 10_000;
+pub const MAX_CSV_FIELDS: usize = 100;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct CsvTable {
     pub headers: Vec<String>,
@@ -14,7 +18,30 @@ pub struct CsvMapping {
     pub metadata: BTreeMap<String, usize>,
 }
 
+fn finish_record(
+    records: &mut Vec<Vec<String>>,
+    record: &mut Vec<String>,
+    field: &mut String,
+) -> Result<(), String> {
+    record.push(std::mem::take(field));
+    if record.len() > MAX_CSV_FIELDS {
+        return Err(format!("CSV rows are limited to {MAX_CSV_FIELDS} fields"));
+    }
+    if record.iter().any(|field| !field.is_empty()) {
+        records.push(std::mem::take(record));
+        if records.len() > MAX_CSV_ROWS + 1 {
+            return Err(format!("CSV import is limited to {MAX_CSV_ROWS} data rows"));
+        }
+    } else {
+        record.clear();
+    }
+    Ok(())
+}
+
 pub fn parse_csv(input: &str) -> Result<CsvTable, String> {
+    if input.len() > MAX_CSV_BYTES {
+        return Err(format!("CSV file must be at most {MAX_CSV_BYTES} bytes"));
+    }
     let mut records = Vec::<Vec<String>>::new();
     let mut record = Vec::<String>::new();
     let mut field = String::new();
@@ -38,17 +65,15 @@ pub fn parse_csv(input: &str) -> Result<CsvTable, String> {
             '"' if field.is_empty() => quoted = true,
             ',' => {
                 record.push(std::mem::take(&mut field));
+                if record.len() >= MAX_CSV_FIELDS {
+                    return Err(format!("CSV rows are limited to {MAX_CSV_FIELDS} fields"));
+                }
             }
             '\n' | '\r' => {
                 if character == '\r' && chars.peek() == Some(&'\n') {
                     chars.next();
                 }
-                record.push(std::mem::take(&mut field));
-                if record.iter().any(|field| !field.is_empty()) {
-                    records.push(std::mem::take(&mut record));
-                } else {
-                    record.clear();
-                }
+                finish_record(&mut records, &mut record, &mut field)?;
             }
             _ => field.push(character),
         }
@@ -57,8 +82,7 @@ pub fn parse_csv(input: &str) -> Result<CsvTable, String> {
         return Err("CSV contains an unterminated quoted field".to_owned());
     }
     if !field.is_empty() || !record.is_empty() {
-        record.push(field);
-        records.push(record);
+        finish_record(&mut records, &mut record, &mut field)?;
     }
     let Some(headers) = records.first().cloned() else {
         return Err("CSV needs a header row".to_owned());
@@ -155,6 +179,24 @@ mod tests {
             items[0],
             json!({"input":"q","groundTruth":"a","metadata":{"source":"s"}})
         );
+    }
+
+    #[test]
+    fn csv_enforces_row_and_field_limits_at_the_boundary() {
+        let at_row_limit = format!("input\n{}\n", "x\n".repeat(MAX_CSV_ROWS));
+        assert_eq!(parse_csv(&at_row_limit).unwrap().rows.len(), MAX_CSV_ROWS);
+        let over_row_limit = format!("{at_row_limit}x\n");
+        assert!(parse_csv(&over_row_limit).is_err());
+
+        let headers = (0..MAX_CSV_FIELDS)
+            .map(|index| format!("h{index}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let values = vec!["x"; MAX_CSV_FIELDS].join(",");
+        assert!(parse_csv(&format!("{headers}\n{values}\n")).is_ok());
+        let extra_headers = format!("{headers},extra");
+        let extra_values = format!("{values},x");
+        assert!(parse_csv(&format!("{extra_headers}\n{extra_values}\n")).is_err());
     }
 
     #[test]

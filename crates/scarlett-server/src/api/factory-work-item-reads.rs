@@ -342,7 +342,7 @@ async fn read(
     cache.remove(scope);
     missing_work(&mut tx, scope, None).await?;
     let uncached_board_id = if matches!(filter, Filter::Whole) {
-        Some(snapshot_id(&mut tx).await?)
+        Some(snapshot_id())
     } else {
         None
     };
@@ -560,10 +560,8 @@ fn activity_orphan_error(orphan: Option<(String, String)>) -> Result<(), WorkIte
     })
 }
 
-async fn snapshot_id(tx: &mut PgConnection) -> Result<String, sqlx::Error> {
-    sqlx::query_scalar("SELECT gen_random_uuid()::text")
-        .fetch_one(tx)
-        .await
+fn snapshot_id() -> String {
+    uuid::Uuid::new_v4().to_string()
 }
 
 fn cutoff(cursor: i64) -> Result<DateTime<Utc>, WorkItemReadError> {
@@ -616,7 +614,7 @@ async fn refresh(
     Ok(Arc::new(Board::new(
         version,
         cursor,
-        snapshot_id(tx).await?,
+        snapshot_id(),
         cards,
         previous,
     )))
@@ -813,8 +811,10 @@ pub(super) async fn project_cards(
 #[cfg(test)]
 mod tests {
     use super::{
-        Board, Card, Filter, WorkItemRead, WorkItemReadError, activity_orphan_error, read_cached,
+        Board, Card, Filter, WorkItemRead, WorkItemReadError, activity_orphan_error, project_cards,
+        read_cached,
     };
+    use super::super::factory_work_item_create_store::{BoardEntry, Filing, Opened};
 
     #[tokio::test]
     async fn cached_id_filter_matches_card_ids_and_keeps_versioned_object_shape()
@@ -863,6 +863,50 @@ mod tests {
         assert!(cards.iter().all(|card| card.get("version").is_some()));
         assert!(body.get("total").is_none());
         Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn malformed_legacy_work_item_ids_report_an_orphan() -> Result<(), Box<dyn std::error::Error>> {
+        let Some(lab) = crate::fresh_schema::tests::Lab::open("malformed_work_item_id").await?
+        else {
+            return Ok(());
+        };
+        let input = serde_json::json!({"title": "Fixture"})
+            .as_object()
+            .cloned()
+            .ok_or("fixture must be an object")?;
+        let Opened::Filing(Filing::New(board_id), filing) = super::super::factory_work_item_create_store::file_work_card(
+            &lab.pool,
+            "local",
+            "lewis",
+            "fixture-project",
+            BoardEntry {
+                key: "work",
+                initial: "intake",
+            },
+            input,
+        )
+        .await?
+        else {
+            return Err("card was not filed as a new work item".into());
+        };
+        filing.commit().await?;
+        sqlx::query("UPDATE factory_board_items SET work_item_id = 'legacy-work-item' WHERE id = $1::uuid")
+            .bind(&board_id)
+            .execute(&lab.pool)
+            .await?;
+        let mut connection = lab.pool.acquire().await?;
+        let result = project_cards(&mut connection, "local", "fixture-project").await;
+        assert!(matches!(
+            result,
+            Err(WorkItemReadError::MissingWorkItem {
+                board_id: missing_board,
+                work_item_id,
+            }) if missing_board == board_id && work_item_id == "legacy-work-item"
+        ));
+        drop(connection);
+        lab.finish().await
     }
 
     #[test]

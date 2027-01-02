@@ -40,6 +40,18 @@
         methods: &["GET"],
     },
     Route {
+        path: "/web/factory/projects/{id}/costs/summary",
+        methods: &["GET"],
+    },
+    Route {
+        path: "/web/factory/projects/{id}/costs/models",
+        methods: &["GET"],
+    },
+    Route {
+        path: "/web/factory/projects/{id}/costs/runs",
+        methods: &["GET"],
+    },
+    Route {
         path: "/web/factory/projects/{id}/metrics",
         methods: &["GET"],
     },

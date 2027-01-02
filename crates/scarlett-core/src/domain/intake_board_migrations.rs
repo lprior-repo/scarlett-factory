@@ -49,12 +49,12 @@ pub fn work_seed() -> Value {
 
 pub fn new_project_work_seed() -> Value {
     let mut seed = work_seed();
-    if let Some(phases) = seed["phases"].as_array_mut() {
+    if let Some(phases) = seed.get_mut("phases").and_then(Value::as_array_mut) {
         phases.retain_mut(|phase| {
-            if let Some(next) = phase["nextPhases"].as_array_mut() {
+            if let Some(next) = phase.get_mut("nextPhases").and_then(Value::as_array_mut) {
                 next.retain(|key| key != "triage");
             }
-            phase["key"] != "triage"
+            key(phase) != "triage"
         });
     }
     seed
@@ -78,17 +78,58 @@ fn execute_outcomes() -> Value {
 }
 
 fn phases(board: &Value) -> &[Value] {
-    board
-        .get("phases")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or(&[])
+    match board.get("phases").and_then(Value::as_array) {
+        Some(phases) => phases,
+        None => &[],
+    }
 }
 fn key(phase: &Value) -> &str {
-    phase.get("key").and_then(Value::as_str).unwrap_or("")
+    match phase.get("key").and_then(Value::as_str) {
+        Some(key) => key,
+        None => "",
+    }
 }
 fn kind(phase: &Value) -> &str {
-    phase.get("kind").and_then(Value::as_str).unwrap_or("")
+    match phase.get("kind").and_then(Value::as_str) {
+        Some(kind) => kind,
+        None => "",
+    }
+}
+fn insert_field(value: &mut Value, field: &str, new: Value) {
+    if let Some(map) = object(value) {
+        map.insert(field.to_owned(), new);
+    }
+}
+fn set_nested_field(value: &mut Value, path: &[&str], new: Value) {
+    let Some((last, parents)) = path.split_last() else {
+        return;
+    };
+    let mut current = value;
+    for field in parents {
+        if !current.is_object() {
+            *current = Value::Object(Map::new());
+        }
+        let Some(map) = current.as_object_mut() else {
+            return;
+        };
+        current = map.entry((*field).to_owned()).or_insert(Value::Null);
+    }
+    insert_field(current, last, new);
+}
+fn null_or_cloned(value: Option<&Value>) -> Value {
+    match value {
+        Some(value) => value.clone(),
+        None => Value::Null,
+    }
+}
+fn string_list(values: Option<&Value>) -> Option<Vec<String>> {
+    values.and_then(Value::as_array).map(|items| {
+        items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    })
 }
 fn object(value: &mut Value) -> Option<&mut Map<String, Value>> {
     if !value.is_object() {
@@ -154,7 +195,10 @@ fn old_default(phase_key: &str, field: &str, stored: Option<&Value>) -> bool {
 
 fn self_review_seed() -> Value {
     let mut seed = work_seed();
-    let mut list = seed["phases"].as_array().cloned().unwrap_or_default();
+    let mut list = match seed.get("phases").and_then(Value::as_array) {
+        Some(phases) => phases.clone(),
+        None => Vec::new(),
+    };
     for phase in &mut list {
         if key(phase) == "execute" {
             set_phase_field(
@@ -162,7 +206,11 @@ fn self_review_seed() -> Value {
                 "nextPhases",
                 json!(["review", "pr-review", "planning", "done", "canceled"]),
             );
-            phase["runner"]["goal"]["objective"] = SELF_REVIEW_BUILD_OBJECTIVE.into();
+            set_nested_field(
+                phase,
+                &["runner", "goal", "objective"],
+                SELF_REVIEW_BUILD_OBJECTIVE.into(),
+            );
             if let Some(fields) = phase.as_object_mut() {
                 fields.remove("outcomes");
             }
@@ -179,8 +227,166 @@ fn self_review_seed() -> Value {
     if let Some(index) = list.iter().position(|phase| key(phase) == "execute") {
         list.insert(index + 1, review);
     }
-    seed["phases"] = Value::Array(list);
+    insert_field(&mut seed, "phases", Value::Array(list));
     seed
+}
+
+fn sync_runner(phase: &Value, target_runner: &Value, phase_key: &str, next: &mut Value) {
+    let old_runner = match phase.get("runner").and_then(Value::as_object) {
+        Some(runner) => runner.clone(),
+        None => Map::new(),
+    };
+    let mut runner = Value::Object(old_runner);
+    let old_context = phase
+        .get("runner")
+        .and_then(|r| r.get("context"))
+        .and_then(Value::as_str);
+    let old_context_default = match phase_key {
+        "triage" => Some("triage"),
+        "planning" | "execute" | "review" | "pr-review" => Some("work"),
+        _ => None,
+    };
+    if let Some(target_context) = target_runner.get("context")
+        && old_context != target_context.as_str()
+        && (old_context.is_none() || old_context == old_context_default)
+    {
+        insert_field(&mut runner, "context", target_context.clone());
+    }
+    for part in ["skill", "goal"] {
+        if let Some(value) = target_runner.get(part)
+            && phase.get("runner").and_then(|r| r.get(part)).is_none()
+        {
+            insert_field(&mut runner, part, value.clone());
+        }
+    }
+    if runner != null_or_cloned(phase.get("runner")) {
+        insert_field(next, "runner", runner);
+    }
+}
+
+fn sync_phase_fields(
+    phase: &Value,
+    target: &Map<String, Value>,
+    phase_key: &str,
+    phase_keys: &HashSet<String>,
+    next: &mut Value,
+) {
+    for field in [
+        "exitTool",
+        "tools",
+        "autoStart",
+        "autoStartWhen",
+        "nextPhases",
+    ] {
+        let target_value = null_or_cloned(target.get(field));
+        if same_field(field, Some(&target_value), phase.get(field))
+            || !old_default(phase_key, field, phase.get(field))
+        {
+            continue;
+        }
+        if field == "nextPhases"
+            && target_value.as_array().is_some_and(|moves| {
+                moves.iter().any(|v| match v.as_str() {
+                    Some(text) => !phase_keys.contains(text),
+                    None => !phase_keys.contains(""),
+                })
+            })
+        {
+            continue;
+        }
+        insert_field(next, field, target_value);
+    }
+}
+
+fn drop_unreachable_goal(
+    phase: &Value,
+    target_runner: Option<&Value>,
+    target: &Value,
+    phase_key: &str,
+    phase_keys: &HashSet<String>,
+    next: &mut Value,
+) {
+    let moves: Vec<String> = match string_list(next.get("nextPhases")) {
+        Some(moves) => moves,
+        None => phase_keys
+            .iter()
+            .filter(|k| **k != phase_key)
+            .cloned()
+            .collect(),
+    };
+    let seed_moves: Vec<String> = match string_list(target.get("nextPhases")) {
+        Some(moves) => moves
+            .into_iter()
+            .filter(|key| phase_keys.contains(key))
+            .collect(),
+        None => Vec::new(),
+    };
+    let goal_filled = target_runner.and_then(|r| r.get("goal")).is_some()
+        && phase.get("runner").and_then(|r| r.get("goal")).is_none();
+    let goal_ok = !goal_filled || seed_moves.iter().all(|m| moves.contains(m));
+    if !goal_ok && let Some(runner) = next.get_mut("runner").and_then(Value::as_object_mut) {
+        runner.remove("goal");
+    }
+}
+
+fn restore_fields_on_runner_mismatch(
+    original: &Value,
+    target_runner: Option<&Value>,
+    next: &mut Value,
+) {
+    let runner_matches_target = ["skill", "context"].iter().all(|part| {
+        next.get("runner").and_then(|r| r.get(*part)) == target_runner.and_then(|r| r.get(*part))
+    });
+    if runner_matches_target {
+        return;
+    }
+    for field in ["tools", "autoStart", "autoStartWhen"] {
+        if next.get(field) != original.get(field) {
+            if let Some(value) = original.get(field) {
+                insert_field(next, field, value.clone());
+            } else if let Some(fields) = next.as_object_mut() {
+                fields.remove(field);
+            }
+        }
+    }
+}
+
+fn migrate_phase_runners(phase: &mut Value, seed: &Value, phase_keys: &HashSet<String>) {
+    let original = phase.clone();
+    let phase_key = key(phase).to_owned();
+    let Some(target) = phases(seed)
+        .iter()
+        .find(|candidate| key(candidate) == phase_key)
+    else {
+        return;
+    };
+    if kind(target) != kind(phase)
+        || !matches!(
+            phase_key.as_str(),
+            "triage" | "planning" | "execute" | "review" | "pr-review"
+        )
+    {
+        return;
+    }
+    let target_runner = target.get("runner");
+    let mut next = phase.clone();
+    if let Some(target_runner) = target_runner {
+        sync_runner(phase, target_runner, &phase_key, &mut next);
+    }
+    let Some(target_map) = target.as_object() else {
+        return;
+    };
+    sync_phase_fields(phase, target_map, &phase_key, phase_keys, &mut next);
+    drop_unreachable_goal(
+        phase,
+        target_runner,
+        target,
+        &phase_key,
+        phase_keys,
+        &mut next,
+    );
+    restore_fields_on_runner_mismatch(&original, target_runner, &mut next);
+    *phase = next;
 }
 
 fn migrate_runners(board: &mut Value) -> bool {
@@ -188,137 +394,11 @@ fn migrate_runners(board: &mut Value) -> bool {
     let mut current = phases(board).to_vec();
     let phase_keys: HashSet<String> = current.iter().map(|phase| key(phase).to_owned()).collect();
     for phase in &mut current {
-        let original = phase.clone();
-        let phase_key = key(phase).to_owned();
-        let Some(target) = phases(&seed)
-            .iter()
-            .find(|candidate| key(candidate) == phase_key)
-        else {
-            continue;
-        };
-        if kind(target) != kind(phase)
-            || !matches!(
-                phase_key.as_str(),
-                "triage" | "planning" | "execute" | "review" | "pr-review"
-            )
-        {
-            continue;
-        }
-        let target_runner = target.get("runner");
-        let mut next = phase.clone();
-        if let Some(target_runner) = target_runner {
-            let old_runner = phase
-                .get("runner")
-                .and_then(Value::as_object)
-                .cloned()
-                .unwrap_or_default();
-            let mut runner = Value::Object(old_runner);
-            let old_context = phase
-                .get("runner")
-                .and_then(|r| r.get("context"))
-                .and_then(Value::as_str);
-            let old_context_default = match phase_key.as_str() {
-                "triage" => Some("triage"),
-                "planning" | "execute" | "review" | "pr-review" => Some("work"),
-                _ => None,
-            };
-            if let Some(target_context) = target_runner.get("context")
-                && old_context != target_context.as_str()
-                && (old_context.is_none() || old_context == old_context_default)
-            {
-                runner["context"] = target_context.clone();
-            }
-            for part in ["skill", "goal"] {
-                if let Some(value) = target_runner.get(part)
-                    && phase.get("runner").and_then(|r| r.get(part)).is_none()
-                {
-                    runner[part] = value.clone();
-                }
-            }
-            if runner != phase.get("runner").cloned().unwrap_or(Value::Null) {
-                next["runner"] = runner;
-            }
-        }
-        let Some(target_map) = target.as_object() else {
-            continue;
-        };
-        for field in [
-            "exitTool",
-            "tools",
-            "autoStart",
-            "autoStartWhen",
-            "nextPhases",
-        ] {
-            let target_value = target_map.get(field).cloned().unwrap_or(Value::Null);
-            if same_field(field, Some(&target_value), phase.get(field))
-                || !old_default(&phase_key, field, phase.get(field))
-            {
-                continue;
-            }
-            if field == "nextPhases"
-                && target_value.as_array().is_some_and(|moves| {
-                    moves
-                        .iter()
-                        .any(|v| !phase_keys.contains(v.as_str().unwrap_or("")))
-                })
-            {
-                continue;
-            }
-            next[field] = target_value;
-        }
-        let moves: Vec<String> = next
-            .get("nextPhases")
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_else(|| {
-                phase_keys
-                    .iter()
-                    .filter(|k| **k != phase_key)
-                    .cloned()
-                    .collect()
-            });
-        let seed_moves: Vec<String> = target
-            .get("nextPhases")
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .filter(|k| phase_keys.contains(k))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let goal_filled = target_runner.and_then(|r| r.get("goal")).is_some()
-            && phase.get("runner").and_then(|r| r.get("goal")).is_none();
-        let goal_ok = !goal_filled || seed_moves.iter().all(|m| moves.contains(m));
-        if !goal_ok && let Some(runner) = next.get_mut("runner").and_then(Value::as_object_mut) {
-            runner.remove("goal");
-        }
-        let runner_matches_target = ["skill", "context"].iter().all(|part| {
-            next.get("runner").and_then(|r| r.get(*part))
-                == target_runner.and_then(|r| r.get(*part))
-        });
-        if !runner_matches_target {
-            for field in ["tools", "autoStart", "autoStartWhen"] {
-                if next.get(field) != original.get(field) {
-                    if let Some(value) = original.get(field) {
-                        next[field] = value.clone();
-                    } else if let Some(fields) = next.as_object_mut() {
-                        fields.remove(field);
-                    }
-                }
-            }
-        }
-        *phase = next;
+        migrate_phase_runners(phase, &seed, &phase_keys);
     }
     let changed = current != phases(board);
     if changed {
-        board["phases"] = Value::Array(current);
+        insert_field(board, "phases", Value::Array(current));
     }
     changed
 }
@@ -413,7 +493,7 @@ fn migrate_self_review(
             next
         })
         .collect();
-    board["phases"] = Value::Array(output);
+    insert_field(board, "phases", Value::Array(output));
     Ok(true)
 }
 
@@ -430,12 +510,12 @@ fn migrate_auto_run(board: &mut Value, settings: Option<&RetiredSettings<'_>>) -
         {
             continue;
         }
-        phase["autoStart"] = Value::Bool(true);
-        phase["autoStartWhen"] = Value::Null;
+        insert_field(phase, "autoStart", Value::Bool(true));
+        insert_field(phase, "autoStartWhen", Value::Null);
         changed = true;
     }
     if changed {
-        board["phases"] = Value::Array(output);
+        insert_field(board, "phases", Value::Array(output));
     }
     changed
 }
@@ -461,65 +541,87 @@ fn migrate_outcomes(board: &mut Value) -> bool {
                 _ => None,
             };
             if let Some(replacement) = replacement {
-                next["runner"]["goal"]["objective"] = replacement.into();
+                set_nested_field(
+                    &mut next,
+                    &["runner", "goal", "objective"],
+                    replacement.into(),
+                );
             }
         }
         let target = phases(&seed).iter().find(|p| key(p) == phase_key);
-        let moves: Vec<String> = phase
-            .get("nextPhases")
-            .and_then(Value::as_array)
-            .map(|v| {
-                v.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_else(|| {
-                phases(board)
-                    .iter()
-                    .filter(|p| key(p) != phase_key)
-                    .map(|p| key(p).to_owned())
-                    .collect()
-            });
-        let seed_moves: Vec<&str> = target
-            .and_then(|p| p.get("nextPhases"))
-            .and_then(Value::as_array)
-            .map(|v| v.iter().filter_map(Value::as_str).collect())
-            .unwrap_or_default();
-        let fits = if phase_key == "execute" {
-            moves.len() == seed_moves.len()
-                && seed_moves.iter().all(|m| moves.iter().any(|n| n == m))
-        } else {
-            target
-                .and_then(|p| p.get("outcomes"))
-                .and_then(Value::as_array)
-                .is_some_and(|outcomes| {
-                    outcomes.iter().all(|o| {
-                        o.get("to")
-                            .and_then(Value::as_str)
-                            .is_some_and(|to| moves.iter().any(|m| m == to))
-                    })
-                })
-        };
-        let target_outcomes = target.and_then(|p| p.get("outcomes"));
-        if phase
-            .get("outcomes")
-            .and_then(Value::as_array)
-            .is_none_or(Vec::is_empty)
-            && target.is_some_and(|p| kind(p) == "working")
-            && fits
-            && let Some(outcomes) = target_outcomes
-                .filter(|value| value.as_array().is_some_and(|items| !items.is_empty()))
-        {
-            next["outcomes"] = outcomes.clone();
-        }
+        let moves = outcome_moves(board, phase, &phase_key);
+        let seed_moves = seed_moves(target);
+        let fits = outcomes_fit(target, &phase_key, &moves, &seed_moves);
+        insert_seed_outcomes(phase, target, fits, &mut next);
         *phase = next;
     }
     let changed = output != phases(board);
     if changed {
-        board["phases"] = Value::Array(output);
+        insert_field(board, "phases", Value::Array(output));
     }
     changed
+}
+
+fn outcome_moves(board: &Value, phase: &Value, phase_key: &str) -> Vec<String> {
+    match string_list(phase.get("nextPhases")) {
+        Some(moves) => moves,
+        None => phases(board)
+            .iter()
+            .filter(|p| key(p) != phase_key)
+            .map(|p| key(p).to_owned())
+            .collect(),
+    }
+}
+
+fn seed_moves(target: Option<&Value>) -> Vec<String> {
+    match target
+        .and_then(|p| p.get("nextPhases"))
+        .and_then(Value::as_array)
+    {
+        Some(values) => values
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+        None => Vec::new(),
+    }
+}
+
+fn outcomes_fit(
+    target: Option<&Value>,
+    phase_key: &str,
+    moves: &[String],
+    seed_moves: &[String],
+) -> bool {
+    if phase_key == "execute" {
+        return moves.len() == seed_moves.len()
+            && seed_moves.iter().all(|m| moves.iter().any(|n| n == m));
+    }
+    target
+        .and_then(|p| p.get("outcomes"))
+        .and_then(Value::as_array)
+        .is_some_and(|outcomes| {
+            outcomes.iter().all(|o| {
+                o.get("to")
+                    .and_then(Value::as_str)
+                    .is_some_and(|to| moves.iter().any(|m| m == to))
+            })
+        })
+}
+
+fn insert_seed_outcomes(phase: &Value, target: Option<&Value>, fits: bool, next: &mut Value) {
+    let target_outcomes = target.and_then(|p| p.get("outcomes"));
+    if phase
+        .get("outcomes")
+        .and_then(Value::as_array)
+        .is_none_or(Vec::is_empty)
+        && target.is_some_and(|p| kind(p) == "working")
+        && fits
+        && let Some(outcomes) =
+            target_outcomes.filter(|value| value.as_array().is_some_and(|items| !items.is_empty()))
+    {
+        insert_field(next, "outcomes", outcomes.clone());
+    }
 }
 
 pub fn migrate(

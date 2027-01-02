@@ -95,6 +95,13 @@ mod lifecycle_tests;
 mod turn_tests;
 
 impl TurnErrorRedactor {
+    pub(super) fn from_api_key(api_key: &str) -> Self {
+        Self(std::sync::Arc::new(diagnostics::Secrets::new(
+            Some(api_key),
+            &[],
+        )))
+    }
+
     pub(super) fn message(&self, raw: &str) -> String {
         self.0.safe_message(raw)
     }
@@ -160,10 +167,20 @@ pub(super) async fn turn_provider(
     provider_id: &str,
     owner: Option<&str>,
 ) -> Result<TurnProvider, TurnProviderError> {
+    turn_provider_for(storage, "local", provider_id, owner).await
+}
+
+pub(super) async fn turn_provider_for(
+    storage: &ProjectReads,
+    org: &str,
+    provider_id: &str,
+    owner: Option<&str>,
+) -> Result<TurnProvider, TurnProviderError> {
     ensure_custom_turn_supported(hosted_on_platform())?;
     let personal = owner.is_some();
-    let row = persist::lookup_owner(
+    let row = persist::lookup_owner_for(
         &storage.pool,
+        org,
         personal,
         owner.unwrap_or_default(),
         provider_id,

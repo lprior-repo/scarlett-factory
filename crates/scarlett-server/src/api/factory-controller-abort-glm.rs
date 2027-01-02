@@ -18,11 +18,12 @@ const SCOPED_THREAD_SQL: &str = r#"SELECT 1 FROM scarlett_threads WHERE "resourc
     AND NOT COALESCE(metadata @> '{"forkedSubagent":true}'::jsonb, false)
     LIMIT 1"#;
 
-pub(super) async fn interrupt_current(
+pub(super) async fn interrupt_current_in(
     registry: &Registry,
     storage: &ProjectReads,
     session_id: &str,
     runtime: Option<&super::TurnRuntime>,
+    scope: Option<&crate::units::parity::ProjectScope>,
 ) -> Result<(), Response> {
     let _transition = registry.transition_guard(session_id).await;
     match resumable(registry, &storage.pool, session_id).await {
@@ -30,7 +31,8 @@ pub(super) async fn interrupt_current(
             let target = {
                 let mut sessions = registry.shard(session_id).lock().await;
                 if let Err(error) =
-                    super::lifecycle::resume_session(&mut sessions, storage, session_id).await
+                    super::lifecycle::resume_session_in(&mut sessions, storage, session_id, scope)
+                        .await
                 {
                     return Err(error.stream_response(&HeaderMap::new()));
                 }
@@ -103,6 +105,7 @@ pub(super) async fn handle(
     body: Body,
     headers: &HeaderMap,
     runtime: Option<&super::TurnRuntime>,
+    scope: Option<&crate::units::parity::ProjectScope>,
 ) -> Response {
     let controller_id = hono_decode_component(controller_id);
     let session_id = hono_decode_component(session_id);
@@ -122,7 +125,8 @@ pub(super) async fn handle(
             let target = {
                 let mut sessions = registry.shard(&session_id).lock().await;
                 if let Err(error) =
-                    super::lifecycle::resume_session(&mut sessions, storage, &session_id).await
+                    super::lifecycle::resume_session_in(&mut sessions, storage, &session_id, scope)
+                        .await
                 {
                     return error.stream_response(headers);
                 }

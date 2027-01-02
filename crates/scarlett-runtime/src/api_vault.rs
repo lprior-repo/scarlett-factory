@@ -297,6 +297,87 @@ impl VaultStore {
         secret_metadata(&row)
     }
 
+    pub async fn set_secret_in(
+        &self,
+        transaction: &mut Transaction<'_, Postgres>,
+        scope: &VaultScope,
+        name: &str,
+        value: &str,
+        secret_type: SecretType,
+        description: Option<&str>,
+    ) -> Result<(), VaultError> {
+        validate_bootstrap_name(name)?;
+        validate_secret_name(name, secret_type)?;
+        validate_text(value, description)?;
+        if secret_type == SecretType::Oauth {
+            validate_oauth(value)?;
+        }
+        let encrypted = self.encrypt(scope, name, value)?;
+        let now = Timestamp::now();
+        sqlx::query(
+            "INSERT INTO public.scarlett_api_secrets \
+             (org_id, project_id, name, secret_type, value_enc, description, revision, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, 1, $7::timestamptz, $7::timestamptz) \
+             ON CONFLICT (org_id, project_id, name) DO UPDATE SET \
+             secret_type = EXCLUDED.secret_type, value_enc = EXCLUDED.value_enc, \
+             description = COALESCE(EXCLUDED.description, public.scarlett_api_secrets.description), \
+             revision = public.scarlett_api_secrets.revision + 1, updated_at = EXCLUDED.updated_at",
+        )
+        .bind(&scope.org_id)
+        .bind(&scope.project_id)
+        .bind(name)
+        .bind(secret_type.as_str())
+        .bind(encrypted)
+        .bind(description)
+        .bind(now.to_string())
+        .execute(&mut **transaction)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn remove_secret_in(
+        &self,
+        transaction: &mut Transaction<'_, Postgres>,
+        scope: &VaultScope,
+        name: &str,
+    ) -> Result<(), VaultError> {
+        if name.contains('\0') {
+            return Err(VaultError::SecretNotFound(name.to_owned()));
+        }
+        sqlx::query(
+            "DELETE FROM public.scarlett_api_secrets WHERE org_id = $1 AND project_id = $2 AND name = $3",
+        )
+        .bind(&scope.org_id)
+        .bind(&scope.project_id)
+        .bind(name)
+        .execute(&mut **transaction)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn secret_value_in(
+        &self,
+        transaction: &mut Transaction<'_, Postgres>,
+        scope: &VaultScope,
+        name: &str,
+    ) -> Result<Option<String>, VaultError> {
+        let row = sqlx::query(
+            "SELECT value_enc FROM public.scarlett_api_secrets \
+             WHERE org_id = $1 AND project_id = $2 AND name = $3",
+        )
+        .bind(&scope.org_id)
+        .bind(&scope.project_id)
+        .bind(name)
+        .fetch_optional(&mut **transaction)
+        .await?;
+        row.map(|row| {
+            let encrypted: String = row.try_get("value_enc")?;
+            self.decrypt(scope, name, &encrypted).map(Some)
+        })
+        .transpose()
+        .map(|value| value.flatten())
+    }
+
     pub async fn remove_secret(&self, scope: &VaultScope, name: &str) -> Result<(), VaultError> {
         if name.contains('\0') {
             return Err(VaultError::SecretNotFound(name.to_owned()));

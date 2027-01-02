@@ -9,11 +9,15 @@ use scarlett_core::board_engine::factory_contract::{
     has_pull_request, is_pull_request_card, work_item_branch, work_item_branch_source,
 };
 
+fn saturating_i64(value: f64) -> Option<i64> {
+    Some(value as i64)
+}
+
 pub fn board_for_work_item(item: &Value) -> String {
-    item.get("board")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .unwrap_or_else(|| "work".to_string())
+    match item.get("board").and_then(Value::as_str) {
+        Some(board) => board.to_string(),
+        None => "work".to_string(),
+    }
 }
 
 pub fn board_flow_for(board: Option<&Board>) -> Option<crate::boards::flow::BoardFlow> {
@@ -69,17 +73,20 @@ pub fn pull_request_card_rejection(board: &Board, card: &Value, to_stage: &str) 
         .phases()
         .iter()
         .find(|p| p.key == *review_phase)
-        .map(|p| p.name.as_str())
-        .unwrap_or(review_phase);
+        .map(|p| p.name.as_str());
+    let review_name = match review_name {
+        Some(name) => name,
+        None => review_phase,
+    };
 
-    let has_pr = card
-        .get("hasPullRequest")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let standalone = card
-        .get("standalonePullRequest")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let has_pr = matches!(
+        card.get("hasPullRequest").and_then(Value::as_bool),
+        Some(true)
+    );
+    let standalone = matches!(
+        card.get("standalonePullRequest").and_then(Value::as_bool),
+        Some(true)
+    );
 
     if !has_pr && to_stage == review_phase {
         return Some(format!(
@@ -96,11 +103,11 @@ pub fn pull_request_card_rejection(board: &Board, card: &Value, to_stage: &str) 
         return None;
     }
 
-    let exits: Vec<String> = board
+    let exits: Vec<&str> = board
         .phases()
         .iter()
         .filter(|p| p.kind == crate::boards::phase::PhaseKind::Terminal)
-        .map(|p| p.key.clone())
+        .map(|p| p.key.as_str())
         .collect();
     let exits_str = exits.join(", ");
     Some(format!(
@@ -156,12 +163,13 @@ fn pull_request_source_number(source: &Value) -> Option<i64> {
     let metadata = source.get("metadata").and_then(Value::as_object);
     for key in &["githubPullRequestNumber", "gitlabMergeRequestIid", "number"] {
         let key_str = *key;
-        if let Some(f) = metadata
+        if let Some(number) = metadata
             .and_then(|m| m.get(key_str))
             .and_then(Value::as_f64)
             .filter(|n| n.fract() == 0.0 && *n > 0.0)
+            .and_then(saturating_i64)
         {
-            return Some(f as i64);
+            return Some(number);
         }
     }
     None
@@ -179,18 +187,16 @@ fn trusted_pull_request_source(item: &Value, source: &Value) -> bool {
         Some(u) => u,
         None => return true,
     };
-    let key = format!(
-        "{}:{}",
-        source
-            .get("provider")
-            .and_then(Value::as_str)
-            .unwrap_or("github"),
-        source
-            .get("externalId")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-    );
-    !untrusted.iter().any(|u| u == &Value::String(key.clone()))
+    let provider = match source.get("provider").and_then(Value::as_str) {
+        Some(provider) => provider,
+        None => "github",
+    };
+    let external_id = match source.get("externalId").and_then(Value::as_str) {
+        Some(id) => id,
+        None => "",
+    };
+    let key = format!("{provider}:{external_id}");
+    !untrusted.iter().any(|u| u.as_str() == Some(key.as_str()))
 }
 
 pub fn newest_owned_open_pull_request_number(item: &Value, except: Option<i64>) -> Option<i64> {
@@ -246,21 +252,22 @@ pub fn reviewed_change_request(item: &Value) -> Option<Value> {
         .get("workItem")
         .and_then(|wi| wi.get("sources"))
         .and_then(Value::as_array)?;
-    let mut pull_request_sources = sources
+    let pull_request_sources: Vec<&Value> = sources
         .iter()
-        .filter(|source| source.get("sourceType").and_then(Value::as_str) == Some("pull-request"));
+        .filter(|source| source.get("sourceType").and_then(Value::as_str) == Some("pull-request"))
+        .collect();
     pull_request_sources
-        .clone()
+        .iter()
         .find(|source| {
             tracked.is_none_or(|number| pull_request_source_number(source) == Some(number))
         })
         .or_else(|| {
             pull_request_sources
-                .clone()
+                .iter()
                 .find(|source| is_open_pull_request_source(source))
         })
-        .or_else(|| pull_request_sources.next())
-        .map(sourced_change_request)
+        .or_else(|| pull_request_sources.first())
+        .map(|source| sourced_change_request(source))
 }
 
 fn standalone_change_request(item: &Value) -> Value {
@@ -280,7 +287,8 @@ fn standalone_change_request(item: &Value) -> Value {
     let number = value
         .and_then(Value::as_f64)
         .filter(|n| n.fract() == 0.0 && *n > 0.0)
-        .map(|n| json!(n as i64));
+        .and_then(saturating_i64)
+        .map(|number| json!(number));
     let url = item
         .get("url")
         .or_else(|| item.get("workItem").and_then(|wi| wi.get("url")));
@@ -310,10 +318,10 @@ fn sourced_change_request(source: &Value) -> Value {
         .and_then(|m| m.get("headBranch"))
         .and_then(Value::as_str)
         .map(str::to_string);
-    let integration_id = source
-        .get("integrationId")
-        .and_then(Value::as_str)
-        .unwrap_or("github");
+    let integration_id = match source.get("integrationId").and_then(Value::as_str) {
+        Some(id) => id,
+        None => "github",
+    };
     let mut result = json!({
         "provider": integration_id,
         "number": number,
@@ -321,7 +329,7 @@ fn sourced_change_request(source: &Value) -> Value {
         "standalone": false
     });
     if let Some(hb) = head_branch {
-        result["headBranch"] = json!(hb);
+        insert_field(&mut result, "headBranch", json!(hb));
     }
     result
 }
@@ -397,10 +405,16 @@ fn role_of(phase_info: &crate::boards::phase::Phase) -> Option<&str> {
     }
 }
 
+fn insert_field(value: &mut Value, key: &str, field: Value) {
+    if let Some(object) = value.as_object_mut() {
+        object.insert(key.to_string(), field);
+    }
+}
+
 fn phase_semantics_value(phase_info: &crate::boards::phase::Phase) -> Value {
     let mut value = json!({ "kind": phase_info.kind.as_str() });
     if let Some(role) = role_of(phase_info) {
-        value["role"] = json!(role);
+        insert_field(&mut value, "role", json!(role));
     }
     value
 }
@@ -431,10 +445,10 @@ pub fn event_board_id(context: &Value) -> Option<String> {
     if item.is_null() {
         return None;
     }
-    let pull_request_intake = context
-        .get("pullRequestIntake")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let pull_request_intake = matches!(
+        context.get("pullRequestIntake").and_then(Value::as_bool),
+        Some(true)
+    );
     if pull_request_intake {
         return None;
     }
@@ -452,10 +466,10 @@ pub fn rule_phase_context(boards: &HashMap<String, Board>, item: &Value) -> Opti
         "nextPhases": phase_info.next_phases,
     });
     if let Some(context) = phase_info.role() {
-        result["context"] = json!(context);
+        insert_field(&mut result, "context", json!(context));
     }
     if let Some(role) = role_of(phase_info) {
-        result["role"] = json!(role);
+        insert_field(&mut result, "role", json!(role));
     }
     Some(result)
 }
@@ -524,18 +538,19 @@ pub fn resolve_board_closure(boards: &HashMap<String, Board>, item: &Value) -> O
         .iter()
         .find(|p| p.key == source_closed.canceled)?;
 
-    let stages = item
-        .get("stages")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|s| s.as_str()).collect::<Vec<_>>())
-        .unwrap_or_default();
+    let stages = match item.get("stages").and_then(Value::as_array) {
+        Some(stages) => stages.iter().filter_map(|s| s.as_str()).collect::<Vec<_>>(),
+        None => Vec::new(),
+    };
     let item_terminal = stages.iter().any(|stage| {
-        board
-            .phases()
-            .iter()
-            .find(|p| p.key == *stage)
-            .map(|p| p.kind == crate::boards::phase::PhaseKind::Terminal)
-            .unwrap_or(false)
+        matches!(
+            board
+                .phases()
+                .iter()
+                .find(|p| p.key == *stage)
+                .map(|p| p.kind == crate::boards::phase::PhaseKind::Terminal),
+            Some(true)
+        )
     });
 
     Some(json!({
@@ -607,13 +622,16 @@ pub fn bound_change_request_number(
 }
 
 fn trailing_digits(value: &str) -> Option<String> {
-    let mut start = value.len();
-    let bytes = value.as_bytes();
-    while start > 0 && bytes[start - 1].is_ascii_digit() {
-        start -= 1;
-    }
+    let start = match value
+        .char_indices()
+        .rev()
+        .find(|(_, c)| !c.is_ascii_digit())
+    {
+        Some((index, c)) => index + c.len_utf8(),
+        None => 0,
+    };
     if start < value.len() {
-        Some(value[start..].to_string())
+        value.get(start..).map(str::to_string)
     } else {
         None
     }
@@ -624,31 +642,39 @@ fn flow_value(flow: &crate::boards::flow::BoardFlow) -> Value {
         "initialPhase": flow.initial_phase
     });
     if let Some(completed) = &flow.completed {
-        result["completed"] = json!({
-            "phase": completed.phase,
-            "title": completed.title
-        });
+        insert_field(
+            &mut result,
+            "completed",
+            json!({
+                "phase": completed.phase,
+                "title": completed.title
+            }),
+        );
     }
     if let Some(canceled) = &flow.canceled {
-        result["canceled"] = json!({
-            "phase": canceled.phase,
-            "title": canceled.title
-        });
+        insert_field(
+            &mut result,
+            "canceled",
+            json!({
+                "phase": canceled.phase,
+                "title": canceled.title
+            }),
+        );
     }
     if let Some(triage) = &flow.triage {
-        result["triage"] = json!(triage);
+        insert_field(&mut result, "triage", json!(triage));
     }
     if let Some(review) = &flow.pull_request_review {
-        result["pullRequestReview"] = json!(review);
+        insert_field(&mut result, "pullRequestReview", json!(review));
     }
     if let Some(self_review) = &flow.self_review {
-        result["selfReview"] = json!(self_review);
+        insert_field(&mut result, "selfReview", json!(self_review));
     }
     if let Some(build) = &flow.build {
-        result["build"] = json!(build);
+        insert_field(&mut result, "build", json!(build));
     }
     if let Some(role) = &flow.build_role {
-        result["buildRole"] = json!(role);
+        insert_field(&mut result, "buildRole", json!(role));
     }
     result
 }

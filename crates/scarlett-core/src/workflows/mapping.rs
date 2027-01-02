@@ -71,7 +71,10 @@ fn map_source(context: Evaluation<'_>, source: &Value, input: &Value) -> Result<
     }
     if let Some(template) = source.get("template").and_then(Value::as_str) {
         let empty = Map::new();
-        let request_context = context.request_context.as_object().unwrap_or(&empty);
+        let request_context = match context.request_context.as_object() {
+            Some(object) => object,
+            None => &empty,
+        };
         return resolve_template(
             template,
             TemplateContext {
