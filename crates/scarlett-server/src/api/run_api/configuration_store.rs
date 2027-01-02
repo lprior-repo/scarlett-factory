@@ -280,7 +280,10 @@ pub(crate) async fn seed_default_environment(
     )?
     .execute(connection)
     .await
-    .map_err(|_| ConfigurationError::store(kind))?;
+    .map_err(|cause| {
+        tracing::error!(error = %cause, "default environment could not be saved");
+        ConfigurationError::store(kind)
+    })?;
     Ok(())
 }
 

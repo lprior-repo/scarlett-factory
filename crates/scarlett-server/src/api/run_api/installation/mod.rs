@@ -214,6 +214,10 @@ fn store_error(error: StoreError) -> Response {
         StoreError::Unsupported(detail) => m::bare_error(StatusCode::NOT_IMPLEMENTED, detail),
         StoreError::Unauthorized => m::unauthorized(),
         StoreError::Finished | StoreError::Closed => m::empty_not_found(),
+        StoreError::Database(cause) => {
+            tracing::error!(error = %cause, "install database operation failed");
+            m::internal("database error".to_owned())
+        }
         other => m::internal(other.to_string()),
     }
 }

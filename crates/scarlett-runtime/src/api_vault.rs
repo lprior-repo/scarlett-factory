@@ -309,7 +309,6 @@ impl VaultStore {
         secret_type: SecretType,
         description: Option<&str>,
     ) -> Result<(), VaultError> {
-        validate_bootstrap_name(name)?;
         validate_secret_name(name, secret_type)?;
         validate_text(value, description)?;
         if secret_type == SecretType::Oauth {

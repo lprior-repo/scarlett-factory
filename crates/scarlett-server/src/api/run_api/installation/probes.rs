@@ -295,7 +295,7 @@ pub(super) async fn exchange_app_code(
     if !model::valid_manifest_code(code) {
         return Err("install GitHub manifest code is not in the expected format".to_owned());
     }
-    let mut url = endpoint(&upstreams.github, "/app-manifests/")?;
+    let mut url = endpoint(&upstreams.github, "/app-manifests")?;
     url.path_segments_mut()
         .map_err(|_| "install upstream URL cannot be a base".to_owned())?
         .push(code)

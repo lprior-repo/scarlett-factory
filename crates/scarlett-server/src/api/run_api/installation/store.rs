@@ -611,10 +611,10 @@ pub(super) async fn finish(
             "value contains a NUL character".to_owned(),
         ));
     }
-    let provider = required_text(&state_value, "/sandbox/provider")?;
-    if provider != "docker" {
+    let sandbox_provider = required_text(&state_value, "/sandbox/provider")?;
+    if sandbox_provider != "docker" {
         return Err(StoreError::Unsupported(format!(
-            "sandbox provider {provider}"
+            "sandbox provider {sandbox_provider}"
         )));
     }
     if state_value
@@ -626,10 +626,10 @@ pub(super) async fn finish(
             "docker sandboxes with allow_local=false".to_owned(),
         ));
     }
-    let provider = required_text(&state_value, "/object_store/provider")?;
-    if provider != "local" && provider != "s3" {
+    let object_store_provider = required_text(&state_value, "/object_store/provider")?;
+    if object_store_provider != "local" && object_store_provider != "s3" {
         return Err(StoreError::Unsupported(format!(
-            "object store provider {provider}"
+            "object store provider {object_store_provider}"
         )));
     }
     let runtime = runtime_state(&state_value, &secrets)?;
@@ -672,7 +672,7 @@ pub(super) async fn finish(
                 default_model_id: None,
                 model_scope: "hybrid",
             },
-            provider,
+            sandbox_provider,
         )
         .await?;
     }

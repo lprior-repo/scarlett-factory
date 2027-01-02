@@ -578,7 +578,7 @@ async fn saved_run_text(pool: &PgPool, scope: &ProjectScope, run_id: Ulid) -> St
     )
     .bind(scope.org())
     .bind(scope.project().to_string())
-    .bind(uuid)
+    .bind(run_id.to_string())
     .fetch_optional(pool)
     .await
     .unwrap();

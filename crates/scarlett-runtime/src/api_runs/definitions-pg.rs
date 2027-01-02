@@ -50,9 +50,7 @@ impl PgRunDefinitions {
 fn context_of(definition: &PreparedDefinition, intent: &RunIntent) -> Value {
     let workflow = scarlett_flow::yaml_guard::parse(&definition.source).ok();
     let root = workflow.as_ref().map(|document| &document.value);
-    let goal = intent.goal.as_deref().or_else(|| {
-        root.and_then(|value| value.get("goal")).and_then(Value::as_str)
-    });
+    let goal = Some(definition.goal.as_str()).filter(|goal| !goal.is_empty());
     let pull_request = root.and_then(|value| value.get("pull_request"))
         .filter(|value| value.is_object() && value.get("enabled").and_then(Value::as_bool) != Some(false));
     json!({
