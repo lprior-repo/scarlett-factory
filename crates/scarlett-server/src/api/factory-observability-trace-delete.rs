@@ -12,7 +12,7 @@
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};
-use sqlx::{Connection as _, PgPool};
+use sqlx::{Connection as _, PgPool, Postgres, Transaction};
 
 use super::parity::mastra::stored_scope::StoredScope;
 
@@ -110,6 +110,42 @@ fn received(value: Option<&Value>) -> &'static str {
 /// back the spans, the events, and the trigger-written outbox markers
 /// together. A lost commit acknowledgement does not reveal whether the
 /// cascade committed; neither path can leave just one table changed.
+pub(in super::super) async fn cascade_in(
+    transaction: &mut Transaction<'_, Postgres>,
+    scope: &StoredScope,
+    trace_ids: &[String],
+) -> Result<(), String> {
+    sqlx::query(SET_DEADLINE)
+        .execute(&mut **transaction)
+        .await
+        .map_err(db)?;
+    sqlx::query(SPAN_DELETE_SQL)
+        .bind(trace_ids)
+        .bind(scope.org_id())
+        .bind(scope.user_id())
+        .bind(scope.project_key())
+        .execute(&mut **transaction)
+        .await
+        .map_err(db)?;
+    sqlx::query(EVENT_DELETE_SQL)
+        .bind(trace_ids)
+        .bind(scope.org_id())
+        .bind(scope.user_id())
+        .bind(scope.project_key())
+        .execute(&mut **transaction)
+        .await
+        .map_err(db)?;
+    sqlx::query(SCORE_DELETE_SQL)
+        .bind(trace_ids)
+        .bind(scope.org_id())
+        .bind(scope.user_id())
+        .bind(scope.project_key())
+        .execute(&mut **transaction)
+        .await
+        .map_err(db)?;
+    Ok(())
+}
+
 pub(super) async fn cascade(
     pool: &PgPool,
     scope: &StoredScope,
@@ -118,34 +154,7 @@ pub(super) async fn cascade(
     let mut connection = pool.acquire().await.map_err(db)?;
     connection.close_on_drop();
     let mut transaction = connection.begin().await.map_err(db)?;
-    sqlx::query(SET_DEADLINE)
-        .execute(&mut *transaction)
-        .await
-        .map_err(db)?;
-    sqlx::query(SPAN_DELETE_SQL)
-        .bind(trace_ids)
-        .bind(scope.org_id())
-        .bind(scope.user_id())
-        .bind(scope.project_key())
-        .execute(&mut *transaction)
-        .await
-        .map_err(db)?;
-    sqlx::query(EVENT_DELETE_SQL)
-        .bind(trace_ids)
-        .bind(scope.org_id())
-        .bind(scope.user_id())
-        .bind(scope.project_key())
-        .execute(&mut *transaction)
-        .await
-        .map_err(db)?;
-    sqlx::query(SCORE_DELETE_SQL)
-        .bind(trace_ids)
-        .bind(scope.org_id())
-        .bind(scope.user_id())
-        .bind(scope.project_key())
-        .execute(&mut *transaction)
-        .await
-        .map_err(db)?;
+    cascade_in(&mut transaction, scope, trace_ids).await?;
     transaction.commit().await.map_err(db)?;
     Ok((StatusCode::OK, json!({"success": true})))
 }

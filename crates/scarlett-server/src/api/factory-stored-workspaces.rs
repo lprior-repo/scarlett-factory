@@ -277,9 +277,8 @@ fn corrupt(headers: &HeaderMap) -> Response {
     )
 }
 
-fn may(scope: &StoredScope, action: StoredAction, id: &str, workspace: &Value) -> bool {
-    let owner = workspace["authorId"].as_str();
-    scope.allows(StoredResource::Workspaces, action, id, owner, false)
+fn may(scope: &StoredScope, action: StoredAction, workspace: &Value) -> bool {
+    scope.allows(action, workspace["authorId"].as_str(), false)
 }
 
 async fn writable_workspace(
@@ -299,7 +298,7 @@ async fn writable_workspace(
     .await
     .map_err(|error| storage_failure(&error, headers))?;
     match resolved_workspace(&mut **transaction, scope, id).await {
-        Ok(Some(workspace)) if may(scope, action, id, &workspace) => Ok(workspace),
+        Ok(Some(workspace)) if may(scope, action, &workspace) => Ok(workspace),
         Ok(Some(_)) => Err(denied(headers)),
         Ok(None) => Err(missing(id, headers)),
         Err(error) => Err(storage_failure(&error, headers)),
@@ -399,7 +398,7 @@ async fn collection_workspace(
     );
     scope.push(&mut sql, "a");
     scope
-        .author_filter(StoredResource::Workspaces, author.as_deref(), false)
+        .author_filter(author.as_deref(), false)
         .push(&mut sql, StoredResource::Workspaces);
     if let Some(metadata) = &metadata {
         sql.push(" AND a.metadata @> ").push_bind(metadata);
@@ -618,7 +617,7 @@ async fn read_workspace(
         .await
         .map_err(|error| storage_failure(&error, headers))?
         .ok_or_else(|| missing(id, headers))?;
-    if !may(scope, StoredAction::Read, id, &workspace) {
+    if !may(scope, StoredAction::Read, &workspace) {
         return Err(denied(headers));
     }
     project_workspace(workspace, false).map_err(|()| corrupt(headers))
@@ -631,14 +630,6 @@ pub(super) async fn workspaces(pool: &PgPool, request: Request, headers: &Header
     };
     let path = request.uri().path().to_owned();
     let method = request.method().clone();
-    let action = match method {
-        Method::GET => "read",
-        Method::DELETE => "delete",
-        _ => "write",
-    };
-    if let Err(refused) = scope.permit(StoredResource::Workspaces, action, headers) {
-        return *refused;
-    }
     let not_allowed = || {
         err(
             StatusCode::METHOD_NOT_ALLOWED,

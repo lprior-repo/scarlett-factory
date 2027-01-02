@@ -1,6 +1,6 @@
 use serde_json::Map;
 
-use super::super::factory_scarlett_api_stored_agents::editor_agents;
+use super::super::factory_scarlett_api_stored_agents::editor_agents_in;
 use super::*;
 
 pub(super) async fn list(
@@ -56,7 +56,7 @@ async fn load(pool: &PgPool, scope: &StoredScope) -> Result<Map<String, Value>, 
         });
         definitions.insert(id, entry);
     }
-    for agent in editor_agents(pool).await? {
+    for agent in editor_agents_in(pool, Some(scope), "published").await? {
         let (Some(id), Some(attached)) = (agent["id"].as_str(), agent["scorers"].as_object())
         else {
             continue;

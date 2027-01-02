@@ -57,13 +57,7 @@ pub(super) async fn toggle_favorite(
     .fetch_optional(&mut *transaction)
     .await?
     .ok_or(sqlx::Error::RowNotFound)?;
-    if !scope.allows(
-        resource,
-        StoredAction::Read,
-        entity_id,
-        owner.as_deref(),
-        public,
-    ) {
+    if !scope.allows(StoredAction::Read, owner.as_deref(), public) {
         return Err(sqlx::Error::RowNotFound);
     }
     let statement = if favorited {

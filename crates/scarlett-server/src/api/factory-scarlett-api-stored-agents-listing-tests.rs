@@ -39,7 +39,8 @@ async fn listing(pool: &PgPool) -> Result<Value, TestError> {
 }
 
 async fn listing_query(pool: &PgPool, query: &str) -> Result<Value, TestError> {
-    listing_response(collection(pool, &test_support::scope(), Some(query), &HeaderMap::new()).await).await
+    listing_response(collection(pool, &test_support::scope(), Some(query), &HeaderMap::new()).await)
+        .await
 }
 
 async fn seed_status_agent(

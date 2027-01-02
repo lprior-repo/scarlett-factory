@@ -312,9 +312,7 @@ impl Head {
         published_view: bool,
     ) -> bool {
         scope.allows(
-            StoredResource::Agents,
             action,
-            id,
             self.owner.as_deref(),
             published_view && self.public_and_published(),
         )
@@ -818,15 +816,6 @@ pub(super) async fn handle(
     };
     let path = hono_routed_path(request.uri().path());
     let method = request.method().clone();
-    let action = match method {
-        Method::GET => "read",
-        Method::DELETE => "delete",
-        Method::POST if path.ends_with("/activate") || path.ends_with("/restore") => "publish",
-        _ => "write",
-    };
-    if let Err(refused) = scope.permit(StoredResource::Agents, action, &headers) {
-        return *refused;
-    }
     let pool = &storage.pool;
     let query = request.uri().query().map(str::to_owned);
     let query = query.as_deref();

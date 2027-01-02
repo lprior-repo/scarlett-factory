@@ -11,7 +11,6 @@ use super::validate::Issue;
 #[derive(Debug)]
 pub(super) enum Problem {
     Unauthorized,
-    Forbidden(Response),
     ProjectRequired,
     ProjectNotFound,
     TooLarge,
@@ -54,7 +53,6 @@ impl Problem {
     pub(super) fn respond(self, headers: &HeaderMap) -> Response {
         let (status, body) = match self {
             Self::Unauthorized => plain(StatusCode::UNAUTHORIZED, "unauthorized"),
-            Self::Forbidden(response) => return response,
             Self::ProjectRequired => (
                 StatusCode::BAD_REQUEST,
                 json!({
