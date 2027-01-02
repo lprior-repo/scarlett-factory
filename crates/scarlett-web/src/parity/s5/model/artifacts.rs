@@ -191,11 +191,6 @@ pub fn download_aria_label(file: &ArtifactFile, version: &ArtifactVersion) -> St
     }
 }
 
-pub fn download_all_aria_label(files: usize) -> String {
-    let noun = if files == 1 { "artifact" } else { "artifacts" };
-    format!("Download all {files} {noun} as a ZIP file")
-}
-
 pub fn download_name(path: &str) -> String {
     split_path(path).1
 }
@@ -309,12 +304,16 @@ mod tests {
             "Download a from Build"
         );
         assert_eq!(
-            download_all_aria_label(1),
+            download_all_aria_label(1, 1),
             "Download all 1 artifact as a ZIP file"
         );
         assert_eq!(
-            download_all_aria_label(3),
+            download_all_aria_label(3, 3),
             "Download all 3 artifacts as a ZIP file"
+        );
+        assert_eq!(
+            download_all_aria_label(1, 3),
+            "Download all 3 artifacts across 1 file as a ZIP file"
         );
         assert_eq!(header(&summary), "1 file · 2 versions");
         assert_eq!(byte_summary(&summary), "20 B latest · 30 B stored");
