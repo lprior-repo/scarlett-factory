@@ -106,11 +106,16 @@ fn int_knob(
     match patch.get(key) {
         None => Ok(None),
         Some(Value::Null) => Ok(Some(None)),
-        Some(value) => value
-            .as_i64()
-            .and_then(|n| i32::try_from(n).ok())
-            .map(|n| Some(Some(n)))
-            .ok_or(MemorySettingsError::WrongType(key)),
+        Some(value) => {
+            let integer = match value.as_i64() {
+                Some(integer) => integer,
+                None => return Err(MemorySettingsError::WrongType(key)),
+            };
+            match i32::try_from(integer) {
+                Ok(integer) => Ok(Some(Some(integer))),
+                Err(_) => Err(MemorySettingsError::WrongType(key)),
+            }
+        }
     }
 }
 

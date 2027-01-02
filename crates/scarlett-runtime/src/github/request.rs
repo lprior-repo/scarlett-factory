@@ -51,9 +51,12 @@ fn decode_hex(hex: &str) -> Option<Vec<u8>> {
     hex.as_bytes()
         .chunks(2)
         .map(|pair| {
-            let high = char::from(pair[0]).to_digit(16)?;
-            let low = char::from(pair[1]).to_digit(16)?;
-            u8::try_from(high * 16 + low).ok()
+            let high = char::from(*pair.first()?).to_digit(16)?;
+            let low = char::from(*pair.get(1)?).to_digit(16)?;
+            match u8::try_from(high * 16 + low) {
+                Ok(byte) => Some(byte),
+                Err(_) => None,
+            }
         })
         .collect()
 }
@@ -102,9 +105,10 @@ pub fn parse(
         ));
     }
 
-    let json_body = raw_body
-        .strip_prefix(&[0xef, 0xbb, 0xbf])
-        .unwrap_or(raw_body);
+    let json_body = match raw_body.strip_prefix(&[0xef, 0xbb, 0xbf]) {
+        Some(body) => body,
+        None => raw_body,
+    };
     let Ok(body_text) = std::str::from_utf8(json_body) else {
         return Err(rejection(400, "bad_request", "Malformed JSON payload"));
     };

@@ -111,7 +111,10 @@ fn field<'a>(map: Option<&'a Map<String, Value>>, key: &str) -> Option<&'a Value
 }
 
 fn url_host(url: &Url) -> String {
-    let host = url.host_str().unwrap_or("");
+    let host = match url.host_str() {
+        Some(host) => host,
+        None => "",
+    };
     match url.port() {
         Some(port) => format!("{host}:{port}"),
         None => host.to_owned(),
@@ -219,9 +222,10 @@ pub fn classify_gitlab_webhook(parsed: &ParsedGitLabWebhook) -> Option<GitLabNot
 
     let event = parsed.event.as_str();
     let (action, iid, (kind, priority, label, terminal)) = if event == "Merge Request Hook" {
-        let action = string(attributes.get("action"))
-            .map(str::to_lowercase)
-            .unwrap_or_default();
+        let action = match string(attributes.get("action")) {
+            Some(action) => action.to_lowercase(),
+            None => String::new(),
+        };
         let classification = merge_request_classification(&action, attributes)?;
         (action, number(attributes.get("iid")), classification)
     } else if event == "Note Hook"
@@ -239,9 +243,10 @@ pub fn classify_gitlab_webhook(parsed: &ParsedGitLabWebhook) -> Option<GitLabNot
     };
     let iid = iid.filter(|iid| *iid != 0.0)?;
 
-    let actor = sender
-        .map(|sender| format!("{sender} "))
-        .unwrap_or_default();
+    let actor = match sender {
+        Some(sender) => format!("{sender} "),
+        None => String::new(),
+    };
     let summary = format!("{actor}{label} on {project_path}!{}", js_text(iid));
     Some(GitLabNotification {
         action: action.clone(),
