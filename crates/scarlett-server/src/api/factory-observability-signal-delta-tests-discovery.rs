@@ -723,7 +723,7 @@ async fn mounted_metric_discovery_local_capabilities_declare_pg_storage_and_full
     assert_eq!(caps["observabilityStorageType"], json!("pg"));
     assert_eq!(caps["capabilities"]["logs"], json!(true));
     assert_eq!(caps["capabilities"]["traceQueryDiscovery"], json!(true));
-    assert_eq!(caps["capabilities"]["metrics"], json!(false));
+    assert_eq!(caps["capabilities"]["metrics"], json!(true));
     assert_eq!(caps["capabilities"]["feedback"], json!(true));
     assert_eq!(caps["capabilities"]["deltaPolling"], json!(true));
     assert_eq!(

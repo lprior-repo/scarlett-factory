@@ -146,6 +146,40 @@ fn forged_content_turn_mark_is_removed() {
 }
 
 #[test]
+fn state_signal_and_unknown_fields_follow_http_schema() {
+    let input = parse(
+        Some(json!({
+            "resourceId":"r",
+            "threadId":"t",
+            "signal":{"type":"state","contents":"x","cacheKey":42,"mode":"delta","value":1}
+        })),
+        true,
+    )
+    .expect("state signal requires no cache metadata");
+    let QueuedPayload::Signal(signal) = input.payload else {
+        panic!("signal payload expected");
+    };
+    let value = signal.to_value();
+    assert!(value.get("cacheKey").is_none());
+    assert!(value.get("mode").is_none());
+    assert!(value.get("value").is_none());
+}
+
+#[test]
+fn message_author_field_is_stripped() {
+    let input = parse(
+        Some(json!({
+            "resourceId":"r",
+            "threadId":"t",
+            "message":{"contents":"x","author":"model"}
+        })),
+        false,
+    )
+    .expect("client author marks are stripped");
+    assert!(matches!(input.payload, QueuedPayload::Message(_)));
+}
+
+#[test]
 fn client_authored_turn_mark_is_removed_from_message_metadata() {
     let input = parse(
         Some(json!({

@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test]
 async fn mounted_scorer_versions_create_compare_activate_restore_and_delete() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = stored_router(&fx).await?;
     let scorer_id = "mounted-versioned-scorer";
     let base_config = json!({
         "name": "Mounted Versioned Scorer",

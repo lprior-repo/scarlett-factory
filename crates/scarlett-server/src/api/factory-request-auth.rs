@@ -3,7 +3,7 @@ use axum::extract::Request;
 use super::factory_request_gate;
 
 pub(super) const LOCAL_USER_ID: &str = "local";
-const LOCAL_ORG_ID: Option<&str> = Some("local");
+pub(super) const LOCAL_ORG_ID: Option<&str> = Some("local");
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RequestAuth {

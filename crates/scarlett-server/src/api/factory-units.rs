@@ -228,7 +228,7 @@ pub(crate) mod browser;
 #[path = "factory-agent-lifecycle-routes.rs"]
 mod factory_agent_lifecycle_routes;
 #[path = "factory-agent-lifecycle-runtime.rs"]
-mod factory_agent_lifecycle_runtime;
+pub(crate) mod factory_agent_lifecycle_runtime;
 #[path = "factory-agent-queue-input.rs"]
 mod factory_agent_queue_input;
 #[cfg(test)]
@@ -243,11 +243,9 @@ pub(crate) mod factory_manual_run_start;
 #[path = "factory-scarlett-api-agent-controller.rs"]
 mod factory_scarlett_api_agent_controller;
 #[path = "factory-scarlett-api-agent-generate.rs"]
-mod factory_scarlett_api_agent_generate;
+pub(crate) mod factory_scarlett_api_agent_generate;
 #[path = "factory-scarlett-api-agent-subscribe.rs"]
 mod factory_scarlett_api_agent_subscribe;
-#[path = "factory-scarlett-api-agent-voice.rs"]
-mod factory_scarlett_api_agent_voice;
 #[path = "factory-scarlett-api-agents.rs"]
 mod factory_scarlett_api_agents;
 #[path = "factory-scarlett-api-background-tasks.rs"]
@@ -323,8 +321,13 @@ mod observability_metric_timeseries_tests;
 mod observability_numeric_aggregate;
 #[path = "factory-observability-numeric-aggregate-query.rs"]
 mod observability_numeric_aggregate_query;
+#[cfg(test)]
+#[path = "factory-observability-project-tests.rs"]
+mod observability_project_tests;
 #[path = "factory-observability-range.rs"]
 mod observability_range;
+#[path = "factory-observability-scope.rs"]
+pub(crate) mod observability_scope;
 #[path = "factory-observability-score-aggregate.rs"]
 mod observability_score_aggregate;
 #[cfg(test)]
@@ -369,8 +372,11 @@ mod observability_trace_query;
 mod observability_trace_score;
 #[path = "factory-observability-traces.rs"]
 mod observability_traces;
+#[cfg(test)]
+#[path = "factory-observability-traces-ma09-tests.rs"]
+mod observability_traces_ma09_tests;
 pub(crate) use factory_scarlett_api_schedules::{
-    SCHEDULE_DRAIN_BUDGET, ScheduleWake, run_schedules,
+    SCHEDULE_DRAIN_BUDGET, ScheduleWake, run_schedules, run_schedules_ma18,
 };
 
 pub(crate) async fn run_workflow_recovery(
@@ -694,6 +700,9 @@ pub(crate) fn test_app(storage: ProjectReads) -> axum::Router {
         Original::Disabled,
         runtime,
     )
+    .layer(axum::Extension(
+        parity::mastra::stored_scope::test_support::scope(),
+    ))
 }
 pub(crate) fn native_request_gate(request: &Request) -> Option<Response> {
     factory_request_gate::response(request)
@@ -755,6 +764,13 @@ pub(crate) use factory_sandbox_env_input::SecretKey as SandboxEnvKey;
 pub(crate) mod builtin_mcp;
 #[path = "factory-mcp-metadata.rs"]
 pub(crate) mod mcp_metadata;
+#[path = "fabro/sandboxes.rs"]
+pub(crate) mod fabro_sandboxes;
+#[path = "fabro/sandboxes-production.rs"]
+pub(crate) mod fabro_sandboxes_production;
+#[cfg(test)]
+#[path = "fabro/sandboxes-tests.rs"]
+mod fabro_sandboxes_tests;
 
 #[derive(Clone)]
 pub struct ProjectReads {
