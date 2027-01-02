@@ -116,10 +116,10 @@ pub(super) async fn decide_target<P: RulePorts>(
     let mut connection_ids: Vec<String> = Vec::with_capacity(candidate.connection_ids.len());
     let mut seen = HashSet::new();
     for connection_id in &candidate.connection_ids {
-        let resolved = ports
-            .resolve_active_connection(connection_id, host)
-            .await?
-            .unwrap_or_else(|| connection_id.clone());
+        let resolved = match ports.resolve_active_connection(connection_id, host).await? {
+            Some(resolved) => resolved,
+            None => connection_id.clone(),
+        };
         if seen.insert(resolved.clone()) {
             connection_ids.push(resolved);
         }

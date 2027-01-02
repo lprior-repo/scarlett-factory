@@ -42,7 +42,10 @@ pub fn build_signal(
     subscription: &Subscription,
 ) -> Value {
     let meta = &notification.metadata;
-    let session_id = subscription.fields.session_id.as_deref().unwrap_or("null");
+    let session_id = match subscription.fields.session_id.as_deref() {
+        Some(session_id) => session_id,
+        None => "null",
+    };
     json!({
         "source": "gitlab",
         "kind": kind_wire(notification.kind),
