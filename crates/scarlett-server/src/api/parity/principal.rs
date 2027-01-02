@@ -303,10 +303,32 @@ impl From<PgCredentialRecord> for CredentialRecord {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct IssuedCredential {
+    pub id: Uuid,
+    pub token: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct IssueCredential<'a> {
+    pub kind: CredentialKind,
+    pub org_id: &'a str,
+    pub user_id: &'a str,
+    pub project_ids: &'a [Uuid],
+    pub default_project_id: Option<Uuid>,
+    pub run_id: Option<Uuid>,
+    pub sandbox_inventory: bool,
+    pub run_tools: bool,
+    pub expires_at: Timestamp,
+    pub now: Timestamp,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum CredentialError {
     #[error("credential store failed")]
     Store(#[from] sqlx::Error),
+    #[error("credential generation failed")]
+    Generation,
     #[error("invalid credential")]
     Invalid,
     #[error("credential expired")]
@@ -318,6 +340,30 @@ pub enum CredentialError {
 impl CredentialStore {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
+    }
+
+    pub async fn issue(
+        &self,
+        request: IssueCredential<'_>,
+    ) -> Result<IssuedCredential, CredentialError> {
+        let id = Uuid::new_v4();
+        let token = generate_token().map_err(|_| CredentialError::Generation)?;
+        self.insert(NewCredential {
+            id,
+            token: &token,
+            kind: request.kind,
+            org_id: request.org_id,
+            user_id: request.user_id,
+            project_ids: request.project_ids,
+            default_project_id: request.default_project_id,
+            run_id: request.run_id,
+            sandbox_inventory: request.sandbox_inventory,
+            run_tools: request.run_tools,
+            expires_at: request.expires_at,
+            created_at: request.now,
+        })
+        .await?;
+        Ok(IssuedCredential { id, token })
     }
 
     pub async fn insert(&self, credential: NewCredential<'_>) -> Result<(), CredentialError> {
