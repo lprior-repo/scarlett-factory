@@ -444,7 +444,7 @@ impl Journal {
               AND snapshot->>'orgId'=$12 AND snapshot->>'projectId'=$13 RETURNING run_id
         ), appended AS (
             INSERT INTO public.scarlett_workflow_run_entries (workflow_name,run_id,seq,kind,payload)
-            SELECT $1,advanced.run_id,$3 + part.ord::int - 1,'agent-event',part.event
+            SELECT $1,advanced.run_id,$3 + part.ord::int - 1,'agent-event',part.event || jsonb_build_object('journaledAt', floor(extract(epoch from now()) * 1000)::bigint)
             FROM advanced CROSS JOIN jsonb_array_elements($8::jsonb) WITH ORDINALITY AS part(event,ord)
         ) SELECT $6::int FROM advanced"#)
             .bind(WORKFLOW)
