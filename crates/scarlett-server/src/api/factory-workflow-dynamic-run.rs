@@ -373,6 +373,36 @@ mod tests {
             Some(StatusCode::CONFLICT)
         );
     }
+
+    #[tokio::test]
+    async fn dropping_the_start_handle_detaches_the_workflow_start() {
+        let started = std::sync::Arc::new(tokio::sync::Notify::new());
+        let release = std::sync::Arc::new(tokio::sync::Notify::new());
+        let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let task = {
+            let started = started.clone();
+            let release = release.clone();
+            let finished = finished.clone();
+            spawn_detached(async move {
+                started.notify_one();
+                release.notified().await;
+                finished.store(true, std::sync::atomic::Ordering::SeqCst);
+            })
+        };
+        drop(task);
+        tokio::time::timeout(Duration::from_secs(5), started.notified())
+            .await
+            .expect("detached start did not run");
+        assert!(!finished.load(std::sync::atomic::Ordering::SeqCst));
+        release.notify_one();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !finished.load(std::sync::atomic::Ordering::SeqCst) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("detached start did not finish");
+    }
 }
 
 pub(in crate::units) async fn lookup(
@@ -415,6 +445,14 @@ pub(in crate::units) fn run_new<'a>(
     })
 }
 
+fn spawn_detached<F>(future: F) -> tokio::task::JoinHandle<F::Output>
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    tokio::spawn(future)
+}
+
 pub(in crate::units::factory_scarlett_api_workflows) async fn handle(
     storage: &ProjectReads,
     workflow_id: &str,
@@ -433,35 +471,53 @@ pub(in crate::units::factory_scarlett_api_workflows) async fn handle(
             headers,
         );
     };
-    let run = MountedRun {
-        pool: &storage.pool,
-        workflow_id,
-        workflow,
-        run_id,
-    };
     let extensions = request.extensions().clone();
-    let services = Services {
-        storage,
-        extensions: &extensions,
-        headers,
-    };
     let body = match workflow_execution_body(request, headers, !streaming).await {
         Ok(body) => body,
         Err(response) => return response,
     };
-    match start(&services, run, &body, existing).await {
-        Err(response) => response,
-        Ok(result) if streaming => factory_scarlett_api_workflow_stream::respond_run(
-            workflow_id,
-            run_id,
-            &result,
-            false,
-            headers,
-        ),
-        Ok(_) => native_json(
-            StatusCode::OK,
-            json!({"message":"Workflow run started"}),
-            headers,
-        ),
+    let storage = storage.clone();
+    let workflow_id = workflow_id.to_owned();
+    let workflow = workflow.clone();
+    let run_id = run_id.to_owned();
+    let headers = headers.clone();
+    let task = spawn_detached(async move {
+        let run = MountedRun {
+            pool: &storage.pool,
+            workflow_id: &workflow_id,
+            workflow: &workflow,
+            run_id: &run_id,
+        };
+        let services = Services {
+            storage: &storage,
+            extensions: &extensions,
+            headers: &headers,
+        };
+        match start(&services, run, &body, existing).await {
+            Err(response) => response,
+            Ok(result) if streaming => factory_scarlett_api_workflow_stream::respond_run(
+                &workflow_id,
+                &run_id,
+                &result,
+                false,
+                &headers,
+            ),
+            Ok(_) => native_json(
+                StatusCode::OK,
+                json!({"message":"Workflow run started"}),
+                &headers,
+            ),
+        }
+    });
+    match task.await {
+        Ok(response) => response,
+        Err(cause) => {
+            tracing::error!(%cause, "Workflow start task failed");
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Error starting workflow run",
+                &headers,
+            )
+        }
     }
 }
