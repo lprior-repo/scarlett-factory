@@ -451,6 +451,112 @@ async fn reaches_resource_for_create_on_in(
     reaches_resource_on_in(connection, resource, integrations, scope).await
 }
 
+pub(super) async fn guarded_session_resource_for_request(
+    pool: &PgPool,
+    session_id: &str,
+    integrations: &[&str],
+    live_resource: Option<&str>,
+    scope: Option<&ProjectScope>,
+) -> Result<Option<String>, sqlx::Error> {
+    match scope {
+        Some(scope) => {
+            guarded_session_resource_with_live_in(
+                pool,
+                session_id,
+                integrations,
+                live_resource,
+                scope,
+            )
+            .await
+        }
+        None => {
+            guarded_session_resource_with_live(pool, session_id, integrations, live_resource).await
+        }
+    }
+}
+
+pub(super) async fn guarded_session_resource_strict_for_request(
+    pool: &PgPool,
+    session_id: &str,
+    integrations: &[&str],
+    live_resource: Option<&str>,
+    scope: Option<&ProjectScope>,
+) -> Result<Option<String>, sqlx::Error> {
+    match scope {
+        Some(scope) => {
+            guarded_session_resource_with_live_strict_in(
+                pool,
+                session_id,
+                integrations,
+                live_resource,
+                scope,
+            )
+            .await
+        }
+        None => {
+            guarded_session_resource_with_live_strict(pool, session_id, integrations, live_resource)
+                .await
+        }
+    }
+}
+
+pub(super) async fn bound_thread_for_request(
+    pool: &PgPool,
+    session_id: &str,
+    resource: &str,
+    live_thread: Option<String>,
+    scope: Option<&ProjectScope>,
+) -> Result<Option<String>, sqlx::Error> {
+    match scope {
+        Some(scope) => bound_thread_in(pool, session_id, resource, live_thread, scope).await,
+        None => bound_thread(pool, session_id, resource, live_thread).await,
+    }
+}
+
+pub(super) async fn own_thread_for_request(
+    pool: &PgPool,
+    id: &str,
+    resource: &str,
+    scope: Option<&ProjectScope>,
+) -> Result<Option<String>, sqlx::Error> {
+    match scope {
+        Some(scope) => own_thread_in(pool, id, resource, scope).await,
+        None => own_thread(pool, id, resource).await,
+    }
+}
+
+pub(super) async fn thread_row_for_request(
+    pool: &PgPool,
+    id: &str,
+    scope: Option<&ProjectScope>,
+) -> Result<Option<Thread>, sqlx::Error> {
+    match scope {
+        Some(scope) => thread_row_in(pool, id, scope).await,
+        None => thread_row(pool, id).await,
+    }
+}
+
+pub(super) async fn reaches_resource_for_request(
+    pool: &PgPool,
+    resource: &str,
+    integrations: &[&str],
+    scope: Option<&ProjectScope>,
+) -> Result<bool, sqlx::Error> {
+    match scope {
+        Some(scope) => reaches_resource_in(pool, resource, integrations, scope).await,
+        None => reaches_resource(pool, resource, integrations).await,
+    }
+}
+
+pub(super) async fn reaches_resource_for_create_for_request(
+    connection: &mut PgConnection,
+    resource: &str,
+    integrations: &[&str],
+    scope: Option<&ProjectScope>,
+) -> Result<bool, sqlx::Error> {
+    reaches_resource_for_create_on_in(connection, resource, integrations, scope).await
+}
+
 pub(super) fn canonical_content(raw: &str) -> Option<Value> {
     let Value::Object(map) = serde_json::from_str::<Value>(raw).ok()? else {
         return None;
