@@ -274,7 +274,6 @@ impl super::ArtifactStore {
 
     pub fn put_scoped(&self, access: &AuthorizedAccess, bytes: &[u8]) -> io::Result<String> {
         let digest = self.put(bytes)?;
-        self.publish_scope_grant(access.scope(), &digest)?;
         if let Some(remote) = &self.remote {
             let remote = std::sync::Arc::clone(remote);
             let scope = access.scope().clone();
@@ -288,6 +287,7 @@ impl super::ArtifactStore {
                 ));
             }
         }
+        self.publish_scope_grant(access.scope(), &digest)?;
         Ok(digest)
     }
 

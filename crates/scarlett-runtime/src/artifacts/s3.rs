@@ -700,6 +700,39 @@ mod tests {
         assert_eq!(result.expect("bounded call"), "bytes");
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn run_bounded_offloads_from_a_spawned_multi_thread_task() {
+        let result = tokio::spawn(async {
+            run_bounded(async { Ok::<_, S3ArtifactError>("bytes".to_owned()) })
+        })
+        .await
+        .expect("spawned task");
+        assert_eq!(result.expect("bounded call"), "bytes");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn run_bounded_offloads_from_a_spawn_blocking_task() {
+        let result = tokio::task::spawn_blocking(|| {
+            run_bounded(async { Ok::<_, S3ArtifactError>("bytes".to_owned()) })
+        })
+        .await
+        .expect("spawn_blocking task");
+        assert_eq!(result.expect("bounded call"), "bytes");
+    }
+
+    #[test]
+    fn run_bounded_allows_a_multi_thread_runtime_block_on_caller() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("multi-thread runtime");
+        let result = runtime.block_on(async {
+            run_bounded(async { Ok::<_, S3ArtifactError>("bytes".to_owned()) })
+        });
+        assert_eq!(result.expect("bounded call"), "bytes");
+    }
+
     #[tokio::test]
     async fn run_bounded_rejects_blocking_a_current_thread_runtime() {
         let result = run_bounded(async { Ok::<_, S3ArtifactError>("bytes".to_owned()) });

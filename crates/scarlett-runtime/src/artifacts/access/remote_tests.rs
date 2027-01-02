@@ -20,6 +20,7 @@ const REGION: &str = "us-east-1";
 #[derive(Clone, Default)]
 struct ObjectState {
     objects: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
+    fail_puts: Arc<std::sync::atomic::AtomicBool>,
 }
 
 struct ServerGuard(JoinHandle<std::io::Result<()>>);
@@ -81,6 +82,9 @@ async fn put_object(
         return Err(StatusCode::NOT_FOUND);
     }
     authorize(&headers, &body)?;
+    if state.fail_puts.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
     state
         .objects
         .lock()
@@ -233,6 +237,78 @@ async fn remote_mirror_survives_local_restart_and_keeps_scope_isolation() -> io:
             .map(|error| error.kind()),
         Some(io::ErrorKind::PermissionDenied)
     );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_remote_mirror_publishes_no_grant_and_keeps_existing_grants() -> io::Result<()> {
+    let (endpoint, state, _server) = server().await?;
+    let local = tempfile::tempdir()?;
+    let store = ArtifactStore::open_with_remote(local.path(), remote(&endpoint)?)?;
+    let mine = AuthorizedAccess::for_verified_project("org-a", "project-1", None)?;
+
+    state
+        .fail_puts
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let unpublished = b"never mirrored bytes";
+    let digest = blake3::hash(unpublished).to_hex().to_string();
+    let error = store
+        .put_scoped(&mine, unpublished)
+        .err()
+        .ok_or_else(|| io::Error::other("failed mirror was reported as published"))?;
+    assert_eq!(error.kind(), io::ErrorKind::Unavailable);
+    assert_eq!(store.list_scoped(&mine)?, []);
+    assert_eq!(store.scoped_bytes(&digest, &mine)?, None);
+    assert_eq!(
+        store
+            .get_scoped(&digest, &mine)
+            .err()
+            .map(|error| error.kind()),
+        Some(io::ErrorKind::PermissionDenied)
+    );
+
+    state
+        .fail_puts
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    let published = b"mirrored once";
+    let digest = store.put_scoped(&mine, published)?;
+    state
+        .fail_puts
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(store.put_scoped(&mine, published).is_err());
+    assert_eq!(store.get_scoped(&digest, &mine)?, published);
+    assert_eq!(
+        store.list_scoped(&mine)?,
+        vec![ScopedArtifact {
+            digest,
+            bytes: published.len() as u64,
+        }]
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_objects_stay_unreadable_without_a_scope_grant() -> io::Result<()> {
+    let (endpoint, _state, _server) = server().await?;
+    let writer_root = tempfile::tempdir()?;
+    let writer = ArtifactStore::open_with_remote(writer_root.path(), remote(&endpoint)?)?;
+    let mine = AuthorizedAccess::for_verified_project("org-a", "project-1", None)?;
+    let digest = writer.put_scoped(&mine, b"published elsewhere")?;
+
+    let reader_root = tempfile::tempdir()?;
+    let reader = ArtifactStore::open_with_remote(reader_root.path(), remote(&endpoint)?)?;
+    assert_eq!(
+        reader
+            .get_scoped(&digest, &mine)
+            .err()
+            .map(|error| error.kind()),
+        Some(io::ErrorKind::PermissionDenied)
+    );
+    assert_eq!(reader.list_scoped(&mine)?, []);
+    assert_eq!(reader.scoped_bytes(&digest, &mine)?, None);
+
+    grant_at(reader_root.path(), &mine, &digest)?;
+    assert_eq!(reader.get_scoped(&digest, &mine)?, b"published elsewhere");
     Ok(())
 }
 

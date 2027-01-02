@@ -652,9 +652,12 @@ impl ArtifactStore {
 
     #[cfg(test)]
     pub(crate) fn open_with_remote(root: &Path, remote: s3::S3Artifacts) -> io::Result<Self> {
-        let mut store = Self::open(root)?;
-        store.remote = Some(Arc::new(remote));
-        Ok(store)
+        Self::open(root).map(|store| store.with_remote(Arc::new(remote)))
+    }
+
+    pub fn with_remote(mut self, remote: Arc<s3::S3Artifacts>) -> Self {
+        self.remote = Some(remote);
+        self
     }
 
     /// Stores bytes immutably and returns their lowercase BLAKE3 digest.
