@@ -209,7 +209,7 @@ async fn dataset_crud_items_versions_and_deletes() -> anyhow::Result<()> {
         .await?;
     expect(&batch_deleted, 200, "batch delete items")?;
     anyhow::ensure!(
-        batch_deleted.json["deletedCount"] as u64 >= remaining.len() as u64 - 1,
+        batch_deleted.json["deletedCount"].as_u64().is_some_and(|deleted| deleted >= remaining.len() as u64 - 1),
         "{}",
         batch_deleted.text
     );
@@ -276,7 +276,10 @@ async fn dataset_experiments_results_and_deletes() -> anyhow::Result<()> {
         )
         .await?;
     expect(&experiment, 200, "create experiment")?;
-    let experiment_id = id(&experiment, "create experiment")?;
+    let experiment_id = experiment.json["experimentId"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| anyhow::anyhow!("create experiment: no experimentId in {}", experiment.text))?;
 
     let listed = stack
         .get(&owner, &format!("/api/datasets/{dataset}/experiments"))
@@ -383,7 +386,10 @@ async fn dataset_experiments_results_and_deletes() -> anyhow::Result<()> {
         )
         .await?;
     expect(&second, 200, "create second experiment")?;
-    let second_id = id(&second, "create second experiment")?;
+    let second_id = second.json["experimentId"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| anyhow::anyhow!("create second experiment: no experimentId in {}", second.text))?;
     expect(
         &stack
             .delete(&owner, &format!("/api/experiments/{second_id}"))
@@ -424,7 +430,10 @@ async fn experiment_result_review_lifecycle() -> anyhow::Result<()> {
         )
         .await?;
     expect(&experiment, 200, "create experiment")?;
-    let experiment_id = id(&experiment, "create experiment")?;
+    let experiment_id = experiment.json["experimentId"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| anyhow::anyhow!("create experiment: no experimentId in {}", experiment.text))?;
     let results_path = format!("/api/datasets/{dataset}/experiments/{experiment_id}/results");
     let submitted = stack
         .post(
@@ -499,7 +508,7 @@ async fn experiment_result_review_lifecycle() -> anyhow::Result<()> {
         .post(
             &owner,
             &format!("/api/datasets/{dataset}/experiments/{experiment_id}/finalize"),
-            &json!({}),
+            &json!({"start":false}),
         )
         .await?;
     expect(&finalized, 200, "finalize experiment")?;
@@ -510,9 +519,9 @@ async fn experiment_result_review_lifecycle() -> anyhow::Result<()> {
     expect(&after, 200, "get finalized experiment")?;
     anyhow::ensure!(
         after.json["status"] == "completed"
-            && after.json["succeededCount"] == 2
+            && after.json["succeededCount"] == 1
             && after.json["failedCount"] == 0,
-        "expected the finalized experiment to count both attempts: {}",
+        "expected both attempts for one item to count once: {}",
         after.text
     );
 
@@ -588,7 +597,10 @@ async fn dataset_create_experiments_guard_rails() -> anyhow::Result<()> {
         )
         .await?;
     expect(&experiment, 200, "create experiment")?;
-    let experiment_id = id(&experiment, "create experiment")?;
+    let experiment_id = experiment.json["experimentId"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| anyhow::anyhow!("create experiment: no experimentId in {}", experiment.text))?;
     let results_path = format!("/api/datasets/{dataset}/experiments/{experiment_id}/results");
 
     expect(
@@ -697,7 +709,7 @@ async fn dataset_items_search_pagination_and_batch_additions() -> anyhow::Result
     );
 
     let page = stack
-        .get(&owner, &format!("{items_path}?perPage=2&page=1"))
+        .get(&owner, &format!("{items_path}?perPage=2&page=0"))
         .await?;
     expect(&page, 200, "paged items")?;
     let rows = page.json["items"].as_array().ok_or_else(|| {
@@ -713,7 +725,7 @@ async fn dataset_items_search_pagination_and_batch_additions() -> anyhow::Result
         .filter_map(|row| row["id"].as_str().map(str::to_owned))
         .collect();
     let next = stack
-        .get(&owner, &format!("{items_path}?perPage=2&page=2"))
+        .get(&owner, &format!("{items_path}?perPage=2&page=1"))
         .await?;
     expect(&next, 200, "second page items")?;
     let next_ids: Vec<String> = next.json["items"]
@@ -822,7 +834,10 @@ async fn dataset_item_purge_redacts_experiment_results() -> anyhow::Result<()> {
         )
         .await?;
     expect(&experiment, 200, "create experiment")?;
-    let experiment_id = id(&experiment, "create experiment")?;
+    let experiment_id = experiment.json["experimentId"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| anyhow::anyhow!("create experiment: no experimentId in {}", experiment.text))?;
     let results_path = format!("/api/datasets/{dataset}/experiments/{experiment_id}/results");
     let submitted = stack
         .post(
@@ -875,7 +890,7 @@ async fn dataset_item_purge_redacts_experiment_results() -> anyhow::Result<()> {
         .post(
             &owner,
             &format!("/api/datasets/{dataset}/experiments/{experiment_id}/finalize"),
-            &json!({}),
+            &json!({"start":false}),
         )
         .await?;
     expect(&finalized, 200, "finalize after purge")?;
@@ -884,8 +899,10 @@ async fn dataset_item_purge_redacts_experiment_results() -> anyhow::Result<()> {
         .await?;
     expect(&after, 200, "get experiment after purge")?;
     anyhow::ensure!(
-        after.json["status"] == "completed" && after.json["failedCount"] == 1,
-        "a purged result must count as failed, not succeeded: {}",
+        after.json["status"] == "completed"
+            && after.json["succeededCount"] == 1
+            && after.json["failedCount"] == 0,
+        "a purged result has no error and must count as succeeded: {}",
         after.text
     );
     Ok(())

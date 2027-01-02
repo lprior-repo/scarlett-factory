@@ -3,6 +3,7 @@ mod datasets;
 mod knowledge;
 mod logs;
 mod memory;
+mod observability;
 mod vectors;
 
 use serde_json::Value;
