@@ -292,6 +292,8 @@ async fn read_suspended(
             from_us: from_date.map(|date| date.timestamp_micros()),
             to_us: to_date.map(|date| date.timestamp_micros()),
             resource: resource_id.map_or(SuspendedResource::Any, SuspendedResource::Exact),
+            org_id: Some(tenant.org_id()),
+            project_id: Some(tenant.project_id()),
             ..Default::default()
         },
     )

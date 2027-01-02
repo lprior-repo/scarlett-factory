@@ -3,6 +3,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, Row, Transaction, types::Json};
 use thiserror::Error;
+use uuid::Uuid;
 
 use super::{
     ALL_STEP_ENTRIES, EntryRow, WorkflowStepReadError, decode_step_entries, materialize_steps,
@@ -34,6 +35,8 @@ pub struct SuspendedWorkflowFilter<'a> {
     pub resource: SuspendedResource<'a>,
     pub from_us: Option<i64>,
     pub to_us: Option<i64>,
+    pub org_id: Option<&'a str>,
+    pub project_id: Option<Uuid>,
 }
 
 #[derive(Debug, Error)]
@@ -87,6 +90,9 @@ WHERE workflow_name = ANY($1::text[]) AND status = 'suspended'
   AND ($4::text IS NULL OR "resourceId" = $4 OR ($5 AND "resourceId" IS NULL))
   AND ($6::bigint IS NULL OR extract(epoch FROM COALESCE("createdAtZ", "createdAt" AT TIME ZONE 'UTC')) * 1000000 >= $6)
   AND ($7::bigint IS NULL OR extract(epoch FROM COALESCE("createdAtZ", "createdAt" AT TIME ZONE 'UTC')) * 1000000 <= $7)
+  AND ($10::text IS NULL OR EXISTS (
+      SELECT 1 FROM public.scarlett_threads t
+      WHERE t.id = "threadId" AND t.org_id = $10 AND t.project_id = $11))
 "#;
 
 fn candidate_sql(projection: Projection) -> String {
@@ -143,6 +149,8 @@ async fn candidates(
         .bind(filter.to_us)
         .bind(MAX_CANDIDATES)
         .bind(MAX_BYTES)
+        .bind(filter.org_id)
+        .bind(filter.project_id)
         .fetch_all(&mut **tx)
         .await?;
     let first = records.first().ok_or(sqlx::Error::RowNotFound)?;
