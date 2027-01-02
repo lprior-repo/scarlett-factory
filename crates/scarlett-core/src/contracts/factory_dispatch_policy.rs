@@ -5,6 +5,7 @@ pub const POLL_MS: i64 = 1_000;
 pub const IDLE_RECHECK_MS: i64 = 3_600_000;
 pub const BATCH_SIZE: usize = 10;
 pub const DEFAULT_MAX_IN_FLIGHT: usize = 10;
+pub const PROBATION_LANE_ALLOWANCE: i64 = 10;
 pub const MAX_INTERACTIVE_IN_FLIGHT: usize = 2;
 pub const BOOKKEEPING_MAX_IN_FLIGHT: usize = 4;
 pub const POSTPONE_MS: i64 = 10_000;

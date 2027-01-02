@@ -286,10 +286,10 @@ pub fn decode_responses_sse(bytes: &[u8]) -> Vec<WireEvent<ResponsesEvent>> {
     decode_sse(&ResponsesDecoder::new(), bytes)
 }
 
-fn decode_sse<'id, D: Decoder<'id, Completion>>(
+fn decode_sse<D: Decoder<Completion>>(
     decoder: &D,
     bytes: &[u8],
-) -> Vec<WireEvent<<D as Decoder<'id, Completion>>::Event>> {
+) -> Vec<WireEvent<D::Event>> {
     Framing::Sse
         .split(bytes)
         .into_iter()

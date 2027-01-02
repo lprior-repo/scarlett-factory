@@ -202,10 +202,6 @@ impl StoredScope {
             .push("::uuid");
     }
 
-    pub(crate) fn user_id(&self) -> &str {
-        &self.user_id
-    }
-
     pub(crate) fn require(
         extensions: &Extensions,
         headers: &HeaderMap,

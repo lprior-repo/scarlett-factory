@@ -128,9 +128,9 @@ pub(super) async fn github(
     };
     let raw: &[u8] = &body;
     let headers = DeliveryHeaders {
-        event: header_text(&parts.headers, "x-github-event"),
-        delivery_id: header_text(&parts.headers, "x-github-delivery"),
-        signature: header_text(&parts.headers, "x-hub-signature-256"),
+        event: github_header(&parts.headers, "x-github-event", 64),
+        delivery_id: github_header(&parts.headers, "x-github-delivery", 128),
+        signature: github_header(&parts.headers, "x-hub-signature-256", 71),
     };
     let parsed =
         match parse_github_webhook(Some(projects.github_webhook_secret.as_str()), headers, raw) {
@@ -444,24 +444,13 @@ async fn record_evaluation(
         return Ok(None);
     };
     if let Some((actor, decision, chain)) = effect {
-        let id = sqlx::query_scalar(
-            "INSERT INTO factory_deferred_decisions
-             (id,org_id,factory_project_id,evaluation_id,work_item_id,source_key,idempotency_key,
-              causal_chain,actor,decision,status,attempts,delivery_generation,failure_occurrence,
-              available_at,completed_at,created_at,updated_at)
-             VALUES(gen_random_uuid(),$1,$2,$3,$4,$6::jsonb->>'sourceKey',$6::jsonb->>'idempotencyKey',
-                $8,$5,$6,'succeeded',1,0,0,$7,$7,$7,$7) RETURNING id::text",
-        )
-        .bind(org)
-        .bind(project)
-        .bind(evaluation)
-        .bind(item_id)
-        .bind(actor)
-        .bind(decision)
-        .bind(now)
-        .bind(Json(chain))
-        .fetch_one(conn)
-        .await?;
+        let chain = serde_json::to_value(chain).map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+        let id = scarlett_runtime::adapters::work_plan_admission::insert(conn, scarlett_runtime::adapters::work_plan_admission::Decision {
+            org, project, evaluation: &evaluation, work_item: item_id,
+            identity: decision.get("idempotencyKey").and_then(Value::as_str).unwrap_or_default(),
+            source: decision.get("sourceKey").and_then(Value::as_str), chain: &chain,
+            actor: Some(actor), decision, status: "succeeded", now, completed: true,
+        }).await?;
         return Ok(Some(id));
     }
     Ok(None)
@@ -1279,6 +1268,12 @@ fn gitlab_error_status(error: GitLabWebhookRequestError) -> StatusCode {
         401 => StatusCode::UNAUTHORIZED,
         _ => StatusCode::BAD_REQUEST,
     }
+}
+
+fn github_header<'a>(headers: &'a HeaderMap, name: &str, limit: usize) -> Option<&'a str> {
+    let mut values = headers.get_all(name).iter();
+    let text = values.next()?.to_str().ok()?;
+    (values.next().is_none() && text.len() <= limit).then_some(text)
 }
 
 fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {

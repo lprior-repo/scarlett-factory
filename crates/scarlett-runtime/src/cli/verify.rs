@@ -33,6 +33,7 @@ use ring::{
 use serde_json::json;
 
 mod serve;
+mod test_integrity;
 
 type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
 
@@ -99,6 +100,52 @@ enum Operation {
     /// Answer verification requests until stopped.
     Serve(serve::Serve),
     TrustCaller(TrustCaller),
+    #[command(about = "Enroll an independent verifier in an initialized database")]
+    EnrollWorker(EnrollWorker),
+    #[command(about = "Revoke an enrolled verifier for a project")]
+    RevokeWorker(Worker),
+}
+
+#[derive(Args)]
+struct Worker {
+    #[arg(long)]
+    project: String,
+    #[arg(long)]
+    worker: String,
+    #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
+    database_url: String,
+}
+
+#[derive(Args)]
+struct EnrollWorker {
+    #[command(flatten)]
+    identity: Worker,
+    #[arg(long, env = "SCARLETT_VERIFIER_PUBLIC_KEY")]
+    public_key: PathBuf,
+}
+
+impl Worker {
+    async fn update(self, key: Option<&Path>) -> Result<()> {
+        use crate::pg::worker_keys::{register_worker_key, revoke_worker_key};
+        if [&self.project, &self.worker].into_iter().any(|id| {
+            id.is_empty() || id.len() > 128 || id.trim() != id || id.chars().any(char::is_control)
+        }) {
+            return Err("project and worker must be nonblank identifiers of at most 128 bytes".into());
+        }
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&self.database_url)
+            .await?;
+        let now = chrono::Utc::now().timestamp_millis();
+        if let Some(path) = key {
+            let bytes = read_public_key(path)?;
+            let version = register_worker_key(&pool, &self.project, &self.worker, &bytes, now).await?;
+            println!("Enrolled verifier {version}");
+        } else if !revoke_worker_key(&pool, &self.project, &self.worker, now).await? {
+            return Err("no active verifier enrollment for this project and worker".into());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Args)]
@@ -215,7 +262,15 @@ impl Verification {
         rules
             .check(&changes)
             .map_err(|error| (RejectionCode::ManifestPolicy, Some(error)))?;
+        self.test_integrity(&changes)?;
         self.repository_policy().map_err(|code| (code, None))
+    }
+
+    fn test_integrity(&self, changes: &str) -> Result<(), (RejectionCode, Option<String>)> {
+        test_integrity::check(changes, |revision, path| {
+            let revision = if revision == "base" { &self.base } else { &self.tree };
+            self.git(&["show", &format!("{revision}:{path}")]).map_err(|_| "test source unavailable".to_owned())
+        }).map_err(|error| (RejectionCode::ManifestPolicy, Some(error)))
     }
 
     fn repository_policy(&self) -> Result<(), RejectionCode> {
@@ -288,6 +343,8 @@ fn parse_cli(mut args: impl Iterator<Item = OsString>) -> Result<Cli> {
             if value == "keygen"
                 || value == "verify"
                 || value == "serve"
+                || value == "enroll-worker"
+                || value == "revoke-worker"
                 || value == "trust-caller" =>
         {
             normalized.push(first.ok_or("missing verifier operation")?);
@@ -307,21 +364,21 @@ fn parse_cli(mut args: impl Iterator<Item = OsString>) -> Result<Cli> {
     Ok(Cli::parse_from(normalized))
 }
 
-fn read_caller_public_key(path: &Path) -> Result<Vec<u8>> {
+fn read_public_key(path: &Path) -> Result<Vec<u8>> {
     if !path.is_absolute() {
-        return Err("trusted artifact caller public key path must be absolute".into());
+        return Err("public key path must be absolute".into());
     }
     let mut public_key = Vec::with_capacity(33);
     fs::File::open(path)
         .and_then(|file| file.take(33).read_to_end(&mut public_key))
         .map_err(|error| {
             format!(
-                "could not read trusted artifact caller public key {}: {error}",
+                "could not read public key {}: {error}",
                 path.display()
             )
         })?;
     if public_key.len() != 32 {
-        return Err("trusted artifact caller public key must contain exactly 32 raw bytes".into());
+        return Err("public key must contain exactly 32 raw bytes".into());
     }
     Ok(public_key)
 }
@@ -330,7 +387,7 @@ fn trust_caller(trust: TrustCaller) -> Result<()> {
     if !trust.store.is_absolute() {
         return Err("artifact store path must be absolute".into());
     }
-    let public_key = read_caller_public_key(&trust.public_key)?;
+    let public_key = read_public_key(&trust.public_key)?;
     ArtifactStore::initialize_with_trusted_caller_authority(&trust.store, &public_key)?;
     Ok(())
 }
@@ -652,12 +709,14 @@ pub async fn run(arguments: impl Iterator<Item = OsString>) -> Result<()> {
         Operation::Keygen(keygen) => return generate_key(keygen),
         Operation::Serve(options) => return serve::run(options).await,
         Operation::TrustCaller(trust) => return trust_caller(trust),
+        Operation::EnrollWorker(args) => return args.identity.update(Some(&args.public_key)).await,
+        Operation::RevokeWorker(identity) => return identity.update(None).await,
     };
     let public_key_path = std::env::var_os("SCARLETT_ARTIFACT_CALLER_PUBLIC_KEY")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .ok_or("trusted artifact caller public key is unavailable")?;
-    let public_key = read_caller_public_key(&public_key_path)?;
+    let public_key = read_public_key(&public_key_path)?;
     let store = ArtifactStore::open_with_trusted_caller_authority(&v.store, &public_key)
         .map_err(|error| -> Box<dyn Error> {
             if error.kind() == io::ErrorKind::NotFound {
@@ -838,12 +897,21 @@ async fn holdouts_pass(
     fs::create_dir_all(&tests)?;
     let mut files = Vec::with_capacity(holdouts.len());
     for (index, holdout) in holdouts.iter().enumerate() {
-        let path = tests.join(format!("holdout_{index}.rs"));
-        fs::File::create_new(&path)?.write_all(&holdout.source)?;
-        files.push(path);
+        let digest = blake3::hash(&holdout.source).to_hex().to_string();
+        let path = tests.join(format!("contract_{}_{}.rs", digest, index));
+        let mut file = fs::File::create_new(&path)?;
+        file.write_all(&holdout.source)?;
+        let mut permissions = file.metadata()?.permissions();
+        permissions.set_readonly(true);
+        file.set_permissions(permissions)?;
+        files.push((path, digest));
     }
     let outcome = cargo_test(v, temp, cancel, None).await?;
-    for file in files {
+    for (file, digest) in files {
+        let content = fs::read(&file)?;
+        if blake3::hash(&content).to_hex().as_str() != digest {
+            return reject(&v.store, RejectionCode::VerificationFailed);
+        }
         fs::remove_file(file)?;
     }
     v.check(&v.tree)?;
@@ -958,6 +1026,20 @@ async fn verify_patch(
     let formatting = cargo_format(&v, temp, &cancel).await?;
     if formatting.status != JobStatus::Succeeded || formatting.exit_code != Some(0) {
         return reject(&v.store, RejectionCode::FormattingFailed);
+    }
+    let checked = run_cargo(
+        &v,
+        temp,
+        JobRequest::CargoCheck { package: v.package.clone() },
+        &cancel,
+        Some("Sandboxed compilation check"),
+    ).await?;
+    if checked.status != JobStatus::Succeeded || checked.exit_code != Some(0) {
+        return Err(report_detailed_rejection(
+            &v.store,
+            RejectionCode::VerificationFailed,
+            Some("compilation check failed".into()),
+        ));
     }
     // The evidence cache is written only after today's independent run passes;
     // it never skips verification or decides whether verified output is emitted.

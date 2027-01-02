@@ -1,5 +1,7 @@
 pub mod census;
 mod held;
+mod lane_admission;
+pub mod lane_capacity;
 mod ledger;
 mod model;
 pub mod policy;
@@ -8,9 +10,10 @@ pub mod schema;
 pub mod status;
 
 pub use census::{observe_provider_running, renew_worker_lease};
+pub use lane_admission::LaneAdmission;
 pub use held::{HeldTurnRelease, held_turns, release_held_turn};
 pub use ledger::{
-    get_reservation, promote, reconcile, recover_expired, recover_stale, release, renew, reserve,
+    get_reservation, promote, reconcile, recover_expired, recover_stale, release, release_with_lane, renew, reserve, reserve_with_lane,
 };
 pub use model::{
     AdmissionQueuePosition, BlockerCount, FleetError, FleetPolicyRecord, FleetReceipt,

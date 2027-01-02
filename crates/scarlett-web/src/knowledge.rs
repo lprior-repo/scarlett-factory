@@ -45,7 +45,13 @@ impl Page {
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 struct Provenance {
-    author: String,
+    author: Option<String>,
+}
+
+impl Provenance {
+    fn author(&self) -> &str {
+        self.author.as_deref().unwrap_or("Unknown author")
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -212,7 +218,7 @@ fn SearchPane(project_id: String, mut selected: Signal<Option<String>>) -> Eleme
             }
             match &*results.read() {
                 None => rsx! { p { role: "status", "Searching…" } },
-                Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+                Some(Err(error)) => crate::ui::problem_notice(error),
                 Some(Ok(hits)) if hits.is_empty() && submitted().is_empty() => rsx! {},
                 Some(Ok(hits)) if hits.is_empty() => rsx! { p { class: "muted", "No matches." } },
                 Some(Ok(hits)) => rsx! {
@@ -281,7 +287,7 @@ fn TreePane(project_id: String, selected: Signal<Option<String>>) -> Element {
     let trail = path.read().clone();
     let body = match &*level.read() {
         Some((loaded_for, Err(error))) if *loaded_for == extra.generation => {
-            rsx! { ErrorNotice { message: error.to_string() } }
+            crate::ui::problem_notice(error)
         }
         Some((loaded_for, Ok(first))) if *loaded_for == extra.generation => {
             let loaded_for = *loaded_for;
@@ -557,7 +563,7 @@ fn PagePane(project_id: String, selected: Signal<Option<String>>) -> Element {
         section { class: "knowledge-page",
             match &*guard {
                 None => rsx! { p { role: "status", "Loading page…" } },
-                Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+                Some(Err(error)) => crate::ui::problem_notice(error),
                 Some(Ok(None)) => rsx! { p { class: "muted", "Select a page to read it." } },
                 Some(Ok(Some(view))) => rsx! { PageDetail { view: view.clone(), selected } },
             }
@@ -596,7 +602,7 @@ fn PageDetail(view: PageView, mut selected: Signal<Option<String>>) -> Element {
                 for note in view.notes.iter() {
                     div { key: "{note.id}", class: "knowledge-note",
                         p { "{note.text}" }
-                        p { class: "muted", "{note.provenance.author} · {note.updated_at}" }
+                        p { class: "muted", "{note.provenance.author()} · {note.updated_at}" }
                     }
                 }
                 if view.notes_next_cursor.is_some() {
@@ -640,14 +646,14 @@ fn ActivityPane(project_id: String, mut selected: Signal<Option<String>>) -> Ele
             }
             match &*activity.read() {
                 None => rsx! { p { role: "status", "Loading activity…" } },
-                Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+                Some(Err(error)) => crate::ui::problem_notice(error),
                 Some(Ok(feed)) => rsx! {
                     if feed.events.is_empty() { p { class: "muted", "No activity yet." } }
                     ul {
                         for event in feed.events.iter() {
                             li { key: "{event.id}",
                                 span { "{event.action}" }
-                                span { class: "muted", " · {event.provenance.author} · {event.created_at}" }
+                                span { class: "muted", " · {event.provenance.author()} · {event.created_at}" }
                                 button { r#type: "button",
                                     onclick: { let id = event.page_id.clone(); move |_| selected.set(Some(id.clone())) },
                                     "Open page"

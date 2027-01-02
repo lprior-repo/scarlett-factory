@@ -102,6 +102,23 @@ async fn objective_assignment_persists_on_the_board_card() -> TestResult {
 }
 
 #[tokio::test]
+async fn planning_contract_is_validated_and_persisted() -> TestResult {
+    let (_db, router, pool) = fixture().await?;
+    let invalid = json!({"metadata":{"objectiveId":"delivery","hypothesis":"   ","keyResultId":"speed","expectedDelta":2}});
+    let (status, _) = edit(&router, CARD, "3:1", invalid).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let valid = json!({"metadata":{"objectiveId":"delivery","hypothesis":"Faster checks improve speed","keyResultId":"speed","expectedDelta":2}});
+    let (status, _) = edit(&router, CARD, "3:1", valid).await?;
+    assert_eq!(status, StatusCode::OK);
+    let metadata: Value = sqlx::query_scalar("SELECT metadata FROM factory_board_items WHERE id=$1::uuid AND org_id='local' AND factory_project_id=$2")
+        .bind(CARD).bind(PROJECT).fetch_one(&pool).await?;
+    assert_eq!(metadata["keyResultId"], "speed");
+    assert_eq!(metadata["expectedDelta"], 2);
+    assert_eq!(metadata["hypothesis"], "Faster checks improve speed");
+    Ok(())
+}
+
+#[tokio::test]
 async fn ordinary_patch_uses_normalized_card_and_parent_after_boot() -> TestResult {
     let (db, router, pool) = fixture().await?;
     db.apply(

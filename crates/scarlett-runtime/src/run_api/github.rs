@@ -27,6 +27,7 @@ pub struct PullRequestDetails {
     pub changed_files: u64,
     pub author: PullRequestAuthor,
     pub head_branch: String,
+    pub head_sha: Option<String>,
     pub base_branch: String,
     pub timestamps: PullRequestTimestamps,
     pub body: Option<String>,
@@ -99,6 +100,7 @@ pub trait GithubClient: Send + Sync + 'static {
         repo: &str,
         number: u64,
         method: &str,
+        expected_head_sha: Option<&str>,
     ) -> impl Future<Output = Result<(), GithubError>> + Send;
     fn close_pull_request(
         &self,
@@ -252,15 +254,16 @@ impl GithubClient for ReqwestGithubClient {
         repo: &str,
         number: u64,
         method: &str,
+        expected_head_sha: Option<&str>,
     ) -> impl Future<Output = Result<(), GithubError>> + Send {
         async move {
             self.check_target(owner, repo, Some(number))?;
             let path = format!("{}/merge", Self::pull_request_path(owner, repo, number));
-            let response = self.mutate(with_json(
-                self.request(Method::PUT, path),
-                serde_json::json!({ "merge_method": method }),
-            ))
-            .await?;
+            let mut body = serde_json::json!({ "merge_method": method });
+            if let Some(sha) = expected_head_sha {
+                body["sha"] = serde_json::json!(sha);
+            }
+            let response = self.mutate(with_json(self.request(Method::PUT, path), body)).await?;
             if decode::<serde_json::Value>(response).await?["merged"] != true {
                 return Err(GithubError::InvalidResponse("Merge not confirmed".into()));
             }
@@ -433,6 +436,7 @@ impl GithubPullRequest {
             changed_files: self.changed_files,
             author: self.user,
             head_branch: self.head.name,
+            head_sha: self.head.sha,
             base_branch: self.base.name,
             timestamps: PullRequestTimestamps {
                 created_at: self.created_at,
@@ -453,16 +457,32 @@ fn with_json(request: RequestBuilder, body: serde_json::Value) -> RequestBuilder
 }
 
 async fn send(request: RequestBuilder) -> Result<Response, GithubError> {
-    let response = request
-        .timeout(REQUEST_TIMEOUT)
-        .send()
-        .await
-        .map_err(transport_error)?;
-    let status = response.status();
-    if status.is_success() {
-        return Ok(response);
+    let request = request.timeout(REQUEST_TIMEOUT);
+    let retry = request.try_clone().filter(|request| {
+        request.try_clone().is_some_and(|builder|
+            builder.build().is_ok_and(|request| request.method() == Method::GET))
+    });
+    let mut response = request.send().await.map_err(transport_error)?;
+    if let Some(retry) = retry
+        && let Some(delay) = read_retry_delay(&response)
+    {
+        drop(response);
+        tokio::time::sleep(delay).await;
+        response = retry.send().await.map_err(transport_error)?;
     }
-    Err(status_error(status))
+    if response.status().is_success() {
+        Ok(response)
+    } else {
+        Err(status_error(response.status()))
+    }
+}
+
+fn read_retry_delay(response: &Response) -> Option<Duration> {
+    if !matches!(response.status(), StatusCode::TOO_MANY_REQUESTS | StatusCode::FORBIDDEN) {
+        return None;
+    }
+    let seconds = response.headers().get(reqwest::header::RETRY_AFTER)?.to_str().ok()?.parse().ok()?;
+    (seconds <= 2).then(|| Duration::from_secs(seconds))
 }
 
 async fn read_bounded(mut response: Response) -> Result<Vec<u8>, GithubError> {

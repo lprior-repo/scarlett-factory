@@ -31,6 +31,10 @@ async fn replay_preserves_a_recorded_publication_without_dispatch() -> Test {
     assert_eq!(claim.key.run_id, run);
     let output = json!({"commit": "0123456789abcdef0123456789abcdef01234567"});
     let completion = results::finish(claim.key, Outcome::new(Status::Success, output.clone()))?;
+    sqlx::query("INSERT INTO flow.effect_receipt (run_id, execution, firing, attempt, claim_no, org_id, project_id, remote, target, revision, outcome) VALUES ($1,$2,$3,$4,$5,'org',$6,'https://example.com/repo','refs/heads/scarlett/candidate',$7,$8)")
+        .bind(run).bind(claim.key.execution).bind(claim.key.firing).bind(claim.key.attempt)
+        .bind(claim.claim_no).bind(PROJECT).bind("0123456789abcdef0123456789abcdef01234567")
+        .bind(super::super::pack(&completion)).execute(pool).await?;
     assert!(steps::complete(pool, &claim, &completion).await?);
     driver.tick().await?;
 

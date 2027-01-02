@@ -97,6 +97,8 @@ impl<P: Policy> Owner<P> {
         let mut discover = self.clock.monotonic();
         let mut sweep = discover;
         let mut purge = discover;
+        let mut projection_cursor = None;
+        let mut projector = crate::api_runs::stages::catchup::Projector::default();
         while !shutdown.is_cancelled() {
             self.renew_leases(false).await?;
             let now = self.clock.monotonic();
@@ -105,6 +107,13 @@ impl<P: Policy> Owner<P> {
                 discover = now + POLL;
             }
             if now >= sweep {
+                let pass = projector.pass(&self.pool, projection_cursor.as_ref())
+                    .await.map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+                projection_cursor = if pass.scanned == crate::api_runs::stages::catchup::PAGE_LIMIT as usize {
+                    pass.next
+                } else {
+                    None
+                };
                 expiry::sweep_version(&self.pool, batch_limit, ENGINE_VERSION).await?;
                 machines::sweep_version(&self.pool, batch_limit, ENGINE_VERSION).await?;
                 for (version, runs) in

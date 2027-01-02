@@ -1,7 +1,6 @@
 use crate::pg::factory_dispatch_leases::{
     DecisionClaim, DeferredDecisionRow, LeaseClaim, PendingStartRow, claim_deferred_decisions,
-    claim_executed_decisions, claim_executed_starts, claim_pending_starts,
-    claim_pending_starts_for_org, claim_supported_decisions, next_claimable_at_ms,
+    claim_executed_decisions, claim_executed_starts, claim_supported_decisions, next_claimable_at_ms,
 };
 use scarlett_core::contracts::factory_dispatch_cycle::{Cycle, Request, STAGES, Slot};
 use scarlett_core::contracts::factory_dispatch_policy::{
@@ -9,6 +8,9 @@ use scarlett_core::contracts::factory_dispatch_policy::{
 };
 use scarlett_core::guards;
 use sqlx::{PgConnection, PgPool};
+
+#[path = "improvement_capacity.rs"]
+mod improvement_capacity;
 
 #[derive(Clone, Copy, Debug)]
 pub struct CycleLease<'a> {
@@ -68,8 +70,14 @@ pub async fn claim_scoped_cycle(
     org_id: Option<&str>,
     scope: ClaimScope,
 ) -> Result<CycleClaims, sqlx::Error> {
+    let share = match std::env::var_os(crate::goals::GOALS_FILE_ENV) {
+        Some(path) => crate::goals::load(std::path::Path::new(&path)).await
+            .map_err(|error| sqlx::Error::Protocol(error.to_string()))?.improvement_share_percent,
+        None => 20,
+    };
     let mut tx = pool.begin().await?;
-    let claims = claim_stages(&mut tx, lease, in_use, limits, org_id, scope).await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('factory-dispatch-capacity', 0))").execute(&mut *tx).await?;
+    let claims = claim_stages(&mut tx, lease, in_use, limits, org_id, scope, share).await?;
     tx.commit().await?;
     Ok(claims)
 }
@@ -81,6 +89,7 @@ async fn claim_stages(
     limits: DispatchLimits,
     org_id: Option<&str>,
     scope: ClaimScope,
+    share: u8,
 ) -> Result<CycleClaims, sqlx::Error> {
     let mut cycle = Cycle::with_limits(in_use, limits);
     let mut claims = CycleClaims {
@@ -99,7 +108,7 @@ async fn claim_stages(
         let claim = stage_claim(lease, request)?;
         match stage.decision_lane() {
             None => {
-                claim_pending_stage(conn, &mut cycle, &mut claims, request, claim, org_id, scope)
+                claim_pending_stage(conn, &mut cycle, &mut claims, request, claim, org_id, scope, limits, share)
                     .await?;
             }
             Some(lane) => {
@@ -112,6 +121,8 @@ async fn claim_stages(
                     lane,
                     org_id,
                     scope,
+                    limits,
+                    share,
                 )
                 .await?;
             }
@@ -141,13 +152,22 @@ async fn claim_pending_stage(
     claim: LeaseClaim<'_>,
     org_id: Option<&str>,
     scope: ClaimScope,
+    limits: DispatchLimits,
+    share: u8,
 ) -> Result<(), sqlx::Error> {
-    let rows = match org_id {
-        _ if scope == ClaimScope::ExecutedRuns => {
-            claim_executed_starts(&mut *conn, claim, org_id).await?
+    let rows = if scope == ClaimScope::ExecutedRuns {
+        claim_executed_starts(&mut *conn, claim, org_id).await?
+    } else {
+        let predicate = improvement_capacity::predicate(conn, improvement_capacity::ClaimKind::Pending, limits.max_in_flight, share).await?;
+        let filter = match org_id { Some(_) => format!("org_id=$5 AND message IS NOT NULL AND ({predicate})"), None => predicate };
+        let mut rows = Vec::new();
+        for _ in 0..claim.limit {
+            let one = LeaseClaim { limit: 1, ..claim };
+            let next = crate::pg::factory_dispatch_leases::claim_starts(&mut *conn, one, &filter, org_id).await?;
+            if next.is_empty() { break; }
+            rows.extend(next);
         }
-        Some(org_id) => claim_pending_starts_for_org(&mut *conn, claim, org_id).await?,
-        None => claim_pending_starts(&mut *conn, claim).await?,
+        rows
     };
     let slots = cycle.record_batch(request, rows.len());
     if rows.len() > request.limit || slots.len() != rows.len() {
@@ -178,17 +198,33 @@ async fn claim_decision_stage(
     lane: DecisionLane,
     org_id: Option<&str>,
     scope: ClaimScope,
+    limits: DispatchLimits,
+    share: u8,
 ) -> Result<(), sqlx::Error> {
     let decision_claim = DecisionClaim {
         lease: claim,
         lane: Some(lane),
     };
-    let rows = match org_id {
-        _ if scope == ClaimScope::ExecutedRuns => {
-            claim_executed_decisions(&mut *conn, decision_claim, org_id).await?
+    let rows = if scope == ClaimScope::ExecutedRuns {
+        claim_executed_decisions(&mut *conn, decision_claim, org_id).await?
+    } else if lane == DecisionLane::Bookkeeping {
+        match org_id {
+            Some(org) => claim_supported_decisions(&mut *conn, decision_claim, org).await?,
+            None => claim_deferred_decisions(&mut *conn, decision_claim).await?,
         }
-        Some(org_id) => claim_supported_decisions(&mut *conn, decision_claim, org_id).await?,
-        None => claim_deferred_decisions(&mut *conn, decision_claim).await?,
+    } else {
+        let predicate = improvement_capacity::predicate(conn, improvement_capacity::ClaimKind::Decision, limits.max_in_flight, share).await?;
+        let lane_filter = crate::pg::factory_dispatch_leases::lane_predicate(Some(lane));
+        let supported = if org_id.is_some() { crate::pg::factory_dispatch_leases::SUPPORTED } else { "TRUE" };
+        let filter = format!("({lane_filter}) AND ({supported}) AND ({predicate})");
+        let mut rows = Vec::new();
+        for _ in 0..claim.limit {
+            let one = LeaseClaim { limit: 1, ..claim };
+            let next = crate::pg::factory_dispatch_leases::claim_decisions(&mut *conn, one, &filter, org_id).await?;
+            if next.is_empty() { break; }
+            rows.extend(next);
+        }
+        rows
     };
     let slots = cycle.record_batch(request, rows.len());
     if rows.len() > request.limit || slots.len() != rows.len() {

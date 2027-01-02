@@ -131,7 +131,7 @@ pub(crate) static NAV: &[NavEntry] = &[
         |route| {
             matches!(
                 route,
-                Route::FactoryHome { .. } | Route::FactoryHomePage { .. } | Route::RunDetail { .. }
+                Route::FactoryHome { .. } | Route::FactoryHomePage { .. }
             )
         },
     ),
@@ -143,7 +143,14 @@ pub(crate) static NAV: &[NavEntry] = &[
             project_id,
             workflow_id: None,
         },
-        |route| matches!(route, Route::Start { .. } | Route::StartPrototype { .. }),
+        |route| matches!(route, Route::Start { .. }),
+    ),
+    entry(
+        Group::Work,
+        "Start prototype",
+        Some(Icon::Build),
+        |project_id| Route::StartPrototype { project_id },
+        |route| matches!(route, Route::StartPrototype { .. }),
     ),
     entry(
         Group::Work,
@@ -198,6 +205,13 @@ pub(crate) static NAV: &[NavEntry] = &[
         |project_id| Route::Attention { project_id },
     ),
     entry(
+        Group::Work,
+        "Rule decisions",
+        Some(Icon::Review),
+        |project_id| Route::RuleDecisions { project_id, group: None, fragment: String::new() },
+        |route| matches!(route, Route::RuleDecisions { .. }),
+    ),
+    entry(
         Group::Build,
         "Workflows",
         Some(Icon::Workflow),
@@ -215,16 +229,21 @@ pub(crate) static NAV: &[NavEntry] = &[
                     | Route::WorkflowRun { .. }
                     | Route::RunApiWorkflowDefinition { .. }
                     | Route::AgentApiWorkflowDefinition { .. }
-                    | Route::ObservabilityTraces { .. }
-                    | Route::ObservabilityTrace { .. }
+                    | Route::WorkflowGraph { .. }
+                    | Route::WorkflowGraphRun { .. }
+                    | Route::WorkflowTraces { .. }
+                    | Route::RunSandbox { .. }
+                    | Route::RunTerminal { .. }
+                    | Route::RunTerminalFull { .. }
                     | Route::FactoryWorkflows { .. }
                     | Route::FactoryWorkflowDefinition { .. }
                     | Route::FactoryWorkflowRuns { .. }
                     | Route::FactoryWorkflowRun { .. }
                     | Route::FactoryRunApiWorkflowDefinition { .. }
                     | Route::FactoryAgentApiWorkflowDefinition { .. }
-                    | Route::FactoryObservabilityTraces { .. }
-                    | Route::FactoryObservabilityTrace { .. }
+                    | Route::FactoryRunSandbox { .. }
+                    | Route::FactoryRunTerminal { .. }
+                    | Route::FactoryRunTerminalFull { .. }
             )
         },
     ),
@@ -245,12 +264,58 @@ pub(crate) static NAV: &[NavEntry] = &[
                     | Route::ParityRunStage { .. }
                     | Route::ParityRunChildren { .. }
                     | Route::ParityRunUsage { .. }
-                    | Route::ParityPreviewRuns { .. }
-                    | Route::ParityPreviewRun { .. }
-                    | Route::ParityPreviewStep { .. }
-                    | Route::ParityRunPair { .. }
+                    | Route::RunDetail { .. }
+                    | Route::RunReport { .. }
+                    | Route::RunSource { .. }
+                    | Route::RunFiles { .. }
+                    | Route::RunArtifacts { .. }
+                    | Route::RunLogs { .. }
+                    | Route::RunEvents { .. }
+                    | Route::RunSettings { .. }
             )
         },
+    ),
+    entry(
+        Group::Run,
+        "Preview runs",
+        Some(Icon::List),
+        |project_id| Route::ParityPreviewRuns { project_id, query: String::new() },
+        |route| matches!(route, Route::ParityPreviewRuns { .. }
+            | Route::ParityPreviewRun { .. } | Route::ParityPreviewStep { .. }
+            | Route::ParityRunPair { .. }),
+    ),
+    entry(
+        Group::Run,
+        "Run workspaces",
+        Some(Icon::Work),
+        |project_id| Route::RunWorkspaces { project_id, file: None },
+        |route| matches!(route, Route::RunWorkspaces { .. } | Route::RunWorkspace { .. }
+            | Route::WorkspaceSkill { .. }),
+    ),
+    entry(
+        Group::Build,
+        "Agents",
+        Some(Icon::Agent),
+        |project_id| Route::PlaygroundAgents { project: Some(project_id) },
+        |route| matches!(route, Route::PlaygroundAgents { .. } | Route::AgentIndex { .. }
+            | Route::AgentPage { .. } | Route::AgentConversation { .. }
+            | Route::CreateAgent { .. } | Route::EditAgent { .. }),
+    ),
+    entry(
+        Group::Build,
+        "Prompts",
+        Some(Icon::Item),
+        |project_id| Route::Prompts { project_id, sort: None, dir: None },
+        |route| matches!(route, Route::Prompts { .. } | Route::CreatePrompt { .. }
+            | Route::EditPrompt { .. }),
+    ),
+    entry(
+        Group::Build,
+        "Shared resources",
+        Some(Icon::Data),
+        |project_id| Route::SharedResources { project: Some(project_id) },
+        |route| matches!(route, Route::SharedResources { .. } | Route::SharedInstructions { .. }
+            | Route::SharedMemory { .. }),
     ),
     palette(
         entry(
@@ -364,12 +429,22 @@ pub(crate) static NAV: &[NavEntry] = &[
                 "Knowledge",
                 Some(Icon::Book),
                 |project_id| Route::Knowledge { project_id },
-                |route| matches!(route, Route::Knowledge { .. }),
+                |route| matches!(route, Route::Knowledge { .. } | Route::FactoryKnowledgeExplorer { .. }),
             ),
             Gate::Feature(Feature::Knowledge),
         ),
         "Go to Knowledge",
         |project_id| Route::Knowledge { project_id },
+    ),
+    gated(
+        entry(
+            Group::Build,
+            "Knowledge explorer",
+            Some(Icon::Search),
+            |project_id| Route::FactoryKnowledgeExplorer { project_id, instance: None, page: None, item: None, view: None },
+            |_| false,
+        ),
+        Gate::Feature(Feature::Knowledge),
     ),
     entry(
         Group::Run,
@@ -433,6 +508,37 @@ pub(crate) static NAV: &[NavEntry] = &[
             )
         },
     ),
+    entry(
+        Group::Evaluate,
+        "Scorers",
+        Some(Icon::Review),
+        |project_id| Route::ScorersList { project_id, q: None, source: None, sort: None, dir: None },
+        |route| matches!(route, Route::ScorersList { .. }
+            | Route::ScorerEdit { .. } | Route::ScorerDetail { .. }
+            | Route::ScorerCreate { .. }),
+    ),
+    entry(
+        Group::Observe,
+        "Traces",
+        Some(Icon::Operations),
+        |project_id| Route::FactoryObservabilityTraces { project_id, filters: Default::default() },
+        |route| matches!(route, Route::ObservabilityTraces { .. } | Route::ObservabilityTrace { .. }
+            | Route::FactoryObservabilityTraces { .. } | Route::FactoryObservabilityTrace { .. }),
+    ),
+    entry(
+        Group::Observe,
+        "Telemetry logs",
+        Some(Icon::List),
+        |project_id| Route::Logs { project: Some(project_id) },
+        |route| matches!(route, Route::Logs { .. }),
+    ),
+    entry(
+        Group::Observe,
+        "Telemetry spans",
+        Some(Icon::Operations),
+        |project_id| Route::Spans { project: Some(project_id) },
+        |route| matches!(route, Route::Spans { .. }),
+    ),
     palette(
         entry(
             Group::Observe,
@@ -462,7 +568,7 @@ pub(crate) static NAV: &[NavEntry] = &[
                 name: None,
                 query: None,
             },
-            |route| matches!(route, Route::Insights { .. } | Route::InsightsNew { .. }),
+            |route| matches!(route, Route::Insights { .. } | Route::InsightsNew { .. } | Route::V2Insights { .. }),
         ),
         "Go to Insights",
         |project_id| Route::Insights {
@@ -503,6 +609,35 @@ pub(crate) static NAV: &[NavEntry] = &[
         |project_id| Route::Audit { project_id },
         |route| matches!(route, Route::Audit { .. }),
     ),
+    entry(
+        Group::Settings,
+        "Platform settings",
+        Some(Icon::Sliders),
+        |project_id| Route::PlatformSettings { project_id },
+        |route| matches!(route, Route::PlatformSettings { .. }
+            | Route::PlatformSettingsSection { .. } | Route::V2Settings { .. }),
+    ),
+    entry(
+        Group::Settings,
+        "Studio settings",
+        Some(Icon::Settings),
+        |project_id| Route::StudioSettings { project_id },
+        |route| matches!(route, Route::StudioSettings { .. }),
+    ),
+    entry(
+        Group::Settings,
+        "Resources",
+        Some(Icon::Book),
+        |project_id| Route::StudioResources { project_id },
+        |route| matches!(route, Route::StudioResources { .. }),
+    ),
+    entry(
+        Group::Settings,
+        "Profile",
+        Some(Icon::Agent),
+        |project_id| Route::Profile { project_id },
+        |route| matches!(route, Route::Profile { .. } | Route::ProfileSessions { .. }),
+    ),
     palette(
         entry(
             Group::Settings,
@@ -515,9 +650,13 @@ pub(crate) static NAV: &[NavEntry] = &[
             |route| {
                 matches!(
                     route,
-                    Route::Settings { .. }
-                        | Route::PlatformSettings { .. }
-                        | Route::PlatformSettingsSection { .. }
+                    Route::Settings { .. } | Route::SettingsIndex { .. }
+                        | Route::SettingsEnvironment { .. } | Route::SettingsFactoryMemory { .. }
+                        | Route::SettingsPersonalModels { .. } | Route::SettingsSkill { .. }
+                        | Route::SettingsEnvironmentsNew { .. } | Route::SettingsEnvironmentsEdit { .. }
+                        | Route::SettingsMcpsNew { .. } | Route::SettingsMcpsEdit { .. }
+                        | Route::SettingsVariablesNew { .. } | Route::SettingsVariablesEdit { .. }
+                        | Route::SettingsSecretsNew { .. }
                 )
             },
         ),

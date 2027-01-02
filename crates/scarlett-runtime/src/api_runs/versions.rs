@@ -9,6 +9,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 mod bundle;
+mod inline_bundle;
 pub use bundle::freeze_bundle_in;
 pub(super) mod prompt_files;
 
@@ -536,6 +537,10 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
+        sqlx::raw_sql(include_str!("../../../../migrations/0537-run-definition-models.sql"))
+            .execute(&pool)
+            .await
+            .unwrap();
         drop(_migration);
         pool
     }

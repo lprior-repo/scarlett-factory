@@ -4,7 +4,7 @@ use rig_core::completion::{
     AssistantContent, AssistantMessage, CompletionRequest, Message, ToolDefinition,
 };
 use rig_core::message::{CallId, ToolName};
-use rig_memory::{Anchor, CompactionSettings, HeuristicTokenCounter, request_estimate};
+use rig_memory::{Anchor, CompactionSettings, message_estimate, request_estimate, tool_estimate};
 use serde_json::{Map, Value, json};
 
 use crate::turn::FactoryError;
@@ -552,7 +552,7 @@ pub fn wire_tool_to_rig(tool: &Value) -> Option<ToolDefinition> {
 }
 
 /// Estimate total input tokens for wire messages and tool schemas using
-/// `rig_memory::HeuristicTokenCounter` and `rig_memory::request_estimate`.
+
 #[must_use]
 pub fn estimate_wire_chat_tokens(messages: &[Value], tools: &[Value]) -> u64 {
     let rig_tools: Vec<Arc<ToolDefinition>> = tools
@@ -561,10 +561,10 @@ pub fn estimate_wire_chat_tokens(messages: &[Value], tools: &[Value]) -> u64 {
         .map(Arc::new)
         .collect();
     if messages.is_empty() {
-        let counter = HeuristicTokenCounter::default();
+
         return rig_tools
             .iter()
-            .map(|tool| counter.count_tool(tool))
+            .map(|tool| tool_estimate(tool))
             .fold(0usize, usize::saturating_add) as u64;
     }
     let rig_messages: Vec<Arc<Message>> = messages
@@ -579,7 +579,7 @@ pub fn estimate_wire_chat_tokens(messages: &[Value], tools: &[Value]) -> u64 {
 }
 
 /// Evaluate context token usage and compaction pressure using `rig_memory`'s
-/// `HeuristicTokenCounter`, `request_estimate`, `CompactionSettings`, and
+/// `request_estimate`, `CompactionSettings`, and
 /// optional provider-reported `Anchor`.
 #[must_use]
 pub fn evaluate_context_budget(
@@ -597,10 +597,10 @@ pub fn evaluate_context_budget(
         {
             let reported = anchor.usage.input_tokens.unwrap_or(0);
             let through = usize::try_from(anchor.through.get()).unwrap_or(messages.len());
-            let counter = HeuristicTokenCounter::default();
+    
             let trailing_tokens = messages[through..]
                 .iter()
-                .map(|msg| counter.count(&wire_message_to_rig(msg)) as u64)
+                .map(|msg| message_estimate(&wire_message_to_rig(msg)) as u64)
                 .fold(0u64, u64::saturating_add);
             (reported.saturating_add(trailing_tokens), Some(reported))
         }

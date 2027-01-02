@@ -14,7 +14,7 @@ pub(crate) async fn enqueue_due_postgres(
 ) -> Result<usize, PortError> {
     let mut tx = store.pool.begin().await.map_err(internal)?;
     let rows = sqlx::query(&format!(
-        "SELECT {SCHEDULE_COLUMNS} FROM public.scarlett_schedules WHERE org_id = $1 AND project_id = $2 AND status = 'active' AND next_fire_at <= $3 ORDER BY next_fire_at ASC, id ASC LIMIT $4 FOR UPDATE SKIP LOCKED"
+        "SELECT {SCHEDULE_COLUMNS} FROM public.scarlett_schedules WHERE org_id = $1 AND project_id = $2 AND owner_user_id IS NOT NULL AND status = 'active' AND next_fire_at <= $3 ORDER BY next_fire_at ASC, id ASC LIMIT $4 FOR UPDATE SKIP LOCKED"
     ))
     .bind(&scope.org)
     .bind(scope.project)
@@ -139,7 +139,7 @@ pub(crate) async fn take_pending_postgres(
         .await
         .map_err(internal)?;
     let row = sqlx::query(&format!(
-        "WITH candidate AS (SELECT t.id, t.schedule_id FROM public.scarlett_schedule_triggers t JOIN public.scarlett_schedules s ON s.org_id=t.org_id AND s.project_id=t.project_id AND s.id=t.schedule_id WHERE t.org_id = $1 AND t.project_id = $2 AND ($3::text IS NULL OR t.claim_id = $3) AND (t.outcome = 'pending' OR (t.outcome = 'running' AND t.actual_fire_at + $4 <= $5 AND s.target->>'type' = 'workflow')) ORDER BY t.actual_fire_at ASC, t.id ASC LIMIT 1 FOR UPDATE OF t SKIP LOCKED) UPDATE public.scarlett_schedule_triggers AS trigger SET outcome = 'running', actual_fire_at = $5 FROM candidate WHERE trigger.org_id = $1 AND trigger.project_id = $2 AND trigger.id = candidate.id AND trigger.schedule_id = candidate.schedule_id RETURNING trigger.id, trigger.claim_id, trigger.schedule_id, trigger.org_id, trigger.project_id, trigger.run_id, trigger.scheduled_fire_at, trigger.actual_fire_at, trigger.outcome, trigger.error, trigger.trigger_kind, trigger.parent_trigger_id, trigger.metadata"
+        "WITH candidate AS (SELECT t.id, t.schedule_id FROM public.scarlett_schedule_triggers t JOIN public.scarlett_schedules s ON s.org_id=t.org_id AND s.project_id=t.project_id AND s.id=t.schedule_id WHERE s.owner_user_id IS NOT NULL AND t.org_id = $1 AND t.project_id = $2 AND ($3::text IS NULL OR t.claim_id = $3) AND (t.outcome = 'pending' OR (t.outcome = 'running' AND t.actual_fire_at + $4 <= $5 AND s.target->>'type' = 'workflow')) ORDER BY t.actual_fire_at ASC, t.id ASC LIMIT 1 FOR UPDATE OF t SKIP LOCKED) UPDATE public.scarlett_schedule_triggers AS trigger SET outcome = 'running', actual_fire_at = $5 FROM candidate WHERE trigger.org_id = $1 AND trigger.project_id = $2 AND trigger.id = candidate.id AND trigger.schedule_id = candidate.schedule_id RETURNING trigger.id, trigger.claim_id, trigger.schedule_id, trigger.org_id, trigger.project_id, trigger.run_id, trigger.scheduled_fire_at, trigger.actual_fire_at, trigger.outcome, trigger.error, trigger.trigger_kind, trigger.parent_trigger_id, trigger.metadata"
     ))
     .bind(&scope.org)
     .bind(scope.project)

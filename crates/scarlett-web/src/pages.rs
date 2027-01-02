@@ -7,7 +7,7 @@ use crate::{
     features::{self, Availability, Feature},
     fleet, intake, knowledge, overview, screens,
     screens::administration::{S9Page, ScreenKind},
-    routes::{Route, config_route, raw_query, return_to_route, skills_route},
+    routes::{Route, config_route, raw_query, skills_route},
     rule_decisions, schedules, sessions, settings,
     shell::{ErrorNotice, FactoryShell, Redirect},
     stored_agents, ui,
@@ -445,25 +445,7 @@ pub(crate) fn GlobalSettings(section: String) -> Element {
 
 #[component]
 pub(crate) fn Signin(#[allow(non_snake_case)] returnTo: Option<String>) -> Element {
-    let account = use_resource(settings::load_account);
-    match &*account.read() {
-        Some(Ok(settings::AccountState::SignedIn(_))) => rsx! {
-            Redirect { to: return_to_route(returnTo.as_deref()).unwrap_or(Route::Home {}) }
-        },
-        Some(Ok(settings::AccountState::AuthDisabled(_))) => rsx! {
-            Redirect { to: return_to_route(returnTo.as_deref()).unwrap_or(Route::Home {}) }
-        },
-        Some(Ok(settings::AccountState::SignedOut)) => rsx! {
-            main { class: "signin", "data-testid": "signin", aria_labelledby: "signin-heading",
-                h1 { id: "signin-heading", "Sign in to Scarlett" }
-                p { "Use your GitHub account to sign in." }
-                a { href: "/auth/github/connect", rel: "noreferrer", "Sign in with GitHub" }
-                crate::playground::signup::SignupLink { return_to: returnTo }
-            }
-        },
-        Some(Err(error)) => rsx! { { ui::problem_notice(error) } },
-        None => rsx! { p { role: "status", "Loading…" } },
-    }
+    rsx! { crate::playground::signup::SigninScreen { return_to: returnTo } }
 }
 
 #[component]
@@ -1034,38 +1016,26 @@ pub(crate) fn KnowledgeExplorer(
     item: Option<String>,
     view: Option<String>,
 ) -> Element {
+    let selected = screens::SelectedProject::current();
     let projects = use_resource(api::projects);
+    let to = |project_id| Route::FactoryKnowledgeExplorer {
+        project_id,
+        instance: instance.clone(), page: page.clone(), item: item.clone(), view: view.clone(),
+    };
     match &*projects.read() {
-        Some(Ok(list)) => {
-            let Some(project) = list.first() else {
-                return rsx! { Redirect { to: Route::Onboarding {} } };
-            };
-            let query = [
-                ("instance", instance),
-                ("page", page),
-                ("item", item),
-                ("view", view),
-            ]
-            .into_iter()
-            .filter_map(|(key, value)| {
-                value
-                    .filter(|value| !value.is_empty())
-                    .map(|value| format!("{key}={}", api::encode(&value)))
-            })
-            .collect::<Vec<_>>()
-            .join("&");
-            let key = format!("{}/{query}", project.id);
-            rsx! {
-                for key in [key] {
-                    screens::knowledge_graph::screen::KnowledgeScreen {
-                        key: "{key}",
-                        project_id: project.id.clone(),
-                        organization: project.name.clone(),
-                        initial_query: query.clone(),
+        Some(Ok(list)) if list.is_empty() => rsx! { Redirect { to: Route::Onboarding {} } },
+        Some(Ok(list)) if list.iter().any(|project| Some(&project.id) == selected.as_ref()) => {
+            rsx! { Redirect { to: to(selected.unwrap_or_default()) } }
+        }
+        Some(Ok(list)) => rsx! {
+            main { class: "factory-picker", h1 { "Choose a factory for Knowledge" }
+                ul { class: "factory-picker-list",
+                    for project in list {
+                        li { key: "{project.id}", Link { class: "factory-picker-item", to: to(project.id.clone()), "{project.name}" } }
                     }
                 }
             }
-        }
+        },
         Some(Err(error)) => rsx! { { ui::problem_notice(error) } },
         None => rsx! { p { role: "status", "Loading factories…" } },
     }

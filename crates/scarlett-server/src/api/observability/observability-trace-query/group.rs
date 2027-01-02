@@ -1,8 +1,7 @@
 use super::super::observability::QUERY_BODY_LIMIT;
 use super::super::observability_scope::ObservabilityScope;
-use super::super::observability_traces::completed_current_roots_where;
 use super::cursor::encode_group_cursor;
-use super::sql::compile_root;
+use super::sql::{compile_root, root_selection};
 use super::{MAX_TRACE_BYTES, Plan, TracePage};
 use serde_json::{Value, json};
 
@@ -24,7 +23,7 @@ pub(super) fn build_group_sql(plan: &Plan, scope: &ObservabilityScope) -> (Strin
         keyset = format!("      AND c.\"threadId\" > {placeholder}");
     }
     let limit_idx = idx;
-    let roots = completed_current_roots_where(scope);
+    let roots = root_selection(plan.root_source, scope);
     let sql = format!(
         r#"WITH keys AS MATERIALIZED (
     SELECT c."threadId"

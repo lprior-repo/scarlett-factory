@@ -120,6 +120,7 @@ impl ScheduleService {
             id,
             org: scope.org.clone(),
             project: scope.project,
+            owner: Some(principal.user.clone()),
             target: request.target,
             timing: request.timing,
             end_at: request.end_at,
@@ -371,6 +372,14 @@ impl ScheduleService {
             fire,
             mut trigger,
         } = pending;
+        if schedule.owner.is_none() {
+            let outcome = FireOutcome {
+                run_id: None,
+                outcome: TriggerOutcome::Failed,
+                error: Some("Schedule needs an owner".to_owned()),
+            };
+            return self.store.finish_pending(scope, &trigger, outcome, self.clock.now_ms()).await;
+        }
         let work = self.scheduler.fire(scope, &schedule, &fire);
         tokio::pin!(work);
         let mut renewal = tokio::time::interval(std::time::Duration::from_millis(
@@ -462,6 +471,9 @@ impl ScheduleService {
         let Some(schedule) = schedule else {
             return Err(PortError::NotFound("Schedule not found".to_owned()));
         };
+        if access == TargetAccess::Execute && schedule.owner.is_none() {
+            return Err(PortError::Forbidden("Schedule needs an owner".to_owned()));
+        }
         if !self
             .catalog
             .authorize(

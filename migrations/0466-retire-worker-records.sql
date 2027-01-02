@@ -22,6 +22,8 @@ BEGIN
             EXECUTE format('ALTER TABLE public.%I RENAME TO %I', relation_name, 'retired_' || relation_name);
             CONTINUE;
         END IF;
+        EXECUTE format('LOCK TABLE public.%I, public.%I IN ACCESS EXCLUSIVE MODE',
+            relation_name, 'retired_' || relation_name);
         EXECUTE format('SELECT NOT EXISTS (SELECT 1 FROM public.%I)', relation_name) INTO live_empty;
         EXECUTE format('SELECT NOT EXISTS (SELECT 1 FROM public.%I)', 'retired_' || relation_name) INTO retired_empty;
         EXECUTE format(

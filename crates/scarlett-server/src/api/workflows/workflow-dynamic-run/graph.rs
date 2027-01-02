@@ -178,8 +178,19 @@ impl<'a> Progress<'a> {
                 return Ok(output);
             }
             let mut child_id = (kind == "workflow").then(|| prior.and_then(|event| event["childRunId"].as_str()).map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned));
+            let (entry, timer_date) = if timer {
+                let recorded = prior.and_then(|record| record["date"].as_str());
+                super::durable_timer::fixed_timer(entry, recorded, &input, execution)
+            } else {
+                (std::borrow::Cow::Borrowed(entry), None)
+            };
+            let entry = entry.as_ref();
             if prior.is_none() && (effect || timer) {
-                self.append(json!({"type":"progress","index":self.index,"instancePath":instance,"startedAtMs":started,"id":id,"key":key,"childRunId":child_id})).await?;
+                let mut event = json!({"type":"progress","index":self.index,"instancePath":instance,"startedAtMs":started,"id":id,"key":key,"childRunId":child_id});
+                if let Some(date) = timer_date {
+                    event["date"] = json!(date);
+                }
+                self.append(event).await?;
             }
             if let Some(key) = &key { execution.path.push(key.clone()); }
             let result = if entry.get("inputSchema").is_some_and(|schema| !crate::units::json_schema::matches_schema(&input, schema)) {

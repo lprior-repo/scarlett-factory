@@ -1,6 +1,6 @@
 use crate::support::{TestResult, pool, request, scope};
 use scarlett_flow::engine::{Outcome, Status};
-use scarlett_runtime::api_runs::{Scope, stages, start};
+use scarlett_runtime::api_runs::{Scope, control::Actor, stages, start};
 use scarlett_runtime::flow::{
     owner::{Owner, StandardPolicy},
     steps::{failure, results},
@@ -38,7 +38,14 @@ async fn complete_chain(pool: &PgPool, project: &Scope) -> Result<Uuid, Box<dyn 
     let mut tx = pool.begin().await?;
     use scarlett_runtime::flow::owner::{HoldChange, HoldReason, release};
     assert_eq!(
-        release(&mut tx, project.project(), run, HoldReason::Submitted).await?,
+        release(
+            &mut tx,
+            project.project(),
+            run,
+            HoldReason::Submitted,
+            &Actor::User("user-1".to_owned()),
+        )
+        .await?,
         HoldChange::Changed
     );
     tx.commit().await?;
@@ -103,7 +110,14 @@ async fn complete_source(
     let mut tx = pool.begin().await?;
     use scarlett_runtime::flow::owner::{HoldChange, HoldReason, release};
     assert_eq!(
-        release(&mut tx, project.project(), run, HoldReason::Submitted).await?,
+        release(
+            &mut tx,
+            project.project(),
+            run,
+            HoldReason::Submitted,
+            &Actor::User("user-1".to_owned()),
+        )
+        .await?,
         HoldChange::Changed
     );
     tx.commit().await?;

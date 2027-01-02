@@ -410,8 +410,8 @@ pub fn AutomationDetailScreen(project_id: String, id: String) -> Element {
     let current = automation.read().as_ref().cloned();
     let run_key = RunRequestKey::new(&id, &snapshot);
     let run_state = run_results.state;
-    let run_page = run_state.peek().data(&run_key).cloned();
-    let run_error = run_state.peek().error(&run_key).cloned();
+    let run_page = run_state.read().data(&run_key).cloned();
+    let run_error = run_state.read().error(&run_key).cloned();
     let repositories: std::collections::BTreeSet<String> = run_page.as_ref()
         .into_iter().flat_map(|page| page.data.iter())
         .map(|run| run.repository())

@@ -26,6 +26,16 @@ impl super::contract::route_index::IndexedRoute for Route {
 
 include!("route-registry-api.generated.rs");
 
+const GITLAB_ACTIONS: &[Route] = &[
+    Route { method: "POST", path: "/web/gitlab/projects/:id/pr" },
+    Route { method: "PATCH", path: "/web/gitlab/projects/:id/prs/:number" },
+    Route { method: "POST", path: "/web/gitlab/projects/:id/prs/:number/merge" },
+    Route { method: "GET", path: "/web/gitlab/projects/:id/prs/:number/discussions" },
+    Route { method: "POST", path: "/web/gitlab/projects/:id/prs/:number/discussions" },
+    Route { method: "GET", path: "/web/gitlab/projects/:id/prs/:number/pipelines" },
+    Route { method: "POST", path: "/web/gitlab/projects/:id/prs/:number/pipelines" },
+];
+
 static ROUTE_INDEX: LazyLock<RouteIndex<'static, Route>> =
     LazyLock::new(|| RouteIndex::new(ROUTES, MatchRules::Registry, |_, _| Ordering::Equal));
 
@@ -49,7 +59,8 @@ pub(super) fn is_registered_decoded(method: &Method, path: &DecodedPath) -> bool
             })
         })
     };
-    super::run_api::terminal::registered(method, raw)
+    GITLAB_ACTIONS.iter().any(|route| route.method == method.as_str() && templates_match(&[route.path]))
+        || super::run_api::terminal::registered(method, raw)
         || (method == Method::GET
             && (matches!(
                 raw,
@@ -116,7 +127,8 @@ pub(super) fn registered_request_decoded(request: &Request, path: &DecodedPath) 
             .extensions()
             .get::<super::ProjectReads>()
             .is_some_and(|projects| projects.gitlab.is_some());
-        return registered_in_decoded(&[], GITLAB_ROUTES, configured, request.method(), path);
+        return registered_in_decoded(GITLAB_ACTIONS, GITLAB_ROUTES, configured, request.method(), path)
+            && configured;
     }
     is_registered_decoded(request.method(), path)
 }

@@ -44,6 +44,7 @@ async fn admitted_child_version_is_unchanged_by_later_publication() -> Test {
     for sql in [
         include_str!("../../../../../migrations/0100-api-runs.sql"),
         include_str!("../../../../../migrations/0120-api-workflow-versions.sql"),
+        include_str!("../../../../../migrations/0537-run-definition-models.sql"),
         include_str!("../../../../../migrations/0130-api-blobs.sql"),
         include_str!("../../../../../migrations/0255-api-run-changes.sql"),
         include_str!("../../../../../migrations/0456-run-admission.sql"),
@@ -53,7 +54,7 @@ async fn admitted_child_version_is_unchanged_by_later_publication() -> Test {
     let project = ProjectScope::new("org", Uuid::new_v4());
     let child = |value: &str| WorkflowVersion {
         entrypoint: "child.yaml".into(),
-        files: BTreeMap::from([("child.yaml".into(), format!("nodes: {{done: {{step: noop, config: {{value: '{value}'}}}}}}"))]),
+        files: BTreeMap::from([("child.yaml".into(), format!("nodes:\n  child:\n    step: workflow\n    config:\n      workflow: |\n        nodes: {{done: {{step: noop, config: {{value: '{value}'}}}}}}\n"))]),
         workflow_dependencies: BTreeMap::new(),
     };
     let first = versions::create(pool, &project, &child("original")).await?;
@@ -89,6 +90,7 @@ async fn edited_prompt_does_not_change_the_admitted_model_request() -> Test {
     for sql in [
         include_str!("../../../../../migrations/0100-api-runs.sql"),
         include_str!("../../../../../migrations/0120-api-workflow-versions.sql"),
+        include_str!("../../../../../migrations/0537-run-definition-models.sql"),
         include_str!("../../../../../migrations/0130-api-blobs.sql"),
         include_str!("../../../../../migrations/0255-api-run-changes.sql"),
         include_str!("../../../../../migrations/0456-run-admission.sql"),

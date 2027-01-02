@@ -235,13 +235,8 @@ async fn gitlab_issue_detail_reads_the_routed_issue_and_user_notes() -> TestResu
     Ok(())
 }
 
-#[tokio::test]
-async fn gitlab_merge_request_detail_uses_the_linked_project_repository() -> TestResult {
-    let fx = fixture().await?;
-    let upstream = GitLabServer::start().await?;
-    let router = gitlab_router(&fx, &upstream.base_url).await?;
+async fn link_merge_request_repository(fx: &Fixture, host: &str) -> TestResult {
     insert_project(&fx.pool, PROJECT).await?;
-    let host = upstream.host()?;
 
     sqlx::query(
         "INSERT INTO source_control_installations (id, integration_id, org_id, connected_by_user_id, external_id, account_name, account_type, provider_metadata, created_at) VALUES ($1::uuid, 'gitlab', 'local', 'local', 'direct', 'Fixture GitLab', 'GitLab', $2, now())",
@@ -274,6 +269,15 @@ async fn gitlab_merge_request_detail_uses_the_linked_project_repository() -> Tes
     .execute(&fx.pool)
     .await?;
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn gitlab_merge_request_detail_uses_the_linked_project_repository() -> TestResult {
+    let fx = fixture().await?;
+    let upstream = GitLabServer::start().await?;
+    let router = gitlab_router(&fx, &upstream.base_url).await?;
+    link_merge_request_repository(&fx, &upstream.host()?).await?;
     let path =
         format!("/web/gitlab/projects/{PROJECT_REPOSITORY}/prs/8?factoryProjectId={PROJECT}");
     let (status, merge_request) = send(&router, Method::GET, &path, None).await?;
@@ -288,6 +292,9 @@ async fn gitlab_merge_request_detail_uses_the_linked_project_repository() -> Tes
     assert_eq!(merge_request["description"], "  Review this change  ");
     Ok(())
 }
+
+#[path = "gitlab-actions.rs"]
+mod actions;
 
 #[tokio::test]
 async fn gitlab_subscriptions_project_only_matching_thread_rows() -> TestResult {

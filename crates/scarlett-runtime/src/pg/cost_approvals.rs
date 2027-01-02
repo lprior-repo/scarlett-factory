@@ -308,15 +308,12 @@ pub async fn request_increase(
     }
     let owner = lock_project(tx, &identity.org_id, project).await?;
     if owner != context.owner_id { return Err(CostError::NotOwner); }
-    let goal_scoped: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM factory_cost_budgets \
-        WHERE org_id=$1 AND project_id=$2 AND goal_id IS NOT NULL AND tier=$3)")
-        .bind(&identity.org_id).bind(project).bind(context.tier).fetch_one(&mut **tx).await?;
-    if goal_scoped { return Err(CostError::EnforcementUnavailable); }
     let budgets = sqlx::query_as::<_, (Uuid, String, String, i64)>(
         "SELECT id,unit,period,limit_amount FROM factory_cost_budgets \
-         WHERE org_id=$1 AND project_id=$2 AND goal_id IS NULL AND tier=$3 ORDER BY id FOR UPDATE",
+         WHERE org_id=$1 AND project_id=$2 AND tier=$3 AND (goal_id IS NULL OR goal_id IN \
+         (SELECT metadata->>'objectiveId' FROM factory_board_items WHERE org_id=$1 AND factory_project_id=$2::text AND work_item_id=$4)) ORDER BY id FOR UPDATE",
     )
-    .bind(&identity.org_id).bind(project).bind(context.tier).fetch_all(&mut **tx).await?;
+    .bind(&identity.org_id).bind(project).bind(context.tier).bind(&identity.work_item_id).fetch_all(&mut **tx).await?;
     for (budget, unit, period, current_limit) in budgets {
         let unit = match unit.as_str() {
             "microUsd" => Unit::Money,
@@ -473,8 +470,8 @@ pub async fn requeue_approved_start(
     project: Uuid,
     id: Uuid,
 ) -> Result<(), CostError> {
-    let pending_start: Option<Uuid> = sqlx::query_scalar(
-        "SELECT pending_start_id FROM factory_cost_approvals \
+    let (pending_start, agent_call, consumed): (Option<Uuid>, Option<Uuid>, bool) = sqlx::query_as(
+        "SELECT pending_start_id,agent_call_id,consumed_at IS NOT NULL FROM factory_cost_approvals \
          WHERE org_id=$1 AND project_id=$2 AND id=$3 AND status='approved'",
     )
     .bind(org)
@@ -483,6 +480,9 @@ pub async fn requeue_approved_start(
     .fetch_optional(&mut **tx)
     .await?
     .ok_or(CostError::NotFound)?;
+    if agent_call.is_some() || consumed {
+        return Ok(());
+    }
     let pending_start = pending_start.ok_or(CostError::EnforcementUnavailable)?;
     let changed = sqlx::query(
         "UPDATE factory_pending_starts SET status='retry',attempts=0,available_at=clock_timestamp(), \

@@ -249,7 +249,7 @@ impl CompilerImageStore {
             JobRequest::CargoTest { package, filter } => {
                 format!("test\0{package}\0{}", filter.as_deref().unwrap_or(""))
             }
-            JobRequest::CargoFmt | JobRequest::Probe(_) | JobRequest::ExactCargoTest { .. } => {
+            JobRequest::CargoFmt | JobRequest::Probe(_) | JobRequest::ExactCargoTest { .. } | JobRequest::CargoBenchmark { .. } => {
                 fs::create_dir_all(private_target)
                     .map_err(|error| staging_error(private_target, error))?;
                 return Ok(None);

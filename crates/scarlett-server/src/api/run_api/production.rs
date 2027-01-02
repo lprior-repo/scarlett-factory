@@ -10,7 +10,7 @@ use super::model_catalog::registry_catalog;
 use super::model_credentials::StorageCredentials;
 use super::model::{ModelCatalog, ModelOffering};
 use super::models::{Caller, CredentialStore};
-use super::router as session_router;
+use super::router_with_pair_pool as session_router;
 use super::sessions::{
     AccessControl, AccessKind, ApiError, ModelDirectory, PgSessionStore, RunDirectory, Scope,
     SessionService, SessionStore, StoreError, TurnEngine, TurnEventSink, TurnFailure, TurnOutcome, TurnRequest,
@@ -65,7 +65,7 @@ pub(crate) fn router(
             storage: shared.as_ref().clone(),
         }),
     };
-    session_router(service, Arc::new(SqlAccess { pool }))
+    session_router(service, Arc::new(SqlAccess { pool: pool.clone() }), Some(pool))
 }
 
 struct SqlAccess {

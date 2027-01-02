@@ -437,16 +437,18 @@ pub async fn builder_create_agent_examples_and_back(world: &World) -> anyhow::Re
 pub async fn signed_in_user_is_sent_on_from_signin(world: &World) -> anyhow::Result<()> {
     let project = world.project;
     world
-        .goto(&format!("/signin?returnTo=%2Ffactories%2F{project}%2Fwork"))
+        .goto(&format!("/signin?returnTo=%2Ffactories%2F{project}%2Fhome"))
         .await?;
     until("the return address", || async {
         Ok(world
             .path()
             .await?
-            .starts_with(&format!("/factories/{project}"))
+            .eq(&format!("/factories/{project}/home"))
             .then_some(()))
     })
-    .await
+    .await?;
+    world.find("//main[@class='factory-home']/h1").await?;
+    Ok(())
 }
 
 pub async fn builder_agent_full_edit_persists_and_deletes(world: &World) -> anyhow::Result<()> {

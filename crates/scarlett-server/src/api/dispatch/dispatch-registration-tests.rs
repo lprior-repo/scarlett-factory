@@ -30,8 +30,8 @@ const SEED: &str = "
         RETURNING id, factory_project_id
     ), card AS (
         INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id,
-            board, stages, stage_history, sessions, created_by, created_at, updated_at)
-        SELECT id, 'local', factory_project_id, id::text, 'work', '[]', '[]', '{}', 'local', now(), now() FROM work
+            board, stages, stage_history, sessions, metadata, created_by, created_at, updated_at)
+        SELECT id, 'local', factory_project_id, id::text, 'work', '[]', '[]', '{}', '{\"flowItem\":\"feature\",\"planType\":\"planned\"}', 'local', now(), now() FROM work
     ), skill AS (
         INSERT INTO factory_skill_overrides (id, org_id, factory_project_id, skill_name,
             content, base_hash, kind, updated_by, updated_at)
@@ -147,6 +147,39 @@ impl Fixture {
         .fetch_all(self.pool())
         .await
     }
+}
+
+#[tokio::test]
+async fn rust_build_without_clause_contract_is_rejected_at_dispatch() -> Result<(), DispatchError> {
+    let fixture = Fixture::new(json!({
+        "type": "invokeSkill", "role": "work", "skillName": "factory-build"
+    })).await?;
+    sqlx::query("UPDATE factory_board_items SET metadata=$1 WHERE org_id='local' AND factory_project_id=$2 AND id=$3::uuid")
+        .bind(json!({"language":"rust","hypothesis":"change improves reliability","flowItem":"feature","startTier":"cheap","contractVersion":1}))
+        .bind(PROJECT).bind(ITEM).execute(fixture.pool()).await?;
+    let now = SystemClock::now_ms();
+    let row = fixture.claim(now).await?;
+    let Outcome::Settled(Settled::Failed(refusal)) = fixture.dispatch(&row, now).await? else {
+        return Err("incomplete Rust bead was admitted".into());
+    };
+    assert!(refusal.last_error.contains("clause number"), "{refusal:?}");
+    assert!(fixture.children().await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_unmarked_decision_without_classification_cannot_start() -> Result<(), DispatchError> {
+    let fixture = Fixture::new(json!({"type":"invokeSkill","role":"work","skillName":"registration-fixture"})).await?;
+    sqlx::query("UPDATE factory_board_items SET metadata='{}' WHERE id=$1::uuid AND org_id='local' AND factory_project_id=$2")
+        .bind(ITEM).bind(PROJECT).execute(fixture.pool()).await?;
+    let now = SystemClock::now_ms();
+    let row = fixture.claim(now).await?;
+    let Outcome::Settled(Settled::Failed(refusal)) = fixture.dispatch(&row, now).await? else {
+        return Err("unclassified legacy decision was admitted".into());
+    };
+    assert!(refusal.last_error.contains("classifications"), "{refusal:?}");
+    assert!(fixture.children().await?.is_empty());
+    Ok(())
 }
 
 #[tokio::test]

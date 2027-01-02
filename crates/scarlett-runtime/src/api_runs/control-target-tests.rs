@@ -58,6 +58,26 @@ fn fork_rejects_empty_commit_and_keeps_only_selected_entries() {
 }
 
 #[test]
+fn fork_target_requires_selected_commit() {
+    let mut run = source(Status::Succeeded);
+    run.timeline.entries = (1..=2).map(|ordinal| TimelineEntry {
+        ordinal, checkpoint_seq: ordinal, execution: 1, firing: ordinal,
+        attempt: 1, node_name: "build".to_owned(), visit: ordinal as u32,
+        stage: None, workspace: None, run_commit_sha: Some("abc".to_owned()),
+        diff_summary: None,
+    }).collect();
+    let actor = Actor::User("reviewer".to_owned());
+    let command = Command::Fork { new_id: destination(), target: Some(ForkTarget::Ordinal(2)) };
+    let result = transition(&run, &actor, &command, None).unwrap();
+    let ResultKind::Lineage(lineage) = result.result else { panic!("expected lineage") };
+    assert_eq!(lineage.target, "@2");
+    assert_eq!(lineage.checkpoint_sha, "abc");
+    run.timeline.entries[1].run_commit_sha = None;
+    let error = transition(&run, &actor, &command, None).unwrap_err();
+    assert!(matches!(error, ControlError::Invalid { detail } if detail.contains("no git_commit_sha")));
+}
+
+#[test]
 fn empty_timeline_cannot_supply_an_implicit_checkpoint() {
     let run = source(Status::Succeeded);
     let error = transition(

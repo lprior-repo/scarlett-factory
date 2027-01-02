@@ -9,7 +9,7 @@ impl ModelTransport for Capture {
         let body = request.body().and_then(|body| body.as_bytes()).and_then(|bytes| serde_json::from_slice(bytes).ok());
         if let (Some(body), Ok(mut captured)) = (body, self.0.lock()) { captured.push(body); }
         Box::pin(async {
-            Ok(reqwest::Response::from(reqwest::http::Response::new(
+            Ok(reqwest::Response::from(http::Response::new(
                 r#"{"choices":[{"message":{"content":"{\"ok\":true}"}}]}"#,
             )))
         })

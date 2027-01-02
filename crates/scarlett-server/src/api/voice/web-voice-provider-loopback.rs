@@ -1,12 +1,19 @@
-use super::{Failure, multipart, reqwest, transcribe_deepgram_at, transcribe_openai};
+use super::{
+    Failure, MISTRAL, OpenAIConfig, reqwest, transcribe_deepgram_at, transcribe_multipart,
+    transcription_request,
+};
 use axum::body::{Body, Bytes};
 use axum::extract::Request;
 use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse as _, Response};
 use axum::{Router, serve};
 use futures_util::{StreamExt, stream};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::convert::Infallible;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 use std::task::Poll;
 use std::time::Duration;
 use tokio::net::TcpListener;
@@ -15,7 +22,6 @@ use tokio::task::JoinSet;
 use tokio::time::timeout;
 
 const WAIT: Duration = Duration::from_secs(5);
-const SAVED_AUDIO: [u8; 12] = [1; 12];
 const BINARY_AUDIO: &[u8] = b"\x00\xff\r\n--not-the-boundary\r\n\x80\r\n";
 const KEY: &str = "synthetic-key";
 
@@ -61,34 +67,6 @@ impl Upload {
         }
     }
 
-    fn compare_recording(&self, saved: &Value) {
-        let digest = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, &self.audio);
-        let sha1 = digest
-            .as_ref()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>();
-        assert_eq!(self.method.as_str(), saved["method"]);
-        assert_eq!(self.uri.path(), saved["path"]);
-        assert_eq!(self.uri.query(), None);
-        assert_eq!(
-            self.headers[header::AUTHORIZATION].to_str().unwrap(),
-            saved["authorization"]
-        );
-        assert_eq!(
-            self.headers[header::USER_AGENT].to_str().unwrap(),
-            saved["userAgent"]
-        );
-        assert_eq!(self.headers[header::ACCEPT], "application/json");
-        assert_eq!(
-            json!([
-                {"name": "model", "value": self.model},
-                {"name": "file", "filename": self.filename, "type": self.file_type,
-                 "length": self.audio.len(), "sha1": sha1},
-            ]),
-            saved["parts"],
-        );
-    }
 }
 
 struct Fixture {
@@ -139,7 +117,10 @@ fn client() -> reqwest::Client {
 }
 
 async fn upload(base: &str, client: &reqwest::Client, audio: &[u8]) -> Result<String, Failure> {
-    transcribe_openai(client, base, KEY, "whisper-1", audio, "webm", None).await
+    transcribe_multipart(
+        client, OpenAIConfig::new(KEY).with_base_url(base), "whisper-1",
+        transcription_request(Bytes::copy_from_slice(audio), "webm", None, false), false,
+    ).await
 }
 
 fn reply(media_type: &'static str, body: Body) -> Response {
@@ -252,7 +233,7 @@ async fn deepgram_failures_use_the_shared_classifier_status() {
         .await;
         let failure = timeout(
             WAIT,
-            transcribe_deepgram_at(&client, &fixture.base, KEY, "nova-3", BINARY_AUDIO),
+            transcribe_deepgram_at(&client, &fixture.base, KEY, "nova-3", Bytes::from_static(BINARY_AUDIO)),
         )
         .await
         .unwrap()
@@ -263,25 +244,63 @@ async fn deepgram_failures_use_the_shared_classifier_status() {
 }
 
 #[tokio::test]
-async fn mistral_encoder_preserves_audio_and_file_media_type() {
+async fn mistral_transcription_preserves_audio_and_file_media_type() {
     for (extension, media_type) in [
         ("wav", "audio/wav"),
         ("mp3", "audio/mpeg"),
         ("mp4", "video/mp4"),
         ("webm", "application/octet-stream"),
     ] {
-        let body = multipart::mistral("voxtral-mini-latest", BINARY_AUDIO, extension);
-        let request = axum::http::Request::builder()
-            .header(
-                header::CONTENT_TYPE,
-                format!("multipart/form-data; boundary={}", body.boundary),
-            )
-            .body(Body::from(body.bytes))
-            .unwrap();
-        let upload = Upload::read(request).await;
+        let mut fixture = Fixture::start(|| axum::Json(json!({"text":" sample ","model":"voxtral-mini-latest","language":"en"})).into_response()).await;
+        let result = timeout(WAIT, transcribe_multipart(
+            &client(), OpenAIConfig::with_key(&MISTRAL, KEY).with_base_url(fixture.base.trim_end_matches("/v1/")),
+            "voxtral-mini-latest", transcription_request(Bytes::from_static(BINARY_AUDIO), extension, None, true), true,
+        )).await.unwrap().unwrap();
+        assert_eq!(result, "sample");
+        let upload = fixture.uploads.try_recv().expect("one upload");
+        assert_eq!(upload.method, Method::POST);
+        assert_eq!(upload.uri.path(), "/v1/audio/transcriptions");
+        assert_eq!(upload.headers[header::AUTHORIZATION], "Bearer synthetic-key");
         assert_eq!(upload.model, "voxtral-mini-latest");
         assert_eq!(upload.filename, format!("audio.{extension}"));
         assert_eq!(upload.file_type, media_type);
         assert_eq!(upload.audio.as_ref(), BINARY_AUDIO);
     }
+}
+
+#[tokio::test]
+async fn transcription_retries_once_and_honors_an_explicit_no_retry() {
+    let client = client();
+    for (should_retry, expected_calls) in [("true", 2), ("false", 1)] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&calls);
+        let fixture = Fixture::start(move || {
+            seen.fetch_add(1, Ordering::Relaxed);
+            (
+                StatusCode::TOO_MANY_REQUESTS,
+                [("x-should-retry", should_retry), ("retry-after-ms", "0")],
+                axum::Json(json!({"error":{"message":"private billing detail","code":"insufficient_quota"}})),
+            ).into_response()
+        }).await;
+        let failure = timeout(WAIT, upload(&fixture.base, &client, BINARY_AUDIO))
+            .await.unwrap().unwrap_err();
+        assert_eq!(failure.reason(), "the speech-to-text provider account is out of credit");
+        assert_eq!(calls.load(Ordering::Relaxed), expected_calls);
+    }
+}
+
+#[tokio::test]
+async fn transcription_rejects_an_oversized_chunked_receipt() {
+    const CHUNK_BYTES: usize = 64 * 1024;
+    const CAP: usize = scarlett_runtime::turn::rig_http::once::MAX_ONCE_BODY_BYTES;
+    let fixture = Fixture::start(|| {
+        let chunk = Bytes::from(vec![b'a'; CHUNK_BYTES]);
+        let prefix = stream::iter([Ok::<_, Infallible>(Bytes::from_static(b"{\"text\":\""))]);
+        let data = stream::iter((0..CAP / CHUNK_BYTES).map(move |_| Ok(chunk.clone())));
+        let end = stream::iter([Ok(Bytes::from_static(b"\"}"))]);
+        reply("application/json", Body::from_stream(prefix.chain(data).chain(end)))
+    }).await;
+    let failure = timeout(WAIT, upload(&fixture.base, &client(), BINARY_AUDIO))
+        .await.unwrap().unwrap_err();
+    assert_eq!(failure.reason(), "the speech-to-text provider returned an error");
 }

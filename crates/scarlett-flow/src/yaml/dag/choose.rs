@@ -148,11 +148,7 @@ impl Builder<'_> {
                 .get_mut(&tail)
                 .and_then(Value::as_object_mut)
                 .ok_or("invalid predecessor")?;
-            let target = if heads.is_empty() {
-                id.as_str().into()
-            } else {
-                heads[0].as_str().into()
-            };
+            let target = heads.first().unwrap_or(&id).as_str().to_owned();
             if guarded {
                 parent.insert(
                     "parallel".into(),

@@ -7,14 +7,10 @@ use crate::turn::FactoryError;
 use crate::turn::models_dev;
 use crate::turn::provider::WireRequest;
 use crate::turn::rig_boundary::ChatProvider;
-use crate::turn::rig_http::{RawReply, RigHttp};
+use crate::turn::rig_http::RigHttp;
 use crate::turn::turn_wire::WireKind;
 
 pub(crate) const SCARLETT_USER_AGENT: &str = concat!("Scarlett/", env!("CARGO_PKG_VERSION"));
-
-pub(crate) fn structured_user_agent(_provider: &str) -> String {
-    SCARLETT_USER_AGENT.to_owned()
-}
 
 pub trait WireEndpoint {
     fn base_var(self) -> &'static str;
@@ -100,14 +96,6 @@ pub fn unsafe_gateway_override() -> Option<&'static FactoryError> {
         })
     });
     ERROR.as_ref()
-}
-
-pub async fn post_responses(provider_body: Value) -> Option<Result<RawReply, FactoryError>> {
-    let mut wire = openai_responses_wire(provider_body);
-    Some(match provider_http(WireKind::OpenAi, &mut wire)? {
-        Ok(http) => http.send_raw(&wire).await,
-        Err(error) => Err(error),
-    })
 }
 
 pub fn openai_responses_wire(provider_body: Value) -> WireRequest {
@@ -370,6 +358,5 @@ mod tests {
         );
         assert_eq!(WireKind::OpenAi.user_agent(), SCARLETT_USER_AGENT);
         assert_eq!(WireKind::Anthropic.user_agent(), SCARLETT_USER_AGENT);
-        assert_eq!(structured_user_agent("google"), SCARLETT_USER_AGENT);
     }
 }

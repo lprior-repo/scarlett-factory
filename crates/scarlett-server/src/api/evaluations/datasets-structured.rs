@@ -627,7 +627,7 @@ async fn generate_structured(
     user: &str,
     shape: &Shape,
 ) -> Result<Value, (StatusCode, String)> {
-    let text = structured_output_text(model, system, user, &root_json_schema(shape)).await?;
+    let text = structured_output_text(model, system, user, root_json_schema(shape)).await?;
     let parsed = text.as_deref().and_then(parse_structured_text);
     let mut issues = Vec::new();
     validate(shape, parsed.as_ref(), "", &mut issues);

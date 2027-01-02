@@ -72,6 +72,32 @@ pub(crate) fn turn_provider_url() -> Option<String> {
     }
 }
 
+pub(crate) fn turn_chat(
+    endpoint: &str,
+    key: &str,
+    tenant: &str,
+    policy: &str,
+    scope: [&str; 3],
+) -> Result<scarlett_runtime::providers::RigChatProvider, scarlett_runtime::turn::FactoryError> {
+    let provider = scarlett_runtime::providers::RigChatProvider::scoped_chat(
+        endpoint, key, tenant, policy,
+    )?;
+    if !matches!(settings(var), Ok(Some(settings)) if settings.endpoint() == endpoint) {
+        return Ok(provider);
+    }
+    Ok(provider.with_router_scope(scope_header(scope)?))
+}
+
+pub(crate) fn scope_header(
+    scope: [&str; 3],
+) -> Result<axum::http::HeaderValue, scarlett_runtime::turn::FactoryError> {
+    let invalid = |_| scarlett_runtime::turn::FactoryError::new("invalid model router scope");
+    let encoded = serde_json::to_vec(&scope).map_err(invalid)?;
+    axum::http::HeaderValue::from_bytes(&encoded).map_err(|_| {
+        scarlett_runtime::turn::FactoryError::new("invalid model router scope header")
+    })
+}
+
 pub(crate) fn turn_model() -> Option<String> {
     var(MODEL).or_else(|| var(LISTEN).map(|_| "auto".to_owned()))
 }
@@ -88,6 +114,13 @@ pub(crate) async fn start() -> Result<Option<Embedded>, std::io::Error> {
         state_dir: home.join(".cache/scarlett/model-router"),
         tuning: Tuning {
             no_local: !local,
+            destination_approvals: match std::env::var_os("SCARLETT_ROUTER_DESTINATION_APPROVALS") {
+                Some(path) => scarlett_router::approvals::DestinationApprovals::load(
+                    std::path::Path::new(&path),
+                )
+                .map_err(std::io::Error::other)?,
+                None => Default::default(),
+            },
             ..Tuning::default()
         },
         grace: GRACE,

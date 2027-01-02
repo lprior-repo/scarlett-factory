@@ -1,24 +1,37 @@
 #![forbid(unsafe_code)]
-use rig_reqwest::reqwest;
 
 use std::time::Duration;
 
+use axum::body::Bytes;
+use rig_core::{
+    providers::openai::{
+        OpenAIConfig,
+        transcription::TranscriptionResponse,
+        wire::{MISTRAL, Transcriptions},
+    },
+    transcription::TranscriptionRequest,
+    wire::{Body, Encoded, Mode, Wire},
+};
+use rig_reqwest::{
+    multipart_form,
+    reqwest::{self, header},
+};
 use scarlett_core::contracts::provider_error::{ProviderFailureKind, classify_provider_error};
-use scarlett_runtime::uri::encode_uri_component;
+use scarlett_runtime::{
+    turn::rig_http::once::{OnceError, read_bounded_receipt},
+    uri::encode_uri_component,
+};
 use serde_json::{Value, json};
 
-#[path = "web-voice-provider-multipart.rs"]
-mod multipart;
 #[cfg(test)]
 #[path = "web-voice-provider-loopback.rs"]
-mod multipart_loopback;
+mod loopback;
 
-const STT_TIMEOUT: Duration = Duration::from_secs(60);
-const STT_MAX_RETRIES: u8 = 1;
+const VOICE_TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(10);
 const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 const DEEPGRAM_LISTEN_URL: &str = "https://api.deepgram.com/v1/listen";
 const CLIENT_SESSIONS_URL: &str = "https://api.mistral.ai/v1/client/sessions";
-const MISTRAL_TRANSCRIPTIONS_URL: &str = "https://api.mistral.ai/v1/audio/transcriptions";
 const REALTIME_URL: &str = "wss://api.mistral.ai/v1/audio/transcriptions/realtime";
 const MINT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -30,20 +43,24 @@ pub(super) enum Resolver {
     Mistral,
 }
 
-#[derive(Debug, PartialEq)]
-pub(super) struct Failure(pub(super) Value);
+#[derive(Debug)]
+pub(super) struct Failure(ProviderFailureKind);
 
 impl Failure {
-    fn unknown() -> Self {
-        Self(json!({"name": "Error"}))
+    pub(super) fn unknown() -> Self {
+        Self(ProviderFailureKind::Unknown)
     }
 
-    fn connection(message: &str) -> Self {
-        Self(json!({"name": "Error", "message": message, "cause": {}}))
+    fn connection(error: &reqwest::Error) -> Self {
+        if error.is_timeout() {
+            Self(ProviderFailureKind::Timeout)
+        } else {
+            Self::unknown()
+        }
     }
 
     pub(super) fn reason(&self) -> &'static str {
-        match classify_provider_error(&self.0) {
+        match self.0 {
             ProviderFailureKind::Auth => "the speech-to-text provider rejected the API key",
             ProviderFailureKind::Quota => "the speech-to-text provider account is out of credit",
             ProviderFailureKind::RateLimited => {
@@ -58,62 +75,188 @@ impl Failure {
     }
 }
 
-pub(super) fn connection(error: &reqwest::Error) -> Failure {
-    Failure::connection(if error.is_timeout() {
-        "Request timed out."
-    } else {
-        "Connection error."
-    })
+fn failure_kind(status: u16, body: &[u8]) -> ProviderFailureKind {
+    let mut document = match serde_json::from_slice::<Value>(body) {
+        Ok(Value::Object(fields)) => fields,
+        Ok(Value::String(message)) => serde_json::Map::from_iter([("message".into(), message.into())]),
+        _ => serde_json::Map::from_iter([(
+            "responseBody".into(), String::from_utf8_lossy(body).into_owned().into(),
+        )]),
+    };
+    if !document.contains_key("message")
+        && let Some(message) = document.remove("msg")
+    {
+        document.insert("message".into(), message);
+    }
+    document.insert("statusCode".into(), status.into());
+    classify_provider_error(&Value::Object(document))
 }
 
-pub(super) fn status_error(status: u16, body: &str, retry_header: Option<&str>) -> Option<Failure> {
-    let should_retry = match retry_header {
-        Some("true") => true,
-        Some("false") => false,
-        _ => matches!(status, 408 | 409 | 429) || status >= 500,
+pub(super) async fn send_encoded(
+    client: &reqwest::Client,
+    request: axum::http::Request<Body>,
+) -> Result<reqwest::Response, Failure> {
+    let (head, body) = request.into_parts();
+    let request = client
+        .request(head.method, head.uri.to_string())
+        .headers(head.headers)
+        .timeout(VOICE_TIMEOUT);
+    let request = match body {
+        Body::Bytes(bytes) => request.body(bytes),
+        Body::Multipart(form) => {
+            request.multipart(multipart_form(form).map_err(|_| Failure::unknown())?)
+        }
     };
-    if should_retry {
-        return None;
+    request
+        .send()
+        .await
+        .map_err(|error| Failure::connection(&error))
+}
+
+async fn read_receipt(response: reqwest::Response) -> Result<Bytes, Failure> {
+    read_bounded_receipt(response, VOICE_TIMEOUT)
+        .await
+        .map_err(|error| match error {
+            OnceError::Timeout(_) => Failure(ProviderFailureKind::Timeout),
+            _ => Failure::unknown(),
+        })
+}
+
+fn retry_delay(status: u16, headers: &header::HeaderMap) -> Option<Duration> {
+    match headers.get("x-should-retry").and_then(|value| value.to_str().ok()) {
+        Some("false") => return None,
+        Some("true") => {}
+        _ if matches!(status, 408 | 409 | 429 | 500..) => {}
+        _ => return None,
     }
-    let parsed = serde_json::from_str::<Value>(body).ok();
-    let error = parsed
-        .as_ref()
-        .and_then(|parsed| parsed.get("error"))
-        .filter(|error| !error.is_null())
-        .cloned();
-    let message = error
-        .as_ref()
-        .and_then(|error| error.get("message"))
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .or_else(|| parsed.as_ref().map(Value::to_string))
-        .filter(|message| !message.is_empty())
-        .unwrap_or_else(|| format!("{status} status code (no body)"));
-    let mut object = json!({"name": "Error", "message": message, "statusCode": status});
-    if let Some(error) = error {
-        for key in ["code", "type"] {
-            if let Some(value) = error.get(key).filter(|value| !value.is_null()) {
-                object[key] = value.clone();
+    let delay = |name: &str, units: f64| {
+        let seconds = headers.get(name)?.to_str().ok()?.parse::<f64>().ok()? / units;
+        if !seconds.is_finite() || seconds < 0.0 {
+            return None;
+        }
+        Some(Duration::from_secs_f64(seconds.min(MAX_RETRY_DELAY.as_secs_f64())))
+    };
+    Some(delay("retry-after-ms", 1000.0).or_else(|| delay("retry-after", 1.0))
+        .unwrap_or(Duration::from_millis(500)))
+}
+
+fn transcription_request(
+    audio: Bytes,
+    filetype: &str,
+    options: Option<&Value>,
+    mistral: bool,
+) -> TranscriptionRequest {
+    let content_type = match (mistral, filetype) {
+        (true, "mp4") => "video/mp4",
+        (true, "mp3") => "audio/mpeg",
+        (true, "wav") => "audio/wav",
+        _ => "application/octet-stream",
+    };
+    let mut request = TranscriptionRequest::new(audio.into())
+        .filename(Some(format!("audio.{filetype}")))
+        .content_type(content_type);
+    if let Some(options) = options.filter(|_| !mistral) {
+        let params: serde_json::Map<_, _> = ["language", "prompt", "temperature"].into_iter()
+            .filter_map(|name| {
+                let value = options.get(name)?;
+                (value.is_string() || value.is_number()).then(|| (name.to_owned(), value.clone()))
+            })
+            .collect();
+        if !params.is_empty() {
+            request = request.additional_params(Value::Object(params));
+        }
+    }
+    request
+}
+
+async fn send_transcription(
+    client: &reqwest::Client,
+    mut encoded: Encoded,
+    retry: bool,
+) -> Result<reqwest::Response, Failure> {
+    encoded.request.headers_mut().insert(
+        header::ACCEPT,
+        header::HeaderValue::from_static("application/json"),
+    );
+    let retry_request = match encoded.request.body() {
+        Body::Multipart(form) if retry => {
+            let mut request = axum::http::Request::new(Body::Multipart(form.clone()));
+            *request.method_mut() = encoded.request.method().clone();
+            *request.uri_mut() = encoded.request.uri().clone();
+            *request.headers_mut() = encoded.request.headers().clone();
+            Some(request)
+        }
+        _ => None,
+    };
+    let response = send_encoded(client, encoded.request).await;
+    let Some(request) = retry_request else {
+        return response;
+    };
+    let delay = match &response {
+        Err(_) => Some(Duration::from_millis(500)),
+        Ok(response) if !response.status().is_success() => {
+            retry_delay(response.status().as_u16(), response.headers())
+        }
+        Ok(_) => None,
+    };
+    let Some(delay) = delay else {
+        return response;
+    };
+    drop(response);
+    tokio::time::sleep(delay).await;
+    send_encoded(client, request).await
+}
+
+async fn transcribe_multipart(
+    client: &reqwest::Client,
+    config: OpenAIConfig,
+    model: &str,
+    request: TranscriptionRequest,
+    mistral: bool,
+) -> Result<String, Failure> {
+    let encoded = Transcriptions::new(config, model)
+        .encode(request, Mode::Unary)
+        .map_err(|_| Failure::unknown())?;
+    let response = send_transcription(client, encoded, !mistral).await?;
+    let status = response.status();
+    let is_json = json_content_type(response.headers());
+    if !status.is_success() {
+        let body = read_receipt(response).await.unwrap_or_default();
+        return Err(Failure(failure_kind(status.as_u16(), &body)));
+    }
+    let body = read_receipt(response).await?;
+    if !mistral && !is_json {
+        return Err(Failure::unknown());
+    }
+    transcript_text(&body, mistral)
+}
+
+fn transcript_text(body: &[u8], mistral: bool) -> Result<String, Failure> {
+    if let Ok(response) = serde_json::from_slice::<TranscriptionResponse>(body) {
+        if mistral {
+            #[derive(serde::Deserialize)]
+            struct MistralMetadata {
+                #[serde(rename = "model")]
+                _model: String,
+            }
+            if response.language.is_none()
+                || serde_json::from_slice::<MistralMetadata>(body).is_err()
+            {
+                return Err(Failure::unknown());
             }
         }
-        object["error"] = error;
+        return Ok(response.text.trim().to_owned());
     }
-    Some(Failure(object))
-}
-
-pub(super) fn rejection(status: u16, body: &str) -> Failure {
-    status_error(status, body, Some("false")).unwrap_or_else(Failure::unknown)
-}
-
-fn transcript(result: &Value) -> Result<String, Failure> {
-    match result.get("text") {
-        Some(Value::String(text)) => Ok(text.trim().to_owned()),
-        Some(_) => Ok(String::new()),
-        None => Err(Failure::unknown()),
+    if !mistral
+        && let Ok(value) = serde_json::from_slice::<Value>(body)
+        && value.get("text").is_some_and(|text| !text.is_string())
+    {
+        return Ok(String::new());
     }
+    Err(Failure::unknown())
 }
 
-fn openai_json_response(headers: &reqwest::header::HeaderMap) -> bool {
+fn json_content_type(headers: &reqwest::header::HeaderMap) -> bool {
     headers
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
@@ -124,137 +267,35 @@ fn openai_json_response(headers: &reqwest::header::HeaderMap) -> bool {
         })
 }
 
-fn retry_delay(headers: &reqwest::header::HeaderMap) -> Duration {
-    let header = |name: &str| {
-        headers
-            .get(name)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.parse::<f64>().ok())
-            .filter(|value| value.is_finite() && *value >= 0.0)
-    };
-    if let Some(millis) = header("retry-after-ms") {
-        return Duration::from_secs_f64(millis / 1000.0);
-    }
-    if let Some(seconds) = header("retry-after") {
-        return Duration::from_secs_f64(seconds);
-    }
-    Duration::from_millis(500)
-}
-
-async fn transcribe_openai(
-    client: &reqwest::Client,
-    base_url: &str,
-    api_key: &str,
-    model: &str,
-    audio: &[u8],
-    filetype: &str,
-    options: Option<&Value>,
-) -> Result<String, Failure> {
-    let url = format!("{}/audio/transcriptions", base_url.trim_end_matches('/'));
-    let mut remaining = STT_MAX_RETRIES;
-    loop {
-        let body = multipart::transcription(model, audio, filetype, options);
-        let response = client
-            .post(&url)
-            .header(
-                reqwest::header::CONTENT_TYPE,
-                format!("multipart/form-data; boundary={}", body.boundary),
-            )
-            .header(reqwest::header::ACCEPT, "application/json")
-            .header(reqwest::header::USER_AGENT, "OpenAI/JS 6.49.0")
-            .bearer_auth(api_key)
-            .timeout(STT_TIMEOUT)
-            .body(body.bytes)
-            .send()
-            .await;
-        let response = match response {
-            Ok(response) => response,
-            Err(error) if remaining == 0 => return Err(connection(&error)),
-            Err(_) => {
-                remaining -= 1;
-                tokio::time::sleep(Duration::from_millis(500)).await;
-                continue;
-            }
-        };
-        let status = response.status().as_u16();
-        let retry_header = response
-            .headers()
-            .get("x-should-retry")
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned);
-        let headers = response.headers().clone();
-        let body = response.text().await;
-        if status >= 400 {
-            if let Ok(body) = &body
-                && let Some(failure) = status_error(status, body, retry_header.as_deref())
-            {
-                return Err(failure);
-            }
-            if remaining == 0 {
-                return Err(body
-                    .ok()
-                    .map_or_else(Failure::unknown, |body| rejection(status, &body)));
-            }
-            remaining -= 1;
-            tokio::time::sleep(retry_delay(&headers)).await;
-            continue;
-        }
-        let body = body.map_err(|error| connection(&error))?;
-        if !openai_json_response(&headers) {
-            return Err(Failure::unknown());
-        }
-        let result = serde_json::from_str(&body).map_err(|_| Failure::unknown())?;
-        return transcript(&result);
-    }
-}
-
-pub(super) async fn transcribe_deepgram_at(
+async fn transcribe_deepgram_at(
     client: &reqwest::Client,
     listen_url: &str,
     api_key: &str,
     model: &str,
-    audio: &[u8],
+    audio: Bytes,
 ) -> Result<String, Failure> {
     let mut url = reqwest::Url::parse(listen_url).map_err(|_| Failure::unknown())?;
+    let mut authorization = header::HeaderValue::from_str(&format!("Token {api_key}"))
+        .map_err(|_| Failure::unknown())?;
+    authorization.set_sensitive(true);
     url.query_pairs_mut().append_pair("model", model);
     let response = client
         .post(url)
-        .header(reqwest::header::CONTENT_TYPE, "deepgram/audio+video")
-        .header(reqwest::header::AUTHORIZATION, format!("Token {api_key}"))
-        .timeout(STT_TIMEOUT)
-        .body(audio.to_vec())
+        .header(header::CONTENT_TYPE, "deepgram/audio+video")
+        .header(header::AUTHORIZATION, authorization)
+        .timeout(VOICE_TIMEOUT)
+        .body(audio)
         .send()
         .await
-        .map_err(|error| connection(&error))?;
-    let status = response.status().as_u16();
-    let body = response.text().await.map_err(|error| connection(&error))?;
-    if !(200..300).contains(&status) {
-        let parsed = serde_json::from_str::<Value>(&body).ok();
-        let message = parsed
-            .as_ref()
-            .and_then(|value| {
-                ["msg", "message", "error"]
-                    .into_iter()
-                    .find_map(|key| value.get(key).and_then(Value::as_str))
-            })
-            .map(str::to_owned)
-            .unwrap_or_else(|| parsed.map_or(body.clone(), |value| value.to_string()));
-        return Err(Failure(json!({
-            "name": "DeepgramApiError",
-            "message": message,
-            "statusCode": status,
-            "__dgError": true
-        })));
+        .map_err(|error| Failure::connection(&error))?;
+    let status = response.status();
+    let body = read_receipt(response).await?;
+    if !status.is_success() {
+        return Err(Failure(failure_kind(status.as_u16(), &body)));
     }
-    let transcript = serde_json::from_str::<Value>(&body)
-        .ok()
-        .and_then(|value| {
-            value["results"]["channels"][0]["alternatives"][0]["transcript"]
-                .as_str()
-                .map(str::to_owned)
-        })
-        .unwrap_or_default();
-    Ok(transcript.trim().to_owned())
+    let result = serde_json::from_slice::<Value>(&body).unwrap_or_default();
+    Ok(result["results"]["channels"][0]["alternatives"][0]["transcript"]
+        .as_str().unwrap_or_default().trim().to_owned())
 }
 
 pub(super) fn openai_base_url() -> String {
@@ -269,101 +310,41 @@ pub(super) async fn transcribe(
     resolver: Resolver,
     api_key: &str,
     model: &str,
-    audio: &[u8],
+    audio: Bytes,
     filetype: &str,
     options: Option<&Value>,
 ) -> Result<String, Failure> {
-    let base_url = match resolver {
-        Resolver::OpenAi => openai_base_url(),
-        Resolver::OpenAiCompatible(base_url) => base_url.to_owned(),
+    let config = match resolver {
+        Resolver::OpenAi => OpenAIConfig::new(api_key).with_base_url(openai_base_url()),
+        Resolver::OpenAiCompatible(base_url) => OpenAIConfig::new(api_key).with_base_url(base_url),
+        Resolver::Mistral => OpenAIConfig::with_key(&MISTRAL, api_key),
         Resolver::Deepgram => {
             return transcribe_deepgram_at(client, DEEPGRAM_LISTEN_URL, api_key, model, audio)
                 .await;
         }
-        Resolver::Mistral => {
-            return transcribe_mistral(client, api_key, model, audio, filetype).await;
-        }
     };
-    transcribe_openai(client, &base_url, api_key, model, audio, filetype, options).await
-}
-
-async fn transcribe_mistral(
-    client: &reqwest::Client,
-    api_key: &str,
-    model: &str,
-    audio: &[u8],
-    filetype: &str,
-) -> Result<String, Failure> {
-    let body = multipart::mistral(model, audio, filetype);
-    let response = client
-        .post(MISTRAL_TRANSCRIPTIONS_URL)
-        .header(
-            reqwest::header::CONTENT_TYPE,
-            format!("multipart/form-data; boundary={}", body.boundary),
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .header(
-            reqwest::header::USER_AGENT,
-            "mistral-client-typescript/2.7.0",
-        )
-        .bearer_auth(api_key)
-        .timeout(STT_TIMEOUT)
-        .body(body.bytes)
-        .send()
-        .await;
-    let response = match response {
-        Ok(response) => response,
-        Err(error) => return Err(connection(&error)),
-    };
-    let status = response.status().as_u16();
-    let body = response.text().await;
-    let body = match body {
-        Ok(body) => body,
-        Err(error) => return Err(connection(&error)),
-    };
-    if !(200..300).contains(&status) {
-        let parsed = serde_json::from_str::<Value>(&body).ok();
-        return Err(Failure(json!({
-            "name": "SDKError",
-            "message": format!("API error occurred: Status {status}. Body: {body}"),
-            "statusCode": status,
-            "body": body,
-            "error": parsed.as_ref().and_then(|parsed| parsed.get("message"))
-        })));
-    }
-    let text = serde_json::from_str::<Value>(&body)
-        .ok()
-        .and_then(|value| {
-            (value["model"].is_string() && value["language"].is_string())
-                .then(|| value["text"].as_str().map(str::to_owned))
-                .flatten()
-        })
-        .ok_or_else(Failure::unknown)?;
-    Ok(text.trim().to_owned())
+    let mistral = resolver == Resolver::Mistral;
+    let request = transcription_request(audio, filetype, options, mistral);
+    transcribe_multipart(client, config, model, request, mistral).await
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Realtime {
+pub(super) enum Mint {
     Live { token: String, expires_at: String },
     RejectedKey(&'static str),
     Batch,
 }
 
-pub(super) fn realtime_outcome(status: u16, body: &str) -> Realtime {
+fn realtime_outcome(status: u16, body: &[u8]) -> Mint {
     if !(200..300).contains(&status) {
-        let error = json!({
-            "name": "RealtimeSessionError",
-            "message": format!("Realtime session request failed ({status})"),
-            "statusCode": status,
-            "responseBody": body
-        });
-        return if status == 401 || classify_provider_error(&error) == ProviderFailureKind::Quota {
-            Realtime::RejectedKey(Failure(error.clone()).reason())
+        let failure = Failure(failure_kind(status, body));
+        return if status == 401 || failure.0 == ProviderFailureKind::Quota {
+            Mint::RejectedKey(failure.reason())
         } else {
-            Realtime::Batch
+            Mint::Batch
         };
     }
-    let session = serde_json::from_str::<Value>(body).ok().and_then(|value| {
+    let session = serde_json::from_slice::<Value>(body).ok().and_then(|value| {
         let secret = value.get("client_secret")?.as_object()?;
         let text = |key: &str| {
             secret
@@ -375,53 +356,25 @@ pub(super) fn realtime_outcome(status: u16, body: &str) -> Realtime {
         Some((text("value")?, text("expires_at")?))
     });
     match session {
-        Some((token, expires_at)) => Realtime::Live { token, expires_at },
-        None => Realtime::Batch,
-    }
-}
-
-pub(super) enum Mint {
-    Live(String, String),
-    RejectedKey(&'static str),
-    Batch,
-}
-
-pub(super) struct ClientSessions {
-    pub(super) api_key: String,
-    pub(super) model: String,
-}
-
-impl ClientSessions {
-    pub(super) fn body(&self) -> String {
-        json!({"purpose": "realtime", "model": self.model}).to_string()
+        Some((token, expires_at)) => Mint::Live { token, expires_at },
+        None => Mint::Batch,
     }
 }
 
 pub(super) async fn mint(client: &reqwest::Client, api_key: &str, model: &str) -> Mint {
-    let request = ClientSessions {
-        api_key: api_key.to_owned(),
-        model: model.to_owned(),
-    };
     let response = client
         .post(CLIENT_SESSIONS_URL)
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .bearer_auth(&request.api_key)
+        .bearer_auth(api_key)
         .timeout(MINT_TIMEOUT)
-        .body(request.body())
+        .json(&json!({"purpose": "realtime", "model": model}))
         .send()
         .await;
-    let response = match response {
-        Ok(response) => response,
-        Err(_) => return Mint::Batch,
+    let Ok(response) = response else {
+        return Mint::Batch;
     };
     let status = response.status().as_u16();
-    let body = response.text().await;
-    let body = body.unwrap_or_default();
-    match realtime_outcome(status, &body) {
-        Realtime::Live { token, expires_at } => Mint::Live(token, expires_at),
-        Realtime::RejectedKey(reason) => Mint::RejectedKey(reason),
-        Realtime::Batch => Mint::Batch,
-    }
+    let body = read_bounded_receipt(response, MINT_TIMEOUT).await.unwrap_or_default();
+    realtime_outcome(status, &body)
 }
 
 pub(super) fn realtime_url(model: &str) -> String {

@@ -491,9 +491,14 @@ impl RunTarget {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GitIdentity {
+    #[serde(default = "default_git_name")]
     pub name: String,
+    #[serde(default = "default_git_email")]
     pub email: String,
 }
+
+fn default_git_name() -> String { "Scarlett".to_owned() }
+fn default_git_email() -> String { "workflow@scarlett.invalid".to_owned() }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -506,6 +511,10 @@ pub struct RunIntentArgs {
     pub auto_approve: Option<bool>,
     pub preserve_sandbox: Option<bool>,
     pub git_identity: Option<GitIdentity>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub goal: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub goal_file: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub artifact_include: Vec<String>,
 }
@@ -672,6 +681,7 @@ pub fn prepare(
         ));
     }
     let graph_name = super::versions::workflow_name(&version.entrypoint, &source);
+    let goal = resolve_goal(intent, &workflow, &source, version.id)?;
     Ok(PreparedDefinition {
         run_id,
         workflow_version_id: version.id,
@@ -683,7 +693,7 @@ pub fn prepare(
         node_count: i64::try_from(native.nodes.len()).unwrap_or(i64::MAX),
         edge_count: i64::try_from(native.edges.len()).unwrap_or(i64::MAX),
         title,
-        goal: intent.goal.clone().unwrap_or_default(),
+        goal,
         target: intent.target.clone(),
         environment_id: intent.environment()?,
         parent_id: intent.parent_id,
@@ -699,6 +709,35 @@ pub fn prepare(
             .into_iter()
             .collect(),
     })
+}
+
+fn resolve_goal(
+    intent: &RunIntent,
+    workflow: &super::versions::WorkflowVersion,
+    source: &str,
+    version_id: WorkflowVersionId,
+) -> Result<String, DefinitionError> {
+    let invalid = |message: &str| DefinitionError::UnusableVersion(version_id, message.to_owned());
+    match (&intent.args.goal, &intent.args.goal_file) {
+        (Some(_), Some(_)) => Err(invalid("choose either a settings goal or goal file")),
+        (Some(goal), None) => Ok(goal.clone()),
+        (None, Some(path)) => {
+            let goal = workflow.files.get(path).ok_or_else(|| invalid("goal file is missing from the workflow version"))?;
+            if goal.len() > 64 * 1024 {
+                return Err(invalid("goal file exceeds 64 KiB"));
+            }
+            Ok(goal.clone())
+        }
+        (None, None) => {
+            if let Some(goal) = &intent.goal {
+                return Ok(goal.clone());
+            }
+            let document = scarlett_flow::yaml_guard::parse(source)
+                .map_err(|error| invalid(&error.to_string()))?;
+            Ok(document.value.get("goal").and_then(serde_json::Value::as_str)
+                .map_or_else(String::new, str::to_owned))
+        }
+    }
 }
 
 pub async fn store_definition(

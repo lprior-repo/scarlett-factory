@@ -34,6 +34,10 @@ async fn structured_values_are_validated_before_projection() -> Result<(), Box<d
         assert_eq!(chunks, text);
         assert_eq!(events.iter().any(|event| event["type"] == "object" && event["payload"]["object"] == value), valid);
         assert_eq!(events.iter().any(|event| event["type"] == "error"), !valid);
+        let terminal = events.last().ok_or("missing terminal event")?;
+        assert_eq!(terminal["type"], "finish");
+        assert_eq!(terminal["payload"]["stopCause"], if valid { "model_finished" } else { "error" });
+        assert!(body.ends_with(DONE));
     }
     Ok(())
 }

@@ -481,7 +481,9 @@ fn knowledge_setup() -> Element {
         div {
             h2 { "Set up Knowledge" }
             p { "Let your agent save and search notes across chats." }
-            a { href: "https://docs.example.com/docs/knowledge/overview", "Knowledge documentation" }
+            if let Some(href) = crate::external_links::configured_https(option_env!("SCARLETT_DOCUMENTATION_URL")) {
+                a { href, "Knowledge documentation" }
+            }
         }
     }
 }

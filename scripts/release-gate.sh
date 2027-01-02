@@ -23,11 +23,11 @@ sandbox_toolchain() {
 
 case "${1:-all}" in
   tools)
-    require bwrap postgres chromium embedding wasm
+    require bwrap postgres chromium wasm
     bash scripts/with-disposable-postgres.sh --workflow-lab true
     ;;
   crates)
-    require bwrap postgres chromium embedding
+    require bwrap postgres chromium
     sandbox_toolchain
     export SCARLETT_TEST_DISPOSABLE_DB=yes
     bash scripts/with-disposable-postgres.sh --workflow-lab \
@@ -83,6 +83,7 @@ case "${1:-all}" in
       echo "release gate FAILED: ${failed[*]}" >&2
       exit 1
     fi
+    cargo run --locked -p scarlett-requirements -- merge-ci
     echo 'release gate passed'
     ;;
   *)

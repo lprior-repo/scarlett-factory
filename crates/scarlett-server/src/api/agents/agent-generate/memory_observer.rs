@@ -15,12 +15,12 @@ use scarlett_runtime::pg::{
     memory_api::MemoryScope,
     om_lifecycle::{
         OmLifecycleError, SystemClock, set_pending_message_tokens,
-        set_pending_message_tokens_tenant_scoped,
+        set_pending_message_tokens_tenant_scoped_in,
     },
     om_record::{
         InitializeInput, OmRecordError, get_observational_memory,
         get_observational_memory_tenant_scoped, initialize_observational_memory,
-        initialize_observational_memory_tenant_scoped,
+        initialize_observational_memory_tenant_scoped_in,
     },
 };
 use serde_json::Value;
@@ -74,6 +74,7 @@ pub(in super::super) struct Prepared {
     scope: MemoryScope,
     record_id: String,
     pending_tokens: i64,
+    lease: super::super::super::agent_subscribe::lease::ThreadLease,
 }
 
 impl Prepared {
@@ -96,9 +97,10 @@ impl Prepared {
         Ok(())
     }
 
-    pub(super) async fn commit(&self, pool: &PgPool) -> Result<(), Error> {
-        set_pending_message_tokens_tenant_scoped(
-            pool,
+    pub(super) async fn commit_in(&self, tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> Result<(), Error> {
+        super::super::super::agent_subscribe::lease::renew_in(tx, &self.lease).await?;
+        set_pending_message_tokens_tenant_scoped_in(
+            tx,
             &self.scope,
             &SystemClock,
             &self.record_id,
@@ -218,8 +220,12 @@ pub(super) async fn prepare(
 ) -> Result<Prepared, Error> {
     let defaults = CONFIG.as_ref().map_err(|_| Error::Config)?;
     let config = run.observer_config.as_ref().unwrap_or(defaults);
+    let lease = claim.lease().ok_or(Error::Scope)?;
+    let mut tx = pool.begin().await?;
+    super::super::super::agent_subscribe::lease::renew_in(&mut tx, &lease).await?;
     let mut record =
-        get_or_create(pool, &run.scope, &run.thread, &run.resource, now, config).await?;
+        get_or_create(&mut tx, &run.scope, &run.thread, &run.resource, now, config).await?;
+    tx.commit().await?;
     if record.resource_id != run.resource || record.thread_id.as_deref() != Some(&run.thread) {
         return Err(Error::Scope);
     }
@@ -271,9 +277,12 @@ pub(super) async fn prepare(
         let output =
             observer_provider::observe(http, wire, run.provider, model_id.as_ref(), request)
                 .await?;
-        run.save(pool, now, None).await?;
+        let lease = claim.lease().ok_or(Error::Scope)?;
+        let mut tx = pool.begin().await?;
+        super::super::super::agent_subscribe::lease::renew_in(&mut tx, &lease).await?;
+        run.save_in(&mut tx, now, None).await?;
         let result = observer_commit::commit(
-            pool,
+            &mut tx,
             &run.scope,
             &record,
             &batch,
@@ -281,6 +290,8 @@ pub(super) async fn prepare(
             Utc::now().timestamp_millis(),
         )
         .await?;
+        claim.mark_memory_in(&mut tx).await?;
+        tx.commit().await?;
         run.observation_parts = cycle_parts(&result, &run.thread, started, &status);
         record = result.record;
         let remaining = get_unobserved_messages(&messages, &record, false);
@@ -307,6 +318,7 @@ pub(super) async fn prepare(
         scope: run.scope.clone(),
         record_id: record.id,
         pending_tokens,
+        lease: claim.lease().ok_or(Error::Scope)?,
     })
 }
 
@@ -398,7 +410,7 @@ async fn get_or_create_legacy(
 }
 
 async fn get_or_create(
-    pool: &PgPool,
+    tx: &mut sqlx::PgConnection,
     scope: &MemoryScope,
     thread: &str,
     resource: &str,
@@ -406,13 +418,13 @@ async fn get_or_create(
     config: &Value,
 ) -> Result<ObservationalMemoryRecord, Error> {
     if let Some(record) =
-        get_observational_memory_tenant_scoped(pool, scope, Some(thread), resource).await?
+        get_observational_memory_tenant_scoped(&mut *tx, scope, Some(thread), resource).await?
     {
         return Ok(record);
     }
     let timezone = iana_time_zone::get_timezone().unwrap_or_else(|_| "UTC".to_owned());
-    Ok(initialize_observational_memory_tenant_scoped(
-        pool,
+    Ok(initialize_observational_memory_tenant_scoped_in(
+        &mut *tx,
         scope,
         InitializeInput {
             id: &Uuid::new_v4().to_string(),
@@ -503,6 +515,33 @@ fn status_input(
 mod tests {
 
     use super::*;
+
+    #[tokio::test]
+    async fn takeover_refuses_stale_observer_commit() -> Result<(), Box<dyn std::error::Error>> {
+        let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+        let pool = PgPool::connect(&db.url()).await?;
+        crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+        let scope = MemoryScope::new("local", Uuid::new_v4());
+        let lease = super::super::super::super::agent_subscribe::lease::acquire_scoped(
+            &pool, Some((scope.org_id(), scope.project_id())), "code-agent", Some("resource"), "thread", "first",
+        ).await.map_err(|_| "lease")?;
+        let mut tx = pool.begin().await?;
+        let record = get_or_create(&mut tx, &scope, "thread", "resource", Utc::now(), &json!({})).await?;
+        tx.commit().await?;
+        let prepared = Prepared { status: None, scope: scope.clone(), record_id: record.id.clone(), pending_tokens: 73, lease };
+        sqlx::query("UPDATE public.scarlett_agent_thread_leases SET expires_at=now()-interval '1 second' WHERE org_id=$1 AND project_id=$2 AND thread_id=$3")
+            .bind(scope.org_id()).bind(scope.project_id()).bind("thread").execute(&pool).await?;
+        super::super::super::super::agent_subscribe::lease::acquire_scoped(
+            &pool, Some((scope.org_id(), scope.project_id())), "code-agent", Some("resource"), "thread", "second",
+        ).await.map_err(|_| "takeover")?;
+        let mut tx = pool.begin().await?;
+        assert!(prepared.commit_in(&mut tx).await.is_err());
+        tx.rollback().await?;
+        let current = get_observational_memory_tenant_scoped(&pool, &scope, Some("thread"), "resource")
+            .await?.ok_or("record missing")?;
+        assert_eq!(current.pending_message_tokens, record.pending_message_tokens);
+        Ok(())
+    }
 
     #[test]
     fn configured_thresholds_change_observation_and_reflection_windows()

@@ -496,6 +496,9 @@ pub(super) async fn handle(request: Request) -> Response {
             request.headers(),
         );
     }
+    if super::builtin_mcp::remote::matches(&request) {
+        return super::builtin_mcp::remote::handle(request).await;
+    }
     let hosted = match Hosted::resolve(&request) {
         Ok(hosted) => hosted,
         Err(response) => return response,

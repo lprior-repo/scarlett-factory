@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 #[cfg(target_os = "linux")]
 mod report_restart;
+mod secret_run;
 
 const PROJECT: &str = "isolated-build";
 const MACHINE: &str = "build-a";

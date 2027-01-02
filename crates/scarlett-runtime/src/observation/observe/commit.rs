@@ -6,9 +6,9 @@ use crate::pg::{
     memory_api::MemoryScope,
     om_lifecycle::{
         CommitInput, CommitOutcome, OmClock, OmLifecycleError, commit_active_observations,
-        commit_active_observations_tenant_scoped,
+        commit_active_observations_tenant_scoped_in,
     },
-    om_lineage::{lineage_head, lineage_head_tenant_scoped},
+    om_lineage::{lineage_head, lineage_head_tenant_scoped_in},
     om_record::OmRecordError,
 };
 use serde_json::Value;
@@ -70,6 +70,26 @@ pub async fn commit_to_head_tenant_scoped<'a, E, R, B>(
     pool: &PgPool,
     scope: &MemoryScope,
     clock: &dyn OmClock,
+    target: ObservationalMemoryRecord,
+    composed_from: String,
+    processed: ProcessedObservations<'a>,
+    cycle_message_ids: &[String],
+    hooks: CommitHooks<R, B>,
+) -> Result<HeadCommit<'a>, CommitError<E>>
+where
+    R: FnMut(&ObservationalMemoryRecord) -> Result<ProcessedObservations<'a>, E>,
+    B: AsyncFnMut(),
+{
+    let mut tx = pool.begin().await.map_err(OmRecordError::from)?;
+    let result = commit_to_head_tenant_scoped_in(&mut tx, scope, clock, target, composed_from, processed, cycle_message_ids, hooks).await?;
+    tx.commit().await.map_err(OmRecordError::from)?;
+    Ok(result)
+}
+
+pub async fn commit_to_head_tenant_scoped_in<'a, E, R, B>(
+    tx: &mut sqlx::PgConnection,
+    scope: &MemoryScope,
+    clock: &dyn OmClock,
     mut target: ObservationalMemoryRecord,
     mut composed_from: String,
     mut processed: ProcessedObservations<'a>,
@@ -81,7 +101,7 @@ where
     B: AsyncFnMut(),
 {
     for _attempt in 0..=MAX_HEAD_COMMIT_RETRIES {
-        let Some(head) = lineage_head_tenant_scoped(pool, scope, &target).await? else {
+        let Some(head) = lineage_head_tenant_scoped_in(&mut *tx, scope, &target).await? else {
             return Ok(HeadCommit::NoLiveHead);
         };
         if head.id != target.id || head.active_observations != composed_from {
@@ -99,8 +119,8 @@ where
             processed = (hooks.recompose)(&target).map_err(CommitError::Recompose)?;
         }
         (hooks.before_cas)().await;
-        let outcome = commit_active_observations_tenant_scoped(
-            pool,
+        let outcome = commit_active_observations_tenant_scoped_in(
+            &mut *tx,
             scope,
             CommitInput {
                 id: &target.id,

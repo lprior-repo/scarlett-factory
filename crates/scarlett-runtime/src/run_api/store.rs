@@ -311,6 +311,24 @@ impl PullRequestStore {
         sqlx::raw_sql(include_str!("../../../../migrations/0540-post-merge-checks.sql"))
             .execute(&mut *transaction)
             .await?;
+        sqlx::raw_sql(include_str!("../../../../migrations/0547-work-item-landings.sql"))
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::raw_sql(include_str!("../../../../migrations/0554-landing-capacity-dimensions.sql"))
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::raw_sql(include_str!("../../../../migrations/0563-learning-stations.sql"))
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::raw_sql(include_str!("../../../../migrations/whole-schema-boards.sql"))
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::raw_sql(include_str!("../../../../migrations/whole-schema-work-items.sql"))
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::raw_sql(include_str!("../events/schema.sql"))
+            .execute(&mut *transaction)
+            .await?;
         transaction.commit().await?;
         Ok(())
     }
@@ -612,12 +630,21 @@ impl PullRequestStore {
             return Err(StoreError::InvalidData("merge record is missing or has a different commit".to_owned()));
         }
         sqlx::query(
-            "INSERT INTO scarlett_post_merge_checks (org_id,project_id,run_id,merge_commit_sha,check_kind) \
-             SELECT $1,$2,$3,$4,kind FROM unnest(ARRAY['specification','mutation','benchmark']) AS kind \
+            "INSERT INTO scarlett_post_merge_checks (org_id,project_id,run_id,merge_commit_sha,check_kind,work_item_id,objective_id,key_result_id) \
+             SELECT $1,$2,$3,$4,kind,card.work_item_id,card.objective_id,card.key_result_id \
+             FROM unnest(ARRAY['specification','mutation','benchmark']) AS kind \
+             LEFT JOIN LATERAL (SELECT b.work_item_id,b.metadata->>'objectiveId' AS objective_id,b.metadata->>'keyResultId' AS key_result_id \
+               FROM factory_board_items b WHERE b.org_id=$1 AND b.factory_project_id=$2 AND EXISTS ( \
+                 SELECT 1 FROM factory_work_item_sources s JOIN scarlett_api_run_pull_requests p \
+                   ON p.org_id=s.org_id AND p.project_id=s.factory_project_id AND p.run_id=$3 AND p.state='link' AND lower(s.url)=lower(p.html_url) \
+                 WHERE s.org_id=b.org_id AND s.factory_project_id=b.factory_project_id AND s.work_item_id=b.work_item_id \
+                   AND s.provider='github' AND s.source_type='pull-request' AND s.metadata->'factoryAuthored'='true'::jsonb) \
+               ORDER BY b.id LIMIT 1) card ON true \
              ON CONFLICT DO NOTHING",
         )
         .bind(&scope.org_id).bind(&scope.project_id).bind(scope.run_id).bind(sha)
         .execute(&mut *tx).await?;
+        super::landing::record(&mut tx, scope, sha).await?;
         tx.commit().await?;
         Ok(())
     }

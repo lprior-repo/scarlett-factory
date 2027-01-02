@@ -1,5 +1,4 @@
-#[path = "promotion_gate/comparison_evidence.rs"]
-mod comparison_evidence;
+mod trusted_trial;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -11,7 +10,7 @@ use std::{
 };
 const SCHEMA: &str = "scarlett.promotion-gate.v1";
 const MAX_ARTIFACT_BYTES: u64 = 16 * 1024 * 1024;
-const USAGE: &str = "usage: promotion_gate --mode offline|live [--rollback FILE --baseline-dispatch FILE --shadow-dispatch FILE --baseline-environment FILE --shadow-environment FILE --baseline-kernel FILE --shadow-kernel FILE --baseline-cohort FILE --shadow-cohort FILE]";
+const USAGE: &str = "usage: promotion_gate --mode offline|live [--rollback FILE --baseline-dispatch FILE --shadow-dispatch FILE --baseline-environment FILE --shadow-environment FILE --baseline-kernel FILE --shadow-kernel FILE --trial-org ORG --trial-id TRIAL]";
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Offline,
@@ -26,8 +25,8 @@ struct Args {
     shadow_environment: Option<PathBuf>,
     baseline_kernel: Option<PathBuf>,
     shadow_kernel: Option<PathBuf>,
-    baseline_cohort: Option<PathBuf>,
-    shadow_cohort: Option<PathBuf>,
+    trial_org: Option<PathBuf>,
+    trial_id: Option<PathBuf>,
 }
 struct Artifact {
     value: Value,
@@ -42,8 +41,8 @@ fn parse_args() -> Result<Args, String> {
     let mut shadow_environment = None;
     let mut baseline_kernel = None;
     let mut shadow_kernel = None;
-    let mut baseline_cohort = None;
-    let mut shadow_cohort = None;
+    let mut trial_org = None;
+    let mut trial_id = None;
     let mut args = env::args_os().skip(1);
     while let Some(option) = args.next() {
         let option = option
@@ -61,8 +60,8 @@ fn parse_args() -> Result<Args, String> {
             "--shadow-environment" => &mut shadow_environment,
             "--baseline-kernel" => &mut baseline_kernel,
             "--shadow-kernel" => &mut shadow_kernel,
-            "--baseline-cohort" => &mut baseline_cohort,
-            "--shadow-cohort" => &mut shadow_cohort,
+            "--trial-org" => &mut trial_org,
+            "--trial-id" => &mut trial_id,
             _ => return Err(format!("unknown option {option:?}")),
         };
         if slot.is_some() {
@@ -95,8 +94,8 @@ fn parse_args() -> Result<Args, String> {
         shadow_environment,
         baseline_kernel,
         shadow_kernel,
-        baseline_cohort,
-        shadow_cohort,
+        trial_org,
+        trial_id,
     };
     if mode == Mode::Offline
         && [
@@ -107,14 +106,14 @@ fn parse_args() -> Result<Args, String> {
             &parsed.shadow_environment,
             &parsed.baseline_kernel,
             &parsed.shadow_kernel,
-            &parsed.baseline_cohort,
-            &parsed.shadow_cohort,
+            &parsed.trial_org,
+            &parsed.trial_id,
         ]
         .iter()
         .any(|path| path.is_none())
     {
         return Err(format!(
-            "offline mode requires all nine artifact paths; {USAGE}"
+            "offline mode requires all artifact paths and a trial identity; {USAGE}"
         ));
     }
     if mode == Mode::Live
@@ -126,8 +125,8 @@ fn parse_args() -> Result<Args, String> {
             &parsed.shadow_environment,
             &parsed.baseline_kernel,
             &parsed.shadow_kernel,
-            &parsed.baseline_cohort,
-            &parsed.shadow_cohort,
+            &parsed.trial_org,
+            &parsed.trial_id,
         ]
         .iter()
         .any(|path| path.is_some())
@@ -136,7 +135,8 @@ fn parse_args() -> Result<Args, String> {
     }
     Ok(parsed)
 }
-fn main() -> ExitCode {
+#[tokio::main]
+async fn main() -> ExitCode {
     let args = match parse_args() {
         Ok(args) => args,
         Err(error) if error == USAGE => {
@@ -153,7 +153,7 @@ fn main() -> ExitCode {
         println!("{}", live_denial_report());
         return ExitCode::FAILURE;
     }
-    let report = evaluate_offline(&args);
+    let report = evaluate_offline(&args).await;
     let passed = report["passed"].as_bool() == Some(true);
     println!("{report}");
     if passed {
@@ -176,7 +176,7 @@ fn live_denial_report() -> Value {
         }]
     })
 }
-fn evaluate_offline(args: &Args) -> Value {
+async fn evaluate_offline(args: &Args) -> Value {
     let mut evidence = Vec::new();
     let rollback = load(args.rollback.as_deref(), "rollback_trial", &mut evidence);
     let baseline_dispatch = load(
@@ -207,16 +207,6 @@ fn evaluate_offline(args: &Args) -> Value {
     let shadow_kernel = load(
         args.shadow_kernel.as_deref(),
         "shadow_kernel_trial",
-        &mut evidence,
-    );
-    let baseline_cohort = load(
-        args.baseline_cohort.as_deref(),
-        "baseline_cohort_trial",
-        &mut evidence,
-    );
-    let shadow_cohort = load(
-        args.shadow_cohort.as_deref(),
-        "shadow_cohort_trial",
         &mut evidence,
     );
     if let (Some(rollback), Some(base), Some(shadow)) =
@@ -257,13 +247,7 @@ fn evaluate_offline(args: &Args) -> Value {
             ),
         );
     }
-    if let (Some(base), Some(shadow)) = (&baseline_cohort, &shadow_cohort) {
-        record(
-            &mut evidence,
-            "cohort_measurements",
-            compare_cohorts(&base.value, &shadow.value),
-        );
-    }
+    record(&mut evidence, "cohort_measurements", compare_cohorts(args).await);
     let passed = evidence
         .iter()
         .all(|item| item["passed"].as_bool() == Some(true));
@@ -834,84 +818,20 @@ fn validate_kernel_correctness(report: &Value) -> Result<(), String> {
     }
     Ok(())
 }
-fn compare_cohorts(baseline: &Value, shadow: &Value) -> Result<Value, String> {
-    if baseline["schema"].as_str() != Some("scarlett.cohort-trial.v1")
-        || shadow["schema"].as_str() != Some("scarlett.cohort-trial.v1")
-        || baseline["error"].is_object()
-        || shadow["error"].is_object()
-    {
-        return Err("cohort artifact identity missing or unexpected".to_owned());
+async fn compare_cohorts(args: &Args) -> Result<Value, String> {
+    let identity = |path: Option<&Path>| path.and_then(Path::to_str).map(str::to_owned).ok_or("invalid trial identity".to_owned());
+    let org = identity(args.trial_org.as_deref())?;
+    let trial = identity(args.trial_id.as_deref())?;
+    let pool = trusted_trial::connect().await.map_err(|error| error.to_string())?;
+    let report = trusted_trial::report(&pool, &org, &trial).await.map_err(|error| error.to_string())?;
+    let Some(speedup) = report.measured_speedup else {
+        return Err("matched quality and complete measured cost are required".to_owned());
+    };
+    if speedup < 1.0 || report.candidate.integrations_per_hour < report.baseline.integrations_per_hour {
+        return Err("cohort productivity or integration throughput regressed".to_owned());
     }
-    comparison_evidence::validate(baseline, shadow)?;
-    if required_f64(baseline, "window_hours")? != required_f64(shadow, "window_hours")? {
-        return Err("cohort observation windows differ".to_owned());
-    }
-    for key in [
-        "accepted_changes",
-        "unique_integrations",
-        "eligible_arrivals",
-        "unresolved_eligible_arrivals",
-        "attempts",
-    ] {
-        if required_u64(baseline, key)? != required_u64(shadow, key)? {
-            return Err(format!("cohort denominator or outcome differs at {key}"));
-        }
-    }
-    let base_rate = required_f64(baseline, "unique_integrations_per_hour")?;
-    let shadow_rate = required_f64(shadow, "unique_integrations_per_hour")?;
-    if base_rate <= 0.0 || shadow_rate < base_rate {
-        return Err("cohort integration throughput missing or regressed".to_owned());
-    }
-    if baseline["schema_version"] != 1
-        || shadow["schema_version"] != 1
-        || baseline["limitations"] != shadow["limitations"]
-        || required_u64(baseline, "unique_integrations")?
-            != required_u64(baseline, "accepted_changes")?
-        || required_u64(shadow, "unique_integrations")? != required_u64(shadow, "accepted_changes")?
-        || required_u64(baseline, "eligible_arrivals")? == 0
-        || required_u64(shadow, "eligible_arrivals")? == 0
-        || required_u64(baseline, "attempts")? == 0
-        || required_u64(shadow, "attempts")? == 0
-        || required_u64(baseline, "unresolved_eligible_arrivals")? != 0
-        || required_u64(shadow, "unresolved_eligible_arrivals")? != 0
-    {
-        return Err("cohort schema, limitations, integration, eligibility or attempt evidence is incomplete".to_owned());
-    }
-    let expected_rate =
-        required_f64(baseline, "unique_integrations")? / required_f64(baseline, "window_hours")?;
-    let shadow_expected_rate =
-        required_f64(shadow, "unique_integrations")? / required_f64(shadow, "window_hours")?;
-    if (base_rate - expected_rate).abs() > 1e-9 || (shadow_rate - shadow_expected_rate).abs() > 1e-9
-    {
-        return Err(
-            "cohort throughput rate does not reconcile with its counts and window".to_owned(),
-        );
-    }
-    let base_cost = required_f64(&baseline["all_attempt_cost_usd"], "known_subtotal_usd")?;
-    let shadow_cost = required_f64(&shadow["all_attempt_cost_usd"], "known_subtotal_usd")?;
-    let base_tokens = required_u64(&baseline["uncached_tokens"], "known_subtotal")?;
-    let shadow_tokens = required_u64(&shadow["uncached_tokens"], "known_subtotal")?;
-    let base_unknown = &baseline["unknown_usage"];
-    let shadow_unknown = &shadow["unknown_usage"];
-    if base_unknown != shadow_unknown
-        || required_u64(base_unknown, "attempts_with_any_unknown_usage")? != 0
-        || required_u64(shadow_unknown, "attempts_with_any_unknown_usage")? != 0
-    {
-        return Err("cohort usage is unknown or incomparable".to_owned());
-    }
-    if shadow_cost > base_cost || shadow_tokens > base_tokens {
-        return Err("cohort cost or uncached-token use regressed".to_owned());
-    }
-    if baseline["all_attempt_cost_usd"]["per_accepted_change_usd"].is_null()
-        || shadow["all_attempt_cost_usd"]["per_accepted_change_usd"].is_null()
-        || baseline["uncached_tokens"]["per_accepted_change"].is_null()
-        || shadow["uncached_tokens"]["per_accepted_change"].is_null()
-    {
-        return Err("cohort per-change cost or token measurements missing".to_owned());
-    }
-    Ok(
-        json!({"integrations_per_hour": {"baseline": base_rate, "shadow": shadow_rate}, "cost_usd": {"baseline": base_cost, "shadow": shadow_cost}, "uncached_tokens": {"baseline": base_tokens, "shadow": shadow_tokens}, "unknown_usage": 0}),
-    )
+    Ok(json!({"trial_org": org, "trial_id": trial, "measured_speedup": speedup,
+        "baseline": report.baseline, "candidate": report.candidate}))
 }
 #[cfg(test)]
 mod shadow_scheduler_gate_tests {
@@ -1033,11 +953,4 @@ fn required_u64(value: &Value, key: &str) -> Result<u64, String> {
         .get(key)
         .and_then(Value::as_u64)
         .ok_or_else(|| format!("missing or invalid integer field {key}"))
-}
-fn required_f64(value: &Value, key: &str) -> Result<f64, String> {
-    value
-        .get(key)
-        .and_then(Value::as_f64)
-        .filter(|number| number.is_finite())
-        .ok_or_else(|| format!("missing or invalid finite numeric field {key}"))
 }

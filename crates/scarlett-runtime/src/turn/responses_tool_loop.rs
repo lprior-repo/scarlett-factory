@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use crate::turn::FactoryError;
 use crate::turn::provider::WireRequest;
-use crate::turn::round_driver::{self, RoundControl};
+pub use super::rig_agent_loop::{PendingCall, RoundError, ToolRun};
 
 pub const MAX_STEPS: usize = 5;
 
@@ -137,245 +137,75 @@ pub trait Resolver: Sync {
     }
 }
 
-struct ResponseRounds<'a, F, S, R> {
-    send: S,
-    wire: &'a WireRequest,
-    resolve: &'a R,
-    available: &'a [&'a str],
-    next: Option<(Value, Option<(Value, Value)>)>,
-    head: Option<Step>,
-    rest: Vec<Step>,
-    _future: std::marker::PhantomData<fn() -> F>,
-}
-
-#[expect(
-    clippy::manual_async_fn,
-    reason = "callers need the explicit `Send` bound, which `async fn` cannot state"
-)]
-pub fn run_classified<'a, F>(
-    send: impl Fn(WireRequest) -> F + Send + 'a,
-    wire: &'a WireRequest,
-    first: (Value, Value),
-    resolve: &'a impl Resolver,
-    available: &'a [&'a str],
-) -> impl Future<Output = Result<Steps, Error>> + Send + 'a
-where
-    F: Future<Output = Result<(Value, Value), FactoryError>> + Send + 'a,
-{
-    async move { run_response_rounds(send, wire, first, resolve, available).await }
-}
-
-async fn run_response_rounds<
-    F: Future<Output = Result<(Value, Value), FactoryError>> + Send,
-    S: Fn(WireRequest) -> F + Send,
->(
-    send: S,
+pub async fn run_classified<F>(
+    send: impl Fn(WireRequest) -> F + Send,
     wire: &WireRequest,
     first: (Value, Value),
     resolve: &impl Resolver,
     available: &[&str],
-) -> Result<Steps, Error> {
-    let mut rounds = ResponseRounds {
-        send,
-        wire,
-        resolve,
-        available,
-        next: Some((wire.body.clone(), Some(first))),
-        head: None,
-        rest: Vec::new(),
-        _future: std::marker::PhantomData,
-    };
-    let outcome = round_driver::drive(&mut rounds, MAX_STEPS).await?;
-    match outcome {
-        round_driver::DriveOutcome::Stopped(()) | round_driver::DriveOutcome::LimitReached => {}
-    }
-    let ResponseRounds { head, rest, .. } = rounds;
-    let head =
-        head.ok_or_else(|| Error::Step(FactoryError::new("provider loop produced no steps")))?;
-    Ok(Steps::new(head, rest))
-}
-
-impl<F, S, R> round_driver::RoundDriver for ResponseRounds<'_, F, S, R>
+) -> Result<Steps, Error>
 where
     F: Future<Output = Result<(Value, Value), FactoryError>> + Send,
-    S: Fn(WireRequest) -> F + Send,
-    R: Resolver,
 {
-    type Output = ();
-    type Error = Error;
-
-    fn round(
-        &mut self,
-        index: usize,
-    ) -> impl Future<Output = Result<RoundControl<Self::Output>, Self::Error>> + Send {
-        response_round(self, index)
-    }
-}
-
-async fn response_round<F, S, R>(
-    state: &mut ResponseRounds<'_, F, S, R>,
-    index: usize,
-) -> Result<RoundControl<()>, Error>
-where
-    F: Future<Output = Result<(Value, Value), FactoryError>> + Send,
-    S: Fn(WireRequest) -> F + Send,
-    R: Resolver,
-{
-    let (body, response) = state
-        .next
-        .take()
-        .ok_or_else(|| Error::Step(FactoryError::new("missing next request")))?;
-    let response = match response {
-        Some(response) => response,
-        None => (state.send)(WireRequest {
-            path: state.wire.path.clone(),
-            headers: state.wire.headers.clone(),
-            body: body.clone(),
-        })
-        .await
-        .map_err(|error| match state.head.take() {
-            Some(head) => Error::Continuation {
-                error,
-                completed: Box::new(Steps::new(head, std::mem::take(&mut state.rest))),
-            },
-            None => Error::Step(error),
-        })?,
-    };
-    let (step, next) = advance(
-        body,
-        response,
-        state.resolve,
-        state.available,
-        state.resolve.first_round() + index,
-    )
-    .await
-    .map_err(|error| match error {
-        Error::Resolve { error, .. } => Error::Resolve {
-            error,
-            completed: state
-                .head
-                .take()
-                .map(|head| Box::new(Steps::new(head, std::mem::take(&mut state.rest)))),
-        },
-        other => other,
-    })?;
-    if state.head.is_none() {
-        state.head = Some(step);
-    } else {
-        state.rest.push(step);
-    }
-    state.next = next.map(|body| (body, None));
-    Ok(if state.next.is_some() {
-        RoundControl::Continue
-    } else {
-        RoundControl::Break(())
-    })
-}
-
-async fn advance(
-    body: Value,
-    (response, headers): (Value, Value),
-    resolve: &impl Resolver,
-    available: &[&str],
-    count: usize,
-) -> Result<(Step, Option<Value>), Error> {
-    if function_calls(&response).any(|item| {
-        let field = |key: &str| match item.get(key).and_then(Value::as_str) {
-            Some(value) => value,
-            None => "",
-        };
-        matches!(
-            resolve.decision(count, field("call_id"), field("name")),
-            Decision::Suspend
-        )
-    }) {
-        return Err(Error::Suspended {
-            step: Box::new(Step {
-                request_body: body,
-                response,
-                headers,
-                calls: Vec::new(),
+    let model = wire.body["model"].as_str().ok_or_else(|| FactoryError::new("Missing model"))?;
+    let defs = wire.body["tools"].as_array().map_or(&[][..], Vec::as_slice);
+    let start = resolve.first_round();
+    let mut run = ToolRun::new(model, "openai", "Agent request", defs, available, start, false)?;
+    let mut body = wire.body.clone();
+    let mut response = first;
+    let mut completed = Vec::new();
+    for round in start..=MAX_STEPS {
+        let step = Step { request_body: body, response: response.0, headers: response.1, calls: Vec::new() };
+        let (step, continued) = settle_round(&mut run, step, resolve, round, &mut completed).await?;
+        let next = if continued { Some(append_turn(&step.request_body, &step.calls)?) } else { None };
+        completed.push(step);
+        let Some(next) = next else { break };
+        body = next;
+        response = match send(WireRequest { path: wire.path.clone(), headers: wire.headers.clone(), body: body.clone() }).await {
+            Ok(response) => response,
+            Err(error) => return Err(match finish_steps(completed) {
+                Some(completed) => Error::Continuation { error, completed: Box::new(completed) },
+                None => Error::Step(error),
             }),
-            round: count,
-        });
+        };
     }
-    let calls = answer_calls(&response, resolve, available, count).await?;
-    let next = if calls.is_empty() || count >= MAX_STEPS {
-        None
-    } else {
-        Some(append_turn(&body, &calls)?)
-    };
-    Ok((
-        Step {
-            request_body: body,
-            response,
-            headers,
-            calls,
-        },
-        next,
-    ))
+    finish_steps(completed).ok_or_else(|| FactoryError::new("Provider loop produced no steps").into())
 }
 
-async fn answer_calls(
-    response: &Value,
-    resolve: &impl Resolver,
-    available: &[&str],
+fn finish_steps(completed: Vec<Step>) -> Option<Steps> {
+    let mut iter = completed.into_iter();
+    Some(Steps::new(iter.next()?, iter.collect()))
+}
+
+async fn settle_round(
+    run: &mut ToolRun,
+    mut step: Step,
+    resolver: &impl Resolver,
     round: usize,
-) -> Result<Vec<ToolCall>, Error> {
-    for item in function_calls(response) {
-        for key in ["name", "id", "call_id", "arguments"] {
-            if item.get(key).and_then(Value::as_str).is_none() {
-                return Err(FactoryError::new(format!("function_call without {key}")).into());
-            }
+    completed: &mut Vec<Step>,
+) -> Result<(Step, bool), Error> {
+    let calls = function_calls(&step.response).map(parse_call).collect::<Result<Vec<_>, _>>()?;
+    let text = step.response["output"].as_array().into_iter().flatten()
+        .flat_map(|item| item["content"].as_array().into_iter().flatten())
+        .filter_map(|part| part["text"].as_str()).collect::<String>();
+    match run.round(round, calls, &text, &step.response, resolver).await {
+        Ok(result) => {
+            step.calls = result.calls;
+            Ok((step, result.continued))
         }
+        Err(RoundError::Suspended) => Err(Error::Suspended { step: Box::new(step), round }),
+        Err(RoundError::Invalid(error)) => Err(Error::Step(error)),
+        Err(RoundError::Resolve(error)) => Err(Error::Resolve {
+            error,
+            completed: finish_steps(std::mem::take(completed)).map(Box::new),
+        }),
     }
-    let mut calls = Vec::new();
-    for item in function_calls(response) {
-        let field = |key: &str| {
-            item.get(key)
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-                .ok_or_else(|| FactoryError::new(format!("function_call without {key}")))
-        };
-        let name = field("name")?;
-        let item_id = field("id")?;
-        let call_id = field("call_id")?;
-        let arguments = field("arguments")?;
-        let result = match resolve.decision(round, &call_id, &name) {
-            Decision::Deny(reason) => Err(reason.to_owned()),
-            Decision::Execute => {
-                let resolved = resolve
-                    .resolve_for_call(round, &call_id, &name, &arguments)
-                    .await
-                    .map_err(|error| Error::Resolve {
-                        error,
-                        completed: None,
-                    })?;
-                match resolved {
-                    Some(result) => result,
-                    None => Err(unknown_tool_message(&name, available)),
-                }
-            }
-            Decision::Suspend => {
-                return Err(FactoryError::new("Tool decision changed during dispatch").into());
-            }
-        };
-        calls.push(ToolCall {
-            item_id,
-            call_id,
-            arguments,
-            result,
-            name,
-        });
-    }
-    Ok(calls)
 }
 
-fn unknown_tool_message(name: &str, available: &[&str]) -> String {
-    format!(
-        "Tool \"{name}\" not found. Available tools: {}. Call tools by their exact name only — never add prefixes, namespaces, or colons.",
-        available.join(", ")
-    )
+fn parse_call(item: &Value) -> Result<PendingCall, FactoryError> {
+    let field = |key: &str| item[key].as_str().map(str::to_owned)
+        .ok_or_else(|| FactoryError::new(format!("function_call without {key}")));
+    Ok(PendingCall { item_id: field("id")?, call_id: field("call_id")?, name: field("name")?, arguments: field("arguments")? })
 }
 
 fn append_turn(body: &Value, calls: &[ToolCall]) -> Result<Value, FactoryError> {

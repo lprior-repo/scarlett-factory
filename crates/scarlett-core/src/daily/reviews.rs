@@ -115,6 +115,41 @@ pub struct MonthlyDistribution {
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct MonthlyOutcomeCost {
+    pub objective_id: String,
+    pub key_result_id: String,
+    pub from: DateTime<Utc>,
+    pub to: DateTime<Utc>,
+    pub usd_per_point: crate::daily::Measure,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonthlyBudget {
+    pub id: String,
+    pub goal_id: Option<String>,
+    pub tier: String,
+    pub unit: String,
+    pub from: DateTime<Utc>,
+    pub to: DateTime<Utc>,
+    pub plan: Option<i64>,
+    pub actual: Option<i64>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonthlyCapacity {
+    pub lane: String,
+    pub tier: String,
+    pub from: DateTime<Utc>,
+    pub to: DateTime<Utc>,
+    pub planned_merges: i64,
+    pub previous_planned_merges: i64,
+    pub next_capacity: Option<i64>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ConstraintReview {
     pub board: String,
     pub phase: String,

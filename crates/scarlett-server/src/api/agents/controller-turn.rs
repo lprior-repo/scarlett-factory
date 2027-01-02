@@ -19,7 +19,7 @@ use scarlett_runtime::fleet_identity::FleetJobConfig;
 use scarlett_runtime::fleet_pressure::{PressureMonitor, PressureSnapshot};
 use scarlett_runtime::fleet_turn_lease::{
     ProviderOutcome, ReserveTurnOutcome, ReservedTurn, TurnExecution, TurnLeaseError,
-    execute_reserved_turn, release_reserved_turn, reserve_turn, retry_at_ms,
+    execute_reserved_turn, release_reserved_turn, retry_at_ms,
 };
 use scarlett_runtime::funding_policy::{
     FundedRun, FundingAuthorization, FundingPolicy, ProviderRoute,
@@ -1321,7 +1321,7 @@ impl TurnRuntime {
             reserved_slots: plan.route.resources().builds,
             lease_ms: DEFAULT_LEASE_MS,
         };
-        match reserve_turn(&self.pool, "public", request)
+        match scarlett_runtime::fleet_turn_lease::reserve_turn_with_lane(&self.pool, "public", request, Some(scarlett_runtime::pg::fleet::LaneAdmission { org_id: &run.org_id, tier: plan.tier().code() }))
             .await
             .map_err(FleetAdmissionFailure::Ledger)?
         {
@@ -1810,7 +1810,10 @@ impl TurnRuntime {
                         &transport_policy,
                     )?
                 } else {
-                    RigChatProvider::scoped_chat(&endpoint, &key, &tenant, &transport_policy)?
+                    crate::model_router::turn_chat(
+                        &endpoint, &key, &tenant, &transport_policy,
+                        [identity.org, identity.project, identity.principal],
+                    )?
                 }
                 .with_session_id(session_id.clone());
                 (
@@ -1939,11 +1942,12 @@ impl TurnRuntime {
             return Ok((
                 "openai".to_owned(),
                 self.model.clone(),
-                RigChatProvider::scoped_chat(
+                crate::model_router::turn_chat(
                     &self.provider_url,
                     &self.api_key,
                     &format!("resource:{}", address.resource),
                     "factory-default:openai:chat:no-proxy:limited-redirects:never-retry",
+                    [identity.org, identity.project, identity.principal],
                 )?
                 .with_session_id(session_id),
                 Some(
@@ -2373,6 +2377,15 @@ impl TurnRuntime {
             ),
             _ => None,
         };
+        let disclosure_identity = match &dispatch {
+            Some(job) => TurnIdentity {
+                org: &job.run.org_id,
+                project: &job.run.factory_project_id,
+                principal: &job.run.started_by,
+                ..identity
+            },
+            None => identity,
+        };
         let route = self
             .turn_model_for(
                 storage,
@@ -2384,9 +2397,10 @@ impl TurnRuntime {
                 fleet_route.as_ref(),
                 approved_scope.as_ref(),
                 interactive,
-                identity,
+                disclosure_identity,
             )
             .await?;
+        let owned_identity = OwnedTurnIdentity::new(disclosure_identity);
         let route_scope = route.5.checkpoint();
         if let Some(resumed) = &resumed
             && resumed.authorization["route"] != route_scope
@@ -2951,17 +2965,6 @@ impl TurnRuntime {
             .as_ref()
             .map(Repository::published)
             .unwrap_or_default();
-        let tools = TurnTools {
-            workspace: workspace_scope.clone(),
-            interactive: interactive_tools,
-            policies,
-            cancel: Arc::clone(&cancel),
-            sandbox,
-            outcome,
-            repository,
-            review: review_tools,
-            read_tools,
-        };
         let (provider, mut model, _client, redactor, local_default, authorization) = route;
         let (mut instructions, allowed_tools) = match role {
             Some(role) => {
@@ -2972,6 +2975,19 @@ impl TurnRuntime {
                 (role.instructions, Some(role.allowed_tools))
             }
             None => (self.instructions.clone(), None),
+        };
+        let tools = TurnTools {
+            contract_author: if dispatched { run_outcome::factory_worker_principal().ok() } else { None },
+            contract_model: model.clone(),
+            workspace: workspace_scope.clone(),
+            interactive: interactive_tools,
+            policies,
+            cancel: Arc::clone(&cancel),
+            sandbox,
+            outcome,
+            repository,
+            review: review_tools,
+            read_tools,
         };
         if read_only {
             instructions.push_str("\nYou are a read-only analyst inspecting one Scarlett run and its sandbox. Use only the provided read_file, grep, glob, scarlett_run_get and scarlett_run_events tools; they cannot modify anything. Answer from what those tools return and say when evidence is missing.");
@@ -3117,7 +3133,6 @@ impl TurnRuntime {
         let route_thread = thread.clone();
         let route_session = route_session.clone();
         let expected_route = authorization.clone();
-        let owned_identity = OwnedTurnIdentity::new(identity);
         let run_id = run_id.to_owned();
         let text = text.to_owned();
         let (signal, initial) = match initial.zip(signal) {
@@ -4843,6 +4858,8 @@ fn consent_failure(error: sqlx::Error) -> TurnStartError {
 }
 
 struct TurnTools {
+    contract_author: Option<String>,
+    contract_model: String,
     workspace: Option<Value>,
     interactive: interactive::InteractiveTools,
     policies: tool_permissions::Scoped,
@@ -4875,11 +4892,20 @@ impl TurnTools {
         } else {
             Vec::new()
         };
+        if plan && !approved && !payload["contractDraft"].is_null() {
+            let (Some(report), Some(author), Some(reviewer)) = (&self.outcome, payload["contractAuthor"].as_str(), answer["_reviewer"].as_str()) else {
+                return json!({"toolId":name,"isError":true,"content":"An authenticated independent reviewer must reject the contract."});
+            };
+            if report.tool.reject_contract_draft(&report.storage, &report.claim, &payload["contractDraft"], author, reviewer).await.is_err() {
+                return json!({"toolId":name,"isError":true,"content":"The contract rejection could not be saved."});
+            }
+        }
         let reviewed_contract = if approved && !payload["contractDraft"].is_null() {
             let Some(reviewer) = answer["_reviewer"].as_str().filter(|value| !value.is_empty()) else {
                 return json!({"toolId":name,"isError":true,"content":"An authenticated independent reviewer must approve the contract."});
             };
-            Some(json!({"draft":payload["contractDraft"],"reviewer":reviewer}))
+            Some(json!({"draft":payload["contractDraft"],"reviewer":reviewer,
+                "author":payload["contractAuthor"], "approvedTestChanges":answer["approvedTestChanges"]}))
         } else {
             None
         };
@@ -4936,6 +4962,7 @@ impl TurnTools {
                         &report.feed,
                         &report.claim,
                         &pull,
+                        branch,
                         commit,
                     )
                     .await;
@@ -5008,9 +5035,22 @@ impl AsyncToolRunner for AuthorizedTools<'_> {
                 .as_ref()
                 .map(|report| report.tool.decision_contract());
             let prepared = self.tools.interactive.prepare(name, args, contract).await?;
-            let InteractiveTool::Suspend(payload) = prepared else {
+            let InteractiveTool::Suspend(mut payload) = prepared else {
                 return Some(prepared);
             };
+            if !payload["contractDraft"].is_null() {
+                let Some(report) = &self.tools.outcome else {
+                    return Some(InteractiveTool::Result(json!({"isError":true,"content":"Contract submission requires a bound planning run."})));
+                };
+                let Some(author) = self.tools.contract_author.as_deref().filter(|value| !value.is_empty()) else {
+                    return Some(InteractiveTool::Result(json!({"isError":true,"content":"Contract author identity is unavailable."})));
+                };
+                let principal = run_outcome::ContractAuthor { principal: author, model: &self.tools.contract_model };
+                if let Err(error) = report.tool.store_contract_draft(&report.storage, &report.claim, &payload["contractDraft"], principal).await {
+                    return Some(InteractiveTool::Result(json!({"isError":true,"content":format!("Contract draft could not be stored: {error}")})));
+                }
+                payload["contractAuthor"] = json!(author);
+            }
             let approves = match &self.tools.outcome {
                 Some(report)
                     if name == "submit_plan"

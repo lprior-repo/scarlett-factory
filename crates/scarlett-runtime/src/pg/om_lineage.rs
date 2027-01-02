@@ -28,9 +28,18 @@ pub async fn lineage_head_tenant_scoped(
     scope: &MemoryScope,
     origin: &ObservationalMemoryRecord,
 ) -> Result<Option<ObservationalMemoryRecord>, OmRecordError> {
+    let mut connection = pool.acquire().await?;
+    lineage_head_tenant_scoped_in(&mut connection, scope, origin).await
+}
+
+pub async fn lineage_head_tenant_scoped_in(
+    connection: &mut sqlx::PgConnection,
+    scope: &MemoryScope,
+    origin: &ObservationalMemoryRecord,
+) -> Result<Option<ObservationalMemoryRecord>, OmRecordError> {
     let thread_id = origin.thread_id.as_deref();
     let Some(head) =
-        get_observational_memory_tenant_scoped(pool, scope, thread_id, &origin.resource_id).await?
+        get_observational_memory_tenant_scoped(&mut *connection, scope, thread_id, &origin.resource_id).await?
     else {
         return Ok(None);
     };
@@ -48,7 +57,7 @@ pub async fn lineage_head_tenant_scoped(
     .bind(scope.org_id())
     .bind(scope.project_id())
     .bind(limit)
-    .fetch_all(pool)
+    .fetch_all(&mut *connection)
     .await?;
     let history = rows
         .iter()

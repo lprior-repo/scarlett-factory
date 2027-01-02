@@ -187,7 +187,15 @@ impl Runtime {
                     settled
                 },
                 |stop| {
-                    telemetry_settlement::run_drain(telemetry_pool.clone(), stop, telemetry_enabled)
+                    async {
+                        #[cfg(target_os = "linux")]
+                        tokio::join!(
+                            telemetry_settlement::run_drain(telemetry_pool.clone(), stop.clone(), telemetry_enabled),
+                            scarlett_runtime::run_api::post_merge::drain(&telemetry_pool, stop),
+                        );
+                        #[cfg(not(target_os = "linux"))]
+                        telemetry_settlement::run_drain(telemetry_pool.clone(), stop, telemetry_enabled).await;
+                    }
                 },
             )
             .await;
@@ -894,9 +902,25 @@ fn settlement_failure(
     error: kickoff_settlement::Error,
 ) -> Result<PendingStartDisposition, StartError> {
     match error {
+        kickoff_settlement::Error::Runs(
+            scarlett_runtime::pg::factory_open_runs::FactoryOpenRunsError::Station(reason),
+        ) => match reason {
+            scarlett_runtime::pg::station_flow::Refusal::SplitRequired => Err(StartError::failed(
+                FailureCode::RunConfigurationInvalid,
+                reason.to_string(),
+            )),
+            _ => {
+                tracing::debug!(%reason, "Factory station deferred the kickoff");
+                Ok(defer_kickoff(record, "station_admission"))
+            }
+        },
         kickoff_settlement::Error::OwnershipLost => Err(StartError::Stopped),
         kickoff_settlement::Error::PublicationConflict => Err(StartError::failed(
             FailureCode::PublicationConflict,
+            error.to_string(),
+        )),
+        kickoff_settlement::Error::PublicationVerifierInactive => Err(StartError::failed(
+            FailureCode::RunConfigurationInvalid,
             error.to_string(),
         )),
         kickoff_settlement::Error::Database(_)

@@ -37,6 +37,19 @@ pub const fn addr(a: u8, b: u8, c: u8, d: u8, port: u16) -> SocketAddr {
 pub const ROUTER_IP: &str = "192.168.0.1";
 pub const SURPLUS_IP: &str = "192.168.0.4";
 pub const CLIENT_IP: &str = "192.168.0.9";
+pub const SCOPE: &str = r#"["org","project-a","approver"]"#;
+
+pub fn destination_approvals(
+    gateway: &str, sellers: &[&str], keys: &[&str],
+) -> anyhow::Result<scarlett_router::approvals::DestinationApprovals> {
+    use sha2::{Digest, Sha256};
+    let records: Vec<_> = keys.iter().map(|key| json!({
+        "credential_sha256": hex::encode(Sha256::digest(key)),
+        "organization": "org", "project": "project-a", "principal": "approver",
+        "gateway": gateway, "sellers": sellers,
+    })).collect();
+    Ok(scarlett_router::approvals::DestinationApprovals::from_json(&serde_json::to_vec(&records)?)?)
+}
 
 pub fn work_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -336,27 +349,7 @@ pub async fn send_request(
     body: Option<&str>,
     extra: &[(&str, &str)],
 ) -> Hit {
-    send_request_with_surplus(
-        router,
-        method,
-        path,
-        bearer,
-        body,
-        extra,
-        18443 + (router.port() - 11400),
-    )
-    .await
-}
 
-pub async fn send_request_with_surplus(
-    router: SocketAddr,
-    method: &str,
-    path: &str,
-    bearer: Option<&str>,
-    body: Option<&str>,
-    extra: &[(&str, &str)],
-    surplus_port: u16,
-) -> Hit {
     let bearer = bearer.unwrap_or("sk-test");
     let stream = connect_retry(router).await;
     let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
@@ -370,15 +363,9 @@ pub async fn send_request_with_surplus(
     for (key, value) in extra {
         builder = builder.header(*key, *value);
     }
-    builder = builder.header(
-        "x-scarlett-approved-sellers",
-        "s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,expensive",
-    );
-    builder = builder.header(
-        "x-scarlett-approved-gateway",
-        format!("http://{SURPLUS_IP}:{surplus_port}"),
-    );
-    builder = builder.header(header::AUTHORIZATION, format!("Bearer {bearer}"));
+    builder = builder
+        .header(scarlett_router::approvals::SCOPE_HEADER, SCOPE)
+        .header(header::AUTHORIZATION, format!("Bearer {bearer}"));
     let request = match body {
         Some(body) => builder
             .header(header::CONTENT_TYPE, "application/json")
@@ -478,11 +465,19 @@ pub fn fixture(
 }
 
 pub async fn router_host(fixture: Fixture) -> turmoil::Result {
+    let tuning = Tuning {
+        destination_approvals: destination_approvals(
+            &fixture.tuning.surplus,
+            &["s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "expensive"],
+            &["sk-test", "sk-live-1"],
+        )?,
+        ..fixture.tuning
+    };
     let (router, background, _) = app(
         fixture.dir,
         scarlett_router::net::client().build()?,
         HyperUpstream,
-        fixture.tuning,
+        tuning,
         fixture.books,
     )?;
     let listener = TurmoilListener::bind(addr(0, 0, 0, 0, fixture.router.port())).await?;

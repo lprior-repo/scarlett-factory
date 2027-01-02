@@ -14,39 +14,25 @@ pub(super) async fn enqueue(
     decision: &str,
     arrival: &Value,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "WITH attempt AS (
-            SELECT $5::text || $3::text || ':' || gen_random_uuid()::text AS identity,
-                date_trunc('milliseconds', statement_timestamp()) AS at
-         ), payload AS (
-            SELECT identity, at, jsonb_set($4::jsonb, '{idempotencyKey}', to_jsonb(identity)) AS decision
-            FROM attempt
-         ), ingress AS (
-            INSERT INTO factory_rule_ingress (id, org_id, factory_project_id, identity, result, created_at)
-            SELECT gen_random_uuid(), $1, $2, identity, jsonb_build_object(
-                'status', 'accepted', 'itemId', NULL, 'revision', NULL, 'code', NULL,
-                'reason', NULL, 'decisions', jsonb_build_array(decision)), at FROM payload
-            RETURNING id
-         ), evaluation AS (
-            INSERT INTO factory_rule_evaluations (id, ingress_id, created_at)
-            SELECT gen_random_uuid(), id::text, at FROM ingress CROSS JOIN payload RETURNING id
-         )
-         INSERT INTO factory_deferred_decisions (
-            id, org_id, factory_project_id, evaluation_id, work_item_id, source_key, idempotency_key,
-            causal_chain, actor, decision, status, attempts, delivery_generation, failure_occurrence,
-            available_at, created_at, updated_at)
-         SELECT gen_random_uuid(), $1, $2, id::text, NULL, decision->>'sourceKey', identity,
-            '[]'::jsonb, jsonb_build_object('type', 'system', 'id', $6::text), decision,
-            'pending', 0, 0, 0, at, at, at FROM evaluation CROSS JOIN payload",
-    )
-    .bind(LOCAL)
-    .bind(project)
-    .bind(decision)
-    .bind(arrival)
-    .bind(PREFIX)
-    .bind(ACTOR)
-    .execute(&mut *connection)
-    .await?;
+    use sqlx::Acquire;
+    let mut tx = connection.begin().await?;
+    let (identity, now): (String, DateTime<Utc>) = sqlx::query_as(
+        "SELECT $1::text || $2::text || ':' || gen_random_uuid()::text, date_trunc('milliseconds', statement_timestamp())"
+    ).bind(PREFIX).bind(decision).fetch_one(&mut *tx).await?;
+    let mut payload = arrival.clone();
+    payload["idempotencyKey"] = Value::String(identity.clone());
+    let result = serde_json::json!({"status":"accepted","itemId":null,"revision":null,"code":null,"reason":null,"decisions":[payload]});
+    let ingress: String = sqlx::query_scalar("INSERT INTO factory_rule_ingress (id,org_id,factory_project_id,identity,result,created_at) VALUES (gen_random_uuid(),$1,$2,$3,$4,$5) RETURNING id::text")
+        .bind(LOCAL).bind(project).bind(&identity).bind(&result).bind(now).fetch_one(&mut *tx).await?;
+    let evaluation: String = sqlx::query_scalar("INSERT INTO factory_rule_evaluations (id,ingress_id,created_at) VALUES (gen_random_uuid(),$1,$2) RETURNING id::text")
+        .bind(ingress).bind(now).fetch_one(&mut *tx).await?;
+    scarlett_runtime::adapters::work_plan_admission::insert(&mut tx, scarlett_runtime::adapters::work_plan_admission::Decision {
+        org: LOCAL, project, evaluation: &evaluation, work_item: None, identity: &identity,
+        source: payload.get("sourceKey").and_then(Value::as_str), chain: &serde_json::json!([]),
+        actor: Some(&serde_json::json!({"type":"system","id":ACTOR})), decision: &payload,
+        status: "pending", now, completed: false,
+    }).await?;
+    tx.commit().await?;
     Ok(())
 }
 

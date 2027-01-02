@@ -11,7 +11,7 @@ use crate::postgres_queue::{
     take_pending_postgres,
 };
 
-pub(crate) const SCHEDULE_COLUMNS: &str = "id, org_id, project_id, target, cron, timezone, status, next_fire_at, last_fire_at, last_run_id, metadata, created_at, updated_at, run_at, end_at, claim_id, claimed_at";
+pub(crate) const SCHEDULE_COLUMNS: &str = "id, org_id, project_id, target, cron, timezone, status, next_fire_at, last_fire_at, last_run_id, metadata, created_at, updated_at, run_at, end_at, claim_id, claimed_at, owner_user_id";
 pub(crate) const TRIGGER_COLUMNS: &str = "id, claim_id, schedule_id, org_id, project_id, run_id, scheduled_fire_at, actual_fire_at, outcome, error, trigger_kind, parent_trigger_id, metadata";
 const TASK_COLUMNS: &str = "id, org_id, project_id, status, tool_name, tool_call_id, args, agent_id, thread_id, resource_id, run_id, result, error, retry_count, max_retries, timeout_ms, suspend_payload, resume_data, metadata, (EXTRACT(EPOCH FROM COALESCE(\"createdAtZ\" AT TIME ZONE 'UTC', \"createdAt\")) * 1000)::bigint AS created_ms, (EXTRACT(EPOCH FROM COALESCE(\"startedAtZ\" AT TIME ZONE 'UTC', \"startedAt\")) * 1000)::bigint AS started_ms, (EXTRACT(EPOCH FROM COALESCE(\"completedAtZ\" AT TIME ZONE 'UTC', \"completedAt\")) * 1000)::bigint AS completed_ms, (EXTRACT(EPOCH FROM COALESCE(\"suspendedAtZ\" AT TIME ZONE 'UTC', \"suspendedAt\")) * 1000)::bigint AS suspended_ms";
 const RESUME_TOKEN_KEY: &str = "_scarlett_resume_token";
@@ -336,6 +336,7 @@ pub(crate) fn schedule_row(row: &sqlx::postgres::PgRow) -> Result<Schedule, Port
         id: external_id(&org, project, row.try_get("id").map_err(internal)?)?,
         org,
         project,
+        owner: row.try_get("owner_user_id").map_err(internal)?,
         target: decode_target(target)?,
         timing: match run_at {
             Some(run_at) => Timing::RunAt(run_at),
@@ -571,8 +572,8 @@ impl ScheduleStore for PostgresStore {
             Timing::RunAt(run_at) => Some(run_at),
             Timing::Cron(_) => None,
         };
-        let result = sqlx::query("INSERT INTO public.scarlett_schedules (id, org_id, project_id, target, cron, timezone, status, next_fire_at, last_fire_at, last_run_id, metadata, created_at, updated_at, run_at, end_at, claim_id, claimed_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) ON CONFLICT (org_id, project_id, id) DO NOTHING")
-            .bind(physical_id(scope, &schedule.id)).bind(&scope.org).bind(scope.project).bind(encode_target(&schedule.target)).bind(cron).bind(&schedule.timezone).bind(schedule.status.as_str()).bind(schedule.next_fire_at).bind(schedule.last_fire_at).bind(&schedule.last_run_id).bind(&schedule.metadata).bind(schedule.created_at).bind(schedule.updated_at).bind(run_at).bind(schedule.end_at).bind(&schedule.claim_id).bind(schedule.claimed_at)
+        let result = sqlx::query("INSERT INTO public.scarlett_schedules (id, org_id, project_id, target, cron, timezone, status, next_fire_at, last_fire_at, last_run_id, metadata, created_at, updated_at, run_at, end_at, claim_id, claimed_at, owner_user_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) ON CONFLICT (org_id, project_id, id) DO NOTHING")
+            .bind(physical_id(scope, &schedule.id)).bind(&scope.org).bind(scope.project).bind(encode_target(&schedule.target)).bind(cron).bind(&schedule.timezone).bind(schedule.status.as_str()).bind(schedule.next_fire_at).bind(schedule.last_fire_at).bind(&schedule.last_run_id).bind(&schedule.metadata).bind(schedule.created_at).bind(schedule.updated_at).bind(run_at).bind(schedule.end_at).bind(&schedule.claim_id).bind(schedule.claimed_at).bind(&schedule.owner)
             .execute(&self.pool).await.map_err(internal)?;
         if result.rows_affected() == 0 {
             return Err(PortError::Conflict(format!(
@@ -719,7 +720,7 @@ impl ScheduleStore for PostgresStore {
             Timing::RunAt(run_at) => Some(run_at),
             Timing::Cron(_) => None,
         };
-        let row = sqlx::query("UPDATE public.scarlett_schedules SET target = $7, cron = $8, timezone = $9, status = $10, next_fire_at = $11, last_fire_at = $12, last_run_id = $13, metadata = $14, updated_at = $15, run_at = $16, end_at = $17, claim_id = $18, claimed_at = $19 WHERE org_id = $1 AND project_id = $2 AND id = $3 AND status = $4 AND claim_id IS NOT DISTINCT FROM $5 AND claimed_at IS NOT DISTINCT FROM $6 AND updated_at = $20 AND next_fire_at = $21 RETURNING id, org_id, project_id, target, cron, timezone, status, next_fire_at, last_fire_at, last_run_id, metadata, created_at, updated_at, run_at, end_at, claim_id, claimed_at")
+        let row = sqlx::query("UPDATE public.scarlett_schedules SET target = $7, cron = $8, timezone = $9, status = $10, next_fire_at = $11, last_fire_at = $12, last_run_id = $13, metadata = $14, updated_at = $15, run_at = $16, end_at = $17, claim_id = $18, claimed_at = $19 WHERE org_id = $1 AND project_id = $2 AND id = $3 AND status = $4 AND claim_id IS NOT DISTINCT FROM $5 AND claimed_at IS NOT DISTINCT FROM $6 AND updated_at = $20 AND next_fire_at = $21 RETURNING id, org_id, project_id, target, cron, timezone, status, next_fire_at, last_fire_at, last_run_id, metadata, created_at, updated_at, run_at, end_at, claim_id, claimed_at, owner_user_id")
             .bind(&scope.org).bind(scope.project).bind(physical_id(scope, &expected.id)).bind(expected.status.as_str()).bind(&expected.claim_id).bind(expected.claimed_at).bind(encode_target(&resumed.target)).bind(cron).bind(&resumed.timezone).bind(resumed.status.as_str()).bind(resumed.next_fire_at).bind(&resumed.last_fire_at).bind(&resumed.last_run_id).bind(&resumed.metadata).bind(resumed.updated_at).bind(run_at).bind(resumed.end_at).bind(&resumed.claim_id).bind(resumed.claimed_at).bind(expected.updated_at).bind(expected.next_fire_at)
             .fetch_optional(&self.pool).await.map_err(internal)?;
         match row {

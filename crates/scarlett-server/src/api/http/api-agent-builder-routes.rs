@@ -12,6 +12,8 @@ pub(super) fn router() -> Router<Original> {
             "/api/editor/builder/registries/{registry_id}/install",
             any(builder::handle),
         )
+        .route("/api/editor/workflow-builder/settings", any(builder::handle))
+        .route("/api/editor/workflow-builder/stream", any(builder::handle))
         .route_layer(from_fn(
             contract::agent_api::stored_scope::StoredScope::resolve,
         ));
@@ -82,14 +84,6 @@ pub(super) fn router() -> Router<Original> {
         )
         .route(
             "/api/editor/builder/settings",
-            any(builder::handle),
-        )
-        .route(
-            "/api/editor/workflow-builder/settings",
-            any(builder::handle),
-        )
-        .route(
-            "/api/editor/workflow-builder/stream",
             any(builder::handle),
         )
         .route(

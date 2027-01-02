@@ -553,6 +553,13 @@ fn request_ops(request: &JobRequest, scope: &Scope) -> Result<Vec<OsString>, San
             argv.extend(["--tests", test.as_str(), "--", "--exact"].map(OsString::from));
             Ok(argv)
         }
+        JobRequest::CargoBenchmark { package, target } => {
+            validate_name(package, package_char)?;
+            validate_name(target, package_char)?;
+            let mut argv = cargo_ops("bench", package);
+            argv.extend(["--bench", target.as_str()].map(OsString::from));
+            Ok(argv)
+        }
         JobRequest::CargoCheck { package } => {
             validate_name(package, package_char)?;
             Ok(cargo_ops("check", package))

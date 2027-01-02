@@ -157,7 +157,7 @@ impl HttpMiddleware for ProviderAuth {
         &'a self,
         _exchange: Exchange<'a>,
         headers: &'a mut HeaderMap,
-    ) -> WasmBoxedFuture<'a, rig_core::http_client::Result<()>> {
+    ) -> WasmBoxedFuture<'a, Result<(), rig_core::http_client::Error>> {
         Box::pin(async move {
             for name in [
                 header::AUTHORIZATION.as_str(),
@@ -312,7 +312,10 @@ impl LlmPort for HttpLlm {
 }
 
 fn timed_stream(
-    stream: rig_core::streaming::StreamEvents,
+    stream: rig_core::wasm_compat::WasmBoxedStream<
+        'static,
+        Result<rig_core::streaming::Relayed, rig_core::ErrorReport>,
+    >,
     timeout: Duration,
     provider: String,
 ) -> impl Stream<Item = Result<Result<rig_core::streaming::Relayed, rig_core::ErrorReport>, LlmFailure>>

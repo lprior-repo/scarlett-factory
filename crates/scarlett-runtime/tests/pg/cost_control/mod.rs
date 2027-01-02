@@ -1,4 +1,5 @@
 mod approvals;
+mod budget_history;
 mod migration_upgrade;
 
 use std::{error::Error, sync::Arc};
@@ -56,6 +57,8 @@ fn context(project: Uuid, approval_id: Uuid, at: Timestamp) -> DispatchCostConte
 
 async fn schema(pool: &PgPool) -> TestResult {
     work_item_funding::schema_setup(pool).await?;
+    sqlx::raw_sql("CREATE TABLE factory_board_items (org_id text, factory_project_id text, work_item_id text, metadata jsonb)")
+        .execute(pool).await?;
     sqlx::raw_sql(
         "CREATE TABLE projects (\
          id uuid PRIMARY KEY, org_id text NOT NULL, created_by text NOT NULL, \
@@ -66,9 +69,14 @@ async fn schema(pool: &PgPool) -> TestResult {
     sqlx::raw_sql(include_str!("../../../../../migrations/0451-cost-controls.sql"))
         .execute(pool)
         .await?;
+    sqlx::raw_sql(include_str!("../../../../../migrations/0560-budget-revisions.sql"))
+        .execute(pool)
+        .await?;
     sqlx::raw_sql(include_str!("../../../../../migrations/0462-cost-dispatch-approval.sql"))
         .execute(pool)
         .await?;
+    sqlx::raw_sql(include_str!("../../../../../migrations/0555-goal-budget-states.sql"))
+        .execute(pool).await?;
     Ok(())
 }
 

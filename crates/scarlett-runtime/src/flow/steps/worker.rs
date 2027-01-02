@@ -175,19 +175,13 @@ impl Worker {
                 return result;
             }
         };
-        let finished = if signals.kill.is_cancelled() {
-            steps::acknowledge_kill(&self.pool, &claim).await?
-        } else if signals.cancel.is_cancelled() {
-            steps::acknowledge_cancel(&self.pool, &claim).await?
-        } else {
-            let body = results::finish(claim.key, outcome)?;
-            match steps::complete_with_capture(&self.pool, &claim, &body, capture.as_ref()).await {
-                Err(_) if capture.is_some() => {
-                    let body = results::finish(claim.key, failure("workspace_checkpoint_failed"))?;
-                    steps::complete(&self.pool, &claim, &body).await?
-                }
-                result => result?,
+        let body = results::finish(claim.key, outcome)?;
+        let finished = match steps::complete_with_capture(&self.pool, &claim, &body, capture.as_ref()).await {
+            Err(_) if capture.is_some() => {
+                let body = results::finish(claim.key, failure("uncertain"))?;
+                steps::complete(&self.pool, &claim, &body).await?
             }
+            result => result?,
         };
         if finished {
             self.ack_finished(claim.key).await?;
@@ -369,6 +363,13 @@ impl Worker {
             return Ok(failure("invalid_job"));
         }
         if claim.claim_no > 1 && claim.repeat == Repeat::Never {
+            if let Some(path) = job.workspace.as_deref() {
+                if let Some(body) = crate::api_runs::stage_checkpoints::recover(&self.pool, claim.key, claim.claim_no, std::path::Path::new(path)).await? {
+                    if let Ok(scarlett_flow::Event::Finished { outcome, .. }) = serde_json::from_str(&body) {
+                        return Ok(outcome);
+                    }
+                }
+            }
             return Ok(failure("uncertain"));
         }
         let input = StepInput {

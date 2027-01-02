@@ -450,6 +450,8 @@ pub struct ProcessorExecution {
     pub agent_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_context: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config: Option<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -718,6 +720,7 @@ mod tests {
             messages: vec![json!({"id": "m1", "role": "user", "content": "hello"})],
             agent_id: Some("agent 1".into()),
             request_context: Some(json!({"tenant": "one"})),
+            config: Some(json!({"patterns": ["example"]})),
         };
         assert_eq!(
             serde_json::to_value(execution).ok(),
@@ -725,7 +728,8 @@ mod tests {
                 "phase": "inputStep",
                 "messages": [{"id": "m1", "role": "user", "content": "hello"}],
                 "agentId": "agent 1",
-                "requestContext": {"tenant": "one"}
+                "requestContext": {"tenant": "one"},
+                "config": {"patterns": ["example"]}
             }))
         );
         let tool = McpToolExecution {

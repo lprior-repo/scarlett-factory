@@ -238,6 +238,7 @@ pub struct Schedule {
     pub id: String,
     pub org: String,
     pub project: uuid::Uuid,
+    pub owner: Option<String>,
     pub target: Target,
     pub timing: Timing,
     pub end_at: Option<i64>,

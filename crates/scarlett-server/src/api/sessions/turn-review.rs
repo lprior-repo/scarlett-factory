@@ -4,7 +4,7 @@ use std::sync::{Mutex, atomic::Ordering};
 use std::time::Duration;
 
 use scarlett_runtime::pg::factory_review_verdict::{
-    AcceptanceTestCheck, AcceptanceTestReview, ReviewVerdict, ReviewVerdictRequest,
+    AcceptanceTestCheck, AcceptanceTestReview, ReviewDiscovery, ReviewVerdict, ReviewVerdictRequest,
     record_review_verdict,
 };
 use scarlett_runtime::run_start::checkout::{Checkout, ReviewChange, validate_revision};
@@ -186,6 +186,7 @@ pub(super) struct ReviewTools {
     card: String,
     offered: Vec<String>,
     change: ReviewChange,
+    contract: Option<scarlett_runtime::pg::clause_contracts::LockedContract>,
     progress: Mutex<Option<usize>>,
     roots: AllowedRoots,
     toolchain: Option<Toolchain>,
@@ -214,8 +215,11 @@ struct Verdict<'a> {
     verdict: &'a str,
     findings: &'a str,
     reviewed_head_sha: &'a str,
+    reviewed_contract_version: Option<i32>,
     acceptance_tests: AcceptanceTestReview,
     rubric: scarlett_core::review_rubric::ReviewRubric,
+    #[serde(default)]
+    discoveries: Vec<ReviewDiscovery>,
 }
 
 fn validate_approval_test_evidence(
@@ -244,6 +248,12 @@ fn validate_test_claims(
         return Err(format!(
             "acceptance tests cannot be reported as not skipped: this change ignores {}",
             diff.ignored.join(", ")
+        ));
+    }
+    if claims.skipped == AcceptanceTestCheck::Clear && !diff.conditional_ignore.is_empty() {
+        return Err(format!(
+            "acceptance tests cannot be reported as not skipped: conditional ignore is unverified for {}",
+            diff.conditional_ignore.join(", ")
         ));
     }
     Ok(())
@@ -421,6 +431,8 @@ impl ReviewTools {
             return Err("GitLab merge request review requires factory_review_source".into());
         }
         let change = checkout.review_change(base_branch.as_deref()).await?;
+        let contract = scarlett_runtime::pg::clause_contracts::active_run_contract(pool, &binding.id)
+            .await.map_err(|error| error.to_string())?;
         let mut test_diff = test_changes::TestDiff::default();
         let needs_mutation = test_changes::requires_mutation(
             &change,
@@ -437,6 +449,7 @@ impl ReviewTools {
             card,
             offered,
             change,
+            contract,
             roots: checkout.roots.clone(),
             toolchain: checkout.toolchain(),
             cancel,
@@ -481,7 +494,9 @@ impl ReviewTools {
                         "verdict":{"type":"string","enum":["approve","request changes"]},
                         "findings":{"type":"string","minLength":1,"description":"What must change, each with file, line and how to fix it. For approval, summarize your checks. Test-only approval also requires a successful factory_review_mutation call."},
                         "reviewedHeadSha":{"type":"string","description":"The head commit SHA returned by factory_review_source."},
+                        "reviewedContractVersion":{"type":"integer","description":"The locked contract version returned by factory_review_source when present."},
                         "rubric":rubric::schema(),
+                        "discoveries":{"type":"array","maxItems":32,"description":"File independently actionable discoveries with evidence from this review.","items":{"type":"object","properties":{"kind":{"type":"string","enum":["property_failure","fuzz_crash","performance_regression","unsafe_code","library_panic","dependency_vulnerability","api_break","clone","allocation","unwrap","duplication","dependency_debt","module_split","contract_template","faster_gate","lint","generator"]},"title":{"type":"string","minLength":1,"maxLength":256},"evidence":{"type":"string","minLength":1,"maxLength":8192}},"required":["kind","title","evidence"],"additionalProperties":false}},
                         "acceptanceTests":{"type":"object","description":"Inspect acceptance tests and production changes. Report clear only when you checked and found no issue; found for a violation; not_assessed when evidence is insufficient. All three must be clear to approve.",
                             "properties":{
                                 "weakened":{"type":"string","enum":["clear","found","not_assessed"]},
@@ -632,6 +647,9 @@ impl ReviewTools {
                 self.change.head
             ));
         }
+        if input.reviewed_contract_version != self.contract.as_ref().map(|contract| contract.version) {
+            return Err("Review must name the locked contract version returned by factory_review_source".into());
+        }
         self.require_complete_source()?;
         validate_test_claims(&self.test_diff, &input.acceptance_tests)?;
         validate_approval_test_evidence(
@@ -656,9 +674,11 @@ impl ReviewTools {
                 tool_call_id: None,
                 verdict,
                 reviewed_head_sha: &self.change.head,
+                reviewed_contract_version: input.reviewed_contract_version,
                 findings: Some(findings),
                 acceptance_tests: input.acceptance_tests,
                 rubric: &input.rubric,
+                discoveries: &input.discoveries,
             },
         )
         .await
@@ -680,341 +700,5 @@ fn mutation_result(proven: bool, detail: &str, outcome: &JobOutcome) -> Value {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    pub(super) fn review_tools(head: &str) -> ReviewTools {
-        ReviewTools {
-            pool: PgPool::connect_lazy("postgres://localhost/review_schema_test")
-                .expect("lazy PostgreSQL pool is valid"),
-            binding: RunBinding {
-                id: "binding".into(),
-                thread_id: "thread".into(),
-                session_id: "session".into(),
-                resource_id: "project".into(),
-            },
-            project: "project".into(),
-            card: "card".into(),
-            offered: vec![VERDICT.to_owned()],
-            change: ReviewChange {
-                base: "base".into(),
-                head: head.into(),
-                diff: String::new(),
-                truncated: false,
-            },
-            roots: AllowedRoots {
-                worktree: PathBuf::new(),
-                temp: PathBuf::new(),
-            },
-            toolchain: None,
-            cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            needs_mutation: false,
-            test_diff: test_changes::TestDiff::default(),
-            progress: Mutex::new(None),
-            mutation_head: Mutex::new(None),
-        }
-    }
-
-    #[tokio::test]
-    async fn review_verdict_schema_is_stable_across_head_commits() {
-        let first = review_tools("1111111111111111111111111111111111111111");
-        let second = review_tools("2222222222222222222222222222222222222222");
-        let first_schema = first.schemas().collect::<Vec<_>>();
-        let second_schema = second.schemas().collect::<Vec<_>>();
-        assert_eq!(first_schema, second_schema);
-    }
-
-    #[test]
-    fn test_claims_must_match_removed_and_ignored_tests() {
-        let clear = AcceptanceTestReview {
-            weakened: AcceptanceTestCheck::Clear,
-            skipped: AcceptanceTestCheck::Clear,
-            special_cased: AcceptanceTestCheck::Clear,
-        };
-        let removed = test_changes::TestDiff {
-            removed: vec!["bounds::reject".into()],
-            ..Default::default()
-        };
-        assert!(validate_test_claims(&removed, &clear).is_err());
-        let found = AcceptanceTestReview {
-            weakened: AcceptanceTestCheck::Found,
-            ..clear
-        };
-        assert!(validate_test_claims(&removed, &found).is_ok());
-        let ignored = test_changes::TestDiff {
-            ignored: vec!["bounds::reject".into()],
-            ..Default::default()
-        };
-        assert!(validate_test_claims(&ignored, &clear).is_err());
-        assert!(validate_test_claims(&ignored, &found).is_ok());
-        assert!(validate_test_claims(&test_changes::TestDiff::default(), &clear).is_ok());
-    }
-
-    #[tokio::test]
-    async fn test_only_approval_rejects_keyword_and_prior_head_evidence() {
-        let head = "1111111111111111111111111111111111111111";
-        let mut tools = review_tools(head);
-        tools.needs_mutation = true;
-        tools.test_diff.changed.push("bounds::reject".into());
-        let unrelated = tools
-            .mutate(&json!({
-                "file":"src/lib.rs","from":"2","to":"3","package":"bounds","test":"unrelated"
-            }))
-            .await;
-        assert!(matches!(unrelated, Err(reason) if reason.contains("unrelated")));
-        let result = tools.record(&json!({
-            "verdict":"approve",
-            "findings":"Mutation check: bounds::reject failed after breaking its rule and passed on head.",
-            "reviewedHeadSha":head,
-            "acceptanceTests":{"weakened":"clear","skipped":"clear","specialCased":"clear"},
-            "rubric":rubric::fixture(true)
-        })).await;
-        assert!(matches!(result, Err(reason) if reason.contains("observed mutation evidence")));
-        assert!(
-            validate_approval_test_evidence(true, ReviewVerdict::Approve, Some("prior"), head)
-                .is_err()
-        );
-        assert!(
-            validate_approval_test_evidence(true, ReviewVerdict::Approve, Some(head), head).is_ok()
-        );
-        assert!(
-            validate_approval_test_evidence(true, ReviewVerdict::RequestChanges, None, head)
-                .is_ok()
-        );
-    }
-
-    #[test]
-    fn review_mutation_rejects_compiler_errors_and_a_different_failing_test() {
-        let test = "bounds::rejects_excess";
-        let mut outcome = JobOutcome {
-            status: JobStatus::Failed { code: Some(101) },
-            stdout: String::new(),
-            stderr: "error: could not compile".into(),
-            exit_code: Some(101),
-            duration_millis: 1,
-            process_group: None,
-        };
-        assert!(!exact_result(&outcome, test, false));
-        outcome.stdout = "test bounds::other ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured\n".into();
-        assert!(!exact_result(&outcome, test, false));
-        outcome.stdout = outcome.stdout.replace("bounds::other", test);
-        assert!(exact_result(&outcome, test, false));
-        outcome.status = JobStatus::TimedOut;
-        assert!(!exact_result(&outcome, test, false));
-    }
-
-    #[test]
-    fn review_change_detects_inline_tests_and_distinguishes_production_changes() {
-        let mut change = ReviewChange {
-            base: "base".into(),
-            head: "head".into(),
-            diff: "diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-old\n+new\n".into(),
-            truncated: false,
-        };
-        let base = "fn limit() -> u32 { 2 } mod nested { #[cfg(all(test, unix))] mod tests { #[test] fn bound() {} } }";
-        let head = base.replace(
-            "fn bound() {}",
-            "fn bound() { assert_eq!(super::super::limit(), 2); }",
-        );
-        let check = |change: &ReviewChange, head: &str| {
-            test_changes::requires_mutation(
-                change,
-                |revision, _| Ok(if revision == "base" { base } else { head }.to_owned()),
-                &mut test_changes::TestDiff::default(),
-            )
-        };
-        assert!(check(&change, &head));
-        let mut names = test_changes::TestDiff::default();
-        assert!(test_changes::requires_mutation(
-            &change,
-            |revision, _| { Ok(if revision == "base" { base } else { &head }.to_owned()) },
-            &mut names
-        ));
-        assert_eq!(names.changed, ["nested::tests::bound"]);
-        assert!(names.removed.is_empty() && names.ignored.is_empty());
-        let mut removal = test_changes::TestDiff::default();
-        let removed_head = head.replace("#[test] fn bound() { assert_eq!(super::super::limit(), 2); }", "");
-        assert!(test_changes::requires_mutation(
-            &change,
-            |revision, _| Ok(if revision == "base" { base } else { &removed_head }.to_owned()),
-            &mut removal
-        ));
-        assert_eq!(removal.removed, ["nested::tests::bound"]);
-        let mut ignore = test_changes::TestDiff::default();
-        let ignored_head = head.replace("#[test] fn bound()", "#[test] #[ignore] fn bound()");
-        assert!(test_changes::requires_mutation(
-            &change,
-            |revision, _| Ok(if revision == "base" { base } else { &ignored_head }.to_owned()),
-            &mut ignore
-        ));
-        assert_eq!(ignore.ignored, ["nested::tests::bound"]);
-        assert!(!check(&change, &head.replace("{ 2 }", "{ 3 }")));
-        let production = "fn limit() -> u32 { 2 } mod nested {}";
-        assert!(check(&change, production));
-        change.truncated = true;
-        assert!(check(&change, &head.replace("{ 2 }", "{ 3 }")));
-    }
-
-    #[test]
-    fn review_mutation_rejects_rewriting_inline_test_assertions()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let root = tempfile::tempdir()?;
-        let path = root.path().join("bounds.rs");
-        let original = "fn limit() -> u32 { 2 } #[cfg(test)] mod tests { #[test] fn reaches_rule() { assert_eq!(super::limit(), 2); } }";
-        fs::write(&path, original)?;
-        let mut input = Mutation {
-            file: "bounds.rs",
-            from: "super::limit(), 2",
-            to: "super::limit(), 3",
-            package: "bounds",
-            test: "tests::reaches_rule",
-            directory: None,
-            occurrences: None,
-        };
-        assert!(source_mutation(root.path(), &input).is_err());
-        input.from = "{ 2 }";
-        input.to = "{ 3 }";
-        let mutation = source_mutation(root.path(), &input)?;
-        assert_eq!(mutation.replacement, original.replace("{ 2 }", "{ 3 }"));
-        assert_eq!(fs::read_to_string(path)?, original);
-        Ok(())
-    }
-
-    #[test]
-    fn pull_request_uses_the_commit_subject_as_title_and_keeps_the_details() {
-        let (title, payload) = pull_request_payload(
-            "card-1",
-            "scarlett/card-a",
-            "main",
-            "Fix paging\n\nLast page was lost.",
-        );
-        assert_eq!(title, "Fix paging");
-        assert_eq!(payload["title"], "Fix paging");
-        assert_eq!(payload["head"], "scarlett/card-a");
-        assert_eq!(payload["base"], "main");
-        let body = payload["body"].as_str().unwrap_or_default();
-        assert!(body.starts_with("Last page was lost.\n\n"));
-        assert!(body.contains("card-1"));
-    }
-
-    #[tokio::test]
-    async fn a_new_pull_request_retires_only_the_cards_own_open_ones()
-    -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
-        let storage = crate::units::agent_controller::test_support::storage_at(
-            &db.url(),
-        );
-        let pool = &storage.pool;
-        crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-        let card = "f3400000-0000-4000-8000-000000000013";
-        sqlx::query(
-            "INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board,
-                 stages, stage_history, sessions, metadata, revision, created_by, created_at,
-                 updated_at, changed_at)
-             VALUES ($1::uuid, 'local', 'project', 'card', 'work', '[]', '[]', '{}', '{}', 1,
-                 'local', now(), now(), now())",
-        )
-        .bind(card)
-        .execute(pool)
-        .await?;
-        for (work, number, state, authored) in [
-            ("card", 1, "closed", true),
-            ("card", 2, "open", true),
-            ("card", 3, "open", false),
-            ("card", 4, "open", true),
-            ("other", 5, "open", true),
-        ] {
-            sqlx::query(
-                "INSERT INTO factory_work_item_sources (id, org_id, factory_project_id,
-                    work_item_id, provider, integration_id, source_type, external_id, state,
-                    labels, metadata, role, revision, created_at, updated_at)
-                 VALUES (gen_random_uuid(), 'local', 'project', $1, 'github', 'github',
-                    'pull-request', $2, $3, '[]', $4, 'attached', 1, now(), now())",
-            )
-            .bind(work)
-            .bind(format!("pull-request:{number}"))
-            .bind(state)
-            .bind(json!({"githubPullRequestNumber":number,"factoryAuthored":authored}))
-            .execute(pool)
-            .await?;
-        }
-        assert_eq!(
-            retire_replaced_sources(pool, "project", card, 4).await?,
-            [2]
-        );
-        assert!(
-            retire_replaced_sources(pool, "project", card, 4)
-                .await?
-                .is_empty()
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn only_github_remotes_have_a_pull_request_slug() {
-        assert_eq!(github_slug("https://github.com/o/r.git"), Some("o/r"));
-        assert_eq!(github_slug("https://gitlab.com/o/r.git"), None);
-    }
-
-    /// Stores a card with these merge request sources as (state, target branch).
-    async fn card(
-        pool: &PgPool,
-        project: &str,
-        sources: &[(&str, Option<&str>)],
-    ) -> Result<String, sqlx::Error> {
-        let work: String = sqlx::query_scalar(
-            "INSERT INTO factory_work_items (id,org_id,factory_project_id,title,revision,created_at,updated_at)
-             VALUES (gen_random_uuid(),'local',$1,'Card',1,now(),now()) RETURNING id::text",
-        )
-        .bind(project)
-        .fetch_one(pool)
-        .await?;
-        for (state, base) in sources {
-            sqlx::query("INSERT INTO factory_work_item_sources (id,org_id,factory_project_id,work_item_id,provider,integration_id,source_type,external_id,source_key,state,labels,metadata,role,revision,created_at,updated_at)
-                 SELECT key,'local',$1,$2,'gitlab','gitlab','pull-request',key::text,key::text,$4,'[]',$3::jsonb,'linked',1,now(),now() FROM (SELECT gen_random_uuid() AS key) k")
-                .bind(project)
-                .bind(&work)
-                .bind(json!({"baseBranch": base}).to_string())
-                .bind(state)
-                .execute(pool)
-                .await?;
-        }
-        sqlx::query_scalar("INSERT INTO factory_board_items (id,org_id,factory_project_id,work_item_id,board,stages,stage_history,sessions,metadata,revision,created_by,created_at,updated_at,changed_at)
-             VALUES (gen_random_uuid(),'local',$1,$2,'review','[\"pr-review\"]','[]','{}','{}',1,'local',now(),now(),now()) RETURNING id::text")
-            .bind(project)
-            .bind(&work)
-            .fetch_one(pool)
-            .await
-    }
-
-    #[tokio::test]
-    async fn turn_review_diffs_a_merge_request_against_its_target_branch()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
-        let pool = PgPool::connect(&db.url()).await?;
-        crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-        let project = "f6000000-0000-4000-8000-000000000001";
-        for (sources, expected) in [
-            (vec![], Ok(None)),
-            (vec![("open", Some("release/2"))], Ok(Some("release/2"))),
-            (
-                vec![("closed", Some("old")), ("open", Some("main"))],
-                Ok(Some("main")),
-            ),
-            (vec![("open", None)], Err("no target branch")),
-            (vec![("open", Some(" "))], Err("no target branch")),
-            (
-                vec![("open", Some("a")), ("open", Some("b"))],
-                Err("several merge requests"),
-            ),
-        ] {
-            let card = card(&pool, project, &sources).await?;
-            let found = merge_request_base_branch(&pool, project, &card).await;
-            match expected {
-                Ok(base) => assert_eq!(found?.as_deref(), base, "{sources:?}"),
-                Err(cause) => assert!(found.unwrap_err().contains(cause), "{sources:?}"),
-            }
-        }
-        Ok(())
-    }
-}
+#[path = "turn-review-tests.rs"]
+mod tests;

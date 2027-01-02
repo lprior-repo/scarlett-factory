@@ -71,7 +71,6 @@ pub mod observation;
 pub mod pg;
 pub mod processors;
 pub mod providers;
-pub mod reconcile;
 pub mod reconcile_attach;
 pub mod run_start;
 mod runtime_time;

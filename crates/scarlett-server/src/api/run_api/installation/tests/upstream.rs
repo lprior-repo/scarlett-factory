@@ -1,5 +1,5 @@
 use super::{LLM_KEY, TestResult};
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
@@ -91,7 +91,9 @@ async fn github_conversion(Path(code): Path<String>) -> impl IntoResponse {
     )
 }
 
-async fn daytona_sandboxes(headers: HeaderMap) -> impl IntoResponse {
+async fn daytona_sandboxes(headers: HeaderMap, Query(query): Query<std::collections::HashMap<String, String>>) -> impl IntoResponse {
+    assert_eq!(query.len(), 1);
+    assert_eq!(query.get("limit").map(String::as_str), Some("1"));
     assert_eq!(
         headers
             .get(header::AUTHORIZATION)
@@ -101,7 +103,8 @@ async fn daytona_sandboxes(headers: HeaderMap) -> impl IntoResponse {
     Json(json!({"items": [], "nextCursor": null}))
 }
 
-async fn daytona_key() -> impl IntoResponse {
+async fn daytona_key(headers: HeaderMap) -> impl IntoResponse {
+    assert_eq!(headers.get(header::AUTHORIZATION).and_then(|value| value.to_str().ok()), Some("Bearer daytona-secret"));
     Json(json!({"permissions": ["write:snapshots", "write:sandboxes"]}))
 }
 

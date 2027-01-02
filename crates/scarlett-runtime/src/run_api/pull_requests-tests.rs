@@ -145,6 +145,7 @@ impl GithubClient for FakeGithub {
         _repo: &str,
         _number: u64,
         _method: &str,
+        _expected_head_sha: Option<&str>,
     ) -> impl Future<Output = Result<(), GithubError>> + Send {
         self.merge_calls.lock().unwrap().push(_method.to_owned());
         let result = self
@@ -254,6 +255,7 @@ fn details() -> PullRequestDetails {
             login: "octocat".to_owned(),
         },
         head_branch: "run_api/run".to_owned(),
+        head_sha: None,
         base_branch: "main".to_owned(),
         timestamps: PullRequestTimestamps {
             created_at: "2027-01-01T00:00:00Z".to_owned(),
@@ -623,6 +625,7 @@ async fn merge_and_close_surface_github_errors_for_safe_retry() {
             &scope().external_id,
             MergeRunPullRequestRequest {
                 method: MergeMethod::Squash,
+                expected_head_sha: None,
             },
         )
         .await
@@ -643,6 +646,7 @@ async fn merge_and_close_surface_github_errors_for_safe_retry() {
             &scope().external_id,
             MergeRunPullRequestRequest {
                 method: MergeMethod::Squash,
+                expected_head_sha: None,
             },
         )
         .await
@@ -676,6 +680,7 @@ async fn merge_and_close_surface_github_errors_for_safe_retry() {
             &scope().external_id,
             MergeRunPullRequestRequest {
                 method: MergeMethod::Merge,
+                expected_head_sha: None,
             },
         )
         .await
@@ -1028,6 +1033,7 @@ async fn repeated_merge_after_success_returns_success_without_a_second_github_me
                 &scope().external_id,
                 MergeRunPullRequestRequest {
                     method: MergeMethod::Squash,
+                    expected_head_sha: None,
                 },
             )
             .await
@@ -1074,6 +1080,7 @@ async fn merge_recovers_when_the_answer_was_lost_but_github_merged() {
             &scope().external_id,
             MergeRunPullRequestRequest {
                 method: MergeMethod::Merge,
+                expected_head_sha: None,
             },
         )
         .await
@@ -1090,6 +1097,7 @@ async fn merge_recovers_when_the_answer_was_lost_but_github_merged() {
             &scope().external_id,
             MergeRunPullRequestRequest {
                 method: MergeMethod::Merge,
+                expected_head_sha: None,
             },
         )
         .await
@@ -1119,6 +1127,7 @@ async fn failed_merge_keeps_the_error_and_a_later_retry_can_succeed() {
             &scope().external_id,
             MergeRunPullRequestRequest {
                 method: MergeMethod::Rebase,
+                expected_head_sha: None,
             },
         )
         .await

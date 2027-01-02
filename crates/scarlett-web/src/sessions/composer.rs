@@ -9,6 +9,26 @@ struct Accepted {
     ok: bool,
 }
 
+fn draft_after_send(current: &str, submitted: &str, succeeded: bool) -> String {
+    if succeeded && current == submitted {
+        String::new()
+    } else {
+        current.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn draft_clears_only_on_success_with_unchanged_text() {
+        assert_eq!(draft_after_send("hello", "hello", true), "");
+        assert_eq!(draft_after_send("hello", "hello", false), "hello");
+        assert_eq!(draft_after_send("edited", "hello", true), "edited");
+    }
+}
+
 #[component]
 pub(super) fn Composer(
     session_id: String,
@@ -41,15 +61,20 @@ pub(super) fn Composer(
                 let body = json!({"message": message});
                 let thread_id = thread_id.clone();
                 spawn(async move {
+                    let current = draft.peek().clone();
                     match api::thread_request::<Accepted>(gloo_net::http::Request::post(&url), &thread_id, Some(&body)).await {
                         Ok(response) if response.ok => {
-                            if *draft.peek() == submitted {
-                                draft.set(String::new());
-                            }
+                            draft.set(draft_after_send(&current, &submitted, true));
                             on_sent.call(());
                         }
-                        Ok(_) => error.set(Some("The session did not accept the message.".into())),
-                        Err(failure) => error.set(Some(failure.to_string())),
+                        Ok(_) => {
+                            draft.set(draft_after_send(&current, &submitted, false));
+                            error.set(Some("The session did not accept the message.".into()));
+                        }
+                        Err(failure) => {
+                            draft.set(draft_after_send(&current, &submitted, false));
+                            error.set(Some(failure.to_string()));
+                        }
                     }
                     sending.set(false);
                 });

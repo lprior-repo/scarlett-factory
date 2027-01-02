@@ -9,6 +9,7 @@ use super::cost_control::{
     authorize_dispatch_with_approvals_in, installed, matching_budgets, usage,
 };
 use super::work_item_funding::AttemptIdentity;
+use super::cost_goal_budget;
 
 const REASON: &str = "dispatch exceeds the approved cost budget";
 
@@ -158,7 +159,7 @@ fn matches_dispatch(
         || slot.provider != context.provider
         || slot.model != context.model
         || slot.grant_microusd < context.grant_microusd
-        || slot.requested_limit < super::cost_control::approval_target(required.budget.limit, required.required)
+        || slot.requested_limit < required.required
         || slot.current_limit != required.budget.limit
     {
         return Ok(false);
@@ -214,6 +215,7 @@ async fn request_budget(
             .fetch_one(&mut **tx).await?
         }
     };
+    cost_goal_budget::pause(tx, &identity.org_id, project, required.budget.id, id, &identity.work_item_id).await?;
     bump_project(tx, &identity.org_id, project).await?;
     approval_dto(lock_approval(tx, &identity.org_id, project, id).await?, context.at)
 }
@@ -316,7 +318,9 @@ pub async fn execute_dispatch_in(
             .ok_or(CostError::NotFound)?;
         consumed.push(approval);
     }
-    authorize_dispatch_with_approvals_in(tx, identity, context, consumed).await
+    authorize_dispatch_with_approvals_in(tx, identity, context, consumed).await?;
+    cost_goal_budget::resume(tx, &identity.org_id, context.project_id, approvals, context.at).await?;
+    Ok(())
 }
 
 pub async fn request_dispatch_approval_in(

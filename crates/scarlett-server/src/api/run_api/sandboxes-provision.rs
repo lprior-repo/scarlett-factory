@@ -147,14 +147,6 @@ async fn ensure<C: ProviderConnector, S: ProvisioningStore>(
             "sandbox specification is invalid",
         ));
     }
-    let client = match connector.connect(scope, environment.provider).await {
-        Ok(Some(client)) => client,
-        Ok(None) => return Err(EnsureSandboxError::Permanent("sandbox provider is not configured")),
-        Err(error) => {
-            tracing::warn!(%error, "sandbox provider connection failed");
-            return Err(EnsureSandboxError::Retry);
-        }
-    };
     let claim = store
         .claim(scope, run_id, environment)
         .await
@@ -169,17 +161,31 @@ async fn ensure<C: ProviderConnector, S: ProvisioningStore>(
         Claim::Busy => return Err(EnsureSandboxError::Retry),
         Claim::Provision(lease) => lease,
     };
-    provision(connector, client.as_ref(), store, scope, &lease).await
+    provision(connector, store, scope, &lease).await
 }
 
 async fn provision<C: ProviderConnector, S: ProvisioningStore>(
     connector: &C,
-    client: &dyn ProviderClient,
     store: &S,
     scope: &ProjectScope,
     lease: &Lease,
 ) -> Result<EnsuredSandbox, EnsureSandboxError> {
-    let created = match create_or_recover(client, lease).await {
+    let client = match connector.connect(scope, lease.provider).await {
+        Ok(Some(client)) => client,
+        Ok(None) => {
+            return Err(abandon(
+                store,
+                lease,
+                EnsureSandboxError::Permanent("sandbox provider is not configured"),
+            )
+            .await);
+        }
+        Err(error) => {
+            tracing::warn!(%error, "sandbox provider connection failed");
+            return Err(abandon(store, lease, EnsureSandboxError::Retry).await);
+        }
+    };
+    let created = match create_or_recover(client.as_ref(), lease).await {
         Ok(created) => created,
         Err(error) => return Err(abandon(store, lease, error).await),
     };

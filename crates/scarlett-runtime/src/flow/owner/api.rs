@@ -212,6 +212,9 @@ pub async fn start_yaml(
     if !valid_name(project) || !valid_name(key) {
         return Err(invalid("invalid flow start"));
     }
+    if let Some(run) = replay_yaml(pool, project, key, source, &context, None).await? {
+        return Ok(run);
+    }
     let (graph, input) = prepare_start(source, context)?;
     store::runs::start_compiled(
         pool,
@@ -259,6 +262,9 @@ pub async fn start_yaml_with_id(
 ) -> Result<Uuid, sqlx::Error> {
     if !valid_name(project) || !valid_name(key) {
         return Err(invalid("invalid flow start"));
+    }
+    if let Some(run) = replay_yaml(pool, project, key, source, &context, parent).await? {
+        return Ok(run);
     }
     let (graph, input) = prepare_start(source, context)?;
     store::runs::start_compiled_with_id(
@@ -324,6 +330,12 @@ pub async fn begin_yaml(
     context: Value,
     requested: Option<store::runs::Requested>,
 ) -> Result<store::runs::Begun, store::runs::StartError> {
+    if !valid_name(project) || !valid_name(key) {
+        return Err(store::runs::StartError::InvalidArguments);
+    }
+    if let Some(run) = replay_yaml(pool, project, key, source, &context, None).await? {
+        return Ok(store::runs::Begun::Replayed(run));
+    }
     let (graph, input) = prepare_yaml(project, key, source, context)?;
     store::runs::begin_compiled(
         pool,
@@ -370,6 +382,12 @@ pub async fn begin_yaml_with_id(
     context: Value,
     requested: store::runs::Requested,
 ) -> Result<store::runs::Begun, store::runs::StartError> {
+    if !valid_name(project) || !valid_name(key) {
+        return Err(store::runs::StartError::InvalidArguments);
+    }
+    if let Some(run) = replay_yaml(pool, project, key, source, &context, None).await? {
+        return Ok(store::runs::Begun::Replayed(run));
+    }
     let (graph, input) = prepare_yaml(project, key, source, context)?;
     store::runs::begin_compiled_with_id(
         pool,
@@ -383,6 +401,43 @@ pub async fn begin_yaml_with_id(
         Some(requested),
     )
     .await
+}
+
+async fn replay_yaml(
+    pool: &PgPool,
+    project: &str,
+    key: &str,
+    source: &str,
+    context: &Value,
+    parent: Option<Uuid>,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    use sha2::{Digest, Sha256};
+    use sqlx::Row;
+    let Some(row) = sqlx::query(
+        "SELECT r.run_id, r.engine_version, r.parent_run, g.source, g.body, i.body AS input \
+         FROM flow.run r JOIN flow.graph g ON g.digest = r.graph_digest \
+         LEFT JOIN flow.inbox i ON i.run_id = r.run_id AND i.dedupe_key = 'start' \
+         WHERE r.project_id = $1 AND r.start_key = $2",
+    ).bind(project).bind(key).fetch_optional(pool).await? else { return Ok(None); };
+    let stored_source: &str = row.try_get("source")?;
+    if Sha256::digest(stored_source.as_bytes()) != Sha256::digest(source.as_bytes())
+        || row.try_get::<i32, _>("engine_version")? != ENGINE_VERSION
+        || row.try_get::<Option<Uuid>, _>("parent_run")? != parent
+        || !results::safe(context)
+    {
+        return Err(invalid("start conflict"));
+    }
+    let graph: scarlett_flow::graph::Graph = serde_json::from_slice(row.try_get("body")?)
+        .map_err(|_| invalid("invalid stored flow graph"))?;
+    let resolved = scarlett_flow::yaml::inputs::resolve(&graph, context.clone())
+        .map_err(|message| invalid(&message))?;
+    let body = row.try_get::<Option<&[u8]>, _>("input")?.ok_or_else(|| invalid("start conflict"))?;
+    let stored: Event = serde_json::from_str(&codec::unpack(body)?)
+        .map_err(|_| invalid("invalid stored flow input"))?;
+    if !stored.start_view().is_some_and(|(execution, input)| execution == 0 && **input == resolved) {
+        return Err(invalid("start conflict"));
+    }
+    Ok(Some(row.try_get("run_id")?))
 }
 
 fn prepare_start(source: &str, context: Value) -> Result<(Vec<u8>, String), sqlx::Error> {
@@ -933,6 +988,7 @@ pub async fn cancel_execution(
             policy_decision: None,
             starts_attempt: false,
             dedicated_cancel: true,
+            root_cancellation: true,
         },
     )
     .await
@@ -967,6 +1023,7 @@ pub async fn cancel_execution_in(
             policy_decision: None,
             starts_attempt: false,
             dedicated_cancel: true,
+            root_cancellation: true,
         },
     )
     .await
@@ -1080,6 +1137,7 @@ async fn submit(
                 }
             ),
             dedicated_cancel: false,
+            root_cancellation: matches!(event, Event::Cancel(Target::Root)),
         },
     )
     .await

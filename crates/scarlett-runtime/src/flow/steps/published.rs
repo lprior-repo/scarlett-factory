@@ -33,7 +33,20 @@ pub async fn watch(pool: PgPool, version: i32, poll: Duration) -> Infallible {
 async fn settle(pool: &PgPool, open: &Open) -> Result<(), sqlx::Error> {
     let mut finding = lookup::inspect(&open.effect, &open.parent, false, &open.objects).await;
     if finding == Recovery::Finish {
-        finding = lookup::finish(&open.effect, &open.parent, false, &open.objects).await;
+        let Some(authorization) = crate::pg::worker_keys::lock_for_delivery(
+            pool, &open.effect.project_id, open.verifier_enrollment,
+        ).await? else {
+            let body = results::finish(open.key(), failure("not_verified"))?;
+            return effect_receipt::conclude(pool, open, Finding::Recorded(&body)).await;
+        };
+        finding = match tokio::time::timeout(
+            Duration::from_secs(210),
+            lookup::finish(&open.effect, &open.parent, false, &open.objects),
+        ).await {
+            Ok(finding) => finding,
+            Err(_) => Recovery::Unreachable,
+        };
+        authorization.commit().await?;
     }
     match finding {
         Recovery::Published => {

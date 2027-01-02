@@ -28,7 +28,7 @@ pub(super) async fn dispatch(
     let record: Result<Option<(String, String, String)>, sqlx::Error> = sqlx::query_as(
         r#"SELECT "authorId", scope, toolkit
            FROM public.scarlett_tool_provider_connections
-           WHERE "providerId" = $1 AND "connectionId" = $2 AND org_id = $4 AND project_id = $5
+           WHERE "providerId" = $1 AND "connectionId" = $2 AND org_id = $4 AND project_id = $5 AND NOT revoking
            ORDER BY ("authorId" = $3) DESC,
                     ("authorId" = 'shared' AND scope = 'shared') DESC,
                     "authorId"

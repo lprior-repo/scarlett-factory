@@ -31,6 +31,12 @@ struct RecoveryProgress {
     last_recovery_ms: Option<i64>,
 }
 
+#[derive(Default)]
+struct AgedProgress {
+    last_recovery_ms: Option<i64>,
+    cursor: Option<(String, String)>,
+}
+
 #[derive(Clone)]
 pub(super) struct Maintenance {
     effects: Effects,
@@ -39,6 +45,8 @@ pub(super) struct Maintenance {
     metrics_retention: Arc<Mutex<RetentionProgress>>,
     fleet_recovery: Arc<Mutex<RecoveryProgress>>,
     funding_recovery: Arc<Mutex<RecoveryProgress>>,
+    aged_sweep: Arc<Mutex<AgedProgress>>,
+    improvement_sweep: Arc<Mutex<RecoveryProgress>>,
     request_costs: Option<RequestCosts>,
     cost_lookup: Arc<Mutex<()>>,
 }
@@ -56,7 +64,54 @@ impl Maintenance {
             metrics_retention: Arc::new(Mutex::new(RetentionProgress::default())),
             fleet_recovery: Arc::new(Mutex::new(RecoveryProgress::default())),
             funding_recovery: Arc::new(Mutex::new(RecoveryProgress::default())),
+            aged_sweep: Arc::new(Mutex::new(AgedProgress::default())),
+            improvement_sweep: Arc::new(Mutex::new(RecoveryProgress::default())),
         }
+    }
+}
+
+impl Maintenance {
+    async fn create_improvements_if_due(&self) -> Result<(), String> {
+        let now = SystemClock::now_ms();
+        let mut progress = self.improvement_sweep.lock().await;
+        if progress.last_recovery_ms.is_some_and(|last| now.saturating_sub(last) < 3_600_000) { return Ok(()) }
+        let path = std::env::var_os(scarlett_runtime::goals::GOALS_FILE_ENV);
+        let projects: Vec<(String, String)> = sqlx::query_as("SELECT org_id,id::text FROM projects ORDER BY org_id,id LIMIT 1000")
+            .fetch_all(&self.effects.storage.pool).await.map_err(|error| error.to_string())?;
+        for (org, project) in projects {
+            scarlett_runtime::daily::monthly_learning::close_month(&self.effects.storage.pool, &org, &project, chrono::Utc::now().date_naive()).await.map_err(|error| error.to_string())?;
+            let report = scarlett_runtime::daily::report(&self.effects.storage.pool, path.as_deref().map(std::path::Path::new), &org, &project, None, (chrono::Utc::now(), &chrono::Local)).await.map_err(|error| error.to_string())?;
+            if let Some(constraint) = &report.weekly_constraint && let Some(week) = constraint.weeks.first() {
+                let objective = report.goals.first().map(|goal| goal.id.as_str());
+                scarlett_runtime::daily::improvement_work::create_for_week(&self.effects.storage.pool, &org, &project, &constraint.board, &constraint.phase, week.from, week.to, objective).await.map_err(|error| error.to_string())?;
+            }
+        }
+        progress.last_recovery_ms = Some(now);
+        Ok(())
+    }
+}
+
+impl Maintenance {
+    async fn sweep_aged_if_due(&self) -> Result<(), String> {
+        let Some(path) = std::env::var_os(scarlett_runtime::goals::GOALS_FILE_ENV) else { return Ok(()) };
+        let now = SystemClock::now_ms();
+        let mut progress = self.aged_sweep.lock().await;
+        if progress.last_recovery_ms.is_some_and(|last| now.saturating_sub(last) < 60_000) { return Ok(()) }
+        let (org_cursor, project_cursor) = progress.cursor.as_ref().map_or(("", ""), |(org, project)| (org.as_str(), project.as_str()));
+        let projects: Vec<(String, String)> = sqlx::query_as("SELECT org_id,id::text FROM projects WHERE (org_id,id::text)>($1,$2) ORDER BY org_id,id::text LIMIT 32")
+            .bind(org_cursor).bind(project_cursor).fetch_all(&self.effects.storage.pool).await.map_err(|error| error.to_string())?;
+        if projects.is_empty() {
+            progress.cursor = None;
+            progress.last_recovery_ms = Some(now);
+            return Ok(());
+        }
+        for (org, project) in projects {
+            scarlett_runtime::goals::hypothesis_work::sweep(&self.effects.storage.pool, std::path::Path::new(&path), &org, &project).await.map_err(|error| error.to_string())?;
+            let changed = scarlett_runtime::goals::sweep_aged(&self.effects.storage.pool, std::path::Path::new(&path), &org, &project).await.map_err(|error| error.to_string())?;
+            if changed >= 100 { break; }
+            progress.cursor = Some((org, project));
+        }
+        Ok(())
     }
 }
 
@@ -234,7 +289,9 @@ impl MaintenanceHandler for Maintenance {
                     let funding = self.recover_funding_if_due().await;
                     let fleet = self.recover_expired_fleet_if_due().await;
                     let metrics = self.prune_metrics_if_due().await;
-                    funding.and(fleet).and(metrics)?;
+                    let aged = self.sweep_aged_if_due().await;
+                    let improvements = self.create_improvements_if_due().await;
+                    funding.and(fleet).and(metrics).and(aged).and(improvements)?;
                     Ok(completed)
                 }
                 MaintenanceLane::RouteAgain => {

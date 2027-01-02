@@ -88,6 +88,7 @@ impl MergeMethod {
 #[derive(Clone, Debug, Deserialize)]
 pub struct MergeRunPullRequestRequest {
     pub method: MergeMethod,
+    pub expected_head_sha: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -319,6 +320,11 @@ where
             .await?
             .ok_or_else(|| no_stored_record(external_run_id))?;
         let github = self.github.as_ref().ok_or_else(integration_unavailable)?;
+        if request.expected_head_sha.as_deref().is_some_and(|sha| {
+            !matches!(sha.len(), 40 | 64) || !sha.bytes().all(|byte| byte.is_ascii_hexdigit())
+        }) {
+            return Err(ApiError::new(ApiErrorKind::BadRequest, Some("invalid_review_head"), "Expected a full reviewed commit SHA."));
+        }
         let intent = self
             .store
             .request_merge(&scope, request.method.as_str(), (self.clock)())
@@ -341,6 +347,7 @@ where
                 &link.repo,
                 link.number,
                 request.method.as_str(),
+                request.expected_head_sha.as_deref(),
             )
             .await
         {

@@ -1,5 +1,45 @@
 use serde::{Deserialize, Serialize};
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TestAction {
+    Change,
+    Rename,
+    Remove,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovedTestChange {
+    pub crate_name: String,
+    pub target: String,
+    pub module_path: String,
+    pub name: String,
+    pub action: TestAction,
+}
+
+pub fn valid_test_changes(changes: &[ApprovedTestChange]) -> bool {
+    fn identifier(value: &str) -> bool {
+        value.len() <= 128 && value.as_bytes().first().is_some_and(|byte|
+            byte.is_ascii_alphabetic() || *byte == b'_')
+            && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    }
+    fn target(value: &str) -> bool {
+        !value.is_empty() && value.len() <= 128 && value.bytes().all(|byte|
+            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    }
+    if changes.len() > 128 {
+        return false;
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    changes.iter().all(|change| {
+        target(&change.crate_name) && target(&change.target) && identifier(&change.name)
+            && change.module_path.len() <= 512
+            && (change.module_path.is_empty() || change.module_path.split("::").all(identifier))
+            && seen.insert((&change.crate_name, &change.target, &change.module_path, &change.name))
+    })
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ContractClause {

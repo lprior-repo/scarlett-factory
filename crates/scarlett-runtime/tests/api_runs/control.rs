@@ -20,6 +20,9 @@ use uuid::Uuid;
 #[path = "control/early_answer.rs"]
 mod early_answer;
 
+#[path = "control/projection_incremental.rs"]
+mod projection_incremental;
+
 #[path = "control/typed_answer.rs"]
 mod typed_answer;
 

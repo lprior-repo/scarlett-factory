@@ -65,7 +65,7 @@ fn validate_root_keys(at: &Source, root: &Map<String, Value>) -> Result<(), Erro
     for key in root.keys() {
         let known = matches!(
             key.as_str(),
-            "name" | "nodes" | "scopes" | "entry" | "entries" | "finish" | "params" | "env" | "inputs"
+            "name" | "nodes" | "scopes" | "entry" | "entries" | "finish" | "params" | "env" | "inputs" | "goal" | "pull_request"
         );
         if !known {
             return Err(at.error(
@@ -78,6 +78,16 @@ fn validate_root_keys(at: &Source, root: &Map<String, Value>) -> Result<(), Erro
 }
 
 fn validate_name(at: &Source, root: &Map<String, Value>) -> Result<(), Error> {
+    if root.get("goal").is_some_and(|value| !value.is_string() && !value.is_null()) {
+        return Err(at.error("/goal", "goal must be text"));
+    }
+    if root.get("pull_request").is_some_and(|value| {
+        !value.is_null() && value.as_object().is_none_or(|config| {
+            config.get("enabled").is_some_and(|enabled| !enabled.is_boolean())
+        })
+    }) {
+        return Err(at.error("/pull_request", "pull_request must be a mapping with a boolean enabled field"));
+    }
     let bad = root
         .get("name")
         .is_some_and(|value| value.as_str().is_none_or(|name| name.trim().is_empty()));

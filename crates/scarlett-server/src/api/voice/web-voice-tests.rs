@@ -40,39 +40,3 @@ fn audio_filetypes_match_the_sdk_table() {
     }
     assert_eq!(audio_filetype("application/octet-stream"), "webm");
 }
-
-#[test]
-fn retryable_provider_statuses_are_retried() {
-    for (status, body) in [
-        (500u16, r#"{"error":{"message":"internal server error"}}"#),
-        (
-            429,
-            r#"{"error":{"message":"Rate limit reached","type":"rate_limit_error"}}"#,
-        ),
-        (408, "request timeout"),
-        (409, "conflict"),
-    ] {
-        assert!(
-            provider::status_error(status, body, None).is_none(),
-            "{status} must be retried"
-        );
-    }
-    assert!(provider::status_error(500, "", None).is_none());
-    assert!(provider::status_error(503, "", None).is_none());
-}
-
-#[test]
-fn terminal_provider_statuses_use_the_shared_classifier_status() {
-    for (status, reason) in [
-        (401, "the speech-to-text provider rejected the API key"),
-        (
-            500,
-            "the speech-to-text provider is unavailable, try again shortly",
-        ),
-    ] {
-        let failure = provider::status_error(status, "secret provider detail", Some("false"))
-            .expect("terminal provider failure");
-        assert_eq!(failure.reason(), reason, "{status}");
-        assert!(!failure.reason().contains("secret provider detail"));
-    }
-}

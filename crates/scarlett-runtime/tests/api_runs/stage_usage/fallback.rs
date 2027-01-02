@@ -13,7 +13,17 @@ async fn fallback_preserves_each_route_usage_in_stage_projection() -> TestResult
     let run = start(&pool, &project, input).await?.id;
     let mut tx = pool.begin().await?;
     use scarlett_runtime::flow::owner::{HoldChange, HoldReason, release};
-    assert_eq!(release(&mut tx, project.project(), run, HoldReason::Submitted).await?, HoldChange::Changed);
+    assert_eq!(
+        release(
+            &mut tx,
+            project.project(),
+            run,
+            HoldReason::Submitted,
+            &Actor::User("user-1".to_owned()),
+        )
+        .await?,
+        HoldChange::Changed
+    );
     tx.commit().await?;
     let shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id=$1 AND project_id=$2")
         .bind(run).bind(project.project()).fetch_one(&pool).await?;

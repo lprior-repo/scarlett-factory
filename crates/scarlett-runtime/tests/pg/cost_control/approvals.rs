@@ -53,6 +53,35 @@ async fn consume_once(
 
 #[tokio::test]
 #[ignore = "requires a disposable local PostgreSQL database"]
+async fn exhausted_goal_budget_requests_owner_and_blocks_linked_work() -> TestResult {
+    factory_schema::with_factory_pool("goalbudgetapproval", |pool, _| async move {
+        schema(&pool).await?;
+        let project = id(1);
+        seed_project(&pool, 1).await?;
+        sqlx::query("INSERT INTO factory_board_items VALUES ($1,$2,'item','{\"objectiveId\":\"goal-a\"}')")
+            .bind(work_item_funding::ORG).bind(project.to_string()).execute(&pool).await?;
+        let mut tx = pool.begin().await?;
+        create_budget(&mut tx, work_item_funding::ORG, project, &BudgetInput { id: id(2), owner_id: OWNER.into(), goal_id: Some("goal-a".into()), tier: "mid".into(), unit: "microUsd".into(), period: "daily".into(), limit_amount: GRANT / 2 }, Timestamp::now()).await?;
+        tx.commit().await?;
+        let identity = start(&pool, 10, project, "item", 500).await?;
+        let mut tx = pool.begin().await?;
+        let result = authorize_or_request_dispatch_in(&mut tx, &identity, context(project, Uuid::nil(), Timestamp::now())).await?;
+        tx.commit().await?;
+        let DispatchAuthorization::ApprovalRequired(approval) = result else { panic!("expected approval") };
+        let state: (String, Uuid, String) = sqlx::query_as("SELECT status,approval_id,blocked_work_item_id FROM factory_goal_budget_states WHERE org_id=$1 AND project_id=$2 AND goal_id='goal-a'")
+            .bind(work_item_funding::ORG).bind(project).fetch_one(&pool).await?;
+        assert_eq!(state, ("needs_owner".into(), approval.approval_id, "item".into()));
+        assert_eq!(approval.spent, Some(0));
+        let mut tx = pool.begin().await?;
+        let admitted = scarlett_runtime::adapters::work_plan_admission::admit(&mut tx, work_item_funding::ORG, &project.to_string(), "item").await?;
+        assert!(admitted.is_none());
+        tx.rollback().await?;
+        Ok(())
+    }).await
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable local PostgreSQL database"]
 async fn an_approval_is_consumed_once_and_cannot_be_reused() -> TestResult {
     factory_schema::with_factory_pool("costreuse", |pool, _| async move {
         schema(&pool).await?;

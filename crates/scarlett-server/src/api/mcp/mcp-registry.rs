@@ -66,6 +66,9 @@ impl Hosted {
                 route.starts_with("resources/")
                     || route.starts_with("tasks/")
                     || route.starts_with("events/")
+                    || (request.method() == axum::http::Method::POST
+                        && route.starts_with("tools/")
+                        && route.ends_with("/execute"))
             }
         }
     }

@@ -175,6 +175,25 @@ async fn project_scoped_rest_requires_a_known_project_owned_by_the_caller() -> T
     Ok(())
 }
 
+#[tokio::test]
+async fn tool_execution_rejects_unverified_projects() -> TestResult {
+    let fx = fixture().await?;
+    seed_project(&fx, "local", PROJECT).await?;
+    seed_project(&fx, "foreign", OTHER_PROJECT).await?;
+    seed_mcp_credential(&fx, PROJECT, None).await?;
+    let router = with_mcp_credential(hosted(router_for(&fx).await?, HostOptions::default()), PROJECT)?;
+    let path = "/api/mcp/scarlett/tools/list_agents/execute";
+    for (project, expected) in [(None, StatusCode::BAD_REQUEST), (Some(OTHER_PROJECT), StatusCode::NOT_FOUND), (Some(PROJECT), StatusCode::OK)] {
+        let (status, _, bytes) = raw_project(&router, Method::POST, path, Some(json!({"data":{}})), project).await?;
+        assert_eq!(status, expected, "{}", String::from_utf8_lossy(&bytes));
+        if expected == StatusCode::OK {
+            let body: Value = serde_json::from_slice(&bytes)?;
+            assert!(body["result"]["agents"].is_array());
+        }
+    }
+    Ok(())
+}
+
 fn tool(name: &str, args: Value) -> Value {
     json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":name,"arguments":args}})
 }

@@ -322,7 +322,7 @@ async fn mounted_trace_scoring_rejects_retired_scarlett_model_without_calling_en
         .layer(axum::Extension(gateway.config.clone()));
 
     let (status, body) = post(&router, request(RETIRED_SCORER)).await?;
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
         body["error"],
         "Scorer is not supported by the native trace scoring runtime"

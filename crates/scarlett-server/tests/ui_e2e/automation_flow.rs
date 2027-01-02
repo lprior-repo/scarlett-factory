@@ -523,12 +523,18 @@ pub async fn schedule_detail_toggles(world: &World) -> anyhow::Result<()> {
         .goto(&format!("/factories/{project}/schedules/{schedule}"))
         .await?;
     world.settled().await?;
-    let toggle = "//*[@data-testid='schedule-toggle-button']";
-    world.click(toggle).await?;
+    let path = format!("/api/schedules/{schedule}");
+    let pause = "//*[@data-testid='schedule-toggle-button' and normalize-space(.)='Pause']";
+    let resume = "//*[@data-testid='schedule-toggle-button' and normalize-space(.)='Resume']";
+    world.click(pause).await?;
     world.wait_text("Schedule paused").await?;
+    let (status, paused) = world.api("GET", Some(project), &path, None).await?;
+    anyhow::ensure!(status == 200 && paused["status"] == "paused", "pause was not persisted");
     world.reload().await?;
-    world.settled().await?;
-    world.find(toggle).await?;
-    world.click(toggle).await?;
-    world.wait_text("Schedule resumed").await
+    world.click(resume).await?;
+    world.wait_text("Schedule resumed").await?;
+    let (status, active) = world.api("GET", Some(project), &path, None).await?;
+    anyhow::ensure!(status == 200 && active["status"] == "active", "resume was not persisted");
+    world.find(pause).await?;
+    Ok(())
 }

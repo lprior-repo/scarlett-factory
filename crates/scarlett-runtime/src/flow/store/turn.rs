@@ -570,20 +570,8 @@ async fn save_batch_once(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<boo
             .execute(&mut *tx)
             .await?;
     }
-    let mut stream_items: Vec<super::stream::StreamAppend> = Vec::with_capacity(batch.len());
-    for ((lease, _), count) in batch.iter().zip(payloads.rec_counts.iter()) {
-        if *count <= 0 {
-            continue;
-        }
-        stream_items.push(super::stream::StreamAppend {
-            run_id: lease.run_id,
-            execution: lease.execution,
-            first_seq: lease.next_seq,
-            record_count: *count,
-        });
-    }
-    if !stream_items.is_empty() {
-        super::stream::append_flow_records(&mut tx, &stream_items).await?;
+    for (lease, save) in batch {
+        super::stream::append_positioned(&mut tx, lease.run_id, lease.execution, lease.next_seq, &save.records).await?;
     }
     super::snapshots::save_batch(&mut tx, batch, &payloads.total_bytes).await?;
     super::inbox::apply_batch(&mut tx, batch).await?;

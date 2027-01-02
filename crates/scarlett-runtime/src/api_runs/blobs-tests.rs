@@ -10,6 +10,12 @@ const ORG: &str = "org";
 const PROJECT: &str = "project";
 const OTHER_PROJECT: &str = "other-project";
 
+#[path = "checkpoint_notice_tests.rs"]
+mod checkpoint_notice_tests;
+
+#[path = "capture_limits_tests.rs"]
+mod capture_limits_tests;
+
 #[test]
 fn selection_is_smallest_first_and_inclusive() {
     let entry = |path: &str, size: u64| CaptureEntry {
@@ -906,5 +912,72 @@ async fn run_changes_preserve_legacy_null_coverage_and_finalized_capture() {
     assert_eq!(stored.final_patch_cut, None);
     assert_eq!(stored.final_content_unavailable, None);
     assert_eq!(stored.final_ignored_content_present, None);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn artifact_notices_survive_recreated_sources_and_deduplicate() {
+    use crate::api_runs::{EventSource, ItemBody, PgEventSource, Scope, StreamPageRequest};
+    use crate::api_runs::stage_checkpoints::Capture;
+    use crate::flow::steps::sandbox::stage_finish::{patterns, scan, MAX_FILE_BYTES};
+    use crate::flow::store::types::StepKey;
+    let fixture = Fixture::new().await;
+    for migration in [
+        include_str!("../../../../migrations/0531-api-run-stage-checkpoints.sql"),
+        include_str!("../../../../migrations/0538-stage-checkpoint-details.sql"),
+        include_str!("../../../../migrations/0549-checkpoint-run-diff.sql"),
+        include_str!("../../../../migrations/0545-artifact-size-notices.sql"),
+    ] { sqlx::raw_sql(migration).execute(&fixture.pool).await.unwrap(); }
+    let run = Uuid::new_v4();
+    fixture.register(run).await;
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("bad\nname.dat");
+    std::fs::File::create(&path).unwrap().set_len(MAX_FILE_BYTES + 1).unwrap();
+    let capture = |stage: i64| {
+        let (files, artifact_warning, oversized) = scan(&std::fs::File::open(root.path()).unwrap(), &patterns(&["*.dat".into()]).unwrap()).unwrap();
+        let key = StepKey { run_id: run, execution: 1, firing: stage, attempt: 0 };
+        let capture = Capture { org: ORG.into(), project: PROJECT.into(), stage_id: format!("stage{stage}"),
+            parent: "parent".into(), sha: "checkpoint".into(), branch: "run".into(),
+            diff: Vec::new(), truncated: false, base: "base".into(), run_diff: Vec::new(),
+            run_truncated: false, artifact_warning, files, oversized };
+        (key, capture)
+    };
+    let (key1, first) = capture(1);
+    let (key2, second) = capture(2);
+    let pool = &fixture.pool;
+    let insert = |key, capture: Capture| async move {
+        let mut tx = pool.begin().await.unwrap();
+        capture.record(pool, &mut tx, key).await.unwrap();
+        tx.commit().await.unwrap();
+    };
+    tokio::join!(insert(key1, first), insert(key2, second));
+    let scope = Scope::new(ORG, PROJECT).unwrap();
+    let source = PgEventSource::new(fixture.pool.clone(), scope.clone());
+    let page = source.read_page(StreamPageRequest { run, after: 0, limit: 20 }).await.unwrap();
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.head, 1);
+    drop(source);
+    std::fs::File::options().write(true).open(&path).unwrap().set_len(MAX_FILE_BYTES + 2).unwrap();
+    std::fs::File::create(root.path().join("other.dat")).unwrap().set_len(MAX_FILE_BYTES + 1).unwrap();
+    let (key, third) = capture(3);
+    insert(key, third).await;
+    let source = PgEventSource::new(fixture.pool.clone(), scope);
+    let page = source.read_page(StreamPageRequest { run, after: 0, limit: 20 }).await.unwrap();
+    assert_eq!(page.items.len(), 3);
+    assert_eq!(page.head, 3);
+    assert_eq!(page.items.iter().map(|item| item.seq).collect::<Vec<_>>(), vec![1, 2, 3]);
+    let ItemBody::Record { body, .. } = &page.items[0].body else { panic!("expected warning"); };
+    assert_eq!(body["code"], "artifact_size_limit_exceeded");
+    assert_eq!(body["level"], "warn");
+    assert_eq!(body["message"], "Artifact 'bad\\nname.dat' is 10485761 bytes and exceeds the size limit of 10485760 bytes");
+    let mut messages: Vec<_> = page.items[1..].iter().map(|item| {
+        let ItemBody::Record { body, .. } = &item.body else { panic!("expected warning"); };
+        body["message"].as_str().unwrap()
+    }).collect();
+    messages.sort_unstable();
+    assert_eq!(messages, vec![
+        "Artifact 'bad\\nname.dat' is 10485762 bytes and exceeds the size limit of 10485760 bytes",
+        "Artifact 'other.dat' is 10485761 bytes and exceeds the size limit of 10485760 bytes",
+    ]);
     fixture.close().await;
 }

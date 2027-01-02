@@ -4,10 +4,13 @@ use axum::response::Response;
 use chrono::{Duration, Utc};
 use serde_json::{Value, json};
 use sqlx::types::Json;
+use std::sync::Arc;
+use uuid::Uuid;
 
 use super::oauth_random::random_uuid;
 use super::request_auth::{RequestAuth, resolve_request_auth};
-use super::sandbox_env_input::secret_read::{ReadError, read_secret};
+use super::gitlab::DirectGitLab;
+use super::sandbox_env_input::secret_read::read_secret;
 use super::{ProjectReads, native_json};
 
 const SESSION_TTL_MINUTES: i64 = 10;
@@ -16,8 +19,8 @@ const CODE_LIMIT: usize = 64 * 1024;
 pub(super) async fn connect(storage: ProjectReads, request: Request) -> Response {
     let headers = request.headers();
     let auth = match resolve_request_auth(&request) {
-        Ok(auth) => auth,
-        Err(_) => {
+        Ok(auth) if auth.org_id == "local" && auth.user_id == "local" => auth,
+        _ => {
             return native_json(
                 StatusCode::UNAUTHORIZED,
                 json!({"error":"unauthorized"}),
@@ -48,6 +51,10 @@ pub(super) async fn connect(storage: ProjectReads, request: Request) -> Response
             headers,
         );
     };
+    let base_url = gitlab_base_url();
+    let Some(mut url) = oauth_endpoint(&base_url, "authorize") else {
+        return native_json(StatusCode::SERVICE_UNAVAILABLE, json!({"error":"gitlab_oauth_not_configured"}), headers);
+    };
     let state = random_uuid();
     let inserted = sqlx::query(
         "INSERT INTO oauth_login_sessions (session_id, org_id, user_id, provider, kind, credential_scope, pending, expires_at, next_poll_at, created_at) VALUES ($1, $2, $3, 'gitlab', 'authorization-code', NULL, $4, $5, NULL, now())",
@@ -55,7 +62,7 @@ pub(super) async fn connect(storage: ProjectReads, request: Request) -> Response
     .bind(&state)
     .bind(&auth.org_id)
     .bind(&auth.user_id)
-    .bind(Json(json!({"redirectUri": redirect_uri, "baseUrl": gitlab_base_url()})))
+    .bind(Json(json!({"redirectUri": redirect_uri, "baseUrl": base_url})))
     .bind(Utc::now() + Duration::minutes(SESSION_TTL_MINUTES))
     .execute(&storage.pool)
     .await;
@@ -67,20 +74,6 @@ pub(super) async fn connect(storage: ProjectReads, request: Request) -> Response
             headers,
         );
     }
-    let Some(endpoint) = oauth_endpoint("oauth/authorize") else {
-        return native_json(
-            StatusCode::SERVICE_UNAVAILABLE,
-            json!({"error":"gitlab_oauth_not_configured"}),
-            headers,
-        );
-    };
-    let Ok(mut url) = url::Url::parse(&endpoint) else {
-        return native_json(
-            StatusCode::SERVICE_UNAVAILABLE,
-            json!({"error":"gitlab_oauth_not_configured"}),
-            headers,
-        );
-    };
     url.query_pairs_mut()
         .append_pair("client_id", &client_id)
         .append_pair("redirect_uri", &redirect_uri)
@@ -93,9 +86,9 @@ pub(super) async fn connect(storage: ProjectReads, request: Request) -> Response
 
 pub(super) async fn callback(storage: ProjectReads, request: Request) -> Response {
     let headers = request.headers();
-    let auth = match resolve_request_auth(&request) {
-        Ok(auth) => auth,
-        Err(_) => {
+    let auth = match callback_auth(&request) {
+        Ok(auth) if auth.org_id == "local" && auth.user_id == "local" => auth,
+        _ => {
             return native_json(
                 StatusCode::UNAUTHORIZED,
                 json!({"error":"unauthorized"}),
@@ -162,7 +155,10 @@ pub(super) async fn callback(storage: ProjectReads, request: Request) -> Respons
             headers,
         );
     };
-    let token = match exchange_code(code, redirect_uri).await {
+    let Some(base_url) = pending.get("baseUrl").and_then(Value::as_str) else {
+        return native_json(StatusCode::BAD_REQUEST, json!({"error":"invalid_gitlab_oauth_state"}), headers);
+    };
+    let mut token = match exchange_code(base_url, code, redirect_uri).await {
         Ok(token) => token,
         Err(error) => {
             tracing::warn!(%error, "GitLab OAuth token exchange failed");
@@ -173,6 +169,7 @@ pub(super) async fn callback(storage: ProjectReads, request: Request) -> Respons
             );
         }
     };
+    token["redirectUri"] = json!(redirect_uri);
     let encrypted = match storage.sandbox_env_key.encrypt(&token) {
         Ok(value) => Json(Value::String(value)),
         Err(error) => {
@@ -185,12 +182,12 @@ pub(super) async fn callback(storage: ProjectReads, request: Request) -> Respons
         }
     };
     let saved = sqlx::query(
-        "INSERT INTO integration_connections (id, integration_id, org_id, user_id, data, metadata, created_at, updated_at) VALUES (gen_random_uuid(), 'gitlab', $1, $2, $3, $4, now(), now()) ON CONFLICT (integration_id, org_id) DO UPDATE SET user_id=EXCLUDED.user_id, data=EXCLUDED.data, metadata=EXCLUDED.metadata, updated_at=now()",
+        "INSERT INTO integration_connections (id, integration_id, org_id, user_id, data, metadata, created_at, updated_at) VALUES (gen_random_uuid(), 'gitlab', $1, $2, $3, $4, now(), now()) ON CONFLICT (integration_id, org_id) DO UPDATE SET id=EXCLUDED.id, user_id=EXCLUDED.user_id, data=EXCLUDED.data, metadata=EXCLUDED.metadata, updated_at=now()",
     )
     .bind(&auth.org_id)
     .bind(&auth.user_id)
     .bind(encrypted)
-    .bind(Json(json!({"provider":"gitlab","host":pending.get("baseUrl").cloned().unwrap_or_else(|| json!("https://gitlab.com"))})))
+    .bind(Json(json!({"provider":"gitlab","host":base_url})))
     .execute(&storage.pool)
     .await;
     if let Err(error) = saved {
@@ -204,77 +201,272 @@ pub(super) async fn callback(storage: ProjectReads, request: Request) -> Respons
     redirect(headers, "/?gitlab=connected")
 }
 
-async fn exchange_code(code: &str, redirect_uri: &str) -> Result<Value, &'static str> {
-    let client_id = nonempty_env("GITLAB_OAUTH_CLIENT_ID").ok_or("missing client id")?;
-    let client_secret =
-        nonempty_env("GITLAB_OAUTH_CLIENT_SECRET").ok_or("missing client secret")?;
-    let endpoint = oauth_endpoint("oauth/token").ok_or("invalid GitLab URL")?;
-    let client = rig_reqwest::reqwest::Client::builder()
-        .no_proxy()
-        .redirect(rig_reqwest::reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(15))
-        .build()
-        .map_err(|_| "HTTP client unavailable")?;
-    let form = form_urlencoded::Serializer::new(String::new())
-        .extend_pairs([
-            ("client_id", client_id.as_str()),
-            ("client_secret", client_secret.as_str()),
-            ("code", code),
-            ("grant_type", "authorization_code"),
-            ("redirect_uri", redirect_uri),
-        ])
-        .finish();
-    let response = client
-        .post(endpoint)
-        .header("content-type", "application/x-www-form-urlencoded")
-        .body(form)
-        .send()
-        .await
-        .map_err(|_| "token exchange request failed")?;
-    if !response.status().is_success() {
-        return Err("token exchange rejected");
+fn callback_auth(request: &Request) -> Result<RequestAuth, super::request_auth::RequestAuthError> {
+    resolve_request_auth(request).or_else(|error| {
+        if !request.headers().contains_key(axum::http::header::ORIGIN)
+            && crate::connection_metadata::local_operator(request)
+            && configured_redirect_uri(request).is_some()
+        {
+            return Ok(RequestAuth { org_id: "local".to_owned(), user_id: "local".to_owned(), project_id: None });
+        }
+        Err(error)
+    })
+}
+
+struct OAuthClient {
+    id: String,
+    secret: String,
+}
+
+impl OAuthClient {
+    fn configured() -> Option<Self> {
+        Some(Self {
+            id: nonempty_env("GITLAB_OAUTH_CLIENT_ID")?,
+            secret: nonempty_env("GITLAB_OAUTH_CLIENT_SECRET")?,
+        })
     }
-    let value = response
-        .json::<Value>()
-        .await
-        .map_err(|_| "invalid token response")?;
-    let access_token = value
-        .get("access_token")
-        .and_then(Value::as_str)
+
+    async fn exchange(
+        &self,
+        base_url: &str,
+        grant: &[(&str, &str)],
+    ) -> Result<Value, &'static str> {
+        let endpoint = oauth_endpoint(base_url, "token").ok_or("invalid GitLab URL")?;
+        let form = form_urlencoded::Serializer::new(String::new())
+            .extend_pairs([("client_id", self.id.as_str()), ("client_secret", self.secret.as_str())])
+            .extend_pairs(grant.iter().copied())
+            .finish();
+        let client = reqwest::Client::builder()
+            .no_hickory_dns()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .timeout(std::time::Duration::from_secs(15))
+            .build()
+            .map_err(|_| "GitLab OAuth HTTP client unavailable")?;
+        let response = client
+            .post(endpoint)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(form)
+            .send()
+            .await
+            .map_err(|_| "GitLab OAuth token request failed")?;
+        if !response.status().is_success() {
+            return Err("GitLab OAuth token request rejected");
+        }
+        decode_response(response).await
+    }
+}
+
+async fn decode_response(mut response: reqwest::Response) -> Result<Value, &'static str> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| "invalid GitLab OAuth response")? {
+        if chunk.len() > 32 * 1024 - bytes.len() {
+            return Err("GitLab OAuth token response exceeded the body limit");
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let value: Value = serde_json::from_slice(&bytes).map_err(|_| "invalid GitLab OAuth response")?;
+    let access_token = value.get("access_token").and_then(Value::as_str)
         .filter(|token| !token.is_empty() && token.len() <= 4096)
-        .ok_or("missing access token")?;
-    if value
-        .get("token_type")
-        .and_then(Value::as_str)
+        .ok_or("missing GitLab OAuth access token")?;
+    if value.get("token_type").and_then(Value::as_str)
         .is_some_and(|kind| !kind.eq_ignore_ascii_case("bearer"))
     {
-        return Err("unsupported token type");
+        return Err("unsupported GitLab OAuth token type");
     }
-    Ok(
-        json!({"accessToken":access_token,"refreshToken":value.get("refresh_token").and_then(Value::as_str),"expiresAt":value.get("created_at").and_then(Value::as_i64).zip(value.get("expires_in").and_then(Value::as_i64)).and_then(|(created,ttl)| created.checked_add(ttl)),"scope":value.get("scope").and_then(Value::as_str)}),
-    )
+    let expires_at = value.get("expires_in").and_then(Value::as_i64)
+        .filter(|ttl| *ttl > 0)
+        .and_then(|ttl| match value.get("created_at").and_then(Value::as_i64) {
+            Some(created) => created.checked_add(ttl),
+            None => Utc::now().timestamp().checked_add(ttl),
+        })
+        .filter(|expires| *expires > Utc::now().timestamp())
+        .ok_or("invalid GitLab OAuth token expiry")?;
+    let refresh_token = value.get("refresh_token").and_then(Value::as_str)
+        .filter(|token| !token.is_empty() && token.len() <= 4096)
+        .ok_or("missing GitLab OAuth refresh token")?;
+    Ok(json!({"accessToken":access_token,"refreshToken":refresh_token,"expiresAt":expires_at}))
 }
 
-pub(crate) async fn load_access_token(
-    pool: &sqlx::PgPool,
-    key: &super::SandboxEnvKey,
-) -> Result<Option<String>, sqlx::Error> {
-    let row = sqlx::query_as::<_, (Json<Value>,)>("SELECT data FROM integration_connections WHERE integration_id='gitlab' AND org_id='local' AND user_id='local' ORDER BY updated_at DESC LIMIT 1").fetch_optional(pool).await?;
-    let Some((Json(data),)) = row else {
+async fn exchange_code(base_url: &str, code: &str, redirect_uri: &str) -> Result<Value, &'static str> {
+    let oauth = OAuthClient::configured().ok_or("GitLab OAuth is not configured")?;
+    oauth.exchange(base_url, &[
+        ("code", code),
+        ("grant_type", "authorization_code"),
+        ("redirect_uri", redirect_uri),
+    ]).await
+}
+
+#[derive(sqlx::FromRow)]
+struct StoredCredential {
+    id: Uuid,
+    data: Json<Value>,
+    metadata: Json<Value>,
+}
+
+impl StoredCredential {
+    fn decrypt(self, storage: &ProjectReads) -> Result<OAuthCredential, sqlx::Error> {
+        let data = read_secret(&storage.sandbox_env_key, self.data.0)
+            .map_err(|_| protocol("GitLab OAuth credential could not be decrypted"))?.value;
+        let base = self.metadata.get("host").and_then(Value::as_str)
+            .and_then(super::gitlab::validated_base_url)
+            .ok_or_else(|| protocol("stored GitLab OAuth instance is invalid"))?;
+        Ok(OAuthCredential { id: self.id, base: base.into(), data })
+    }
+}
+
+struct OAuthCredential {
+    id: Uuid,
+    base: String,
+    data: Value,
+}
+
+impl OAuthCredential {
+    fn usable(&self) -> bool {
+        self.data.get("expiresAt").and_then(Value::as_i64)
+            .is_some_and(|expiry| expiry > Utc::now().timestamp())
+    }
+
+    fn client(&self) -> Result<Arc<DirectGitLab>, sqlx::Error> {
+        let token = self.data.get("accessToken").and_then(Value::as_str)
+            .ok_or_else(|| protocol("stored GitLab OAuth access token is invalid"))?;
+        DirectGitLab::with_oauth(&self.base, token)
+            .map(|client| Arc::new(client.bind_oauth(self.id)))
+            .map_err(|_| protocol("stored GitLab OAuth credential is invalid"))
+    }
+}
+
+const ACTIVE_CREDENTIAL: &str = "SELECT id, data, metadata FROM integration_connections \
+    WHERE integration_id = 'gitlab' AND org_id = $1 AND user_id = 'local'";
+const PROJECT_CONNECTION: &str = "SELECT i.provider_metadata->>'host', \
+    i.provider_metadata->>'oauthConnectionId', i.external_id \
+    FROM factory_project_source_control_connections c \
+    JOIN projects p ON p.id::text = c.factory_project_id AND p.org_id = $1 \
+    JOIN source_control_installations i ON i.id::text = c.installation_id \
+      AND i.org_id = $1 AND i.integration_id = 'gitlab' \
+    WHERE p.id = $2 AND c.id = $3 AND c.integration_id = 'gitlab'";
+
+impl ProjectReads {
+    pub(crate) async fn live_gitlab(&self, org: &str) -> Result<Option<Arc<DirectGitLab>>, sqlx::Error> {
+        if org != "local" {
+            return Ok(None);
+        }
+        if let Some(client) = &self.gitlab {
+            return Ok(Some(Arc::clone(client)));
+        }
+        let row = sqlx::query_as::<_, StoredCredential>(ACTIVE_CREDENTIAL)
+            .bind(org).fetch_optional(&self.pool).await?;
+        resolve_credential(self, org, row, None).await
+    }
+
+    pub(crate) async fn gitlab_for(
+        &self,
+        org: &str,
+        project: &str,
+        connection: &str,
+    ) -> Result<Option<Arc<DirectGitLab>>, sqlx::Error> {
+        if org != "local" {
+            return Ok(None);
+        }
+        let (Ok(project), Ok(connection)) = (Uuid::parse_str(project), Uuid::parse_str(connection)) else {
+            return Ok(None);
+        };
+        let Some((Some(host), oauth_id, external_id)) =
+            sqlx::query_as::<_, (Option<String>, Option<String>, String)>(PROJECT_CONNECTION)
+                .bind(org).bind(project).bind(connection).fetch_optional(&self.pool).await?
+        else {
+            return Ok(None);
+        };
+        let client = if let Some(oauth_id) = oauth_id {
+            let id = Uuid::parse_str(&oauth_id)
+                .map_err(|_| protocol("stored GitLab OAuth binding is invalid"))?;
+            let row = sqlx::query_as::<_, StoredCredential>(ACTIVE_BY_ID)
+                .bind(org).bind(id).fetch_optional(&self.pool).await?;
+            resolve_credential(self, org, row, None).await?
+        } else {
+            self.gitlab.as_ref().filter(|client| client.oauth_connection_id().is_none() && external_id == "direct").cloned()
+        };
+        Ok(client.filter(|client| super::gitlab::check_linked_host(Some(&host), client.endpoint_host()).is_ok()))
+    }
+}
+
+const ACTIVE_BY_ID: &str = "SELECT id, data, metadata FROM integration_connections \
+    WHERE integration_id = 'gitlab' AND org_id = $1 AND user_id = 'local' AND id = $2";
+const LOCK_ACTIVE_BY_ID: &str = "SELECT id, data, metadata FROM integration_connections \
+    WHERE integration_id = 'gitlab' AND org_id = $1 AND user_id = 'local' AND id = $2 FOR UPDATE";
+
+async fn resolve_credential(
+    storage: &ProjectReads,
+    org: &str,
+    row: Option<StoredCredential>,
+    oauth: Option<&OAuthClient>,
+) -> Result<Option<Arc<DirectGitLab>>, sqlx::Error> {
+    let Some(row) = row else { return Ok(None) };
+    let credential = row.decrypt(storage)?;
+    if credential.usable() {
+        return credential.client().map(Some);
+    }
+    refresh_credential(storage, org, credential.id, oauth).await
+}
+
+async fn refresh_credential(
+    storage: &ProjectReads,
+    org: &str,
+    id: Uuid,
+    oauth: Option<&OAuthClient>,
+) -> Result<Option<Arc<DirectGitLab>>, sqlx::Error> {
+    let mut tx = storage.pool.begin().await?;
+    sqlx::query("SET LOCAL lock_timeout = '16s'").execute(&mut *tx).await?;
+    let Some(row) = sqlx::query_as::<_, StoredCredential>(LOCK_ACTIVE_BY_ID)
+        .bind(org).bind(id).fetch_optional(&mut *tx).await?
+    else {
+        tx.commit().await?;
         return Ok(None);
     };
-    let decoded = read_secret(key, data)
-        .map_err(|error| sqlx::Error::Protocol(secret_read_error_message(&error)))?
-        .value;
-    Ok(decoded
-        .get("accessToken")
-        .and_then(Value::as_str)
-        .filter(|token| !token.is_empty())
-        .map(str::to_owned))
+    let mut credential = row.decrypt(storage)?;
+    if !credential.usable() {
+        let configured;
+        let oauth = match oauth {
+            Some(oauth) => oauth,
+            None => {
+                configured = OAuthClient::configured().ok_or_else(|| protocol("GitLab OAuth is not configured"))?;
+                &configured
+            }
+        };
+        let refresh_token = credential.data.get("refreshToken").and_then(Value::as_str)
+            .filter(|token| !token.is_empty() && token.len() <= 4096)
+            .ok_or_else(|| protocol("stored GitLab OAuth refresh token is invalid"))?;
+        let mut grant = vec![("grant_type", "refresh_token"), ("refresh_token", refresh_token)];
+        if let Some(redirect_uri) = credential.data.get("redirectUri").and_then(Value::as_str) {
+            grant.push(("redirect_uri", redirect_uri));
+        }
+        let mut next = oauth.exchange(&credential.base, &grant).await.map_err(protocol)?;
+        if let Some(redirect_uri) = credential.data.get("redirectUri") {
+            next["redirectUri"] = redirect_uri.clone();
+        }
+        store_refresh(storage, &mut tx, id, &next).await?;
+        credential.data = next;
+    }
+    tx.commit().await?;
+    credential.client().map(Some)
 }
 
-fn secret_read_error_message(error: &ReadError) -> String {
-    error.message().into_owned()
+async fn store_refresh(
+    storage: &ProjectReads,
+    tx: &mut sqlx::PgTransaction<'_>,
+    id: Uuid,
+    data: &Value,
+) -> Result<(), sqlx::Error> {
+    let encrypted = storage.sandbox_env_key.encrypt(data)
+        .map_err(|_| protocol("GitLab OAuth credential could not be encrypted"))?;
+    sqlx::query("UPDATE integration_connections SET data = $1, updated_at = now() WHERE id = $2")
+        .bind(Json(Value::String(encrypted))).bind(id).execute(&mut **tx).await?;
+    Ok(())
+}
+
+fn protocol(message: &'static str) -> sqlx::Error {
+    sqlx::Error::Protocol(message.to_owned())
 }
 
 async fn consume_state(
@@ -307,21 +499,12 @@ fn configured_redirect_uri(request: &Request) -> Option<String> {
     Some(format!("http://{host}/auth/gitlab/callback"))
 }
 
-fn oauth_endpoint(resource: &str) -> Option<String> {
-    let mut url = url::Url::parse(&gitlab_base_url()).ok()?;
-    if url.scheme() != "https"
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-    {
-        return None;
-    }
-    url.path_segments_mut()
-        .ok()?
-        .pop_if_empty()
-        .extend(resource.split('/'));
-    Some(url.to_string())
+fn oauth_endpoint(base_url: &str, resource: &str) -> Option<url::Url> {
+    let mut url = super::gitlab::validated_base_url(base_url)?;
+    url.set_query(None);
+    url.set_fragment(None);
+    url.path_segments_mut().ok()?.pop_if_empty().extend(["oauth", resource]);
+    Some(url)
 }
 
 fn nonempty_env(name: &str) -> Option<String> {

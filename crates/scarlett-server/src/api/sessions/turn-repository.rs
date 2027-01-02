@@ -1852,6 +1852,7 @@ mod publication_wait_tests {
                 task_id: task.clone(),
                 generation: 3,
                 worker_id: "worker:1".into(),
+                worker_principal: "worker".into(),
                 pool: pool.clone(),
             }),
             None,

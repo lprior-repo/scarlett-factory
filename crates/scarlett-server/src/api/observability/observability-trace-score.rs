@@ -35,7 +35,7 @@ async fn resolve_scorer(
     let status = match error {
         TraceScorerError::NotFound => StatusCode::NOT_FOUND,
         TraceScorerError::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
-        TraceScorerError::Unsupported => StatusCode::NOT_IMPLEMENTED,
+        TraceScorerError::Unsupported => StatusCode::UNPROCESSABLE_ENTITY,
         TraceScorerError::Storage => {
             tracing::warn!("Trace scorer definition lookup failed");
             StatusCode::INTERNAL_SERVER_ERROR

@@ -29,6 +29,8 @@ pub fn body(method: &str, normalized_path: &str) -> Option<Value> {
         ("PATCH", "/api/schedules/*") => json!({"prompt":"sweep"}),
         ("POST", "/api/channels/*/connect") => json!({"agentId":"sweep"}),
         ("POST", "/api/v1/providers/*/credentials/test") => json!({"api_key":"sweep-test-key"}),
+        ("POST", "/api/v1/runs/*/pair") => json!({"stage_id":"writer@1"}),
+        ("POST", "/api/v1/runs/*/pair/*/messages") => json!({"text":"hello"}),
         ("POST", "/api/v1/runs/*/pull_request") => json!({"force":false}),
         ("PUT", "/api/v1/runs/*/pull_request") => json!({"html_url":"https://github.com/scarlett/factory/pull/1"}),
         ("POST", "/api/v1/runs/*/pull_request/merge") => json!({"method":"merge"}),

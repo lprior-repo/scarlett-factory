@@ -105,8 +105,9 @@ fn EmptyAgentApi() -> Element {
         section { class: "workflows-empty",
             h2 { "No Workflows yet" }
             p { "Agent workflows are not configured yet." }
-            p { "More information in the documentation." }
-            a { href: "https://docs.example.com/docs/workflows/overview", target: "_blank", rel: "noopener noreferrer", "Workflows documentation" }
+            if let Some(href) = crate::external_links::configured_https(option_env!("SCARLETT_DOCUMENTATION_URL")) {
+                a { href, target: "_blank", rel: "noopener noreferrer", "Workflows documentation" }
+            }
         }
     }
 }
@@ -340,19 +341,10 @@ pub fn AgentApiWorkflow(
                         }
                     } else if tab == WorkflowTab::Schedules {
                         match &*schedule_page.read() {
+                            _ if schedule_page.state()() == UseResourceState::Pending => rsx! { p { role: "status", "Loading schedules" } },
                             None => rsx! { p { role: "status", "Loading schedules" } },
                             Some(Err(error)) => rsx! { ReadFailure { error: error.clone(), on_retry: move |_| schedule_page.restart() } },
-                            Some(Ok(page)) if page.schedules.is_empty() => rsx! { p { "No schedules are configured for this workflow." } },
-                            Some(Ok(page)) => rsx! {
-                                section { class: "workflows-schedules", aria_label: "Workflow schedules",
-                                    h2 { "Schedules" }
-                                    ul {
-                                        for schedule in &page.schedules {
-                                            li { key: "{schedule}", pre { class: "workflows-json", "{schedule:#}" } }
-                                        }
-                                    }
-                                }
-                            },
+                            Some(Ok(page)) => rsx! { WorkflowScheduleLinks { project: project.clone(), workflow_id: workflow_id.clone(), schedules: page.schedules.clone() } },
                         }
                     } else if let Some(run_id) = run_id.clone() {
                         for (key, run_id) in [(format!("{project}/{workflow_id}/{run_id}"), run_id)] {
@@ -362,6 +354,32 @@ pub fn AgentApiWorkflow(
                         AgentApiGraph { workflow_id: workflow_id.clone(), workflow: info.clone() }
                     }
                 },
+            }
+        }
+    }
+}
+
+#[component]
+fn WorkflowScheduleLinks(
+    project: String,
+    workflow_id: String,
+    schedules: Vec<crate::screens::automations::api::Schedule>,
+) -> Element {
+    rsx! {
+        section { id: "workflows-panel-schedules", role: "tabpanel", aria_label: "Workflow schedules", class: "workflows-schedules",
+            h2 { "Schedules" }
+            if schedules.is_empty() {
+                p { "No schedules are configured for this workflow." }
+            } else {
+                ul {
+                    for schedule in &schedules {
+                        li { key: "{schedule.id}",
+                            Link { to: Route::ScheduleDetail { project_id: project.clone(), schedule_id: schedule.id.clone() }, "{schedule.id}" }
+                            span { " {schedule.status}" }
+                        }
+                    }
+                }
+                Link { to: Route::WorkflowSchedules { project_id: project, workflow_id }, "Manage workflow schedules" }
             }
         }
     }

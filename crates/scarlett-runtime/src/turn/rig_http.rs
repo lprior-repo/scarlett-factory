@@ -17,7 +17,8 @@ pub mod once;
 use crate::turn::provider::{
     Provider, ProviderReply, StreamedReply, StreamingProvider, WireRequest,
 };
-use bounded::{BoundedError, BoundedStream, MAX_BODY_BYTES, classify, oversize, read_bounded};
+use bounded::{BoundedError, BoundedStream, MAX_BODY_BYTES, classify, oversize};
+use once::read_bounded_receipt;
 pub use once::{OnceError, OnceResponse, RESPONSES_PATH, ResponsesOnce};
 
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -299,7 +300,7 @@ impl RigHttp {
     }
 
     /// Separate header deadlines per mode. The body deadline is total and is
-    /// enforced by [`read_bounded`] / [`BoundedStream`] only: reqwest's client
+    /// enforced by [`read_bounded_receipt`] / [`BoundedStream`] only: reqwest's client
     /// `read_timeout` also covers the wait for response headers, so setting it
     /// would silently cap `buffered_headers_timeout` at the body deadline.
     pub fn with_stage_timeouts(
@@ -392,7 +393,9 @@ impl RigHttp {
         let response = self.execute(request, self.buffered_headers_timeout).await?;
         let status = response.status().as_u16();
         let headers = response.headers().clone();
-        let body = read_bounded(response, MAX_BODY_BYTES, self.body_timeout).await?;
+        let body = read_bounded_receipt(response, self.body_timeout)
+            .await
+            .map_err(BoundedError::from)?;
         Ok(RawReply {
             status,
             headers,

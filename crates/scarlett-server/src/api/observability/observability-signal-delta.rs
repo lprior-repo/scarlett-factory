@@ -145,7 +145,7 @@ pub(super) async fn read_delta_scoped(
     match after {
         None => {
             let horizon = read_horizon(pool).await?;
-            Ok(delta_body(kind, &[], limit, false, format!("{horizon}:0")))
+            Ok(delta_body(kind, &[], limit, false, horizon))
         }
         Some(after) => {
             let (shared, shared_binds, next) = signal_conditions(scope, &parsed, 4, "e.");
@@ -181,7 +181,7 @@ pub(super) async fn read_delta_scoped(
             };
             let count = usize::try_from(limit).map_err(|_| "invalid signal delta limit")?;
             let has_more = rows.len() > count;
-            let mut cursor = format!("{}:0", row.1);
+            let mut cursor = row.1.clone();
             let mut delivered = Vec::with_capacity(rows.len().min(count));
             for row in rows.into_iter().take(count) {
                 let Value::Object(mut row) = row else {
@@ -191,11 +191,7 @@ pub(super) async fn read_delta_scoped(
                     .get("xact")
                     .and_then(Value::as_str)
                     .ok_or("invalid delta xact")?;
-                let id = row
-                    .get("cursor")
-                    .and_then(Value::as_str)
-                    .ok_or("invalid delta cursor id")?;
-                cursor = format!("{xact}:{id}");
+                cursor = xact.to_owned();
                 delivered.push(row.shift_remove("item").ok_or("missing delta item")?);
             }
             Ok(delta_body(kind, &delivered, limit, has_more, cursor))
@@ -244,19 +240,22 @@ async fn read_horizon(pool: &PgPool) -> Result<String, String> {
 }
 
 fn parse_cursor(raw: &str) -> Option<DeltaCursor> {
-    let mut parts = raw.split(':');
     let parse = |part: &str| {
         if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) {
             return None;
         }
         part.parse::<i64>().ok()
     };
-    let xact = parse(parts.next()?)?;
-    let cursor = parse(parts.next()?)?;
-    if parts.next().is_some() {
-        return None;
+    if let Some((xact, cursor)) = raw.split_once(':') {
+        return Some(DeltaCursor {
+            xact: parse(xact)?,
+            cursor: parse(cursor)?,
+        });
     }
-    Some(DeltaCursor { xact, cursor })
+    Some(DeltaCursor {
+        xact: parse(raw)?,
+        cursor: 0,
+    })
 }
 
 #[cfg(test)]
@@ -286,7 +285,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_cursor_accepts_exact_two_parts() {
+    fn parse_cursor_accepts_bare_integer_and_two_parts() {
         assert_eq!(
             parse_cursor("123:456"),
             Some(DeltaCursor {
@@ -294,7 +293,10 @@ mod tests {
                 cursor: 456
             })
         );
-        assert_eq!(parse_cursor("123"), None);
+        assert_eq!(
+            parse_cursor("123"),
+            Some(DeltaCursor { xact: 123, cursor: 0 })
+        );
         assert_eq!(parse_cursor("123:456:789"), None);
         assert_eq!(parse_cursor("abc:1"), None);
         assert_eq!(parse_cursor("123:abc"), None);

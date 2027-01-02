@@ -215,7 +215,7 @@ const INTERACTIVE: &str = "COALESCE(decision->>'type' IN ('sendMessage', 'signal
     AND actor->'trusted' = 'true'::jsonb \
     AND actor->'factoryAuthored' = 'false'::jsonb, FALSE)";
 
-fn lane_predicate(lane: Option<DecisionLane>) -> Cow<'static, str> {
+pub(super) fn lane_predicate(lane: Option<DecisionLane>) -> Cow<'static, str> {
     match lane {
         None => Cow::Borrowed("TRUE"),
         Some(DecisionLane::Interactive) => Cow::Borrowed(INTERACTIVE),
@@ -250,6 +250,9 @@ fn decision_claim_sql(filter: &str) -> String {
         "WITH picked AS (
             SELECT id FROM factory_deferred_decisions
             WHERE {CLAIMABLE} AND {filter}
+              AND CASE WHEN work_item_id IS NULL OR decision->>'type' IS DISTINCT FROM 'invokeSkill'
+                OR {EXECUTED_DECISION} THEN true
+                ELSE NOT factory_planning_blocks_claim(org_id, factory_project_id, work_item_id) END
             ORDER BY created_at ASC
             LIMIT $2
             FOR UPDATE SKIP LOCKED
@@ -272,7 +275,7 @@ fn decision_claim_sql(filter: &str) -> String {
     )
 }
 
-async fn claim_decisions<'e, E: PgExecutor<'e>>(
+pub(super) async fn claim_decisions<'e, E: PgExecutor<'e>>(
     executor: E,
     lease: LeaseClaim<'_>,
     filter: &str,
@@ -330,6 +333,13 @@ fn pending_start_claim_sql(filter: &str) -> String {
         "WITH picked AS (
             SELECT id FROM factory_pending_starts
             WHERE {CLAIMABLE} AND {filter}
+              AND CASE WHEN {EXECUTED_START} THEN true ELSE NOT EXISTS (
+                  SELECT 1 FROM factory_run_bindings b
+                  WHERE b.id::text = factory_pending_starts.binding_id
+                    AND b.org_id = factory_pending_starts.org_id
+                    AND b.factory_project_id = factory_pending_starts.factory_project_id
+                    AND factory_planning_blocks_claim(b.org_id, b.factory_project_id, b.work_item_id)
+              ) END
             ORDER BY created_at ASC
             LIMIT $2
             FOR UPDATE SKIP LOCKED
@@ -351,7 +361,7 @@ fn pending_start_claim_sql(filter: &str) -> String {
     )
 }
 
-async fn claim_starts<'e, E: PgExecutor<'e>>(
+pub(super) async fn claim_starts<'e, E: PgExecutor<'e>>(
     executor: E,
     claim: LeaseClaim<'_>,
     filter: &str,
@@ -380,7 +390,7 @@ pub async fn claim_deferred_decisions<'e, E: PgExecutor<'e>>(
     claim_decisions(executor, claim.lease, &lane_predicate(claim.lane), None).await
 }
 
-const SUPPORTED: &str = "org_id = $5 AND ((decision->>'type' = 'invokeSkill' AND work_item_id IS NOT NULL) \
+pub(super) const SUPPORTED: &str = "org_id = $5 AND ((decision->>'type' = 'invokeSkill' AND work_item_id IS NOT NULL) \
     OR (decision->>'type' = 'sendMessage' AND work_item_id IS NOT NULL \
     AND idempotency_key NOT LIKE 'factory-stage:%' \
     AND idempotency_key NOT LIKE 'intake-route-again:%' \

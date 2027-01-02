@@ -2,8 +2,8 @@
 #[path = "support/mod.rs"]
 mod support;
 
-use scarlett_core::contracts::factory_dispatch_policy::SlotsInUse;
-use scarlett_runtime::pg::factory_dispatch_cycle::{CycleLease, claim_cycle};
+use scarlett_core::contracts::factory_dispatch_policy::{DispatchLimits, SlotsInUse};
+use scarlett_runtime::pg::factory_dispatch_cycle::{CycleLease, claim_cycle, claim_cycle_with_limits};
 use scarlett_runtime::pg::factory_dispatch_leases::claim_generation;
 use sqlx::PgPool;
 use std::error::Error;
@@ -67,8 +67,29 @@ async fn lease_state(
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+async fn concurrent_claims_leave_the_reserved_slot_for_improvement() -> TestResult {
+    let (pool, schema) = fresh_factory_pool("capacity-race").await?;
+    sqlx::raw_sql("CREATE TABLE factory_board_items (id uuid PRIMARY KEY, org_id text, factory_project_id text, metadata jsonb); CREATE TABLE factory_run_bindings (id text PRIMARY KEY, org_id text, factory_project_id text, work_item_id text)").execute(&pool).await?;
+    let now = wall_clock_ms()?;
+    sqlx::raw_sql("INSERT INTO factory_board_items VALUES ('10000000-0000-4000-8000-000000000001','org-1','proj-1','{\"flowItem\":\"feature\"}'), ('10000000-0000-4000-8000-000000000002','org-1','proj-1','{\"flowItem\":\"feature\"}'), ('10000000-0000-4000-8000-000000000003','org-1','proj-1','{\"flowItem\":\"improvement\"}'); INSERT INTO factory_run_bindings VALUES ('a','org-1','proj-1','10000000-0000-4000-8000-000000000001'), ('b','org-1','proj-1','10000000-0000-4000-8000-000000000002'), ('c','org-1','proj-1','10000000-0000-4000-8000-000000000003'); INSERT INTO factory_pending_starts (id,org_id,factory_project_id,binding_id,kickoff_key,message,status,attempts,available_at,created_at,updated_at) VALUES ('20000000-0000-4000-8000-000000000001','org-1','proj-1','a','a','start','pending',0,now(),now(),now()), ('20000000-0000-4000-8000-000000000002','org-1','proj-1','b','b','start','pending',0,now(),now(),now());").execute(&pool).await?;
+    let limits = DispatchLimits { max_in_flight: 2, max_interactive_in_flight: 0 };
+    let lease = |owner| CycleLease { owner_id: owner, now_ms: now + 1000, lease_expires_at_ms: now + LEASE };
+    let (a, b) = tokio::join!(claim_cycle_with_limits(&pool, lease("a"), SlotsInUse::default(), limits), claim_cycle_with_limits(&pool, lease("b"), SlotsInUse::default(), limits));
+    assert_eq!(a?.pending_starts.len() + b?.pending_starts.len(), 1);
+    let waiting: (String, i32) = sqlx::query_as("SELECT status,attempts FROM factory_pending_starts WHERE status='pending'").fetch_one(&pool).await?;
+    assert_eq!(waiting, ("pending".into(), 0));
+    sqlx::query("INSERT INTO factory_pending_starts (id,org_id,factory_project_id,binding_id,kickoff_key,message,status,attempts,available_at,created_at,updated_at) VALUES ('20000000-0000-4000-8000-000000000003','org-1','proj-1','c','c','start','pending',0,now(),now(),now())").execute(&pool).await?;
+    let improvement = claim_cycle_with_limits(&pool, lease("c"), SlotsInUse::default(), limits).await?;
+    assert_eq!(improvement.pending_starts.len(), 1);
+    assert_eq!(improvement.pending_starts[0].binding_id, "c");
+    drop_factory_schema(pool, &schema).await
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn later_stage_failure_rolls_back_every_earlier_stage_lease() -> TestResult {
     let (pool, schema) = fresh_factory_pool("cycle-atomic").await?;
+    sqlx::raw_sql("CREATE TABLE factory_board_items (id uuid PRIMARY KEY, org_id text, factory_project_id text, metadata jsonb); CREATE TABLE factory_run_bindings (id text PRIMARY KEY, org_id text, factory_project_id text, work_item_id text)").execute(&pool).await?;
     let now_ms = wall_clock_ms()?;
     seed(&pool, now_ms - 1_000).await?;
     // The pending-start stage runs first and leases its row; the automated stage then

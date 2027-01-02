@@ -253,6 +253,46 @@ async fn dataset_crud_items_versions_and_deletes() -> anyhow::Result<()> {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+async fn dataset_comparison_reads_results_and_enforces_project_scope() -> anyhow::Result<()> {
+    let stack = Stack::start().await?;
+    let owner = Caller::project(stack.project("comparison-owner").await?);
+    let stranger = Caller::project(stack.project("comparison-stranger").await?);
+    let dataset = create_dataset(&stack, &owner, "comparison dataset").await?;
+    let item = stack.post(&owner, &format!("/api/datasets/{dataset}/items"),
+        &json!({"input":{"question":"capital"},"groundTruth":{"answer":"Paris"}})).await?;
+    expect(&item, 200, "create comparison item")?;
+    let item_id = id(&item, "create comparison item")?;
+    let mut experiments = Vec::new();
+    for answer in ["Paris", "Lyon"] {
+        let experiment = stack.post(&owner, &format!("/api/datasets/{dataset}/experiments"),
+            &json!({"start":false,"name":answer})).await?;
+        expect(&experiment, 200, "create comparison experiment")?;
+        let experiment_id = experiment.json["experimentId"].as_str()
+            .ok_or_else(|| anyhow::anyhow!("missing experiment ID"))?.to_owned();
+        let result = stack.post(&owner,
+            &format!("/api/datasets/{dataset}/experiments/{experiment_id}/results"),
+            &json!({"itemId":item_id,"output":{"answer":answer}})).await?;
+        expect(&result, 200, "submit comparison result")?;
+        experiments.push(experiment_id);
+    }
+    let path = format!("/api/datasets/{dataset}/compare");
+    let body = json!({"experimentIds":experiments});
+    let comparison = stack.post(&owner, &path, &body).await?;
+    expect(&comparison, 200, "compare experiments")?;
+    let rows = comparison.json["items"].as_array()
+        .ok_or_else(|| anyhow::anyhow!("missing comparison items"))?;
+    let row = rows.iter().find(|row| row["itemId"] == item_id)
+        .ok_or_else(|| anyhow::anyhow!("missing comparison item"))?;
+    anyhow::ensure!(comparison.json["baselineId"] == experiments[0]
+        && row["results"][&experiments[0]]["output"]["answer"] == "Paris"
+        && row["results"][&experiments[1]]["output"]["answer"] == "Lyon",
+        "comparison did not preserve experiment results: {}", comparison.text);
+    expect(&stack.post(&stranger, &path, &body).await?, 404, "foreign comparison")?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn dataset_experiments_results_and_deletes() -> anyhow::Result<()> {
     let stack = Stack::start().await?;
     let owner = Caller::project(stack.project("surface-experiments").await?);

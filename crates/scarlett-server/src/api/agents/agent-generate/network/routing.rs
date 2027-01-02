@@ -147,13 +147,27 @@ pub(super) fn memory_ids(input: &Value, run_id: &str, owner: &str) -> (String, S
     )
 }
 
-pub(super) fn delegated_memory(thread: &str, resource: &str, agent: &str, read_only: bool) -> Value {
+pub(super) fn delegated_memory(run: &str, iteration: usize, resource: &str, agent: &str, read_only: bool) -> Value {
     let mut hash = blake3::Hasher::new();
-    for part in [thread, resource, agent] {
+    for part in [run, resource, agent] {
         hash.update(&(part.len() as u64).to_le_bytes());
         hash.update(part.as_bytes());
     }
+    hash.update(&iteration.to_le_bytes());
     json!({"thread":format!("delegation-{}",hash.finalize().to_hex()),"resource":format!("{resource}-{agent}"),"readOnly":read_only})
+}
+
+#[cfg(test)]
+#[test]
+fn distinct_delegations_never_share_a_memory_thread() {
+    let first = delegated_memory("run-1", 0, "resource", "agent", false);
+    let retry = delegated_memory("run-1", 0, "resource", "agent", false);
+    let next = delegated_memory("run-1", 1, "resource", "agent", false);
+    let concurrent = delegated_memory("run-2", 0, "resource", "agent", false);
+    assert_eq!(first["thread"], retry["thread"]);
+    assert_ne!(first["thread"], next["thread"]);
+    assert_ne!(first["thread"], concurrent["thread"]);
+    assert_eq!(first["resource"], concurrent["resource"]);
 }
 
 pub(super) fn streamed_text(bytes: &[u8]) -> Result<String, &'static str> {

@@ -2,6 +2,7 @@
 
 use serde::Serialize;
 
+pub mod approvals;
 pub mod benchmark;
 pub mod embedded;
 pub mod heartbeat;

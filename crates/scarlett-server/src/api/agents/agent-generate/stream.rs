@@ -381,6 +381,16 @@ enum Completion {
 }
 
 impl Completion {
+    fn matches_schema(&self, schema: Option<&Value>) -> bool {
+        let Some(schema) = schema else { return true };
+        let text = match self {
+            Self::Responses(response) => output_text(response),
+            Self::Messages { text, .. } => Some(text.as_str()),
+            Self::OlderMessages => None,
+        };
+        text.and_then(|text| serde_json::from_str::<Value>(text).ok())
+            .is_some_and(|value| crate::units::json_schema::matches_schema(&value, schema))
+    }
     fn outcome(&self) -> StreamOutcome<'_> {
         match self {
             Self::Responses(response) => StreamOutcome::Reply {
@@ -733,18 +743,9 @@ impl Relay {
                     retry.pending = true;
                     return (Ok(out), Delivery::More);
                 }
-                if let Some(schema) = &self.projection.structured_schema {
-                    let text = match &completion {
-                        Completion::Responses(response) => output_text(response),
-                        Completion::Messages { text, .. } => Some(text.as_str()),
-                        Completion::OlderMessages => None,
-                    };
-                    let valid = text.and_then(|text| serde_json::from_str::<Value>(text).ok())
-                        .is_some_and(|value| crate::units::json_schema::matches_schema(&value, schema));
-                    if !valid {
-                        event(&mut out, json!({"type":"error","runId":self.projection.run_id,"from":"AGENT","payload":{"error":{"message":"Structured output does not match the requested schema"}}}));
-                        return (Ok(out), Delivery::Failed);
-                    }
+                if !completion.matches_schema(self.projection.structured_schema.as_ref()) {
+                    completion.project(&mut self.projection, &mut out, None);
+                    return (Ok(out), Delivery::Failed);
                 }
                 let memory = match Self::persist(self.memory.as_ref(), completion.outcome()).await {
                     Ok(memory) => memory,

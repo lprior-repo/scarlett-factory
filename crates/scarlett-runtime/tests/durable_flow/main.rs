@@ -29,6 +29,7 @@ mod cold_page;
 mod cold_resume;
 mod collision;
 mod commit_failure;
+mod commit_ack_recovery;
 mod contended;
 mod controls;
 mod crash_every_record;

@@ -56,9 +56,19 @@ const RESOLVE_SQL: &str = "WITH predecessors AS (
              SELECT * FROM predecessors UNION ALL SELECT * FROM expired
          ), changed AS (
              UPDATE flow.step s
-             SET state = CASE WHEN s.signal IS NOT NULL OR s.repeat = 'never' OR s.claim_no >= 5
+             SET state = CASE WHEN s.repeat = 'never' AND s.claim_no < 5 AND EXISTS (
+                                  SELECT 1 FROM public.scarlett_stage_checkpoint_intents i
+                                  WHERE i.run_id=s.run_id AND i.execution=s.execution
+                                    AND i.firing=s.firing AND i.attempt=s.attempt
+                              ) THEN 'queued'
+                              WHEN s.signal IS NOT NULL OR s.repeat = 'never' OR s.claim_no >= 5
                               THEN 'done' ELSE 'queued' END,
-                 finished_at = CASE WHEN s.signal IS NOT NULL OR s.repeat = 'never' OR s.claim_no >= 5
+                 finished_at = CASE WHEN s.repeat = 'never' AND s.claim_no < 5 AND EXISTS (
+                                  SELECT 1 FROM public.scarlett_stage_checkpoint_intents i
+                                  WHERE i.run_id=s.run_id AND i.execution=s.execution
+                                    AND i.firing=s.firing AND i.attempt=s.attempt
+                              ) THEN NULL
+                              WHEN s.signal IS NOT NULL OR s.repeat = 'never' OR s.claim_no >= 5
                               THEN clock_timestamp() ELSE NULL END,
                  local_lease = NULL, claimed_by = NULL, claim_until = NULL
              FROM candidates c

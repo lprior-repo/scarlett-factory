@@ -27,7 +27,7 @@ pub(in crate::units) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    let Some(gitlab) = read_context(&storage, &request) else {
+    let Some(gitlab) = read_context(&storage, &request).await else {
         return crate::units::route_registry_api::fallback(State(original), request).await;
     };
     if let Some(refusal) = tenant_refusal(&request) {
@@ -87,10 +87,10 @@ pub(in crate::units) async fn handle(
             );
         }
     }
-    if let Err(message) = check_direct_reference(gitlab, &reference.source) {
+    if let Err(message) = check_direct_reference(&gitlab, &reference.source) {
         return respond(auth_failure(message), request.headers());
     }
-    let result = read_issue(gitlab, &reference.source, reference.issue_iid).await;
+    let result = read_issue(&gitlab, &reference.source, reference.issue_iid).await;
     match result {
         Ok(Some(issue)) => respond_issue(issue, request.headers()),
         Ok(None) => respond(
@@ -101,14 +101,14 @@ pub(in crate::units) async fn handle(
     }
 }
 
-pub(super) fn read_context<'a>(
-    storage: &'a ProjectReads,
+pub(super) async fn read_context(
+    storage: &ProjectReads,
     request: &Request,
-) -> Option<&'a DirectGitLab> {
-    storage
-        .gitlab
-        .as_deref()
-        .filter(|_| request.method() == Method::GET || request.method() == Method::HEAD)
+) -> Option<std::sync::Arc<DirectGitLab>> {
+    if !matches!(*request.method(), Method::GET | Method::HEAD) {
+        return None;
+    }
+    super::discovery(storage, request, request.method().clone()).await
 }
 
 fn source_id(source: &SourceReference) -> Option<String> {
@@ -132,12 +132,8 @@ pub(super) fn check_direct_reference(
     gitlab: &DirectGitLab,
     source: &SourceReference,
 ) -> Result<(), &'static str> {
-    if let Some(connection_id) = source.connection_id.as_deref().filter(|id| !id.is_empty()) {
-        return if connection_id == "direct" {
-            Ok(())
-        } else {
-            Err("GitLab connection is unavailable.")
-        };
+    if source.connection_id.as_deref().is_some_and(|id| !id.is_empty() && id != "direct") {
+        return Err("GitLab connection is unavailable.");
     }
     if source
         .host
@@ -275,10 +271,10 @@ async fn fetch_notes(
         let short_page = notes_page.len() < 100;
         notes.extend(notes_page);
         if short_page {
-            break;
+            return Ok(notes);
         }
     }
-    Ok(notes)
+    Err(fetch_failure("GitLab issue notes exceeded the pagination limit"))
 }
 
 fn respond_issue(issue: Value, headers: &axum::http::HeaderMap) -> Response {

@@ -262,6 +262,13 @@ async fn stall_before_root(
         .execute(&mut **tx).await?;
     sqlx::query("UPDATE flow.inbox SET applied_at = clock_timestamp() WHERE run_id = $1 AND applied_at IS NULL")
         .bind(run).execute(&mut **tx).await?;
+    let parent: Option<Uuid> = sqlx::query_scalar("SELECT p.run_id FROM flow.run c JOIN flow.run p ON p.run_id = c.parent_run AND p.project_id = c.project_id WHERE c.project_id = $1 AND c.run_id = $2 AND p.status IN ('running','waiting-budget') FOR SHARE OF p")
+        .bind(project).bind(run).fetch_optional(&mut **tx).await?;
+    if let Some(parent) = parent {
+        if !store::inbox::wake_parent(tx, parent, run, "stalled").await? {
+            return Err(invalid("inbox dedupe collision"));
+        }
+    }
     Ok(true)
 }
 

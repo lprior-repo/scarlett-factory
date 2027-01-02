@@ -414,6 +414,10 @@ mod apishapes;
 mod boardlifecycle;
 #[path = "mounted-contracts/builderactions.rs"]
 mod builderactions;
+#[path = "mounted-contracts/builder_editor_stream.rs"]
+mod builder_editor_stream;
+#[path = "mounted-contracts/vault_submission.rs"]
+mod vault_submission;
 #[path = "mounted-contracts/builderdiscover.rs"]
 mod builderdiscover;
 #[path = "mounted-contracts/controllerrun.rs"]
@@ -486,6 +490,10 @@ mod skillcatalog;
 mod sourcesessions;
 #[path = "mounted-contracts/storedschedule.rs"]
 mod storedschedule;
+#[path = "mounted-contracts/schedule_agents.rs"]
+mod schedule_agents;
+#[path = "mounted-contracts/schedule_workflows.rs"]
+mod schedule_workflows;
 #[path = "mounted-contracts/upgradedrows.rs"]
 mod upgradedrows;
 #[path = "mounted-contracts/voiceroutes.rs"]

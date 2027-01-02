@@ -603,6 +603,7 @@ async fn vault_credential_and_home_skill_reach_model_during_workflow() -> Test {
     }
     let report = owner::inspect(pool, PROJECT, run).await?;
     assert_eq!(report["status"], "success");
+    assert_eq!(report["skills_homes"], json!([home.path().join("skills").to_str().ok_or("invalid home")?]));
     let request = String::from_utf8(server.await??)?;
     let (headers, body) = request.split_once("\r\n\r\n").ok_or("missing request body")?;
     assert!(headers.to_ascii_lowercase().contains("authorization: bearer vault-only-token"));

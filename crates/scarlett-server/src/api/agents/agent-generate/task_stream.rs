@@ -10,6 +10,8 @@ use super::{
     Completion, Projection, Relay, StreamFailure, StreamOutcome, StreamTurn, WireRequest, event,
 };
 use scarlett_runtime::turn::{
+    FactoryError,
+    responses_tool_loop::{Decision, MAX_STEPS, PendingCall, Resolution, Resolver, RoundError, ToolCall as ProjectedCall, ToolRun},
     responses_task_frames::{TaskFrame, TaskFrames},
     tool_call::ToolCall as NamedCall,
     turn_wire::WireKind,
@@ -36,6 +38,7 @@ pub(super) struct Turn {
     pub(super) steps: Steps,
     parts: Vec<Value>,
     remaining: u8,
+    runner: Option<ToolRun>,
 }
 
 impl Turn {
@@ -73,7 +76,8 @@ impl Turn {
             signal: None,
             steps: Steps::new(memory.is_some()),
             parts: Vec::new(),
-            remaining: 5,
+            remaining: MAX_STEPS as u8,
+            runner: None,
         }))
     }
 }
@@ -255,6 +259,58 @@ async fn resolve_task(
     Ok(TaskToolResult::from_value(result))
 }
 
+struct StreamToolScope<'a> {
+    memory: Option<&'a StreamTurn>,
+    builder: Option<&'a super::super::BuilderStore>,
+    gate: Option<&'a super::super::approval::Gate>,
+}
+
+impl Resolver for StreamToolScope<'_> {
+    fn decision(&self, round: usize, id: &str, name: &str) -> Decision<'_> {
+        self.gate.map_or(Decision::Execute, |gate| gate.decision(round, id, name))
+    }
+
+    async fn resolve(&self, name: &str, arguments: &str) -> Resolution {
+        let args: Value = serde_json::from_str(arguments)
+            .map_err(|_| FactoryError::new("Invalid stream tool arguments"))?;
+        let result = if let Some(tool) = TaskTool::parse(name) {
+            resolve_task(self.memory, tool, &args).await
+                .map_err(|error| FactoryError::new(error.message()))?
+                .into_result()
+        } else {
+            let builder = self.builder.ok_or_else(|| FactoryError::new("Stream tool store unavailable"))?;
+            builder.call(name, &args).await
+        };
+        Ok(Some(result))
+    }
+
+    async fn resolve_for_call(&self, round: usize, id: &str, name: &str, arguments: &str) -> Resolution {
+        let Some(gate) = self.gate else { return self.resolve(name, arguments).await };
+        if let Some(result) = gate.executed_result(round, id, name) {
+            return Ok(Some(result));
+        }
+        gate.start_tool().await.map_err(|error| FactoryError::database(&error))?;
+        let result = self.resolve(name, arguments).await?;
+        if let Some(result) = &result
+            && gate.call_decision(round, id, name).is_some()
+        {
+            gate.persist_executed(round, id, name, result).await
+                .map_err(|error| FactoryError::database(&error))?;
+        }
+        Ok(result)
+    }
+}
+
+fn tool_invocation(call: ProjectedCall, provider: WireKind) -> Value {
+    let args = serde_json::from_str::<Value>(&call.arguments).unwrap_or(Value::Null);
+    let mut invocation = json!({"toolCallId":call.call_id,"toolName":call.name,"args":args});
+    if matches!(provider, WireKind::OpenAi) {
+        invocation["providerMetadata"] = json!({"openai":{"itemId":call.item_id}});
+    }
+    TaskToolResult::from_builder(call.result).apply(&mut invocation);
+    invocation
+}
+
 fn emit(run_id: &str, out: &mut String, kind: &str, payload: &Value) {
     event(
         out,
@@ -335,12 +391,10 @@ impl Relay {
             .tasks
             .as_mut()
             .ok_or(StreamFailure::Invalid)?;
-        // A suspended call still has to consume its current round.
-        let round = u8::try_from(state.round).map_err(|_| StreamFailure::Invalid)?;
-        if !(1..=5).contains(&round) {
+        if !(1..=MAX_STEPS).contains(&state.round) {
             return Err(StreamFailure::Invalid);
         }
-        turn.remaining = 6 - round;
+        turn.remaining = u8::try_from(MAX_STEPS + 1 - state.round).map_err(|_| StreamFailure::Invalid)?;
         turn.tool_positions = state.positions;
         for mut call in state.calls {
             let name = turn
@@ -416,92 +470,54 @@ impl Relay {
             return Err(invalid);
         }
         let retry = self.retry.as_mut().ok_or(invalid)?;
-        let round = 6 - usize::from(turn.remaining);
-        if let Some(gate) = &self.approval
-            && turn.calls.iter().any(|call| {
-                matches!(
-                    gate.decision(round, call.call_id(), call.name()),
-                    scarlett_runtime::turn::responses_tool_loop::Decision::Suspend
-                )
-            })
-        {
-            let calls = turn
-                .calls
-                .iter()
-                .map(|call| payload(call, provider))
-                .collect();
-            let state = gate
-                .save(
-                    round,
-                    retry.wire.body.take(),
-                    response,
-                    calls,
-                    Some((text, positions)),
-                )
-                .await
-                .map_err(|error| {
-                    tracing::warn!(%error,"Could not persist stream approval");
-                    StreamFailure::Storage
-                })?;
-            if let Some(hook) = &self.on_suspended {
-                (hook.0)(&self.projection.run_id, &state.output());
-            }
-            out.push_str(&state.stream_output());
-            self.suspended = true;
-            return Ok(false);
+        let round = MAX_STEPS + 1 - usize::from(turn.remaining);
+        let key = match provider { WireKind::OpenAi => "input", WireKind::Anthropic => "messages" };
+        if !retry.wire.body[key].is_array() {
+            return Err(invalid);
         }
-        let key = match provider {
-            WireKind::OpenAi => "input",
-            WireKind::Anthropic => "messages",
-        };
-        let input = retry.wire.body[key].as_array_mut().ok_or(invalid)?;
-
-        let mut results = Vec::with_capacity(turn.calls.len());
-        for call in turn.calls.drain(..) {
-            let mut invocation = payload(&call, provider);
-            let gate = self.approval.as_ref();
-            let verdict =
-                gate.and_then(|gate| gate.call_decision(round, call.call_id(), call.name()));
-            let result = if let Some(result) =
-                gate.and_then(|gate| gate.executed_result(round, call.call_id(), call.name()))
-            {
-                result
-            } else if let Some(Err(reason)) = verdict {
-                Err(reason)
-            } else {
-                if let Some(gate) = gate {
-                    gate.start_tool().await.map_err(|error| {
-                        tracing::warn!(%error, "Could not start a tool of a resumed run");
+        if turn.runner.is_none() {
+            let defs = retry.wire.body["tools"].as_array().ok_or(invalid)?;
+            turn.runner = Some(ToolRun::new(&self.projection.ctx.model_id, self.projection.provider.name(),
+                "Agent request", defs, &turn.active, round, true).map_err(|_| invalid)?);
+        }
+        let runner = turn.runner.as_mut().ok_or(invalid)?;
+        let calls = turn.calls.iter().map(|call| PendingCall {
+            item_id: call.trigger().to_owned(), call_id: call.call_id().to_owned(),
+            name: call.name().to_owned(), arguments: call.args().to_string(),
+        }).collect();
+        let scope = StreamToolScope { memory: self.memory.as_ref(), builder: self.builder.as_ref(), gate: self.approval.as_ref() };
+        let dispatched = match runner.round(round, calls, &text, &response, &scope).await {
+            Ok(result) => result,
+            Err(RoundError::Suspended) => {
+                let gate = self.approval.as_ref().ok_or(invalid)?;
+                let calls = turn.calls.iter().map(|call| payload(call, provider)).collect();
+                let state = gate.save(round, retry.wire.body.take(), response, calls, Some((text, positions)))
+                    .await.map_err(|error| {
+                        tracing::warn!(%error, "Could not persist stream approval");
                         StreamFailure::Storage
                     })?;
+                if let Some(hook) = &self.on_suspended {
+                    (hook.0)(&self.projection.run_id, &state.output());
                 }
-                let result = if let Some(tool) = TaskTool::parse(call.name()) {
-                    resolve_task(self.memory.as_ref(), tool, call.args())
-                        .await?
-                        .into_result()
-                } else {
-                    let builder = self.builder.as_ref().ok_or(invalid)?;
-                    builder.call(call.name(), call.args()).await
-                };
-                if let Some(gate) = gate
-                    && verdict.is_some()
-                {
-                    gate.persist_executed(round, call.call_id(), call.name(), &result)
-                        .await
-                        .map_err(|error| {
-                            tracing::warn!(%error, "Could not checkpoint approved stream tool result");
-                            StreamFailure::Storage
-                        })?;
-                }
-                result
-            };
-            let result = TaskToolResult::from_builder(result);
-            result.apply(&mut invocation);
+                out.push_str(&state.stream_output());
+                self.suspended = true;
+                return Ok(false);
+            }
+            Err(RoundError::Resolve(error)) => {
+                tracing::warn!(%error, "Agent stream tool could not settle");
+                return Err(StreamFailure::Storage);
+            }
+            Err(RoundError::Invalid(_)) => return Err(invalid),
+        };
+        turn.calls.clear();
+        let results: Vec<_> = dispatched.calls.into_iter().map(|call| {
+            let invocation = tool_invocation(call, provider);
             emit(&self.projection.run_id, out, "tool-result", &invocation);
-            results.push(invocation);
-        }
+            invocation
+        }).collect();
         turn.remaining -= 1;
-        let more = turn.remaining > 0;
+        let more = dispatched.continued;
+        let input = retry.wire.body[key].as_array_mut().ok_or(invalid)?;
         if more
             && let Some((_, _, thread)) = self.memory.as_ref().and_then(|memory| memory.task_scope())
             && let Some(result) = results

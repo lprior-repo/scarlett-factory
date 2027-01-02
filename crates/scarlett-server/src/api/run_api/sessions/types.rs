@@ -184,44 +184,35 @@ pub fn project_session(events: &[SessionEvent]) -> Option<ProjectedSession> {
     {
         last_seq = event.seq;
         record.updated_at = event.ts;
-        match event.event.as_str() {
-            "run.session.turn.started" => {
-                record.status = SessionStatus::Running;
-                record.active_turn = Some(SessionTurn {
-                    id: event.turn_id()?,
-                    started_at: event.ts,
-                    input: event.properties.get("input")?.as_str()?.to_owned(),
-                });
-            }
-            "run.session.turn.failed" => {
-                record.status = SessionStatus::Failed;
-                record.active_turn = None;
-            }
-            "run.session.turn.succeeded" | "run.session.turn.interrupted" => {
-                record.status = SessionStatus::Idle;
-                record.active_turn = None;
-            }
-            _ => {}
-        }
+        apply_lifecycle(&mut record, &event.event, event.ts, &event.properties)?;
     }
     Some(ProjectedSession { record, last_seq })
 }
 
-pub fn project_sessions(events: &[SessionEvent]) -> Vec<RunSessionMetadata> {
-    let mut ids = events
-        .iter()
-        .map(|event| event.session_id.clone())
-        .collect::<Vec<_>>();
-    ids.sort();
-    ids.dedup();
-    ids.iter()
-        .filter_map(|id| {
-            let owned = events
-                .iter()
-                .filter(|event| &event.session_id == id)
-                .cloned()
-                .collect::<Vec<_>>();
-            project_session(&owned).map(|session| session.record)
-        })
-        .collect()
+pub(super) fn apply_lifecycle(
+    record: &mut RunSessionMetadata,
+    name: &str,
+    ts: Timestamp,
+    properties: &serde_json::Value,
+) -> Option<()> {
+    match name {
+        "run.session.turn.started" => {
+            record.status = SessionStatus::Running;
+            record.active_turn = Some(SessionTurn {
+                id: properties.get("turn_id")?.as_str()?.parse().ok()?,
+                started_at: ts,
+                input: properties.get("input")?.as_str()?.to_owned(),
+            });
+        }
+        "run.session.turn.failed" => {
+            record.status = SessionStatus::Failed;
+            record.active_turn = None;
+        }
+        "run.session.turn.succeeded" | "run.session.turn.interrupted" => {
+            record.status = SessionStatus::Idle;
+            record.active_turn = None;
+        }
+        _ => {}
+    }
+    Some(())
 }

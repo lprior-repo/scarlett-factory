@@ -41,6 +41,8 @@ fn context(project: Uuid) -> AgentCallCostContext<'static> {
 
 async fn schema(pool: &PgPool) -> TestResult {
     work_item_funding::schema_setup(pool).await?;
+    sqlx::raw_sql("CREATE TABLE factory_board_items (org_id text, factory_project_id text, work_item_id text, metadata jsonb); CREATE TABLE factory_open_runs (org_id text, factory_project_id text, work_item_id text, kickoff_id text)")
+        .execute(pool).await?;
     sqlx::raw_sql(
         "CREATE TABLE projects (\
          id uuid PRIMARY KEY, org_id text NOT NULL, created_by text NOT NULL, \
@@ -49,6 +51,9 @@ async fn schema(pool: &PgPool) -> TestResult {
     .execute(pool)
     .await?;
     sqlx::raw_sql(include_str!("../../../../migrations/0451-cost-controls.sql"))
+        .execute(pool)
+        .await?;
+    sqlx::raw_sql(include_str!("../../../../migrations/0560-budget-revisions.sql"))
         .execute(pool)
         .await?;
     sqlx::raw_sql(include_str!("../../../../migrations/0462-cost-dispatch-approval.sql"))
@@ -135,6 +140,27 @@ fn pricing_never_fabricates_a_zero_charge() -> TestResult {
     }
     assert!(priced, "the builtin catalog must contain a priced model");
     Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable local PostgreSQL database"]
+async fn agent_calls_charge_only_the_linked_goal_budget() -> TestResult {
+    factory_schema::with_factory_pool("agentgoalbudget", |pool, _| async move {
+        schema(&pool).await?;
+        let project = id(1);
+        sqlx::query("INSERT INTO factory_open_runs VALUES ($1,$2,'item','run-1')")
+            .bind(ORG).bind(project.to_string()).execute(&pool).await?;
+        sqlx::query("INSERT INTO factory_board_items VALUES ($1,$2,'item','{\"objectiveId\":\"goal-a\"}')")
+            .bind(ORG).bind(project.to_string()).execute(&pool).await?;
+        let mut tx = pool.begin().await?;
+        for (n, goal, limit) in [(2, "goal-a", 100), (3, "goal-b", 1)] {
+            create_budget(&mut tx, ORG, project, &BudgetInput { id: id(n), owner_id: "owner".into(), goal_id: Some(goal.into()), tier: "mid".into(), unit: "microUsd".into(), period: "daily".into(), limit_amount: limit }, at()).await?;
+        }
+        tx.commit().await?;
+        assert!(begin_agent_call(&pool, context(project), CallCost::AtMost(100), None).await.is_ok());
+        assert!(matches!(begin_agent_call(&pool, context(project), CallCost::AtMost(1), None).await, Err(FundingError::CostControl(CostError::LimitExceeded))));
+        Ok(())
+    }).await
 }
 
 #[tokio::test]

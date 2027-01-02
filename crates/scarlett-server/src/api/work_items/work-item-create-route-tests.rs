@@ -426,6 +426,25 @@ async fn mounted_create_retries_serialization_failure_at_commit() -> Result<(), 
 }
 
 #[tokio::test]
+async fn discovered_child_keeps_origin_and_is_unplanned() -> Result<(), Box<dyn Error>> {
+    let (router, pool, _db, project) = mounted("discovered-child").await?;
+    let parent = post(&router, &format!("/web/factory/projects/{project}/work-items"), json!({"title":"Parent","board":"work"})).await?;
+    assert_eq!(parent.status(), StatusCode::OK);
+    let parent: Value = serde_json::from_slice(&timeout(REQUEST_LIMIT, to_bytes(parent.into_body(), 64 * 1024)).await??)?;
+    let parent_id = parent["workItem"]["id"].as_str().ok_or("missing parent id")?;
+    let planned = post(&router, &format!("/web/factory/projects/{project}/work-items"), json!({"title":"Planned child","board":"work","parentWorkItemId":parent_id,"metadata":{"flowItem":"feature","planType":"planned"}})).await?;
+    assert_eq!(planned.status(), StatusCode::OK);
+    sqlx::query("UPDATE factory_board_items SET stage_history=$1 WHERE id=$2::uuid")
+        .bind(json!([{"stage":"execute","enteredAt":"2026-12-01T00:00:00Z"}])).bind(parent_id).execute(&pool).await?;
+    let child = post(&router, &format!("/web/factory/projects/{project}/work-items"), json!({"title":"Discovered defect","board":"work","parentWorkItemId":parent_id,"metadata":{"flowItem":"defect","planType":"planned"}})).await?;
+    assert_eq!(child.status(), StatusCode::OK);
+    let rows: Vec<(String, String, String)> = sqlx::query_as("SELECT parent_board_item_id,metadata->>'planType',metadata->>'flowItem' FROM factory_board_items WHERE factory_project_id=$1 AND parent_board_item_id=$2 ORDER BY metadata->>'flowItem'")
+        .bind(&project).bind(parent_id).fetch_all(&pool).await?;
+    assert_eq!(rows.iter().map(|(origin,plan,flow)| (origin.as_str(),plan.as_str(),flow.as_str())).collect::<Vec<_>>(), vec![(parent_id,"unplanned","defect"),(parent_id,"planned","feature")]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_create_commits_filing_and_bump_when_nothing_fails() -> Result<(), Box<dyn Error>> {
     // Given: a mounted factory without injected failures.
     let (router, pool, _db, project) = mounted("create-committed").await?;

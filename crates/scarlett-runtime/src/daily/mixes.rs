@@ -14,15 +14,19 @@ pub(super) async fn report(
     let mut reports = Vec::new();
     for objective in file.for_project(project_id).filter(|objective| objective.since < to) {
         let targets = objective.planning_targets.unwrap_or_else(|| PlanningTargets::for_domain(objective.domain));
-        let days = match targets.cycle { PlanningCycle::Weekly => 7, PlanningCycle::Monthly => 30 };
-        let from = (to - chrono::Duration::days(days)).max(objective.since);
+        let start = match targets.cycle {
+            PlanningCycle::Weekly => to.checked_sub_signed(chrono::Duration::days(7)),
+            PlanningCycle::Monthly => to.checked_sub_months(chrono::Months::new(1)),
+        };
+        let Some(start) = start else { continue };
+        let from = start.max(objective.since);
         let rows: Vec<(String, i64)> = sqlx::query_as(
             "SELECT b.metadata->>'flowItem', count(*)::bigint FROM factory_board_items b \
              WHERE b.org_id=$1 AND b.factory_project_id=$2 AND b.metadata->>'objectiveId'=$3 \
              AND b.metadata->>'flowItem' IN ('feature','defect','risk','debt') \
              AND EXISTS (SELECT 1 FROM jsonb_array_elements(b.stage_history) s \
-               WHERE s->>'stage'='done' AND (s->>'enteredAt')::timestamptz >= $4 \
-                 AND (s->>'enteredAt')::timestamptz < $5) \
+               WHERE s->>'stage'='done' AND scarlett.try_timestamptz(s->>'enteredAt') >= $4 \
+                 AND scarlett.try_timestamptz(s->>'enteredAt') < $5) \
              AND NOT EXISTS (SELECT 1 FROM factory_board_item_tombstones t \
                WHERE t.id=b.id AND t.org_id=b.org_id AND t.factory_project_id=b.factory_project_id) \
              GROUP BY b.metadata->>'flowItem'"

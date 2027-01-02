@@ -66,6 +66,10 @@ const OWNER: &str = "outcome-test:1:1:550e8400-e29b-41d4-a716-446655440000";
 
 type TestError = Box<dyn std::error::Error + Send + Sync>;
 
+fn smart_author() -> ContractAuthor<'static> {
+    ContractAuthor { principal: "author", model: "gpt-6.2-sol" }
+}
+
 async fn seed(storage: &ProjectReads) -> Result<(RunBinding, OutcomeClaim), TestError> {
     let pool = &storage.pool;
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
@@ -258,6 +262,73 @@ async fn late_report_rejects_expired_and_replaced_claims_but_commits_a_live_clai
     assert_eq!(report["outcome"], "done");
     assert_eq!(report["reason"], "Completed fixture");
     assert_ne!(version, before.1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn contract_review_requires_a_distinct_principal_and_locks_version() -> Result<(), TestError> {
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    let feed = Feed::default();
+    let (binding, claim) = seed(&storage).await?;
+    sqlx::query("UPDATE factory_board_items SET stages='[\"planning\"]' WHERE id=$1::uuid").bind(CARD).execute(&storage.pool).await?;
+    let mut tool = prepare(&storage, &binding, &claim.run_id()).await?.ok_or("missing planning tool")?;
+    let draft = json!({"contract":{"version":1,"state":"draft","clauses":[{"number":1,"requirement":"Adds numbers","kind":{"type":"behavior"}}]},"acceptance_test":"#[test] fn adds() {}","types":"struct Value;","invariants":"Value is valid"});
+    tool.store_contract_draft(&storage, &claim, &draft, smart_author()).await?;
+    let same = json!({"draft":draft,"author":"author","reviewer":"author"});
+    assert!(tool.approve_plan(&storage, &feed, &claim, &[], Some(same)).await.is_err());
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM factory_clause_contracts WHERE org_id='local' AND factory_project_id=$1 AND work_item_id=$2 AND state='accepted'").bind(PROJECT).bind(WORK).fetch_one(&storage.pool).await?;
+    assert_eq!(count, 0);
+    let reviewed = json!({"draft":draft,"author":"author","reviewer":"reviewer"});
+    tool.approve_plan(&storage, &feed, &claim, &[], Some(reviewed)).await?;
+    let stored: (String, String, Value) = sqlx::query_as("SELECT c.state,s.reviewer_id,s.draft FROM factory_clause_contracts c JOIN factory_contract_submissions s USING (org_id,factory_project_id,work_item_id,version) WHERE c.org_id='local' AND c.factory_project_id=$1 AND c.work_item_id=$2")
+        .bind(PROJECT).bind(WORK).fetch_one(&storage.pool).await?;
+    assert_eq!(stored, ("accepted".to_owned(), "reviewer".to_owned(), draft));
+    assert!(tool.store_contract_draft(&storage, &claim, &json!({"contract":{"version":1},"acceptance_test":"changed"}), smart_author()).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn rejected_contract_cannot_be_approved_and_next_version_can() -> Result<(), TestError> {
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    let feed = Feed::default();
+    let (binding, claim) = seed(&storage).await?;
+    sqlx::query("UPDATE factory_board_items SET stages='[\"planning\"]' WHERE id=$1::uuid").bind(CARD).execute(&storage.pool).await?;
+    let mut tool = prepare(&storage, &binding, &claim.run_id()).await?.ok_or("missing planning tool")?;
+    let first = json!({"contract":{"version":1,"state":"draft","clauses":[{"number":1,"requirement":"Old rule","kind":{"type":"behavior"}}]},"acceptance_test":"#[test] fn old() {}","types":"struct Value;","invariants":"old"});
+    tool.store_contract_draft(&storage, &claim, &first, smart_author()).await?;
+    tool.reject_contract_draft(&storage, &claim, &first, "author", "reviewer").await?;
+    assert!(tool.approve_plan(&storage, &feed, &claim, &[], Some(json!({"draft":first,"author":"author","reviewer":"reviewer"}))).await.is_err());
+    let mut second = first.clone();
+    second["contract"]["version"] = json!(2);
+    second["invariants"] = json!("new");
+    tool.store_contract_draft(&storage, &claim, &second, smart_author()).await?;
+    tool.approve_plan(&storage, &feed, &claim, &[], Some(json!({"draft":second,"author":"author","reviewer":"reviewer"}))).await?;
+    let rows: Vec<(i32,String,Value)> = sqlx::query_as("SELECT version,decision,draft FROM factory_contract_submissions WHERE org_id='local' AND factory_project_id=$1 AND work_item_id=$2 ORDER BY version").bind(PROJECT).bind(WORK).fetch_all(&storage.pool).await?;
+    assert_eq!(rows, vec![(1,"rejected".into(),first),(2,"approved".into(),second)]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn concurrent_contract_publications_conflict_on_previous_version() -> Result<(), TestError> {
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    let feed = Feed::default();
+    let (binding, claim) = seed(&storage).await?;
+    sqlx::query("UPDATE factory_board_items SET stages='[\"planning\"]' WHERE id=$1::uuid").bind(CARD).execute(&storage.pool).await?;
+    let mut first = prepare(&storage, &binding, &claim.run_id()).await?.ok_or("missing planning tool")?;
+    let mut second = prepare(&storage, &binding, &claim.run_id()).await?.ok_or("missing planning tool")?;
+    let draft = |version| json!({"contract":{"version":version,"state":"draft","clauses":[{"number":1,"requirement":"Rule","kind":{"type":"behavior"}}]},"acceptance_test":"#[test] fn rule() {}","types":"struct Value;","invariants":"valid"});
+    let one = draft(1);
+    let two = draft(2);
+    first.store_contract_draft(&storage, &claim, &one, smart_author()).await?;
+    second.store_contract_draft(&storage, &claim, &two, smart_author()).await?;
+    let (a,b) = tokio::join!(first.approve_plan(&storage, &feed, &claim, &[], Some(json!({"draft":one,"author":"author","reviewer":"reviewer"}))), second.approve_plan(&storage, &feed, &claim, &[], Some(json!({"draft":two,"author":"author","reviewer":"reviewer"}))));
+    assert_ne!(a.is_ok(), b.is_ok());
+    assert!(a.err().or_else(|| b.err()).is_some_and(|error| error.contains("conflict")));
+    let accepted: i64 = sqlx::query_scalar("SELECT count(*) FROM factory_clause_contracts WHERE org_id='local' AND factory_project_id=$1 AND work_item_id=$2 AND state='accepted'").bind(PROJECT).bind(WORK).fetch_one(&storage.pool).await?;
+    assert_eq!(accepted, 1);
     Ok(())
 }
 
@@ -718,6 +789,12 @@ async fn a_verdict_sends_the_card_back_to_be_rebuilt_until_a_person_must_decide(
             .await?
             .ok_or("the review run cannot move its card")?;
         let rubric = serde_json::from_value(crate::units::turn_review::rubric::fixture(approved))?;
+        let discoveries = serde_json::from_value(vec![
+            json!({"kind":"property_failure","title":"Property fails","evidence":"property seed 47"}),
+            json!({"kind":"unsafe_code","title":"Unsafe boundary","evidence":"src/lib.rs:12"}),
+            json!({"kind":"allocation","title":"Excess allocation","evidence":"src/lib.rs:24"}),
+            json!({"kind":"generator","title":"Strengthen generator","evidence":"missing empty input"}),
+        ])?;
         let request = ReviewVerdictRequest {
             org_id: LOCAL,
             factory_project_id: PROJECT,
@@ -733,8 +810,10 @@ async fn a_verdict_sends_the_card_back_to_be_rebuilt_until_a_person_must_decide(
                 ReviewVerdict::RequestChanges
             },
             reviewed_head_sha: HEAD,
+            reviewed_contract_version: None,
             findings: None,
             rubric: &rubric,
+            discoveries: &discoveries,
             acceptance_tests: AcceptanceTestReview {
                 weakened: if approved { Clear } else { Found },
                 skipped: Clear,
@@ -775,6 +854,14 @@ async fn a_verdict_sends_the_card_back_to_be_rebuilt_until_a_person_must_decide(
             assert!(matches!(refusal, Err(ReviewVerdictError::RubricNotApproved)));
         }
         let recorded = record_review_verdict(pool, request).await?;
+        let filed: Vec<(String, String, String)> = sqlx::query_as("SELECT metadata->>'flowItem',metadata->>'discoveryKind',metadata->>'evidence' FROM factory_board_items WHERE org_id=$1 AND factory_project_id=$2 AND parent_board_item_id=$3 ORDER BY metadata->>'flowItem'")
+            .bind(LOCAL).bind(PROJECT).bind(&card).fetch_all(pool).await?;
+        assert_eq!(filed, vec![
+            ("debt".into(),"allocation".into(),"src/lib.rs:24".into()),
+            ("defect".into(),"property_failure".into(),"property seed 47".into()),
+            ("improvement".into(),"generator".into(),"missing empty input".into()),
+            ("risk".into(),"unsafe_code".into(),"src/lib.rs:12".into()),
+        ]);
         tool.settle_review(
             &storage,
             &feed,
@@ -1099,7 +1186,7 @@ async fn a_new_pull_request_clears_the_verdict_of_the_one_it_replaces() -> Resul
         number: 12,
         repository_id: Some(900),
     };
-    tool.attach_pull_request(&storage, &Feed::default(), &claim, &pull, &"b".repeat(40))
+    tool.attach_pull_request(&storage, &Feed::default(), &claim, &pull, "main", &"b".repeat(40))
         .await?;
     let metadata: Value =
         sqlx::query_scalar("SELECT metadata FROM factory_board_items WHERE id=$1::uuid")

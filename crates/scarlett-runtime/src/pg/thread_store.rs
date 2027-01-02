@@ -75,7 +75,10 @@ where
     E: From<ThreadStoreError>,
     F: FnOnce(&Thread) -> Result<(Option<String>, Option<Map<String, Value>>), E>,
 {
-    patch_thread_tenant_planned(pool, now_ms, id, resource_id, scope, plan).await
+    let mut tx = pool.begin().await.map_err(ThreadStoreError::from)?;
+    let result = patch_thread_tenant_scoped_at_in(&mut tx, now_ms, id, resource_id, scope, plan).await?;
+    tx.commit().await.map_err(ThreadStoreError::from)?;
+    Ok(result)
 }
 
 pub async fn patch_thread_scoped_at<E, F>(
@@ -92,8 +95,8 @@ where
     patch_thread_planned(pool, now_ms, id, Some(resource_id), plan).await
 }
 
-async fn patch_thread_tenant_planned<E, F>(
-    pool: &PgPool,
+pub async fn patch_thread_tenant_scoped_at_in<E, F>(
+    tx: &mut sqlx::PgConnection,
     now_ms: i64,
     id: &str,
     resource_id: &str,
@@ -104,7 +107,6 @@ where
     E: From<ThreadStoreError>,
     F: FnOnce(&Thread) -> Result<(Option<String>, Option<Map<String, Value>>), E>,
 {
-    let mut tx = pool.begin().await.map_err(ThreadStoreError::from)?;
     let Some(existing) = read_thread_tenant(&mut *tx, id, resource_id, scope, true)
         .await
         .map_err(E::from)?
@@ -124,7 +126,6 @@ where
     )
     .await
     .map_err(E::from)?;
-    tx.commit().await.map_err(ThreadStoreError::from)?;
     Ok(thread)
 }
 

@@ -212,6 +212,19 @@ async fn requires_server_authenticated_user() {
 }
 
 #[tokio::test]
+async fn rejects_scope_not_granted_to_principal() {
+    let vault = Arc::new(FakeVault::new(request()));
+    let (status, _) = call(
+        Some(vault.clone()),
+        Some((principal(), scope(other_project_id()))),
+        body(Value::Null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(vault.open_count(), 0);
+}
+
+#[tokio::test]
 async fn foreign_user_and_forged_ticket_are_not_found() {
     let vault = Arc::new(FakeVault::new(request()));
     let (status, _) = call(
@@ -227,7 +240,7 @@ async fn foreign_user_and_forged_ticket_are_not_found() {
         body(Value::Null),
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(status, StatusCode::FORBIDDEN);
     let forged = json!({"ticket": "a.b.c", "values": values()}).to_string();
     let (status, json) = call(
         Some(vault.clone()),

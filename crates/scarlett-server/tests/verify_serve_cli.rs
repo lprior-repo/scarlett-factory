@@ -404,6 +404,7 @@ impl Lab {
             package: "fixture".into(),
             passed: 2,
             artifact_id: store.put_scoped(&access, patch.as_bytes())?,
+            contract_test: None,
             task_id: Uuid::new_v4().to_string(),
             generation: 1,
             worker_id: "worker:1".into(),
@@ -467,6 +468,7 @@ async fn leased_checkout(
         options.get_host(),
         "127.0.0.1" | "localhost" | "::1"
     ));
+    assert!(!matches!(options.get_port(), 5432 | 54341));
     let schema = format!("verify_serve_{}", Uuid::new_v4().simple());
     let pool = PgPoolOptions::new()
         .max_connections(2)
@@ -477,13 +479,13 @@ async fn leased_checkout(
     sqlx::raw_sql(&format!(
         "CREATE SCHEMA {schema};
          CREATE TABLE factory_run_bindings (id uuid, org_id text, factory_project_id text,
-             session_id text, resource_id text, thread_id text, status text);
+             session_id text, resource_id text, thread_id text, status text, work_item_id text);
          CREATE TABLE scarlett_threads (id text, \"resourceId\" text, metadata jsonb);
          CREATE TABLE source_control_sessions (session_id text, org_id text,
              factory_project_id text, project_repository_id text);
          CREATE TABLE factory_pending_starts (id uuid, claim_generation bigint,
              lease_owner text, status text, lease_expires_at timestamptz,
-             org_id text, factory_project_id text);
+             org_id text, factory_project_id text, binding_id text);
          CREATE TABLE factory_verification_rejections (
              id uuid PRIMARY KEY, category text NOT NULL, code text NOT NULL,
              message text NOT NULL, task_id uuid, generation bigint,
@@ -491,13 +493,26 @@ async fn leased_checkout(
          CREATE UNIQUE INDEX holdout_misses ON factory_verification_rejections
              (task_id, generation, tree, clause) WHERE code = 'holdout_failed';
          INSERT INTO factory_run_bindings VALUES
-             ('{binding}', 'local', 'project', 'session', 'project', 'thread', 'active');
+             ('{binding}', 'local', 'project', 'session', 'project', 'thread', 'active', NULL);
          INSERT INTO scarlett_threads VALUES ('thread', 'project', '{{}}');
          INSERT INTO factory_pending_starts VALUES
-             ('{task}', 3, 'worker:1', 'leased', now() + interval '10 minutes', 'local', 'project');"
+             ('{task}', 3, 'worker:1', 'leased', now() + interval '10 minutes', 'local', 'project', '{binding}');
+         CREATE TABLE factory_board_items (id uuid, org_id text, factory_project_id text, work_item_id text);
+         CREATE TABLE factory_contract_submissions (org_id text, factory_project_id text,
+             work_item_id text, version integer, draft jsonb, reviewer_id text);
+         CREATE TABLE factory_clause_contracts (org_id text, factory_project_id text,
+             work_item_id text, version integer, state text);"
     ))
     .execute(&pool)
     .await?;
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(7383917204611)").execute(&mut *tx).await?;
+    sqlx::raw_sql(include_str!("../../../migrations/0533-worker-identities.sql"))
+        .execute(&mut *tx).await?;
+    tx.commit().await?;
+    scarlett_runtime::pg::worker_keys::register_worker_key(
+        &pool, "project", &schema, &fs::read(lab.file("keys/verifier.pub"))?, 1,
+    ).await?;
     let mut checkout = provision(
         &pool,
         &RunBinding {
@@ -514,6 +529,7 @@ async fn leased_checkout(
             task_id: task,
             generation: 3,
             worker_id: "worker:1".into(),
+            worker_principal: "worker".into(),
             pool: pool.clone(),
         }),
         None,
@@ -538,6 +554,10 @@ async fn leased_checkout(
 }
 
 async fn drop_schema(pool: sqlx::PgPool, schema: &str) -> TestResult {
+    sqlx::query("DELETE FROM public.scarlett_worker_identities WHERE project_id='project' AND worker_id=$1")
+        .bind(schema)
+        .execute(&pool)
+        .await?;
     sqlx::raw_sql(&format!("DROP SCHEMA {schema} CASCADE"))
         .execute(&pool)
         .await?;
@@ -569,9 +589,10 @@ async fn publication_waits_for_a_receipt_that_the_real_gate_accepts() -> TestRes
             checkout.publication_lease_current().await == Ok(true)
         })
         .await?;
-    checkout
-        .require_receipt(&tree, BRANCH, "fixture", 2)
-        .await?;
+    checkout.require_receipt(&tree, BRANCH, "fixture", 2).await?;
+    assert!(scarlett_runtime::pg::worker_keys::revoke_worker_key(&pool, "project", &schema, 2).await?);
+    let denied = checkout.require_receipt(&tree, BRANCH, "fixture", 2).await;
+    assert!(matches!(denied, Err(message) if message.starts_with("authority: ")));
     drop_schema(pool, &schema).await
 }
 
@@ -1285,6 +1306,22 @@ const ADDS_NEGATIVE: &str =
 
 #[path = "verify_serve_cli/holdout_misses.rs"]
 mod holdout_misses;
+
+#[test]
+fn compilation_failure_stops_before_private_tests_and_hides_compiler_output() -> TestResult {
+    let lab = Lab::new()?;
+    lab.hide_tests(&[("private-clause", ADDS_NEGATIVE)])?;
+    let source = fixed().replace("a + b", "\"private-compiler-marker\"");
+    let answer = judge(&lab, |checkout| {
+        Ok(fs::write(checkout.join("src/lib.rs"), source)?)
+    })?;
+    assert_eq!(answer, VerificationAnswer::Rejected {
+        code: RejectionCode::VerificationFailed,
+        detail: "compilation check failed".into(),
+    });
+    assert_eq!(lab.receipts()?, 0);
+    Ok(())
+}
 
 #[test]
 fn verifier_replays_private_counterexamples_for_each_candidate() -> TestResult {

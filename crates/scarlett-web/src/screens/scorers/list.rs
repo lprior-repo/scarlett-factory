@@ -228,7 +228,9 @@ fn ScorersListContent(
                     section { class: "scorers-state",
                         h2 { "{EMPTY_NO_SCORERS}" }
                         p { "{EMPTY_NO_SCORERS_HINT}" }
-                        a { href: SCORERS_DOCUMENTATION_URL, target: "_blank", rel: "noreferrer", "Scorers documentation" }
+                        if let Some(href) = crate::external_links::configured_https(SCORERS_DOCUMENTATION_URL) {
+                            a { href, target: "_blank", rel: "noopener noreferrer", "Scorers documentation" }
+                        }
                     }
                 },
                 Some(Ok(_)) if rows.is_empty() => rsx! { EmptyFilters { onclear: clear_empty } },

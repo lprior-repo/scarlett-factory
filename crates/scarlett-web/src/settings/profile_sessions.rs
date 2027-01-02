@@ -25,7 +25,7 @@ pub(super) fn Sessions() -> Element {
     let mut error = use_signal(|| None::<String>);
     let mut pending = use_signal(|| None::<String>);
     let version = revision();
-    let sessions = use_resource(use_reactive!(|(version)| async move {
+    let mut sessions = use_resource(use_reactive!(|(version)| async move {
         let _ = version;
         api::get::<SessionList>("/api/v1/auth/sessions").await
     }));
@@ -35,7 +35,16 @@ pub(super) fn Sessions() -> Element {
             if let Some(message) = error() { p { role: "alert", "{message}" } }
             match &*sessions.read() {
                 None => rsx! { p { role: "status", "Loading sessions..." } },
-                Some(Err(failure)) => rsx! { p { role: "alert", "Could not load sessions: {failure}" } },
+                Some(Err(api::ApiError::Http { status: 401, .. })) => rsx! {
+                    p { role: "alert", "Sign in to view your sessions." }
+                },
+                Some(Err(api::ApiError::Http { status: 403, .. })) => rsx! {
+                    p { role: "alert", "You don't have permission to view sessions." }
+                },
+                Some(Err(failure)) => rsx! {
+                    p { role: "alert", "Could not load sessions: {failure}" }
+                    button { r#type: "button", onclick: move |_| sessions.restart(), "Retry sessions" }
+                },
                 Some(Ok(list)) if list.sessions.is_empty() => rsx! { p { "No active sessions." } },
                 Some(Ok(list)) => rsx! {
                     ul {

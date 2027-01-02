@@ -165,7 +165,7 @@ async fn post(storage: &ProjectReads, card: &Unposted, target: &Target) -> Resul
         }
         Target::GitHub { slug, number } => {
             let mapped;
-            let access = match storage.github_write_access(None).await {
+            let access = match storage.github_write_access("local", None, true).await? {
                 Some(access) => access,
                 None => {
                     let token = mapped_remote("local", &card.project, None)?

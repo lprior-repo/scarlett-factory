@@ -11,6 +11,7 @@ use std::{borrow::Cow, fmt::Write as _, time::Duration};
 pub struct Tuning {
     pub no_local: bool,
     pub surplus: String,
+    pub destination_approvals: crate::approvals::DestinationApprovals,
     pub cloud_first: Duration,
     pub local_first: Duration,
     pub idle: Duration,
@@ -24,6 +25,7 @@ impl Default for Tuning {
         Self {
             no_local: false,
             surplus: crate::SURPLUS.to_owned(),
+            destination_approvals: crate::approvals::DestinationApprovals::default(),
             cloud_first: Duration::from_secs(120),
             local_first: Duration::from_secs(300),
             idle: Duration::from_secs(300),

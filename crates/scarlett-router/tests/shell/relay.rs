@@ -7,6 +7,15 @@ use axum::{
 use futures_util::{StreamExt, stream};
 use tower::ServiceExt;
 
+fn relay_tuning() -> Result<Tuning> {
+    Ok(Tuning {
+        destination_approvals: destination_approvals(
+            scarlett_router::SURPLUS, &["s1", "s2"], &["test"],
+        )?,
+        ..Tuning::default()
+    })
+}
+
 const HEAD: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n";
 const USAGE: &str =
     "data: {\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"buyer_cost_micro\":9}}\n\n";
@@ -135,7 +144,7 @@ async fn oversized_first_chunk_preserves_suffix_and_bill() -> Result<()> {
         PathBuf::new(),
         reqwest::Client::new(),
         Case::Oversized,
-        Tuning::default(),
+        relay_tuning()?,
         Some(books(vec![sol_market()])),
     )?;
     let response = tokio::select! {
@@ -165,6 +174,7 @@ async fn get(router: &Router, path: &str) -> Result<Bytes> {
 fn post() -> Result<Request<Body>> {
     Ok(Request::post("/v1/chat/completions")
         .header(header::AUTHORIZATION, "Bearer test")
+        .header(scarlett_router::approvals::SCOPE_HEADER, SCOPE)
         .body(Body::from(chat_body("auto", true)))?)
 }
 
@@ -186,7 +196,7 @@ async fn full_relay_preserves_the_prefix_and_one_terminal_result() -> Result<()>
                 no_local: true,
                 idle: Duration::from_secs(1),
                 poll: Duration::from_secs(3600),
-                ..Tuning::default()
+                ..relay_tuning()?
             },
             Some(books(vec![sol_market()])),
         )?;
@@ -279,7 +289,7 @@ async fn split_done_finishes_before_transport_eof() -> Result<()> {
         PathBuf::new(),
         reqwest::Client::new(),
         Case::DonePending,
-        Tuning::default(),
+        relay_tuning()?,
         Some(books(vec![sol_market()])),
     )?;
     let response = tokio::select! {
@@ -313,7 +323,7 @@ async fn request_deadline_limits_reads_writes_and_uncommitted_spend() -> Result<
                 idle: Duration::from_secs(1800),
                 poll: Duration::from_secs(3600),
                 tick: Duration::from_secs(3600),
-                ..Tuning::default()
+                ..relay_tuning()?
             },
             Some(books(vec![sol_market()])),
         )?;
@@ -373,12 +383,13 @@ async fn ambiguous_attempts_never_replay_or_lose_a_received_bill() -> Result<()>
             Tuning {
                 cloud_first: Duration::from_secs(2),
                 local_first: Duration::from_secs(60),
-                ..Tuning::default()
+                ..relay_tuning()?
             },
             Some(books(vec![sol_market(), glm_market()])),
         )?;
         let request = Request::post("/v1/chat/completions")
             .header(header::AUTHORIZATION, "Bearer test")
+        .header(scarlett_router::approvals::SCOPE_HEADER, SCOPE)
             .body(Body::from(chat_body("auto", case == Case::PrecommitLost)))?;
         let started = tokio::time::Instant::now();
         let reply = tokio::select! {
@@ -424,7 +435,7 @@ async fn retry_after_belongs_to_the_returned_failure() -> Result<()> {
             case,
             Tuning {
                 poll: Duration::from_secs(3600),
-                ..Tuning::default()
+                ..relay_tuning()?
             },
             Some(books(vec![sol_market()])),
         )?;

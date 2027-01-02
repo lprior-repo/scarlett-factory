@@ -3,6 +3,8 @@ mod improvements;
 mod bets;
 mod routing;
 mod distributions;
+mod capacity;
+mod budget;
 
 use dioxus::prelude::*;
 use scarlett_core::daily::{
@@ -120,9 +122,10 @@ fn failure_name(class: Option<&str>) -> String {
 pub(super) fn DailyPanel(project_id: String) -> Element {
     let mut date = use_signal(|| None::<NaiveDate>);
     let chosen = date();
-    let mut report = use_resource(use_reactive!(|(project_id, chosen)| async move {
+    let report_project_id = project_id.clone();
+    let mut report = use_resource(use_reactive!(|(report_project_id, chosen)| async move {
         let day = chosen.map_or_else(String::new, |day| format!("?date={day}"));
-        let url = format!("{PROJECTS}/{}/daily{day}", encode(&project_id));
+        let url = format!("{PROJECTS}/{}/daily{day}", encode(&report_project_id));
         api::get::<DailyReport>(&url).await
     }));
     let state = report.read();
@@ -145,6 +148,9 @@ pub(super) fn DailyPanel(project_id: String) -> Element {
                                 onclick: move |_| date.set(later), "Later day" }
                         }
                         Report { report: snapshot.clone(), project_id: project_id.clone(), refresh: move |_| report.restart() }
+                        if chosen.is_none() {
+                            crate::lane_capacity::CapacityPanel { project_id: project_id.clone() }
+                        }
                     }
                 },
             }
@@ -182,10 +188,13 @@ fn Report(report: DailyReport, project_id: String, refresh: EventHandler<()>) ->
     });
     rsx! {
         p { class: "muted", "{from} to {to}" }
-        dl { class: "metrics-tiles",
-            for goal in report.goals.iter() {
-                GoalTile { key: "{goal.id}", goal: goal.clone() }
+        if !report.goals.is_empty() {
+            table { aria_label: "Daily key results by goal",
+                thead { tr { th { "Goal" } th { "Key results" } } }
+                tbody { for goal in &report.goals { GoalTile { key: "{goal.id}", goal: goal.clone() } } }
             }
+        }
+        dl { class: "metrics-tiles",
             Tile { label: "Cards published", measure: report.published, unit: Unit::Count }
             Tile { label: "Runs started", measure: report.runs_started, unit: Unit::Count }
             Tile { label: "Run success", measure: report.run_success_percent, unit: Unit::Percent }
@@ -210,7 +219,8 @@ fn Report(report: DailyReport, project_id: String, refresh: EventHandler<()>) ->
             ul {
                 for review in &report.debt_capacity {
                     li { key: "{review.objective_id}",
-                        "{review.title}: debt deliveries {review.debt_cycles[0]} and {review.debt_cycles[1]}; feature deliveries before {review.earlier_features}, after {review.later_features}. "
+                        "{review.title}: debt deliveries "
+                        "{review.debt_cycles.first().copied().unwrap_or(0)} and {review.debt_cycles.last().copied().unwrap_or(0)}; feature deliveries before {review.earlier_features}, after {review.later_features}. "
                         match review.capacity_increased {
                             Some(true) => "Feature throughput increased",
                             Some(false) => "Feature throughput did not increase",
@@ -233,22 +243,7 @@ fn Report(report: DailyReport, project_id: String, refresh: EventHandler<()>) ->
         if !report.work_mixes.is_empty() {
             h3 { "Work mix by objective" }
             for mix in &report.work_mixes {
-                section { key: "{mix.objective_id}",
-                    h4 { "{mix.title}" }
-                    p { "{mix.from} to {mix.to}" }
-                    table {
-                        thead { tr { th { "Work type" } th { "Target" } th { "Delivered" } } }
-                        tbody {
-                            for (kind, target) in [("feature", mix.targets.feature_percent), ("defect", mix.targets.defect_percent), ("risk", mix.targets.risk_percent), ("debt", mix.targets.debt_percent)] {
-                                tr {
-                                    td { "{kind}" }
-                                    td { "{target}%" }
-                                    td { "{work_mix_share(mix, kind)}" }
-                                }
-                            }
-                        }
-                    }
-                }
+                WorkMix { key: "{mix.objective_id}", mix: mix.clone(), goal: report.goals.iter().find(|goal| goal.id == mix.objective_id).cloned() }
             }
         }
         if !report.card_costs.is_empty() {
@@ -352,6 +347,12 @@ fn Report(report: DailyReport, project_id: String, refresh: EventHandler<()>) ->
         if !report.monthly_distributions.is_empty() {
             {distributions::monthly(&report.monthly_distributions)}
         }
+        if !report.monthly_capacity.is_empty() {
+            {capacity::monthly(&report.monthly_capacity)}
+        }
+        if !report.monthly_budgets.is_empty() || !report.monthly_outcome_costs.is_empty() {
+            {budget::monthly(&report.monthly_budgets, &report.monthly_outcome_costs)}
+        }
         if let Some(monthly) = &report.monthly_goals {
             {reviews::monthly_goals(monthly)}
         }
@@ -399,8 +400,15 @@ fn BoardFlow(board: DailyBoard) -> Element {
             h3 { "{board.board} board" }
             dl { class: "metrics-tiles",
                 Tile { label: "Completed", measure: board.completed, unit: Unit::Count }
-                Tile { label: "Median flow time", measure: board.flow_time_p50_ms, unit: Unit::Duration }
+                if !board.flow_time_consistently_fast {
+                    Tile { label: "Median flow time", measure: board.flow_time_p50_ms, unit: Unit::Duration }
+                }
                 Tile { label: "Time in runs", measure: board.efficiency_percent, unit: Unit::Percent }
+            }
+            if board.flow_time_consistently_fast {
+                details { summary { "Flow time" }
+                    dl { Tile { label: "Median flow time", measure: board.flow_time_p50_ms, unit: Unit::Duration } }
+                }
             }
             if !mix.is_empty() {
                 p { class: "muted", "Completed by type: {mix.join(\", \")}" }
@@ -416,18 +424,52 @@ fn BoardFlow(board: DailyBoard) -> Element {
 }
 
 #[component]
-fn GoalTile(goal: DailyGoal) -> Element {
-    let change = change(goal.current_percent, goal.previous_percent, Unit::Percent);
+fn WorkMix(mix: scarlett_core::daily::DailyWorkMix, goal: Option<DailyGoal>) -> Element {
     rsx! {
-        div {
-            dt { "{goal.title}" }
-            dd { class: if goal.current_percent.is_none() { "unmeasured" },
-                {goal.current_percent.map_or_else(|| "Not measured".to_owned(), percent)}
+        section {
+            h4 { "{mix.title}" }
+            p { "{mix.from} to {mix.to}" }
+            p { "Delivered: " {mix.counts.values().sum::<i64>().to_string()} " items" }
+            if let Some(goal) = &goal {
+                ul {
+                    for result in &goal.key_results {
+                        li { key: "{result.id}",
+                            "{result.id}: " {result.current_percent.map_or_else(|| "Not measured".to_owned(), percent)}
+                            if result.project_wide { " (project-wide)" }
+                        }
+                    }
+                }
             }
-            dd { class: "tile-note", "Target {percent(goal.target_percent)}" }
-            if let Some(change) = change {
-                dd { class: "tile-note", "{change}" }
+            table {
+                thead { tr { th { "Work type" } th { "Target" } th { "Delivered" } } }
+                tbody {
+                    for (kind, target) in [("feature", mix.targets.feature_percent), ("defect", mix.targets.defect_percent), ("risk", mix.targets.risk_percent), ("debt", mix.targets.debt_percent)] {
+                        tr {
+                            td { "{kind}" }
+                            td { "{target}%" }
+                            td { "{work_mix_share(&mix, kind)}" }
+                        }
+                    }
+                }
             }
+        }
+    }
+}
+
+#[component]
+fn GoalTile(goal: DailyGoal) -> Element {
+    rsx! {
+        tr {
+            th { scope: "row", "{goal.title}" }
+            td { ul {
+                for result in &goal.key_results {
+                    li { key: "{result.id}",
+                        "{result.id}: " {result.current_percent.map_or_else(|| "Not measured".to_owned(), percent)} "; target {percent(result.target_percent)}"
+                        if result.project_wide { " (project-wide)" }
+                        if let Some(delta) = change(result.current_percent, result.previous_percent, Unit::Percent) { " · {delta}" }
+                    }
+                }
+            } }
         }
     }
 }
@@ -458,6 +500,65 @@ fn Tile(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn goal_fixture(_: ()) -> Element {
+        let goal = DailyGoal { id: "delivery".into(), title: "Delivery".into(), key_results: vec![
+            scarlett_core::daily::DailyKeyResult { id: "success".into(), project_wide: false, target_percent: 90.0, current_percent: Some(80.0), previous_percent: Some(70.0) },
+            scarlett_core::daily::DailyKeyResult { id: "quality".into(), project_wide: false, target_percent: 80.0, current_percent: Some(60.0), previous_percent: Some(50.0) },
+        ] };
+        rsx! { table { tbody { GoalTile { goal } } } }
+    }
+
+    fn velocity_fixture(_: ()) -> Element {
+        let now = chrono::DateTime::from_timestamp(0, 0).unwrap();
+        let mix = scarlett_core::daily::DailyWorkMix {
+            objective_id: "delivery".into(), title: "Delivery".into(), from: now, to: now,
+            targets: scarlett_core::goals::PlanningTargets::for_domain(scarlett_core::goals::Domain::Core),
+            counts: [("feature".into(), 2), ("defect".into(), 1)].into_iter().collect(),
+        };
+        let goal = DailyGoal { id: "delivery".into(), title: "Delivery".into(), key_results: vec![
+            scarlett_core::daily::DailyKeyResult { id: "success".into(), project_wide: true, target_percent: 90.0, current_percent: Some(80.0), previous_percent: None },
+        ] };
+        rsx! { WorkMix { mix, goal: Some(goal) } }
+    }
+
+    #[test]
+    fn velocity_panel_shows_deliveries_and_linked_outcome() {
+        let mut dom = VirtualDom::new_with_props(velocity_fixture, ());
+        dom.rebuild_in_place();
+        let html = dioxus_ssr::render(&dom);
+        assert!(html.contains("Delivered: 3 items"));
+        assert!(html.contains("success: 80%"));
+        assert!(html.contains("project-wide"));
+    }
+
+    fn fast_flow_fixture(_: ()) -> Element {
+        let measure = Measure::of(&[Some(7_200_000.0), Some(3_600_000.0)]);
+        let board = DailyBoard { board: "work".into(), completed: Measure::of(&[Some(1.0)]), completed_by_kind: Default::default(), flow_time_p50_ms: measure, flow_time_consistently_fast: true, efficiency_percent: Measure::of(&[None]), load: vec![], biggest_wait: None };
+        rsx! { BoardFlow { board } }
+    }
+
+    #[test]
+    fn fast_flow_is_in_closed_drilldown_with_change() {
+        let mut dom = VirtualDom::new_with_props(fast_flow_fixture, ());
+        dom.rebuild_in_place();
+        let html = dioxus_ssr::render(&dom);
+        let details = html.find("<details").unwrap();
+        let metric = html.find("Median flow time").unwrap();
+        assert!(details < metric);
+        assert!(html.contains("−1h 0m since the day before"));
+    }
+
+    #[test]
+    fn daily_goal_screen_shows_one_row_with_both_result_changes() {
+        let mut dom = VirtualDom::new_with_props(goal_fixture, ());
+        dom.rebuild_in_place();
+        let html = dioxus_ssr::render(&dom);
+        assert_eq!(html.matches("scope=\"row\"").count(), 1);
+        assert!(html.contains("success: 80%; target 90%"));
+        assert!(html.contains("quality: 60%; target 80%"));
+        assert_eq!(html.matches("+10.0 points since the day before").count(), 2);
+    }
 
     #[test]
     fn unlabeled_failure_rows_have_a_visible_cause() -> Result<(), serde_json::Error> {

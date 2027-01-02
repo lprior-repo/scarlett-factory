@@ -190,6 +190,7 @@ async fn bundle_pin(
     run: Uuid,
     parent_digest: &[u8],
     name: &str,
+    inline: bool,
 ) -> Result<Option<Result<Pin, String>>, sqlx::Error> {
     let root: Option<Uuid> = sqlx::query_scalar(
         "WITH RECURSIVE lineage AS (
@@ -204,11 +205,16 @@ async fn bundle_pin(
     .bind(i32::try_from(MAX_NESTED_RUN_DEPTH).map_err(|_| invalid())?)
     .fetch_optional(pool).await?;
     let Some(root) = root else { return Ok(None) };
-    let pin = sqlx::query_as::<_, Pin>(
+    let query = if inline {
+        "SELECT g.source,g.body,g.digest FROM flow.version_inline d
+         JOIN flow.graph g ON g.digest=d.child_digest
+         WHERE d.run_id=$1 AND d.parent_digest=$2 AND d.source_digest=sha256(convert_to($3,'UTF8'))"
+    } else {
         "SELECT g.source,g.body,g.digest FROM flow.version_dependency d
          JOIN flow.graph g ON g.digest=d.child_digest
-         WHERE d.run_id=$1 AND d.parent_digest=$2 AND d.name=$3",
-    ).bind(root).bind(parent_digest).bind(name).fetch_optional(pool).await?;
+         WHERE d.run_id=$1 AND d.parent_digest=$2 AND d.name=$3"
+    };
+    let pin = sqlx::query_as::<_, Pin>(query).bind(root).bind(parent_digest).bind(name).fetch_optional(pool).await?;
     Ok(Some(pin.ok_or_else(|| format!("frozen child workflow `{name}` is not declared"))))
 }
 
@@ -281,7 +287,8 @@ async fn prepare(
         Err(reason) => return Ok(Err(reason)),
     };
     let named = job.config.get("name").is_some();
-    let frozen = if named { bundle_pin(pool, project, key.run_id, &digest, request).await? } else { None };
+    let inline = job.config.get("workflow").is_some();
+    let frozen = if named || inline { bundle_pin(pool, project, key.run_id, &digest, request, inline).await? } else { None };
     let pin = match frozen {
         Some(Ok(pin)) => Some(pin),
         Some(Err(reason)) => return Ok(Err(reason)),
@@ -392,7 +399,7 @@ fn completed(child: Uuid, status: &str, result: Option<&[u8]>) -> Outcome {
     let mut outcome = match status {
         "success" => Outcome::new(Status::Success, Value::Null),
         "failed" => failure("child_failed"),
-        "cancelled" => failure("child_cancelled"),
+        "cancelled" | "stalled" => failure("child_cancelled"),
         "halted" => failure("child_halted"),
         _ => return failure("child_conflict"),
     };

@@ -64,6 +64,9 @@ pub(super) fn schedule_json(schedule: &Schedule, run: Option<&RunSummary>) -> Va
     let mut fields = Map::new();
     fields.insert("id".to_owned(), json!(schedule.id));
     fields.insert("status".to_owned(), json!(schedule.status.as_str()));
+    if schedule.owner.is_none() {
+        fields.insert("needsOwner".to_owned(), Value::Bool(true));
+    }
     fields.insert("nextFireAt".to_owned(), json!(schedule.next_fire_at));
     fields.insert("createdAt".to_owned(), json!(schedule.created_at));
     fields.insert("updatedAt".to_owned(), json!(schedule.updated_at));

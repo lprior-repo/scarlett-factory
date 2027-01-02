@@ -7,11 +7,11 @@
 #   initdb, pg_ctl
 #   postgres   the PostgreSQL server and client programs
 #   chromium   the browser that the server's browser test starts
-#   embedding  the ONNX Runtime library and the local embedding model
+
 #   wasm       the wasm32-unknown-unknown target
 set -euo pipefail
 (( $# >= 1 )) || {
-  echo 'Usage: require-tool.sh user|cargo|bwrap|initdb|pg_ctl|postgres|chromium|embedding|wasm ...' >&2
+  echo 'Usage: require-tool.sh user|cargo|bwrap|initdb|pg_ctl|postgres|chromium|wasm ...' >&2
   exit 2
 }
 fail() {
@@ -53,13 +53,7 @@ for tool in "$@"; do
     chromium)
       have chromium || fail 'chromium is missing: install Chromium so that the command "chromium" is on PATH.'
       ;;
-    embedding)
-      [[ -f "${SCARLETT_EMBED_ORT_DYLIB:-}" ]] ||
-        fail 'Set SCARLETT_EMBED_ORT_DYLIB to the ONNX Runtime shared library (libonnxruntime.so).'
-      model="${SCARLETT_EMBED_MODEL_DIR:-$HOME/.cache/scarlett/fastembed-models/fast-bge-small-en-v1.5}"
-      [[ -f "$model/model_optimized.onnx" ]] ||
-        fail "The embedding model is missing: put fast-bge-small-en-v1.5 in $model, or set SCARLETT_EMBED_MODEL_DIR."
-      ;;
+
     wasm)
       rustup target list --installed 2>/dev/null | grep -qx wasm32-unknown-unknown ||
         fail 'The wasm32-unknown-unknown target is missing: run "rustup target add wasm32-unknown-unknown".'

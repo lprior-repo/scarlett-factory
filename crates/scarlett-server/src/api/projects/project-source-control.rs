@@ -491,21 +491,27 @@ async fn github_repository(
     let Ok(installation_number) = connection.installation_external_id.parse::<u64>() else {
         return Ok(None);
     };
+    let stored = storage.stored_github_auth(LOCAL, false).await?;
+    let pat = stored.as_ref().or(storage.github_token.as_deref());
     if let Some(app) = &storage.github_app {
         let grant = github_response::<Value>(app.repository_installation(&path).await).await?;
         if grant.and_then(|v| v["id"].as_u64()) != Some(installation_number) {
             return Ok(None);
         }
-    } else if storage.github_token.is_none() {
-        return Ok(None);
     }
-    let response = storage.github_get(installation_number as f64, &path).await;
+    let response = if let Some(pat) = pat {
+        crate::units::github_collaborator::send_read(pat.get(&path)).await.ok()
+    } else if let Some(app) = &storage.github_app {
+        app.installation_response(installation_number as f64, &path).await
+    } else {
+        return Ok(None);
+    };
     let Some(repository) = github_response::<GithubRepository>(response).await? else {
         return Ok(None);
     };
     if repository.id.to_string() != expected_external_id
         || repository.full_name != expected_slug
-        || (storage.github_token.is_some() && repository.permissions["push"] != true)
+        || (pat.is_some() && repository.permissions["push"] != true)
     {
         return Ok(None);
     }

@@ -219,6 +219,32 @@ impl Api {
         .await
     }
 
+    pub(super) async fn pull_request(
+        &self,
+        project: &str,
+        id: &str,
+    ) -> Result<Option<super::pull_request::PullRequest>, ApiError> {
+        let result: Result<super::pull_request::PullRequestResponse, _> = self
+            .json(RequestSpec::new(RequestMethod::Get, run_url(id, "/pull_request"), project))
+            .await;
+        match result {
+            Ok(response) => Ok(Some(response.data)),
+            Err(error) if error.code.as_deref() == Some("no_stored_record") => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(super) async fn merge_pull_request(
+        &self,
+        project: &str,
+        id: &str,
+        expected_head_sha: &str,
+    ) -> Result<super::pull_request::MergeReceipt, ApiError> {
+        self.action(project, id, "pull_request/merge", RequestMethod::Post,
+            Some(serde_json::json!({"method":"merge", "expected_head_sha":expected_head_sha})))
+            .await
+    }
+
     pub async fn graph_svg(
         &self,
         project: &str,

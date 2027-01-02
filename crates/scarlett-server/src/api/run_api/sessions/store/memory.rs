@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use serde_json::json;
 use tokio::sync::broadcast;
 
-use super::super::{Scope, SessionEvent, Ulid};
+use super::super::{ListOrder, ProjectedSession, RunSessionMetadata, Scope, SessionEvent, Ulid, project_session};
 use super::{
     ControllerReplay, LEASE_STALE, LeaseClaim, LeaseFencing, LiveEvent, MAX_CONTROLLER_EVENTS,
     PendingControllerEvent, SessionStore, StoreError, TERMINAL_EVENTS,
@@ -139,28 +139,49 @@ impl SessionStore for MemorySessionStore {
             .collect())
     }
 
-    async fn list_for_run(
+    async fn project(
+        &self,
+        scope: &Scope,
+        session_id: &Ulid,
+    ) -> Result<Option<ProjectedSession>, StoreError> {
+        let events = self.lock_events()?;
+        Ok(events.get(&Self::key(scope, session_id)).and_then(|events| project_session(events)))
+    }
+
+    async fn project_run_page(
         &self,
         scope: &Scope,
         run_id: &Ulid,
-    ) -> Result<Vec<SessionEvent>, StoreError> {
-        let events = self
-            .events
-            .lock()
-            .map_err(|_| StoreError::Persistence("session store lock poisoned".to_owned()))?;
-        let mut result = events
-            .iter()
-            .filter(|((org, project, _), _)| org == &scope.org_id && project == &scope.project_id)
-            .flat_map(|(_, events)| events.iter())
-            .filter(|event| &event.run_id == run_id)
-            .cloned()
-            .collect::<Vec<_>>();
-        result.sort_by(|left, right| {
-            left.session_id
-                .cmp(&right.session_id)
-                .then(left.seq.cmp(&right.seq))
-        });
-        Ok(result)
+        order: ListOrder,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<RunSessionMetadata>, StoreError> {
+        let events = self.lock_events()?;
+        let count = limit.checked_add(offset).ok_or(StoreError::SequenceExhausted)?;
+        let capacity = usize::try_from(count).map_err(|_| StoreError::SequenceExhausted)?;
+        let mut page = std::collections::BinaryHeap::new();
+        for ((org, project, _), events) in events.iter() {
+            if org != &scope.org_id || project != &scope.project_id {
+                continue;
+            }
+            let Some(first) = events.first().filter(|event| &event.run_id == run_id && event.event == "run.session.created") else {
+                continue;
+            };
+            let primary = match order {
+                ListOrder::UpdatedDesc => events.last().map_or(first.ts, |event| event.ts),
+                ListOrder::CreatedDesc => first.ts,
+            };
+            let key = (primary, first.ts, &first.session_id);
+            page.push((std::cmp::Reverse(key), &first.session_id));
+            if page.len() > capacity {
+                page.pop();
+            }
+        }
+        let offset = usize::try_from(offset).map_err(|_| StoreError::SequenceExhausted)?;
+        Ok(page.into_sorted_vec().into_iter().skip(offset)
+            .filter_map(|(_, id)| events.get(&Self::key(scope, id)))
+            .filter_map(|events| project_session(events).map(|session| session.record))
+            .collect())
     }
 
     async fn last_seq(&self, scope: &Scope, session_id: &Ulid) -> Result<Option<u32>, StoreError> {
@@ -179,6 +200,7 @@ impl SessionStore for MemorySessionStore {
         Ok(events
             .get(&Self::key(scope, session_id))
             .and_then(|events| events.first())
+            .filter(|event| event.event == "run.session.created")
             .map(|event| event.run_id.clone()))
     }
 

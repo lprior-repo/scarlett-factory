@@ -9,3 +9,4 @@ pub mod run_start_session;
 pub mod session_title_threads;
 pub mod skill_overrides_write;
 pub mod source_control_settings_write;
+pub mod work_plan_admission;

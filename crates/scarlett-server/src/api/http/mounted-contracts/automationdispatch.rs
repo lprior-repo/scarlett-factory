@@ -7,6 +7,29 @@ const AUTOMATION_REQUEST: &str = "a1830000-0000-4000-8000-000000000041";
 const AUTOMATION_IDENTITY: &str = "external-orchestrator:a1830000-0000-4000-8000-000000000041";
 
 #[tokio::test]
+async fn unclassified_automation_is_recorded_for_triage_and_never_queued() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    project(&fx.pool, AUTOMATION_PROJECT).await?;
+    crate::units::intake_registry::registry_snapshot(&fx.pool, "local", AUTOMATION_PROJECT).await?;
+    card(&fx.pool, AUTOMATION_PROJECT, AUTOMATION_ITEM, AUTOMATION_CARD, "Needs classification", "planning", "2026-03-07T00:00:00.250Z", None).await?;
+    let path = format!("/web/factory/projects/{AUTOMATION_PROJECT}/work-items/{AUTOMATION_CARD}/automation-runs");
+    let request = json!({"requestId":AUTOMATION_REQUEST,"expectedRevision":7,"role":"work","skillName":"factory-plan"});
+    let (status, response) = send(&router, Method::POST, &path, Some(request.clone())).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{response}");
+    assert_eq!(response["code"], "plan_required");
+    let state: (String, Option<String>, Option<String>) = sqlx::query_as("SELECT status,last_error,plan_revision FROM factory_deferred_decisions WHERE org_id='local' AND factory_project_id=$1 AND idempotency_key=$2")
+        .bind(AUTOMATION_PROJECT).bind(AUTOMATION_IDENTITY).fetch_one(&fx.pool).await?;
+    assert_eq!(state.0, "failed");
+    assert!(state.1.as_deref().is_some_and(|message| message.contains("classifications")));
+    assert!(state.2.is_none());
+    let (status, replay) = send(&router, Method::POST, &path, Some(request)).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{replay}");
+    assert_eq!(replay["code"], "plan_required");
+    Ok(())
+}
+
+#[tokio::test]
 async fn autostart_automation_run_with_a_seated_role_persists_one_system_dispatch() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
@@ -24,6 +47,8 @@ async fn autostart_automation_run_with_a_seated_role_persists_one_system_dispatc
         None,
     )
     .await?;
+    sqlx::query("UPDATE factory_board_items SET metadata=$3 WHERE org_id='local' AND factory_project_id=$1 AND id=$2::uuid")
+        .bind(AUTOMATION_PROJECT).bind(AUTOMATION_CARD).bind(json!({"flowItem":"feature","planType":"planned"})).execute(&fx.pool).await?;
 
     let seated: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM board_phases \

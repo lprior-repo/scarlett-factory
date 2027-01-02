@@ -40,6 +40,8 @@ pub(in crate::units) enum Error {
     PublicationUnreachable,
     #[error("Publication target moved to a different commit")]
     PublicationConflict,
+    #[error("Sealed publication has no active verifier enrollment")]
+    PublicationVerifierInactive,
 }
 
 fn observed(
@@ -440,7 +442,15 @@ impl Attempt<'_> {
             return Err(Error::PublicationUnreachable);
         }
         tx.rollback().await?;
-        probed.finding = finish(&receipt).await;
+        let authorization = scarlett_runtime::pg::worker_keys::lock_for_delivery(
+            pool, &receipt.effect.project_id, receipt.verifier_enrollment,
+        )
+        .await?
+        .ok_or(Error::PublicationVerifierInactive)?;
+        probed.finding = tokio::time::timeout(Duration::from_secs(210), finish(&receipt))
+            .await
+            .map_err(|_| Error::PublicationUnreachable)?;
+        authorization.commit().await?;
         Ok(Some(probed))
     }
 

@@ -28,6 +28,35 @@ async fn live_model(key: &str) -> Result<(PgPool, Scope, PgControlStore, Uuid), 
 }
 
 #[tokio::test]
+async fn pairing_delivers_distinct_messages_once_to_the_live_stage() -> TestResult {
+    use scarlett_runtime::api_runs::pairing;
+    let (pool, _, _, run) = live_model("pair-messages").await?;
+    sqlx::raw_sql(include_str!("../../../../../migrations/0552-run-pairing.sql"))
+        .execute(&pool).await?;
+    let scope = scope("demo")?;
+    let targets = pairing::targets(&pool, &scope, run).await?;
+    let target = targets.first().ok_or("missing pairable target")?;
+    let record = pairing::start(&pool, &scope, run, &target.stage_id).await?;
+    let pair_id = record["pair_id"].as_str().ok_or("missing pair id")?.parse::<Ulid>()?;
+    let pair = api_runs::ulid_to_uuid(pair_id);
+    assert_eq!(pairing::get(&pool, &scope, run, Some(pair)).await?, Some(record));
+    let first = pairing::send(&pool, &scope, run, pair, "repeat", Some("client-1"), "user").await?;
+    let retry = pairing::send(&pool, &scope, run, pair, "repeat", Some("client-1"), "user").await?;
+    assert_eq!(first, retry);
+    let second = pairing::send(&pool, &scope, run, pair, "repeat", Some("client-2"), "user").await?;
+    assert_ne!(first["message_id"], second["message_id"]);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.run_signal WHERE run_id=$1 AND kind='steer'")
+        .bind(run).fetch_one(&pool).await?;
+    assert_eq!(count, 2);
+    let page = pairing::transcript(&pool, &scope, run, pair, 1, 10).await?;
+    assert_eq!(page["data"].as_array().ok_or("missing events")?.len(), 3);
+    assert_eq!(page["meta"]["complete"], false);
+    assert_eq!(pairing::end(&pool, &scope, run, pair).await?["status"], "ended");
+    assert!(pairing::send(&pool, &scope, run, pair, "late", None, "user").await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
 async fn steering_refusals_expose_only_reason_codes() -> TestResult {
     use scarlett_runtime::api_runs::control::SteerError;
     for (reason, code) in [

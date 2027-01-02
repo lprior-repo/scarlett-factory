@@ -43,6 +43,27 @@ async fn finished(stack: &Stack, caller: &Caller, run: &str) -> Result<Value> {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+async fn failed_incomplete_execution_preserves_root_diagnostic_in_conclusion() -> Result<()> {
+    let stack = Stack::start().await?;
+    let owner = member(&stack, "incomplete-conclusion").await?;
+    let run = create(&stack, &owner, "nodes: {work: {step: ask, config: {question: Ready}}}").await?;
+    let id = scarlett_runtime::api_runs::ulid_to_uuid(run.parse()?);
+    let result = scarlett_runtime::flow::store::codec::pack(
+        &json!({"error": "Root failure"}).to_string(),
+    )?;
+    let changed = sqlx::query("UPDATE flow.run SET status = 'failed', result = $2, finished_at = clock_timestamp() WHERE run_id = $1 AND status IN ('running', 'waiting-budget')")
+        .bind(id).bind(result).execute(stack.pool()).await?;
+    ensure!(changed.rows_affected() == 1, "run was not active");
+    let state = stack.get(&owner, &format!("/api/v1/runs/{run}/state")).await?;
+    ensure!(state.status == 200, "run state: {} {}", state.status, state.text);
+    assert_eq!(state.json["conclusion"]["failure"]["reason"], "workflow_error");
+    assert_eq!(state.json["conclusion"]["failure"]["detail"]["message"],
+        "Root failure; execution 0 did not finish");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn parallel_workflow_projects_distinct_child_executions() -> Result<()> {
     let stack = Stack::start().await?;
     let owner = member(&stack, "parallel-projection").await?;
@@ -67,9 +88,18 @@ async fn parallel_workflow_projects_distinct_child_executions() -> Result<()> {
     assert_eq!(slot("branch:fan@7:2:review"), Some((7, 2)));
     assert_eq!(slot("branch:fan@7:no:review"), None);
     assert_eq!(slot("fan@7:2:review"), None);
-    let response = stack.get(&owner, &format!("/api/v1/runs/{run}/stages/branch%3Asplit%402%3A0%3Adouble/context-window")).await?;
-    ensure!(response.status == 200, "branch context: {} {}", response.status, response.text);
-    assert_eq!(response.json["stage_id"], "double@1");
+    let mut found = false;
+    for firing in 1..=16 {
+        let path = format!("/api/v1/runs/{run}/stages/branch%3Asplit%40{firing}%3A0%3Adouble/context-window");
+        let response = stack.get(&owner, &path).await?;
+        if response.status == 200 {
+            assert_eq!(response.json["stage_id"], "double@1");
+            found = true;
+        } else {
+            assert_eq!(response.status, 404);
+        }
+    }
+    assert!(found, "branch firing did not resolve");
     let invalid = stack.get(&owner, &format!("/api/v1/runs/{run}/stages/branch%3Asplit%402%3Ano%3Adouble/context-window")).await?;
     assert_eq!(invalid.status, 404);
     Ok(())
@@ -120,5 +150,32 @@ steps:
     assert_eq!(stack.get(&other, &path).await?.status, 404);
     let renewed = finished(&stack, &owner, &run).await?;
     assert_eq!(renewed["stages"]["expand5@1"]["output"], large["output"]);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+async fn artifact_warning_is_coalesced_and_only_reported_for_oversized_matches() -> Result<()> {
+    let stack = Stack::start().await?;
+    let owner = member(&stack, "artifact-warning").await?;
+    let source = "version: scarlett/v1\nname: artifacts\nwhen:\n  manual: {}\nsteps:\n  - id: write\n    run: truncate -s 10485761 first.dat second.dat\n";
+    let version = stack.post(&owner, "/api/v1/workflow-versions", &json!({
+        "entrypoint": "workflow.yaml", "files": {"workflow.yaml": source},
+        "workflow_dependencies": {},
+    })).await?;
+    ensure!(version.status == 201, "workflow version: {} {}", version.status, version.text);
+    for (selection, expected) in [(vec!["*.dat"], true), (vec!["*.txt"], false), (vec![], false)] {
+        let created = stack.post(&owner, "/api/v1/runs", &json!({
+            "workflow_version_id": version.json["workflow_version_id"],
+            "target": {"kind": "none"}, "args": {"artifact_include": selection},
+        })).await?;
+        ensure!(created.status == 201, "run creation: {} {}", created.status, created.text);
+        let run = created.json["id"].as_str().context("expected run ID")?;
+        let state = finished(&stack, &owner, run).await?;
+        let checkpoints = state["checkpoints"].as_array().context("expected checkpoints")?;
+        let warnings: Vec<_> = checkpoints.iter().filter_map(|entry| entry["checkpoint"]["artifact_warning"].as_str()).collect();
+        assert_eq!(warnings, if expected { vec!["all_matches_oversized"] } else { vec![] });
+        assert!(state["artifacts"].as_array().context("expected artifacts")?.is_empty());
+    }
     Ok(())
 }

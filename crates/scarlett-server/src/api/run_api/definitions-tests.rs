@@ -20,6 +20,8 @@ mod source_tests;
 mod dry_run_tests;
 #[path = "definitions-model-tests.rs"]
 mod model_tests;
+#[path = "definitions-goal-tests.rs"]
+mod goal_tests;
 
 fn test_principal() -> Principal {
     Principal::user(
@@ -155,7 +157,12 @@ async fn db_pool() -> PgPool {
     .execute(&pool)
     .await
     .unwrap();
-    for migration in [include_str!("../../../../../migrations/0130-api-blobs.sql"), include_str!("../../../../../migrations/0255-api-run-changes.sql")] {
+    for migration in [
+        include_str!("../../../../../migrations/0537-run-definition-models.sql"),
+        include_str!("../../../../../migrations/0130-api-blobs.sql"),
+        include_str!("../../../../../migrations/0255-api-run-changes.sql"),
+        include_str!("../../../../../migrations/0456-run-admission.sql"),
+    ] {
         sqlx::raw_sql(migration).execute(&pool).await.unwrap();
     }
     sqlx::raw_sql(include_str!(
@@ -176,10 +183,6 @@ async fn db_pool() -> PgPool {
     .execute(&pool)
     .await
     .unwrap();
-    sqlx::raw_sql(include_str!("../../../../../migrations/0537-run-definition-models.sql"))
-        .execute(&pool)
-        .await
-        .unwrap();
     pool
 }
 

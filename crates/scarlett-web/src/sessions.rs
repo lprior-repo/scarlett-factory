@@ -776,11 +776,13 @@ pub(super) fn SessionPage(
     let live = use_signal(Vec::<approvals::LiveMessage>::new);
     let running = use_signal(|| false);
     let mut threads_revision = use_signal(|| 0_u64);
+    let mut retry = use_signal(|| 0_u64);
 
     use_effect(use_reactive!(|workspace_id,
                               session_id_override,
                               thread_id| {
         revision.read();
+        retry.read();
         let session_id = transcript_session(
             workspace_id.as_deref(),
             session_id_override.as_deref(),
@@ -817,7 +819,10 @@ pub(super) fn SessionPage(
     );
     let body = match &*state {
         None => rsx! { p { role: "status", "Loading transcript…" } },
-        Some(Err(error)) => rsx! { ErrorNotice { message: error.clone() } },
+        Some(Err(error)) => rsx! {
+            ErrorNotice { message: error.clone() }
+            button { r#type: "button", onclick: move |_| retry += 1, "Retry loading transcript" }
+        },
         Some(Ok(current)) => transcript_body(
             current,
             on_older,

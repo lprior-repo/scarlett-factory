@@ -48,8 +48,16 @@ impl PgRunDefinitions {
 }
 
 fn context_of(definition: &PreparedDefinition, intent: &RunIntent) -> Value {
+    let workflow = scarlett_flow::yaml_guard::parse(&definition.source).ok();
+    let root = workflow.as_ref().map(|document| &document.value);
+    let goal = intent.goal.as_deref().or_else(|| {
+        root.and_then(|value| value.get("goal")).and_then(Value::as_str)
+    });
+    let pull_request = root.and_then(|value| value.get("pull_request"))
+        .filter(|value| value.is_object() && value.get("enabled").and_then(Value::as_bool) != Some(false));
     json!({
-        "goal": definition.goal,
+        "goal": goal,
+        "pull_request": pull_request,
         "target": definition.target,
         "environment_id": definition.environment_id,
         "args": intent.args,
@@ -445,7 +453,7 @@ impl RunDefinitions for PgRunDefinitions {
                 "SELECT d.run_id, d.workflow_version_id, d.workflow_name, d.workflow_slug,
                         d.entrypoint, d.source, d.graph_name, d.node_count, d.edge_count,
                         d.title, d.goal, d.target, d.environment_id, d.parent_id, d.labels,
-                        d.created_by, EXTRACT(EPOCH FROM d.created_at)::BIGINT AS created_at,
+                        d.models, d.created_by, EXTRACT(EPOCH FROM d.created_at)::BIGINT AS created_at,
                         (SELECT count(*) FROM public.scarlett_api_run_definitions c
                          WHERE c.org = d.org AND c.project_id = d.project_id
                            AND c.parent_id = d.run_id AND c.started_at IS NOT NULL

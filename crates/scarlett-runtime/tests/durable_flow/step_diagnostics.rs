@@ -230,6 +230,46 @@ async fn nested_large_retry_history_survives_owner_takeover() -> Test {
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn restarted_root_preserves_failures_from_prior_execution() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    budget(pool).await?;
+    let source = "nodes:\n  work:\n    step: model\n    config: {prompt: go}\n    retry: {attempts: 2, delay: 1ms, factor: 1}\n    next: {to: done, restart: true}\n  done: {step: noop}\n";
+    let run = owner::start_yaml(pool, PROJECT, "root-restart-diagnostic", source, json!({})).await?;
+    let mut first = driver(pool, run, "root-restart-first").await?;
+    let mut attempts = 0;
+    for _ in 0..200 {
+        first.tick().await?;
+        while let Some(claim) = steps::claim(pool, "model", PROJECT, "root-restart-worker", 30_000).await? {
+            attempts += 1;
+            let mut outcome = Outcome::new(if attempts == 1 { Status::Failure } else { Status::Success }, json!(null));
+            if attempts == 1 {
+                outcome.class = Some("model_failed".into());
+                outcome.message = Some("Model service unavailable".into());
+            }
+            assert!(steps::complete(pool, &claim, &results::finish(claim.key, outcome)?).await?);
+        }
+        sqlx::query("UPDATE flow.timer SET due_at=clock_timestamp()-interval '1 second' WHERE run_id=$1 AND kind='retry' AND EXISTS (SELECT 1 FROM flow.run WHERE run_id=$1 AND project_id=$2)")
+            .bind(run).bind(PROJECT).execute(pool).await?;
+        if status(pool, run).await? != "running" { break; }
+    }
+    assert_eq!(attempts, 2);
+    let before = owner::inspect(pool, PROJECT, run).await?;
+    assert_eq!(before["status"], "success");
+    assert!(before["step_failures"].as_array().ok_or("missing failures")?.iter().any(|entry|
+        entry["path"] == "work" && entry["code"] == "model_failed" && entry["message"] == "Model service unavailable" && entry["execution"] == 0));
+    let shard = super::agent_api_support::shard_of(pool, run).await?;
+    drop(first);
+    super::expire(pool, shard).await?;
+    let mut second = driver(pool, run, "root-restart-second").await?;
+    second.tick().await?;
+    assert_eq!(owner::inspect(pool, PROJECT, run).await?["step_failures"], before["step_failures"]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn nested_restart_preserves_prior_execution_failures_after_takeover() -> Test {
     let db = super::fixture().await?;
     let pool = &db.pool;
@@ -304,5 +344,122 @@ async fn nested_failure_detail_survives_owner_takeover() -> Test {
     second.tick().await?;
     let after = owner::inspect(pool, PROJECT, run).await?;
     assert_eq!(after["outcomes"][0]["child_errors"], before["outcomes"][0]["child_errors"]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn parallel_retry_failures_survive_takeover() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    budget(pool).await?;
+    let source = "nodes:\n  start: {step: noop, parallel: [left, right]}\n  left: {step: model, config: {prompt: left}, retry: {attempts: 2, delay: 1ms, factor: 1}}\n  right: {step: model, config: {prompt: right}, retry: {attempts: 2, delay: 1ms, factor: 1}}\n";
+    let run = owner::start_yaml(pool, PROJECT, "parallel-diagnostic", source, json!({})).await?;
+    let mut first = driver(pool, run, "parallel-diagnostic-first").await?;
+    for _ in 0..200 {
+        first.tick().await?;
+        while let Some(claim) = steps::claim(pool, "model", PROJECT, "parallel-diagnostic-worker", 30_000).await? {
+            let mut outcome = Outcome::new(if claim.key.attempt == 1 { Status::Failure } else { Status::Success }, json!(null));
+            if claim.key.attempt == 1 {
+                outcome.class = Some("service_unavailable".into());
+                outcome.message = Some("Service unavailable".into());
+            }
+            assert!(steps::complete(pool, &claim, &results::finish(claim.key, outcome)?).await?);
+        }
+        sqlx::query("UPDATE flow.timer SET due_at=clock_timestamp()-interval '1 second' WHERE run_id=$1 AND kind='retry' AND EXISTS (SELECT 1 FROM flow.run WHERE run_id=$1 AND project_id=$2)")
+            .bind(run).bind(PROJECT).execute(pool).await?;
+        if status(pool, run).await? != "running" { break; }
+    }
+    let before = owner::inspect(pool, PROJECT, run).await?;
+    assert_eq!(before["status"], "success");
+    let failures = before["step_failures"].as_array().ok_or("missing failures")?;
+    for path in ["left", "right"] {
+        assert!(failures.iter().any(|entry| entry["path"] == path && entry["code"] == "service_unavailable" && entry["message"] == "Service unavailable"));
+    }
+    let shard = super::agent_api_support::shard_of(pool, run).await?;
+    drop(first);
+    super::expire(pool, shard).await?;
+    let mut second = driver(pool, run, "parallel-diagnostic-second").await?;
+    second.tick().await?;
+    assert_eq!(owner::inspect(pool, PROJECT, run).await?["step_failures"], before["step_failures"]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn iteration_retry_failures_survive_takeover() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    budget(pool).await?;
+    let source = "entry: each\nfinish: joined\nnodes:\n  each:\n    step: model\n    config: {prompt: go}\n    retry: {attempts: 2, delay: 1ms, factor: 1}\n    for_each: {items: [1, 2], parallel: true, max_parallel: 2, until: joined}\n    next: joined\n  joined: {step: noop}\n";
+    let run = owner::start_yaml(pool, PROJECT, "iteration-diagnostic", source, json!({})).await?;
+    let mut first = driver(pool, run, "iteration-diagnostic-first").await?;
+    for _ in 0..200 {
+        first.tick().await?;
+        while let Some(claim) = steps::claim(pool, "model", PROJECT, "iteration-diagnostic-worker", 30_000).await? {
+            let mut outcome = Outcome::new(if claim.key.attempt == 1 { Status::Failure } else { Status::Success }, json!(null));
+            if claim.key.attempt == 1 {
+                outcome.class = Some("service_unavailable".into());
+                outcome.message = Some("Service unavailable".into());
+            }
+            assert!(steps::complete(pool, &claim, &results::finish(claim.key, outcome)?).await?);
+        }
+        sqlx::query("UPDATE flow.timer SET due_at=clock_timestamp()-interval '1 second' WHERE run_id=$1 AND kind='retry' AND EXISTS (SELECT 1 FROM flow.run WHERE run_id=$1 AND project_id=$2)")
+            .bind(run).bind(PROJECT).execute(pool).await?;
+        if status(pool, run).await? != "running" { break; }
+    }
+    let before = owner::inspect(pool, PROJECT, run).await?;
+    assert_eq!(before["status"], "success");
+    let failures = before["step_failures"].as_array().ok_or("missing failures")?;
+    let matches: Vec<_> = failures.iter().filter(|entry| entry["path"] == "each" && entry["code"] == "service_unavailable" && entry["message"] == "Service unavailable").collect();
+    assert_eq!(matches.len(), 2);
+    assert_ne!(matches[0]["firing"], matches[1]["firing"]);
+    let shard = super::agent_api_support::shard_of(pool, run).await?;
+    drop(first);
+    super::expire(pool, shard).await?;
+    let mut second = driver(pool, run, "iteration-diagnostic-second").await?;
+    second.tick().await?;
+    assert_eq!(owner::inspect(pool, PROJECT, run).await?["step_failures"], before["step_failures"]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn loop_retry_failures_survive_takeover() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    budget(pool).await?;
+    let source = "entry: work\nfinish: done\nnodes:\n  work:\n    step: model\n    join: any\n    config: {prompt: go}\n    budget: {max_firings: 2}\n    retry: {attempts: 2, delay: 1ms, factor: 1}\n    select:\n      - {when: '${{ generation < 1 }}', to: work, back: true}\n      - {to: done}\n  done: {step: noop}\n";
+    let run = owner::start_yaml(pool, PROJECT, "loop-diagnostic", source, json!({})).await?;
+    let mut first = driver(pool, run, "loop-diagnostic-first").await?;
+    for _ in 0..200 {
+        first.tick().await?;
+        while let Some(claim) = steps::claim(pool, "model", PROJECT, "loop-diagnostic-worker", 30_000).await? {
+            let mut outcome = Outcome::new(if claim.key.attempt == 1 { Status::Failure } else { Status::Success }, json!(null));
+            if claim.key.attempt == 1 {
+                outcome.class = Some("service_unavailable".into());
+                outcome.message = Some("Service unavailable".into());
+            }
+            assert!(steps::complete(pool, &claim, &results::finish(claim.key, outcome)?).await?);
+        }
+        sqlx::query("UPDATE flow.timer SET due_at=clock_timestamp()-interval '1 second' WHERE run_id=$1 AND kind='retry' AND EXISTS (SELECT 1 FROM flow.run WHERE run_id=$1 AND project_id=$2)")
+            .bind(run).bind(PROJECT).execute(pool).await?;
+        if status(pool, run).await? != "running" { break; }
+    }
+    let before = owner::inspect(pool, PROJECT, run).await?;
+    assert_eq!(before["status"], "success");
+    let failures = before["step_failures"].as_array().ok_or("missing failures")?;
+    let matches: Vec<_> = failures.iter().filter(|entry| entry["path"] == "work" && entry["code"] == "service_unavailable" && entry["message"] == "Service unavailable").collect();
+    assert_eq!(matches.len(), 2);
+    assert_ne!(matches[0]["firing"], matches[1]["firing"]);
+    let shard = super::agent_api_support::shard_of(pool, run).await?;
+    drop(first);
+    super::expire(pool, shard).await?;
+    let mut second = driver(pool, run, "loop-diagnostic-second").await?;
+    second.tick().await?;
+    assert_eq!(owner::inspect(pool, PROJECT, run).await?["step_failures"], before["step_failures"]);
     Ok(())
 }

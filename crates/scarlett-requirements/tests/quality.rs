@@ -35,6 +35,54 @@ fn library(repo: &Path) -> Checked {
 }
 
 #[test]
+#[ignore = "requires cargo-kani"]
+fn critical_proof_stage_rejects_a_failing_harness() -> Checked {
+    let dir = tempdir()?;
+    let repo = dir.path();
+    let root = repo.join("verification/kani");
+    fs::create_dir_all(root.join("src"))?;
+    fs::write(root.join("Cargo.toml"), "[package]\nname='proof-fixture'\nversion='0.1.0'\nedition='2021'\n[workspace]\n")?;
+    fs::write(root.join("src/lib.rs"), "#[cfg_attr(any(), scarlett_critical)] pub fn critical() -> bool { false }\n#[cfg(kani)] #[kani::proof] fn obligation() { assert!(critical()); }\n")?;
+    fs::write(root.join("critical.json"), "[{\"source\":\"verification/kani/src/lib.rs\",\"function\":\"critical\",\"manifest\":\"verification/kani/Cargo.toml\",\"harness\":\"obligation\"}]")?;
+    let output = gate(repo, "critical-proofs")?;
+    assert_eq!(output.status.code(), Some(1));
+    Ok(())
+}
+
+#[test]
+fn critical_proof_stage_rejects_unmapped_marked_function() -> Checked {
+    let dir = tempdir()?;
+    let repo = dir.path();
+    let root = repo.join("verification/kani");
+    fs::create_dir_all(root.join("src"))?;
+    fs::write(root.join("src/lib.rs"), "#[cfg_attr(any(), scarlett_critical)] pub fn mapped() {}\n#[cfg_attr(any(), scarlett_critical)] pub fn uncovered() {}\n")?;
+    fs::write(root.join("critical.json"), "[{\"source\":\"verification/kani/src/lib.rs\",\"function\":\"mapped\",\"manifest\":\"verification/kani/Cargo.toml\",\"harness\":\"obligation\"}]")?;
+    let output = gate(repo, "critical-proofs")?;
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("uncovered"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires cargo-mutants and cargo-nextest"]
+fn mutation_gate_rejects_unchecked_changed_behavior() -> Checked {
+    let dir = tempdir()?;
+    let repo = dir.path();
+    library(repo)?;
+    let source = repo.join("src/lib.rs");
+    fs::write(&source, "pub fn value() -> u8 { 1 }\n")?;
+    git(repo, &["init", "-q"])?;
+    git(repo, &["add", "."])?;
+    git(repo, &["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "base"])?;
+    git(repo, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+    fs::write(&source, "pub fn value() -> u8 { 2 }\n#[test] fn unrelated() { assert_eq!(2, 2); }\n")?;
+    let output = gate(repo, "mutation-score")?;
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("mutation score"));
+    Ok(())
+}
+
+#[test]
 #[ignore = "requires cargo-nextest"]
 fn staged_test_commands_report_real_failing_tests() -> Checked {
     let dir = tempdir()?;
@@ -56,10 +104,14 @@ fn property_stage_reports_failure_from_property_suite() -> Checked {
     library(repo)?;
     fs::write(repo.join("src/lib.rs"), "pub fn value() {}\n")?;
     fs::create_dir(repo.join("tests"))?;
-    fs::write(repo.join("tests/props.rs"), "#[test] fn property_failure() { assert_eq!(std::env::var(\"PROPTEST_CASES\").as_deref(), Ok(\"1000\")); assert_eq!(1, 2); }\n")?;
+    let suite = repo.join("tests/inventory.rs");
+    fs::write(&suite, "#[test] fn generated_inventory_cases() { assert_eq!(std::env::var(\"PROPTEST_CASES\").as_deref(), Ok(\"1000\")); }\n")?;
+    let passing = gate(repo, "test-properties")?;
+    assert!(passing.status.success(), "{}", String::from_utf8_lossy(&passing.stderr));
+    fs::write(&suite, "#[test] fn generated_inventory_cases() { assert_eq!(std::env::var(\"PROPTEST_CASES\").as_deref(), Ok(\"1000\")); assert_eq!(1, 2); }\n")?;
     let output = gate(repo, "test-properties")?;
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("property_failure"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("generated_inventory_cases"));
     Ok(())
 }
 

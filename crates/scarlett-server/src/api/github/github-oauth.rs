@@ -1,76 +1,158 @@
 use super::*;
+use axum::http::header::COOKIE;
 use crate::launch_environment::var;
-use crate::units::oauth_random::random_uuid;
+use crate::units::{contract::principal::{hash_token, tokens_equal}, oauth_random::{pkce, random_uuid}};
 
-pub(super) async fn start(storage: &ProjectReads) -> Option<String> {
+const COOKIE_NAME: &str = "__Host-scarlett_github_install";
+
+#[derive(Clone)]
+pub(in crate::units) struct GithubOAuth {
+    pub(in crate::units) client: String,
+    pub(in crate::units) secret: String,
+    pub(in crate::units) token_url: String,
+    pub(in crate::units) api_base: String,
+}
+
+impl GithubOAuth {
+    fn configured(request: &Request) -> Option<Self> {
+        #[cfg(test)]
+        if let Some(config) = request.extensions().get::<Self>() {
+            return Some(config.clone());
+        }
+        let _ = request;
+        Some(Self {
+            client: var("GITHUB_APP_CLIENT_ID").filter(|s| !s.is_empty())?,
+            secret: var("GITHUB_APP_CLIENT_SECRET").filter(|s| !s.is_empty())?,
+            token_url: "https://github.com/login/oauth/access_token".into(),
+            api_base: "https://api.github.com".into(),
+        })
+    }
+}
+
+pub(super) enum Callback {
+    Authorize { url: url::Url, state: String },
+    Installed { id: String, name: String, kind: String },
+}
+
+pub(super) fn set_cookie(response: &mut Response, state: &str, seconds: u64) -> Result<(), ()> {
+    super::login::cookie(response, COOKIE_NAME, state, seconds)
+}
+
+pub(super) async fn start(storage: &ProjectReads, request: &Request, state: &str) -> Option<String> {
     let app = storage.github_app.as_ref()?;
-    let client = var("GITHUB_APP_CLIENT_ID").filter(|s| !s.is_empty())?;
-    var("GITHUB_APP_CLIENT_SECRET").filter(|s| !s.is_empty())?;
+    let config = GithubOAuth::configured(request)?;
+    let redirect = redirect_uri(request)?;
     let mut url = url::Url::parse("https://github.com/apps/").ok()?;
-    url.path_segments_mut().ok()?.pop_if_empty().extend([
-        app.slug.as_str(),
-        "installations",
-        "new",
-    ]);
-    let state = random_uuid();
+    url.path_segments_mut().ok()?.pop_if_empty().extend([app.slug.as_str(), "installations", "new"]);
+    sqlx::query("DELETE FROM oauth_login_sessions WHERE provider='github' AND expires_at<=now()")
+        .execute(&storage.pool).await.ok()?;
     sqlx::query("INSERT INTO oauth_login_sessions (session_id,org_id,user_id,provider,kind,pending,expires_at,created_at) VALUES ($1,'local','local','github','authorization-code',$2,now()+interval '10 minutes',now())")
-        .bind(&state).bind(json!({"client":client,"slug":app.slug})).execute(&storage.pool).await.ok()?;
-    url.query_pairs_mut().append_pair("state", &state);
+        .bind(state_key(state)).bind(json!({"client":config.client,"slug":app.slug,"redirect":redirect}))
+        .execute(&storage.pool).await.ok()?;
+    url.query_pairs_mut().append_pair("state", state);
     Some(url.into())
 }
 
-fn params(query: &str) -> Option<(String, String, u64)> {
-    if query.len() > 8192 {
+fn redirect_uri(request: &Request) -> Option<String> {
+    let mut hosts = request.headers().get_all(axum::http::header::HOST).iter();
+    let host = hosts.next()?.to_str().ok()?;
+    if hosts.next().is_some() { return None; }
+    let authority = host.parse::<axum::http::uri::Authority>().ok()?;
+    if request.uri().authority().is_some_and(|request_authority| request_authority != &authority) {
         return None;
     }
+    let scheme = request.uri().scheme_str().unwrap_or("http");
+    Some(format!("{scheme}://{authority}/auth/github/callback"))
+}
+
+fn state_key(state: &str) -> String {
+    hex::encode(hash_token(state))
+}
+
+fn cookie_matches(request: &Request, state: &str) -> bool {
+    let mut cookies = request.headers().get_all(COOKIE).iter().filter_map(|h| h.to_str().ok())
+        .flat_map(|s| s.split(';')).filter_map(|s| s.trim().split_once('='))
+        .filter_map(|(key, value)| (key == COOKIE_NAME).then_some(value));
+    cookies.next().is_some_and(|value| tokens_equal(value, state)) && cookies.next().is_none()
+}
+
+enum CallbackParams {
+    Setup { state: String, id: u64 },
+    Code { state: String, code: String },
+}
+
+fn params(query: &str) -> Option<CallbackParams> {
+    if query.len() > 8192 { return None; }
     let mut state = None;
     let mut code = None;
     let mut id = None;
-    for (k, v) in form_urlencoded::parse(query.as_bytes()) {
-        match k.as_ref() {
-            "state" if state.is_none() => state = Some(uuid::Uuid::parse_str(&v).ok()?.to_string()),
-            "code" if code.is_none() && !v.is_empty() => code = Some(v.into_owned()),
-            "installation_id" if id.is_none() => id = Some(v.parse::<u64>().ok()?),
-            "error" | "state" | "code" | "installation_id" => return None,
+    for (key, value) in form_urlencoded::parse(query.as_bytes()) {
+        match key.as_ref() {
+            "state" if state.is_none() && value.len() == 36 => {
+                state = Some(uuid::Uuid::parse_str(&value).ok()?.to_string());
+            }
+            "code" if code.is_none() && !value.is_empty() => code = Some(value.into_owned()),
+            "installation_id" if id.is_none() => {
+                id = Some(value.parse::<u64>().ok().filter(|n| (1..=9_007_199_254_740_991).contains(n))?);
+            }
+            "state" | "code" | "installation_id" | "error" => return None,
             _ => {}
         }
     }
-    Some((
-        state?,
-        code?,
-        id.filter(|n| (1..=9_007_199_254_740_991).contains(n))?,
-    ))
+    let state = state?;
+    match (id, code) {
+        (Some(id), None) => Some(CallbackParams::Setup { state, id }),
+        (None, Some(code)) => Some(CallbackParams::Code { state, code }),
+        _ => None,
+    }
 }
 
-pub(super) async fn complete(
-    storage: &ProjectReads,
-    query: &str,
-) -> Option<(String, String, String)> {
+struct Flow<'a> {
+    storage: &'a ProjectReads,
+    config: GithubOAuth,
+    redirect: String,
+    slug: &'a str,
+}
+
+impl Flow<'_> {
+    async fn claim(&self, state: &str, authorization: bool) -> Option<serde_json::Value> {
+        sqlx::query_scalar("DELETE FROM oauth_login_sessions WHERE session_id=$1 AND org_id='local' AND user_id='local' AND provider='github' AND kind='authorization-code' AND expires_at>now() AND pending->>'client'=$2 AND pending->>'slug'=$3 AND pending->>'redirect'=$4 AND (pending ? 'verifier')=$5 RETURNING pending")
+            .bind(state_key(state)).bind(&self.config.client).bind(self.slug).bind(&self.redirect)
+            .bind(authorization).fetch_optional(&self.storage.pool).await.ok()?
+    }
+
+    async fn authorize(&self, initial: &str, id: u64) -> Option<Callback> {
+        self.claim(initial, false).await?;
+        let state = random_uuid();
+        let (verifier, challenge) = pkce();
+        let pending = json!({"client":self.config.client,"slug":self.slug,"redirect":self.redirect,"installation":id,"verifier":verifier});
+        sqlx::query("INSERT INTO oauth_login_sessions (session_id,org_id,user_id,provider,kind,pending,expires_at,created_at) VALUES ($1,'local','local','github','authorization-code',$2,now()+interval '10 minutes',now())")
+            .bind(state_key(&state)).bind(pending).execute(&self.storage.pool).await.ok()?;
+        let mut url = url::Url::parse("https://github.com/login/oauth/authorize").ok()?;
+        url.query_pairs_mut().extend_pairs([
+            ("client_id", self.config.client.as_str()), ("redirect_uri", self.redirect.as_str()),
+            ("state", state.as_str()), ("code_challenge", challenge.as_str()), ("code_challenge_method", "S256"),
+        ]);
+        Some(Callback::Authorize { url, state })
+    }
+}
+
+pub(super) async fn complete(storage: &ProjectReads, request: &Request) -> Option<Callback> {
     let app = storage.github_app.as_ref()?;
-    let (state, code, id) = params(query)?;
-    let client = var("GITHUB_APP_CLIENT_ID")?;
-    let secret = var("GITHUB_APP_CLIENT_SECRET")?;
-    sqlx::query_scalar::<_,bool>("DELETE FROM oauth_login_sessions WHERE session_id=$1 AND org_id='local' AND user_id='local' AND provider='github' AND kind='authorization-code' AND expires_at>now() AND pending=$2 RETURNING true")
-        .bind(state).bind(json!({"client":client,"slug":app.slug})).fetch_optional(&storage.pool).await.ok()??;
-    app.authorized_installation(&client, &secret, &code, id)
-        .await
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn github_oauth_rejects_ambiguous_or_incomplete_callbacks() {
-        let query = format!("state={}&code=example&installation_id=37", random_uuid());
-        assert_eq!(params(&query).map(|p| p.2), Some(37));
-        for suffix in [
-            "&code=other",
-            "&error=denied",
-            "&installation_id=99",
-            "&state=bad",
-        ] {
-            assert!(params(&format!("{query}{suffix}")).is_none());
+    let params = params(request.uri().query()?)?;
+    let flow = Flow { storage, config: GithubOAuth::configured(request)?, redirect: redirect_uri(request)?, slug: &app.slug };
+    match params {
+        CallbackParams::Setup { state, id } if cookie_matches(request, &state) => flow.authorize(&state, id).await,
+        CallbackParams::Code { state, code } if cookie_matches(request, &state) => {
+            let pending = flow.claim(&state, true).await?;
+            let (id, name, kind) = app.authorized_installation(
+                (&flow.config.client, &flow.config.secret),
+                (&code, pending["verifier"].as_str()?, &flow.redirect),
+                (&flow.config.token_url, &flow.config.api_base),
+                pending["installation"].as_u64()?,
+            ).await?;
+            Some(Callback::Installed { id, name, kind })
         }
-        assert!(params("code=example&installation_id=37").is_none());
+        _ => None,
     }
 }

@@ -24,17 +24,13 @@ pub(in crate::units) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    let Some(gitlab) = storage
-        .gitlab
-        .as_ref()
-        .filter(|_| request.method() == Method::GET)
-    else {
+    let Some(gitlab) = super::discovery(&storage, &request, Method::GET).await else {
         return crate::units::route_registry_api::fallback(State(original), request).await;
     };
     if let Some(refusal) = tenant_refusal(&request) {
         return respond(refusal, request.headers());
     }
-    let projects = match list_projects(gitlab).await {
+    let projects = match list_projects(&gitlab).await {
         Ok(projects) => projects,
         Err(error) => {
             let error = error.into_response();

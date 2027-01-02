@@ -163,6 +163,16 @@ fn parse_metadata(value: &Value) -> Option<Value> {
         return Some(Value::Null);
     }
     let metadata = value.as_object()?;
+    for (key, max) in [("objectiveId", 256), ("keyResultId", 256), ("hypothesis", 1024)] {
+        if let Some(value) = metadata.get(key).filter(|value| !value.is_null()) {
+            let text = value.as_str()?;
+            if text.trim().is_empty() || text.len() > max || text.chars().any(char::is_control) { return None; }
+        }
+    }
+    if let Some(value) = metadata.get("expectedDelta").filter(|value| !value.is_null()) {
+        let delta = value.as_f64()?;
+        if !delta.is_finite() || delta == 0.0 { return None; }
+    }
     let mut serialized = String::new();
     write_js_object(metadata, &mut serialized);
     if serialized.encode_utf16().take(16_385).count() > 16_384 {

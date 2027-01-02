@@ -244,7 +244,7 @@ fn cut_point(chat: &[Value], keep: u64) -> usize {
         .skip(1)
         .map(|message| Arc::new(wire_message_to_rig(message)))
         .collect();
-    find_cut_point(&history, (0, history.len()), keep, false) + 1
+    find_cut_point(&history, (0, history.len()), keep) + 1
 }
 
 /// Replaces the messages between the system prompt and `cut` with `content`, followed by the

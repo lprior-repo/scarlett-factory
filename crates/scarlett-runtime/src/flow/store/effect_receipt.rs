@@ -34,6 +34,7 @@ pub(crate) struct Open {
     #[sqlx(flatten)]
     pub effect: Effect,
     pub parent: String,
+    pub verifier_enrollment: Option<Uuid>,
     pub objects: Vec<u8>,
 }
 
@@ -59,6 +60,12 @@ pub async fn seal(
     sealed: &SealedPublication,
 ) -> Result<bool, sqlx::Error> {
     let effect = &sealed.effect;
+    let mut tx = crate::pg::factory_dispatch_leases::begin_claim_transaction(pool).await?;
+    if !crate::pg::worker_keys::lock_active_enrollment(
+        &mut tx, &effect.project_id, sealed.verifier_enrollment,
+    ).await? {
+        return Ok(false);
+    }
     let inserted = sqlx::query(
         "WITH claimed AS MATERIALIZED (
              SELECT run_id, execution, firing, attempt, claim_no, claim_until FROM flow.step
@@ -68,15 +75,17 @@ pub async fn seal(
          )
          INSERT INTO flow.effect_receipt
              (run_id, execution, firing, attempt, claim_no,
-              org_id, project_id, repository_id, remote, target, revision, parent, objects)
+              org_id, project_id, repository_id, remote, target, revision, parent, objects,
+              verifier_enrollment)
          SELECT run_id, execution, firing, attempt, claim_no,
-                $7, $8, $9, $10, $11, $12, $13, $14
+                $7, $8, $9, $10, $11, $12, $13, $14, $15
          FROM claimed WHERE claim_until > clock_timestamp()
          ON CONFLICT (run_id, execution, firing, attempt, claim_no) DO UPDATE
          SET parent = CASE WHEN flow.effect_receipt.parent IS NULL
                            THEN EXCLUDED.parent ELSE flow.effect_receipt.parent END,
              objects = CASE WHEN flow.effect_receipt.objects IS NULL
-                            THEN EXCLUDED.objects ELSE flow.effect_receipt.objects END
+                            THEN EXCLUDED.objects ELSE flow.effect_receipt.objects END,
+             verifier_enrollment = EXCLUDED.verifier_enrollment
          WHERE flow.effect_receipt.org_id = EXCLUDED.org_id
           AND flow.effect_receipt.project_id = EXCLUDED.project_id
           AND flow.effect_receipt.repository_id IS NOT DISTINCT FROM EXCLUDED.repository_id
@@ -89,7 +98,10 @@ pub async fn seal(
                OR flow.effect_receipt.parent IS NULL)
           AND (flow.effect_receipt.objects IS NOT DISTINCT FROM EXCLUDED.objects
                OR flow.effect_receipt.objects IS NULL)
-          AND ((flow.effect_receipt.parent IS NULL AND EXCLUDED.parent IS NOT NULL)
+          AND (flow.effect_receipt.verifier_enrollment IS NULL OR
+               flow.effect_receipt.verifier_enrollment = EXCLUDED.verifier_enrollment)
+          AND (flow.effect_receipt.verifier_enrollment IS NULL
+               OR (flow.effect_receipt.parent IS NULL AND EXCLUDED.parent IS NOT NULL)
                OR (flow.effect_receipt.objects IS NULL AND EXCLUDED.objects IS NOT NULL))",
     )
     .bind(claim.key.run_id)
@@ -106,9 +118,11 @@ pub async fn seal(
     .bind(&effect.revision)
     .bind(&sealed.parent)
     .bind(&sealed.objects)
-    .execute(pool)
+    .bind(sealed.verifier_enrollment)
+    .execute(&mut *tx)
     .await?
     .rows_affected();
+    tx.commit().await?;
     Ok(inserted == 1)
 }
 
@@ -167,6 +181,7 @@ pub(crate) async fn open(
     sqlx::query_as(
         "SELECT e.run_id, e.execution, e.firing, e.attempt, e.claim_no,
                 e.org_id, e.project_id, e.repository_id, e.remote, e.target, e.revision,
+                e.verifier_enrollment,
                 COALESCE(e.parent, '') AS parent, COALESCE(e.objects, ''::bytea) AS objects
          FROM flow.step s
          JOIN flow.run r USING (run_id, execution, shard)

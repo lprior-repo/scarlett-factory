@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::super::{ProjectReads, request_auth, request_gate};
 use super::{internal_error, native_json};
+use super::github_collaborator::{has_next_page, rate_limited, read_json};
 
 #[cfg(target_os = "linux")]
 #[path = "github-project-git.rs"]
@@ -43,13 +44,6 @@ pub(in crate::units) async fn handle(
     if !matches!(*request.method(), Method::GET | Method::HEAD) {
         return request_gate::not_found(&request);
     }
-    if storage.github_app.is_none() && storage.github_token.is_none() {
-        return native_json(
-            StatusCode::SERVICE_UNAVAILABLE,
-            json!({"error":"github_not_configured"}),
-            request.headers(),
-        );
-    }
     let Ok(auth) = request_auth::resolve_request_auth(&request) else {
         return native_json(
             StatusCode::UNAUTHORIZED,
@@ -57,13 +51,21 @@ pub(in crate::units) async fn handle(
             request.headers(),
         );
     };
+    if storage.github_app.is_none() && storage.github_token.is_none() {
+        match super::github_pat::stored_token(&storage, &auth.org_id, false).await {
+            Ok(Some(_)) => (),
+            Ok(None) => return native_json(StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error":"github_not_configured"}), request.headers()),
+            Err(_) => return internal_error(request.headers()),
+        }
+    }
     let Some((project_repository_id, kind, number)) = route_parts(request.uri().path()) else {
         return request_gate::not_found(&request);
     };
     let repository =
         match project_repository(&storage.pool, &auth.org_id, &project_repository_id).await {
-            Ok(Some(repository)) => repository,
-            Ok(None) => {
+            Ok(Some(repository)) if auth.project_id.is_none_or(|id| repository.project_id == id.to_string()) => repository,
+            Ok(_) => {
                 return native_json(
                     StatusCode::NOT_FOUND,
                     json!({"error":"Project repository not found"}),
@@ -113,7 +115,25 @@ pub(in crate::units) async fn handle(
         encode_path_segment(owner),
         encode_path_segment(repo)
     );
-    let response = fetch_detail(&storage, installation_id, &path, kind).await;
+    let include_checks = matches!(kind, ResourceKind::PullRequest)
+        && url::form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes())
+            .any(|(key, value)| key == "include" && value == "checkRuns");
+    let response = fetch_detail(&storage, &auth.org_id, installation_id, &path, kind).await;
+    let response = match response {
+        Ok(Some(mut body)) if include_checks => {
+            let sha = body.as_object_mut().and_then(|fields| fields.swap_remove("headSha"));
+            match sha.and_then(|sha| sha.as_str().map(str::to_owned)) {
+                Some(sha) => check_runs(&storage, &auth.org_id, installation_id, owner, repo, &sha).await
+                    .map(|runs| { body["checkRuns"] = Value::Array(runs); Some(body) }),
+                None => Err("GitHub pull request is missing its head commit".to_owned()),
+            }
+        }
+        Ok(Some(mut body)) => {
+            if let Some(fields) = body.as_object_mut() { fields.remove("headSha"); }
+            Ok(Some(body))
+        }
+        other => other,
+    };
     let (status, body) = match response {
         Ok(Some(body)) => (StatusCode::OK, body),
         Ok(None) => {
@@ -189,11 +209,12 @@ async fn project_repository(
 
 async fn fetch_detail(
     storage: &ProjectReads,
+    org: &str,
     installation_id: f64,
     path: &str,
     kind: ResourceKind,
 ) -> Result<Option<Value>, String> {
-    let Some(response) = storage.github_get(installation_id, path).await else {
+    let Some(response) = storage.github_get(org, installation_id, path).await else {
         return Err("GitHub request failed".to_owned());
     };
     if response.status() == StatusCode::NOT_FOUND {
@@ -202,10 +223,8 @@ async fn fetch_detail(
     if !response.status().is_success() {
         return Err(format!("GitHub returned HTTP {}", response.status()));
     }
-    let mut body: Value = response
-        .json()
-        .await
-        .map_err(|_| "GitHub response could not be decoded".to_owned())?;
+    let mut body: Value = read_json(response).await
+        .ok_or_else(|| "GitHub response could not be decoded".to_owned())?;
     match kind {
         ResourceKind::Issue
             if body
@@ -215,8 +234,52 @@ async fn fetch_detail(
             Ok(None)
         }
         ResourceKind::Issue => Ok(Some(issue_projection(&mut body))),
-        ResourceKind::PullRequest => Ok(Some(pull_projection(&mut body))),
+        ResourceKind::PullRequest => {
+            let head_sha = body.pointer("/head/sha").cloned();
+            let mut pull = pull_projection(&mut body);
+            if let Some(sha) = head_sha { pull["headSha"] = sha; }
+            Ok(Some(pull))
+        }
     }
+}
+
+async fn check_runs(
+    storage: &ProjectReads,
+    org: &str,
+    installation_id: f64,
+    owner: &str,
+    repo: &str,
+    sha: &str,
+) -> Result<Vec<Value>, String> {
+    let failed = || "GitHub check runs could not be read".to_owned();
+    if sha.len() != 40 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(failed());
+    }
+    let path = format!("/repos/{}/{}/commits/{sha}/check-runs?per_page=100", encode_path_segment(owner), encode_path_segment(repo));
+    let mut checks = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for page in 1..=10 {
+        let response = storage.github_get(org, installation_id, &format!("{path}&page={page}"))
+            .await.ok_or_else(failed)?;
+        if rate_limited(&response) { return Err("GitHub check runs are rate limited".to_owned()); }
+        if !response.status().is_success() { return Err(failed()); }
+        let next = has_next_page(&response);
+        let mut body: Value = read_json(response).await.ok_or_else(failed)?;
+        let values = body["check_runs"].as_array_mut().filter(|items| items.len() <= 100)
+            .ok_or_else(failed)?;
+        for check in values {
+            let id = check["id"].as_u64().filter(|n| *n != 0).ok_or_else(failed)?;
+            if check["head_sha"].as_str().is_none_or(|head| !head.eq_ignore_ascii_case(sha)) {
+                return Err(failed());
+            }
+            if seen.insert(id) {
+                checks.push(json!({"id":id, "name":take_value(check,"name"),
+                    "status":take_value(check,"status"), "conclusion":take_value(check,"conclusion")}));
+            }
+        }
+        if !next { return Ok(checks); }
+    }
+    Err(failed())
 }
 
 fn issue_projection(issue: &mut Value) -> Value {

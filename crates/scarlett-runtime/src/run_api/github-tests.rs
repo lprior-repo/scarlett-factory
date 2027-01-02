@@ -146,7 +146,7 @@ async fn pull_request_sends_get_and_decodes_details() {
 async fn merge_sends_put_json_and_maps_404() {
     let (address, handle) = serve_once(404, r#"{"message":"Not Found"}"#).await;
     let error = client(&address)
-        .merge_pull_request("octo", "repo", 7, "squash")
+        .merge_pull_request("octo", "repo", 7, "squash", Some("reviewed-head"))
         .await
         .expect_err("merge of missing pull request");
     let request = handle.await.expect("server task");
@@ -154,7 +154,7 @@ async fn merge_sends_put_json_and_maps_404() {
     assert_eq!(request.path, "/repos/octo/repo/pulls/7/merge");
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&request.body).expect("merge body"),
-        json!({"merge_method": "squash"})
+        json!({"merge_method": "squash", "sha": "reviewed-head"})
     );
     assert_eq!(error, GithubError::NotFound);
 }

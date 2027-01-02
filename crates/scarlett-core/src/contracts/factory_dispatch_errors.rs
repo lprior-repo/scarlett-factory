@@ -330,7 +330,9 @@ mod tests {
         assert_eq!(org_key.auto_retry, Some(false));
         assert!(org_key.can_retry);
         assert!(!FailureCode::RunOverdue.metadata().can_retry);
-        assert_eq!(FailureCode::ALL.len(), 31);
+        assert_eq!(FailureCode::ALL.len(), 32);
+        assert_eq!(FailureCode::parse("run_awaiting_input"), Some(FailureCode::RunAwaitingInput));
+        assert!(!FailureCode::RunAwaitingInput.metadata().can_retry);
         for code in FailureCode::ALL {
             assert_eq!(FailureCode::parse(code.as_str()), Some(code));
         }

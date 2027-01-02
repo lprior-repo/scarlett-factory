@@ -217,11 +217,16 @@ async fn drive(
         let pending_date = if pending.is_some() { in_flight_date.take() } else { None };
         let now = Utc::now().timestamp_millis();
         let timer = matches!(graph[index]["type"].as_str(), Some("sleep" | "sleepUntil"));
-        let retained = execution.replay.as_deref().is_some_and(|plan| {
-            plan["retained"].get(index.to_string()).is_some()
-        });
-        let (entry, timer_date) = super::durable_timer::fixed_timer(&graph[index], pending_date.as_deref(), &current, &execution);
-        if mode == StartMode::Recover && timer && !retained {
+        let instance = index.to_string();
+        let retained = super::timetravel::before_entry(
+            &mut execution, &graph[index], &mut current, &instance,
+        );
+        let (entry, timer_date) = if timer && retained.is_none() {
+            super::durable_timer::fixed_timer(&graph[index], pending_date.as_deref(), &current, &execution)
+        } else {
+            (std::borrow::Cow::Borrowed(&graph[index]), None)
+        };
+        if mode == StartMode::Recover && timer && retained.is_none() {
             let started_at = pending.map_or(now, |(_, started)| started);
             if let Some(wake) = super::durable_timer::wake_at(entry.as_ref(), started_at, now)
                 .map_err(StartError::StartState)?
@@ -257,12 +262,7 @@ async fn drive(
             sequence += 1;
             started
         };
-        let anchored = super::durable_timer::anchored_entry(entry.as_ref(), started_at, now)
-            .map_err(StartError::StartState)?;
-        let instance = index.to_string();
-        let mut outcome = if let Some(output) = super::timetravel::before_entry(
-            &mut execution, anchored.as_ref(), &mut current, &instance,
-        ) {
+        let mut outcome = if let Some(output) = retained {
             Ok(output)
         } else {
             let progress = super::graph::Progress::new(services, key, fence, records, index, sequence, mode);

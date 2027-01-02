@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use chrono::{SecondsFormat, SubsecRound as _, Utc};
+use scarlett_runtime::adapters::work_plan_admission;
 use scarlett_runtime::session_runtime::{SessionError, SessionRegistry};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -153,6 +154,7 @@ pub(super) struct StartRequest<'a> {
     pub(super) card: Option<&'a str>,
     pub(super) expected_binding: Option<&'a str>,
     pub(super) role: &'a str,
+    pub(super) skill: Option<&'a str>,
     pub(super) input: &'a Map<String, Value>,
     pub(super) message: Option<&'a str>,
 }
@@ -217,12 +219,6 @@ pub(super) async fn start(
     }
     let pool = &storage.pool;
     let scope = session_scope(pool, request.project).await?;
-    let stored = accepted.card.stored.as_ref();
-    let item_metadata = match stored {
-        Some(card) => card.metadata.as_ref(),
-        None => request.input.get("metadata"),
-    };
-
     let untrusted = accepted.untrusted_checkout || accepted.externally_authored;
     let existing = controller.thread_resource(request.session).await?;
     let missing_thread = existing.is_none();
@@ -262,7 +258,8 @@ pub(super) async fn start(
             {
                 return Ok(Started::Prepared(prepared.response));
             }
-            Ok(_) => {}
+            Ok(Some(_)) => {}
+            Ok(None) => {}
             Err(Rejection::Refused(message)) => return Ok(Started::Refused(message)),
             Err(Rejection::Superseded) => return Ok(Started::Superseded),
             Err(Rejection::OlderConflict) => return Ok(Started::OlderConflict),
@@ -306,7 +303,9 @@ pub(super) async fn start(
     ]);
     if accepted.untrusted_checkout {
         state.insert("untrustedCheckout".to_owned(), Value::Bool(true));
-        let metadata_base = item_metadata
+        let metadata_base = accepted.card.stored.as_ref()
+            .and_then(|card| card.metadata.as_ref())
+            .or_else(|| request.input.get("metadata"))
             .and_then(|metadata| metadata.get("baseBranch"))
             .and_then(Value::as_str);
         if let Some(base) = source
@@ -793,6 +792,18 @@ async fn prepare(
             Err(message) => return Ok(Err(Rejection::Refused(message))),
         },
     };
+    if scarlett_runtime::pg::planning_deferrals::blocks_claim(tx, LOCAL, project, &item).await? {
+        return Ok(Err(Rejection::Refused("The work item is deferred in planning.".into())));
+    }
+    if request.role == "work" && !admitted_work(tx, request, &item).await? {
+        return Ok(Err(Rejection::Refused(work_plan_admission::REFUSED.into())));
+    }
+    let locked = match scarlett_runtime::pg::clause_contracts::lock_for_dispatch(
+        tx, LOCAL, project, &item, request.skill,
+    ).await? {
+        Ok(locked) => locked,
+        Err(reason) => return Ok(Err(Rejection::Refused(reason.into()))),
+    };
     let pinned = worker_model.as_deref().filter(|id| {
         pin_worker
             && matches!(
@@ -822,8 +833,8 @@ async fn prepare(
     .await?;
     let binding: String = sqlx::query_scalar(
         "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id, role, \
-             thread_id, resource_id, session_id, branch, status, created_at, revoked_at) \
-         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $5, $7, 'active', $8, NULL) \
+             thread_id, resource_id, session_id, branch, status, created_at, revoked_at, locked_contract) \
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $5, $7, 'active', $8, NULL, $9) \
          RETURNING id::text",
     )
     .bind(LOCAL)
@@ -834,6 +845,7 @@ async fn prepare(
     .bind(resource)
     .bind(source.branch.as_deref().unwrap_or_default())
     .bind(now)
+    .bind(locked.as_ref().map(Json))
     .fetch_one(&mut *tx)
     .await?;
     let response = prepared_response(&item, &binding, request, source, resource, revision, false);
@@ -863,6 +875,14 @@ async fn prepare(
         response,
         replayed: false,
     }))
+}
+
+async fn admitted_work(tx: &mut PgConnection, request: &StartRequest<'_>, item: &str) -> Result<bool, sqlx::Error> {
+    match request.deferred {
+        Some(registration) => registration.admit_work(tx, item).await,
+        None if request.expected_binding.is_some() => Ok(true),
+        None => Ok(work_plan_admission::admit(tx, LOCAL, request.project, item).await?.is_some()),
+    }
 }
 
 async fn update_sessions(
@@ -976,22 +996,6 @@ async fn insert_card(
     Ok(Ok(id))
 }
 
+#[path = "manual-run-start-tests.rs"]
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn external_source_key_formats_numbers_like_javascript() {
-        let source = serde_json::json!({
-            "integrationId": "github",
-            "type": "issue",
-            "externalId": 1556640815942203.3_f64
-        });
-        assert_eq!(
-            external_source_key(Some(&source)),
-            Some("github:issue:1556640815942203.2".to_owned())
-        );
-        assert_eq!(js_string(Some(&serde_json::json!(1e21))), "1e+21");
-        assert_eq!(js_string(Some(&serde_json::json!(-0.0))), "0");
-    }
-}
+mod tests;

@@ -5,8 +5,7 @@
 # (SCARLETT_PG_TEST_URL and DATABASE_URL, with pgvector), disposable workflow
 # PostgreSQL (SCARLETT_PG_WORKFLOW_TEST_URL), plus, for some ignored tests,
 # chromedriver with sandboxed Chrome and a built web app
-# (SCARLETT_DIOXUS_UI_DIST), a local ONNX Runtime library
-# (SCARLETT_EMBED_ORT_DYLIB), bubblewrap, openssl and curl.
+# (SCARLETT_DIOXUS_UI_DIST), bubblewrap, openssl and curl.
 set -euo pipefail
 
 : "${SCARLETT_TEST_DISPOSABLE_DB:?CI must explicitly opt into disposable PostgreSQL tests}"

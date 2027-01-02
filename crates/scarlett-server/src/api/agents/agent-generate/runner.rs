@@ -397,6 +397,8 @@ pub(super) async fn execute(
                 &input,
                 thread_target,
                 &call,
+                &run_id,
+                claim.lease(),
                 &turns,
                 &headers,
             )
@@ -620,6 +622,9 @@ pub(super) async fn execute(
                         }
                     };
                     super::model_settings::apply(&input, &agent, selected_provider, &mut wire.body);
+                    if let Some(schema) = input.pointer("/structuredOutput/schema") {
+                        response_text::apply_json_schema(selected_provider, &mut wire.body, schema, true, "response", None);
+                    }
                     if matches!(selected_provider, AgentProvider::Native(WireKind::OpenAi)) {
                         response_text::apply_openai_instruction_roles(next_model, &mut wire.body);
                     }

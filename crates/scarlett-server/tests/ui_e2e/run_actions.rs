@@ -35,7 +35,9 @@ pub async fn open(world: &World, run: &str) -> anyhow::Result<()> {
         .goto(&format!("/factories/{project}/runs/{run}"))
         .await?;
     world.settled().await?;
-    world.wait_text("Run actions").await
+    world.find("//*[@role='group' and @aria-label='Run actions']").await?;
+    world.find(&format!("//p[@class='runs-run-id' and normalize-space(.)='{run}']")).await?;
+    Ok(())
 }
 
 pub async fn run_title_archive_and_delete(world: &World) -> anyhow::Result<()> {

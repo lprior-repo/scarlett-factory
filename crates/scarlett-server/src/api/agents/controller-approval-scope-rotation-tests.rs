@@ -350,6 +350,8 @@ async fn refused_plan_exit(
         "# Reviewed plan",
     )?;
     let live = TurnTools {
+        contract_author: None,
+        contract_smart: false,
         interactive: interactive::InteractiveTools::new(
             Some(interactive::PlanWorkspace::Root(
                 workspace.path().to_owned(),

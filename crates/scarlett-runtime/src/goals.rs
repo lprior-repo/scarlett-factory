@@ -1,11 +1,15 @@
+mod aged;
 mod assessment;
 mod outcome_samples;
-pub use outcome_samples::{OutcomeSample, RecordOutcomeSample, record_outcome_sample};
+#[cfg(target_os = "linux")]
+pub(crate) use outcome_samples::save_comparison;
+pub use outcome_samples::{ItemOutcomeSample, OutcomeSample, RecordOutcomeSample, outcome_samples, record_finished_check, record_outcome_sample};
 mod bet_verdicts;
 pub use bet_verdicts::record_bet_verdict;
 pub(crate) mod improvement_decisions;
 pub use improvement_decisions::record_improvement_decision;
 mod candidates;
+pub mod hypothesis_work;
 pub use assessment::record_assessment;
 use std::path::Path;
 
@@ -139,7 +143,7 @@ async fn finished_runs(
     })
 }
 
-pub(crate) async fn load(path: &Path) -> Result<GoalsFile, GoalReadError> {
+async fn goal_bytes(path: &Path) -> Result<Vec<u8>, GoalReadError> {
     let file = tokio::fs::File::open(path).await?;
     let mut bytes = Vec::new();
     file.take(MAX_FILE_BYTES + 1)
@@ -148,7 +152,35 @@ pub(crate) async fn load(path: &Path) -> Result<GoalsFile, GoalReadError> {
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err(GoalReadError::TooLarge);
     }
-    Ok(GoalsFile::parse(&bytes)?)
+    Ok(bytes)
+}
+
+pub(crate) async fn load(path: &Path) -> Result<GoalsFile, GoalReadError> {
+    Ok(GoalsFile::parse(&goal_bytes(path).await?)?)
+}
+
+pub async fn work_plan_revision(path: &Path, project_id: &str, metadata: &serde_json::Value) -> Result<Option<String>, GoalReadError> {
+    use sha2::{Digest, Sha256};
+    let bytes = goal_bytes(path).await?;
+    let goals = GoalsFile::parse(&bytes)?;
+    if !work_hypothesis_matches(&goals, project_id, metadata) { return Ok(None); }
+    Ok(Some(format!("{:x}", Sha256::digest(&bytes))))
+}
+
+pub async fn work_hypothesis_valid(path: &Path, project_id: &str, metadata: &serde_json::Value) -> Result<bool, GoalReadError> {
+    Ok(work_plan_revision(path, project_id, metadata).await?.is_some())
+}
+
+fn work_hypothesis_matches(goals: &GoalsFile, project_id: &str, metadata: &serde_json::Value) -> bool {
+    let Some(objective_id) = metadata.get("objectiveId") else { return false };
+    let Some(objective_id) = objective_id.as_str().filter(|value| !value.trim().is_empty()) else { return false };
+    let Some(hypothesis) = metadata.get("hypothesis").and_then(serde_json::Value::as_str) else { return false };
+    if hypothesis.trim().is_empty() || hypothesis.len() > 1024 { return false; }
+    let Some(key_result_id) = metadata.get("keyResultId").and_then(serde_json::Value::as_str) else { return false };
+    let Some(delta) = metadata.get("expectedDelta").and_then(serde_json::Value::as_f64) else { return false };
+    if !delta.is_finite() || delta == 0.0 { return false; }
+    goals.for_project(project_id).any(|goal| goal.id == objective_id && goal.since <= Utc::now()
+        && goal.key_results.iter().any(|result| result.id == key_result_id && result.metric != Metric::HumanJudgment))
 }
 
 pub async fn variant_allowed(path: &Path, project_id: &str, goal_id: &str) -> Result<bool, GoalReadError> {
@@ -166,6 +198,17 @@ pub async fn report(
     project_id: &str,
 ) -> Result<GoalsReport, GoalReadError> {
     measure(pool, &load(path).await?, org_id, project_id, None).await
+}
+
+pub async fn sweep_aged(pool: &PgPool, path: &Path, org_id: &str, project_id: &str) -> Result<u64, GoalReadError> {
+    let file = load(path).await?;
+    let now = Utc::now();
+    let mut changed = 0_u64;
+    for objective in file.for_project(project_id).filter(|goal| goal.since <= now) {
+        let targets = objective.planning_targets.unwrap_or_else(|| PlanningTargets::for_domain(objective.domain));
+        changed = changed.saturating_add(aged::sweep(pool, org_id, project_id, &objective.id, targets, now).await?);
+    }
+    Ok(changed)
 }
 
 pub(crate) async fn measure(
@@ -197,6 +240,11 @@ pub(crate) async fn measure(
             planning_inputs: objective.planning_inputs.clone(),
             id: objective.id.clone(),
             title: objective.title.clone(),
+            owner: objective.owner.clone(),
+            budget_status: if let Ok(project) = uuid::Uuid::parse_str(project_id) {
+                sqlx::query_scalar("SELECT status FROM factory_goal_budget_states WHERE org_id=$1 AND project_id=$2 AND goal_id=$3")
+                    .bind(org_id).bind(project).bind(&objective.id).fetch_optional(pool).await?
+            } else { None },
             since: objective.since,
             business_outcome: scarlett_core::goals::BusinessOutcome::from_results(&key_results),
             key_results,
@@ -216,20 +264,22 @@ async fn measure_results(
     let mut cards = None;
     let mut runs = None;
     let mut reports = Vec::with_capacity(objective.key_results.len());
+    let linked: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM public.factory_board_items WHERE org_id=$1 AND factory_project_id=$2 AND metadata->>'objectiveId'=$3 AND NOT metadata ? 'goalResultKey')")
+        .bind(org_id).bind(project_id).bind(&objective.id).fetch_one(pool).await?;
     for result in &objective.key_results {
         let mut assessment = None;
         let (card_sample, run_sample) = match result.metric {
             Metric::CardsPublishedUnaided => {
                 if cards.is_none() {
                     cards = Some(objective_card_publishes(pool, org_id, project_id, objective.since, until,
-                        objective.improvement.as_ref().map(|_| objective.id.as_str())).await?);
+                        linked.then_some(objective.id.as_str())).await?);
                 }
                 (cards, None)
             }
             Metric::RunSuccess => {
                 if runs.is_none() {
                     runs = Some(finished_runs(pool, org_id, project_id, objective.since, until,
-                        objective.improvement.as_ref().map(|_| objective.id.as_str())).await?);
+                        linked.then_some(objective.id.as_str())).await?);
                 }
                 (None, runs)
             }
@@ -260,6 +310,7 @@ async fn measure_results(
         reports.push(KeyResultReport {
             id: result.id.clone(),
             metric: result.metric,
+            project_wide: result.metric != Metric::HumanJudgment && !linked,
             outcome_group: result.outcome_group,
             target_percent: result.target_percent,
             assessment,
@@ -267,6 +318,7 @@ async fn measure_results(
             baseline: result.baseline,
             direction: result.direction,
             progress_percent,
+            executable_spec: result.executable_spec.clone(),
             controller_action: missed.then_some(scarlett_core::controller_action::ControllerAction::ReconsiderOutcome),
             cards: card_sample,
             runs: run_sample,

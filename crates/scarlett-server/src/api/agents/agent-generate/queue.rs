@@ -760,7 +760,7 @@ async fn recover_work(
         }
     };
     match journal {
-        Some(true) => {
+        Some((true, _)) => {
             finish_row(
                 &storage.pool,
                 &work.scope,
@@ -771,7 +771,17 @@ async fn recover_work(
             .await;
             return;
         }
-        Some(false) => {
+        Some((false, true)) => {
+            finish_row(
+                &storage.pool,
+                &work.scope,
+                &work.run_id,
+                work.attempt_id,
+                Some(queue_store::Settlement::Retry { backoff_seconds: 0, exhausted: true }),
+            ).await;
+            return;
+        }
+        Some((false, false)) => {
             let next_run_id = Uuid::new_v4().to_string();
             match queue_store::rename(
                 &storage.pool,

@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use quote::ToTokens;
 use scarlett_runtime::run_start::checkout::ReviewChange;
 use syn::{Attribute, Item, Meta, punctuated::Punctuated, visit_mut::VisitMut};
@@ -32,6 +34,7 @@ pub(super) struct TestDiff {
     pub(super) changed: Vec<String>,
     pub(super) removed: Vec<String>,
     pub(super) ignored: Vec<String>,
+    pub(super) conditional_ignore: Vec<String>,
 }
 
 pub(super) fn requires_mutation(
@@ -39,10 +42,8 @@ pub(super) fn requires_mutation(
     mut read: impl FnMut(&str, &str) -> Result<String, String>,
     diff: &mut TestDiff,
 ) -> bool {
-    let mut tests = false;
-    let mut unknown = false;
-    let mut before_names = std::collections::BTreeSet::new();
-    let mut after_names = std::collections::BTreeSet::new();
+    let mut required = change.truncated;
+    let mut manifests = BTreeMap::new();
     for (index, section) in change.diff.split("\ndiff --git ").enumerate() {
         if section.is_empty() {
             continue;
@@ -50,69 +51,237 @@ pub(super) fn requires_mutation(
         if index >= 64 {
             return true;
         }
-        let mut lines = section
-            .lines()
-            .skip(1)
-            .take_while(|line| !line.starts_with("@@"));
+        let mut lines = section.lines().skip(1).take_while(|line| !line.starts_with("@@"));
         let Some(before) = lines.find_map(|line| side(line, "--- ")) else {
-            unknown = true;
+            required = true;
             continue;
         };
         let Some(after) = lines.find_map(|line| side(line, "+++ ")) else {
-            unknown = true;
+            required = true;
             continue;
         };
-        let mut paths = before.into_iter().chain(after).peekable();
-        if paths.peek().is_none() {
-            unknown = true;
-        } else if paths.clone().all(|path| path.ends_with(".rs")) {
-            let test_path = paths.all(is_test_path);
-            let mut project = |path: Option<&str>, revision: &str| match path {
-                Some(path) => read(revision, path)
-                    .ok()
-                    .and_then(|source| rust_parts(&source)),
-                None => rust_parts(""),
-            };
-            match (project(before, &change.base), project(after, &change.head)) {
-                (Some(old), Some(new)) => {
-                    before_names.extend(old.named.keys().cloned());
-                    for (name, body) in &new.named {
-                        after_names.insert(name.clone());
-                        if new_ignored(body) && !old.named.get(name).is_some_and(|old| new_ignored(old)) {
-                            diff.ignored.push(name.clone());
-                        }
-                    }
-                    if test_path || change.truncated || old.production == new.production {
-                        tests |= test_path || old.tests != new.tests;
-                        for (name, body) in new.named {
-                            if old.named.get(&name) != Some(&body) {
-                                diff.changed.push(name);
-                            }
-                        }
-                    }
-                }
-                _ => unknown = true,
+        let Some(path) = after.or(before) else {
+            required = true;
+            continue;
+        };
+        if !before.into_iter().chain(after).all(|path| path.ends_with(".rs")) {
+            continue;
+        }
+        let mut project = |path: Option<&str>, revision: &str| match path {
+            Some(path) => read(revision, path).ok().and_then(|source| rust_parts(&source)),
+            None => Some(RustParts::default()),
+        };
+        let (Some(old), Some(new)) = (project(before, &change.base), project(after, &change.head))
+        else {
+            required = true;
+            continue;
+        };
+        let old_path = before.unwrap_or(path);
+        let before = source_identity(before, &change.base, &old.named, &mut manifests, &mut read);
+        let after = source_identity(after, &change.head, &new.named, &mut manifests, &mut read);
+        let test_path = [before.as_ref(), after.as_ref()].into_iter().flatten().any(|source| {
+            source.targets.iter().any(|target| target.kind == "test")
+        }) || is_test_path(old_path) || is_test_path(path);
+        let compare_changes = test_path || change.truncated || old.production == new.production;
+        required |= compare_changes && (test_path || old.tests != new.tests);
+        match (before, after) {
+            (Some(old_key), Some(new_key)) if old_key != new_key => {
+                diff.compare(old_key, old.named, BTreeMap::new(), compare_changes);
+                diff.compare(new_key, BTreeMap::new(), new.named, compare_changes);
+            }
+            (old_key, new_key) => if let Some(key) = new_key.or(old_key) {
+                diff.compare(key, old.named, new.named, compare_changes);
+            },
+        }
+    }
+    required
+}
+
+type Manifests = BTreeMap<(String, String), Option<toml::Value>>;
+
+#[derive(PartialEq, Eq)]
+struct TestSource<'a> {
+    path: &'a str,
+    targets: Vec<CargoTarget>,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct CargoTarget {
+    package: String,
+    kind: &'static str,
+    name: String,
+}
+
+fn source_identity<'a>(
+    path: Option<&'a str>,
+    revision: &str,
+    tests: &BTreeMap<String, NamedTest>,
+    manifests: &mut Manifests,
+    read: &mut impl FnMut(&str, &str) -> Result<String, String>,
+) -> Option<TestSource<'a>> {
+    let path = path.filter(|_| !tests.is_empty())?;
+    let mut directory = std::path::Path::new(path).parent();
+    for _ in 0..16 {
+        let Some(dir) = directory else { break };
+        let manifest_path = dir.join("Cargo.toml").to_str()?.to_owned();
+        let manifest = manifests.entry((revision.to_owned(), manifest_path.clone())).or_insert_with(|| {
+            read(revision, &manifest_path).ok()?.parse::<toml::Value>().ok()
+        });
+        if let Some(manifest) = manifest
+            && let Some(package) = manifest.get("package").and_then(|package| package.get("name")).and_then(toml::Value::as_str)
+        {
+            let relative = std::path::Path::new(path).strip_prefix(dir).ok()?.to_str()?;
+            return Some(TestSource { path, targets: cargo_targets(manifest, package, relative) });
+        }
+        directory = dir.parent();
+    }
+    Some(TestSource { path, targets: Vec::new() })
+}
+
+fn cargo_targets(manifest: &toml::Value, package: &str, path: &str) -> Vec<CargoTarget> {
+    let mut targets = BTreeSet::new();
+    let mut add = |kind: &'static str, name: &str| {
+        targets.insert(CargoTarget { package: package.to_owned(), kind, name: name.to_owned() });
+    };
+    for kind in ["test", "bin", "example", "bench"] {
+        for target in manifest.get(kind).and_then(toml::Value::as_array).into_iter().flatten() {
+            if target.get("path").and_then(toml::Value::as_str) == Some(path)
+                && let Some(name) = target.get("name").and_then(toml::Value::as_str)
+            {
+                add(kind, name);
             }
         }
     }
-    diff.removed = before_names.difference(&after_names).cloned().collect();
-    tests || unknown || change.truncated
+    let lib = manifest.get("lib");
+    if lib.and_then(|lib| lib.get("path")).and_then(toml::Value::as_str).map_or(path == "src/lib.rs", |root| root == path) {
+        let name = lib.and_then(|lib| lib.get("name")).and_then(toml::Value::as_str);
+        let default = package.replace('-', "_");
+        add("lib", name.unwrap_or(&default));
+    }
+    if path == "src/main.rs" && auto_target(manifest, "autobins") {
+        add("bin", package);
+    }
+    for (prefix, kind, setting) in [("tests/", "test", "autotests"), ("src/bin/", "bin", "autobins"), ("examples/", "example", "autoexamples"), ("benches/", "bench", "autobenches")] {
+        if auto_target(manifest, setting)
+            && let Some(file) = path.strip_prefix(prefix)
+            && let Some(name) = file.strip_suffix("/main.rs").or_else(|| file.strip_suffix(".rs"))
+            && !name.contains('/')
+        {
+            add(kind, name);
+        }
+    }
+    if targets.is_empty() {
+        return vec![CargoTarget {
+            package: package.to_owned(),
+            kind: "source",
+            name: package.to_owned(),
+        }];
+    }
+    targets.into_iter().collect()
 }
 
-fn new_ignored(body: &str) -> bool {
-    body.contains("[ignore")
+fn auto_target(manifest: &toml::Value, setting: &str) -> bool {
+    manifest.get("package").and_then(|package| package.get(setting)).and_then(toml::Value::as_bool) != Some(false)
 }
 
+impl TestSource<'_> {
+    fn test_name(&self, name: &str) -> String {
+        if self.targets.is_empty() {
+            return format!("{}::{name}", self.path);
+        }
+        let targets = self.targets.iter().map(|target| format!("{}/{}:{}", target.package, target.kind, target.name)).collect::<Vec<_>>().join(", ");
+        format!("{targets} ({})::{name}", self.path)
+    }
+}
+
+impl TestDiff {
+    fn compare(
+        &mut self,
+        source: TestSource<'_>,
+        before: BTreeMap<String, NamedTest>,
+        after: BTreeMap<String, NamedTest>,
+        compare_changes: bool,
+    ) {
+        for name in before.keys().filter(|name| !after.contains_key(*name)) {
+            self.removed.push(source.test_name(name));
+        }
+        for (name, test) in after {
+            let previous = before.get(&name);
+            if !previous.is_some_and(|test| test.ignore.always) {
+                if test.ignore.always {
+                    self.ignored.push(source.test_name(&name));
+                } else if test.ignore.conditions.iter().any(|conditions| {
+                    !previous.is_some_and(|test| test.ignore.conditions.contains(conditions))
+                }) {
+                    self.conditional_ignore.push(source.test_name(&name));
+                }
+            }
+            if compare_changes && !previous.is_some_and(|old| old.tokens == test.tokens) {
+                self.changed.push(name);
+            }
+        }
+    }
+}
+
+#[derive(Default)]
 pub(super) struct RustParts {
     pub(super) production: String,
     pub(super) tests: Vec<String>,
-    named: std::collections::BTreeMap<String, String>,
+    named: BTreeMap<String, NamedTest>,
+}
+
+struct NamedTest {
+    tokens: String,
+    ignore: Ignore,
+}
+
+#[derive(Default)]
+struct Ignore {
+    always: bool,
+    conditions: BTreeSet<Vec<String>>,
+}
+
+fn ignore_attributes(attrs: &[Attribute]) -> Ignore {
+    let mut ignore = Ignore::default();
+    let mut pending = Vec::new();
+    for attr in attrs {
+        if attr.path().is_ident("ignore") {
+            ignore.always = true;
+            return ignore;
+        }
+        if attr.path().is_ident("cfg_attr")
+            && let Meta::List(list) = &attr.meta
+        {
+            pending.push((list.clone(), Vec::new()));
+        }
+    }
+    while let Some((list, mut conditions)) = pending.pop() {
+        let Ok(items) = list.parse_args_with(Punctuated::<Meta, syn::Token![,]>::parse_terminated)
+        else {
+            continue;
+        };
+        let mut items = items.into_iter();
+        let Some(condition) = items.next() else {
+            continue;
+        };
+        conditions.push(condition.into_token_stream().to_string());
+        for attr in items {
+            if attr.path().is_ident("ignore") {
+                ignore.conditions.insert(conditions.clone());
+            } else if let Meta::List(list) = attr
+                && list.path.is_ident("cfg_attr")
+            {
+                pending.push((list, conditions.clone()));
+            }
+        }
+    }
+    ignore
 }
 
 pub(super) fn rust_parts(source: &str) -> Option<RustParts> {
     let mut file = syn::parse_file(source).ok()?;
     let mut visitor = StripTests::default();
-    let mut named = std::collections::BTreeMap::new();
+    let mut named = BTreeMap::new();
     collect_tests(&file.items, "", &mut named);
     if test_attributes(&file.attrs) {
         return Some(RustParts {
@@ -132,7 +301,7 @@ pub(super) fn rust_parts(source: &str) -> Option<RustParts> {
 fn collect_tests(
     items: &[Item],
     prefix: &str,
-    named: &mut std::collections::BTreeMap<String, String>,
+    named: &mut BTreeMap<String, NamedTest>,
 ) {
     for item in items {
         match item {
@@ -146,7 +315,10 @@ fn collect_tests(
             {
                 named.insert(
                     format!("{prefix}{}", function.sig.ident),
-                    function.to_token_stream().to_string(),
+                    NamedTest {
+                        tokens: function.to_token_stream().to_string(),
+                        ignore: ignore_attributes(&function.attrs),
+                    },
                 );
             }
             Item::Mod(module) if let Some((_, children)) = &module.content => {

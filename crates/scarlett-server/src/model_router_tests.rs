@@ -22,6 +22,18 @@ use tokio::net::TcpListener;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
+const TEST_SCOPE: [&str; 3] = ["org", "project", "approver"];
+
+fn destination_approvals(gateway: &str) -> Result<scarlett_router::approvals::DestinationApprovals, Box<dyn std::error::Error>> {
+    use sha2::{Digest, Sha256};
+    let records = json!([{
+        "credential_sha256": hex::encode(Sha256::digest("synthetic-key")),
+        "organization": TEST_SCOPE[0], "project": TEST_SCOPE[1], "principal": TEST_SCOPE[2],
+        "gateway": gateway, "sellers": ["s1"],
+    }]);
+    Ok(scarlett_router::approvals::DestinationApprovals::from_json(&serde_json::to_vec(&records)?)?)
+}
+
 fn write_scores(dir: &Path) -> TestResult {
     let score = |score: f64, name: &str, creator: &str| json!({"score": score, "effort": "max", "name": name, "creator": creator});
     let scores = json!({
@@ -126,6 +138,7 @@ async fn a_rig_turn_gets_a_market_model_and_survives_a_failed_seller() -> TestRe
         state_dir: state.path().to_owned(),
         tuning: Tuning {
             no_local: true,
+            destination_approvals: destination_approvals(&surplus)?,
             surplus,
             ..Tuning::default()
         },
@@ -138,7 +151,7 @@ async fn a_rig_turn_gets_a_market_model_and_survives_a_failed_seller() -> TestRe
         "synthetic-key",
         "resource:test",
         "fleet:ai-deals:auto:test:chat",
-    )?;
+    )?.with_router_scope(scope_header(TEST_SCOPE)?);
     let body = json!({
         "model": "auto",
         "messages": [{"role": "user", "content": "hello"}],
@@ -179,6 +192,7 @@ async fn a_reply_names_every_request_and_their_records_can_be_read() -> TestResu
         state_dir: state.path().to_owned(),
         tuning: Tuning {
             no_local: true,
+            destination_approvals: destination_approvals(&surplus)?,
             surplus,
             ..Tuning::default()
         },
@@ -196,6 +210,7 @@ async fn a_reply_names_every_request_and_their_records_can_be_read() -> TestResu
     let reply = http
         .post(format!("{base}/chat/completions"))
         .bearer_auth("synthetic-key")
+        .header(scarlett_router::approvals::SCOPE_HEADER, scope_header(TEST_SCOPE)?)
         .header(header::CONTENT_TYPE, "application/json")
         .body(body.to_string())
         .send()

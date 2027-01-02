@@ -2,7 +2,7 @@ use std::error::Error;
 
 use super::Lab;
 
-const RETIREMENT: &str = include_str!("../../../../../../../migrations/0466-retire-worker-records.sql");
+const RETIREMENT: &str = include_str!("../../../../../../migrations/0466-retire-worker-records.sql");
 
 async fn seed(lab: &Lab, table: &str, values: &[&str]) -> Result<(), Box<dyn Error>> {
     sqlx::query(&format!("CREATE TABLE public.{table} (key text NOT NULL)"))

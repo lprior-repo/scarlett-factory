@@ -294,15 +294,12 @@ fn expected(method: &str, path: &str, id: &str) -> anyhow::Result<Expected> {
         | ("POST", "/api/channels/*/connect" | "/api/channels/*/*/disconnect" | "/api/channels/*/*/reconcile") => {
             not_found(&format!("Channel {id:?} is not registered. Available: none"))
         }
-        ("POST", "/api/vault/requests/submit") => Error(501, "/operation", "SUBMIT_VAULT_REQUEST_ROUTE".into()),
+        ("POST", "/api/vault/requests/submit") => not_found("Credential request not found"),
         ("GET", "/api/v1/attach" | "/api/background-tasks/stream") => Event,
         (_, route) if route.starts_with("/api/vector/*/") => not_found(&format!("Vector with name {id} not found")),
         ("POST", "/api/v1/runs" | "/api/v1/mcp-servers" | "/api/v1/workflow-versions") => Json(201),
         ("POST", "/api/v1/environments" | "/api/v1/automations") => Json(201),
-        (_, "/api/v1/runs/*/pair") if method == "GET" => Json(200),
-        (_, route) if route.starts_with("/api/v1/runs/*/pair") => {
-            Error(501, "/errors/0/code", "pair_unsupported".to_owned())
-        }
+        (_, route) if route.starts_with("/api/v1/runs/*/pair") => run_api_missing("Run or pair not found."),
         (_, route) if route.starts_with("/api/v1/runs/*") => run_api_missing("Run not found."),
         (_, route) if route.starts_with("/api/v1/sessions/*") => run_api_missing("Session not found."),
         (_, route) if route.starts_with("/api/datasets/*") => not_found("Dataset not found"),

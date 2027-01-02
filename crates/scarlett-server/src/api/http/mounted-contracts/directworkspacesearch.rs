@@ -332,16 +332,25 @@ async fn mounted_workspace_index_rejects_filtered_paths() -> TestResult {
 }
 
 #[tokio::test]
-async fn mounted_workspace_list_preserves_unconfigured_success_shape() -> TestResult {
+async fn mounted_workspace_list_rejects_unconfigured_workspace() -> TestResult {
     let fixture = Fixture::new().await?;
     let (status, body) = fixture
         .send(Method::GET, "/nonexistent/fs/list?path=.", None)
         .await?;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(
-        body,
-        json!({"path":".","entries":[],"error":"No workspace filesystem configured"})
-    );
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["error"], "No workspace filesystem configured");
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_workspace_search_rejects_unconfigured_search() -> TestResult {
+    let fixture = Fixture::new().await?;
+    fixture.publish().await?;
+    let (status, body) = fixture
+        .send(Method::GET, &format!("/{KEY}/search?query=needle"), None)
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], "Workspace does not have search configured");
     Ok(())
 }
 
@@ -387,8 +396,8 @@ async fn registered_workspace_search_enforces_limits_mode_and_owner_scope() -> T
     let (status, denied) = fixture
         .request(Method::GET, &format!("{base}?query=needle"), None)
         .await?;
-    assert_eq!(status, StatusCode::OK, "{denied}");
-    assert_eq!(denied["results"], json!([]));
+    assert_eq!(status, StatusCode::NOT_FOUND, "{denied}");
+    assert_eq!(denied["error"], "Workspace not found");
     Ok(())
 }
 

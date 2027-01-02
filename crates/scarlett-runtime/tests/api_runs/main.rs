@@ -12,5 +12,6 @@ mod schema_install;
 mod scoping;
 mod settings;
 mod stage_usage;
+mod startup_projection;
 mod support;
 mod timing;

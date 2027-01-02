@@ -196,6 +196,12 @@ async fn configured_signed_github_issue_delivery_is_filed_once_and_bad_json_is_r
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{invalid_signature}");
     assert_eq!(invalid_signature["error"], "unauthorized");
 
+    let duplicate_signature = Request::builder().method(Method::POST).uri("/web/github/webhook")
+        .header("x-github-event", "issues").header("x-github-delivery", "duplicate-signature")
+        .header("x-hub-signature-256", signature(&body)).header("x-hub-signature-256", signature(&body))
+        .body(Body::from(body.clone()))?;
+    assert_eq!(router.clone().oneshot(duplicate_signature).await?.status(), StatusCode::UNAUTHORIZED);
+
     let (status, malformed) = deliver(&router, "native-ghdelivery-malformed", b"{not json").await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{malformed}");
     assert_eq!(malformed["error"], "bad_request");

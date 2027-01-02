@@ -20,6 +20,7 @@ mod tests;
 
 pub(crate) fn router<S: Clone + Send + Sync + 'static>(pool: PgPool) -> Router<S> {
     Router::new()
+        .merge(super::board_requests::router())
         .route("/api/v1/runs/{id}/pull_request", get(read).put(link).delete(unlink).post(writes::create))
         .route("/api/v1/runs/{id}/pull_request/merge", axum::routing::post(writes::merge))
         .route("/api/v1/runs/{id}/pull_request/close", axum::routing::post(writes::close))

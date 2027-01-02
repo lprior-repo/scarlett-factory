@@ -25,6 +25,28 @@ use super::github_collaborator::PullRequest;
 
 const LOCAL: &str = "local";
 
+pub(super) fn factory_worker_principal() -> Result<String, String> {
+    match std::env::var("SCARLETT_FACTORY_WORKER_ID") {
+        Ok(id) if !id.is_empty() && id.len() <= 128 && id.trim() == id
+            && !id.chars().any(char::is_control) => Ok(id),
+        Err(std::env::VarError::NotPresent) => Ok("factory:local".into()),
+        Ok(_) | Err(std::env::VarError::NotUnicode(_)) => {
+            Err("SCARLETT_FACTORY_WORKER_ID must name a stable worker principal".into())
+        }
+    }
+}
+
+pub(super) struct ContractAuthor<'a> {
+    pub(super) principal: &'a str,
+    pub(super) model: &'a str,
+}
+
+impl ContractAuthor<'_> {
+    fn is_smart(&self) -> bool {
+        matches!(self.model, "gpt-6.2-sol" | "gpt-6.3-astra")
+    }
+}
+
 pub(super) struct OutcomeClaim {
     pending_id: String,
     org_id: String,
@@ -147,6 +169,7 @@ impl OutcomeClaim {
         Ok(super::factory_turn_checkout::PublicationLease {
             task_id: self.pending_id.clone(),
             worker_id: self.owner.clone(),
+            worker_principal: factory_worker_principal()?,
             generation: generation.get(),
             pool: pool.clone(),
         })
@@ -488,6 +511,40 @@ impl OutcomeTool {
         exit == "submit_plan" || exit["id"] == "submit_plan"
     }
 
+    pub(super) async fn store_contract_draft(&self, storage: &ProjectReads, claim: &OutcomeClaim, draft: &Value, author: ContractAuthor<'_>) -> Result<(), String> {
+        if !self.plan_exit() || author.principal.trim().is_empty() {
+            return Err("Contract requires a bound planning run and author".to_owned());
+        }
+        if !author.is_smart() {
+            return Err("Contract authoring requires the smart tier".to_owned());
+        }
+        let author = author.principal;
+        let version = draft["contract"]["version"].as_i64().and_then(|value| i32::try_from(value).ok()).filter(|value| *value > 0).ok_or("Invalid contract version")?;
+        let mut tx = begin_claim_transaction(&storage.pool).await.map_err(|error| error.to_string())?;
+        claim.verify(&mut tx, &self.card.project, &self.binding.id).await?;
+        let result = sqlx::query("INSERT INTO factory_contract_submissions (org_id,factory_project_id,work_item_id,version,author_run_id,author_id,draft,expected_version) SELECT b.org_id,b.factory_project_id,b.work_item_id,$4,$5,$6,$7,COALESCE((SELECT MAX(c.version) FROM factory_clause_contracts c WHERE c.org_id=b.org_id AND c.factory_project_id=b.factory_project_id AND c.work_item_id=b.work_item_id AND c.state='accepted'),0) FROM factory_board_items b WHERE b.org_id=$1 AND b.factory_project_id=$2 AND b.id::text=$3 ON CONFLICT DO NOTHING")
+            .bind(LOCAL).bind(&self.card.project).bind(&self.card.id).bind(version).bind(&self.run_id).bind(author).bind(draft).execute(&mut *tx).await.map_err(|error| error.to_string())?;
+        if result.rows_affected() == 0 {
+            let same: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM factory_contract_submissions s JOIN factory_board_items b ON b.org_id=s.org_id AND b.factory_project_id=s.factory_project_id AND b.work_item_id=s.work_item_id WHERE b.org_id=$1 AND b.factory_project_id=$2 AND b.id::text=$3 AND s.version=$4 AND s.author_run_id=$5 AND s.author_id=$6 AND s.draft=$7 AND s.decision='pending')")
+                .bind(LOCAL).bind(&self.card.project).bind(&self.card.id).bind(version).bind(&self.run_id).bind(author).bind(draft).fetch_one(&mut *tx).await.map_err(|error| error.to_string())?;
+            if !same { return Err("Contract version is already in use".to_owned()); }
+        }
+        claim.verify(&mut tx, &self.card.project, &self.binding.id).await?;
+        tx.commit().await.map_err(|error| error.to_string())
+    }
+
+    pub(super) async fn reject_contract_draft(&self, storage: &ProjectReads, claim: &OutcomeClaim, draft: &Value, author: &str, reviewer: &str) -> Result<(), String> {
+        if reviewer.is_empty() || reviewer == author { return Err("A different principal must review the contract".to_owned()); }
+        let version = draft["contract"]["version"].as_i64().and_then(|value| i32::try_from(value).ok()).ok_or("Invalid contract version")?;
+        let mut tx = begin_claim_transaction(&storage.pool).await.map_err(|error| error.to_string())?;
+        claim.verify(&mut tx, &self.card.project, &self.binding.id).await?;
+        let changed = sqlx::query("UPDATE factory_contract_submissions s SET decision='rejected',reviewer_id=$7,reviewed_at=now() FROM factory_board_items b WHERE b.org_id=$1 AND b.factory_project_id=$2 AND b.id::text=$3 AND s.org_id=b.org_id AND s.factory_project_id=b.factory_project_id AND s.work_item_id=b.work_item_id AND s.version=$4 AND s.author_run_id=$5 AND s.author_id=$6 AND s.author_id<>$7 AND s.draft=$8 AND s.decision='pending'")
+            .bind(LOCAL).bind(&self.card.project).bind(&self.card.id).bind(version).bind(&self.run_id).bind(author).bind(reviewer).bind(draft).execute(&mut *tx).await.map_err(|error| error.to_string())?;
+        if changed.rows_affected() != 1 { return Err("Contract draft or reviewer no longer matches".to_owned()); }
+        claim.verify(&mut tx, &self.card.project, &self.binding.id).await?;
+        tx.commit().await.map_err(|error| error.to_string())
+    }
+
     pub(super) async fn approve_plan(
         &mut self,
         storage: &ProjectReads,
@@ -556,6 +613,7 @@ impl OutcomeTool {
         feed: &Feed,
         claim: &OutcomeClaim,
         pull: &PullRequest,
+        branch: &str,
         head: &str,
     ) -> Result<(), String> {
         let mut update = json!({
@@ -571,7 +629,7 @@ impl OutcomeTool {
             let reason = format!("Opened pull request #{}.", pull.number);
             update["phaseOutcome"] = self.outcome_stamp(&choice, &reason);
         }
-        self.card.revision = self.persist(storage, claim, update, Some(pull)).await?;
+        self.card.revision = self.persist(storage, claim, update, Some((pull, branch, head))).await?;
         feed.touch(&self.card.project);
         Ok(())
     }
@@ -581,7 +639,7 @@ impl OutcomeTool {
         storage: &ProjectReads,
         claim: &OutcomeClaim,
         stamp: Value,
-        pull: Option<&PullRequest>,
+        pull: Option<(&PullRequest, &str, &str)>,
     ) -> Result<i32, String> {
         let card = &self.card;
         let mut tx = begin_claim_transaction(&storage.pool)
@@ -594,19 +652,38 @@ impl OutcomeTool {
         if let Some(contract) = stamp.get("reviewedContract") {
             let version = contract["draft"]["contract"]["version"].as_i64().ok_or("Invalid contract version")?;
             let reviewer = contract["reviewer"].as_str().filter(|id| !id.is_empty()).ok_or("Missing reviewer")?;
+            let author = contract["author"].as_str().filter(|id| !id.is_empty()).ok_or("Missing author")?;
+            if reviewer == author { return Err("A different principal must review the contract".to_owned()); }
             let clauses = &contract["draft"]["contract"]["clauses"];
+            let changes = contract.get("approvedTestChanges").filter(|value| !value.is_null());
+            let changes: Vec<scarlett_core::contract_clauses::ApprovedTestChange> = match changes {
+                Some(value) => serde_json::from_value(value.clone()).map_err(|_| "Invalid approved test changes")?,
+                None => Vec::new(),
+            };
+            if !scarlett_core::contract_clauses::valid_test_changes(&changes) {
+                return Err("Invalid or duplicate approved test identity".to_owned());
+            }
             let work_item: String = sqlx::query_scalar("SELECT work_item_id FROM factory_board_items WHERE org_id=$1 AND factory_project_id=$2 AND id::text=$3")
                 .bind(LOCAL).bind(&card.project).bind(&card.id).fetch_one(&mut *tx).await.map_err(|error| error.to_string())?;
             sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
                 .bind(format!("{}:{}:{}", LOCAL, card.project, work_item)).execute(&mut *tx).await.map_err(|error| error.to_string())?;
+            let previous: i32 = sqlx::query_scalar("SELECT COALESCE(MAX(version), 0) FROM factory_clause_contracts WHERE org_id=$1 AND factory_project_id=$2 AND work_item_id=$3 AND state='accepted'")
+                .bind(LOCAL).bind(&card.project).bind(&work_item).fetch_one(&mut *tx).await.map_err(|error| error.to_string())?;
+            let expected: Option<i32> = sqlx::query_scalar("SELECT expected_version FROM factory_contract_submissions WHERE org_id=$1 AND factory_project_id=$2 AND work_item_id=$3 AND version=$4 AND author_run_id=$5 AND author_id=$6 AND draft=$7 AND decision='pending' FOR UPDATE")
+                .bind(LOCAL).bind(&card.project).bind(&work_item).bind(i32::try_from(version).map_err(|_| "Invalid contract version")?).bind(&self.run_id).bind(author).bind(&contract["draft"]).fetch_optional(&mut *tx).await.map_err(|error| error.to_string())?;
+            if expected != Some(previous) || version <= i64::from(previous) {
+                return Err("Contract version conflict".to_owned());
+            }
             sqlx::query("UPDATE factory_clause_contracts SET state='superseded' WHERE org_id=$1 AND factory_project_id=$2 AND work_item_id=$3 AND state='accepted'")
                 .bind(LOCAL).bind(&card.project).bind(&work_item).execute(&mut *tx).await.map_err(|error| error.to_string())?;
-            sqlx::query("INSERT INTO factory_clause_contracts (org_id,factory_project_id,work_item_id,version,state,clauses) VALUES ($1,$2,$3,$4,'accepted',$5)")
-                .bind(LOCAL).bind(&card.project).bind(&work_item).bind(i32::try_from(version).map_err(|_| "Invalid contract version")?).bind(clauses).execute(&mut *tx).await.map_err(|error| error.to_string())?;
-            sqlx::query("INSERT INTO factory_contract_submissions (org_id,factory_project_id,work_item_id,version,author_run_id,draft,reviewer_id,reviewed_at) VALUES ($1,$2,$3,$4,$5,$6,$7,now())")
-                .bind(LOCAL).bind(&card.project).bind(&work_item).bind(i32::try_from(version).map_err(|_| "Invalid contract version")?).bind(&self.run_id).bind(&contract["draft"]).bind(reviewer).execute(&mut *tx).await.map_err(|error| error.to_string())?;
+            let cause = (previous > 0).then_some("contract_wrong");
+            sqlx::query("INSERT INTO factory_clause_contracts (org_id,factory_project_id,work_item_id,version,state,clauses,approved_test_changes,revision_cause) VALUES ($1,$2,$3,$4,'accepted',$5,$6,$7)")
+                .bind(LOCAL).bind(&card.project).bind(&work_item).bind(i32::try_from(version).map_err(|_| "Invalid contract version")?).bind(clauses).bind(sqlx::types::Json(changes)).bind(cause).execute(&mut *tx).await.map_err(|error| error.to_string())?;
+            let reviewed = sqlx::query("UPDATE factory_contract_submissions SET decision='approved',reviewer_id=$7,reviewed_at=now() WHERE org_id=$1 AND factory_project_id=$2 AND work_item_id=$3 AND version=$4 AND author_run_id=$5 AND author_id=$6 AND author_id<>$7 AND draft=$8 AND decision='pending'")
+                .bind(LOCAL).bind(&card.project).bind(&work_item).bind(i32::try_from(version).map_err(|_| "Invalid contract version")?).bind(&self.run_id).bind(author).bind(reviewer).bind(&contract["draft"]).execute(&mut *tx).await.map_err(|error| error.to_string())?;
+            if reviewed.rows_affected() != 1 { return Err("Contract draft or reviewer no longer matches".to_owned()); }
         }
-        if pull.is_some_and(|pull| {
+        if pull.is_some_and(|(pull, _, _)| {
             card.metadata["openPullRequestNumber"].as_u64() != Some(pull.number)
         }) {
             let metadata = stamp
@@ -657,10 +734,15 @@ impl OutcomeTool {
         .await
         .map_err(|error| error.to_string())?
         .ok_or_else(|| "The bound Factory card, board or session changed".to_owned())?;
-        if let Some(pull) = pull {
+        if let Some((pull, branch, head)) = pull {
             attach_source(&mut tx, card, pull)
                 .await
                 .map_err(|error| error.to_string())?;
+            if let Some(repository) = pull.repository_id {
+                super::run_api::board_requests::associate(&mut tx, LOCAL, &card.project, &self.binding.id,
+                    "github", repository, pull.number, &pull.url, branch, head)
+                    .await.map_err(|error| error.to_string())?;
+            }
         }
         bump_board_version(&mut *tx, LOCAL, &card.project)
             .await

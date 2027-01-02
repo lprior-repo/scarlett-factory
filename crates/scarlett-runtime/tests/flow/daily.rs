@@ -6,6 +6,7 @@ use scarlett_runtime::events::{Publish, Run, record_publish, record_run_start};
 use serde_json::json;
 use sqlx::PgPool;
 
+mod monthly_costs;
 mod review_periods;
 mod station_failures;
 
@@ -37,11 +38,19 @@ async fn schema(pool: &PgPool) {
         include_str!("../../../../migrations/0521-improvement-comparison.sql"),
         include_str!("../../../../migrations/0517-goal-bet-verdicts.sql"),
         include_str!("../../../../migrations/0518-accepted-outcomes.sql"),
+        include_str!("../../../../migrations/0547-work-item-landings.sql"),
+        include_str!("../../../../migrations/0554-landing-capacity-dimensions.sql"),
         "CREATE TABLE factory_pending_starts (id uuid PRIMARY KEY, org_id text, factory_project_id text)",
         include_str!("../../../../migrations/verification-rejections.sql"),
         include_str!("../../../../migrations/0512-verification-holdout-misses.sql"),
-        "CREATE TABLE factory_agent_calls (call_id uuid, org_id text, project_id uuid, run_id text, tier text, requested_at timestamptz, actual bigint, state text)",
-        "CREATE TABLE factory_routing_recommendations (id uuid, org_id text, project_id uuid, role text, from_model text, to_model text, reason text, status text, created_at timestamptz)",
+        include_str!("../../../../migrations/0451-cost-controls.sql"),
+        include_str!("../../../../migrations/0463-agent-call-costs.sql"),
+        include_str!("../../../../migrations/0560-budget-revisions.sql"),
+        include_str!("../../../../migrations/factory-publication-receipts.sql"),
+        include_str!("../../../../migrations/0557-trusted-trial-outcomes.sql"),
+        include_str!("../../../../migrations/0522-goal-outcome-samples.sql"),
+        include_str!("../../../../migrations/0535-outcome-sample-attribution.sql"),
+        include_str!("../../../../migrations/factory-work-item-funding.sql"),
         "CREATE TABLE audit_events (org_id text, factory_project_id text, actor_type text, targets jsonb, occurred_at timestamptz)",
     ] {
         sqlx::raw_sql(sql).execute(pool).await.unwrap();

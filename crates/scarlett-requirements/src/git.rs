@@ -45,6 +45,11 @@ pub fn deleted_lines(checkout: &Path, branch: &str) -> Result<u64> {
     })
 }
 
+pub fn is_tracked(checkout: &Path, path: &Path) -> Result<bool> {
+    let Some(path) = path.to_str() else { return Ok(false) };
+    Ok(!run(checkout, &["ls-files", "--", path])?.is_empty())
+}
+
 pub fn head(checkout: &Path) -> Result<String> {
     run(checkout, &["rev-parse", "HEAD"])
 }

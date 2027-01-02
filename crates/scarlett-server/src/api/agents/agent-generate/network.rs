@@ -935,7 +935,7 @@ impl Network {
                 if let Some(status) = self.input["versions"].get("defaultStatus") {
                     body["versions"]["defaultStatus"] = status.clone();
                 }
-                body["memory"] = routing::delegated_memory(&self.thread, &self.resource, id, self.read_only);
+                body["memory"] = routing::delegated_memory(&self.run_id, self.results.len(), &self.resource, id, self.read_only);
                 if id == "code-agent" {
                     body["model"] = json!(self.model);
                     body["activeTools"] = json!([]);
@@ -969,13 +969,7 @@ impl Network {
             }
             Some("tool") => {
                 let args = serde_json::from_str(prompt).map_err(failure)?;
-                invoke::invoke_tool(
-                    self.storage.clone(),
-                    id.to_owned(),
-                    args,
-                    services.headers.clone(),
-                    self.input.get("requestContext").cloned(),
-                )
+                invoke::invoke_tool(&services, id, args, self.input.get("requestContext"))
                     .await
                     .map_err(failure)
             }

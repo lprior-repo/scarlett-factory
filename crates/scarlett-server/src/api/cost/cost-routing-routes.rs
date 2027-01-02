@@ -263,10 +263,21 @@ async fn recommendation_for_routing(
     .map_err(map_routing_error)
 }
 
-async fn require_project_owner(
+pub(super) async fn require_project_owner(
     tx: &mut Transaction<'_, Postgres>,
     scope: &Scope,
 ) -> RouteResult<()> {
+    if is_project_owner(tx, scope).await? {
+        Ok(())
+    } else {
+        Err(map_routing_error(CostError::NotOwner))
+    }
+}
+
+pub(super) async fn is_project_owner(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: &Scope,
+) -> RouteResult<bool> {
     let owner = sqlx::query_scalar::<_, String>(
         "SELECT created_by FROM projects WHERE org_id=$1 AND id=$2 FOR UPDATE",
     )
@@ -276,10 +287,7 @@ async fn require_project_owner(
     .await
     .map_err(|_| database())?
     .ok_or_else(project_not_found)?;
-    if owner != scope.actor {
-        return Err(map_routing_error(CostError::NotOwner));
-    }
-    Ok(())
+    Ok(owner == scope.actor)
 }
 
 async fn require_recommendation(

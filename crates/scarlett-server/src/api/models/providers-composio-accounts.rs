@@ -1,5 +1,5 @@
 use super::{
-    Authorization, Client, Deserialize, Failure, Map, Page, PgPool, Query, RequestAuth, Result,
+    Authorization, Client, ConnectionQuery, Deserialize, Failure, Map, Page, PgPool, RequestAuth, Result,
     Toolkit, Value, json, valid_id,
 };
 use std::collections::HashMap;
@@ -10,7 +10,7 @@ impl Authorization<'_> {
             r#"SELECT EXISTS (
             SELECT 1 FROM public.scarlett_tool_provider_connections
             WHERE "providerId" = 'composio' AND "authorId" = $1 AND "connectionId" = $2
-            AND toolkit = $3 AND scope = $4 AND org_id = $5 AND project_id = $6)"#,
+            AND toolkit = $3 AND scope = $4 AND org_id = $5 AND project_id = $6 AND NOT revoking)"#,
         )
         .bind(self.owner)
         .bind(existing)
@@ -33,7 +33,7 @@ impl Authorization<'_> {
                 r#"UPDATE public.scarlett_tool_provider_connections
                 SET label = $5, "updatedAt" = now(), "updatedAtZ" = now()
                 WHERE "providerId" = 'composio' AND "authorId" = $1 AND "connectionId" = $2
-                AND toolkit = $3 AND scope = $4 AND org_id = $6 AND project_id = $7"#,
+                AND toolkit = $3 AND scope = $4 AND org_id = $6 AND project_id = $7 AND NOT revoking"#,
             )
             .bind(self.owner)
             .bind(existing)
@@ -57,7 +57,7 @@ impl Authorization<'_> {
         sqlx::query(r#"INSERT INTO public.scarlett_provider_accounts
             ("authorId", "providerId", "connectionId", account_id) VALUES ($1, 'composio', $2, $3)
             ON CONFLICT ("authorId", "providerId", "connectionId") DO UPDATE SET account_id = excluded.account_id"#)
-            .bind(self.owner).bind(self.existing.unwrap_or(remote)).bind(remote).execute(&mut *tx).await?;
+            .bind(self.owner).bind(self.existing.map_or(remote, |id| id)).bind(remote).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -105,7 +105,7 @@ const VISIBLE: &str = r#"SELECT c."connectionId" AS id, coalesce(a.account_id, c
     FROM public.scarlett_tool_provider_connections c
     LEFT JOIN public.scarlett_provider_accounts a USING ("providerId", "authorId", "connectionId")
     WHERE c."providerId" = 'composio' AND c.org_id = $5 AND c.project_id = $6
-        AND ((c."authorId" = $1 AND c.scope = 'per-author')
+        AND NOT c.revoking AND ((c."authorId" = $1 AND c.scope = 'per-author')
         OR (c."authorId" = 'shared' AND c.scope = 'shared'))"#;
 
 impl Client {
@@ -238,7 +238,7 @@ impl Client {
         &self,
         pool: &PgPool,
         auth: &RequestAuth,
-        query: Query,
+        query: ConnectionQuery,
     ) -> Result<Value> {
         if query.page < 1 || query.per_page < 1 {
             return Err(Failure::Invalid("page and perPage must be at least 1"));

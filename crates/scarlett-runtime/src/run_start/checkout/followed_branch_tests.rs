@@ -131,6 +131,7 @@ async fn each_start_publishes_to_its_own_branch() -> Result<(), Box<dyn Error>> 
             task_id: task.into(),
             generation: 1,
             worker_id: "worker".into(),
+            worker_principal: "worker".into(),
             pool: PgPoolOptions::new().connect_lazy("postgres://127.0.0.1:1/none")?,
         })
     };

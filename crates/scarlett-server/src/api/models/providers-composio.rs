@@ -1,7 +1,6 @@
-use super::{
-    HeaderMap, PgPool, Request, RequestAuth, Response, StatusCode, Value, authorize, error, json,
-    native_json, query_number_value, query_value,
-};
+use super::{PgPool, RequestAuth, Value, json};
+use super::adapter::{self, Adapter, Context, Failure, Operation, Result};
+use super::query::ConnectionQuery;
 use rig_reqwest::reqwest::{
     self,
     header::{HeaderMap as OutgoingHeaders, HeaderValue},
@@ -22,46 +21,6 @@ pub(super) struct Client {
     http: reqwest::Client,
     #[cfg(test)]
     endpoint: Option<String>,
-}
-
-pub(super) enum Failure {
-    Upstream,
-    Storage,
-    Missing,
-    Invalid(&'static str),
-}
-
-impl From<sqlx::Error> for Failure {
-    fn from(_: sqlx::Error) -> Self {
-        Self::Storage
-    }
-}
-
-type Result<T> = std::result::Result<T, Failure>;
-
-pub(super) fn unconfigured(headers: &HeaderMap) -> Response {
-    error(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "Composio is not configured",
-        headers,
-    )
-}
-
-pub(super) fn respond(result: Result<Value>, headers: &HeaderMap) -> Response {
-    let (status, message) = match result {
-        Ok(value) => return native_json(StatusCode::OK, value, headers),
-        Err(Failure::Invalid(reason)) => (StatusCode::BAD_REQUEST, reason),
-        Err(Failure::Missing) => (StatusCode::NOT_FOUND, "Connection not found"),
-        Err(Failure::Storage) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Error accessing tool provider connections",
-        ),
-        Err(Failure::Upstream) => (
-            StatusCode::BAD_GATEWAY,
-            "Invalid or unavailable Composio response",
-        ),
-    };
-    error(status, message, headers)
 }
 
 pub(super) struct Authorization<'a> {
@@ -85,6 +44,21 @@ struct Page<T> {
 #[derive(Deserialize)]
 struct Toolkit {
     slug: String,
+}
+
+#[derive(Deserialize)]
+struct CatalogEntry {
+    slug: String,
+    name: String,
+    description: Option<String>,
+    toolkit: Option<Toolkit>,
+    meta: Option<CatalogMeta>,
+}
+
+#[derive(Deserialize)]
+struct CatalogMeta {
+    logo: Option<String>,
+    description: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -152,7 +126,7 @@ impl Client {
     fn url(&self, path: &str) -> Result<Url> {
         let base = API;
         #[cfg(test)]
-        let base = self.endpoint.as_deref().unwrap_or(base);
+        let base = self.endpoint.as_deref().map_or(base, |value| value);
         Url::parse(&format!("{base}/{path}")).map_err(|_| Failure::Upstream)
     }
 
@@ -224,7 +198,7 @@ impl Client {
         }
         let body = Payload {
             auth_config_id: &config.id,
-            user_id: auth.existing.unwrap_or(auth.owner),
+            user_id: auth.existing.map_or(auth.owner, |id| id),
             connection_data: auth.fields,
             experimental: auth.shared.map(shared_account),
         };
@@ -246,7 +220,7 @@ impl Client {
         Ok(link)
     }
 
-    pub(super) async fn authorize(&self, pool: &PgPool, auth: Authorization<'_>) -> Result<Value> {
+    async fn authorize(&self, pool: &PgPool, auth: Authorization<'_>) -> Result<Value> {
         if let Some(existing) = auth.existing {
             auth.check_owner(pool, existing).await?;
         }
@@ -255,26 +229,78 @@ impl Client {
         Ok(json!({"authId":link.connected_account_id,"url":link.redirect_url}))
     }
 
-    pub(super) async fn read(
-        &self,
-        pool: &PgPool,
-        auth: &RequestAuth,
-        provider: &Value,
-        route: &str,
-        query: Query,
-    ) -> Result<Value> {
-        if let Some(id) = route.strip_prefix("auth-status/") {
-            return self
-                .poll(pool, auth, &crate::units::hono_decode_component(id))
-                .await;
+}
+
+#[async_trait::async_trait]
+impl Adapter for Client {
+    async fn request(&self, context: Context<'_>, operation: Operation<'_>) -> Result<Value> {
+        match operation {
+            Operation::Toolkits => self.catalog("toolkits", None).await,
+            Operation::Tools(toolkit) => self.catalog("tools", toolkit).await,
+            Operation::Schema(slug) => self.schema(slug).await,
+            Operation::Health => adapter::health(self.probe().await),
+            Operation::Fields(toolkit) => self.fields(toolkit).await,
+            Operation::Connections(query) => self.list(context.pool, context.auth, query).await,
+            Operation::Authorize(body) => self.authorize(context.pool, authorization(&context, body)?).await,
+            Operation::AuthStatus(id) => self.poll(context.pool, context.auth, id).await,
+            Operation::Status(ids, toolkits) => self.statuses(context.pool, context.auth, ids, toolkits).await,
         }
-        if !authorize::registered(provider, &query.toolkit) {
-            return Err(Failure::Invalid("Unsupported Composio toolkit"));
+    }
+
+    async fn revoke(&self, _: Context<'_>, target: &str, _: &str) -> Result<bool> {
+        if !valid_id(target) {
+            return Err(Failure::Upstream);
         }
-        if route == "connections" {
-            return self.list(pool, auth, query).await;
+        let response = self.http.delete(self.url(&format!("connected_accounts/{target}"))?)
+            .send().await.map_err(|_| Failure::Upstream)?;
+        if response.status().is_success() || response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(true);
         }
-        let fields = self.config(&query.toolkit).await?.expected_input_fields.into_iter()
+        Err(Failure::Upstream)
+    }
+
+    fn supports_revoke(&self) -> bool {
+        true
+    }
+}
+
+impl Client {
+    async fn probe(&self) -> Result<()> {
+        let mut url = self.url("toolkits")?;
+        url.query_pairs_mut().append_pair("limit", "1");
+        let _: Page<Toolkit> = self.send(self.http.get(url)).await?;
+        Ok(())
+    }
+
+    async fn catalog(&self, path: &str, toolkit: Option<&str>) -> Result<Value> {
+        let mut url = self.url(path)?;
+        url.query_pairs_mut().append_pair("limit", "200");
+        if let Some(toolkit) = toolkit {
+            url.query_pairs_mut().append_pair("toolkit_slug", toolkit);
+        }
+        let page: Page<CatalogEntry> = self.send(self.http.get(url)).await?;
+        if page.items.len() > 200 {
+            return Err(Failure::Upstream);
+        }
+        let data = page.items.into_iter().map(CatalogEntry::into_wire).collect::<Result<Vec<_>>>()?;
+        Ok(json!({"data":data,"pagination":{"hasMore":page.next_cursor.is_some_and(|cursor| !cursor.is_empty())}}))
+    }
+
+    async fn schema(&self, slug: &str) -> Result<Value> {
+        if !valid_id(slug) {
+            return Err(Failure::Missing);
+        }
+        let request = self.http.get(self.url(&format!("tools/{slug}"))?);
+        let mut tool: Value = self.send(request).await?;
+        if tool.get("slug").and_then(Value::as_str) != Some(slug) {
+            return Err(Failure::Upstream);
+        }
+        let schema = tool.get_mut("input_parameters").filter(|value| value.is_object()).ok_or(Failure::Upstream)?;
+        Ok(schema.take())
+    }
+
+    async fn fields(&self, toolkit: &str) -> Result<Value> {
+        let fields = self.config(toolkit).await?.expected_input_fields.into_iter()
             .filter(|field| field.required && field.user_visible).map(|field| {
                 let kind = match field.kind.to_ascii_lowercase().as_str() {
                     "integer" | "int" | "float" | "number" => "number",
@@ -285,6 +311,48 @@ impl Client {
             }).collect::<Vec<_>>();
         Ok(json!({"fields":fields}))
     }
+}
+
+impl CatalogEntry {
+    fn into_wire(self) -> Result<Value> {
+        if !valid_id(&self.slug) || self.name.is_empty() {
+            return Err(Failure::Upstream);
+        }
+        let mut item = json!({"slug":self.slug,"name":self.name});
+        let meta = self.meta;
+        if let Some(description) = self.description.or_else(|| meta.as_ref().and_then(|m| m.description.clone())) {
+            item["description"] = json!(description);
+        }
+        if let Some(icon) = meta.and_then(|m| m.logo) {
+            item["icon"] = json!(icon);
+        }
+        if let Some(toolkit) = self.toolkit {
+            item["toolkit"] = json!(toolkit.slug);
+        }
+        Ok(item)
+    }
+}
+
+fn authorization<'a>(context: &Context<'a>, body: &'a Value) -> Result<Authorization<'a>> {
+    let toolkit = body["toolkit"].as_str().filter(|toolkit| valid_id(toolkit)).ok_or(Failure::Invalid("Invalid toolkit"))?;
+    let scope = body["scope"].as_str().or_else(|| context.metadata["defaultScope"].as_str()).map_or("per-author", |value| value);
+    let owner = match scope {
+        "per-author" => context.auth.user_id.as_str(),
+        "shared" => "shared",
+        _ => return Err(Failure::Invalid("Cannot authorize caller-supplied connection: request context has no resourceId")),
+    };
+    let project = context.auth.project_id.ok_or(Failure::Invalid("Project required"))?;
+    Ok(Authorization {
+        org: &context.auth.org_id,
+        project,
+        owner,
+        scope,
+        toolkit,
+        existing: body["connectionId"].as_str().filter(|id| !id.is_empty()),
+        label: body["label"].as_str().map(str::trim).filter(|label| !label.is_empty()),
+        fields: body["config"].as_object().filter(|fields| !fields.is_empty()),
+        shared: context.metadata.get("sharedConnections").filter(|value| scope == "shared" && value.is_object()),
+    })
 }
 
 fn shared_account(shared: &Value) -> Value {
@@ -299,33 +367,6 @@ fn shared_account(shared: &Value) -> Value {
         }
     }
     settings
-}
-
-pub(super) fn handles(route: &str) -> bool {
-    matches!(route, "connection-fields" | "connections") || route.starts_with("auth-status/")
-}
-
-pub(super) struct Query {
-    toolkit: String,
-    scope: Option<String>,
-    page: i64,
-    per_page: i64,
-}
-
-impl Query {
-    pub(super) fn parse(request: &Request) -> Self {
-        let number = |name, default| {
-            query_value(request, name)
-                .and_then(|raw| query_number_value(&raw))
-                .map_or(default, |v| v as i64)
-        };
-        Self {
-            toolkit: query_value(request, "toolkit").unwrap_or_default(),
-            scope: query_value(request, "scope"),
-            page: number("page", 1),
-            per_page: number("perPage", 50),
-        }
-    }
 }
 
 #[cfg(test)]

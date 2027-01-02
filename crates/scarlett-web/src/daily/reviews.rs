@@ -55,6 +55,11 @@ pub(super) fn monthly_goals(report: &MonthlyGoals) -> Element {
                                     li { key: "{result.id}",
                                         if let Some(assessment) = &result.assessment {
                                             "{metric_label(result.metric)} ({result.id}): {assessment.judgment.label()} · {assessment.assessor} · {crate::dates::decision_time(&assessment.assessed_at.to_rfc3339())}"
+                                            if let Some(previous) = &result.previous_assessment {
+                                                " · Prior review: {previous.judgment.label()}"
+                                            } else {
+                                                " · No prior assessment"
+                                            }
                                         } else if let Some(target) = result.target_percent {
                                             "{metric_label(result.metric)} ({result.id}): {progress(result.progress_percent)} · target {percent(target)}"
                                         } else {

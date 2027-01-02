@@ -39,7 +39,7 @@ use super::runtime::{
 };
 use super::{
     ApiError, RunDirectory, Scope, SessionDetail, SessionEvent, SessionStore, Ulid,
-    project_session, project_sessions,
+    project_session,
 };
 
 pub type TurnEventFuture =
@@ -172,25 +172,19 @@ impl SessionService {
         }
     }
 
-    pub async fn load(
+    async fn require_session(&self, scope: &Scope, session_id: &Ulid) -> Result<(), ApiError> {
+        self.store.owner(scope, session_id).await.map_err(ApiError::store)?
+            .map(|_| ())
+            .ok_or_else(|| ApiError::not_found("Session not found."))
+    }
+
+    async fn load(
         &self,
         scope: &Scope,
         session_id: &Ulid,
-    ) -> Result<(Ulid, super::ProjectedSession), ApiError> {
-        let run_id = self
-            .store
-            .owner(scope, session_id)
-            .await
-            .map_err(ApiError::store)?
-            .ok_or_else(|| ApiError::not_found("Session not found."))?;
-        let events = self
-            .store
-            .list_from(scope, session_id, 1, usize::MAX)
-            .await
-            .map_err(ApiError::store)?;
-        let session =
-            project_session(&events).ok_or_else(|| ApiError::not_found("Session not found."))?;
-        Ok((run_id, session))
+    ) -> Result<super::ProjectedSession, ApiError> {
+        self.store.project(scope, session_id).await.map_err(ApiError::store)?
+            .ok_or_else(|| ApiError::not_found("Session not found."))
     }
 
     pub async fn list(
@@ -200,34 +194,12 @@ impl SessionService {
         params: ListParams,
     ) -> Result<Value, ApiError> {
         self.ensure_run(scope, run_id).await?;
-        let events = self
-            .store
-            .list_for_run(scope, run_id)
-            .await
-            .map_err(ApiError::store)?;
-        let mut sessions = project_sessions(&events);
-        match params.order {
-            ListOrder::UpdatedDesc => sessions.sort_by(|left, right| {
-                right
-                    .updated_at
-                    .cmp(&left.updated_at)
-                    .then_with(|| right.created_at.cmp(&left.created_at))
-                    .then_with(|| right.id.cmp(&left.id))
-            }),
-            ListOrder::CreatedDesc => sessions.sort_by(|left, right| {
-                right
-                    .created_at
-                    .cmp(&left.created_at)
-                    .then_with(|| right.id.cmp(&left.id))
-            }),
-        }
         let limit = params.limit.clamp(1, 100);
         let offset = params.offset.min(1_000_000);
-        let mut data = sessions
-            .into_iter()
-            .skip(offset)
-            .take(limit.saturating_add(1))
-            .collect::<Vec<_>>();
+        let mut data = self.store
+            .project_run_page(scope, run_id, params.order, (limit + 1) as u32, offset as u32)
+            .await
+            .map_err(ApiError::store)?;
         let has_more = data.len() > limit;
         data.truncate(limit);
         Ok(json!({ "data": data, "meta": { "has_more": has_more } }))
@@ -273,7 +245,7 @@ impl SessionService {
     }
 
     pub async fn get(&self, scope: &Scope, session_id: &Ulid) -> Result<SessionDetail, ApiError> {
-        let (_, session) = self.load(scope, session_id).await?;
+        let session = self.load(scope, session_id).await?;
         Ok(SessionDetail {
             record: session.record,
             last_seq: session.last_seq,
@@ -286,7 +258,7 @@ impl SessionService {
         session_id: &Ulid,
         params: EventParams,
     ) -> Result<Value, ApiError> {
-        self.load(scope, session_id).await?;
+        self.require_session(scope, session_id).await?;
         let since = params.since_seq.unwrap_or(1).max(1);
         let limit = params.limit.unwrap_or(100).clamp(1, 1000);
         let mut data = self
@@ -305,7 +277,7 @@ impl SessionService {
         session_id: Ulid,
         since_seq: Option<u32>,
     ) -> Result<axum::response::Response, ApiError> {
-        self.load(&scope, &session_id).await?;
+        self.require_session(&scope, &session_id).await?;
         let live = self.store.subscribe();
         let start = match since_seq {
             Some(seq) => seq.max(1),
@@ -335,10 +307,11 @@ impl SessionService {
         session_id: Ulid,
         request: SubmitTurnRequest,
     ) -> Result<axum::response::Response, Response> {
-        let (run_id, session) = self
+        let session = self
             .load(&scope, &session_id)
             .await
             .map_err(IntoResponse::into_response)?;
+        let run_id = session.record.run_id;
         let turn_id = request.turn_id.unwrap_or_default();
         let writer = match TurnWriter::start(
             scope.clone(),
@@ -458,7 +431,7 @@ impl SessionService {
         session_id: &Ulid,
         turn_id: &Ulid,
     ) -> Result<SessionEvent, ApiError> {
-        self.load(scope, session_id).await?;
+        self.require_session(scope, session_id).await?;
         let pending = self
             .runtimes
             .request_interrupt(scope, session_id, turn_id)

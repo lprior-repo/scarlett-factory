@@ -194,6 +194,7 @@ pub(super) async fn handle(
         card: Some(start.card),
         expected_binding: None,
         role: start.role,
+        skill: None,
         input: &start.input,
         message: None,
     };
@@ -209,8 +210,8 @@ pub(super) async fn handle(
     {
         Ok(Started::Prepared(body)) => native_json(StatusCode::ACCEPTED, body, &parts.headers),
         Ok(Started::Refused(message)) => native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error":"internal_error","message":message}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"error":"start_refused","message":message}),
             &parts.headers,
         ),
         Ok(Started::Superseded) => native_json(

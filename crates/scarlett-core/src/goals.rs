@@ -42,6 +42,8 @@ pub struct Objective {
     pub id: String,
     pub factory_project_id: String,
     pub title: String,
+    #[serde(default)]
+    pub owner: Option<String>,
     pub since: DateTime<Utc>,
     pub key_results: Vec<KeyResult>,
     pub improvement: Option<ImprovementMetrics>,
@@ -193,6 +195,9 @@ impl GoalsFile {
             check_text("an objective id", &objective.id)?;
             check_text("an objective project", &objective.factory_project_id)?;
             check_text("an objective title", &objective.title)?;
+            if let Some(owner) = &objective.owner {
+                check_text("an objective owner", owner)?;
+            }
             if objective.budget_share.is_some_and(|share| !share.is_finite() || !(0.0..=1.0).contains(&share)) {
                 return Err(GoalsError::InvalidBudgetShare(objective.id.clone()));
             }
@@ -318,6 +323,10 @@ pub struct GoalReport {
     pub planning_inputs: Option<PlanningInputs>,
     pub id: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_status: Option<String>,
     pub since: DateTime<Utc>,
     pub key_results: Vec<KeyResultReport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -330,6 +339,8 @@ pub struct GoalReport {
 pub struct KeyResultReport {
     pub id: String,
     pub metric: Metric,
+    #[serde(default)]
+    pub project_wide: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome_group: Option<OutcomeGroup>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -341,6 +352,8 @@ pub struct KeyResultReport {
     pub direction: Option<GoalDirection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress_percent: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executable_spec: Option<ExecutableSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub controller_action: Option<crate::controller_action::ControllerAction>,
     #[serde(skip_serializing_if = "Option::is_none")]

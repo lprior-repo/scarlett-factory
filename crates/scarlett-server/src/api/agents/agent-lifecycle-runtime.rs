@@ -56,6 +56,20 @@ impl Claim<'_> {
         Ok(())
     }
 
+    pub(super) fn lease(&self) -> Option<lease::ThreadLease> {
+        self.journal.as_ref()?.lease.as_ref().map(|held| held.lease.clone())
+    }
+
+    pub(super) async fn mark_memory_in(&self, tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> Result<(), sqlx::Error> {
+        let journal = self.journal.as_ref().ok_or(sqlx::Error::RowNotFound)?;
+        let updated = sqlx::query("UPDATE public.scarlett_workflow_snapshot SET snapshot=snapshot || '{\"memoryCommitted\":true}'::jsonb WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'orgId'=$3 AND snapshot->>'projectId'=$4 AND snapshot->>'status'='running' AND COALESCE((snapshot->>'epoch')::int,0)=$5")
+            .bind(WORKFLOW).bind(&journal.run_id).bind(journal.tenant.org_id())
+            .bind(journal.tenant.project_id().to_string()).bind(journal.epoch)
+            .execute(&mut **tx).await?;
+        if updated.rows_affected() != 1 { return Err(sqlx::Error::RowNotFound); }
+        Ok(())
+    }
+
     pub(super) async fn into_journal(mut self) -> Result<Journal, Response> {
         match self.journal.take() {
             Some(journal) => Ok(journal),
@@ -349,7 +363,7 @@ impl Journal {
             "DELETE FROM public.scarlett_workflow_snapshot \
              WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 \
                AND snapshot->>'agentId'=$4 AND snapshot->>'status'='running' \
-               AND (snapshot->>'count')::int=0
+               AND (snapshot->>'count')::int=0 AND snapshot->>'memoryCommitted' IS DISTINCT FROM 'true'
                AND snapshot->>'orgId'=$5 AND snapshot->>'projectId'=$6",
         )
         .bind(WORKFLOW)
@@ -511,6 +525,10 @@ impl Journal {
         self.bytes
             .checked_add(appended_bytes)
             .is_none_or(|total| total > MAX_RUN_BYTES)
+    }
+
+    pub(super) fn lease(&self) -> Option<lease::ThreadLease> {
+        self.lease.as_ref().map(|held| held.lease.clone())
     }
 
     pub(super) async fn append_in(

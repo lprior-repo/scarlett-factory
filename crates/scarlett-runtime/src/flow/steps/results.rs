@@ -57,8 +57,14 @@ impl Rules {
             return Err(LIMIT);
         }
         assert!(text.len() <= MAX_PAYLOAD_BYTES);
-        if self.credential.is_match(text) {
-            return Err(SECRET);
+        for found in self.credential.find_iter(text) {
+            let matched = found.as_str().trim_start();
+            let suffix = &text[found.end()..];
+            let masked = matched.eq_ignore_ascii_case("token is")
+                && suffix.strip_prefix(" ***").is_some_and(|rest| {
+                    rest.chars().next().is_none_or(char::is_whitespace)
+                });
+            if !masked { return Err(SECRET); }
         }
         for run in self.candidate.find_iter(text) {
             let token = run.as_str();

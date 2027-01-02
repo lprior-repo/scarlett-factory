@@ -59,8 +59,8 @@ pub fn registration() -> S15 {
     S15
 }
 
-pub const SCORERS_DOCUMENTATION_URL: &str = "https://docs.example.com/docs/evals/overview";
-pub const SCORES_DOCUMENTATION_URL: &str = "https://docs.example.com/en/docs/evals/overview";
+pub const SCORERS_DOCUMENTATION_URL: Option<&str> = option_env!("SCARLETT_DOCUMENTATION_URL");
+pub const SCORES_DOCUMENTATION_URL: Option<&str> = SCORERS_DOCUMENTATION_URL;
 
 pub const SHORTCUT_CREATE_KEY: &str = "c";
 

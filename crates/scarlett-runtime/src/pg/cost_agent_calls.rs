@@ -5,7 +5,7 @@ use uuid::Uuid;
 use super::cost_control::{
     CostError, MatchingBudget, Unit, Usage, installed, period_bounds, to_db, valid_text,
 };
-use super::work_item_funding::FundingError;
+use super::{cost_agent_approval, work_item_funding::FundingError};
 
 #[derive(Clone, Copy, Debug)]
 pub struct AgentCallCostContext<'a> {
@@ -41,27 +41,22 @@ async fn matching_budgets(
     tx: &mut Transaction<'_, Postgres>,
     context: AgentCallCostContext<'_>,
 ) -> Result<Vec<MatchingBudget>, CostError> {
+    let missing_scope: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM factory_cost_budgets WHERE org_id=$1 AND project_id=$2 AND tier=$3 AND goal_id IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM factory_open_runs r JOIN factory_board_items b ON b.org_id=r.org_id AND b.factory_project_id=r.factory_project_id AND b.work_item_id=r.work_item_id WHERE r.org_id=$1 AND r.factory_project_id=$2::text AND r.kickoff_id=$4 AND NULLIF(b.metadata->>'objectiveId','') IS NOT NULL)")
+        .bind(context.org_id).bind(context.project_id).bind(context.tier).bind(context.run_id)
+        .fetch_one(&mut **tx).await?;
+    if missing_scope { return Err(CostError::EnforcementUnavailable); }
     let rows = sqlx::query_as::<_, (Uuid, String, String, i64)>(
         "SELECT id,unit,period,limit_amount FROM factory_cost_budgets \
-         WHERE org_id=$1 AND project_id=$2 AND goal_id IS NULL AND tier=$3 ORDER BY id FOR UPDATE",
+         WHERE org_id=$1 AND project_id=$2 AND tier=$3 AND (goal_id IS NULL OR goal_id IN \
+           (SELECT b.metadata->>'objectiveId' FROM factory_open_runs r JOIN factory_board_items b ON b.org_id=r.org_id AND b.factory_project_id=r.factory_project_id AND b.work_item_id=r.work_item_id \
+            WHERE r.org_id=$1 AND r.factory_project_id=$2::text AND r.kickoff_id=$4)) ORDER BY id FOR UPDATE",
     )
     .bind(context.org_id)
     .bind(context.project_id)
     .bind(context.tier)
+    .bind(context.run_id)
     .fetch_all(&mut **tx)
     .await?;
-    let goal_scoped: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM factory_cost_budgets \
-         WHERE org_id=$1 AND project_id=$2 AND goal_id IS NOT NULL AND tier=$3)",
-    )
-    .bind(context.org_id)
-    .bind(context.project_id)
-    .bind(context.tier)
-    .fetch_one(&mut **tx)
-    .await?;
-    if goal_scoped {
-        return Err(CostError::EnforcementUnavailable);
-    }
     let mut result = Vec::with_capacity(rows.len());
     for (id, unit, period, limit) in rows {
         let unit = match unit.as_str() {
@@ -114,93 +109,98 @@ async fn begin_agent_call_in(
     tx: &mut Transaction<'_, Postgres>,
     context: AgentCallCostContext<'_>,
     cost: CallCost,
+    call_id: Uuid,
 ) -> Result<AgentCallAuthorization, FundingError> {
     let recorded: bool = sqlx::query_scalar("SELECT to_regclass('factory_agent_calls') IS NOT NULL")
-        .fetch_one(&mut **tx)
-        .await?;
+        .fetch_one(&mut **tx).await?;
     if !recorded {
         return Err(FundingError::CostEnforcementUnavailable);
     }
-    let call_id = Uuid::new_v4();
-    let budgets = if installed(tx).await? {
-        matching_budgets(tx, context).await?
-    } else {
-        Vec::new()
-    };
-    if budgets.is_empty() {
-        sqlx::query(
-            "INSERT INTO factory_agent_calls \
-             (id,call_id,budget_id,org_id,project_id,agent_id,run_id,role,tier,provider,model,requested_at,cap,state) \
-             VALUES ($1,$1,NULL,$2,$3,$4,$5,'agent',$6,$7,$8,$9,NULL,'reserved')",
-        )
-        .bind(call_id)
-        .bind(context.org_id)
-        .bind(context.project_id)
-        .bind(context.agent_id)
-        .bind(context.run_id)
-        .bind(context.tier)
-        .bind(context.provider)
-        .bind(context.model)
-        .bind(to_db(context.at)?)
-        .execute(&mut **tx)
-        .await?;
-        return Ok(AgentCallAuthorization::PassThrough(AgentCallReservation {
-            call_id,
-            cap_microusd: None,
-        }));
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text, 0))")
+        .bind(call_id).execute(&mut **tx).await?;
+    let replay: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM factory_agent_calls WHERE call_id=$1)")
+        .bind(call_id).fetch_one(&mut **tx).await?;
+    if replay {
+        return Err(FundingError::CallAlreadyReserved { ticket_id: call_id.to_string() });
     }
+    let scoped = installed(tx).await?;
+    let goal = if scoped { cost_agent_approval::scope(tx, context).await? } else { None };
+    let owner = if goal.is_some() {
+        Some(super::cost_approvals::lock_project(tx, context.org_id, context.project_id).await?)
+    } else {
+        None
+    };
+    let budgets = if scoped { matching_budgets(tx, context).await? } else { Vec::new() };
     let cap = match cost {
         CallCost::AtMost(amount) if amount > 0 => Some(amount),
         CallCost::AtMost(_) => return Err(FundingError::InvalidAmount),
         CallCost::Unknown => None,
     };
+    let approvals = check_agent_budgets(tx, context, &budgets, cap, call_id, goal.as_ref().zip(owner.as_deref())).await?;
+    if budgets.is_empty() {
+        record_agent_call(tx, context, call_id, None, None).await?;
+        return Ok(AgentCallAuthorization::PassThrough(AgentCallReservation { call_id, cap_microusd: None }));
+    }
+    for budget in budgets {
+        record_agent_call(tx, context, call_id, Some(budget.id), Some(budget_amount(budget.unit, cap)?)).await?;
+    }
+    cost_agent_approval::consume(tx, context, call_id, &approvals).await?;
+    Ok(AgentCallAuthorization::Reserved(AgentCallReservation { call_id, cap_microusd: cap }))
+}
+
+fn budget_amount(unit: Unit, cap: Option<i64>) -> Result<i64, FundingError> {
+    if unit == Unit::Money { cap.ok_or(FundingError::CostEnforcementUnavailable) } else { Ok(1) }
+}
+
+async fn check_agent_budgets(
+    tx: &mut Transaction<'_, Postgres>,
+    context: AgentCallCostContext<'_>,
+    budgets: &[MatchingBudget],
+    cap: Option<i64>,
+    call_id: Uuid,
+    scope: Option<(&cost_agent_approval::Scope, &str)>,
+) -> Result<Vec<Uuid>, FundingError> {
     if cap.is_none() && budgets.iter().any(|budget| budget.unit == Unit::Money) {
         return Err(FundingError::CostEnforcementUnavailable);
     }
-    for budget in &budgets {
+    let mut approvals = Vec::new();
+    for budget in budgets {
         let current = agent_usage(tx, *budget).await?;
         if current.unknown > 0 {
             return Err(FundingError::CostEnforcementUnavailable);
         }
-        let amount = if budget.unit == Unit::Money {
-            cap.ok_or(FundingError::InvalidAmount)?
-        } else {
-            1
-        };
-        if current.spent.saturating_add(current.reserved).saturating_add(amount) > budget.limit {
+        let amount = budget_amount(budget.unit, cap)?;
+        let spent = current.spent.saturating_add(current.reserved);
+        let required = spent.checked_add(amount).ok_or(FundingError::InvalidAmount)?;
+        if let Some((goal, owner)) = scope {
+            if let Some(id) = cost_agent_approval::check(tx, context, call_id, goal, owner, *budget, spent, required, amount).await? {
+                approvals.push(id);
+                continue;
+            }
+        }
+        if required > budget.limit {
             return Err(FundingError::CostControl(CostError::LimitExceeded));
         }
     }
-    for budget in &budgets {
-        let amount = if budget.unit == Unit::Money {
-            cap.ok_or(FundingError::InvalidAmount)?
-        } else {
-            1
-        };
-        sqlx::query(
-            "INSERT INTO factory_agent_calls \
-             (id,call_id,budget_id,org_id,project_id,agent_id,run_id,role,tier,provider,model,requested_at,cap,state) \
-             VALUES ($1,$2,$3,$4,$5,$6,$7,'agent',$8,$9,$10,$11,$12,'reserved')",
-        )
-        .bind(Uuid::new_v4())
-        .bind(call_id)
-        .bind(budget.id)
-        .bind(context.org_id)
-        .bind(context.project_id)
-        .bind(context.agent_id)
-        .bind(context.run_id)
-        .bind(context.tier)
-        .bind(context.provider)
-        .bind(context.model)
-        .bind(to_db(context.at)?)
-        .bind(amount)
-        .execute(&mut **tx)
-        .await?;
-    }
-    Ok(AgentCallAuthorization::Reserved(AgentCallReservation {
-        call_id,
-        cap_microusd: cap,
-    }))
+    Ok(approvals)
+}
+
+async fn record_agent_call(
+    tx: &mut Transaction<'_, Postgres>,
+    context: AgentCallCostContext<'_>,
+    call_id: Uuid,
+    budget: Option<Uuid>,
+    amount: Option<i64>,
+) -> Result<(), FundingError> {
+    sqlx::query(
+        "INSERT INTO factory_agent_calls
+         (id,call_id,budget_id,org_id,project_id,agent_id,run_id,role,tier,provider,model,requested_at,cap,state)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'agent',$8,$9,$10,$11,$12,'reserved')",
+    )
+    .bind(Uuid::new_v4()).bind(call_id).bind(budget).bind(context.org_id).bind(context.project_id)
+    .bind(context.agent_id).bind(context.run_id).bind(context.tier).bind(context.provider).bind(context.model)
+    .bind(to_db(context.at)?).bind(amount).execute(&mut **tx).await?;
+    Ok(())
 }
 
 pub async fn settle_agent_call(
@@ -303,7 +303,7 @@ pub fn reservation_cost(model: &str, estimated_input_tokens: u64, max_output_tok
     let Some(spec) = crate::agents::model_catalog::resolve_rig_model_spec(model) else {
         return CallCost::Unknown;
     };
-    let Some(pricing) = spec.pricing else {
+    let Some(pricing) = spec.pricing.as_ref() else {
         return CallCost::Unknown;
     };
     let output = u64::from(
@@ -347,7 +347,7 @@ pub fn actual_cost(
     model: &str,
     tokens: &crate::providers::BillableTokens,
 ) -> Option<i64> {
-    let pricing = crate::agents::model_catalog::resolve_rig_model_spec(model)?.pricing?;
+    let pricing = crate::agents::model_catalog::resolve_rig_model_spec(model)?.pricing.as_ref()?;
     if tokens.inconsistent_total {
         return None;
     }
@@ -388,6 +388,16 @@ pub async fn begin_agent_call(
     cost: CallCost,
     max_microusd: Option<i64>,
 ) -> Result<AgentCallAuthorization, FundingError> {
+    begin_identified_agent_call(pool, context, cost, max_microusd, Uuid::new_v4()).await
+}
+
+pub(crate) async fn begin_identified_agent_call(
+    pool: &PgPool,
+    context: AgentCallCostContext<'_>,
+    cost: CallCost,
+    max_microusd: Option<i64>,
+    call_id: Uuid,
+) -> Result<AgentCallAuthorization, FundingError> {
     context.validate()?;
     if max_microusd.is_some_and(|cap| cap <= 0) {
         return Err(FundingError::InvalidAmount);
@@ -403,8 +413,12 @@ pub async fn begin_agent_call(
         }
     }
     let mut tx = pool.begin().await?;
-    let result = begin_agent_call_in(&mut tx, context, cost).await;
+    let result = begin_agent_call_in(&mut tx, context, cost, call_id).await;
     match result {
+        Err(error @ FundingError::AgentGoalApprovalRequired { .. }) => {
+            tx.commit().await?;
+            Err(error)
+        }
         Ok(result) => {
             tx.commit().await?;
             Ok(result)

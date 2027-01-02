@@ -108,6 +108,12 @@ async fn create_session(
         Ok(Json(request)) => request,
         Err(error) => return ApiError::bad_request(error.body_text()).into_response(),
     };
+    if request.title.as_ref().is_some_and(|title| title.len() > 4096)
+        || request.model.as_ref().is_some_and(|model| model.len() > 512)
+        || request.provider.as_ref().is_some_and(|provider| provider.len() > 512)
+    {
+        return ApiError::bad_request("Session field is too large.").into_response();
+    }
     let run_id = match run_id(&id) {
         Ok(id) => id,
         Err(response) => return response,
@@ -202,6 +208,9 @@ async fn submit(
         Ok(Json(request)) => request,
         Err(error) => return ApiError::bad_request(error.body_text()).into_response(),
     };
+    if request.input.len() > 262_144 {
+        return ApiError::bad_request("Turn input is too large.").into_response();
+    }
     let session_id = match session_id(&id) {
         Ok(id) => id,
         Err(response) => return response,

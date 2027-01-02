@@ -15,6 +15,7 @@ bigdecimal = { version = "0.4", features = ["serde"] }
 bytes = "1"
 chrono = "0.4"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+hex = "0.4"
 http-body = "1"
 httpdate = "1"
 parking_lot = "0.12"
@@ -24,6 +25,7 @@ prometheus-client = "0.26"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "charset", "stream"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision", "raw_value"] }
+sha2 = "=0.10.9"
 sonic-rs = "0.5.12"
 thiserror = "2"
 tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread", "sync", "time"] }

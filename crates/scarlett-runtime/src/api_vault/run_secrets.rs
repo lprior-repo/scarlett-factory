@@ -89,11 +89,12 @@ impl RunSecrets {
     }
 
     pub async fn resolve(&self, name: &str) -> Result<String, SecretError> {
-        let dynamic = self.dynamic.read().map_err(|_| SecretError::Unavailable)?;
-        if let Some(value) = dynamic.get(name) {
-            return Ok(value.clone());
+        {
+            let dynamic = self.dynamic.read().map_err(|_| SecretError::Unavailable)?;
+            if let Some(value) = dynamic.get(name) {
+                return Ok(value.clone());
+            }
         }
-        drop(dynamic);
         let value = self
             .store
             .token_value(&self.scope, name)

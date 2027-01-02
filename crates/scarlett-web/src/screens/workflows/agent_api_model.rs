@@ -403,8 +403,7 @@ impl SystemPackages {
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct SchedulePage {
-    #[serde(default)]
-    pub schedules: Vec<Value>,
+    pub schedules: Vec<crate::screens::automations::api::Schedule>,
 }
 
 pub async fn system_packages(project: &str) -> Result<SystemPackages, RequestError> {

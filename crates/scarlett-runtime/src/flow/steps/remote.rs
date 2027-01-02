@@ -80,6 +80,10 @@ pub fn environment(
     let mut bytes = 0_usize;
     if let Some(environment) = config.get("env") {
         for (name, value) in environment.as_object().ok_or("process_config")? {
+            if value.as_object().is_some_and(|object| object.len() == 1 && object.get("$secret").is_some_and(Value::is_string)) {
+                if !pinned.contains_key(name) { return Err("process_config"); }
+                continue;
+            }
             insert(&mut variables, &mut bytes, name, text(value)?)?;
         }
     }

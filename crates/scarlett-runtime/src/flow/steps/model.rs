@@ -1,6 +1,6 @@
 use super::{Repeat, Signals, StepInput, StepKind, failure, results};
 pub mod session;
-mod environment;
+pub mod environment;
 mod skills;
 mod streaming;
 use session::Provider;
@@ -58,6 +58,7 @@ pub async fn install_in(tx: &mut Transaction<'_, Postgres>) -> Result<(), Error>
         "finished_at timestamptz",
         "cost_microusd bigint",
         "fallback_usage jsonb NOT NULL DEFAULT '[]'::jsonb",
+        "skills_home text",
     ] {
         sqlx::query(&format!(
             "ALTER TABLE flow.model_receipt ADD COLUMN IF NOT EXISTS {column}"
@@ -86,6 +87,7 @@ pub struct Model {
     pool: PgPool,
     home: Option<std::path::PathBuf>,
     vault_project: Option<String>,
+    router_headers: header::HeaderMap,
 }
 
 #[derive(Deserialize)]
@@ -103,8 +105,8 @@ struct Config<'a> {
     live_edit: Option<bool>,
     background_turns: Option<bool>,
     output_format: Option<&'a str>,
-    output_schema: Option<&'a Value>,
-    skills: Option<&'a serde_json::Map<String, Value>>,
+    output_schema: Option<Value>,
+    skills: Option<serde_json::Map<String, Value>>,
 }
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
@@ -133,7 +135,7 @@ fn prepare(config: &Value) -> Result<Prepared<'_>, &'static str> {
     }
     let config = Config::deserialize(config).map_err(|_| "model_config")?;
     let model = config.model.unwrap_or("auto");
-    if config.output_schema.is_some_and(|schema| jsonschema::validator_for(schema).is_err()) {
+    if config.output_schema.as_ref().is_some_and(|schema| jsonschema::validator_for(schema).is_err()) {
         return Err("model_config");
     }
     if !matches!(config.output_format, None | Some("text") | Some("json")) {
@@ -469,8 +471,16 @@ impl Model {
             pool,
             home: None,
             vault_project: None,
+            router_headers: header::HeaderMap::new(),
         };
         Ok(model)
+    }
+
+    pub fn with_router_scope(mut self, scope: header::HeaderValue) -> Self {
+        let mut headers = header::HeaderMap::new();
+        headers.insert("x-scarlett-router-scope", scope);
+        self.router_headers = headers;
+        self
     }
 
     pub fn with_transport(mut self, transport: Arc<dyn ModelTransport>) -> Self {
@@ -666,7 +676,8 @@ impl Model {
             return Err(UNCERTAIN);
         }
         let request = self.client.get(format!("{}/requests/{id}", self.base))
-            .bearer_auth(&self.bearer).build().map_err(|_| UNCERTAIN)?;
+            .bearer_auth(&self.bearer).headers(self.router_headers.clone())
+            .build().map_err(|_| UNCERTAIN)?;
         let response = self.transport.send(request).await.map_err(|_| UNCERTAIN)?;
         if !response.status().is_success() {
             return Err(UNCERTAIN);
@@ -732,6 +743,7 @@ impl Model {
         let effect_key = if route_index == 0 { input.effect_key() } else { format!("{}:{route_index}", input.effect_key()) };
         let request = self.client.post(format!("{}/chat/completions", self.base))
             .bearer_auth(&self.bearer)
+            .headers(self.router_headers.clone())
             .header("Idempotency-Key", effect_key)
             .header("x-session-id", input.key.run_id.to_string())
             .header(header::CONTENT_TYPE, "application/json")
@@ -868,6 +880,7 @@ impl Model {
             return Err("model_config");
         }
         environment::load_skill(self.home.as_deref(), &mut input.job.config).await?;
+        environment::record_home(&self.pool, &input, self.home.as_deref()).await?;
         let mut prepared = prepare(&input.job.config)?;
         skills::apply(&mut prepared, &input.job.config, &input.job.inputs)?;
         if prepared.messages.is_none() {

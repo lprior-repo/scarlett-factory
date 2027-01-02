@@ -4,6 +4,66 @@ use scarlett_runtime::pg::{
     workflow_snapshot_compat::read_v2_workflow_run_detail,
 };
 
+#[tokio::test]
+async fn recovered_parent_starts_missing_child_and_reuses_finished_child() {
+    let id = "recovery-child-parent";
+    let child = "recovery-child-workflow";
+    let workflow = native_tests::workflow(id, json!({}), json!([
+        {"type":"workflow","id":"child","workflowId":child},
+        {"type":"sleep","id":"finish","duration":0}
+    ]));
+    let (_db, storage, workflow) = native_tests::fixture(id, workflow, "missing-parent").await;
+    let child_workflow = native_tests::workflow(child, json!({}), json!([
+        {"type":"mapping","id":"value","mapConfig":"{\"value\":{\"value\":42}}"}
+    ]));
+    sqlx::query("INSERT INTO public.scarlett_workflow_definitions (id, description, metadata, \"inputSchema\", \"outputSchema\", \"stateSchema\", \"requestContextSchema\", graph, schedule, status, source, \"authorId\", \"createdAt\", \"updatedAt\") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)")
+        .bind(child).bind("child").bind(&child_workflow["metadata"]).bind(&child_workflow["inputSchema"])
+        .bind(&child_workflow["outputSchema"]).bind(&child_workflow["stateSchema"])
+        .bind(&child_workflow["requestContextSchema"]).bind(&child_workflow["graph"])
+        .bind(&child_workflow["schedule"]).bind("active").bind("test").bind(Option::<String>::None)
+        .execute(&storage.pool).await.expect("child definition");
+    let scope = StoredScope::new("local", native_tests::PROJECT.parse().expect("project"), "local");
+    let mut extensions = axum::http::Extensions::new();
+    extensions.insert(scope.clone());
+    let mut headers = HeaderMap::new();
+    headers.insert("x-scarlett-project", native_tests::PROJECT.parse().expect("project header"));
+    let services = Services { storage: &storage, extensions: &extensions, headers: &headers };
+    let result = start(&services, MountedRun { pool: &storage.pool, workflow_id: child, workflow: &child_workflow, run_id: "finished-child", project_id: Some(native_tests::PROJECT) }, &json!({"inputData":{}}), false).await.expect("finished child");
+    assert_eq!(result["result"], json!({"value":42}));
+    let child_digest = engine::fingerprint(&child_workflow).expect("child digest");
+    let finished_key = journal::RunKey { workflow: child, run: "finished-child", digest: &child_digest };
+    let before = journal::read(&storage.pool, finished_key).await.expect("finished journal");
+    for (parent, child_run) in [("missing-parent", "missing-child"), ("finished-parent", "finished-child")] {
+        if parent != "missing-parent" {
+            crate::units::workflows::persist_prepared_run(MountedRun { pool: &storage.pool, workflow_id: id, workflow: &workflow, run_id: parent, project_id: Some(native_tests::PROJECT) }, None).await.expect("prepare parent");
+        }
+        let digest = engine::fingerprint(&workflow).expect("parent digest");
+        let key = journal::RunKey { workflow: id, run: parent, digest: &digest };
+        let owner = claim_run_ownership(&storage.pool, parent, "parent-owner", 60000, false, None).await.expect("claim").record.expect("owner");
+        let fence = RunWriteFence { run_id: parent, owner_id: &owner.owner_id, generation: owner.generation };
+        let mut header = execution_header(&json!({"runId":parent,"status":"running","steps":{},"stepExecutionPath":[],"input":{}}), None, &workflow, Utc::now());
+        header["scarlettEngine"] = json!("scarlett-v1");
+        header["scarlettDigest"] = json!(&digest);
+        sqlx::query("UPDATE public.scarlett_workflow_runs SET status='running',header=$3 WHERE workflow_name=$1 AND run_id=$2 AND project_id=$4")
+            .bind(id).bind(parent).bind(header).bind(native_tests::PROJECT).execute(&storage.pool).await.expect("running parent");
+        let mut admission = native::admitted(&workflow, &json!({}), &json!({"inputData":{}}));
+        admission["executionIdentity"] = json!({"kind":"local","org":"local","user":"local","credential":null});
+        journal::append(&storage.pool, key, fence, 1, &admission).await.expect("admission");
+        journal::append(&storage.pool, key, fence, 2, &json!({"type":"started","index":0,"startedAtMs":1})).await.expect("started");
+        journal::append(&storage.pool, key, fence, 3, &json!({"type":"progress","index":0,"instancePath":"0","startedAtMs":1,"id":"child","key":"child","childRunId":child_run})).await.expect("child intent");
+        release_run_ownership(&storage.pool, parent, owner.generation, &owner.owner_id).await.expect("release");
+        recovery::recover_one(&storage, id, parent).await.expect("recover parent");
+        let detail = read_v2_workflow_run_detail(&storage.pool, id, parent).await.expect("read").expect("parent");
+        assert_eq!(detail.snapshot["status"], "success");
+        assert_eq!(detail.snapshot["result"], json!({"value":42}));
+        assert_eq!(detail.snapshot["steps"]["child"]["childRunId"], child_run);
+    }
+    assert_eq!(journal::read(&storage.pool, finished_key).await.expect("finished journal"), before);
+    let missing_key = journal::RunKey { workflow: child, run: "missing-child", digest: &child_digest };
+    let records = journal::read(&storage.pool, missing_key).await.expect("new child journal");
+    assert_eq!(scarlett_runtime::workflow::replay::inspect(&records).expect("new child replay")["result"], json!({"value":42}));
+}
+
 fn effect() -> Value {
     json!({"type":"tool","id":"receipt","toolId":"not-available-after-restart"})
 }

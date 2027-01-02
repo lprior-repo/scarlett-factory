@@ -72,10 +72,14 @@ fn dynamic_index_keeps_working() -> TestResult {
 
 #[test]
 fn unknown_quoted_name_matches_unknown_identifier() -> TestResult {
-    let quoted = done_output("a-b", "nodes['a-z'].output", "a-b", BIGS)?;
-    let dotted = done_output("a-b", "nodes.a_z.output", "a-b", BIGS)?;
-    assert_eq!(quoted, Value::Null);
-    assert_eq!(dotted, Value::Null);
+    for expression in ["nodes['a-z'].output", "nodes.a_z.output"] {
+        let source = workflow("a-b", expression, BIGS);
+        let error = match scarlett_flow::yaml::load(&source) {
+            Ok(_) => return Err(format!("admitted unknown node: {expression}").into()),
+            Err(error) => error,
+        };
+        assert_eq!(error.message, "UnknownNodeReference", "{expression}");
+    }
     Ok(())
 }
 

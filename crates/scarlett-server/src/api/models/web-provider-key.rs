@@ -38,7 +38,13 @@ pub(super) async fn handle(
     ) {
         return super::route_registry_api::not_found(request.headers());
     }
-    if !request_gate::local_request(&request) {
+    use super::contract::principal::{ApiPrincipal, PrincipalKind};
+    if !crate::connection_metadata::local_operator(&request)
+        || !request_gate::local_request(&request)
+        || request.extensions().get::<ApiPrincipal>().is_some_and(|principal| {
+            !matches!(principal.kind(), PrincipalKind::Local)
+        })
+    {
         return unauthorized(request.headers());
     }
     let (parts, body) = request.into_parts();

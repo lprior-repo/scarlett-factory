@@ -255,7 +255,7 @@ impl Context {
                         &self.headers,
                     );
                 }
-                let Some(access) = runtime.block_on(self.storage.github_write_access(installation))
+                let Ok(Some(access)) = runtime.block_on(self.storage.github_write_access(&self.auth.org_id, installation, false))
                 else {
                     return failure("push-failed", "Repository access is not available.");
                 };
@@ -334,7 +334,7 @@ impl Context {
         payload: Value,
     ) -> Option<String> {
         let pool = &self.storage.pool;
-        let access = self.storage.github_write_access(installation).await?;
+        let access = self.storage.github_write_access(&self.auth.org_id, installation, false).await.ok()??;
         let key = json!([
             self.auth.org_id,
             self.auth.user_id,

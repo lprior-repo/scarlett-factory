@@ -13,7 +13,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use scarlett_runtime::api_runs::definitions::{
     self, AuthMethod, CreatedRun, DefinitionError, Principal, RunDefinitions, RunIntent, RunSize,
-    RunStatus, RunUsage, Ulid, WorkflowSummary,
+    RunStatus, RunUsage, Ulid,
 };
 use scarlett_runtime::api_runs::PgRunDefinitions;
 use scarlett_runtime::api_runs::versions::{
@@ -28,6 +28,7 @@ use super::run_api::configuration::{
     SettingsHostProcessPolicy,
 };
 use crate::run_engine;
+use crate::units::run_api::{model_catalog, models};
 use uuid::Uuid;
 
 #[path = "definitions-graph.rs"]
@@ -36,6 +37,8 @@ mod graph;
 mod manifest;
 #[path = "definitions-source.rs"]
 mod source;
+#[path = "workflow-reads.rs"]
+mod workflows;
 
 pub use graph::{graph_svg, svg_response};
 pub use manifest::{
@@ -144,7 +147,7 @@ pub fn production_state(pool: PgPool) -> AppState {
         runs: Arc::new(PgRunDefinitions::new(pool.clone())),
         authority: Arc::new(LocalAuthority::new(pool.clone())),
         configuration: Arc::new(PgConfigurationStore::new(pool.clone(), local_enabled)),
-        model_catalog: Some(super::model_catalog::registry_catalog()),
+        model_catalog: Some(model_catalog::registry_catalog()),
         pool,
     }
 }
@@ -155,7 +158,7 @@ pub struct AppState {
     pub runs: Arc<dyn RunDefinitions>,
     pub authority: Arc<dyn Authority>,
     pub configuration: Arc<PgConfigurationStore>,
-    pub model_catalog: Option<Arc<super::models::Catalog>>,
+    pub model_catalog: Option<Arc<models::Catalog>>,
 }
 
 #[derive(Debug)]
@@ -380,23 +383,19 @@ impl RunResponse {
 
 #[derive(Deserialize, Default)]
 pub struct PageParams {
-    #[serde(default)]
-    pub page: PageInner,
-}
-
-#[derive(Deserialize, Default)]
-pub struct PageInner {
+    #[serde(rename = "page[limit]")]
     pub limit: Option<usize>,
+    #[serde(rename = "page[offset]")]
     pub offset: Option<usize>,
 }
 
 impl PageParams {
     fn limit(&self) -> usize {
-        self.page.limit.unwrap_or(20).clamp(1, 100)
+        self.limit.unwrap_or(20).clamp(1, 100)
     }
 
     fn offset(&self) -> usize {
-        self.page.offset.unwrap_or(0)
+        self.offset.unwrap_or(0).min(1_000_000)
     }
 }
 
@@ -742,129 +741,7 @@ async fn create_run(
     Ok((StatusCode::CREATED, Json(RunResponse::from_run(&run))).into_response())
 }
 
-#[derive(Serialize)]
-pub struct WorkflowListItem {
-    pub name: String,
-    pub slug: String,
-    pub filename: String,
-    pub workflow_version_id: String,
-    pub last_run: Option<Value>,
-    pub schedule: Option<Value>,
-}
 
-async fn list_workflows(
-    State(state): State<AppState>,
-    parts: Parts,
-    Query(page): Query<PageParams>,
-) -> Result<Response, ApiError> {
-    let actor = state.authority.authorize(&parts).await?;
-    let (items, has_more) =
-        definitions::workflows(&state.pool, &actor.scope(), page.limit(), page.offset())
-            .await
-            .map_err(definition_error)?;
-    let data: Vec<_> = items
-        .iter()
-        .map(|item| WorkflowListItem {
-            name: item.name.clone(),
-            slug: item.slug.clone(),
-            filename: item.filename.clone(),
-            workflow_version_id: item.workflow_version_id.to_string(),
-            last_run: None,
-            schedule: None,
-        })
-        .collect();
-    Ok(Json(json!({
-        "data": data,
-        "pagination": { "has_more": has_more },
-    }))
-    .into_response())
-}
-
-#[derive(Serialize)]
-pub struct WorkflowSettings {
-    pub project: Value,
-    pub workflow: Value,
-    pub environments: Value,
-    pub run: Value,
-}
-
-#[derive(Serialize)]
-pub struct WorkflowDetail {
-    pub name: String,
-    pub slug: String,
-    pub description: String,
-    pub filename: String,
-    pub workflow_version_id: String,
-    pub settings: WorkflowSettings,
-    pub graph: String,
-}
-
-fn workflow_detail(summary: &WorkflowSummary) -> WorkflowDetail {
-    WorkflowDetail {
-        name: summary.name.clone(),
-        slug: summary.slug.clone(),
-        description: String::new(),
-        filename: summary.filename.clone(),
-        workflow_version_id: summary.workflow_version_id.to_string(),
-        settings: WorkflowSettings {
-            project: json!({}),
-            workflow: json!({}),
-            environments: json!({}),
-            run: json!({}),
-        },
-        graph: summary.graph.clone(),
-    }
-}
-
-async fn retrieve_workflow(
-    State(state): State<AppState>,
-    parts: Parts,
-    Path(name): Path<String>,
-) -> Result<Response, ApiError> {
-    let actor = state.authority.authorize(&parts).await?;
-    let summary = definitions::workflow(&state.pool, &actor.scope(), &name)
-        .await
-        .map_err(|error| match error {
-            DefinitionError::WorkflowNotFound(_) => {
-                ApiError::without_code(StatusCode::NOT_FOUND, "Workflow not found.")
-            }
-            other => definition_error(other),
-        })?;
-    Ok(Json(workflow_detail(&summary)).into_response())
-}
-
-async fn list_workflow_runs(
-    State(state): State<AppState>,
-    parts: Parts,
-    Path(name): Path<String>,
-    Query(page): Query<PageParams>,
-) -> Result<Response, ApiError> {
-    let actor = state.authority.authorize(&parts).await?;
-    let summary = definitions::workflow(&state.pool, &actor.scope(), &name)
-        .await
-        .map_err(|error| match error {
-            DefinitionError::WorkflowNotFound(_) => {
-                ApiError::without_code(StatusCode::NOT_FOUND, "Workflow not found.")
-            }
-            other => definition_error(other),
-        })?;
-    let (runs, has_more) = state
-        .runs
-        .runs(
-            actor.scope(),
-            summary.slug.clone(),
-            page.limit(),
-            page.offset(),
-        )
-        .await
-        .map_err(definition_error)?;
-    let data: Vec<_> = runs.iter().map(RunResponse::from_run).collect();
-    Ok(Json(json!({
-        "data": data,
-        "meta": { "has_more": has_more },
-    }))
-    .into_response())
-}
 
 async fn validate_run_manifest(
     State(state): State<AppState>,
@@ -1071,9 +948,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/graph/render", post(render_workflow_graph))
         .route("/api/v1/runs/{id}/graph", get(retrieve_run_graph))
         .route("/api/v1/runs/{id}/source", get(source::retrieve))
-        .route("/api/v1/workflows", get(list_workflows))
-        .route("/api/v1/workflows/{name}", get(retrieve_workflow))
-        .route("/api/v1/workflows/{name}/runs", get(list_workflow_runs))
+        .route("/api/v1/workflows", get(workflows::list_workflows))
+        .route("/api/v1/workflows/{name}", get(workflows::retrieve_workflow))
+        .route("/api/v1/workflows/{name}/runs", get(workflows::list_workflow_runs))
         .with_state(state)
 }
 

@@ -1,3 +1,4 @@
+use dioxus::html::input_data::keyboard_types::Key;
 use dioxus::prelude::*;
 
 use crate::{
@@ -108,10 +109,35 @@ fn FactoryFrame(
     use_context_provider(|| feed);
     rsx! {
         div { class: "app-frame",
+            a { class: "factory-skip", href: "#factory-content",
+                onclick: move |event| {
+                    event.prevent_default();
+                    focus_element("factory-content");
+                },
+                "Skip to content"
+            }
             Sidebar { active, board_context }
-            {child}
+            div { id: "factory-content", tabindex: "-1",
+                {child}
+            }
         }
     }
+}
+
+fn focus_element(id: &str) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+        if let Some(target) = web_sys::window()
+            .and_then(|window| window.document())
+            .and_then(|document| document.get_element_by_id(id))
+            .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())
+        {
+            let _ = target.focus();
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = id;
 }
 
 #[component]
@@ -119,6 +145,11 @@ fn Sidebar(active: String, board_context: bool) -> Element {
     let mut menu_open = use_signal(|| false);
     let Palette(mut palette) = use_context();
     let route = use_route::<Route>();
+    let location = use_router().full_route_string();
+    use_effect(use_reactive!(|location| {
+        let _ = &location;
+        menu_open.set(false);
+    }));
     let shell = use_context::<FactoryShellData>();
     let shell = shell.read();
     let Some(Ok((project, catalog))) = &*shell else {
@@ -126,13 +157,21 @@ fn Sidebar(active: String, board_context: bool) -> Element {
     };
     let work_board = catalog.boards.iter().any(|board| board.id == "work");
     rsx! {
-        aside { class: "sidebar", "data-expanded": menu_open().to_string(),
+        aside { class: "sidebar", aria_label: "Factory navigation", "data-expanded": menu_open().to_string(),
+            onkeydown: move |event| {
+                if event.key() == Key::Escape && menu_open() {
+                    event.prevent_default();
+                    focus_element("factory-menu-toggle");
+                    menu_open.set(false);
+                }
+            },
             div { class: "brand-row",
                 Link { to: Route::Home {}, class: "brand",
                     img { src: asset!("/assets/favicon.svg"), alt: "", width: "28", height: "28" }
                     "Scarlett"
                 }
-                button { class: "menu-toggle", aria_expanded: menu_open(), aria_controls: "factory-navigation",
+                button { id: "factory-menu-toggle", class: "menu-toggle", r#type: "button",
+                    aria_expanded: menu_open(), aria_controls: "factory-navigation",
                     onclick: move |_| menu_open.toggle(),
                     {Icon::Menu.draw()}
                     "Menu"
@@ -156,23 +195,39 @@ fn Sidebar(active: String, board_context: bool) -> Element {
                     }
                     NavItem { to: Route::CreateBoard { project_id: project.id.clone() }.to_string(), active: matches!(route, Route::CreateBoard { .. }), icon: Icon::Add, label: "New board" }
                 }
-                if board_context && !active.is_empty() {
-                    nav { aria_label: "Factory",
-                        p { class: "nav-caption", "Factory" }
-                        NavItem { to: intake_route(&project.id, &active).to_string(), active: matches!(route, Route::WorkIntake { .. } | Route::CustomIntake { .. }), icon: Icon::Routing, label: "Routing" }
-                        NavItem { to: Route::BoardSettings { project_id: project.id.clone(), board_id: active.clone(), phase_key: None }.to_string(),
-                            active: matches!(route, Route::BoardSettings { .. } | Route::WorkConfig { .. } | Route::WorkConfigPhase { .. } | Route::BoardConfig { .. } | Route::BoardConfigPhase { .. }),
-                            icon: Icon::Sliders, label: "Board settings" }
-                    }
+                if board_context && catalog.boards.iter().any(|board| board.id == active) {
+                    BoardNavigation { project_id: project.id.clone(), board_id: active, route }
                 }
                 for group in nav::Group::ALL.into_iter().filter(|group| *group != nav::Group::Work) {
                     NavGroup { key: "{group.label()}", group, project_id: project.id.clone(), work_board }
                 }
                 details { class: "recent-sessions",
                     summary { {Icon::Sessions.draw()} "Sessions" }
+                    nav { aria_label: "Session actions",
+                        NavItem { to: Route::NewSession { project_id: project.id.clone() }.to_string(), icon: Icon::Add, label: "New session" }
+                    }
                     sessions::SessionSidebar { project_id: project.id.clone() }
                 }
             }
+        }
+    }
+}
+
+#[component]
+fn BoardNavigation(project_id: String, board_id: String, route: Route) -> Element {
+    rsx! {
+        nav { aria_label: "Board configuration",
+            p { class: "nav-caption", "Board configuration" }
+            NavItem { to: intake_route(&project_id, &board_id).to_string(),
+                active: matches!(route, Route::WorkIntake { .. } | Route::CustomIntake { .. }),
+                icon: Icon::Routing, label: "Routing" }
+            NavItem { to: Route::BoardSettings { project_id: project_id.clone(), board_id: board_id.clone(), phase_key: None }.to_string(),
+                active: matches!(route, Route::BoardSettings { .. }),
+                icon: Icon::Sliders, label: "Board settings" }
+            NavItem { to: crate::routes::config_route(project_id, &board_id, None).to_string(),
+                active: matches!(route, Route::WorkConfig { .. } | Route::WorkConfigPhase { .. }
+                    | Route::BoardConfig { .. } | Route::BoardConfigPhase { .. }),
+                icon: Icon::Workflow, label: "Board phases" }
         }
     }
 }

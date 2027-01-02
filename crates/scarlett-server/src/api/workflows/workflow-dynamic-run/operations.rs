@@ -21,11 +21,11 @@ async fn replay_child(services: &Services<'_>, workflow: &str, request: &Value) 
         .map_err(|error| Stop::Storage(StartError::Database(error)))?;
     if let Some(status) = status.as_deref() {
         if matches!(status, "running" | "waiting") {
-            super::recovery::recover_one(services.storage, workflow, target).await.map_err(Stop::failure)?;
+            super::super::recovery::recover_one(services.storage, workflow, target).await.map_err(Stop::failure)?;
             return Err(Stop::Sleep(Utc::now().timestamp_millis() + 1000));
         }
         if !resume || status != "suspended" {
-            return super::restart::stored_result(services.storage, scope, workflow, target, services.headers)
+            return super::super::restart::stored_result(services.storage, scope, workflow, target, services.headers)
                 .await.map_err(|response| Stop::failure(response.status()));
         }
     }
@@ -122,19 +122,23 @@ impl Progress<'_> {
         if let Some(request) = execution.replay.as_deref().and_then(|plan| plan["childRequests"].get(instance)) {
             return replay_child(services, id, request).await;
         }
-        let project = services.headers.get("x-scarlett-project").and_then(|value| value.to_str().ok())
-            .ok_or_else(|| Stop::failure("Missing child project"))?;
+        let scope = StoredScope::of(services.extensions).ok_or_else(|| Stop::failure("Missing child workflow project scope"))?;
+        if let Some(project) = services.headers.get("x-scarlett-project") {
+            if project.to_str().ok() != Some(scope.project_key()) { return Err(Stop::failure("Child project mismatch")); }
+        }
         if self.previous.contains_key(instance) {
-            let existing: Option<Value> = sqlx::query_scalar("SELECT header FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2 AND project_id=$3")
-                .bind(id).bind(run_id).bind(project).fetch_optional(&services.storage.pool).await
+            let status: Option<String> = sqlx::query_scalar("SELECT status FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2 AND project_id=$3")
+                .bind(id).bind(run_id).bind(scope.project_key()).fetch_optional(&services.storage.pool).await
                 .map_err(|error| Stop::Storage(StartError::Database(error)))?;
-            if let Some(result) = existing {
-                if result["status"] == "running" { return Err(Stop::Sleep(Utc::now().timestamp_millis() + 1000)); }
-                return Ok(result);
+            if let Some(status) = status {
+                if matches!(status.as_str(), "running" | "waiting") {
+                    super::super::recovery::recover_one(services.storage, id, run_id).await.map_err(Stop::failure)?;
+                    return Err(Stop::Sleep(Utc::now().timestamp_millis() + 1000));
+                }
+                return super::super::restart::stored_result(services.storage, scope, id, run_id, services.headers)
+                    .await.map_err(|response| Stop::failure(response.status()));
             }
         }
-        let scope = StoredScope::of(services.extensions).ok_or_else(|| Stop::failure("Missing child workflow project scope"))?;
-        if scope.project_key() != project { return Err(Stop::failure("Child project mismatch")); }
         let body = json!({"inputData":input,"requestContext":execution.request_context});
         run_with_id(services, scope, id, &body, run_id.to_owned()).await.map_err(|response| Stop::failure(response.status()))
     }
@@ -180,12 +184,32 @@ impl Progress<'_> {
                         let (child, value) = if each { (&entry["step"], item) } else { (item, input) };
                         async move {
                             let result = self.visit(&mut branch, child, value.clone(), path, repeated || each, None).await;
-                            (branch, result)
+                            (offset, branch, result)
                         }
                     });
-                    let results = stream::iter(work).buffered(limit).collect::<Vec<_>>().await;
-                    let mut stopped = None;
-                    for (branch, result) in results {
+                    let mut first_failure = None;
+                    let results = if each {
+                        let mut completed = stream::iter(work).buffer_unordered(limit);
+                        let mut ordered = Vec::with_capacity(chunk.len());
+                        while let Some((offset, branch, result)) = completed.next().await {
+                            let result = match result {
+                                Err(Stop::Failed(error)) => {
+                                    if first_failure.is_none() { first_failure = Some(error); }
+                                    None
+                                }
+                                other => Some(other),
+                            };
+                            ordered.push((offset, branch, result));
+                        }
+                        ordered.sort_unstable_by_key(|(offset, _, _)| *offset);
+                        ordered
+                    } else {
+                        stream::iter(work).buffered(limit)
+                            .map(|(offset, branch, result)| (offset, branch, Some(result)))
+                            .collect::<Vec<_>>().await
+                    };
+                    let mut stopped = first_failure.map(Stop::Failed);
+                    for (_, branch, result) in results {
                         for (key, record) in &branch.steps {
                             let id = record["instancePath"].as_str()
                                 .and_then(|path| key.strip_suffix(&format!("@{path}")))
@@ -196,6 +220,7 @@ impl Progress<'_> {
                         }
                         execution.path.extend(branch.path);
                         execution.steps.extend(branch.steps);
+                        let Some(result) = result else { continue };
                         match result {
                             Ok(output) => {
                                 bytes = bytes.saturating_add(serde_json::to_vec(&output).map_err(Stop::failure)?.len());

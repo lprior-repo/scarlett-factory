@@ -163,6 +163,8 @@ pub enum FundingError {
     UnresolvedCalls,
     #[error("Cost budget exhausted; owner approval is required")]
     CostApprovalRequired,
+    #[error("Goal budget needs owner approval for agent call {call_id} (approval {approval_id})")]
+    AgentGoalApprovalRequired { call_id: Uuid, approval_id: Uuid },
     #[error("Cost budget scope cannot be enforced")]
     CostEnforcementUnavailable,
     #[error(transparent)]

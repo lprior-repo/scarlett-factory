@@ -116,8 +116,8 @@ const PAGE: &str = r#"WITH changes AS MATERIALIZED (
     SELECT xact_id, cursor_id, trace_id, span_id, organization_id, project_id
     FROM public.scarlett_branch_changes
     WHERE (xact_id, cursor_id) > ($1::text::xid8, $2::bigint)
-      AND ($4 OR xact_id < pg_snapshot_xmin(pg_current_snapshot()))
-    ORDER BY xact_id, cursor_id LIMIT $5
+      AND xact_id < pg_snapshot_xmin(pg_current_snapshot())
+    ORDER BY xact_id, cursor_id LIMIT $4
 )
 SELECT c.xact_id::text AS transaction_id, c.cursor_id,
        left(s."traceId",256) AS trace_id, left(s."spanId",256) AS span_id,
@@ -179,7 +179,7 @@ async fn forward(pool: PgPool, mut xid: String, mut cursor: i64, content: Option
             }
         }
         let query = sqlx::query_as::<_, Record>(PAGE).bind(&xid).bind(cursor)
-            .bind(content.is_some()).bind(draining).bind(PAGE_LIMIT).fetch_all(&pool);
+            .bind(content.is_some()).bind(PAGE_LIMIT).fetch_all(&pool);
         let Ok(Ok(page)) = timeout(Duration::from_millis(500), query).await else {
             if !unavailable { tracing::warn!("Trace change feed unavailable"); }
             if draining { break; }

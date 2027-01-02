@@ -344,7 +344,10 @@ async fn submit<V: VaultPort>(State(state): State<VaultState<V>>, request: Reque
             &headers,
         );
     };
-    if principal.require_user().is_err() {
+    if principal.require_user().is_err()
+        || principal.org_id() != scope.org_id()
+        || !principal.allows_project(scope.project_id())
+    {
         return response_error(StatusCode::FORBIDDEN, "Access denied.", &headers);
     }
     let Some(vault) = state.vault else {

@@ -121,7 +121,14 @@ pub fn McpServerScreen(
             rsx! {
                 h1 { "{display_name(server)}" }
                 span { class: "screen-badge", "v{super::api::server_version(server)}" }
-                p { if super::common::has_sse(server) { "This MCP server can be accessed through multiple transport methods. Choose the one that best fits your use case." } else { "This MCP server speaks Streamable HTTP only (protocol 2026-07-28)." } }
+                p {
+                    match (super::common::has_http(server), super::common::has_sse(server)) {
+                        (true, true) => "This MCP server supports Streamable HTTP and SSE.",
+                        (true, false) => "This MCP server supports Streamable HTTP.",
+                        (false, true) => "This MCP server supports SSE.",
+                        (false, false) => "This MCP server does not advertise a connection transport.",
+                    }
+                }
                 ConnectCard { context: context.clone(), server: server.clone() }
                 McpTools {
                     context: context.clone(), server_id: id.clone(), selected: query.tool.clone().unwrap_or_default(), tasks_capability,
@@ -182,12 +189,18 @@ fn ConnectCard(context: ScreenContext, server: Value) -> Element {
     let sse = super::common::endpoint(&context.origin, id, "sse");
     let config_url = if supports_sse { &sse } else { &http };
     let config = super::common::remote_config(config_url);
-    let mut tabs = vec!["HTTP"];
+    let mut selected = use_signal(|| 0usize);
+    if !supports_http && !supports_sse {
+        return rsx! { section { class: "screen-card", h2 { "Connect" } p { "No connection transport advertised." } } };
+    }
+    let mut tabs = Vec::with_capacity(3);
+    if supports_http {
+        tabs.push("HTTP");
+    }
     if supports_sse {
         tabs.push("SSE");
     }
     tabs.push("CLI");
-    let mut selected = use_signal(|| 0usize);
     let index = selected().min(tabs.len() - 1);
     let content = match tabs[index] {
         "SSE" => sse,

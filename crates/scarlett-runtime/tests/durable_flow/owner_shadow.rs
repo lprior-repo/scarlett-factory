@@ -17,6 +17,29 @@ fn decode(records: &[StoredRecord]) -> Result<Vec<Record>, Box<dyn std::error::E
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn scheduler_replays_recorded_claims_without_writes() -> Result<(), Box<dyn std::error::Error>> {
+    let db = super::fixture().await?;
+    owner::install(&db.pool).await?;
+    let project = format!("scheduler-replay-{}", Uuid::new_v4());
+    let run = owner::start_yaml(&db.pool, &project, "scheduler", "nodes: {first: {step: noop}}", json!({})).await?;
+    sqlx::query("INSERT INTO flow.step (run_id,execution,firing,attempt,shard,queue,repeat,body,state,claim_no,created_at,started_at,finished_at) SELECT run_id,0,n,0,shard,'replay-test','safe',decode('7b7d','hex'),'done',1, to_timestamp(1000+n),to_timestamp(1010+n),to_timestamp(1020+n) FROM flow.run CROSS JOIN generate_series(1,3) n WHERE run_id=$1")
+        .bind(run).execute(&db.pool).await?;
+    let before: Vec<(i64, String, i64)> = sqlx::query_as("SELECT firing,state,claim_no FROM flow.step WHERE run_id=$1 ORDER BY firing")
+        .bind(run).fetch_all(&db.pool).await?;
+    let fifo = owner::replay_scheduler(&db.pool, &project, run, 0, "replay-test", false).await?;
+    let lifo = owner::replay_scheduler(&db.pool, &project, run, 0, "replay-test", true).await?;
+    assert_eq!(fifo["order"].as_array().ok_or("missing order")?.iter().map(|v| v["firing"].as_i64()).collect::<Vec<_>>(), vec![Some(1), Some(2), Some(3)]);
+    assert_eq!(lifo["order"].as_array().ok_or("missing order")?.iter().map(|v| v["firing"].as_i64()).collect::<Vec<_>>(), vec![Some(1), Some(3), Some(2)]);
+    assert_eq!(lifo["effects_executed"], false);
+    assert!(owner::replay_scheduler(&db.pool, "other", run, 0, "replay-test", false).await.is_err());
+    let after: Vec<(i64, String, i64)> = sqlx::query_as("SELECT firing,state,claim_no FROM flow.step WHERE run_id=$1 ORDER BY firing")
+        .bind(run).fetch_all(&db.pool).await?;
+    assert_eq!(before, after);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn shadow_replays_real_log_and_rejects_mutation_and_incomplete_admission()
 -> Result<(), Box<dyn std::error::Error>> {
     let db = super::fixture().await?;
@@ -54,6 +77,16 @@ async fn shadow_replays_real_log_and_rejects_mutation_and_incomplete_admission()
     let same = owner::compare_run(&db.pool, &project, run, None, source).await?;
     assert_eq!(same["matched"], true);
     assert_eq!(same["records"], log.len());
+    let decisions: Vec<_> = log.iter().filter_map(|record| match record {
+        Record::Host(Event::Routed { choices, .. }) => Some(choices.clone()),
+        _ => None,
+    }).collect();
+    let alternative = owner::replay_with_decisions(&db.pool, &project, run, None, decisions.clone()).await?;
+    assert_eq!(alternative["finished"], true);
+    assert!(owner::replay_with_decisions(&db.pool, "another", run, None, decisions.clone()).await.is_err());
+    let mut excess = decisions;
+    excess.push(Vec::new());
+    assert!(owner::replay_with_decisions(&db.pool, &project, run, None, excess).await.is_err());
     assert!(
         owner::compare_run(&db.pool, "another", run, None, source)
             .await

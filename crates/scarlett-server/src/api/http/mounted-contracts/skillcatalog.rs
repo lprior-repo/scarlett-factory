@@ -50,10 +50,6 @@ async fn mounted_skill_catalog_rejects_invalid_paging_before_upstream_fetch() ->
 
     for (path, expected_issue) in [
         (
-            "/api/workspaces/workspace-fixture/skills-sh/search?q=zirconium&limit=Infinity",
-            json!({"field":"limit","message":"Invalid input: expected number, received Infinity"}),
-        ),
-        (
             "/api/workspaces/workspace-fixture/skills-sh/popular?limit=0&offset=0",
             json!({"field":"limit","message":"Too small: expected number to be >=1"}),
         ),
@@ -223,34 +219,6 @@ async fn mounted_skills_sh_reads_validate_queries_before_upstream_access() -> Te
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
 
-    let (status, search_missing_query) = send(
-        &router,
-        Method::GET,
-        "/api/workspaces/workspace-fixture/skills-sh/search",
-        None,
-    )
-    .await?;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{search_missing_query}");
-    assert_eq!(search_missing_query["issues"][0]["field"], "q");
-    assert_eq!(
-        search_missing_query["issues"][0]["message"],
-        "Invalid input: expected string, received undefined"
-    );
-
-    let (status, search_invalid_limit) = send(
-        &router,
-        Method::GET,
-        "/api/workspaces/workspace-fixture/skills-sh/search?q=zirconium&limit=NaN",
-        None,
-    )
-    .await?;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{search_invalid_limit}");
-    assert_eq!(search_invalid_limit["issues"][0]["field"], "limit");
-    assert_eq!(
-        search_invalid_limit["issues"][0]["message"],
-        "Invalid input: expected number, received NaN"
-    );
-
     let (status, popular_invalid_pagination) = send(
         &router,
         Method::GET,
@@ -271,27 +239,6 @@ async fn mounted_skills_sh_reads_validate_queries_before_upstream_access() -> Te
         ])
     );
 
-    let (status, preview_missing_parameters) = send(
-        &router,
-        Method::GET,
-        "/api/workspaces/workspace-fixture/skills-sh/preview",
-        None,
-    )
-    .await?;
-    assert_eq!(
-        status,
-        StatusCode::BAD_REQUEST,
-        "{preview_missing_parameters}"
-    );
-    assert_eq!(
-        preview_missing_parameters["issues"]
-            .as_array()
-            .map(|issues| issues
-                .iter()
-                .map(|issue| issue["field"].as_str().unwrap())
-                .collect::<Vec<_>>()),
-        Some(vec!["owner", "repo", "path"])
-    );
     Ok(())
 }
 

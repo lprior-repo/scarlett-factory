@@ -184,19 +184,12 @@ impl DirectGitLab {
         let payload = serde_json::to_vec(payload)
             .map_err(|_| "GitLab review note payload could not be encoded".to_owned())?;
         let mut permit = crate::gitlab_pacing::acquire(&self.endpoint_host).await?;
-        let response = self
-            .client
-            .request(
-                if note_id.is_some() {
-                    Method::PUT
-                } else {
-                    Method::POST
-                },
-                url,
-            )
+        let request = self.client.request(
+            if note_id.is_some() { Method::PUT } else { Method::POST }, url,
+        );
+        let response = self.authenticate(request)
             .header(ACCEPT, "application/json")
             .header(header::CONTENT_TYPE, "application/json")
-            .header("private-token", self.token.clone())
             .body(payload)
             .send()
             .await

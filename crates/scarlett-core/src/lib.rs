@@ -1,5 +1,6 @@
 pub mod admission;
 pub mod board_engine;
+pub mod capacity;
 pub mod catalog;
 pub mod contract_clauses;
 pub mod contracts;
