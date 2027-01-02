@@ -206,6 +206,11 @@ async fn initialize(
     ))
     .execute(&mut *transaction)
     .await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/0170-fb12-catalog.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
     for migration in api_additive::ADDITIVE_MIGRATIONS {
         sqlx::raw_sql(migration).execute(&mut *transaction).await?;
     }

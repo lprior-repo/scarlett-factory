@@ -254,11 +254,34 @@ pub(crate) static NAV: &[NavEntry] = &[
         Group::Evaluate,
         "Datasets",
         Some(Icon::Data),
-        |project_id| Route::Datasets {
-            project_id,
-            dataset_id: None,
+        |project_id| Route::Datasets { project_id },
+        |route| {
+            matches!(
+                route,
+                Route::Datasets { .. }
+                    | Route::Dataset { .. }
+                    | Route::DatasetItem { .. }
+                    | Route::DatasetEdit { .. }
+                    | Route::DatasetItemVersions { .. }
+                    | Route::DatasetVersions { .. }
+            )
         },
-        |route| matches!(route, Route::Datasets { .. }),
+    ),
+    entry(
+        Group::Evaluate,
+        "Experiments",
+        Some(Icon::Operations),
+        |project_id| Route::Experiments { project_id },
+        |route| {
+            matches!(
+                route,
+                Route::Experiments { .. }
+                    | Route::CompareExperiments { .. }
+                    | Route::ExperimentReviewQueue { .. }
+                    | Route::Experiment { .. }
+                    | Route::ExperimentItem { .. }
+            )
+        },
     ),
     palette(
         entry(

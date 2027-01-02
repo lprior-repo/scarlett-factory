@@ -83,7 +83,7 @@ pub(super) async fn persist_result_review(
               AND (e."projectId" IS NULL OR e."projectId"=$5)
         )
         UPDATE scarlett_experiment_results r SET
-            status=CASE WHEN $9 THEN $6 ELSE r.status END,
+            status=CASE WHEN $11 THEN NULL WHEN $9 THEN $6 ELSE r.status END,
             tags=CASE WHEN owned.purged THEN NULL ELSE COALESCE($7,r.tags) END,
             comment=CASE WHEN owned.purged THEN NULL WHEN $10 THEN $8 ELSE r.comment END
         FROM owned WHERE r.id=owned.id AND NOT owned.managed
@@ -95,6 +95,12 @@ pub(super) async fn persist_result_review(
         .bind(dataset_id)
         .bind(organization_id)
         .bind(project_id)
+        .bind(patch.get("status").and_then(Value::as_str))
+        .bind(patch.get("tags").map(Json))
+        .bind(patch.get("comment").and_then(Value::as_str))
+        .bind(patch.get("status").is_some())
+        .bind(patch.get("comment").is_some())
+        .bind(patch.get("status").is_some_and(Value::is_null))
         .bind(patch.get("status").and_then(Value::as_str))
         .bind(patch.get("tags").map(Json))
         .bind(patch.get("comment").and_then(Value::as_str))
