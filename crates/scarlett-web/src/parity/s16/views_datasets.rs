@@ -135,6 +135,7 @@ pub(super) struct ImportState {
     error: Option<String>,
     message: Option<String>,
     pub(super) uncertain: bool,
+    consumed: bool,
 }
 
 impl ImportState {
@@ -142,10 +143,16 @@ impl ImportState {
         self.error = None;
         self.message = None;
         self.uncertain = false;
+        self.consumed = false;
+    }
+
+    pub(super) fn consumed(&self) -> bool {
+        self.consumed
     }
 
     pub(super) fn confirmed(&mut self, imported: Option<usize>) {
         self.uncertain = false;
+        self.consumed = true;
         self.error = None;
         self.message = Some(match imported {
             Some(imported) => format!("Imported {imported} rows"),
@@ -874,6 +881,19 @@ mod tests {
             state.message.as_deref(),
             Some("Import committed; refresh the dataset to see the new rows")
         );
+    }
+
+    #[test]
+    fn a_confirmed_import_consumes_the_batch_until_the_user_starts_over() {
+        let mut state = ImportState::default();
+        assert!(!state.consumed());
+        state.confirmed(Some(2));
+        assert!(
+            state.consumed(),
+            "a confirmed batch must not be importable a second time"
+        );
+        state.reset();
+        assert!(!state.consumed(), "a new file selection re-arms the import");
     }
 
     #[test]
