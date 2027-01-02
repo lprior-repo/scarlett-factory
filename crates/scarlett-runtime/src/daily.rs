@@ -80,6 +80,19 @@ impl Day {
     }
 }
 
+/// Measures the observed totals independently: recording costs does not imply recording tokens.
+fn recorded_usage_measures(days: &[Day]) -> (Measure, Measure) {
+    let tokens = Measure::of_recorded(
+        days.iter()
+            .map(|day| (day.tokens, day.with_tokens == day.ended)),
+    );
+    let cost = Measure::of_recorded(
+        days.iter()
+            .map(|day| (day.cost_usd, day.with_cost == day.ended)),
+    );
+    (tokens, cost)
+}
+
 /// Builds the report from the event log on every call: a closed day does not
 /// change, so there is no stored copy that could disagree with the log.
 pub async fn report<Z: TimeZone>(
@@ -165,6 +178,7 @@ pub async fn report<Z: TimeZone>(
         .map(|flow| Some(f64::from(flow.runs.started)))
         .collect();
     let last = days.last();
+    let (recorded_tokens, recorded_cost) = recorded_usage_measures(&days);
     let (cards, priced, cost_usd, returned) = sqlx::query_as(include_str!("review_replay.sql"))
         .bind(org_id)
         .bind(project_id)
@@ -184,15 +198,9 @@ pub async fn report<Z: TimeZone>(
         runs_started: Measure::of(&started),
         run_success_percent: measure(Day::success_percent),
         runs_ended: last.map_or(0, |day| day.ended),
-        tokens: Measure::of_recorded(
-            days.iter()
-                .map(|day| (day.tokens, day.with_tokens == day.ended)),
-        ),
+        tokens: recorded_tokens,
         runs_with_tokens: last.map_or(0, |day| day.with_tokens),
-        cost_usd: Measure::of_recorded(
-            days.iter()
-                .map(|day| (day.cost_usd, day.with_cost == day.ended)),
-        ),
+        cost_usd: recorded_cost,
         runs_with_cost: last.map_or(0, |day| day.with_cost),
         failures: last.map_or_else(Vec::new, |day| {
             let failures = day.failures.iter();
@@ -350,6 +358,75 @@ fn daily_boards(flows: &[FlowReport]) -> Vec<DailyBoard> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod daily_recorded_usage_tests {
+    use super::*;
+    use scarlett_core::daily::Signal;
+
+    fn day(rows: &[(Option<i64>, Option<f64>)]) -> Day {
+        let mut day = Day::default();
+        for &(tokens, cost_usd) in rows {
+            day.add(Ended {
+                at: DateTime::<Utc>::default(),
+                outcome: "complete".to_owned(),
+                failure_class: None,
+                tokens,
+                cost_usd,
+            });
+        }
+        day
+    }
+
+    const FULL: [(Option<i64>, Option<f64>); 2] = [(Some(40), Some(3.0)), (Some(40), Some(5.0))];
+    const PARTIAL_COST: [(Option<i64>, Option<f64>); 2] = [(Some(20), Some(4.0)), (Some(20), None)];
+    const PARTIAL_TOKENS: [(Option<i64>, Option<f64>); 2] =
+        [(Some(20), Some(2.0)), (None, Some(2.0))];
+
+    #[test]
+    fn current_partial_usage_does_not_hide_the_other_metrics_comparison() {
+        let (tokens, cost) = recorded_usage_measures(&[day(&FULL), day(&PARTIAL_COST)]);
+        assert_eq!((tokens.value, tokens.previous), (Some(40.0), Some(80.0)));
+        assert_eq!((cost.value, cost.previous), (Some(4.0), None));
+        assert_eq!(cost.signal, Signal::NoValue);
+
+        let (tokens, cost) = recorded_usage_measures(&[day(&FULL), day(&PARTIAL_TOKENS)]);
+        assert_eq!((tokens.value, tokens.previous), (Some(20.0), None));
+        assert_eq!(tokens.signal, Signal::NoValue);
+        assert_eq!((cost.value, cost.previous), (Some(4.0), Some(8.0)));
+    }
+
+    #[test]
+    fn previous_partial_usage_does_not_hide_the_other_metrics_comparison() {
+        let (tokens, cost) = recorded_usage_measures(&[day(&PARTIAL_COST), day(&FULL)]);
+        assert_eq!((tokens.value, tokens.previous), (Some(80.0), Some(40.0)));
+        assert_eq!((cost.value, cost.previous), (Some(8.0), None));
+
+        let (tokens, cost) = recorded_usage_measures(&[day(&PARTIAL_TOKENS), day(&FULL)]);
+        assert_eq!((tokens.value, tokens.previous), (Some(80.0), None));
+        assert_eq!((cost.value, cost.previous), (Some(8.0), Some(4.0)));
+    }
+
+    #[test]
+    fn fully_recorded_zero_and_missing_usage_remain_distinct() {
+        let zero_rows = [(Some(0), Some(0.0)), (Some(0), Some(0.0))];
+        let absent_rows = [(None, None), (None, None)];
+
+        let (tokens, cost) = recorded_usage_measures(&[day(&FULL), day(&zero_rows)]);
+        assert_eq!((tokens.value, tokens.previous), (Some(0.0), Some(80.0)));
+        assert_eq!((cost.value, cost.previous), (Some(0.0), Some(8.0)));
+        let (tokens, cost) = recorded_usage_measures(&[day(&zero_rows), day(&FULL)]);
+        assert_eq!((tokens.value, tokens.previous), (Some(80.0), Some(0.0)));
+        assert_eq!((cost.value, cost.previous), (Some(8.0), Some(0.0)));
+
+        let (tokens, cost) = recorded_usage_measures(&[day(&FULL), day(&absent_rows)]);
+        assert_eq!((tokens.value, tokens.previous), (None, None));
+        assert_eq!((cost.value, cost.previous), (None, None));
+        let (tokens, cost) = recorded_usage_measures(&[day(&absent_rows), day(&FULL)]);
+        assert_eq!((tokens.value, tokens.previous), (Some(80.0), None));
+        assert_eq!((cost.value, cost.previous), (Some(8.0), None));
+    }
 }
 
 #[cfg(test)]
