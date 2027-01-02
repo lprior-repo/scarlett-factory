@@ -2667,6 +2667,27 @@ impl TurnRuntime {
             )
         }
         .map_err(|error| TurnStartError::Conflict(format!("thread run rejected: {error:?}")))?;
+        let thread_lease = match runs::lease::acquire(
+            &self.pool,
+            "code",
+            Some(&resource),
+            &thread,
+            run_id,
+        )
+        .await
+        {
+            Ok(lease) => runs::lease::HeldLease::track(lease, Some(Arc::clone(&cancel))),
+            Err(runs::lease::LeaseError::Conflict) => {
+                return Err(TurnStartError::Conflict(
+                    "thread is running on another server".to_owned(),
+                ));
+            }
+            Err(runs::lease::LeaseError::Database) => {
+                return Err(TurnStartError::Failed(
+                    "could not acquire thread lease".to_owned(),
+                ));
+            }
+        };
         let mut shutdown = registry.shutdown_receiver();
         if *shutdown.borrow() {
             return Err(TurnStartError::Failed(
@@ -2708,6 +2729,7 @@ impl TurnRuntime {
         let events = Arc::new(stream::RunEvents::new(events, &resource, &thread, &run_id));
         Ok((
             Box::pin(async move {
+                let _thread_lease = thread_lease;
                 let _cancellation_registration = cancellation_registration;
                 if cancel.load(Ordering::Relaxed) {
                     return TurnDisposition::Cancelled;

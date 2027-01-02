@@ -20,7 +20,10 @@ use super::stream::{self, Events, Snapshot};
 use super::{controller_not_found, json_kind, native_json};
 use crate::units::{
     ProjectReads, factory_session_model_policy as model_context,
-    factory_session_reads::{guarded_session_resource_with_live, reaches_resource},
+    factory_session_reads::{
+        guarded_session_resource_with_live, guarded_session_resource_with_live_on, reaches_resource,
+        reaches_resource_on,
+    },
     factory_source_control_session_create::{DraftBinding, bind_draft},
     hono_decode_component,
 };
@@ -467,8 +470,8 @@ impl Registry {
             .lock_owned()
             .await;
         let live = sessions.get(session_id);
-        let authorized = authorize(
-            &storage.pool,
+        let authorized = authorize_on(
+            connection,
             storage.integrations,
             Some(session_id),
             Some(resource),
@@ -1189,6 +1192,29 @@ async fn authorize(
     };
     if let Some(resource) = resource
         && !reaches_resource(pool, resource, integrations).await?
+    {
+        return Err(CreateError::Denied);
+    }
+    Ok(resolved)
+}
+
+async fn authorize_on(
+    connection: &mut PgConnection,
+    integrations: &[&str],
+    addressed: Option<&str>,
+    resource: Option<&str>,
+    live: Option<&str>,
+) -> Result<Option<String>, CreateError> {
+    let resolved = match addressed {
+        Some(id) => Some(
+            guarded_session_resource_with_live_on(connection, id, integrations, live)
+                .await?
+                .ok_or(CreateError::Denied)?,
+        ),
+        None => None,
+    };
+    if let Some(resource) = resource
+        && !reaches_resource_on(connection, resource, integrations).await?
     {
         return Err(CreateError::Denied);
     }

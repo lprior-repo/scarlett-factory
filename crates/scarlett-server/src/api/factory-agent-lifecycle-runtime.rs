@@ -686,7 +686,11 @@ impl Cursor {
                     .or(self.unnumbered_seq);
                 self.closed = terminal.is_some();
                 for row in events {
-                    encode(&mut output, &row["event"]);
+                    let mut event = row["event"].clone();
+                    if let Some(object) = event.as_object_mut() {
+                        object.remove("journaledAt");
+                    }
+                    encode(&mut output, &event);
                 }
                 self.idle = Instant::now() + IDLE_LIMIT;
                 return Ok(Some(output));
