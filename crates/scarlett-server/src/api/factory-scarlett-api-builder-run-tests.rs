@@ -20,11 +20,22 @@ const BUILDER_ACTION: &str = "workflow-builder";
 #[path = "factory-scarlett-api-builder-run-list-tests.rs"]
 mod list_tests;
 
+const PROJECT: &str = "11111111-1111-1111-1111-111111111111";
+const OTHER_PROJECT: &str = "22222222-2222-2222-2222-222222222222";
+
 async fn mounted_router() -> Result<(ReplayDb, Router), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let storage =
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    for project in [PROJECT, OTHER_PROJECT] {
+        sqlx::query(
+            "INSERT INTO factory_projects (id, org_id, created_by, name) VALUES ($1::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
+        )
+        .bind(project)
+        .execute(&storage.pool)
+        .await?;
+    }
     let router = crate::units::test_app(storage);
     Ok((db, router))
 }
@@ -52,11 +63,23 @@ async fn raw_request(
     json_content_type: bool,
     raw_body: String,
 ) -> Result<(StatusCode, Value), Box<dyn Error>> {
+    raw_request_in_project(router, method, path, json_content_type, raw_body, PROJECT).await
+}
+
+async fn raw_request_in_project(
+    router: &Router,
+    method: Method,
+    path: &str,
+    json_content_type: bool,
+    raw_body: String,
+    project: &str,
+) -> Result<(StatusCode, Value), Box<dyn Error>> {
     let mut builder = axum::http::Request::builder()
         .method(method)
         .uri(path)
         .header("host", "localhost")
-        .header("origin", "http://localhost");
+        .header("origin", "http://localhost")
+        .header("x-scarlett-project", project);
     if json_content_type {
         builder = builder.header("content-type", "application/json");
     }
@@ -96,6 +119,7 @@ async fn seed_run(
             workflow_name: workflow,
             run_id,
             resource_id: Some("seed-resource"),
+            project_id: Some(PROJECT),
             thread_id: None,
             header: &header,
             steps: &steps,
@@ -643,6 +667,48 @@ async fn cancel_terminal_run_preserves_status() -> Result<(), Box<dyn Error>> {
     .await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["status"], json!("success"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn create_run_rejects_a_run_id_owned_by_another_project() -> Result<(), Box<dyn Error>> {
+    let (db, router) = mounted_router().await?;
+    let pool = PgPool::connect(&db.url()).await?;
+    seed_run(&pool, TEMPLATE_WORKFLOW, "cross-project-run", "running").await?;
+
+    let (status, body) = raw_request_in_project(
+        &router,
+        Method::POST,
+        &format!("/api/agent-builder/{TEMPLATE_ACTION}/create-run?runId=cross-project-run"),
+        true,
+        json!({}).to_string(),
+        OTHER_PROJECT,
+    )
+    .await?;
+    assert_eq!(
+        (status, body),
+        (
+            StatusCode::CONFLICT,
+            json!({"error":"Workflow run ID is unavailable"})
+        )
+    );
+    assert_eq!(run_count(&pool, TEMPLATE_WORKFLOW).await?, 1);
+    assert_eq!(
+        stored_status(&pool, TEMPLATE_WORKFLOW, "cross-project-run").await?,
+        Some("running".to_owned())
+    );
+
+    let (status, body) = raw_request_in_project(
+        &router,
+        Method::GET,
+        &format!("/api/agent-builder/{TEMPLATE_ACTION}/runs/cross-project-run"),
+        false,
+        String::new(),
+        OTHER_PROJECT,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"], json!("Workflow run not found"));
     Ok(())
 }
 

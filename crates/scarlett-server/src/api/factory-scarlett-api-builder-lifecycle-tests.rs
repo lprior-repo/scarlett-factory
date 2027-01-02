@@ -31,19 +31,45 @@ fn router_at(url: &str) -> (PgPool, Router) {
     (pool, router)
 }
 
+const PROJECT: &str = "11111111-1111-1111-1111-111111111111";
+const OTHER_PROJECT: &str = "22222222-2222-2222-2222-222222222222";
+
 async fn mounted() -> TestResult<(ReplayDb, PgPool, Router)> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (pool, router) = router_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name) VALUES ($1::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(PROJECT)
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name) VALUES ($1::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(OTHER_PROJECT)
+    .execute(&pool)
+    .await?;
     Ok((db, pool, router))
 }
 
 async fn send(router: &Router, method: Method, path: &str, body: &str) -> TestResult<Response> {
+    send_as(router, method, path, body, PROJECT).await
+}
+
+async fn send_as(
+    router: &Router,
+    method: Method,
+    path: &str,
+    body: &str,
+    project: &str,
+) -> TestResult<Response> {
     let request = Request::builder()
         .method(method)
         .uri(path)
         .header(header::HOST, "localhost")
         .header(header::ORIGIN, "http://localhost")
+        .header("x-scarlett-project", project)
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_owned()))?;
     Ok(router.clone().oneshot(request).await?)
@@ -589,6 +615,7 @@ async fn seed_suspended(pool: &PgPool) -> TestResult {
             workflow_name: BUILDER_WORKFLOW,
             run_id: RUN,
             resource_id: Some("draft-resource"),
+            project_id: Some(PROJECT),
             thread_id: None,
             header: &header,
             steps: &steps,
@@ -694,5 +721,53 @@ async fn suspended_cancel_rolls_back_failed_write_and_retains_the_journal_on_ret
         json!({"message": "Workflow run cancelled"})
     );
     assert_eq!(storage(&pool).await?, canceled);
+    Ok(())
+}
+
+#[tokio::test]
+async fn builder_cancel_run_in_other_project_returns_not_found() -> TestResult {
+    let (_db, pool, router) = mounted().await?;
+    let header = json!({
+        "runId": RUN,
+        "status": "pending",
+        "timestamp": 0,
+        "__scarlettTemplateOwner": "local",
+        "activeStepsPath": {},
+        "serializedStepGraph": [],
+        "suspendedPaths": {},
+        "resumeLabels": {},
+        "waitingPaths": {}
+    });
+    let steps = Map::new();
+    write_workflow_run_checkpoint(
+        &pool,
+        WorkflowRunCheckpointRequest {
+            workflow_name: TEMPLATE_WORKFLOW,
+            run_id: RUN,
+            resource_id: Some("other-project-resource"),
+            project_id: Some(OTHER_PROJECT),
+            thread_id: None,
+            header: &header,
+            steps: &steps,
+            state: None,
+            state_base: None,
+            state_patch: None,
+            expected_status: None,
+            fence: None,
+        },
+    )
+    .await?
+    .ok_or("checkpoint not written")?;
+
+    let path = format!("{TEMPLATE}/runs/{RUN}/cancel");
+    let response = send_as(&router, Method::POST, &path, "{}", PROJECT).await?;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65_536).await?)?;
+    assert_eq!(body["error"], json!("Workflow run not found"));
+
+    let response = send_as(&router, Method::POST, &path, "{}", OTHER_PROJECT).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65_536).await?)?;
+    assert_eq!(body["message"], json!("Workflow run cancelled"));
     Ok(())
 }

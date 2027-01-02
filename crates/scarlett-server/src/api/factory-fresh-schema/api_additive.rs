@@ -4,11 +4,12 @@ pub const ADDITIVE_MIGRATIONS: &[&str] = &[
     include_str!("../../../../../migrations/0390-agent-model-selection-scope.sql"),
     include_str!("../../../../../migrations/0430-agent-run-tools.sql"),
     include_str!("../../../../../migrations/0440-agent-run-tools-scope.sql"),
+    include_str!("../../../../../migrations/0474-stored-workflow-scope.sql"),
     include_str!("../../../../../migrations/0482-agent-thread-leases.sql"),
 ];
 use sqlx::{Postgres, Transaction};
 
-pub async fn install(transaction: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
+pub async fn install(transaction: &mut Transaction<'_, Postgres>) -> Result<i64, sqlx::Error> {
     scarlett_runtime::flow::store::schema::install_in(transaction).await?;
     for migration in [
         include_str!("../../../../../migrations/0100-api-runs.sql"),
@@ -16,12 +17,37 @@ pub async fn install(transaction: &mut Transaction<'_, Postgres>) -> Result<(), 
         include_str!("../../../../../migrations/0310-api-credentials.sql"),
         include_str!("../../../../../migrations/0330-mcp-tasks.sql"),
         include_str!("../../../../../migrations/0350-stored-mcp-prompt-isolation.sql"),
+        include_str!("../../../../../migrations/0400-workflow-run-project.sql"),
         include_str!("../../../../../migrations/0430-agent-run-tools.sql"),
         include_str!("../../../../../migrations/0450-fabro-auth-sessions.sql"),
         include_str!("../../../../../migrations/0454-fb11-automations.sql"),
         include_str!("../../../../../migrations/0482-agent-thread-leases.sql"),
     ] {
-        sqlx::raw_sql(migration).execute(&mut **transaction).await?;
+        if migration.contains("scarlett_legacy_project_id") {
+            let timeout: String = sqlx::query_scalar("SHOW statement_timeout")
+                .fetch_one(&mut **transaction)
+                .await?;
+            sqlx::query("SET LOCAL statement_timeout = '0'")
+                .execute(&mut **transaction)
+                .await?;
+            scarlett_runtime::pg::workflow_legacy_project::install_in(transaction).await?;
+            let result = sqlx::raw_sql(migration).execute(&mut **transaction).await;
+            let restore = sqlx::query("SELECT set_config('statement_timeout', $1, true)")
+                .bind(timeout)
+                .execute(&mut **transaction)
+                .await;
+            match (result, restore) {
+                (Err(error), _) => return Err(error),
+                (Ok(_), Err(error)) => return Err(error),
+                (Ok(_), Ok(_)) => {}
+            }
+        } else {
+            sqlx::raw_sql(migration).execute(&mut **transaction).await?;
+        }
     }
-    Ok(())
+    sqlx::query_scalar(
+        "SELECT count(*) FROM public.scarlett_workflow_runs WHERE project_id IS NULL",
+    )
+    .fetch_one(&mut **transaction)
+    .await
 }

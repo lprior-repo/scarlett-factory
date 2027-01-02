@@ -292,6 +292,8 @@ mod workflowdynamicrun;
 mod workflowpreflight;
 #[path = "factory-mounted-contracts/workflowremote.rs"]
 mod workflowremote;
+#[path = "factory-mounted-contracts/workflowrestart.rs"]
+mod workflowrestart;
 
 #[path = "factory-mounted-contracts/agentreads.rs"]
 mod agentreads;

@@ -120,11 +120,12 @@ async fn scan(
          JOIN public.scarlett_workflow_engine_events e
            ON e.workflow_name = r.workflow_name AND e.run_id = r.run_id AND e.seq = 1
          LEFT JOIN public.scarlett_workflow_run_owners o ON o.\"runId\" = r.run_id
-         WHERE r.status = 'running'
-           AND r.header->>'scarlettEngine' = 'scarlett-v1'
-           AND r.header->>'scarlettDigest' IS NOT NULL
-           AND e.digest = r.header->>'scarlettDigest'
-           AND (o.\"runId\" IS NULL OR o.\"leaseExpiresAt\" IS NULL OR o.\"leaseExpiresAt\" <= $1)
+         WHERE r.status IN ('running', 'waiting')
+            AND r.header->>'scarlettEngine' = 'scarlett-v1'
+            AND r.header->>'scarlettDigest' IS NOT NULL
+            AND r.project_id IS NOT NULL AND r.project_id <> ''
+            AND e.digest = r.header->>'scarlettDigest'
+            AND (o.\"runId\" IS NULL OR o.\"leaseExpiresAt\" IS NULL OR o.\"leaseExpiresAt\" <= $1)
            AND ($2::text IS NULL OR (r.workflow_name, r.run_id) > ($2, $3))
          ORDER BY r.workflow_name, r.run_id
          LIMIT $4",
@@ -147,14 +148,15 @@ pub(in crate::units) async fn recover_one(
 ) -> Result<(), String> {
     let now = Utc::now().timestamp_millis();
     let row = sqlx::query(
-        "SELECT r.header, e.record, e.digest
+        "SELECT r.header, r.project_id, e.record, e.digest
          FROM public.scarlett_workflow_runs r
          JOIN public.scarlett_workflow_engine_events e
            ON e.workflow_name = r.workflow_name AND e.run_id = r.run_id AND e.seq = 1
          LEFT JOIN public.scarlett_workflow_run_owners o ON o.\"runId\" = r.run_id
-         WHERE r.workflow_name = $1 AND r.run_id = $2 AND r.status = 'running'
-           AND r.header->>'scarlettEngine' = 'scarlett-v1'
+         WHERE r.workflow_name = $1 AND r.run_id = $2 AND r.status IN ('running', 'waiting')
+            AND r.header->>'scarlettEngine' = 'scarlett-v1'
            AND r.header->>'scarlettDigest' IS NOT NULL
+           AND r.project_id IS NOT NULL AND r.project_id <> ''
            AND e.digest = r.header->>'scarlettDigest'
            AND (o.\"runId\" IS NULL OR o.\"leaseExpiresAt\" IS NULL OR o.\"leaseExpiresAt\" <= $3)",
     )
@@ -176,6 +178,9 @@ pub(in crate::units) async fn recover_one(
     let digest: String = row
         .try_get("digest")
         .map_err(|_| "invalid workflow digest".to_owned())?;
+    let project_id: String = row
+        .try_get("project_id")
+        .map_err(|_| "invalid workflow project scope".to_owned())?;
     if admission.get("type").and_then(Value::as_str) != Some("admitted")
         || admission.get("version").and_then(Value::as_str) != Some("scarlett-v1")
         || header.get("scarlettDigest").and_then(Value::as_str) != Some(digest.as_str())
@@ -222,8 +227,10 @@ pub(in crate::units) async fn recover_one(
         workflow_id,
         workflow: &workflow,
         run_id,
+        project_id: Some(&project_id),
     };
-    super::recover(&services, run, &Value::Object(body))
+    let body = Value::Object(body);
+    super::recover(&services, run, &body)
         .await
         .map(|_| ())
         .map_err(|_| "workflow recovery execution failed".to_owned())
