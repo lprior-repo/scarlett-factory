@@ -6,7 +6,7 @@ use super::common::{
     edit_load_message, load_message, push_toast,
 };
 use super::environment_form::{EnvironmentForm, EnvironmentFormValues, parse_creatable_provider};
-use super::loader::{client_for, use_loaded};
+use super::loader::{LoadKey, client_for, use_loaded};
 
 #[component]
 pub fn EnvironmentNewScreen(
@@ -17,18 +17,25 @@ pub fn EnvironmentNewScreen(
     let Some(client) = client_for(&project_id, client) else {
         return rsx! { InlineError { message: Some("Project settings are unavailable.".to_owned()) } };
     };
-    let (settings, retry) = use_loaded(
+    let (settings_key, settings, retry) = use_loaded(
         client.clone(),
         project_id.clone(),
-        "server-settings".into(),
+        "server-settings",
         |client| client.server_settings(),
     );
     let selected = parse_creatable_provider(provider.as_deref());
-    let mut values = use_signal(|| None::<EnvironmentFormValues>);
-    if settings.peek().data.is_some() && values.peek().is_none() {
-        let mut initial = EnvironmentFormValues::default();
-        initial.provider = selected.clone();
-        values.set(Some(initial));
+    let draft_key = LoadKey::new(&project_id, "new-environment");
+    let mut values = use_signal(|| None::<(LoadKey, EnvironmentFormValues)>);
+    if values
+        .peek()
+        .as_ref()
+        .is_none_or(|(key, _)| key != &draft_key)
+    {
+        if settings.peek().data_for(&settings_key).is_some() {
+            let mut initial = EnvironmentFormValues::default();
+            initial.provider = selected.clone();
+            values.set(Some((draft_key.clone(), initial)));
+        }
     }
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
@@ -47,14 +54,14 @@ pub fn EnvironmentNewScreen(
             } else {
                 EnvironmentForm {
                     key: "{selected}",
-                    values: values.read().clone().unwrap_or_default(),
+                    values: values.read().clone().map(|(_, values)| values).unwrap_or_default(),
                     lock_id: false,
                     busy: *busy.read(),
                     error: error.read().clone(),
                     submit_label: "Create environment".to_owned(),
                     pending_label: "Creating…",
                     cancel_path: path.clone(),
-                    on_change: move |next| values.set(Some(next)),
+                    on_change: move |next| values.set(Some((draft_key.clone(), next))),
                     on_submit: move |next: EnvironmentFormValues| {
                         if *busy.peek() { return; }
                         busy.set(true);
@@ -96,16 +103,21 @@ pub fn EnvironmentEditScreen(
         return rsx! { InlineError { message: Some("Project settings are unavailable.".to_owned()) } };
     };
     let id = environment_id.clone();
-    let (environment, retry) = use_loaded(
+    let (environment_key, environment, retry) = use_loaded(
         client.clone(),
         project_id.clone(),
-        format!("environment:{environment_id}"),
+        id.clone(),
         move |client| client.environment(id.clone()),
     );
-    let mut values = use_signal(|| None::<(String, EnvironmentFormValues)>);
-    if values.peek().is_none() {
-        if let Some(environment) = environment.peek().data.as_ref() {
+    let mut values = use_signal(|| None::<(LoadKey, String, EnvironmentFormValues)>);
+    if values
+        .peek()
+        .as_ref()
+        .is_none_or(|(key, _, _)| key != &environment_key)
+    {
+        if let Some(environment) = environment.peek().data_for(&environment_key) {
             values.set(Some((
+                environment_key.clone(),
                 environment.revision.clone(),
                 EnvironmentFormValues::from_environment(environment),
             )));
@@ -117,7 +129,8 @@ pub fn EnvironmentEditScreen(
     let mut toast_id = use_signal(|| 0_u64);
     let nav = navigator();
     let path = super::environments::base_path(&project_id);
-    let current = environment.read().data.clone();
+    let current = environment.read().data_for(&environment_key).cloned();
+    let form_key = environment_key.cache_key();
     rsx! {
         div { class: "flex flex-col gap-4",
             Breadcrumb { section_label: "Environments", section_path: path.clone(), current: environment_id.clone() }
@@ -125,9 +138,9 @@ pub fn EnvironmentEditScreen(
                 LoadingState { label: "Loading environment…" }
             } else if let Some(load_error) = &environment.read().error {
                 ErrorState { title: "Environment", message: edit_load_message(load_error, "environment", "Couldn't load this environment. It may have been deleted."), on_retry: move |_| retry.call(()) }
-            } else if let (Some(environment), Some((revision, form))) = (current, values.read().clone()) {
+            } else if let (Some(environment), Some((_, revision, form))) = (current, values.read().clone()) {
                 EnvironmentForm {
-                    key: "{revision}",
+                    key: "{form_key}",
                     values: form,
                     lock_id: true,
                     busy: *busy.read(),
@@ -137,7 +150,7 @@ pub fn EnvironmentEditScreen(
                     cancel_path: path.clone(),
                     on_change: move |next| {
                         let mut current = values.write();
-                        if let Some((_, form)) = current.as_mut() { *form = next; }
+                        if let Some((_, _, form)) = current.as_mut() { *form = next; }
                     },
                     on_submit: move |next: EnvironmentFormValues| {
                         if *busy.peek() { return; }
@@ -145,7 +158,7 @@ pub fn EnvironmentEditScreen(
                         error.set(None);
                         let client = client.clone();
                         let id = environment.id.clone();
-                        let revision = environment.revision.clone();
+                        let revision = revision.clone();
                         let nav = nav;
                         let path = path.clone();
                         let mut busy = busy;

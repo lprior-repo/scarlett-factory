@@ -20,12 +20,9 @@ pub fn SecretsScreen(project_id: String, client: Client) -> Element {
     let Some(client) = client_for(&project_id, client) else {
         return rsx! { ErrorState { title: "Secrets", message: "Project settings are unavailable.".to_owned(), on_retry: move |_| {} } };
     };
-    let (secrets, retry) = use_loaded(
-        client.clone(),
-        project_id.clone(),
-        "secrets".into(),
-        |client| client.list_secrets(),
-    );
+    let (_, secrets, retry) = use_loaded(client.clone(), project_id.clone(), "secrets", |client| {
+        client.list_secrets()
+    });
     let mut delete = use_signal(DeleteState::default);
     let mut toasts = use_signal(Vec::<Toast>::new);
     let mut toast_id = use_signal(|| 0_u64);

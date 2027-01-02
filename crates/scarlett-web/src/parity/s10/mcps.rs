@@ -18,12 +18,10 @@ pub fn McpsScreen(project_id: String, client: Client) -> Element {
     let Some(client) = client_for(&project_id, client) else {
         return rsx! { ErrorState { title: "MCP servers", message: "Project settings are unavailable.".to_owned(), on_retry: move |_| {} } };
     };
-    let (mut servers, retry) = use_loaded(
-        client.clone(),
-        project_id.clone(),
-        "mcps".into(),
-        |client| client.list_mcps(),
-    );
+    let (_, mut servers, retry) =
+        use_loaded(client.clone(), project_id.clone(), "mcps", |client| {
+            client.list_mcps()
+        });
     let mut delete = use_signal(DeleteState::default);
     let mut toasts = use_signal(Vec::<Toast>::new);
     let mut toast_id = use_signal(|| 0_u64);

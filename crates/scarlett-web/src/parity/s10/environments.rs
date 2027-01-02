@@ -20,16 +20,16 @@ pub fn EnvironmentsScreen(project_id: String, client: Client) -> Element {
     let Some(client) = client_for(&project_id, client) else {
         return rsx! { ErrorState { title: "Environments", message: "Project settings are unavailable.".to_owned(), on_retry: move |_| {} } };
     };
-    let (settings, retry_settings) = use_loaded(
+    let (_, settings, retry_settings) = use_loaded(
         client.clone(),
         project_id.clone(),
-        "server-settings".into(),
+        "server-settings",
         |client| client.server_settings(),
     );
-    let (environments, retry) = use_loaded(
+    let (_, environments, retry) = use_loaded(
         client.clone(),
         project_id.clone(),
-        "environments".into(),
+        "environments",
         |client| client.list_environments(),
     );
     let mut delete = use_signal(DeleteState::default);

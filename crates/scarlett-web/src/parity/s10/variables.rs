@@ -10,7 +10,7 @@ use super::common::{
     ToastTone, edit_load_message, load_message, optional, push_toast, relative_time,
 };
 use super::forms::{VariableForm, VariableValues, variable_edit_values};
-use super::loader::{client_for, use_loaded};
+use super::loader::{LoadKey, client_for, use_loaded};
 
 pub fn base_path(project_id: &str) -> String {
     format!("/factories/{project_id}/settings/variables")
@@ -21,12 +21,10 @@ pub fn VariablesScreen(project_id: String, client: Client) -> Element {
     let Some(client) = client_for(&project_id, client) else {
         return rsx! { ErrorState { title: "Variables", message: "Project settings are unavailable.".to_owned(), on_retry: move |_| {} } };
     };
-    let (variables, retry) = use_loaded(
-        client.clone(),
-        project_id.clone(),
-        "variables".into(),
-        |client| client.list_variables(),
-    );
+    let (_, variables, retry) =
+        use_loaded(client.clone(), project_id.clone(), "variables", |client| {
+            client.list_variables()
+        });
     let mut delete = use_signal(DeleteState::default);
     let mut toasts = use_signal(Vec::<Toast>::new);
     let mut toast_id = use_signal(|| 0_u64);
@@ -126,27 +124,38 @@ pub fn VariableEditScreen(project_id: String, client: Client, name: String) -> E
         return rsx! { InlineError { message: Some("Project settings are unavailable.".to_owned()) } };
     };
     let requested = name.clone();
-    let (variable, retry) = use_loaded(
+    let (variable_key, variable, retry) = use_loaded(
         client.clone(),
         project_id.clone(),
-        format!("variable:{name}"),
+        requested.clone(),
         move |client| client.variable(requested.clone()),
     );
-    let loaded = variable.peek().data.clone();
-    let mut original = use_signal(|| None::<VariableValues>);
-    if original.peek().is_none() {
+    let loaded = variable.peek().data_for(&variable_key).cloned();
+    let mut original = use_signal(|| None::<(LoadKey, VariableValues)>);
+    if original
+        .peek()
+        .as_ref()
+        .is_none_or(|(key, _)| key != &variable_key)
+    {
         if let Some(variable) = &loaded {
-            original.set(Some(variable_edit_values(
-                &variable.name,
-                &variable.value,
-                variable.description.as_deref(),
+            original.set(Some((
+                variable_key.clone(),
+                variable_edit_values(
+                    &variable.name,
+                    &variable.value,
+                    variable.description.as_deref(),
+                ),
             )));
         }
     }
-    let mut values = use_signal(|| None::<VariableValues>);
-    if values.peek().is_none() {
-        if let Some(initial) = original.peek().clone() {
-            values.set(Some(initial));
+    let mut values = use_signal(|| None::<(LoadKey, VariableValues)>);
+    if values
+        .peek()
+        .as_ref()
+        .is_none_or(|(key, _)| key != &variable_key)
+    {
+        if let Some((key, initial)) = original.peek().clone() {
+            values.set(Some((key, initial)));
         }
     }
     let mut busy = use_signal(|| false);
@@ -156,26 +165,30 @@ pub fn VariableEditScreen(project_id: String, client: Client, name: String) -> E
     let nav = navigator();
     let path = base_path(&project_id);
     let dirty = match (values.peek().clone(), original.peek().clone()) {
-        (Some(current), Some(initial)) => current.is_dirty(&initial),
+        (Some((current_key, current)), Some((original_key, initial)))
+            if current_key == original_key =>
+        {
+            current.is_dirty(&initial)
+        }
         _ => false,
     };
     rsx! {
         div { class: "flex flex-col gap-4",
             Breadcrumb { section_label: "Variables", section_path: path.clone(), current: name.clone() }
-            if variable.read().loading && variable.read().data.is_none() {
+            if variable.read().loading && variable.read().data_for(&variable_key).is_none() {
                 LoadingState { label: "Loading variable…" }
             } else if let Some(load_error) = &variable.read().error {
                 ErrorState { title: "Variable", message: edit_load_message(load_error, "variable", "Couldn't load this variable. It may have been deleted."), on_retry: move |_| retry.call(()) }
-            } else if let Some(form) = values.read().clone() {
+            } else if let Some((_, form)) = values.read().clone() {
                 VariableForm { values: form, edit: true, dirty, busy: *busy.read(), error: error.read().clone(), cancel_path: path.clone(),
-                    on_change: move |next| values.set(Some(next)),
+                    on_change: move |next| values.set(Some((variable_key.clone(), next))),
                     on_submit: move |next: VariableValues| {
                         if *busy.peek() { return; }
                         busy.set(true); error.set(None);
                         let client = client.clone(); let name = next.name.clone(); let nav = nav; let path = path.clone();
                         let mut busy = busy; let mut error = error; let mut toasts = toasts; let mut toast_id = toast_id;
                         spawn(async move {
-                            match client.replace_variable(name.clone(), UpdateVariableRequest { value: next.value, description: Some(next.description) }).await {
+                            match client.replace_variable(name.clone(), UpdateVariableRequest { value: next.value, description: optional(&next.description) }).await {
                                 Ok(_) => { push_toast(toasts, toast_id, format!("Variable “{name}” updated."), ToastTone::Default); nav.push(path); }
                                 Err(request_error) => error.set(Some(request_error.description("Couldn't update the variable. Please try again."))),
                             }
