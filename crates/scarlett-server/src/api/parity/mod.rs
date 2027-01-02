@@ -437,7 +437,7 @@ mod registry_tests {
                 .filter(|operation| operation.state == State::Typed501
                     && operation.family == Family::Mastra)
                 .count(),
-            34
+            33
         );
         assert_eq!(
             OPERATIONS
@@ -452,7 +452,7 @@ mod registry_tests {
                 .iter()
                 .filter(|operation| operation.state == State::ExistingSurface)
                 .count(),
-            94
+            95
         );
         let keys = OPERATIONS
             .iter()

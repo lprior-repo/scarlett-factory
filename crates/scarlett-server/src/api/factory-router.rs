@@ -1058,6 +1058,7 @@ pub(super) fn router_with_provider_registry(
         .merge(super::fabro::fb08::production_router(projects.pool.clone()))
         .merge(super::fabro::fb11::router(projects.pool.clone()))
         .merge(vault.with_state(()))
+        .merge(crate::vault::production(&projects.pool))
         .merge(Router::new().nest(
             "/api/v1",
             super::fabro::runs::router(super::fabro::runs::RunsState {
