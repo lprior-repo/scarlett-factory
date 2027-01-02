@@ -1,4 +1,5 @@
 use super::*;
+use scarlett_runtime::session_runtime::workspace_registration::SnapshotPolicy;
 
 fn initialize_search_checkout(path: &std::path::Path) -> TestResult {
     let output = std::process::Command::new("git")
@@ -227,16 +228,53 @@ async fn mounted_workspace_index_preserves_search_after_rejected_overflow() -> T
     Ok(())
 }
 
+async fn publish_readonly_checkout(fixture: &Fixture, revision: &str) -> TestResult<String> {
+    let mut binding = fixture.binding.clone();
+    binding.pinned_revision = Some(revision.to_owned());
+    let source = fixture._temp.path().join("readonly-source");
+    fs::create_dir_all(&source)?;
+    initialize_search_checkout(&source)?;
+    fs::write(source.join("readonly.txt"), "readonlyphysicaltext\n")?;
+    let key = binding.key();
+    fixture
+        .sessions
+        .materialize_checkout(
+            &fixture.pool,
+            &["github"],
+            fixture.live.id(),
+            binding,
+            SnapshotPolicy::Pinned([7; 32]),
+            move |target, _lock| copy_tree(&source, target).map_err(|error| error.to_string()),
+        )
+        .await?;
+    Ok(key)
+}
+
+fn copy_tree(source: &std::path::Path, target: &std::path::Path) -> std::io::Result<()> {
+    fs::create_dir_all(target)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = target.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&from, &to)?;
+        } else {
+            fs::copy(from, to)?;
+        }
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn mounted_workspace_index_rejects_readonly_writes() -> TestResult {
-    let fixture = Fixture::for_owner_with_bm25("fixture-peer", true).await?;
-    sqlx::query("UPDATE source_control_sessions SET visibility = 'public' WHERE id = $1::uuid")
-        .bind(ROW)
-        .execute(&fixture.pool)
-        .await?;
-    initialize_search_checkout(&fixture.checkout)?;
-    fixture.publish().await?;
-    let key = fixture.binding.key();
+    let fixture = Fixture::for_owner_with_bm25("local", true).await?;
+    let key =
+        publish_readonly_checkout(&fixture, "0123456789abcdef0123456789abcdef01234567").await?;
+    let entry = fixture
+        .sessions
+        .registered_workspace(&key)
+        .ok_or("checkout not registered")?;
+    assert!(!entry.can_write("local"));
     let content = "readonlyindexmustnotchange";
     let (status, body) = fixture
         .send(
@@ -246,6 +284,15 @@ async fn mounted_workspace_index_rejects_readonly_writes() -> TestResult {
         )
         .await?;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = fixture
+        .send(
+            Method::GET,
+            &format!("/{key}/search?query=readonlyphysicaltext"),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["results"][0]["id"], "readonly.txt");
     let (status, body) = fixture
         .send(Method::GET, &format!("/{key}/search?query={content}"), None)
         .await?;

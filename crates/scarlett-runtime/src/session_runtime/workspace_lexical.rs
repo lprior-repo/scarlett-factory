@@ -421,46 +421,56 @@ fn fit_document(
 }
 
 fn workspace_path_allowed(path: &str) -> bool {
-    !path.is_empty()
-        && path.split('/').all(|part| {
-            if part.starts_with(".scarlett-write-") || part.starts_with(".skill-stage-") {
-                return false;
-            }
-            let lower = part.to_ascii_lowercase();
-            !matches!(
-                lower.as_str(),
-                ".git"
-                    | ".scarlett-sandbox"
-                    | ".ssh"
-                    | ".aws"
-                    | ".gnupg"
-                    | ".kube"
-                    | ".docker"
-                    | ".azure"
-                    | ".gcloud"
-                    | ".terraform"
-            ) && !lower.starts_with(".env")
-                && !lower.contains("credential")
-                && !lower.contains("secret")
-                && !matches!(
-                    lower.as_str(),
-                    ".netrc"
-                        | ".npmrc"
-                        | ".pypirc"
-                        | ".vault-token"
-                        | "authorized_keys"
-                        | "id_rsa"
-                        | "id_dsa"
-                        | "id_ecdsa"
-                        | "id_ed25519"
-                        | "id_ed25519_sk"
-                        | "identity"
-                )
-                && !matches!(
-                    lower.rsplit('.').next(),
-                    Some("pem" | "key" | "p12" | "pfx" | "crt" | "cer" | "ppk")
-                )
-        })
+    !path.is_empty() && path.split('/').all(sensitive_part_allowed)
+}
+
+fn sensitive_part_allowed(part: &str) -> bool {
+    if part.starts_with(".scarlett-write-") || part.starts_with(".skill-stage-") {
+        return false;
+    }
+    let lower = part.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        ".git"
+            | ".scarlett-sandbox"
+            | ".ssh"
+            | ".aws"
+            | ".gnupg"
+            | ".kube"
+            | ".docker"
+            | ".azure"
+            | ".gcloud"
+            | ".terraform"
+    ) || lower.starts_with(".env")
+    {
+        return false;
+    }
+    let stem = lower
+        .split_once('.')
+        .map_or(lower.as_str(), |(stem, _)| stem);
+    if matches!(
+        stem,
+        "credential"
+            | "credentials"
+            | "secret"
+            | "secrets"
+            | "authorized_keys"
+            | "id_rsa"
+            | "id_dsa"
+            | "id_ecdsa"
+            | "id_ed25519"
+            | "id_ed25519_sk"
+            | "identity"
+    ) || matches!(
+        lower.as_str(),
+        ".netrc" | ".npmrc" | ".pypirc" | ".vault-token"
+    ) {
+        return false;
+    }
+    !matches!(
+        lower.rsplit('.').next(),
+        Some("pem" | "key" | "p12" | "pfx" | "crt" | "cer" | "ppk")
+    )
 }
 
 fn matches(
@@ -527,6 +537,38 @@ mod tests {
 
     fn document(path: &str) -> Arc<Document> {
         Arc::new(Document::new(path.to_owned(), "sharedneedle".to_owned(), "", path).unwrap())
+    }
+
+    #[test]
+    fn sensitive_name_filter_blocks_exact_names_only() {
+        for path in [
+            ".env",
+            "config/.env.local",
+            ".aws/credentials",
+            "credentials.json",
+            "id_rsa",
+            "keys/id_ed25519.pub",
+            "server.pem",
+            "certs/server.CRT",
+            ".netrc",
+            ".vault-token",
+            ".git/config",
+            ".skill-stage-x/notes.txt",
+            ".scarlett-write-x/notes.txt",
+        ] {
+            assert!(!workspace_path_allowed(path), "{path}");
+        }
+        for path in [
+            "secretary.rs",
+            "src/credentials_helper.rs",
+            "docs/secrets-management.md",
+            "src/secretary/notes.txt",
+            "notes.txt",
+            "src/keynote.rs",
+            "my.identity.rs",
+        ] {
+            assert!(workspace_path_allowed(path), "{path}");
+        }
     }
 
     #[test]
