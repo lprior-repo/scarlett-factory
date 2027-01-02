@@ -344,14 +344,14 @@ async fn hold_read(fixture: &Fixture, key: &str) -> TestResult<HeldRead> {
 #[tokio::test]
 async fn workspace_api_rejects_another_project_read_and_write() -> TestResult {
     let fixture = Fixture::new().await?;
+    fs::write(fixture.checkout.join("proof.txt"), b"yes")?;
     fixture.publish().await?;
+    let read = format!("/{KEY}/fs/read?path=proof.txt");
+    let (status, body) = fixture.request(Method::GET, &read, None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["content"], json!("yes"));
     let (status, _) = fixture
-        .request_project(
-            Method::GET,
-            &format!("/{KEY}/fs/read?path=proof.txt"),
-            None,
-            OTHER_PROJECT,
-        )
+        .request_project(Method::GET, &read, None, OTHER_PROJECT)
         .await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, body) = fixture
@@ -359,6 +359,14 @@ async fn workspace_api_rejects_another_project_read_and_write() -> TestResult {
         .await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!({"isWorkspaceConfigured":false}));
+    let (status, body) = fixture
+        .request_project(Method::GET, "", None, OTHER_PROJECT)
+        .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({"workspaces":[]}));
+    let (status, body) = fixture.request(Method::GET, "", None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["workspaces"].as_array().map(Vec::len), Some(1));
     let (status, _) = fixture
         .request_project(
             Method::POST,
@@ -368,6 +376,7 @@ async fn workspace_api_rejects_another_project_read_and_write() -> TestResult {
         )
         .await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(fs::read(fixture.checkout.join("proof.txt"))?, b"yes");
     let (status, _) = fixture
         .request_project(
             Method::POST,
@@ -377,6 +386,11 @@ async fn workspace_api_rejects_another_project_read_and_write() -> TestResult {
         )
         .await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body) = fixture
+        .request_project(Method::GET, &format!("/{KEY}/skills"), None, OTHER_PROJECT)
+        .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({"skills":[],"isSkillsConfigured":false}));
     Ok(())
 }
 

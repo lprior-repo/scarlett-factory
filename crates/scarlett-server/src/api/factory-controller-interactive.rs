@@ -39,7 +39,11 @@ impl PlanWorkspace {
         >,
         user: String,
     ) -> Self {
-        let scope = WorkspaceScope::of(entry.binding());
+        let scope = WorkspaceScope::new(
+            entry.binding().org_id.clone(),
+            entry.binding().project_id,
+            &user,
+        );
         Self::Registered {
             storage,
             entry,
