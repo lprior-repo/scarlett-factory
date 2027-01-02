@@ -617,6 +617,62 @@ pub async fn physical_messages(
     Ok(rows.into_iter().map(project_message).collect())
 }
 
+pub const MAX_INCLUDE_WINDOW: usize = 500;
+
+#[derive(Clone, Debug)]
+pub struct IncludeSpec {
+    pub id: String,
+    pub thread_id: Option<String>,
+    pub previous: usize,
+    pub next: usize,
+}
+
+const INCLUDE_WINDOW: &str = r#"
+WITH anchor AS (
+  SELECT id, thread_id, COALESCE("createdAtZ","createdAt" AT TIME ZONE 'UTC') AS created
+  FROM scarlett_messages
+  WHERE org_id=$1 AND project_id=$2 AND "resourceId"=$3 AND id=$4
+    AND ($5::text IS NULL OR thread_id=$5) AND NOT (thread_id = ANY($6))
+  LIMIT 1
+), nearby AS (
+  (SELECT m.* FROM scarlett_messages m JOIN anchor a ON m.thread_id=a.thread_id
+   WHERE m.org_id=$1 AND m.project_id=$2 AND m."resourceId"=$3
+     AND (COALESCE(m."createdAtZ",m."createdAt" AT TIME ZONE 'UTC'),m.id) <= (a.created,a.id)
+   ORDER BY COALESCE(m."createdAtZ",m."createdAt" AT TIME ZONE 'UTC') DESC,m.id DESC LIMIT $7 + 1)
+  UNION ALL
+  (SELECT m.* FROM scarlett_messages m JOIN anchor a ON m.thread_id=a.thread_id
+   WHERE m.org_id=$1 AND m.project_id=$2 AND m."resourceId"=$3
+     AND (COALESCE(m."createdAtZ",m."createdAt" AT TIME ZONE 'UTC'),m.id) > (a.created,a.id)
+   ORDER BY COALESCE(m."createdAtZ",m."createdAt" AT TIME ZONE 'UTC'),m.id LIMIT $8)
+)
+SELECT json_build_object('id',id,'content',content,'role',role,'createdAt',to_char(COALESCE("createdAtZ","createdAt") AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'threadId',thread_id,'resourceId',"resourceId",'type',type)
+FROM nearby ORDER BY COALESCE("createdAtZ","createdAt" AT TIME ZONE 'UTC'),id"#;
+
+pub async fn include_messages(
+    pool: &PgPool,
+    scope: &MemoryScope,
+    resource_id: &str,
+    specs: &[IncludeSpec],
+    lineage_threads: &[String],
+) -> Result<Vec<Value>, MemoryError> {
+    let mut included = Vec::new();
+    for spec in specs {
+        let rows = sqlx::query_scalar::<_, Value>(INCLUDE_WINDOW)
+            .bind(scope.org_id())
+            .bind(scope.project_id())
+            .bind(resource_id)
+            .bind(&spec.id)
+            .bind(spec.thread_id.as_deref().filter(|id| !id.is_empty()))
+            .bind(lineage_threads)
+            .bind(spec.previous.min(MAX_INCLUDE_WINDOW) as i64)
+            .bind(spec.next.min(MAX_INCLUDE_WINDOW) as i64)
+            .fetch_all(pool)
+            .await?;
+        included.extend(rows.into_iter().map(project_message));
+    }
+    Ok(included)
+}
+
 fn project_message(mut message: Value) -> Value {
     if let Some(object) = message.as_object_mut() {
         object.remove("createdAtValue");
