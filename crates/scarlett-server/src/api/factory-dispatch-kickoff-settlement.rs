@@ -408,11 +408,12 @@ impl Attempt<'_> {
             Finding::Published => {
                 self.verify_claim(tx).await?;
                 lock_settling_binding(tx, run).await?;
+                scarlett_runtime::events::delete_run_completion(tx, &run.run.kickoff_id).await?;
                 let publish = scarlett_runtime::events::Publish {
                     kind: "candidate_branch",
-                    repository: &receipt.remote,
-                    branch: branch(&receipt.target),
-                    commit: &receipt.revision,
+                    repository: &receipt.effect.remote,
+                    branch: branch(&receipt.effect.target),
+                    commit: &receipt.effect.revision,
                     tree: &receipt.tree,
                 };
                 scarlett_runtime::events::record_publish_on(

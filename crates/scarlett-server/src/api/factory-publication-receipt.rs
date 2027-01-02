@@ -1,4 +1,6 @@
 use sqlx::{PgPool, Postgres, Transaction};
+use std::future::Future;
+use std::pin::Pin;
 
 use scarlett_runtime::flow::store::effect_receipt::Effect;
 use scarlett_runtime::run_start::checkout::lookup::{self, Seen};
@@ -20,15 +22,8 @@ pub(super) enum Finding {
 
 #[derive(Clone, Debug)]
 pub(super) struct Receipt {
-    pub(super) run_id: String,
-    pub(super) work_item_id: String,
-    pub(super) role: String,
-    pub(super) attempt: i64,
-    pub(super) remote: String,
-    pub(super) target: String,
-    pub(super) revision: String,
-    pub(super) tree: String,
     pub(super) effect: Effect,
+    pub(super) tree: String,
 }
 
 pub(super) async fn seal(
@@ -97,8 +92,7 @@ pub(super) async fn load(
     generation: i64,
 ) -> Result<Option<Receipt>, Error> {
     let row = sqlx::query(
-        "SELECT r.run_id, r.org_id, r.factory_project_id, o.work_item_id, o.role,
-                r.attempt::bigint AS attempt, r.repository_id, r.remote, r.target,
+        "SELECT r.org_id, r.factory_project_id, r.repository_id, r.remote, r.target,
                 r.revision, r.tree
          FROM factory_publication_receipts r
          JOIN factory_open_runs o ON o.kickoff_id = r.run_id
@@ -122,13 +116,6 @@ pub(super) async fn load(
     };
     use sqlx::Row;
     let receipt = Receipt {
-        run_id: row.try_get("run_id")?,
-        work_item_id: row.try_get("work_item_id")?,
-        role: row.try_get("role")?,
-        attempt: row.try_get("attempt")?,
-        remote: row.try_get("remote")?,
-        target: row.try_get("target")?,
-        revision: row.try_get("revision")?,
         tree: row.try_get("tree")?,
         effect: Effect {
             org_id: row.try_get("org_id")?,
@@ -142,13 +129,10 @@ pub(super) async fn load(
     Ok(Some(receipt))
 }
 
-pub(super) type Probe = for<'a> fn(
-    &'a Receipt,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = Finding> + Send + 'a>>;
+pub(super) type Probe =
+    for<'a> fn(&'a Receipt) -> Pin<Box<dyn Future<Output = Finding> + Send + 'a>>;
 
-pub(super) fn probe(
-    receipt: &Receipt,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = Finding> + Send + '_>> {
+pub(super) fn probe(receipt: &Receipt) -> Pin<Box<dyn Future<Output = Finding> + Send + '_>> {
     Box::pin(find(receipt))
 }
 
@@ -163,7 +147,3 @@ async fn find(receipt: &Receipt) -> Finding {
 pub(super) fn branch(target: &str) -> &str {
     target.strip_prefix("refs/heads/").unwrap_or(target)
 }
-
-#[cfg(test)]
-#[path = "factory-publication-receipt-tests.rs"]
-mod tests;
