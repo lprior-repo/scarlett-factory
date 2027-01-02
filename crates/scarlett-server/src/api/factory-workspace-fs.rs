@@ -18,6 +18,8 @@ use super::{Original, native_json};
 #[cfg(target_os = "linux")]
 #[path = "factory-workspace-session.rs"]
 mod session;
+#[cfg(target_os = "linux")]
+pub(crate) use session::parse_numstat;
 
 const MAX_TEXT_FILE_BYTES: u64 = 524_288;
 const APPROVED_RENDERED_ROOT: &str = ".artifacts";

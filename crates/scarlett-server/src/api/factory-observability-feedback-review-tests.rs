@@ -10,6 +10,8 @@ use tokio::time::timeout;
 use tower::ServiceExt;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+const BLOCKED_FEEDBACK_LOCK_QUERY: &str =
+    "SELECT payload FROM scarlett_observability_events%";
 
 struct Fixture {
     pool: sqlx::PgPool,
@@ -140,11 +142,11 @@ async fn wait_for_blocked_feedback_patches(
                  SELECT a.pid FROM pg_stat_activity a JOIN blocked b
                    ON b.pid = ANY(pg_blocking_pids(a.pid))
                  WHERE a.datname = current_database() AND a.state = 'active'
-                   AND a.query = $2
+                   AND a.query LIKE $2
              ) SELECT count(*) FROM blocked WHERE pid <> $1",
         )
         .bind(blocker_pid)
-        .bind(LOCKED_SQL)
+        .bind(BLOCKED_FEEDBACK_LOCK_QUERY)
         .fetch_one(pool)
         .await?;
         if blocked >= 2 {
