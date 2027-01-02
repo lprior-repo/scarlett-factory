@@ -4015,6 +4015,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pty-process"
+version = "0.5.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5f0cff49b5194f464ce14bfaef7d6dba180889934e9bfa37ca5f2528ea515c0b"
+dependencies = [
+ "rustix",
+ "tokio",
+]
+
+[[package]]
 name = "publicsuffix"
 version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4744,6 +4754,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "scarlett-build-assets"
+version = "0.1.0"
+dependencies = [
+ "saphyr",
+ "saphyr-parser",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "scarlett-core"
 version = "0.1.0"
 dependencies = [
@@ -4754,6 +4774,7 @@ dependencies = [
  "regex",
  "ryu-js",
  "saphyr",
+ "scarlett-build-assets",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -4792,10 +4813,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "scarlett-latency"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "scarlett-flow",
+ "scarlett-runtime",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "scarlett-parity"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 
@@ -4863,6 +4900,7 @@ dependencies = [
  "ort",
  "ort-sys",
  "proptest",
+ "pty-process",
  "regex",
  "reqwest 0.13.5",
  "rig-core",
@@ -4873,6 +4911,7 @@ dependencies = [
  "rustix",
  "ryu-js",
  "saphyr",
+ "scarlett-build-assets",
  "scarlett-core",
  "scarlett-flow",
  "scarlett-types",
@@ -4933,6 +4972,7 @@ dependencies = [
  "ryu-js",
  "saphyr",
  "saphyr-parser",
+ "scarlett-build-assets",
  "scarlett-core",
  "scarlett-router",
  "scarlett-runtime",

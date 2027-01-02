@@ -402,7 +402,7 @@ fn event_summary(event: &Event, seq: usize) -> Value {
     assert!(seq <= limits::MAX_LOG_RECORDS);
     assert!(seq < limits::MAX_LOG_RECORDS || seq == limits::MAX_LOG_RECORDS);
     match event {
-        Event::Started { .. } | Event::StartedWithCounts { .. } => {
+        Event::Started { .. } | Event::StartedUnder { .. } | Event::StartedWithCounts { .. } => {
             json!({"seq":seq, "kind":"started"})
         }
         Event::Admitted {
