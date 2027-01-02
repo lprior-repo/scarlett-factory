@@ -4,11 +4,15 @@ use chrono::{DateTime, Utc};
 use sqlx::{Error, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
+use super::Scope;
 use super::blobs::{BlobError, BlobStore, RunScope};
+use super::git_materializer::{self, MaterializeError, PinnedProvenance};
 use super::run_changes::{self, BaseCapture, ChangeState, FinalCapture};
+use super::run_lineage::{self, LineageError, VerifiedLineage};
 use crate::safe_git::{self, CaptureError, WorkspaceCapture};
 
 const NO_COMMIT: &str = "The workspace repository has no commits yet.";
+const MAX_DETAIL: usize = 512;
 
 fn storage_error(error: BlobError) -> Error {
     match error {
@@ -18,6 +22,51 @@ fn storage_error(error: BlobError) -> Error {
         | BlobError::RunNotFound
         | BlobError::NotOwned => Error::Protocol("artifact blob storage rejected capture".into()),
     }
+}
+
+fn lineage_error(error: LineageError) -> Error {
+    match error {
+        LineageError::Database(error) => error,
+        other => Error::Protocol(other.to_string()),
+    }
+}
+
+fn materialize_error(error: MaterializeError) -> Error {
+    match error {
+        MaterializeError::Database(error) => error,
+        other => Error::Protocol(other.to_string()),
+    }
+}
+
+async fn pinned_base(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+    run_id: Uuid,
+) -> Result<Option<PinnedProvenance>, Error> {
+    let installed: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.scarlett_api_run_provenance') IS NOT NULL")
+            .fetch_one(pool)
+            .await?;
+    if !installed {
+        return Ok(None);
+    }
+    let scope = Scope::new(org, project).map_err(|error| Error::Protocol(error.to_string()))?;
+    git_materializer::get_provenance(pool, &scope, run_id)
+        .await
+        .map_err(materialize_error)
+}
+
+fn pinned_unavailable(pin: &PinnedProvenance, reason: &str) -> BaseCapture {
+    let prefix = format!(
+        "Pinned base commit {} could not be verified: ",
+        pin.base_commit
+    );
+    let mut end = reason.len().min(MAX_DETAIL.saturating_sub(prefix.len()));
+    while !reason.is_char_boundary(end) {
+        end -= 1;
+    }
+    BaseCapture::Unavailable(format!("{prefix}{}", reason[..end].trim_end()))
 }
 
 fn detail(error: &CaptureError) -> String {
@@ -43,7 +92,45 @@ pub async fn capture_base(pool: &PgPool, run_id: Uuid, workspace: &Path) -> Resu
         Ok(None) => BaseCapture::Unavailable(NO_COMMIT.to_owned()),
         Err(error) => BaseCapture::Unavailable(detail(&error)),
     };
-    run_changes::record_base(pool, run_id, &capture).await
+    let Some(pin) = pinned_base(pool, &org, &project, run_id).await? else {
+        return run_changes::record_base(pool, run_id, &capture).await;
+    };
+    let sha = match &capture {
+        BaseCapture::Captured(sha) => sha,
+        BaseCapture::Unavailable(reason) => {
+            let unavailable = pinned_unavailable(&pin, reason);
+            return run_changes::record_base(pool, run_id, &unavailable).await;
+        }
+    };
+    if !sha.eq_ignore_ascii_case(&pin.base_commit) {
+        let mismatch = BaseCapture::Unavailable(format!(
+            "Checked out commit {sha} does not match pinned base commit {}.",
+            pin.base_commit
+        ));
+        return run_changes::record_base(pool, run_id, &mismatch).await;
+    }
+    let lineage = VerifiedLineage {
+        repository: pin.repository,
+        base_branch: pin.base_branch,
+        base_commit: sha.clone(),
+        run_branch: pin.run_branch,
+    };
+    let mut transaction = pool.begin().await?;
+    run_changes::record_base_within(&mut transaction, run_id, &capture).await?;
+    let recorded = run_changes::get_within(&mut transaction, &org, &project, run_id)
+        .await?
+        .ok_or_else(|| Error::Protocol("run change state disappeared during capture".into()))?;
+    if recorded.base_state != ChangeState::Captured
+        || recorded.base_commit.as_deref() != Some(sha.as_str())
+    {
+        transaction.commit().await?;
+        return Ok(());
+    }
+    run_lineage::record_base(&mut transaction, &org, &project, run_id, &lineage)
+        .await
+        .map_err(lineage_error)?;
+    transaction.commit().await?;
+    Ok(())
 }
 
 async fn unavailable_final(

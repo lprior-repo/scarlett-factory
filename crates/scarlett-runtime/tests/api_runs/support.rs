@@ -12,9 +12,10 @@ const BLOBS: &str = include_str!("../../../../migrations/0130-api-blobs.sql");
 const CHANGES: &str = include_str!("../../../../migrations/0255-api-run-changes.sql");
 const LINEAGE: &str = include_str!("../../../../migrations/0485-fb09-run-lineage.sql");
 const COVERAGE: &str = include_str!("../../../../migrations/0486-fb07-capture-coverage.sql");
+const PROVENANCE: &str = include_str!("../../../../migrations/0492-fb11-run-provenance.sql");
 
 pub async fn pool() -> Result<PgPool, Box<dyn std::error::Error>> {
-    pool_with(&[MIGRATION, BLOBS, CHANGES, LINEAGE, COVERAGE]).await
+    pool_with(&[MIGRATION, BLOBS, CHANGES, LINEAGE, COVERAGE, PROVENANCE]).await
 }
 
 pub async fn pool_without_lineage() -> Result<PgPool, Box<dyn std::error::Error>> {

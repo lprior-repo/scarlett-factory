@@ -6,6 +6,7 @@ mod alias;
 pub mod blobs;
 pub mod capture;
 mod follow;
+pub mod git_materializer;
 mod legacy;
 mod manage;
 mod pg_source;
