@@ -1,6 +1,9 @@
 use dioxus::prelude::*;
 
-use crate::api::{self, ApiError, Features};
+use crate::{
+    api::{self, ApiError, Features},
+    ui::{Wording, resource_view},
+};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Feature {
@@ -33,24 +36,24 @@ pub(crate) fn use_flags() -> Flags {
     use_context()
 }
 
+fn should_offer_retry(snapshot: &Option<Result<Features, ApiError>>) -> bool {
+    matches!(snapshot, Some(Err(_)))
+}
+
 #[component]
-pub(crate) fn Failure() -> Element {
-    let mut flags = use_flags();
-    let error = match &*flags.read() {
-        Some(Err(error)) => error.to_string(),
-        _ => return rsx! {},
-    };
-    rsx! {
-        div { class: "error", role: "alert",
-            p { "Could not load Factory features: {error}" }
-            button {
-                r#type: "button",
-                disabled: flags.pending(),
-                onclick: move |_| flags.restart(),
-                "Retry features"
-            }
-        }
+pub(crate) fn LoadFailure() -> Element {
+    let flags = use_flags();
+    if !should_offer_retry(&flags.read()) {
+        return rsx! {};
     }
+    resource_view(
+        flags,
+        Wording {
+            loading: "Loading Factory features…",
+            failure: "Could not load Factory features",
+        },
+        |_| rsx! {},
+    )
 }
 
 pub(crate) fn availability(
@@ -67,7 +70,7 @@ pub(crate) fn availability(
 
 #[cfg(test)]
 mod tests {
-    use super::{Availability, Feature, availability};
+    use super::{Availability, Feature, availability, should_offer_retry};
     use crate::api::Features;
 
     fn flags(
@@ -112,12 +115,44 @@ mod tests {
     }
 
     #[test]
-    fn failed_features_remain_unknown_not_disabled() {
+    fn retry_notice_is_offered_only_after_a_failed_load() -> Result<(), serde_json::Error> {
+        assert!(!should_offer_retry(&None));
+        assert!(!should_offer_retry(&flags(r#"{"knowledge":true}"#)?));
+        assert!(should_offer_retry(&Some(Err(crate::api::ApiError::Http {
+            status: 503,
+            message: None,
+        }))));
+        Ok(())
+    }
+
+    #[test]
+    fn failed_features_hide_gated_entries_until_a_retry_succeeds() -> Result<(), serde_json::Error>
+    {
         let failed = Some(Err(crate::api::ApiError::Http {
             status: 503,
             message: None,
         }));
+        assert!(matches!(
+            availability(&failed, Feature::Knowledge),
+            Availability::Failed(_)
+        ));
         assert!(!crate::nav::Gate::Feature(Feature::Knowledge).allows(false, &failed));
         assert!(!crate::nav::Gate::Feature(Feature::Knowledge).allows(true, &failed));
+        assert!(
+            !crate::nav::palette_entries(true, &failed)
+                .any(|entry| entry.label == "Go to Knowledge")
+        );
+
+        let retried = flags(r#"{"knowledge":true}"#)?;
+        assert!(matches!(
+            availability(&retried, Feature::Knowledge),
+            Availability::Enabled
+        ));
+        assert!(crate::nav::Gate::Feature(Feature::Knowledge).allows(true, &retried));
+        assert!(
+            crate::nav::palette_entries(true, &retried)
+                .any(|entry| entry.label == "Go to Knowledge")
+        );
+        Ok(())
     }
 }
