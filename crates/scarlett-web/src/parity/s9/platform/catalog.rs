@@ -173,6 +173,9 @@ fn models_panel(
     let descending = use_signal(|| false);
     let mut results = use_signal(BTreeMap::<String, ModelTestState>::new);
     let mut sweep = use_signal(|| None::<SweepProgress>);
+    let mut sweep_task = use_signal(|| None::<Task>);
+    let mut sweep_generation = use_signal(|| 0_u64);
+    let mut confirm_sweep = use_signal(|| false);
     let mut applied_search = use_signal(String::new);
     let mut search_task = use_signal(|| None::<Task>);
     let mut search_generation = use_signal(|| 0_u64);
@@ -196,14 +199,17 @@ fn models_panel(
     let mut rows = filter_models(&remote_models, &provider_filter(), &applied_search());
     sort_models(&mut rows, sort_key(), descending(), &provider_names);
     let running = sweep.read().as_ref().is_some_and(SweepProgress::running);
+    let confirm_needed = confirm_sweep();
     let test_label = if running {
         let progress = sweep.read();
         let progress = progress.as_ref();
         format!(
-            "Testing… {}/{}",
+            "Stop testing ({}/{})",
             progress.map_or(0, |progress| progress.done),
             progress.map_or(0, |progress| progress.total)
         )
+    } else if confirm_needed {
+        format!("Confirm: test {} models", rows.len())
     } else {
         "Test models".to_owned()
     };
@@ -220,7 +226,10 @@ fn models_panel(
                 select {
                     aria_label: "Provider",
                     value: "{provider_filter()}",
-                    onchange: move |event| provider_filter.set(event.value()),
+                    onchange: move |event| {
+                        provider_filter.set(event.value());
+                        confirm_sweep.set(false);
+                    },
                     option { value: "", "All providers" }
                     for provider in providers.iter().filter(|provider| provider.configured) {
                         option { key: "{provider.id}", value: "{provider.id}", "{provider.name()}" }
@@ -235,6 +244,7 @@ fn models_panel(
                     oninput: move |event| {
                         let text = event.value();
                         search.set(text.clone());
+                        confirm_sweep.set(false);
                         let my_generation = {
                             let mut generation = search_generation.write();
                             *generation += 1;
@@ -260,25 +270,59 @@ fn models_panel(
                 }
                 button {
                     r#type: "button",
-                    disabled: running || rows_empty,
+                    disabled: !running && rows_empty,
+                    title: if running { "Stop the remaining probes" } else { "Each test calls the provider and may cost money" },
                     onclick: move |_| {
-                        if running || rows.is_empty() { return; }
+                        if running {
+                            if let Some(task) = sweep_task.write().take() {
+                                task.cancel();
+                            }
+                            *sweep_generation.write() += 1;
+                            sweep.set(None);
+                            confirm_sweep.set(false);
+                            return;
+                        }
+                        if rows.is_empty() { return; }
+                        if !confirm_sweep() {
+                            confirm_sweep.set(true);
+                            return;
+                        }
+                        confirm_sweep.set(false);
                         let test_client = client.clone();
                         let offerings = rows.clone();
                         let project_id = project_id.clone();
+                        let my_generation = {
+                            let mut generation = sweep_generation.write();
+                            *generation += 1;
+                            *generation
+                        };
                         results.set(offerings.iter().map(|model| (model.key(), ModelTestState::Queued)).collect());
                         sweep.set(Some(SweepProgress { total: offerings.len(), ..SweepProgress::default() }));
-                        spawn(async move {
+                        let generation_for_task = sweep_generation;
+                        let task = spawn(async move {
                             for model in offerings {
+                                if *generation_for_task.peek() != my_generation { return; }
                                 if let Some(current) = results.write().get_mut(&model.key()) { *current = ModelTestState::Running; }
                                 let result = test_client.test_model(&project_id, &model.provider, &model.id).await;
+                                if *generation_for_task.peek() != my_generation { return; }
                                 let state = model_test_result(&model, result);
                                 results.write().insert(model.key(), state.clone());
                                 if let Some(progress) = sweep.write().as_mut() { progress.finish(&state); }
                             }
                         });
+                        sweep_task.set(Some(task));
                     },
                     "{test_label}"
+                }
+                if confirm_needed && !running {
+                    span { role: "status", class: "s9-muted",
+                        "Each test sends a real request to the provider and may cost money. Click again to start, or change the filter to cancel."
+                    }
+                    button {
+                        r#type: "button",
+                        onclick: move |_| confirm_sweep.set(false),
+                        "Cancel"
+                    }
                 }
             }
             if let Some(error) = models.error() {
