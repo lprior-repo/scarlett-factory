@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use dioxus::core::{AttributeValue, DynamicNode, NoOpMutations, TemplateAttribute, TemplateNode};
@@ -342,9 +343,50 @@ struct EditorFixtureProps {
     api: InsightsPort,
 }
 
+#[derive(Clone, Debug, PartialEq, Routable)]
+enum FixtureRoute {
+    #[layout(FixtureLayout)]
+    #[route("/")]
+    FixturePage {},
+}
+
+#[component]
+fn FixturePage() -> Element {
+    rsx! {}
+}
+
+#[derive(Clone, PartialEq)]
+enum FixtureRequest {
+    Editor(InsightsPort),
+    New(String, InsightsPort),
+    Placeholder(String),
+}
+
+#[component]
+fn FixtureLayout() -> Element {
+    let request = use_context::<FixtureRequest>();
+    match request {
+        FixtureRequest::Editor(api) => {
+            rsx! { super::editor::InsightsEditor { project_id: "project-a".to_owned(), api, initial_name: None, initial_sql: None, initial_query: None } }
+        }
+        FixtureRequest::New(project_id, api) => rsx! { NewInsight { project_id, api } },
+        FixtureRequest::Placeholder(project_id) => rsx! { InsightsPlaceholder { project_id } },
+    }
+}
+
+fn router_fixture() -> Element {
+    rsx! {
+        dioxus::router::components::HistoryProvider {
+            history: move |_| Rc::new(dioxus::history::MemoryHistory::with_initial_path("/").with_prefix("/dioxus")) as Rc<dyn dioxus::history::History>,
+            Router::<FixtureRoute> {}
+        }
+    }
+}
+
 #[component]
 fn EditorFixture(props: EditorFixtureProps) -> Element {
-    rsx! { super::editor::InsightsEditor { project_id: "project-a".to_owned(), api: props.api, initial_name: None, initial_sql: None, initial_query: None } }
+    use_context_provider(|| FixtureRequest::Editor(props.api.clone()));
+    router_fixture()
 }
 
 #[derive(Clone, PartialEq, Props)]
@@ -355,7 +397,39 @@ struct NewFixtureProps {
 
 #[component]
 fn NewFixture(props: NewFixtureProps) -> Element {
-    rsx! { NewInsight { project_id: props.project_id, api: props.api } }
+    use_context_provider(|| FixtureRequest::New(props.project_id.clone(), props.api.clone()));
+    router_fixture()
+}
+
+#[derive(Clone, PartialEq, Props)]
+struct PlaceholderFixtureProps {
+    project_id: String,
+}
+
+#[component]
+fn PlaceholderFixture(props: PlaceholderFixtureProps) -> Element {
+    use_context_provider(|| FixtureRequest::Placeholder(props.project_id.clone()));
+    router_fixture()
+}
+
+#[test]
+fn placeholder_vdom_links_to_local_insights() {
+    let mut dom = VirtualDom::new_with_props(
+        PlaceholderFixture,
+        PlaceholderFixtureProps {
+            project_id: "project-a".to_owned(),
+        },
+    );
+    dom.rebuild(&mut NoOpMutations);
+    let (text, elements) = observe_dom(&dom);
+    let text = text.join(" ");
+    assert!(text.contains("Not available yet"));
+    assert!(text.contains("Insights is on the map but not built yet."));
+    assert!(elements.iter().any(|element| {
+        element
+            .get("href")
+            .is_some_and(|href| href == "/dioxus/factories/project-a/insights")
+    }));
 }
 
 #[test]
@@ -710,6 +784,81 @@ fn metrics_capability_reduction_distinguishes_unsupported_from_failed() {
         super::metrics::reduce_capabilities(Ok(StorageCapabilities::default())),
         Err(super::metrics::MetricsLoadState::Unsupported)
     ));
+}
+
+#[test]
+fn raw_query_is_decoded_exactly_once() {
+    let pairs = super::decode_query(
+        "name=Daily%20failure%20rate&sql=SELECT%20%27a%26b%27%20%2B%20x&query=q%2526z",
+    );
+    assert_eq!(
+        pairs,
+        vec![
+            ("name".to_owned(), "Daily failure rate".to_owned()),
+            ("sql".to_owned(), "SELECT 'a&b' + x".to_owned()),
+            ("query".to_owned(), "q%26z".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn route_params_prefer_the_raw_query_over_decoded_props() {
+    let (name, sql, query) = super::editor::resolve_route_params(
+        "name=Raw%20name&sql=SELECT%20%27a%26b%27",
+        Some("Already decoded".to_owned()),
+        None,
+        Some("query-id".to_owned()),
+    );
+    assert_eq!(name.as_deref(), Some("Raw name"));
+    assert_eq!(sql.as_deref(), Some("SELECT 'a&b'"));
+    assert_eq!(query.as_deref(), Some("query-id"));
+
+    let (name, sql, query) = super::editor::resolve_route_params(
+        "",
+        Some("prop name".to_owned()),
+        Some("prop sql".to_owned()),
+        None,
+    );
+    assert_eq!(name.as_deref(), Some("prop name"));
+    assert_eq!(sql.as_deref(), Some("prop sql"));
+    assert_eq!(query, None);
+}
+
+#[test]
+fn metrics_url_state_roundtrips_raw_encoded_filters() {
+    let state =
+        MetricsUrlState::parse("period=7d&filterEnvironment=prod%26staging&filterTags=a%2Bb");
+    assert_eq!(state.period, Period::SevenDays);
+    assert_eq!(
+        state.filters.get("Environment"),
+        Some(&vec!["prod&staging".to_owned()])
+    );
+    assert_eq!(state.filters.get("Tags"), Some(&vec!["a+b".to_owned()]));
+    assert_eq!(
+        MetricsUrlState::parse(&state.to_query()),
+        state,
+        "decoding the encoded query must preserve values"
+    );
+}
+
+#[test]
+fn insights_paths_are_router_relative() {
+    assert_eq!(
+        super::editor::insights_path("project/a"),
+        "/factories/project%2Fa/insights"
+    );
+    assert_eq!(
+        super::editor::insights_new_path("project-a"),
+        "/factories/project-a/insights/new"
+    );
+    let template = &super::templates::TEMPLATES[1];
+    assert_eq!(
+        super::editor::template_path("project-a", template),
+        format!(
+            "/factories/project-a/insights?name=Daily%20failure%20rate&sql={}",
+            super::encode(template.sql)
+        )
+    );
 }
 
 fn observe_dom(dom: &VirtualDom) -> (Vec<String>, Vec<HashMap<String, String>>) {

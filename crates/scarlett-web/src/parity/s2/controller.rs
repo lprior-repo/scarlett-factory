@@ -66,6 +66,9 @@ impl InstallController {
     }
 
     pub fn initialize(&mut self) {
+        if self.state.peek().token.is_some() || self.state.peek().loading {
+            return;
+        }
         let (values, sanitized) =
             super::model::consume_query_parameters(&current_url(), &["token", "error"]);
         let mut values = values.into_iter();
@@ -95,7 +98,7 @@ impl InstallController {
         let Some(token) = token else { return };
         let client = self.client.clone();
         let mut state = self.state;
-        spawn(async move {
+        spawn_forever(async move {
             match client.session(&token).await {
                 Ok(session) => state.write().hydrate(token, session),
                 Err(error) => state
@@ -165,21 +168,24 @@ impl InstallController {
                 ),
                 InstallScreen::Github => match state.github.validation_error() {
                     Some(error) => Err(error),
-                    None => Ok(match state.github.strategy {
-                        super::model::GithubStrategyForm::Token => StepAction::new(
+                    None => match state.github.strategy {
+                        super::model::GithubStrategyForm::Token => Ok(StepAction::new(
                             StepKind::GithubToken(state.github.token.trim().into()),
                             "Failed to start GitHub setup.",
-                        ),
+                        )),
                         super::model::GithubStrategyForm::App => {
-                            let Some(input) = state.github.manifest_input() else {
-                                return;
-                            };
-                            StepAction::new(
-                                StepKind::GithubApp(input),
-                                "Failed to start GitHub setup.",
-                            )
+                            match state.github.manifest_input() {
+                                Some(input) => Ok(StepAction::new(
+                                    StepKind::GithubApp(input),
+                                    "Failed to start GitHub setup.",
+                                )),
+                                None => Err(super::model::ValidationError::new(
+                                    "Complete the GitHub App settings before continuing.",
+                                    "github_app_name",
+                                )),
+                            }
                         }
-                    }),
+                    },
                 },
                 _ => return,
             }
@@ -215,7 +221,7 @@ impl InstallController {
         }
         let client = self.client.clone();
         let mut controller = self.clone();
-        spawn(async move {
+        spawn_forever(async move {
             let result = execute_step(client.as_ref(), &token, &action).await;
             match result {
                 Ok(outcome) => {
@@ -268,7 +274,7 @@ impl InstallController {
         }
         let client = self.client.clone();
         let mut controller = self.clone();
-        spawn(async move {
+        spawn_forever(async move {
             match client.finish(&token).await {
                 Ok(finish) => {
                     controller.state.write().finish = Some(finish);
@@ -290,7 +296,7 @@ impl InstallController {
         let client = self.client.clone();
         let mut controller = self.clone();
         let polling = self.polling.clone();
-        spawn(async move {
+        spawn_forever(async move {
             let _guard = PollingGuard(polling);
             let poll = {
                 let mut controller = controller.clone();

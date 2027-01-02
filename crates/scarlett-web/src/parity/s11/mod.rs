@@ -104,6 +104,14 @@ pub fn decode(value: &str) -> String {
     String::from_utf8_lossy(&decoded).into_owned()
 }
 
+pub fn raw_route_query() -> String {
+    let router = match dioxus::router::try_router() {
+        Some(router) => router,
+        None => return String::new(),
+    };
+    crate::routes::raw_query(&router.full_route_string()).to_owned()
+}
+
 pub fn decode_query(query: &str) -> Vec<(String, String)> {
     query
         .trim_start_matches('?')
@@ -114,6 +122,13 @@ pub fn decode_query(query: &str) -> Vec<(String, String)> {
             (decode(key), decode(value))
         })
         .collect()
+}
+
+pub fn decode_query_value(query: &str, key: &str) -> Option<String> {
+    decode_query(query)
+        .into_iter()
+        .find(|(candidate, _)| candidate == key)
+        .map(|(_, value)| value)
 }
 
 #[component]
