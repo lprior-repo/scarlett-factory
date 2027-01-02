@@ -17,6 +17,61 @@ pub(crate) fn raw_query(location: &str) -> &str {
         .map_or("", |(_, query)| query.split('#').next().unwrap_or(query))
 }
 
+pub(crate) fn with_project(path: &str, project_id: &str) -> String {
+    let (location, fragment) = path
+        .split_once('#')
+        .map_or((path, ""), |(location, fragment)| (location, fragment));
+    let (route, query) = location
+        .split_once('?')
+        .map_or((location, ""), |(route, query)| (route, query));
+    let mut pairs: Vec<&str> = query
+        .split('&')
+        .filter(|pair| !pair.is_empty() && !pair.starts_with("project="))
+        .collect();
+    let project = format!("project={}", crate::api::encode(project_id));
+    pairs.push(&project);
+    let mut target = format!("{route}?{}", pairs.join("&"));
+    if !fragment.is_empty() {
+        target.push('#');
+        target.push_str(fragment);
+    }
+    target
+}
+
+pub(crate) fn switch_path(route: &Route, location: &str, project_id: &str) -> String {
+    let project_scoped = matches!(
+        route,
+        Route::S19BuilderRoot {}
+            | Route::S19Agents {}
+            | Route::S19CreateAgent {}
+            | Route::S19EditAgent { .. }
+            | Route::S19ViewAgent { .. }
+            | Route::S19Skills {}
+            | Route::S19CreateSkill {}
+            | Route::S19EditSkill { .. }
+            | Route::S19ViewSkill { .. }
+            | Route::S19Favorites {}
+            | Route::S19Library {}
+            | Route::S19Infrastructure {}
+            | Route::S19Templates {}
+            | Route::S19Template { .. }
+    );
+    if project_scoped {
+        let query = raw_query(location);
+        let path = if query.is_empty() {
+            route.to_string()
+        } else {
+            format!("{route}?{query}")
+        };
+        with_project(&path, project_id)
+    } else {
+        Route::FactoryHome {
+            project_id: project_id.to_owned(),
+        }
+        .to_string()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Routable)]
 pub(crate) enum Route {
     #[layout(AppShell)]
@@ -84,9 +139,15 @@ pub(crate) enum Route {
     #[route("/factories/:project_id/processors")]
     Processors { project_id: String },
     #[route("/factories/:project_id/processors/:processor_id")]
-    Processor { project_id: String, processor_id: String },
+    Processor {
+        project_id: String,
+        processor_id: String,
+    },
     #[route("/factories/:project_id/tools?:tool")]
-    Tools { project_id: String, tool: Option<String> },
+    Tools {
+        project_id: String,
+        tool: Option<String>,
+    },
     #[route("/factories/:project_id/audit")]
     Audit { project_id: String },
     #[route("/factories/:project_id/boards/:board_id?:item")]
@@ -241,56 +302,56 @@ pub(crate) enum Route {
     Overview { project_id: String },
     #[route("/factories/:project_id/review")]
     Review { project_id: String },
-    #[route("/factories/:project_id/fabro/runs?:query")]
+    #[route("/factories/:project_id/fabro/runs?:..query")]
     ParityRuns { project_id: String, query: String },
-    #[route("/factories/:project_id/fabro/runs/:run_id?:query")]
+    #[route("/factories/:project_id/fabro/runs/:run_id?:..query")]
     ParityRun {
         project_id: String,
         run_id: String,
         query: String,
     },
-    #[route("/factories/:project_id/fabro/runs/:run_id/stages?:query")]
+    #[route("/factories/:project_id/fabro/runs/:run_id/stages?:..query")]
     ParityRunStages {
         project_id: String,
         run_id: String,
         query: String,
     },
-    #[route("/factories/:project_id/fabro/runs/:run_id/stages/:stage_id?:query")]
+    #[route("/factories/:project_id/fabro/runs/:run_id/stages/:stage_id?:..query")]
     ParityRunStage {
         project_id: String,
         run_id: String,
         stage_id: String,
         query: String,
     },
-    #[route("/factories/:project_id/fabro/runs/:run_id/children?:query")]
+    #[route("/factories/:project_id/fabro/runs/:run_id/children?:..query")]
     ParityRunChildren {
         project_id: String,
         run_id: String,
         query: String,
     },
-    #[route("/factories/:project_id/fabro/runs/:run_id/usage?:query")]
+    #[route("/factories/:project_id/fabro/runs/:run_id/usage?:..query")]
     ParityRunUsage {
         project_id: String,
         run_id: String,
         query: String,
     },
-    #[route("/factories/:project_id/fabro/preview/runs?:query")]
+    #[route("/factories/:project_id/fabro/preview/runs?:..query")]
     ParityPreviewRuns { project_id: String, query: String },
-    #[route("/factories/:project_id/fabro/preview/runs/:run_id/:tab?:query")]
+    #[route("/factories/:project_id/fabro/preview/runs/:run_id/:tab?:..query")]
     ParityPreviewRun {
         project_id: String,
         run_id: String,
         tab: String,
         query: String,
     },
-    #[route("/factories/:project_id/fabro/preview/runs/:run_id/steps/:step_id?:query")]
+    #[route("/factories/:project_id/fabro/preview/runs/:run_id/steps/:step_id?:..query")]
     ParityPreviewStep {
         project_id: String,
         run_id: String,
         step_id: String,
         query: String,
     },
-    #[route("/factories/:project_id/fabro/preview/runs/:run_id/pair?:query")]
+    #[route("/factories/:project_id/fabro/preview/runs/:run_id/pair?:..query")]
     ParityRunPair {
         project_id: String,
         run_id: String,
@@ -721,6 +782,10 @@ pub(crate) fn intake_focus(
 
 pub(crate) fn return_to_route(raw: Option<&str>) -> Option<Route> {
     let raw = raw?;
+    let raw = raw
+        .strip_prefix("/dioxus")
+        .filter(|rest| rest.starts_with('/'))
+        .unwrap_or(raw);
     if raw.starts_with('/') && !raw.starts_with("//") && !raw.starts_with("/\\") {
         Route::from_str(raw)
             .ok()
@@ -733,11 +798,73 @@ pub(crate) fn return_to_route(raw: Option<&str>) -> Option<Route> {
 mod tests {
     use std::str::FromStr;
 
-    use super::{Route, config_route, return_to_route};
+    use super::{Route, config_route, return_to_route, switch_path, with_project};
     use crate::parity;
 
     fn route(path: &str) -> Route {
         Route::from_str(path).unwrap_or_else(|error| panic!("{path} should parse: {error}"))
+    }
+
+    #[test]
+    fn project_links_merge_the_query_and_keep_the_fragment() {
+        assert_eq!(
+            with_project("/agent-builder/agents", "alpha"),
+            "/agent-builder/agents?project=alpha"
+        );
+        assert_eq!(
+            with_project("/agent-builder/agents?tab=all", "alpha"),
+            "/agent-builder/agents?tab=all&project=alpha"
+        );
+        assert_eq!(
+            with_project("/agent-builder/agents?tab=all#details", "alpha"),
+            "/agent-builder/agents?tab=all&project=alpha#details"
+        );
+        assert_eq!(
+            with_project("/agent-builder/agents?project=old&tab=all", "a/b"),
+            "/agent-builder/agents?tab=all&project=a%2Fb"
+        );
+        assert_eq!(
+            route(&with_project("/agent-builder/agents", "alpha")),
+            Route::S19Agents {}
+        );
+    }
+
+    #[test]
+    fn factory_switching_only_preserves_project_scoped_pages() {
+        assert_eq!(
+            switch_path(
+                &Route::S19Agents {},
+                "/agent-builder/agents?project=alpha&tab=all",
+                "beta"
+            ),
+            "/agent-builder/agents?tab=all&project=beta"
+        );
+        assert_eq!(
+            switch_path(
+                &Route::S19Library {},
+                "/agent-builder/library?project=alpha",
+                "beta"
+            ),
+            "/agent-builder/library?project=beta"
+        );
+        assert_eq!(
+            switch_path(
+                &Route::FactoryHome {
+                    project_id: "alpha".into()
+                },
+                "/factories/alpha",
+                "beta"
+            ),
+            "/factories/beta"
+        );
+        assert_eq!(
+            switch_path(
+                &Route::StoredAgents {},
+                "/stored-agents?project=alpha",
+                "beta"
+            ),
+            "/factories/beta"
+        );
     }
 
     #[test]
@@ -961,9 +1088,18 @@ mod tests {
             Route::McpServer { project_id, server_id, tool: Some(tool), task: Some(task), event: Some(event), status: Some(status), surface: Some(surface), client: Some(client) }
                 if project_id == "f1" && server_id == "server" && tool == "weather" && task == "key" && event == "changed" && status == "failed" && surface == "tool" && client == "editor"
         ));
-        assert!(matches!(route("/factories/f1/mcps"), Route::McpServers { .. }));
-        assert!(matches!(route("/factories/f1/processors"), Route::Processors { .. }));
-        assert!(matches!(route("/factories/f1/integrations"), Route::Integrations { .. }));
+        assert!(matches!(
+            route("/factories/f1/mcps"),
+            Route::McpServers { .. }
+        ));
+        assert!(matches!(
+            route("/factories/f1/processors"),
+            Route::Processors { .. }
+        ));
+        assert!(matches!(
+            route("/factories/f1/integrations"),
+            Route::Integrations { .. }
+        ));
         assert!(matches!(
             route("/factories/f1/boards/ops/moves?into=build"),
             Route::BoardMoves { board_id, into: Some(into), .. } if board_id == "ops" && into == "build"
@@ -1212,5 +1348,13 @@ mod tests {
         assert_eq!(return_to_route(Some("//evil.example")), None);
         assert_eq!(return_to_route(Some("/\\evil.example")), None);
         assert_eq!(return_to_route(Some("/nowhere/at/all")), None);
+        assert!(matches!(
+            return_to_route(Some("/dioxus/factories/f1/fabro/runs/r1")),
+            Some(Route::ParityRun { project_id, run_id, .. })
+                if project_id == "f1" && run_id == "r1"
+        ));
+        assert_eq!(return_to_route(Some("/dioxus")), None);
+        assert_eq!(return_to_route(Some("/dioxus/nowhere/at/all")), None);
+        assert_eq!(return_to_route(Some("/dioxus//evil.example")), None);
     }
 }
