@@ -156,7 +156,7 @@ pub fn ConfirmDialog(
                 h2 { "{title}" }
                 p { "{description}" }
                 div { class: "s8-dialog-actions",
-                    button { r#type: "button", disabled: pending, onclick: move |_| on_cancel.call(()), "Cancel" }
+                    button { r#type: "button", disabled: pending, onclick: move |_| close(), "Cancel" }
                     button { r#type: "button", disabled: pending, onclick: move |_| on_confirm.call(()),
                         if pending { "{pending_label}" } else { "{confirm_label}" }
                     }

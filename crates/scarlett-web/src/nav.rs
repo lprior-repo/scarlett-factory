@@ -178,7 +178,14 @@ pub(crate) static NAV: &[NavEntry] = &[
         "Schedules",
         Some(Icon::Calendar),
         |project_id| Route::Schedules { project_id },
-        |route| matches!(route, Route::Schedules { .. }),
+        |route| matches!(route, Route::Schedules { .. } | Route::ScheduleDetail { .. } | Route::WorkflowSchedules { .. }),
+    ),
+    entry(
+        Group::Run,
+        "Automations",
+        Some(Icon::Workflow),
+        |project_id| Route::Automations { project_id },
+        |route| matches!(route, Route::Automations { .. } | Route::AutomationNew { .. } | Route::AutomationEdit { .. } | Route::AutomationDetail { .. }),
     ),
     entry(
         Group::Evaluate,

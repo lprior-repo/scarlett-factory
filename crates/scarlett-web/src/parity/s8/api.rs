@@ -339,7 +339,18 @@ fn request(url: &str, method: Method) -> RequestBuilder {
         Method::DELETE => Request::delete(url),
         _ => Request::get(url),
     };
-    request.header("accept", "application/json")
+    let request = request.header("accept", "application/json");
+    match dioxus::prelude::use_route::<crate::routes::Route>() {
+        crate::routes::Route::Automations { project_id }
+        | crate::routes::Route::AutomationNew { project_id }
+        | crate::routes::Route::AutomationEdit { project_id, .. }
+        | crate::routes::Route::AutomationDetail { project_id, .. }
+        | crate::routes::Route::ScheduleDetail { project_id, .. }
+        | crate::routes::Route::WorkflowSchedules { project_id, .. } => {
+            request.header("x-project-id", project_id)
+        }
+        _ => request,
+    }
 }
 
 async fn send<T: DeserializeOwned>(builder: RequestBuilder) -> Result<T, RequestError> {
