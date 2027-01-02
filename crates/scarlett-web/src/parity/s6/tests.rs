@@ -80,9 +80,89 @@ fn terminal_url_has_no_project_or_token_query() {
         TerminalStatus::Closed
     );
     assert_eq!(socket_closed(TerminalStatus::Error), TerminalStatus::Error);
-    assert_eq!(key_bytes("Enter"), Some(vec![b'\r']));
-    assert_eq!(key_bytes("ArrowUp"), Some(b"\x1b[A".to_vec()));
-    assert_eq!(key_bytes("F1"), None);
+    assert_eq!(
+        terminal_emulator::encode_key(&Key::Enter, Modifiers::empty(), false),
+        Some(vec![b'\r'])
+    );
+    assert_eq!(
+        terminal_emulator::encode_key(&Key::ArrowUp, Modifiers::empty(), false),
+        Some(b"\x1b[A".to_vec())
+    );
+    assert_eq!(
+        terminal_emulator::encode_key(&Key::F1, Modifiers::empty(), false),
+        Some(b"\x1bOP".to_vec())
+    );
+}
+
+#[test]
+fn registry_preview_and_install_use_the_same_skill_slug() {
+    let skill = skills::RegistrySkill {
+        id: "pdf".into(),
+        name: "result-name".into(),
+        installs: 0.0,
+        top_source: "acme/skills/category.pdf".into(),
+    };
+    let source = skills::skill_repository(&skill).unwrap();
+    assert_eq!(source.skill_name, "category.pdf");
+    assert_eq!(
+        workspace_actions::preview_source(&skill.top_source, &skill.name),
+        Some(("acme".into(), "skills".into(), source.skill_name))
+    );
+}
+
+#[test]
+fn registry_preview_and_install_send_matching_requests_and_reject_invalid_sources() {
+    futures::executor::block_on(async {
+        let api = Arc::new(UnavailableWorkspace::default());
+        let skill = skills::RegistrySkill {
+            id: "pdf".into(),
+            name: "result-name".into(),
+            installs: 0.0,
+            top_source: "acme/skills/category.pdf".into(),
+        };
+        let expected = vec![(
+            "workspace".to_owned(),
+            "acme".to_owned(),
+            "skills".to_owned(),
+            "category.pdf".to_owned(),
+        )];
+        let preview = workspace_actions::preview_registry_skill(
+            api.clone(),
+            "workspace".into(),
+            skill.clone(),
+        )
+        .await;
+        assert_eq!(preview, Ok(Some("preview".to_owned())));
+        let installed =
+            workspace_actions::install_registry_skill(api.clone(), "workspace".into(), skill).await;
+        assert_eq!(
+            installed.map(|result| result.skill_name),
+            Ok("category.pdf".into())
+        );
+        assert_eq!(*api.previews.lock().unwrap(), expected);
+        assert_eq!(*api.installs.lock().unwrap(), expected);
+
+        let invalid = skills::RegistrySkill {
+            top_source: "not-a-registry-source".into(),
+            ..skills::RegistrySkill::default()
+        };
+        assert!(
+            workspace_actions::preview_registry_skill(
+                api.clone(),
+                "workspace".into(),
+                invalid.clone(),
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            workspace_actions::install_registry_skill(api.clone(), "workspace".into(), invalid)
+                .await
+                .is_err()
+        );
+        assert_eq!(api.previews.lock().unwrap().len(), 1);
+        assert_eq!(api.installs.lock().unwrap().len(), 1);
+    });
 }
 
 #[test]
@@ -98,16 +178,21 @@ fn terminal_new_tab_url_preserves_project_identity() {
 }
 
 #[test]
-fn terminal_waits_for_a_real_measurement_before_resizing() {
-    assert!(!should_send_resize(TerminalStatus::Connected, 0.0, 0.0));
-    assert!(!should_send_resize(TerminalStatus::Connected, 640.0, 0.0));
+fn terminal_sends_each_grid_size_once_after_connecting() {
+    let size = terminal_dimensions(640.0, 384.0);
+    assert_eq!(size, (80, 24));
+    assert!(!should_send_resize(TerminalStatus::Connecting, None, size));
+    assert!(should_send_resize(TerminalStatus::Connected, None, size));
     assert!(!should_send_resize(
-        TerminalStatus::Connecting,
-        640.0,
-        384.0
+        TerminalStatus::Connected,
+        Some(size),
+        size
     ));
-    assert!(should_send_resize(TerminalStatus::Connected, 640.0, 384.0));
-    assert_eq!(terminal_dimensions(640.0, 384.0), (80, 24));
+    assert!(should_send_resize(
+        TerminalStatus::Connected,
+        Some(size),
+        (81, 24)
+    ));
 }
 
 #[test]
@@ -138,6 +223,32 @@ fn workspace_page_and_permissions_cover_visible_states() {
     assert!(!permissions.can_remove);
     assert!(!permissions.can_manage_skills);
     assert!(permissions.can_search);
+}
+
+#[test]
+fn workspace_capabilities_decode_exact_server_keys() {
+    let info: WorkspaceInfo = serde_json::from_value(serde_json::json!({
+        "id": "workspace-a",
+        "name": "Workspace",
+        "isWorkspaceConfigured": true,
+        "status": "ready",
+        "capabilities": {
+            "hasFilesystem": true,
+            "hasDynamicFilesystem": false,
+            "hasSandbox": true,
+            "canBM25": true,
+            "canVector": true,
+            "canHybrid": false,
+            "hasSkills": true
+        },
+        "safety": {"readOnly": false}
+    }))
+    .unwrap();
+    assert!(info.capabilities.has_filesystem);
+    assert!(!info.capabilities.has_dynamic_filesystem);
+    assert!(info.capabilities.has_skills);
+    assert!(info.capabilities.can_bm25);
+    assert!(info.capabilities.can_vector);
 }
 
 #[test]
@@ -349,7 +460,11 @@ impl api::SandboxApi for UnavailableSandbox {
     }
 }
 
-struct UnavailableWorkspace;
+#[derive(Default)]
+struct UnavailableWorkspace {
+    previews: std::sync::Mutex<Vec<(String, String, String, String)>>,
+    installs: std::sync::Mutex<Vec<(String, String, String, String)>>,
+}
 
 impl api::WorkspaceApi for UnavailableWorkspace {
     fn list<'a>(&'a self) -> api::BoxFuture<'a, Result<Vec<Workspace>, ClientError>> {
@@ -436,22 +551,42 @@ impl api::WorkspaceApi for UnavailableWorkspace {
 
     fn skills_sh_preview<'a>(
         &'a self,
-        _id: &'a str,
-        _owner: &'a str,
-        _repo: &'a str,
-        _path: &'a str,
+        id: &'a str,
+        owner: &'a str,
+        repo: &'a str,
+        skill_name: &'a str,
     ) -> api::BoxFuture<'a, Result<String, ClientError>> {
-        Box::pin(async { Err(ClientError::transport("unavailable".to_owned())) })
+        self.previews.lock().unwrap().push((
+            id.to_owned(),
+            owner.to_owned(),
+            repo.to_owned(),
+            skill_name.to_owned(),
+        ));
+        Box::pin(async { Ok("preview".to_owned()) })
     }
 
     fn skills_sh_install<'a>(
         &'a self,
-        _id: &'a str,
-        _owner: &'a str,
-        _repo: &'a str,
-        _skill_name: &'a str,
+        id: &'a str,
+        owner: &'a str,
+        repo: &'a str,
+        skill_name: &'a str,
     ) -> api::BoxFuture<'a, Result<super::skills::SkillInstallResult, ClientError>> {
-        Box::pin(async { Err(ClientError::transport("unavailable".to_owned())) })
+        let installed_name = skill_name.to_owned();
+        self.installs.lock().unwrap().push((
+            id.to_owned(),
+            owner.to_owned(),
+            repo.to_owned(),
+            installed_name.clone(),
+        ));
+        Box::pin(async {
+            Ok(super::skills::SkillInstallResult {
+                success: true,
+                skill_name: installed_name,
+                installed_path: None,
+                files_written: None,
+            })
+        })
     }
 
     fn skills_sh_update<'a>(
@@ -478,7 +613,7 @@ fn TerminalFixture(transport: Arc<FakeTransport>, initial_project: Option<String
     TerminalScreen(terminal::TerminalScreenProps {
         registration: registration(
             Arc::new(UnavailableSandbox),
-            Arc::new(UnavailableWorkspace),
+            Arc::new(UnavailableWorkspace::default()),
             transport,
             None,
         ),

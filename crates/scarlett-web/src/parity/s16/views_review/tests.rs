@@ -270,24 +270,18 @@ fn proposal_requests_include_only_accepted_changes() {
 }
 
 #[test]
-fn query_navigation_changes_the_resource_key() {
+fn filters_keep_the_queue_mounted_and_projects_reset_it() {
     let mut context = ScreenContext {
         project_id: "project".to_owned(),
         ..ScreenContext::default()
     };
-    context
-        .query
-        .insert("status".to_owned(), vec!["needs-review".to_owned()]);
     let initial = review_resource_key(&context);
     context
         .query
-        .insert("review".to_owned(), vec!["r1".to_owned()]);
+        .insert("status".to_owned(), vec!["needs-review".to_owned()]);
+    assert_eq!(review_resource_key(&context), initial);
+    context.project_id = "other".to_owned();
     assert_ne!(review_resource_key(&context), initial);
-    let detail = review_resource_key(&context);
-    context
-        .query
-        .insert("status".to_owned(), vec!["complete".to_owned()]);
-    assert_ne!(review_resource_key(&context), detail);
 }
 
 #[test]

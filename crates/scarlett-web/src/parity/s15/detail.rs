@@ -113,7 +113,6 @@ fn ScorerDetailContent(
     let mut stale = use_signal(|| false);
     let mut show_input = use_signal(|| true);
     let mut show_entity = use_signal(|| true);
-    let mut new_experiment_open = use_signal(|| false);
     let packages = use_resource(move || async move { api::system_packages().await });
     let cms_enabled = packages
         .read()
@@ -259,6 +258,11 @@ fn ScorerDetailContent(
         .as_ref()
         .and_then(|selected| visible_rows.iter().position(|row| &row.id == selected));
     let selected_row = selected_index.map(|index| visible_rows[index].clone());
+    let new_experiment = format!(
+        "/factories/{}/experiments?targetType=scorer&targetId={}",
+        api::encode(&routes.project_id),
+        api::encode(&scorer_id)
+    );
     let clear_routes = routes.clone();
     let clear_scorer_id = scorer_id.clone();
     let clear_empty_routes = routes.clone();
@@ -338,7 +342,7 @@ fn ScorerDetailContent(
                 if cms_enabled && entry.as_ref().is_some_and(|entry| entry.source == "stored") {
                     Link { class: "s15-primary", to: routes.edit(&scorer_id), "Edit scorer" }
                 }
-                button { r#type: "button", class: "s15-primary", onclick: move |_| new_experiment_open.set(true), "New experiment" }
+                Link { class: "s15-primary", to: new_experiment.clone(), "New experiment" }
             }
             nav { class: "s15-breadcrumbs", aria_label: "Breadcrumb",
                 Link { to: routes.list(), "Scorers" }
@@ -375,7 +379,12 @@ fn ScorerDetailContent(
                                 navigator.push(detail_url(&filter_routes, &filter_scorer_id, &id, sort, direction, None));
                             },
                             for option in options {
-                                option { key: "{option.id}", value: "{option.id}", "{option.label}" }
+                                option {
+                                    key: "{option.id}",
+                                    value: "{option.id}",
+                                    selected: option.id == entity,
+                                    "{option.label}"
+                                }
                             }
                         }
                         if entity != "all" {
@@ -453,7 +462,7 @@ fn ScorerDetailContent(
                         section { class: "s15-state",
                             h2 { "{EMPTY_NO_SCORES}" }
                             p { "{EMPTY_NO_SCORES_HINT}" }
-                            button { r#type: "button", class: "s15-primary", onclick: move |_| new_experiment_open.set(true), "New experiment" }
+                            Link { class: "s15-primary", to: new_experiment.clone(), "New experiment" }
                             a { href: SCORES_DOCUMENTATION_URL, target: "_blank", rel: "noreferrer", "Scorers documentation" }
                         }
                     } else if visible_rows.is_empty() && entity != "all" && load_error().is_none() {
@@ -490,12 +499,6 @@ fn ScorerDetailContent(
                             },
                         }
                     }
-                }
-            }
-            if new_experiment_open() {
-                ExperimentDialog {
-                    scorer_id: scorer_id.clone(),
-                    onclose: move |_| new_experiment_open.set(false),
                 }
             }
         }
@@ -752,21 +755,7 @@ fn PromptSection(title: &'static str, value: Option<String>) -> Element {
     }
 }
 
-#[component]
-fn ExperimentDialog(scorer_id: String, onclose: EventHandler<()>) -> Element {
-    rsx! {
-        div { class: "s15-dialog-backdrop", role: "presentation",
-            section { class: "s15-dialog", role: "dialog", aria_modal: "true", aria_labelledby: "s15-experiment-title",
-                h2 { id: "s15-experiment-title", "New experiment" }
-                p { "Run every item in a dataset through an agent, workflow or scorer." }
-                label { r#for: "s15-experiment-scorers", "Scorers" }
-                input { id: "s15-experiment-scorers", value: scorer_id, readonly: true }
-                p { class: "s15-muted", "Experiment creation is provided by the experiments integration." }
-                button { r#type: "button", onclick: move |_| onclose.call(()), "Cancel" }
-            }
-        }
-    }
-}
+
 
 fn score_label(value: &serde_json::Value) -> String {
     if numeric_score(value).is_nan() && !value.is_number() {

@@ -87,8 +87,15 @@ pub fn item_versions(ctx: ScreenContext) -> Element {
                             let value = event.value();
                             navigator.push(with_query(&update_path, &update_ctx, &[("version", Some(&value))]));
                         } },
-                            option { value: "", "Select version" }
-                            for version in history { option { key: "{version.dataset_version}", value: "{version.dataset_version}", "v. {version.dataset_version}" } }
+                            option { value: "", selected: left_number.is_none(), "Select version" }
+                            for version in history {
+                                option {
+                                    key: "{version.dataset_version}",
+                                    value: "{version.dataset_version}",
+                                    selected: left_number == Some(version.dataset_version),
+                                    "v. {version.dataset_version}"
+                                }
+                            }
                         }
                         label { r#for: "item-compare", "Compare version" }
                         select { id: "item-compare", aria_label: "Compare version", value: compare.map(|value| value.to_string()).unwrap_or_default(), onchange: {
@@ -99,9 +106,15 @@ pub fn item_versions(ctx: ScreenContext) -> Element {
                             let value = event.value();
                             navigator.push(with_query(&update_path, &update_ctx, &[("compare", Some(&value))]));
                         } },
-                            option { value: "", "Select a version to compare" }
+                            option { value: "", selected: compare.is_none(), "Select a version to compare" }
                             for version in history.iter() {
-                                option { key: "{version.dataset_version}", value: "{version.dataset_version}", disabled: Some(version.dataset_version) == left_number, "v. {version.dataset_version}" }
+                                option {
+                                    key: "{version.dataset_version}",
+                                    value: "{version.dataset_version}",
+                                    selected: compare == Some(version.dataset_version),
+                                    disabled: Some(version.dataset_version) == left_number,
+                                    "v. {version.dataset_version}"
+                                }
                             }
                         }
                     }
@@ -281,7 +294,7 @@ fn VersionSelect(
     let navigator = use_navigator();
     rsx! {
         label { r#for: "{id}", "{label}" }
-        select { id: "{id}", aria_label: "{label}", value: selected.map(|value| value.to_string()).unwrap_or_default(), onchange: move |event| {
+        select { id: "{id}", aria_label: "{label}", onchange: move |event| {
             let mut ids = [selected, other];
             ids[slot] = positive(Some(&event.value()));
             let value = ids.iter().flatten().map(i64::to_string).collect::<Vec<_>>().join(",");
@@ -289,8 +302,15 @@ fn VersionSelect(
             let ctx = ctx.clone();
             navigator.replace(with_query(&path, &ctx, &[("ids", Some(&value))]));
         },
-            option { value: "", "Select version" }
-            for version in versions { option { key: "{version.version}", value: "{version.version}", "v{version.version}" } }
+            option { value: "", selected: selected.is_none(), "Select version" }
+            for version in versions {
+                option {
+                    key: "{version.version}",
+                    value: "{version.version}",
+                    selected: selected == Some(version.version),
+                    "v{version.version}"
+                }
+            }
         }
     }
 }

@@ -106,7 +106,17 @@ impl ConfigWrite {
         let fields = body_fields(body)?;
         let value = match field(fields, "value") {
             Some(value) if value.is_boolean() || value.as_str() == Some("auto") => value.clone(),
-            _ => return Err(json_error(400, "value must be 'auto', true, or false")),
+            Some(Value::Array(items))
+                if items.iter().all(|item| item.as_str().is_some_and(|s| !s.is_empty())) =>
+            {
+                Value::Array(items.clone())
+            }
+            _ => {
+                return Err(json_error(
+                    400,
+                    "value must be 'auto', true, false, or an array of MIME patterns",
+                ));
+            }
         };
         Ok(Self {
             address: OmAddress::from_object(fields),

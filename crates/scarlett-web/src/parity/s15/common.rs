@@ -416,7 +416,7 @@ pub fn ResourceError(
             h2 { "{title}" }
             p { "{message}" }
             if error.status() == Some(401) {
-                a { class: "s15-button", href: "/signin", "Log in" }
+                a { class: "s15-button", href: "/dioxus/signin", "Log in" }
             }
             button { r#type: "button", onclick: move |_| onretry.call(()), "Retry" }
         }

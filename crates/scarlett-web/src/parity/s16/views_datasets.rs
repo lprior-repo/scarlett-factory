@@ -135,6 +135,7 @@ pub(super) struct ImportState {
     error: Option<String>,
     message: Option<String>,
     pub(super) uncertain: bool,
+    consumed: bool,
 }
 
 impl ImportState {
@@ -142,10 +143,16 @@ impl ImportState {
         self.error = None;
         self.message = None;
         self.uncertain = false;
+        self.consumed = false;
+    }
+
+    pub(super) fn consumed(&self) -> bool {
+        self.consumed
     }
 
     pub(super) fn confirmed(&mut self, imported: Option<usize>) {
         self.uncertain = false;
+        self.consumed = true;
         self.error = None;
         self.message = Some(match imported {
             Some(imported) => format!("Imported {imported} rows"),
@@ -630,6 +637,21 @@ fn api_transport_encode(value: &str) -> String {
     super::api_transport::encode(value)
 }
 
+fn version_options(versions: &[DatasetVersion], selected: Option<i64>) -> Vec<i64> {
+    let mut numbers = versions
+        .iter()
+        .map(|version| version.version)
+        .collect::<Vec<_>>();
+    if let Some(selected) = selected {
+        if !numbers.contains(&selected) {
+            numbers.push(selected);
+        }
+    }
+    numbers.sort_unstable_by(|left, right| right.cmp(left));
+    numbers.dedup();
+    numbers
+}
+
 #[component]
 fn ExperimentSummary(
     project_id: String,
@@ -682,7 +704,8 @@ pub fn dataset_detail(ctx: ScreenContext) -> Element {
             async move {
                 let dataset = api::get_dataset(&project_id, &id).await?;
                 let items = api::all_items(&project_id, &id, version).await?;
-                Ok::<_, LoadError>((dataset, items))
+                let versions = api::all_dataset_versions(&project_id, &id).await.unwrap_or_default();
+                Ok::<_, LoadError>((dataset, items, versions))
             }
         }
     });
@@ -703,7 +726,7 @@ pub fn dataset_detail(ctx: ScreenContext) -> Element {
     rsx! {
         main { class: "parity-page", "data-testid": "dataset-detail-page",
             match &detail_snapshot {
-                Some(Ok((dataset, items))) => rsx! {
+                Some(Ok((dataset, items, versions))) => rsx! {
                     header { class: "parity-page-header",
                         h1 { "{dataset.name}" }
                         Link { to: href(&ctx, "/experiments"), "Experiments" }
@@ -716,7 +739,7 @@ pub fn dataset_detail(ctx: ScreenContext) -> Element {
                         label { r#for: "dataset-item-search", "Search items" }
                         input { id: "dataset-item-search", placeholder: "Search items", value: "{search}", oninput: move |event| search.set(event.value()) }
                         label { r#for: "dataset-version", "Version" }
-                        select { id: "dataset-version", value: version.map(|value| value.to_string()).unwrap_or_default(), onchange: {
+                        select { id: "dataset-version", onchange: {
                             let detail_path = detail_path.clone();
                             let ctx = ctx.clone();
                             let navigator = navigator.clone();
@@ -724,8 +747,15 @@ pub fn dataset_detail(ctx: ScreenContext) -> Element {
                             let value = event.value();
                             navigator.push(with_query(&detail_path, &ctx, &[("version", Some(&value))]));
                         } },
-                            option { value: "", "Latest" }
-                            if let Some(version) = version { option { value: "{version}", "v{version}" } }
+                            option { value: "", selected: version.is_none(), "Latest" }
+                            for number in version_options(versions, version) {
+                                option {
+                                    key: "{number}",
+                                    value: "{number}",
+                                    selected: version == Some(number),
+                                    "v{number}"
+                                }
+                            }
                         }
                         if let Some(selected) = version.filter(|selected| *selected < dataset.version) {
                             p { role: "status", "You are seeing v{selected}, which is an older version of the dataset" }
@@ -794,6 +824,17 @@ pub use versions::{dataset_versions, item_versions};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_options_list_every_version_and_keep_an_unlisted_selection() {
+        let versions = vec![
+            DatasetVersion { version: 1, ..DatasetVersion::default() },
+            DatasetVersion { version: 3, ..DatasetVersion::default() },
+            DatasetVersion { version: 3, ..DatasetVersion::default() },
+        ];
+        assert_eq!(version_options(&versions, Some(2)), vec![3, 2, 1]);
+        assert_eq!(version_options(&versions, None), vec![3, 1]);
+    }
 
     #[test]
     fn csv_mapping_is_per_column_and_supports_multiple_inputs() {
@@ -877,6 +918,19 @@ mod tests {
             state.message.as_deref(),
             Some("Import committed; refresh the dataset to see the new rows")
         );
+    }
+
+    #[test]
+    fn a_confirmed_import_consumes_the_batch_until_the_user_starts_over() {
+        let mut state = ImportState::default();
+        assert!(!state.consumed());
+        state.confirmed(Some(2));
+        assert!(
+            state.consumed(),
+            "a confirmed batch must not be importable a second time"
+        );
+        state.reset();
+        assert!(!state.consumed(), "a new file selection re-arms the import");
     }
 
     #[test]
