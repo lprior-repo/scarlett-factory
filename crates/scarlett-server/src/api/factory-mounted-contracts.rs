@@ -13,6 +13,58 @@ use tower::ServiceExt as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
+const MEMORY_TEST_ORG: &str = "mounted-memory-org";
+const MEMORY_TEST_PROJECT: &str = "11111111-1111-1111-1111-111111111111";
+
+async fn scope_memory_fixture_rows(
+    axum::extract::State(pool): axum::extract::State<sqlx::PgPool>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    for table in [
+        "scarlett_threads",
+        "scarlett_messages",
+        "scarlett_resources",
+        "scarlett_observational_memory",
+        "scarlett_thread_state",
+    ] {
+        sqlx::query(&format!(
+            "UPDATE {table} SET org_id=$1, project_id=$2 WHERE org_id IS NULL OR project_id IS NULL"
+        ))
+        .bind(MEMORY_TEST_ORG)
+        .bind(uuid::Uuid::parse_str(MEMORY_TEST_PROJECT).expect("valid test project id"))
+        .execute(&pool)
+        .await
+        .expect("scoped memory fixture update");
+    }
+    next.run(request).await
+}
+
+async fn memory_router(fx: &Fixture) -> TestResult<Router> {
+    Ok(router_for(fx)
+        .await?
+        .layer(axum::Extension(
+            super::factory_scarlett_api_memory::scope_testing::principal(
+                MEMORY_TEST_ORG,
+                MEMORY_TEST_PROJECT,
+            ),
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            fx.pool.clone(),
+            scope_memory_fixture_rows,
+        )))
+}
+
+async fn stored_router(fx: &Fixture) -> TestResult<Router> {
+    Ok(
+        crate::units::factory_scarlett_api_stored_resources::test_support::mount(
+            &fx.pool,
+            router_for(fx).await?,
+        )
+        .await?,
+    )
+}
+
 fn catalog_router(fx: &Fixture) -> Router {
     let mut storage =
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
@@ -50,7 +102,16 @@ async fn raw(
     path: &str,
     body: Option<Value>,
 ) -> TestResult<(StatusCode, HeaderMap, Bytes)> {
-    // Activity ingestion also validates the configured public URL.
+    raw_project(router, method, path, None, body).await
+}
+
+async fn raw_project(
+    router: &Router,
+    method: Method,
+    path: &str,
+    project: Option<&str>,
+    body: Option<Value>,
+) -> TestResult<(StatusCode, HeaderMap, Bytes)> {
     let host = if path == "/web/telemetry/activity" {
         "localhost:4111"
     } else {
@@ -61,6 +122,9 @@ async fn raw(
         .uri(path)
         .header(header::HOST, host)
         .header(header::ORIGIN, format!("http://{host}"));
+    if let Some(project) = project {
+        builder = builder.header(super::observability_scope::PROJECT_HEADER, project);
+    }
     let body = match body {
         Some(value) => {
             builder = builder.header(header::CONTENT_TYPE, "application/json");
@@ -118,6 +182,8 @@ mod agentstreamformats;
 mod agenttasktools;
 #[path = "factory-mounted-contracts/agentvoice.rs"]
 mod agentvoice;
+#[path = "parity/mastra/voice-tests.rs"]
+mod agentvoiceparity;
 #[path = "factory-mounted-contracts/agentworkflowmanagement.rs"]
 mod agentworkflowmanagement;
 #[path = "factory-mounted-contracts/apidiscovery.rs"]
@@ -168,6 +234,8 @@ mod memoryclone;
 mod memorymessages;
 #[path = "factory-mounted-contracts/memoryobservation.rs"]
 mod memoryobservation;
+#[path = "factory-mounted-contracts/memoryreview.rs"]
+mod memoryreview;
 #[path = "factory-mounted-contracts/memorythreads.rs"]
 mod memorythreads;
 #[path = "factory-mounted-contracts/memoryworking.rs"]
@@ -322,5 +390,7 @@ mod workspacefiles;
 #[path = "factory-mounted-contracts/retired.rs"]
 mod retired;
 
+#[path = "factory-mounted-contracts/fabromodels.rs"]
+mod fabromodels;
 #[path = "factory-mounted-contracts/httpsecurity.rs"]
 mod httpsecurity;

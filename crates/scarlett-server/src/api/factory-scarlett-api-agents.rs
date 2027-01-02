@@ -820,6 +820,7 @@ pub(super) async fn list_agents(
                 request.extensions(),
                 request.uri(),
                 auth.as_ref(),
+                super::factory_scarlett_api_stored_resources::requested_project(request.headers()),
             )
             .await
             {
@@ -1454,6 +1455,9 @@ pub(super) async fn get_agent(
                     request.extensions(),
                     request.uri(),
                     auth.as_ref(),
+                    super::factory_scarlett_api_stored_resources::requested_project(
+                        request.headers(),
+                    ),
                 )
                 .await
                 {

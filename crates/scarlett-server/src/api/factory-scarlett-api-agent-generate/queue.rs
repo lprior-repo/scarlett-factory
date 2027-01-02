@@ -14,6 +14,7 @@ use super::super::{
     factory_stored_judge_runtime::StoredJudgeConfig,
 };
 use super::{ProjectReads, ToolPolicy, memory, native_json};
+use scarlett_runtime::pg::memory_api::MemoryScope;
 
 #[path = "signal_route.rs"]
 mod signal_route;
@@ -26,6 +27,7 @@ pub(super) struct Generation {
     pub storage: ProjectReads,
     pub browser: Option<std::sync::Arc<crate::units::browser::Runtime>>,
     pub auth: RequestAuth,
+    pub scope: MemoryScope,
     pub judge: StoredJudgeConfig,
     #[cfg(test)]
     pub endpoint_override: Option<axum::extract::Extension<super::ProviderEndpointOverride>>,
@@ -44,6 +46,8 @@ pub(super) struct Pending {
     routing: Routing,
     target: QueueTarget,
     signal: Value,
+    defer: bool,
+    expose_signal: bool,
 }
 
 pub(super) fn decode(
@@ -53,12 +57,25 @@ pub(super) fn decode(
     input: Value,
     headers: &HeaderMap,
 ) -> Result<(Value, Option<Pending>), Response> {
-    if action != "signals" {
+    if !matches!(
+        action,
+        "signals" | "send-message" | "queue-message" | "queue-signal"
+    ) {
         return Ok((input, None));
     }
-    let mut queued = factory_agent_queue_input::parse(Some(input), true)
-        .map_err(|(status, body)| native_json(status, body, headers))?;
-    let routing = signal_route::resolve(storage, agent, &mut queued, headers)?;
+    let is_signal = matches!(action, "signals" | "queue-signal");
+    let defer = matches!(action, "queue-message" | "queue-signal");
+    let parsed = if defer {
+        factory_agent_queue_input::parse_queue(Some(input), is_signal)
+    } else {
+        factory_agent_queue_input::parse(Some(input), is_signal)
+    };
+    let mut queued = parsed.map_err(|(status, body)| native_json(status, body, headers))?;
+    let routing = if defer {
+        Routing::Wake
+    } else {
+        signal_route::resolve(storage, agent, &mut queued, headers)?
+    };
     let (target, input, signal) = queued.into_execution();
     Ok((
         input,
@@ -66,6 +83,8 @@ pub(super) fn decode(
             target,
             signal,
             routing,
+            defer,
+            expose_signal: is_signal,
         }),
     ))
 }
@@ -92,8 +111,9 @@ fn rejected(error: ThreadRunError, headers: &HeaderMap) -> Response {
     native_json(status, json!({"error":message}), headers)
 }
 
-pub(super) fn direct(
+pub(super) async fn direct(
     storage: &ProjectReads,
+    scope: &MemoryScope,
     agent: &str,
     input: &Value,
     run_id: &str,
@@ -104,7 +124,26 @@ pub(super) fn direct(
     let instance = runs::storage_instance_id(storage);
     match (memory["resource"].as_str(), memory["thread"].as_str()) {
         (Some(resource), Some(thread)) if !resource.is_empty() && !thread.is_empty() => {
-            runs::begin_thread_run(instance, agent, Some(resource), thread, run_id, model)
+            match scarlett_runtime::pg::memory_api::get_thread_resource(
+                &storage.pool,
+                scope,
+                thread,
+                resource,
+            )
+            .await
+            {
+                Ok(Some(_)) => {
+                    runs::begin_thread_run(instance, agent, Some(resource), thread, run_id, model)
+                }
+                Ok(None) => {
+                    return Err(native_json(
+                        StatusCode::NOT_FOUND,
+                        json!({"error":"Session not found"}),
+                        headers,
+                    ));
+                }
+                Err(_) => return Err(memory::storage_failure(headers)),
+            }
         }
         _ => runs::begin_standalone_run(instance, agent, run_id, model),
     }
@@ -117,7 +156,11 @@ struct Destination {
     expected: Option<String>,
 }
 
-fn destination(job: &Generation, target: QueueTarget) -> Result<Destination, Response> {
+fn destination(
+    job: &Generation,
+    target: QueueTarget,
+    defer: bool,
+) -> Result<Destination, Response> {
     match target {
         QueueTarget::Thread {
             resource_id,
@@ -147,7 +190,7 @@ fn destination(job: &Generation, target: QueueTarget) -> Result<Destination, Res
             Ok(Destination {
                 resource,
                 thread: active.thread_id,
-                expected: Some(run_id),
+                expected: if defer { None } else { Some(run_id) },
             })
         }
     }
@@ -157,6 +200,7 @@ pub(super) struct Scheduled {
     admission: ThreadWorkAdmission,
     receipt: oneshot::Sender<Response>,
     signal: Value,
+    expose_signal: bool,
 }
 
 impl Scheduled {
@@ -168,11 +212,11 @@ impl Scheduled {
         let headers = headers.clone();
         let run_id = run_id.to_owned();
         async move {
-            let reply = native_json(
-                StatusCode::OK,
-                json!({"accepted":true, "runId":run_id, "signal":self.signal}),
-                &headers,
-            );
+            let mut body = json!({"accepted":true, "runId":run_id});
+            if self.expose_signal {
+                body["signal"] = self.signal.clone();
+            }
+            let reply = native_json(StatusCode::OK, body, &headers);
             self.receipt
                 .send(reply)
                 .map_err(|_| rejected(ThreadRunError::ReservationCanceled, &headers))?;
@@ -190,7 +234,8 @@ impl Scheduled {
 
 async fn check_owner(
     storage: &ProjectReads,
-    resource: Option<&str>,
+    scope: &MemoryScope,
+    resource: &str,
     thread: &str,
     headers: &HeaderMap,
 ) -> Result<Option<String>, Response> {
@@ -201,14 +246,20 @@ async fn check_owner(
             headers,
         ));
     }
-    match scarlett_runtime::pg::memory_threads::get_thread_by_id(&storage.pool, thread, None).await
+    match scarlett_runtime::pg::memory_api::get_thread_resource(
+        &storage.pool,
+        scope,
+        thread,
+        resource,
+    )
+    .await
     {
-        Ok(Some(row)) if resource.is_some_and(|id| id != row.resource_id) => Err(native_json(
-            StatusCode::FORBIDDEN,
-            json!({"error":"Access denied: thread belongs to a different resource"}),
+        Ok(Some(row)) => Ok(row["resourceId"].as_str().map(str::to_owned)),
+        Ok(None) => Err(native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Session not found"}),
             headers,
         )),
-        Ok(row) => Ok(row.map(|row| row.resource_id)),
         Err(error) => {
             tracing::warn!(%error, "Queued agent thread lookup failed");
             Err(memory::storage_failure(headers))
@@ -218,13 +269,14 @@ async fn check_owner(
 
 pub(super) async fn submit(mut job: Generation, pending: Pending) -> Response {
     let headers = &job.headers;
-    let target = match destination(&job, pending.target) {
+    let target = match destination(&job, pending.target, pending.defer) {
         Ok(target) => target,
         Err(response) => return response,
     };
     if let Err(response) = check_owner(
         &job.storage,
-        Some(&target.resource),
+        &job.scope,
+        &target.resource,
         &target.thread,
         headers,
     )
@@ -236,7 +288,14 @@ pub(super) async fn submit(mut job: Generation, pending: Pending) -> Response {
         return super::invalid_request(headers, "signal.id", "Expected a nonempty signal ID");
     };
     if !matches!(pending.routing, Routing::Wake) {
-        return signal_route::route(&job, &target, pending.routing, pending.signal).await;
+        return signal_route::route(
+            &job,
+            &target,
+            pending.routing,
+            pending.signal,
+            pending.expose_signal,
+        )
+        .await;
     }
     let Ok(permit) = WORK.try_acquire() else {
         return rejected(ThreadRunError::QueueFull, headers);
@@ -255,7 +314,8 @@ pub(super) async fn submit(mut job: Generation, pending: Pending) -> Response {
         Ok(admission) => admission,
         Err(error) => return rejected(error, headers),
     };
-    if matches!(pending.routing, Routing::Wake)
+    if !pending.defer
+        && matches!(pending.routing, Routing::Wake)
         && matches!(&admission, ThreadWorkAdmission::Deferred(_))
     {
         return native_json(
@@ -279,6 +339,7 @@ pub(super) async fn submit(mut job: Generation, pending: Pending) -> Response {
         admission,
         receipt,
         signal: pending.signal,
+        expose_signal: pending.expose_signal,
     };
     let response_headers = headers.clone();
     let execution = tokio::spawn(async move {

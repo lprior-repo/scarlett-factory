@@ -19,31 +19,19 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::observability_analytics::{json_type_name, root_issue};
+use super::observability_scope::ObservabilityScope;
 
 /// Body gate shared with the router glue: requests above this size are
 /// rejected with the pinned `Request body too large` 413 before parsing.
 pub(super) const BODY_LIMIT: usize = 8_192;
 const REVIEW_STATUS_ISSUE: &str = super::observability_analytics::REVIEW_STATUS_ISSUE;
-const UPDATE_SQL: &str = "UPDATE scarlett_observability_events
-     SET payload = jsonb_set(payload, '{reviewStatus}', to_jsonb($2::text))
-     WHERE kind = 'feedback'
-       AND id = $1
-       AND COALESCE(payload->>'organizationId', 'local') = 'local'
-       AND COALESCE(payload->>'userId', 'local') = 'local'
-       AND payload->>'reviewStatus' IS DISTINCT FROM $2
-     RETURNING payload";
-const LOCKED_SQL: &str = "SELECT payload FROM scarlett_observability_events
-     WHERE kind = 'feedback'
-       AND id = $1
-       AND COALESCE(payload->>'organizationId', 'local') = 'local'
-       AND COALESCE(payload->>'userId', 'local') = 'local'
-     FOR UPDATE";
 const STATEMENT_TIMEOUT_SQL: &str = "SET LOCAL statement_timeout = '4s'";
 
 /// Handle `PATCH /observability/feedback/:feedbackId/review-status` for one
 /// record under the native local/local principal.
-pub(super) async fn handle(
+pub(super) async fn handle_scoped(
     pool: &PgPool,
+    scope: &ObservabilityScope,
     feedback_id: &str,
     body: &[u8],
 ) -> Result<(StatusCode, Value), String> {
@@ -57,7 +45,22 @@ pub(super) async fn handle(
         Ok(status) => status,
         Err(response) => return Ok(response),
     };
-    update_feedback(pool, feedback_id, review_status).await
+    update_feedback(pool, scope, feedback_id, review_status).await
+}
+
+#[cfg(test)]
+pub(super) async fn handle(
+    pool: &PgPool,
+    feedback_id: &str,
+    body: &[u8],
+) -> Result<(StatusCode, Value), String> {
+    handle_scoped(
+        pool,
+        &ObservabilityScope::unscoped_for_test(),
+        feedback_id,
+        body,
+    )
+    .await
 }
 
 fn parse_review_status(body: &[u8]) -> Result<&'static str, (StatusCode, Value)> {
@@ -104,6 +107,7 @@ fn body_issue(message: String) -> (StatusCode, Value) {
 
 async fn update_feedback(
     pool: &PgPool,
+    scope: &ObservabilityScope,
     feedback_id: &str,
     review_status: &'static str,
 ) -> Result<(StatusCode, Value), String> {
@@ -112,7 +116,7 @@ async fn update_feedback(
         .execute(&mut *transaction)
         .await
         .map_err(db_error)?;
-    match fetch_updated_payload(&mut transaction, feedback_id, review_status).await {
+    match fetch_updated_payload(&mut transaction, scope, feedback_id, review_status).await {
         Ok(record) => {
             transaction.commit().await.map_err(db_error)?;
             Ok(match record {
@@ -134,10 +138,15 @@ async fn update_feedback(
 
 async fn fetch_updated_payload(
     transaction: &mut sqlx::PgConnection,
+    scope: &ObservabilityScope,
     feedback_id: &str,
     review_status: &str,
 ) -> Result<Option<Value>, String> {
-    let Some(existing) = sqlx::query_scalar::<_, Value>(LOCKED_SQL)
+    let owner = scope.event_predicate("");
+    let locked = format!(
+        "SELECT payload FROM scarlett_observability_events WHERE kind='feedback' AND id=$1 AND {owner} FOR UPDATE"
+    );
+    let Some(existing) = sqlx::query_scalar::<_, Value>(&locked)
         .bind(feedback_id)
         .fetch_optional(&mut *transaction)
         .await
@@ -148,7 +157,10 @@ async fn fetch_updated_payload(
     if existing.get("reviewStatus").and_then(Value::as_str) == Some(review_status) {
         return Ok(Some(existing));
     }
-    sqlx::query_scalar::<_, Value>(UPDATE_SQL)
+    let update = format!(
+        "UPDATE scarlett_observability_events SET payload=jsonb_set(payload,'{{reviewStatus}}',to_jsonb($2::text)) WHERE kind='feedback' AND id=$1 AND {owner} RETURNING payload"
+    );
+    sqlx::query_scalar::<_, Value>(&update)
         .bind(feedback_id)
         .bind(review_status)
         .fetch_optional(transaction)

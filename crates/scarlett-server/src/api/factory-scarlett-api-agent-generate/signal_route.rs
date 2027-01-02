@@ -77,14 +77,15 @@ pub(super) async fn route(
     target: &Destination,
     routing: Routing,
     signal: Value,
+    expose_signal: bool,
 ) -> Response {
     let headers = &job.headers;
     let receipt = |run_id: &str| {
-        native_json(
-            StatusCode::OK,
-            json!({"accepted":true,"runId":run_id,"signal":signal}),
-            headers,
-        )
+        let mut body = json!({"accepted":true,"runId":run_id});
+        if expose_signal {
+            body["signal"] = signal.clone();
+        }
+        native_json(StatusCode::OK, body, headers)
     };
     let id = signal["id"].as_str().unwrap_or_default();
     let receipt_id = target.expected.as_deref().unwrap_or(id);
@@ -118,8 +119,9 @@ pub(super) async fn route(
             );
         };
         let pool = &job.storage.pool;
-        match scarlett_runtime::pg::scarlett_memory::ensure_thread(
+        match scarlett_runtime::pg::memory_api::ensure_thread(
             pool,
+            &job.scope,
             &target.thread,
             &target.resource,
         )
@@ -138,6 +140,7 @@ pub(super) async fn route(
         let mut metadata = signal.clone();
         if let Some(object) = metadata.as_object_mut() {
             object.shift_remove("contents");
+            object.insert("status".to_owned(), json!("pending"));
         }
         let content=json!({"format":2,"metadata":{"signal":metadata},"parts":[{"type":"text","text":contents}]}).to_string();
         let message = scarlett_runtime::pg::scarlett_memory::NewMessage {
@@ -149,7 +152,7 @@ pub(super) async fn route(
             created_at: signal["acceptedAt"].as_str(),
         };
         if let Err(error) =
-            scarlett_runtime::pg::scarlett_memory::append_turn(pool, &[message], None).await
+            scarlett_runtime::pg::memory_api::append_turn(pool, &job.scope, &[message], None).await
         {
             tracing::warn!(%error,"Agent signal persistence failed");
             return memory::storage_failure(headers);

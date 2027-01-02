@@ -5,17 +5,12 @@ use crate::units::parity::Operation;
 #[cfg(test)]
 use crate::units::parity::typed501_router_for;
 
+#[path = "agent_card.rs"]
+mod agent_card;
+
+pub(crate) use agent_card::routes;
+
 pub(crate) const OPERATIONS: &[Operation] = &[
-    Operation {
-        family: crate::units::parity::Family::Mastra,
-        operation: "GET_AGENT_CARD_ROUTE",
-        method: "GET",
-        path: "/api/.well-known/:agentId/agent-card.json",
-        slice: "MA21",
-        state: crate::units::parity::State::Typed501,
-        public: false,
-        body_limit: 4718592,
-    },
     Operation {
         family: crate::units::parity::Family::Mastra,
         operation: "AGENT_EXECUTION_ROUTE",
@@ -95,9 +90,9 @@ mod tests {
     use crate::units::parity::sample_path;
 
     #[tokio::test]
-    async fn every_ma21_operation_reaches_its_typed_slice() -> Result<(), Box<dyn std::error::Error>>
-    {
-        assert_eq!(OPERATIONS.len(), 7);
+    async fn deferred_ma21_operations_name_their_dependencies()
+    -> Result<(), Box<dyn std::error::Error>> {
+        assert_eq!(OPERATIONS.len(), 6);
         let app = router();
         for operation in OPERATIONS
             .iter()
@@ -108,13 +103,16 @@ mod tests {
                 .uri(sample_path(operation.path))
                 .body(Body::empty())?;
             let response = app.clone().oneshot(request).await?;
-            assert_eq!(
-                response.status(),
-                StatusCode::NOT_IMPLEMENTED,
-                "{} {}",
-                operation.method,
-                operation.path
-            );
+            assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+            let body = axum::body::to_bytes(response.into_body(), 4096).await?;
+            let body: serde_json::Value = serde_json::from_slice(&body)?;
+            let expected = if operation.operation == "AGENT_EXECUTION_ROUTE" {
+                "F3 api_runs; F4 follow"
+            } else {
+                "channel provider registry"
+            };
+            assert_eq!(body["dependency"], expected);
+            assert_eq!(body["slice"], "MA21");
         }
         Ok(())
     }

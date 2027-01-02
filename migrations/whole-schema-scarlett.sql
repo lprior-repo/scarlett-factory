@@ -667,7 +667,9 @@ CREATE TABLE IF NOT EXISTS public.scarlett_threads (
     "createdAt" timestamp without time zone NOT NULL,
     "updatedAt" timestamp without time zone NOT NULL,
     "createdAtZ" timestamp with time zone DEFAULT now(),
-    "updatedAtZ" timestamp with time zone DEFAULT now()
+    "updatedAtZ" timestamp with time zone DEFAULT now(),
+    org_id text,
+    project_id uuid
 );
 CREATE TABLE IF NOT EXISTS public.scarlett_messages (
     id text PRIMARY KEY NOT NULL,
@@ -677,7 +679,9 @@ CREATE TABLE IF NOT EXISTS public.scarlett_messages (
     type text NOT NULL,
     "createdAt" timestamp without time zone NOT NULL,
     "resourceId" text,
-    "createdAtZ" timestamp with time zone DEFAULT now()
+    "createdAtZ" timestamp with time zone DEFAULT now(),
+    org_id text,
+    project_id uuid
 );
 CREATE TABLE IF NOT EXISTS public.scarlett_resources (
     id text PRIMARY KEY NOT NULL,
@@ -686,7 +690,9 @@ CREATE TABLE IF NOT EXISTS public.scarlett_resources (
     "createdAt" timestamp without time zone NOT NULL,
     "updatedAt" timestamp without time zone NOT NULL,
     "createdAtZ" timestamp with time zone DEFAULT now(),
-    "updatedAtZ" timestamp with time zone DEFAULT now()
+    "updatedAtZ" timestamp with time zone DEFAULT now(),
+    org_id text,
+    project_id uuid
 );
 CREATE TABLE IF NOT EXISTS public.scarlett_observational_memory (
     id text PRIMARY KEY NOT NULL,
@@ -728,7 +734,9 @@ CREATE TABLE IF NOT EXISTS public.scarlett_observational_memory (
     "lastReflectionAtZ" timestamp with time zone DEFAULT now(),
     "lastBufferedAtTimeZ" timestamp with time zone DEFAULT now(),
     "createdAtZ" timestamp with time zone DEFAULT now(),
-    "updatedAtZ" timestamp with time zone DEFAULT now()
+    "updatedAtZ" timestamp with time zone DEFAULT now(),
+    org_id text,
+    project_id uuid
 );
 CREATE TABLE IF NOT EXISTS public.scarlett_memory_run_fences (
     "runId" text PRIMARY KEY NOT NULL,
@@ -901,6 +909,8 @@ CREATE TABLE IF NOT EXISTS public.scarlett_thread_state (
     "updatedAt" timestamp without time zone NOT NULL,
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now(),
+    org_id text,
+    project_id uuid,
     PRIMARY KEY ("threadId", type)
 );
 CREATE TABLE IF NOT EXISTS public.scarlett_tool_provider_connections (

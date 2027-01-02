@@ -17,6 +17,8 @@ use url::{Host, Url};
 use super::*;
 #[path = "factory-agent-api-routes.rs"]
 mod agent_api_routes;
+#[path = "factory-agent-mutations.rs"]
+mod agent_mutations;
 #[path = "factory-agent-objective.rs"]
 mod agent_objective;
 #[path = "factory-agent-reads.rs"]
@@ -105,6 +107,9 @@ async fn request_gate(mut request: Request, next: Next) -> Response {
     let is_head = request.method() == Method::HEAD;
     if request.uri().path() == "/api" || request.uri().path().starts_with("/api/") {
         return super::factory_scarlett_api_gate::handle(request, next).await;
+    }
+    if factory_request_gate::rejects_remote_loopback_impersonation(&request) {
+        return unauthorized(request.headers());
     }
     if request.method() == Method::QUERY
         && let Some(denial) = factory_request_gate::board_query(&mut request)
@@ -304,7 +309,7 @@ fn loopback_get_project_id(
     if request.method() != Method::GET {
         return Err(factory_request_gate::not_found(request));
     }
-    if !plain_loopback_request(request) && !factory_request_gate::browser_read(request) {
+    if !plain_loopback_request(request) {
         return Err(unauthorized(request.headers()));
     }
     path.map(|Path(id)| id).map_err(|_| {
@@ -992,6 +997,7 @@ pub(super) fn router_with_provider_registry(
         .merge(api_root_routes::router())
         .merge(api_discovery_routes::router())
         .merge(agent_api_routes::router())
+        .merge(super::parity::mastra::ma22::router())
         .merge(api_auth_routes::router())
         .merge(api_background_task_routes::stream_router())
         .merge(api_auth_routes::fallback_routes())
@@ -1015,12 +1021,14 @@ pub(super) fn router_with_provider_registry(
         .merge(factory_web_project_routes::router(boards))
         .merge(api_score_routes::router())
         .merge(api_agent_controller_routes::router())
-        .merge(api_memory_routes::router())
+        .merge(api_memory_routes::router(&projects.pool))
         .merge(factory_web_session_intake_routes::router())
         .merge(factory_vector_routes::router())
         .merge(factory_api_agent_builder_routes::router())
         .merge(factory_api_provider_routes::router(provider_registry))
+        .merge(super::parity::mastra::ma21::routes())
         .merge(factory_web_source_control_routes::router())
+        .merge(super::fabro::fb14_mount::router(projects.clone()))
         .merge(super::fabro::fb07::router(projects.pool.clone()))
         .layer(Extension(Arc::new(
             factory_scarlett_api_stored_agents::models::Selections::new(projects.pool.clone()),
@@ -1037,8 +1045,8 @@ pub(super) fn router_with_provider_registry(
         ))
         .layer(from_fn(super::parity::dispatch))
         .fallback(factory_route_registry::fallback)
-        .layer(Extension(projects))
         .layer(from_fn(request_gate))
+        .layer(Extension(projects))
         .layer(from_fn(super::parity::outside_api_dispatch))
         .with_state::<()>(original);
     let routes = if let Some(base) = skills_base {
