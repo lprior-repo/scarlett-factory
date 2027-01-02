@@ -425,7 +425,7 @@ mod registry_tests {
                 .iter()
                 .filter(|operation| operation.state == State::Legacy)
                 .count(),
-            410
+            436
         );
         assert_eq!(
             OPERATIONS
@@ -442,7 +442,7 @@ mod registry_tests {
                     State::Legacy | State::ExplicitDispatch
                 ))
                 .count(),
-            417
+            443
         );
         assert_eq!(
             OPERATIONS
@@ -450,7 +450,7 @@ mod registry_tests {
                 .filter(|operation| operation.state == State::Typed501
                     && operation.family == Family::Mastra)
                 .count(),
-            46
+            21
         );
         assert_eq!(
             OPERATIONS
@@ -465,7 +465,7 @@ mod registry_tests {
                 .iter()
                 .filter(|operation| operation.state == State::ExistingSurface)
                 .count(),
-            83
+            95
         );
         let keys = OPERATIONS
             .iter()
@@ -530,16 +530,21 @@ mod registry_tests {
             .oneshot(local_request(Method::GET, "/health"))
             .await?;
         assert_eq!(existing.status(), StatusCode::IM_A_TEAPOT);
-        let mastra = app
+        let knowledge = app
             .clone()
             .oneshot(local_request(Method::GET, "/api/knowledge"))
+            .await?;
+        assert_eq!(knowledge.status(), StatusCode::IM_A_TEAPOT);
+        let mastra = app
+            .clone()
+            .oneshot(local_request(Method::POST, "/api/agents/agent/generate/vnext"))
             .await?;
         assert_eq!(mastra.status(), StatusCode::NOT_IMPLEMENTED);
         let body = axum::body::to_bytes(mastra.into_body(), 4096).await?;
         let body: serde_json::Value = serde_json::from_slice(&body)?;
         assert_eq!(body["error"], "Not implemented");
-        assert_eq!(body["operation"], "LIST_KNOWLEDGE_ROUTE");
-        assert_eq!(body["slice"], "MA08");
+        assert_eq!(body["operation"], "GENERATE_AGENT_VNEXT_ROUTE");
+        assert_eq!(body["slice"], "MA02");
         let fabro = app
             .oneshot(local_request(Method::GET, "/api/v1/runs"))
             .await?;

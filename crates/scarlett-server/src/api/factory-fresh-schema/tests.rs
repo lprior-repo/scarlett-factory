@@ -4,7 +4,10 @@ use sqlx::postgres::PgConnectOptions;
 use sqlx::{Connection, PgConnection, PgPool};
 use std::str::FromStr;
 
-use super::{FRESH_SCHEMA_STATEMENT_COUNT, StartupSchemaOutcome, ensure_public_schema, sources};
+use super::{
+    FRESH_SCHEMA_STATEMENT_COUNT, PERFORMANCE_INDEX_LOCK, StartupSchemaOutcome,
+    ensure_public_schema, sources,
+};
 use scarlett_runtime::api_runs::{Deletion, Scope, delete};
 use scarlett_runtime::pg::collection::{CollectionSchema, Column, ColumnType, ensure_collection};
 use uuid::Uuid;
@@ -103,7 +106,7 @@ fn statement_count_and_tables_match_the_pinned_manifest() {
     actual.sort();
     expected.sort();
 
-    assert_eq!(expected.len(), 91);
+    assert_eq!(expected.len(), 102);
     assert_eq!(actual.len(), expected.len());
     assert_eq!(actual, expected);
 }
@@ -142,6 +145,201 @@ fn installed_tables(mut base: Vec<String>) -> Vec<String> {
     ]);
     base.sort_unstable();
     base
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
+async fn performance_query_indexes_are_installed_idempotently() -> Result<(), Box<dyn Error>> {
+    let Some(lab) = Lab::open("performance_query_indexes").await? else {
+        return Ok(());
+    };
+    ensure_public_schema(&mut *lab.pool.acquire().await?).await?;
+    sqlx::query("CREATE TABLE public.performance_index_interruption_probe (key text NOT NULL)")
+        .execute(&lab.pool)
+        .await?;
+    sqlx::query("INSERT INTO public.performance_index_interruption_probe (key) VALUES ('a'), ('a')")
+        .execute(&lab.pool)
+        .await?;
+    let mut interrupted = lab.pool.acquire().await?;
+    let invalid = sqlx::query(
+        "CREATE UNIQUE INDEX CONCURRENTLY factory_projects_org_updated_id_idx \
+         ON public.performance_index_interruption_probe (key)",
+    )
+    .execute(&mut *interrupted)
+    .await;
+    assert!(invalid.is_err());
+    drop(interrupted);
+    let invalid: bool = sqlx::query_scalar(
+        "SELECT NOT i.indisvalid FROM pg_index i \
+         JOIN pg_class c ON c.oid = i.indexrelid \
+         WHERE c.relname = 'factory_projects_org_updated_id_idx'",
+    )
+    .fetch_one(&lab.pool)
+    .await?;
+    assert!(invalid);
+    sqlx::query(
+        "CREATE INDEX scarlett_api_run_alias_run \
+         ON public.scarlett_api_run_alias (org, project_id, run_id)",
+    )
+    .execute(&lab.pool)
+    .await?;
+    install_indexes(&lab.pool).await?;
+    install_indexes(&lab.pool).await?;
+    let expected = [
+        "factory_open_runs_org_project_open_idx",
+        "factory_project_repositories_id_text_idx",
+        "factory_project_source_control_connections_id_text_idx",
+        "factory_projects_org_updated_id_idx",
+        "factory_work_items_id_text_idx",
+        "scarlett_api_run_alias_run_alias",
+        "scarlett_messages_physical_order_idx",
+        "source_control_sessions_org_project_idx",
+    ];
+    let mut actual: Vec<String> = sqlx::query_scalar(
+        "SELECT indexname FROM pg_indexes \
+         WHERE schemaname = 'public' AND indexname = ANY($1) ORDER BY indexname",
+    )
+    .bind(expected)
+    .fetch_all(&lab.pool)
+    .await?;
+    actual.sort();
+    assert_eq!(actual, expected);
+    let invalid: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_index i \
+         JOIN pg_class c ON c.oid = i.indexrelid \
+         JOIN pg_namespace n ON n.oid = c.relnamespace \
+         WHERE n.nspname = 'public' AND c.relname = ANY($1) AND NOT i.indisvalid",
+    )
+    .bind(expected)
+    .fetch_one(&lab.pool)
+    .await?;
+    assert_eq!(invalid, 0);
+    let redundant: bool = sqlx::query_scalar(
+        "SELECT to_regclass('public.scarlett_api_run_alias_run') IS NOT NULL",
+    )
+    .fetch_one(&lab.pool)
+    .await?;
+    assert!(!redundant);
+    sqlx::query("DROP TABLE public.performance_index_interruption_probe")
+        .execute(&lab.pool)
+        .await?;
+    lab.finish().await
+}
+
+async fn install_indexes(pool: &PgPool) -> Result<(), Box<dyn Error>> {
+    super::ensure_performance_indexes(super::performance_index_pool(pool).await?).await;
+    Ok(())
+}
+
+async fn index_present(pool: &PgPool, name: &str) -> Result<bool, Box<dyn Error>> {
+    Ok(sqlx::query_scalar("SELECT to_regclass('public.' || $1::text) IS NOT NULL")
+        .bind(name)
+        .fetch_one(pool)
+        .await?)
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
+async fn alias_index_survives_until_its_replacement_is_valid() -> Result<(), Box<dyn Error>> {
+    let Some(lab) = Lab::open("performance_index_alias_guard").await? else {
+        return Ok(());
+    };
+    sqlx::query(
+        "CREATE INDEX scarlett_api_run_alias_run \
+         ON public.scarlett_api_run_alias (org, project_id, run_id)",
+    )
+    .execute(&lab.pool)
+    .await?;
+    sqlx::query("CREATE TABLE public.scarlett_api_run_alias_run_alias (key text)")
+        .execute(&lab.pool)
+        .await?;
+    install_indexes(&lab.pool).await?;
+    assert!(index_present(&lab.pool, "scarlett_api_run_alias_run").await?);
+    sqlx::query("DROP TABLE public.scarlett_api_run_alias_run_alias")
+        .execute(&lab.pool)
+        .await?;
+    install_indexes(&lab.pool).await?;
+    assert!(index_present(&lab.pool, "scarlett_api_run_alias_run_alias").await?);
+    assert!(!index_present(&lab.pool, "scarlett_api_run_alias_run").await?);
+    lab.finish().await
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
+async fn maintenance_connection_does_not_inherit_startup_timeouts() -> Result<(), Box<dyn Error>> {
+    let Some(mut lab) = Lab::empty("performance_index_timeouts").await? else {
+        return Ok(());
+    };
+    sqlx::query(&format!("ALTER DATABASE {} SET lock_timeout = '30s'", lab.name))
+        .execute(&mut lab.admin)
+        .await?;
+    sqlx::query(&format!(
+        "ALTER DATABASE {} SET statement_timeout = '30s'",
+        lab.name
+    ))
+    .execute(&mut lab.admin)
+    .await?;
+    let mut plain = PgConnection::connect_with(&lab.pool.connect_options()).await?;
+    let inherited_lock_timeout: String = sqlx::query_scalar("SHOW lock_timeout")
+        .fetch_one(&mut plain)
+        .await?;
+    let inherited_statement_timeout: String = sqlx::query_scalar("SHOW statement_timeout")
+        .fetch_one(&mut plain)
+        .await?;
+    assert_eq!(inherited_lock_timeout, "30s");
+    assert_eq!(inherited_statement_timeout, "30s");
+    plain.close().await?;
+    let indexes = super::performance_index_pool(&lab.pool).await?;
+    let mut connection = indexes.acquire().await?;
+    let lock_timeout: String = sqlx::query_scalar("SHOW lock_timeout")
+        .fetch_one(&mut *connection)
+        .await?;
+    let statement_timeout: String = sqlx::query_scalar("SHOW statement_timeout")
+        .fetch_one(&mut *connection)
+        .await?;
+    assert_eq!(lock_timeout, "0");
+    assert_eq!(statement_timeout, "0");
+    drop(connection);
+    indexes.close().await;
+    lab.finish().await
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
+async fn index_maintenance_waits_for_another_server() -> Result<(), Box<dyn Error>> {
+    let Some(lab) = Lab::open("performance_index_advisory_guard").await? else {
+        return Ok(());
+    };
+    let mut held = lab.pool.acquire().await?;
+    sqlx::query("SELECT pg_advisory_lock($1)")
+        .bind(PERFORMANCE_INDEX_LOCK)
+        .execute(&mut *held)
+        .await?;
+    let pool = lab.pool.clone();
+    let waiting = tokio::spawn(async move {
+        if let Err(error) = install_indexes(&pool).await {
+            eprintln!("index installation failed: {error}");
+        }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    assert!(!index_present(&lab.pool, "factory_projects_org_updated_id_idx").await?);
+    sqlx::query("SELECT pg_advisory_unlock($1)")
+        .bind(PERFORMANCE_INDEX_LOCK)
+        .execute(&mut *held)
+        .await?;
+    waiting.await?;
+    assert!(index_present(&lab.pool, "factory_projects_org_updated_id_idx").await?);
+    let acquired: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
+        .bind(PERFORMANCE_INDEX_LOCK)
+        .fetch_one(&mut *held)
+        .await?;
+    assert!(acquired, "installer kept its advisory lock after finishing");
+    sqlx::query("SELECT pg_advisory_unlock($1)")
+        .bind(PERFORMANCE_INDEX_LOCK)
+        .execute(&mut *held)
+        .await?;
+    drop(held);
+    lab.finish().await
 }
 
 #[tokio::test]

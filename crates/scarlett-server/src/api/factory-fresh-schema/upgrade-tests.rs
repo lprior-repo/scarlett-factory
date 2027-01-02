@@ -260,6 +260,86 @@ async fn assert_same_schema_as_fresh(
 }
 
 #[tokio::test]
+async fn knowledge_timeline_key_preserves_stored_timestamps() -> TestResult {
+    let mut server = Server::start().await?;
+    let mut db = server.database("knowledge_milliseconds").await?;
+    ensure_public_schema(&mut db).await?;
+    run(
+        &mut db,
+        "ALTER TABLE scarlett_knowledge_sequence_items DROP COLUMN occurred_at_ms;
+         ALTER TABLE scarlett_knowledge_sequence_items ADD COLUMN occurred_at_ms BIGINT GENERATED ALWAYS AS (
+             trunc(extract(epoch FROM (occurred_at AT TIME ZONE 'UTC')) * 1000)::bigint
+         ) STORED;
+         INSERT INTO scarlett_knowledge_pages
+             (org_id,project_id,instance_key,id,scope_id,is_scope,name)
+         VALUES ('org','project','main','channel','channel',FALSE,'Channel');
+         INSERT INTO scarlett_knowledge_sequences
+             (org_id,project_id,instance_key,page_id,order_by)
+         VALUES ('org','project','main','channel','timeline');
+         INSERT INTO scarlett_knowledge_sequence_items
+             (org_id,project_id,instance_key,id,sequence_id,external_id,occurred_at)
+         VALUES ('org','project','main','before','channel','before','1969-12-31T23:59:59.999600Z'),
+                ('org','project','main','after','channel','after','2026-01-01T00:00:00.000200Z');",
+    )
+    .await?;
+    let old_key: i64 = sqlx::query_scalar(
+        "SELECT occurred_at_ms FROM scarlett_knowledge_sequence_items
+         WHERE org_id='org' AND id='before'",
+    )
+    .fetch_one(&mut db)
+    .await?;
+    assert_eq!(old_key, 0);
+    assert_eq!(
+        ensure_public_schema(&mut db).await?,
+        StartupSchemaOutcome::AlreadyPresent { altered: 0 }
+    );
+    let expression: String = sqlx::query_scalar(
+        "SELECT pg_get_expr(d.adbin, d.adrelid)
+         FROM pg_attrdef d
+         JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+         WHERE d.adrelid = 'scarlett_knowledge_sequence_items'::regclass
+           AND a.attname = 'occurred_at_ms'",
+    )
+    .fetch_one(&mut db)
+    .await?;
+    assert!(expression.contains("floor("), "{expression}");
+    let indexed: bool = sqlx::query_scalar(
+        "SELECT to_regclass('public.scarlett_knowledge_sequence_items_ms_idx') IS NOT NULL",
+    )
+    .fetch_one(&mut db)
+    .await?;
+    assert!(indexed);
+    let rows: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT id, to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US'), occurred_at_ms
+         FROM scarlett_knowledge_sequence_items WHERE org_id='org' ORDER BY id",
+    )
+    .fetch_all(&mut db)
+    .await?;
+    assert_eq!(
+        rows,
+        vec![
+            (
+                "after".to_owned(),
+                "2026-01-01 00:00:00.000200".to_owned(),
+                1_767_225_600_000
+            ),
+            (
+                "before".to_owned(),
+                "1969-12-31 23:59:59.999600".to_owned(),
+                -1
+            ),
+        ]
+    );
+    assert_eq!(
+        ensure_public_schema(&mut db).await?,
+        StartupSchemaOutcome::AlreadyPresent { altered: 0 }
+    );
+    db.close().await?;
+    server.db.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn workflow_project_backfill_uses_only_unambiguous_stored_bindings() -> TestResult {
     let mut server = Server::start().await?;
     let mut db = server.database("workflow_projects").await?;

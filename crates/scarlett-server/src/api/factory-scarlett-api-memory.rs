@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use axum::{Extension, extract::Request, http::StatusCode, response::Response};
 use scarlett_runtime::pg::{
     memory_api::{self, MemoryScope},
-    scarlett_memory::{MemoryError, NewMessage, NewThread, Order},
+    scarlett_memory::{MemoryError, NewMessage, Order},
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -276,7 +276,11 @@ fn invalid_query_field(headers: &axum::http::HeaderMap, field: &str) -> Response
 
 fn status(agent_id: Option<&str>, headers: &axum::http::HeaderMap) -> Response {
     match agent_id {
-        Some(_) => native_json(StatusCode::OK, json!({"result":true}), headers),
+        Some(_) => native_json(
+            StatusCode::OK,
+            json!({"result":true,"memoryType":"local"}),
+            headers,
+        ),
         None => invalid_agent_id(headers),
     }
 }
@@ -909,21 +913,61 @@ const RESERVED_THREAD_METADATA_KEYS: &[&str] = &[
     "__mastra_thread_branch_parent",
     "__mastra_thread_branch_state",
     "memoryTokenLimiter",
-    "parentThreadId",
-    "branchPointMessageId",
-    "branchPointCreatedAt",
-    "branchCreatedAt",
-    "workingMemory",
 ];
 
-fn reserved_metadata_issues(body: &Value) -> Vec<Value> {
-    body.get("metadata")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flat_map(|metadata| metadata.keys())
-        .filter(|key| RESERVED_THREAD_METADATA_KEYS.contains(&key.as_str()))
-        .map(|key| issue(&format!("metadata.{key}"), "Reserved thread metadata key"))
-        .collect()
+fn server_owned_metadata_key(key: &str) -> bool {
+    key == "permissionRules" || key == "toolGrants" || key.starts_with("sessionPreferences")
+}
+
+fn reserved_metadata_key<'a>(supplied: &'a Value, stored: Option<&Value>) -> Option<&'a str> {
+    let metadata = supplied.as_object()?;
+    RESERVED_THREAD_METADATA_KEYS.iter().copied().find(|key| {
+        metadata.get(*key).is_some()
+            && stored
+                .and_then(Value::as_object)
+                .and_then(|stored| stored.get(*key))
+                != metadata.get(*key)
+    })
+}
+
+fn prepared_metadata(
+    supplied: Option<&Value>,
+    stored: Option<&Value>,
+) -> Result<Option<Value>, String> {
+    if let Some(key) = supplied.and_then(|value| reserved_metadata_key(value, stored)) {
+        return Err(key.to_owned());
+    }
+    let carried = stored.and_then(Value::as_object).map(|stored| {
+        stored
+            .iter()
+            .filter(|(key, _)| server_owned_metadata_key(key))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect::<serde_json::Map<_, _>>()
+    });
+    if supplied.is_none() && carried.as_ref().is_none_or(serde_json::Map::is_empty) {
+        return Ok(None);
+    }
+    let mut result = Value::Object(
+        supplied
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default(),
+    );
+    if let Some(object) = result.as_object_mut() {
+        object.retain(|key, _| !server_owned_metadata_key(key));
+        if let Some(carried) = carried {
+            object.extend(carried);
+        }
+    }
+    Ok(Some(result))
+}
+
+fn reserved_metadata(headers: &axum::http::HeaderMap, key: &str) -> Response {
+    native_json(
+        StatusCode::CONFLICT,
+        json!({"error":{"code":"BRANCH_MUTATION_CONFLICT","message":format!("Thread metadata key \"{key}\" is reserved for Mastra-managed memory state.")}}),
+        headers,
+    )
 }
 
 fn unexpected_keys(body: &Value, allowed: &[&str]) -> Vec<Value> {
@@ -946,7 +990,6 @@ fn update_thread_body_issues(body: &Value) -> Vec<Value> {
     optional_string_issue(body, "title")
         .into_iter()
         .chain(optional_record_issue(body, "metadata"))
-        .chain(reserved_metadata_issues(body))
         .chain(optional_string_issue(body, "resourceId"))
         .chain(unexpected_keys(body, &["title", "metadata", "resourceId"]))
         .collect()
@@ -971,7 +1014,6 @@ fn create_thread_body_issues(body: &Value) -> Vec<Value> {
         .into_iter()
         .chain(optional_string_issue(body, "title"))
         .chain(optional_record_issue(body, "metadata"))
-        .chain(reserved_metadata_issues(body))
         .chain(optional_string_issue(body, "threadId"))
         .chain(unexpected_keys(
             body,

@@ -9,6 +9,7 @@ pub const ADDITIVE_MIGRATIONS: &[&str] = &[
     include_str!("../../../../../migrations/0474-stored-workflow-scope.sql"),
     include_str!("../../../../../migrations/0482-agent-thread-leases.sql"),
     include_str!("../../../../../migrations/0483-flow-run-control.sql"),
+    include_str!("../../../../../migrations/0487-ma16-vault-grants.sql"),
 ];
 use sqlx::{Postgres, Transaction};
 
@@ -30,6 +31,7 @@ pub async fn install(transaction: &mut Transaction<'_, Postgres>) -> Result<i64,
         include_str!("../../../../../migrations/0471-flow-step-attempt-times.sql"),
         include_str!("../../../../../migrations/0482-agent-thread-leases.sql"),
         include_str!("../../../../../migrations/0484-session-turn-event-outbox.sql"),
+        include_str!("../../../../../migrations/0487-ma16-vault-grants.sql"),
     ] {
         if migration.contains("scarlett_legacy_project_id") {
             let timeout: String = sqlx::query_scalar("SHOW statement_timeout")
