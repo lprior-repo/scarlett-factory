@@ -160,8 +160,12 @@ fn mcp_canonical_bytes(replacement: &McpServerReplace) -> Result<Vec<u8>, Config
     .map_err(|_| ConfigurationError::store(ConfigurationKind::McpServer))
 }
 
-fn mcp_revision(replacement: &McpServerReplace) -> Result<ConfigurationRevision, ConfigurationError> {
-    Ok(ConfigurationRevision::from_bytes(&mcp_canonical_bytes(replacement)?))
+fn mcp_revision(
+    replacement: &McpServerReplace,
+) -> Result<ConfigurationRevision, ConfigurationError> {
+    Ok(ConfigurationRevision::from_bytes(&mcp_canonical_bytes(
+        replacement,
+    )?))
 }
 
 #[derive(Serialize, Default)]
@@ -223,7 +227,9 @@ struct LifecycleLayer {
     auto_stop: Option<String>,
 }
 
-fn environment_layer(settings: &EnvironmentSettings) -> Result<EnvironmentLayer<'_>, ConfigurationError> {
+fn environment_layer(
+    settings: &EnvironmentSettings,
+) -> Result<EnvironmentLayer<'_>, ConfigurationError> {
     let image = if settings.image.docker.is_none() && settings.image.dockerfile.is_none() {
         None
     } else {
@@ -267,7 +273,10 @@ fn environment_layer(settings: &EnvironmentSettings) -> Result<EnvironmentLayer<
         Some(LifecycleLayer {
             preserve: settings.lifecycle.preserve.then_some(true),
             stop_on_terminal: (!settings.lifecycle.stop_on_terminal).then_some(false),
-            auto_stop: settings.lifecycle.auto_stop.map(|duration| duration.to_string()),
+            auto_stop: settings
+                .lifecycle
+                .auto_stop
+                .map(|duration| duration.to_string()),
         })
     };
     Ok(EnvironmentLayer {
@@ -301,6 +310,7 @@ fn environment_canonical_bytes(
 fn environment_revision(
     settings: &EnvironmentSettings,
 ) -> Result<ConfigurationRevision, ConfigurationError> {
-    Ok(ConfigurationRevision::from_bytes(&environment_canonical_bytes(settings)?))
+    Ok(ConfigurationRevision::from_bytes(
+        &environment_canonical_bytes(settings)?,
+    ))
 }
-

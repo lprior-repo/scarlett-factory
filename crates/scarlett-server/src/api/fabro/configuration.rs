@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
@@ -16,8 +16,9 @@ mod configuration_service;
 mod configuration_store;
 mod configuration_validation;
 
+pub use crate::units::parity::ProjectScope as Scope;
 pub use configuration_service::ConfigurationService;
-pub use configuration_store::PgConfigurationStore;
+pub use configuration_store::{EnvironmentStore, McpServerStore, PgConfigurationStore};
 
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 
@@ -156,26 +157,6 @@ impl fmt::Display for ConfigurationRevision {
 impl Serialize for ConfigurationRevision {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&self.0)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Scope {
-    org_id: String,
-    project_id: uuid::Uuid,
-}
-
-impl Scope {
-    pub fn new(org_id: String, project_id: uuid::Uuid) -> Self {
-        Self { org_id, project_id }
-    }
-
-    pub fn org_id(&self) -> &str {
-        &self.org_id
-    }
-
-    pub fn project_id(&self) -> uuid::Uuid {
-        self.project_id
     }
 }
 
@@ -804,4 +785,3 @@ impl HostProcessPolicy for SettingsHostProcessPolicy {
         self.enabled
     }
 }
-

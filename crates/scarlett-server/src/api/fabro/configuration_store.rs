@@ -136,7 +136,10 @@ fn bind_environment_write<'q>(
         .bind(settings.resources.memory.map(|value| value.to_string()))
         .bind(settings.resources.disk.map(|value| value.to_string()))
         .bind(settings.network.mode.as_str())
-        .bind(list_json(&settings.network.allow, ConfigurationKind::Environment)?)
+        .bind(list_json(
+            &settings.network.allow,
+            ConfigurationKind::Environment,
+        )?)
         .bind(settings.lifecycle.preserve)
         .bind(settings.lifecycle.stop_on_terminal)
         .bind(settings.lifecycle.auto_stop.map(|value| value.to_string()))
@@ -229,7 +232,10 @@ fn default_environment() -> Result<Environment, ConfigurationError> {
 
 fn mcp_from_row(row: &sqlx::postgres::PgRow) -> Result<McpServer, ConfigurationError> {
     let kind = ConfigurationKind::McpServer;
-    let id = mcp_id(row.try_get("id").map_err(|_| ConfigurationError::store(kind))?)?;
+    let id = mcp_id(
+        row.try_get("id")
+            .map_err(|_| ConfigurationError::store(kind))?,
+    )?;
     let revision = stored_revision(
         row.try_get("revision")
             .map_err(|_| ConfigurationError::store(kind))?,
@@ -308,7 +314,10 @@ fn mcp_from_row(row: &sqlx::postgres::PgRow) -> Result<McpServer, ConfigurationE
 
 fn environment_from_row(row: &sqlx::postgres::PgRow) -> Result<Environment, ConfigurationError> {
     let kind = ConfigurationKind::Environment;
-    let id = environment_id(row.try_get("id").map_err(|_| ConfigurationError::store(kind))?)?;
+    let id = environment_id(
+        row.try_get("id")
+            .map_err(|_| ConfigurationError::store(kind))?,
+    )?;
     let revision = stored_revision(
         row.try_get("revision")
             .map_err(|_| ConfigurationError::store(kind))?,
@@ -457,12 +466,14 @@ fn bind_mcp_write<'q>(
         .bind(port)
         .bind(env_json)
         .bind(headers_json)
-        .bind(i64::try_from(replacement.startup_timeout_secs).map_err(|_| {
-            ConfigurationError::Validation(format!(
-                "mcp server startup_timeout_secs value {} exceeds the signed 64-bit range",
-                replacement.startup_timeout_secs
-            ))
-        })?)
+        .bind(
+            i64::try_from(replacement.startup_timeout_secs).map_err(|_| {
+                ConfigurationError::Validation(format!(
+                    "mcp server startup_timeout_secs value {} exceeds the signed 64-bit range",
+                    replacement.startup_timeout_secs
+                ))
+            })?,
+        )
         .bind(i64::try_from(replacement.tool_timeout_secs).map_err(|_| {
             ConfigurationError::Validation(format!(
                 "mcp server tool_timeout_secs value {} exceeds the signed 64-bit range",
@@ -690,7 +701,10 @@ impl EnvironmentStore for PgConfigurationStore {
             .fetch_all(&store.pool)
             .await
             .map_err(|_| ConfigurationError::store(ConfigurationKind::Environment))?;
-            let mut environments = rows.iter().map(environment_from_row).collect::<Result<Vec<_>, _>>()?;
+            let mut environments = rows
+                .iter()
+                .map(environment_from_row)
+                .collect::<Result<Vec<_>, _>>()?;
             environments.push(local_environment()?);
             environments.sort_by(|left, right| left.id.cmp(&right.id));
             Ok(environments)
