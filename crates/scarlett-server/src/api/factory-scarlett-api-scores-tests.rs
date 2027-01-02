@@ -184,6 +184,132 @@ async fn span_scores_read_scoped_scorer_rows_with_and_without_telemetry()
 }
 
 #[tokio::test]
+async fn trace_scores_include_every_span_and_get_matches_only_the_requested_trace()
+-> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    let local_router = router.layer(axum::Extension(
+        crate::units::observability_store::LocalObservabilityForTest,
+    ));
+    for (id, user, org, trace, span) in [
+        ("trace-root", LOCAL_USER, LOCAL_ORG, "trace-x", "root"),
+        ("trace-child", LOCAL_USER, LOCAL_ORG, "trace-x", "child"),
+        ("trace-null-span", LOCAL_USER, LOCAL_ORG, "trace-x", ""),
+        ("trace-other", LOCAL_USER, LOCAL_ORG, "trace-y", "root"),
+        ("trace-foreign-user", "other", LOCAL_ORG, "trace-x", "child"),
+        ("trace-foreign-org", LOCAL_USER, "other", "trace-x", "child"),
+    ] {
+        insert_score(
+            &pool,
+            id,
+            "trace-run",
+            Some(user),
+            Some(org),
+            7.5,
+            "judge",
+            "entity",
+            Some(trace),
+            (!span.is_empty()).then_some(span),
+        )
+        .await?;
+    }
+    sqlx::query(r#"UPDATE scarlett_scorers SET "createdAt"='2025-01-01' WHERE id='trace-root'"#)
+        .execute(&pool)
+        .await?;
+    sqlx::query(r#"UPDATE scarlett_scorers SET "createdAt"='2025-01-03' WHERE id='trace-child'"#)
+        .execute(&pool)
+        .await?;
+
+    let (status, body) = send(
+        &local_router,
+        Method::GET,
+        "/api/observability/traces/trace-x/scores?page=0&perPage=2",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["pagination"],
+        json!({"page":0,"perPage":2,"total":3,"hasMore":true})
+    );
+    let scores = body["scores"].as_array().ok_or("missing scores")?;
+    assert_eq!(scores.len(), 2, "{body}");
+    assert_eq!(scores[0]["id"], "trace-child");
+    assert_eq!(scores[0]["spanId"], "child");
+    assert_eq!(scores[1]["id"], "trace-null-span");
+    assert!(scores[1].get("spanId").is_none());
+
+    let (status, body) = send(
+        &local_router,
+        Method::GET,
+        "/api/observability/traces/trace-x/scores?page=1&perPage=2",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["pagination"]["hasMore"], false);
+    assert_eq!(body["scores"][0]["id"], "trace-root");
+    assert_eq!(body["scores"][0]["spanId"], "root");
+
+    for (score_id, expected) in [
+        ("trace-child", Some("trace-child")),
+        ("trace-other", None),
+        ("trace-foreign-user", None),
+        ("missing", None),
+    ] {
+        let (status, body) = send(
+            &local_router,
+            Method::GET,
+            &format!("/api/observability/traces/trace-x/scores/{score_id}"),
+            None,
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{score_id}: {body}");
+        match expected {
+            Some(expected) => {
+                assert_eq!(body["score"]["id"], expected, "{score_id}: {body}");
+                assert_eq!(body["score"]["spanId"], "child");
+            }
+            None => assert_eq!(body, json!({"score":null}), "{score_id}: {body}"),
+        }
+    }
+
+    let (status, body) = send(
+        &local_router,
+        Method::GET,
+        "/api/observability/traces/unknown/scores",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!({"pagination":{"page":0,"perPage":10,"total":0,"hasMore":false},"scores":[]})
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn score_trace_reads_require_the_local_observability_store() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, _) = fixture(&db).await?;
+    for uri in [
+        "/api/observability/traces/trace-x/scores",
+        "/api/observability/traces/trace-x/root/scores",
+        "/api/observability/traces/trace-x/scores/score-x",
+    ] {
+        let (status, body) = send(&router, Method::GET, uri, None).await?;
+        assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{uri}: {body}");
+        assert_eq!(
+            body,
+            json!({"error":"Observability storage domain is not available"}),
+            "{uri}: {body}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn span_scores_validate_before_lookup_and_keep_real_empty_pagination()
 -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;

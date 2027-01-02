@@ -5,6 +5,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
+use std::borrow::Cow;
 
 use super::{Original, native_json, observability_numeric_aggregate::Signal};
 
@@ -617,6 +618,9 @@ pub(super) async fn handle(
         if !matches!(*request.method(), Method::GET | Method::HEAD) {
             return not_found();
         }
+        if !local {
+            return observability_unavailable(request.uri().query(), headers);
+        }
         return super::factory_scarlett_api_scores::list_span(&storage.pool, request, trace, span)
             .await;
     }
@@ -1026,11 +1030,7 @@ fn observability_unavailable(query: Option<&str>, headers: &axum::http::HeaderMa
 }
 
 fn is_delta_query(query: &str) -> bool {
-    form_urlencoded::parse(query.as_bytes())
-        .filter(|(name, _)| name == "mode")
-        .map(|(_, value)| value)
-        .last()
-        .is_some_and(|mode| mode == "delta")
+    query_value(Some(query), "mode").is_some_and(|mode| mode == "delta")
 }
 
 fn query_has(query: Option<&str>, key: &str) -> bool {
@@ -1041,16 +1041,18 @@ fn query_has_value(query: Option<&str>, key: &str, expected: &str) -> bool {
     query_value(query, key).is_some_and(|value| value == expected)
 }
 
-fn query_value<'a>(query: Option<&'a str>, key: &str) -> Option<&'a str> {
-    query?
-        .split('&')
-        .filter_map(|pair| pair.split_once('='))
-        .find_map(|(name, value)| (name == key).then_some(value))
+fn query_value<'a>(query: Option<&'a str>, key: &str) -> Option<Cow<'a, str>> {
+    form_urlencoded::parse(query?.as_bytes())
+        .filter(|(name, _)| name == key)
+        .map(|(_, value)| value)
+        .last()
 }
 
 #[cfg(test)]
 mod query_validation_tests {
-    use super::{StatusCode, validate_pagination_and_filters};
+    use super::{
+        StatusCode, is_delta_query, query_has, query_value, validate_pagination_and_filters,
+    };
 
     #[test]
     fn delta_refinements_and_orderby_enums() {
@@ -1070,16 +1072,103 @@ mod query_validation_tests {
             .expect("bad direction");
         assert_eq!(r.status(), StatusCode::BAD_REQUEST);
     }
+    #[test]
     fn mode_must_be_a_supported_value_for_every_occurrence() {
         let headers = axum::http::HeaderMap::new();
         assert!(validate_pagination_and_filters(Some("mode=page"), &headers).is_none());
         assert!(validate_pagination_and_filters(Some("mode=delta"), &headers).is_none());
-        let response = validate_pagination_and_filters(Some("mode=unknown"), &headers)
-            .expect("unknown mode must be rejected");
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        let response = validate_pagination_and_filters(Some("mode=page&mode=unknown"), &headers)
-            .expect("an unknown repeated mode must be rejected");
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        for query in [
+            "mode=unknown",
+            "mode=page&mode=unknown",
+            "mode=unknown&mode=delta",
+            "mode=delta&mode=unknown",
+        ] {
+            let response = validate_pagination_and_filters(Some(query), &headers)
+                .expect("an unknown mode occurrence must be rejected");
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{query}");
+        }
+    }
+
+    #[test]
+    fn decoded_last_occurrence_drives_validation_and_delta_dispatch() {
+        let headers = axum::http::HeaderMap::new();
+        for query in ["mode=page&mode=delta", "mode=%64elta"] {
+            assert!(is_delta_query(query), "{query}");
+            assert!(validate_pagination_and_filters(Some(query), &headers).is_none());
+        }
+        for query in ["mode=delta&mode=page", "mode=%70age"] {
+            assert!(!is_delta_query(query), "{query}");
+            assert!(validate_pagination_and_filters(Some(query), &headers).is_none());
+        }
+        assert!(is_delta_query("mode=page&mode=delta&mode=page&mode=delta"));
+        assert!(!is_delta_query("mode=delta&mode=page&mode=delta&mode=page"));
+        assert!(
+            validate_pagination_and_filters(Some("mode=delta&mode=page&after=x"), &headers)
+                .is_some()
+        );
+        assert!(
+            validate_pagination_and_filters(Some("mode=page&mode=delta&page=1"), &headers)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn decoded_last_occurrence_applies_to_every_validated_key() {
+        let headers = axum::http::HeaderMap::new();
+        for query in [
+            "page=-1&page=0",
+            "page=%30",
+            "perPage=0&perPage=10",
+            "perPage=101&perPage=10",
+            "entityType=bogus&entityType=agent",
+            "field=traceId&field=endedAt",
+            "direction=asc&direction=ASC",
+        ] {
+            assert!(
+                validate_pagination_and_filters(Some(query), &headers).is_none(),
+                "{query}"
+            );
+        }
+        for query in [
+            "page=0&page=-1",
+            "perPage=10&perPage=0",
+            "perPage=10&perPage=101",
+            "entityType=agent&entityType=bogus",
+            "field=endedAt&field=traceId",
+            "direction=ASC&direction=asc",
+        ] {
+            let response = validate_pagination_and_filters(Some(query), &headers)
+                .expect("the last occurrence must be validated");
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{query}");
+        }
+        assert_eq!(
+            query_value(Some("page=%31&page=%32"), "page").as_deref(),
+            Some("2")
+        );
+        assert_eq!(
+            query_value(Some("unrelated=x&page=first&page=last"), "page").as_deref(),
+            Some("last")
+        );
+    }
+
+    #[test]
+    fn bare_and_empty_keys_are_present_but_not_delta() {
+        let headers = axum::http::HeaderMap::new();
+        for query in ["mode", "mode=", "mode&mode=delta&mode"] {
+            assert!(!is_delta_query(query), "{query}");
+            assert!(query_has(Some(query), "mode"), "{query}");
+            let response = validate_pagination_and_filters(Some(query), &headers)
+                .expect("an empty mode is unsupported");
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{query}");
+        }
+        assert!(query_has(Some("limit"), "limit"));
+        assert!(query_has(Some("limit="), "limit"));
+        assert!(!query_has(Some("unrelated=1"), "limit"));
+        assert!(validate_pagination_and_filters(Some("limit"), &headers).is_some());
+        assert!(validate_pagination_and_filters(Some("limit&mode=delta"), &headers).is_none());
+        assert!(
+            validate_pagination_and_filters(Some("mode=delta&mode=page&limit"), &headers).is_some()
+        );
     }
 }
 
@@ -1151,7 +1240,7 @@ fn validate_pagination_and_filters(
             "memory",
             "classifier",
         ];
-        if !valid_types.contains(&entity_type) {
+        if !valid_types.contains(&entity_type.as_ref()) {
             issues.push(json!({
                 "field": "entityType",
                 "message": "Invalid option: expected one of \"agent\"|\"scorer\"|\"rag_ingestion\"|\"trajectory\"|\"input_processor\"|\"input_step_processor\"|\"output_processor\"|\"output_step_processor\"|\"tool_result_processor\"|\"workflow_step\"|\"tool\"|\"mcp_server\"|\"workflow_run\"|\"memory\"|\"classifier\""
@@ -1159,7 +1248,7 @@ fn validate_pagination_and_filters(
         }
     }
 
-    let delta_mode = query_value(query, "mode") == Some("delta");
+    let delta_mode = query_value(query, "mode").is_some_and(|mode| mode == "delta");
     if delta_mode {
         for (field, message) in [
             ("page", "`page` is not allowed when `mode=delta`"),
@@ -1184,12 +1273,12 @@ fn validate_pagination_and_filters(
         }
     }
     if let Some(field) = query_value(query, "field") {
-        if !matches!(field, "startedAt" | "endedAt") {
+        if !matches!(field.as_ref(), "startedAt" | "endedAt") {
             issues.push(json!({"field": "field", "message": "Invalid option: expected one of \"startedAt\" | \"endedAt\""}));
         }
     }
     if let Some(direction) = query_value(query, "direction") {
-        if !matches!(direction, "ASC" | "DESC") {
+        if !matches!(direction.as_ref(), "ASC" | "DESC") {
             issues.push(json!({"field": "direction", "message": "Invalid option: expected one of \"ASC\" | \"DESC\""}));
         }
     }
