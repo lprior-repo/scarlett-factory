@@ -157,7 +157,7 @@ pub(crate) struct SecretKey(Aes256Gcm);
 
 #[derive(Debug, thiserror::Error)]
 #[error("could not encrypt sandbox environment value")]
-pub(super) struct EncryptError;
+pub(crate) struct EncryptError;
 
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -169,7 +169,7 @@ struct Envelope<T> {
 }
 
 #[derive(Debug, thiserror::Error)]
-pub(super) enum DecryptError {
+pub(crate) enum DecryptError {
     #[error("[FactorySecretEncryption] Invalid encrypted value.")]
     Envelope,
     #[error("[FactorySecretEncryption] Unknown key id.")]
@@ -194,7 +194,7 @@ impl SecretKey {
         Aes256Gcm::new_from_slice(&decoded).ok().map(Self)
     }
 
-    pub(super) fn encrypt<T: serde::Serialize + ?Sized>(
+    pub(crate) fn encrypt<T: serde::Serialize + ?Sized>(
         &self,
         secret: &T,
     ) -> Result<String, EncryptError> {
@@ -226,7 +226,7 @@ impl SecretKey {
         Ok(format!("{ENVELOPE_PREFIX}{}", URL_SAFE_NO_PAD.encode(json)))
     }
 
-    pub(super) fn decrypt(&self, stored: &str) -> Result<Value, DecryptError> {
+    pub(crate) fn decrypt(&self, stored: &str) -> Result<Value, DecryptError> {
         self.decrypt_at_depth(stored, 0)
     }
 

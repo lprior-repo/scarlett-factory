@@ -88,6 +88,8 @@ async fn native_route_registry_guard(
 ) -> Response {
     let routed = super::factory_scarlett_api_stored_agents::hono_routed_path(request.uri().path());
     if matches!(&original, Original::Disabled)
+        && request.uri().path() != "/install"
+        && !request.uri().path().starts_with("/install/")
         && !factory_route_registry::registered_request(&request, &routed)
     {
         return factory_route_registry::fallback(State(original), request).await;
@@ -986,7 +988,13 @@ pub(super) fn router_with_provider_registry(
     let github_raw = configured_loopback_upstream("SCARLETT_SKILLS_SH_GITHUB_RAW_BASE");
     let boards = factory_board_routes::router(original.clone());
     let integration_readiness = Arc::clone(&projects.integrations_readiness);
+    let install = super::fabro::fb02::router(
+        projects.pool.clone(),
+        projects.sandbox_env_key.clone(),
+        projects.provider_check_client.clone(),
+    );
     let routes = Router::new()
+        .merge(install)
         .merge(verification::routes())
         .merge(api_root_routes::router())
         .merge(api_discovery_routes::router())

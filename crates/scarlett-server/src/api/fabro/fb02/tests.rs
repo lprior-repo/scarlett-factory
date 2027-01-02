@@ -1,0 +1,518 @@
+use super::router_with_state;
+use super::store::{InstallState, ORG, PROJECT};
+use crate::units::SandboxEnvKey;
+use crate::units::factory_scarlett_api_agent_controller::test_support::storage_at;
+use axum::body::{Body, to_bytes};
+use axum::extract::Path;
+use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use axum::response::IntoResponse;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use replay_db_rs::{ReplayDb, ToolPaths};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use std::error::Error;
+use tokio::net::TcpListener;
+use tokio::task::JoinHandle;
+use tower::ServiceExt;
+const TOKEN: &str = "install-test-token";
+const LLM_KEY: &str = "llm-secret";
+const GITHUB_KEY: &str = "github-secret";
+const AWS_SECRET: &str = "secret-key";
+const DAYTONA_KEY: &str = "daytona-secret";
+type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
+struct Fixture {
+    app: Router,
+    pool: PgPool,
+    key: SandboxEnvKey,
+    _db: ReplayDb,
+}
+struct ServerGuard(JoinHandle<std::io::Result<()>>);
+impl Drop for ServerGuard {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+async fn fixture() -> TestResult<Fixture> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    let key = SandboxEnvKey::from_config("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
+        .ok_or("invalid test key")?;
+    let state = InstallState::for_test(
+        storage.pool.clone(),
+        key.clone(),
+        storage.provider_check_client.clone(),
+        TOKEN,
+    )
+    .with_local_root("/install-test/objects");
+    Ok(Fixture {
+        app: router_with_state(state),
+        pool: storage.pool,
+        key,
+        _db: db,
+    })
+}
+async fn request(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    body: Option<Value>,
+    authorized: bool,
+) -> TestResult<(StatusCode, HeaderMap, Value)> {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::HOST, "localhost")
+        .header(header::CONTENT_TYPE, "application/json");
+    if authorized {
+        builder = builder.header("x-install-token", TOKEN);
+    }
+    let request =
+        builder.body(body.map_or_else(Body::empty, |body| Body::from(body.to_string())))?;
+    let response = app.clone().oneshot(request).await?;
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = to_bytes(response.into_body(), 4_194_304).await?;
+    let body = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+    };
+    Ok((status, headers, body))
+}
+async fn put(app: &Router, path: &str, body: Value) -> TestResult<(StatusCode, Value)> {
+    let (status, _, body) = request(
+        app,
+        Method::PUT,
+        &format!("{path}?token={TOKEN}"),
+        Some(body),
+        false,
+    )
+    .await?;
+    Ok((status, body))
+}
+async fn upstream() -> TestResult<(String, ServerGuard)> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let app = Router::new()
+        .route("/v1/messages", post(anthropic))
+        .route("/v1/chat/completions", post(openai))
+        .route(
+            "/v1beta/models/gemini-2.5-flash:generateContent",
+            post(gemini),
+        )
+        .route("/user", get(github_user))
+        .route("/app-manifests/{code}/conversions", post(github_conversion))
+        .route("/sandbox", get(daytona_sandboxes))
+        .route("/api-keys/current", get(daytona_key))
+        .route("/{bucket}", get(s3_bucket));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    Ok((format!("http://{address}"), ServerGuard(server)))
+}
+async fn anthropic(headers: HeaderMap, Json(body): Json<Value>) -> impl IntoResponse {
+    assert_eq!(
+        headers
+            .get("x-api-key")
+            .and_then(|value| value.to_str().ok()),
+        Some(LLM_KEY)
+    );
+    assert_eq!(body["max_tokens"], 8);
+    Json(json!({"content": [{"type": "text", "text": "OK"}]}))
+}
+async fn openai(headers: HeaderMap, Json(body): Json<Value>) -> impl IntoResponse {
+    assert_eq!(
+        headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok()),
+        Some("Bearer llm-secret")
+    );
+    assert_eq!(body["stream"], false);
+    Json(json!({"choices": [{"message": {"content": "OK"}}]}))
+}
+async fn gemini(headers: HeaderMap) -> impl IntoResponse {
+    assert_eq!(
+        headers
+            .get("x-goog-api-key")
+            .and_then(|value| value.to_str().ok()),
+        Some(LLM_KEY)
+    );
+    Json(json!({"candidates": [{"content": {"parts": [{"text": "OK"}]}}]}))
+}
+async fn github_user(headers: HeaderMap) -> impl IntoResponse {
+    assert_eq!(
+        headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok()),
+        Some("Bearer github-secret")
+    );
+    Json(json!({"login": "octocat"}))
+}
+async fn github_conversion(Path(code): Path<String>) -> impl IntoResponse {
+    assert_eq!(code, "manifest_code-1");
+    Json(
+        json!({"id": 42, "slug": "scarlett-test", "client_id": "client-id", "client_secret": "client-secret", "webhook_secret": "**redacted**", "pem": "private-key"}),
+    )
+}
+async fn daytona_sandboxes(headers: HeaderMap) -> impl IntoResponse {
+    assert_eq!(
+        headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok()),
+        Some("Bearer daytona-secret")
+    );
+    Json(json!({"items": [], "nextCursor": null}))
+}
+async fn daytona_key() -> impl IntoResponse {
+    Json(json!({"permissions": ["write:snapshots", "write:sandboxes"]}))
+}
+async fn s3_bucket(Path(bucket): Path<String>, headers: HeaderMap) -> impl IntoResponse {
+    assert_eq!(bucket, "artifacts-test");
+    let authorization = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    assert!(authorization.starts_with("AWS4-HMAC-SHA256 Credential=access-key/"));
+    assert!(authorization.contains("/us-east-1/s3/aws4_request"));
+    assert!(headers.contains_key("x-amz-date"));
+    assert_eq!(
+        headers
+            .get("x-amz-content-sha256")
+            .and_then(|value| value.to_str().ok()),
+        Some("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+    );
+    (StatusCode::OK, "<?xml version=\"1.0\"?><ListBucketResult/>")
+}
+fn configured_state(fixture: &Fixture, base: &str) -> InstallState {
+    InstallState::for_test(
+        fixture.pool.clone(),
+        fixture.key.clone(),
+        Default::default(),
+        TOKEN,
+    )
+    .with_local_root("/install-test/objects")
+    .with_provider_base_url("anthropic", base)
+    .with_provider_base_url("openai", base)
+    .with_provider_base_url("gemini", base)
+    .with_github_api_base_url(base)
+    .with_daytona_api_base_url(base)
+    .with_s3_endpoint(base)
+}
+async fn stored_secrets(fixture: &Fixture) -> TestResult<Value> {
+    let stored: Option<String> = sqlx::query_scalar("SELECT secrets FROM public.scarlett_install_session WHERE org_id = $1 AND project_id = $2 AND id = 'default'")
+        .bind(ORG).bind(PROJECT).fetch_one(&fixture.pool).await?;
+    let stored = stored.ok_or("missing encrypted secrets")?;
+    for secret in [
+        LLM_KEY,
+        GITHUB_KEY,
+        AWS_SECRET,
+        DAYTONA_KEY,
+        "client-secret",
+        "private-key",
+    ] {
+        assert!(!stored.contains(secret));
+    }
+    Ok(fixture.key.decrypt(&stored)?)
+}
+#[tokio::test]
+async fn session_requires_token_and_redacts_persisted_secrets() -> TestResult {
+    let fixture = fixture().await?;
+    let (status, _, _) =
+        request(&fixture.app, Method::GET, "/install/session", None, false).await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _, body) = request(
+        &fixture.app,
+        Method::GET,
+        &format!("/install/session?token={TOKEN}"),
+        None,
+        false,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["completed_steps"], json!([]));
+    assert_eq!(
+        body["prefill"]["object_store_local_root"],
+        "/install-test/objects"
+    );
+    let (status, _) = put(
+        &fixture.app,
+        "/install/llm",
+        json!({"providers": [{"provider": "openai", "api_key": LLM_KEY}]}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = put(
+        &fixture.app,
+        "/install/github/token",
+        json!({"token": GITHUB_KEY, "username": "octocat"}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, _, body) = request(&fixture.app, Method::GET, "/install/session", None, true).await?;
+    assert_eq!(body["completed_steps"], json!(["llm", "github"]));
+    assert_eq!(
+        body["llm"],
+        json!({"providers": [{"provider": "openai", "configured": true}]})
+    );
+    assert_eq!(
+        body["github"],
+        json!({"strategy": "token", "username": "octocat"})
+    );
+    assert!(!body.to_string().contains(LLM_KEY));
+    assert!(!body.to_string().contains(GITHUB_KEY));
+    let decrypted = stored_secrets(&fixture).await?;
+    assert_eq!(decrypted["llm"]["providers"][0]["api_key"], LLM_KEY);
+    assert_eq!(decrypted["github"]["token"], GITHUB_KEY);
+    Ok(())
+}
+#[tokio::test]
+async fn configuration_validation_and_secret_reuse_match_install_contract() -> TestResult {
+    let fixture = fixture().await?;
+    let (status, body) = put(
+        &fixture.app,
+        "/install/server",
+        json!({"canonical_url": "https://example.com/"}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        body["errors"][0]["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("trailing slash"))
+    );
+    let (status, _) = put(
+        &fixture.app,
+        "/install/server",
+        json!({"canonical_url": "https://example.com"}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = put(
+        &fixture.app,
+        "/install/object-store",
+        json!({"provider": "local", "bucket": "forbidden"}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = put(
+        &fixture.app,
+        "/install/object-store",
+        json!({"provider": "local"}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = put(&fixture.app, "/install/object-store", json!({"provider": "s3", "bucket": "artifacts-test", "region": "us-east-1", "credential_mode": "access_key", "access_key_id": "access-key", "secret_access_key": AWS_SECRET})).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = put(&fixture.app, "/install/object-store", json!({"provider": "s3", "bucket": "artifacts-test", "region": "us-east-1", "credential_mode": "access_key"})).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = put(
+        &fixture.app,
+        "/install/sandbox",
+        json!({"provider": "daytona", "api_key": DAYTONA_KEY}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = put(
+        &fixture.app,
+        "/install/sandbox",
+        json!({"provider": "daytona"}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, _, body) = request(&fixture.app, Method::GET, "/install/session", None, true).await?;
+    assert_eq!(body["object_store"]["manual_credentials_saved"], true);
+    assert_eq!(body["sandbox"]["api_key_saved"], true);
+    assert!(!body.to_string().contains(AWS_SECRET));
+    assert!(!body.to_string().contains(DAYTONA_KEY));
+    let decrypted = stored_secrets(&fixture).await?;
+    assert_eq!(decrypted["object_store"]["secret_access_key"], AWS_SECRET);
+    assert_eq!(decrypted["sandbox"]["api_key"], DAYTONA_KEY);
+    Ok(())
+}
+#[tokio::test]
+async fn provider_probes_use_configured_upstreams_and_credentials() -> TestResult {
+    let fixture = fixture().await?;
+    let (base, _server) = upstream().await?;
+    let app = router_with_state(configured_state(&fixture, &base));
+    let (status, _) = put(&app, "/install/llm", json!({"providers": [{"provider": "anthropic", "api_key": LLM_KEY}, {"provider": "openai", "api_key": LLM_KEY}, {"provider": "gemini", "api_key": LLM_KEY}]})).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = put(
+        &app,
+        "/install/github/token",
+        json!({"token": GITHUB_KEY, "username": "octocat"}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = put(
+        &app,
+        "/install/sandbox",
+        json!({"provider": "daytona", "api_key": DAYTONA_KEY}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = put(&app, "/install/object-store", json!({"provider": "s3", "bucket": "artifacts-test", "region": "us-east-1", "credential_mode": "access_key", "access_key_id": "access-key", "secret_access_key": AWS_SECRET})).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    for provider in ["anthropic", "openai", "gemini"] {
+        let (status, _, body) = request(
+            &app,
+            Method::POST,
+            "/install/llm/test",
+            Some(json!({"provider": provider, "api_key": LLM_KEY})),
+            true,
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{provider}: {body}");
+        assert_eq!(body["ok"], true);
+    }
+    let (status, _, body) = request(
+        &app,
+        Method::POST,
+        "/install/github/token/test",
+        Some(json!({"token": GITHUB_KEY})),
+        true,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["username"], "octocat");
+    let (status, _, _) = request(
+        &app,
+        Method::POST,
+        "/install/sandbox/test",
+        Some(json!({"provider": "daytona"})),
+        true,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, _) = request(&app, Method::POST, "/install/object-store/test", Some(json!({"provider": "s3", "bucket": "artifacts-test", "region": "us-east-1", "credential_mode": "access_key"})), true).await?;
+    assert_eq!(status, StatusCode::OK);
+    Ok(())
+}
+#[tokio::test]
+async fn github_app_callback_is_single_use_and_persists_only_redacted_state() -> TestResult {
+    let fixture = fixture().await?;
+    let (base, _server) = upstream().await?;
+    let app = router_with_state(configured_state(&fixture, &base));
+    let (status, _) = put(
+        &app,
+        "/install/server",
+        json!({"canonical_url": "https://example.com"}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _, body) = request(&app, Method::POST, "/install/github/app/manifest", Some(json!({"owner": {"kind": "org", "slug": "scarlett"}, "app_name": "Scarlett Test", "allowed_username": "octocat"})), true).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body["github_form_action"],
+        "https://github.com/organizations/scarlett/settings/apps/new"
+    );
+    assert_eq!(
+        body["manifest"]["redirect_url"],
+        "https://example.com/install/github/app/redirect"
+    );
+    let nonce = body["state"].as_str().ok_or("missing state")?.to_owned();
+    let uri = format!("/install/github/app/redirect?state={nonce}&code=manifest_code-1");
+    let (status, headers, _) = request(&app, Method::GET, &uri, None, false).await?;
+    assert_eq!(status, StatusCode::FOUND);
+    assert_eq!(
+        headers
+            .get(header::LOCATION)
+            .and_then(|value| value.to_str().ok()),
+        Some(format!("/install/github/done?token={TOKEN}").as_str())
+    );
+    let (status, headers, _) = request(&app, Method::GET, &uri, None, false).await?;
+    assert_eq!(status, StatusCode::FOUND);
+    assert!(
+        headers
+            .get(header::LOCATION)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|location| location.contains("missing-install-github-app-state"))
+    );
+    let (_, _, body) = request(&app, Method::GET, "/install/session", None, true).await?;
+    assert_eq!(body["github"]["strategy"], "app");
+    assert_eq!(body["github"]["slug"], "scarlett-test");
+    assert!(!body.to_string().contains("client-secret"));
+    assert!(!body.to_string().contains("private-key"));
+    let decrypted = stored_secrets(&fixture).await?;
+    assert_eq!(decrypted["github"]["client_secret"], "client-secret");
+    assert_eq!(decrypted["github"]["pem"], "private-key");
+    Ok(())
+}
+async fn complete_steps(app: &Router) -> TestResult {
+    for (path, body) in [
+        (
+            "/install/server",
+            json!({"canonical_url": "https://example.com"}),
+        ),
+        ("/install/object-store", json!({"provider": "local"})),
+        ("/install/sandbox", json!({"provider": "docker"})),
+        ("/install/llm", json!({"providers": []})),
+        (
+            "/install/github/token",
+            json!({"token": GITHUB_KEY, "username": "octocat"}),
+        ),
+    ] {
+        let (status, _) = put(app, path, body).await?;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{path}");
+    }
+    Ok(())
+}
+#[tokio::test]
+async fn finish_validates_steps_returns_dev_token_and_closes_every_route() -> TestResult {
+    let fixture = fixture().await?;
+    let (status, _, body) =
+        request(&fixture.app, Method::POST, "/install/finish", None, true).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        body["errors"][0]["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("server"))
+    );
+    complete_steps(&fixture.app).await?;
+    let (status, _, body) =
+        request(&fixture.app, Method::POST, "/install/finish", None, true).await?;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(body["status"], "completing");
+    assert_eq!(body["restart_url"], "https://example.com");
+    assert!(
+        body["dev_token"]
+            .as_str()
+            .is_some_and(|token| !token.is_empty())
+    );
+    let (status, _, _) =
+        request(&fixture.app, Method::GET, "/install/session", None, false).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = request(
+        &fixture.app,
+        Method::PUT,
+        "/install/server",
+        Some(json!({"canonical_url": "https://other.example"})),
+        false,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let finished: bool = sqlx::query_scalar("SELECT finished_at IS NOT NULL FROM public.scarlett_install_session WHERE org_id = $1 AND project_id = $2 AND id = 'default'").bind(ORG).bind(PROJECT).fetch_one(&fixture.pool).await?;
+    assert!(finished);
+    Ok(())
+}
+#[tokio::test]
+async fn malformed_json_is_rejected_before_authentication_and_closed_install_wins() -> TestResult {
+    let fixture = fixture().await?;
+    let malformed = Request::builder()
+        .method(Method::PUT)
+        .uri("/install/server")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from("{"))?;
+    let response = fixture.app.clone().oneshot(malformed).await?;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    complete_steps(&fixture.app).await?;
+    let (status, _, _) = request(&fixture.app, Method::POST, "/install/finish", None, true).await?;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let closed = Request::builder()
+        .method(Method::PUT)
+        .uri("/install/server")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from("{"))?;
+    let response = fixture.app.oneshot(closed).await?;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    Ok(())
+}
