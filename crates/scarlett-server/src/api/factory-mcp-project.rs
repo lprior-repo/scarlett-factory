@@ -1,0 +1,147 @@
+use super::protocol::RpcError;
+use super::{Request, Response, StatusCode, json, native_json};
+use crate::units::ProjectReads;
+use scarlett_runtime::pg::mcp_server::ProjectRef;
+use sqlx::PgPool;
+
+use super::super::{factory_projects, factory_request_auth};
+
+pub(super) const PROJECT_HEADER: &str = "x-scarlett-project";
+const PROJECT_REQUIRED: &str = "Select a project with X-Scarlett-Project.";
+const PROJECT_NOT_FOUND: &str = "Project not found";
+const NO_DATABASE: &str = "Project data is unavailable";
+const UNAUTHORIZED: &str = "unauthorized";
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct McpProject {
+    pub(in crate::units) org_id: String,
+    pub(in crate::units) project_id: String,
+}
+
+impl McpProject {
+    pub(super) fn key(&self) -> ProjectRef<'_> {
+        ProjectRef {
+            org_id: &self.org_id,
+            project_id: &self.project_id,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::units) enum ScopeError {
+    AuthRequired,
+    NoProject,
+    UnknownProject,
+    NoDatabase,
+}
+
+impl ScopeError {
+    pub(in crate::units) fn rest(self, request: &Request) -> Response {
+        let (status, body) = match self {
+            Self::AuthRequired => (
+                StatusCode::UNAUTHORIZED,
+                json!({"error":UNAUTHORIZED}),
+            ),
+            Self::NoProject => (
+                StatusCode::BAD_REQUEST,
+                json!({"error":PROJECT_REQUIRED,"code":"project_required"}),
+            ),
+            Self::UnknownProject => (
+                StatusCode::NOT_FOUND,
+                json!({"error":PROJECT_NOT_FOUND,"code":"project_not_found"}),
+            ),
+            Self::NoDatabase => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":NO_DATABASE}),
+            ),
+        };
+        native_json(status, body, request.headers())
+    }
+
+    pub(super) fn rpc(self) -> RpcError {
+        match self {
+            Self::AuthRequired => RpcError::new(-32001, UNAUTHORIZED),
+            Self::NoProject => {
+                RpcError::new(-32602, PROJECT_REQUIRED).data(json!({"code":"project_required"}))
+            }
+            Self::UnknownProject => RpcError::new(-32602, PROJECT_NOT_FOUND)
+                .data(json!({"code":"project_not_found"})),
+            Self::NoDatabase => RpcError::new(-32603, NO_DATABASE),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(in crate::units) struct Scope {
+    pub(super) pool: PgPool,
+    pub(super) project: McpProject,
+}
+
+impl Scope {
+    /// Reads the project the caller named on *this* request. The header is the
+    /// only source of project identity; request extensions are never trusted.
+    pub(super) fn requested(request: &Request) -> Result<Self, ScopeError> {
+        let auth = factory_request_auth::resolve_request_auth(request)
+            .map_err(|_| ScopeError::AuthRequired)?;
+        let mut values = request.headers().get_all(PROJECT_HEADER).iter();
+        let Some(value) = values.next() else {
+            return Err(ScopeError::NoProject);
+        };
+        if values.next().is_some() {
+            return Err(ScopeError::NoProject);
+        }
+        let project_id = value
+            .to_str()
+            .map_err(|_| ScopeError::NoProject)?
+            .trim();
+        if project_id.is_empty() || project_id.len() > 128 || project_id.contains('\0') {
+            return Err(ScopeError::NoProject);
+        }
+        Ok(Self {
+            project: McpProject {
+                org_id: auth.org_id,
+                project_id: project_id.to_owned(),
+            },
+            pool: request
+                .extensions()
+                .get::<ProjectReads>()
+                .ok_or(ScopeError::NoDatabase)?
+                .pool
+                .clone(),
+        })
+    }
+
+    /// Confirms the named project exists in the caller's own organization.
+    /// Unknown and foreign projects are indistinguishable to the caller.
+    pub(super) async fn verify(self) -> Result<Self, ScopeError> {
+        if !factory_projects::is_uuid(&self.project.project_id) {
+            return Err(ScopeError::UnknownProject);
+        }
+        let member = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)",
+        )
+        .bind(&self.project.org_id)
+        .bind(&self.project.project_id)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|_| ScopeError::NoDatabase)?;
+        if !member {
+            return Err(ScopeError::UnknownProject);
+        }
+        Ok(self)
+    }
+
+    pub(in crate::units) async fn of(request: &Request) -> Result<Self, ScopeError> {
+        Self::requested(request)?.verify().await
+    }
+
+    /// Tools may be invoked without a project, but a project that was named
+    /// must still be real before it is forwarded to the wrapped routes.
+    pub(super) async fn optional(request: &Request) -> Result<Option<Self>, ScopeError> {
+        match Self::requested(request) {
+            Ok(scope) => scope.verify().await.map(Some),
+            Err(ScopeError::NoProject) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+}

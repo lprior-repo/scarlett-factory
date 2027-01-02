@@ -18,11 +18,8 @@ pub(crate) fn add_cors(origin: &HeaderMap, response: &mut HeaderMap) {
 }
 
 pub(super) fn get(request: &HeaderMap) -> Response {
-    let mut response = (
-        [(header::CONTENT_TYPE, "application/json")],
-        r#"{"success":true}"#,
-    )
-        .into_response();
+    let body = serde_json::json!({"success":true,"status":"ok","mode":"normal"}).to_string();
+    let mut response = ([(header::CONTENT_TYPE, "application/json")], body).into_response();
     add_cors(request, response.headers_mut());
     response
 }

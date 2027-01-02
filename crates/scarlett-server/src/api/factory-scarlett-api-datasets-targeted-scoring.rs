@@ -325,6 +325,7 @@ struct Claimed {
     target_id: String,
     user_id: String,
     org_id: String,
+    project_id: Option<String>,
     attempt: i32,
     scorer_ids: Json<Vec<String>>,
     scorer_versions: Option<Json<BTreeMap<String, String>>>,
@@ -337,6 +338,7 @@ impl Claimed {
     fn experiment(&self) -> ExperimentScore<'_> {
         ExperimentScore {
             org_id: &self.org_id,
+            project_id: self.project_id.as_deref(),
             user_id: &self.user_id,
             experiment_id: &self.experiment_id,
             item_id: &self.item_id,
@@ -384,7 +386,9 @@ async fn claim(pool: &PgPool, token: &str) -> sqlx::Result<Option<Claimed>> {
            SELECT j.id,j."experimentId" AS experiment_id,j."itemId" AS item_id,j.attempt,
              j."datasetId" AS dataset_id,j."targetId" AS target_id,j."userId" AS user_id,
              j."organizationId" AS org_id,j."scorerIds" AS scorer_ids,j."scorerVersions" AS scorer_versions,
-             r.input,r.output,j."leaseUntil" AS expires_at
+             r.input,r.output,j."leaseUntil" AS expires_at,
+             (SELECT COALESCE(e."projectId",d."projectId") FROM scarlett_experiments e
+                JOIN scarlett_datasets d ON d.id=e."datasetId" WHERE e.id=j."experimentId") AS project_id
            FROM claimed j JOIN scarlett_experiment_results r ON r.id=j."resultId""#,
     ).bind(token).bind(MAX_AGE_SECONDS).bind(LEASE_SECONDS).fetch_optional(&mut *tx).await?;
     tx.commit().await?;

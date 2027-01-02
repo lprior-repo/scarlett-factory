@@ -1317,7 +1317,8 @@ async fn preview_instructions(
         .get("context")
         .and_then(Value::as_object)
         .unwrap_or(&empty);
-    match preview::resolve(pool, &scope, blocks, context).await {
+    let project = super::factory_scarlett_api_stored_resources::requested_project(headers);
+    match preview::resolve(pool, &scope, project.as_deref(), blocks, context).await {
         Ok(result) => native_json(StatusCode::OK, json!({"result":result}), headers),
         Err(()) => response(
             StatusCode::INTERNAL_SERVER_ERROR,

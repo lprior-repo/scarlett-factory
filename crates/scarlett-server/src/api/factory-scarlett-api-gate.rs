@@ -20,7 +20,7 @@ const ALLOW_HEADERS: HeaderValue = HeaderValue::from_static(
 );
 
 pub(super) async fn handle(mut request: Request, next: Next) -> Response {
-    if !is_api_path(request.uri().path()) {
+    if !is_api_path(request.uri().path()) || request.uri().path() == "/api/mcp/server-card" {
         return next.run(request).await;
     }
     let native_flow_read = super::factory_request_gate::native_flow_read(&request);
@@ -99,16 +99,19 @@ async fn dispatch(request: Request, next: Next) -> Response {
     }
     let limit = body_limit(request.method(), &path);
     if let Some(limit) = limit {
+        let too_large = || {
+            (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                axum::Json(json!({"error":"Request body too large"})),
+            )
+                .into_response()
+        };
         let (parts, body) = request.into_parts();
-        let bytes = match to_bytes(body, limit).await {
-            Ok(bytes) => bytes,
-            Err(_) => {
-                return (
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    axum::Json(json!({"error":"Request body too large"})),
-                )
-                    .into_response();
-            }
+        if body.size_hint().lower() > limit as u64 {
+            return too_large();
+        }
+        let Ok(bytes) = to_bytes(body, limit).await else {
+            return too_large();
         };
         return next
             .run(Request::from_parts(parts, Body::from(bytes)))

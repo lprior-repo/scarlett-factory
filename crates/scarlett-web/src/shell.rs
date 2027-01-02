@@ -11,10 +11,12 @@ use api::{BoardCatalog, Project};
 pub(crate) fn App() -> Element {
     features::provide();
     use_context_provider(|| Signal::new(card_metadata::Drafts::default()));
+    let install_css = crate::parity::s2::ui::INSTALL_CSS;
     rsx! {
         document::Stylesheet { href: asset!("/assets/factory.css") }
         document::Stylesheet { href: asset!("/assets/view.css") }
         document::Stylesheet { href: asset!("/assets/ui.css") }
+        document::Style { "{install_css}" }
         document::Link { rel: "icon", href: asset!("/assets/favicon.svg"), r#type: "image/svg+xml" }
         Router::<Route> {}
     }

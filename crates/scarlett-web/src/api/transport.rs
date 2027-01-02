@@ -77,6 +77,48 @@ pub(crate) async fn get<T: DeserializeOwned>(url: &str) -> Result<T, ApiError> {
     .await
 }
 
+fn project_header(project_id: &str) -> Result<(&'static str, &str), ApiError> {
+    if project_id.trim().is_empty() {
+        return Err(ApiError::Http {
+            status: 400,
+            message: Some("Select a project with X-Scarlett-Project.".to_owned()),
+        });
+    }
+    Ok(("x-scarlett-project", project_id))
+}
+
+pub(crate) async fn get_project<T: DeserializeOwned>(
+    url: &str,
+    project_id: &str,
+) -> Result<T, ApiError> {
+    let (name, value) = project_header(project_id)?;
+    decode(
+        Request::get(url)
+            .header("accept", "application/json")
+            .header(name, value)
+            .send()
+            .await?,
+    )
+    .await
+}
+
+pub(crate) async fn post_project<T: DeserializeOwned>(
+    url: &str,
+    project_id: &str,
+    data: &impl Serialize,
+) -> Result<T, ApiError> {
+    let (name, value) = project_header(project_id)?;
+    decode(
+        Request::post(url)
+            .header("accept", "application/json")
+            .header(name, value)
+            .json(data)?
+            .send()
+            .await?,
+    )
+    .await
+}
+
 pub(crate) async fn post<T: DeserializeOwned>(
     url: &str,
     data: &impl Serialize,
@@ -173,4 +215,31 @@ pub(crate) async fn board_read<T: DeserializeOwned>(url: &str) -> Result<T, ApiE
         .send()
         .await?;
     decode(response).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_header_carries_the_selected_project() {
+        let project = "a1000000-0000-4000-8000-000000000001";
+        assert_eq!(
+            project_header(project).unwrap(),
+            ("x-scarlett-project", project)
+        );
+    }
+
+    #[test]
+    fn project_header_rejects_missing_selection_before_transport() {
+        for project in ["", "  "] {
+            assert!(matches!(
+                project_header(project),
+                Err(ApiError::Http {
+                    status: 400,
+                    message: Some(message)
+                }) if message == "Select a project with X-Scarlett-Project."
+            ));
+        }
+    }
 }

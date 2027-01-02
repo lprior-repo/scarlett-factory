@@ -3,6 +3,8 @@ use std::str::FromStr;
 
 use crate::new_session::{CardNewSession, NewSession, UserNewSession, WorkspaceNewSession};
 use crate::pages::*;
+use crate::parity::s14::agents::{CreateAgent, EditAgent};
+use crate::parity::s14::prompts::{CreatePrompt, EditPrompt, Prompts, PromptsWithoutProject};
 use crate::shell::AppShell;
 use crate::workflow_runs::{
     WorkflowDefinition, WorkflowRun, WorkflowRuns, WorkflowSegment, Workflows,
@@ -13,6 +15,22 @@ pub(crate) enum Route {
     #[layout(AppShell)]
     #[route("/")]
     Home {},
+    #[route("/prompts")]
+    PromptsWithoutProject {},
+    #[route("/factories/:project_id/prompts?:sort&:dir")]
+    Prompts {
+        project_id: String,
+        sort: Option<String>,
+        dir: Option<String>,
+    },
+    #[route("/factories/:project_id/cms/prompts/create")]
+    CreatePrompt { project_id: String },
+    #[route("/factories/:project_id/cms/prompts/:prompt_block_id/edit?:versionId")]
+    EditPrompt {
+        project_id: String,
+        prompt_block_id: String,
+        versionId: Option<String>,
+    },
     #[route("/factories/:project_id")]
     FactoryHome { project_id: String },
     #[route("/factories/:project_id/home")]
@@ -134,6 +152,31 @@ pub(crate) enum Route {
     Overview { project_id: String },
     #[route("/factories/:project_id/review")]
     Review { project_id: String },
+    #[route("/factories/:project_id/runs/:run_id/files?:scope&:commit")]
+    RunFiles {
+        project_id: String,
+        run_id: String,
+        scope: Option<String>,
+        commit: Option<String>,
+    },
+    #[route("/factories/:project_id/runs/:run_id/artifacts")]
+    RunArtifacts { project_id: String, run_id: String },
+    #[route("/factories/:project_id/runs/:run_id/logs")]
+    RunLogs { project_id: String, run_id: String },
+    #[route("/factories/:project_id/runs/:run_id/events?:view")]
+    RunEvents {
+        project_id: String,
+        run_id: String,
+        view: Option<String>,
+    },
+    #[route("/factories/:project_id/runs/:run_id/source")]
+    RunSource { project_id: String, run_id: String },
+    #[route("/factories/:project_id/runs/:run_id/settings?:view")]
+    RunSettings {
+        project_id: String,
+        run_id: String,
+        view: Option<String>,
+    },
     #[route("/factories/:project_id/rules?:group#:fragment")]
     RuleDecisions {
         project_id: String,
@@ -244,6 +287,36 @@ pub(crate) enum Route {
         thread_id: String,
         sessionId: Option<String>,
     },
+    #[layout(!AppShell)]
+    #[route("/install")]
+    Install {},
+    #[layout(!AppShell)]
+    #[route("/install/welcome")]
+    InstallWelcome {},
+    #[layout(!AppShell)]
+    #[route("/install/server")]
+    InstallServer {},
+    #[layout(!AppShell)]
+    #[route("/install/object-store")]
+    InstallObjectStore {},
+    #[layout(!AppShell)]
+    #[route("/install/sandbox")]
+    InstallSandbox {},
+    #[layout(!AppShell)]
+    #[route("/install/llm")]
+    InstallLlm {},
+    #[layout(!AppShell)]
+    #[route("/install/github/done")]
+    InstallGithubDone {},
+    #[layout(!AppShell)]
+    #[route("/install/github")]
+    InstallGithub {},
+    #[layout(!AppShell)]
+    #[route("/install/review")]
+    InstallReview {},
+    #[layout(!AppShell)]
+    #[route("/install/finishing")]
+    InstallFinishing {},
     #[route("/onboarding")]
     Onboarding {},
     #[route("/settings/connections")]
@@ -275,6 +348,18 @@ pub(crate) enum Route {
     WorkflowRun {
         workflow_id: WorkflowSegment,
         run_id: WorkflowSegment,
+    },
+    #[route("/cms/agents/create/:..section?:project")]
+    CreateAgent {
+        section: Vec<String>,
+        project: Option<String>,
+    },
+    #[route("/cms/agents/:agent_id/edit/:..section?:project&:versionId")]
+    EditAgent {
+        agent_id: String,
+        section: Vec<String>,
+        project: Option<String>,
+        versionId: Option<String>,
     },
     #[route("/:..segments")]
     NotFound { segments: Vec<String> },
@@ -484,6 +569,49 @@ mod tests {
             route("/factories/f1/boards/ops/config")
         );
         assert!(matches!(route("/nowhere/at/all"), Route::NotFound { .. }));
+    }
+
+    #[test]
+    fn all_six_evidence_routes_parse_with_their_queries() {
+        assert!(matches!(
+            route("/factories/f1/runs/r1/files?scope=all&commit=abc"),
+            Route::RunFiles { project_id, run_id, scope: Some(scope), commit: Some(commit) }
+                if project_id == "f1" && run_id == "r1" && scope == "all" && commit == "abc"
+        ));
+        assert!(matches!(
+            route("/factories/f1/runs/r1/artifacts"),
+            Route::RunArtifacts { project_id, run_id } if project_id == "f1" && run_id == "r1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/runs/r1/logs"),
+            Route::RunLogs { project_id, run_id } if project_id == "f1" && run_id == "r1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/runs/r1/events?view=events"),
+            Route::RunEvents { view: Some(view), .. } if view == "events"
+        ));
+        assert!(matches!(
+            route("/factories/f1/runs/r1/source"),
+            Route::RunSource { project_id, run_id } if project_id == "f1" && run_id == "r1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/runs/r1/settings?view=json"),
+            Route::RunSettings { view: Some(view), .. } if view == "json"
+        ));
+    }
+
+    #[test]
+    fn install_routes_parse() {
+        assert_eq!(route("/install"), Route::Install {});
+        assert_eq!(route("/install/welcome"), Route::InstallWelcome {});
+        assert_eq!(route("/install/server"), Route::InstallServer {});
+        assert_eq!(route("/install/object-store"), Route::InstallObjectStore {});
+        assert_eq!(route("/install/sandbox"), Route::InstallSandbox {});
+        assert_eq!(route("/install/llm"), Route::InstallLlm {});
+        assert_eq!(route("/install/github"), Route::InstallGithub {});
+        assert_eq!(route("/install/github/done"), Route::InstallGithubDone {});
+        assert_eq!(route("/install/review"), Route::InstallReview {});
+        assert_eq!(route("/install/finishing"), Route::InstallFinishing {});
     }
 
     #[test]
