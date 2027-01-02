@@ -90,12 +90,16 @@ async fn baseline_rows(
     seed: &mut Seed,
     rows: &mut Vec<Measured>,
 ) -> Result<()> {
-    let mut file = baseline::Fdatasync::open(&config.sync_dir, label)?;
-    let base = plan("fdatasync", 200, 5_000, false);
-    rows.push(run_one(config, seed, base, &mut file).await?);
-    let mut commit = baseline::PgCommit::new(config.database_url.as_str()).await?;
-    let base = plan("pg_commit", 200, 5_000, false);
-    rows.push(run_one(config, seed, base, &mut commit).await?);
+    if config.selected("fdatasync") {
+        let mut file = baseline::Fdatasync::open(&config.sync_dir, label)?;
+        let base = plan("fdatasync", 200, 5_000, false);
+        rows.push(run_one(config, seed, base, &mut file).await?);
+    }
+    if config.selected("pg_commit") {
+        let mut commit = baseline::PgCommit::new(config.database_url.as_str()).await?;
+        let base = plan("pg_commit", 200, 5_000, false);
+        rows.push(run_one(config, seed, base, &mut commit).await?);
+    }
     Ok(())
 }
 
