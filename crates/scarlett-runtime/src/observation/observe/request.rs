@@ -156,10 +156,7 @@ fn part_timestamp(part: Option<&Value>, fallback: Option<i64>) -> Option<i64> {
                             && value < -I64_MIN_F64
                             && value.abs() <= MAX_DATE_MS_F64
                         {
-                            match value.trunc().to_string().parse::<i64>() {
-                                Ok(value) => Some(value),
-                                Err(_) => None,
-                            }
+                            Some(value.trunc() as i64)
                         } else {
                             None
                         }

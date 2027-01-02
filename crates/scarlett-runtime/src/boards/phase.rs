@@ -273,6 +273,10 @@ fn is_skill_name(name: &str) -> bool {
         })
 }
 
+fn goal_run_count(runs: f64) -> u32 {
+    runs as u32
+}
+
 fn resolve_goal(label: &str, goal: &GoalDecl) -> BoardResult<Goal> {
     let Some(objective) = goal.objective.clone() else {
         return refuse(format!("{label} runner.goal must state an objective."));
@@ -285,10 +289,7 @@ fn resolve_goal(label: &str, goal: &GoalDecl) -> BoardResult<Goal> {
     let max_runs = match goal.max_runs {
         None => None,
         Some(runs) if runs.fract() == 0.0 && (1.0..=f64::from(MAX_GOAL_RUNS)).contains(&runs) => {
-            match runs.to_string().parse::<u32>() {
-                Ok(runs) => Some(runs),
-                Err(_) => None,
-            }
+            Some(goal_run_count(runs))
         }
         Some(_) => {
             return refuse(format!(

@@ -9,23 +9,8 @@ use scarlett_core::board_engine::factory_contract::{
     has_pull_request, is_pull_request_card, work_item_branch, work_item_branch_source,
 };
 
-const I64_MIN_BOUND: f64 = -9_223_372_036_854_775_808.0;
-const I64_MAX_BOUND: f64 = 9_223_372_036_854_775_808.0;
-
 fn saturating_i64(value: f64) -> Option<i64> {
-    if value.is_nan() {
-        return Some(0);
-    }
-    if value <= I64_MIN_BOUND {
-        return Some(i64::MIN);
-    }
-    if value >= I64_MAX_BOUND {
-        return Some(i64::MAX);
-    }
-    match value.trunc().to_string().parse::<i64>() {
-        Ok(number) => Some(number),
-        Err(_) => None,
-    }
+    Some(value as i64)
 }
 
 pub fn board_for_work_item(item: &Value) -> String {

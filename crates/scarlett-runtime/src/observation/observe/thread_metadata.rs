@@ -201,10 +201,7 @@ pub(crate) fn iso_timestamp(time: f64) -> Option<String> {
     if !time.is_finite() {
         return None;
     }
-    let ms = match i64::try_from(time) {
-        Ok(ms) => ms,
-        Err(_) => return None,
-    };
+    let ms = time as i64;
     let (year, month, day) = civil_from_days(ms.div_euclid(MS_PER_DAY));
     let ms_of_day = ms.rem_euclid(MS_PER_DAY);
     let hour = ms_of_day / MS_PER_HOUR;

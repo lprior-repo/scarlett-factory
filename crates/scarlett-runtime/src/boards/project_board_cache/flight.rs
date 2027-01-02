@@ -36,10 +36,12 @@ impl Wake for TaskWake {
         {
             queue.push_back(self.entry);
         }
-        if self.core.busy.load(Ordering::Acquire) == 0
-            && let Ok(mut callers) = self.core.outer.lock()
-        {
-            for caller in std::mem::take(&mut *callers) {
+        if self.core.busy.load(Ordering::Acquire) == 0 {
+            let callers = match self.core.outer.lock() {
+                Ok(mut callers) => std::mem::take(&mut *callers),
+                Err(_) => return,
+            };
+            for caller in callers {
                 caller.wake();
             }
         }
@@ -201,10 +203,15 @@ impl Sched {
             callers.push(caller.clone());
         }
         self.core.busy.fetch_add(1, Ordering::AcqRel);
-        let mut next = self.core.queue.lock().map(|mut queue| queue.pop_front());
-        while let Ok(Some(entry)) = next {
-            self.poll_entry(entry);
-            next = self.core.queue.lock().map(|mut queue| queue.pop_front());
+        loop {
+            let next = match self.core.queue.lock() {
+                Ok(mut queue) => queue.pop_front(),
+                Err(_) => break,
+            };
+            match next {
+                Some(entry) => self.poll_entry(entry),
+                None => break,
+            }
         }
         self.core.busy.fetch_sub(1, Ordering::AcqRel);
     }
