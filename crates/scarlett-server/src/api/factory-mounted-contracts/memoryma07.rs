@@ -737,16 +737,13 @@ async fn mounted_memory_concurrent_duplicate_clone_yields_one_conflict() -> Test
                 Some(json!({"newThreadId":"memory-ma07-clone-race-destination"})),
             )
             .await
-            .map_err(|error| error.to_string())
+            .map_err(|error| std::io::Error::other(error.to_string()))
         }));
     }
     barrier.wait().await;
     let mut statuses = Vec::new();
     for task in tasks {
-        let (status, body) = task
-            .await
-            .map_err(std::io::Error::other)?
-            .map_err(std::io::Error::other)?;
+        let (status, body) = task.await??;
         assert!(
             status == StatusCode::OK || status == StatusCode::CONFLICT,
             "{body}"
@@ -818,27 +815,27 @@ async fn mounted_memory_create_race_preserves_concurrent_server_metadata() -> Te
                 Some(json!({"threadId":"memory-ma07-create-race","resourceId":"memory-ma07-create-race-resource"})),
             )
             .await
-            .map_err(|error| error.to_string())
+            .map_err(|error| std::io::Error::other(error.to_string()))
         })
     };
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-    loop {
-        let blocked: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted AND classid=$1 AND objid=$2",
-        )
-        .bind(MEMORY_MA07_GATE_CLASS)
-        .bind(MEMORY_MA07_GATE_OBJECT)
-        .fetch_one(&fx.pool)
-        .await?;
-        if blocked > 0 {
-            break;
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        loop {
+            let blocked: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON l.pid=a.pid WHERE l.locktype='advisory' AND NOT l.granted AND l.classid=$1 AND l.objid=$2 AND a.query LIKE '%INSERT INTO scarlett_threads%')",
+            )
+            .bind(MEMORY_MA07_GATE_CLASS)
+            .bind(MEMORY_MA07_GATE_OBJECT)
+            .fetch_one(&fx.pool)
+            .await?;
+            if blocked {
+                break Ok::<(), sqlx::Error>(());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
-        if std::time::Instant::now() > deadline {
-            return Err("racing create never reached the insert gate".into());
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    })
+    .await
+    .map_err(|_| "racing create never reached the insert gate")??;
 
     sqlx::query(
         r#"INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","createdAtZ","updatedAt","updatedAtZ",org_id,project_id)
@@ -854,10 +851,7 @@ async fn mounted_memory_create_race_preserves_concurrent_server_metadata() -> Te
     .await?;
     gate.commit().await?;
 
-    let (status, body) = racing
-        .await
-        .map_err(std::io::Error::other)?
-        .map_err(std::io::Error::other)?;
+    let (status, body) = racing.await??;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
         body["metadata"]["permissionRules"],
