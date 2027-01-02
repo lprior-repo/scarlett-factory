@@ -297,7 +297,7 @@ pub(crate) async fn reconcile_scoped(
             .bind("scarlett-api-run-definition-reconcile")
             .execute(&mut *transaction)
             .await?;
-        let repaired = sqlx::query(
+        let linked = sqlx::query(
             "WITH candidates AS (
                  SELECT d.org, d.project_id, d.run_id
                  FROM public.scarlett_api_run_definitions d
@@ -307,39 +307,46 @@ pub(crate) async fn reconcile_scoped(
                        SELECT 1 FROM public.scarlett_api_runs n
                        WHERE n.org = d.org AND n.project_id = d.project_id::text
                          AND n.run_id = public.scarlett_api_run_admission_ulid_uuid(d.run_id)
-                         AND n.request_digest = d.request_digest
                    )
                  ORDER BY d.created_at, d.run_id
                  LIMIT $1
                  FOR UPDATE OF d SKIP LOCKED
              ), finished AS (
                  UPDATE public.scarlett_api_run_definitions d
-                 SET native_run_id = n.run_id, started_at = n.created_at
+                 SET native_run_id = n.run_id,
+                     started_at = n.created_at,
+                     request_digest = COALESCE(d.request_digest, n.request_digest)
                  FROM public.scarlett_api_runs n, candidates c
                  WHERE d.org = c.org AND d.project_id = c.project_id AND d.run_id = c.run_id
                    AND n.org = d.org AND n.project_id = d.project_id::text
                    AND n.run_id = public.scarlett_api_run_admission_ulid_uuid(d.run_id)
-                   AND n.request_digest = d.request_digest
-                 RETURNING d.run_id
+                 RETURNING d.run_id,
+                           d.request_digest IS DISTINCT FROM n.request_digest AS digest_mismatch
              )
-             SELECT count(*) FROM finished",
+             SELECT run_id, digest_mismatch FROM finished",
         )
         .bind(RECONCILE_BATCH)
         .bind(org)
-        .fetch_one(&mut *transaction)
-        .await?
-        .try_get::<i64, _>(0)?;
+        .fetch_all(&mut *transaction)
+        .await?;
+        for row in &linked {
+            let run_id: String = row.try_get("run_id")?;
+            if row.try_get("digest_mismatch")? {
+                tracing::warn!(%run_id, "native run request digest differs from definition");
+            }
+        }
+        let repaired = i64::try_from(linked.len()).unwrap_or(i64::MAX);
         let removed = sqlx::query(
             "WITH candidates AS (
                  SELECT d.org, d.project_id, d.run_id
                  FROM public.scarlett_api_run_definitions d
                  WHERE d.started_at IS NULL
+                   AND d.created_at < now() - interval '1 hour'
                    AND ($2::text IS NULL OR d.org = $2)
                    AND NOT EXISTS (
                        SELECT 1 FROM public.scarlett_api_runs n
                        WHERE n.org = d.org AND n.project_id = d.project_id::text
                          AND n.run_id = public.scarlett_api_run_admission_ulid_uuid(d.run_id)
-                         AND n.request_digest = d.request_digest
                    )
                  ORDER BY d.created_at, d.run_id
                  LIMIT $1
