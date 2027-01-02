@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
@@ -26,7 +28,8 @@ pub async fn claim(
     owner: &str,
     ttl_ms: i64,
 ) -> Result<Option<StepClaim>, sqlx::Error> {
-    claim_for(pool, queue, machine, owner, ttl_ms, None).await
+    let claimed = claim_for(pool, queue, machine, owner, ttl_ms, None).await?;
+    Ok(claimed.map(|(claim, _)| claim))
 }
 
 pub(crate) async fn claim_for(
@@ -36,7 +39,7 @@ pub(crate) async fn claim_for(
     owner: &str,
     ttl_ms: i64,
     version: Option<i32>,
-) -> Result<Option<StepClaim>, sqlx::Error> {
+) -> Result<Option<(StepClaim, Option<Duration>)>, sqlx::Error> {
     if !claim_params_valid(machine, owner, ttl_ms) {
         return Err(sqlx::Error::Protocol(
             "invalid step claim parameters".into(),
@@ -49,17 +52,16 @@ pub(crate) async fn claim_for(
         let row = fetch_candidate(&mut tx, queue, machine, version, pinned).await?;
         let Some(row) = row else { continue };
         let claim_no = next_claim_no(&row)?;
-        let affected = update_claimed(&mut tx, &row, claim_no, owner, ttl_ms).await?;
-        if affected != 1 {
+        let Some(left) = update_claimed(&mut tx, &row, claim_no, owner, ttl_ms).await? else {
             if pinned {
                 tx.rollback().await?;
                 tx = pool.begin().await?;
             }
             continue;
-        }
+        };
         let result = build_claim(row, claim_no, owner)?;
         tx.commit().await?;
-        return Ok(Some(result));
+        return Ok(Some((result, left)));
     }
     tx.rollback().await?;
     Ok(None)
@@ -114,7 +116,7 @@ async fn update_claimed(
     claim_no: i64,
     owner: &str,
     ttl_ms: i64,
-) -> Result<u64, sqlx::Error> {
+) -> Result<Option<Option<Duration>>, sqlx::Error> {
     assert!(claim_no >= 1);
     assert!(ttl_ms > 0);
     assert!(ttl_ms <= MAX_TTL_MS);
@@ -122,7 +124,7 @@ async fn update_claimed(
     let execution: i32 = row.try_get("execution")?;
     let firing: i64 = row.try_get("firing")?;
     let attempt: i32 = row.try_get("attempt")?;
-    let updated = sqlx::query("UPDATE flow.step SET state='running',claim_no=$5,claimed_by=$6,claim_until=clock_timestamp()+($7::bigint*interval '1 millisecond') WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4 AND state='queued' AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id=$1 AND t.execution=$2 AND t.firing=$3 AND t.attempt=$4 AND t.kind IN ('timeout','cancel_grace') AND t.due_at <= clock_timestamp())")
+    let left = sqlx::query_scalar::<_, Option<i64>>("UPDATE flow.step SET state='running',claim_no=$5,claimed_by=$6,claim_until=clock_timestamp()+($7::bigint*interval '1 millisecond') WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4 AND state='queued' AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id=$1 AND t.execution=$2 AND t.firing=$3 AND t.attempt=$4 AND t.kind IN ('timeout','cancel_grace') AND t.due_at <= clock_timestamp()) RETURNING (SELECT floor(extract(epoch FROM min(t.due_at) - clock_timestamp()) * 1000)::bigint FROM flow.timer t WHERE t.run_id=$1 AND t.execution=$2 AND t.firing=$3 AND t.attempt=$4 AND t.kind IN ('timeout','cancel_grace'))")
         .bind(run_id)
         .bind(execution)
         .bind(firing)
@@ -130,9 +132,9 @@ async fn update_claimed(
         .bind(claim_no)
         .bind(owner)
         .bind(ttl_ms)
-        .execute(&mut **tx)
+        .fetch_optional(&mut **tx)
         .await?;
-    Ok(updated.rows_affected())
+    Ok(left.map(|ms| ms.map(|ms| Duration::from_millis(u64::try_from(ms).unwrap_or(0)))))
 }
 
 fn build_claim(

@@ -130,7 +130,8 @@ mod tests {
             let event: scarlett_flow::Event = serde_json::from_str(&prepared.input)?;
             assert!(matches!(
                 event,
-                scarlett_flow::Event::Started {
+                scarlett_flow::Event::StartedUnder {
+                    rules: scarlett_flow::engine::RulesVersion::NEWEST,
                     execution: 0,
                     entry: None,
                     ..

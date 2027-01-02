@@ -166,6 +166,7 @@ const REQUIRED_TABLES: [&str; 16] = [
     "awakeables",
     "promises",
     "model_receipt",
+    "effect_receipt",
     "rejection",
     "rejection_overflow",
     "hold",
@@ -319,10 +320,10 @@ fn check_first_record(log: &[Record], execution: i32) -> Result<(), sqlx::Error>
         };
         assert!(matches!(
             event,
-            Event::Started { .. } | Event::StartedWithCounts { .. }
+            Event::Started { .. } | Event::StartedUnder { .. } | Event::StartedWithCounts { .. }
         ));
         let execution_id = match event {
-            Event::Started { execution, .. } => *execution,
+            Event::Started { execution, .. } | Event::StartedUnder { execution, .. } => *execution,
             Event::StartedWithCounts { execution, .. } => *execution,
             _ => return Err(invalid("invalid flow execution")),
         };

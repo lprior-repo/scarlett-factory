@@ -1,3 +1,5 @@
+use crate::flow::steps::published;
+
 use super::{ENGINE_VERSION, PgPool, StepKey, Uuid, invalid, store, valid_name};
 use sqlx::{Postgres, Row, Transaction};
 
@@ -18,6 +20,12 @@ pub enum Restarted {
         requeued: Vec<StepKey>,
         failed: Vec<StepKey>,
         stopped: Vec<(StepKey, Stop)>,
+    },
+    Recovered {
+        requeued: Vec<StepKey>,
+        failed: Vec<StepKey>,
+        stopped: Vec<(StepKey, Stop)>,
+        completed: Vec<StepKey>,
     },
     Uncertain {
         requeued: Vec<StepKey>,
@@ -162,6 +170,17 @@ pub async fn restart(pool: &PgPool, project: &str, run: Uuid) -> Result<Restarte
     if !valid_name(project) {
         return Err(invalid("invalid restart project"));
     }
+    let owned: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM flow.run WHERE project_id = $1 AND run_id = $2)",
+    )
+    .bind(project)
+    .bind(run)
+    .fetch_one(pool)
+    .await?;
+    if !owned {
+        return Ok(Restarted::Missing);
+    }
+    published::resolve(pool, Some(run), ENGINE_VERSION).await?;
     let mut tx = pool.begin().await?;
     let Some(locked) = lock_run(&mut tx, project, run).await? else {
         tx.rollback().await?;
@@ -205,8 +224,15 @@ pub async fn restart(pool: &PgPool, project: &str, run: Uuid) -> Result<Restarte
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    if completed.is_empty() && unresolved.is_empty() {
-        return Ok(if stopped.is_empty() {
+    if unresolved.is_empty() {
+        return Ok(if !completed.is_empty() {
+            Restarted::Recovered {
+                requeued,
+                failed,
+                stopped,
+                completed,
+            }
+        } else if stopped.is_empty() {
             Restarted::Resumed { requeued, failed }
         } else {
             Restarted::Interrupted { requeued, failed, stopped }
