@@ -10,7 +10,6 @@ use sqlx::PgPool;
 
 #[path = "fb11_admit.rs"]
 mod admit;
-#[path = "fb11_model.rs"]
 mod model;
 mod store;
 

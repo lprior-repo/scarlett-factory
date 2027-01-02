@@ -11,16 +11,17 @@ const POLL: Duration = Duration::from_millis(100);
 const HEARTBEAT: Duration = Duration::from_secs(25);
 const RUN_PAGE: usize = 64;
 const EVENT_PAGE: i64 = 64;
+const HELD_EVENTS: usize = 256;
 const HEARTBEAT_FRAME: &str = ": heartbeat\n\n";
 
 pub(super) struct Subscription {
     target: Target,
     boundary: chrono::DateTime<chrono::Utc>,
+    boundary_ms: i64,
     live_only: bool,
     history_ids: HashSet<String>,
     runs: Vec<RunState>,
     run_cursor: Option<(chrono::DateTime<chrono::Utc>, String)>,
-    runs_exhausted: bool,
     next_run: usize,
     pending: VecDeque<String>,
 }
@@ -33,6 +34,21 @@ struct RunState {
     last_status: Option<String>,
     skip_events: bool,
     done: bool,
+    history: HistoryFilter,
+}
+
+pub(super) struct HistoryFilter {
+    held: Vec<Value>,
+    matched: bool,
+}
+
+impl Default for HistoryFilter {
+    fn default() -> Self {
+        Self {
+            held: Vec::new(),
+            matched: false,
+        }
+    }
 }
 
 struct Snapshot {
@@ -75,12 +91,12 @@ impl Subscription {
         }
         Ok(Self {
             target,
+            boundary_ms: boundary.timestamp_millis(),
             boundary,
             live_only,
             history_ids,
             runs: Vec::new(),
             run_cursor: None,
-            runs_exhausted: false,
             next_run: 0,
             pending,
         })
@@ -111,8 +127,10 @@ impl Subscription {
         let index = self.next_run % self.runs.len();
         let target = &self.target;
         let history_ids = &self.history_ids;
+        let boundary_ms = self.boundary_ms;
+        let filter_history = !self.live_only;
         let run = &mut self.runs[index];
-        let polled = poll_run(target, run, history_ids).await?;
+        let polled = poll_run(target, run, history_ids, boundary_ms, filter_history).await?;
         if polled.more {
             self.next_run = index;
         } else {
@@ -142,9 +160,13 @@ impl Subscription {
     }
 
     async fn discover_runs(&mut self) -> Result<(), sqlx::Error> {
-        if self.runs_exhausted || self.runs.len() >= RUN_PAGE {
-            return Ok(());
+        if self.runs.len() < RUN_PAGE {
+            self.discover_cursor_runs().await?;
         }
+        self.discover_active_runs().await
+    }
+
+    async fn discover_cursor_runs(&mut self) -> Result<(), sqlx::Error> {
         let limit = i64::try_from(RUN_PAGE - self.runs.len()).unwrap_or(i64::MAX);
         let after = self.run_cursor.as_ref().map(|cursor| cursor.0);
         let after_id = self.run_cursor.as_ref().map(|cursor| cursor.1.as_str());
@@ -195,34 +217,74 @@ impl Subscription {
             .fetch_all(&self.target.pool)
             .await?
         };
-        let row_count = rows.len();
         for (run_id, value, created, updated) in rows {
             self.run_cursor = Some((created, run_id.clone()));
-            let snapshot = snapshot(&value)?;
-            let stored =
-                !self.live_only && snapshot.status == "success" && updated <= self.boundary;
-            if stored && !self.target.with_run_status {
+            if self.runs.iter().any(|run| run.run_id == run_id) {
                 continue;
             }
-            let existing = self.live_only && created < self.boundary;
-            let cursor = if stored || existing {
-                snapshot.count.checked_sub(1)
-            } else {
-                None
-            };
-            self.runs.push(RunState {
-                run_id,
-                cursor,
-                epoch: snapshot.epoch,
-                status_epoch: snapshot.epoch,
-                last_status: None,
-                skip_events: stored,
-                done: false,
-            });
+            self.add_run(run_id, &value, created, updated)?;
         }
-        if row_count < limit as usize {
-            self.runs_exhausted = true;
+        Ok(())
+    }
+
+    async fn discover_active_runs(&mut self) -> Result<(), sqlx::Error> {
+        let limit = i64::try_from(RUN_PAGE).unwrap_or(i64::MAX);
+        let rows = sqlx::query_as::<_, (String, Value, chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)>(
+            r#"SELECT run_id,snapshot,COALESCE("createdAtZ","createdAt" AT TIME ZONE 'UTC'),
+            COALESCE("updatedAtZ","updatedAt" AT TIME ZONE 'UTC')
+            FROM public.scarlett_workflow_snapshot
+            WHERE workflow_name=$1 AND snapshot->>'orgId'=$2 AND snapshot->>'projectId'=$3::text
+              AND snapshot->>'threadId'=$4 AND "resourceId" IS NOT DISTINCT FROM $5
+              AND snapshot->>'agentId'=$6
+              AND snapshot->>'status' IN ('running','suspended')
+            ORDER BY COALESCE("updatedAtZ","updatedAt" AT TIME ZONE 'UTC') DESC,run_id DESC LIMIT $7"#,
+        )
+        .bind(NATIVE_AGENT_STREAM)
+        .bind(self.target.scope.org_id())
+        .bind(self.target.scope.project_id())
+        .bind(&self.target.thread_id)
+        .bind(&self.target.resource_id)
+        .bind(&self.target.agent_id)
+        .bind(limit)
+        .fetch_all(&self.target.pool)
+        .await?;
+        for (run_id, value, created, updated) in rows {
+            if self.runs.iter().any(|run| run.run_id == run_id) {
+                continue;
+            }
+            self.add_run(run_id, &value, created, updated)?;
         }
+        Ok(())
+    }
+
+    fn add_run(
+        &mut self,
+        run_id: String,
+        value: &Value,
+        created: chrono::DateTime<chrono::Utc>,
+        updated: chrono::DateTime<chrono::Utc>,
+    ) -> Result<(), sqlx::Error> {
+        let snapshot = snapshot(value)?;
+        let stored = !self.live_only && snapshot.status == "success" && updated <= self.boundary;
+        if stored && !self.target.with_run_status {
+            return Ok(());
+        }
+        let existing = self.live_only && created < self.boundary;
+        let cursor = if stored || existing {
+            snapshot.count.checked_sub(1)
+        } else {
+            None
+        };
+        self.runs.push(RunState {
+            run_id,
+            cursor,
+            epoch: snapshot.epoch,
+            status_epoch: snapshot.epoch,
+            last_status: None,
+            skip_events: stored,
+            done: false,
+            history: HistoryFilter::default(),
+        });
         Ok(())
     }
 }
@@ -273,6 +335,8 @@ async fn poll_run(
     target: &Target,
     run: &mut RunState,
     history_ids: &HashSet<String>,
+    boundary_ms: i64,
+    filter_history: bool,
 ) -> Result<RunPoll, sqlx::Error> {
     let row = sqlx::query_as::<_, (Value, Value)>(
         r#"SELECT snapshot,COALESCE((
@@ -298,13 +362,16 @@ async fn poll_run(
     .fetch_optional(&target.pool)
     .await?;
     let Some((value, entries)) = row else {
+        let mut output = String::new();
+        run.history.settle(&mut output);
         return Ok(RunPoll {
-            events: None,
+            events: (!output.is_empty()).then_some(output),
             status: None,
             done: true,
             more: false,
         });
     };
+    let pending = pending_approvals(&value);
     let snapshot = snapshot(&value)?;
     if snapshot.epoch != run.epoch {
         run.epoch = snapshot.epoch;
@@ -328,16 +395,32 @@ async fn poll_run(
         let Some(mut event) = row.get("event").cloned() else {
             continue;
         };
-        if filtered(&event, history_ids) {
-            continue;
-        }
+        let stamp = take_stamp(&mut event);
         if event.get("runId").and_then(Value::as_str).is_none() {
             event["runId"] = json!(run.run_id);
         }
-        encode_into(&mut output, &event);
+        if skip_approval(&event, &pending) {
+            continue;
+        }
+        if filter_history {
+            run.history.push(
+                event,
+                stamp,
+                boundary_ms,
+                &target.thread_id,
+                history_ids,
+                &mut output,
+            );
+        } else {
+            encode_into(&mut output, &event);
+        }
+    }
+    let terminal = is_terminal(&snapshot.status);
+    let drained = !more && run.cursor.map_or(0, |cursor| cursor + 1) >= snapshot.count;
+    if filter_history && snapshot.status != "running" {
+        run.history.settle(&mut output);
     }
     let events = (!output.is_empty()).then_some(output);
-    let terminal = is_terminal(&snapshot.status);
     let status_changed = run.last_status.as_deref() != Some(snapshot.status.as_str())
         || run.status_epoch != snapshot.epoch;
     let report_status = target.with_run_status
@@ -356,7 +439,6 @@ async fn poll_run(
             "payload":{"status":snapshot.status},
         }))
     });
-    let drained = !more && run.cursor.map_or(0, |cursor| cursor + 1) >= snapshot.count;
     let done = terminal
         && drained
         && (!target.with_run_status || run.last_status.as_deref() == Some(&snapshot.status));
@@ -366,6 +448,164 @@ async fn poll_run(
         done,
         more,
     })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Disposition {
+    Send,
+    Hold,
+    Skip,
+    Discard,
+}
+
+impl HistoryFilter {
+    pub(super) fn push(
+        &mut self,
+        event: Value,
+        stamp: Option<i64>,
+        boundary_ms: i64,
+        thread_id: &str,
+        history_ids: &HashSet<String>,
+        output: &mut String,
+    ) {
+        match disposition(&event, stamp, boundary_ms, thread_id, history_ids) {
+            Disposition::Skip => {}
+            Disposition::Discard => {
+                self.held.clear();
+                self.matched = true;
+            }
+            Disposition::Send => {
+                self.flush(output);
+                encode_into(output, &event);
+            }
+            Disposition::Hold => {
+                if self.matched {
+                    encode_into(output, &event);
+                } else {
+                    if self.held.len() >= HELD_EVENTS {
+                        self.flush(output);
+                    }
+                    self.held.push(event);
+                }
+            }
+        }
+    }
+
+    pub(super) fn settle(&mut self, output: &mut String) {
+        self.flush(output);
+    }
+
+    fn flush(&mut self, output: &mut String) {
+        for event in self.held.drain(..) {
+            encode_into(output, &event);
+        }
+    }
+}
+
+fn disposition(
+    event: &Value,
+    stamp: Option<i64>,
+    boundary_ms: i64,
+    thread_id: &str,
+    history_ids: &HashSet<String>,
+) -> Disposition {
+    if filtered(event, history_ids) {
+        return Disposition::Skip;
+    }
+    if event.get("transient").and_then(Value::as_bool) == Some(true)
+        || matches!(
+            event.get("type").and_then(Value::as_str),
+            Some("tool-call-approval" | "tool-call-suspended" | "error" | "abort")
+        )
+    {
+        return Disposition::Send;
+    }
+    if event.get("type").and_then(Value::as_str) == Some("finish")
+        && saved_in_history(event, thread_id, history_ids)
+    {
+        return Disposition::Discard;
+    }
+    let Some(stamp) = stamp else {
+        return Disposition::Send;
+    };
+    if stamp >= boundary_ms || event.get("type").and_then(Value::as_str) == Some("finish") {
+        Disposition::Send
+    } else {
+        Disposition::Hold
+    }
+}
+
+fn saved_in_history(event: &Value, thread_id: &str, history_ids: &HashSet<String>) -> bool {
+    let Some(messages) = event
+        .pointer("/payload/response/uiMessages")
+        .and_then(Value::as_array)
+    else {
+        return false;
+    };
+    !messages.is_empty()
+        && messages.iter().all(|message| {
+            message
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| history_ids.contains(id))
+                && message
+                    .pointer("/metadata/threadId")
+                    .and_then(Value::as_str)
+                    == Some(thread_id)
+        })
+}
+
+pub(super) fn pending_approvals(snapshot: &Value) -> HashSet<String> {
+    let mut pending = HashSet::new();
+    if snapshot.get("status").and_then(Value::as_str) == Some("resuming") {
+        if let Some(call) = snapshot.get("rollbackCall") {
+            insert_call_id(&mut pending, call);
+        }
+    }
+    if let Some(calls) = snapshot.get("calls").and_then(Value::as_array) {
+        for call in calls {
+            if call.get("requiresApproval").and_then(Value::as_bool) == Some(true)
+                && call.get("approved").is_none_or(Value::is_null)
+            {
+                insert_call_id(&mut pending, call);
+            }
+        }
+    }
+    pending
+}
+
+fn insert_call_id(pending: &mut HashSet<String>, call: &Value) {
+    if let Some(id) = call.get("toolCallId").and_then(Value::as_str) {
+        pending.insert(id.to_owned());
+    }
+}
+
+pub(super) fn skip_approval(event: &Value, pending: &HashSet<String>) -> bool {
+    approval_event(event) && !approval_pending(event, pending)
+}
+
+fn approval_event(event: &Value) -> bool {
+    match event.get("type").and_then(Value::as_str) {
+        Some("tool-call-approval" | "tool-call-suspended") => true,
+        Some("tool-call") => {
+            event
+                .pointer("/payload/requiresApproval")
+                .and_then(Value::as_bool)
+                == Some(true)
+        }
+        _ => false,
+    }
+}
+
+fn approval_pending(event: &Value, pending: &HashSet<String>) -> bool {
+    event
+        .pointer("/payload/toolCallId")
+        .and_then(Value::as_str)
+        .is_some_and(|id| pending.contains(id))
+}
+
+pub(super) fn take_stamp(event: &mut Value) -> Option<i64> {
+    event.as_object_mut()?.shift_remove("journaledAt")?.as_i64()
 }
 
 fn filtered(event: &Value, history_ids: &HashSet<String>) -> bool {

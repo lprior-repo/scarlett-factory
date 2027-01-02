@@ -773,6 +773,12 @@ impl Run {
             .filter(|m| m["role"] == role && m["id"] == input.id)
     }
 
+    fn message_id(&self) -> String {
+        self.continuation()
+            .and_then(|message| message["id"].as_str())
+            .map_or_else(|| Uuid::new_v4().to_string(), str::to_owned)
+    }
+
     fn continuation(&self) -> Option<&Value> {
         self.recalled("assistant").filter(|m| {
             self.task_steps.is_empty()
@@ -1126,6 +1132,7 @@ impl Run {
         pool: &PgPool,
         user_at: DateTime<Utc>,
         outcome: StreamOutcome<'_>,
+        message_id: &str,
     ) -> Result<Option<StreamAssistant>, scarlett_memory::MemoryError> {
         let (assistant_ms, created_at) = stamp(self.reply_at(user_at));
         let (text, item_id, error) = match outcome {
@@ -1177,7 +1184,7 @@ impl Run {
                     .unwrap_or(&created_at)
                     .to_owned(),
             ),
-            None => (Uuid::new_v4().to_string(), assistant_ms, created_at),
+            None => (message_id.to_owned(), assistant_ms, created_at),
         };
         self.save(
             pool,
@@ -1279,6 +1286,7 @@ pub(super) struct StreamTurn {
     pool: PgPool,
     run: Run,
     started_at: DateTime<Utc>,
+    message_id: String,
     observation: Option<observer::Prepared>,
 }
 
@@ -1297,6 +1305,7 @@ impl StreamTurn {
         claim: &mut Claim<'_>,
     ) -> Result<Self, observer::Error> {
         let started_at = Utc::now();
+        let message_id = run.message_id();
         let observation = if run.read_only {
             None
         } else {
@@ -1328,6 +1337,7 @@ impl StreamTurn {
             pool: pool.clone(),
             run,
             started_at,
+            message_id,
             observation,
         })
     }
@@ -1346,6 +1356,14 @@ impl StreamTurn {
 
     pub(super) fn started_at(&self) -> DateTime<Utc> {
         self.started_at
+    }
+
+    pub(super) fn message_id(&self) -> &str {
+        &self.message_id
+    }
+
+    pub(super) fn tool_message_id(&self) -> Option<&str> {
+        self.run.task_steps.first().map(|step| step.id.as_str())
     }
 
     pub(super) fn task_scope(&self) -> Option<(&PgPool, &str)> {
@@ -1419,7 +1437,7 @@ impl StreamTurn {
     ) -> Result<StreamFinish<'_>, observer::Error> {
         let assistant = self
             .run
-            .save_stream(&self.pool, self.started_at, outcome)
+            .save_stream(&self.pool, self.started_at, outcome, &self.message_id)
             .await?;
         if let Some(observation) = &self.observation {
             observation.commit(&self.pool).await?;
@@ -1886,7 +1904,9 @@ pub(super) fn storage_failure(headers: &HeaderMap) -> Response {
 }
 #[cfg(test)]
 mod ordered_tool_tests {
-    use super::{Run, StreamFinish, TaskStep, anthropic_history, openai_input, projected_messages};
+    use super::{
+        Run, StreamFinish, TaskStep, anthropic_history, openai_input, projected_messages, temporal,
+    };
     use scarlett_runtime::pg::memory_api::MemoryScope;
     use scarlett_runtime::turn::turn_wire::WireKind;
     use serde_json::{Value, json};
@@ -1915,6 +1935,68 @@ mod ordered_tool_tests {
             read_only: false,
             owns_thread: true,
         }
+    }
+
+    fn identity_run() -> Run {
+        Run {
+            scope: MemoryScope::new("local", uuid::Uuid::nil()),
+            credential: None,
+            provider: WireKind::Anthropic,
+            model_id: "claude-test".into(),
+            thread: "thread".into(),
+            resource: "resource".into(),
+            inputs: Vec::new(),
+            observed_inputs: 0,
+            history: Vec::new(),
+            active_observations: false,
+            observation_parts: Vec::new(),
+            observer_config: None,
+            estimated: false,
+            task_steps: Vec::new(),
+            incoming: None,
+            read_only: true,
+            owns_thread: false,
+        }
+    }
+
+    #[test]
+    fn fresh_runs_generate_a_distinct_message_id_per_reply() {
+        let first = identity_run().message_id();
+        let second = identity_run().message_id();
+        assert_ne!(first, second);
+        assert!(uuid::Uuid::parse_str(&first).is_ok());
+        assert!(uuid::Uuid::parse_str(&second).is_ok());
+    }
+
+    #[test]
+    fn remembered_replies_reuse_their_stored_message_id() {
+        let mut run = identity_run();
+        run.history.push(json!({
+            "id":"stored-message-id",
+            "role":"assistant",
+            "createdAt":"2027-01-01T00:00:00.000Z",
+            "content":{"format":2,"content":"previous","parts":[{"type":"text","text":"previous"}]}
+        }));
+        run.incoming = Some(temporal::Input {
+            id: "stored-message-id".into(),
+            part_ms: None,
+            inserted: false,
+            recalled: true,
+            boundary: None,
+        });
+        assert!(run.continuation().is_some());
+        assert_eq!(run.message_id(), "stored-message-id");
+        run.task_steps.push(TaskStep {
+            id: "tool-message".into(),
+            lead: String::new(),
+            tail: String::new(),
+            segments: None,
+            invocations: Vec::new(),
+            signal: None,
+            created_at: 1,
+        });
+        assert!(run.continuation().is_none());
+        assert_ne!(run.message_id(), "stored-message-id");
     }
 
     #[test]

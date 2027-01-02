@@ -9,6 +9,11 @@ pub type TestResult = Result<(), Box<dyn std::error::Error>>;
 pub const SOURCE: &str = "finish: done\nnodes:\n  done:\n    step: noop\n    config: {}\n";
 pub const MIGRATION: &str = include_str!("../../../../migrations/0100-api-runs.sql");
 pub const CONTROL_MIGRATION: &str = include_str!("../../../../migrations/0370-api-run-control.sql");
+const BLOBS: &str = include_str!("../../../../migrations/0130-api-blobs.sql");
+const CHANGES: &str = include_str!("../../../../migrations/0255-api-run-changes.sql");
+const LINEAGE: &str = include_str!("../../../../migrations/0485-fb09-run-lineage.sql");
+const COVERAGE: &str = include_str!("../../../../migrations/0486-fb07-capture-coverage.sql");
+const PROVENANCE: &str = include_str!("../../../../migrations/0492-fb11-run-provenance.sql");
 
 pub async fn empty_pool() -> Result<PgPool, Box<dyn std::error::Error>> {
     let url = std::env::var("SCARLETT_PG_TEST_URL")
@@ -30,10 +35,28 @@ pub async fn empty_pool() -> Result<PgPool, Box<dyn std::error::Error>> {
 }
 
 pub async fn pool() -> Result<PgPool, Box<dyn std::error::Error>> {
+    pool_with(&[
+        MIGRATION,
+        BLOBS,
+        CHANGES,
+        CONTROL_MIGRATION,
+        LINEAGE,
+        COVERAGE,
+        PROVENANCE,
+    ])
+    .await
+}
+
+pub async fn pool_without_lineage() -> Result<PgPool, Box<dyn std::error::Error>> {
+    pool_with(&[MIGRATION, BLOBS, CHANGES, CONTROL_MIGRATION, COVERAGE]).await
+}
+
+async fn pool_with(migrations: &[&str]) -> Result<PgPool, Box<dyn std::error::Error>> {
     let pool = empty_pool().await?;
     scarlett_runtime::flow::owner::install(&pool).await?;
-    sqlx::raw_sql(MIGRATION).execute(&pool).await?;
-    sqlx::raw_sql(CONTROL_MIGRATION).execute(&pool).await?;
+    for migration in migrations {
+        sqlx::raw_sql(migration).execute(&pool).await?;
+    }
     Ok(pool)
 }
 

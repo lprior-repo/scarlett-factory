@@ -1,6 +1,6 @@
 use super::attachment::Attachment;
 use super::provider::WireEndpoint;
-use super::{AgentProvider, STABLE_UUID, ToolPolicy};
+use super::{AgentProvider, ToolPolicy};
 use rig_core::catalog::Catalog;
 use rig_core::completion::CacheRetention;
 use rig_core::wire::Mode;
@@ -1164,7 +1164,7 @@ pub(super) fn stored_message(turn: &Turn<'_>, created_at: i64) -> Value {
         content["experimental_attachments"] = Value::Array(attachments);
     }
     json!({
-        "id":STABLE_UUID,
+        "id":uuid::Uuid::new_v4().to_string(),
         "role":turn.role,
         "createdAt":created_at,
         "content":content

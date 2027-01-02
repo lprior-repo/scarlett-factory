@@ -320,6 +320,7 @@ const LOCK_MESSAGES: &str = r#"SELECT id, thread_id, "resourceId" FROM scarlett_
 
 const DELETE_MESSAGE_TUPLE: &str = r#"DELETE FROM scarlett_messages WHERE id = $1 AND thread_id = $2 AND "resourceId" IS NOT DISTINCT FROM $3 AND org_id=$4 AND project_id=$5"#;
 
+const BUMP_THREAD: &str = r#"UPDATE scarlett_threads SET "updatedAt"=NOW(),"updatedAtZ"=NOW() WHERE id=$1 AND org_id=$2 AND project_id=$3"#;
 const BUMP_THREADS: &str = r#"UPDATE scarlett_threads SET "updatedAt"=NOW(),"updatedAtZ"=NOW() WHERE id=ANY($1) AND org_id=$2 AND project_id=$3 RETURNING id"#;
 
 const INSERT_MESSAGE: &str = concat!(

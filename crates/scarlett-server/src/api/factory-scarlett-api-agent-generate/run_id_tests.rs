@@ -1,6 +1,14 @@
 use super::*;
 use axum::body::to_bytes;
 
+fn message_ids(events: &[Value]) -> Vec<&str> {
+    events
+        .iter()
+        .filter(|event| event["type"] != "error")
+        .filter_map(|event| event.pointer("/payload/messageId").and_then(Value::as_str))
+        .collect()
+}
+
 #[test]
 fn request_run_id_preserves_opaque_and_empty_strings() {
     for supplied in ["run/opaque ?#%", ""] {
@@ -118,8 +126,54 @@ async fn synthesized_provider_error_repeats_supplied_run_id_in_every_wire_event(
         assert_eq!(event["type"], kind);
         if kind == "error" {
             assert!(event["payload"].get("messageId").is_none());
-        } else {
-            assert_eq!(event["payload"]["messageId"], STABLE_UUID);
         }
     }
+    let ids = message_ids(&events);
+    assert_eq!(ids.len(), 4);
+    assert!(ids.iter().all(|id| *id == ids[0]));
+    assert_eq!(ids[0].len(), 36);
+    assert!(uuid::Uuid::parse_str(ids[0]).is_ok());
+}
+
+#[tokio::test]
+async fn synthetic_error_streams_generate_distinct_message_ids_per_response() {
+    let response = |run_id: &str| {
+        stream_events::missing_key_stream_error(
+            &[],
+            "agent",
+            "provider",
+            "model",
+            "missing key",
+            run_id,
+            &HeaderMap::new(),
+        )
+    };
+    let first = to_bytes(response("r1").into_body(), 16_384)
+        .await
+        .expect("first synthetic stream body is readable");
+    let second = to_bytes(response("r2").into_body(), 16_384)
+        .await
+        .expect("second synthetic stream body is readable");
+    let ids = |bytes: &[u8]| -> Vec<String> {
+        std::str::from_utf8(bytes)
+            .expect("synthetic event stream is UTF-8")
+            .lines()
+            .filter_map(|line| line.strip_prefix("data: "))
+            .filter(|line| *line != "[DONE]")
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter_map(|event| {
+                event
+                    .pointer("/payload/messageId")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .collect()
+    };
+    let first = ids(&first);
+    let second = ids(&second);
+    assert_eq!(first.len(), 4);
+    assert_eq!(second.len(), 4);
+    assert!(first.iter().all(|id| id == &first[0]));
+    assert!(second.iter().all(|id| id == &second[0]));
+    assert_ne!(first[0], second[0]);
 }

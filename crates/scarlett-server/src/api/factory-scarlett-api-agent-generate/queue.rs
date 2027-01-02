@@ -247,13 +247,6 @@ pub(super) async fn direct_in(
                     run_id,
                     model,
                 ),
-                Ok(None) => {
-                    return Err(native_json(
-                        StatusCode::NOT_FOUND,
-                        json!({"error":"Session not found"}),
-                        headers,
-                    ));
-                }
                 Err(_) => return Err(memory::storage_failure(headers)),
             }
         }

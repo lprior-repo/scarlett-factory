@@ -2,7 +2,7 @@ use axum::{Json, Router, body::to_bytes, http::StatusCode, routing::post};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
-use super::{HeaderMap, RigHttp, STABLE_UUID, WireRequest, tool_run_result};
+use super::{HeaderMap, RigHttp, WireRequest, tool_run_result};
 
 fn builder() -> super::BuilderStore {
     let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
@@ -62,7 +62,7 @@ async fn continuation_provider_failure_is_not_reported_as_an_unported_route() {
             false,
             None,
             &HeaderMap::new(),
-            STABLE_UUID,
+            "run-1",
         ),
     )
     .await
@@ -120,7 +120,7 @@ async fn rig_loopback_continuation_preserves_call_result_pairs() {
         false,
         None,
         &HeaderMap::new(),
-        STABLE_UUID,
+        "run-1",
     )
     .await;
     assert!(response.is_ok(), "{response:?}");
@@ -158,7 +158,7 @@ async fn missing_registered_tool_handler_remains_an_explicit_fallback() {
         false,
         None,
         &HeaderMap::new(),
-        STABLE_UUID,
+        "run-1",
     )
     .await
     .expect_err("missing handler is unavailable");

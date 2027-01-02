@@ -29,8 +29,8 @@ mod recovery;
 mod report;
 mod service;
 mod turn;
-pub(crate) mod wire;
 mod visualization;
+mod wire;
 
 pub use api::*;
 pub use comparison::compare_run;

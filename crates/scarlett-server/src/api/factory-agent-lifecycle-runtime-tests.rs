@@ -1,6 +1,4 @@
 use super::{Cursor, IDLE_LIMIT, Journal, MAX_EVENTS, WORKFLOW, status};
-use axum::http::{HeaderMap, StatusCode};
-use super::super::factory_scarlett_api_agent_subscribe::lease;
 use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -39,7 +37,6 @@ async fn create_schema(pool: &PgPool, snapshot_type: &str) -> TestResult {
         r#"
         DROP TABLE IF EXISTS public.scarlett_workflow_run_entries CASCADE;
         DROP TABLE IF EXISTS public.scarlett_workflow_snapshot CASCADE;
-        DROP TABLE IF EXISTS public.scarlett_agent_thread_leases CASCADE;
         "#,
     )
     .execute(pool)

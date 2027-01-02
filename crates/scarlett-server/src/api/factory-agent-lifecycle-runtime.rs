@@ -131,7 +131,7 @@ impl Journal {
             )
         })?;
         let mut journal = Self::claim_snapshot(
-            &mut tx, resume, agent_id, run_id, owner, scope, tenant, headers,
+            pool, &mut tx, resume, agent_id, run_id, owner, scope, tenant, headers,
         )
         .await?;
         let acquired = if let Some((resource, thread)) = scope {
@@ -182,6 +182,7 @@ impl Journal {
     }
 
     async fn claim_snapshot(
+        pool: &PgPool,
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         resume: bool,
         agent_id: &str,
@@ -209,7 +210,7 @@ impl Journal {
                         && (0..=MAX_RUN_BYTES as i64).contains(&bytes) =>
                 {
                     Ok(Self {
-                        pool: tx.pool().clone(),
+                        pool: pool.clone(),
                         tenant: tenant.clone(),
                         run_id: run_id.to_owned(),
                         owner: owner.to_owned(),
@@ -257,7 +258,7 @@ impl Journal {
         .await;
         match result {
             Ok(result) if result.rows_affected() == 1 => Ok(Self {
-                pool: tx.pool().clone(),
+                pool: pool.clone(),
                 tenant: tenant.clone(),
                 run_id: run_id.to_owned(),
                 owner: owner.to_owned(),
