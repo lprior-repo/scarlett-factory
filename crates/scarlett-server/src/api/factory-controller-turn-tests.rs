@@ -110,11 +110,16 @@ async fn dispatched_lease_scope_requires_the_authenticated_project_mapping()
         dispatch_lease_scope(&storage.pool, None).await?,
         None
     );
-    let mapped = run(&project_id.to_string(), "local");
-    assert_eq!(
-        dispatch_lease_scope(&storage.pool, Some(&mapped)).await?,
-        Some(("local".to_owned(), project_id))
-    );
+    for project in [
+        project_id.to_string(),
+        project_id.to_string().to_uppercase(),
+    ] {
+        let mapped = run(&project, "local");
+        assert_eq!(
+            dispatch_lease_scope(&storage.pool, Some(&mapped)).await?,
+            Some(("local".to_owned(), project_id))
+        );
+    }
     for ambiguous in [run("not-a-project-uuid", "local"), run(&project_id.to_string(), "other")] {
         assert!(matches!(
             dispatch_lease_scope(&storage.pool, Some(&ambiguous)).await,

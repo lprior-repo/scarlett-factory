@@ -92,10 +92,13 @@ async fn dispatch_lease_scope(
     let Some(run) = run else {
         return Ok(None);
     };
+    let requested = uuid::Uuid::parse_str(&run.factory_project_id).map_err(|_| {
+        TurnStartError::Failed("dispatched project scope is unavailable".to_owned())
+    })?;
     let project = sqlx::query_as::<_, (uuid::Uuid,)>(
-        "SELECT id FROM public.factory_projects WHERE id::text=$1 AND org_id=$2",
+        "SELECT id FROM public.factory_projects WHERE id=$1 AND org_id=$2",
     )
-    .bind(&run.factory_project_id)
+    .bind(requested)
     .bind(&run.org_id)
     .fetch_optional(pool)
     .await?;
