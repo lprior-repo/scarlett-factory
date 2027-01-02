@@ -19,7 +19,27 @@ pub async fn install(transaction: &mut Transaction<'_, Postgres>) -> Result<i64,
         include_str!("../../../../../migrations/0430-agent-run-tools.sql"),
         include_str!("../../../../../migrations/0450-fabro-auth-sessions.sql"),
     ] {
-        sqlx::raw_sql(migration).execute(&mut **transaction).await?;
+        if migration.contains("scarlett_legacy_project_id") {
+            let timeout: String = sqlx::query_scalar("SHOW statement_timeout")
+                .fetch_one(&mut **transaction)
+                .await?;
+            sqlx::query("SET LOCAL statement_timeout = '0'")
+                .execute(&mut **transaction)
+                .await?;
+            scarlett_runtime::pg::workflow_legacy_project::install_in(transaction).await?;
+            let result = sqlx::raw_sql(migration).execute(&mut **transaction).await;
+            let restore = sqlx::query("SELECT set_config('statement_timeout', $1, true)")
+                .bind(timeout)
+                .execute(&mut **transaction)
+                .await;
+            match (result, restore) {
+                (Err(error), _) => return Err(error),
+                (Ok(_), Err(error)) => return Err(error),
+                (Ok(_), Ok(_)) => {}
+            }
+        } else {
+            sqlx::raw_sql(migration).execute(&mut **transaction).await?;
+        }
     }
     sqlx::query_scalar(
         "SELECT count(*) FROM public.scarlett_workflow_runs WHERE project_id IS NULL",

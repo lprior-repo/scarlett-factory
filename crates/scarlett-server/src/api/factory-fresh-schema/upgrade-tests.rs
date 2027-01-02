@@ -297,7 +297,12 @@ async fn workflow_project_backfill_uses_only_unambiguous_stored_bindings() -> Te
                ('flow', 'null-org', 'null-org-resource', 'null-org-thread', 'success', '{}', 0, 0, false, 0, 0, 0, 'token', now(), now());
            INSERT INTO mastra_workflow_snapshot
                (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt")
-           VALUES ('flow', 'proven', 'proven-resource', '{}', now(), now())"#,
+           VALUES ('flow', 'proven', 'proven-resource', '{}', now(), now());
+           INSERT INTO mastra_schedules
+               (id, target, cron, status, next_fire_at, created_at, updated_at)
+           VALUES
+               ('proven-schedule', '{\"type\":\"workflow\",\"workflowId\":\"processor\",\"threadId\":\"proven-thread\"}', '* * * * *', 'active', 1000, 0, 0),
+               ('orphan-schedule', '{\"type\":\"workflow\",\"workflowId\":\"processor\"}', '* * * * *', 'active', 2000, 0, 0)"#,
     )
     .await?;
     ensure_public_schema(&mut db).await?;
@@ -309,9 +314,15 @@ async fn workflow_project_backfill_uses_only_unambiguous_stored_bindings() -> Te
         projects,
         [
             ("conflict".to_owned(), None),
-            ("missing-resource".to_owned(), None),
+            (
+                "missing-resource".to_owned(),
+                Some("00000000-0000-4000-8000-000000000401".to_owned())
+            ),
             ("null-org".to_owned(), None),
-            ("partial".to_owned(), None),
+            (
+                "partial".to_owned(),
+                Some("00000000-0000-4000-8000-000000000401".to_owned())
+            ),
             (
                 "proven".to_owned(),
                 Some("00000000-0000-4000-8000-000000000401".to_owned())
@@ -326,6 +337,32 @@ async fn workflow_project_backfill_uses_only_unambiguous_stored_bindings() -> Te
     assert_eq!(
         snapshot.as_deref(),
         Some("00000000-0000-4000-8000-000000000401")
+    );
+    let schedules: Vec<(String, Option<String>, String, i64, bool)> = sqlx::query_as(
+        "SELECT id, target ->> 'projectId', status, next_fire_at, \
+                metadata ->> 'scarlettLegacyProjectError' IS NOT NULL \
+         FROM scarlett_schedules ORDER BY id",
+    )
+    .fetch_all(&mut db)
+    .await?;
+    assert_eq!(
+        schedules,
+        [
+            (
+                "orphan-schedule".to_owned(),
+                None,
+                "paused".to_owned(),
+                62000,
+                true
+            ),
+            (
+                "proven-schedule".to_owned(),
+                Some("00000000-0000-4000-8000-000000000401".to_owned()),
+                "active".to_owned(),
+                1000,
+                false
+            ),
+        ]
     );
     run(
         &mut db,
