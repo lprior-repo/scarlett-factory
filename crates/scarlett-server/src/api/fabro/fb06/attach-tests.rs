@@ -90,6 +90,10 @@ fn reader_hub(reader: Option<u64>, generation: u64) -> Arc<Hub> {
     })
 }
 
+fn publish(state: &mut HubState, project: Uuid, items: Vec<StreamItem>) {
+    publish_page(state, project, items, 0, false);
+}
+
 #[test]
 fn filter_limits_projects_and_runs() {
     let project = Uuid::new_v4();
@@ -203,6 +207,31 @@ fn consumed_terminal_run_is_pruned_and_never_replayed() {
     publish(&mut state, project, vec![item(run, 4), item(run, 5)]);
     assert!(receiver.try_recv().is_err());
     assert!(state.subscribers[&1].positions.is_empty());
+}
+
+#[test]
+fn terminal_run_consumed_by_publish_is_pruned_and_never_replayed() {
+    let project = Uuid::new_v4();
+    let run = Uuid::from_u128(8_000);
+    let (subscriber, mut receiver, _closed) =
+        subscription(vec![project], None, None, HashMap::new(), 8);
+    let mut state = state_with(1, subscriber);
+    assert_eq!(prepare_run(&mut state, project, run, 3, true), Some(0));
+    publish_page(
+        &mut state,
+        project,
+        vec![item(run, 1), item(run, 2), item(run, 3)],
+        3,
+        true,
+    );
+    assert_eq!(receiver.try_recv().expect("replayed event").seq, 1);
+    assert_eq!(receiver.try_recv().expect("replayed event").seq, 2);
+    assert_eq!(receiver.try_recv().expect("replayed event").seq, 3);
+    assert!(state.subscribers[&1].positions.is_empty());
+    assert!(state.subscribers[&1].completed.contains(&run));
+    assert_eq!(prepare_run(&mut state, project, run, 3, true), None);
+    publish_page(&mut state, project, vec![item(run, 3)], 3, true);
+    assert!(receiver.try_recv().is_err());
 }
 
 #[test]

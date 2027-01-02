@@ -20,6 +20,12 @@ use super::{database, internal, redactor, run_id};
 use crate::api::parity::{ApiError, ApiPrincipal, PrincipalKind, ProjectScope};
 use crate::parity::stream::{FABRO_KEEP_ALIVE, FABRO_KEEP_ALIVE_EVERY, fabro_frame};
 
+#[path = "attach-projects.rs"]
+mod projects;
+use projects::{
+    authorized_projects, current_projects, head_cursors, project_texts, seed_cursors, validate_runs,
+};
+
 const SUBSCRIBER_BUFFER: usize = 256;
 const RUN_BATCH: usize = 32;
 const EVENT_BATCH: usize = 256;
@@ -637,7 +643,13 @@ impl Hub {
             let more = page.has_more;
             let next = page.items.last().map(|item| item.seq);
             let mut state = self.state.lock().await;
-            publish(&mut state, project, page.items);
+            publish_page(
+                &mut state,
+                project,
+                page.items,
+                page.head,
+                page.status.is_terminal(),
+            );
             let empty = state.subscribers.is_empty();
             drop(state);
             if empty || !more {
@@ -704,9 +716,17 @@ fn prepare_run(
     after
 }
 
-fn publish(state: &mut HubState, project: Uuid, items: Vec<StreamItem>) {
+fn publish_page(
+    state: &mut HubState,
+    project: Uuid,
+    items: Vec<StreamItem>,
+    head: u64,
+    terminal: bool,
+) {
     let mut slow = Vec::new();
+    let mut run = None;
     for item in items {
+        run = Some(item.run);
         let run = item.run;
         let seq = item.seq;
         let item = Arc::new(item);
@@ -726,139 +746,25 @@ fn publish(state: &mut HubState, project: Uuid, items: Vec<StreamItem>) {
             }
         }
     }
+    if terminal {
+        if let Some(run) = run {
+            for subscription in state.subscribers.values_mut() {
+                if subscription
+                    .positions
+                    .get(&run)
+                    .is_some_and(|position| *position >= head)
+                {
+                    subscription.positions.remove(&run);
+                    subscription.completed.insert(run);
+                }
+            }
+        }
+    }
     for id in slow {
         if let Some(removed) = state.subscribers.remove(&id) {
             let _ = removed.closed.send(Close::Slow);
         }
     }
-}
-
-fn authorized_projects(subscribers: &[Subscriber]) -> Vec<Uuid> {
-    let mut projects = subscribers
-        .iter()
-        .flat_map(|subscriber| subscriber.filter.projects())
-        .collect::<Vec<_>>();
-    projects.sort_unstable();
-    projects.dedup();
-    projects
-}
-
-fn project_texts(projects: &[Uuid]) -> Vec<String> {
-    projects.iter().map(Uuid::to_string).collect()
-}
-
-async fn validate_runs(
-    pool: &sqlx::PgPool,
-    org: &str,
-    projects: &[Uuid],
-    runs: &HashSet<Uuid>,
-) -> Result<(), ApiError> {
-    let ids = runs.iter().copied().collect::<Vec<_>>();
-    let found = sqlx::query_scalar::<_, Uuid>(
-        "SELECT run_id FROM public.scarlett_api_runs \
-         WHERE org = $1 AND run_id = ANY($2::uuid[]) AND project_id = ANY($3)",
-    )
-    .bind(org)
-    .bind(&ids)
-    .bind(project_texts(projects))
-    .fetch_all(pool)
-    .await
-    .map_err(database)?;
-    if found.len() != runs.len() {
-        return Err(ApiError::not_found("Run not found."));
-    }
-    Ok(())
-}
-
-async fn current_projects(
-    pool: &sqlx::PgPool,
-    org: &str,
-    grants: &Grants,
-) -> Result<Vec<Uuid>, sqlx::Error> {
-    let allowed = match grants.access {
-        Access::Local => grants.projects.clone(),
-        Access::Credential { id, kind } => {
-            let projects = sqlx::query_scalar::<_, Vec<Uuid>>(
-                "SELECT project_ids FROM scarlett_api_credentials \
-                 WHERE id = $1 AND org_id = $2 AND user_id = $3 AND kind = $4 \
-                   AND revoked_at IS NULL AND expires_at > now()",
-            )
-            .bind(id)
-            .bind(org)
-            .bind(&grants.user)
-            .bind(kind)
-            .fetch_optional(pool)
-            .await?;
-            match projects {
-                Some(projects) => projects
-                    .into_iter()
-                    .filter(|project| grants.projects.contains(project))
-                    .collect(),
-                None => return Ok(Vec::new()),
-            }
-        }
-    };
-    if allowed.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut projects = sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM factory_projects \
-         WHERE org_id = $1 AND id = ANY($2::uuid[]) ORDER BY id",
-    )
-    .bind(org)
-    .bind(allowed)
-    .fetch_all(pool)
-    .await?;
-    projects.sort_unstable();
-    Ok(projects)
-}
-
-async fn head_cursors(
-    pool: &sqlx::PgPool,
-    org: &str,
-    projects: &[Uuid],
-    runs: Option<&HashSet<Uuid>>,
-) -> Result<Vec<(Uuid, u64, bool)>, ApiError> {
-    use sqlx::Row;
-    let ids = runs.map(|runs| runs.iter().copied().collect::<Vec<_>>());
-    let rows = sqlx::query(
-        "SELECT m.run_id, f.status AS status, \
-         COALESCE(MAX(rs.first_stream_seq + rs.count - 1), 0)::bigint AS head \
-         FROM public.scarlett_api_runs m \
-         LEFT JOIN flow.run f ON f.run_id = m.run_id AND f.project_id = m.project_id \
-         LEFT JOIN flow.run_stream rs ON rs.run_id = m.run_id \
-         WHERE m.org = $1 AND m.project_id = ANY($2) \
-           AND ($3::uuid[] IS NULL OR m.run_id = ANY($3::uuid[])) \
-         GROUP BY m.run_id, f.status",
-    )
-    .bind(org)
-    .bind(project_texts(projects))
-    .bind(&ids)
-    .fetch_all(pool)
-    .await
-    .map_err(database)?;
-    let mut result = Vec::with_capacity(rows.len());
-    for row in rows {
-        let run: Uuid = row.try_get("run_id").map_err(database)?;
-        let head: i64 = row.try_get("head").map_err(database)?;
-        let head = u64::try_from(head).map_err(|_| internal("invalid event stream head"))?;
-        let status: Option<String> = row.try_get("status").map_err(database)?;
-        result.push((run, head, status.as_deref() != Some("running")));
-    }
-    Ok(result)
-}
-
-fn seed_cursors(heads: Vec<(Uuid, u64, bool)>) -> (HashMap<Uuid, u64>, HashSet<Uuid>) {
-    let mut positions = HashMap::new();
-    let mut completed = HashSet::new();
-    for (run, head, terminal) in heads {
-        if terminal {
-            completed.insert(run);
-        } else {
-            positions.insert(run, head);
-        }
-    }
-    (positions, completed)
 }
 
 fn response(client: Client, redactor: Option<scarlett_scrub::Redactor>) -> Response {
