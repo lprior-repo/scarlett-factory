@@ -14,7 +14,10 @@ const CONSTANTS_FILE: &str = "packages/server/src/server/mcp/config.ts";
 const EXTRA_FILES: [(&str, &str); 3] = [
     ("packages/_internals/voice/src/routes/index.ts", "voice"),
     ("packages/server/src/server/mcp/route.ts", "mcp-builtin"),
-    ("packages/server/src/server/mcp/descriptor.ts", "mcp-builtin"),
+    (
+        "packages/server/src/server/mcp/descriptor.ts",
+        "mcp-builtin",
+    ),
 ];
 
 pub struct RouteSite {
@@ -28,8 +31,12 @@ pub type Constants = HashMap<String, String>;
 pub fn parse_constants(text: &str) -> Constants {
     let mut constants = Constants::new();
     for line in text.lines() {
-        let Some(rest) = line.trim().strip_prefix("export const ") else { continue };
-        let Some((name, value)) = rest.split_once(" = '") else { continue };
+        let Some(rest) = line.trim().strip_prefix("export const ") else {
+            continue;
+        };
+        let Some((name, value)) = rest.split_once(" = '") else {
+            continue;
+        };
         if let Some((value, _)) = value.split_once('\'') {
             constants.insert(name.to_string(), value.to_string());
         }
@@ -54,7 +61,9 @@ fn value_after(window: &str, label: &str, constants: &Constants) -> Option<Strin
         let (value, _) = body.split_once(first)?;
         return Some(substitute(value, constants));
     }
-    let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_')).map_or(rest.len(), |at| at);
+    let end = rest
+        .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .map_or(rest.len(), |at| at);
     let (name, _) = rest.split_at_checked(end)?;
     constants.get(name).map(String::to_string)
 }
@@ -73,16 +82,27 @@ pub fn parse_with(text: &str, constants: &Constants) -> Vec<RouteSite> {
     let mut sites = Vec::new();
     for (index, (start, length)) in starts.iter().enumerate() {
         let end = starts.get(index + 1).map_or(text.len(), |(next, _)| *next);
-        let Some(window) = text.get(start + length..end) else { continue };
-        if let (Some(method), Some(path)) = (value_after(window, "method:", constants), value_after(window, "path:", constants)) {
-            sites.push(RouteSite { method, path, line: line_number(text, *start) });
+        let Some(window) = text.get(start + length..end) else {
+            continue;
+        };
+        if let (Some(method), Some(path)) = (
+            value_after(window, "method:", constants),
+            value_after(window, "path:", constants),
+        ) {
+            sites.push(RouteSite {
+                method,
+                path,
+                line: line_number(text, *start),
+            });
         }
     }
     sites
 }
 
 pub fn parse_defs(text: &str) -> Vec<RouteSite> {
-    let Some((head, rest)) = text.split_once(DEFS_START) else { return Vec::new() };
+    let Some((head, rest)) = text.split_once(DEFS_START) else {
+        return Vec::new();
+    };
     let body = before(rest, DEFS_END);
     let base = head.matches('\n').count();
     let mut sites = Vec::new();
@@ -94,7 +114,11 @@ pub fn parse_defs(text: &str) -> Vec<RouteSite> {
         } else if let Some(path) = value_after(line, "path:", &Constants::new())
             && let Some(method) = method.take()
         {
-            sites.push(RouteSite { method, path, line: base + offset + 1 });
+            sites.push(RouteSite {
+                method,
+                path,
+                line: base + offset + 1,
+            });
         }
     }
     sites
@@ -121,9 +145,19 @@ pub fn extract(root: &Path) -> Result<SourceSet> {
     Ok(collector.finish())
 }
 
-fn collect_file(root: &Path, file: &Path, area: &str, constants: &Constants, collector: &mut Collector) -> Result<()> {
+fn collect_file(
+    root: &Path,
+    file: &Path,
+    area: &str,
+    constants: &Constants,
+    collector: &mut Collector,
+) -> Result<()> {
     let text = read_text(file)?;
-    let relative = file.strip_prefix(root).map_or(file, |path| path).display().to_string();
+    let relative = file
+        .strip_prefix(root)
+        .map_or(file, |path| path)
+        .display()
+        .to_string();
     push_sites(collector, parse_with(&text, constants), area, &relative);
     if file_name(file) == DEFS_FILE {
         push_sites(collector, parse_defs(&text), area, &relative);
@@ -143,21 +177,30 @@ mod tests {
     #[test]
     fn reads_route_definition_table() {
         let text = "x\nexport const NEW_ROUTE_DEFS = {\n  A: {\n    method: 'POST',\n    path: '/o/a',\n  },\n  B: {\n    method: 'GET',\n    path: '/o/b',\n  },\n} as const;\npath: '/late'\n";
-        let sites: Vec<String> = parse_defs(text).iter().map(|s| format!("{} {} {}", s.method, s.path, s.line)).collect();
+        let sites: Vec<String> = parse_defs(text)
+            .iter()
+            .map(|s| format!("{} {} {}", s.method, s.path, s.line))
+            .collect();
         assert_eq!(sites, vec!["POST /o/a 5", "GET /o/b 9"]);
     }
 
     #[test]
     fn pairs_method_with_path_of_same_route() {
         let text = "a\nexport const A = createRoute({\n  method: 'GET',\n  path: '/x/:id',\n});\nconst B = createRoute({\n  path: \"/y\",\n  method: \"POST\",\n});\n";
-        let sites: Vec<String> = parse(text).iter().map(|s| format!("{} {} {}", s.method, s.path, s.line)).collect();
+        let sites: Vec<String> = parse(text)
+            .iter()
+            .map(|s| format!("{} {} {}", s.method, s.path, s.line))
+            .collect();
         assert_eq!(sites, vec!["GET /x/:id 2", "POST /y 6"]);
     }
 
     #[test]
     fn public_routes_are_routes_too() {
         let text = "export const A = createPublicRoute({\n  method: 'GET',\n  path: '/auth/me',\n});\nexport const B = createRoute({\n  method: 'GET',\n  path: '/auth/roles',\n});\n";
-        let sites: Vec<String> = parse(text).iter().map(|s| format!("{} {} {}", s.method, s.path, s.line)).collect();
+        let sites: Vec<String> = parse(text)
+            .iter()
+            .map(|s| format!("{} {} {}", s.method, s.path, s.line))
+            .collect();
         assert_eq!(sites, vec!["GET /auth/me 1", "GET /auth/roles 5"]);
     }
 
@@ -165,7 +208,10 @@ mod tests {
     fn constant_and_template_paths_resolve() {
         let constants = parse_constants("export const BASE = '/mcp';\nexport const N = 3;\n");
         let text = "createRoute({\n  method: 'ALL',\n  path: BASE,\n});\ncreateRoute({\n  method: 'ALL',\n  path: `${BASE}/server-card`,\n});\n";
-        let sites: Vec<String> = parse_with(text, &constants).iter().map(|s| format!("{} {} {}", s.method, s.path, s.line)).collect();
+        let sites: Vec<String> = parse_with(text, &constants)
+            .iter()
+            .map(|s| format!("{} {} {}", s.method, s.path, s.line))
+            .collect();
         assert_eq!(sites, vec!["ALL /mcp 1", "ALL /mcp/server-card 5"]);
     }
 
