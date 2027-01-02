@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use crate::{ErrorNotice, Route, api, form_text};
+use crate::{api, routes::Route, shell::ErrorNotice, ui::form_text};
 
 #[derive(Clone, PartialEq)]
 struct RoleSkill {

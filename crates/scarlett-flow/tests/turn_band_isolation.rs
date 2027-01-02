@@ -416,7 +416,7 @@ fn empty_left_band_leaves_right_band_admissible() -> Result<(), String> {
             max_executions: 1,
         },
     );
-    let (_, root_out) = event(
+    let (state, root_out) = event(
         state,
         Event::Admitted {
             firing: None,
@@ -440,7 +440,37 @@ fn empty_left_band_leaves_right_band_admissible() -> Result<(), String> {
             .iter()
             .filter(|command| matches!(command, Command::Admit { firing: Some(_), .. }))
             .count(),
-        1
+        2
     );
+    let admitted_ids: Vec<FiringId> = root_out
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::Admit {
+                firing: Some(firing),
+                ..
+            } => Some(*firing),
+            _ => None,
+        })
+        .collect();
+    let mut nodes = Vec::new();
+    let mut state = state;
+    for firing in admitted_ids {
+        let (next, out) = admitted(state, firing);
+        state = next;
+        for command in &out.commands {
+            if let Command::Start { node, .. } = command {
+                nodes.push(*node);
+            }
+        }
+    }
+    assert_eq!(nodes.len(), 2, "{nodes:?}");
+    assert!(nodes.contains(&NodeId::new(2)), "left_end must be admitted: {nodes:?}");
+    let copy = nodes
+        .iter()
+        .find(|node| **node != NodeId::new(2))
+        .copied()
+        .ok_or("no right copy admitted")?;
+    assert!(copy.as_usize() >= 5, "right copy must be a new node: {copy:?}");
     Ok(())
 }

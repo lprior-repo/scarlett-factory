@@ -20,8 +20,18 @@ pub enum ParityError {
     },
     #[error("manifest {path}: {reason}")]
     Manifest { path: PathBuf, reason: String },
-    #[error("passed list {path}: {reason}")]
-    Passed { path: PathBuf, reason: String },
+    #[error("result file {path}: {reason}")]
+    Results { path: PathBuf, reason: String },
+    #[error("{path}:{line}: {reason}")]
+    Input {
+        path: PathBuf,
+        line: usize,
+        reason: String,
+    },
+    #[error("git in {path}: {reason}")]
+    Git { path: PathBuf, reason: String },
+    #[error("test command: {0}")]
+    Command(String),
     #[error("usage: {0}")]
     Usage(String),
 }

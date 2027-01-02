@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use crate::{Route, api};
+use crate::{api, routes::Route};
 
 #[component]
 pub(crate) fn FactorySwitcher(project_id: String, project_name: String) -> Element {

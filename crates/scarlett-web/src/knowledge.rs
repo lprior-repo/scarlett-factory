@@ -2,7 +2,7 @@ use crate::api::encode;
 use dioxus::prelude::*;
 use serde::Deserialize;
 
-use crate::{ErrorNotice, api, form_text};
+use crate::{api, shell::ErrorNotice, ui::form_text};
 
 const TREE_LIMIT: &str = "100";
 const NOTE_LIMIT: &str = "50";

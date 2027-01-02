@@ -1,27 +1,27 @@
-mastra-routes:DELETE /workflows/:workflowId/runs/:runId | pending | workflows | packages/server/src/server/handlers/workflows.ts:526 | - | - | -
-mastra-routes:GET /workflows | pending | workflows | packages/server/src/server/handlers/workflows.ts:190 | - | - | -
-mastra-routes:GET /workflows/:workflowId | pending | workflows | packages/server/src/server/handlers/workflows.ts:348 | - | - | -
-mastra-routes:GET /workflows/:workflowId/runs | pending | workflows | packages/server/src/server/handlers/workflows.ts:376 | - | - | -
-mastra-routes:GET /workflows/:workflowId/runs/:runId | pending | workflows | packages/server/src/server/handlers/workflows.ts:470 | - | - | -
-mastra-routes:GET /workflows/run-counts | pending | workflows | packages/server/src/server/handlers/workflows.ts:257 | - | - | -
-mastra-routes:POST /workflows/:workflowId/create-run | pending | workflows | packages/server/src/server/handlers/workflows.ts:570 | - | - | -
-mastra-routes:POST /workflows/:workflowId/observe | pending | workflows | packages/server/src/server/handlers/workflows.ts:843 | - | - | -
-mastra-routes:POST /workflows/:workflowId/observe-stream-legacy | pending | workflows | packages/server/src/server/handlers/workflows.ts:1512 | - | - | -
-mastra-routes:POST /workflows/:workflowId/restart | pending | workflows | packages/server/src/server/handlers/workflows.ts:1115 | - | - | -
-mastra-routes:POST /workflows/:workflowId/restart-all-active-workflow-runs | pending | workflows | packages/server/src/server/handlers/workflows.ts:1205 | - | - | -
-mastra-routes:POST /workflows/:workflowId/restart-all-active-workflow-runs-async | pending | workflows | packages/server/src/server/handlers/workflows.ts:1166 | - | - | -
-mastra-routes:POST /workflows/:workflowId/restart-async | pending | workflows | packages/server/src/server/handlers/workflows.ts:1067 | - | - | -
-mastra-routes:POST /workflows/:workflowId/resume | pending | workflows | packages/server/src/server/handlers/workflows.ts:1014 | - | - | -
-mastra-routes:POST /workflows/:workflowId/resume-async | pending | workflows | packages/server/src/server/handlers/workflows.ts:902 | - | - | -
-mastra-routes:POST /workflows/:workflowId/resume-no-wait | pending | workflows | packages/server/src/server/handlers/workflows.ts:965 | - | - | -
-mastra-routes:POST /workflows/:workflowId/resume-stream | pending | workflows | packages/server/src/server/handlers/workflows.ts:681 | - | - | -
-mastra-routes:POST /workflows/:workflowId/runs/:runId/cancel | pending | workflows | packages/server/src/server/handlers/workflows.ts:1399 | - | - | -
-mastra-routes:POST /workflows/:workflowId/runs/:runId/steps/execute | pending | workflows | packages/server/src/server/handlers/workflows.ts:1648 | - | - | -
-mastra-routes:POST /workflows/:workflowId/start | pending | workflows | packages/server/src/server/handlers/workflows.ts:786 | - | - | -
-mastra-routes:POST /workflows/:workflowId/start-async | pending | workflows | packages/server/src/server/handlers/workflows.ts:735 | - | - | -
-mastra-routes:POST /workflows/:workflowId/stream | pending | workflows | packages/server/src/server/handlers/workflows.ts:619 | - | - | -
-mastra-routes:POST /workflows/:workflowId/stream-legacy | pending | workflows | packages/server/src/server/handlers/workflows.ts:1452 | - | - | -
-mastra-routes:POST /workflows/:workflowId/time-travel | pending | workflows | packages/server/src/server/handlers/workflows.ts:1294 | - | - | -
-mastra-routes:POST /workflows/:workflowId/time-travel-async | pending | workflows | packages/server/src/server/handlers/workflows.ts:1246 | - | - | -
-mastra-routes:POST /workflows/:workflowId/time-travel-stream | pending | workflows | packages/server/src/server/handlers/workflows.ts:1347 | - | - | -
-mastra-routes:POST /workflows/events | pending | workflows | packages/server/src/server/handlers/workflows.ts:1804 | - | - | -
+mastra-routes:DELETE /workflows/:workflowId/runs/:runId | pending | workflows | packages/server/src/server/handlers/workflows.ts:526 | MA04 DELETE_WORKFLOW_RUN_BY_ID_ROUTE | - | -
+mastra-routes:GET /workflows | pending | workflows | packages/server/src/server/handlers/workflows.ts:190 | MA04 LIST_WORKFLOWS_ROUTE | - | -
+mastra-routes:GET /workflows/:workflowId | pending | workflows | packages/server/src/server/handlers/workflows.ts:348 | MA04 GET_WORKFLOW_BY_ID_ROUTE | - | -
+mastra-routes:GET /workflows/:workflowId/runs | pending | workflows | packages/server/src/server/handlers/workflows.ts:376 | MA04 LIST_WORKFLOW_RUNS_ROUTE | - | -
+mastra-routes:GET /workflows/:workflowId/runs/:runId | pending | workflows | packages/server/src/server/handlers/workflows.ts:470 | MA04 GET_WORKFLOW_RUN_BY_ID_ROUTE | - | -
+mastra-routes:GET /workflows/run-counts | pending | workflows | packages/server/src/server/handlers/workflows.ts:257 | MA04 LIST_WORKFLOW_RUN_COUNTS_ROUTE | - | -
+mastra-routes:POST /workflows/:workflowId/create-run | pending | workflows | packages/server/src/server/handlers/workflows.ts:570 | MA04 CREATE_WORKFLOW_RUN_ROUTE | - | -
+mastra-routes:POST /workflows/:workflowId/observe | pending | workflows | packages/server/src/server/handlers/workflows.ts:843 | MA04 OBSERVE_STREAM_WORKFLOW_ROUTE | - | -
+mastra-routes:POST /workflows/:workflowId/observe-stream-legacy | approved-exclusion | workflows | packages/server/src/server/handlers/workflows.ts:1512 | MA04 OBSERVE_STREAM_LEGACY_WORKFLOW_ROUTE | - | U-3
+mastra-routes:POST /workflows/:workflowId/restart | pending | workflows | packages/server/src/server/handlers/workflows.ts:1115 | MA04 RESTART_WORKFLOW_ROUTE | - | -
+mastra-routes:POST /workflows/:workflowId/restart-all-active-workflow-runs | pending | workflows | packages/server/src/server/handlers/workflows.ts:1205 | MA04 RESTART_ALL_ACTIVE_WORKFLOW_RUNS_ROUTE | - | -
+mastra-routes:POST /workflows/:workflowId/restart-all-active-workflow-runs-async | pending | workflows | packages/server/src/server/handlers/workflows.ts:1166 | MA04 RESTART_ALL_ACTIVE_WORKFLOW_RUNS_ASYNC_ROUTE | - | -
+mastra-routes:POST /workflows/:workflowId/restart-async | pending | workflows | packages/server/src/server/handlers/workflows.ts:1067 | MA04 RESTART_ASYNC_WORKFLOW_ROUTE | - | -
+mastra-routes:POST /workflows/:workflowId/resume | pending | workflows | packages/server/src/server/handlers/workflows.ts:1014 | MA04 RESUME_WORKFLOW_ROUTE | - | -
+mastra-routes:POST /workflows/:workflowId/resume-async | pending | workflows | packages/server/src/server/handlers/workflows.ts:902 | MA04 RESUME_ASYNC_WORKFLOW_ROUTE | - | -
+mastra-routes:POST /workflows/:workflowId/resume-no-wait | pending | workflows | packages/server/src/server/handlers/workflows.ts:965 | MA04 RESUME_NO_WAIT_WORKFLOW_ROUTE | - | -
+mastra-routes:POST /workflows/:workflowId/resume-stream | pending | workflows | packages/server/src/server/handlers/workflows.ts:681 | MA04 RESUME_STREAM_WORKFLOW_ROUTE | - | -
+mastra-routes:POST /workflows/:workflowId/runs/:runId/cancel | pending | workflows | packages/server/src/server/handlers/workflows.ts:1399 | MA04 CANCEL_WORKFLOW_RUN_ROUTE | - | -
+mastra-routes:POST /workflows/:workflowId/runs/:runId/steps/execute | pending | workflows | packages/server/src/server/handlers/workflows.ts:1648 | MA04 EXECUTE_WORKFLOW_STEP_ROUTE | - | -
+mastra-routes:POST /workflows/:workflowId/start | pending | workflows | packages/server/src/server/handlers/workflows.ts:786 | MA04 START_WORKFLOW_RUN_ROUTE | - | -
+mastra-routes:POST /workflows/:workflowId/start-async | pending | workflows | packages/server/src/server/handlers/workflows.ts:735 | MA04 START_ASYNC_WORKFLOW_ROUTE | - | -
+mastra-routes:POST /workflows/:workflowId/stream | pending | workflows | packages/server/src/server/handlers/workflows.ts:619 | MA04 STREAM_WORKFLOW_ROUTE | - | -
+mastra-routes:POST /workflows/:workflowId/stream-legacy | approved-exclusion | workflows | packages/server/src/server/handlers/workflows.ts:1452 | MA04 STREAM_LEGACY_WORKFLOW_ROUTE | - | U-3
+mastra-routes:POST /workflows/:workflowId/time-travel | pending | workflows | packages/server/src/server/handlers/workflows.ts:1294 | MA04 TIME_TRAVEL_WORKFLOW_ROUTE | - | -
+mastra-routes:POST /workflows/:workflowId/time-travel-async | pending | workflows | packages/server/src/server/handlers/workflows.ts:1246 | MA04 TIME_TRAVEL_ASYNC_WORKFLOW_ROUTE | - | -
+mastra-routes:POST /workflows/:workflowId/time-travel-stream | pending | workflows | packages/server/src/server/handlers/workflows.ts:1347 | MA04 TIME_TRAVEL_STREAM_WORKFLOW_ROUTE | - | -
+mastra-routes:POST /workflows/events | pending | workflows | packages/server/src/server/handlers/workflows.ts:1804 | MA04 RECEIVE_WORKFLOW_EVENT_ROUTE | - | -
