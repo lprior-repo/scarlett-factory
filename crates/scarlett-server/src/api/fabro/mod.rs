@@ -356,6 +356,7 @@ pub(crate) mod fb11;
 pub(crate) mod configuration;
 pub(crate) mod fb13;
 pub(crate) mod fb14_catalog;
+pub(crate) mod fb14_charge;
 pub(crate) mod fb14_credentials;
 pub(crate) mod fb14_llm;
 pub(crate) mod fb14_mount;

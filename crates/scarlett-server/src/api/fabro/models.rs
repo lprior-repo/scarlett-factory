@@ -69,6 +69,7 @@ pub struct Caller {
     pub org_id: String,
     pub user_id: String,
     pub project_id: String,
+    pub scope: super::super::parity::ProjectScope,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1535,6 +1536,7 @@ mod tests {
 
     fn caller(org: &str) -> Caller {
         Caller {
+            scope: super::super::parity::ProjectScope::new(org, uuid::Uuid::nil()),
             org_id: org.to_owned(),
             user_id: format!("user-{org}"),
             project_id: format!("project-{org}"),

@@ -104,6 +104,39 @@ impl OwnedTurnIdentity {
     }
 }
 
+#[derive(Clone, Debug)]
+pub(in crate::units) struct ApprovedRouteScope {
+    org: String,
+    project: uuid::Uuid,
+    role: String,
+}
+
+fn cost_tier_for(fleet_plan: Option<&FleetDispatchPlan>, role: Option<AgentRole>) -> &'static str {
+    match fleet_plan {
+        Some(plan) => match plan.tier() {
+            RouteTier::Escalated => "smart",
+            RouteTier::Base | RouteTier::Exploring => "cheap",
+        },
+        None => match role {
+            Some(AgentRole::Planner) => "smart",
+            Some(AgentRole::Coder) => "cheap",
+            _ => "mid",
+        },
+    }
+}
+
+fn approved_scope_for_run(
+    run: &scarlett_runtime::pg::factory_open_runs::FactoryOpenRun,
+) -> Result<ApprovedRouteScope, String> {
+    let project = uuid::Uuid::parse_str(&run.factory_project_id)
+        .map_err(|_| format!("factory project id is not a uuid: {}", run.factory_project_id))?;
+    Ok(ApprovedRouteScope {
+        org: run.org_id.clone(),
+        project,
+        role: run.role.clone(),
+    })
+}
+
 struct Dispatch<'a> {
     feed: &'a Arc<Feed>,
     fleet_plan: Option<FleetDispatchPlan>,
@@ -1367,6 +1400,7 @@ impl TurnRuntime {
                 session: session_id,
             },
             None,
+            None,
             true,
         )
         .await
@@ -1417,6 +1451,16 @@ impl TurnRuntime {
             },
             None => None,
         };
+        let approved = if route.is_none() {
+            match fleet_run {
+                Some(run) => Some(
+                    approved_scope_for_run(run).map_err(|_| TurnReadinessError::Internal)?,
+                ),
+                None => None,
+            }
+        } else {
+            None
+        };
         self.turn_model(
             storage,
             Address {
@@ -1425,6 +1469,7 @@ impl TurnRuntime {
                 session: session_id.as_ref(),
             },
             route,
+            approved.as_ref(),
             false,
         )
         .await
@@ -1514,23 +1559,7 @@ impl TurnRuntime {
                         .map_err(FleetPrepareError::Ledger)?;
                     return Err(FleetPrepareError::Setup(error));
                 }
-                if matches!(
-                    error,
-                    TurnStartError::SpendingPolicyRequired(_)
-                        | TurnStartError::FundingExhausted(_)
-                        | TurnStartError::RunConfigurationInvalid(_)
-                        | TurnStartError::BuildRepositoryRequired(_)
-                ) {
-                    return Err(FleetPrepareError::Setup(error));
-                }
-                if error.environment() {
-                    metered(Some(&meter), |meter| {
-                        meter.failure = Some(FailureClass::EnvFailure);
-                    });
-                }
-                let result = TurnDisposition::Failed(error.log_text());
-                let meter = meter.lock().map(|meter| meter.clone()).unwrap_or_default();
-                return Ok((meter, result));
+                return Err(FleetPrepareError::Setup(error));
             }
         };
         let result = match (reserved, fleet_plan, kickoff) {
@@ -1618,11 +1647,19 @@ impl TurnRuntime {
         address: Address<'_>,
         expected: &RouteAuthorization,
         fleet_route: Option<&FleetRoute>,
+        approved_scope: Option<&ApprovedRouteScope>,
         interactive: bool,
         identity: TurnIdentity<'_>,
     ) -> Result<RigChatProvider, FactoryError> {
         let resolved = self
-            .turn_model_for(storage, address, fleet_route, interactive, identity)
+            .turn_model_for(
+                storage,
+                address,
+                fleet_route,
+                approved_scope,
+                interactive,
+                identity,
+            )
             .await
             .map_err(|_| FactoryError::new("session model authorization unavailable"))?;
         let (provider, model, client, _, _, current) = resolved;
@@ -1638,6 +1675,7 @@ impl TurnRuntime {
         storage: &ProjectReads,
         address: Address<'_>,
         fleet_route: Option<&FleetRoute>,
+        approved_scope: Option<&ApprovedRouteScope>,
         interactive: bool,
     ) -> Result<
         (
@@ -1654,6 +1692,7 @@ impl TurnRuntime {
             storage,
             address,
             fleet_route,
+            approved_scope,
             interactive,
             TurnIdentity::local(),
         )
@@ -1665,6 +1704,7 @@ impl TurnRuntime {
         storage: &ProjectReads,
         address: Address<'_>,
         fleet_route: Option<&FleetRoute>,
+        approved_scope: Option<&ApprovedRouteScope>,
         interactive: bool,
         identity: TurnIdentity<'_>,
     ) -> Result<
@@ -1821,6 +1861,31 @@ impl TurnRuntime {
                 },
             ));
         }
+        let approved_route = match approved_scope {
+            Some(scope) => {
+                let mut tx = storage.pool.begin().await?;
+                let installed: bool = sqlx::query_scalar(
+                    "SELECT to_regclass('factory_project_routing') IS NOT NULL",
+                )
+                .fetch_one(&mut *tx)
+                .await?;
+                let routing = if installed {
+                    scarlett_runtime::pg::cost_routing::project_routing_for_role(
+                        &mut tx,
+                        &scope.org,
+                        scope.project,
+                        &scope.role,
+                    )
+                    .await
+                    .map_err(|error| TurnStartError::Failed(error.to_string()))?
+                } else {
+                    None
+                };
+                tx.commit().await?;
+                routing
+            }
+            None => None,
+        };
         let selected_explicitly =
             scarlett_core::contracts::model_selection::parse_stored_model_selection(
                 &metadata["factoryModelSelection"],
@@ -1846,6 +1911,7 @@ impl TurnRuntime {
             None
         };
         if !selected_explicitly
+            && approved_route.is_none()
             && self.enabled()
             && resolved_policy
                 .as_ref()
@@ -1894,9 +1960,13 @@ impl TurnRuntime {
         let head = policy
             .selected_pack(Some(&metadata))
             .and_then(|pack| pack["models"].get(0));
+        let approved_selection;
         let selected = if selected_explicitly {
             head.map_or(&metadata["currentModelId"], |model| &model["modelId"])
                 .as_str()
+        } else if let Some(routing) = &approved_route {
+            approved_selection = format!("{}/{}", routing.provider, routing.model);
+            Some(approved_selection.as_str())
         } else {
             policy.default_model_id()
         };
@@ -2279,6 +2349,12 @@ impl TurnRuntime {
             )
         };
         let route_session = session_id.to_owned();
+        let approved_scope = match (&fleet_route, &dispatch) {
+            (None, Some(job)) => Some(
+                approved_scope_for_run(job.run).map_err(TurnStartError::Failed)?,
+            ),
+            _ => None,
+        };
         let route = self
             .turn_model_for(
                 storage,
@@ -2288,6 +2364,7 @@ impl TurnRuntime {
                     session: session_id,
                 },
                 fleet_route.as_ref(),
+                approved_scope.as_ref(),
                 interactive,
                 identity,
             )
@@ -2455,6 +2532,12 @@ impl TurnRuntime {
             && checkout
                 .as_ref()
                 .is_some_and(|checkout| checkout.unattended());
+        let cost_role = dispatch.as_ref().map(|job| job.run.role.clone());
+        let cost_started_by = dispatch.as_ref().map(|job| job.run.started_by.clone());
+        let tier = cost_tier_for(
+            dispatch.as_ref().and_then(|job| job.fleet_plan.as_ref()),
+            dispatch.as_ref().and_then(|job| job.role),
+        );
         let (outcome, review_tools, feed) = match dispatch {
             Some(job) => {
                 let review_tools = match &checkout {
@@ -2585,6 +2668,7 @@ impl TurnRuntime {
                 let claimed = server_attempt
                     .as_ref()
                     .map_or(identity.attempt_ordinal, |attempt| attempt.attempt_ordinal);
+                let stored_identity = identity.clone();
                 let identity = work_item_funding::fund_attempt_in(
                     &mut tx,
                     identity,
@@ -2595,6 +2679,78 @@ impl TurnRuntime {
                 )
                 .await
                 .map_err(funding_failure)?;
+                if grant > 0
+                    && let (Some(role), Some(requested_by)) = (&cost_role, &cost_started_by)
+                {
+                    let project_id = uuid::Uuid::parse_str(&identity.factory_project_id)
+                        .map_err(|_| {
+                            TurnStartError::Failed(
+                                "factory project id is not a uuid".to_owned(),
+                            )
+                        })?;
+                    let owner_id: String = sqlx::query_scalar(
+                        "SELECT created_by FROM factory_projects WHERE id=$1 AND org_id=$2",
+                    )
+                    .bind(project_id)
+                    .bind(&identity.org_id)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                    let context =
+                        scarlett_runtime::pg::cost_control::DispatchCostContext {
+                            project_id,
+                            role,
+                            tier,
+                            requested_by,
+                            owner_id: &owner_id,
+                            approval_id: uuid::Uuid::nil(),
+                            provider: &route.0,
+                            model: &model,
+                            grant_microusd: grant,
+                            at: jiff::Timestamp::now(),
+                        };
+                    let decision = scarlett_runtime::pg::cost_dispatch_approval::decide_dispatch_in(
+                        &mut tx,
+                        &identity,
+                        context,
+                    )
+                    .await
+                    .map_err(cost_failure)?;
+                    let approvals = match decision {
+                        scarlett_runtime::pg::cost_dispatch_approval::DispatchDecision::Skipped => None,
+                        scarlett_runtime::pg::cost_dispatch_approval::DispatchDecision::Authorized(approvals) => Some(approvals),
+                        scarlett_runtime::pg::cost_dispatch_approval::DispatchDecision::ApprovalRequired => {
+                            tx.rollback()
+                                .await
+                                .map_err(|error| TurnStartError::Failed(FactoryError::database(&error).0))?;
+                            let mut request_tx =
+                                self.pool.begin().await.map_err(|error| {
+                                    TurnStartError::Failed(FactoryError::database(&error).0)
+                                })?;
+                            scarlett_runtime::pg::cost_dispatch_approval::request_dispatch_approval_in(
+                                &mut request_tx,
+                                &stored_identity,
+                                context,
+                            )
+                            .await
+                            .map_err(cost_failure)?;
+                            request_tx
+                                .commit()
+                                .await
+                                .map_err(|error| TurnStartError::Failed(FactoryError::database(&error).0))?;
+                            return Err(TurnStartError::CostApprovalRequired);
+                        }
+                    };
+                    if let Some(approvals) = approvals {
+                        scarlett_runtime::pg::cost_dispatch_approval::execute_dispatch_in(
+                            &mut tx,
+                            &identity,
+                            context,
+                            &approvals,
+                        )
+                        .await
+                        .map_err(cost_failure)?;
+                    }
+                }
                 tx.commit()
                     .await
                     .map_err(|error| TurnStartError::Failed(FactoryError::database(&error).0))?;
@@ -3103,6 +3259,7 @@ impl TurnRuntime {
                             let authorize_resource = authorize_resource.clone();
                             let authorize_thread = authorize_thread.clone();
                             let authorize_session = authorize_session.clone();
+                            let approved_scope = approved_scope.clone();
                             let fleet_route = fleet_route.clone();
                             let observer = observer.clone();
                             let interrupted_observer = interrupted_observer.clone();
@@ -3117,6 +3274,7 @@ impl TurnRuntime {
                                         },
                                         expected,
                                         fleet_route.as_ref(),
+                                        approved_scope.as_ref(),
                                         interactive,
                                         authorize_identity.borrow(),
                                     )
@@ -4014,6 +4172,15 @@ pub(in crate::units) fn failure_label(error: &str) -> FailureLabel<'_> {
     }
 }
 
+fn cost_failure(error: scarlett_runtime::pg::cost_control::CostError) -> TurnStartError {
+    use scarlett_runtime::pg::cost_control::CostError;
+
+    match error {
+        CostError::Database(error) => TurnStartError::Failed(FactoryError::database(&error).0),
+        error => TurnStartError::Failed(error.to_string()),
+    }
+}
+
 /// Nothing a retry can change: the grant did not fit, or the attempts allowed
 /// are used up. Everything else keeps its own text.
 fn funding_failure(error: work_item_funding::FundingError) -> TurnStartError {
@@ -4074,6 +4241,8 @@ pub(in crate::units) enum TurnStartError {
     BuildRepositoryRequired(String),
     #[error("{0}")]
     Failed(String),
+    #[error("project owner approval is required to increase a cost budget")]
+    CostApprovalRequired,
 }
 
 impl TurnStartError {

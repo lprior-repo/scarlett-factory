@@ -9,6 +9,7 @@ pub mod controller_rows;
 pub mod controller_title;
 pub mod controller_turn;
 pub mod credential_policy;
+pub mod funded_http;
 mod http_endpoint;
 pub mod memory_settings;
 pub mod message_store;

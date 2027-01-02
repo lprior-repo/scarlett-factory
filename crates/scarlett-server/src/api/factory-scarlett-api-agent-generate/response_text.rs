@@ -212,6 +212,7 @@ pub(in super::super) async fn execute(
     tool_policy: ToolPolicy,
     format: Option<&TextFormat>,
     headers: &HeaderMap,
+    funding: Option<scarlett_runtime::turn::funded_http::CallFunding>,
 ) -> Result<Value, Response> {
     let bad_request =
         |message: String| native_json(StatusCode::BAD_REQUEST, json!({"error":message}), headers);
@@ -271,7 +272,7 @@ pub(in super::super) async fn execute(
     }
     let tenant = format!("user:{owner}");
     let http = route
-        .http(&mut wire, &tenant, &format!("responses:{model}"))
+        .http(&mut wire, &tenant, &format!("responses:{model}"), funding)
         .ok_or_else(unconfigured)?
         .map_err(|error| provider_transport_error(&error, headers))?;
     let (_, body) = send(&http, &wire, headers).await?;

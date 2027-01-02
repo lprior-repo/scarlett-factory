@@ -181,8 +181,7 @@ fn validate_mutation(actor: &str, key: &str, hash: &str) -> Result<(), CostError
 }
 
 fn from_db(value: DateTime<Utc>) -> Result<Timestamp, CostError> {
-    let nanos =
-        i32::try_from(value.timestamp_subsec_nanos()).map_err(|_| CostError::InvalidInput)?;
+    let nanos = i32::try_from(value.timestamp_subsec_nanos()).map_err(|_| CostError::InvalidInput)?;
     Timestamp::new(value.timestamp(), nanos).map_err(|_| CostError::InvalidInput)
 }
 
@@ -369,6 +368,27 @@ async fn store_response<T: Serialize>(
     .execute(&mut **tx)
     .await?;
     Ok(())
+}
+
+pub async fn get_recommendation(
+    tx: &mut Transaction<'_, Postgres>,
+    org_id: &str,
+    project_id: Uuid,
+    recommendation_id: Uuid,
+) -> Result<Option<RoutingRecommendation>, CostError> {
+    ensure_project(tx, org_id, project_id).await?;
+    let sql = format!(
+        "SELECT {RECOMMENDATION_COLUMNS} FROM factory_routing_recommendations \
+         WHERE org_id=$1 AND project_id=$2 AND id=$3"
+    );
+    sqlx::query_as::<_, RecommendationRow>(&sql)
+        .bind(org_id)
+        .bind(project_id)
+        .bind(recommendation_id)
+        .fetch_optional(&mut **tx)
+        .await?
+        .map(recommendation_dto)
+        .transpose()
 }
 
 pub async fn list_recommendations(

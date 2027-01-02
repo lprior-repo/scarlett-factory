@@ -993,6 +993,7 @@ impl Network {
             run_id: format!("{}:routing:{iteration}", self.run_id),
             is_stream: false,
             resume: None,
+            scope: self.parts.extensions.get().cloned(),
         };
         let (status, body) = invoke::response_json(super::execute(job, None, None).await)
             .await
