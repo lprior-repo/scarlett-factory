@@ -10,8 +10,10 @@ CREATE TABLE IF NOT EXISTS flow.effect_receipt (
     remote text NOT NULL CHECK (remote <> ''),
     target text NOT NULL CHECK (target <> ''),
     revision text NOT NULL CHECK (revision ~ '^([0-9a-f]{40}|[0-9a-f]{64})$'),
-    parent text NOT NULL CHECK (parent ~ '^([0-9a-f]{40}|[0-9a-f]{64})$'),
-    objects bytea NOT NULL CHECK (octet_length(objects) <= 67108864),
+    parent text CONSTRAINT effect_receipt_parent_format
+        CHECK (parent IS NULL OR parent ~ '^([0-9a-f]{40}|[0-9a-f]{64})$'),
+    objects bytea CONSTRAINT effect_receipt_objects_size
+        CHECK (octet_length(objects) <= 67108864),
     sealed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     checked_at timestamptz,
     outcome bytea CHECK (octet_length(outcome) <= 262144),
