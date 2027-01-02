@@ -2,16 +2,144 @@ use dioxus::prelude::*;
 
 use crate::{
     api, attention, audit,
-    parity,
     board::BoardScreen,
-    board_settings, card_page, create_board, datasets,
+    board_settings, card_page, create_board,
     features::{self, Availability, Feature},
     fleet, intake, knowledge, overview, parity,
-    routes::{Route, config_route, return_to_route, skills_route},
+    parity::s9::{S9Page, ScreenKind},
+    routes::{Route, config_route, raw_query, return_to_route, skills_route},
     rule_decisions, s3, schedules, sessions, settings,
     shell::{ErrorNotice, FactoryShell, Redirect},
     stored_agents, ui,
 };
+
+fn parity_context(
+    project_id: String,
+    run_id: Option<String>,
+    tab: Option<String>,
+    stage_id: Option<String>,
+    query: &str,
+) -> parity::s4::ScreenContext {
+    let mut values = std::collections::BTreeMap::<String, Vec<String>>::new();
+    for (key, value) in query.split('&').filter_map(|part| part.split_once('=')) {
+        let key = percent_encoding::percent_decode_str(key)
+            .decode_utf8_lossy()
+            .into_owned();
+        let value = percent_encoding::percent_decode_str(value)
+            .decode_utf8_lossy()
+            .into_owned();
+        values.entry(key).or_default().push(value);
+    }
+    parity::s4::ScreenContext {
+        project_id,
+        run_id,
+        tab,
+        stage_id,
+        query: values,
+        api: parity::s4::client::Api::http(),
+    }
+}
+
+#[component]
+pub(crate) fn ParityRuns(project_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunsList,
+        parity_context(project_id, None, None, None, &query),
+    )
+}
+
+#[component]
+pub(crate) fn ParityRun(project_id: String, run_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunOverview,
+        parity_context(project_id, Some(run_id), None, None, &query),
+    )
+}
+
+#[component]
+pub(crate) fn ParityRunStages(project_id: String, run_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunStages,
+        parity_context(project_id, Some(run_id), None, None, &query),
+    )
+}
+
+#[component]
+pub(crate) fn ParityRunStage(
+    project_id: String,
+    run_id: String,
+    stage_id: String,
+    query: String,
+) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunStages,
+        parity_context(project_id, Some(run_id), None, Some(stage_id), &query),
+    )
+}
+
+#[component]
+pub(crate) fn ParityRunChildren(project_id: String, run_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunChildren,
+        parity_context(project_id, Some(run_id), None, None, &query),
+    )
+}
+
+#[component]
+pub(crate) fn ParityRunUsage(project_id: String, run_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunUsage,
+        parity_context(project_id, Some(run_id), None, None, &query),
+    )
+}
+
+#[component]
+pub(crate) fn ParityPreviewRuns(project_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::PreviewRunsList,
+        parity_context(project_id, None, None, None, &query),
+    )
+}
+
+#[component]
+pub(crate) fn ParityPreviewRun(
+    project_id: String,
+    run_id: String,
+    tab: String,
+    query: String,
+) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::PreviewRun,
+        parity_context(project_id, Some(run_id), Some(tab), None, &query),
+    )
+}
+
+#[component]
+pub(crate) fn ParityPreviewStep(
+    project_id: String,
+    run_id: String,
+    step_id: String,
+    query: String,
+) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::PreviewRun,
+        parity_context(
+            project_id,
+            Some(run_id),
+            Some("steps".to_owned()),
+            Some(step_id),
+            &query,
+        ),
+    )
+}
+
+#[component]
+pub(crate) fn ParityRunPair(project_id: String, run_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunPair,
+        parity_context(project_id, Some(run_id), None, None, &query),
+    )
+}
 
 #[component]
 pub(crate) fn FactoryHomePage(project_id: String) -> Element {
@@ -76,6 +204,87 @@ pub(crate) fn StoredAgents() -> Element {
     rsx! { stored_agents::StoredAgents {} }
 }
 
+fn s17_context(project_id: &str) -> crate::parity::s17::ScreenContext {
+    use crate::parity::s17::{Capabilities, Navigation, ScreenContext, StudioClient};
+    let navigator = use_navigator();
+    let local = web_sys::window()
+        .and_then(|window| window.location().hostname().ok())
+        .is_some_and(|host| host == "localhost" || host == "127.0.0.1" || host == "::1");
+    let capabilities = crate::parity::s17::Capabilities {
+        can_execute_tools: local,
+        can_edit_mcp: local,
+        tool_provider_admin: local,
+    };
+    let base = format!(
+        "/factories/{}",
+        crate::parity::s17::encode_segment(project_id)
+    );
+    let navigation = Navigation::new(move |path: &str, replace: bool| {
+        if replace {
+            let _ = navigator.replace(path.to_owned());
+        } else {
+            let _ = navigator.push(path.to_owned());
+        }
+    });
+    ScreenContext::new(
+        StudioClient::http().with_project_id(project_id.to_owned()),
+        navigation,
+        base,
+        capabilities,
+    )
+}
+
+#[component]
+pub(crate) fn Tools(project_id: String, tool: Option<String>) -> Element {
+    let context = s17_context(&project_id);
+    let child = rsx! { crate::parity::s17::ToolsScreen { key: "{project_id}", context, tool } };
+    rsx! { FactoryShell { project_id, active: "tools".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn Processors(project_id: String) -> Element {
+    let context = s17_context(&project_id);
+    let child = rsx! { crate::parity::s17::ProcessorsScreen { key: "{project_id}", context } };
+    rsx! { FactoryShell { project_id, active: "processors".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn Processor(project_id: String, processor_id: String) -> Element {
+    let context = s17_context(&project_id);
+    let child = rsx! { crate::parity::s17::ProcessorScreen { key: "{project_id}:{processor_id}", context, processor_id } };
+    rsx! { FactoryShell { project_id, active: "processors".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn McpServers(project_id: String) -> Element {
+    let context = s17_context(&project_id);
+    let child = rsx! { crate::parity::s17::McpsScreen { key: "{project_id}", context } };
+    rsx! { FactoryShell { project_id, active: "mcps".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn McpServer(
+    project_id: String,
+    server_id: String,
+    tool: Option<String>,
+    task: Option<String>,
+    event: Option<String>,
+    status: Option<String>,
+    surface: Option<String>,
+    client: Option<String>,
+) -> Element {
+    let context = s17_context(&project_id);
+    let child = rsx! { crate::parity::s17::McpServerScreen { key: "{project_id}:{server_id}", context, server_id, tool, task, event, status, surface, client } };
+    rsx! { FactoryShell { project_id, active: "mcps".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn Integrations(project_id: String) -> Element {
+    let context = s17_context(&project_id);
+    let child = rsx! { crate::parity::s17::IntegrationsScreen { key: "{project_id}", context } };
+    rsx! { FactoryShell { project_id, active: "integrations".to_string(), child } }
+}
+
 #[component]
 pub(crate) fn Home() -> Element {
     let projects = use_resource(api::projects);
@@ -137,7 +346,7 @@ pub(crate) fn Signin(#[allow(non_snake_case)] returnTo: Option<String>) -> Eleme
         Some(Ok(settings::AccountState::SignedIn(_))) => rsx! {
             Redirect { to: return_to_route(returnTo.as_deref()).unwrap_or(Route::Home {}) }
         },
-        Some(Ok(settings::AccountState::AuthDisabled)) => rsx! {
+        Some(Ok(settings::AccountState::AuthDisabled(_))) => rsx! {
             Redirect { to: Route::Home {} }
         },
         Some(Ok(settings::AccountState::SignedOut)) => rsx! {
@@ -323,11 +532,15 @@ fn evidence_screen(
         let run = loader_run.clone();
         async move { run.source().await }
     });
-    let mut context = parity::s5::ScreenContext::new(project_id, run_id, api)
-        .with_source_loader(loader);
+    let mut context =
+        parity::s5::ScreenContext::new(project_id, run_id, api).with_source_loader(loader);
     context.query = query
         .iter()
-        .filter_map(|(key, value)| value.as_ref().map(|value| ((*key).to_owned(), value.clone())))
+        .filter_map(|(key, value)| {
+            value
+                .as_ref()
+                .map(|value| ((*key).to_owned(), value.clone()))
+        })
         .collect();
     parity::s5::render(kind, context)
 }
@@ -393,17 +606,259 @@ pub(crate) fn Attention(project_id: String) -> Element {
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
+pub(crate) fn parity_screen(
+    project_id: String,
+    kind: parity::s16::ScreenKind,
+    dataset_id: Option<String>,
+    item_id: Option<String>,
+    experiment_id: Option<String>,
+) -> Element {
+    let location = use_router().full_route_string();
+    let query = raw_query(&location);
+    let key = format!("{project_id}/{kind:?}/{query}/{dataset_id:?}/{item_id:?}/{experiment_id:?}");
+    let context = parity::s16::ScreenContext {
+        project_id: project_id.clone(),
+        dataset_id,
+        item_id,
+        experiment_id,
+        query: parity::s16::query_pairs(query),
+    };
+    let active = match kind {
+        parity::s16::ScreenKind::Experiments
+        | parity::s16::ScreenKind::CompareExperiments
+        | parity::s16::ScreenKind::ReviewQueue
+        | parity::s16::ScreenKind::Experiment => "experiments",
+        _ => "datasets",
+    };
+    let child = rsx! { parity::s16::Screen { key: "{key}", kind, context } };
+    rsx! { FactoryShell { project_id, active: active.to_string(), child } }
+}
+
 #[component]
-pub(crate) fn Datasets(project_id: String, dataset_id: Option<String>) -> Element {
-    let child = rsx! { datasets::DatasetsPage { project_id: project_id.clone(), dataset_id } };
-    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+pub(crate) fn Datasets(project_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::Datasets,
+        None,
+        None,
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn Dataset(project_id: String, dataset_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::Dataset,
+        Some(dataset_id),
+        None,
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn DatasetItem(project_id: String, dataset_id: String, item_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::Dataset,
+        Some(dataset_id),
+        Some(item_id),
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn DatasetEdit(project_id: String, dataset_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::DatasetEdit,
+        Some(dataset_id),
+        None,
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn DatasetItemVersions(
+    project_id: String,
+    dataset_id: String,
+    item_id: String,
+) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::ItemVersions,
+        Some(dataset_id),
+        Some(item_id),
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn DatasetVersions(project_id: String, dataset_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::DatasetVersions,
+        Some(dataset_id),
+        None,
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn Experiments(project_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::Experiments,
+        None,
+        None,
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn CompareExperiments(project_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::CompareExperiments,
+        None,
+        None,
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn ExperimentReviewQueue(project_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::ReviewQueue,
+        None,
+        None,
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn Experiment(project_id: String, experiment_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::Experiment,
+        None,
+        None,
+        Some(experiment_id),
+    )
+}
+
+#[component]
+pub(crate) fn ExperimentItem(
+    project_id: String,
+    experiment_id: String,
+    item_id: String,
+) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::Experiment,
+        None,
+        Some(item_id),
+        Some(experiment_id),
+    )
 }
 
 #[component]
 pub(crate) fn Schedules(project_id: String) -> Element {
-    let child =
-        rsx! { schedules::SchedulesScreen { key: "{project_id}", project_id: project_id.clone() } };
+    let child = rsx! { parity::s8::SchedulesListScreen { key: "{project_id}", project_id: project_id.clone(), workflow_id: None } };
     rsx! { FactoryShell { project_id, active: "schedules".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn Automations(project_id: String) -> Element {
+    let child = rsx! { parity::s8::AutomationsScreen { key: "{project_id}", project_id: project_id.clone() } };
+    rsx! { FactoryShell { project_id, active: "automations".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn AutomationNew(project_id: String) -> Element {
+    let child = rsx! { parity::s8::AutomationNewScreen { key: "{project_id}", project_id: project_id.clone() } };
+    rsx! { FactoryShell { project_id, active: "automations".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn AutomationEdit(project_id: String, id: String) -> Element {
+    let child = rsx! { parity::s8::AutomationEditScreen { key: "{project_id}/{id}", project_id: project_id.clone(), id } };
+    rsx! { FactoryShell { project_id, active: "automations".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn AutomationDetail(project_id: String, id: String) -> Element {
+    let child = rsx! { parity::s8::AutomationDetailScreen { key: "{project_id}/{id}", project_id: project_id.clone(), id } };
+    rsx! { FactoryShell { project_id, active: "automations".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn ScheduleDetail(project_id: String, schedule_id: String) -> Element {
+    let child = rsx! { parity::s8::ScheduleDetailScreen { key: "{project_id}/{schedule_id}", project_id: project_id.clone(), schedule_id } };
+    rsx! { FactoryShell { project_id, active: "schedules".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn WorkflowSchedules(project_id: String, workflow_id: String) -> Element {
+    let child = rsx! { parity::s8::SchedulesListScreen { key: "{project_id}/{workflow_id}", project_id: project_id.clone(), workflow_id: Some(workflow_id) } };
+    rsx! { FactoryShell { project_id, active: "schedules".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn ScorersList(
+    project_id: String,
+    q: Option<String>,
+    source: Option<String>,
+    sort: Option<String>,
+    dir: Option<String>,
+) -> Element {
+    let child = rsx! { parity::s15::list::ScorersListPage { project_id: project_id.clone(), q, source, sort, dir } };
+    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn ScorerCreate(project_id: String) -> Element {
+    let child = rsx! { parity::s15::editor::ScorerCreatePage { project_id: project_id.clone() } };
+    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn ScorerEdit(
+    project_id: String,
+    scorer_id: String,
+    #[allow(non_snake_case)] versionId: Option<String>,
+) -> Element {
+    let child = rsx! {
+        parity::s15::editor::ScorerEditPage {
+            project_id: project_id.clone(),
+            scorer_id,
+            version_id: versionId,
+        }
+    };
+    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn ScorerDetail(
+    project_id: String,
+    scorer_id: String,
+    #[allow(non_snake_case)] scoreId: Option<String>,
+    entity: Option<String>,
+    sort: Option<String>,
+    dir: Option<String>,
+) -> Element {
+    let child = rsx! {
+        parity::s15::detail::ScorerDetailPage {
+            project_id: project_id.clone(),
+            scorer_id,
+            score_id: scoreId,
+            entity,
+            sort,
+            dir,
+        }
+    };
+    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
 #[component]
@@ -420,6 +875,47 @@ pub(crate) fn Knowledge(project_id: String) -> Element {
         Availability::Loading => rsx! { p { role: "status", "Loading Factory features…" } },
     };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn KnowledgeExplorer(
+    instance: Option<String>,
+    page: Option<String>,
+    item: Option<String>,
+    view: Option<String>,
+) -> Element {
+    let projects = use_resource(api::projects);
+    match &*projects.read() {
+        Some(Ok(list)) => {
+            let Some(project) = list.first() else {
+                return rsx! { Redirect { to: Route::Onboarding {} } };
+            };
+            let query = [
+                ("instance", instance),
+                ("page", page),
+                ("item", item),
+                ("view", view),
+            ]
+            .into_iter()
+            .filter_map(|(key, value)| {
+                value
+                    .filter(|value| !value.is_empty())
+                    .map(|value| format!("{key}={}", api::encode(&value)))
+            })
+            .collect::<Vec<_>>()
+            .join("&");
+            rsx! {
+                parity::s18::screen::KnowledgeScreen {
+                    key: "{project.id}",
+                    project_id: project.id.clone(),
+                    organization: project.name.clone(),
+                    initial_query: query,
+                }
+            }
+        }
+        Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+        None => rsx! { p { role: "status", "Loading factories…" } },
+    }
 }
 
 #[component]
@@ -448,6 +944,39 @@ pub(crate) fn Metrics(project_id: String) -> Element {
     let child =
         rsx! { overview::OverviewScreen { key: "{project_id}", project_id: project_id.clone() } };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn Insights(
+    project_id: String,
+    sql: Option<String>,
+    name: Option<String>,
+    query: Option<String>,
+) -> Element {
+    let child = rsx! { parity::s11::editor::EditorScreen {
+        key: "{project_id}", project_id: project_id.clone(), initial_sql: sql, initial_name: name, initial_query: query
+    } };
+    rsx! { FactoryShell { project_id, active: "insights".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn InsightsNew(project_id: String) -> Element {
+    let api = parity::s11::http::HttpApi::new("").insights_port();
+    let child = rsx! { parity::s11::templates::NewInsight { project_id: project_id.clone(), api } };
+    rsx! { FactoryShell { project_id, active: "insights".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn ObserveMetrics(project_id: String, query: String) -> Element {
+    let child = rsx! { parity::s11::metrics::MetricsScreen {
+        key: "{project_id}", project_id: project_id.clone(), query
+    } };
+    rsx! { FactoryShell { project_id, active: "metrics".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn V2Insights(project_id: String) -> Element {
+    rsx! { parity::s11::templates::InsightsPlaceholder { project_id } }
 }
 
 #[component]
@@ -534,6 +1063,63 @@ pub(crate) fn WorkNewSkill(project_id: String) -> Element {
 pub(crate) fn BoardNewSkill(project_id: String, board_id: String) -> Element {
     let _ = board_id;
     rsx! { Redirect { to: Route::Settings { project_id, section: "new-skill".into() } } }
+}
+
+pub(crate) fn platform_screen(section: &str) -> Option<ScreenKind> {
+    Some(match section {
+        "server" => ScreenKind::Server,
+        "models" => ScreenKind::Models,
+        "integrations" => ScreenKind::Integrations,
+        "sandboxes" => ScreenKind::Sandboxes,
+        "security" => ScreenKind::Security,
+        "storage" => ScreenKind::Storage,
+        "monitoring" => ScreenKind::Monitoring,
+        "live-events" => ScreenKind::LiveEvents,
+        _ => return None,
+    })
+}
+
+#[component]
+pub(crate) fn PlatformSettings(project_id: String) -> Element {
+    platform_page(project_id, ScreenKind::SettingsIndex)
+}
+
+#[component]
+pub(crate) fn PlatformSettingsSection(project_id: String, section: String) -> Element {
+    match platform_screen(&section) {
+        Some(kind) => platform_page(project_id, kind),
+        None if crate::parity::s9::platform::is_project_settings(&section) => {
+            rsx! { Redirect { to: Route::Settings { project_id, section } } }
+        }
+        None => {
+            let child = rsx! { ui::ErrorPage {
+                title: "Settings section not found".to_string(),
+                message: format!("No platform settings section named “{section}”."),
+                child: None,
+            } };
+            rsx! { FactoryShell { project_id, active: "settings".to_string(), child } }
+        }
+    }
+}
+
+#[component]
+pub(crate) fn V2Settings(project_id: String) -> Element {
+    platform_page(project_id, ScreenKind::V2Settings)
+}
+
+#[component]
+pub(crate) fn StudioSettings(project_id: String) -> Element {
+    platform_page(project_id, ScreenKind::MastraSettings)
+}
+
+#[component]
+pub(crate) fn StudioResources(project_id: String) -> Element {
+    platform_page(project_id, ScreenKind::MastraResources)
+}
+
+fn platform_page(project_id: String, kind: ScreenKind) -> Element {
+    let child = rsx! { S9Page { project_id: project_id.clone(), kind } };
+    rsx! { FactoryShell { project_id, active: "settings".to_string(), child } }
 }
 
 #[component]
@@ -702,6 +1288,170 @@ pub(crate) fn Card(project_id: String, work_item_id: String) -> Element {
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
+async fn s19_access() -> Result<parity::s19::AccessContext, String> {
+    match settings::load_account()
+        .await
+        .map_err(|error| error.to_string())?
+    {
+        settings::AccountState::AuthDisabled(session) => {
+            let access = session.builder_access;
+            Ok(parity::s19::AccessContext {
+                authenticated: true,
+                auth_enabled: false,
+                user_id: session.user.and_then(|user| user.user_id),
+                can_write_agents: access.can_write_agents,
+                can_write_skills: access.can_write_skills,
+                can_use_favorites: access.can_use_favorites,
+                can_read_infrastructure: access.can_read_infrastructure,
+            })
+        }
+        settings::AccountState::SignedOut => Ok(parity::s19::AccessContext::default()),
+        settings::AccountState::SignedIn(session) => {
+            let user_id = session
+                .user
+                .and_then(|user| user.user_id)
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| "The signed-in account is missing its user ID.".to_owned())?;
+            let access = session.builder_access;
+            Ok(parity::s19::AccessContext {
+                authenticated: true,
+                auth_enabled: true,
+                user_id: Some(user_id),
+                can_write_agents: access.can_write_agents,
+                can_write_skills: access.can_write_skills,
+                can_use_favorites: access.can_use_favorites,
+                can_read_infrastructure: access.can_read_infrastructure,
+            })
+        }
+    }
+}
+
+fn select_project<'a>(
+    projects: &'a [api::Project],
+    selected: Option<&str>,
+    requested: Option<&str>,
+) -> Option<&'a api::Project> {
+    requested
+        .or(selected)
+        .and_then(|id| projects.iter().find(|project| project.id == id))
+}
+
+fn s19_screen(
+    kind: parity::s19::ScreenKind,
+    id: Option<String>,
+    template_slug: Option<String>,
+) -> Element {
+    let selected = parity::SelectedProject::current();
+    let projects = use_resource(api::projects);
+    let access = use_resource(s19_access);
+    let route = try_consume_context::<dioxus::router::RouterContext>()
+        .map(|router| router.full_route_string())
+        .unwrap_or_default();
+    let query = route
+        .split_once('?')
+        .map(|(_, rest)| rest.split('#').next().unwrap_or(rest))
+        .map(parity::s19::parse_query)
+        .unwrap_or_default();
+    match (&*projects.read(), &*access.read()) {
+        (Some(Ok(projects)), Some(Ok(access))) => {
+            let requested = query
+                .get("project")
+                .and_then(|values| values.first())
+                .map(String::as_str);
+            let Some(project) = select_project(projects, selected.as_deref(), requested) else {
+                return rsx! { parity::s19::ProjectPicker { projects: projects.clone() } };
+            };
+            let registration = parity::s19::registration(parity::s19::BuilderClient::new(
+                std::sync::Arc::new(parity::s19::HttpTransport),
+                project.id.clone(),
+            ));
+            parity::s19::render(
+                &registration,
+                kind,
+                parity::s19::ScreenContext {
+                    id,
+                    template_slug,
+                    query,
+                    access: access.clone(),
+                },
+            )
+        }
+        (Some(Err(error)), _) => rsx! { ErrorNotice { message: error.to_string() } },
+        (_, Some(Err(error))) => rsx! { ErrorNotice { message: error.clone() } },
+        _ => rsx! { p { role: "status", "Loading…" } },
+    }
+}
+
+#[component]
+pub(crate) fn S19BuilderRoot() -> Element {
+    s19_screen(parity::s19::ScreenKind::BuilderRoot, None, None)
+}
+
+#[component]
+pub(crate) fn S19Agents() -> Element {
+    s19_screen(parity::s19::ScreenKind::Agents, None, None)
+}
+
+#[component]
+pub(crate) fn S19CreateAgent() -> Element {
+    s19_screen(parity::s19::ScreenKind::CreateAgent, None, None)
+}
+
+#[component]
+pub(crate) fn S19EditAgent(id: String) -> Element {
+    s19_screen(parity::s19::ScreenKind::EditAgent, Some(id), None)
+}
+
+#[component]
+pub(crate) fn S19ViewAgent(id: String) -> Element {
+    s19_screen(parity::s19::ScreenKind::ViewAgent, Some(id), None)
+}
+
+#[component]
+pub(crate) fn S19Skills() -> Element {
+    s19_screen(parity::s19::ScreenKind::Skills, None, None)
+}
+
+#[component]
+pub(crate) fn S19CreateSkill() -> Element {
+    s19_screen(parity::s19::ScreenKind::CreateSkill, None, None)
+}
+
+#[component]
+pub(crate) fn S19EditSkill(id: String) -> Element {
+    s19_screen(parity::s19::ScreenKind::EditSkill, Some(id), None)
+}
+
+#[component]
+pub(crate) fn S19ViewSkill(id: String) -> Element {
+    s19_screen(parity::s19::ScreenKind::ViewSkill, Some(id), None)
+}
+
+#[component]
+pub(crate) fn S19Favorites() -> Element {
+    s19_screen(parity::s19::ScreenKind::Favorites, None, None)
+}
+
+#[component]
+pub(crate) fn S19Library() -> Element {
+    s19_screen(parity::s19::ScreenKind::Library, None, None)
+}
+
+#[component]
+pub(crate) fn S19Infrastructure() -> Element {
+    s19_screen(parity::s19::ScreenKind::Infrastructure, None, None)
+}
+
+#[component]
+pub(crate) fn S19Templates() -> Element {
+    s19_screen(parity::s19::ScreenKind::Templates, None, None)
+}
+
+#[component]
+pub(crate) fn S19Template(#[allow(non_snake_case)] templateSlug: String) -> Element {
+    s19_screen(parity::s19::ScreenKind::Template, None, Some(templateSlug))
+}
+
 #[component]
 pub(crate) fn Install() -> Element {
     rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Welcome } }
@@ -780,5 +1530,29 @@ pub(crate) fn Review(project_id: String) -> Element {
         },
         Some(Ok(_)) => rsx! { Redirect { to: Route::Work { project_id, item: None } } },
         Some(Err(err)) => rsx! { ErrorNotice { message: err.to_string() } },
+    }
+}
+
+#[cfg(test)]
+mod builder_project_tests {
+    use super::*;
+
+    fn factory(id: &str) -> api::Project {
+        api::Project {
+            id: id.to_owned(),
+            name: format!("Factory {id}"),
+        }
+    }
+
+    #[test]
+    fn requested_project_wins_and_missing_selection_requires_a_choice() {
+        let projects = vec![factory("alpha"), factory("beta")];
+        let picked = select_project(&projects, Some("alpha"), Some("beta"));
+        assert_eq!(picked.map(|project| project.id.as_str()), Some("beta"));
+        let selected = select_project(&projects, Some("alpha"), None);
+        assert_eq!(selected.map(|project| project.id.as_str()), Some("alpha"));
+        assert!(select_project(&projects, None, None).is_none());
+        assert!(select_project(&projects, None, Some("gamma")).is_none());
+        assert!(select_project(&[], None, None).is_none());
     }
 }

@@ -5,9 +5,12 @@ use axum::{
     response::Response,
 };
 use serde_json::{Value, json};
-use sqlx::{Executor, PgPool, Postgres, Row};
+use sqlx::{Executor, PgPool, Postgres, QueryBuilder};
 
-use super::factory_request_auth::LOCAL_USER_ID;
+use super::parity::mastra::{
+    stored_query::QueryReader,
+    stored_scope::{StoredAction, StoredResource, StoredScope},
+};
 use super::{ProjectReads, local_mutation_request, native_json};
 
 pub(super) use scarlett_core::domain::stored_agent_schema::{
@@ -16,6 +19,10 @@ pub(super) use scarlett_core::domain::stored_agent_schema::{
 
 #[path = "factory-scarlett-api-stored-agents-editor.rs"]
 pub(super) mod editor;
+#[path = "factory-scarlett-api-stored-agents-export.rs"]
+mod export;
+#[path = "factory-scarlett-api-stored-agents-listing.rs"]
+mod listing;
 #[path = "factory-agent-instruction-preview.rs"]
 mod preview;
 
@@ -37,9 +44,13 @@ pub(super) use agent_clone::handle as clone_agent;
 pub(crate) use provider_validation::model_provider_issues;
 #[path = "factory-scarlett-api-stored-tool-policy.rs"]
 pub(super) mod tool_policy;
+#[path = "factory-scarlett-api-stored-agents-validation.rs"]
+pub(super) mod validation;
+#[path = "factory-scarlett-api-stored-agents-versions.rs"]
+mod versions;
 
-const BODY_LIMIT: usize = 1_048_576;
-const STORED_AGENT_PAGE_SIZE: i64 = 100;
+const BODY_LIMIT: usize = 4_718_592;
+const SCOPE_MIGRATION: &str = include_str!("../../../../migrations/0340-stored-resource-scope.sql");
 const CONFIG: [&str; 21] = [
     "name",
     "description",
@@ -96,7 +107,25 @@ pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::query(CREATE_AGENT_VERSIONS).execute(pool).await?;
     sqlx::query(CREATE_FAVORITES).execute(pool).await?;
     sqlx::query("CREATE INDEX IF NOT EXISTS idx_favorites_entity ON scarlett_favorites (\"entityType\", \"entityId\")").execute(pool).await?;
+    scope_schema(pool).await
+}
+
+pub(crate) async fn scope_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql(SCOPE_MIGRATION).execute(pool).await?;
     Ok(())
+}
+
+pub(super) fn storage_failure(error: &sqlx::Error, headers: &axum::http::HeaderMap) -> Response {
+    tracing::error!(%error, "stored agent storage failed");
+    response(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Internal Server Error",
+        headers,
+    )
+}
+
+fn denied(headers: &axum::http::HeaderMap) -> Response {
+    response(StatusCode::NOT_FOUND, "Not found", headers)
 }
 
 fn response(
@@ -125,7 +154,13 @@ pub(super) async fn read_body(
 ) -> Result<Value, Response> {
     let bytes = to_bytes(request.into_body(), BODY_LIMIT)
         .await
-        .map_err(|_| invalid_body(headers))?;
+        .map_err(|_| {
+            response(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "Request body too large",
+                headers,
+            )
+        })?;
     if bytes.is_empty() {
         return Err(invalid_body(headers));
     }
@@ -136,6 +171,15 @@ pub(super) async fn read_body(
 
 fn empty_model(value: &Value) -> bool {
     value.as_object().is_some_and(serde_json::Map::is_empty)
+}
+
+fn decode_instructions(record: &mut serde_json::Map<String, Value>) {
+    if let Some(Value::String(text)) = record.get("instructions")
+        && text.starts_with('[')
+        && let Ok(blocks @ Value::Array(_)) = serde_json::from_str(text)
+    {
+        record.insert("instructions".to_owned(), blocks);
+    }
 }
 
 fn merged(parent: &mut Value, version: Option<&Value>) {
@@ -162,211 +206,127 @@ fn merged(parent: &mut Value, version: Option<&Value>) {
     if let Some(version_id) = version.and_then(|version| version.get("id")).cloned() {
         record.insert("resolvedVersionId".to_owned(), version_id);
     }
-    record.remove("favoriteCount");
-    record.remove("createdAtZ");
-    record.remove("updatedAtZ");
+    if record.get("favoriteCount").is_some_and(Value::is_null) {
+        record.remove("favoriteCount");
+    }
+    for hidden in ["createdAtZ", "updatedAtZ", "org_id", "project_id"] {
+        record.remove(hidden);
+    }
+    decode_instructions(record);
     if record.get("metadata").is_some_and(Value::is_null) {
         record.remove("metadata");
     }
 }
 
-pub(super) async fn get_resolved(
-    pool: &PgPool,
-    id: &str,
-    status: &str,
-) -> Result<Option<Value>, sqlx::Error> {
-    resolve(pool, id, status, None).await
-}
+const RESOLVED_VERSION: &str = r#"(SELECT to_jsonb(v) FROM scarlett_agent_versions v
+    WHERE v.org_id=a.org_id AND v.project_id=a.project_id AND v."agentId"=a.id"#;
 
-pub(super) async fn resolve<'e>(
+pub(super) async fn resolve_in<'e>(
     db: impl Executor<'e, Database = Postgres>,
+    scope: &StoredScope,
     id: &str,
     status: &str,
     version_id: Option<&str>,
 ) -> Result<Option<Value>, sqlx::Error> {
-    let row = sqlx::query(r#"SELECT to_jsonb(a) AS parent, to_jsonb(v) AS version
-        FROM scarlett_agents a LEFT JOIN scarlett_agent_versions v ON v."agentId"=a.id
-        AND v.id = COALESCE($3::text, CASE WHEN $2 = 'draft' THEN
-            (SELECT id FROM scarlett_agent_versions WHERE "agentId"=a.id ORDER BY "versionNumber" DESC LIMIT 1)
-            ELSE a."activeVersionId" END)
-        WHERE a.id=$1 AND ($3::text IS NULL OR v.id IS NOT NULL)"#)
-        .bind(id).bind(status).bind(version_id).fetch_optional(db).await?;
-    Ok(row.map(|row| {
-        let mut parent: Value = row.get("parent");
-        let version: Option<Value> = row.get("version");
-        merged(&mut parent, version.as_ref());
-        parent
-    }))
-}
-
-fn owned(agent: &Value) -> bool {
-    agent.get("authorId").and_then(Value::as_str) == Some(LOCAL_USER_ID)
-}
-
-fn readable(agent: &Value, status: &str) -> bool {
-    owned(agent)
-        || (status == "published"
-            && agent["status"] == "published"
-            && agent["visibility"] == "public")
-}
-
-#[derive(Clone, Copy)]
-enum VersionOrderField {
-    VersionNumber,
-    CreatedAt,
-}
-
-#[derive(Clone, Copy)]
-enum VersionOrderDirection {
-    Asc,
-    Desc,
-}
-
-fn parse_version_page(query: Option<&str>) -> Result<(usize, usize), ()> {
-    parse_page(query, 20)
-}
-
-fn parse_page(query: Option<&str>, default_per_page: usize) -> Result<(usize, usize), ()> {
-    let (page, per_page) =
-        super::factory_scarlett_api_stored_extra::parse_page_params(query, default_per_page)?;
-    let offset = page.checked_mul(per_page).ok_or(())?;
-    i64::try_from(offset).map_err(|_| ())?;
-    i64::try_from(per_page).map_err(|_| ())?;
-    Ok((page, per_page))
-}
-
-fn parse_version_order(
-    query: Option<&str>,
-) -> Result<(VersionOrderField, VersionOrderDirection), ()> {
-    let mut field = None;
-    let mut direction = None;
-    for (key, value) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
-        let slot = match key.as_ref() {
-            "field" | "orderBy[field]" | "orderBy.field" => &mut field,
-            "direction" | "orderBy[direction]" | "orderBy.direction" => &mut direction,
-            _ => continue,
-        };
-        if slot.is_some() {
-            return Err(());
-        }
-        *slot = Some(value.into_owned());
+    if id.contains('\0') || version_id.is_some_and(|version| version.contains('\0')) {
+        return Ok(None);
     }
-    let field = match field.as_deref().unwrap_or("versionNumber") {
-        "versionNumber" => VersionOrderField::VersionNumber,
-        "createdAt" => VersionOrderField::CreatedAt,
-        _ => return Err(()),
-    };
-    let direction = match direction.as_deref().unwrap_or("DESC") {
-        "ASC" => VersionOrderDirection::Asc,
-        "DESC" => VersionOrderDirection::Desc,
-        _ => return Err(()),
-    };
-    Ok((field, direction))
-}
-
-async fn get_versions(
-    pool: &PgPool,
-    id: &str,
-    order_field: VersionOrderField,
-    direction: VersionOrderDirection,
-    page: usize,
-    per_page: usize,
-) -> Result<(Vec<Value>, i64), sqlx::Error> {
-    let order_column = match order_field {
-        VersionOrderField::VersionNumber => "v.\"versionNumber\"",
-        VersionOrderField::CreatedAt => "v.\"createdAt\"",
-    };
-    let order_direction = match direction {
-        VersionOrderDirection::Asc => "ASC",
-        VersionOrderDirection::Desc => "DESC",
-    };
-    let limit = i64::try_from(per_page).map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
-    let offset = i64::try_from(
-        page.checked_mul(per_page)
-            .ok_or_else(|| sqlx::Error::Protocol("version page offset overflow".to_owned()))?,
-    )
-    .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
-    let total = sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(*) FROM scarlett_agent_versions v JOIN scarlett_agents a ON a.id=v.\"agentId\" WHERE a.id=$1 AND a.\"authorId\"=$2",
-    )
+    let row: Option<(Value, Option<Value>)> = sqlx::query_as(&format!(
+        r#"SELECT to_jsonb(a), {RESOLVED_VERSION} AND ($3::text IS NULL OR v.id=$3)
+             ORDER BY ($2::text<>'draft' AND v.id=a."activeVersionId") IS TRUE DESC,
+                      v."versionNumber" DESC LIMIT 1)
+           FROM scarlett_agents a WHERE a.id=$1 AND a.org_id=$4 AND a.project_id=$5::uuid"#
+    ))
     .bind(id)
-    .bind(LOCAL_USER_ID)
-    .fetch_one(pool)
+    .bind(status)
+    .bind(version_id)
+    .bind(scope.org_id())
+    .bind(scope.project_key())
+    .fetch_optional(db)
     .await?;
-    let query = format!(
-        "SELECT to_jsonb(v) AS version FROM scarlett_agent_versions v JOIN scarlett_agents a ON a.id=v.\"agentId\" WHERE a.id=$1 AND a.\"authorId\"=$2 ORDER BY {order_column} {order_direction},v.\"versionNumber\" ASC,v.id ASC LIMIT $3 OFFSET $4"
-    );
-    let rows = sqlx::query(&query)
-        .bind(id)
-        .bind(LOCAL_USER_ID)
-        .bind(limit)
-        .bind(offset)
-        .fetch_all(pool)
-        .await?;
-    let versions = rows
-        .into_iter()
-        .map(|row| row.try_get::<Value, _>("version").map(parsed_version))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok((versions, total))
+    Ok(row
+        .filter(|(_, version)| version_id.is_none() || version.is_some())
+        .map(|(mut agent, version)| {
+            merged(&mut agent, version.as_ref());
+            agent
+        }))
 }
-async fn get_all_versions(
+
+pub(super) async fn get_resolved_in(
     pool: &PgPool,
+    scope: Option<&StoredScope>,
     id: &str,
-    order_field: VersionOrderField,
-    direction: VersionOrderDirection,
-) -> Result<Vec<Value>, sqlx::Error> {
-    let order_column = match order_field {
-        VersionOrderField::VersionNumber => "v.\"versionNumber\"",
-        VersionOrderField::CreatedAt => "v.\"createdAt\"",
-    };
-    let order_direction = match direction {
-        VersionOrderDirection::Asc => "ASC",
-        VersionOrderDirection::Desc => "DESC",
-    };
-    let query = format!(
-        "SELECT to_jsonb(v) AS version FROM scarlett_agent_versions v JOIN scarlett_agents a ON a.id=v.\"agentId\" WHERE a.id=$1 AND a.\"authorId\"=$2 ORDER BY {order_column} {order_direction},v.\"versionNumber\" ASC,v.id ASC"
-    );
-    sqlx::query(&query)
-        .bind(id)
-        .bind(LOCAL_USER_ID)
-        .fetch_all(pool)
-        .await?
-        .into_iter()
-        .map(|row| row.try_get::<Value, _>("version").map(parsed_version))
-        .collect()
-}
-async fn version_missing_response(
-    pool: &PgPool,
-    id: &str,
-    version_id: &str,
-    headers: &axum::http::HeaderMap,
-) -> Response {
-    match sqlx::query("SELECT v.\"agentId\" FROM scarlett_agent_versions v JOIN scarlett_agents a ON a.id=v.\"agentId\" WHERE v.id=$1 AND a.\"authorId\"=$2")
-        .bind(version_id)
-        .bind(LOCAL_USER_ID)
-        .fetch_optional(pool)
-        .await
-    {
-        Ok(Some(row)) if row.get::<String, _>(0) != id => response(
-            StatusCode::NOT_FOUND,
-            format!("Version with id {version_id} not found for agent {id}"),
-            headers,
-        ),
-        Ok(_) => response(
-            StatusCode::NOT_FOUND,
-            format!("Version with id {version_id} not found"),
-            headers,
-        ),
-        Err(_) => response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Internal Server Error",
-            headers,
-        ),
+    status: &str,
+) -> Result<Option<Value>, sqlx::Error> {
+    match scope {
+        Some(scope) => resolve_in(pool, scope, id, status, None).await,
+        None => Ok(None),
     }
 }
+
+#[derive(sqlx::FromRow)]
+struct Head {
+    owner: Option<String>,
+    status: String,
+    visibility: Option<String>,
+}
+
+impl Head {
+    fn of(agent: &Value) -> Self {
+        let text = |key: &str| agent[key].as_str().map(str::to_owned);
+        Self {
+            owner: text("authorId"),
+            status: text("status").unwrap_or_default(),
+            visibility: text("visibility"),
+        }
+    }
+
+    async fn load(
+        db: impl Executor<'_, Database = Postgres>,
+        scope: &StoredScope,
+        id: &str,
+    ) -> Result<Option<Self>, sqlx::Error> {
+        if id.contains('\0') {
+            return Ok(None);
+        }
+        sqlx::query_as(
+            r#"SELECT "authorId" AS owner, status, visibility FROM scarlett_agents
+               WHERE id=$1 AND org_id=$2 AND project_id=$3::uuid"#,
+        )
+        .bind(id)
+        .bind(scope.org_id())
+        .bind(scope.project_key())
+        .fetch_optional(db)
+        .await
+    }
+
+    fn public_and_published(&self) -> bool {
+        self.status == "published" && self.visibility.as_deref() == Some("public")
+    }
+
+    fn allows(
+        &self,
+        scope: &StoredScope,
+        action: StoredAction,
+        id: &str,
+        published_view: bool,
+    ) -> bool {
+        scope.allows(
+            StoredResource::Agents,
+            action,
+            id,
+            self.owner.as_deref(),
+            published_view && self.public_and_published(),
+        )
+    }
+}
+
 fn parsed_version(mut version: Value) -> Value {
     if let Some(record) = version.as_object_mut() {
-        record.remove("createdAtZ");
+        for hidden in ["createdAtZ", "org_id", "project_id"] {
+            record.remove(hidden);
+        }
+        decode_instructions(record);
         for field in VERSION_CONFIG
             .iter()
             .copied()
@@ -384,93 +344,81 @@ fn parsed_version(mut version: Value) -> Value {
     version
 }
 
-pub(super) async fn editor_agents(pool: &PgPool) -> Result<Vec<Value>, sqlx::Error> {
-    published_editor_agents(pool).await
-}
-
-async fn published_editor_agents(pool: &PgPool) -> Result<Vec<Value>, sqlx::Error> {
-    let rows = sqlx::query("SELECT to_jsonb(a) AS parent,to_jsonb(v) AS version FROM scarlett_agents a LEFT JOIN scarlett_agent_versions v ON v.id=a.\"activeVersionId\" AND v.\"agentId\"=a.id WHERE a.status='published' AND a.\"authorId\"=$1 ORDER BY a.\"createdAt\" DESC,a.id DESC")
-        .bind(LOCAL_USER_ID).fetch_all(pool).await?;
+pub(super) async fn editor_agents_in(
+    pool: &PgPool,
+    scope: Option<&StoredScope>,
+    status: &str,
+) -> Result<Vec<Value>, sqlx::Error> {
+    let Some(scope) = scope else {
+        return Ok(Vec::new());
+    };
+    let drafts = status == "draft";
+    let mut sql = QueryBuilder::<Postgres>::new("SELECT to_jsonb(a),");
+    sql.push(RESOLVED_VERSION)
+        .push(" ORDER BY ((NOT ")
+        .push_bind(drafts)
+        .push(" OR (a.\"authorId\" IS NOT NULL AND a.\"authorId\"<>")
+        .push_bind(scope.user_id())
+        .push(
+            ")) AND v.id=a.\"activeVersionId\") IS TRUE DESC,v.\"versionNumber\" DESC LIMIT 1) \
+             FROM scarlett_agents a WHERE ",
+        );
+    scope.push(&mut sql, "a");
+    sql.push(" AND (a.\"authorId\" IS NULL OR a.\"authorId\"=")
+        .push_bind(scope.user_id());
+    if drafts {
+        sql.push(" OR (a.visibility='public' AND a.status='published'))");
+    } else {
+        sql.push(") AND a.status='published'");
+    }
+    sql.push(" ORDER BY a.\"createdAt\" DESC,a.id ASC");
+    let rows = sql
+        .build_query_as::<(Value, Option<Value>)>()
+        .fetch_all(pool)
+        .await?;
     Ok(rows
         .into_iter()
-        .filter_map(|row| {
-            let mut parent: Value = row.get("parent");
-            let id = parent.get("id").and_then(Value::as_str)?;
-            if super::factory_scarlett_api_agents::agent_is_registered(id) {
+        .filter_map(|(mut agent, version)| {
+            if super::factory_scarlett_api_agents::agent_is_registered(agent["id"].as_str()?) {
                 return None;
             }
-            let version: Option<Value> = row.get("version");
-            merged(&mut parent, version.as_ref());
-            Some(parent)
+            merged(&mut agent, version.as_ref());
+            Some(agent)
         })
         .collect())
 }
 
-async fn collection_agent_page(
+pub(super) async fn published_agent_in(
     pool: &PgPool,
-    status: &str,
-    page: usize,
-    per_page: usize,
-) -> Result<(Vec<Value>, i64), sqlx::Error> {
-    let registered_ids = super::factory_scarlett_api_agents::registry()
-        .get("agents")
-        .and_then(Value::as_object)
-        .map(|agents| agents.keys().cloned().collect::<Vec<_>>())
-        .unwrap_or_default();
-    let limit = i64::try_from(per_page).map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
-    let offset =
-        i64::try_from(page.checked_mul(per_page).ok_or_else(|| {
-            sqlx::Error::Protocol("stored agent page offset overflow".to_owned())
-        })?)
-        .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
-    let rows = sqlx::query(
-        "WITH eligible AS (SELECT a.id,a.\"createdAt\" AS created_at FROM scarlett_agents a WHERE a.status=$3 AND a.\"authorId\"=$1 AND NOT (a.id = ANY($2))), total AS (SELECT COUNT(*) AS total FROM eligible), page AS (SELECT a.id,e.created_at,to_jsonb(a) AS parent,to_jsonb(v) AS version FROM eligible e JOIN scarlett_agents a ON a.id=e.id LEFT JOIN scarlett_agent_versions v ON v.id=CASE WHEN $3='draft' THEN (SELECT latest.id FROM scarlett_agent_versions latest WHERE latest.\"agentId\"=a.id ORDER BY latest.\"versionNumber\" DESC LIMIT 1) ELSE a.\"activeVersionId\" END AND v.\"agentId\"=a.id ORDER BY e.created_at DESC,e.id DESC LIMIT $4 OFFSET $5) SELECT page.parent,page.version,total.total FROM total LEFT JOIN page ON TRUE ORDER BY page.created_at DESC NULLS LAST,page.id DESC NULLS LAST",
-    )
-    .bind(LOCAL_USER_ID)
-    .bind(registered_ids.to_vec())
-    .bind(status)
-    .bind(limit)
-    .bind(offset)
-    .fetch_all(pool)
-    .await?;
-    let total = rows
-        .first()
-        .map(|row| row.try_get::<i64, _>("total"))
-        .transpose()?
-        .unwrap_or_default();
-    let mut agents = Vec::with_capacity(rows.len());
-    for row in rows {
-        let Some(mut parent) = row.try_get::<Option<Value>, _>("parent")? else {
-            continue;
-        };
-        let version: Option<Value> = row.try_get("version")?;
-        merged(&mut parent, version.as_ref());
-        agents.push(parent);
-    }
-    Ok((agents, total))
+    scope: Option<&StoredScope>,
+    id: &str,
+) -> Result<Option<Value>, sqlx::Error> {
+    let Some(scope) = scope else {
+        return Ok(None);
+    };
+    Ok(resolve_in(pool, scope, id, "published", None)
+        .await?
+        .filter(|agent| {
+            agent["status"] == "published"
+                && agent["resolvedVersionId"].is_string()
+                && Head::of(agent).allows(scope, StoredAction::Read, id, true)
+        }))
 }
 
-pub(super) async fn published_agent(pool: &PgPool, id: &str) -> Result<Option<Value>, sqlx::Error> {
-    Ok(get_resolved(pool, id, "published").await?.filter(|agent| {
-        agent["status"] == "published"
-            && agent["resolvedVersionId"].is_string()
-            && readable(agent, "published")
-    }))
-}
-
-pub(super) async fn editor_agent(
+pub(super) async fn editor_agent_in(
     pool: &PgPool,
+    scope: Option<&StoredScope>,
     id: &str,
     status: &str,
     version_id: Option<&str>,
 ) -> Result<Option<Value>, sqlx::Error> {
-    if status != "draft" && status != "published" {
+    let Some(scope) = scope.filter(|_| matches!(status, "draft" | "published")) else {
         return Ok(None);
-    }
-    Ok(resolve(pool, id, status, version_id)
+    };
+    Ok(resolve_in(pool, scope, id, status, version_id)
         .await?
         .filter(|agent| {
-            owned(agent)
+            Head::of(agent).allows(scope, StoredAction::Edit, id, false)
                 && (agent["status"] == "published"
                     || (agent["status"] == "draft" && (status == "draft" || version_id.is_some())))
         }))
@@ -485,368 +433,6 @@ pub(super) fn mark_editor_capabilities(agent: &mut Value) {
         );
     }
 }
-
-async fn collection(
-    pool: &PgPool,
-    query: Option<&str>,
-    headers: &axum::http::HeaderMap,
-) -> Response {
-    let mut status = None;
-    for (key, value) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
-        if key == "status" {
-            if status.is_some() {
-                return response(StatusCode::BAD_REQUEST, "Invalid query parameters", headers);
-            }
-            status = Some(value.into_owned());
-        }
-    }
-    let status = status.as_deref().unwrap_or("published");
-    if !matches!(status, "draft" | "published" | "archived") {
-        return response(StatusCode::BAD_REQUEST, "Invalid query parameters", headers);
-    }
-    let (page, per_page) = match parse_page(query, STORED_AGENT_PAGE_SIZE as usize) {
-        Ok(values) => values,
-        Err(()) => return response(StatusCode::BAD_REQUEST, "Invalid query parameters", headers),
-    };
-    let (agents, total) = match collection_agent_page(pool, status, page, per_page).await {
-        Ok(agents) => agents,
-        Err(_) => {
-            return response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal Server Error",
-                headers,
-            );
-        }
-    };
-    let offset = (page as i64).saturating_mul(per_page as i64);
-    let has_more = offset.saturating_add(per_page as i64) < total;
-    native_json(
-        StatusCode::OK,
-        json!({"agents":agents,"total":total,"page":page,"perPage":per_page,"hasMore":has_more}),
-        headers,
-    )
-}
-
-async fn versions(
-    pool: &PgPool,
-    id: &str,
-    tail: &[&str],
-    method: Method,
-    request: Request,
-    headers: &axum::http::HeaderMap,
-) -> Response {
-    if tail.is_empty() && method == Method::GET {
-        let (page, per_page) = match parse_version_page(request.uri().query()) {
-            Ok(values) => values,
-            Err(()) => {
-                return response(StatusCode::BAD_REQUEST, "Invalid query parameters", headers);
-            }
-        };
-        let (order_field, direction) = match parse_version_order(request.uri().query()) {
-            Ok(order) => order,
-            Err(()) => {
-                return response(StatusCode::BAD_REQUEST, "Invalid query parameters", headers);
-            }
-        };
-        let exists = sqlx::query_scalar::<_, bool>(
-            r#"SELECT EXISTS(SELECT 1 FROM scarlett_agents WHERE id=$1 AND "authorId"=$2)"#,
-        )
-        .bind(id)
-        .bind(LOCAL_USER_ID)
-        .fetch_one(pool)
-        .await;
-        let exists = match exists {
-            Ok(exists) => exists,
-            Err(_) => {
-                return response(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Internal Server Error",
-                    headers,
-                );
-            }
-        };
-        if !exists {
-            return response(
-                StatusCode::NOT_FOUND,
-                format!("Agent with id {id} not found"),
-                headers,
-            );
-        }
-        let (versions, total) =
-            match get_versions(pool, id, order_field, direction, page, per_page).await {
-                Ok(values) => values,
-                Err(_) => {
-                    return response(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "Internal Server Error",
-                        headers,
-                    );
-                }
-            };
-        let offset = i64::try_from(page.saturating_mul(per_page)).unwrap_or(i64::MAX);
-        let limit = i64::try_from(per_page).unwrap_or(i64::MAX);
-        let has_more = offset.saturating_add(limit) < total;
-        return native_json(
-            StatusCode::OK,
-            json!({
-                "versions": versions,
-                "total": total,
-                "page": page,
-                "perPage": per_page,
-                "hasMore": has_more
-            }),
-            headers,
-        );
-    }
-    if tail.len() == 2 && tail[1] == "compare" && method == Method::GET {
-        let query = request.uri().query().map_or("", |value| value);
-        let mut from = None;
-        let mut to = None;
-        for (key, value) in form_urlencoded::parse(query.as_bytes()) {
-            if key == "from" && from.is_none() {
-                from = Some(value.into_owned());
-            } else if key == "to" && to.is_none() {
-                to = Some(value.into_owned());
-            }
-        }
-        let (Some(from), Some(to)) = (from.as_deref(), to.as_deref()) else {
-            return response(StatusCode::BAD_REQUEST, "Invalid query parameters", headers);
-        };
-        if from.is_empty() || to.is_empty() {
-            return response(StatusCode::BAD_REQUEST, "Invalid query parameters", headers);
-        }
-        let versions = match get_all_versions(
-            pool,
-            id,
-            VersionOrderField::VersionNumber,
-            VersionOrderDirection::Desc,
-        )
-        .await
-        {
-            Ok(values) => values,
-            Err(_) => {
-                return response(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Internal Server Error",
-                    headers,
-                );
-            }
-        };
-        let from_version = versions
-            .iter()
-            .find(|version| version.get("id").and_then(Value::as_str) == Some(from));
-        let to_version = versions
-            .iter()
-            .find(|version| version.get("id").and_then(Value::as_str) == Some(to));
-        let Some(from_version) = from_version else {
-            return version_missing_response(pool, id, from, headers).await;
-        };
-        let Some(to_version) = to_version else {
-            return version_missing_response(pool, id, to, headers).await;
-        };
-        let diffs = VERSION_COMPARE_CONFIG
-            .iter()
-            .filter_map(|field| {
-                let previous = from_version.get(*field);
-                let current = to_version.get(*field);
-                (previous != current).then(|| {
-                    let mut diff = serde_json::Map::from_iter([("field".to_owned(), json!(field))]);
-                    if let Some(value) = previous {
-                        diff.insert("previousValue".to_owned(), value.clone());
-                    }
-                    if let Some(value) = current {
-                        diff.insert("currentValue".to_owned(), value.clone());
-                    }
-                    Value::Object(diff)
-                })
-            })
-            .collect::<Vec<_>>();
-        return native_json(
-            StatusCode::OK,
-            json!({"diffs":diffs,"fromVersion":from_version,"toVersion":to_version}),
-            headers,
-        );
-    }
-    let Some(raw_selector) = tail.get(1).copied() else {
-        return response(StatusCode::NOT_FOUND, "Not Found", headers);
-    };
-    let version_id = hono_param(raw_selector);
-    let version = match sqlx::query(
-        "SELECT to_jsonb(v) AS version FROM scarlett_agent_versions v JOIN scarlett_agents a ON a.id=v.\"agentId\" WHERE v.id=$1 AND a.\"authorId\"=$2",
-    )
-    .bind(&version_id)
-    .bind(LOCAL_USER_ID)
-    .fetch_optional(pool)
-    .await
-    {
-        Ok(Some(row)) => {
-            let version: Value = row.get("version");
-            if version.get("agentId").and_then(Value::as_str) != Some(id) {
-                return response(
-                    StatusCode::NOT_FOUND,
-                    format!("Version with id {version_id} not found for agent {id}"),
-                    headers,
-                );
-            }
-            parsed_version(version)
-        }
-        Ok(None) => {
-            return response(
-                StatusCode::NOT_FOUND,
-                format!("Version with id {version_id} not found"),
-                headers,
-            );
-        }
-        Err(_) => {
-            return response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal Server Error",
-                headers,
-            );
-        }
-    };
-    if tail.len() == 2 && method == Method::GET {
-        return native_json(StatusCode::OK, version, headers);
-    }
-    response(StatusCode::NOT_FOUND, "Not Found", headers)
-}
-
-pub(super) struct Dependent {
-    pub(super) id: Value,
-    pub(super) name: Value,
-}
-
-pub(super) async fn referencing_dependents(
-    executor: impl sqlx::Executor<'_, Database = Postgres>,
-    id: &str,
-) -> sqlx::Result<Vec<Dependent>> {
-    let rows = sqlx::query("SELECT to_jsonb(a) AS parent,to_jsonb(v) AS version FROM scarlett_agents a LEFT JOIN scarlett_agent_versions v ON v.id=a.\"activeVersionId\" AND v.\"agentId\"=a.id WHERE a.status='published' AND (a.\"authorId\"=$1 OR a.visibility='public') ORDER BY a.\"createdAt\" DESC")
-        .bind(LOCAL_USER_ID)
-        .fetch_all(executor)
-        .await?;
-    let mut dependents = Vec::new();
-    for row in rows {
-        let mut record: Value = row.get("parent");
-        let version: Option<Value> = row.get("version");
-        merged(&mut record, version.as_ref());
-        if record.get("id").and_then(Value::as_str) == Some(id) {
-            continue;
-        }
-        if !references_target(record.get("agents").unwrap_or(&Value::Null), id) {
-            continue;
-        }
-        let record_id = record.get("id").cloned().unwrap_or(Value::Null);
-        let name = match record.get("name") {
-            Some(name) if !name.is_null() => name.clone(),
-            _ => record_id.clone(),
-        };
-        dependents.push(Dependent {
-            id: record_id,
-            name,
-        });
-    }
-    Ok(dependents)
-}
-
-async fn dependents(pool: &PgPool, id: &str, headers: &axum::http::HeaderMap) -> Response {
-    let (exists, public_target) = match sqlx::query_as::<_, (bool, bool)>(
-        "SELECT EXISTS(SELECT 1 FROM scarlett_agents WHERE id=$1 AND (\"authorId\"=$2 OR (status='published' AND visibility='public'))), EXISTS(SELECT 1 FROM scarlett_agents WHERE id=$1 AND status='published' AND visibility='public')",
-    )
-    .bind(id)
-    .bind(LOCAL_USER_ID)
-    .fetch_one(pool)
-    .await
-    {
-        Ok(result) => result,
-        Err(_) => {
-            return response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal Server Error",
-                headers,
-            );
-        }
-    };
-    if !exists {
-        return response(
-            StatusCode::NOT_FOUND,
-            format!("Stored agent with id {id} not found"),
-            headers,
-        );
-    }
-    let dependents = match referencing_dependents(pool, id).await {
-        Ok(rows) => rows
-            .into_iter()
-            .map(|dependent| json!({"id": dependent.id, "name": dependent.name}))
-            .collect::<Vec<_>>(),
-        Err(_) => {
-            return response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal Server Error",
-                headers,
-            );
-        }
-    };
-    let hidden_count = if public_target {
-        let hidden_agents = match sqlx::query_scalar::<_, Option<Value>>(
-            "SELECT v.agents FROM scarlett_agents a JOIN scarlett_agent_versions v ON v.id=a.\"activeVersionId\" AND v.\"agentId\"=a.id WHERE a.status='published' AND a.\"authorId\" IS DISTINCT FROM $1 AND a.visibility IS DISTINCT FROM 'public'",
-        )
-        .bind(LOCAL_USER_ID)
-        .fetch_all(pool)
-        .await
-        {
-            Ok(agents) => agents,
-            Err(_) => {
-                return response(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Internal Server Error",
-                    headers,
-                );
-            }
-        };
-        hidden_agents
-            .iter()
-            .filter(|agents| {
-                agents
-                    .as_ref()
-                    .is_some_and(|agents| references_target(agents, id))
-            })
-            .count()
-    } else {
-        0
-    };
-    native_json(
-        StatusCode::OK,
-        json!({"dependents": dependents, "hiddenCount": hidden_count}),
-        headers,
-    )
-}
-
-const CODE_AGENT_EXPORT_FIELDS: [&str; 6] = [
-    "instructions",
-    "modelList",
-    "tools",
-    "integrationTools",
-    "mcpClients",
-    "requestContextSchema",
-];
-
-const VERSION_COMPARE_CONFIG: [&str; 15] = [
-    "name",
-    "description",
-    "instructions",
-    "model",
-    "tools",
-    "defaultOptions",
-    "workflows",
-    "agents",
-    "integrationTools",
-    "inputProcessors",
-    "outputProcessors",
-    "memory",
-    "scorers",
-    "requestContextSchema",
-    "mcpClients",
-];
 
 const SNAPSHOT_CONFIG_FIELDS: [&str; 21] = [
     "name",
@@ -872,163 +458,8 @@ const SNAPSHOT_CONFIG_FIELDS: [&str; 21] = [
     "durable",
 ];
 
-fn sort_for_stable_json(value: Value) -> Value {
-    match value {
-        Value::Array(items) => Value::Array(items.into_iter().map(sort_for_stable_json).collect()),
-        Value::Object(map) => {
-            let mut entries = map.into_iter().collect::<Vec<_>>();
-            entries.sort_by(|left, right| left.0.cmp(&right.0));
-            Value::Object(
-                entries
-                    .into_iter()
-                    .map(|(key, entry)| (key, sort_for_stable_json(entry)))
-                    .collect(),
-            )
-        }
-        other => other,
-    }
-}
-
-fn encode_uri_component(text: &str) -> String {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut out = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
-            out.push(char::from(byte));
-        } else {
-            out.push('%');
-            out.push(char::from(HEX[usize::from(byte >> 4)]));
-            out.push(char::from(HEX[usize::from(byte & 0x0F)]));
-        }
-    }
-    out
-}
-
-async fn export(
-    pool: &PgPool,
-    id: &str,
-    request: Request,
-    headers: &axum::http::HeaderMap,
-) -> Response {
-    let body = match export_body(request, headers).await {
-        Ok(body) => body,
-        Err(response) => return response,
-    };
-    let issues = snapshot_config_issues(&body);
-    if !issues.is_empty() {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error":"Invalid request body","issues":issues}),
-            headers,
-        );
-    }
-    match build_export(pool, id, &body, headers).await {
-        Ok(export) => native_json(
-            StatusCode::OK,
-            json!({
-                "agentId":id, "fileName":export.file_name, "content":export.content, "config":export.config
-            }),
-            headers,
-        ),
-        Err(response) => response,
-    }
-}
-
-struct AgentExport {
-    file_name: String,
-    content: String,
-    config: Value,
-}
-
-async fn build_export(
-    pool: &PgPool,
-    id: &str,
-    body: &serde_json::Map<String, Value>,
-    headers: &axum::http::HeaderMap,
-) -> Result<AgentExport, Response> {
-    let code_agent = id == "code-agent";
-    let stored = match get_resolved(pool, id, "draft").await {
-        Ok(Some(stored)) if owned(&stored) => stored,
-        Ok(None) if code_agent => Value::Object(serde_json::Map::new()),
-        Ok(_) => {
-            return Err(response(
-                StatusCode::NOT_FOUND,
-                format!("Agent with id {id} not found"),
-                headers,
-            ));
-        }
-        Err(_) => {
-            return Err(response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal Server Error",
-                headers,
-            ));
-        }
-    };
-    let fields: &[&str] = if code_agent {
-        &CODE_AGENT_EXPORT_FIELDS
-    } else {
-        &SNAPSHOT_CONFIG_FIELDS
-    };
-    let config = sort_for_stable_json(Value::Object(
-        fields
-            .iter()
-            .filter_map(|field| {
-                body.get(*field)
-                    .or_else(|| stored.get(*field))
-                    .map(|value| ((*field).to_owned(), value.clone()))
-            })
-            .collect(),
-    ));
-    let mut content = serde_json::to_string_pretty(&config).map_err(|_| {
-        response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Internal Server Error",
-            headers,
-        )
-    })?;
-    content.push('\n');
-    Ok(AgentExport {
-        file_name: format!("agents/{}.json", encode_uri_component(id)),
-        content,
-        config,
-    })
-}
-
-async fn export_body(
-    request: Request,
-    headers: &axum::http::HeaderMap,
-) -> Result<serde_json::Map<String, Value>, Response> {
-    match read_body(request, headers).await {
-        Ok(Value::Object(body)) => Ok(body),
-        Ok(other) => Err(native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error":"Invalid request body","issues":[{"field":"root","message":format!("Invalid input: expected object, received {}", received(&other))}]}),
-            headers,
-        )),
-        Err(response) => Err(response),
-    }
-}
-
-fn type_issue(field: &str, kind: &str, value: &Value) -> Option<Value> {
-    let valid = if kind == "boolean" {
-        value.is_boolean()
-    } else {
-        value.is_string()
-    };
-    (!valid).then(|| json!({"field":field,"message":format!("Invalid input: expected {kind}, received {}", received(value))}))
-}
-
 fn js_trim(value: &str) -> &str {
     value.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
-}
-
-fn length_issue(field: &str, value: &Value, min: Option<usize>, max: usize) -> Option<Value> {
-    let len = js_trim(value.as_str()?).encode_utf16().count();
-    match min {
-        Some(min) if len < min => Some(json!({"field":field,"message":format!("Too small: expected string to have >={min} characters")})),
-        _ => (len > max).then(|| json!({"field":field,"message":format!("Too big: expected string to have <={max} characters")})),
-    }
 }
 
 fn change_message_issues(value: Option<&Value>, trim: bool) -> Vec<Value> {
@@ -1093,53 +524,6 @@ pub(super) fn mutation_object(body: &Value) -> Result<&serde_json::Map<String, V
     })
 }
 
-fn change_request_extra_issues(body: &serde_json::Map<String, Value>) -> Vec<Value> {
-    let fields: [(&str, &str); 2] = [("userName", "string"), ("inspectOnly", "boolean")];
-    let mut issues = fields
-        .iter()
-        .filter_map(|(field, kind)| {
-            let value = body.get(*field)?;
-            if let Some(issue) = type_issue(field, kind, value) {
-                return Some(issue);
-            }
-            (*field == "userName")
-                .then(|| length_issue(field, value, Some(1), 120))
-                .flatten()
-        })
-        .collect::<Vec<_>>();
-    issues.extend(change_message_issues(body.get("changeMessage"), true));
-    issues
-}
-
-async fn open_change_request(
-    pool: &PgPool,
-    id: &str,
-    request: Request,
-    headers: &axum::http::HeaderMap,
-) -> Response {
-    let injected = request
-        .extensions()
-        .get::<editor::StoredAgentEditor>()
-        .cloned();
-    let body = match export_body(request, headers).await {
-        Ok(body) => body,
-        Err(response) => return response,
-    };
-    let mut issues = snapshot_config_issues(&body);
-    issues.extend(change_request_extra_issues(&body));
-    if !issues.is_empty() {
-        return invalid_issues(issues, headers);
-    }
-    let Some(editor) = injected.or_else(editor::StoredAgentEditor::from_process_env) else {
-        return response(
-            StatusCode::BAD_REQUEST,
-            "Source control provider cannot open change requests",
-            headers,
-        );
-    };
-    editor.change_request(pool, id, &body, headers).await
-}
-
 const PREVIEW_DISCRIMINATOR_MESSAGE: &str =
     "Invalid discriminator value. Expected 'text' | 'prompt_block_ref' | 'prompt_block'";
 
@@ -1194,64 +578,72 @@ fn preview_block_issues(block: &Value, path: &str, issues: &mut Vec<Value>) {
     }
 }
 
+async fn agent(
+    pool: &PgPool,
+    scope: &StoredScope,
+    id: &str,
+    query: Option<&str>,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    let mut reader = QueryReader::new(query);
+    let status = reader.status().unwrap_or("published");
+    if let Err(refused) = reader.finish(headers) {
+        return *refused;
+    }
+    let mut agent = match resolve_in(pool, scope, id, status, None).await {
+        Ok(Some(agent)) => agent,
+        Ok(None) => return missing(id, headers),
+        Err(error) => return storage_failure(&error, headers),
+    };
+    if !Head::of(&agent).allows(scope, StoredAction::Read, id, status != "draft") {
+        return denied(headers);
+    }
+    let favorited = sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS(SELECT 1 FROM scarlett_favorites WHERE org_id=$1 AND project_id=$2::uuid
+           AND "entityType"='agent' AND "entityId"=$3 AND "userId"=$4)"#,
+    )
+    .bind(scope.org_id())
+    .bind(scope.project_key())
+    .bind(id)
+    .bind(scope.user_id())
+    .fetch_one(pool)
+    .await;
+    match favorited {
+        Ok(favorited) => {
+            agent["isFavorited"] = json!(favorited);
+            native_json(StatusCode::OK, agent, headers)
+        }
+        Err(error) => storage_failure(&error, headers),
+    }
+}
+
+fn missing(id: &str, headers: &axum::http::HeaderMap) -> Response {
+    response(
+        StatusCode::NOT_FOUND,
+        format!("Stored agent with id {id} not found"),
+        headers,
+    )
+}
+
 async fn favorite_agent(
     pool: &PgPool,
+    scope: &StoredScope,
     id: &str,
     favorited: bool,
     headers: &axum::http::HeaderMap,
 ) -> Response {
-    let agent =
-        match sqlx::query("SELECT to_jsonb(a) AS agent FROM scarlett_agents a WHERE a.id=$1")
-            .bind(id)
-            .fetch_optional(pool)
-            .await
-        {
-            Ok(Some(row)) => Some(row.get::<Value, _>("agent")),
-            Ok(None) => {
-                return response(
-                    StatusCode::NOT_FOUND,
-                    format!("Stored agent with id {id} not found"),
-                    headers,
-                );
-            }
-            Err(_) => {
-                return response(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Internal Server Error",
-                    headers,
-                );
-            }
-        };
-    if agent
-        .as_ref()
-        .is_some_and(|agent| !readable(agent, "published"))
-    {
-        return response(
-            StatusCode::NOT_FOUND,
-            format!("Stored agent with id {id} not found"),
-            headers,
-        );
-    }
     match super::factory_scarlett_api_stored_extra::toggle_favorite(
         pool,
-        LOCAL_USER_ID,
-        "agent",
+        scope,
+        StoredResource::Agents,
         id,
         favorited,
     )
     .await
     {
         Ok(value) => native_json(StatusCode::OK, value, headers),
-        Err(sqlx::Error::RowNotFound) => response(
-            StatusCode::NOT_FOUND,
-            format!("Stored agent with id {id} not found"),
-            headers,
-        ),
-        Err(_) => response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Internal Server Error",
-            headers,
-        ),
+        Err(sqlx::Error::RowNotFound) => missing(id, headers),
+        Err(error) => storage_failure(&error, headers),
     }
 }
 
@@ -1325,31 +717,6 @@ async fn preview_instructions(
             "Error previewing instructions",
             headers,
         ),
-    }
-}
-
-fn references_target(sub_agents: &Value, target_id: &str) -> bool {
-    match sub_agents {
-        Value::Array(variants) => variants.iter().any(|variant| {
-            variant.get("value").is_some_and(|value| {
-                matches!(value, Value::Object(_) | Value::Array(_)) && has_own(value, target_id)
-            })
-        }),
-        Value::Object(map) => map.contains_key(target_id),
-        _ => false,
-    }
-}
-
-fn has_own(value: &Value, key: &str) -> bool {
-    match value {
-        Value::Object(map) => map.contains_key(key),
-        Value::Array(items) => {
-            key == "length"
-                || key
-                    .parse::<usize>()
-                    .is_ok_and(|index| index < items.len() && index.to_string() == key)
-        }
-        _ => false,
     }
 }
 
@@ -1445,146 +812,85 @@ pub(super) async fn handle(
             &headers,
         );
     }
+    let scope = match StoredScope::require(request.extensions(), &headers) {
+        Ok(scope) => scope,
+        Err(refused) => return *refused,
+    };
     let path = hono_routed_path(request.uri().path());
     let method = request.method().clone();
-    if path == "/api/stored/agents" {
-        return match method {
-            Method::GET => collection(&storage.pool, request.uri().query(), &headers).await,
-            Method::POST => mutations::create(&storage.pool, request, &headers).await,
-            _ => response(
-                StatusCode::METHOD_NOT_ALLOWED,
-                "Method Not Allowed",
-                &headers,
-            ),
-        };
-    }
-    let Some(tail) = path.strip_prefix("/api/stored/agents/") else {
-        return response(StatusCode::NOT_FOUND, "Not Found", &headers);
+    let action = match method {
+        Method::GET => "read",
+        Method::DELETE => "delete",
+        Method::POST if path.ends_with("/activate") || path.ends_with("/restore") => "publish",
+        _ => "write",
     };
-    let segments = tail.split('/').collect::<Vec<_>>();
-    if segments.len() == 2
-        && segments[1] == "dependents"
-        && !segments[0].is_empty()
-        && method == Method::GET
-    {
-        return dependents(&storage.pool, &hono_param(segments[0]), &headers).await;
+    if let Err(refused) = scope.permit(StoredResource::Agents, action, &headers) {
+        return *refused;
     }
-    if segments.len() == 2
-        && segments[1] == "export"
-        && method == Method::POST
-        && !segments[0].is_empty()
-    {
-        return export(&storage.pool, &hono_param(segments[0]), request, &headers).await;
-    }
-    if segments.len() == 1 && segments[0] == "preview-instructions" && method == Method::POST {
-        return preview_instructions(&storage.pool, request, &headers).await;
-    }
-    if segments.len() == 2
-        && segments[1] == "favorite"
-        && (method == Method::PUT || method == Method::DELETE)
-        && !segments[0].is_empty()
-    {
-        return favorite_agent(
-            &storage.pool,
-            &hono_param(segments[0]),
-            method == Method::PUT,
+    let pool = &storage.pool;
+    let query = request.uri().query().map(str::to_owned);
+    let query = query.as_deref();
+    let not_allowed = || {
+        response(
+            StatusCode::METHOD_NOT_ALLOWED,
+            "Method Not Allowed",
             &headers,
         )
-        .await;
-    }
-    if segments.len() == 2
-        && segments[1] == "change-request"
-        && method == Method::POST
-        && !segments[0].is_empty()
-    {
-        return open_change_request(&storage.pool, &hono_param(segments[0]), request, &headers)
-            .await;
-    }
-    if segments.first() == Some(&"preview-instructions")
-        || (segments.len() > 1 && segments.get(1) != Some(&"versions"))
-    {
-        return super::factory_route_registry::not_found(request.headers());
-    }
-    let Some(raw_id) = segments.first().filter(|value| !value.is_empty()).copied() else {
-        return response(StatusCode::NOT_FOUND, "Not Found", &headers);
     };
-    let id_param = hono_param(raw_id);
-    let id = id_param.as_str();
-    if segments.len() == 1 {
-        let status = request
-            .uri()
-            .query()
-            .and_then(|query| {
-                query
-                    .split('&')
-                    .find_map(|pair| pair.strip_prefix("status="))
-            })
-            .map_or("published", |value| value);
+    if path == "/api/stored/agents" {
         return match method {
-            Method::GET => match get_resolved(&storage.pool, id, status).await {
-                Ok(Some(value)) if readable(&value, status) => {
-                    native_json(StatusCode::OK, value, &headers)
-                }
-                Ok(_) => response(
-                    StatusCode::NOT_FOUND,
-                    format!("Stored agent with id {id} not found"),
-                    &headers,
-                ),
-                Err(_) => response(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Internal Server Error",
-                    &headers,
-                ),
-            },
-            Method::PATCH => mutations::update(&storage.pool, id, request, &headers).await,
-            Method::DELETE => mutations::agent_delete(&storage.pool, id, &headers).await,
-            _ => response(
-                StatusCode::METHOD_NOT_ALLOWED,
-                "Method Not Allowed",
-                &headers,
-            ),
+            Method::GET => listing::collection(pool, &scope, query, &headers).await,
+            Method::POST => mutations::create(pool, &scope, request, &headers).await,
+            _ => not_allowed(),
         };
     }
-    if let Some(mutation) = mutations::VersionMutation::route(&method, &segments) {
-        return mutation.handle(&storage.pool, id, request, &headers).await;
-    }
-    if segments.get(1) == Some(&"versions") && !(method == Method::GET && segments.len() == 3) {
-        let exists = sqlx::query_scalar::<_, bool>(
-            "SELECT \"authorId\" IS NOT DISTINCT FROM $2 FROM scarlett_agents WHERE id=$1",
-        )
-        .bind(id)
-        .bind(LOCAL_USER_ID)
-        .fetch_optional(&storage.pool)
-        .await;
-        match exists {
-            Ok(None)
-                if method == Method::GET
-                    && segments.len() == 2
-                    && super::factory_scarlett_api_agents::agent_is_registered(id) =>
-            {
-                return versions(&storage.pool, id, &[], method, request, &headers).await;
-            }
-            Ok(None | Some(false)) => {
-                return native_json(
-                    StatusCode::NOT_FOUND,
-                    json!({"error":format!("Agent with id {id} not found")}),
-                    &headers,
-                );
-            }
-            Err(_) => {
-                return response(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Internal Server Error",
-                    &headers,
-                );
-            }
-            _ => (),
-        }
-    }
-    let version_tail = if segments.len() == 2 {
-        &segments[2..]
-    } else {
-        &segments[1..]
+    let segments = path
+        .strip_prefix("/api/stored/agents/")
+        .map(|tail| tail.split('/').collect::<Vec<_>>())
+        .unwrap_or_default();
+    let Some(id) = segments.first().filter(|id| !id.is_empty()) else {
+        return response(StatusCode::NOT_FOUND, "Not Found", &headers);
     };
-    versions(&storage.pool, id, version_tail, method, request, &headers).await
+    let id = &hono_param(id);
+    if id.contains('\0') {
+        return missing(id, &headers);
+    }
+    match (method.as_str(), &segments[1..]) {
+        ("POST", []) if segments[0] == "preview-instructions" => {
+            preview_instructions(pool, request, &headers).await
+        }
+        ("GET", []) => agent(pool, &scope, id, query, &headers).await,
+        ("PATCH", []) => mutations::update(pool, &scope, id, request, &headers).await,
+        ("DELETE", []) => mutations::agent_delete(pool, &scope, id, &headers).await,
+        (_, []) => not_allowed(),
+        ("GET", ["dependents"]) => export::dependents(pool, &scope, id, &headers).await,
+        ("POST", ["export"]) => export::export(pool, &scope, id, request, &headers).await,
+        ("POST", ["change-request"]) => {
+            export::open_change_request(pool, &scope, id, request, &headers).await
+        }
+        ("PUT" | "DELETE", ["favorite"]) => {
+            favorite_agent(pool, &scope, id, method == Method::PUT, &headers).await
+        }
+        ("GET", ["versions"]) => versions::list(pool, &scope, id, query, &headers).await,
+        ("POST", ["versions"]) => {
+            mutations::create_version(pool, &scope, id, request, &headers).await
+        }
+        ("GET", ["versions", "compare"]) => {
+            versions::compare(pool, &scope, id, query, &headers).await
+        }
+        ("GET", ["versions", version]) => {
+            versions::get(pool, &scope, id, &hono_param(version), &headers).await
+        }
+        ("DELETE", ["versions", version]) => {
+            mutations::delete_version(pool, &scope, id, &hono_param(version), &headers).await
+        }
+        ("POST", ["versions", version, "activate"]) => {
+            let prompts = validation::prompt_scope(request.extensions());
+            mutations::activate(pool, &scope, &prompts, id, &hono_param(version), &headers).await
+        }
+        ("POST", ["versions", version, "restore"]) => {
+            mutations::restore(pool, &scope, id, &hono_param(version), &headers).await
+        }
+        _ => super::factory_route_registry::not_found(&headers),
+    }
 }

@@ -668,7 +668,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     .map_err(|error| -> Box<dyn Error> { error.message.into() })?
     {
         Some(config) => Some(Arc::new(
-            units::factory_scarlett_api_vector_pg::VectorPgStore::open(pool.clone(), config)
+            units::factory_scarlett_api_vector_pg::VectorPgStore::open_http(pool.clone(), config)
                 .await
                 .map_err(|error| -> Box<dyn Error> { error.message.into() })?,
         )),
@@ -939,6 +939,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
         stop.subscribe(),
         schedule_wake.clone(),
     ));
+    let schedules_ma18_wake = std::sync::Arc::new(tokio::sync::Notify::new());
+    let schedules_ma18 = tokio::spawn(units::run_schedules_ma18(
+        projects.clone(),
+        stop.subscribe(),
+        schedules_ma18_wake,
+    ));
     let workflow_recovery = tokio::spawn(units::run_workflow_recovery(
         projects.clone(),
         stop.subscribe(),
@@ -1007,6 +1013,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         group_review_result,
         review_comments_result,
         schedule_result,
+        schedules_ma18_result,
         workflow_recovery_result,
         experiment_scoring_result,
         managed_dataset_result,
@@ -1020,6 +1027,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         drain_dispatch_worker("GitLab group review", group_review, Duration::from_secs(5)),
         drain_dispatch_worker("review comments", review_comments, Duration::from_secs(5)),
         drain_dispatch_worker("schedule", Some(schedules), units::SCHEDULE_DRAIN_BUDGET),
+        drain_dispatch_worker(
+            "schedule-ma18",
+            Some(schedules_ma18),
+            units::SCHEDULE_DRAIN_BUDGET,
+        ),
         drain_dispatch_worker(
             "workflow recovery",
             Some(workflow_recovery),
@@ -1051,6 +1063,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     group_review_result?;
     review_comments_result?;
     schedule_result?;
+    schedules_ma18_result?;
     workflow_recovery_result?;
     experiment_scoring_result?;
     managed_dataset_result?;

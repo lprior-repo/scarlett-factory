@@ -38,26 +38,48 @@ impl Scoped {
             .session
             .as_ref()
             .and_then(|session| session.state().policy(tool));
-        let granted = self
-            .hub
-            .with_state(|state| {
-                state.always_allowed().iter().any(|(name, thread)| {
-                    thread.as_deref() == Some(self.thread.as_str())
-                        && category(tool).is_some_and(|kind| category(name) == Some(kind))
-                })
-            })
-            .unwrap_or(false);
+        let Some(kind) = category(tool) else {
+            return decide(
+                metadata.as_ref(),
+                tool,
+                session.as_ref(),
+                false,
+                self.origin,
+            );
+        };
+        let stored = match sqlx::query_scalar::<_, bool>(
+            r#"SELECT EXISTS (
+                SELECT 1 FROM controller_thread_category_grants grants
+                JOIN scarlett_threads threads ON threads.id = grants.thread_id
+                WHERE grants.thread_id = $1 AND grants.resource_id = $2
+                    AND threads."resourceId" = $2 AND grants.category = $3
+            )"#,
+        )
+        .bind(&self.thread)
+        .bind(&self.resource)
+        .bind(kind)
+        .fetch_one(&self.pool)
+        .await
+        {
+            Ok(granted) => granted,
+            Err(error) => {
+                tracing::error!(%error, "controller durable tool grant lookup failed");
+                return ToolPermission::Unavailable;
+            }
+        };
         decide(
             metadata.as_ref(),
             tool,
             session.as_ref(),
-            granted,
+            stored,
             self.origin,
         )
     }
 }
 
-fn category(tool: &str) -> Option<&'static str> {
+pub(in crate::units::factory_scarlett_api_agent_controller) fn category(
+    tool: &str,
+) -> Option<&'static str> {
     match tool {
         "factory_read_file" | "factory_review_source" => Some("read"),
         "factory_apply_patch" | "factory_write_plan" => Some("edit"),
