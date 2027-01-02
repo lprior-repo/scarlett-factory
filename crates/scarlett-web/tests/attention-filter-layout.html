@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Attention filter layout regression</title>
+</head>
+<body>
+<pre id="result">WAITING</pre>
+<script>
+"use strict";
+// Display-only fixture: visual order mirrors the attention toolbar; no app,
+// requests, handlers, persisted state, or live workflow is involved.
+const widths = [320, 550, 720, 768, 1280];
+const results = [];
+for (const width of widths) {
+  for (const dir of ["ltr", "rtl"]) {
+    for (const long of [false, true]) {
+      const frame = document.createElement("iframe");
+      frame.style.cssText = "display:block;border:0;height:640px;width:" + width + "px";
+      const label = long ? "ExtremelyLongUnbrokenDisplayLabel".repeat(4) : "Review required";
+      frame.onload = () => {
+        const doc = frame.contentDocument;
+        const panel = doc.querySelector(".attention-kinds");
+        const rect = panel.getBoundingClientRect();
+        const style = frame.contentWindow.getComputedStyle(panel);
+        const scroll = doc.documentElement.scrollWidth;
+        const actualWidth = frame.contentWindow.innerWidth;
+        results.push({
+          width, dir, long, actualWidth, left: rect.left, right: rect.right, scroll,
+          passed: actualWidth === width && style.position === "absolute" &&
+            rect.width > 0 && rect.left >= -0.5 && rect.right <= width + 0.5 &&
+            scroll <= width
+        });
+        if (results.length === widths.length * 4) {
+          const failures = results.filter(result => !result.passed);
+          document.getElementById("result").textContent =
+            JSON.stringify({ cases: results.length, failures, results });
+          document.title = failures.length ? "FAIL: attention filter layout" : "PASS: attention filter layout";
+        }
+      };
+      frame.srcdoc = `<!doctype html><html dir="${dir}"><head>
+        <meta charset="utf-8">
+        <link rel="stylesheet" href="../assets/factory.css">
+      </head><body><div class="app-frame"><aside class="sidebar">Navigation</aside>
+        <main class="attention"><header class="attention-header"><h1>Needs Attention</h1></header>
+        <form class="attention-toolbar">
+          <label for="attention-view">View</label>
+          <select id="attention-view"><option>Open</option><option>Unread</option><option>Archived</option></select>
+          <details class="attention-filters" open><summary>Types</summary>
+            <fieldset class="attention-kinds"><legend>Kinds</legend>
+              <label><input type="checkbox"> ${label} <span class="count">12</span></label>
+              <label><input type="checkbox"> Other <span class="count">2</span></label>
+            </fieldset>
+          </details>
+          <label class="visually-hidden" for="attention-search">Search attention</label>
+          <input id="attention-search" type="search" placeholder="Search inbox">
+          <button type="button">Search</button><button type="button">Refresh</button>
+        </form></main></div></body></html>`;
+      document.body.appendChild(frame);
+    }
+  }
+}
+</script>
+</body>
+</html>

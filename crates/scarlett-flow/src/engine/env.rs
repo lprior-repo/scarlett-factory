@@ -52,7 +52,8 @@ pub(super) fn prepare_firing(
             return Ok(Some(Rc::clone(&definition.config)));
         }
         let context = inputs(state, node, generation, tokens, attempt);
-        if let Some(condition) = definition.condition.as_deref() {
+        let reevaluate = attempt == 1 || !state.rules.keeps_first_condition();
+        if let Some(condition) = definition.condition.as_deref().filter(|_| reevaluate) {
             let evaluated = eval(state, condition, &context).map_err(|_| PrepareError::IfEval)?;
             if !truthy(&evaluated) {
                 return Ok(None);
@@ -73,7 +74,7 @@ pub(super) fn inputs<'a>(
     tokens: &'a [Token],
     attempt: u32,
 ) -> Context<'a> {
-    assert!(tokens.iter().all(|token| token.from.get() != 0 || token.edge.get() == u32::MAX - node.get()));
+    assert!(tokens.iter().all(|token| token.from.get() != 0 || token.sourceless_edge_for(node)));
     assert!(state.slots.len() <= state.live.graph().nodes.len());
     Context {
         state,
@@ -82,6 +83,23 @@ pub(super) fn inputs<'a>(
         attempt,
         tokens,
         outcome: None,
+    }
+}
+
+pub(super) fn settled<'a>(
+    state: &'a State,
+    node: NodeId,
+    generation: u32,
+    tokens: &'a [Token],
+    outcome: &'a Outcome,
+) -> Context<'a> {
+    Context {
+        state,
+        node,
+        generation,
+        attempt: 1,
+        tokens,
+        outcome: Some(outcome),
     }
 }
 
@@ -122,9 +140,10 @@ pub(super) fn eval(state: &State, source: &str, context: &Context<'_>) -> Result
         || Err(ErrorKind::Evaluation),
         |loaded| {
             loaded
-                .evaluate_projected(
+                .evaluate_ordered(
                     |name| context.resolve(name),
                     |base, field| context.project(base, field),
+                    sort_order(state),
                 )
                 .map_err(|_| ErrorKind::Evaluation)
         },
@@ -132,6 +151,14 @@ pub(super) fn eval(state: &State, source: &str, context: &Context<'_>) -> Result
     assert!(result.is_err() || program.is_some());
     assert_eq!(context.tokens.len(), token_count);
     result
+}
+
+fn sort_order(state: &State) -> crate::expr::functions::SortOrder {
+    if state.rules.sorts_exactly() {
+        crate::expr::functions::SortOrder::Exact
+    } else {
+        crate::expr::functions::SortOrder::Legacy
+    }
 }
 
 pub(super) struct Context<'a> {
@@ -144,14 +171,20 @@ pub(super) struct Context<'a> {
 }
 
 impl Context<'_> {
+    fn falls_back(&self, token: &Token) -> bool {
+        token.payload.is_null()
+            && (!self.state.rules.keeps_null_input()
+                || self.state.is_run_entry_token(self.node, token))
+    }
+
     fn input(&self) -> Option<&Value> {
         let token_count = self.tokens.len();
         assert!(self.state.slots.len() <= self.state.slots.capacity());
         let input = self
             .tokens
             .first()
+            .filter(|token| !self.falls_back(token))
             .map(|token| token.payload.as_ref())
-            .filter(|payload| !payload.is_null())
             .or_else(|| self.state.context.get("input"))
             .or_else(|| self.outcome.map(|outcome| outcome.output.as_ref()));
         assert_eq!(self.tokens.len(), token_count);
@@ -182,6 +215,7 @@ impl Context<'_> {
                 self.tokens
                     .iter()
                     .take(self.tokens.len())
+                    .filter(|token| !token.is_empty_fan())
                     .map(|token| token.payload.as_ref().to_owned())
                     .collect(),
             ),

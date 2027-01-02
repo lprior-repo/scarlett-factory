@@ -1034,9 +1034,11 @@ pub(super) fn router_with_provider_registry(
             original.clone(),
             native_route_registry_guard,
         ))
+        .layer(from_fn(super::parity::dispatch))
         .fallback(factory_route_registry::fallback)
         .layer(Extension(projects))
         .layer(from_fn(request_gate))
+        .layer(from_fn(super::parity::outside_api_dispatch))
         .with_state::<()>(original);
     let routes = if let Some(base) = skills_base {
         routes.layer(Extension(

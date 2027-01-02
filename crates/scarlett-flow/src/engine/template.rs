@@ -127,8 +127,7 @@ fn render_value<'a>(
             {
                 validate_result_depth(value, depth)?;
                 let secret_value = Value::String(secret_text.to_owned());
-                let result =
-                    Value::Object(Map::from_iter([("$secret".to_owned(), secret_value)]));
+                let result = Value::Object(Map::from_iter([("$secret".to_owned(), secret_value)]));
                 add_serialized(workspace.budget, &result)?;
                 push_result(workspace, result)?;
                 return Ok(());
@@ -486,7 +485,9 @@ fn json_nesting(value: &Value) -> Result<usize, ErrorKind> {
     while let Some((current, depth)) = pending.pop() {
         steps = steps.checked_add(1).ok_or(ErrorKind::Evaluation)?;
         assert!(steps <= MAX_OUTPUT_BYTES);
-        assert!(depth <= MAX_JSON_DEPTH);
+        if depth > MAX_JSON_DEPTH {
+            return Err(ErrorKind::Evaluation);
+        }
         deepest = deepest.max(depth);
         match current {
             Value::Array(values) => self_extend(&mut pending, values.iter(), depth)?,
@@ -501,12 +502,18 @@ fn json_nesting(value: &Value) -> Result<usize, ErrorKind> {
     Ok(deepest)
 }
 
-fn self_extend<'a, I>(pending: &mut Vec<(&'a Value, usize)>, items: I, depth: usize) -> Result<(), ErrorKind>
+fn self_extend<'a, I>(
+    pending: &mut Vec<(&'a Value, usize)>,
+    items: I,
+    depth: usize,
+) -> Result<(), ErrorKind>
 where
     I: Iterator<Item = &'a Value>,
 {
     let child_depth = depth.checked_add(1).ok_or(ErrorKind::Evaluation)?;
-    assert!(child_depth <= MAX_JSON_DEPTH);
+    if child_depth > MAX_JSON_DEPTH {
+        return Err(ErrorKind::Evaluation);
+    }
     let items: Vec<&Value> = items.collect();
     reserve_pending(pending, items.len())?;
     pending.extend(items.into_iter().map(|item| (item, child_depth)));
@@ -569,9 +576,7 @@ fn expression_end(bytes: &[u8], mut cursor: usize) -> Option<usize> {
         } else if byte == b'{' {
             nested = nested.checked_add(1)?;
             assert!(nested <= MAX_OUTPUT_BYTES);
-        } else if byte == b'}' && nested == 0
-            && bytes.get(cursor.checked_add(1)?) == Some(&b'}')
-        {
+        } else if byte == b'}' && nested == 0 && bytes.get(cursor.checked_add(1)?) == Some(&b'}') {
             let end = cursor.checked_add(2)?;
             assert!(end <= bytes.len());
             assert!(steps <= bytes.len());

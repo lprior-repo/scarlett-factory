@@ -1,0 +1,241 @@
+{
+  "name": "node_if",
+  "graph": {
+    "nodes": [
+      {
+        "name": "a",
+        "scope": 0,
+        "kind": "noop",
+        "budget_explicit": false,
+        "groups": [
+          {
+            "tiers": [
+              {
+                "edges": [
+                  0
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "b",
+        "scope": 0,
+        "kind": "noop",
+        "if": "input == 'RUNCTX'",
+        "budget_explicit": false,
+        "groups": [
+          {
+            "tiers": [
+              {
+                "edges": [
+                  1
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "finish",
+        "scope": 0,
+        "kind": "noop",
+        "budget_explicit": false
+      }
+    ],
+    "edges": [
+      {
+        "id": 0,
+        "from": 0,
+        "to": 1
+      },
+      {
+        "id": 1,
+        "from": 1,
+        "to": 2
+      }
+    ],
+    "scopes": [
+      {
+        "name": "root"
+      }
+    ],
+    "entries": [
+      0
+    ],
+    "finish": 2,
+    "params": {},
+    "env": {}
+  },
+  "log": [
+    {
+      "Host": {
+        "Started": {
+          "context": {
+            "input": "RUNCTX"
+          },
+          "entry": null,
+          "execution": 0,
+          "max_executions": 32
+        }
+      }
+    },
+    {
+      "Host": {
+        "Admitted": {
+          "firing": null,
+          "attempt": 0,
+          "decision": "Admit"
+        }
+      }
+    },
+    {
+      "Emitted": {
+        "to": 0,
+        "token": {
+          "edge": 4294967295,
+          "from": 0,
+          "generation": 0,
+          "payload": null
+        }
+      }
+    },
+    {
+      "Host": {
+        "Admitted": {
+          "firing": 1,
+          "attempt": 1,
+          "decision": "Admit"
+        }
+      }
+    },
+    {
+      "Host": {
+        "StepStarted": {
+          "firing": 1,
+          "attempt": 1
+        }
+      }
+    },
+    {
+      "Host": {
+        "Finished": {
+          "firing": 1,
+          "attempt": 1,
+          "outcome": {
+            "status": "success",
+            "output": null,
+            "class": null,
+            "kv": {},
+            "original": null
+          }
+        }
+      }
+    },
+    {
+      "Host": {
+        "Routed": {
+          "firing": 1,
+          "attempt": 1,
+          "choices": [
+            {
+              "group": 0,
+              "edge": 0,
+              "draw": null,
+              "reason": null,
+              "blocked": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "Applied": {
+        "firing": 1,
+        "group": 0,
+        "edge": 0
+      }
+    },
+    {
+      "Emitted": {
+        "to": 1,
+        "token": {
+          "edge": 0,
+          "from": 1,
+          "generation": 0,
+          "payload": null
+        }
+      }
+    },
+    {
+      "Host": {
+        "Admitted": {
+          "firing": 2,
+          "attempt": 1,
+          "decision": "Admit"
+        }
+      }
+    },
+    {
+      "Host": {
+        "StepStarted": {
+          "firing": 2,
+          "attempt": 1
+        }
+      }
+    },
+    {
+      "Host": {
+        "Finished": {
+          "firing": 2,
+          "attempt": 1,
+          "outcome": {
+            "status": "success",
+            "output": "done",
+            "class": null,
+            "kv": {},
+            "original": null
+          }
+        }
+      }
+    },
+    {
+      "Host": {
+        "Routed": {
+          "firing": 2,
+          "attempt": 1,
+          "choices": [
+            {
+              "group": 0,
+              "edge": 1,
+              "draw": null,
+              "reason": null,
+              "blocked": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "Applied": {
+        "firing": 2,
+        "group": 0,
+        "edge": 1
+      }
+    },
+    {
+      "Emitted": {
+        "to": 2,
+        "token": {
+          "edge": 1,
+          "from": 2,
+          "generation": 0,
+          "payload": "done"
+        }
+      }
+    }
+  ],
+  "errors": 0,
+  "finished": false
+}
