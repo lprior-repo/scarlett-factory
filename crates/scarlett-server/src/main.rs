@@ -637,6 +637,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     boot::initialize(&ddl)
         .await
         .map_err(std::io::Error::other)?;
+    let performance_indexes = ddl.clone();
+    tokio::spawn(async move {
+        fresh_schema::ensure_performance_indexes(&performance_indexes).await;
+    });
     let mcp_configuration = units::mcp_metadata::discover();
     let fleet_config = scarlett_runtime::fleet_config::FleetConfig::load_from_env()?.map(Arc::new);
     units::observability_store::ensure_schema(&ddl).await?;

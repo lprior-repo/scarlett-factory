@@ -147,11 +147,43 @@ async fn performance_query_indexes_are_installed_idempotently() -> Result<(), Bo
     let Some(lab) = Lab::open("performance_query_indexes").await? else {
         return Ok(());
     };
-    sqlx::raw_sql(include_str!(
-        "../../../../../migrations/0465-performance-queries.sql"
-    ))
+    ensure_public_schema(&mut *lab.pool.acquire().await?).await?;
+    sqlx::query(
+        "INSERT INTO public.factory_projects \
+         (id, org_id, created_by, name, created_at, updated_at) VALUES \
+         (gen_random_uuid(), 'local', 'local', 'duplicate a', now(), now()), \
+         (gen_random_uuid(), 'local', 'local', 'duplicate b', now(), now())",
+    )
     .execute(&lab.pool)
     .await?;
+    let mut interrupted = lab.pool.acquire().await?;
+    let invalid = sqlx::query(
+        "CREATE UNIQUE INDEX CONCURRENTLY factory_projects_org_updated_id_idx \
+         ON public.factory_projects (org_id)",
+    )
+    .execute(&mut *interrupted)
+    .await;
+    assert!(invalid.is_err());
+    drop(interrupted);
+    sqlx::query("DELETE FROM public.factory_projects WHERE org_id = 'local'")
+        .execute(&lab.pool)
+        .await?;
+    let invalid: bool = sqlx::query_scalar(
+        "SELECT NOT i.indisvalid FROM pg_index i \
+         JOIN pg_class c ON c.oid = i.indexrelid \
+         WHERE c.relname = 'factory_projects_org_updated_id_idx'",
+    )
+    .fetch_one(&lab.pool)
+    .await?;
+    assert!(invalid);
+    sqlx::query(
+        "CREATE INDEX scarlett_api_run_alias_run \
+         ON public.scarlett_api_run_alias (org, project_id, run_id)",
+    )
+    .execute(&lab.pool)
+    .await?;
+    super::ensure_performance_indexes(&lab.pool).await;
+    super::ensure_performance_indexes(&lab.pool).await;
     let expected = [
         "factory_open_runs_org_project_open_idx",
         "factory_project_repositories_id_text_idx",
@@ -171,6 +203,22 @@ async fn performance_query_indexes_are_installed_idempotently() -> Result<(), Bo
     .await?;
     actual.sort();
     assert_eq!(actual, expected);
+    let invalid: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_index i \
+         JOIN pg_class c ON c.oid = i.indexrelid \
+         JOIN pg_namespace n ON n.oid = c.relnamespace \
+         WHERE n.nspname = 'public' AND c.relname = ANY($1) AND NOT i.indisvalid",
+    )
+    .bind(expected)
+    .fetch_one(&lab.pool)
+    .await?;
+    assert_eq!(invalid, 0);
+    let redundant: bool = sqlx::query_scalar(
+        "SELECT to_regclass('public.scarlett_api_run_alias_run') IS NOT NULL",
+    )
+    .fetch_one(&lab.pool)
+    .await?;
+    assert!(!redundant);
     lab.finish().await
 }
 

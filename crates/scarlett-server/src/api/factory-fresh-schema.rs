@@ -39,6 +39,42 @@ const ADDITIVE_INDEXES: [(&str, &str); 2] = [
     ),
 ];
 
+const PERFORMANCE_INDEXES: [(&str, &str); 8] = [
+    (
+        "factory_projects_org_updated_id_idx",
+        "public.factory_projects (org_id, updated_at DESC, id ASC)",
+    ),
+    (
+        "factory_work_items_id_text_idx",
+        "public.factory_work_items ((id::text))",
+    ),
+    (
+        "factory_project_repositories_id_text_idx",
+        "public.factory_project_repositories ((id::text))",
+    ),
+    (
+        "factory_project_source_control_connections_id_text_idx",
+        "public.factory_project_source_control_connections ((id::text))",
+    ),
+    (
+        "source_control_sessions_org_project_idx",
+        "public.source_control_sessions (org_id, factory_project_id)",
+    ),
+    (
+        "factory_open_runs_org_project_open_idx",
+        "public.factory_open_runs (org_id, factory_project_id) WHERE closed_at IS NULL",
+    ),
+    (
+        "scarlett_api_run_alias_run_alias",
+        "public.scarlett_api_run_alias (org, project_id, run_id, alias)",
+    ),
+    (
+        "scarlett_messages_physical_order_idx",
+        "public.scarlett_messages (thread_id, \"resourceId\", org_id, project_id, \
+         (COALESCE(\"createdAtZ\", \"createdAt\" AT TIME ZONE 'UTC')), id)",
+    ),
+];
+
 #[derive(Debug, Error)]
 pub enum StartupSchemaError {
     #[error("failed to inspect or initialize the public schema: {0}")]
@@ -476,6 +512,76 @@ async fn ensure_workspace_operation_timeout_numeric(
         .await?;
     }
     Ok(())
+}
+
+pub async fn ensure_performance_indexes(pool: &sqlx::PgPool) {
+    let mut connection = match pool.acquire().await {
+        Ok(connection) => connection,
+        Err(error) => {
+            eprintln!("could not acquire a connection for performance indexes: {error}");
+            return;
+        }
+    };
+    for (name, definition) in PERFORMANCE_INDEXES {
+        let valid: Option<bool> = match sqlx::query_scalar(
+            "SELECT i.indisvalid FROM pg_index i \
+             JOIN pg_class c ON c.oid = i.indexrelid \
+             JOIN pg_namespace n ON n.oid = c.relnamespace \
+             WHERE n.nspname = 'public' AND c.relname = $1",
+        )
+        .bind(name)
+        .fetch_optional(&mut *connection)
+        .await
+        {
+            Ok(valid) => valid,
+            Err(error) => {
+                eprintln!("could not inspect performance index {name}: {error}");
+                continue;
+            }
+        };
+        if valid == Some(true) {
+            continue;
+        }
+        if valid == Some(false) && !drop_index_concurrently(&mut *connection, name).await {
+            continue;
+        }
+        if let Err(error) = sqlx::query(&format!(
+            "CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} ON {definition}"
+        ))
+        .execute(&mut *connection)
+        .await
+        {
+            eprintln!("performance index {name} was not installed: {error}");
+        }
+    }
+    drop_index_concurrently(&mut *connection, "scarlett_api_run_alias_run").await;
+}
+
+async fn drop_index_concurrently(connection: &mut PgConnection, name: &str) -> bool {
+    let exists: bool = match sqlx::query_scalar("SELECT to_regclass('public.' || $1::text) IS NOT NULL")
+        .bind(name)
+        .fetch_one(&mut *connection)
+        .await
+    {
+        Ok(exists) => exists,
+        Err(error) => {
+            eprintln!("could not inspect index {name}: {error}");
+            return false;
+        }
+    };
+    if !exists {
+        return true;
+    }
+    match sqlx::query(&format!("DROP INDEX CONCURRENTLY IF EXISTS public.{name}"))
+        .execute(connection)
+        .await
+    {
+        Ok(_) => true,
+        Err(error) => {
+            eprintln!("could not drop index {name}: {error}");
+            false
+        }
+    }
 }
 
 async fn ensure_index(
