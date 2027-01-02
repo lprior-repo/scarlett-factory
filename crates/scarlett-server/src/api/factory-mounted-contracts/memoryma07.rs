@@ -610,7 +610,7 @@ async fn mounted_memory_branch_errors_do_not_leak_across_orgs() -> TestResult {
     )
     .await?;
     sqlx::query(
-        "UPDATE scarlett_threads SET org_id='foreign-org' WHERE id='memory-ma07-foreign-thread'",
+        "UPDATE scarlett_threads SET org_id='foreign-org', project_id='22222222-2222-2222-2222-222222222222' WHERE id='memory-ma07-foreign-thread'",
     )
     .execute(&fx.pool)
     .await?;
@@ -645,5 +645,224 @@ async fn mounted_memory_branch_errors_do_not_leak_across_orgs() -> TestResult {
     )
     .await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body, json!({"error":"Thread not found"}));
+
+    let title: String = sqlx::query_scalar(
+        "SELECT title FROM scarlett_threads WHERE id='memory-ma07-foreign-thread'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(title, "Mounted memory memory-ma07-foreign-thread");
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_memory_clone_hides_foreign_destination() -> TestResult {
+    let fx = fixture().await?;
+    let router = memory_router(&fx).await?;
+    let resource_id = "memory-ma07-clone-foreign-resource";
+    seed_thread_with_metadata(
+        &fx.pool,
+        "memory-ma07-clone-foreign-source",
+        resource_id,
+        json!({}),
+    )
+    .await?;
+    seed_thread_with_metadata(
+        &fx.pool,
+        "memory-ma07-clone-foreign-destination",
+        resource_id,
+        json!({}),
+    )
+    .await?;
+    sqlx::query(
+        "UPDATE scarlett_threads SET org_id='foreign-org', project_id='22222222-2222-2222-2222-222222222222' WHERE id='memory-ma07-clone-foreign-destination'",
+    )
+    .execute(&fx.pool)
+    .await?;
+
+    let (status, body) = send(
+        &router,
+        Method::POST,
+        "/api/memory/threads/memory-ma07-clone-foreign-source/clone?agentId=code-agent",
+        Some(json!({"newThreadId":"memory-ma07-clone-foreign-destination"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body, json!({"error":"Thread not found"}));
+
+    let title: String = sqlx::query_scalar(
+        "SELECT title FROM scarlett_threads WHERE id='memory-ma07-clone-foreign-destination'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(
+        title,
+        "Mounted memory memory-ma07-clone-foreign-destination"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_memory_concurrent_duplicate_clone_yields_one_conflict() -> TestResult {
+    let fx = fixture().await?;
+    let router = memory_router(&fx).await?;
+    let resource_id = "memory-ma07-clone-race-resource";
+    seed_thread_with_metadata(
+        &fx.pool,
+        "memory-ma07-clone-race-source",
+        resource_id,
+        json!({}),
+    )
+    .await?;
+    seed_point(
+        &fx.pool,
+        "memory-ma07-clone-race-point",
+        "memory-ma07-clone-race-source",
+        resource_id,
+    )
+    .await?;
+
+    let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(3));
+    let mut tasks = Vec::new();
+    for _ in 0..2 {
+        let router = router.clone();
+        let barrier = barrier.clone();
+        tasks.push(tokio::spawn(async move {
+            barrier.wait().await;
+            send(
+                &router,
+                Method::POST,
+                "/api/memory/threads/memory-ma07-clone-race-source/clone?agentId=code-agent",
+                Some(json!({"newThreadId":"memory-ma07-clone-race-destination"})),
+            )
+            .await
+            .map_err(|error| error.to_string())
+        }));
+    }
+    barrier.wait().await;
+    let mut statuses = Vec::new();
+    for task in tasks {
+        let (status, body) = task
+            .await
+            .map_err(std::io::Error::other)?
+            .map_err(std::io::Error::other)?;
+        assert!(
+            status == StatusCode::OK || status == StatusCode::CONFLICT,
+            "{body}"
+        );
+        statuses.push(status);
+    }
+    statuses.sort_by_key(|status| status.as_u16());
+    assert_eq!(statuses, vec![StatusCode::OK, StatusCode::CONFLICT]);
+
+    let copies: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM scarlett_threads WHERE id='memory-ma07-clone-race-destination'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(copies, 1);
+    let messages: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM scarlett_messages WHERE thread_id='memory-ma07-clone-race-destination'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(messages, 1);
+    Ok(())
+}
+
+const MEMORY_MA07_GATE_CLASS: i32 = 1_297_304_631;
+const MEMORY_MA07_GATE_OBJECT: i32 = 1_111_065_345;
+
+#[tokio::test]
+async fn mounted_memory_create_race_preserves_concurrent_server_metadata() -> TestResult {
+    let fx = fixture().await?;
+    let router = memory_router(&fx).await?;
+    let thread_id = "memory-ma07-create-race";
+    let resource_id = "memory-ma07-create-race-resource";
+    sqlx::query(
+        r#"CREATE OR REPLACE FUNCTION memory_ma07_create_gate() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NEW.id = 'memory-ma07-create-race' THEN
+                PERFORM pg_advisory_xact_lock(1297304631, 1111065345);
+            END IF;
+            RETURN NEW;
+        END
+        $$"#,
+    )
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query("DROP TRIGGER IF EXISTS memory_ma07_create_gate ON scarlett_threads")
+        .execute(&fx.pool)
+        .await?;
+    sqlx::query(
+        "CREATE TRIGGER memory_ma07_create_gate BEFORE INSERT ON scarlett_threads FOR EACH ROW EXECUTE FUNCTION memory_ma07_create_gate()",
+    )
+    .execute(&fx.pool)
+    .await?;
+
+    let mut gate = fx.pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1,$2)")
+        .bind(MEMORY_MA07_GATE_CLASS)
+        .bind(MEMORY_MA07_GATE_OBJECT)
+        .execute(&mut *gate)
+        .await?;
+
+    let racing = {
+        let router = router.clone();
+        tokio::spawn(async move {
+            send(
+                &router,
+                Method::POST,
+                "/api/memory/threads?agentId=code-agent",
+                Some(json!({"threadId":"memory-ma07-create-race","resourceId":"memory-ma07-create-race-resource"})),
+            )
+            .await
+            .map_err(|error| error.to_string())
+        })
+    };
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    loop {
+        let blocked: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted AND classid=$1 AND objid=$2",
+        )
+        .bind(MEMORY_MA07_GATE_CLASS)
+        .bind(MEMORY_MA07_GATE_OBJECT)
+        .fetch_one(&fx.pool)
+        .await?;
+        if blocked > 0 {
+            break;
+        }
+        if std::time::Instant::now() > deadline {
+            return Err("racing create never reached the insert gate".into());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+
+    sqlx::query(
+        r#"INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","createdAtZ","updatedAt","updatedAtZ",org_id,project_id)
+           VALUES ($1,$2,$3,$4,NOW(),NOW(),NOW(),NOW(),$5,$6::uuid)"#,
+    )
+    .bind(thread_id)
+    .bind(resource_id)
+    .bind("Competing controller write")
+    .bind(json!({"permissionRules":{"admin":true},"owner":"controller"}))
+    .bind(MEMORY_TEST_ORG)
+    .bind(MEMORY_TEST_PROJECT)
+    .execute(&mut *gate)
+    .await?;
+    gate.commit().await?;
+
+    let (status, body) = racing
+        .await
+        .map_err(std::io::Error::other)?
+        .map_err(std::io::Error::other)?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["metadata"]["permissionRules"],
+        json!({"admin":true}),
+        "{body}"
+    );
     Ok(())
 }
