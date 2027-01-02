@@ -55,6 +55,16 @@ impl WalRecord {
         assert!(data.len() + FRAME_PAYLOAD_MIN <= MAX_U32_USIZE);
         Self { lsn, data }
     }
+
+    fn payload_fits(data_len: usize) -> Result<usize> {
+        let payload_len = data_len
+            .checked_add(FRAME_PAYLOAD_MIN)
+            .ok_or_else(|| WalError::Overflow("frame payload length overflow".to_string()))?;
+        if data_len > MAX_U32_USIZE || payload_len > MAX_U32_USIZE {
+            return Err(WalError::Overflow("frame payload exceeds u32".to_string()));
+        }
+        Ok(payload_len)
+    }
 }
 
 fn checked_add_usize(a: usize, b: usize) -> Result<usize> {
@@ -100,7 +110,7 @@ fn le_u64(buf: &[u8], pos: usize) -> Result<u64> {
 
 fn crc32_ieee(data: &[u8]) -> u32 {
     let mut table = [0u32; 256];
-    for i in 0..=u8::MAX {
+    for (slot, i) in table.iter_mut().zip(0..=u8::MAX) {
         let mut crc = u32::from(i);
         for _ in 0..8 {
             crc = if crc & 1 != 0 {
@@ -109,36 +119,35 @@ fn crc32_ieee(data: &[u8]) -> u32 {
                 crc >> 1
             };
         }
-        table[usize::from(i)] = crc;
+        *slot = crc;
     }
     let mut crc: u32 = 0xFFFF_FFFF;
     for &byte in data {
-        let low_byte = crc.to_le_bytes()[0] ^ byte;
-        let idx = usize::from(low_byte);
-        assert!(idx < 256);
-        crc = table[idx] ^ (crc >> 8);
+        let [low, ..] = crc.to_le_bytes();
+        let low_byte = low ^ byte;
+        match table.get(usize::from(low_byte)) {
+            Some(&entry) => crc = entry ^ (crc >> 8),
+            None => return crc ^ 0xFFFF_FFFF,
+        }
     }
     crc ^ 0xFFFF_FFFF
 }
 
-fn encode_frame(record: &WalRecord) -> Vec<u8> {
-    assert!(record.data.len() <= usize::MAX - FRAME_HEADER_LEN - FRAME_PAYLOAD_MIN);
-    assert!(record.data.len() <= MAX_U32_USIZE - FRAME_PAYLOAD_MIN);
-    let payload_len = record.data.len() + FRAME_PAYLOAD_MIN;
+fn encode_frame(record: &WalRecord) -> Result<Vec<u8>> {
+    let payload_len = WalRecord::payload_fits(record.data.len())?;
     let mut payload = Vec::with_capacity(payload_len);
-    payload.extend_from_slice(&record.lsn.to_le_bytes());
-    payload.extend_from_slice(&record.data);
-    let frame_len = FRAME_HEADER_LEN + payload_len;
+    payload.extend(record.lsn.to_le_bytes());
+    payload.extend(record.data.iter().copied());
+    let frame_len = checked_add_usize(FRAME_HEADER_LEN, payload_len)?;
     let mut frame = Vec::with_capacity(frame_len);
     let crc = crc32_ieee(&payload);
-    let Ok(payload_len_u32) = u32::try_from(payload_len) else {
-        unreachable!("payload_len asserted to fit u32");
-    };
-    frame.extend_from_slice(&FRAME_MAGIC.to_le_bytes());
-    frame.extend_from_slice(&payload_len_u32.to_le_bytes());
-    frame.extend_from_slice(&crc.to_le_bytes());
-    frame.extend_from_slice(&payload);
-    frame
+    let payload_len_u32 = u32::try_from(payload_len)
+        .map_err(|_| WalError::Overflow("frame payload exceeds u32".to_string()))?;
+    frame.extend(FRAME_MAGIC.to_le_bytes());
+    frame.extend(payload_len_u32.to_le_bytes());
+    frame.extend(crc.to_le_bytes());
+    frame.append(&mut payload);
+    Ok(frame)
 }
 
 fn decode_frame(buf: &[u8], pos: usize) -> Result<(WalRecord, usize)> {
@@ -162,7 +171,10 @@ fn decode_frame(buf: &[u8], pos: usize) -> Result<(WalRecord, usize)> {
         return Err(WalError::BadCrc(usize_to_u64(pos)?));
     }
     let lsn = le_u64(payload, 0)?;
-    let data = payload[FRAME_PAYLOAD_MIN..].to_vec();
+    let data = match payload.get(FRAME_PAYLOAD_MIN..) {
+        Some(slice) => slice.iter().copied().collect(),
+        None => return Err(WalError::ShortPayload(usize_to_u64(pos)?)),
+    };
     Ok((WalRecord::new(lsn, data), end))
 }
 
@@ -174,7 +186,10 @@ fn parse_segment_start(name: &str) -> Option<u64> {
     let stem = name
         .strip_prefix(SEGMENT_PREFIX)?
         .strip_suffix(SEGMENT_SUFFIX)?;
-    stem.parse::<u64>().ok()
+    match stem.parse::<u64>() {
+        Ok(start) => Some(start),
+        Err(_) => None,
+    }
 }
 
 fn list_segments(dir: &Path) -> Result<Vec<(u64, PathBuf)>> {
@@ -215,7 +230,10 @@ fn scan_valid_tail(path: &Path) -> Result<(u64, u64)> {
     let mut last_valid_end = usize_to_u64(HEADER_LEN)?;
     let mut next_lsn = start_lsn;
     assert!(next_lsn >= 1);
-    while pos < buf.len() {
+    for _ in 0..=buf.len() {
+        if pos >= buf.len() {
+            break;
+        }
         assert!(pos >= HEADER_LEN);
         match decode_frame(&buf, pos) {
             Ok((record, end)) => {
@@ -289,9 +307,9 @@ impl WalWriter {
         let mut file = OpenOptions::new().create(true).append(true).open(path)?;
         if file.metadata()?.len() == 0 {
             let mut header = Vec::with_capacity(HEADER_LEN);
-            header.extend_from_slice(&HEADER_MAGIC);
-            header.extend_from_slice(&HEADER_VERSION.to_le_bytes());
-            header.extend_from_slice(&next_lsn.to_le_bytes());
+            header.extend(HEADER_MAGIC);
+            header.extend(HEADER_VERSION.to_le_bytes());
+            header.extend(next_lsn.to_le_bytes());
             file.write_all(&header)?;
             file.sync_all()?;
         }
@@ -304,8 +322,9 @@ impl WalWriter {
     pub fn append(&mut self, data: &[u8]) -> Result<WalRecord> {
         assert!(self.next_lsn < u64::MAX);
         assert!(self.next_lsn >= 1);
-        let record = WalRecord::new(self.next_lsn, data.to_vec());
-        self.file.write_all(&encode_frame(&record))?;
+        let record = WalRecord::new(self.next_lsn, data.iter().copied().collect());
+        let frame = encode_frame(&record)?;
+        self.file.write_all(&frame)?;
         self.file.flush()?;
         self.file.get_ref().sync_all()?;
         self.next_lsn = checked_add_u64(self.next_lsn, 1)?;
@@ -325,7 +344,8 @@ impl WalWriter {
         for record in records {
             assert!(record.lsn >= 1);
             assert!(record.lsn < u64::MAX);
-            self.file.write_all(&encode_frame(record))?;
+            let frame = encode_frame(record)?;
+            self.file.write_all(&frame)?;
         }
         self.file.flush()?;
         self.file.get_ref().sync_all()?;
@@ -381,7 +401,10 @@ impl WalReader {
         if self.segments.is_empty() {
             return Ok(None);
         }
-        while self.segment_idx < self.segments.len() {
+        for _ in 0..=self.segments.len() {
+            if self.segment_idx >= self.segments.len() {
+                return Ok(None);
+            }
             assert!(self.segment_idx < self.segments.len());
             assert!(self.pos >= HEADER_LEN);
             assert!(self.pos <= self.buf.len());

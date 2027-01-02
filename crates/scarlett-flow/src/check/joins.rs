@@ -53,18 +53,31 @@ fn assign_group_choice(
         let Some(slot) = choice.get_mut(edge_index) else {
             continue;
         };
-        let position = u64::try_from(position).unwrap_or(u64::MAX);
+        let position = match u64::try_from(position) {
+            Ok(value) => value,
+            Err(_) => u64::MAX,
+        };
         *slot = Some((label, position));
     }
 }
 
 fn group_label(node_index: usize, local_index: usize) -> u64 {
-    let node = u64::try_from(node_index).unwrap_or(u64::MAX);
-    let local = u64::try_from(local_index).unwrap_or(u64::MAX);
-    node.checked_mul(1u64 << 32)
-        .unwrap_or(u64::MAX)
-        .checked_add(local)
-        .unwrap_or(u64::MAX)
+    let node = match u64::try_from(node_index) {
+        Ok(value) => value,
+        Err(_) => u64::MAX,
+    };
+    let local = match u64::try_from(local_index) {
+        Ok(value) => value,
+        Err(_) => u64::MAX,
+    };
+    let shifted = match node.checked_mul(1u64 << 32) {
+        Some(value) => value,
+        None => u64::MAX,
+    };
+    match shifted.checked_add(local) {
+        Some(value) => value,
+        None => u64::MAX,
+    }
 }
 
 fn incoming_edges(graph: &Graph) -> Vec<Vec<usize>> {
@@ -88,7 +101,10 @@ fn node_provenance(
 ) -> Vec<Provenance> {
     let mut provenance: Vec<Provenance> = vec![BTreeSet::new(); graph.nodes.len()];
     let order: Vec<petgraph::prelude::NodeIndex> =
-        toposort(&super::topology::network(graph, false), None).unwrap_or_default();
+        match toposort(&super::topology::network(graph, false), None) {
+            Ok(order) => order,
+            Err(_) => Vec::new(),
+        };
 
     let entries: BTreeSet<usize> = graph.entries.iter().map(|entry| entry.as_usize()).collect();
     for item in order {
@@ -161,11 +177,17 @@ fn quorum_provenance(candidates: &[Provenance], required: u32) -> Provenance {
 }
 
 fn winning_threshold(candidates: usize, required: u32) -> usize {
-    let required = usize::try_from(required).unwrap_or(usize::MAX);
-    candidates
+    let required = match usize::try_from(required) {
+        Ok(value) => value,
+        Err(_) => usize::MAX,
+    };
+    match candidates
         .checked_sub(required)
         .and_then(|difference| difference.checked_add(1))
-        .unwrap_or(1)
+    {
+        Some(value) => value,
+        None => 1,
+    }
 }
 
 fn any_provenance(sets: &[Provenance]) -> Provenance {
@@ -223,7 +245,10 @@ fn inspect_node(
     let Some(node_id) = node_id(node_index) else {
         return;
     };
-    let incoming_count = u32::try_from(edges.len()).unwrap_or(u32::MAX);
+    let incoming_count = match u32::try_from(edges.len()) {
+        Ok(value) => value,
+        Err(_) => u32::MAX,
+    };
     let required = match join {
         Join::All => incoming_count,
         Join::Any => return,
@@ -250,7 +275,10 @@ fn inspect_node(
 }
 
 fn node_id(index: usize) -> Option<NodeId> {
-    u32::try_from(index).ok().map(NodeId::new)
+    match u32::try_from(index) {
+        Ok(value) => Some(NodeId::new(value)),
+        Err(_) => None,
+    }
 }
 
 fn edge_labels(
@@ -328,13 +356,19 @@ fn constrained_stats(labels: &[Provenance], group: u64) -> (Vec<usize>, usize) {
             *count = count.saturating_add(1);
         }
     }
-    let max_arm = arms.values().max().copied().unwrap_or_default();
+    let max_arm = match arms.values().max() {
+        Some(value) => *value,
+        None => 0,
+    };
 
     (constrained, max_arm)
 }
 
 fn quorum_check(labels: &[Provenance], required: u32, node_id: NodeId, errors: &mut Vec<Issue>) {
-    let upper_start = u32::try_from(labels.len()).unwrap_or(u32::MAX);
+    let upper_start = match u32::try_from(labels.len()) {
+        Ok(value) => value,
+        Err(_) => u32::MAX,
+    };
     if required == upper_start && has_exclusive_pair(labels) {
         push_once(errors, "ImpossibleJoin", Some(node_id));
         return;
@@ -366,10 +400,10 @@ fn greedy_loss(labels: &[Provenance]) -> u32 {
         let Some(unconstrained) = labels.len().checked_sub(constrained.len()) else {
             continue;
         };
-        let loss = u32::try_from(labels.len())
-            .unwrap_or(u32::MAX)
-            .saturating_sub(u32::try_from(unconstrained).unwrap_or(u32::MAX))
-            .saturating_sub(u32::try_from(max_arm).unwrap_or(u32::MAX));
+        let total = saturated_u32(labels.len());
+        let free = saturated_u32(unconstrained);
+        let arm = saturated_u32(max_arm);
+        let loss = total.saturating_sub(free).saturating_sub(arm);
 
         losses.push((constrained, loss));
     }
@@ -378,7 +412,7 @@ fn greedy_loss(labels: &[Provenance]) -> u32 {
     let mut total = 0u32;
     for (edges, loss) in losses {
         let fresh = edges.iter().filter(|index| !used.contains(index)).count();
-        let fresh = u32::try_from(fresh).unwrap_or(u32::MAX);
+        let fresh = saturated_u32(fresh);
         if fresh > 0 {
             total = total.saturating_add(loss.min(fresh));
             used.extend(edges);
@@ -386,6 +420,13 @@ fn greedy_loss(labels: &[Provenance]) -> u32 {
     }
 
     total
+}
+
+fn saturated_u32(value: usize) -> u32 {
+    match u32::try_from(value) {
+        Ok(value) => value,
+        Err(_) => u32::MAX,
+    }
 }
 
 fn mutually_exclusive(left: &Provenance, right: &Provenance) -> bool {
