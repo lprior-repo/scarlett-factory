@@ -86,6 +86,10 @@ pub fn JsonImport(
                     let Some(file) = event.files().into_iter().next() else {
                         return;
                     };
+                    if file.size() > MAX_IMPORT_BYTES as u64 {
+                        error.set(Some(format!("JSON import must be at most {MAX_IMPORT_BYTES} bytes")));
+                        return;
+                    }
                     match file.read_string().await {
                         Ok(text) => source.set(text),
                         Err(failure) => error.set(Some(format!("Could not read the file: {failure}"))),

@@ -36,6 +36,7 @@ pub fn ItemRows(
 ) -> Element {
     let mut selected = use_signal(BTreeSet::<String>::new);
     let mut pending = use_signal(|| false);
+    let mut confirming_delete = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     let needle = search.to_lowercase();
     let filtered = items
@@ -72,17 +73,42 @@ pub fn ItemRows(
                 button {
                     r#type: "button",
                     disabled: *pending.read(),
+                    onclick: move |_| confirming_delete.set(true),
+                    "Delete selected"
+                }
+            }
+        }
+        if *confirming_delete.read() && !selected_ids.is_empty() {
+            div { class: "confirm-dialog", role: "alertdialog", aria_label: "Delete selected dataset items",
+                h2 { "Delete {selected_ids.len()} items" }
+                p { "This soft-deletes the selected items and increments the dataset version. This can't be undone from the latest view." }
+                button {
+                    r#type: "button",
+                    disabled: *pending.read(),
                     onclick: move |_| {
+                        confirming_delete.set(false);
+                        error.set(None);
+                    },
+                    "Cancel"
+                }
+                button {
+                    r#type: "button",
+                    disabled: *pending.read(),
+                    onclick: move |_| {
+                        if *pending.read() {
+                            return;
+                        }
+                        pending.set(true);
                         let ids = selected_ids.clone();
                         let project_id = ctx.project_id.clone();
                         let dataset_id = ctx.dataset_id.clone().unwrap_or_default();
-                        pending.set(true);
                         error.set(None);
                         spawn(async move {
                             let result = api::delete_items(&project_id, &dataset_id, &ids).await;
                             pending.set(false);
                             match result {
                                 Ok(()) => {
+                                    confirming_delete.set(false);
                                     selected.set(BTreeSet::new());
                                     *refresh.write() += 1;
                                 }
@@ -90,7 +116,7 @@ pub fn ItemRows(
                             }
                         });
                     },
-                    "Delete selected"
+                    if *pending.read() { "Deleting…" } else { "Confirm delete" }
                 }
             }
         }
@@ -106,6 +132,8 @@ pub fn ItemRows(
                             aria_label: "Select all dataset items",
                             checked: all_selected,
                             onchange: move |_| {
+                                confirming_delete.set(false);
+                                error.set(None);
                                 if all_selected {
                                     selected.set(BTreeSet::new());
                                 } else {
@@ -134,8 +162,12 @@ pub fn ItemRows(
                                         let id = item.id.clone();
                                         move |_| {
                                             if selected.read().contains(&id) {
+                                                            confirming_delete.set(false);
+                                                            error.set(None);
                                                 selected.write().remove(&id);
                                             } else {
+                                                            confirming_delete.set(false);
+                                                            error.set(None);
                                                 selected.write().insert(id.clone());
                                             }
                                         }
