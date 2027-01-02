@@ -65,6 +65,18 @@ pub fn ScorersListPage(
     #[props(default)] sort: Option<String>,
     #[props(default)] dir: Option<String>,
 ) -> Element {
+    let key = api::encode(&project_id);
+    rsx! { ScorersListContent { key: "{key}", project_id, q, source, sort, dir } }
+}
+
+#[component]
+fn ScorersListContent(
+    project_id: String,
+    #[props(default)] q: Option<String>,
+    #[props(default)] source: Option<String>,
+    #[props(default)] sort: Option<String>,
+    #[props(default)] dir: Option<String>,
+) -> Element {
     let routes = ScorersRoutes::new(project_id);
     let load_project_id = routes.project_id.clone();
     let query = q.unwrap_or_default();
