@@ -2,13 +2,19 @@ use dioxus::prelude::*;
 use serde_json::{Value, json};
 
 use super::api::{ProcessorExecution, display_name, text};
-use super::common::{CopyButton, ErrorNotice, JsonView, Loading, ResourceError, RowKeyboard, ScreenContext, SearchInput, duration, matches, message_role, phase_description, phase_label, phase_warning, processor_phases, request_id, truncated, PHASES};
+use super::common::{
+    CopyButton, ErrorNotice, JsonView, Loading, PHASES, ResourceError, RowKeyboard, ScreenContext,
+    SearchInput, duration, matches, message_role, phase_description, phase_label, phase_warning,
+    processor_phases, request_id, truncated,
+};
 
 pub fn processor_href(project_id: Option<&str>, processor_id: &str, workflow: bool) -> String {
     if workflow {
         format!("/workflows/{}", super::api::encode(processor_id))
     } else {
-        let prefix = project_id.map(|id| format!("/factories/{}", super::api::encode(id))).unwrap_or_default();
+        let prefix = project_id
+            .map(|id| format!("/factories/{}", super::api::encode(id)))
+            .unwrap_or_default();
         format!("{prefix}/processors/{}", super::api::encode(processor_id))
     }
 }
@@ -19,14 +25,28 @@ pub fn ProcessorsScreen(context: ScreenContext) -> Element {
     let mut query = use_signal(String::new);
     let mut selected = use_signal(|| 0usize);
     let mut retry = use_signal(|| 0usize);
-    let processors = use_resource(move || { let client = client.clone(); let _ = retry(); async move { client.list_processors().await } });
+    let processors = use_resource(move || {
+        let client = client.clone();
+        let _ = retry();
+        async move { client.list_processors().await }
+    });
     let loaded = processors.read();
     let content = match loaded.as_ref() {
         None => rsx! { Loading { label: "processors" } },
-        Some(Err(error)) => rsx! { ResourceError { error: error.clone(), resource: "processors", onretry: move |_| retry += 1 } },
+        Some(Err(error)) => {
+            rsx! { ResourceError { error: error.clone(), resource: "processors", onretry: move |_| retry += 1 } }
+        }
         Some(Ok(processors)) => {
-            let all = processors.iter().filter(|processor| !processor_phases(processor).is_empty()).cloned().collect::<Vec<_>>();
-            let filtered = all.iter().filter(|processor| matches(processor, &query())).cloned().collect::<Vec<_>>();
+            let all = processors
+                .iter()
+                .filter(|processor| !processor_phases(processor).is_empty())
+                .cloned()
+                .collect::<Vec<_>>();
+            let filtered = all
+                .iter()
+                .filter(|processor| matches(processor, &query()))
+                .cloned()
+                .collect::<Vec<_>>();
             rsx! {
                 h1 { "Processors" }
                 SearchInput { id: "processors-search", label: "Search processors", value: query(), onsearch: move |next: String| { query.set(next); selected.set(0); } }
@@ -46,13 +66,27 @@ pub fn ProcessorsScreen(context: ScreenContext) -> Element {
 }
 
 #[component]
-fn ProcessorRow(processor: Value, index: usize, selected: Signal<usize>, project_id: Option<String>) -> Element {
+fn ProcessorRow(
+    processor: Value,
+    index: usize,
+    selected: Signal<usize>,
+    project_id: Option<String>,
+) -> Element {
     let id = text(&processor, "id").to_owned();
     let phases = processor_phases(&processor);
-    let workflow = processor.get("isWorkflow").and_then(Value::as_bool).unwrap_or(false);
+    let workflow = processor
+        .get("isWorkflow")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let href = processor_href(project_id.as_deref(), &id, workflow);
-    let agents = processor.get("agentIds").and_then(Value::as_array).map_or(0, Vec::len);
-    let configurations = processor.get("configurations").and_then(Value::as_array).map_or(agents, Vec::len);
+    let agents = processor
+        .get("agentIds")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    let configurations = processor
+        .get("configurations")
+        .and_then(Value::as_array)
+        .map_or(agents, Vec::len);
     let navigator = use_navigator();
     let key_href = href.clone();
     let click_href = href.clone();
@@ -79,15 +113,23 @@ pub fn ProcessorScreen(context: ScreenContext, processor_id: String) -> Element 
     let mut result = use_signal(|| None::<Result<Value, String>>);
     let mut running = use_signal(|| false);
     let mut execution_generation = use_signal(|| 0u64);
+    use_drop(move || execution_generation += 1);
     let mut retry = use_signal(|| 0usize);
     let resource_client = context.client.clone();
     let resource_id = processor_id.clone();
-    let processor = use_resource(move || { let client = resource_client.clone(); let id = resource_id.clone(); let _ = retry(); async move { client.processor(&id).await } });
+    let processor = use_resource(move || {
+        let client = resource_client.clone();
+        let id = resource_id.clone();
+        let _ = retry();
+        async move { client.processor(&id).await }
+    });
     let loaded = processor.read().clone();
     let action_client = context.client.clone();
     let content = match loaded {
         None => rsx! { Loading { label: "processor" } },
-        Some(Err(error)) => rsx! { ResourceError { error, resource: "processors", onretry: move |_| retry += 1 } },
+        Some(Err(error)) => {
+            rsx! { ResourceError { error, resource: "processors", onretry: move |_| retry += 1 } }
+        }
         Some(Ok(None)) => rsx! { p { role: "alert", "Processor not found" } },
         Some(Ok(Some(processor))) => {
             if processor.get("isWorkflow").and_then(Value::as_bool) == Some(true) {
@@ -95,12 +137,34 @@ pub fn ProcessorScreen(context: ScreenContext, processor_id: String) -> Element 
                 return rsx! { WorkflowRedirect { workflow_id: id } };
             }
             let phases = processor_phases(&processor);
-            let selected_phase = if phases.contains(&phase()) { phase() } else { phases.first().cloned().unwrap_or_else(|| "inputStep".into()) };
+            let selected_phase = if phases.contains(&phase()) {
+                phase()
+            } else {
+                phases
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| "inputStep".into())
+            };
             let warning = phase_warning(&selected_phase);
             let unsupported = !phases.contains(&selected_phase);
-            let configurations = processor.get("configurations").and_then(Value::as_array).cloned().unwrap_or_default();
-            let selected_configuration = if configuration().is_empty() { configurations.first().map(|item| text(item, "agentId").to_owned()).unwrap_or_default() } else { configuration() };
-            let agents = configurations.iter().map(|item| text(item, "agentId")).collect::<std::collections::BTreeSet<_>>().len();
+            let configurations = processor
+                .get("configurations")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let selected_configuration = if configuration().is_empty() {
+                configurations
+                    .first()
+                    .map(|item| text(item, "agentId").to_owned())
+                    .unwrap_or_default()
+            } else {
+                configuration()
+            };
+            let agents = configurations
+                .iter()
+                .map(|item| text(item, "agentId"))
+                .collect::<std::collections::BTreeSet<_>>()
+                .len();
             rsx! {
                 h1 { "{display_name(&processor)}" }
                 p { "{text(&processor, \"description\")}" }
@@ -173,14 +237,28 @@ mod tests {
 
     #[test]
     fn processor_links_stay_in_the_factory_and_workflows_use_the_real_route() {
-        assert_eq!(processor_href(Some("factory one"), "agents-md-injector", false), "/factories/factory%20one/processors/agents-md-injector");
-        assert_eq!(processor_href(Some("f1"), "workflow", true), "/workflows/workflow");
+        assert_eq!(
+            processor_href(Some("factory one"), "agents-md-injector", false),
+            "/factories/factory%20one/processors/agents-md-injector"
+        );
+        assert_eq!(
+            processor_href(Some("f1"), "workflow", true),
+            "/workflows/workflow"
+        );
     }
 
     #[test]
     fn execution_uses_the_selected_phase_and_role() {
         let phase = "outputResult";
-        let execution = ProcessorExecution { phase: phase.into(), messages: vec![json!({"role": message_role(phase), "content": "hello"})], agent_id: None, request_context: None };
-        assert_eq!(serde_json::to_value(execution).unwrap()["messages"][0]["role"], "assistant");
+        let execution = ProcessorExecution {
+            phase: phase.into(),
+            messages: vec![json!({"role": message_role(phase), "content": "hello"})],
+            agent_id: None,
+            request_context: None,
+        };
+        assert_eq!(
+            serde_json::to_value(execution).unwrap()["messages"][0]["role"],
+            "assistant"
+        );
     }
 }

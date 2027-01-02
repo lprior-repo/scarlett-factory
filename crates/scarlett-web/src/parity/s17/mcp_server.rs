@@ -298,6 +298,7 @@ fn McpToolDrawer(
     let mut result = use_signal(|| Run::Idle);
     let mut retry = use_signal(|| 0usize);
     let mut generation = use_signal(|| 0u64);
+    use_drop(move || generation += 1);
     let resource_client = context.client.clone();
     let resource_server = server_id.clone();
     let resource_id = id.clone();

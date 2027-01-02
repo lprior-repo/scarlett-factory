@@ -358,7 +358,9 @@ async fn read_event_stream(
                 .map_err(|_| "Invalid event stream encoding".to_owned())?,
         );
         while let Some(frame) = take_sse_frame(&mut pending) {
-            accept_event_frame(&frame, on_frame)?;
+            if accept_event_frame(&frame, on_frame)? {
+                return Ok(());
+            }
         }
         if pending.len() > MAX_PENDING_SSE_BYTES {
             return Err("Event stream exceeded the pending frame size limit".to_owned());
@@ -370,7 +372,9 @@ async fn read_event_stream(
             .map_err(|_| "Invalid event stream encoding".to_owned())?,
     );
     while let Some(frame) = take_sse_frame(&mut pending) {
-        accept_event_frame(&frame, on_frame)?;
+        if accept_event_frame(&frame, on_frame)? {
+            return Ok(());
+        }
     }
     if !pending.trim().is_empty() {
         accept_event_frame(&pending, on_frame)?;
@@ -378,21 +382,21 @@ async fn read_event_stream(
     Ok(())
 }
 
-fn accept_event_frame(frame: &str, on_frame: &mut impl FnMut(&Value)) -> Result<(), String> {
+fn accept_event_frame(frame: &str, on_frame: &mut impl FnMut(&Value)) -> Result<bool, String> {
     let Some(data) = sse_data(frame) else {
         return if frame.len() > MAX_PENDING_SSE_BYTES {
             Err("Event stream contained an oversized frame".to_owned())
         } else {
-            Ok(())
+            Ok(false)
         };
     };
     if data == "[DONE]" {
-        return Ok(());
+        return Ok(true);
     }
     let value =
         serde_json::from_str(&data).map_err(|error| format!("Invalid event frame: {error}"))?;
     on_frame(&value);
-    Ok(())
+    Ok(false)
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -470,6 +474,7 @@ pub fn McpTasks(
     let more_server = server_id.clone();
     let drawer_context = context.clone();
     let drawer_server = server_id.clone();
+    let list_retry = retry;
     let find_client = context.client.clone();
     let find_server = server_id.clone();
     let mut find_id = use_signal(String::new);
@@ -610,9 +615,9 @@ pub fn McpTasks(
                 }, if loading_more() { "Loading…" } else { "Load more" } } }
                 if let Some(error) = more_error() { ResourceError { error, resource: "more tasks", onretry: move |_| more_error.set(None) } }
                 if !selected.is_empty() {
-                    McpTaskDrawer {
+                        McpTaskDrawer {
                         key: "{selected}", context: drawer_context.clone(), server_id: drawer_server.clone(), task_key: selected.clone(),
-                        onclose: onselected.clone(),
+                        onclose: onselected.clone(), onchanged: move |_| list_retry += 1,
                     }
                 }
             }
@@ -627,6 +632,7 @@ fn McpTaskDrawer(
     server_id: String,
     task_key: String,
     onclose: EventHandler<String>,
+    onchanged: EventHandler<()>,
 ) -> Element {
     let client = context.client.clone();
     let id = server_id.clone();
@@ -667,6 +673,7 @@ fn McpTaskDrawer(
     });
     let loaded = task.read().clone();
     let close = onclose.clone();
+    let changed = onchanged.clone();
     rsx! { aside { class: "parity-drawer", role: "dialog", aria_label: "Task details", tabindex: "0",
         onkeydown: move |event: Event<KeyboardData>| if event.key() == Key::Escape {
             event.prevent_default();
@@ -698,7 +705,7 @@ fn McpTaskDrawer(
                     }
                     p { "Keys are hashes: the task id and the client's credentials stay with the client that started the task." }
                     for (key, request) in task_input_requests(&task) {
-                        TaskInputRequest { key: "{key}", request_key: key, request: request.clone(), task: action_task.clone(), server_id: action_server.clone(), context: context.clone(), can_edit: context.can_edit_mcp(), pending, action_error, action_generation, onchanged: move |_| retry += 1 }
+                        TaskInputRequest { key: "{key}", request_key: key, request: request.clone(), task: action_task.clone(), server_id: action_server.clone(), context: context.clone(), can_edit: context.can_edit_mcp(), pending, action_error, action_generation, onchanged: move |_| { retry += 1; onchanged.call(()); } }
                     }
                     if !task_terminal(&task) && context.can_edit_mcp() {
                         button { r#type: "button", disabled: pending(), onclick: move |_| {
@@ -712,7 +719,7 @@ fn McpTaskDrawer(
                                 let result = client.cancel_mcp_task(&server, &key).await.map_err(|error| request_error(&error.to_string()));
                                 if action_generation() != generation { return; }
                                 pending.set(false);
-                                match result { Ok(_) => retry += 1, Err(error) => action_error.set(Some(error)) }
+                                match result { Ok(_) => { retry += 1; changed.call(()); }, Err(error) => action_error.set(Some(error)) }
                             });
                         }, "Cancel task" }
                     } else if !task_terminal(&task) { p { "Cancelling or answering a task needs the mcp:write permission." } }
@@ -806,6 +813,21 @@ fn request_error(message: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn done_ends_the_frame_without_emitting_it() {
+        let mut received = Vec::new();
+        assert!(
+            accept_event_frame("data: [DONE]", &mut |frame| received.push(frame.clone())).unwrap()
+        );
+        assert!(received.is_empty());
+        assert!(
+            !accept_event_frame("data: {\"type\":\"heartbeat\"}", &mut |frame| received
+                .push(frame.clone()))
+            .unwrap()
+        );
+        assert_eq!(received.len(), 1);
+    }
 
     #[test]
     fn task_errors_distinguish_authentication_from_permission() {

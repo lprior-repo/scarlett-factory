@@ -54,6 +54,7 @@ fn ToolDrawer(context: ScreenContext, id: String, onclose: EventHandler<()>) -> 
     let mut expanded = use_signal(|| false);
     let mut retry = use_signal(|| 0usize);
     let mut run_generation = use_signal(|| 0u64);
+    use_drop(move || run_generation += 1);
     let agents_client = context.client.clone();
     let mut agents_retry = use_signal(|| 0usize);
     let agents = use_resource(move || {
