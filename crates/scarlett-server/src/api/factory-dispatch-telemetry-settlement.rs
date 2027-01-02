@@ -610,7 +610,7 @@ async fn emit(
         }
         .insert(tx, org, trace, project)
         .await?;
-        call.emit_metrics(tx, org, trace, project, &id, ended, evidence.incomplete)
+        call.emit_metrics(tx, trace, project, &id, ended, evidence.incomplete)
             .await?;
     }
     Ok(())
