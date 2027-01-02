@@ -3,6 +3,8 @@ use std::str::FromStr;
 
 use crate::new_session::{CardNewSession, NewSession, UserNewSession, WorkspaceNewSession};
 use crate::pages::*;
+use crate::parity::s14::agents::{CreateAgent, EditAgent};
+use crate::parity::s14::prompts::{CreatePrompt, EditPrompt, Prompts, PromptsWithoutProject};
 use crate::shell::AppShell;
 use crate::workflow_runs::{
     WorkflowDefinition, WorkflowRun, WorkflowRuns, WorkflowSegment, Workflows,
@@ -13,6 +15,22 @@ pub(crate) enum Route {
     #[layout(AppShell)]
     #[route("/")]
     Home {},
+    #[route("/prompts")]
+    PromptsWithoutProject {},
+    #[route("/factories/:project_id/prompts?:sort&:dir")]
+    Prompts {
+        project_id: String,
+        sort: Option<String>,
+        dir: Option<String>,
+    },
+    #[route("/factories/:project_id/cms/prompts/create")]
+    CreatePrompt { project_id: String },
+    #[route("/factories/:project_id/cms/prompts/:prompt_block_id/edit?:versionId")]
+    EditPrompt {
+        project_id: String,
+        prompt_block_id: String,
+        versionId: Option<String>,
+    },
     #[route("/factories/:project_id")]
     FactoryHome { project_id: String },
     #[route("/factories/:project_id/home")]
@@ -305,6 +323,18 @@ pub(crate) enum Route {
     WorkflowRun {
         workflow_id: WorkflowSegment,
         run_id: WorkflowSegment,
+    },
+    #[route("/cms/agents/create/:..section?:project")]
+    CreateAgent {
+        section: Vec<String>,
+        project: Option<String>,
+    },
+    #[route("/cms/agents/:agent_id/edit/:..section?:project&:versionId")]
+    EditAgent {
+        agent_id: String,
+        section: Vec<String>,
+        project: Option<String>,
+        versionId: Option<String>,
     },
     #[route("/:..segments")]
     NotFound { segments: Vec<String> },
