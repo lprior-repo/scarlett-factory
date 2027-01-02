@@ -22,6 +22,7 @@ pub struct Step {
     pub has: Vec<(&'static str, Value)>,
     pub read: Vec<(String, &'static str, Value)>,
     pub local: bool,
+    pub headers: Vec<(&'static str, String)>,
 }
 
 impl Step {
@@ -35,6 +36,7 @@ impl Step {
             has: Vec::new(),
             read: Vec::new(),
             local: false,
+            headers: Vec::new(),
         }
     }
 
@@ -55,6 +57,11 @@ impl Step {
 
     pub fn read(mut self, path: &str, pointer: &'static str, value: Value) -> Self {
         self.read.push((path.to_owned(), pointer, value));
+        self
+    }
+
+    pub fn header(mut self, name: &'static str, value: &str) -> Self {
+        self.headers.push((name, value.to_owned()));
         self
     }
 
@@ -121,7 +128,24 @@ pub async fn run(
             .as_ref()
             .and_then(|body| serde_json::from_str::<Value>(&fill(&body.to_string(), vars)).ok());
         let label = format!("{} {path}", step.method());
-        let call = match stack.call(who, step.method(), &path, body.as_ref()).await {
+        let headers: Vec<(&str, String)> = step
+            .headers
+            .iter()
+            .map(|(name, value)| (*name, fill(value, vars)))
+            .collect();
+        let extra: Vec<(&str, &str)> = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        let sent = stack.send(
+            who,
+            step.method(),
+            &path,
+            body.as_ref().map(|body| body.to_string().into_bytes()),
+            "application/json",
+            &extra,
+        );
+        let call = match sent.await {
             Ok(call) => call,
             Err(error) => {
                 failures.push(format!("{label}: {error}"));

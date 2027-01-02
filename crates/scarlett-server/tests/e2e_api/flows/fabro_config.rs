@@ -20,7 +20,7 @@ pub fn steps() -> Vec<Step> {
     create["id"] = json!("flow-env");
     let bad = json!({"id":"Bad Id","provider":"docker"});
     vec![
-        post("POST /api/v1/environments", "/api/v1/environments", bad).status(&[400, 422]),
+        post("POST /api/v1/environments", "/api/v1/environments", bad).status(&[400]),
         post("POST /api/v1/environments", "/api/v1/environments", create)
             .status(&[201])
             .has("/id", json!("flow-env"))
@@ -33,6 +33,7 @@ pub fn steps() -> Vec<Step> {
             "/api/v1/environments/flow-env",
             environment("docker", "b"),
         )
+        .header("if-match", "{env_revision}")
         .has("/labels/team", json!("b"))
         .read("/api/v1/environments/flow-env", "/labels/team", json!("b")),
         post(
@@ -40,7 +41,7 @@ pub fn steps() -> Vec<Step> {
             "/api/v1/automations",
             json!({"id":"Bad Id","name":"x"}),
         )
-        .status(&[400, 422]),
+        .status(&[400]),
         post(
             "POST /api/v1/automations",
             "/api/v1/automations",
