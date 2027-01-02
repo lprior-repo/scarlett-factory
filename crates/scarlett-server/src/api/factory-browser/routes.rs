@@ -21,9 +21,12 @@ async fn scope(
     agent: &str,
     with_body: bool,
 ) -> Result<(BrowserScope, axum::http::request::Parts), Response> {
-    let auth = match StoredScope::require(request.extensions(), request.headers()) {
-        Ok(auth) => auth,
-        Err(response) => return Err(*response),
+    let Some(auth) = StoredScope::of(request.extensions()).cloned() else {
+        return Err(native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            serde_json::json!({"error":"Internal Server Error"}),
+            request.headers(),
+        ));
     };
     let mut thread = query(&request, "threadId");
     let (parts, body) = request.into_parts();
