@@ -529,12 +529,13 @@ impl<P: Policy> Turn<'_, P> {
                 .merge_context(&std::mem::take(&mut active.context));
             let max_executions = u32::try_from(limits::MAX_EXECUTIONS)
                 .map_err(|_| invalid("invalid execution limit"))?;
-            let event = Event::Started {
-                context: Rc::new(context),
-                entry: Some(entry),
+            let event = Event::started(
+                active.state.rules(),
+                Rc::new(context),
+                Some(entry),
                 execution,
                 max_executions,
-            };
+            );
             let body = serde_json::to_string(&event).map_err(|_| invalid("invalid restart"))?;
             if body.len() > limits::MAX_PAYLOAD_BYTES {
                 return Err(invalid("restart payload too large"));
