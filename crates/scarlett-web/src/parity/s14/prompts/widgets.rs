@@ -40,8 +40,8 @@ pub(super) fn use_window_event<E: FromWasmAbi + 'static>(
     let handler = use_callback(handler);
     use_hook(move || {
         let window = web_sys::window()?;
-        let handler =
-            Closure::wrap(Box::new(move |event| handler.call(event)) as Box<dyn FnMut(E)>);
+        let callback: Box<dyn FnMut(E)> = Box::new(move |event| handler.call(event));
+        let handler = Closure::wrap(callback);
         if let Err(error) =
             window.add_event_listener_with_callback(name, handler.as_ref().unchecked_ref())
         {
