@@ -2415,7 +2415,7 @@ mod tests {
         assert!(minted.contains(&"agent:persona:role:reviewer".to_owned()));
         assert!(minted.contains(&"agent:persona:team:core".to_owned()));
         assert!(!minted.contains(&"agent:alex:org:acme".to_owned()));
-        assert!(merged_declarations(&agent_scopes(), &agent_scopes()).is_err());
+        assert!(merge_declarations(&agent_scopes(), &agent_scopes()).is_err());
         let compiled = compile(knowledge_persona_scopes());
         assert!(compiled.declarations.contains_key("agent:$agentId:edit") == false);
         assert!(compiled.declarations.contains_key("agent:persona:role:$role:edit"));

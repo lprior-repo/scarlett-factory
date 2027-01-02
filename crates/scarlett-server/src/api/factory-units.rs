@@ -227,6 +227,8 @@ use scarlett_core::domain::js_text as factory_js_text;
 pub(crate) mod browser;
 #[path = "factory-agent-knowledge-context.rs"]
 mod factory_agent_knowledge_context;
+#[path = "factory-knowledge-binding.rs"]
+pub(in crate::units) mod factory_knowledge_binding;
 #[cfg(test)]
 #[path = "factory-agent-knowledge-context-tests.rs"]
 mod factory_agent_knowledge_context_tests;
