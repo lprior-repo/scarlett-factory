@@ -123,7 +123,7 @@ pub(super) async fn create_dataset(
         .into_iter()
         .collect();
     if issues.is_empty() {
-        issues.extend(dataset_patch_issue(&value));
+        issues.extend(dataset_patch_issue(&value, false));
     }
     if value.get("scorerIds").is_some_and(Value::is_null) {
         issues.push(
@@ -152,7 +152,7 @@ pub(super) async fn create_dataset(
     }
 }
 
-fn dataset_patch_issue(value: &Value) -> Option<Value> {
+fn dataset_patch_issue(value: &Value, patch: bool) -> Option<Value> {
     if !value.is_object() {
         return Some(json!({
             "field":"body",
@@ -163,7 +163,7 @@ fn dataset_patch_issue(value: &Value) -> Option<Value> {
         let Some(item) = value.get(field) else {
             continue;
         };
-        if nullable && item.is_null() {
+        if (nullable || patch && field == "description") && item.is_null() {
             continue;
         }
         let valid = match expected {
@@ -253,7 +253,7 @@ pub(super) async fn update_dataset(pool: &PgPool, request: Request, id: &str) ->
     ) {
         return response;
     }
-    if let Some(issue) = dataset_patch_issue(&value) {
+    if let Some(issue) = dataset_patch_issue(&value, true) {
         return native_json(
             StatusCode::BAD_REQUEST,
             json!({"error":"Invalid request body","issues":[issue]}),
@@ -298,7 +298,7 @@ pub(super) async fn update_dataset(pool: &PgPool, request: Request, id: &str) ->
     let updated = sqlx::query(
         r#"UPDATE scarlett_datasets SET
             name=CASE WHEN $2 ? 'name' THEN COALESCE($2->>'name',name) ELSE name END,
-            description=CASE WHEN $2 ? 'description' THEN COALESCE($2->>'description',description) ELSE description END,
+            description=CASE WHEN $2 ? 'description' THEN $2->>'description' ELSE description END,
             metadata=CASE WHEN $2 ? 'metadata' THEN $2->'metadata' ELSE metadata END,
             "inputSchema"=CASE WHEN $2 ? 'inputSchema' THEN NULLIF($2->'inputSchema','null'::jsonb) ELSE "inputSchema" END,
             "groundTruthSchema"=CASE WHEN $2 ? 'groundTruthSchema' THEN NULLIF($2->'groundTruthSchema','null'::jsonb) ELSE "groundTruthSchema" END,

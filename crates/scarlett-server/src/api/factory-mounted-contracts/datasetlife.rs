@@ -118,6 +118,31 @@ async fn mounted_dataset_create_get_and_patch_preserve_dataset_fields() -> TestR
         json!({"origin":"patched-route-test","revision":2})
     );
 
+    let (status, cleared) = send(
+        &router,
+        Method::PATCH,
+        &path,
+        Some(json!({"description":null})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert!(cleared.get("description").is_none(), "{cleared}");
+    let persisted: Option<String> =
+        sqlx::query_scalar("SELECT description FROM scarlett_datasets WHERE id=$1")
+            .bind(dataset_id)
+            .fetch_one(&fx.pool)
+            .await?;
+    assert_eq!(persisted, None);
+    let (status, preserved_clear) = send(
+        &router,
+        Method::PATCH,
+        &path,
+        Some(json!({"name":"Renamed again"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{preserved_clear}");
+    assert!(preserved_clear.get("description").is_none());
+
     let attributes = json!({
         "inputSchema":{"type":"object","properties":{"prompt":{"type":"string"}}},
         "groundTruthSchema":{"type":"object","properties":{"answer":{"type":"string"}}},
@@ -168,11 +193,8 @@ async fn mounted_dataset_create_get_and_patch_preserve_dataset_fields() -> TestR
     let (status, fetched_after_clear) = send(&router, Method::GET, &path, None).await?;
     assert_eq!(status, StatusCode::OK, "{fetched_after_clear}");
     assert_eq!(fetched_after_clear["id"], dataset_id);
-    assert_eq!(fetched_after_clear["name"], "Renamed Mounted Dataset");
-    assert_eq!(
-        fetched_after_clear["description"],
-        "created through the mounted route"
-    );
+    assert_eq!(fetched_after_clear["name"], "Renamed again");
+    assert!(fetched_after_clear.get("description").is_none());
     assert_eq!(
         fetched_after_clear["metadata"],
         json!({"origin":"patched-route-test","revision":2})
