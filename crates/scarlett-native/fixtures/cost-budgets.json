@@ -1,0 +1,33 @@
+{
+  "projectId": "ab100000-0000-4000-8000-000000000001",
+  "revision": 3,
+  "budgets": [
+    {
+      "budgetId": "ab100000-0000-4000-8000-000000000301",
+      "goalId": "ab100000-0000-4000-8000-000000000401",
+      "tier": "standard",
+      "unit": "microUsd",
+      "period": "daily",
+      "limit": "10000",
+      "spent": "2500",
+      "reserved": "500",
+      "remaining": "7000",
+      "state": "ok",
+      "updatedAt": "2026-01-01T00:00:00Z"
+    },
+    {
+      "budgetId": "ab100000-0000-4000-8000-000000000302",
+      "goalId": null,
+      "tier": "standard",
+      "unit": "calls",
+      "period": "monthly",
+      "limit": "100",
+      "spent": null,
+      "reserved": "0",
+      "remaining": null,
+      "state": "unknown",
+      "updatedAt": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "asOf": "2026-01-02T00:00:00Z"
+}
