@@ -843,7 +843,7 @@ pub async fn settle_call_in_for_attempt(
     settle_call_in_inner(tx, ticket_id, actual_microusd, Some(identity)).await
 }
 
-async fn settle_call_in_inner(
+pub(crate) async fn settle_call_in_inner(
     tx: &mut Transaction<'_, Postgres>,
     ticket_id: &str,
     actual_microusd: i64,
@@ -1472,7 +1472,7 @@ async fn read_ticket_by_call(
     row.map(ticket_from_row).transpose().map_err(Into::into)
 }
 
-async fn read_ticket(
+pub(crate) async fn read_ticket(
     tx: &mut Transaction<'_, Postgres>,
     ticket_id: &str,
     lock: bool,
@@ -1515,7 +1515,7 @@ fn reservation_from_row(row: sqlx::postgres::PgRow) -> Result<RetryReservation, 
     })
 }
 
-fn ticket_from_row(row: sqlx::postgres::PgRow) -> Result<CallTicket, sqlx::Error> {
+pub(crate) fn ticket_from_row(row: sqlx::postgres::PgRow) -> Result<CallTicket, sqlx::Error> {
     let status: String = row.try_get("status")?;
     Ok(CallTicket {
         ticket_id: row.try_get("ticket_id")?,
