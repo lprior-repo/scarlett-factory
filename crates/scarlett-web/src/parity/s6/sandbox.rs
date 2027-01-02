@@ -425,7 +425,7 @@ pub fn SandboxScreen(
                         let start_directory = provider_details_directory(&details_resource);
                         rsx! { FilesystemPanel { key: "{start_directory}", registration: registration.clone(), run_id: run_id.clone(), initial_directory: start_directory, leading: toggle() } }
                     },
-                    SandboxMode::Vnc => rsx! { VncPanel { registration: registration.clone(), run_id: run_id.clone(), provider: provider.clone(), leading: toggle() } },
+                    SandboxMode::Vnc => rsx! { VncPanel { key: "{run_id}/{provider:?}", registration: registration.clone(), run_id: run_id.clone(), provider: provider.clone(), leading: toggle() } },
                 }
             }
         }
