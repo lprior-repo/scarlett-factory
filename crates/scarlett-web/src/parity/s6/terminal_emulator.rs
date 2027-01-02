@@ -131,11 +131,12 @@ impl TerminalEmulator {
     pub fn paste_bytes(&self, text: &str) -> Vec<u8> {
         if self.parser.screen().bracketed_paste() {
             let mut bytes = b"\x1b[200~".to_vec();
-            for (index, part) in text.split("\x1b[201~").enumerate() {
-                if index > 0 {
-                    bytes.extend_from_slice(b"[201~");
-                }
-                bytes.extend_from_slice(part.as_bytes());
+            for character in text
+                .chars()
+                .filter(|character| *character != '\x1b' && *character != '\u{009b}')
+            {
+                let mut encoded = [0; 4];
+                bytes.extend_from_slice(character.encode_utf8(&mut encoded).as_bytes());
             }
             bytes.extend_from_slice(b"\x1b[201~");
             bytes
@@ -481,9 +482,29 @@ mod tests {
             Some(vec![3])
         );
         assert_eq!(terminal.paste_bytes("a\nb"), b"\x1b[200~a\nb\x1b[201~");
+    }
+
+    #[test]
+    fn bracketed_paste_removes_control_introducers_only() {
+        let mut terminal = emulator();
+        let unbracketed = "a\x1b[201~\u{009b}b";
+        assert_eq!(terminal.paste_bytes(unbracketed), unbracketed.as_bytes());
+        terminal.process(b"\x1b[?2004h");
         assert_eq!(
             terminal.paste_bytes("before\x1b[201~after"),
             b"\x1b[200~before[201~after\x1b[201~"
+        );
+        assert_eq!(
+            terminal.paste_bytes("before\u{009b}201~after"),
+            b"\x1b[200~before201~after\x1b[201~"
+        );
+        assert_eq!(
+            terminal.paste_bytes("before\x1b[\x1b[201~201~after"),
+            b"\x1b[200~before[[201~201~after\x1b[201~"
+        );
+        assert_eq!(
+            terminal.paste_bytes("Café 😀\n\t"),
+            "\x1b[200~Café 😀\n\t\x1b[201~".as_bytes()
         );
     }
 
