@@ -370,6 +370,27 @@ async fn store_response<T: Serialize>(
     Ok(())
 }
 
+pub async fn get_recommendation(
+    tx: &mut Transaction<'_, Postgres>,
+    org_id: &str,
+    project_id: Uuid,
+    recommendation_id: Uuid,
+) -> Result<Option<RoutingRecommendation>, CostError> {
+    ensure_project(tx, org_id, project_id).await?;
+    let sql = format!(
+        "SELECT {RECOMMENDATION_COLUMNS} FROM factory_routing_recommendations \
+         WHERE org_id=$1 AND project_id=$2 AND id=$3"
+    );
+    sqlx::query_as::<_, RecommendationRow>(&sql)
+        .bind(org_id)
+        .bind(project_id)
+        .bind(recommendation_id)
+        .fetch_optional(&mut **tx)
+        .await?
+        .map(recommendation_dto)
+        .transpose()
+}
+
 pub async fn list_recommendations(
     tx: &mut Transaction<'_, Postgres>,
     org_id: &str,

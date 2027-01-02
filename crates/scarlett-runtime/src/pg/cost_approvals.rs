@@ -1,7 +1,7 @@
 use jiff::Timestamp;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::{FromRow, Postgres, Transaction, types::chrono::{DateTime, Utc}};
+use sqlx::{FromRow, PgPool, Postgres, Transaction, types::chrono::{DateTime, Utc}};
 use uuid::Uuid;
 
 use super::cost_control::{CostBudget, CostError, DispatchCostContext, get_budget, period_bounds};
@@ -409,22 +409,59 @@ pub async fn approve_approval(
          RETURNING {APPROVAL_COLUMNS}"
     ))
     .bind(org).bind(project).bind(id).bind(at_db).bind(actor).fetch_one(&mut **tx).await?;
-    if let Some(pending_start) = row.pending_start_id {
-        let changed = sqlx::query(
-            "UPDATE factory_pending_starts SET status='retry',attempts=0,available_at=$4, \
-             lease_owner=NULL,lease_expires_at=NULL,last_error=NULL,failure_code=NULL,updated_at=$4 \
-             WHERE id=$1 AND org_id=$2 AND factory_project_id=$3 AND status='failed' \
-               AND failure_code='cost_approval_required'",
-        )
-        .bind(pending_start).bind(org).bind(project.to_string()).bind(at_db)
-        .execute(&mut **tx).await?.rows_affected();
-        if changed != 1 { return Err(CostError::EnforcementUnavailable); }
-    }
     bump_project(tx, org, project).await?;
     let budget = get_budget(tx, org, project, row.budget_id, at).await?;
     let stored = StoredDecision { approval: approval_dto(updated, at)?, budget: Some(stored_budget(budget)) };
     store_response(tx, org, project, "cost_approval.approve", idempotency_key, request_hash, &stored).await?;
     Ok(public_decision(stored))
+}
+
+pub async fn requeue_approved_start(
+    pool: &PgPool,
+    org: &str,
+    project: Uuid,
+    id: Uuid,
+) -> Result<(), CostError> {
+    let pending_start: Option<Uuid> = sqlx::query_scalar(
+        "SELECT pending_start_id FROM factory_cost_approvals \
+         WHERE org_id=$1 AND project_id=$2 AND id=$3 AND status='approved'",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or(CostError::NotFound)?;
+    let pending_start = pending_start.ok_or(CostError::EnforcementUnavailable)?;
+    let changed = sqlx::query(
+        "UPDATE factory_pending_starts SET status='retry',attempts=0,available_at=clock_timestamp(), \
+         lease_owner=NULL,lease_expires_at=NULL,last_error=NULL,failure_code=NULL,updated_at=clock_timestamp() \
+         WHERE id=$1 AND org_id=$2 AND factory_project_id=$3 AND status='failed' \
+           AND failure_code='cost_approval_required'",
+    )
+    .bind(pending_start)
+    .bind(org)
+    .bind(project.to_string())
+    .execute(pool)
+    .await?
+    .rows_affected();
+    if changed == 1 {
+        return Ok(());
+    }
+    let retrying: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM factory_pending_starts \
+         WHERE id=$1 AND org_id=$2 AND factory_project_id=$3 AND status='retry')",
+    )
+    .bind(pending_start)
+    .bind(org)
+    .bind(project.to_string())
+    .fetch_one(pool)
+    .await?;
+    if retrying {
+        Ok(())
+    } else {
+        Err(CostError::EnforcementUnavailable)
+    }
 }
 
 pub async fn dismiss_approval(
