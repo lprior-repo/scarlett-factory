@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use crate::boards::semantics::{has_recorded_verdict, reviewed_change_request};
 use scarlett_core::board_engine::factory_contract::{work_item_branch, work_item_branch_source};
 use serde_json::Value;
@@ -82,14 +84,17 @@ fn head_line(metadata: Option<&Value>, re_review: bool, verdict_recorded: bool) 
     if let (true, Some(reviewed)) = (verdict_recorded, reviewed.as_deref())
         && head.as_deref().is_none_or(|h| h == reviewed)
     {
-        let verdict = recorded.map_or("a verdict".to_owned(), |v| format!("\"{v}\""));
+        let verdict = match recorded {
+            Some(v) => Cow::Owned(format!("\"{v}\"")),
+            None => Cow::Borrowed("a verdict"),
+        };
         return Some(format!(
             "Your verdict for this review pass is recorded: {verdict} on `{reviewed}`. The pass is complete; do not record the same verdict again. Record another only if the head moved past `{reviewed}` or a person asks you to reconsider."
         ));
     }
     let prior = match recorded {
-        Some(v @ ("approve" | "request changes")) => format!("recorded \"{v}\""),
-        _ => "reviewed".to_owned(),
+        Some(v @ ("approve" | "request changes")) => Cow::Owned(format!("recorded \"{v}\"")),
+        _ => Cow::Borrowed("reviewed"),
     };
     match (head.as_deref(), reviewed.as_deref()) {
         (Some(h), Some(r)) if h != r => Some(format!(
@@ -109,9 +114,21 @@ fn head_line(metadata: Option<&Value>, re_review: bool, verdict_recorded: bool) 
 }
 
 pub fn review_block(item: &Value, verdict_recorded_this_run: bool) -> Result<String, Thrown> {
-    let mut card = item.clone();
-    card["source"] = Value::String(work_item_branch_source(item.get("externalSource")));
-    let Some(change) = reviewed_change_request(&card) else {
+    let source = Value::String(work_item_branch_source(item.get("externalSource")));
+    let mut card = Cow::Borrowed(item);
+    if card.get("source") != Some(&source) {
+        let owned = card.to_mut();
+        if owned.is_null() {
+            *owned = Value::Object(serde_json::Map::new());
+        }
+        match owned.as_object_mut() {
+            Some(fields) => {
+                fields.insert("source".into(), source);
+            }
+            None => return Ok(String::new()),
+        }
+    }
+    let Some(change) = reviewed_change_request(card.as_ref()) else {
         return Ok(String::new());
     };
     let gitlab = is_gitlab(&change);
@@ -126,7 +143,7 @@ pub fn review_block(item: &Value, verdict_recorded_this_run: bool) -> Result<Str
     };
     let metadata = item.get("metadata");
     let head = commit_sha(metadata.and_then(|m| m.get("pullRequestHeadSha")));
-    let re_review = has_recorded_verdict(&card);
+    let re_review = has_recorded_verdict(card.as_ref());
     let procedure = format!(
         "factory-{}{}",
         if gitlab { "gitlab-" } else { "" },
@@ -142,11 +159,13 @@ pub fn review_block(item: &Value, verdict_recorded_this_run: bool) -> Result<Str
         "first pass on it"
     };
     let mut lines = vec![
-        "PR review (for the session that reviews it):".to_owned(),
         format!("Covers: {noun}{number}{head_text}"),
         format!("Procedure: {procedure} ({how})"),
-        format!("Checkout: {}", checkout_hint(&card, &change)?),
+        format!("Checkout: {}", checkout_hint(card.as_ref(), &change)?),
     ];
     lines.extend(head_line(metadata, re_review, verdict_recorded_this_run));
-    Ok(lines.join("\n"))
+    Ok(format!(
+        "PR review (for the session that reviews it):\n{}",
+        lines.join("\n")
+    ))
 }

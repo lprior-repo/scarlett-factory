@@ -78,7 +78,7 @@ impl Sched {
             core: Arc::default(),
             callers: RefCell::new(VecDeque::new()),
             tickets: Cell::new(0),
-            me: me.clone(),
+            me: Rc::downgrade(me),
             slots: RefCell::new(Vec::new()),
             free: RefCell::new(Vec::new()),
         })
@@ -274,14 +274,13 @@ impl<T: Clone> Future for HandleWait<T> {
     type Output = T;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<T> {
-        let handle = self.handle.clone();
-        let inside = handle.sched.core.busy.load(Ordering::Acquire) != 0;
-        handle.sched.drain(cx.waker());
-        let value = handle.done.value.borrow().clone();
+        let inside = self.handle.sched.core.busy.load(Ordering::Acquire) != 0;
+        self.handle.sched.drain(cx.waker());
+        let value = self.handle.done.value.borrow().clone();
         match (&self.line, value) {
             (None, Some(value)) => Poll::Ready(value),
             (Some(line), Some(value)) => match line.get() {
-                Some(ticket) if handle.sched.take_turn(ticket) => Poll::Ready(value),
+                Some(ticket) if self.handle.sched.take_turn(ticket) => Poll::Ready(value),
                 _ => Poll::Pending,
             },
             (_, None) => {
@@ -289,7 +288,7 @@ impl<T: Clone> Future for HandleWait<T> {
                     self.registered = true;
                     let ticket = (!inside).then(|| Rc::new(Cell::new(None)));
                     self.line = ticket.clone();
-                    handle.done.waiters.borrow_mut().push(Waiter {
+                    self.handle.done.waiters.borrow_mut().push(Waiter {
                         waker: cx.waker().clone(),
                         ticket,
                     });
