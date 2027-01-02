@@ -150,7 +150,7 @@ pub(crate) async fn load(
             values.insert(name.to_owned(), value.to_string());
         }
     }
-    let values = operator_precedence(values, crate::launch_environment::var);
+    let values = operator_precedence(values, crate::launch_environment::operator_var);
     crate::launch_environment::set_overlay(values.clone());
     Ok(values)
 }
@@ -166,7 +166,7 @@ fn operator_precedence(
 }
 
 pub(crate) fn pending_environment(installed: &HashMap<String, String>) -> HashMap<String, String> {
-    pending_environment_with(installed, crate::launch_environment::var)
+    pending_environment_with(installed, crate::launch_environment::operator_var)
 }
 
 fn pending_environment_with(

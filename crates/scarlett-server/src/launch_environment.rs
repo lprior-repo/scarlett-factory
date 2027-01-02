@@ -33,6 +33,12 @@ pub(crate) fn var(name: &str) -> Option<String> {
         .or_else(|| LOADED.get()?.get(name).cloned())
 }
 
+pub(crate) fn operator_var(name: &str) -> Option<String> {
+    env::var_os(name)
+        .map(|value| value.to_string_lossy().into_owned())
+        .or_else(|| LOADED.get()?.get(name).cloned())
+}
+
 pub(crate) fn set_overlay(values: HashMap<String, String>) {
     if let Ok(mut overlay) = OVERLAY.write() {
         *overlay = values;
