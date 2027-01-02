@@ -1,3 +1,7 @@
+pub const ADDITIVE_MIGRATIONS: &[&str] = &[
+    include_str!("../../../../../migrations/0310-api-credentials.sql"),
+    include_str!("../../../../../migrations/0430-agent-run-tools.sql"),
+];
 use sqlx::{Postgres, Transaction};
 
 pub async fn install(transaction: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
