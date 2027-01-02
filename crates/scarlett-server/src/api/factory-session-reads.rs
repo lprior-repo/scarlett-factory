@@ -482,6 +482,52 @@ const SESSION_SCOPE_MATCH_SQL: &str = "SELECT EXISTS (SELECT 1 FROM source_contr
     WHERE s.session_id = $1 AND s.org_id = $2 \
         AND COALESCE(s.factory_project_id, c.factory_project_id)::uuid = $3)";
 
+const SESSION_THREAD_SQL: &str = r#"SELECT id FROM scarlett_threads
+    WHERE "resourceId" = $2
+      AND (id = $1 OR metadata->>'factorySessionId' = $1)
+      AND NOT COALESCE(metadata @> '{"forkedSubagent":true}'::jsonb, false)
+    ORDER BY CASE WHEN id = $1 THEN 0 ELSE 1 END,
+             COALESCE("updatedAtZ", "updatedAt" AT TIME ZONE 'UTC') DESC,
+             id DESC
+    LIMIT 1"#;
+
+const SESSION_THREAD_SCOPED_SQL: &str = r#"SELECT t.id FROM scarlett_threads t
+    WHERE t."resourceId" = $2
+      AND (t.id = $1 OR t.metadata->>'factorySessionId' = $1)
+      AND ((t.org_id = $3 AND t.project_id = $4) OR (t.org_id IS NULL AND EXISTS (
+        SELECT 1 FROM source_control_sessions s
+        LEFT JOIN factory_project_repositories pr ON pr.id = s.project_repository_id::uuid
+        LEFT JOIN factory_project_source_control_connections c ON c.id = pr.connection_id::uuid
+        WHERE s.session_id = t.id AND s.org_id = $3
+            AND COALESCE(s.factory_project_id, c.factory_project_id)::uuid = $4)))
+      AND NOT COALESCE(t.metadata @> '{"forkedSubagent":true}'::jsonb, false)
+    ORDER BY CASE WHEN t.id = $1 THEN 0 ELSE 1 END,
+             COALESCE(t."updatedAtZ", t."updatedAt" AT TIME ZONE 'UTC') DESC,
+             t.id DESC
+    LIMIT 1"#;
+
+pub(super) async fn session_thread_for_request(
+    pool: &PgPool,
+    session_id: &str,
+    resource: &str,
+    scope: Option<&ProjectScope>,
+) -> Result<Option<String>, sqlx::Error> {
+    let Some(scope) = scope else {
+        return sqlx::query_scalar::<_, String>(SESSION_THREAD_SQL)
+            .bind(session_id)
+            .bind(resource)
+            .fetch_optional(pool)
+            .await;
+    };
+    sqlx::query_scalar::<_, String>(SESSION_THREAD_SCOPED_SQL)
+        .bind(session_id)
+        .bind(resource)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
+        .fetch_optional(pool)
+        .await
+}
+
 pub(super) async fn session_scope_allows(
     pool: &PgPool,
     session_id: &str,
