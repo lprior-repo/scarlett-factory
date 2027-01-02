@@ -4,6 +4,8 @@ use serde_json::Value;
 
 use super::js_fault::{JsFault, field, keys_len, values_of};
 
+const NO_SOURCES: &[Value] = &[];
+
 struct Card<'a> {
     id: &'a str,
     parent: Option<&'a str>,
@@ -34,7 +36,10 @@ impl<'a> Card<'a> {
             None
         };
         Self {
-            id: card.get("id").and_then(Value::as_str).unwrap_or_default(),
+            id: match card.get("id").and_then(Value::as_str) {
+                Some(id) => id,
+                None => "",
+            },
             parent,
             sessions: card.get("sessions"),
             pull_request,
@@ -42,7 +47,7 @@ impl<'a> Card<'a> {
             sources: work
                 .and_then(|work| work.get("sources"))
                 .and_then(Value::as_array)
-                .map_or(&[][..], Vec::as_slice),
+                .map_or(NO_SOURCES, Vec::as_slice),
         }
     }
 

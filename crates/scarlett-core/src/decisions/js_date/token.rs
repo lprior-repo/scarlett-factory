@@ -123,7 +123,13 @@ pub(super) fn read_milliseconds(value: i64, len: usize) -> i64 {
         1 => value * 100,
         2 => value * 10,
         3 => value,
-        _ => value / 10_i64.pow(u32::try_from(len.min(9) - 3).unwrap_or(0)),
+        _ => {
+            let exponent = match u32::try_from(len.min(9) - 3) {
+                Ok(exponent) => exponent,
+                Err(_) => 0,
+            };
+            value / 10_i64.pow(exponent)
+        }
     }
 }
 
@@ -146,6 +152,10 @@ impl Scanner {
 
     pub(super) fn peek(&self) -> Token {
         self.next
+    }
+
+    pub(super) fn input_len(&self) -> usize {
+        self.chars.len()
     }
 
     pub(super) fn next_token(&mut self) -> Token {
@@ -205,12 +215,19 @@ impl Scanner {
 
     fn number(&mut self) -> Token {
         let start = self.at;
-        while self.ch() == Some('0') {
-            self.at += 1;
+        for _ in 0..self.chars.len() {
+            if self.ch() == Some('0') {
+                self.at += 1;
+            } else {
+                break;
+            }
         }
         let mut value = 0_i64;
         let mut significant = 0;
-        while let Some(digit) = self.ch().and_then(|c| c.to_digit(10)) {
+        for _ in 0..self.chars.len() {
+            let Some(digit) = self.ch().and_then(|c| c.to_digit(10)) else {
+                break;
+            };
             if significant < 9 {
                 value = value * 10 + i64::from(digit);
             }
@@ -226,7 +243,10 @@ impl Scanner {
     fn word(&mut self) -> Token {
         let mut word = String::new();
         let mut len = 0;
-        while let Some(c) = self.ch().filter(|c| *c >= 'A' && !is_js_whitespace(*c)) {
+        for _ in 0..self.chars.len() {
+            let Some(c) = self.ch().filter(|c| *c >= 'A' && !is_js_whitespace(*c)) else {
+                break;
+            };
             word.push(c.to_ascii_lowercase());
             len += c.len_utf16();
             self.at += 1;
@@ -235,15 +255,19 @@ impl Scanner {
     }
 
     fn white_space(&mut self) -> Token {
-        while self.ch().is_some_and(is_js_whitespace) {
-            self.at += 1;
+        for _ in 0..self.chars.len() {
+            if self.ch().is_some_and(is_js_whitespace) {
+                self.at += 1;
+            } else {
+                break;
+            }
         }
         Token::Space
     }
 
     fn parentheses(&mut self) -> Token {
         let mut depth = 0_i32;
-        loop {
+        for _ in 0..self.chars.len() {
             match self.ch() {
                 Some('(') => depth += 1,
                 Some(')') => depth -= 1,
@@ -254,5 +278,6 @@ impl Scanner {
                 return Token::Unknown;
             }
         }
+        Token::Unknown
     }
 }
