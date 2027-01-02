@@ -83,7 +83,7 @@ async fn busy_renewal_keeps_both_shards_and_recovers_after_lock_release()
     assert!(driver.renew().await?);
     assert_eq!(lease_no(pool, first_shard).await?, first_no);
     assert_eq!(lease_no(pool, second_shard).await?, second_no);
-    drop(guard);
+    guard.rollback().await?;
     assert_eq!(
         shard::renew_outcome(
             pool,
