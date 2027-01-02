@@ -526,6 +526,9 @@ mod tests {
             "/api/anything",
             "/api/absent",
         ];
+        let index = RouteIndex::new(&routes, MatchRules::Registry, |_, _| {
+            std::cmp::Ordering::Equal
+        });
         for method in [
             Method::GET,
             Method::HEAD,
@@ -535,13 +538,10 @@ mod tests {
             Method::DELETE,
         ] {
             for path in &paths {
-                let decoded = DecodedPath::new(path.to_owned());
-                let index = RouteIndex::new(&routes, MatchRules::Registry, |_, _| {
-                    std::cmp::Ordering::Equal
-                });
-                let indexed = decoded.segments().is_some_and(|segments| {
-                    index.find(&method, segments).is_some()
-                });
+                let decoded = DecodedPath::borrowed(path);
+                let indexed = decoded
+                    .segments()
+                    .is_some_and(|segments| index.find(&method, segments).is_some());
                 let linear = routes.iter().any(|route| {
                     (route.method == "ALL"
                         || route.method.eq_ignore_ascii_case(method.as_str()))
@@ -550,11 +550,8 @@ mod tests {
                 assert_eq!(indexed, linear, "{method} {path}");
             }
         }
-        let index = RouteIndex::new(&routes, MatchRules::Registry, |_, _| {
-            std::cmp::Ordering::Equal
-        });
         let finds = |method: &Method, path: &str| {
-            DecodedPath::new(path.to_owned())
+            DecodedPath::borrowed(path)
                 .segments()
                 .and_then(|segments| index.find(method, segments))
                 .is_some()
