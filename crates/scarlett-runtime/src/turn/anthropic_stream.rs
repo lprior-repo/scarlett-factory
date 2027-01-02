@@ -7,7 +7,7 @@ use rig_core::providers::anthropic::{
 use rig_core::wire::{Decoder, WireEvent, WireFrame};
 use serde_json::Value;
 
-use crate::turn::{FactoryError, complete_text::anthropic_content};
+use crate::turn::{FactoryError, provider_reply::anthropic_content};
 
 pub fn classify(data: String) -> WireEvent<MessagesEvent> {
     MessagesDecoder::new(Quirks::anthropic()).classify(WireFrame::Text(data))
