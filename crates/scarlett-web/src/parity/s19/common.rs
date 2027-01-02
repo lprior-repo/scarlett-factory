@@ -238,6 +238,10 @@ pub fn visible_error(error: &ClientError) -> String {
     }
 }
 
+pub fn send_blocked(message: &str, sending: bool, subscribed: bool) -> bool {
+    message.trim().is_empty() || sending || !subscribed
+}
+
 pub fn can_write_agents(access: &super::AccessContext) -> bool {
     access.can_write_agents
 }
@@ -339,6 +343,14 @@ mod tests {
             visible_error(&ClientError::new(Some(500), "  ")),
             "Something went wrong. Please try again."
         );
+    }
+
+    #[test]
+    fn chat_send_requires_a_draft_and_a_live_subscription() {
+        assert!(send_blocked("   ", false, true));
+        assert!(send_blocked("hello", true, true));
+        assert!(send_blocked("hello", false, false));
+        assert!(!send_blocked("hello", false, true));
     }
 
     #[test]

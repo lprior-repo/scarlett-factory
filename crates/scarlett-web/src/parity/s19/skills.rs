@@ -4,7 +4,8 @@ use serde_json::{Value, json};
 
 use super::api::{BuilderClient, ClientError, RequestSpec, encode};
 use super::common::{
-    can_use_favorites, reconnect_subscribe, sleep_ms, update_thread_history, visible_error,
+    can_use_favorites, reconnect_subscribe, send_blocked, sleep_ms, update_thread_history,
+    visible_error,
 };
 use super::model::*;
 use super::{AccessContext, ScreenContext};
@@ -855,12 +856,11 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
     use_effect(move || {
         chat_retry();
         chat.write().subscribed = false;
+        chat.write().error = None;
         let client = chat_client.clone();
         let access = chat_access.clone();
         let id = chat_id.clone();
         spawn(async move {
-            chat.write().error = None;
-            chat.write().subscribed = true;
             match reconnect_subscribe(
                 client,
                 "builder-agent".into(),
@@ -869,7 +869,10 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
             )
             .await
             {
-                Ok(events) => apply_skill_stream(&mut chat.write(), &events),
+                Ok(events) => {
+                    apply_skill_stream(&mut chat.write(), &events);
+                    chat.write().subscribed = true;
+                }
                 Err(error) => chat.write().error = Some(visible_error(&error)),
             }
         });
@@ -881,7 +884,7 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
         let id = id.clone();
         move |text: String| {
             let message = text.trim().to_owned();
-            if message.is_empty() || *sending.peek() {
+            if send_blocked(&message, *sending.peek(), chat.peek().subscribed) {
                 return;
             }
             sending.set(true);
@@ -1081,7 +1084,14 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
                         }
                     }
                     if let Some(message) = &current_chat.error {
-                        ErrorRetry { message: message.clone(), on_retry: move |_| chat_retry += 1 }
+                        if current_chat.subscribed {
+                            ErrorRetry { message: message.clone(), on_retry: move |_| {
+                                chat.write().error = None;
+                                send.call(draft.peek().clone());
+                            } }
+                        } else {
+                            ErrorRetry { message: message.clone(), on_retry: move |_| chat_retry += 1 }
+                        }
                     }
                     form {
                         onsubmit: move |event: FormEvent| { event.prevent_default(); send.call(draft.peek().clone()); },
@@ -1097,7 +1107,7 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
                                 }
                             },
                         }
-                        button { r#type: "submit", disabled: sending() || draft.read().trim().is_empty(), "Send" }
+                        button { r#type: "submit", disabled: sending() || !current_chat.subscribed || draft.read().trim().is_empty(), "Send" }
                         if current_chat.running { button { r#type: "button", onclick: move |_| abort.call(()), "Stop" } }
                     }
                 }

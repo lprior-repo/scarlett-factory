@@ -511,7 +511,10 @@ pub(crate) fn Card(project_id: String, work_item_id: String) -> Element {
 }
 
 async fn s19_access() -> Result<parity::s19::AccessContext, String> {
-    match settings::load_account().await.map_err(|error| error.to_string())? {
+    match settings::load_account()
+        .await
+        .map_err(|error| error.to_string())?
+    {
         settings::AccountState::AuthDisabled(session) => {
             let access = session.builder_access;
             Ok(parity::s19::AccessContext {
@@ -545,6 +548,16 @@ async fn s19_access() -> Result<parity::s19::AccessContext, String> {
     }
 }
 
+fn select_project<'a>(
+    projects: &'a [api::Project],
+    requested: Option<&str>,
+) -> Option<&'a api::Project> {
+    match requested {
+        Some(id) => projects.iter().find(|project| project.id == id),
+        None => projects.first(),
+    }
+}
+
 fn s19_screen(
     kind: parity::s19::ScreenKind,
     id: Option<String>,
@@ -562,7 +575,11 @@ fn s19_screen(
         .unwrap_or_default();
     match (&*projects.read(), &*access.read()) {
         (Some(Ok(projects)), Some(Ok(access))) => {
-            let Some(project) = projects.first() else {
+            let requested = query
+                .get("project")
+                .and_then(|values| values.first())
+                .map(String::as_str);
+            let Some(project) = select_project(projects, requested) else {
                 return rsx! { Redirect { to: Route::Onboarding {} } };
             };
             let registration = parity::s19::registration(parity::s19::BuilderClient::new(
@@ -653,11 +670,7 @@ pub(crate) fn S19Templates() -> Element {
 
 #[component]
 pub(crate) fn S19Template(#[allow(non_snake_case)] templateSlug: String) -> Element {
-    s19_screen(
-        parity::s19::ScreenKind::Template,
-        None,
-        Some(templateSlug),
-    )
+    s19_screen(parity::s19::ScreenKind::Template, None, Some(templateSlug))
 }
 
 #[component]
@@ -688,5 +701,28 @@ pub(crate) fn Review(project_id: String) -> Element {
         },
         Some(Ok(_)) => rsx! { Redirect { to: Route::Work { project_id, item: None } } },
         Some(Err(err)) => rsx! { ErrorNotice { message: err.to_string() } },
+    }
+}
+
+#[cfg(test)]
+mod builder_project_tests {
+    use super::*;
+
+    fn factory(id: &str) -> api::Project {
+        api::Project {
+            id: id.to_owned(),
+            name: format!("Factory {id}"),
+        }
+    }
+
+    #[test]
+    fn requested_project_wins_and_unknown_falls_back_to_none() {
+        let projects = vec![factory("alpha"), factory("beta")];
+        let picked = select_project(&projects, Some("beta"));
+        assert_eq!(picked.map(|project| project.id.as_str()), Some("beta"));
+        let first = select_project(&projects, None);
+        assert_eq!(first.map(|project| project.id.as_str()), Some("alpha"));
+        assert!(select_project(&projects, Some("gamma")).is_none());
+        assert!(select_project(&[], None).is_none());
     }
 }

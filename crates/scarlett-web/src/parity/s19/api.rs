@@ -378,19 +378,47 @@ impl BuilderClient {
     }
 
     pub async fn templates(&self) -> Result<Vec<Template>, ClientError> {
-        decode(serde_json::from_str(TEMPLATE_CATALOGUE).map_err(json_error)?)
+        let response: Vec<Template> = self.get(TEMPLATE_CATALOGUE.into()).await?;
+        Ok(with_weather_template(response))
     }
 
     pub async fn template_environment(
         &self,
-        slug: &str,
+        owner: &str,
+        repo: &str,
+        branch: &str,
     ) -> Result<BTreeMap<String, String>, ClientError> {
-        let environments: BTreeMap<String, String> =
-            serde_json::from_str(TEMPLATE_ENVIRONMENTS).map_err(json_error)?;
-        let content = environments.get(slug).ok_or_else(|| {
-            ClientError::new(None, format!("No pinned environment exists for template {slug}."))
-        })?;
-        Ok(parse_env_example(content))
+        let url = format!(
+            "{GITHUB_RAW}/{}/{}/{}/.env.example",
+            encode(owner),
+            encode(repo),
+            encode(branch)
+        );
+        match self.execute(RequestSpec::get(url)).await {
+            Ok(value) => {
+                let content = value.as_str().ok_or_else(|| {
+                    ClientError::new(None, "The environment response was not text.")
+                })?;
+                Ok(parse_env_example(content))
+            }
+            Err(error) if error.status == Some(404) => Ok(BTreeMap::new()),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub async fn repository_template(
+        &self,
+        owner: &str,
+        repo: &str,
+    ) -> Result<Template, ClientError> {
+        let value = self
+            .execute(RequestSpec::get(format!(
+                "{GITHUB_API}/repos/{}/{}",
+                encode(owner),
+                encode(repo)
+            )))
+            .await?;
+        template_from_repository(&value, repo)
     }
 
     pub async fn create_install_run(&self) -> Result<InstallRun, ClientError> {
@@ -429,7 +457,61 @@ impl BuilderClient {
         })
         .await
     }
+}
 
+fn with_weather_template(response: Vec<Template>) -> Vec<Template> {
+    let mut templates = Vec::with_capacity(response.len() + 1);
+    templates.push(weather_template());
+    templates.extend(response);
+    templates
+}
+
+fn template_from_repository(value: &Value, repo: &str) -> Result<Template, ClientError> {
+    if value.get("is_template").and_then(Value::as_bool) != Some(true) {
+        return Err(ClientError::new(
+            None,
+            "Repo is not a template, please update the repo settings to make it a template",
+        ));
+    }
+    let name = value.get("name").and_then(Value::as_str).unwrap_or(repo);
+    let description = value
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    Ok(Template {
+        title: name.into(),
+        slug: name.into(),
+        description: description.into(),
+        long_description: description.into(),
+        github_url: value
+            .get("html_url")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .into(),
+        ..Default::default()
+    })
+}
+
+fn weather_template() -> Template {
+    Template {
+        title: "Weather Agent".into(),
+        slug: "weather-agent".into(),
+        github_url: "https://github.com/mastra-ai/weather-agent".into(),
+        description: "Get weather information of any city.".into(),
+        long_description:
+            "One Agent, one Workflow and one Tool to bring you the weather in your city.".into(),
+        tags: vec!["Agent".into(), "Workflow".into(), "Tool".into()],
+        supported_providers: vec![
+            "openai".into(),
+            "anthropic".into(),
+            "google".into(),
+            "groq".into(),
+        ],
+        agents: vec!["weatherAgent".into()],
+        tools: vec!["weatherTool".into()],
+        workflows: vec!["weatherWorkflow".into()],
+        ..Default::default()
+    }
 }
 
 fn decode<T: DeserializeOwned>(value: Value) -> Result<T, ClientError> {
@@ -742,7 +824,69 @@ struct RegistryPreview {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+    use std::task::{Context, Poll, Wake, Waker};
+
     use super::*;
+
+    fn block_on<F: Future>(future: F) -> F::Output {
+        struct Noop;
+        impl Wake for Noop {
+            fn wake(self: Arc<Self>) {}
+        }
+        let waker = Waker::from(Arc::new(Noop));
+        let mut context = Context::from_waker(&waker);
+        let mut future = Box::pin(future);
+        loop {
+            match future.as_mut().poll(&mut context) {
+                Poll::Ready(output) => return output,
+                Poll::Pending => std::thread::yield_now(),
+            }
+        }
+    }
+
+    struct RecordingTransport {
+        response: Value,
+        requests: Mutex<Vec<RequestSpec>>,
+    }
+
+    impl RecordingTransport {
+        fn new(response: Value) -> Self {
+            Self {
+                response,
+                requests: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl Transport for RecordingTransport {
+        fn execute(&self, request: RequestSpec) -> TransportFuture<Value> {
+            self.requests.lock().unwrap().push(request);
+            let response = self.response.clone();
+            Box::pin(async move { Ok(response) })
+        }
+
+        fn stream(&self, request: RequestSpec) -> TransportFuture<Vec<StreamEvent>> {
+            self.requests.lock().unwrap().push(request);
+            Box::pin(async move { Ok(Vec::new()) })
+        }
+    }
+
+    struct FailingTransport {
+        error: ClientError,
+    }
+
+    impl Transport for FailingTransport {
+        fn execute(&self, _request: RequestSpec) -> TransportFuture<Value> {
+            let error = self.error.clone();
+            Box::pin(async move { Err(error) })
+        }
+
+        fn stream(&self, _request: RequestSpec) -> TransportFuture<Vec<StreamEvent>> {
+            let error = self.error.clone();
+            Box::pin(async move { Err(error) })
+        }
+    }
 
     #[test]
     fn agent_filters_encode_upstream_query_names() {
@@ -792,6 +936,8 @@ mod tests {
         let client = BuilderClient::new(Arc::new(HttpTransport), "project-1");
         let scoped = client.scoped(RequestSpec::get(AGENTS)).unwrap();
         assert_eq!(scoped.project_id.as_deref(), Some("project-1"));
+        let public = client.scoped(RequestSpec::get(TEMPLATE_CATALOGUE)).unwrap();
+        assert_eq!(public.project_id, None);
         let missing = BuilderClient::new(Arc::new(HttpTransport), " ")
             .scoped(RequestSpec::get(AGENTS))
             .unwrap_err();
@@ -799,16 +945,97 @@ mod tests {
     }
 
     #[test]
-    fn pinned_templates_and_environments_are_complete() {
-        let client = BuilderClient::new(Arc::new(HttpTransport), "project-1");
-        let templates = futures::executor::block_on(client.templates()).unwrap();
-        assert!(!templates.is_empty());
-        for template in templates {
-            let environment =
-                futures::executor::block_on(client.template_environment(&template.slug)).unwrap();
-            assert!(!environment.is_empty(), "{}", template.slug);
-        }
-        assert!(futures::executor::block_on(client.template_environment("missing")).is_err());
+    fn catalogue_keeps_the_weather_template_first() {
+        let remote = Template {
+            slug: "remote".into(),
+            title: "Remote".into(),
+            ..Default::default()
+        };
+        let templates = with_weather_template(vec![remote]);
+        assert_eq!(templates.len(), 2);
+        assert_eq!(templates[0].slug, "weather-agent");
+        assert_eq!(templates[1].slug, "remote");
+        assert_eq!(with_weather_template(vec![]).len(), 1);
+    }
+
+    #[test]
+    fn repository_template_requires_the_template_flag() {
+        let rejected = template_from_repository(&serde_json::json!({"name": "plain"}), "plain");
+        assert!(rejected.is_err());
+        let template = template_from_repository(
+            &serde_json::json!({
+                "is_template": true,
+                "name": "weather-agent",
+                "description": null,
+                "html_url": "https://github.com/mastra-ai/weather-agent"
+            }),
+            "fallback",
+        )
+        .unwrap();
+        assert_eq!(template.slug, "weather-agent");
+        assert_eq!(template.description, "");
+        assert_eq!(
+            template.github_url,
+            "https://github.com/mastra-ai/weather-agent"
+        );
+        let unnamed =
+            template_from_repository(&serde_json::json!({"is_template": true}), "fallback")
+                .unwrap();
+        assert_eq!(unnamed.slug, "fallback");
+    }
+
+    #[test]
+    fn templates_come_from_the_live_catalogue_transport() {
+        let transport = Arc::new(RecordingTransport::new(
+            serde_json::json!([{"slug": "remote", "title": "Remote"}]),
+        ));
+        let client = BuilderClient::new(transport.clone(), "project-1");
+        let templates = block_on(client.templates()).unwrap();
+        assert_eq!(templates.len(), 2);
+        assert_eq!(templates[1].slug, "remote");
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].url, TEMPLATE_CATALOGUE);
+        assert_eq!(requests[0].project_id, None);
+    }
+
+    #[test]
+    fn template_environment_reads_the_raw_repository_file() {
+        let transport = Arc::new(RecordingTransport::new(serde_json::json!(
+            "OPENAI_API_KEY=********
+# comment\nMODEL=gpt-4o\n"
+        )));
+        let client = BuilderClient::new(transport.clone(), "project-1");
+        let environment =
+            block_on(client.template_environment("mastra-ai", "weather agent", "main")).unwrap();
+        assert_eq!(
+            environment.get("OPENAI_API_KEY").map(String::as_str),
+            Some("")
+        );
+        assert_eq!(environment.get("MODEL").map(String::as_str), Some("gpt-4o"));
+        assert_eq!(environment.len(), 2);
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(
+            requests[0].url,
+            "https://raw.githubusercontent.com/mastra-ai/weather%20agent/main/.env.example"
+        );
+        assert_eq!(requests[0].project_id, None);
+    }
+
+    #[test]
+    fn template_environment_treats_a_missing_file_as_empty() {
+        let transport = Arc::new(FailingTransport {
+            error: ClientError::new(Some(404), "missing"),
+        });
+        let client = BuilderClient::new(transport, "project-1");
+        let environment = block_on(client.template_environment("o", "r", "main")).unwrap();
+        assert!(environment.is_empty());
+        let failing = Arc::new(FailingTransport {
+            error: ClientError::new(Some(503), "offline"),
+        });
+        let client = BuilderClient::new(failing, "project-1");
+        let error = block_on(client.template_environment("o", "r", "main")).unwrap_err();
+        assert_eq!(error.status, Some(503));
     }
 
     #[test]

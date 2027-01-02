@@ -259,17 +259,27 @@ async fn load_models(client: &BuilderClient) -> Result<ModelList, ClientError> {
     client.get(MODELS_URL.into()).await
 }
 
-async fn load_template(client: &BuilderClient, slug: &str) -> Result<Template, ClientError> {
-    client
-        .templates()
-        .await?
-        .into_iter()
+fn catalogue_match(templates: &[Template], slug: &str) -> Option<Template> {
+    templates
+        .iter()
         .find(|template| {
             template.slug == slug
-                || (slug.starts_with("template-")
-                    && format!("template-{}", template.slug) == slug)
+                || (slug.starts_with("template-") && format!("template-{}", template.slug) == slug)
         })
-        .ok_or_else(|| ClientError::new(Some(404), format!("Unknown template: {slug}")))
+        .cloned()
+}
+
+fn repository_slug(slug: &str) -> &str {
+    slug.strip_prefix("template-").unwrap_or(slug)
+}
+
+async fn load_template(client: &BuilderClient, slug: &str) -> Result<Template, ClientError> {
+    if let Some(template) = catalogue_match(&client.templates().await?, slug) {
+        return Ok(template);
+    }
+    client
+        .repository_template("mastra-ai", repository_slug(slug))
+        .await
 }
 
 async fn observe_with_retry(
@@ -540,7 +550,9 @@ fn TemplateDetail(client: BuilderClient, context: ScreenContext) -> Element {
         async move {
             let template =
                 template.ok_or_else(|| ClientError::new(None, "Template is not loaded."))?;
-            client.template_environment(&template.slug).await
+            client
+                .template_environment("mastra-ai", &template_repo(&template), "main")
+                .await
         }
     });
 
@@ -967,6 +979,33 @@ mod tests {
             )
             .is_empty()
         );
+    }
+
+    #[test]
+    fn catalogue_lookup_accepts_prefixed_slugs_and_names_the_repository() {
+        let templates = vec![template("one", "One", &[], &[])];
+        assert_eq!(
+            catalogue_match(&templates, "one").map(|found| found.slug),
+            Some("one".into())
+        );
+        assert_eq!(
+            catalogue_match(&templates, "template-one").map(|found| found.slug),
+            Some("one".into())
+        );
+        assert!(catalogue_match(&templates, "missing").is_none());
+        assert_eq!(repository_slug("template-one"), "one");
+        assert_eq!(repository_slug("plain"), "plain");
+    }
+
+    #[test]
+    fn repository_names_come_from_the_template_url() {
+        let mut linked = template("one", "One", &[], &[]);
+        linked.github_url = "https://github.com/mastra-ai/template-one/".into();
+        assert_eq!(template_repo(&linked), "template-one");
+        let unlinked = template("one", "One", &[], &[]);
+        assert_eq!(template_repo(&unlinked), "template-one");
+        assert_eq!(repo_name("https://github.com/o/r"), "r");
+        assert_eq!(repo_name(""), "");
     }
 
     #[test]
