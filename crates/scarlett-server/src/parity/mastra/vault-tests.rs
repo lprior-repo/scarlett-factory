@@ -2,7 +2,7 @@ use std::{sync::Mutex, time::Duration};
 
 use axum::{
     body::Body,
-    http::{HeaderValue, Request, StatusCode, header},
+    http::{Request, StatusCode, header},
 };
 use http_body_util::BodyExt;
 use jiff::Timestamp;
@@ -107,9 +107,9 @@ fn request() -> VaultCredentialRequest {
         id: "ticket-1".to_owned(),
         org_id: "o".to_owned(),
         project_id: Some(project_id().to_string()),
-        environment_id: Some("e".to_owned()),
+        environment_id: None,
         user_id: "u".to_owned(),
-        agent_id: Some("a".to_owned()),
+        agent_id: None,
         label: "Acme".to_owned(),
         hosts: vec!["api.acme.test".to_owned(), "cdn.acme.test".to_owned()],
         fields: vec!["username".to_owned(), "password".to_owned()],
@@ -371,6 +371,74 @@ async fn allows_narrowing_hosts() {
         json,
         json!({"grantId": "ticket-1", "hosts": ["cdn.acme.test"]})
     );
+}
+
+#[tokio::test]
+async fn wildcard_request_hosts_cover_narrower_submitted_hosts() {
+    let mut wildcard = request();
+    wildcard.hosts = vec!["*.acme.test".to_owned()];
+    let vault = Arc::new(FakeVault::new(wildcard));
+    let (status, json) = call(
+        Some(vault.clone()),
+        Some((principal(), scope(project_id()))),
+        body(json!({"hosts": ["api.acme.test"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        json,
+        json!({"grantId": "ticket-1", "hosts": ["api.acme.test"]})
+    );
+    assert_eq!(
+        vault.grants.lock().expect("grants lock")[0].hosts,
+        ["api.acme.test".to_owned()]
+    );
+}
+
+#[tokio::test]
+async fn rejects_hosts_outside_requested_wildcard_coverage() {
+    let mut wildcard = request();
+    wildcard.hosts = vec!["*.acme.test".to_owned()];
+    let vault = Arc::new(FakeVault::new(wildcard));
+    for host in ["acme.test", "api.other.test"] {
+        let (status, json) = call(
+            Some(vault.clone()),
+            Some((principal(), scope(project_id()))),
+            body(json!({"hosts": [host]})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            json,
+            json!({"error": format!("Hosts were not requested: {host}")})
+        );
+    }
+    assert!(vault.grants.lock().expect("grants lock").is_empty());
+}
+
+#[tokio::test]
+async fn rejects_tickets_bound_to_environment_or_agent() {
+    for bound in [
+        VaultCredentialRequest {
+            environment_id: Some("e".to_owned()),
+            ..request()
+        },
+        VaultCredentialRequest {
+            agent_id: Some("a".to_owned()),
+            ..request()
+        },
+    ] {
+        let vault = Arc::new(FakeVault::new(bound));
+        let (status, json) = call(
+            Some(vault.clone()),
+            Some((principal(), scope(project_id()))),
+            body(Value::Null),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(json, json!({"error": "Credential request not found"}));
+        assert!(vault.grants.lock().expect("grants lock").is_empty());
+    }
 }
 
 #[tokio::test]

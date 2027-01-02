@@ -329,6 +329,8 @@ fn belongs_to(request: &VaultCredentialRequest, principal: &ApiPrincipal, projec
     request.org_id == principal.org_id()
         && request.project_id.as_deref() == Some(project)
         && request.user_id == principal.user_id()
+        && request.environment_id.is_none()
+        && request.agent_id.as_deref().is_none_or(str::is_empty)
 }
 
 async fn submit<V: VaultPort>(State(state): State<VaultState<V>>, request: Request) -> Response {
@@ -445,7 +447,12 @@ async fn submit_validated<V: VaultPort>(
     validate_hosts(&hosts)?;
     let extra = hosts
         .iter()
-        .filter(|host| !request.hosts.contains(*host))
+        .filter(|host| {
+            !request
+                .hosts
+                .iter()
+                .any(|requested| crypto::host_covers(requested, host))
+        })
         .cloned()
         .collect::<Vec<_>>();
     if !extra.is_empty() {
@@ -458,13 +465,9 @@ async fn submit_validated<V: VaultPort>(
         id: request.id.clone(),
         org_id: request.org_id.clone(),
         project_id: request.project_id.clone(),
-        environment_id: request.environment_id.clone(),
+        environment_id: None,
         user_id: request.user_id.clone(),
-        delegate_agent_id: request
-            .agent_id
-            .as_ref()
-            .filter(|agent| !agent.is_empty())
-            .cloned(),
+        delegate_agent_id: None,
         label: request.label.clone(),
         hosts: hosts.clone(),
         values: submission.values,

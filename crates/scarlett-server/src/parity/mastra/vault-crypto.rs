@@ -155,7 +155,7 @@ impl VaultKeys {
         let encrypted = self
             .encryption
             .encrypt(
-                nonce(&iv),
+                &Nonce::from(iv),
                 Payload {
                     msg: secret.as_bytes(),
                     aad: grant_id.as_bytes(),
@@ -185,7 +185,7 @@ impl VaultKeys {
         let decrypted = self
             .encryption
             .decrypt(
-                nonce(&iv),
+                &Nonce::from(iv),
                 Payload {
                     msg: ciphertext.as_slice(),
                     aad: grant_id.as_bytes(),
@@ -213,12 +213,6 @@ impl VaultKeys {
             mac
         ))
     }
-}
-
-fn nonce(iv: &[u8; IV_BYTES]) -> Nonce {
-    let mut nonce = Nonce::default();
-    nonce.copy_from_slice(iv);
-    nonce
 }
 
 #[derive(Deserialize)]
@@ -374,7 +368,6 @@ fn canonical_json(value: &Value) -> Value {
     }
 }
 
-#[cfg(test)]
 pub(crate) fn host_matches(pattern: &str, host: &str) -> bool {
     let pattern = pattern.to_lowercase();
     match pattern.strip_prefix('*') {
@@ -383,7 +376,6 @@ pub(crate) fn host_matches(pattern: &str, host: &str) -> bool {
     }
 }
 
-#[cfg(test)]
 pub(crate) fn host_covers(outer: &str, inner: &str) -> bool {
     let outer = outer.to_lowercase();
     let inner = inner.to_lowercase();
