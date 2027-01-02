@@ -13,7 +13,7 @@ pub(in crate::units) async fn list_agent_providers(request: Request) -> Response
     native_json(StatusCode::OK, providers_response, request.headers())
 }
 
-fn provider_listing() -> Option<Value> {
+pub(in crate::units) fn provider_listing() -> Option<Value> {
     let providers = scarlett_core::catalog::providers()?;
     if matches!(
         std::env::var("AUTO_BLOCK_EXTERNAL_PROVIDERS").as_deref(),

@@ -297,13 +297,12 @@ impl ScorerForm {
         if self.instructions.trim().is_empty() {
             errors.push(("instructions", VALIDATION_INSTRUCTIONS_REQUIRED));
         }
-        match (self.number(&self.min), self.number(&self.max)) {
+        match (Self::number(&self.min), Self::number(&self.max)) {
             (Some(min), Some(max)) if min.is_finite() && max.is_finite() && min <= max => {}
             _ => errors.push(("min", VALIDATION_SCORE_RANGE_INVALID)),
         }
         if self.ratio
-            && !self
-                .number(&self.rate)
+            && !Self::number(&self.rate)
                 .is_some_and(|rate| rate.is_finite() && (0.0..=1.0).contains(&rate))
         {
             errors.push(("rate", VALIDATION_SAMPLING_RATE_INVALID));
@@ -316,7 +315,7 @@ impl ScorerForm {
     }
 
     pub fn payload(&self) -> super::api::ScorerPayload {
-        let rate = self.number(&self.rate);
+        let rate = Self::number(&self.rate);
         super::api::ScorerPayload {
             name: self.name.clone(),
             description: Some(self.description.clone()),
@@ -498,9 +497,8 @@ mod tests {
         let packages: SystemPackages =
             serde_json::from_value(json!({"cmsEnabled": props.cms_enabled}))
                 .unwrap_or(SystemPackages { cms_enabled: false });
-        ManagementGate {
-            packages,
-            children: rsx! { button { "Create scorer" } },
+        rsx! {
+            ManagementGate { packages, button { "Create scorer" } }
         }
     }
 

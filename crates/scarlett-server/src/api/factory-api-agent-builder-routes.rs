@@ -1,8 +1,20 @@
-use axum::{Router, routing::any};
+use axum::{Router, middleware::from_fn, routing::any};
 
 use super::*;
 
 pub(super) fn router() -> Router<Original> {
+    let scoped = Router::new()
+        .route(
+            "/api/editor/builder/models/available",
+            any(factory_scarlett_api_builder::handle),
+        )
+        .route(
+            "/api/editor/builder/registries/{registry_id}/install",
+            any(factory_scarlett_api_builder::handle),
+        )
+        .route_layer(from_fn(
+            parity::mastra::stored_scope::StoredScope::resolve,
+        ));
     Router::new()
         .route(
             "/api/agent-builder",
@@ -81,10 +93,6 @@ pub(super) fn router() -> Router<Original> {
             any(factory_scarlett_api_builder::handle),
         )
         .route(
-            "/api/editor/builder/models/available",
-            any(factory_scarlett_api_builder::handle),
-        )
-        .route(
             "/api/editor/builder/infrastructure",
             any(factory_scarlett_api_builder::handle),
         )
@@ -104,8 +112,5 @@ pub(super) fn router() -> Router<Original> {
             "/api/editor/builder/registries/{registry_id}/preview",
             any(factory_scarlett_api_builder::handle),
         )
-        .route(
-            "/api/editor/builder/registries/{registry_id}/install",
-            any(factory_scarlett_api_builder::handle),
-        )
+        .merge(scoped)
 }

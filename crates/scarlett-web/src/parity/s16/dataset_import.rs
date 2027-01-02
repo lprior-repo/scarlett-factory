@@ -162,7 +162,8 @@ mod tests {
     fn json_import_accepts_arrays_and_item_envelopes() {
         let items = parse_json_items(
             r#"{"items":[{"input":{"question":"q"},"groundTruth":"a","metadata":{"source":"test"}}]}"#,
-        );
+        )
+        .unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].input, json!({"question":"q"}));
         assert_eq!(items[0].ground_truth, Some(json!("a")));

@@ -1,5 +1,5 @@
-use serde_json::{Map, Value};
 use crate::board_engine::board::RuleEvaluator;
+use serde_json::{Map, Value};
 pub(crate) fn current_field(field: &str) -> &str {
     match field {
         "author.trusted" => "item.trusted",
@@ -104,7 +104,10 @@ fn actual_number(
     actual.is_some_and(|actual| compare(actual, expected, test))
 }
 pub(crate) fn actual_of<'a>(facts: &'a Map<String, Value>, field: &str) -> &'a Value {
-    facts.get(current_field(field)).unwrap_or(&Value::Null)
+    match facts.get(current_field(field)) {
+        Some(value) => value,
+        None => &Value::Null,
+    }
 }
 pub(crate) fn aggregate_rule_matches(
     operator_is_and: bool,
@@ -203,11 +206,14 @@ fn explain_checked(
                 failed: Vec::new(),
             }
         } else {
-            let field = member
-                .get("field")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let mut failed = member.as_object().cloned().unwrap_or_default();
+            let field = match member.get("field").and_then(Value::as_str) {
+                Some(field) => field,
+                None => "",
+            };
+            let mut failed = match member.as_object() {
+                Some(object) => object.clone(),
+                None => Map::new(),
+            };
             failed.insert("actual".to_owned(), actual_of(facts, field).clone());
             Explanation {
                 matched: false,
@@ -291,8 +297,8 @@ impl RuleEvaluator for ContractRules {
 }
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
     use super::*;
+    use serde_json::json;
     fn facts(value: Value) -> Map<String, Value> {
         value.as_object().cloned().unwrap_or_default()
     }

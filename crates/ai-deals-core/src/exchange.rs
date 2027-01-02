@@ -1,4 +1,3 @@
-
 use crate::{
     core::{Cause, Usage},
     wire::{self, Precommit, Tail, Verdict},
@@ -11,9 +10,7 @@ const BAD_GATEWAY: u16 = 502;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event<'a> {
     Unreachable(Cause),
-    Head {
-        status: u16,
-    },
+    Head { status: u16 },
     Chunk(&'a [u8]),
     End,
     Broken,
@@ -85,7 +82,7 @@ impl Exchange {
         Self {
             stream,
             state: State::Head,
-            tail: Tail::default(),
+            tail: Tail::new(),
         }
     }
 
@@ -139,7 +136,7 @@ fn advance(stream: bool, tail: &mut Tail, state: State, event: Event<'_>) -> (St
         (s @ (Done | Settled(_)), _) => (s, Step::Wait),
         (Head, Event::Head { status }) if (200..300).contains(&status) => {
             let next = if stream {
-                Scan(Precommit::default())
+                Scan(Precommit::new())
             } else {
                 Whole(Vec::new())
             };
@@ -222,7 +219,9 @@ fn advance_scan(tail: &mut Tail, mut pre: Precommit, event: Event<'_>) -> (State
                 Verdict::Failed => {
                     let window = pre.into_bytes();
                     tail.push(&window);
-                    tail.push(&chunk[fits..]);
+                    if let Some(rest) = chunk.get(fits..) {
+                        tail.push(rest);
+                    }
                     let failure = Failure {
                         cause: Cause::Stream,
                         detail: Some((BAD_GATEWAY, window)),

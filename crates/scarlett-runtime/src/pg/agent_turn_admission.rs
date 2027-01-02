@@ -452,31 +452,35 @@ struct PairedTranscript<'a> {
     fingerprint: Vec<u8>,
 }
 
-fn fingerprint_field(hasher: &mut Sha256, bytes: &[u8]) {
-    hasher.update((bytes.len() as u64).to_be_bytes());
+fn fingerprint_field(hasher: &mut Sha256, bytes: &[u8]) -> Result<(), QueueAdmissionError> {
+    let length = u64::try_from(bytes.len()).map_err(|_| QueueAdmissionError::InvalidPair)?;
+    hasher.update(length.to_be_bytes());
     hasher.update(bytes);
+    Ok(())
 }
 
 /// Versioned length-prefixed encoding of the exact ordered row ids, roles,
 /// stored content bytes, and normalized UTC millisecond timestamps, hashed
 /// with SHA-256. `None` encodes the distinct empty transcript of a
 /// `KnownFailed` settlement.
-fn settlement_fingerprint(pair: Option<(&NewMessage<'_>, i64, &NewMessage<'_>, i64)>) -> Vec<u8> {
+fn settlement_fingerprint(
+    pair: Option<(&NewMessage<'_>, i64, &NewMessage<'_>, i64)>,
+) -> Result<Vec<u8>, QueueAdmissionError> {
     let mut hasher = Sha256::new();
     hasher.update([FINGERPRINT_VERSION]);
     match pair {
         Some((user, user_ms, assistant, assistant_ms)) => {
             hasher.update([FINGERPRINT_COMPLETED]);
             for (message, epoch_ms) in [(user, user_ms), (assistant, assistant_ms)] {
-                fingerprint_field(&mut hasher, message.id.as_bytes());
-                fingerprint_field(&mut hasher, message.role.as_bytes());
-                fingerprint_field(&mut hasher, message.content.as_bytes());
+                fingerprint_field(&mut hasher, message.id.as_bytes())?;
+                fingerprint_field(&mut hasher, message.role.as_bytes())?;
+                fingerprint_field(&mut hasher, message.content.as_bytes())?;
                 hasher.update(epoch_ms.to_be_bytes());
             }
         }
         None => hasher.update([FINGERPRINT_KNOWN_FAILED]),
     }
-    hasher.finalize().to_vec()
+    Ok(hasher.finalize().to_vec())
 }
 
 const fn is_leap_year(year: i64) -> bool {
@@ -512,57 +516,98 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + day_of_era - 719_468
 }
 
+struct UtcComponents {
+    year: i64,
+    month: u32,
+    day: u32,
+    hour: u32,
+    minute: u32,
+    second: u32,
+    millis: u32,
+}
+
+fn invalid_timestamp<T>() -> Result<T, QueueAdmissionError> {
+    Err(QueueAdmissionError::InvalidPairTimestamp)
+}
+
+fn parse_timestamp_field<T: std::str::FromStr>(
+    value: &str,
+    range: std::ops::Range<usize>,
+) -> Result<T, QueueAdmissionError> {
+    value
+        .get(range)
+        .ok_or(QueueAdmissionError::InvalidPairTimestamp)?
+        .parse()
+        .map_err(|_| QueueAdmissionError::InvalidPairTimestamp)
+}
+
+fn check_timestamp_shape(bytes: &[u8]) -> Result<(), QueueAdmissionError> {
+    if bytes.len() != 24 {
+        return invalid_timestamp();
+    }
+    for position in [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18, 20, 21, 22] {
+        if !bytes.get(position).is_some_and(u8::is_ascii_digit) {
+            return invalid_timestamp();
+        }
+    }
+    if bytes.get(4) != Some(&b'-')
+        || bytes.get(7) != Some(&b'-')
+        || bytes.get(10) != Some(&b'T')
+        || bytes.get(13) != Some(&b':')
+        || bytes.get(16) != Some(&b':')
+        || bytes.get(19) != Some(&b'.')
+        || bytes.get(23) != Some(&b'Z')
+    {
+        return invalid_timestamp();
+    }
+    Ok(())
+}
+
+fn parse_utc_components(value: &str) -> Result<UtcComponents, QueueAdmissionError> {
+    check_timestamp_shape(value.as_bytes())?;
+    Ok(UtcComponents {
+        year: parse_timestamp_field(value, 0..4)?,
+        month: parse_timestamp_field(value, 5..7)?,
+        day: parse_timestamp_field(value, 8..10)?,
+        hour: parse_timestamp_field(value, 11..13)?,
+        minute: parse_timestamp_field(value, 14..16)?,
+        second: parse_timestamp_field(value, 17..19)?,
+        millis: parse_timestamp_field(value, 20..23)?,
+    })
+}
+
+fn utc_components_valid(components: &UtcComponents) -> bool {
+    components.year != 0
+        && components.month > 0
+        && components.month <= 12
+        && components.day > 0
+        && components.day <= days_in_month(components.year, components.month)
+        && components.hour <= 23
+        && components.minute <= 59
+        && components.second <= 59
+}
+
 /// Strict UTC millisecond timestamp `YYYY-MM-DDTHH:MM:SS.MMMZ`, normalized to
 /// epoch milliseconds. Memory reads sort by ("createdAt", id), so the pair
 /// ordering contract is enforced on these normalized instants.
 pub fn parse_utc_millis(value: &str) -> Result<i64, QueueAdmissionError> {
-    let invalid = || QueueAdmissionError::InvalidPairTimestamp;
-    let bytes = value.as_bytes();
-    if bytes.len() != 24 {
-        return Err(invalid());
-    }
-    for position in [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18, 20, 21, 22] {
-        if !bytes[position].is_ascii_digit() {
-            return Err(invalid());
-        }
-    }
-    if bytes[4] != b'-'
-        || bytes[7] != b'-'
-        || bytes[10] != b'T'
-        || bytes[13] != b':'
-        || bytes[16] != b':'
-        || bytes[19] != b'.'
-        || bytes[23] != b'Z'
-    {
-        return Err(invalid());
-    }
-    let year: i64 = value[0..4].parse().map_err(|_| invalid())?;
-    let month: u32 = value[5..7].parse().map_err(|_| invalid())?;
-    let day: u32 = value[8..10].parse().map_err(|_| invalid())?;
-    let hour: u32 = value[11..13].parse().map_err(|_| invalid())?;
-    let minute: u32 = value[14..16].parse().map_err(|_| invalid())?;
-    let second: u32 = value[17..19].parse().map_err(|_| invalid())?;
-    let millis: u32 = value[20..23].parse().map_err(|_| invalid())?;
+    let components = parse_utc_components(value)?;
     // PostgreSQL rejects year zero on the timestamptz cast; rejecting it here
     // keeps the failure a typed InvalidPairTimestamp instead of a late
     // storage error.
-    if year == 0
-        || month == 0
-        || month > 12
-        || day == 0
-        || day > days_in_month(year, month)
-        || hour > 23
-        || minute > 59
-        || second > 59
-    {
-        return Err(invalid());
+    if !utc_components_valid(&components) {
+        return invalid_timestamp();
     }
-    let days = days_from_civil(year, month as i64, day as i64);
+    let days = days_from_civil(
+        components.year,
+        i64::from(components.month),
+        i64::from(components.day),
+    );
     Ok(days * 86_400_000
-        + hour as i64 * 3_600_000
-        + minute as i64 * 60_000
-        + second as i64 * 1_000
-        + millis as i64)
+        + i64::from(components.hour) * 3_600_000
+        + i64::from(components.minute) * 60_000
+        + i64::from(components.second) * 1_000
+        + i64::from(components.millis))
 }
 
 /// The queued transcript representation production writers store: a v2
@@ -595,7 +640,11 @@ fn validate_queued_transcript(content: &str) -> Result<(), QueueAdmissionError> 
     if parts.len() != 1 {
         return Err(malformed());
     }
-    let part_object = parts[0].as_object().ok_or_else(malformed)?;
+    let part_object = parts
+        .first()
+        .ok_or_else(malformed)?
+        .as_object()
+        .ok_or_else(malformed)?;
     let part_type = part_object
         .get("type")
         .and_then(serde_json::Value::as_str)
@@ -682,7 +731,7 @@ fn validate_pair<'a>(
         validate_queued_transcript(row.content)?;
     }
     let fingerprint =
-        settlement_fingerprint(Some((user_row, user_ms, assistant_row, assistant_ms)));
+        settlement_fingerprint(Some((user_row, user_ms, assistant_row, assistant_ms)))?;
     Ok(Some(PairedTranscript {
         user: *user_row,
         assistant: *assistant_row,
@@ -1299,7 +1348,7 @@ pub async fn settle_admission_turn(
     })?;
     let fingerprint = match pair.as_ref() {
         Some(transcript) => transcript.fingerprint.clone(),
-        None => settlement_fingerprint(None),
+        None => settlement_fingerprint(None)?,
     };
     let admission_id = permission.admission_id().to_owned();
     let mut guard = GuardedCheckout::new(pool.acquire().await.map_err(sql_err("acquire"))?);

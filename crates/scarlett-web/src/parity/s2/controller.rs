@@ -163,26 +163,24 @@ impl InstallController {
                     },
                     Err,
                 ),
-                InstallScreen::Github => state.github.validation_error().map_or_else(
-                    || {
-                        Ok(match state.github.strategy {
-                            super::model::GithubStrategyForm::Token => StepAction::new(
-                                StepKind::GithubToken(state.github.token.trim().into()),
+                InstallScreen::Github => match state.github.validation_error() {
+                    Some(error) => Err(error),
+                    None => Ok(match state.github.strategy {
+                        super::model::GithubStrategyForm::Token => StepAction::new(
+                            StepKind::GithubToken(state.github.token.trim().into()),
+                            "Failed to start GitHub setup.",
+                        ),
+                        super::model::GithubStrategyForm::App => {
+                            let Some(input) = state.github.manifest_input() else {
+                                return;
+                            };
+                            StepAction::new(
+                                StepKind::GithubApp(input),
                                 "Failed to start GitHub setup.",
-                            ),
-                            super::model::GithubStrategyForm::App => {
-                                let Some(input) = state.github.manifest_input() else {
-                                    return;
-                                };
-                                StepAction::new(
-                                    StepKind::GithubApp(input),
-                                    "Failed to start GitHub setup.",
-                                )
-                            }
-                        })
-                    },
-                    Err,
-                ),
+                            )
+                        }
+                    }),
+                },
                 _ => return,
             }
         };

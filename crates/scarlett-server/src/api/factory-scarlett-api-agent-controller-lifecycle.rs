@@ -887,7 +887,7 @@ pub(super) async fn resume_session<'a>(
     storage: &ProjectReads,
     session_id: &str,
 ) -> Result<Option<&'a mut Session>, CreateError> {
-    resume_session_in(sessions, storage, session_id, None).await
+    resume_bound_session(sessions, storage, session_id, TurnIdentity::local(), None).await
 }
 
 pub(super) async fn resume_session_in<'a>(
@@ -896,7 +896,7 @@ pub(super) async fn resume_session_in<'a>(
     session_id: &str,
     scope: Option<&ProjectScope>,
 ) -> Result<Option<&'a mut Session>, CreateError> {
-    resume_session_with(sessions, storage, session_id, TurnIdentity::local(), scope).await
+    resume_bound_session(sessions, storage, session_id, TurnIdentity::local(), scope).await
 }
 
 pub(in crate::units) async fn resume_session_for<'a>(
@@ -905,10 +905,10 @@ pub(in crate::units) async fn resume_session_for<'a>(
     session_id: &str,
     identity: TurnIdentity<'_>,
 ) -> Result<Option<&'a mut Session>, CreateError> {
-    resume_session_with(sessions, storage, session_id, identity, None).await
+    resume_bound_session(sessions, storage, session_id, identity, None).await
 }
 
-async fn resume_session_with<'a>(
+async fn resume_bound_session<'a>(
     sessions: &'a mut HashMap<String, Session>,
     storage: &ProjectReads,
     session_id: &str,

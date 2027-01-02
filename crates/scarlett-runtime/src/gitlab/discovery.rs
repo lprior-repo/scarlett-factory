@@ -209,10 +209,10 @@ impl<I: ListedIngest, S: DiscoveryStore, G: GitLabReads> Pass<'_, I, S, G> {
 }
 
 fn delivery_key(project_id: &str, event: &Value) -> String {
-    let delivery_id = event
-        .get("deliveryId")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let delivery_id = match event.get("deliveryId").and_then(Value::as_str) {
+        Some(delivery_id) => delivery_id,
+        None => "",
+    };
     format!("{project_id}\u{0}{delivery_id}")
 }
 

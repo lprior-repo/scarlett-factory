@@ -199,7 +199,7 @@ pub fn filtered_runs<'a>(
         .collect()
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct RunRouteSnapshot {
     params: QueryParams,
     page: u32,
@@ -411,9 +411,9 @@ pub fn AutomationDetailScreen(project_id: String, id: String) -> Element {
     let mut run_refresh = run_results.refresh;
     let current = automation.read().as_ref().cloned();
     let run_key = RunRequestKey::new(&id, &snapshot);
-    let run_state = run_results.state();
-    let run_page = run_state.data(&run_key).cloned();
-    let run_error = run_state.error(&run_key).cloned();
+    let run_state = run_results.state;
+    let run_page = run_state.peek().data(&run_key).cloned();
+    let run_error = run_state.peek().error(&run_key).cloned();
     let path = automations_path(&project_id);
     let detail_path = current
         .as_ref()
@@ -526,6 +526,7 @@ fn AutomationHeader(
     let detail = format!("{path}/{}", api::encode(&automation.id));
     let target = automation.target.git();
     let disabled = super::common_ui::automation_run_disabled(&automation);
+    let run_automation = automation.clone();
     rsx! {
         header {
             nav { aria_label: "Breadcrumb", Link { to: path.clone(), "Automations" } " › {automation.name}" }
@@ -534,7 +535,7 @@ fn AutomationHeader(
                 code { "{automation.id}" }
                 Link { to: format!("{detail}/edit"), "Edit" }
                 if automation.schedules().next().is_none() {
-                    button { r#type: "button", disabled: running || disabled.is_some(), title: disabled.unwrap_or("Run automation"), onclick: move |_| on_run.call(automation.clone()),
+                    button { r#type: "button", disabled: running || disabled.is_some(), title: disabled.unwrap_or("Run automation"), onclick: move |_| on_run.call(run_automation.clone()),
                         if running { "Starting…" } else { "Run" } }
                 }
             }

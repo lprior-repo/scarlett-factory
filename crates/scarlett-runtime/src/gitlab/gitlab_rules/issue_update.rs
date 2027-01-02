@@ -91,19 +91,21 @@ pub async fn apply_issue_update<S: RuleStorage, C: IssueCards>(
     )))
 }
 
-fn evaluation_request(
-    rules: &RuleSet,
-    board: &EventRules,
-    update: &IssueUpdate<'_>,
-    card: &Value,
-) -> Value {
-    let context = rule_context(update, card);
+struct Evaluation {
+    outcome: Value,
+    accepted: bool,
+    decided: bool,
+    owned: bool,
+    decisions: Vec<Value>,
+}
+
+fn evaluate_rules(rules: &RuleSet, board: &EventRules, context: &Value) -> Evaluation {
     let mut outcome = json!({ "status": "accepted" });
     let mut accepted = true;
     let mut decided = false;
     let mut decisions: Vec<Value> = Vec::new();
     if let Some(EventRule::On(handler)) = rules.select_event_rule(board, EVENT)
-        && let Some(decision) = handler(&context).filter(|decision| !decision.is_null())
+        && let Some(decision) = handler(context).filter(|decision| !decision.is_null())
     {
         decided = true;
         if decision.get("type").and_then(Value::as_str) == Some("reject") {
@@ -117,9 +119,27 @@ fn evaluation_request(
     if owned {
         decisions = decisions.into_iter().map(without_route_event).collect();
     }
+    Evaluation {
+        outcome,
+        accepted,
+        decided,
+        owned,
+        decisions,
+    }
+}
+
+fn evaluation_request(
+    rules: &RuleSet,
+    board: &EventRules,
+    update: &IssueUpdate<'_>,
+    card: &Value,
+) -> Value {
+    let context = rule_context(update, card);
+    let evaluation = evaluate_rules(rules, board, &context);
+    let mut decisions = evaluation.decisions;
     let payload = update.payload;
     let changes = payload.get("changes").filter(|changes| changes.is_object());
-    if !decided && !owned && accepted {
+    if !evaluation.decided && !evaluation.owned && evaluation.accepted {
         let delivery = Delivery {
             edited: changes.is_some_and(|changes| {
                 changes.get("title").is_some_and(Value::is_object)
@@ -131,15 +151,19 @@ fn evaluation_request(
             decisions.push(activity);
         }
     }
-    let update_event = if !owned && accepted {
+    let update_event = if !evaluation.owned && evaluation.accepted {
         update_event_for(EVENT, changes)
     } else {
         None
     };
-    if let Some(event) = update_event
-        .as_ref()
-        .and_then(|event| serde_json::to_value(event).ok())
-    {
+    let serialized = match &update_event {
+        Some(event) => match serde_json::to_value(event) {
+            Ok(event) => Some(event),
+            Err(_) => None,
+        },
+        None => None,
+    };
+    if let Some(event) = serialized {
         let from_card_session = is_factory_actor(update.actor);
         decisions.push(card_update_decision(
             update.ingress_identity,
@@ -158,42 +182,65 @@ fn evaluation_request(
         }
         _ => None,
     };
-    let mut request = json!({
-        "orgId": update.org_id,
-        "factoryProjectId": update.factory_project_id,
-        "workItemId": field(card, "id"),
-        "ingress": { "identity": update.ingress_identity },
-        "expectedRevision": field(card, "revision"),
-        "actor": update.actor,
-        "outcome": outcome,
-        "decisions": decisions,
-        "causalChain": [],
-        "now": update.clock,
-    });
+    build_request(update, card, evaluation.outcome, decisions, lists)
+}
+
+fn build_request(
+    update: &IssueUpdate<'_>,
+    card: &Value,
+    outcome: Value,
+    decisions: Vec<Value>,
+    lists: Option<Value>,
+) -> Value {
+    let mut request = Map::new();
+    request.insert("orgId".to_owned(), json!(update.org_id));
+    request.insert(
+        "factoryProjectId".to_owned(),
+        json!(update.factory_project_id),
+    );
+    request.insert("workItemId".to_owned(), field(card, "id"));
+    request.insert(
+        "ingress".to_owned(),
+        json!({ "identity": update.ingress_identity }),
+    );
+    request.insert("expectedRevision".to_owned(), field(card, "revision"));
+    request.insert("actor".to_owned(), json!(update.actor));
+    request.insert("outcome".to_owned(), outcome);
+    request.insert("decisions".to_owned(), json!(decisions));
+    request.insert("causalChain".to_owned(), json!([]));
+    request.insert("now".to_owned(), json!(update.clock));
     if let Some(metadata) = lists {
-        request["cardMetadata"] = json!({ "userId": RULE_USER_ID, "metadata": metadata });
+        request.insert(
+            "cardMetadata".to_owned(),
+            json!({ "userId": RULE_USER_ID, "metadata": metadata }),
+        );
     }
-    request
+    Value::Object(request)
 }
 
 fn rule_context(update: &IssueUpdate<'_>, card: &Value) -> Value {
-    let mut context = json!({
-        "tenant": { "orgId": update.org_id, "projectId": update.factory_project_id },
-        "actor": update.actor,
-        "ingress": { "type": "gitlab", "id": update.ingress_identity },
-        "event": EVENT,
-        "cause": format!("gitlab.{EVENT}"),
-        "causalChain": [],
-        "item": item_summary(card),
-        "itemRevision": field(card, "revision"),
-    });
+    let mut context = Map::new();
+    context.insert(
+        "tenant".to_owned(),
+        json!({ "orgId": update.org_id, "projectId": update.factory_project_id }),
+    );
+    context.insert("actor".to_owned(), json!(update.actor));
+    context.insert(
+        "ingress".to_owned(),
+        json!({ "type": "gitlab", "id": update.ingress_identity }),
+    );
+    context.insert("event".to_owned(), json!(EVENT));
+    context.insert("cause".to_owned(), json!(format!("gitlab.{EVENT}")));
+    context.insert("causalChain".to_owned(), json!([]));
+    context.insert("item".to_owned(), item_summary(card));
+    context.insert("itemRevision".to_owned(), field(card, "revision"));
     if let Some(issue) = update.issue {
-        context["issue"] = issue.clone();
+        context.insert("issue".to_owned(), issue.clone());
     }
     if let Some(repository) = update.repository {
-        context["repository"] = repository.clone();
+        context.insert("repository".to_owned(), repository.clone());
     }
-    context
+    Value::Object(context)
 }
 
 fn item_summary(card: &Value) -> Value {
@@ -220,13 +267,14 @@ fn item_summary(card: &Value) -> Value {
 }
 
 fn rejection(decision: &Value) -> Value {
-    let mut outcome = json!({ "status": "rejected" });
+    let mut outcome = Map::new();
+    outcome.insert("status".to_owned(), json!("rejected"));
     for key in ["code", "reason"] {
         if let Some(value) = decision.get(key) {
-            outcome[key] = value.clone();
+            outcome.insert(key.to_owned(), value.clone());
         }
     }
-    outcome
+    Value::Object(outcome)
 }
 
 fn note_edited(payload: &Value) -> bool {
@@ -238,11 +286,13 @@ fn note_edited(payload: &Value) -> bool {
 }
 
 fn is_factory_actor(actor: &Value) -> bool {
-    actor.get("type").and_then(Value::as_str) == Some("gitlab")
-        && actor
-            .get("factoryAuthored")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
+    if actor.get("type").and_then(Value::as_str) != Some("gitlab") {
+        return false;
+    }
+    match actor.get("factoryAuthored").and_then(Value::as_bool) {
+        Some(authored) => authored,
+        None => false,
+    }
 }
 
 fn current_lists(card: &Value, payload: &Value) -> Option<Value> {
@@ -318,11 +368,17 @@ pub(super) fn nonempty_field(value: &Value, key: &str) -> Option<String> {
 }
 
 fn field(value: &Value, key: &str) -> Value {
-    value.get(key).cloned().unwrap_or(Value::Null)
+    match value.get(key) {
+        Some(value) => value.clone(),
+        None => Value::Null,
+    }
 }
 
 fn text<'v>(value: &'v Value, key: &str) -> &'v str {
-    value.get(key).and_then(Value::as_str).unwrap_or("")
+    match value.get(key).and_then(Value::as_str) {
+        Some(text) => text,
+        None => "",
+    }
 }
 
 fn storage_failure(error: impl Display) -> Failure {

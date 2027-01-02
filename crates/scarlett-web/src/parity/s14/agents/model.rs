@@ -83,7 +83,9 @@ impl McpClient {
     pub(super) fn create_body(&self) -> Value {
         let mut body = json!({"name": self.name, "servers": self.servers});
         if !self.description.is_empty() {
-            body["description"] = json!(self.description);
+            if let Some(object) = body.as_object_mut() {
+                object.insert("description".to_owned(), json!(self.description));
+            }
         }
         body
     }
@@ -151,13 +153,32 @@ impl Default for Draft {
     }
 }
 
+static NULL: Value = Value::Null;
+
+fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
+    match value.get(key) {
+        Some(value) => value,
+        None => &NULL,
+    }
+}
+
 fn text(value: &Value) -> String {
-    value.as_str().unwrap_or_default().to_owned()
+    match value.as_str() {
+        Some(text) => text.to_owned(),
+        None => String::new(),
+    }
+}
+
+fn serialize_or<T: Serialize>(value: &T, fallback: Value) -> Value {
+    match serde_json::to_value(value) {
+        Ok(value) => value,
+        Err(_) => fallback,
+    }
 }
 
 fn merged<T: DeserializeOwned>(raw: &Value, what: &str) -> Result<BTreeMap<String, T>, String> {
     let read = |value: &Value| {
-        serde_json::from_value::<T>(value.clone())
+        T::deserialize(value)
             .map_err(|error| format!("This agent's {what} could not be read: {error}"))
     };
     let mut found = BTreeMap::new();
@@ -172,7 +193,7 @@ fn merged<T: DeserializeOwned>(raw: &Value, what: &str) -> Result<BTreeMap<Strin
             for entry in entries {
                 match entry.as_str() {
                     Some(id) => take(&json!({ id: {} }))?,
-                    None => take(&entry["value"])?,
+                    None => take(field(entry, "value"))?,
                 }
             }
         }
@@ -190,7 +211,7 @@ fn system_text(raw: &Value) -> String {
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join("\n\n"),
-        raw => text(&raw["content"]),
+        raw => text(field(raw, "content")),
     }
 }
 
@@ -200,15 +221,19 @@ fn read_model_list(raw: &Value) -> Option<Value> {
         entries
             .iter()
             .filter_map(|entry| {
-                let nested = &entry["model"];
-                let provider = nested["provider"].as_str().or(entry["provider"].as_str())?;
-                let model = nested["modelId"].as_str().or(entry["modelId"].as_str())?;
+                let nested = field(entry, "model");
+                let provider = field(nested, "provider")
+                    .as_str()
+                    .or(field(entry, "provider").as_str())?;
+                let model = field(nested, "modelId")
+                    .as_str()
+                    .or(field(entry, "modelId").as_str())?;
                 Some(json!({
-                    "id": entry["id"].as_str()?,
+                    "id": field(entry, "id").as_str()?,
                     "provider": provider,
                     "modelId": model,
-                    "enabled": entry["enabled"] != json!(false),
-                    "maxRetries": entry["maxRetries"].as_f64().map_or(json!(0), number_value),
+                    "enabled": field(entry, "enabled") != &json!(false),
+                    "maxRetries": field(entry, "maxRetries").as_f64().map_or(json!(0), number_value),
                 }))
             })
             .collect(),
@@ -216,7 +241,7 @@ fn read_model_list(raw: &Value) -> Option<Value> {
 }
 
 fn record<T: Serialize>(entries: &BTreeMap<String, T>) -> Value {
-    serde_json::to_value(entries).unwrap_or(json!({}))
+    serialize_or(entries, json!({}))
 }
 
 fn nested_tools(tools: &Entities) -> Value {
@@ -226,78 +251,103 @@ fn nested_tools(tools: &Entities) -> Value {
             let entry = providers
                 .entry(provider)
                 .or_insert_with(|| json!({"tools": {}}));
-            entry["tools"][slug] = serde_json::to_value(config).unwrap_or(json!({}));
+            if let Some(tools) = entry.get_mut("tools").and_then(Value::as_object_mut) {
+                tools.insert(slug.to_owned(), serialize_or(config, json!({})));
+            }
         }
     }
     Value::Object(providers)
 }
 
+fn read_scorers(raw: &Value) -> Result<BTreeMap<String, ScorerConfig>, String> {
+    let mut scorers = BTreeMap::new();
+    for (id, config) in merged::<Value>(raw, "scorers")? {
+        let sampling = field(&config, "sampling");
+        let rate = match field(sampling, "rate").as_f64() {
+            Some(rate) => rate,
+            None => 0.0,
+        };
+        let scorer = ScorerConfig {
+            rate: (field(sampling, "type").as_str() == Some("ratio")).then_some(rate),
+            entity: serde_json::from_value(config)
+                .map_err(|error| format!("This agent's scorers could not be read: {error}"))?,
+        };
+        scorers.insert(id, scorer);
+    }
+    Ok(scorers)
+}
+
+fn read_integration_tools(raw: &Value) -> Result<Entities, String> {
+    let mut tools = Entities::new();
+    for (provider, config) in raw.as_object().into_iter().flatten() {
+        for (slug, config) in merged(field(config, "tools"), "integration tools")? {
+            tools.insert(format!("{provider}:{slug}"), config);
+        }
+    }
+    Ok(tools)
+}
+
+fn read_mcp_clients(draft: &mut Draft, raw: &Value) {
+    for (id, config) in raw.as_object().into_iter().flatten() {
+        let key = draft.fresh_key();
+        draft.mcp_clients.push(McpClient {
+            key,
+            id: Some(id.clone()),
+            name: id.clone(),
+            description: String::new(),
+            servers: json!({}),
+            selected: match field(config, "tools").as_object() {
+                Some(tools) => tools.clone(),
+                None => Map::new(),
+            }
+            .into_iter()
+            .collect(),
+        });
+    }
+}
+
 impl Draft {
     pub(crate) fn from_agent(raw: &Value) -> Result<Self, String> {
         let mut draft = Self {
-            name: text(&raw["name"]),
-            description: text(&raw["description"]),
+            name: text(field(raw, "name")),
+            description: text(field(raw, "description")),
             model: ModelRef {
-                provider: text(&raw["model"]["provider"]),
-                name: text(&raw["model"]["name"]),
+                provider: text(field(field(raw, "model"), "provider")),
+                name: text(field(field(raw, "model"), "name")),
             },
-            model_list: read_model_list(&raw["modelList"]),
+            model_list: read_model_list(field(raw, "modelList")),
             blocks: Vec::new(),
-            tools: merged(&raw["tools"], "tools")?,
-            workflows: merged(&raw["workflows"], "workflows")?,
-            agents: merged(&raw["agents"], "sub-agents")?,
-            skills: merged(&raw["skills"], "skills")?,
-            workspace: match &raw["workspace"] {
-                Value::Array(variants) => variants.first().map(|variant| variant["value"].clone()),
+            tools: merged(field(raw, "tools"), "tools")?,
+            workflows: merged(field(raw, "workflows"), "workflows")?,
+            agents: merged(field(raw, "agents"), "sub-agents")?,
+            skills: merged(field(raw, "skills"), "skills")?,
+            workspace: match field(raw, "workspace") {
+                Value::Array(variants) => variants
+                    .first()
+                    .map(|variant| field(variant, "value").clone()),
                 Value::Null => None,
                 workspace => Some(workspace.clone()),
             },
-            memory: Memory::read(&raw["memory"]),
-            memory_ref: (raw["memory"]["type"] == "id")
-                .then(|| raw["memory"]["memoryId"].as_str().map(str::to_owned))
+            memory: Memory::read(field(raw, "memory")),
+            memory_ref: (field(field(raw, "memory"), "type").as_str() == Some("id"))
+                .then(|| {
+                    field(field(raw, "memory"), "memoryId")
+                        .as_str()
+                        .map(str::to_owned)
+                })
                 .flatten(),
-            schema: Some(&raw["requestContextSchema"])
+            schema: Some(field(raw, "requestContextSchema"))
                 .filter(|schema| schema.is_object())
                 .cloned(),
             ..Self::default()
         };
-        for (id, config) in merged::<Value>(&raw["scorers"], "scorers")? {
-            let sampling = &config["sampling"];
-            let scorer = ScorerConfig {
-                rate: (sampling["type"] == "ratio")
-                    .then(|| sampling["rate"].as_f64().unwrap_or_default()),
-                entity: serde_json::from_value(config)
-                    .map_err(|error| format!("This agent's scorers could not be read: {error}"))?,
-            };
-            draft.scorers.insert(id, scorer);
-        }
-        for (provider, config) in raw["integrationTools"].as_object().into_iter().flatten() {
-            for (slug, config) in merged(&config["tools"], "integration tools")? {
-                draft
-                    .integration_tools
-                    .insert(format!("{provider}:{slug}"), config);
-            }
-        }
+        draft.scorers = read_scorers(field(raw, "scorers"))?;
+        draft.integration_tools = read_integration_tools(field(raw, "integrationTools"))?;
         if let Some(schema) = &draft.schema {
             draft.variables = schema::read_fields(schema, &mut draft.next_key.0);
         }
-        draft.read_blocks(&raw["instructions"])?;
-        for (id, config) in raw["mcpClients"].as_object().into_iter().flatten() {
-            let key = draft.fresh_key();
-            draft.mcp_clients.push(McpClient {
-                key,
-                id: Some(id.clone()),
-                name: id.clone(),
-                description: String::new(),
-                servers: json!({}),
-                selected: config["tools"]
-                    .as_object()
-                    .cloned()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .collect(),
-            });
-        }
+        draft.read_blocks(field(raw, "instructions"))?;
+        read_mcp_clients(&mut draft, field(raw, "mcpClients"));
         Ok(draft)
     }
 
@@ -305,7 +355,7 @@ impl Draft {
         let blocks = raw.as_array().filter(|blocks| {
             blocks
                 .first()
-                .is_some_and(|block| block["type"].is_string())
+                .is_some_and(|block| field(block, "type").is_string())
         });
         let Some(blocks) = blocks else {
             self.add_block(BlockBody::Text(system_text(raw)), None);
@@ -313,16 +363,16 @@ impl Draft {
         };
         for block in blocks {
             let rules =
-                match &block["rules"] {
+                match field(block, "rules") {
                     Value::Null => None,
                     rules => Some(RuleGroup::deserialize(rules).map_err(|error| {
                         format!("A display condition could not be read: {error}")
                     })?),
                 };
-            let body = match block["type"].as_str() {
-                Some("prompt_block") => BlockBody::Text(system_text(&block["content"])),
-                Some("prompt_block_ref") => BlockBody::Shared(text(&block["id"])),
-                Some("text") => BlockBody::Text(text(&block["content"])),
+            let body = match field(block, "type").as_str() {
+                Some("prompt_block") => BlockBody::Text(system_text(field(block, "content"))),
+                Some("prompt_block_ref") => BlockBody::Shared(text(field(block, "id"))),
+                Some("text") => BlockBody::Text(text(field(block, "content"))),
                 _ => continue,
             };
             self.add_block(body, rules);
@@ -354,14 +404,10 @@ impl Draft {
 
     pub(crate) fn sync_schema(&mut self) {
         let edited = schema::object_schema(&self.variables);
-        let mut kept = self
-            .schema
-            .take()
-            .and_then(|schema| match schema {
-                Value::Object(fields) => Some(fields),
-                _ => None,
-            })
-            .unwrap_or_default();
+        let mut kept = match self.schema.take() {
+            Some(Value::Object(fields)) => fields,
+            _ => Map::new(),
+        };
         kept.remove("required");
         if let Value::Object(edited) = edited {
             kept.extend(edited);
@@ -372,7 +418,7 @@ impl Draft {
     pub(crate) fn has_variables(&self) -> bool {
         self.schema
             .as_ref()
-            .and_then(|schema| schema["properties"].as_object())
+            .and_then(|schema| field(schema, "properties").as_object())
             .is_some_and(|properties| !properties.is_empty())
     }
 
@@ -402,7 +448,9 @@ impl Draft {
                     BlockBody::Shared(id) => json!({"type": "prompt_block_ref", "id": id}),
                 };
                 if let Some(rules) = &block.rules {
-                    sent["rules"] = serde_json::to_value(rules).unwrap_or(Value::Null);
+                    if let Some(object) = sent.as_object_mut() {
+                        object.insert("rules".to_owned(), serialize_or(rules, Value::Null));
+                    }
                 }
                 sent
             })
@@ -413,12 +461,17 @@ impl Draft {
         self.scorers
             .iter()
             .map(|(id, scorer)| {
-                let mut config = serde_json::to_value(&scorer.entity).unwrap_or(json!({}));
+                let mut config = serialize_or(&scorer.entity, json!({}));
                 if let Some(rate) = scorer.rate {
-                    config["sampling"] = json!({
-                        "type": "ratio",
-                        "rate": if rate.is_finite() { number_value(rate) } else { json!(0) }
-                    });
+                    if let Some(object) = config.as_object_mut() {
+                        object.insert(
+                            "sampling".to_owned(),
+                            json!({
+                                "type": "ratio",
+                                "rate": if rate.is_finite() { number_value(rate) } else { json!(0) }
+                            }),
+                        );
+                    }
                 }
                 (id.clone(), config)
             })
@@ -466,7 +519,7 @@ impl Draft {
                 "model",
                 json!({"provider": self.model.provider, "name": self.model.name}),
             ),
-            ("tools", serde_json::to_value(tools).unwrap_or(json!({}))),
+            ("tools", serialize_or(&tools, json!({}))),
             ("integrationTools", nested_tools(&self.integration_tools)),
             ("mcpClients", Value::Object(mcp_clients)),
             ("scorers", self.scorers_body()),
@@ -528,7 +581,7 @@ impl Draft {
         Value::Object(body)
     }
 
-    pub(crate) fn problems(&self) -> Vec<(Section, &'static str, String)> {
+    fn field_problems(&self) -> Vec<(Section, &'static str, String)> {
         let mut found = Vec::new();
         let mut report = |section, field, message: &str| {
             found.push((section, field, message.to_owned()));
@@ -562,6 +615,10 @@ impl Draft {
                 "Instructions are required",
             );
         }
+        found
+    }
+
+    fn entity_problems(&self) -> Vec<(Section, &'static str, String)> {
         let too_long = |config: &EntityConfig| {
             config
                 .description
@@ -574,15 +631,25 @@ impl Draft {
             (Section::Agents, self.agents.iter()),
             (Section::Workflows, self.workflows.iter()),
         ];
+        let mut found = Vec::new();
         for (section, mut entries) in sections {
             if let Some((id, _)) = entries.find(|(_, config)| too_long(config)) {
-                report(
+                found.push((
                     section,
                     "entity",
-                    &format!("The description of {id} must be 500 characters or less"),
-                );
+                    format!("The description of {id} must be 500 characters or less"),
+                ));
             }
         }
+        found
+    }
+
+    pub(crate) fn problems(&self) -> Vec<(Section, &'static str, String)> {
+        let mut found = self.field_problems();
+        found.extend(self.entity_problems());
+        let mut report = |section, field, message: &str| {
+            found.push((section, field, message.to_owned()));
+        };
         if self
             .mcp_clients
             .iter()
@@ -591,7 +658,12 @@ impl Draft {
             report(Section::Tools, "mcp", "MCP client name is required");
         }
         for (id, scorer) in &self.scorers {
-            if too_long(&scorer.entity) {
+            if scorer
+                .entity
+                .description
+                .as_ref()
+                .is_some_and(|text| text.chars().count() > 500)
+            {
                 report(
                     Section::Scorers,
                     "entity",

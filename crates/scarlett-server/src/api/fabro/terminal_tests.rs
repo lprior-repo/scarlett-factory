@@ -115,6 +115,22 @@ impl TerminalAccess for Runs {
         let sandbox = self.sandbox(project.project_id, run);
         async move { Ok(sandbox) }.boxed()
     }
+
+    fn still_authorized<'a>(
+        &'a self,
+        project: &'a TerminalProject,
+        run: Uuid,
+    ) -> BoxFuture<'a, Result<(), Response>> {
+        self.record("reauthorize");
+        let allowed = self.sandbox(project.project_id, run);
+        async move {
+            match allowed {
+                RunSandbox::UnknownRun => Err(StatusCode::UNAUTHORIZED.into_response()),
+                _ => Ok(()),
+            }
+        }
+        .boxed()
+    }
 }
 
 struct Server {
@@ -615,8 +631,8 @@ async fn the_mounted_server_routes_the_terminal_path() -> TestResult {
         ),
         (
             "http://localhost",
-            StatusCode::NOT_IMPLEMENTED,
-            "runTerminal is not implemented",
+            StatusCode::UNAUTHORIZED,
+            "Authentication required.",
         ),
     ] {
         let request = axum::http::Request::builder()
@@ -629,13 +645,6 @@ async fn the_mounted_server_routes_the_terminal_path() -> TestResult {
         let body = axum::body::to_bytes(response.into_body(), 4096).await?;
         let body: serde_json::Value = serde_json::from_slice(&body)?;
         assert_eq!(body["errors"][0]["detail"], detail);
-        if status == StatusCode::NOT_IMPLEMENTED {
-            assert_eq!(body["errors"][0]["code"], "not_implemented");
-            assert_eq!(
-                body["errors"][0]["meta"],
-                serde_json::json!({"operation": "runTerminal", "slice": "Terminal"})
-            );
-        }
     }
     Ok(())
 }

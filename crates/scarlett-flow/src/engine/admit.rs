@@ -7,8 +7,11 @@ fn active_nodes(s: &State) -> Vec<NodeId> {
     let mut visited = 0usize;
     for index in 0..node_count {
         visited = visited.saturating_add(1);
-        let node_id = u32::try_from(index).ok().map(NodeId::new);
-        if let Some(node) = node_id.filter(|node| s.live.active(*node)) {
+        let node = match u32::try_from(index) {
+            Ok(raw) => NodeId::new(raw),
+            Err(_) => continue,
+        };
+        if s.live.active(node) {
             nodes.push(node);
         }
     }
@@ -272,7 +275,9 @@ fn acquire_scope(s: &mut State, scope: ScopeId, o: &mut Out) {
         }
         o.commands.push(Command::Acquire(scope));
     }
-    assert!(scope_held || matches!(o.commands.last(), Some(Command::Acquire(_))));
+    if !scope_held {
+        assert!(matches!(o.commands.last(), Some(Command::Acquire(_))));
+    }
 }
 
 fn complete_failure(

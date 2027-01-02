@@ -42,6 +42,8 @@ async fn retired_endpoints_are_not_mounted() -> TestResult {
         (Method::POST, "/api/memory/network/save-messages"),
         (Method::POST, "/api/memory/network/threads"),
         (Method::POST, "/api/workflows/example/observe-stream-legacy"),
+        (Method::POST, "/api/workflows/example/restart-all-active-workflow-runs"),
+        (Method::POST, "/api/workflows/example/restart-all-active-workflow-runs-async"),
         (Method::POST, "/api/workflows/example/restart-async"),
         (Method::POST, "/api/workflows/example/resume-async"),
         (Method::POST, "/api/workflows/example/resume-no-wait"),
@@ -49,6 +51,7 @@ async fn retired_endpoints_are_not_mounted() -> TestResult {
         (Method::POST, "/api/workflows/example/start-async"),
         (Method::POST, "/api/workflows/example/stream-legacy"),
         (Method::POST, "/api/workflows/example/time-travel-async"),
+        (Method::POST, "/api/workflows/example/time-travel-stream"),
         (Method::POST, "/web/config/providers/scarlett/connect"),
         (Method::POST, "/web/github/projects/example/sessions"),
     ] {

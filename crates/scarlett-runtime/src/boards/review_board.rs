@@ -35,7 +35,10 @@ pub fn review_seed() -> StoredBoard {
         .into_iter()
         .enumerate()
         .map(|(position, phase)| StoredPhase {
-            position: i32::try_from(position).unwrap_or(i32::MAX),
+            position: match i32::try_from(position) {
+                Ok(position) => position,
+                Err(_) => i32::MAX,
+            },
             ..phase
         })
         .collect(),

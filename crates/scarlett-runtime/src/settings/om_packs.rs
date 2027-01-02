@@ -5,7 +5,10 @@ use crate::settings::js::{Obj, string_value};
 const FALLBACK_OM_MODEL_ID: &str = "google/gemini-3.5-flash";
 
 pub fn default_om_model_id() -> String {
-    std::env::var("DEFAULT_OM_MODEL_ID").unwrap_or_else(|_| FALLBACK_OM_MODEL_ID.to_owned())
+    match std::env::var("DEFAULT_OM_MODEL_ID") {
+        Ok(model_id) => model_id,
+        Err(_) => FALLBACK_OM_MODEL_ID.to_owned(),
+    }
 }
 
 pub struct OmPack {
@@ -120,7 +123,10 @@ pub fn resolve_provider_om_default(
 }
 
 pub fn to_memory_model_id(model_id: &str) -> &str {
-    model_id.strip_prefix("scarlettcode/").unwrap_or(model_id)
+    match model_id.strip_prefix("scarlettcode/") {
+        Some(model_id) => model_id,
+        None => model_id,
+    }
 }
 
 fn resolve_auto_model_id(main_model_id: Option<&str>, google_usable: bool) -> Option<String> {
@@ -131,7 +137,10 @@ fn resolve_auto_model_id(main_model_id: Option<&str>, google_usable: bool) -> Op
         }
     }
     let main = main_model_id.filter(|m| !m.is_empty())?;
-    let provider = main.split('/').next().unwrap_or("");
+    let provider = match main.split('/').next() {
+        Some(provider) => provider,
+        None => "",
+    };
     let pick = match provider {
         "google" => Some(default_om_model_id()).filter(|m| !m.is_empty()),
         "anthropic" => Some("anthropic/claude-haiku-4-5".to_owned()),
@@ -149,11 +158,15 @@ pub fn resolve_auto_om_model_id(
     current_model_id: Option<&str>,
     google_usable: Option<bool>,
 ) -> String {
-    let google_usable = google_usable.unwrap_or_else(|| {
-        std::env::var("GOOGLE_GENERATIVE_AI_API_KEY").is_ok_and(|key| !key.is_empty())
-    });
+    let google_usable = match google_usable {
+        Some(usable) => usable,
+        None => std::env::var("GOOGLE_GENERATIVE_AI_API_KEY").is_ok_and(|key| !key.is_empty()),
+    };
     let Some(current) = current_model_id.filter(|m| !m.is_empty()) else {
-        return resolve_auto_model_id(None, google_usable).unwrap_or_else(default_om_model_id);
+        return match resolve_auto_model_id(None, google_usable) {
+            Some(model_id) => model_id,
+            None => default_om_model_id(),
+        };
     };
     let memory_model_id = to_memory_model_id(current);
     match resolve_auto_model_id(Some(memory_model_id), google_usable) {

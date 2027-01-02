@@ -120,14 +120,19 @@ pub(crate) fn static_system_cache_key<'a>(
     let mut total_bytes = 0usize;
     for part in parts {
         total_bytes = total_bytes.saturating_add(part.len());
-        hasher.update(&(part.len() as u64).to_be_bytes());
+        let length = match u64::try_from(part.len()) {
+            Ok(length) => length,
+            Err(_) => return None,
+        };
+        hasher.update(&length.to_be_bytes());
         hasher.update(part.as_bytes());
     }
     if total_bytes < STATIC_SYSTEM_CACHE_MIN_BYTES {
         return None;
     }
     let hex = hasher.finalize().to_hex();
-    Some(format!("{namespace}-{}", &hex[..32]))
+    let prefix = hex.get(..32)?;
+    Some(format!("{namespace}-{prefix}"))
 }
 
 #[cfg(test)]

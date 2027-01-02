@@ -96,7 +96,7 @@ pub fn MetricsDashboard(
     let mut applied_route = use_signal(|| route_query.clone());
     let route_project_id = project_id.clone();
     use_effect(use_reactive!(|route_query| {
-        if applied_route.peek() == &route_query {
+        if applied_route.peek().as_str() == route_query {
             return;
         }
         applied_route.set(route_query.clone());

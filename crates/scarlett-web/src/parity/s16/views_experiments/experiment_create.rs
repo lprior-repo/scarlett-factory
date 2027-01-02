@@ -1,7 +1,7 @@
 use super::*;
 
 #[component]
-pub(super) fn NewExperimentForm(
+pub fn NewExperimentForm(
     context: ScreenContext,
     datasets: Vec<Dataset>,
     initial: Option<Experiment>,

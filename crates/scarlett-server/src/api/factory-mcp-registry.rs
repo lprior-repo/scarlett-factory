@@ -126,9 +126,11 @@ impl Hosted {
     }
 
     fn tasks(&self, scope: Scope, catalogue: &Catalogue) -> Tasks {
+        let principal = scope.identity();
         Tasks {
             scope,
             invoker: catalogue.invoker(),
+            principal,
         }
     }
 
@@ -172,7 +174,7 @@ impl Hosted {
                     cursor: value("cursor"),
                     status: value("status"),
                     surface: value("surface"),
-                    principal_key: value("client"),
+                    principal_key: None,
                     task_key: value("key"),
                 };
                 match tasks.list(filter).await {

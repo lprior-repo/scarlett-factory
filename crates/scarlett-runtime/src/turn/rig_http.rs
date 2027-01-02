@@ -1,5 +1,5 @@
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -29,6 +29,14 @@ const DEFAULT_BODY_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_SCOPED_CLIENTS: usize = 64;
 const MAX_IDLE_CONNECTIONS_PER_HOST: usize = 2;
 const MAX_REDIRECTS: usize = 20;
+
+#[derive(Clone, Copy)]
+struct StageTimeouts {
+    connect_timeout: Duration,
+    stream_headers_timeout: Duration,
+    buffered_headers_timeout: Duration,
+    body_timeout: Duration,
+}
 
 pub struct StreamReply {
     pub status: u16,
@@ -81,7 +89,7 @@ impl ClientPool {
         transport_policy: &str,
         build: impl FnOnce() -> Result<reqwest::Client, FactoryError>,
     ) -> Result<Arc<reqwest::Client>, FactoryError> {
-        let key = client_key(base_url, tenant, credential, policy, transport_policy);
+        let key = client_key(base_url, tenant, credential, policy, transport_policy)?;
         if let Some(client) = self.clients.get(&key) {
             return Ok(Arc::clone(client));
         }
@@ -92,8 +100,8 @@ impl ClientPool {
         {
             self.clients.remove(&oldest);
         }
-        self.clients.insert(key, Arc::clone(&client));
         self.insertion_order.push_back(key);
+        self.clients.insert(key, Arc::clone(&client));
         Ok(client)
     }
 }
@@ -104,26 +112,28 @@ fn client_key(
     credential: &str,
     policy: &str,
     transport_policy: &str,
-) -> ClientKey {
-    static KEY: OnceLock<[u8; 32]> = OnceLock::new();
-    let key = KEY.get_or_init(|| *blake3::hash(uuid::Uuid::new_v4().as_bytes()).as_bytes());
-    let mut hasher = blake3::Hasher::new_keyed(key);
+) -> Result<ClientKey, FactoryError> {
+    static KEY: LazyLock<[u8; 32]> =
+        LazyLock::new(|| *blake3::hash(uuid::Uuid::new_v4().as_bytes()).as_bytes());
+    let mut hasher = blake3::Hasher::new_keyed(&KEY);
     for value in [base_url, tenant, credential, policy, transport_policy] {
-        hasher.update(&(value.len() as u64).to_be_bytes());
+        let length = u64::try_from(value.len())
+            .map_err(|_| FactoryError::new("rig http scope key length overflow"))?;
+        hasher.update(&length.to_be_bytes());
         hasher.update(value.as_bytes());
     }
-    ClientKey(*hasher.finalize().as_bytes())
+    Ok(ClientKey(*hasher.finalize().as_bytes()))
 }
 
-static CLIENT_POOL: OnceLock<Mutex<ClientPool>> = OnceLock::new();
+static CLIENT_POOL: LazyLock<Mutex<ClientPool>> = LazyLock::new(|| {
+    Mutex::new(ClientPool {
+        clients: HashMap::with_capacity(MAX_SCOPED_CLIENTS),
+        insertion_order: VecDeque::with_capacity(MAX_SCOPED_CLIENTS),
+    })
+});
 
 fn client_pool() -> &'static Mutex<ClientPool> {
-    CLIENT_POOL.get_or_init(|| {
-        Mutex::new(ClientPool {
-            clients: HashMap::with_capacity(MAX_SCOPED_CLIENTS),
-            insertion_order: VecDeque::with_capacity(MAX_SCOPED_CLIENTS),
-        })
-    })
+    &CLIENT_POOL
 }
 
 fn pooled_client(
@@ -134,17 +144,24 @@ fn pooled_client(
     transport_policy: &str,
     build: impl FnOnce() -> Result<reqwest::Client, FactoryError>,
 ) -> Result<Arc<reqwest::Client>, FactoryError> {
-    client_pool()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(
+    match client_pool().lock() {
+        Ok(pool) => pool.get(
             base_url,
             tenant,
             credential,
             policy,
             transport_policy,
             build,
-        )
+        ),
+        Err(poisoned) => poisoned.into_inner().get(
+            base_url,
+            tenant,
+            credential,
+            policy,
+            transport_policy,
+            build,
+        ),
+    }
 }
 
 pub(crate) fn pooled_transport_client(
@@ -230,10 +247,12 @@ impl RigHttp {
             credential,
             policy,
             Redirects::Follow,
-            DEFAULT_CONNECT_TIMEOUT,
-            DEFAULT_STREAM_HEADERS_TIMEOUT,
-            DEFAULT_BUFFERED_HEADERS_TIMEOUT,
-            DEFAULT_BODY_TIMEOUT,
+            StageTimeouts {
+                connect_timeout: DEFAULT_CONNECT_TIMEOUT,
+                stream_headers_timeout: DEFAULT_STREAM_HEADERS_TIMEOUT,
+                buffered_headers_timeout: DEFAULT_BUFFERED_HEADERS_TIMEOUT,
+                body_timeout: DEFAULT_BODY_TIMEOUT,
+            },
         )
     }
 
@@ -249,10 +268,12 @@ impl RigHttp {
             credential,
             policy,
             Redirects::Refuse,
-            DEFAULT_CONNECT_TIMEOUT,
-            DEFAULT_STREAM_HEADERS_TIMEOUT,
-            DEFAULT_BUFFERED_HEADERS_TIMEOUT,
-            DEFAULT_BODY_TIMEOUT,
+            StageTimeouts {
+                connect_timeout: DEFAULT_CONNECT_TIMEOUT,
+                stream_headers_timeout: DEFAULT_STREAM_HEADERS_TIMEOUT,
+                buffered_headers_timeout: DEFAULT_BUFFERED_HEADERS_TIMEOUT,
+                body_timeout: DEFAULT_BODY_TIMEOUT,
+            },
         )
     }
 
@@ -296,18 +317,20 @@ impl RigHttp {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn with_scoped_stage_timeouts(
         base_url: impl Into<String>,
         tenant: &str,
         credential: &str,
         policy: &str,
         redirects: Redirects,
-        connect_timeout: Duration,
-        stream_headers_timeout: Duration,
-        buffered_headers_timeout: Duration,
-        body_timeout: Duration,
+        timeouts: StageTimeouts,
     ) -> Result<Self, FactoryError> {
+        let StageTimeouts {
+            connect_timeout,
+            stream_headers_timeout,
+            buffered_headers_timeout,
+            body_timeout,
+        } = timeouts;
         let base_url = base_url.into();
         let transport_policy = format!(
             "rig-http-v1:connect-nanos={}:redirects={redirects:?}",
@@ -346,8 +369,10 @@ impl RigHttp {
         let response = self.execute(request, self.stream_headers_timeout).await?;
         let status = response.status().as_u16();
         let headers = response.headers().clone();
+        let limit = u64::try_from(MAX_BODY_BYTES)
+            .map_err(|_| FactoryError::new("rig http body limit overflow"))?;
         if let Some(declared) = response.content_length()
-            && declared > MAX_BODY_BYTES as u64
+            && declared > limit
         {
             return Err(FactoryError::from(oversize(MAX_BODY_BYTES)));
         }
@@ -562,7 +587,8 @@ mod pool_tests {
             "credential",
             "policy",
             "transport-a",
-        );
+        )
+        .expect("client key lengths fit u64");
         for tenant in 0..=MAX_SCOPED_CLIENTS {
             let tenant = format!("tenant-{tenant}");
             let _ = get(&mut pool, &tenant, "credential", "policy");

@@ -2144,11 +2144,8 @@ impl TurnRuntime {
             return Err(TurnStartError::ThreadReserved);
         }
         let interactive = dispatch.is_none();
-        let lease_scope = dispatch_lease_scope(
-            &self.pool,
-            dispatch.as_ref().map(|job| job.run),
-        )
-        .await?;
+        let lease_scope =
+            dispatch_lease_scope(&self.pool, dispatch.as_ref().map(|job| job.run)).await?;
         let read_only = identity.access == super::lifecycle::TurnAccess::FabroInteractive;
         let read_identity = read_only.then(|| {
             (
@@ -2672,10 +2669,12 @@ impl TurnRuntime {
                 storage.integrations,
             )
             .await?
-            .map(|authority| interactive::PlanWorkspace::Registered {
-                storage: storage.clone(),
-                entry,
-                user: authority.owner().to_owned(),
+            .map(|authority| {
+                interactive::PlanWorkspace::registered(
+                    storage.clone(),
+                    entry,
+                    authority.owner().to_owned(),
+                )
             })
         } else {
             roots.map(|roots| interactive::PlanWorkspace::Root(roots.worktree.clone()))

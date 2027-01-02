@@ -1,5 +1,5 @@
 use std::future::Future;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use jiff::Timestamp;
 use serde_json::Value;
@@ -316,7 +316,8 @@ async fn pending_create_replays_and_enqueue_happens_once() {
     invalid_inputs.normalized_origin = "https://github.com:444/acme/widgets".to_owned();
     runs.inputs = Ok(invalid_inputs);
     runs.model = Err(RunFacadeError::Unavailable("missing model".to_owned()));
-    let service = PullRequestService::new(runs, service.store.clone(), None::<FakeGithub>);
+    let service: PullRequestService<FakeRuns, FakeGithub> =
+        PullRequestService::new(runs, service.store.clone(), None);
     let (status, replay) = service
         .create(
             &scope().external_id,

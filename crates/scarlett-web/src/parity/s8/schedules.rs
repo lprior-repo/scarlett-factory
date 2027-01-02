@@ -498,7 +498,7 @@ fn ScheduleDetail(
                     }
                     section { "data-testid": "schedule-triggers-panel",
                         h2 { "Trigger history" }
-                        if let Some(cause) = history_error {
+                        if let Some(cause) = &history_error {
                             ErrorState { title: "Failed to load trigger history".to_owned(), message: cause.message.clone(), on_retry: move |_| on_retry_history.call(()) }
                         }
                         if history_pending {

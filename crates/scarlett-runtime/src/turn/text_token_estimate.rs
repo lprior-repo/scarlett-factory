@@ -12,10 +12,13 @@ const TOKEN_SPLIT_PATTERN: &str = r#"(?:[\x{0009}-\x{000D}\x{0020}\x{00A0}\x{168
 const EMOJI_SEGMENT_PATTERN: &str =
     r"\A\p{Extended_Pictographic}[\p{Extended_Pictographic}\p{Emoji_Component}]*\z";
 
-static TOKEN_SEPARATOR_REGEX: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(TOKEN_SPLIT_PATTERN).ok());
-static EMOJI_SEGMENT_REGEX: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(EMOJI_SEGMENT_PATTERN).ok());
+static TOKEN_SEPARATOR_REGEX: LazyLock<Result<Regex, TextTokenEstimateError>> =
+    LazyLock::new(|| {
+        Regex::new(TOKEN_SPLIT_PATTERN).map_err(|_| TextTokenEstimateError::RegexPatternUnavailable)
+    });
+static EMOJI_SEGMENT_REGEX: LazyLock<Result<Regex, TextTokenEstimateError>> = LazyLock::new(|| {
+    Regex::new(EMOJI_SEGMENT_PATTERN).map_err(|_| TextTokenEstimateError::RegexPatternUnavailable)
+});
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextTokenEstimateError {
@@ -96,15 +99,17 @@ pub fn observational_memory_text_annotation(
 }
 
 fn token_separator_regex() -> Result<&'static Regex, TextTokenEstimateError> {
-    TOKEN_SEPARATOR_REGEX
-        .as_ref()
-        .ok_or(TextTokenEstimateError::RegexPatternUnavailable)
+    match &*TOKEN_SEPARATOR_REGEX {
+        Ok(regex) => Ok(regex),
+        Err(error) => Err(*error),
+    }
 }
 
 fn emoji_segment_regex() -> Result<&'static Regex, TextTokenEstimateError> {
-    EMOJI_SEGMENT_REGEX
-        .as_ref()
-        .ok_or(TextTokenEstimateError::RegexPatternUnavailable)
+    match &*EMOJI_SEGMENT_REGEX {
+        Ok(regex) => Ok(regex),
+        Err(error) => Err(*error),
+    }
 }
 
 fn estimate_text_slice(

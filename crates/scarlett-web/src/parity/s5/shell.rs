@@ -267,9 +267,7 @@ pub fn set_query(key: &str, value: Option<&str>, replace: bool) {
     let Some(window) = web_sys::window() else {
         return;
     };
-    let Ok(location) = window.location() else {
-        return;
-    };
+    let location = window.location();
     let Ok(search) = location.search() else {
         return;
     };
@@ -319,9 +317,7 @@ pub fn set_hash(value: Option<&str>, replace: bool) {
     let Some(window) = web_sys::window() else {
         return;
     };
-    let Ok(location) = window.location() else {
-        return;
-    };
+    let location = window.location();
     let path = location.pathname().unwrap_or_default();
     let search = location.search().unwrap_or_default();
     let hash = value
@@ -344,7 +340,7 @@ pub fn deep_link() -> Option<String> {
     #[cfg(target_arch = "wasm32")]
     {
         let hash = web_sys::window()
-            .and_then(|window| window.location().ok())
+            .and_then(|window| Some(window.location()))
             .and_then(|location| location.hash().ok())?;
         let value = hash.strip_prefix("#file=")?;
         return percent_encoding::percent_decode_str(value)

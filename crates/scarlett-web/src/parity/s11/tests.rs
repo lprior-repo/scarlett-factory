@@ -586,7 +586,7 @@ fn selecting_while_delete_is_pending_invalidates_the_original_dialog_target() {
         created_at: None,
         updated_at: None,
     });
-    let stale_target = model.delete_target().unwrap();
+    let stale_target = model.delete_target();
     assert_eq!(model.request_delete(), Ok("query-a".to_owned()));
     model.select_query(SavedQuery {
         id: "query-b".to_owned(),
@@ -595,19 +595,19 @@ fn selecting_while_delete_is_pending_invalidates_the_original_dialog_target() {
         created_at: None,
         updated_at: None,
     });
-    assert!(!model.owns_delete_target(&stale_target));
-    assert_ne!(model.delete_target(), Some(stale_target));
+    assert!(!model.owns_delete_target(stale_target.as_ref().unwrap()));
+    assert_ne!(model.delete_target(), stale_target);
     assert!(!model.deleting);
     assert_eq!(model.failed_delete, None);
     assert!(model.retry().is_none());
     assert_eq!(
-        model.finish_delete_for("project-a", &stale_target, Ok(())),
+        model.finish_delete_for("project-a", stale_target.as_ref().unwrap(), Ok(())),
         None
     );
     assert_eq!(model.query_id.as_deref(), Some("query-b"));
     assert_eq!(model.draft.name, "Query B");
-    let current_target = model.delete_target().unwrap();
-    assert_eq!(current_target.query_id, "query-b");
+    let current_target = model.delete_target();
+    assert_eq!(current_target.as_ref().unwrap().query_id, "query-b");
     assert_eq!(model.request_delete(), Ok("query-b".to_owned()));
 }
 

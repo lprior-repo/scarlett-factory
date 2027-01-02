@@ -70,7 +70,10 @@ fn summarize_state_write(
     }
     let patch_bytes = patch_bytes();
     let patch_count = u64::from(patch_bytes.is_some());
-    let patch_bytes = patch_bytes.unwrap_or(0);
+    let patch_bytes = match patch_bytes {
+        Some(bytes) => bytes,
+        None => 0,
+    };
     if has_base {
         return Some(StateColumnsWrite {
             reset: true,
@@ -140,19 +143,27 @@ pub fn is_state_checkpoint_due(columns: StoredStateColumns) -> bool {
             .is_some_and(|state_bytes| columns.state_patch_bytes > state_bytes)
 }
 
+fn usize_len_json(extra: usize) -> u64 {
+    match u64::try_from(extra) {
+        Ok(length) => length,
+        Err(_) => u64::MAX,
+    }
+}
+
 fn patch_json_length(ops: &[OwnedPatchOp]) -> u64 {
-    2 + ops.iter().map(patch_op_json_length).sum::<u64>() + ops.len().saturating_sub(1) as u64
+    2 + ops.iter().map(patch_op_json_length).sum::<u64>()
+        + usize_len_json(ops.len().saturating_sub(1))
 }
 
 fn patch_op_json_length(op: &OwnedPatchOp) -> u64 {
     match op {
         OwnedPatchOp::Set { path, value } => {
-            r#"{"op":"set","path":,"value":}"#.len() as u64
+            usize_len_json(r#"{"op":"set","path":,"value":}"#.len())
                 + path_json_length(path)
                 + json_length(value)
         }
         OwnedPatchOp::Delete { path } => {
-            r#"{"op":"delete","path":}"#.len() as u64 + path_json_length(path)
+            usize_len_json(r#"{"op":"delete","path":}"#.len()) + path_json_length(path)
         }
     }
 }
@@ -165,7 +176,7 @@ fn path_json_length(path: &[OwnedSegment]) -> u64 {
             OwnedSegment::Index(index) => js_number_json_length(*index as f64),
         })
         .sum::<u64>()
-        + path.len().saturating_sub(1) as u64
+        + usize_len_json(path.len().saturating_sub(1))
 }
 
 pub(crate) fn json_length(value: &Value) -> u64 {
@@ -176,7 +187,8 @@ pub(crate) fn json_length(value: &Value) -> u64 {
         Value::Number(number) => number_json_length(number),
         Value::String(string) => string_json_length(string),
         Value::Array(values) => {
-            2 + values.iter().map(json_length).sum::<u64>() + values.len().saturating_sub(1) as u64
+            2 + values.iter().map(json_length).sum::<u64>()
+                + usize_len_json(values.len().saturating_sub(1))
         }
         Value::Object(fields) => object_json_length(fields),
     }
@@ -202,20 +214,21 @@ fn string_character_json_length(character: char) -> u64 {
     match character {
         '"' | '\\' | '\u{8}' | '\u{c}' | '\n' | '\r' | '\t' => 2,
         '\u{0}'..='\u{1f}' => 6,
-        character => character.len_utf16() as u64,
+        character => usize_len_json(character.len_utf16()),
     }
 }
 
 fn number_json_length(number: &Number) -> u64 {
-    number
-        .as_f64()
-        .map_or_else(|| number.to_string().len() as u64, js_number_json_length)
+    number.as_f64().map_or_else(
+        || usize_len_json(number.to_string().len()),
+        js_number_json_length,
+    )
 }
 
 fn js_number_json_length(value: f64) -> u64 {
     if value == 0.0 {
         1
     } else {
-        ryu_js::Buffer::new().format(value).len() as u64
+        usize_len_json(ryu_js::Buffer::new().format(value).len())
     }
 }

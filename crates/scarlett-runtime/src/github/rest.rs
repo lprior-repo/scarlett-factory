@@ -10,8 +10,8 @@ pub fn split_repo_full_name(full_name: &str) -> Option<RepoParts<'_>> {
         return None;
     }
     Some(RepoParts {
-        owner: &full_name[..slash],
-        repo: &full_name[slash + 1..],
+        owner: full_name.get(..slash)?,
+        repo: full_name.get(slash + 1..)?,
     })
 }
 

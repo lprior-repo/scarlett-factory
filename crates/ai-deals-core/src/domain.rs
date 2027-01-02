@@ -127,7 +127,11 @@ impl Spend {
     }
     pub fn of(tokens: Tokens, price: Micro) -> Self {
         let scaled = u128::from(tokens.get()) * u128::from(price.get());
-        Self(u64::try_from(scaled.div_ceil(1_000_000)).unwrap_or(u64::MAX))
+        let scaled = scaled.div_ceil(1_000_000);
+        Self(match u64::try_from(scaled) {
+            Ok(value) => value,
+            Err(_) => u64::MAX,
+        })
     }
     pub fn plus(self, other: Self) -> Self {
         Self(self.0.saturating_add(other.0))
@@ -143,9 +147,10 @@ impl Discount {
         if list == 0 {
             return None;
         }
-        u8::try_from(list.saturating_sub(ask) * 100 / list)
-            .ok()
-            .map(Self)
+        match u8::try_from(list.saturating_sub(ask) * 100 / list) {
+            Ok(value) => Some(Self(value)),
+            Err(_) => None,
+        }
     }
     pub const fn get(self) -> u8 {
         self.0
@@ -247,7 +252,11 @@ impl Tps {
         if samples < Self::MIN_SAMPLES || !p50.is_finite() || !(0.0..1_000_000.0).contains(&p50) {
             return None;
         }
-        u32::try_from((p50 * 10.0).floor() as i64).ok().map(Self)
+        let tenths = (p50 * 10.0).floor() as i64;
+        match u32::try_from(tenths) {
+            Ok(value) => Some(Self(value)),
+            Err(_) => None,
+        }
     }
     pub const fn tenths(self) -> u32 {
         self.0

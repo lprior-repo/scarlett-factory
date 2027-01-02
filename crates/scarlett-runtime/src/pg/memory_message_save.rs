@@ -103,7 +103,10 @@ async fn upsert_message(
         .bind(thread_id)
         .bind(content_text(&JsValue::from(message.content)))
         .bind(message.role)
-        .bind(message.msg_type.unwrap_or("v2"))
+        .bind(match message.msg_type {
+            Some(msg_type) => msg_type,
+            None => "v2",
+        })
         .bind(resource_id)
         .bind(message.created_at)
         .execute(&mut **tx)

@@ -41,6 +41,7 @@ mod workflow_json;
 pub use workflow_json::WorkflowJsonError;
 pub mod factory_attempt_archive;
 pub mod work_item_funding;
+pub mod workflow_legacy_project;
 pub mod workflow_lifecycle;
 pub mod workflow_owner_leases;
 pub mod workflow_run_checkpoints;

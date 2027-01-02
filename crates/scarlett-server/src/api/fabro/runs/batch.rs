@@ -107,9 +107,9 @@ fn succeeded(id: RunId, outcome: &'static str, run: Option<Value>) -> Item {
     }
 }
 
-fn failed(id: RunId, error: ApiError) -> Item {
+fn failed(id: RunId, error: ApiError, not_found: &'static str) -> Item {
     let outcome = match error.status() {
-        StatusCode::NOT_FOUND => "not_found",
+        StatusCode::NOT_FOUND => not_found,
         StatusCode::CONFLICT => "conflict",
         _ => "error",
     };
@@ -138,7 +138,7 @@ async fn lifecycle_item(
             };
             succeeded(id, outcome, Some(run_json(&view)))
         }
-        Err(error) => failed(id, error),
+        Err(error) => failed(id, error, "not_found"),
     }
 }
 
@@ -174,7 +174,7 @@ pub async fn delete(State(state): State<RunsState>, mut call: Call) -> Result<Re
         results.push(match state.store.delete(&scope, id, request.force).await {
             Ok(Deletion::Deleted) => succeeded(id, "deleted", None),
             Ok(Deletion::AlreadyAbsent) => succeeded(id, "already_absent", None),
-            Err(error) => failed(id, delete_error(id, error)),
+            Err(error) => failed(id, delete_error(id, error), "error"),
         });
     }
     Ok(respond(results))

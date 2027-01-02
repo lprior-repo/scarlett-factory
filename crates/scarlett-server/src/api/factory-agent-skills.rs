@@ -11,6 +11,7 @@ use crate::original::Original;
 use super::factory_request_auth::{LOCAL_USER_ID, RequestAuth, resolve_request_auth};
 use super::factory_scarlett_api_agent_controller::{Registry, TurnRuntime, submit_message};
 use super::{ProjectReads, native_json};
+use scarlett_runtime::session_runtime::workspace_scope::WorkspaceScope;
 
 const CONTROLLER_ID: &str = "code";
 const MAX_SESSION_ID_LENGTH: usize = 512;
@@ -275,10 +276,20 @@ async fn activation(
     headers: &HeaderMap,
 ) -> Result<Activation, Response> {
     #[cfg(target_os = "linux")]
-    if let Some(entry) = storage.sessions.session_workspace(session) {
+    let scoped = project
+        .and_then(|project| uuid::Uuid::parse_str(project).ok())
+        .map(|project| WorkspaceScope::new(&auth.org_id, project, &auth.user_id))
+        .and_then(|scope| {
+            storage
+                .sessions
+                .session_workspace_scoped(session, &scope)
+                .map(|entry| (scope, entry))
+        });
+    #[cfg(target_os = "linux")]
+    if let Some((scope, entry)) = scoped {
         use super::factory_scarlett_api_workspaces::{registrations, workspace_skills};
         let identifier = name.to_owned();
-        let result = registrations::read_entry(storage, auth, entry, move |checkout| {
+        let result = registrations::read_entry(storage, &scope, entry, move |checkout| {
             workspace_skills::activation(checkout, &identifier)
         })
         .await

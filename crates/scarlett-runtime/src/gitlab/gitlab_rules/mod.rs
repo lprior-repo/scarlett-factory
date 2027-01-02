@@ -2,7 +2,7 @@ mod arrival;
 mod event;
 mod issue_update;
 mod keys;
-mod target;
+mod routing;
 
 use crate::integration_core::Failure;
 use scarlett_core::contracts::gitlab_subscription_key::normalize_subscription_host;
@@ -15,7 +15,7 @@ pub use arrival::{embedded_author, merge_request_head, untrusted_arrival};
 pub use event::event_name;
 pub use issue_update::{IssueCards, IssueUpdate, IssueUpdateOutcome, apply_issue_update};
 pub use keys::route_source_keys;
-pub use target::Route;
+pub use routing::Route;
 
 pub struct ConfiguredKey {
     pub installation_external_id: String,
@@ -116,7 +116,7 @@ pub async fn ingest<P: RulePorts>(
     let project_number: &Number = project_id;
     let repository_id = project_number.to_string();
 
-    let found = target::targets(ports, &repository_id, &host).await?;
+    let found = routing::targets(ports, &repository_id, &host).await?;
     if found.is_empty() {
         return Ok(Ingest::Done(Status::Ignored));
     }
@@ -124,13 +124,13 @@ pub async fn ingest<P: RulePorts>(
     let mut decisions = Vec::with_capacity(found.len());
     for candidate in found {
         decisions
-            .push(target::decide_target(ports, parsed, &candidate, &host, project_number).await?);
+            .push(routing::decide_target(ports, parsed, &candidate, &host, project_number).await?);
     }
 
     let routes: Vec<Route> = decisions
         .iter()
         .filter_map(|decision| match decision {
-            target::Decision::Eligible(route) => Some(route.clone()),
+            routing::Decision::Eligible(route) => Some(route.clone()),
             _ => None,
         })
         .collect();
@@ -138,7 +138,7 @@ pub async fn ingest<P: RulePorts>(
         return Ok(Ingest::Routed(Routed { event, routes }));
     }
     Ok(Ingest::Done(match decisions.first() {
-        Some(target::Decision::Missing) => Status::Missing,
+        Some(routing::Decision::Missing) => Status::Missing,
         _ => Status::Ignored,
     }))
 }
@@ -162,7 +162,10 @@ pub(crate) fn host_from_payload(parsed: &ParsedGitLabWebhook) -> Option<String> 
     else {
         return declared;
     };
-    let url = Url::parse(project_url).ok()?;
+    let url = match Url::parse(project_url) {
+        Ok(url) => url,
+        Err(_) => return None,
+    };
     let payload_host = url_host(&url)?;
     let payload_host = normalize_host(&payload_host);
     match declared {

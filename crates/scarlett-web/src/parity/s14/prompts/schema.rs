@@ -132,7 +132,10 @@ impl Variable {
                 .and_then(|items| items.properties.as_deref()),
             _ => None,
         };
-        properties.unwrap_or_default()
+        match properties {
+            Some(properties) => properties,
+            None => &[],
+        }
     }
 
     fn drop_unfit_keys(&mut self, previous: FieldType, kind: FieldType) {
@@ -320,7 +323,10 @@ fn property_type(property: &Value) -> (&str, bool) {
             let mut names = kinds.iter().filter_map(Value::as_str);
             let nullable = kinds.iter().any(|kind| kind == "null");
             (
-                names.find(|kind| *kind != "null").unwrap_or("string"),
+                match names.find(|kind| *kind != "null") {
+                    Some(kind) => kind,
+                    None => "string",
+                },
                 nullable,
             )
         }
@@ -379,23 +385,19 @@ pub(super) fn to_schema(variables: &[Variable]) -> Value {
 }
 
 pub(super) fn variables(schema: &Value) -> Vec<Variable> {
-    let required: Vec<&str> = schema
-        .get("required")
-        .and_then(Value::as_array)
-        .map(|names| names.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
-    schema
-        .get("properties")
-        .and_then(Value::as_object)
-        .map(|properties| {
-            properties
-                .iter()
-                .map(|(name, property)| {
-                    Variable::from_property(name, property, !required.contains(&name.as_str()))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+    let required: Vec<&str> = match schema.get("required").and_then(Value::as_array) {
+        Some(names) => names.iter().filter_map(Value::as_str).collect(),
+        None => Vec::new(),
+    };
+    match schema.get("properties").and_then(Value::as_object) {
+        Some(properties) => properties
+            .iter()
+            .map(|(name, property)| {
+                Variable::from_property(name, property, !required.contains(&name.as_str()))
+            })
+            .collect(),
+        None => Vec::new(),
+    }
 }
 
 pub(super) fn has_properties(schema: &Value) -> bool {
@@ -457,12 +459,14 @@ impl FieldOption {
         let kind = primary_type(property);
         Self {
             path,
-            label: property
+            label: match property
                 .get("title")
                 .and_then(Value::as_str)
                 .filter(|title| !title.is_empty())
-                .unwrap_or(name)
-                .to_owned(),
+            {
+                Some(title) => title.to_owned(),
+                None => name.to_owned(),
+            },
             choices: property.get("enum").and_then(Value::as_array).cloned(),
             items: (kind == "array")
                 .then(|| property.get("items").cloned())
@@ -489,23 +493,20 @@ pub(super) fn primary_type(property: &Value) -> &str {
 }
 
 fn options_in(container: &Value, parent: &str) -> Vec<FieldOption> {
-    container
-        .get("properties")
-        .and_then(Value::as_object)
-        .map(|properties| {
-            properties
-                .iter()
-                .map(|(name, property)| {
-                    let path = if parent.is_empty() {
-                        name.clone()
-                    } else {
-                        format!("{parent}.{name}")
-                    };
-                    FieldOption::new(path, name, property)
-                })
-                .collect()
+    let Some(properties) = container.get("properties").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    properties
+        .iter()
+        .map(|(name, property)| {
+            let path = if parent.is_empty() {
+                name.clone()
+            } else {
+                format!("{parent}.{name}")
+            };
+            FieldOption::new(path, name, property)
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 pub(super) fn field_at(schema: &Value, path: &str) -> Option<FieldOption> {
@@ -529,9 +530,12 @@ pub(super) fn field_levels(schema: &Value, path: &str) -> Vec<FieldLevel> {
     let segments: Vec<&str> = path.split('.').filter(|part| !part.is_empty()).collect();
     let mut levels = vec![FieldLevel {
         options: options_in(schema, ""),
-        value: segments.first().copied().unwrap_or_default().to_owned(),
+        value: match segments.first().copied() {
+            Some(first) => first.to_owned(),
+            None => String::new(),
+        },
     }];
-    if levels[0].options.is_empty() {
+    if levels.first().is_none_or(|level| level.options.is_empty()) {
         return Vec::new();
     }
     let mut container = schema;
@@ -550,10 +554,10 @@ pub(super) fn field_levels(schema: &Value, path: &str) -> Vec<FieldLevel> {
         parent.push_str(segment);
         levels.push(FieldLevel {
             options: options_in(property, &parent),
-            value: segments
-                .get(index + 1)
-                .map(|next| format!("{parent}.{next}"))
-                .unwrap_or_default(),
+            value: match segments.get(index + 1) {
+                Some(next) => format!("{parent}.{next}"),
+                None => String::new(),
+            },
         });
         container = property;
     }

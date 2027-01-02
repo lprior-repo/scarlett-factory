@@ -2,6 +2,7 @@ use super::super::{
     ProjectReads, factory_request_auth::resolve_request_auth,
     factory_scarlett_api_workflow_stream as stream,
     factory_scarlett_api_workflows::dynamic::Services, native_json,
+    parity::mastra::stored_scope::StoredScope,
 };
 use super::{
     Failure, MARKER, MISSING, STORE_ERROR, builder_graph, duplicate_run_id_issue, invalid_query,
@@ -21,8 +22,8 @@ use scarlett_runtime::pg::{
         write_workflow_run_checkpoint_in_tx,
     },
     workflow_snapshot_compat::{
-        read_v2_workflow_run_detail, read_v2_workflow_run_detail_in_tx,
-        read_v2_workflow_run_detail_with_header_owner,
+        read_v2_workflow_run_detail_project, read_v2_workflow_run_detail_project_in_tx,
+        read_v2_workflow_run_detail_with_header_owner_and_resource,
     },
 };
 use serde_json::{Map, Value, json};
@@ -98,6 +99,8 @@ struct Job {
     headers: HeaderMap,
     extensions: Extensions,
     owner: String,
+    project_id: String,
+    scope: StoredScope,
     id: String,
     context: Value,
     data: Value,
@@ -111,8 +114,13 @@ enum Operation {
     Create,
     Resume,
 }
-async fn read(pool: &PgPool, id: &str, owner: &str) -> Result<Option<Value>, Failure> {
-    let Some(row) = read_v2_workflow_run_detail(pool, WORKFLOW, id)
+async fn read(
+    pool: &PgPool,
+    id: &str,
+    owner: &str,
+    project_id: &str,
+) -> Result<Option<Value>, Failure> {
+    let Some(row) = read_v2_workflow_run_detail_project(pool, WORKFLOW, id, project_id, None)
         .await
         .map_err(|_| STORE_ERROR)?
     else {
@@ -134,6 +142,9 @@ impl Job {
         )
     }
     fn owns(&self, row: &super::BuilderCheckpoint) -> bool {
+        if row.project_id.as_deref() != Some(self.project_id.as_str()) {
+            return false;
+        }
         match row.resource_id.as_deref() {
             Some(owner) => owner == self.owner,
             None => row.header["status"] == "pending",
@@ -141,7 +152,16 @@ impl Job {
     }
     async fn prepare(&self) -> Result<Prepared, Failure> {
         let mut tx = self.storage.pool.begin().await.map_err(|_| STORE_ERROR)?;
-        let previous = locked_checkpoint(&mut tx, WORKFLOW, &self.id, None, None).await?;
+        let previous = locked_checkpoint(
+            &mut tx,
+            WORKFLOW,
+            &self.id,
+            None,
+            Some(&self.project_id),
+            None,
+            None,
+        )
+        .await?;
         let Some(previous) = previous else {
             if self.operation != Operation::Create {
                 return Err(MISSING);
@@ -163,11 +183,17 @@ impl Job {
             if run["status"] != "suspended" || run[MARKER] != self.project_key() {
                 return Err(CONFLICT);
             }
-            let mut snapshot = read_v2_workflow_run_detail_in_tx(&mut tx, WORKFLOW, &self.id)
-                .await
-                .map_err(|_| STORE_ERROR)?
-                .ok_or(MISSING)?
-                .snapshot;
+            let mut snapshot = read_v2_workflow_run_detail_project_in_tx(
+                &mut tx,
+                WORKFLOW,
+                &self.id,
+                &self.project_id,
+                None,
+            )
+            .await
+            .map_err(|_| STORE_ERROR)?
+            .ok_or(MISSING)?
+            .snapshot;
             tx.commit().await.map_err(|_| STORE_ERROR)?;
             if snapshot["context"][PLANNING]["status"] != "suspended" {
                 return Err(CONFLICT);
@@ -229,8 +255,16 @@ impl Job {
         fence: &OwnedWriteFence,
     ) -> Result<WorkflowRunCheckpointResult, Failure> {
         let mut tx = self.storage.pool.begin().await.map_err(|_| STORE_ERROR)?;
-        let current =
-            locked_checkpoint(&mut tx, WORKFLOW, &self.id, None, Some(fence.borrowed())).await?;
+        let current = locked_checkpoint(
+            &mut tx,
+            WORKFLOW,
+            &self.id,
+            None,
+            Some(&self.project_id),
+            None,
+            Some(fence.borrowed()),
+        )
+        .await?;
         if current.as_ref().map(|row| &row.version) != version {
             return Err(CONFLICT);
         }
@@ -251,6 +285,7 @@ impl Job {
                 workflow_name: WORKFLOW,
                 run_id: &self.id,
                 resource_id: Some(&self.owner),
+                project_id: Some(&self.project_id),
                 thread_id: None,
                 header: run,
                 steps: steps.as_object().ok_or(STORE_ERROR)?,
@@ -334,6 +369,7 @@ impl Job {
                 extensions: &self.extensions,
                 headers: &self.headers,
             },
+            scope: &self.scope,
             run_id: &self.id,
             context: &run["requestContext"],
         };
@@ -445,7 +481,6 @@ fn live(
     });
     stream::respond(Body::from_stream(first.chain(rest)), headers)
 }
-
 fn observe_live(
     workflow: &'static str,
     id: String,
@@ -469,11 +504,18 @@ fn observe_live(
     });
     stream::respond(Body::from_stream(first.chain(rest)), headers)
 }
-async fn template_run(pool: &PgPool, id: &str, owner: &str) -> Result<Option<Value>, Failure> {
-    let row = read_v2_workflow_run_detail_with_header_owner(
+async fn template_run(
+    pool: &PgPool,
+    id: &str,
+    owner: &str,
+    project_id: &str,
+) -> Result<Option<Value>, Failure> {
+    let row = read_v2_workflow_run_detail_with_header_owner_and_resource(
         pool,
         "agent-builder-template",
         id,
+        project_id,
+        None,
         TEMPLATE_OWNER,
         owner,
     )
@@ -493,13 +535,22 @@ async fn fail_template_import(
     pool: &PgPool,
     id: &str,
     owner: &str,
+    project_id: &str,
     resource_id: Option<&str>,
     route: &str,
 ) -> Result<Value, Failure> {
     let graph = builder_graph("agent-builder-template").ok_or(STORE_ERROR)?;
     let mut tx = pool.begin().await.map_err(|_| STORE_ERROR)?;
-    let existing =
-        locked_checkpoint(&mut tx, "agent-builder-template", id, Some(owner), None).await?;
+    let existing = locked_checkpoint(
+        &mut tx,
+        "agent-builder-template",
+        id,
+        Some(owner),
+        Some(project_id),
+        None,
+        None,
+    )
+    .await?;
     let (mut header, stored_resource, expected_status) = match existing {
         Some(row) => {
             let header = row.header;
@@ -545,6 +596,7 @@ async fn fail_template_import(
         workflow_name: "agent-builder-template",
         run_id: id,
         resource_id: stored_resource.as_deref().or(resource_id),
+        project_id: Some(project_id),
         thread_id: None,
         header: &header,
         steps: &steps,
@@ -563,7 +615,9 @@ async fn fail_template_import(
         return Err(CONFLICT);
     }
     tx.commit().await.map_err(|_| STORE_ERROR)?;
-    template_run(pool, id, owner).await?.ok_or(MISSING)
+    template_run(pool, id, owner, project_id)
+        .await?
+        .ok_or(MISSING)
 }
 
 async fn handle_template(
@@ -573,11 +627,12 @@ async fn handle_template(
     id: &str,
     route: &str,
     owner: &str,
+    project_id: &str,
     headers: &HeaderMap,
 ) -> Response {
     let older_data = route.ends_with("stream-legacy");
     if matches!(route, "stream" | "stream-legacy")
-        && let Ok(Some(run)) = template_run(&storage.pool, id, owner).await
+        && let Ok(Some(run)) = template_run(&storage.pool, id, owner, project_id).await
         && matches!(
             run["status"].as_str(),
             Some("success" | "failed" | "canceled" | "tripwire")
@@ -597,7 +652,7 @@ async fn handle_template(
             Ok(offset) => offset,
             Err(response) => return response,
         };
-        let run = match template_run(&storage.pool, id, owner).await {
+        let run = match template_run(&storage.pool, id, owner, project_id).await {
             Ok(Some(run)) => run,
             Ok(None) => return MISSING.response(headers),
             Err(error) => return error.response(headers),
@@ -614,6 +669,7 @@ async fn handle_template(
         }
         let id = id.to_owned();
         let owner = owner.to_owned();
+        let project_id = project_id.to_owned();
         return observe_live(
             "agent-builder-template",
             id.clone(),
@@ -628,17 +684,18 @@ async fn handle_template(
                     tokio::time::sleep(backoff).await;
                     let status = sqlx::query_scalar::<_, String>(
                         "SELECT status FROM public.scarlett_workflow_runs
-                         WHERE workflow_name = 'agent-builder-template' AND run_id = $1 AND COALESCE(header ->> $2, 'local') = $3::text",
+                         WHERE workflow_name = 'agent-builder-template' AND run_id = $1 AND COALESCE(header ->> $2, 'local') = $3::text AND project_id = $4",
                     )
                     .bind(&id)
                     .bind(TEMPLATE_OWNER)
                     .bind(&owner)
+                    .bind(&project_id)
                     .fetch_optional(&storage.pool)
                     .await
                     .map_err(|_| STORE_ERROR)?
                     .ok_or(MISSING)?;
                     if status != "running" {
-                        return template_run(&storage.pool, &id, &owner)
+                        return template_run(&storage.pool, &id, &owner, &project_id)
                             .await?
                             .ok_or(MISSING);
                     }
@@ -669,6 +726,7 @@ async fn handle_template(
         &storage.pool,
         id,
         owner,
+        project_id,
         body.get("resourceId").and_then(Value::as_str),
         route,
     )
@@ -704,11 +762,14 @@ async fn observe(
     pool: PgPool,
     id: String,
     owner: String,
+    project_id: String,
     older_data: bool,
     offset: usize,
     headers: &HeaderMap,
 ) -> Result<Response, Failure> {
-    let run = read(&pool, &id, &owner).await?.ok_or(MISSING)?;
+    let run = read(&pool, &id, &owner, &project_id)
+        .await?
+        .ok_or(MISSING)?;
     if !run[MARKER].is_string() {
         return Err(MISSING);
     }
@@ -729,8 +790,8 @@ async fn observe(
             let mut backoff=Duration::from_millis(50);
             loop {
                 tokio::time::sleep(backoff).await;
-                let status=sqlx::query_scalar::<_,String>("SELECT status FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2 AND \"resourceId\"=$3").bind(WORKFLOW).bind(&id).bind(&owner).fetch_optional(&pool).await.map_err(|_|STORE_ERROR)?.ok_or(MISSING)?;
-                if status!="running" {return read(&pool,&id,&owner).await?.ok_or(MISSING);}
+                let status=sqlx::query_scalar::<_,String>("SELECT status FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2 AND \"resourceId\"=$3 AND project_id=$4").bind(WORKFLOW).bind(&id).bind(&owner).bind(&project_id).fetch_optional(&pool).await.map_err(|_|STORE_ERROR)?.ok_or(MISSING)?;
+                if status!="running" {return read(&pool,&id,&owner,&project_id).await?.ok_or(MISSING);}
                 backoff=(backoff*2).min(Duration::from_millis(750));
             }
         }).await.map_err(|_|STORE_ERROR)?
@@ -748,6 +809,11 @@ pub(super) async fn handle(
     let Ok(auth) = resolve_request_auth(&request) else {
         return Failure(StatusCode::UNAUTHORIZED, "unauthorized").response(&headers);
     };
+    let scope = match StoredScope::resolve_for(&request, &storage.pool).await {
+        Ok(scope) => scope,
+        Err(response) => return response,
+    };
+    let project_id = scope.project_key().to_owned();
     let mut ids = form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes())
         .filter(|(key, _)| key == "runId")
         .map(|(_, id)| id.into_owned());
@@ -768,6 +834,7 @@ pub(super) async fn handle(
             &id,
             route,
             &auth.user_id,
+            &project_id,
             &headers,
         )
         .await;
@@ -781,6 +848,7 @@ pub(super) async fn handle(
             storage.pool,
             id,
             auth.user_id,
+            project_id,
             route.ends_with("stream-legacy"),
             offset,
             &headers,
@@ -789,7 +857,7 @@ pub(super) async fn handle(
         .unwrap_or_else(|e| e.response(&headers));
     }
     if matches!(route, "stream" | "stream-legacy")
-        && let Ok(Some(run)) = read(&storage.pool, &id, &auth.user_id).await
+        && let Ok(Some(run)) = read(&storage.pool, &id, &auth.user_id, &project_id).await
         && matches!(
             run["status"].as_str(),
             Some("success" | "failed" | "canceled" | "tripwire")
@@ -860,6 +928,8 @@ pub(super) async fn handle(
         headers: parts.headers,
         id: id.clone(),
         owner: auth.user_id,
+        project_id,
+        scope,
         context,
         data,
         resume_step: body.remove("step"),

@@ -43,6 +43,7 @@ pub(crate) async fn handle(mut request: Request, next: Next) -> Response {
     let is_options = request.method() == Method::OPTIONS;
     let headers = request.headers().clone();
     let path = request.uri().path().to_owned();
+    let challenge = mcp_path(&path).then(|| super::builtin_mcp::challenge(&request));
     let public = is_public_route(&original_method, &path);
     let host_global = is_host_global_route(&original_method, &path);
     if let Some(refusal) = super::fabro::terminal::foreign_origin(&request) {
@@ -75,7 +76,9 @@ pub(crate) async fn handle(mut request: Request, next: Next) -> Response {
         };
     }
     let attached = request.extensions().get::<ApiPrincipal>().cloned();
+    let mcp = mcp_path(&path);
     let resolved = attached.is_some()
+        && !mcp
         && (public || host_global || request.extensions().get::<ProjectScope>().is_some());
     let credential_less_public = (public
         || is_credential_less_host_global_route(&original_method, &path))
@@ -116,6 +119,13 @@ pub(crate) async fn handle(mut request: Request, next: Next) -> Response {
             Err(error) => error_response(&path, error, Some(request_id)),
         }
     };
+    if let Some(challenge) = challenge
+        && response.status() == StatusCode::UNAUTHORIZED
+    {
+        response
+            .headers_mut()
+            .insert(header::WWW_AUTHENTICATE, challenge);
+    }
     if let Ok(value) = HeaderValue::from_str(&request_id.render()) {
         response.headers_mut().insert(request_id::HEADER, value);
     }
@@ -158,8 +168,26 @@ pub(crate) fn authenticate_with_pool<'a>(
     let method = method.clone();
     let path = path.to_owned();
     async move {
+        if mcp_path(&path) {
+            let configured = super::builtin_mcp::configured(request);
+            let principal = if operator_transport_path(&path) {
+                match super::builtin_mcp::operator_principal(request, &pool).await? {
+                    Some(principal) => principal,
+                    None => resolve_mcp_principal(&pool, request, !configured).await?,
+                }
+            } else {
+                resolve_mcp_principal(&pool, request, false).await?
+            };
+            principal.confine_worker_dispatch(&method, &path)?;
+            request.extensions_mut().insert(principal);
+            return Ok(());
+        }
         if !public && !host_global {
-            let (principal, scope) = super::parity::authorize_request(&pool, request).await?;
+            let (principal, scope) = if super::fabro::terminal::registered(&method, &path) {
+                super::parity::authorize_websocket_request(&pool, request).await?
+            } else {
+                super::parity::authorize_request(&pool, request).await?
+            };
             request.extensions_mut().insert(scope);
             request.extensions_mut().insert(principal);
             return Ok(());
@@ -173,6 +201,37 @@ pub(crate) fn authenticate_with_pool<'a>(
 
 fn has_explicit_credential(request: &Request) -> bool {
     super::parity::principal::has_explicit_credential(request)
+}
+
+fn mcp_path(path: &str) -> bool {
+    let path = super::factory_scarlett_api_stored_agents::hono_routed_path(path);
+    path == "/api/mcp" || path.starts_with("/api/mcp/")
+}
+
+fn operator_transport_path(path: &str) -> bool {
+    let path = super::factory_scarlett_api_stored_agents::hono_routed_path(path);
+    matches!(path.as_str(), "/api/mcp" | "/api/mcp/scarlett/mcp")
+}
+
+async fn resolve_mcp_principal(
+    pool: &PgPool,
+    request: &Request,
+    allow_loopback: bool,
+) -> Result<ApiPrincipal, ApiError> {
+    use super::parity::principal::PrincipalKind;
+
+    let principal = ApiPrincipal::resolve(pool, request, Timestamp::now()).await?;
+    let allowed = match principal.kind() {
+        PrincipalKind::Session { .. }
+        | PrincipalKind::Token { .. }
+        | PrincipalKind::Worker { .. } => true,
+        PrincipalKind::Local => allow_loopback,
+        PrincipalKind::Operator => false,
+    };
+    if !allowed {
+        return Err(ApiError::unauthorized());
+    }
+    Ok(principal)
 }
 
 fn error_response(path: &str, error: ApiError, request_id: Option<RequestId>) -> Response {
