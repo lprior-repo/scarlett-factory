@@ -117,6 +117,7 @@ struct EditData {
     scorer: StoredScorer,
     versions: Vec<ScorerVersion>,
     selected: Option<ScorerVersion>,
+    revision: u64,
 }
 
 #[component]
@@ -156,7 +157,7 @@ fn ScorerEditContent(project_id: String, scorer_id: String, version_id: Option<S
             let scorer_id = scorer_id.clone();
             let version_id = version_id.clone();
             let project_id = project_id.clone();
-            let _ = reload();
+            let revision = reload();
             async move {
                 let selected_scorer_id = scorer_id.clone();
                 let selected_project_id = project_id.clone();
@@ -180,6 +181,7 @@ fn ScorerEditContent(project_id: String, scorer_id: String, version_id: Option<S
                     scorer: scorer?,
                     versions: versions?.versions,
                     selected: selected?,
+                    revision,
                 })
             }
         }
@@ -243,19 +245,28 @@ fn EditLoaded(
                     section { class: "s15-state", h2 { "{TITLE_NOT_FOUND}" } }
                 },
                 Some(Err(error)) => rsx! { ResourceError { error: error.clone(), resource: "scorer", onretry: move |_| reload += 1 } },
-                Some(Ok(data)) => rsx! {
-                    match &providers {
-                        None => rsx! { p { role: "status", "Loading models…" } },
-                        Some(Err(error)) => rsx! { ResourceError { error: error.clone(), resource: "models", onretry: move |_| provider_reload += 1 } },
-                        Some(Ok(providers)) => rsx! {
-                            EditForm {
-                                scorer_id: scorer_id.clone(),
-                                selected_version: version_id.clone(),
-                                routes: routes.clone(),
-                                data: data.clone(),
-                                providers: providers.clone(),
-                                project_id: project_id.clone(),
-                                onreload: move |_| reload += 1,
+                Some(Ok(data)) => {
+                    let form_key = edit_form_revision_key(
+                        &project_id,
+                        &scorer_id,
+                        version_id.as_deref(),
+                        data.revision,
+                    );
+                    rsx! {
+                        match &providers {
+                            None => rsx! { p { role: "status", "Loading models…" } },
+                            Some(Err(error)) => rsx! { ResourceError { error: error.clone(), resource: "models", onretry: move |_| provider_reload += 1 } },
+                            Some(Ok(providers)) => rsx! {
+                                EditForm {
+                                    key: "{form_key}",
+                                    scorer_id: scorer_id.clone(),
+                                    selected_version: version_id.clone(),
+                                    routes: routes.clone(),
+                                    data: data.clone(),
+                                    providers: providers.clone(),
+                                    project_id: project_id.clone(),
+                                    onreload: move |_| reload += 1,
+                                }
                             }
                         }
                     }
@@ -270,6 +281,18 @@ fn edit_form_key(project_id: &str, scorer_id: &str, version_id: Option<&str>) ->
         api::encode(project_id),
         api::encode(scorer_id),
         api::encode(version_id.unwrap_or(""))
+    )
+}
+
+fn edit_form_revision_key(
+    project_id: &str,
+    scorer_id: &str,
+    version_id: Option<&str>,
+    revision: u64,
+) -> String {
+    format!(
+        "{}:{revision}",
+        edit_form_key(project_id, scorer_id, version_id)
     )
 }
 
@@ -562,7 +585,7 @@ fn submit_edit(
 
 #[cfg(test)]
 mod retry_identity_tests {
-    use super::edit_form_key;
+    use super::{edit_form_key, edit_form_revision_key};
 
     #[test]
     fn every_edit_identity_has_a_distinct_component_key() {
@@ -586,6 +609,10 @@ mod retry_identity_tests {
         assert_ne!(
             edit_form_key("project", "scorer", None),
             edit_form_key("other", "scorer", None)
+        );
+        assert_ne!(
+            edit_form_revision_key("project", "scorer", None, 1),
+            edit_form_revision_key("project", "scorer", None, 2)
         );
     }
 }
@@ -683,6 +710,7 @@ mod tests {
                 instructions: Some("Old instructions".to_owned()),
                 ..ScorerVersion::default()
             }),
+            revision: 0,
         };
         let form = form_from_edit(&data);
         assert_eq!(form.name, "Old");

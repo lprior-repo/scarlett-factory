@@ -117,7 +117,7 @@ fn ScorerDetailContent(
         .as_ref()
         .and_then(|result| result.as_ref().ok())
         .is_some_and(|packages| packages.cms_enabled);
-    use_future(use_reactive!(|(project_id, scorer_id, entity)| {
+    let _initial_load = use_resource(use_reactive!(|(project_id, scorer_id, entity)| {
         let _ = reload();
         async move {
             initial.set(None);
