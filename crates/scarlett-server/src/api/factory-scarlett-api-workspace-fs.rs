@@ -13,23 +13,6 @@ pub(super) use super::registrations::discovery;
 pub(super) use native::detail;
 #[cfg(target_os = "linux")]
 pub(super) use native::failure;
-#[cfg(target_os = "linux")]
-pub(super) use native::handle;
-
-#[cfg(not(target_os = "linux"))]
-pub(super) async fn handle(
-    _: &ProjectReads,
-    _: &RequestAuth,
-    _: &str,
-    _: &str,
-    request: axum::extract::Request,
-) -> axum::response::Response {
-    native_json(
-        StatusCode::NOT_FOUND,
-        json!({"error":"Not found"}),
-        request.headers(),
-    )
-}
 
 #[cfg(not(target_os = "linux"))]
 pub(super) async fn discovery(

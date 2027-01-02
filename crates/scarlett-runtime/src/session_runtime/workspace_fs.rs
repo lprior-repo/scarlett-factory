@@ -113,10 +113,6 @@ impl WorkspacePath {
         format!("/{}", self.0)
     }
 
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
     fn name(&self) -> &str {
         if self.0.is_empty() { "." } else { &self.0 }
     }
@@ -294,9 +290,7 @@ impl Checkout {
             .keyword_index
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(current) = index.as_mut() {
-            current.retain_indexed_documents();
-        }
+        *index = None;
     }
 
     pub(super) fn keyword_index(

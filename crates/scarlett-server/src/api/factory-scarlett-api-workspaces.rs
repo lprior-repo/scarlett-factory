@@ -236,12 +236,6 @@ pub(super) async fn handle(
         let workspace_id = workspace_id.to_owned();
         return workspace_search(&storage, &auth, &workspace_id, request).await;
     }
-    #[cfg(target_os = "linux")]
-    if matches!(rest, "fs/read" | "fs/write" | "fs/list" | "fs/delete" | "fs/mkdir" | "fs/stat" | "index") {
-        let workspace_id = workspace_id.to_owned();
-        let workspace_rest = rest.to_owned();
-        return filesystem::handle(&storage, &auth, &workspace_id, &workspace_rest, request).await;
-    }
     let rest = rest.to_owned();
     if request.method() == axum::http::Method::POST
         && matches!(
