@@ -893,15 +893,12 @@ pub async fn settle_provider_call_in(
         let refund = cap.saturating_sub(actual_microusd);
         if attempt_active && refund > 0 {
             sqlx::query(
-                "UPDATE factory_cost_attempt_grants g SET remaining=g.remaining+$5 \
+                "UPDATE factory_cost_attempt_grants g SET remaining=g.remaining+$2 \
                  FROM factory_cost_calls c WHERE c.id=$1 AND g.budget_id=c.budget_id \
                    AND g.pending_start_id=c.pending_start_id AND g.work_item_generation=c.work_item_generation \
                    AND g.attempt_ordinal=c.attempt_ordinal",
             )
             .bind(id)
-            .bind(ticket_id)
-            .bind(actual_microusd)
-            .bind(attempt_active)
             .bind(refund)
             .execute(&mut **tx)
             .await?;
