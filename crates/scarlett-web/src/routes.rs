@@ -338,9 +338,15 @@ pub(crate) enum Route {
     #[route("/factories/:project_id/automations/:id")]
     AutomationDetail { project_id: String, id: String },
     #[route("/factories/:project_id/schedules/:schedule_id")]
-    ScheduleDetail { project_id: String, schedule_id: String },
+    ScheduleDetail {
+        project_id: String,
+        schedule_id: String,
+    },
     #[route("/factories/:project_id/workflows/:workflow_id/schedules")]
-    WorkflowSchedules { project_id: String, workflow_id: String },
+    WorkflowSchedules {
+        project_id: String,
+        workflow_id: String,
+    },
     #[route("/factories/:project_id/scorers?:q&:source&:sort&:dir")]
     ScorersList {
         project_id: String,
@@ -477,6 +483,37 @@ pub(crate) enum Route {
         workspace_id: String,
         thread_id: String,
         sessionId: Option<String>,
+    },
+    #[route("/agent-builder")]
+    S19BuilderRoot {},
+    #[route("/agent-builder/agents")]
+    S19Agents {},
+    #[route("/agent-builder/agents/create")]
+    S19CreateAgent {},
+    #[route("/agent-builder/agents/:id/edit")]
+    S19EditAgent { id: String },
+    #[route("/agent-builder/agents/:id/view")]
+    S19ViewAgent { id: String },
+    #[route("/agent-builder/skills")]
+    S19Skills {},
+    #[route("/agent-builder/skills/create")]
+    S19CreateSkill {},
+    #[route("/agent-builder/skills/:id/edit")]
+    S19EditSkill { id: String },
+    #[route("/agent-builder/skills/:id/view")]
+    S19ViewSkill { id: String },
+    #[route("/agent-builder/favorite")]
+    S19Favorites {},
+    #[route("/agent-builder/library")]
+    S19Library {},
+    #[route("/agent-builder/infrastructure")]
+    S19Infrastructure {},
+    #[route("/templates")]
+    S19Templates {},
+    #[route("/templates/:templateSlug")]
+    S19Template {
+        #[allow(non_snake_case)]
+        templateSlug: String,
     },
     #[layout(!AppShell)]
     #[route("/install")]
@@ -830,6 +867,44 @@ mod tests {
             Route::WorkspaceSession { sessionId, .. } if sessionId.as_deref() == Some("session-1")
         ));
         assert_eq!(route("/stored-agents"), Route::StoredAgents {});
+        assert_eq!(route("/agent-builder"), Route::S19BuilderRoot {});
+        assert_eq!(route("/agent-builder/agents"), Route::S19Agents {});
+        assert_eq!(
+            route("/agent-builder/agents/create"),
+            Route::S19CreateAgent {}
+        );
+        assert!(matches!(
+            route("/agent-builder/agents/a%201/edit"),
+            Route::S19EditAgent { id } if id == "a 1"
+        ));
+        assert!(matches!(
+            route("/agent-builder/agents/a1/view"),
+            Route::S19ViewAgent { id } if id == "a1"
+        ));
+        assert_eq!(route("/agent-builder/skills"), Route::S19Skills {});
+        assert_eq!(
+            route("/agent-builder/skills/create"),
+            Route::S19CreateSkill {}
+        );
+        assert!(matches!(
+            route("/agent-builder/skills/s1/edit"),
+            Route::S19EditSkill { id } if id == "s1"
+        ));
+        assert!(matches!(
+            route("/agent-builder/skills/s1/view"),
+            Route::S19ViewSkill { id } if id == "s1"
+        ));
+        assert_eq!(route("/agent-builder/favorite"), Route::S19Favorites {});
+        assert_eq!(route("/agent-builder/library"), Route::S19Library {});
+        assert_eq!(
+            route("/agent-builder/infrastructure"),
+            Route::S19Infrastructure {}
+        );
+        assert_eq!(route("/templates"), Route::S19Templates {});
+        assert!(matches!(
+            route("/templates/weather-agent"),
+            Route::S19Template { templateSlug } if templateSlug == "weather-agent"
+        ));
         assert!(matches!(
             route("/factories/f1/scorers?q=tone&source=stored&sort=name&dir=asc"),
             Route::ScorersList { project_id, q, source, sort, dir }
