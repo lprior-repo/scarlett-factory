@@ -7,6 +7,7 @@ use crate::memory::om::tokens::estimate_token_count;
 use serde_json::Value;
 
 use super::commit::Composed;
+use super::js_text::{f64_from_i64, f64_from_u64};
 use super::observer_output::{ExtractedValues, ExtractionFailure, ParsedObserverOutput};
 use super::thread_metadata::{ExtractorSlot, iso_timestamp};
 use super::thread_tag::{ObservationScope, create_observation_group, wrap_observations};
@@ -87,7 +88,7 @@ pub fn compose<'e>(input: ComposeInput<'_, 'e>) -> Result<ProcessedObservations<
         return Err(ComposeError::InvalidTimestamp);
     }
     let last_observed_at_iso =
-        iso_timestamp(last_observed_ms as f64).ok_or(ComposeError::InvalidTimestamp)?;
+        iso_timestamp(f64_from_i64(last_observed_ms)).ok_or(ComposeError::InvalidTimestamp)?;
 
     let observations = wrap_observations(
         &cycle_observations,
@@ -105,7 +106,7 @@ pub fn compose<'e>(input: ComposeInput<'_, 'e>) -> Result<ProcessedObservations<
     Ok(ProcessedObservations {
         composed: Composed {
             observations,
-            observation_tokens: observation_tokens as f64,
+            observation_tokens: f64_from_u64(observation_tokens),
             last_observed_at_ms: last_observed_ms,
             observed_message_ids,
         },

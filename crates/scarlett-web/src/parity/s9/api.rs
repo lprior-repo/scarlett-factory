@@ -182,11 +182,7 @@ impl PlatformClient for HttpPlatformClient {
             let mut rows = Vec::new();
             let mut offset = 0_u64;
             loop {
-                let url = format!(
-                    "/api/v1/models?provider={}&q={}&limit=100&offset={offset}",
-                    encode(&provider),
-                    encode(&query)
-                );
+                let url = models_url(&provider, &query, offset);
                 let page = get::<ModelPage>(&url, &project_id)
                     .await
                     .map_err(|error| error.at(MODELS_ROUTE))?;
@@ -230,6 +226,14 @@ impl PlatformClient for HttpPlatformClient {
 }
 
 pub const PROJECT_HEADER: &str = "X-Scarlett-Project";
+
+fn models_url(provider: &str, query: &str, offset: u64) -> String {
+    format!(
+        "/api/v1/models?provider={}&query={}&page[limit]=100&page[offset]={offset}",
+        encode(provider),
+        encode(query)
+    )
+}
 
 async fn probe_access(project_id: &str) -> Result<AccessProbe, ClientError> {
     let required = required_project(Some(project_id))?;
@@ -716,6 +720,18 @@ pub fn filter_models(models: &[Model], provider: &str, query: &str) -> Vec<Model
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_list_url_uses_server_filter_and_page_names() {
+        assert_eq!(
+            models_url("acme", "opus", 0),
+            "/api/v1/models?provider=acme&query=opus&page[limit]=100&page[offset]=0"
+        );
+        assert_eq!(
+            models_url("acme inc", "large model", 200),
+            "/api/v1/models?provider=acme%20inc&query=large%20model&page[limit]=100&page[offset]=200"
+        );
+    }
 
     #[test]
     fn project_header_is_required_without_a_default() {

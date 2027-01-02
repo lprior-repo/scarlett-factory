@@ -5,9 +5,11 @@ use scarlett_core::contracts::model_selection::{
     StoredModelSelection, find_model_pack, resolve_model_selection,
 };
 use serde_json::{Value, json};
-use sqlx::{PgPool, QueryBuilder};
+use sqlx::{PgConnection, PgPool, QueryBuilder};
 
+use super::fabro::configuration::seed_default_environment;
 use super::factory_project_patch::{NewProject, ProjectPatch};
+use super::parity::ProjectScope;
 
 pub(super) const OLDER_MODEL_PACK_ID: &str = "default";
 const OLDER_MODEL_PACK_NAME: &str = "Default";
@@ -156,7 +158,19 @@ pub(super) async fn create(
     user: &str,
     input: NewProject<'_>,
 ) -> Result<(String, Value), sqlx::Error> {
-    let mut tx = pool.begin().await?;
+    let mut transaction = pool.begin().await?;
+    let created = create_in(&mut transaction, org, user, input, "docker").await?;
+    transaction.commit().await?;
+    Ok(created)
+}
+
+pub(crate) async fn create_in(
+    connection: &mut PgConnection,
+    org: &str,
+    user: &str,
+    input: NewProject<'_>,
+    provider: &str,
+) -> Result<(String, Value), sqlx::Error> {
     let row: ProjectRow = sqlx::query_as(concat!(
         "INSERT INTO factory_projects \
          (id, org_id, created_by, name, description, default_model_id, model_scope, \
@@ -172,7 +186,7 @@ pub(super) async fn create(
     .bind(input.description)
     .bind(input.default_model_id)
     .bind(input.model_scope)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut *connection)
     .await?;
     sqlx::query(
         "INSERT INTO factory_intake_route_locks \
@@ -183,11 +197,25 @@ pub(super) async fn create(
     )
     .bind(org)
     .bind(&row.id)
-    .execute(&mut *tx)
+    .execute(&mut *connection)
     .await?;
-    tx.commit().await?;
+    seed_project_default(connection, org, &row.id, provider).await?;
     let id = row.id.clone();
     Ok((id, project_response(row)))
+}
+
+pub(crate) async fn seed_project_default(
+    connection: &mut PgConnection,
+    org: &str,
+    project_id: &str,
+    provider: &str,
+) -> Result<(), sqlx::Error> {
+    let project_id = uuid::Uuid::parse_str(project_id)
+        .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+    let scope = ProjectScope::new(org, project_id);
+    seed_default_environment(connection, &scope, provider)
+        .await
+        .map_err(|error| sqlx::Error::Protocol(error.to_string()))
 }
 
 pub(super) async fn update(

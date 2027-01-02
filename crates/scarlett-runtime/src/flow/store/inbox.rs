@@ -23,7 +23,7 @@ fn is_strictly_increasing(values: &[i64]) -> bool {
         .all(|(prev, next)| prev < next)
 }
 
-pub(super) async fn enqueue_locked(
+pub(crate) async fn enqueue_locked(
     tx: &mut Transaction<'_, Postgres>,
     run: Uuid,
     key: &str,
@@ -266,6 +266,8 @@ async fn gather_with<T>(
                AND s.lease_no = $2
                AND s.lease_owner = $3
                AND s.lease_until > clock_timestamp()
+               AND NOT (r.execution = 0 AND r.next_seq = 0
+                        AND EXISTS (SELECT 1 FROM flow.hold p WHERE p.run_id = r.run_id))
                AND (
                    (i.dedupe_key NOT LIKE 'step:%' AND i.dedupe_key NOT LIKE 'scope:%')
                    OR split_part(i.dedupe_key, ':', 2) = r.execution::text

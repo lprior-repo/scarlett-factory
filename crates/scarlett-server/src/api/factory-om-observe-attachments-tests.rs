@@ -251,6 +251,40 @@ async fn mounted_write_reads_back_exact_personal_and_factory_rows() -> TestResul
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mime_list_round_trips_and_survives_a_threshold_save() -> TestResult {
+    let fixture = Fixture::start().await?;
+    seed_scopes(&fixture).await?;
+    let patterns = json!(["image/*", "application/pdf"]);
+    let listed = offline(patterns.clone(), BUILD_EFFECTIVE, 34_678);
+    fixture.write(json!({"value":patterns.clone()}), listed.clone()).await?;
+    fixture.read(READ, listed).await?;
+    assert_eq!(
+        fixture.rows().await?,
+        vec![row("local", Some(patterns.clone()), Some(34_678))],
+    );
+
+    let mut thresholded = offline(patterns.clone(), BUILD_EFFECTIVE, 37_001);
+    thresholded["reflectionThreshold"] = json!(40000);
+    fixture
+        .write_at(
+            THRESHOLDS,
+            json!({"observationThreshold":37000,"reflectionThreshold":40000}),
+            thresholded.clone(),
+        )
+        .await?;
+    fixture.read(READ, thresholded).await?;
+    assert_eq!(
+        fixture.rows().await?,
+        vec![Row {
+            observation_threshold: Some(37_001),
+            reflection_threshold: Some(40_000),
+            ..row("local", Some(patterns), Some(37_001))
+        }],
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cold_session_and_missing_project_do_not_require_tenant_policy() -> TestResult {
     let fixture = Fixture::start().await?;
     fixture
@@ -391,7 +425,11 @@ async fn malformed_session_and_nonlocal_requests_leave_settings_untouched() -> T
         ("{not json", "Invalid JSON body"),
         (
             r#"{"value":"maybe"}"#,
-            "value must be 'auto', true, or false",
+            "value must be 'auto', true, false, or an array of MIME patterns",
+        ),
+        (
+            r#"{"value":["image/*",3]}"#,
+            "value must be 'auto', true, false, or an array of MIME patterns",
         ),
         (
             r#"{"value":true,"threadId":"thread-only"}"#,

@@ -1,5 +1,4 @@
 use crate::benchmark::{Benchmarks, wanted_targets};
-use crate::elog;
 use crate::{
     TARGETS,
     net::{MAX_PAGE, SCAN_CONCURRENCY, get},
@@ -11,6 +10,7 @@ use ai_deals_core::{
 };
 use anyhow::{Context, Result, ensure};
 use futures_util::{StreamExt, stream};
+use scarlett_scrub::elog;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},

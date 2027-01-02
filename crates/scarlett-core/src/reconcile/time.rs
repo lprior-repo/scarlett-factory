@@ -36,7 +36,10 @@ pub fn parse_iso_ms(text: &str) -> Option<i64> {
     if time_parts.next().is_some() || hour > 23 || minute > 59 {
         return None;
     }
-    let (second_text, fraction) = seconds.split_once('.').unwrap_or((seconds, ""));
+    let (second_text, fraction) = match seconds.split_once('.') {
+        Some(parts) => parts,
+        None => (seconds, ""),
+    };
     let second = parse_unsigned(second_text)?;
     if second > 59 || !fraction.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -57,14 +60,20 @@ pub fn parse_iso_ms(text: &str) -> Option<i64> {
         + i128::from(minute) * 60_000
         + i128::from(second) * 1000
         + i128::from(milli);
-    i64::try_from(millis).ok()
+    match i64::try_from(millis) {
+        Ok(millis) => Some(millis),
+        Err(_) => None,
+    }
 }
 
 fn parse_unsigned(text: &str) -> Option<i64> {
     if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
-    text.parse().ok()
+    match text.parse() {
+        Ok(value) => Some(value),
+        Err(_) => None,
+    }
 }
 
 fn is_leap_year(year: i64) -> bool {
@@ -94,7 +103,10 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> Option<i64> {
     let mp = if month > 2 { month - 3 } else { month + 9 };
     let doy = (153 * mp + 2) / 5 + day - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    i64::try_from(era * 146_097 + doe - 719_468).ok()
+    match i64::try_from(era * 146_097 + doe - 719_468) {
+        Ok(days) => Some(days),
+        Err(_) => None,
+    }
 }
 
 #[cfg(test)]

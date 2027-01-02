@@ -1,5 +1,5 @@
 use dioxus::html::ModifiersInteraction;
-use dioxus::{prelude::*, router::Navigator};
+use dioxus::{dioxus_core::Task, prelude::*, router::Navigator};
 use serde_json::{Value, json};
 
 use super::api::{BuilderClient, ClientError, RequestSpec, encode};
@@ -150,6 +150,40 @@ fn skill_path(id: &str, mode: &str) -> String {
     format!("{SKILLS_PATH}/{}/{mode}", encode(id))
 }
 
+fn slugify(name: &str) -> String {
+    let mut slug = String::new();
+    let mut separator = false;
+    for character in name.trim().chars().flat_map(char::to_lowercase) {
+        if character.is_ascii_alphanumeric() {
+            if separator && !slug.is_empty() {
+                slug.push('-');
+            }
+            separator = false;
+            slug.push(character);
+        } else {
+            separator = true;
+        }
+    }
+    if slug.is_empty() {
+        "untitled".into()
+    } else {
+        slug
+    }
+}
+
+fn skill_structure(name: &str, instructions: &str) -> Vec<SkillFile> {
+    vec![folder(
+        "root",
+        &slugify(name),
+        vec![
+            file("skill-md", "SKILL.md", Some(instructions.into())),
+            file("license-md", "LICENSE.md", Some(String::new())),
+            folder("references", "references", vec![]),
+            folder("scripts", "scripts", vec![]),
+            folder("assets", "assets", vec![]),
+        ],
+    )]
+}
 fn file(id: &str, name: &str, content: Option<String>) -> SkillFile {
     SkillFile {
         id: Some(id.into()),

@@ -51,6 +51,8 @@ mod factory_api_agent_builder_routes;
 mod factory_api_provider_routes;
 #[path = "factory-github-repos.rs"]
 mod factory_github_repos;
+#[path = "factory-cost-routes.rs"]
+mod factory_cost_routes;
 #[path = "factory-model-config-routes.rs"]
 mod factory_model_config_routes;
 #[path = "factory-telemetry-activity.rs"]
@@ -102,6 +104,8 @@ async fn native_route_registry_guard(
         }
     };
     if matches!(&original, Original::Disabled)
+        && request.uri().path() != "/install"
+        && !request.uri().path().starts_with("/install/")
         && !factory_route_registry::registered_request_decoded(&request, routed)
     {
         return factory_route_registry::fallback(State(original), request).await;
@@ -1000,18 +1004,19 @@ pub(super) fn router_with_provider_registry(
     let skills_base = skills_enabled
         .then(|| configured_loopback_upstream("SCARLETT_SKILLS_SH_API_BASE"))
         .flatten();
-    let github_api = configured_loopback_upstream("SCARLETT_SKILLS_SH_GITHUB_API_BASE");
-    let github_raw = configured_loopback_upstream("SCARLETT_SKILLS_SH_GITHUB_RAW_BASE");
     let boards = factory_board_routes::router(original.clone());
     let integration_readiness = Arc::clone(&projects.integrations_readiness);
+    let install = super::fabro::fb02::router(
+        projects.pool.clone(),
+        projects.sandbox_env_key.clone(),
+        projects.provider_check_client.clone(),
+    );
     let fabro_pool = projects.pool.clone();
     let routes = Router::new()
-        .merge(
-            super::fabro_definitions::router(super::fabro_definitions::production_state(
-                fabro_pool,
-            ))
-            .with_state(()),
-        )
+        .merge(install)
+        .merge(super::fabro_definitions::router(
+            super::fabro_definitions::production_state(fabro_pool),
+        ))
         .merge(verification::routes())
         .merge(super::fabro::terminal::router())
         .merge(api_root_routes::router())
@@ -1058,12 +1063,22 @@ pub(super) fn router_with_provider_registry(
         .merge(super::parity::mastra::a2a::routes())
         .merge(super::parity::mastra::ma21::channel_routes())
         .merge(factory_web_source_control_routes::router())
+        .merge(super::fabro::insights::routes(
+            super::fabro::insights::InsightsState::postgres(projects.pool.clone()),
+        ))
         .merge(super::fabro::fb14_mount::router(projects.clone()))
+        .merge(super::fabro::production::router(
+            projects.clone(),
+            runtime.registry.clone(),
+            runtime.turns.clone(),
+        ))
         .merge(super::fabro::fb07::router(projects.pool.clone()))
         .merge(super::fabro::fb16::router(&projects).with_state(()))
         .merge(super::fabro::fb08::production_router(projects.pool.clone()))
         .merge(super::fabro::fb11::router(projects.pool.clone()))
+        .merge(super::fabro::fb17::router(projects.pool.clone()))
         .merge(vault.with_state(()))
+        .merge(crate::vault::production(&projects.pool))
         .merge(Router::new().nest(
             "/api/v1",
             super::fabro::runs::router(super::fabro::runs::RunsState {
@@ -1071,8 +1086,18 @@ pub(super) fn router_with_provider_registry(
                 store: Arc::new(super::fabro::runs::store::PgRunStore::new(
                     projects.pool.clone(),
                 )),
-            })
-            .with_state(()),
+            }),
+        ))
+        .merge(super::fabro::control::routes(
+            super::fabro::control::ControlApi::production(
+                Arc::new(scarlett_runtime::api_runs::pg_control::PgControlStore::new(
+                    projects.pool.clone(),
+                )),
+                Arc::new(super::fabro::control_presenter::NativeRunPresenter::new(
+                    projects.pool.clone(),
+                )),
+                projects.pool.clone(),
+            ),
         ))
         .fallback(factory_route_registry::fallback)
         .layer(from_fn(super::parity::dispatch))
@@ -1087,6 +1112,9 @@ pub(super) fn router_with_provider_registry(
         .layer(Extension(runtime.registry))
         .layer(Extension(runtime.turns))
         .layer(Extension(runtime.live_runs))
+        .layer(Extension(super::fabro::terminal::Access(Arc::new(
+            super::fabro::terminal::DatabaseAccess::new(projects.pool.clone()),
+        ))))
         .layer(Extension(feed))
         .layer(Extension(stage_wake))
         .layer(from_fn(request_gate))
@@ -1100,16 +1128,7 @@ pub(super) fn router_with_provider_registry(
     } else {
         routes
     };
-    if github_api.is_some() || github_raw.is_some() {
-        routes.layer(Extension(
-            super::factory_scarlett_api_workspaces::SkillsRegistryGitHub {
-                api: github_api.unwrap_or_else(|| "https://api.github.com".to_owned()),
-                raw: github_raw.unwrap_or_else(|| "https://raw.githubusercontent.com".to_owned()),
-            },
-        ))
-    } else {
-        routes
-    }
+    routes
 }
 
 fn configured_loopback_upstream(name: &str) -> Option<String> {

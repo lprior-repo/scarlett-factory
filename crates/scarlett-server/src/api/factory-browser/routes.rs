@@ -21,12 +21,9 @@ async fn scope(
     agent: &str,
     with_body: bool,
 ) -> Result<(BrowserScope, axum::http::request::Parts), Response> {
-    let Some(auth) = StoredScope::of(request.extensions()).cloned() else {
-        return Err(native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            serde_json::json!({"error":"Internal Server Error"}),
-            request.headers(),
-        ));
+    let auth = match StoredScope::require(request.extensions(), request.headers()) {
+        Ok(auth) => auth,
+        Err(response) => return Err(*response),
     };
     let mut thread = query(&request, "threadId");
     let (parts, body) = request.into_parts();
@@ -80,11 +77,8 @@ pub(in crate::units) async fn ticket(Path(agent): Path<String>, request: Request
             &parts.headers,
         );
     }
-    let result = rt
-        .tickets
-        .lock()
-        .await
-        .issue(rt.session_key(key), Instant::now());
+    let key = rt.session_key(key);
+    let result = rt.tickets.lock().await.issue(key, Instant::now());
     match result {
         Ok(body) => native_json(StatusCode::OK, body, &parts.headers),
         Err((status, message)) => native_json(status, json!({"error":message}), &parts.headers),
@@ -198,26 +192,8 @@ mod tests {
     }
 
     async fn runtime() -> Result<Arc<Runtime>, Box<dyn Error>> {
-        runtime_with_scope("thread").await
-    }
-
-    async fn runtime_with_scope(scope: &str) -> Result<Arc<Runtime>, Box<dyn Error>> {
-        Runtime::configured(&json!({"enabled":true,"headless":true,"scope":scope}))
+        Runtime::configured(&json!({"enabled":true,"headless":true}))
             .ok_or("enabled browser runtime was not configured".into())
-    }
-
-    fn websocket_request(
-        runtime: &Arc<Runtime>,
-        auth: &StoredScope,
-        uri: &str,
-    ) -> Result<Request, Box<dyn Error>> {
-        let mut request = request(runtime, auth, Method::GET, uri, None)?;
-        let headers = request.headers_mut();
-        headers.insert("connection", "upgrade".parse()?);
-        headers.insert("upgrade", "websocket".parse()?);
-        headers.insert("sec-websocket-version", "13".parse()?);
-        headers.insert("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==".parse()?);
-        Ok(request)
     }
 
     #[tokio::test]
@@ -307,52 +283,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn shared_mode_ticket_matches_stream_and_cannot_replay_or_cross_project() -> TestResult {
-        let runtime = runtime_with_scope("shared").await?;
-        let owner = auth("org-a", Uuid::new_v4(), "user-a");
-        let other_project = auth("org-a", Uuid::new_v4(), "user-b");
-        runtime.insert_test_session(&owner, Some(THREAD)).await?;
-
-        let response = ticket(
-            Path(AGENT.into()),
-            request(
-                &runtime,
-                &owner,
-                Method::POST,
-                "/api/agents/code-agent/browser/stream-ticket",
-                Some(json!({"threadId":THREAD})),
-            )?,
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::OK);
-        let issued = body(response).await?;
-        let ticket = issued["ticket"].as_str().ok_or("missing stream ticket")?;
-        let uri = format!("/browser/code-agent/stream?threadId={THREAD}&ticket={ticket}");
-
-        let response = stream(
-            Path(AGENT.into()),
-            websocket_request(&runtime, &other_project, &uri)?,
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
-
-        let response = stream(
-            Path(AGENT.into()),
-            websocket_request(&runtime, &owner, &uri)?,
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
-
-        let response = stream(
-            Path(AGENT.into()),
-            websocket_request(&runtime, &owner, &uri)?,
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn tickets_and_streams_cannot_cross_organization_or_project() -> TestResult {
         let runtime = runtime().await?;
         let project_a = Uuid::new_v4();
@@ -432,6 +362,49 @@ mod tests {
             assert_eq!(response.status(), StatusCode::NOT_FOUND);
         }
         assert!(stream_allowed(&runtime, &owner_key, None).await);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn shared_runtime_tickets_redeem_without_a_thread_and_only_once() -> TestResult {
+        let runtime = Runtime::configured(&json!({"enabled":true,"headless":true,"scope":"shared"}))
+            .ok_or("enabled browser runtime was not configured")?;
+        let owner = auth("org-a", Uuid::new_v4(), "user-a");
+        runtime.insert_test_session(&owner, Some(THREAD)).await?;
+        let response = ticket(
+            Path(AGENT.into()),
+            request(
+                &runtime,
+                &owner,
+                Method::POST,
+                "/api/agents/code-agent/browser/stream-ticket",
+                Some(json!({"threadId":THREAD})),
+            )?,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let issued = body(response).await?;
+        let ticket = issued["ticket"].as_str().ok_or("missing stream ticket")?;
+        let shared_key = key(&runtime, &owner);
+        assert!(shared_key.thread_id.is_none());
+        assert!(stream_allowed(&runtime, &shared_key, Some(ticket)).await);
+        assert!(!stream_allowed(&runtime, &shared_key, Some(ticket)).await);
+        let foreign = auth("org-a", shared_key.project_id, "user-b");
+        let response = ticket(
+            Path(AGENT.into()),
+            request(
+                &runtime,
+                &owner,
+                Method::POST,
+                "/api/agents/code-agent/browser/stream-ticket",
+                Some(json!({"threadId":THREAD})),
+            )?,
+        )
+        .await;
+        let issued = body(response).await?;
+        let ticket = issued["ticket"].as_str().ok_or("missing stream ticket")?;
+        assert!(!stream_allowed(&runtime, &key(&runtime, &foreign), Some(ticket)).await);
+        assert!(stream_allowed(&runtime, &shared_key, Some(ticket)).await);
         Ok(())
     }
 }

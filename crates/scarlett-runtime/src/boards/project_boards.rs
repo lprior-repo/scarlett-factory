@@ -43,21 +43,30 @@ pub fn occupied_phases_of(
 
     let mut occupied: Vec<(String, Vec<String>)> = Vec::new();
     for item in work_items {
-        let at = match occupied.iter().position(|(board, _)| *board == item.board) {
-            Some(at) => at,
-            None => {
-                occupied.push((item.board.clone(), Vec::new()));
-                occupied.len() - 1
+        let mut found = false;
+        for (board, stages) in occupied.iter_mut() {
+            if *board == item.board {
+                add_stages(stages, &item.stages);
+                found = true;
+                break;
             }
-        };
-        for stage in &item.stages {
-            if !occupied[at].1.contains(stage) {
-                occupied[at].1.push(stage.clone());
-            }
+        }
+        if !found {
+            let mut stages = Vec::new();
+            add_stages(&mut stages, &item.stages);
+            occupied.push((item.board.clone(), stages));
         }
     }
 
     Some(occupied)
+}
+
+fn add_stages(stages: &mut Vec<String>, additions: &[String]) {
+    for stage in additions {
+        if !stages.contains(stage) {
+            stages.push(stage.clone());
+        }
+    }
 }
 
 pub fn own_review_board(
@@ -96,6 +105,9 @@ impl BoardSource {
 
 pub fn to_board_source(boards: Option<Rc<BoardRegistry>>) -> BoardSource {
     BoardSource {
-        code_registry: boards.unwrap_or_default(),
+        code_registry: match boards {
+            Some(boards) => boards,
+            None => Rc::default(),
+        },
     }
 }

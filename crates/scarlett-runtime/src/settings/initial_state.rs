@@ -101,11 +101,13 @@ pub fn om_global_seed(models: &Obj, packs: &[OmPackChoice], disable_settings_om_
             seed.insert(target.to_owned(), value.clone());
         }
     }
-    let attachments = models
+    let attachments = match models
         .get("omObserveAttachments")
         .filter(|value| !value.is_null())
-        .cloned()
-        .unwrap_or_else(|| Value::String("auto".to_owned()));
+    {
+        Some(value) => value.clone(),
+        None => Value::String("auto".to_owned()),
+    };
     seed.insert("observeAttachments".to_owned(), attachments);
     seed
 }
@@ -169,12 +171,10 @@ impl BootSnapshot {
         packs: &[OmPackChoice],
         disable_settings_om_seed: bool,
     ) -> Self {
-        let models = settings
-            .doc
-            .get("models")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
+        let models = match settings.doc.get("models").and_then(Value::as_object) {
+            Some(models) => models.clone(),
+            None => Obj::new(),
+        };
         let mut global_seed = om_global_seed(&models, packs, disable_settings_om_seed);
         let yolo = settings
             .doc
@@ -184,12 +184,12 @@ impl BootSnapshot {
         if let Some(yolo) = yolo {
             global_seed.insert("yolo".to_owned(), yolo.clone());
         }
-        for (key, value) in subagent_model_seed(
-            models
-                .get("subagentModels")
-                .and_then(Value::as_object)
-                .unwrap_or(&Obj::new()),
-        ) {
+        let empty = Obj::new();
+        let subagent_models = match models.get("subagentModels").and_then(Value::as_object) {
+            Some(models) => models,
+            None => &empty,
+        };
+        for (key, value) in subagent_model_seed(subagent_models) {
             global_seed.insert(key, value);
         }
         Self { global_seed }

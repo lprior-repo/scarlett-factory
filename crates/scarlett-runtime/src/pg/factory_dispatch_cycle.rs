@@ -3,9 +3,9 @@ use crate::pg::factory_dispatch_leases::{
     claim_executed_decisions, claim_executed_starts, claim_pending_starts,
     claim_pending_starts_for_org, claim_supported_decisions, next_claimable_at_ms,
 };
-use scarlett_core::contracts::factory_dispatch_cycle::{Cycle, STAGES, Slot};
+use scarlett_core::contracts::factory_dispatch_cycle::{Cycle, Request, STAGES, Slot};
 use scarlett_core::contracts::factory_dispatch_policy::{
-    DispatchLimits, SlotsInUse, next_cycle_delay_ms,
+    DecisionLane, DispatchLimits, SlotsInUse, next_cycle_delay_ms,
 };
 use scarlett_core::guards;
 use sqlx::{PgConnection, PgPool};
@@ -96,84 +96,120 @@ async fn claim_stages(
         let Some(request) = cycle.request(stage) else {
             continue;
         };
-        let limit = i64::try_from(request.limit)
-            .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
-        let claim = LeaseClaim {
-            owner_id: lease.owner_id,
-            now_ms: lease.now_ms,
-            lease_expires_at_ms: lease.lease_expires_at_ms,
-            limit,
-        };
+        let claim = stage_claim(lease, request)?;
         match stage.decision_lane() {
             None => {
-                let rows = match org_id {
-                    _ if scope == ClaimScope::ExecutedRuns => {
-                        claim_executed_starts(&mut *conn, claim, org_id).await?
-                    }
-                    Some(org_id) => claim_pending_starts_for_org(&mut *conn, claim, org_id).await?,
-                    None => claim_pending_starts(&mut *conn, claim).await?,
-                };
-                let slots = cycle.record_batch(request, rows.len());
-                if rows.len() > request.limit || slots.len() != rows.len() {
-                    return Err(sqlx::Error::Protocol(
-                        "pending start batch exceeded its slot request".to_owned(),
-                    ));
-                }
-                if rows.iter().any(|row| {
-                    row.lease_owner
-                        .as_deref()
-                        .and_then(crate::pg::factory_dispatch_leases::claim_generation)
-                        .is_none_or(|generation| {
-                            !guards::current(row.claim_generation, generation.get())
-                        })
-                }) {
-                    return Err(sqlx::Error::Protocol(
-                        "pending start lease generation mismatch".to_owned(),
-                    ));
-                }
-                claims.pending_starts.extend(rows);
+                claim_pending_stage(conn, &mut cycle, &mut claims, request, claim, org_id, scope)
+                    .await?;
             }
             Some(lane) => {
-                let decision_claim = DecisionClaim {
-                    lease: claim,
-                    lane: Some(lane),
-                };
-                let rows = match org_id {
-                    _ if scope == ClaimScope::ExecutedRuns => {
-                        claim_executed_decisions(&mut *conn, decision_claim, org_id).await?
-                    }
-                    Some(org_id) => {
-                        claim_supported_decisions(&mut *conn, decision_claim, org_id).await?
-                    }
-                    None => claim_deferred_decisions(&mut *conn, decision_claim).await?,
-                };
-                let slots = cycle.record_batch(request, rows.len());
-                if rows.len() > request.limit || slots.len() != rows.len() {
-                    return Err(sqlx::Error::Protocol(
-                        "decision batch exceeded its slot request".to_owned(),
-                    ));
-                }
-                for (slot, row) in slots.into_iter().zip(rows) {
-                    let supplied = row
-                        .lease_owner
-                        .as_deref()
-                        .and_then(crate::pg::factory_dispatch_leases::claim_generation)
-                        .map(crate::pg::factory_dispatch_leases::ClaimGeneration::get);
-                    if supplied
-                        .is_none_or(|supplied| !guards::current(row.claim_generation, supplied))
-                    {
-                        return Err(sqlx::Error::Protocol(
-                            "decision lease generation mismatch".to_owned(),
-                        ));
-                    }
-                    claims.decisions.push(ClaimedDecision { slot, row });
-                }
+                claim_decision_stage(
+                    conn,
+                    &mut cycle,
+                    &mut claims,
+                    request,
+                    claim,
+                    lane,
+                    org_id,
+                    scope,
+                )
+                .await?;
             }
         }
     }
     claims.slots = cycle.slots();
     claims.busy = cycle.busy();
     Ok(claims)
+}
+
+fn stage_claim(lease: CycleLease<'_>, request: Request) -> Result<LeaseClaim<'_>, sqlx::Error> {
+    let limit =
+        i64::try_from(request.limit).map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+    Ok(LeaseClaim {
+        owner_id: lease.owner_id,
+        now_ms: lease.now_ms,
+        lease_expires_at_ms: lease.lease_expires_at_ms,
+        limit,
+    })
+}
+
+async fn claim_pending_stage(
+    conn: &mut PgConnection,
+    cycle: &mut Cycle,
+    claims: &mut CycleClaims,
+    request: Request,
+    claim: LeaseClaim<'_>,
+    org_id: Option<&str>,
+    scope: ClaimScope,
+) -> Result<(), sqlx::Error> {
+    let rows = match org_id {
+        _ if scope == ClaimScope::ExecutedRuns => {
+            claim_executed_starts(&mut *conn, claim, org_id).await?
+        }
+        Some(org_id) => claim_pending_starts_for_org(&mut *conn, claim, org_id).await?,
+        None => claim_pending_starts(&mut *conn, claim).await?,
+    };
+    let slots = cycle.record_batch(request, rows.len());
+    if rows.len() > request.limit || slots.len() != rows.len() {
+        return Err(sqlx::Error::Protocol(
+            "pending start batch exceeded its slot request".to_owned(),
+        ));
+    }
+    if rows.iter().any(|row| {
+        row.lease_owner
+            .as_deref()
+            .and_then(crate::pg::factory_dispatch_leases::claim_generation)
+            .is_none_or(|generation| !guards::current(row.claim_generation, generation.get()))
+    }) {
+        return Err(sqlx::Error::Protocol(
+            "pending start lease generation mismatch".to_owned(),
+        ));
+    }
+    claims.pending_starts.extend(rows);
+    Ok(())
+}
+
+async fn claim_decision_stage(
+    conn: &mut PgConnection,
+    cycle: &mut Cycle,
+    claims: &mut CycleClaims,
+    request: Request,
+    claim: LeaseClaim<'_>,
+    lane: DecisionLane,
+    org_id: Option<&str>,
+    scope: ClaimScope,
+) -> Result<(), sqlx::Error> {
+    let decision_claim = DecisionClaim {
+        lease: claim,
+        lane: Some(lane),
+    };
+    let rows = match org_id {
+        _ if scope == ClaimScope::ExecutedRuns => {
+            claim_executed_decisions(&mut *conn, decision_claim, org_id).await?
+        }
+        Some(org_id) => claim_supported_decisions(&mut *conn, decision_claim, org_id).await?,
+        None => claim_deferred_decisions(&mut *conn, decision_claim).await?,
+    };
+    let slots = cycle.record_batch(request, rows.len());
+    if rows.len() > request.limit || slots.len() != rows.len() {
+        return Err(sqlx::Error::Protocol(
+            "decision batch exceeded its slot request".to_owned(),
+        ));
+    }
+    for (slot, row) in slots.into_iter().zip(rows) {
+        let supplied = row
+            .lease_owner
+            .as_deref()
+            .and_then(crate::pg::factory_dispatch_leases::claim_generation)
+            .map(crate::pg::factory_dispatch_leases::ClaimGeneration::get);
+        if supplied.is_none_or(|supplied| !guards::current(row.claim_generation, supplied)) {
+            return Err(sqlx::Error::Protocol(
+                "decision lease generation mismatch".to_owned(),
+            ));
+        }
+        claims.decisions.push(ClaimedDecision { slot, row });
+    }
+    Ok(())
 }
 
 pub async fn cycle_delay_ms(

@@ -1,8 +1,3 @@
-#![allow(
-    dead_code,
-    reason = "the full PgFactoryStorage column/index vocabulary; domains adopt variants as they are ported"
-)]
-
 use std::fmt::Write as _;
 
 use sqlx::PgPool;
@@ -191,12 +186,12 @@ fn is_identifier(name: &str) -> bool {
         && characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
 }
 
-pub async fn ensure_collection(
+async fn ensure_columns(
     pool: &PgPool,
     schema: &CollectionSchema,
+    key: &[&str],
 ) -> Result<(), sqlx::Error> {
-    let key = primary_key_columns(schema);
-    sqlx::query(&create_table_sql(schema, &key))
+    sqlx::query(&create_table_sql(schema, key))
         .execute(pool)
         .await?;
     for column in schema.columns {
@@ -219,6 +214,13 @@ pub async fn ensure_collection(
         .execute(pool)
         .await?;
     }
+    Ok(())
+}
+
+async fn drop_unknown_required_not_null(
+    pool: &PgPool,
+    schema: &CollectionSchema,
+) -> Result<(), sqlx::Error> {
     let required: Vec<(String,)> = sqlx::query_as(REQUIRED_NON_KEY_COLUMNS)
         .bind(schema.name)
         .fetch_all(pool)
@@ -234,6 +236,13 @@ pub async fn ensure_collection(
         .execute(pool)
         .await?;
     }
+    Ok(())
+}
+
+async fn widen_integer_columns(
+    pool: &PgPool,
+    schema: &CollectionSchema,
+) -> Result<(), sqlx::Error> {
     for column in schema.columns {
         if column.ty != ColumnType::Bigint {
             continue;
@@ -254,6 +263,10 @@ pub async fn ensure_collection(
             .await?;
         }
     }
+    Ok(())
+}
+
+async fn ensure_indexes(pool: &PgPool, schema: &CollectionSchema) -> Result<(), sqlx::Error> {
     for index in schema.unique_indexes {
         sqlx::query(&index_sql("CREATE UNIQUE INDEX", schema, index))
             .execute(pool)
@@ -265,6 +278,17 @@ pub async fn ensure_collection(
             .await?;
     }
     Ok(())
+}
+
+pub async fn ensure_collection(
+    pool: &PgPool,
+    schema: &CollectionSchema,
+) -> Result<(), sqlx::Error> {
+    let key = primary_key_columns(schema);
+    ensure_columns(pool, schema, &key).await?;
+    drop_unknown_required_not_null(pool, schema).await?;
+    widen_integer_columns(pool, schema).await?;
+    ensure_indexes(pool, schema).await
 }
 
 #[cfg(test)]

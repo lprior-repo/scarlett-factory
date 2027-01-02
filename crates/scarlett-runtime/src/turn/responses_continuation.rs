@@ -17,13 +17,21 @@ pub struct Converted {
     pub warnings: Vec<String>,
 }
 
-pub fn convert_prompt(
-    prompt: &[Value],
+fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
+    static NULL: Value = Value::Null;
+    match value.get(key) {
+        Some(value) => value,
+        None => &NULL,
+    }
+}
+
+pub fn convert_prompt<'a>(
+    prompt: &'a [Value],
     options: ConversionOptions,
 ) -> Result<Converted, FactoryError> {
     let mut state = State::new(prompt, options);
     for message in prompt {
-        match message["role"].as_str() {
+        match field(message, "role").as_str() {
             Some("user") => state.out.input.push(user_message(message)?),
             Some("assistant") => state.assistant_message(message)?,
             Some("tool") => state.tool_message(message)?,
@@ -40,33 +48,36 @@ pub fn convert_prompt(
 
 struct State<'a> {
     options: ConversionOptions,
-    groups: HashMap<String, ParallelGroup<'a>>,
-    emitted_calls: HashSet<String>,
-    emitted_results: HashSet<String>,
+    groups: HashMap<&'a str, ParallelGroup<'a>>,
+    emitted_calls: HashSet<&'a str>,
+    emitted_results: HashSet<&'a str>,
     out: Converted,
 }
 
 struct ParallelGroup<'a> {
-    meta: ParallelMeta,
+    meta: ParallelMeta<'a>,
     results: Vec<&'a Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct ParallelMeta {
-    item_id: String,
-    tool_call_id: String,
-    tool_name: String,
-    input: String,
+struct ParallelMeta<'a> {
+    item_id: &'a str,
+    tool_call_id: &'a str,
+    tool_name: &'a str,
+    input: &'a str,
     index: u64,
     count: u64,
 }
 
-impl ParallelMeta {
-    fn from_part(part: &Value) -> Option<Self> {
-        let meta = &part["providerOptions"]["openai"]["parallelToolCall"];
-        let text = |key: &str| meta[key].as_str().map(str::to_owned);
-        let index = meta["index"].as_u64()?;
-        let count = meta["count"].as_u64()?;
+impl<'a> ParallelMeta<'a> {
+    fn from_part(part: &'a Value) -> Option<Self> {
+        let meta = field(
+            field(field(part, "providerOptions"), "openai"),
+            "parallelToolCall",
+        );
+        let text = |key: &str| field(meta, key).as_str();
+        let index = field(meta, "index").as_u64()?;
+        let count = field(meta, "count").as_u64()?;
         if count <= index {
             return None;
         }
@@ -105,14 +116,14 @@ impl<'a> State<'a> {
         }
     }
 
-    fn assistant_message(&mut self, message: &Value) -> Result<(), FactoryError> {
+    fn assistant_message(&mut self, message: &'a Value) -> Result<(), FactoryError> {
         let mut has_preceding_reasoning = false;
         let mut referenced_reasoning = HashSet::new();
         for part in parts_of(message)? {
-            match part["type"].as_str() {
+            match field(part, "type").as_str() {
                 Some("text") => {
-                    let openai = &part["providerOptions"]["openai"];
-                    let item_id = openai["itemId"].as_str();
+                    let openai = field(field(part, "providerOptions"), "openai");
+                    let item_id = field(openai, "itemId").as_str();
                     let can_reference = item_id.is_some()
                         && (!self.options.is_reasoning_model || has_preceding_reasoning);
                     if let (true, Some(id)) = (can_reference, item_id) {
@@ -125,7 +136,7 @@ impl<'a> State<'a> {
                     item.insert("role".to_owned(), json!("assistant"));
                     item.insert(
                         "content".to_owned(),
-                        json!([{ "type": "output_text", "text": part["text"] }]),
+                        json!([{ "type": "output_text", "text": field(part, "text") }]),
                     );
                     if let Some(phase) = openai.get("phase").filter(|phase| !phase.is_null()) {
                         item.insert("phase".to_owned(), phase.clone());
@@ -143,19 +154,22 @@ impl<'a> State<'a> {
         Ok(())
     }
 
-    fn reasoning_part(&mut self, part: &Value, referenced: &mut HashSet<String>) {
-        let openai = &part["providerOptions"]["openai"];
-        if let Some(id) = openai["itemId"].as_str() {
-            if !self.options.has_previous_response_id && referenced.insert(id.to_owned()) {
+    fn reasoning_part(&mut self, part: &'a Value, referenced: &mut HashSet<&'a str>) {
+        let openai = field(field(part, "providerOptions"), "openai");
+        if let Some(id) = field(openai, "itemId").as_str() {
+            if !self.options.has_previous_response_id && referenced.insert(id) {
                 self.out
                     .input
                     .push(json!({ "type": "item_reference", "id": id }));
             }
             return;
         }
-        match openai["reasoningEncryptedContent"].as_str() {
+        match field(openai, "reasoningEncryptedContent").as_str() {
             Some(encrypted) => {
-                let text = part["text"].as_str().unwrap_or_default();
+                let text = match field(part, "text").as_str() {
+                    Some(text) => text,
+                    None => "",
+                };
                 let summary = if text.is_empty() {
                     Vec::new()
                 } else {
@@ -173,9 +187,9 @@ impl<'a> State<'a> {
         }
     }
 
-    fn tool_call(&mut self, part: &Value) -> Result<(), FactoryError> {
+    fn tool_call(&mut self, part: &'a Value) -> Result<(), FactoryError> {
         if let Some(group) = matching_group(&self.groups, part) {
-            if self.emitted_calls.insert(group.meta.tool_call_id.clone()) {
+            if self.emitted_calls.insert(group.meta.tool_call_id) {
                 self.out.input.push(json!({
                     "type": "function_call",
                     "call_id": group.meta.tool_call_id,
@@ -185,51 +199,56 @@ impl<'a> State<'a> {
             }
             return Ok(());
         }
-        if part["providerExecuted"].as_bool() == Some(true) {
+        if field(part, "providerExecuted").as_bool() == Some(true) {
             return Err(FactoryError::new(format!(
                 "provider-executed tool call is not supported: {}",
-                part["toolName"]
+                field(part, "toolName")
             )));
         }
-        let openai = &part["providerOptions"]["openai"];
+        let openai = field(field(part, "providerOptions"), "openai");
         let mut item = Map::new();
         item.insert("type".to_owned(), json!("function_call"));
-        item.insert("call_id".to_owned(), part["toolCallId"].clone());
-        item.insert("name".to_owned(), part["toolName"].clone());
-        let arguments = part
-            .get("input")
-            .map_or_else(|| "{}".to_owned(), Value::to_string);
+        item.insert("call_id".to_owned(), field(part, "toolCallId").clone());
+        item.insert("name".to_owned(), field(part, "toolName").clone());
+        let arguments = match part.get("input") {
+            Some(input) => input.to_string(),
+            None => "{}".to_owned(),
+        };
         item.insert("arguments".to_owned(), json!(arguments));
         for key in ["async", "namespace"] {
-            if !openai[key].is_null() {
-                item.insert(key.to_owned(), openai[key].clone());
+            if !field(openai, key).is_null() {
+                item.insert(key.to_owned(), field(openai, key).clone());
             }
         }
         self.out.input.push(Value::Object(item));
         Ok(())
     }
 
-    fn tool_message(&mut self, message: &Value) -> Result<(), FactoryError> {
+    fn tool_message(&mut self, message: &'a Value) -> Result<(), FactoryError> {
         for part in parts_of(message)? {
-            if part["type"].as_str() != Some("tool-result") {
+            if field(part, "type").as_str() != Some("tool-result") {
                 return Err(unsupported_part("tool", part));
             }
             if let Some(group) = matching_group(&self.groups, part) {
-                if self.emitted_results.insert(group.meta.tool_call_id.clone()) {
-                    let item = group_output(&group.results, &group.meta.tool_call_id)?;
+                if self.emitted_results.insert(group.meta.tool_call_id) {
+                    let item = group_output(&group.results, group.meta.tool_call_id)?;
                     self.out.input.push(item);
                 }
                 continue;
             }
-            let output = &part["output"];
-            let approval_id = &output["providerOptions"]["openai"]["approvalId"];
-            if output["type"].as_str() == Some("execution-denied") && !approval_id.is_null() {
+            let output = field(part, "output");
+            let approval_id = field(
+                field(field(output, "providerOptions"), "openai"),
+                "approvalId",
+            );
+            if field(output, "type").as_str() == Some("execution-denied") && !approval_id.is_null()
+            {
                 continue;
             }
-            let breakpoint = scalar_breakpoint(output, &part["providerOptions"]);
+            let breakpoint = scalar_breakpoint(output, field(part, "providerOptions"));
             self.out.input.push(json!({
                 "type": "function_call_output",
-                "call_id": part["toolCallId"],
+                "call_id": field(part, "toolCallId"),
                 "output": function_output(output, breakpoint)?,
             }));
         }
@@ -238,32 +257,36 @@ impl<'a> State<'a> {
 }
 
 fn matching_group<'g, 'a>(
-    groups: &'g HashMap<String, ParallelGroup<'a>>,
-    part: &Value,
+    groups: &'g HashMap<&'a str, ParallelGroup<'a>>,
+    part: &'a Value,
 ) -> Option<&'g ParallelGroup<'a>> {
     let meta = ParallelMeta::from_part(part)?;
     groups
-        .get(&meta.tool_call_id)
+        .get(meta.tool_call_id)
         .filter(|group| meta.same_group(&group.meta))
 }
 
-fn complete_parallel_groups(prompt: &[Value]) -> HashMap<String, ParallelGroup<'_>> {
-    let mut pending: HashMap<String, (ParallelMeta, HashMap<u64, &Value>, bool)> = HashMap::new();
-    for message in prompt.iter().filter(|m| m["role"].as_str() == Some("tool")) {
-        let Some(parts) = message["content"].as_array() else {
+fn complete_parallel_groups<'a>(prompt: &'a [Value]) -> HashMap<&'a str, ParallelGroup<'a>> {
+    let mut pending: HashMap<&'a str, (ParallelMeta<'a>, HashMap<u64, &'a Value>, bool)> =
+        HashMap::new();
+    for message in prompt
+        .iter()
+        .filter(|m| field(m, "role").as_str() == Some("tool"))
+    {
+        let Some(parts) = field(message, "content").as_array() else {
             continue;
         };
         for part in parts
             .iter()
-            .filter(|p| p["type"].as_str() == Some("tool-result"))
+            .filter(|p| field(p, "type").as_str() == Some("tool-result"))
         {
             let Some(meta) = ParallelMeta::from_part(part) else {
                 continue;
             };
-            match pending.get_mut(&meta.tool_call_id) {
+            match pending.get_mut(meta.tool_call_id) {
                 None => {
                     let index = meta.index;
-                    let id = meta.tool_call_id.clone();
+                    let id = meta.tool_call_id;
                     pending.insert(id, (meta, HashMap::from([(index, part)]), false));
                 }
                 Some((first, results, invalid)) => {
@@ -279,7 +302,11 @@ fn complete_parallel_groups(prompt: &[Value]) -> HashMap<String, ParallelGroup<'
     pending
         .into_iter()
         .filter_map(|(id, (meta, mut results, invalid))| {
-            if invalid || u64::try_from(results.len()).ok() != Some(meta.count) {
+            let result_count = match u64::try_from(results.len()) {
+                Ok(count) => count,
+                Err(_) => return None,
+            };
+            if invalid || result_count != meta.count {
                 return None;
             }
             let ordered = (0..meta.count)
@@ -296,27 +323,30 @@ fn complete_parallel_groups(prompt: &[Value]) -> HashMap<String, ParallelGroup<'
         .collect()
 }
 
-fn group_output(results: &[&Value], call_id: &str) -> Result<Value, FactoryError> {
+fn group_output<'a>(results: &[&'a Value], call_id: &str) -> Result<Value, FactoryError> {
     let mut texts = Vec::with_capacity(results.len());
     let mut breakpoints = Vec::with_capacity(results.len());
     for result in results {
-        let output = &result["output"];
-        let breakpoint = scalar_breakpoint(output, &result["providerOptions"]).cloned();
-        let raw = match output["type"].as_str() {
-            Some("text" | "error-text") => output["value"]
+        let output = field(*result, "output");
+        let breakpoint = scalar_breakpoint(output, field(*result, "providerOptions"));
+        let raw = match field(output, "type").as_str() {
+            Some("text" | "error-text") => field(output, "value")
                 .as_str()
                 .ok_or_else(|| FactoryError::new("text tool output has no string value"))?
                 .to_owned(),
-            Some("execution-denied") => output["reason"]
-                .as_str()
-                .unwrap_or("Tool call execution denied.")
-                .to_owned(),
-            Some("json" | "error-json") => output["value"].to_string(),
+            Some("execution-denied") => match field(output, "reason").as_str() {
+                Some(reason) => reason.to_owned(),
+                None => "Tool call execution denied.".to_owned(),
+            },
+            Some("json" | "error-json") => field(output, "value").to_string(),
             Some("content") => content_parts(output)?.to_string(),
             other => {
                 return Err(FactoryError::new(format!(
                     "unsupported tool output type for responses continuation: {}",
-                    other.unwrap_or("untyped")
+                    match other {
+                        Some(kind) => kind,
+                        None => "untyped",
+                    }
                 )));
             }
         };
@@ -338,7 +368,7 @@ fn group_output(results: &[&Value], call_id: &str) -> Result<Value, FactoryError
                     let mut item = Map::new();
                     item.insert("type".to_owned(), json!("input_text"));
                     item.insert("text".to_owned(), json!(text));
-                    insert_breakpoint(&mut item, breakpoint.as_ref());
+                    insert_breakpoint(&mut item, breakpoint);
                     Value::Object(item)
                 })
                 .collect(),
@@ -357,13 +387,13 @@ fn user_message(message: &Value) -> Result<Value, FactoryError> {
     let parts = parts_of(message)?
         .iter()
         .map(|part| {
-            if part["type"].as_str() != Some("text") {
+            if field(part, "type").as_str() != Some("text") {
                 return Err(unsupported_part("user", part));
             }
             let mut item = Map::new();
             item.insert("type".to_owned(), json!("input_text"));
-            item.insert("text".to_owned(), part["text"].clone());
-            insert_breakpoint(&mut item, breakpoint(&part["providerOptions"]));
+            item.insert("text".to_owned(), field(part, "text").clone());
+            insert_breakpoint(&mut item, breakpoint(field(part, "providerOptions")));
             Ok(Value::Object(item))
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -371,7 +401,7 @@ fn user_message(message: &Value) -> Result<Value, FactoryError> {
 }
 
 fn parts_of(message: &Value) -> Result<&[Value], FactoryError> {
-    message["content"]
+    field(message, "content")
         .as_array()
         .map(Vec::as_slice)
         .ok_or_else(|| FactoryError::new("prompt message has no content array"))
@@ -380,7 +410,10 @@ fn parts_of(message: &Value) -> Result<&[Value], FactoryError> {
 fn unsupported_part(role: &str, part: &Value) -> FactoryError {
     FactoryError::new(format!(
         "unsupported {role} part for responses continuation: {}",
-        part["type"].as_str().unwrap_or("untyped")
+        match field(part, "type").as_str() {
+            Some(kind) => kind,
+            None => "untyped",
+        }
     ))
 }
 
@@ -391,7 +424,7 @@ pub fn set_system_breakpoint(content: &mut Value, provider_options: &Value) {
 }
 
 fn breakpoint(provider_options: &Value) -> Option<&Value> {
-    let breakpoint = &provider_options["openai"]["promptCacheBreakpoint"];
+    let breakpoint = field(field(provider_options, "openai"), "promptCacheBreakpoint");
     (!breakpoint.is_null()).then_some(breakpoint)
 }
 
@@ -402,28 +435,31 @@ fn insert_breakpoint(item: &mut Map<String, Value>, breakpoint: Option<&Value>) 
 }
 
 fn scalar_breakpoint<'a>(output: &'a Value, result_options: &'a Value) -> Option<&'a Value> {
-    if output["type"].as_str() == Some("content") {
+    if field(output, "type").as_str() == Some("content") {
         return None;
     }
-    breakpoint(&output["providerOptions"]).or_else(|| breakpoint(result_options))
+    breakpoint(field(output, "providerOptions")).or_else(|| breakpoint(result_options))
 }
 
 fn function_output(output: &Value, breakpoint: Option<&Value>) -> Result<Value, FactoryError> {
-    let text = match output["type"].as_str() {
-        Some("text" | "error-text") => output["value"]
+    let text = match field(output, "type").as_str() {
+        Some("text" | "error-text") => field(output, "value")
             .as_str()
             .ok_or_else(|| FactoryError::new("text tool output has no string value"))?
             .to_owned(),
-        Some("execution-denied") => output["reason"]
-            .as_str()
-            .unwrap_or("Tool call execution denied.")
-            .to_owned(),
-        Some("json" | "error-json") => output["value"].to_string(),
+        Some("execution-denied") => match field(output, "reason").as_str() {
+            Some(reason) => reason.to_owned(),
+            None => "Tool call execution denied.".to_owned(),
+        },
+        Some("json" | "error-json") => field(output, "value").to_string(),
         Some("content") => return content_parts(output),
         other => {
             return Err(FactoryError::new(format!(
                 "unsupported tool output type for responses continuation: {}",
-                other.unwrap_or("untyped")
+                match other {
+                    Some(kind) => kind,
+                    None => "untyped",
+                }
             )));
         }
     };
@@ -438,22 +474,25 @@ fn function_output(output: &Value, breakpoint: Option<&Value>) -> Result<Value, 
 }
 
 fn content_parts(output: &Value) -> Result<Value, FactoryError> {
-    let items = output["value"]
+    let items = field(output, "value")
         .as_array()
         .ok_or_else(|| FactoryError::new("content tool output has no array value"))?;
     let parts = items
         .iter()
         .map(|item| {
-            if item["type"].as_str() != Some("text") {
+            if field(item, "type").as_str() != Some("text") {
+                let kind = match field(item, "type").as_str() {
+                    Some(kind) => kind,
+                    None => "untyped",
+                };
                 return Err(FactoryError::new(format!(
-                    "unsupported tool content part: {}",
-                    item["type"].as_str().unwrap_or("untyped")
+                    "unsupported tool content part: {kind}"
                 )));
             }
             let mut part = Map::new();
             part.insert("type".to_owned(), json!("input_text"));
-            part.insert("text".to_owned(), item["text"].clone());
-            insert_breakpoint(&mut part, breakpoint(&item["providerOptions"]));
+            part.insert("text".to_owned(), field(item, "text").clone());
+            insert_breakpoint(&mut part, breakpoint(field(item, "providerOptions")));
             Ok(Value::Object(part))
         })
         .collect::<Result<Vec<_>, _>>()?;

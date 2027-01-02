@@ -199,7 +199,7 @@ pub fn filtered_runs<'a>(
         .collect()
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct RunRouteSnapshot {
     params: QueryParams,
     page: u32,
@@ -357,8 +357,9 @@ fn use_run_results(
         }
     });
     let mut state = use_signal(RunResultsState::default);
+    let results_project_id = project_id.clone();
     let _resource = use_resource(move || {
-        let project_id = project_id.clone();
+        let project_id = results_project_id.clone();
         async move {
             refresh();
             let request = request();
@@ -369,12 +370,9 @@ fn use_run_results(
                 .page
                 .saturating_sub(1)
                 .saturating_mul(snapshot.page_size);
-            let result =
-                api::automation_runs(&project_id, &key.automation_id, snapshot.page_size, offset)
-                    .await;
-            state
-                .write()
-                .finish_request(key, generation, sequence, result);
+            let result = api::automation_runs(&project_id, &key.automation_id, snapshot.page_size, offset)
+                .await;
+            state.write().finish_request(key, generation, sequence, result);
         }
     });
     RunResults {
@@ -411,9 +409,9 @@ pub fn AutomationDetailScreen(project_id: String, id: String) -> Element {
     let mut run_refresh = run_results.refresh;
     let current = automation.read().as_ref().cloned();
     let run_key = RunRequestKey::new(&id, &snapshot);
-    let run_state = run_results.state();
-    let run_page = run_state.data(&run_key).cloned();
-    let run_error = run_state.error(&run_key).cloned();
+    let run_state = run_results.state;
+    let run_page = run_state.peek().data(&run_key).cloned();
+    let run_error = run_state.peek().error(&run_key).cloned();
     let path = automations_path(&project_id);
     let detail_path = current
         .as_ref()
@@ -447,12 +445,12 @@ pub fn AutomationDetailScreen(project_id: String, id: String) -> Element {
                     on_run: move |automation: Automation| {
                         running.set(true);
                         let name = automation.name.clone();
-                        let project_id = run_project_id.clone();
+                        let run_project = run_project_id.clone();
                         spawn(async move {
-                            match api::create_automation_run(&project_id, &automation.id).await {
+                            match api::create_automation_run(&run_project, &automation.id).await {
                                 Ok(run_id) => {
                                     toast.set(Some((format!("Started run for “{name}”."), false)));
-                                    navigate(super::common_ui::run_path(&project_id, &run_id));
+                                    navigate(super::common_ui::run_path(&run_project, &run_id));
                                 }
                                 Err(cause) => toast.set(Some((request_error(&cause, "Couldn't start a run. Please try again."), true))),
                             }
@@ -526,15 +524,16 @@ fn AutomationHeader(
     let detail = format!("{path}/{}", api::encode(&automation.id));
     let target = automation.target.git();
     let disabled = super::common_ui::automation_run_disabled(&automation);
+    let run_automation = automation.clone();
     rsx! {
         header {
-            nav { aria_label: "Breadcrumb", Link { to: path.clone(), "Automations" } " › {automation.name}" }
+            nav { aria_label: "Breadcrumb", Link { to: NavigationTarget::Internal(path.clone()), "Automations" } " › {automation.name}" }
             div { class: "s8-detail-heading",
                 h1 { "{automation.name}" }
                 code { "{automation.id}" }
-                Link { to: format!("{detail}/edit"), "Edit" }
+                Link { to: NavigationTarget::Internal(format!("{detail}/edit")), "Edit" }
                 if automation.schedules().next().is_none() {
-                    button { r#type: "button", disabled: running || disabled.is_some(), title: disabled.unwrap_or("Run automation"), onclick: move |_| on_run.call(automation.clone()),
+                    button { r#type: "button", disabled: running || disabled.is_some(), title: disabled.unwrap_or("Run automation"), onclick: move |_| on_run.call(run_automation.clone()),
                         if running { "Starting…" } else { "Run" } }
                 }
             }
@@ -616,7 +615,7 @@ fn RunsTable(
                             td { "{run.status()}" }
                             if columns.contains(&"created_by") { td { "—" } }
                             td { "{run.repository_label()}" }
-                            td { Link { to: super::common_ui::run_path(&project_id, &run.id), "{run.title()}" } }
+                            td { Link { to: NavigationTarget::Internal(super::common_ui::run_path(&project_id, &run.id)), "{run.title()}" } }
                             if columns.contains(&"workflow") { td { "{run.workflow()}" } }
                             td { "{super::schedules::optional_timestamp(run.timestamps.created_at_ms())}" }
                             if columns.contains(&"updated") { td { "{super::schedules::optional_timestamp(run.timestamps.last_event_at_ms())}" } }
@@ -624,7 +623,7 @@ fn RunsTable(
                             if columns.contains(&"size") { td { "{run_size(run)}" } }
                             if columns.contains(&"changes") { td { "{run_changes(run)}" } }
                             if columns.contains(&"pr") { td { if let Some(pr) = &run.pull_request { a { href: "{pr.html_url}", "{pull_request_label(run)}" } } else { "—" } } }
-                            td { Link { to: super::common_ui::run_path(&project_id, &run.id), "Open" } }
+                            td { Link { to: NavigationTarget::Internal(super::common_ui::run_path(&project_id, &run.id)), "Open" } }
                         }
                     }
                 }
@@ -637,9 +636,9 @@ fn RunsTable(
         }
         if page > 1 || has_more {
             nav { aria_label: "Runs pages",
-                if page > 1 { Link { to: super::common::with_query(&detail, &snapshot.params.update(&[("page", Some((page - 1).to_string()))])), "Previous" } }
+                if page > 1 { Link { to: NavigationTarget::Internal(super::common::with_query(&detail, &snapshot.params.update(&[("page", Some((page - 1).to_string()))]))), "Previous" } }
                 span { "Page {page}" }
-                if has_more { Link { to: super::common::with_query(&detail, &snapshot.params.update(&[("page", Some((page + 1).to_string()))])), "Next" } }
+                if has_more { Link { to: NavigationTarget::Internal(super::common::with_query(&detail, &snapshot.params.update(&[("page", Some((page + 1).to_string()))]))), "Next" } }
             }
         }
         span { class: "s8-sort-state", "data-sort": "{sort}", "data-direction": "{direction}", "data-page-size": "{page_size}" }
@@ -681,7 +680,7 @@ fn RunSortHeader(
     let aria_label = format!("{label}, {state}, sort {next_direction}");
     rsx! {
         th { scope: "col", aria_sort: state,
-            Link { to: destination, aria_label: "{aria_label}", "{label}" }
+            Link { to: NavigationTarget::Internal(destination), aria_label: "{aria_label}", "{label}" }
         }
     }
 }

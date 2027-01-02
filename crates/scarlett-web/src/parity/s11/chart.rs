@@ -116,6 +116,7 @@ pub fn ResultChart(result: QueryResult, column: usize) -> Element {
         .cloned()
         .unwrap_or_else(|| "Value".to_owned());
     let view_box = format!("0 0 {} 250", geometry.width);
+    let axis_label = column_name.replace('_', " ");
     let bars: Vec<(usize, String, f64, f64, f64, String)> = result
         .rows
         .iter()
@@ -153,7 +154,7 @@ pub fn ResultChart(result: QueryResult, column: usize) -> Element {
                         text { x: "{x + 16.0}", y: 225, text_anchor: "middle", "{label}" }
                     }
                 }
-                text { x: "{geometry.width / 2.0}", y: 245, text_anchor: "middle", "{column_name.replace('_', " ")}" }
+                text { x: "{geometry.width / 2.0}", y: 245, text_anchor: "middle", "{axis_label}" }
             }
         }
     }

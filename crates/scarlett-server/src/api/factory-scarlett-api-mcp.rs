@@ -528,7 +528,12 @@ pub(super) async fn handle(request: Request) -> Response {
         },
         None => None,
     };
-    if !super::factory_catalog_routes::local_origin(request.headers()) {
+    if !super::factory_catalog_routes::local_origin(request.headers())
+        && request
+            .extensions()
+            .get::<super::parity::principal::ApiPrincipal>()
+            .is_none()
+    {
         return native_json(
             StatusCode::UNAUTHORIZED,
             json!({"error":"unauthorized"}),

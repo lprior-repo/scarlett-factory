@@ -223,11 +223,11 @@ fn session_model(ports: &OmConfigPorts<'_>, addr: &OmAddress) -> Option<String> 
     (ports.session_model)(session).filter(|model| !model.is_empty())
 }
 
-fn fallback_model(ports: &OmConfigPorts<'_>, addr: &OmAddress) -> Option<String> {
+fn fallback_model<'a>(ports: &'a OmConfigPorts<'_>, addr: &OmAddress) -> Option<&'a str> {
     if addr.factory().is_some() {
-        ports.factory_default.clone()
+        ports.factory_default.as_deref()
     } else {
-        ports.mode_default.clone()
+        ports.mode_default.as_deref()
     }
 }
 
@@ -243,10 +243,13 @@ pub fn config_for(
     } else {
         "configured-default"
     };
-    let current = session.or_else(|| fallback_model(ports, addr));
+    let current = match session.as_deref() {
+        Some(model) => Some(model),
+        None => fallback_model(ports, addr),
+    };
     read_stored_om_config(
         &StoredOmRecord::from_json(record),
-        current.as_deref(),
+        current,
         source,
         available,
     )

@@ -52,7 +52,10 @@ fn remove(mut draft: Signal<Draft>, path: &[usize], siblings: usize) {
 
 #[component]
 pub(super) fn VariablesEditor(draft: Signal<Draft>) -> Element {
-    let variables = draft.read().form.variables.clone().unwrap_or_default();
+    let variables = match &draft.read().form.variables {
+        Some(variables) => variables.clone(),
+        None => Vec::new(),
+    };
     let length = variables.len();
     rsx! {
         div { class: "prompt-variables",

@@ -187,9 +187,11 @@ pub fn use_polling_while<T: 'static>(
             if !resource.finished() {
                 continue;
             }
-            match &*resource.peek() {
-                Some(value) if should_poll(value) => resource.restart(),
-                _ => return,
+            let poll = matches!(&*resource.peek(), Some(value) if should_poll(value));
+            if poll {
+                resource.restart();
+            } else {
+                return;
             }
         }
     });

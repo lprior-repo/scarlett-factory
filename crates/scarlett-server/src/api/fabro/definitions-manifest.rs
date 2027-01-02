@@ -18,6 +18,56 @@ pub struct RunManifest {
     pub parent_id: Option<String>,
     pub title: Option<String>,
     pub goal: Option<ManifestGoal>,
+    pub git: Option<ManifestGitContext>,
+    pub args: Option<ManifestArgs>,
+    pub configs: Option<Vec<ManifestConfig>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManifestGitContext {
+    pub origin_url: String,
+    pub branch: String,
+    pub sha: Option<String>,
+    pub dirty: ManifestDirtyStatus,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ManifestDirtyStatus {
+    Clean,
+    Dirty,
+    Unknown,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManifestArgs {
+    pub model: Option<String>,
+    pub provider: Option<String>,
+    pub environment: Option<String>,
+    pub verbose: Option<bool>,
+    pub dry_run: Option<bool>,
+    pub auto_approve: Option<bool>,
+    pub preserve_sandbox: Option<bool>,
+    pub label: Option<Vec<String>>,
+    pub input: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManifestConfig {
+    #[serde(rename = "type")]
+    pub kind: ManifestConfigKind,
+    pub path: Option<String>,
+    pub source: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ManifestConfigKind {
+    Project,
+    User,
 }
 
 #[derive(Deserialize)]
@@ -30,16 +80,57 @@ pub struct ManifestTarget {
 #[serde(deny_unknown_fields)]
 pub struct ManifestWorkflow {
     pub source: String,
+    pub config: Option<ManifestWorkflowConfig>,
     #[serde(default)]
-    pub files: BTreeMap<String, Value>,
+    pub files: BTreeMap<String, ManifestFileEntry>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManifestWorkflowConfig {
+    pub path: String,
+    pub source: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManifestFileEntry {
+    pub content: String,
+    #[serde(rename = "ref")]
+    pub reference: ManifestFileRef,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManifestFileRef {
+    #[serde(rename = "type")]
+    pub kind: ManifestFileRefKind,
+    pub original: String,
+    pub from: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ManifestFileRefKind {
+    FileInline,
+    Import,
+    Dockerfile,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManifestGoal {
     #[serde(rename = "type")]
-    pub kind: String,
+    pub kind: ManifestGoalKind,
     pub text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ManifestGoalKind {
+    Value,
+    File,
+    Graph,
 }
 
 #[derive(Serialize)]

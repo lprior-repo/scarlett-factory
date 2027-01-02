@@ -1,31 +1,78 @@
 pub const ADDITIVE_MIGRATIONS: &[&str] = &[
+    include_str!("../../../../../migrations/0190-scarlett-api-insights.sql"),
     include_str!("../../../../../migrations/0310-api-credentials.sql"),
     include_str!("../../../../../migrations/0340-stored-resource-scope.sql"),
+    include_str!("../../../../../migrations/0370-api-run-control.sql"),
     include_str!("../../../../../migrations/0390-agent-model-selection-scope.sql"),
     include_str!("../../../../../migrations/0430-agent-run-tools.sql"),
     include_str!("../../../../../migrations/0440-agent-run-tools-scope.sql"),
+    include_str!("../../../../../migrations/0474-stored-workflow-scope.sql"),
     include_str!("../../../../../migrations/0482-agent-thread-leases.sql"),
+    include_str!("../../../../../migrations/0487-ma16-vault-grants.sql"),
     include_str!("../../../../../migrations/0452-a2a-tasks.sql"),
 ];
 use sqlx::{Postgres, Transaction};
 
-pub async fn install(transaction: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
+pub async fn install(transaction: &mut Transaction<'_, Postgres>) -> Result<i64, sqlx::Error> {
     scarlett_runtime::flow::store::schema::install_in(transaction).await?;
     for migration in [
         include_str!("../../../../../migrations/0100-api-runs.sql"),
         include_str!("../../../../../migrations/0130-api-blobs.sql"),
+        include_str!("../../../../../migrations/0150-api-sessions.sql"),
+        include_str!("../../../../../migrations/0250-api-run-logs.sql"),
         include_str!("../../../../../migrations/0310-api-credentials.sql"),
         include_str!("../../../../../migrations/0330-mcp-tasks.sql"),
         include_str!("../../../../../migrations/0350-stored-mcp-prompt-isolation.sql"),
+        include_str!("../../../../../migrations/0400-workflow-run-project.sql"),
         include_str!("../../../../../migrations/0430-agent-run-tools.sql"),
+        include_str!("../../../../../migrations/0440-agent-run-tools-scope.sql"),
         include_str!("../../../../../migrations/0450-fabro-auth-sessions.sql"),
-        include_str!("../../../../../migrations/0453-background-task-events.sql"),
-        include_str!("../../../../../migrations/0454-fb11-automations.sql"),
-        include_str!("../../../../../migrations/0482-agent-thread-leases.sql"),
-        include_str!("../../../../../migrations/0493-agent-queue-work.sql"),
+        include_str!("../../../../../migrations/0451-cost-controls.sql"),
         include_str!("../../../../../migrations/0452-a2a-tasks.sql"),
+        include_str!("../../../../../migrations/0453-background-task-events.sql"),
+        include_str!("../../../../../migrations/0493-agent-queue-work.sql"),
+        include_str!("../../../../../migrations/0454-fb11-automations.sql"),
+        include_str!("../../../../../migrations/0455-remote-sandboxes.sql"),
+        include_str!("../../../../../migrations/0456-run-admission.sql"),
+        include_str!("../../../../../migrations/0457-fb11-automation-provenance.sql"),
+        include_str!("../../../../../migrations/0461-session-turn-leases.sql"),
+        include_str!("../../../../../migrations/0466-fb17-petri.sql"),
+        include_str!("../../../../../migrations/0471-flow-step-attempt-times.sql"),
+        include_str!("../../../../../migrations/0472-run-configuration-revisions.sql"),
+        include_str!("../../../../../migrations/0478-wf-lifecycle.sql"),
+        include_str!("../../../../../migrations/0479-remote-sandbox-provisioning.sql"),
+        include_str!("../../../../../migrations/0482-agent-thread-leases.sql"),
+        include_str!("../../../../../migrations/0484-session-turn-event-outbox.sql"),
+        include_str!("../../../../../migrations/0487-ma16-vault-grants.sql"),
+        include_str!("../../../../../migrations/0491-run-environment-local-policy.sql"),
+        include_str!("../../../../../migrations/0462-cost-dispatch-approval.sql"),
+        include_str!("../../../../../migrations/0463-agent-call-costs.sql"),
     ] {
-        sqlx::raw_sql(migration).execute(&mut **transaction).await?;
+        if migration.contains("scarlett_legacy_project_id") {
+            let timeout: String = sqlx::query_scalar("SHOW statement_timeout")
+                .fetch_one(&mut **transaction)
+                .await?;
+            sqlx::query("SET LOCAL statement_timeout = '0'")
+                .execute(&mut **transaction)
+                .await?;
+            scarlett_runtime::pg::workflow_legacy_project::install_in(transaction).await?;
+            let result = sqlx::raw_sql(migration).execute(&mut **transaction).await;
+            let restore = sqlx::query("SELECT set_config('statement_timeout', $1, true)")
+                .bind(timeout)
+                .execute(&mut **transaction)
+                .await;
+            match (result, restore) {
+                (Err(error), _) => return Err(error),
+                (Ok(_), Err(error)) => return Err(error),
+                (Ok(_), Ok(_)) => {}
+            }
+        } else {
+            sqlx::raw_sql(migration).execute(&mut **transaction).await?;
+        }
     }
-    Ok(())
+    sqlx::query_scalar(
+        "SELECT count(*) FROM public.scarlett_workflow_runs WHERE project_id IS NULL",
+    )
+    .fetch_one(&mut **transaction)
+    .await
 }

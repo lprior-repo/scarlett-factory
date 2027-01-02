@@ -222,7 +222,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/api/vault/requests/submit",
         slice: "MA16",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::ExistingSurface,
         public: false,
         body_limit: 4718592,
     },

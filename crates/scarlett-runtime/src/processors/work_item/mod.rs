@@ -163,12 +163,8 @@ pub fn active_snapshot(
         public_origin: input.public_origin.as_deref(),
         verdict_recorded_this_run: verdict_recorded,
     })?;
-    let stage = item
-        .get("stages")
-        .and_then(|s| s.get(0))
-        .cloned()
-        .unwrap_or(Value::Null);
-    let revision = item.get("revision").cloned().unwrap_or(Value::Null);
+    let stage = js_value(item.get("stages").and_then(|s| s.get(0)));
+    let revision = js_value(item.get("revision"));
     let board = board_for_work_item(item);
     let mut attributes = serde_json::Map::new();
     attributes.insert("id".to_owned(), js_value(item.get("id")));
@@ -186,5 +182,8 @@ pub fn active_snapshot(
 }
 
 fn js_value(value: Option<&Value>) -> Value {
-    value.cloned().unwrap_or(Value::Null)
+    match value {
+        Some(value) => value.clone(),
+        None => Value::Null,
+    }
 }

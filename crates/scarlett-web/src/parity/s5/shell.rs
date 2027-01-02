@@ -242,18 +242,44 @@ pub fn apply_generation<T: Clone>(
     Some(update)
 }
 
+pub fn evidence_route(context: &ScreenContext, tab: Option<EvidenceTab>) -> crate::routes::Route {
+    let project_id = context.project_id.clone();
+    let run_id = context.run_id.clone();
+    match tab {
+        None => crate::routes::Route::RunFiles {
+            project_id,
+            run_id,
+            scope: None,
+            commit: None,
+        },
+        Some(EvidenceTab::Artifacts) => crate::routes::Route::RunArtifacts { project_id, run_id },
+        Some(EvidenceTab::Logs) => crate::routes::Route::RunLogs { project_id, run_id },
+        Some(EvidenceTab::Events) => crate::routes::Route::RunEvents {
+            project_id,
+            run_id,
+            view: None,
+        },
+        Some(EvidenceTab::Source) => crate::routes::Route::RunSource { project_id, run_id },
+        Some(EvidenceTab::Settings) => crate::routes::Route::RunSettings {
+            project_id,
+            run_id,
+            view: None,
+        },
+    }
+}
+
 #[component]
 pub fn EvidenceNav(context: ScreenContext, active: Option<EvidenceTab>) -> Element {
     rsx! {
         nav { aria_label: "Evidence views",
-            a {
-                href: context.path("files"),
+            Link {
+                to: evidence_route(&context, None),
                 aria_current: if active.is_none() { "page" } else { "false" },
                 "Files"
             }
             for tab in TABS {
-                a {
-                    href: context.path(tab.suffix()),
+                Link {
+                    to: evidence_route(&context, Some(tab)),
                     aria_current: if active == Some(tab) { "page" } else { "false" },
                     "{tab.label()}"
                 }
@@ -267,9 +293,7 @@ pub fn set_query(key: &str, value: Option<&str>, replace: bool) {
     let Some(window) = web_sys::window() else {
         return;
     };
-    let Ok(location) = window.location() else {
-        return;
-    };
+    let location = window.location();
     let Ok(search) = location.search() else {
         return;
     };
@@ -319,9 +343,7 @@ pub fn set_hash(value: Option<&str>, replace: bool) {
     let Some(window) = web_sys::window() else {
         return;
     };
-    let Ok(location) = window.location() else {
-        return;
-    };
+    let location = window.location();
     let path = location.pathname().unwrap_or_default();
     let search = location.search().unwrap_or_default();
     let hash = value
@@ -344,7 +366,7 @@ pub fn deep_link() -> Option<String> {
     #[cfg(target_arch = "wasm32")]
     {
         let hash = web_sys::window()
-            .and_then(|window| window.location().ok())
+            .and_then(|window| Some(window.location()))
             .and_then(|location| location.hash().ok())?;
         let value = hash.strip_prefix("#file=")?;
         return percent_encoding::percent_decode_str(value)

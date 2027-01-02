@@ -32,6 +32,7 @@ pub(super) fn CardPage(project_id: String, work_item_id: String) -> Element {
     }));
     let loading = work_item.state()() == UseResourceState::Pending;
     let current_item = work_item.read();
+    let editor_key = format!("{project_id}/{work_item_id}");
 
     rsx! {
         main { class: "card-page", "data-testid": "card-page",
@@ -54,22 +55,19 @@ pub(super) fn CardPage(project_id: String, work_item_id: String) -> Element {
             }
             if !loading {
                 if let Some(Ok((card, _))) = &*current_item {
-                    let editor_key = format!("{project_id}/{work_item_id}");
-                    for key in [editor_key] {
-                        CardMetadataEditor {
-                            key: "{key}",
-                            project_id: project_id.clone(),
-                            work_item_id: card.id.clone(),
-                            refresh,
-                            on_saved: move |_new_revision| {
-                                card_refresh.set(card_refresh() + 1);
-                            },
-                            on_item: {
-                                let item_key = item_key.clone();
-                                move |item| header_item.set(Some((item_key.clone(), item)))
-                            },
-                            on_deleted: move |_| { navigator.replace("/"); },
-                        }
+                    CardMetadataEditor {
+                        key: "{editor_key}",
+                        project_id: project_id.clone(),
+                        work_item_id: card.id.clone(),
+                        refresh,
+                        on_saved: move |_new_revision| {
+                            card_refresh.set(card_refresh() + 1);
+                        },
+                        on_item: {
+                            let item_key = item_key.clone();
+                            move |item| header_item.set(Some((item_key.clone(), item)))
+                        },
+                        on_deleted: move |_| { navigator.replace("/"); },
                     }
                 }
             }

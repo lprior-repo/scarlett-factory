@@ -28,7 +28,10 @@ pub mod scope_audit;
 
 pub use error::{ApiError, ErrorIssue, HttpError, ValidationContext};
 pub use page::{Page, PageCursor, PageRequest};
-pub use principal::{ApiPrincipal, CredentialStore, NewCredential, PrincipalKind};
+pub use principal::{
+    ApiPrincipal, CredentialKind, CredentialStore, IssueCredential, IssuedCredential,
+    NewCredential, PrincipalKind,
+};
 pub use project::ProjectScope;
 pub use request_id::RequestId;
 
@@ -47,6 +50,19 @@ pub fn authorize_request<'a>(
         principal.confine_worker_dispatch(&method, &path)?;
         Ok((principal, scope))
     }
+}
+
+pub async fn authorize_websocket_request(
+    pool: &sqlx::PgPool,
+    request: &Request,
+) -> Result<(ApiPrincipal, ProjectScope), ApiError> {
+    let method = request.method().clone();
+    let path = request.uri().path().to_owned();
+    let headers = request.headers().clone();
+    let principal = ApiPrincipal::resolve(pool, request, jiff::Timestamp::now()).await?;
+    let scope = ProjectScope::from_websocket_headers(pool, &principal, &headers).await?;
+    principal.confine_worker_dispatch(&method, &path)?;
+    Ok((principal, scope))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -325,6 +341,7 @@ async fn dispatch_explicit(request: Request, operation: &Operation, path: &str) 
         );
     }
     match (operation.slice, operation.operation) {
+        ("FB06", _) => super::fabro::fb06::dispatch(request, path).await,
         ("MA20", "CREATE_RESPONSE_ROUTE" | "GET_RESPONSE_ROUTE" | "DELETE_RESPONSE_ROUTE") => {
             super::factory_scarlett_api_responses::dispatch(request, path).await
         }
@@ -412,14 +429,14 @@ mod registry_tests {
                 .iter()
                 .filter(|operation| operation.state == State::Legacy)
                 .count(),
-            397
+            436
         );
         assert_eq!(
             OPERATIONS
                 .iter()
                 .filter(|operation| operation.state == State::ExplicitDispatch)
                 .count(),
-            7
+            22
         );
         assert_eq!(
             OPERATIONS
@@ -429,7 +446,7 @@ mod registry_tests {
                     State::Legacy | State::ExplicitDispatch
                 ))
                 .count(),
-            404
+            443
         );
         assert_eq!(
             OPERATIONS
@@ -437,7 +454,7 @@ mod registry_tests {
                 .filter(|operation| operation.state == State::Typed501
                     && operation.family == Family::Mastra)
                 .count(),
-            59
+            21
         );
         assert_eq!(
             OPERATIONS
@@ -452,7 +469,7 @@ mod registry_tests {
                 .iter()
                 .filter(|operation| operation.state == State::ExistingSurface)
                 .count(),
-            83
+            95
         );
         let keys = OPERATIONS
             .iter()
@@ -517,20 +534,52 @@ mod registry_tests {
             .oneshot(local_request(Method::GET, "/health"))
             .await?;
         assert_eq!(existing.status(), StatusCode::IM_A_TEAPOT);
-        let mastra = app
+        let knowledge = app
             .clone()
             .oneshot(local_request(Method::GET, "/api/knowledge"))
+            .await?;
+        assert_eq!(knowledge.status(), StatusCode::IM_A_TEAPOT);
+        let mastra = app
+            .clone()
+            .oneshot(local_request(Method::POST, "/api/agents/agent/generate/vnext"))
             .await?;
         assert_eq!(mastra.status(), StatusCode::NOT_IMPLEMENTED);
         let body = axum::body::to_bytes(mastra.into_body(), 4096).await?;
         let body: serde_json::Value = serde_json::from_slice(&body)?;
         assert_eq!(body["error"], "Not implemented");
-        assert_eq!(body["operation"], "LIST_KNOWLEDGE_ROUTE");
-        assert_eq!(body["slice"], "MA08");
+        assert_eq!(body["operation"], "GENERATE_AGENT_VNEXT_ROUTE");
+        assert_eq!(body["slice"], "MA02");
         let fabro = app
             .oneshot(local_request(Method::GET, "/api/v1/runs"))
             .await?;
         assert_eq!(fabro.status(), StatusCode::IM_A_TEAPOT);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn fb06_rows_enter_native_dispatch_instead_of_returning_typed_501()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let app = fallback_router().layer(axum::middleware::from_fn(dispatch));
+        let operations = OPERATIONS
+            .iter()
+            .filter(|operation| operation.slice == "FB06")
+            .collect::<Vec<_>>();
+        assert_eq!(operations.len(), 8);
+        for operation in operations {
+            assert_eq!(operation.state, State::ExplicitDispatch);
+            let mut request = local_request(Method::GET, &sample_path(operation.path));
+            request
+                .extensions_mut()
+                .insert(super::ApiPrincipal::local(Vec::new(), None));
+            let response = app.clone().oneshot(request).await?;
+            assert_eq!(
+                response.status(),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "{} {} did not reach the FB06 storage check",
+                operation.method,
+                operation.path
+            );
+        }
         Ok(())
     }
 
@@ -577,7 +626,7 @@ mod registry_tests {
             .clone()
             .oneshot(local_request(Method::GET, "/install/session"))
             .await?;
-        assert_eq!(local.status(), StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(local.status(), StatusCode::IM_A_TEAPOT);
         let implemented = app
             .clone()
             .oneshot(local_request(Method::POST, "/auth/login/dev-token"))
@@ -955,7 +1004,7 @@ mod registry_tests {
             .iter()
             .filter(|operation| operation.state == State::ExplicitDispatch)
         {
-            assert_eq!(operation.slice, "MA20");
+            assert!(matches!(operation.slice, "MA20" | "FB06"));
             let response = app
                 .clone()
                 .oneshot(local_request(
@@ -963,7 +1012,9 @@ mod registry_tests {
                     &sample_path(operation.path),
                 ))
                 .await?;
-            let expected = if operation.operation == "CREATE_RESPONSE_ROUTE" {
+            let expected = if operation.slice == "FB06" {
+                StatusCode::INTERNAL_SERVER_ERROR
+            } else if operation.operation == "CREATE_RESPONSE_ROUTE" {
                 StatusCode::BAD_REQUEST
             } else {
                 StatusCode::INTERNAL_SERVER_ERROR

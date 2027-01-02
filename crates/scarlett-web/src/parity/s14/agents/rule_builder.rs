@@ -30,7 +30,8 @@ pub(super) fn DisplayConditions(
     let mut open = use_signal(|| false);
     let defined = schema
         .as_ref()
-        .and_then(|schema| schema["properties"].as_object())
+        .and_then(|schema| schema.get("properties"))
+        .and_then(Value::as_object)
         .is_some_and(|fields| !fields.is_empty());
     if !defined && rules.is_none() {
         return rsx! {};
@@ -57,7 +58,10 @@ pub(super) fn ConditionsDialog(
 ) -> Element {
     let mut undo = use_signal(Vec::<Option<RuleGroup>>::new);
     let mut redo = use_signal(Vec::<Option<RuleGroup>>::new);
-    let fields = schema.as_ref().map(schema::choices).unwrap_or_default();
+    let fields = match schema.as_ref() {
+        Some(schema) => schema::choices(schema),
+        None => Vec::new(),
+    };
     let current = rules.clone();
     let apply = use_callback(move |next: Option<RuleGroup>| {
         undo.write().push(current.clone());
@@ -222,88 +226,131 @@ fn RowMenu(
     }
 }
 
-#[component]
-fn RuleFields(rule: Rule, fields: Vec<Choice>, on_change: EventHandler<Rule>) -> Element {
-    let chosen = fields.iter().find(|choice| choice.path == rule.field);
-    let is_array = chosen.is_some_and(|choice| choice.kind == "array");
-    let operators: &[(&str, &str)] = if is_array {
+fn operators_for(is_array: bool) -> &'static [(&'static str, &'static str)] {
+    if is_array {
         &ARRAY_OPERATORS
     } else {
         &OPERATORS
-    };
-    let options = chosen
-        .map(|choice| choice.options.clone())
-        .unwrap_or_default();
-    let item_fields = chosen
-        .map(|choice| schema::choices(&choice.items))
-        .unwrap_or_default();
-    let (for_field, for_operator, for_value, for_items) =
-        (rule.clone(), rule.clone(), rule.clone(), rule.clone());
+    }
+}
+
+#[component]
+fn VariableField(
+    rule: Rule,
+    fields: Vec<Choice>,
+    defined: bool,
+    on_change: EventHandler<Rule>,
+) -> Element {
+    let for_field = rule.clone();
     let arrays: Vec<String> = fields
         .iter()
         .filter(|choice| choice.kind == "array")
         .map(|choice| choice.path.clone())
         .collect();
     rsx! {
-        div { class: "cms-rule-fields",
-            if fields.is_empty() {
-                input { aria_label: "Variable", placeholder: "Item field", value: "{rule.field}",
-                    oninput: move |event| {
-                        let mut next = for_field.clone();
-                        next.field = event.value();
-                        on_change.call(next);
-                    },
-                }
-            } else {
-                select { aria_label: "Variable", value: "{rule.field}",
-                    onchange: move |event| {
-                        let mut next = for_field.clone();
-                        next.field = event.value();
-                        let array = arrays.contains(&next.field);
-                        let allowed: &[(&str, &str)] = if array { &ARRAY_OPERATORS } else { &OPERATORS };
-                        if !allowed.iter().any(|(id, _)| *id == next.operator) {
-                            next.set_operator(allowed[0].0);
-                        }
-                        on_change.call(next);
-                    },
-                    option { value: "", selected: rule.field.is_empty(), "Select a variable" }
-                    if !rule.field.is_empty() && chosen.is_none() {
-                        option { value: "{rule.field}", selected: true, "{rule.field} (not defined)" }
-                    }
-                    for choice in &fields {
-                        option { key: "{choice.path}", value: "{choice.path}", selected: choice.path == rule.field, "{choice.path}" }
-                    }
-                }
-            }
-            select { aria_label: "Comparison", value: "{rule.operator}",
-                onchange: move |event| {
-                    let mut next = for_operator.clone();
-                    next.set_operator(&event.value());
+        if fields.is_empty() {
+            input { aria_label: "Variable", placeholder: "Item field", value: "{rule.field}",
+                oninput: move |event| {
+                    let mut next = for_field.clone();
+                    next.field = event.value();
                     on_change.call(next);
                 },
-                for (id, label) in operators {
-                    option { key: "{id}", value: *id, selected: *id == rule.operator, "{label}" }
+            }
+        } else {
+            select { aria_label: "Variable", value: "{rule.field}",
+                onchange: move |event| {
+                    let mut next = for_field.clone();
+                    next.field = event.value();
+                    let allowed = operators_for(arrays.contains(&next.field));
+                    if !allowed.iter().any(|(id, _)| *id == next.operator) {
+                        match allowed.first() {
+                            Some((first, _)) => next.set_operator(first),
+                            None => {}
+                        }
+                    }
+                    on_change.call(next);
+                },
+                option { value: "", selected: rule.field.is_empty(), "Select a variable" }
+                if !rule.field.is_empty() && !defined {
+                    option { value: "{rule.field}", selected: true, "{rule.field} (not defined)" }
+                }
+                for choice in &fields {
+                    option { key: "{choice.path}", value: "{choice.path}", selected: choice.path == rule.field, "{choice.path}" }
                 }
             }
-            if is_quantifier(&rule.operator) {
-                if let Some(items) = rule.items() {
-                    ItemConditions { items, fields: item_fields,
-                        on_change: move |items: RuleGroup| {
-                            let mut next = for_items.clone();
-                            next.set_items(&items);
-                            on_change.call(next);
-                        },
-                    }
-                }
-            } else if takes_value(&rule.operator) {
-                ValueInput { operator: rule.operator.clone(), value: rule.value.clone(), options,
-                    on_change: move |value| {
-                        let mut next = for_value.clone();
-                        next.value = Some(value);
+        }
+    }
+}
+
+#[component]
+fn OperatorSelect(rule: Rule, is_array: bool, on_change: EventHandler<Rule>) -> Element {
+    let for_operator = rule.clone();
+    let operators = operators_for(is_array);
+    rsx! {
+        select { aria_label: "Comparison", value: "{rule.operator}",
+            onchange: move |event| {
+                let mut next = for_operator.clone();
+                next.set_operator(&event.value());
+                on_change.call(next);
+            },
+            for (id, label) in operators {
+                option { key: "{id}", value: *id, selected: *id == rule.operator, "{label}" }
+            }
+        }
+    }
+}
+
+#[component]
+fn RuleValue(
+    rule: Rule,
+    options: Vec<Value>,
+    item_fields: Vec<Choice>,
+    on_change: EventHandler<Rule>,
+) -> Element {
+    let (for_items, for_value) = (rule.clone(), rule.clone());
+    rsx! {
+        if is_quantifier(&rule.operator) {
+            if let Some(items) = rule.items() {
+                ItemConditions { items, fields: item_fields,
+                    on_change: move |items: RuleGroup| {
+                        let mut next = for_items.clone();
+                        next.set_items(&items);
                         on_change.call(next);
                     },
                 }
             }
+        } else if takes_value(&rule.operator) {
+            ValueInput { operator: rule.operator.clone(), value: rule.value.clone(), options,
+                on_change: move |value| {
+                    let mut next = for_value.clone();
+                    next.value = Some(value);
+                    on_change.call(next);
+                },
+            }
+        }
+    }
+}
+
+#[component]
+fn RuleFields(rule: Rule, fields: Vec<Choice>, on_change: EventHandler<Rule>) -> Element {
+    let chosen = fields
+        .iter()
+        .find(|choice| choice.path == rule.field)
+        .cloned();
+    let is_array = chosen.as_ref().is_some_and(|choice| choice.kind == "array");
+    let options = match &chosen {
+        Some(choice) => choice.options.clone(),
+        None => Vec::new(),
+    };
+    let item_fields = match &chosen {
+        Some(choice) => schema::choices(&choice.items),
+        None => Vec::new(),
+    };
+    rsx! {
+        div { class: "cms-rule-fields",
+            VariableField { rule: rule.clone(), fields, defined: chosen.is_some(), on_change }
+            OperatorSelect { rule: rule.clone(), is_array, on_change }
+            RuleValue { rule, options, item_fields, on_change }
         }
     }
 }
@@ -375,7 +422,10 @@ fn ValueInput(
     on_change: EventHandler<Value>,
 ) -> Element {
     let mut typed = use_signal(|| show_value(value.as_ref()));
-    let held = value.clone().unwrap_or(json!(""));
+    let held = match value.clone() {
+        Some(value) => value,
+        None => json!(""),
+    };
     if !options.is_empty() && !is_list(&operator) {
         let current = show_value(value.as_ref());
         let listed = options.clone();
@@ -384,7 +434,11 @@ fn ValueInput(
                 onchange: move |event| {
                     let picked = event.value();
                     let value = listed.iter().find(|option| show_value(Some(option)) == picked).cloned();
-                    on_change.call(value.unwrap_or(json!("")));
+                    let value = match value {
+                        Some(value) => value,
+                        None => json!(""),
+                    };
+                    on_change.call(value);
                 },
                 option { value: "", selected: current.is_empty(), "Select a value" }
                 for option in &options {

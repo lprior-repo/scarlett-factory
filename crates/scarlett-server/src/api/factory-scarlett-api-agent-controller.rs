@@ -2,7 +2,7 @@
 pub(in crate::units) mod lifecycle;
 
 pub(super) use lifecycle::{
-    ModelSwitch, Registry, build_model, ensure_thread, open_sandbox_thread,
+    ModelSwitch, Registry, bind_fabro_session, build_model, ensure_thread, open_sandbox_thread,
 };
 
 #[path = "factory-scarlett-api-agent-controller-threads.rs"]
@@ -110,9 +110,11 @@ pub(in crate::units) use turn::tool_grants;
 
 use super::factory_scarlett_api_agent_generate::RESERVED_QUEUE_THREAD_ERROR;
 pub(in crate::units) use turn::TurnReadinessError;
+pub(in crate::units) use turn::TurnRuntime as ControllerTurnRuntime;
 pub(in crate::units) use turn::{
-    FailureLabel, FleetAdmission, FleetAdmissionFailure, FleetKickoff, FleetPreflightError,
-    FleetPrepareError, TurnStartError, UNANSWERED_REQUEST, failure_label,
+    FabroTurnHandle, FabroTurnOutcome, FailureLabel, FleetAdmission, FleetAdmissionFailure,
+    FleetKickoff, FleetPreflightError, FleetPrepareError, TurnStartError, UNANSWERED_REQUEST,
+    abort_fabro_turn, dispatch_fabro_turn, failure_label,
 };
 pub(super) use turn::{
     TurnDisposition, TurnMeter, TurnRuntime, completion_token_usage, submit_message,
@@ -1435,6 +1437,7 @@ pub(crate) mod test_support {
         ProjectReads {
             split_window: crate::units::SplitWindow::default(),
             pool,
+            run_identity: None,
             fleet_config: None,
             integrations: &[],
             session_repository_registered: false,

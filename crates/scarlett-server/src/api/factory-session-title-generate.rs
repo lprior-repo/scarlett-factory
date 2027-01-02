@@ -1,5 +1,5 @@
 use scarlett_core::contracts::model_selection::CredentialScope;
-use scarlett_runtime::turn::{controller_title::ControllerTitle, turn_wire::WireKind};
+use scarlett_runtime::turn::{controller_title, turn_wire::WireKind};
 use serde_json::Value;
 
 use super::ProjectReads;
@@ -58,7 +58,7 @@ pub(super) async fn generate_session_title(
         .ok_or_else(|| {
             TitleGenerationError::MissingCredential(missing_key(owner, provider, model))
         })?;
-    ControllerTitle::generate_personal(wire, model, &key, transcript)
+    controller_title::generate_personal(wire, model, &key, transcript)
         .await
         .map_err(|_| TitleGenerationError::Provider)
 }

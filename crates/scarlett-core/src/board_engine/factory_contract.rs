@@ -3,25 +3,28 @@ use serde_json::{Map, Value};
 pub use crate::contracts::factory_contract_events::is_pull_request_card;
 
 pub fn source_external_id(source: &Value) -> String {
-    let source_type = source
-        .get("sourceType")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let workspace_id = source
-        .get("workspaceId")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let external_id = source
-        .get("externalId")
-        .and_then(Value::as_str)
-        .unwrap_or("");
+    let source_type = match source.get("sourceType").and_then(Value::as_str) {
+        Some(value) => value,
+        None => "",
+    };
+    let workspace_id = match source.get("workspaceId").and_then(Value::as_str) {
+        Some(value) => value,
+        None => "",
+    };
+    let external_id = match source.get("externalId").and_then(Value::as_str) {
+        Some(value) => value,
+        None => "",
+    };
     let prefix = if workspace_id.is_empty() {
         format!("{source_type}:")
     } else {
         format!("{source_type}:{workspace_id}:")
     };
     if external_id.starts_with(&prefix) {
-        external_id[prefix.len()..].to_string()
+        match external_id.get(prefix.len()..) {
+            Some(rest) => rest.to_string(),
+            None => external_id.to_string(),
+        }
     } else {
         external_id.to_string()
     }
@@ -67,10 +70,12 @@ pub fn item_suffix(id: &str) -> String {
         .filter(|c| c.is_ascii_alphanumeric())
         .collect::<String>();
     if normalized.len() > 12 {
-        normalized[normalized.len() - 12..].to_string()
-    } else {
-        normalized
+        let start = normalized.len() - 12;
+        if let Some(tail) = normalized.get(start..) {
+            return tail.to_string();
+        }
     }
+    normalized
 }
 
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
@@ -96,7 +101,10 @@ fn trimmed_identifier(metadata: Option<&Map<String, Value>>) -> Option<String> {
 
 pub fn work_item_branch(item: &Value) -> String {
     let source = item.get("source").and_then(Value::as_str);
-    let id = item.get("id").and_then(Value::as_str).unwrap_or("");
+    let id = match item.get("id").and_then(Value::as_str) {
+        Some(value) => value,
+        None => "",
+    };
     let metadata_map = item
         .get("workItem")
         .and_then(|wi| wi.get("metadata"))

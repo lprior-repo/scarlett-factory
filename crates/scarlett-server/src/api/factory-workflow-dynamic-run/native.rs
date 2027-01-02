@@ -1,4 +1,5 @@
-use super::{Execution, MountedRun, StartError};
+use super::{Execution, MountedRun, StartError, StartMode};
+use scarlett_runtime::pg::workflow_run_checkpoints::lock_workflow_run_checkpoint;
 use crate::units::factory_json_schema::matches_schema;
 use chrono::Utc;
 use scarlett_runtime::pg::workflow_run_checkpoints::RunWriteFence;
@@ -9,7 +10,10 @@ use std::sync::LazyLock;
 use tokio_util::task::{AbortOnDropHandle, LocalPoolHandle};
 
 static OWNERS: LazyLock<LocalPoolHandle> = LazyLock::new(|| LocalPoolHandle::new(2));
-type Settled = (Execution, Result<Value, Value>, i32);
+pub(super) enum Driven {
+    Settled(Execution, Result<Value, Value>, i32),
+    Deferred,
+}
 
 pub(super) async fn run(
     execution: Execution,
@@ -17,15 +21,16 @@ pub(super) async fn run(
     fence: RunWriteFence<'_>,
     digest: &str,
     input: Value,
-    body: &Value,
-) -> Result<Settled, StartError> {
+    admission_body: &Value,
+    mode: StartMode,
+) -> Result<Driven, StartError> {
     let key = journal::RunKey {
         workflow: run.workflow_id,
         run: run.run_id,
         digest,
     };
     let records = journal::read(run.pool, key).await?;
-    let expected = admitted(run.workflow, &input, body);
+    let expected = admitted(run.workflow, &input, admission_body);
     let first = records.first().ok_or_else(|| {
         StartError::StartState("Scarlett workflow journal is missing admitted record".to_owned())
     })?;
@@ -51,7 +56,7 @@ pub(super) async fn run(
             owner_id: &owner,
             generation,
         };
-        drive(execution, &pool, key, fence, input, &records).await
+        drive(execution, &pool, key, fence, input, &records, mode).await
     });
     AbortOnDropHandle::new(task).await.map_err(|cause| {
         StartError::Database(sqlx::Error::Protocol(format!(
@@ -67,7 +72,8 @@ async fn drive(
     fence: RunWriteFence<'_>,
     input: Value,
     records: &[Value],
-) -> Result<Settled, StartError> {
+    mode: StartMode,
+) -> Result<Driven, StartError> {
     let (mut machine, state) = replay::restore(records).map_err(StartError::StartState)?;
     match state["status"].as_str() {
         Some("success" | "failed" | "canceled") => {
@@ -160,14 +166,37 @@ async fn drive(
 
     loop {
         let Some(index) = machine.next().map_err(StartError::StartState)? else {
-            return Ok((execution, Ok(current), sequence));
+            return Ok(Driven::Settled(execution, Ok(current), sequence));
         };
-        let started_at = if let Some((pending, started)) = in_flight.take() {
-            if pending != index {
-                return Err(StartError::StartState(
-                    "Scarlett workflow in-flight index conflicts with machine state".to_owned(),
-                ));
+        let pending = in_flight.filter(|(pending, _)| *pending == index);
+        if in_flight.is_some() && pending.is_none() {
+            return Err(StartError::StartState(
+                "Scarlett workflow in-flight index conflicts with machine state".to_owned(),
+            ));
+        }
+        let now = Utc::now().timestamp_millis();
+        if mode == StartMode::Recover {
+            let started_at = pending.map_or(now, |(_, started)| started);
+            if let Some(wake) = super::durable_timer::wake_at(&graph[index], started_at, now)
+                .map_err(StartError::StartState)?
+            {
+                if pending.is_none() {
+                    journal::append(
+                        pool,
+                        key,
+                        fence,
+                        sequence,
+                        &json!({"type":"started","index":index,"startedAtMs":now}),
+                    )
+                    .await?;
+                    sequence += 1;
+                }
+                defer(pool, key, fence, wake).await?;
+                return Ok(Driven::Deferred);
             }
+        }
+        let started_at = if let Some((_, started)) = pending {
+            in_flight = None;
             started
         } else {
             let started = Utc::now().timestamp_millis();
@@ -182,7 +211,6 @@ async fn drive(
             sequence += 1;
             started
         };
-        let now = Utc::now().timestamp_millis();
         let anchored = super::durable_timer::anchored_entry(&graph[index], started_at, now)
             .map_err(StartError::StartState)?;
         let mut outcome = execution.run_entry(anchored.as_ref(), current).await;
@@ -197,7 +225,7 @@ async fn drive(
             .map_err(StartError::StartState)?;
         let ended = Utc::now().timestamp_millis();
         if machine.next().map_err(StartError::StartState)?.is_none() {
-            return Ok((execution, outcome, sequence));
+            return Ok(Driven::Settled(execution, outcome, sequence));
         }
         let output = outcome
             .map_err(|_| StartError::StartState("Failure routed to another operation".into()))?;
@@ -207,6 +235,32 @@ async fn drive(
     }
 }
 
+async fn defer(
+    pool: &PgPool,
+    key: journal::RunKey<'_>,
+    fence: RunWriteFence<'_>,
+    wake_at: i64,
+) -> Result<(), StartError> {
+    let mut tx = pool.begin().await?;
+    lock_workflow_run_checkpoint(&mut tx, key.workflow, key.run, Some(fence)).await?;
+    let changed = sqlx::query(
+        "UPDATE public.scarlett_workflow_runs
+         SET header = jsonb_set(header, '{scarlettRecoveryAt}', to_jsonb($3::bigint), true),
+             \"updatedAt\" = CURRENT_TIMESTAMP
+         WHERE workflow_name = $1 AND run_id = $2 AND status = 'running'",
+    )
+    .bind(key.workflow)
+    .bind(key.run)
+    .bind(wake_at)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if changed != 1 {
+        return Err(StartError::Database(sqlx::Error::RowNotFound));
+    }
+    tx.commit().await?;
+    Ok(())
+}
 fn restore_entry(
     execution: &mut Execution,
     entry: &Value,

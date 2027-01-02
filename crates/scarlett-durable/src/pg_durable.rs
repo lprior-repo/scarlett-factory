@@ -571,9 +571,7 @@ impl WorkItemQueue {
 
     fn validate_activities(&self, batch: &WorkItemBatch) -> Result<(), PgDurableError> {
         let mut seen = BTreeSet::new();
-        let mut index = 0usize;
-        while index < batch.activities.len() {
-            let activity = &batch.activities[index];
+        for activity in &batch.activities {
             if self
                 .activity_queue
                 .entries
@@ -582,20 +580,16 @@ impl WorkItemQueue {
             {
                 return Err(PgDurableError::ActivityAlreadyQueued(activity.activity_id));
             }
-            index += 1;
         }
         Ok(())
     }
 
     fn validate_timers(&self, batch: &WorkItemBatch) -> Result<(), PgDurableError> {
         let mut seen = BTreeSet::new();
-        let mut index = 0usize;
-        while index < batch.timers.len() {
-            let timer = &batch.timers[index];
+        for timer in &batch.timers {
             if self.timers.contains_key(&timer.timer_id) || !seen.insert(timer.timer_id) {
                 return Err(PgDurableError::TimerAlreadyQueued(timer.timer_id));
             }
-            index += 1;
         }
         Ok(())
     }
@@ -606,9 +600,7 @@ impl WorkItemQueue {
         batch: &WorkItemBatch,
     ) -> Result<(), PgDurableError> {
         let mut seen = BTreeSet::new();
-        let mut index = 0usize;
-        while index < batch.sub_orchestrations.len() {
-            let sub = &batch.sub_orchestrations[index];
+        for sub in &batch.sub_orchestrations {
             let id = &sub.instance_id;
             if id == instance_id
                 || self.orchestration_queue.contains(id)
@@ -616,7 +608,6 @@ impl WorkItemQueue {
             {
                 return Err(PgDurableError::SubOrchestrationAlreadyQueued(id.clone()));
             }
-            index += 1;
         }
         Ok(())
     }
@@ -630,11 +621,8 @@ impl WorkItemQueue {
             .orchestration_queue
             .get_mut(instance_id)
             .ok_or_else(|| PgDurableError::InstanceNotFound(instance_id.to_owned()))?;
-        let mut index = 0usize;
-        while index < events.len() {
-            let event = events[index].clone();
+        for event in events {
             instance.history.append(event);
-            index += 1;
         }
         Ok(())
     }
@@ -643,21 +631,15 @@ impl WorkItemQueue {
         &mut self,
         activities: Vec<Activity>,
     ) -> Result<(), PgDurableError> {
-        let mut index = 0usize;
-        while index < activities.len() {
-            let activity = activities[index].clone();
+        for activity in activities {
             self.activity_queue.push(activity)?;
-            index += 1;
         }
         Ok(())
     }
 
     fn enqueue_batch_timers(&mut self, timers: Vec<Timer>) -> Result<(), PgDurableError> {
-        let mut index = 0usize;
-        while index < timers.len() {
-            let timer = timers[index].clone();
+        for timer in timers {
             self.insert_timer(timer)?;
-            index += 1;
         }
         Ok(())
     }
@@ -674,11 +656,8 @@ impl WorkItemQueue {
         &mut self,
         sub_orchestrations: Vec<OrchestrationInstance>,
     ) -> Result<(), PgDurableError> {
-        let mut index = 0usize;
-        while index < sub_orchestrations.len() {
-            let sub = sub_orchestrations[index].clone();
+        for sub in sub_orchestrations {
             self.orchestration_queue.push(sub)?;
-            index += 1;
         }
         Ok(())
     }

@@ -94,7 +94,9 @@ pub enum OutcomeError {
         settled: bool,
     },
     Malformed(&'static str),
-    Exhausted { attempts: u32 },
+    Exhausted {
+        attempts: u32,
+    },
 }
 
 impl From<DependencyError> for OutcomeError {
@@ -119,10 +121,10 @@ pub fn apply_phase_outcome(
         let Some(card) = deps.store.get_card(binding.org_id, binding.work_item_id)? else {
             return Ok(false);
         };
-        let board_id = card
-            .get("board")
-            .and_then(Value::as_str)
-            .unwrap_or(DEFAULT_BOARD);
+        let board_id = match card.get("board").and_then(Value::as_str) {
+            Some(board) => board,
+            None => DEFAULT_BOARD,
+        };
         let boards = deps.boards.load(binding)?;
         let Some(pending) = boards
             .get(board_id)
@@ -147,7 +149,9 @@ pub fn apply_phase_outcome(
             }
         }
     }
-    Err(OutcomeError::Exhausted { attempts: MAX_ATTEMPTS })
+    Err(OutcomeError::Exhausted {
+        attempts: MAX_ATTEMPTS,
+    })
 }
 
 enum ReviewStep {
@@ -290,9 +294,10 @@ fn is_canceled_card(boards: &Boards, card: &Value) -> bool {
 }
 
 fn board_id_of(card: &Value) -> &str {
-    card.get("board")
-        .and_then(Value::as_str)
-        .unwrap_or(DEFAULT_BOARD)
+    match card.get("board").and_then(Value::as_str) {
+        Some(board) => board,
+        None => DEFAULT_BOARD,
+    }
 }
 
 fn first_terminal_phase(board: &Board) -> Option<&str> {

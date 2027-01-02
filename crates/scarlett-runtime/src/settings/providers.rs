@@ -54,7 +54,10 @@ fn parse_models(raw: Option<&Value>, provider_id: &str) -> Vec<Value> {
             continue;
         };
         let trimmed = js_trim(model);
-        let stripped = trimmed.strip_prefix(prefix.as_str()).unwrap_or(trimmed);
+        let stripped = match trimmed.strip_prefix(prefix.as_str()) {
+            Some(stripped) => stripped,
+            None => trimmed,
+        };
         if !stripped.is_empty() && !seen.iter().any(|m| m == stripped) {
             seen.push(stripped.to_string());
         }
@@ -71,8 +74,14 @@ pub fn parse_custom_providers(raw_providers: Option<&Value>) -> Vec<Value> {
         let Value::Object(candidate) = raw_provider else {
             continue;
         };
-        let name = js_trim(string_value(candidate.get("name")).unwrap_or(""));
-        let url = js_trim(string_value(candidate.get("url")).unwrap_or(""));
+        let name = match string_value(candidate.get("name")) {
+            Some(name) => js_trim(name),
+            None => "",
+        };
+        let url = match string_value(candidate.get("url")) {
+            Some(url) => js_trim(url),
+            None => "",
+        };
         if name.is_empty() || url.is_empty() {
             continue;
         }

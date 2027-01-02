@@ -18,6 +18,7 @@ use super::super::{
     parity::mastra::stored_scope::StoredScope,
     parity::{ApiPrincipal, PrincipalKind, ProjectScope as VerifiedProjectScope},
 };
+use super::super::parity::ProjectScope;
 use super::{ProjectReads, ToolPolicy, memory, native_json};
 use scarlett_runtime::pg::memory_api::MemoryScope;
 
@@ -121,6 +122,7 @@ pub(super) struct Generation {
     pub run_id: String,
     pub is_stream: bool,
     pub resume: Option<super::approval::Cursor>,
+    pub scope: Option<ProjectScope>,
 }
 
 pub(super) struct Pending {

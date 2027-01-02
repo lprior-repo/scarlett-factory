@@ -9,11 +9,10 @@ use sqlx::{Postgres, QueryBuilder};
 use std::sync::Arc;
 use uuid::Uuid;
 
-use crate::units::{factory_request_auth, native_json};
+use crate::units::native_json;
 
-pub(crate) const PROJECT_HEADER: &str = "x-scarlett-project";
 pub(crate) const PROJECT_REQUIRED: &str = "Select a project with X-Scarlett-Project.";
-pub(crate) const PROJECT_NOT_FOUND: &str = "Project not found";
+const PROJECT_HEADER: &str = "x-scarlett-project";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StoredScope {
@@ -72,6 +71,7 @@ pub(crate) enum AuthorFilter {
 }
 
 impl StoredScope {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn new(
         org_id: impl Into<Arc<str>>,
         project_id: Uuid,
@@ -86,7 +86,7 @@ impl StoredScope {
         }
     }
 
-    #[cfg(test)]
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn with_permissions(mut self, permissions: Vec<String>) -> Self {
         self.permissions = Some(permissions.into());
         self
@@ -108,6 +108,56 @@ impl StoredScope {
         extensions.get()
     }
 
+    pub(crate) async fn resolve_for(
+        request: &Request,
+        pool: &sqlx::PgPool,
+    ) -> Result<Self, Response> {
+        if let Some(scope) = Self::of(request.extensions()) {
+            return Ok(scope.clone());
+        }
+        let headers = request.headers();
+        let Some(value) = headers.get(PROJECT_HEADER) else {
+            return Err(native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":PROJECT_REQUIRED}),
+                headers,
+            ));
+        };
+        let Ok(project_id) = value
+            .to_str()
+            .ok()
+            .and_then(|value| Uuid::parse_str(value).ok())
+        else {
+            return Err(project_not_found(headers));
+        };
+        let Ok(auth) = crate::units::factory_request_auth::resolve_request_auth(request) else {
+            return Err(native_json(
+                StatusCode::UNAUTHORIZED,
+                json!({"error":"unauthorized"}),
+                headers,
+            ));
+        };
+        let project = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)",
+        )
+        .bind(&auth.org_id)
+        .bind(project_id)
+        .fetch_one(pool)
+        .await;
+        match project {
+            Ok(true) => Ok(Self::new(auth.org_id, project_id, auth.user_id)),
+            Ok(false) => Err(project_not_found(headers)),
+            Err(error) => {
+                tracing::error!(%error, "project scope lookup failed");
+                Err(native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"Internal Server Error"}),
+                    headers,
+                ))
+            }
+        }
+    }
+
     pub(crate) fn from_verified(extensions: &Extensions) -> Option<Self> {
         let project = extensions.get::<crate::units::parity::ProjectScope>()?;
         let principal = extensions.get::<crate::units::parity::ApiPrincipal>()?;
@@ -120,26 +170,13 @@ impl StoredScope {
             return next.run(request).await;
         }
         let headers = request.headers().clone();
-        let Some(value) = request.headers().get(PROJECT_HEADER) else {
+        if !headers.contains_key(PROJECT_HEADER) {
             return native_json(
                 StatusCode::BAD_REQUEST,
                 json!({"error":PROJECT_REQUIRED}),
                 &headers,
             );
-        };
-        let Ok(value) = value.to_str() else {
-            return project_not_found(&headers);
-        };
-        let Ok(project_id) = Uuid::parse_str(value) else {
-            return project_not_found(&headers);
-        };
-        let Ok(auth) = crate::units::factory_request_auth::resolve_request_auth(&request) else {
-            return native_json(
-                StatusCode::UNAUTHORIZED,
-                json!({"error":"unauthorized"}),
-                &headers,
-            );
-        };
+        }
         let pool = request
             .extensions()
             .get::<crate::units::ProjectReads>()
@@ -151,29 +188,12 @@ impl StoredScope {
                 &headers,
             );
         };
-        let project = sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)",
-        )
-        .bind(&auth.org_id)
-        .bind(project_id)
-        .fetch_one(&pool)
-        .await;
-        match project {
-            Ok(true) => {
-                request
-                    .extensions_mut()
-                    .insert(Self::new(auth.org_id, project_id, auth.user_id));
+        match Self::resolve_for(&request, &pool).await {
+            Ok(scope) => {
+                request.extensions_mut().insert(scope);
                 next.run(request).await
             }
-            Ok(false) => project_not_found(&headers),
-            Err(error) => {
-                tracing::error!(%error, "project scope lookup failed");
-                native_json(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({"error":"Internal Server Error"}),
-                    &headers,
-                )
-            }
+            Err(response) => response,
         }
     }
 
@@ -192,64 +212,17 @@ impl StoredScope {
         &self.user_id
     }
 
-    pub(crate) async fn require(
-        pool: &sqlx::PgPool,
-        request: &Request,
+    pub(crate) fn require(
+        extensions: &Extensions,
         headers: &HeaderMap,
     ) -> Result<Self, Box<Response>> {
-        let auth = factory_request_auth::resolve_request_auth(request).map_err(|error| {
-            let (status, message) = match error {
-                factory_request_auth::RequestAuthError::AuthRequired => {
-                    (StatusCode::UNAUTHORIZED, "Authentication required")
-                }
-                factory_request_auth::RequestAuthError::OrgRequired => {
-                    (StatusCode::FORBIDDEN, "Organization required")
-                }
-            };
-            Box::new(native_json(status, json!({"error":message}), headers))
-        })?;
-        let values = request
-            .headers()
-            .get_all(PROJECT_HEADER)
-            .iter()
-            .collect::<Vec<_>>();
-        let project_id = match values.as_slice() {
-            [value] => value
-                .to_str()
-                .ok()
-                .and_then(|value| Uuid::parse_str(value).ok()),
-            _ => None,
-        };
-        let Some(project_id) = project_id else {
-            return Err(Box::new(native_json(
+        Self::of(extensions).cloned().ok_or_else(|| {
+            Box::new(native_json(
                 StatusCode::BAD_REQUEST,
                 json!({"error":PROJECT_REQUIRED}),
                 headers,
-            )));
-        };
-        let exists = sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM factory_projects WHERE org_id=$1 AND id=$2::uuid)",
-        )
-        .bind(&auth.org_id)
-        .bind(project_id)
-        .fetch_one(pool)
-        .await
-        .map_err(|error| {
-            tracing::error!("Stored project scope lookup failed: {error}");
-            Box::new(native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":"Internal Server Error"}),
-                headers,
             ))
-        })?;
-        if !exists {
-            return Err(Box::new(native_json(
-                StatusCode::NOT_FOUND,
-                json!({"error":PROJECT_NOT_FOUND}),
-                headers,
-            )));
-        }
-        Ok(Self::new(auth.org_id, project_id, auth.user_id))
+        })
     }
 
     pub(crate) fn permit(
@@ -374,6 +347,16 @@ impl AuthorFilter {
             }
         }
     }
+
+    pub(crate) fn matches(&self, owner: Option<&str>, public: bool) -> bool {
+        match self {
+            Self::Unrestricted => true,
+            Self::Exact(author) => owner == Some(author),
+            Self::OwnedOrPublic(caller) => public || owner.is_none_or(|owner| owner == caller),
+            Self::PublicOrOwnedBy(_) => public || owner.is_none(),
+            Self::PublicOf(author) => public && owner == Some(author),
+        }
+    }
 }
 
 fn matches_permission(granted: &str, required: &str) -> bool {
@@ -428,6 +411,7 @@ pub(crate) mod test_support {
             "scarlett_workspaces",
             "scarlett_workspace_versions",
             "scarlett_favorites",
+            "scarlett_workflow_definitions",
         ] {
             sqlx::query(&format!(
                 "ALTER TABLE IF EXISTS public.{table} ALTER COLUMN org_id SET DEFAULT '{ORG}', \

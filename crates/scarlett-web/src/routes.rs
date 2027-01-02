@@ -239,6 +239,61 @@ pub(crate) fn raw_query(location: &str) -> &str {
         .map_or("", |(_, query)| query.split('#').next().unwrap_or(query))
 }
 
+pub(crate) fn with_project(path: &str, project_id: &str) -> String {
+    let (location, fragment) = path
+        .split_once('#')
+        .map_or((path, ""), |(location, fragment)| (location, fragment));
+    let (route, query) = location
+        .split_once('?')
+        .map_or((location, ""), |(route, query)| (route, query));
+    let mut pairs: Vec<&str> = query
+        .split('&')
+        .filter(|pair| !pair.is_empty() && !pair.starts_with("project="))
+        .collect();
+    let project = format!("project={}", crate::api::encode(project_id));
+    pairs.push(&project);
+    let mut target = format!("{route}?{}", pairs.join("&"));
+    if !fragment.is_empty() {
+        target.push('#');
+        target.push_str(fragment);
+    }
+    target
+}
+
+pub(crate) fn switch_path(route: &Route, location: &str, project_id: &str) -> String {
+    let project_scoped = matches!(
+        route,
+        Route::S19BuilderRoot {}
+            | Route::S19Agents {}
+            | Route::S19CreateAgent {}
+            | Route::S19EditAgent { .. }
+            | Route::S19ViewAgent { .. }
+            | Route::S19Skills {}
+            | Route::S19CreateSkill {}
+            | Route::S19EditSkill { .. }
+            | Route::S19ViewSkill { .. }
+            | Route::S19Favorites {}
+            | Route::S19Library {}
+            | Route::S19Infrastructure {}
+            | Route::S19Templates {}
+            | Route::S19Template { .. }
+    );
+    if project_scoped {
+        let query = raw_query(location);
+        let path = if query.is_empty() {
+            route.to_string()
+        } else {
+            format!("{route}?{query}")
+        };
+        with_project(&path, project_id)
+    } else {
+        Route::FactoryHome {
+            project_id: project_id.to_owned(),
+        }
+        .to_string()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Routable)]
 pub(crate) enum Route {
     #[layout(AppShell)]
@@ -1075,6 +1130,10 @@ pub(crate) fn intake_focus(
 
 pub(crate) fn return_to_route(raw: Option<&str>) -> Option<Route> {
     let raw = raw?;
+    let raw = raw
+        .strip_prefix("/dioxus")
+        .filter(|rest| rest.starts_with('/'))
+        .unwrap_or(raw);
     if raw.starts_with('/') && !raw.starts_with("//") && !raw.starts_with("/\\") {
         Route::from_str(raw)
             .ok()
@@ -1087,7 +1146,7 @@ pub(crate) fn return_to_route(raw: Option<&str>) -> Option<Route> {
 mod tests {
     use std::str::FromStr;
 
-    use super::{Route, config_route, raw_query, return_to_route};
+    use super::{Route, config_route, raw_query, return_to_route, switch_path, with_project};
     use crate::parity;
 
     #[test]
@@ -1102,6 +1161,68 @@ mod tests {
 
     fn route(path: &str) -> Route {
         Route::from_str(path).unwrap_or_else(|error| panic!("{path} should parse: {error}"))
+    }
+
+    #[test]
+    fn project_links_merge_the_query_and_keep_the_fragment() {
+        assert_eq!(
+            with_project("/agent-builder/agents", "alpha"),
+            "/agent-builder/agents?project=alpha"
+        );
+        assert_eq!(
+            with_project("/agent-builder/agents?tab=all", "alpha"),
+            "/agent-builder/agents?tab=all&project=alpha"
+        );
+        assert_eq!(
+            with_project("/agent-builder/agents?tab=all#details", "alpha"),
+            "/agent-builder/agents?tab=all&project=alpha#details"
+        );
+        assert_eq!(
+            with_project("/agent-builder/agents?project=old&tab=all", "a/b"),
+            "/agent-builder/agents?tab=all&project=a%2Fb"
+        );
+        assert_eq!(
+            route(&with_project("/agent-builder/agents", "alpha")),
+            Route::S19Agents {}
+        );
+    }
+
+    #[test]
+    fn factory_switching_only_preserves_project_scoped_pages() {
+        assert_eq!(
+            switch_path(
+                &Route::S19Agents {},
+                "/agent-builder/agents?project=alpha&tab=all",
+                "beta"
+            ),
+            "/agent-builder/agents?tab=all&project=beta"
+        );
+        assert_eq!(
+            switch_path(
+                &Route::S19Library {},
+                "/agent-builder/library?project=alpha",
+                "beta"
+            ),
+            "/agent-builder/library?project=beta"
+        );
+        assert_eq!(
+            switch_path(
+                &Route::FactoryHome {
+                    project_id: "alpha".into()
+                },
+                "/factories/alpha",
+                "beta"
+            ),
+            "/factories/beta"
+        );
+        assert_eq!(
+            switch_path(
+                &Route::StoredAgents {},
+                "/stored-agents?project=alpha",
+                "beta"
+            ),
+            "/factories/beta"
+        );
     }
 
     #[test]
@@ -1715,5 +1836,13 @@ mod tests {
         assert_eq!(return_to_route(Some("//evil.example")), None);
         assert_eq!(return_to_route(Some("/\\evil.example")), None);
         assert_eq!(return_to_route(Some("/nowhere/at/all")), None);
+        assert!(matches!(
+            return_to_route(Some("/dioxus/factories/f1/fabro/runs/r1")),
+            Some(Route::ParityRun { project_id, run_id, .. })
+                if project_id == "f1" && run_id == "r1"
+        ));
+        assert_eq!(return_to_route(Some("/dioxus")), None);
+        assert_eq!(return_to_route(Some("/dioxus/nowhere/at/all")), None);
+        assert_eq!(return_to_route(Some("/dioxus//evil.example")), None);
     }
 }
