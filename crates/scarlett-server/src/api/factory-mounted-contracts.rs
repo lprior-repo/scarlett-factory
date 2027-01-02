@@ -124,6 +124,8 @@ mod apidiscovery;
 mod authpolicies;
 #[path = "factory-mounted-contracts/authsurface.rs"]
 mod authsurface;
+#[path = "factory-mounted-contracts/browserreads.rs"]
+mod browserreads;
 #[path = "factory-mounted-contracts/browserstream.rs"]
 mod browserstream;
 #[path = "factory-mounted-contracts/controllergoals.rs"]
