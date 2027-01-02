@@ -24,7 +24,6 @@ pub(crate) fn is_project_settings(section: &str) -> bool {
     PROJECT_SETTINGS.contains(&section)
 }
 
-pub(crate) const WEB_BASE: &str = "/dioxus";
 
 impl NavItem {
     pub fn section(&self) -> &str {
@@ -48,11 +47,6 @@ impl NavItem {
         }
     }
 
-    pub fn route(&self, project_id: &str) -> String {
-        let route = self.target(project_id);
-        let path = route.to_string();
-        format!("{WEB_BASE}{path}")
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,8 +164,8 @@ mod tests {
             if PROJECT_SETTINGS.contains(&section) {
                 assert!(crate::pages::platform_screen(section).is_none());
                 assert_eq!(
-                    card.route("f1"),
-                    format!("/dioxus/factories/f1/settings/{section}")
+                    card.target("f1").to_string(),
+                    format!("/factories/f1/settings/{section}")
                 );
             } else {
                 assert!(
@@ -180,8 +174,8 @@ mod tests {
                     card.href
                 );
                 assert_eq!(
-                    card.route("f1"),
-                    format!("/dioxus/factories/f1/settings/platform/{section}")
+                    card.target("f1").to_string(),
+                    format!("/factories/f1/settings/platform/{section}")
                 );
             }
         }

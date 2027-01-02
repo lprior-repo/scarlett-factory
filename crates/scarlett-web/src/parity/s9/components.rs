@@ -108,11 +108,12 @@ pub fn shell(
                             }
                         }
                     },
-                    option { value: "index", "Settings" }
+                    option { value: "index", selected: active.is_none(), "Settings" }
                     for item in super::platform::NAV_SECTIONS.iter().flat_map(|section| section.items) {
                         option {
                             key: "{item.href}",
                             value: "{item.href}",
+                            selected: active == Some(item.name),
                             "{item.name}"
                         }
                     }
@@ -124,8 +125,8 @@ pub fn shell(
                             ul {
                                 for item in section.items {
                                     li { key: "{item.href}",
-                                        a {
-                                            href: "{item.route(&project_id)}",
+                                        Link {
+                                            to: item.target(&project_id),
                                             aria_current: if active == Some(item.name) { "page" } else { "false" },
                                             "{item.name}"
                                         }

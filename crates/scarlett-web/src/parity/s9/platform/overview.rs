@@ -14,10 +14,10 @@ pub fn settings_index(access: AccessContext) -> Element {
                     if !section.label.is_empty() { h2 { "{section.label}" } }
                     div { class: "s9-card-grid",
                         for item in section.items {
-                            a {
+                            Link {
                                 key: "{item.href}",
                                 class: "s9-settings-card",
-                                href: "{item.route(&project_id)}",
+                                to: item.target(&project_id),
                                 span { class: "s9-card-icon", aria_hidden: "true", "◆" }
                                 strong { "{item.name}" }
                                 p { "{item.description}" }

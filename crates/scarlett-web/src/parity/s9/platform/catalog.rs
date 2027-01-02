@@ -131,12 +131,9 @@ fn provider_row(provider: &Provider, priority: bool, project_id: &str) -> Elemen
     let api_key_url = provider.api_key_url.clone();
     let secret = provider.expected_secret_name.clone();
     let configured = provider.configured;
-    let secret_href = secret.as_deref().map(|name| {
-        format!(
-            "/dioxus/factories/{}/settings/secrets/new?name={}",
-            super::super::api::encode_public(project_id),
-            super::super::api::encode_public(name)
-        )
+    let secret_target = secret.as_deref().map(|name| crate::Route::SettingsSecretsNew {
+        project_id: project_id.to_owned(),
+        name: Some(name.to_owned()),
     });
     rsx! {
         div { class: "s9-provider-row",
@@ -152,8 +149,8 @@ fn provider_row(provider: &Provider, priority: bool, project_id: &str) -> Elemen
                 if !configured && let Some(url) = api_key_url.as_deref() {
                     a { href: "{url}", target: "_blank", rel: "noreferrer", "Get API key →" }
                 }
-                if !configured && let Some(href) = secret_href.as_deref() {
-                    a { href: "{href}", "Add secret →" }
+                if !configured && let Some(to) = secret_target.as_ref() {
+                    Link { to: to.clone(), "Add secret →" }
                 }
                 span { hidden: true, "{id}" }
             }

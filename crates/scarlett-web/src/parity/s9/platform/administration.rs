@@ -269,12 +269,9 @@ fn sandbox_row(id: &str, enabled: bool, path: Option<&str>, project_id: &str) ->
             None,
         ),
     };
-    let secret_href = secret.map(|name| {
-        format!(
-            "/dioxus/factories/{}/settings/secrets/new?name={}",
-            super::super::api::encode_public(project_id),
-            super::super::api::encode_public(name)
-        )
+    let secret_target = secret.map(|name| crate::Route::SettingsSecretsNew {
+        project_id: project_id.to_owned(),
+        name: Some(name),
     });
     rsx! {
         div { class: "s9-provider-row",
@@ -282,8 +279,8 @@ fn sandbox_row(id: &str, enabled: bool, path: Option<&str>, project_id: &str) ->
             div { strong { "{name}" }, p { "{description}" } }
             div { "{status}" }
             if !enabled {
-                if let Some(href) = secret_href.as_deref() {
-                    a { href: "{href}", "Add secret →" }
+                if let Some(to) = secret_target.as_ref() {
+                    Link { to: to.clone(), "Add secret →" }
                 }
             }
         }
