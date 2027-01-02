@@ -16,7 +16,11 @@ const MAX_TICKS_PER_RUN: usize = 16;
 const ENGINE_VERSION: i32 = 1;
 
 pub async fn connect(url: &str) -> Result<PgPool> {
-    Ok(PgPoolOptions::new().max_connections(4).min_connections(2).connect(url).await?)
+    Ok(PgPoolOptions::new()
+        .max_connections(4)
+        .min_connections(2)
+        .connect(url)
+        .await?)
 }
 
 pub async fn install(url: &str) -> Result<()> {
@@ -50,7 +54,11 @@ pub struct Enqueue<'a> {
 
 impl<'a> Enqueue<'a> {
     pub async fn new(url: &str, label: &'a str) -> Result<Self> {
-        Ok(Self { pool: connect(url).await?, project: format!("{label}-enqueue"), label })
+        Ok(Self {
+            pool: connect(url).await?,
+            project: format!("{label}-enqueue"),
+            label,
+        })
     }
 }
 
@@ -82,7 +90,12 @@ impl<'a> OwnerSave<'a> {
         let lease = shard::claim(&pool, shard_id, &name, &[ENGINE_VERSION], CLAIM_TTL_MS)
             .await?
             .ok_or_else(|| durable(String::from("save shard is leased elsewhere")))?;
-        Ok(Self { pool, project, label, lease })
+        Ok(Self {
+            pool,
+            project,
+            label,
+            lease,
+        })
     }
 }
 
@@ -102,7 +115,10 @@ impl Operation for OwnerSave<'_> {
             .ok_or_else(|| durable(String::from("run has no start message")))?;
         let save = Save {
             applied: vec![message.id],
-            records: vec![Record { origin: String::from("host"), body: String::from("{}") }],
+            records: vec![Record {
+                origin: String::from("host"),
+                body: String::from("{}"),
+            }],
             finish: Some((String::from("success"), String::from("null"))),
             ..Save::default()
         };
@@ -138,7 +154,12 @@ impl<'a> FullRun<'a> {
         if !owner.claim(shard_id).await? {
             return Err(durable(String::from("full-run shard is leased elsewhere")));
         }
-        Ok(Self { pool, owner, project, label })
+        Ok(Self {
+            pool,
+            owner,
+            project,
+            label,
+        })
     }
 }
 
@@ -158,6 +179,8 @@ impl Operation for FullRun<'_> {
                 return nanos(total);
             }
         }
-        Err(durable(format!("run {run} did not succeed in {MAX_TICKS_PER_RUN} ticks")))
+        Err(durable(format!(
+            "run {run} did not succeed in {MAX_TICKS_PER_RUN} ticks"
+        )))
     }
 }
