@@ -59,7 +59,9 @@ pub(super) fn typed_prefix(before: &str) -> Option<&str> {
             .rev()
             .take_while(|byte| names_a_path(*byte))
             .count();
-    before[..start].ends_with("{{").then(|| &before[start..])
+    let prefix = before.get(..start)?;
+    let typed = before.get(start..)?;
+    prefix.ends_with("{{").then_some(typed)
 }
 
 pub(super) fn matching<'a>(all: &'a [Suggestion], prefix: &str) -> Vec<&'a Suggestion> {
@@ -73,13 +75,14 @@ pub(super) fn complete(text: &str, caret: usize, path: &str) -> Option<(String, 
     let (before, after) = (text.get(..caret)?, text.get(caret..)?);
     let start = caret - typed_prefix(before)?.len();
     let rest = after.bytes().take_while(|byte| names_a_path(*byte)).count();
-    let tail = if after[rest..].starts_with("}}") {
-        &after[rest..]
+    let remainder = after.get(rest..)?;
+    let tail = if remainder.starts_with("}}") {
+        remainder
     } else {
         after
     };
     let closing = if tail.starts_with("}}") { "" } else { "}}" };
-    let completed = [&text[..start], path, closing, tail].concat();
+    let completed = [text.get(..start)?, path, closing, tail].concat();
     Some((completed, start + path.len() + closing.len()))
 }
 
@@ -101,16 +104,27 @@ fn is_variable(name: &str) -> bool {
 pub(super) fn pieces(text: &str) -> Vec<Piece<'_>> {
     let mut found = Vec::new();
     let (mut shown, mut cursor) = (0, 0);
-    while let Some(offset) = text[cursor..].find("{{") {
+    while let Some(offset) = text.get(cursor..).and_then(|rest| rest.find("{{")) {
         let start = cursor + offset;
         let name = start + 2;
-        match text[name..].find("}}") {
-            Some(length) if is_variable(&text[name..name + length]) => {
+        let length = text.get(name..).and_then(|rest| rest.find("}}"));
+        match length {
+            Some(length)
+                if text
+                    .get(name..name + length)
+                    .is_some_and(|name| is_variable(name)) =>
+            {
                 let end = name + length + 2;
                 if shown < start {
-                    found.push(Piece::Text(&text[shown..start]));
+                    let Some(text) = text.get(shown..start) else {
+                        break;
+                    };
+                    found.push(Piece::Text(text));
                 }
-                found.push(Piece::Variable(&text[start..end]));
+                let Some(variable) = text.get(start..end) else {
+                    break;
+                };
+                found.push(Piece::Variable(variable));
                 (shown, cursor) = (end, end);
             }
             Some(_) => cursor = start + 1,
@@ -118,7 +132,10 @@ pub(super) fn pieces(text: &str) -> Vec<Piece<'_>> {
         }
     }
     if shown < text.len() {
-        found.push(Piece::Text(&text[shown..]));
+        let Some(text) = text.get(shown..) else {
+            return found;
+        };
+        found.push(Piece::Text(text));
     }
     found
 }
@@ -135,5 +152,8 @@ pub(super) fn utf8_offset(text: &str, utf16: usize) -> usize {
 }
 
 pub(super) fn utf16_offset(text: &str, utf8: usize) -> usize {
-    text[..utf8].encode_utf16().count()
+    match text.get(..utf8) {
+        Some(prefix) => prefix.encode_utf16().count(),
+        None => text.encode_utf16().count(),
+    }
 }
