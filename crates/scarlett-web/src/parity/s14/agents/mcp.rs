@@ -117,7 +117,7 @@ fn submit_client(
 
 #[component]
 fn ClientDialog(client: Option<McpClient>, on_close: EventHandler<()>) -> Element {
-    let mut session = use_editor().session;
+    let session = use_editor().session;
     let stored = client.as_ref().is_some_and(|client| client.id.is_some());
     let key = client.as_ref().map(|client| client.key);
     let title = match (&client, stored) {
@@ -133,7 +133,7 @@ fn ClientDialog(client: Option<McpClient>, on_close: EventHandler<()>) -> Elemen
                 ..McpForm::read(&client.name, &client.description, &client.servers)
             })
     });
-    let mut problem = use_signal(|| None::<String>);
+    let problem = use_signal(|| None::<String>);
     let submit = move |event: FormEvent| {
         event.prevent_default();
         submit_client(session, form, problem, key, stored, on_close);
