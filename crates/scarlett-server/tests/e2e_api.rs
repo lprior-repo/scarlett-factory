@@ -4,6 +4,7 @@ mod cases;
 mod contracts;
 mod coverage;
 mod costs;
+mod data_surface;
 #[allow(dead_code)]
 mod e2e_support;
 mod fabro;
@@ -20,6 +21,8 @@ mod run_reads;
 mod safety;
 mod schedules;
 mod sockets;
+mod v1_misc;
+mod webfs;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
