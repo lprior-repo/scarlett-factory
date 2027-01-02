@@ -13,6 +13,8 @@ use super::questions::Questions;
 use super::usage::UsageView;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 
+const RUN_POLL_INTERVAL_MS: u32 = 5_000;
+
 #[component]
 pub fn RunDetailScreen(
     project: String,
@@ -34,6 +36,30 @@ pub fn RunDetailScreen(
     )| {
         let _ = refresh;
         async move { request_api.run(&request_project, &request_run_id).await }
+    }));
+    use_future(use_reactive!(|(
+        request_api,
+        request_project,
+        request_run_id,
+    )| {
+        async move {
+            let mut seen_status: Option<String> = None;
+            loop {
+                gloo_timers::future::TimeoutFuture::new(RUN_POLL_INTERVAL_MS).await;
+                let Ok(run) = request_api.run(&request_project, &request_run_id).await else {
+                    continue;
+                };
+                let status = run.status().to_owned();
+                let changed = seen_status.as_ref().is_some_and(|seen| seen != &status);
+                seen_status = Some(status);
+                if changed {
+                    revision.set(revision.peek().wrapping_add(1));
+                }
+                if run.terminal() && !run.needs_approval() {
+                    break;
+                }
+            }
+        }
     }));
     let mut notice = use_signal(|| None::<ActionResult>);
     let mut confirm_action = use_signal(|| None::<String>);
