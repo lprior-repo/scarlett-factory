@@ -117,6 +117,17 @@ pub(in crate::units) struct ReadOnlyRunTools {
 }
 
 impl ReadOnlyRunTools {
+    #[cfg(test)]
+    fn for_test(pool: PgPool, scope: ProjectScope, run: Uuid) -> Self {
+        Self {
+            pool,
+            scope,
+            run,
+            run_key: api_runs::uuid_to_ulid(run).to_string(),
+            sandbox: None,
+        }
+    }
+
     pub(in crate::units) async fn attach(
         pool: PgPool,
         org: &str,
@@ -617,4 +628,133 @@ fn questions(run: &api_runs::Run) -> Value {
         .and_then(|context| context.get("questions"))
         .cloned()
         .unwrap_or_else(|| json!([]))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use serde_json::json;
+    use sqlx::PgPool;
+    use uuid::Uuid;
+
+    use super::{
+        GLOB, GREP, READ_FILE, RUN_EVENTS, RUN_GET, ReadOnlyRunTools, is_read_tool, schemas,
+    };
+    use crate::units::parity::ProjectScope;
+
+    fn tools() -> ReadOnlyRunTools {
+        ReadOnlyRunTools::for_test(
+            PgPool::connect_lazy("postgres://factory@127.0.0.1:1/scarlett_test")
+                .expect("lazy pool"),
+            ProjectScope::new("org", Uuid::new_v4()),
+            Uuid::new_v4(),
+        )
+    }
+
+    #[test]
+    fn schemas_expose_exactly_the_five_read_tools() {
+        let names: HashSet<String> = schemas()
+            .iter()
+            .map(|schema| {
+                schema["function"]["name"]
+                    .as_str()
+                    .expect("tool name")
+                    .to_owned()
+            })
+            .collect();
+        assert_eq!(schemas().len(), 5);
+        assert_eq!(
+            names,
+            HashSet::from([
+                READ_FILE.to_owned(),
+                GREP.to_owned(),
+                GLOB.to_owned(),
+                RUN_GET.to_owned(),
+                RUN_EVENTS.to_owned(),
+            ])
+        );
+        for name in [
+            "read_file",
+            "grep",
+            "glob",
+            "fabro_run_get",
+            "fabro_run_events",
+        ] {
+            assert!(is_read_tool(name), "{name}");
+        }
+        for name in [
+            "bash",
+            "write_file",
+            "factory_report_outcome",
+            "factory_run_create",
+            "read_file_extra",
+            "",
+        ] {
+            assert!(!is_read_tool(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn owning_run_accepts_only_the_session_run() {
+        let tools = tools();
+        for requested in [
+            tools.run_key.clone(),
+            tools.run.to_string(),
+            super::api_runs::uuid_to_ulid(tools.run).to_string(),
+        ] {
+            assert!(
+                tools.owning_run(&json!({"run_id":requested})).is_ok(),
+                "{requested}"
+            );
+        }
+        let other = Uuid::new_v4();
+        for requested in [
+            other.to_string(),
+            super::api_runs::uuid_to_ulid(other).to_string(),
+            "not-a-run".to_owned(),
+            String::new(),
+        ] {
+            let error = tools
+                .owning_run(&json!({"run_id":requested}))
+                .expect_err("foreign run must be refused");
+            assert_eq!(error["isError"], json!(true));
+        }
+    }
+
+    #[tokio::test]
+    async fn non_read_tools_are_denied_before_any_store_access() {
+        let mut tools = tools();
+        for name in ["bash", "write_file", "factory_report_outcome"] {
+            let result = tools.run(name, &json!({})).await.expect("tool result");
+            assert_eq!(result["isError"], json!(true), "{name}");
+            assert!(
+                result["content"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("read-only"),
+                "{result}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn foreign_run_is_refused_before_any_store_access() {
+        let mut tools = tools();
+        let other = super::api_runs::uuid_to_ulid(Uuid::new_v4()).to_string();
+        for (name, args) in [
+            (RUN_GET, json!({"run_id":other})),
+            (RUN_EVENTS, json!({"action":"list","run_id":other})),
+        ] {
+            let result = tools.run(name, &args).await.expect("tool result");
+            assert_eq!(result["isError"], json!(true), "{name}");
+            assert!(
+                result["content"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("own run"),
+                "{result}"
+            );
+        }
+    }
 }

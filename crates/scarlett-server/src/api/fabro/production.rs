@@ -354,3 +354,69 @@ async fn run_controller_turn(
     )
     .await
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use serde_json::Value;
+
+    use super::run_controller_turn;
+    use crate::units::fabro::sessions::{
+        Scope, SessionEvent, TurnEventSink, TurnOutcome, TurnRequest, Ulid,
+    };
+    use crate::units::factory_scarlett_api_agent_controller::{
+        ControllerTurnRuntime, test_support,
+    };
+
+    fn recording_sink() -> (TurnEventSink, Arc<Mutex<Vec<(String, Value)>>>) {
+        let recorded = Arc::new(Mutex::new(Vec::new()));
+        let output = recorded.clone();
+        let sink: TurnEventSink = Arc::new(move |name: &'static str, properties: Value| {
+            let output = output.clone();
+            Box::pin(async move {
+                output
+                    .lock()
+                    .map_err(|_| "sink poisoned".to_owned())?
+                    .push((name.to_owned(), properties.clone()));
+                Ok(SessionEvent {
+                    seq: 1,
+                    session_id: Ulid::new(),
+                    run_id: Ulid::new(),
+                    ts: jiff::Timestamp::UNIX_EPOCH,
+                    event: name.to_owned(),
+                    properties,
+                })
+            })
+        });
+        (sink, recorded)
+    }
+
+    #[tokio::test]
+    async fn aborted_before_dispatch_does_not_touch_the_controller() {
+        let runtime = Arc::new(ControllerTurnRuntime::from_env(
+            sqlx::PgPool::connect_lazy("postgres://factory@127.0.0.1:1/scarlett_test")
+                .expect("lazy pool"),
+            Arc::new(scarlett_runtime::live_sessions::live_runs::LiveRunRegistry::default()),
+            None,
+            None,
+        ));
+        let storage = test_support::storage_at("postgres://factory@127.0.0.1:1/scarlett_test");
+        let registry = Arc::new(test_support::registry());
+        let cancel = tokio_util::sync::CancellationToken::new();
+        cancel.cancel();
+        let (sink, recorded) = recording_sink();
+        let request = TurnRequest {
+            scope: Scope::new("org", "project"),
+            run_id: Ulid::new(),
+            session_id: Ulid::new(),
+            turn_id: Ulid::new(),
+            input: "hello".to_owned(),
+            model: Some("model-1".to_owned()),
+            provider: Some("provider-1".to_owned()),
+        };
+        let result = run_controller_turn(request, sink, cancel, registry, runtime, storage).await;
+        assert!(matches!(result, TurnOutcome::Interrupted));
+        assert!(recorded.lock().expect("recorded").is_empty());
+    }
+}

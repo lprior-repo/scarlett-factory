@@ -152,6 +152,15 @@ impl MemorySessionStore {
             session_id.to_string(),
         )
     }
+
+    #[cfg(test)]
+    pub fn expire_leases_for_test(&self) {
+        if let Ok(mut leases) = self.leases.lock() {
+            for lease in leases.values_mut() {
+                lease.heartbeat = Instant::now() - LEASE_STALE - Duration::from_secs(1);
+            }
+        }
+    }
 }
 
 #[async_trait]

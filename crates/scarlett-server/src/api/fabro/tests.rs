@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use axum::body::{Body, to_bytes};
-use axum::http::{Method, Request, StatusCode};
+use axum::http::{HeaderMap, Method, Request, StatusCode};
 use axum::response::Response;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
@@ -114,6 +114,25 @@ impl TurnEngine for Panicking {
         _cancel: tokio_util::sync::CancellationToken,
     ) -> TurnRunFuture {
         Box::pin(async move { panic!("engine failed") })
+    }
+}
+
+struct Racing(Arc<tokio::sync::Notify>);
+
+impl TurnEngine for Racing {
+    fn run(
+        &self,
+        _request: TurnRequest,
+        _events: TurnEventSink,
+        _cancel: tokio_util::sync::CancellationToken,
+    ) -> TurnRunFuture {
+        let release = self.0.clone();
+        Box::pin(async move {
+            release.notified().await;
+            TurnOutcome::Succeeded {
+                output: Some("done".to_owned()),
+            }
+        })
     }
 }
 
@@ -597,8 +616,9 @@ async fn concurrent_interrupts_persist_only_one_terminal_event() {
 
 #[tokio::test]
 async fn panicking_engine_releases_the_active_turn() {
+    let store = MemorySessionStore::new();
     let app = router(
-        service(MemorySessionStore::new(), Arc::new(Panicking)),
+        service(store.clone(), Arc::new(Panicking)),
         access("project"),
     );
     let id = create(app.clone()).await;
@@ -629,6 +649,23 @@ async fn panicking_engine_releases_the_active_turn() {
     })
     .await
     .unwrap();
+    let events = stored_events(&store, &id).await;
+    let terminals: Vec<_> = events.iter().filter(|event| event.ends_turn()).collect();
+    assert_eq!(terminals.len(), 1, "{events:?}");
+    assert_eq!(terminals[0].event, "run.session.turn.failed");
+    assert_eq!(
+        terminals[0].properties["error"],
+        json!("Turn engine panicked.")
+    );
+    let (_, _, detail) = json(request(
+        app,
+        Method::GET,
+        &format!("/api/v1/sessions/{id}"),
+        None,
+    ))
+    .await;
+    assert_eq!(detail["status"], "failed");
+    assert!(detail["active_turn"].is_null());
 }
 
 #[tokio::test]
@@ -1128,4 +1165,228 @@ async fn interrupt_store_error_returns_500_and_releases_the_lease() {
     assert_eq!(second.status(), StatusCode::OK);
     drop(response);
     drop(second);
+}
+
+async fn stored_events(
+    store: &MemorySessionStore,
+    session: &str,
+) -> Vec<super::sessions::SessionEvent> {
+    store
+        .list_from(
+            &Scope::new("org", "project"),
+            &session.parse().unwrap(),
+            1,
+            100,
+        )
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn terminal_event_racing_an_interrupt_is_persisted_exactly_once() {
+    for _ in 0..4 {
+        let release = Arc::new(tokio::sync::Notify::new());
+        let store = MemorySessionStore::new();
+        let app = router(
+            service(store.clone(), Arc::new(Racing(release.clone()))),
+            access("project"),
+        );
+        let id = create(app.clone()).await;
+        let response = request(
+            app.clone(),
+            Method::POST,
+            &format!("/api/v1/sessions/{id}/turns"),
+            Some(json!({"turn_id":TURN,"input":"hello"})),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let uri = format!("/api/v1/sessions/{id}/turns/{TURN}/interrupt");
+        let interrupt = tokio::spawn(request(app.clone(), Method::POST, &uri, None));
+        release.notify_one();
+        let status = interrupt.await.unwrap().status();
+        assert!(
+            matches!(status, StatusCode::ACCEPTED | StatusCode::CONFLICT),
+            "{status}"
+        );
+        let _ = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                if stored_events(&store, &id)
+                    .await
+                    .iter()
+                    .any(|event| event.ends_turn())
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        let events = stored_events(&store, &id).await;
+        let terminals: Vec<_> = events.iter().filter(|event| event.ends_turn()).collect();
+        assert_eq!(terminals.len(), 1, "{events:?}");
+        assert_eq!(terminals[0].turn_id(), Some(TURN.parse().unwrap()));
+        assert_eq!(events.last().map(|event| event.ends_turn()), Some(true));
+        let (_, _, detail) = json(request(
+            app,
+            Method::GET,
+            &format!("/api/v1/sessions/{id}"),
+            None,
+        ))
+        .await;
+        assert!(detail["active_turn"].is_null());
+    }
+}
+
+#[tokio::test]
+async fn expired_lease_is_recovered_and_a_live_lease_is_left_alone() {
+    let store = MemorySessionStore::new();
+    let scope = Scope::new("org", "project");
+    let run = RUN.parse::<Ulid>().unwrap();
+    let session = Ulid::new();
+    let turn = TURN.parse::<Ulid>().unwrap();
+    for event in [
+        ("run.session.created", json!({"title":"Ask Fabro"})),
+        (
+            "run.session.turn.started",
+            json!({"turn_id":turn,"input":"hello"}),
+        ),
+    ] {
+        store
+            .append(
+                &scope,
+                &run,
+                &session,
+                event.0,
+                event.1,
+                jiff::Timestamp::now(),
+            )
+            .await
+            .unwrap();
+    }
+    assert!(
+        store
+            .claim_lease(&scope, &session, &turn, "old-server")
+            .await
+            .unwrap()
+    );
+    store.expire_leases_for_test();
+    assert_eq!(store.recover_unfinished().await.unwrap(), 1);
+    let events = stored_events(&store, &session.to_string()).await;
+    let interrupted: Vec<_> = events
+        .iter()
+        .filter(|event| event.event == "run.session.turn.interrupted")
+        .collect();
+    assert_eq!(interrupted.len(), 1, "{events:?}");
+    assert_eq!(interrupted[0].properties["recovered"], json!(true));
+    assert_eq!(interrupted[0].properties["error"], json!("Interrupted."));
+    assert_eq!(interrupted[0].turn_id(), Some(turn.clone()));
+    assert_eq!(store.recover_unfinished().await.unwrap(), 0);
+    assert!(
+        store
+            .claim_lease(&scope, &session, &turn, "new-server")
+            .await
+            .unwrap(),
+        "an expired lease must not block the replacement server"
+    );
+
+    let live_session = Ulid::new();
+    let live_turn = OTHER_TURN.parse::<Ulid>().unwrap();
+    for event in [
+        ("run.session.created", json!({"title":"Live"})),
+        (
+            "run.session.turn.started",
+            json!({"turn_id":live_turn,"input":"hello"}),
+        ),
+    ] {
+        store
+            .append(
+                &scope,
+                &run,
+                &live_session,
+                event.0,
+                event.1,
+                jiff::Timestamp::now(),
+            )
+            .await
+            .unwrap();
+    }
+    assert!(
+        store
+            .claim_lease(&scope, &live_session, &live_turn, "live-server")
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        store.recover_unfinished().await.unwrap(),
+        0,
+        "a server with a live lease still owns its turn"
+    );
+    assert!(
+        stored_events(&store, &live_session.to_string())
+            .await
+            .iter()
+            .all(|event| !event.ends_turn())
+    );
+    assert!(
+        !store
+            .claim_lease(&scope, &live_session, &live_turn, "other-server")
+            .await
+            .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn run_from_another_project_is_not_reachable() {
+    let store = MemorySessionStore::new();
+    let foreign_app = router(service(store.clone(), Arc::new(Immediate)), access("other"));
+    let (status, _, created) = json(request_as(
+        foreign_app,
+        Method::POST,
+        &format!("/api/v1/runs/{RUN}/sessions"),
+        Some(json!({"title":"Foreign"})),
+        Some("other"),
+    ))
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let id = created["id"].as_str().unwrap().to_owned();
+    let app = router(
+        service(store.clone(), Arc::new(Immediate)),
+        access("project"),
+    );
+    for (method, suffix) in [
+        (Method::GET, String::new()),
+        (Method::POST, "/turns".to_owned()),
+        (Method::GET, "/events?since_seq=1".to_owned()),
+        (Method::GET, "/attach?since_seq=1".to_owned()),
+    ] {
+        let body = (method == Method::POST).then(|| json!({"turn_id":TURN,"input":"hello"}));
+        let (status, _, value) = json(request_as(
+            app.clone(),
+            method.clone(),
+            &format!("/api/v1/sessions/{id}{suffix}"),
+            body,
+            Some("project"),
+        ))
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {suffix}: {value}");
+        assert_eq!(value["errors"][0]["detail"], "Session not found.");
+    }
+    assert!(
+        store
+            .list_from(&Scope::new("org", "project"), &id.parse().unwrap(), 1, 100)
+            .await
+            .unwrap()
+            .is_empty(),
+        "no event may be written under the foreign project scope"
+    );
+    assert_eq!(
+        store
+            .list_from(&Scope::new("org", "other"), &id.parse().unwrap(), 1, 100)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
 }
