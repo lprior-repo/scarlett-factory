@@ -1,4 +1,4 @@
-use crate::support::{TestResult, pool, request, scope};
+use crate::support::{TestResult, pool, pool_without_lineage, request, scope};
 use scarlett_runtime::api_runs::{
     Scope,
     blobs::{BlobStore, RunScope},
@@ -85,6 +85,35 @@ async fn final_capture_runs_before_finish_and_stores_only_the_complete_patch() -
     assert!(!patch.starts_with(b":"));
     assert!(capture::capture_final(&pool, run, root.path()).await?);
     assert_eq!(captured(&pool, &project, run).await?, patch);
+    Ok(())
+}
+
+#[tokio::test]
+async fn final_capture_persists_without_the_lineage_table() -> TestResult {
+    let pool = pool_without_lineage().await?;
+    let project = scope("capture-without-lineage")?;
+    let run = start(&pool, &project, request("no-lineage", "No lineage"))
+        .await?
+        .id;
+    let root = repository()?;
+    capture::capture_base(&pool, run, root.path()).await?;
+    fs::write(root.path().join("first.txt"), b"changed\n")?;
+    assert!(capture::capture_final(&pool, run, root.path()).await?);
+    let change = state(&pool, &project, run).await?;
+    assert_eq!(change.final_state, ChangeState::Captured);
+    assert_eq!(change.final_patch_cut, Some(false));
+    assert_eq!(change.final_content_unavailable, Some(false));
+    assert_eq!(change.final_ignored_content_present, Some(false));
+    let installed: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.scarlett_api_run_lineage') IS NOT NULL")
+            .fetch_one(&pool)
+            .await?;
+    assert!(!installed);
+    assert!(
+        captured(&pool, &project, run)
+            .await?
+            .starts_with(b"diff --git ")
+    );
     Ok(())
 }
 

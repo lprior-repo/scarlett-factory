@@ -14,6 +14,14 @@ const LINEAGE: &str = include_str!("../../../../migrations/0485-fb09-run-lineage
 const COVERAGE: &str = include_str!("../../../../migrations/0486-fb07-capture-coverage.sql");
 
 pub async fn pool() -> Result<PgPool, Box<dyn std::error::Error>> {
+    pool_with(&[MIGRATION, BLOBS, CHANGES, LINEAGE, COVERAGE]).await
+}
+
+pub async fn pool_without_lineage() -> Result<PgPool, Box<dyn std::error::Error>> {
+    pool_with(&[MIGRATION, BLOBS, CHANGES, COVERAGE]).await
+}
+
+async fn pool_with(migrations: &[&str]) -> Result<PgPool, Box<dyn std::error::Error>> {
     let url = std::env::var("SCARLETT_PG_TEST_URL")
         .map_err(|_| "SCARLETT_PG_TEST_URL is required for api_runs database tests")?;
     let base = PgConnectOptions::from_str(&url)?.database("postgres");
@@ -30,7 +38,7 @@ pub async fn pool() -> Result<PgPool, Box<dyn std::error::Error>> {
         .connect_with(base.database(&database))
         .await?;
     scarlett_runtime::flow::owner::install(&pool).await?;
-    for migration in [MIGRATION, BLOBS, CHANGES, LINEAGE, COVERAGE] {
+    for migration in migrations {
         sqlx::raw_sql(migration).execute(&pool).await?;
     }
     Ok(pool)

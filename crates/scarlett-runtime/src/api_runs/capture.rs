@@ -36,6 +36,30 @@ fn detail(error: &CaptureError) -> String {
     }
 }
 
+async fn has_base_lineage(
+    transaction: &mut Transaction<'_, Postgres>,
+    org: &str,
+    project: &str,
+    run_id: Uuid,
+) -> Result<bool, Error> {
+    let installed: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.scarlett_api_run_lineage') IS NOT NULL")
+            .fetch_one(&mut *transaction)
+            .await?;
+    if !installed {
+        return Ok(false);
+    }
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM public.scarlett_api_run_lineage
+         WHERE org_id = $1 AND project_id = $2 AND run_id = $3)",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(run_id)
+    .fetch_one(&mut *transaction)
+    .await
+}
+
 fn concluded(value: DateTime<Utc>) -> Result<jiff::Timestamp, Error> {
     jiff::Timestamp::from_millisecond(value.timestamp_millis())
         .map_err(|error| Error::Protocol(error.to_string()))
@@ -158,16 +182,7 @@ pub async fn capture_final(pool: &PgPool, run_id: Uuid, workspace: &Path) -> Res
                 ignored_content_present,
             };
             run_changes::record_final_within(&mut transaction, run_id, &capture).await?;
-            let has_base_lineage = sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS (SELECT 1 FROM public.scarlett_api_run_lineage
-                 WHERE org_id = $1 AND project_id = $2 AND run_id = $3)",
-            )
-            .bind(org)
-            .bind(project)
-            .bind(run_id)
-            .fetch_one(&mut *transaction)
-            .await?;
-            if has_base_lineage {
+            if has_base_lineage(&mut transaction, &org, &project, run_id).await? {
                 run_lineage::record_final(
                     &mut transaction,
                     org,
