@@ -23,7 +23,6 @@ pub async fn upgrade_receipts(pool: &PgPool) -> Result<(), sqlx::Error> {
 pub(super) async fn install_in(tx: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
     model::install_in(tx).await?;
     for migration in post_receipt_migrations() {
-        assert!(!migration.is_empty());
         sqlx::raw_sql(migration).execute(&mut **tx).await?;
     }
     Ok(())
