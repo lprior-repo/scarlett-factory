@@ -571,3 +571,86 @@ async fn run_changes_are_scoped_and_capture_only_once() {
     assert_eq!(stored.concluded_at, None);
     fixture.close().await;
 }
+
+async fn record_captured(
+    fixture: &Fixture,
+    run: Uuid,
+    truncated: bool,
+    patch_cut: bool,
+    content_unavailable: bool,
+    ignored_content_present: bool,
+) {
+    run_changes::record_final(
+        &fixture.pool,
+        run,
+        &run_changes::FinalCapture::Captured {
+            sha: "0123456789abcdef0123456789abcdef01234567".to_owned(),
+            diff: BlobHash::of(b"patch"),
+            concluded_at: chrono::Utc::now(),
+            truncated,
+            patch_cut,
+            content_unavailable,
+            ignored_content_present,
+        },
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn run_changes_persist_explicit_capture_coverage() {
+    let fixture = Fixture::new().await;
+    let ordinary = Uuid::new_v4();
+    fixture.register(ordinary).await;
+    record_captured(&fixture, ordinary, false, false, false, false).await;
+    let stored = run_changes::get(&fixture.pool, ORG, PROJECT, ordinary)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.final_patch_cut, Some(false));
+    assert_eq!(stored.final_content_unavailable, Some(false));
+    assert_eq!(stored.final_ignored_content_present, Some(false));
+
+    let covered = Uuid::new_v4();
+    fixture.register(covered).await;
+    record_captured(&fixture, covered, true, true, true, true).await;
+    let stored = run_changes::get(&fixture.pool, ORG, PROJECT, covered)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(stored.final_truncated);
+    assert_eq!(stored.final_patch_cut, Some(true));
+    assert_eq!(stored.final_content_unavailable, Some(true));
+    assert_eq!(stored.final_ignored_content_present, Some(true));
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn run_changes_preserve_legacy_null_coverage_and_finalized_capture() {
+    let fixture = Fixture::new().await;
+    let run = Uuid::new_v4();
+    fixture.register(run).await;
+    record_captured(&fixture, run, true, true, false, true).await;
+    sqlx::query(
+        "UPDATE public.scarlett_api_run_changes
+         SET final_patch_cut = NULL, final_content_unavailable = NULL,
+             final_ignored_content_present = NULL
+         WHERE org = $1 AND project_id = $2 AND run_id = $3",
+    )
+    .bind(ORG)
+    .bind(PROJECT)
+    .bind(run)
+    .execute(&fixture.pool)
+    .await
+    .unwrap();
+    record_captured(&fixture, run, false, false, true, false).await;
+    let stored = run_changes::get(&fixture.pool, ORG, PROJECT, run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(stored.final_truncated);
+    assert_eq!(stored.final_patch_cut, None);
+    assert_eq!(stored.final_content_unavailable, None);
+    assert_eq!(stored.final_ignored_content_present, None);
+    fixture.close().await;
+}
