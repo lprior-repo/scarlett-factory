@@ -465,7 +465,7 @@ async fn stored_skill_delete_removes_versions_and_all_favorites_together() -> Te
         return run_with_skills_base(name).await;
     }
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = catalog_router(&fx);
     let (created_status, created) = send(
         &router,
         Method::POST,
@@ -766,7 +766,7 @@ async fn stored_skill_publish_snapshots_files_and_favorite_toggles_are_idempoten
         return run_with_skills_base(name).await;
     }
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = catalog_router(&fx);
     let (created_status, created) = send(
         &router,
         Method::POST,

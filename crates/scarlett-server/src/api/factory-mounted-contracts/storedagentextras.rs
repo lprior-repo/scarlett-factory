@@ -58,7 +58,7 @@ async fn mounted_stored_agent_export_is_deterministic_and_does_not_write_overrid
 #[tokio::test]
 async fn mounted_stored_agent_preview_change_request_and_favorites_are_available() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = catalog_router(&fx);
     let id = "mounted-agent-extras";
     let (status, created) = send(
         &router,
@@ -168,5 +168,47 @@ async fn mounted_stored_agent_preview_change_request_and_favorites_are_available
     assert_eq!(status, StatusCode::OK, "{unfavorited}");
     assert_eq!(unfavorited, json!({"favorited":false,"favoriteCount":0}));
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_stored_agent_ids_with_encoded_separators_round_trip() -> TestResult {
+    let fx = fixture().await?;
+    let router = catalog_router(&fx);
+    for (id, encoded) in [
+        ("mounted-agent/encoded", "mounted-agent%2Fencoded"),
+        ("mounted-agent%2Fliteral", "mounted-agent%252Fliteral"),
+        ("mounted-agent 50%", "mounted-agent%2050%25"),
+    ] {
+        let (status, created) = send(
+            &router,
+            Method::POST,
+            "/api/stored/agents",
+            Some(json!({
+                "id":id,
+                "name":"Mounted encoded agent",
+                "instructions":"Persisted instructions",
+                "model":{"provider":"openai","name":"gpt-4o-mini"},
+                "autoPublish":true
+            })),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{id}: {created}");
+        assert_eq!(created["id"], id);
+
+        let path = format!("/api/stored/agents/{encoded}");
+        let (status, read) = send(&router, Method::GET, &path, None).await?;
+        assert_eq!(status, StatusCode::OK, "{id}: {read}");
+        assert_eq!(read["id"], id);
+
+        let (status, missing) = send(
+            &router,
+            Method::GET,
+            &format!("{path}/versions/not-a-version"),
+            None,
+        )
+        .await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{id}: {missing}");
+    }
     Ok(())
 }
