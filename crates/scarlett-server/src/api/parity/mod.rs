@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+use std::sync::LazyLock;
 
 use axum::{
     Router,
@@ -68,20 +69,90 @@ pub(crate) struct Operation {
 }
 
 mod operations;
+pub(crate) mod route_index;
 pub(crate) use operations::OPERATIONS;
+pub(crate) use route_index::DecodedPath;
 
-pub(crate) fn find(method: &Method, path: &str) -> Option<&'static Operation> {
-    find_in(method, path, OPERATIONS)
+use route_index::{MatchRules, RouteIndex};
+
+static OPERATION_INDEX: LazyLock<RouteIndex<'static, Operation>> =
+    LazyLock::new(|| RouteIndex::new(OPERATIONS, MatchRules::Parity, compare_specificity));
+
+impl route_index::IndexedRoute for Operation {
+    fn method(&self) -> &str {
+        self.method
+    }
+
+    fn path(&self) -> &str {
+        self.path
+    }
 }
 
+pub(crate) fn find(method: &Method, path: &str) -> Option<&'static Operation> {
+    find_decoded(method, &DecodedPath::borrowed(path))
+}
+
+pub(crate) fn find_decoded(
+    method: &Method,
+    path: &DecodedPath,
+) -> Option<&'static Operation> {
+    path.segments()
+        .and_then(|segments| OPERATION_INDEX.find(method, segments))
+}
+
+#[cfg(test)]
 fn matching<'a>(method: &Method, path: &str, operations: &'a [Operation]) -> Option<&'a Operation> {
     operations
         .iter()
         .filter(|operation| {
             (operation.method == "ALL" || operation.method == method.as_str())
-                && path_matches(operation.path, path)
+                && linear_path_matches(operation.path, path)
         })
         .max_by(|left, right| compare_specificity(left, right))
+}
+
+#[cfg(test)]
+fn linear_path_matches(template: &str, path: &str) -> bool {
+    let Some(decoded) = path
+        .split('/')
+        .map(crate::factory_spa::percent_decode)
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    linear_segments_match(template, decoded.iter().map(|segment| segment.as_ref()))
+}
+
+#[cfg(test)]
+fn linear_segments_match<'a>(template: &str, actual: impl Iterator<Item = &'a str>) -> bool {
+    let mut actual = actual.peekable();
+    let mut expected = template.split('/');
+    loop {
+        let Some(segment) = expected.next() else {
+            return actual.next().is_none();
+        };
+        if wildcard(segment) {
+            return expected.next().is_none()
+                && actual.peek().is_some()
+                && actual.all(|value| !value.is_empty());
+        }
+        let Some(value) = actual.next() else {
+            return optional(segment) && expected.all(optional);
+        };
+        if parameter(segment) {
+            if value.is_empty() {
+                return false;
+            }
+        } else if segment != value {
+            return false;
+        }
+    }
+}
+
+#[cfg(test)]
+fn optional(segment: &str) -> bool {
+    (segment.starts_with('{') && segment.ends_with("?}"))
+        || (segment.starts_with(':') && segment.ends_with('?'))
 }
 
 fn compare_specificity(left: &Operation, right: &Operation) -> Ordering {
@@ -123,19 +194,17 @@ fn segment_specificity(segment: &str) -> u8 {
 }
 
 pub(crate) fn path_matches(template: &str, path: &str) -> bool {
-    let Some(decoded) = decoded_segments(path) else {
-        return false;
-    };
-    segments_match(template, decoded.iter().map(|segment| segment.as_ref()))
+    path_matches_decoded(template, &DecodedPath::borrowed(path))
+}
+
+fn path_matches_decoded(template: &str, path: &DecodedPath) -> bool {
+    path.segments().is_some_and(|segments| {
+        route_index::template_matches(template, segments, MatchRules::Parity)
+    })
 }
 
 fn wildcard(segment: &str) -> bool {
     segment == "*" || (segment.starts_with("{*") && segment.ends_with('}'))
-}
-
-fn optional(segment: &str) -> bool {
-    (segment.starts_with('{') && segment.ends_with("?}"))
-        || (segment.starts_with(':') && segment.ends_with('?'))
 }
 
 fn parameter(segment: &str) -> bool {
@@ -169,6 +238,7 @@ pub(crate) fn typed501_router_for(operations: &[Operation]) -> Router {
     }))
 }
 
+#[cfg(test)]
 fn find_in<'a>(method: &Method, path: &str, operations: &'a [Operation]) -> Option<&'a Operation> {
     let method = if method == Method::HEAD {
         &Method::GET
@@ -176,37 +246,6 @@ fn find_in<'a>(method: &Method, path: &str, operations: &'a [Operation]) -> Opti
         method
     };
     matching(method, path, operations)
-}
-
-fn decoded_segments(path: &str) -> Option<Vec<std::borrow::Cow<'_, str>>> {
-    path.split('/')
-        .map(crate::factory_spa::percent_decode)
-        .collect()
-}
-
-fn segments_match<'a>(template: &str, actual: impl Iterator<Item = &'a str>) -> bool {
-    let mut actual = actual.peekable();
-    let mut expected = template.split('/');
-    loop {
-        let Some(segment) = expected.next() else {
-            return actual.next().is_none();
-        };
-        if wildcard(segment) {
-            return expected.next().is_none()
-                && actual.peek().is_some()
-                && actual.all(|value| !value.is_empty());
-        }
-        let Some(value) = actual.next() else {
-            return optional(segment) && expected.all(optional);
-        };
-        if parameter(segment) {
-            if value.is_empty() {
-                return false;
-            }
-        } else if segment != value {
-            return false;
-        }
-    }
 }
 
 pub(crate) fn typed_not_implemented(operation: &Operation, headers: &HeaderMap) -> Response {
@@ -247,13 +286,25 @@ pub(crate) fn typed_not_implemented(operation: &Operation, headers: &HeaderMap) 
 }
 
 pub(crate) async fn dispatch(request: Request, next: Next) -> Response {
-    let path = super::factory_scarlett_api_stored_agents::hono_routed_path(request.uri().path());
-    let Some(operation) = find(request.method(), &path) else {
+    let decoded;
+    let path = match request.extensions().get::<DecodedPath<'static>>() {
+        Some(path) => path,
+        None => {
+            decoded = DecodedPath::new(
+                super::factory_scarlett_api_stored_agents::hono_routed_path(request.uri().path()),
+            );
+            &decoded
+        }
+    };
+    let Some(operation) = find_decoded(request.method(), path) else {
         return next.run(request).await;
     };
     match operation.state {
         State::Typed501 => typed_not_implemented(operation, request.headers()),
-        State::ExplicitDispatch => dispatch_explicit(request, operation, &path).await,
+        State::ExplicitDispatch => {
+            let path = path.raw().to_owned();
+            dispatch_explicit(request, operation, &path).await
+        }
         State::Legacy | State::ExistingSurface => next.run(request).await,
     }
 }
@@ -289,13 +340,19 @@ fn next_not_found(headers: &HeaderMap) -> Response {
     )
 }
 
-pub(crate) async fn outside_api_dispatch(request: Request, next: Next) -> Response {
+pub(crate) async fn outside_api_dispatch(mut request: Request, next: Next) -> Response {
     let path = request.uri().path();
-    let Some(operation) = find(request.method(), path).filter(|operation| {
+    let operation = find_decoded(request.method(), &DecodedPath::borrowed(path)).filter(|operation| {
         operation.family == Family::Fabro
             && operation.state == State::Typed501
             && !path.starts_with("/api/")
-    }) else {
+    });
+    let Some(operation) = operation else {
+        if request.extensions().get::<DecodedPath<'static>>().is_none() {
+            request.extensions_mut().insert(DecodedPath::new(
+                super::factory_scarlett_api_stored_agents::hono_routed_path(path),
+            ));
+        }
         return next.run(request).await;
     };
     if !factory_request_gate::local_request(&request) {
@@ -321,8 +378,8 @@ mod registry_tests {
     use tower::ServiceExt;
 
     use super::{
-        Family, OPERATIONS, Operation, State, dispatch, find, find_in, matching,
-        outside_api_dispatch, path_matches, sample_path, typed501_router_for,
+        DecodedPath, Family, OPERATIONS, Operation, State, dispatch, find, find_decoded, find_in,
+        matching, outside_api_dispatch, path_matches, sample_path, typed501_router_for,
     };
 
     #[test]
@@ -615,6 +672,38 @@ mod registry_tests {
             "/api/items/value/tail"
         ));
         assert!(!path_matches("/api/items/*/tail", "/api/items/value/tail"));
+    }
+
+    #[test]
+    fn indexed_lookup_matches_the_linear_registry() {
+        for operation in OPERATIONS {
+            let sample = sample_path(operation.path);
+            let paths = [
+                sample.clone(),
+                format!("{sample}/"),
+                sample.replacen("value", "a%2Fb", 1),
+                sample.replacen("value", "a%zz", 1),
+                "/api/__route_index_absent__".to_owned(),
+            ];
+            for method in [
+                Method::GET,
+                Method::HEAD,
+                Method::POST,
+                Method::PUT,
+                Method::PATCH,
+                Method::DELETE,
+            ] {
+                for path in &paths {
+                    assert_eq!(
+                        find_decoded(&method, &DecodedPath::new(path.clone()))
+                            .map(|operation| operation.operation),
+                        find_in(&method, path, OPERATIONS)
+                            .map(|operation| operation.operation),
+                        "{method} {path}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

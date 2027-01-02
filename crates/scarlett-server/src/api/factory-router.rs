@@ -86,9 +86,18 @@ async fn native_route_registry_guard(
     request: Request,
     next: Next,
 ) -> Response {
-    let routed = super::factory_scarlett_api_stored_agents::hono_routed_path(request.uri().path());
+    let decoded;
+    let routed = match request.extensions().get::<super::parity::DecodedPath<'static>>() {
+        Some(path) => path,
+        None => {
+            decoded = super::parity::DecodedPath::new(
+                super::factory_scarlett_api_stored_agents::hono_routed_path(request.uri().path()),
+            );
+            &decoded
+        }
+    };
     if matches!(&original, Original::Disabled)
-        && !factory_route_registry::registered_request(&request, &routed)
+        && !factory_route_registry::registered_request_decoded(&request, routed)
     {
         return factory_route_registry::fallback(State(original), request).await;
     }
