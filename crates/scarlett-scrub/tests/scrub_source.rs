@@ -1,7 +1,7 @@
 #![allow(clippy::print_stderr)]
 
 use bytes::Bytes;
-use scarlett_router::scrub::{Policy, Redactor, Stream};
+use scarlett_scrub::{Policy, Redactor, Stream};
 use serde_json::json;
 use std::{
     env, fs,
@@ -13,27 +13,16 @@ const KINDS: [&str; 16] = [
     "md", "html",
 ];
 
-const CLEAN: [&str; 20] = [
+const CLEAN: [&str; 9] = [
     "Cargo.toml",
-    "examples",
-    "src/benchmark.rs",
-    "src/embedded.rs",
-    "src/heartbeat.rs",
     "src/lib.rs",
-    "src/markets.rs",
-    "src/net.rs",
-    "src/plan.rs",
-    "src/serve/cloud.rs",
-    "src/serve/drain.rs",
-    "src/serve/grants.rs",
-    "src/serve/ingress.rs",
-    "src/serve/requests.rs",
-    "src/serve/retry.rs",
-    "src/serve/telemetry.rs",
-    "src/scrub/credentials.rs",
-    "src/scrub/patterns.rs",
-    "src/scrub/source_code.rs",
-    "src/scrub/span.rs",
+    "src/credentials.rs",
+    "src/json.rs",
+    "src/patterns.rs",
+    "src/source_code.rs",
+    "src/span.rs",
+    "src/stream.rs",
+    "src/unfinished.rs",
 ];
 
 const SNIPPETS: &[&str] = &[

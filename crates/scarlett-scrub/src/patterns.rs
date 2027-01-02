@@ -1,4 +1,3 @@
-
 use super::span::opens_word;
 use regex::bytes::Captures;
 use scrubber::RegexPattern;
@@ -55,7 +54,6 @@ const TYPED_KEY: &str = concat!(
     "key",
     r#"\s*(?::\s*&?(?:'static\s+)?str(?:ing)?\s*=|[!=]==?)\s*["'`]([^\s"'`]{8,})["'`]"#,
 );
-
 
 pub(super) const REPLACED: &str = "GitlabToken";
 

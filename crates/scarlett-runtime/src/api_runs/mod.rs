@@ -12,6 +12,8 @@ pub mod pg_control;
 mod pg_signal;
 mod pg_source;
 pub mod run_lineage;
+pub mod run_logs;
+pub mod stages;
 mod status;
 mod store;
 mod timing;
@@ -26,8 +28,9 @@ use uuid::Uuid;
 pub use alias::{resolve, resolve_optional};
 pub use follow::{
     DEFAULT_BATCH, DEFAULT_BUFFER, DEFAULT_POLL, DEFAULT_STALL, EventSource, EventSubscription,
-    FollowConfig, FollowEnd, FollowFrom, Following, ItemBody, STREAM_PAGE_MAX, SourceError,
-    StreamItem, StreamPage, StreamPageRequest, follow, read_page,
+    FollowConfig, FollowEnd, FollowFrom, Following, GuardError, ItemBody, STREAM_PAGE_MAX,
+    SourceError, StreamGuard, StreamItem, StreamPage, StreamPageRequest, follow, follow_guarded,
+    read_page,
 };
 pub use legacy::{Action, apply};
 pub use manage::{

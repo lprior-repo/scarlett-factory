@@ -1,4 +1,3 @@
-
 use std::ops::Range;
 
 pub(super) type Edit = (Range<usize>, String);

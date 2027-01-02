@@ -338,6 +338,7 @@ async fn dispatch_explicit(request: Request, operation: &Operation, path: &str) 
         );
     }
     match (operation.slice, operation.operation) {
+        ("FB06", _) => super::fabro::fb06::dispatch(request, path).await,
         ("MA20", "CREATE_RESPONSE_ROUTE" | "GET_RESPONSE_ROUTE" | "DELETE_RESPONSE_ROUTE") => {
             super::factory_scarlett_api_responses::dispatch(request, path).await
         }
@@ -432,7 +433,7 @@ mod registry_tests {
                 .iter()
                 .filter(|operation| operation.state == State::ExplicitDispatch)
                 .count(),
-            7
+            22
         );
         assert_eq!(
             OPERATIONS
@@ -549,6 +550,33 @@ mod registry_tests {
             .oneshot(local_request(Method::GET, "/api/v1/runs"))
             .await?;
         assert_eq!(fabro.status(), StatusCode::IM_A_TEAPOT);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn fb06_rows_enter_native_dispatch_instead_of_returning_typed_501()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let app = fallback_router().layer(axum::middleware::from_fn(dispatch));
+        let operations = OPERATIONS
+            .iter()
+            .filter(|operation| operation.slice == "FB06")
+            .collect::<Vec<_>>();
+        assert_eq!(operations.len(), 8);
+        for operation in operations {
+            assert_eq!(operation.state, State::ExplicitDispatch);
+            let mut request = local_request(Method::GET, &sample_path(operation.path));
+            request
+                .extensions_mut()
+                .insert(super::ApiPrincipal::local(Vec::new(), None));
+            let response = app.clone().oneshot(request).await?;
+            assert_eq!(
+                response.status(),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "{} {} did not reach the FB06 storage check",
+                operation.method,
+                operation.path
+            );
+        }
         Ok(())
     }
 
@@ -973,7 +1001,7 @@ mod registry_tests {
             .iter()
             .filter(|operation| operation.state == State::ExplicitDispatch)
         {
-            assert_eq!(operation.slice, "MA20");
+            assert!(matches!(operation.slice, "MA20" | "FB06"));
             let response = app
                 .clone()
                 .oneshot(local_request(
@@ -981,7 +1009,9 @@ mod registry_tests {
                     &sample_path(operation.path),
                 ))
                 .await?;
-            let expected = if operation.operation == "CREATE_RESPONSE_ROUTE" {
+            let expected = if operation.slice == "FB06" {
+                StatusCode::INTERNAL_SERVER_ERROR
+            } else if operation.operation == "CREATE_RESPONSE_ROUTE" {
                 StatusCode::BAD_REQUEST
             } else {
                 StatusCode::INTERNAL_SERVER_ERROR

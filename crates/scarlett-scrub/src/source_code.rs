@@ -1,4 +1,3 @@
-
 use regex::bytes::Captures;
 use scrubber::RegexPattern;
 use std::sync::Arc;

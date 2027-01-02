@@ -12,6 +12,7 @@ name = "dev"
 path = "src/main.rs"
 
 [dependencies]
+scarlett-scrub = { path = "../scarlett-scrub" }
 aes-gcm = "0.10.3"
 async-trait = "0.1"
 anyhow = "1"

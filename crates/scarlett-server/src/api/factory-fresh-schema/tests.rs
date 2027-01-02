@@ -149,6 +149,9 @@ fn installed_tables(mut base: Vec<String>) -> Vec<String> {
         "scarlett_run_platform_records".to_owned(),
         "scarlett_run_record_blobs".to_owned(),
         "factory_publication_receipts".to_owned(),
+        "scarlett_api_automations".to_owned(),
+        "scarlett_api_automation_triggers".to_owned(),
+        "scarlett_api_automation_runs".to_owned(),
     ]);
     base.sort_unstable();
     base
@@ -1283,5 +1286,33 @@ async fn generated_composite_tables_accept_rows_sharing_one_key_component()
     sqlx::query(&format!("DROP DATABASE {scratch} WITH (FORCE)"))
         .execute(&mut admin)
         .await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
+async fn fresh_schema_installs_flow_and_api_runs_and_upgrades_cleanly() -> Result<(), Box<dyn Error>>
+{
+    let Some(lab) = Lab::open("flow_api_runs").await? else {
+        return Ok(());
+    };
+    let mut connection = lab.pool.acquire().await?;
+    assert_eq!(
+        ensure_public_schema(&mut *connection).await?,
+        StartupSchemaOutcome::AlreadyPresent { altered: 0 }
+    );
+    let flow_run_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'flow' AND tablename = 'run')",
+    )
+    .fetch_one(&mut *connection)
+    .await?;
+    let api_runs_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'scarlett_api_runs')",
+    )
+    .fetch_one(&mut *connection)
+    .await?;
+    assert!(flow_run_exists);
+    assert!(api_runs_exists);
+    lab.finish().await?;
     Ok(())
 }

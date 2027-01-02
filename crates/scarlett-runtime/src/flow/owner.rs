@@ -27,7 +27,7 @@ mod recovery;
 mod report;
 mod service;
 mod turn;
-mod wire;
+pub(crate) mod wire;
 mod visualization;
 
 pub use visualization::{preview, visualize};
