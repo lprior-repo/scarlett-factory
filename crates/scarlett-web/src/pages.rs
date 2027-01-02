@@ -4,6 +4,7 @@ use crate::{
     api, attention, audit,
     board::BoardScreen,
     board_settings, card_page, create_board, datasets, fleet, intake, knowledge, overview,
+    parity,
     routes::{Route, config_route, return_to_route, skills_route},
     rule_decisions, schedules, sessions, settings,
     shell::{ErrorNotice, FactoryShell, Redirect},
@@ -324,6 +325,39 @@ pub(crate) fn Metrics(project_id: String) -> Element {
     let child =
         rsx! { overview::OverviewScreen { key: "{project_id}", project_id: project_id.clone() } };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn Insights(
+    project_id: String,
+    sql: Option<String>,
+    name: Option<String>,
+    query: Option<String>,
+) -> Element {
+    let child = rsx! { parity::s11::editor::EditorScreen {
+        key: "{project_id}", project_id: project_id.clone(), initial_sql: sql, initial_name: name, initial_query: query
+    } };
+    rsx! { FactoryShell { project_id, active: "insights".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn InsightsNew(project_id: String) -> Element {
+    let api = parity::s11::http::HttpApi::new("").insights_port();
+    let child = rsx! { parity::s11::templates::NewInsight { project_id: project_id.clone(), api } };
+    rsx! { FactoryShell { project_id, active: "insights".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn ObserveMetrics(project_id: String, query: String) -> Element {
+    let child = rsx! { parity::s11::metrics::MetricsScreen {
+        key: "{project_id}", project_id: project_id.clone(), query
+    } };
+    rsx! { FactoryShell { project_id, active: "metrics".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn V2Insights(project_id: String) -> Element {
+    rsx! { parity::s11::templates::InsightsPlaceholder { project_id } }
 }
 
 #[component]

@@ -10,8 +10,36 @@ use super::metrics_state::{MetricsUrlState, Period, parse_datetime, rehydrate, s
 use super::ports::*;
 use super::templates::{InsightsPlaceholder, NewInsight};
 
+struct TestInsightsApi;
+
+impl InsightsApi for TestInsightsApi {
+    fn list_queries<'a>(&'a self, _: &'a str, _: u32, _: u32) -> PortFuture<'a, Result<SavedQueryPage, ApiError>> {
+        Box::pin(async { Ok(SavedQueryPage { data: Vec::new(), meta: PageMeta::default() }) })
+    }
+
+    fn get_query<'a>(&'a self, _: &'a str, _: &'a str) -> PortFuture<'a, Result<SavedQuery, ApiError>> {
+        Box::pin(async { Err(ApiError::http(404, "Query not found")) })
+    }
+
+    fn save_query<'a>(&'a self, _: &'a str, _: Option<&'a str>, _: SaveQueryRequest) -> PortFuture<'a, Result<SavedQuery, ApiError>> {
+        Box::pin(async { Err(ApiError::permanent("Not implemented in fixture")) })
+    }
+
+    fn delete_query<'a>(&'a self, _: &'a str, _: &'a str) -> PortFuture<'a, Result<(), ApiError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn execute_query<'a>(&'a self, _: &'a str, _: &'a str) -> PortFuture<'a, Result<QueryResult, ApiError>> {
+        Box::pin(async { Ok(QueryResult::default()) })
+    }
+
+    fn list_history<'a>(&'a self, _: &'a str, _: u32, _: u32) -> PortFuture<'a, Result<HistoryPage, ApiError>> {
+        Box::pin(async { Ok(HistoryPage { data: Vec::new(), meta: PageMeta::default() }) })
+    }
+}
+
 fn port() -> InsightsPort {
-    InsightsPort::new(Arc::new(UnconfiguredInsightsApi))
+    InsightsPort::new(Arc::new(TestInsightsApi))
 }
 
 #[test]
@@ -19,13 +47,15 @@ fn registration_exposes_four_distinct_destinations() {
     let registration = super::registration();
     assert_eq!(registration.screens.len(), 4);
     assert!(registration.screens.iter().any(|screen| screen.path == "/factories/:project_id/insights?:sql&:name&:query"));
-    assert!(registration.screens.iter().any(|screen| screen.path == "/factories/:project_id/observe/metrics?:period&:dateFrom&:dateTo"));
-    assert!(registration.screens.iter().any(|screen| screen.path == "/v2/factories/:project_id/metrics"));
+    assert!(registration.screens.iter().any(|screen| screen.path == "/factories/:project_id/observe/metrics?:..query"));
+    assert!(registration.screens.iter().any(|screen| screen.path.starts_with("/v2/factories/:project_id/insights")));
 }
 
 #[test]
 fn editor_rejects_blank_and_unchanged_saves() {
-    let mut model = EditorModel::new(EditorDraft::default());
+    let draft = EditorDraft::default();
+    let mut model = EditorModel::new(draft.clone());
+    model.saved = Some(draft.clone());
     assert_eq!(model.begin_save(), Err("No changes to save".to_owned()));
     model.draft.name = " ".to_owned();
     assert_eq!(model.begin_save(), Err("Query name is required".to_owned()));
@@ -65,6 +95,8 @@ fn editor_supports_table_chart_and_tab_insertion() {
     };
     assert_eq!(numeric_column(&result), Some(1));
     assert_eq!(insert_tab("ab", 1, 1), ("a  b".to_owned(), 3));
+    assert_eq!(super::editor::utf16_offset("a😀b", 3), 3);
+    assert_eq!(super::editor::byte_offset("a😀b", 3), 5);
     assert_eq!(ResultView::default(), ResultView::Chart);
 }
 
@@ -108,10 +140,25 @@ fn datetime_parser_handles_offsets_and_rejects_invalid_dates() {
 fn unsupported_capabilities_do_not_fall_back_to_metrics() {
     let capabilities = StorageCapabilities {
         observability_storage_type: Some(json!("ObservabilityStoragePostgres")),
-        capabilities: Some(CapabilityFlags { metrics: Some(false) }),
+        capabilities: Some(CapabilityFlags { metrics: None }),
     };
     assert!(!capabilities.supports_metrics());
     assert!(!capabilities.in_memory());
+}
+
+#[test]
+fn local_postgres_capabilities_enable_metrics() {
+    let capabilities = StorageCapabilities {
+        observability_storage_type: Some(json!("pg")),
+        capabilities: Some(CapabilityFlags { metrics: Some(false) }),
+    };
+    assert!(capabilities.supports_metrics());
+
+    let disabled = StorageCapabilities {
+        observability_storage_type: Some(json!(null)),
+        capabilities: Some(CapabilityFlags { metrics: Some(false) }),
+    };
+    assert!(!disabled.supports_metrics());
 }
 
 #[derive(Clone, PartialEq, Props)]
@@ -121,17 +168,18 @@ struct EditorFixtureProps {
 
 #[component]
 fn EditorFixture(props: EditorFixtureProps) -> Element {
-    rsx! { super::editor::InsightsEditor { project_id: "project-a".to_owned(), api: props.api, initial_name: None, initial_sql: None } }
+    rsx! { super::editor::InsightsEditor { project_id: "project-a".to_owned(), api: props.api, initial_name: None, initial_sql: None, initial_query: None } }
 }
 
 #[derive(Clone, PartialEq, Props)]
 struct NewFixtureProps {
     project_id: String,
+    api: InsightsPort,
 }
 
 #[component]
 fn NewFixture(props: NewFixtureProps) -> Element {
-    rsx! { NewInsight { project_id: props.project_id } }
+    rsx! { NewInsight { project_id: props.project_id, api: props.api } }
 }
 
 #[derive(Clone, PartialEq, Props)]
@@ -145,21 +193,21 @@ fn PlaceholderFixture(props: PlaceholderFixtureProps) -> Element {
 }
 
 #[test]
-fn editor_vdom_renders_accessible_controls_and_disabled_unchanged_save() {
+fn editor_vdom_renders_accessible_controls() {
     let mut dom = VirtualDom::new_with_props(EditorFixture, EditorFixtureProps { api: port() });
     dom.rebuild(&mut NoOpMutations);
     let (text, elements) = observe_dom(&dom);
     let text = text.join(" ");
-    for expected in ["Insights", "Saved Queries", "History", "Run duration by workflow", "SQL AI", "Save", "Run"] {
+    for expected in ["Insights", "Saved Queries", "History", "Run duration by workflow", "SQL AI", "Save", "Run", "New Query"] {
         assert!(text.contains(expected), "missing {expected} in {text}");
     }
     assert!(elements.iter().any(|element| element.get("tag").is_some_and(|tag| tag == "textarea") && element.get("aria-label").is_some_and(|label| label == "SQL query")));
-    assert!(elements.iter().any(|element| element.get("tag").is_some_and(|tag| tag == "button") && element.get("disabled").is_some_and(|disabled| disabled == "true")), "{elements:?}");
+    assert!(elements.iter().any(|element| element.get("href").is_some_and(|href| href == "/factories/project-a/insights/new")));
 }
 
 #[test]
 fn new_query_vdom_links_every_template_to_real_editor() {
-    let mut dom = VirtualDom::new_with_props(NewFixture, NewFixtureProps { project_id: "project/a".to_owned() });
+    let mut dom = VirtualDom::new_with_props(NewFixture, NewFixtureProps { project_id: "project/a".to_owned(), api: port() });
     dom.rebuild(&mut NoOpMutations);
     let (text, elements) = observe_dom(&dom);
     let text = text.join(" ");

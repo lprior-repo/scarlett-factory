@@ -289,7 +289,7 @@ pub fn format_count(value: f64) -> String {
 }
 
 pub fn token_total(series: &[super::ports::MetricSeries]) -> f64 {
-    series.iter().flat_map(|series| &series.points).map(|point| point.value).sum()
+    series.iter().flat_map(|series| &series.points).filter_map(|point| point.value).sum()
 }
 
 pub fn token_cost(series: &[super::ports::MetricSeries]) -> Option<f64> {
@@ -307,7 +307,8 @@ pub fn token_cost(series: &[super::ports::MetricSeries]) -> Option<f64> {
 
 pub fn latency_p95(response: &super::ports::PercentilesResponse) -> Option<f64> {
     let points = &response.series.iter().find(|series| series.percentile == 0.95)?.points;
-    (!points.is_empty()).then(|| points.iter().map(|point| point.value).sum::<f64>() / points.len() as f64)
+    let values = points.iter().filter_map(|point| point.value).collect::<Vec<_>>();
+    (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len() as f64)
 }
 
 pub const TOKEN_METRICS: [(&str, &str); 3] = [

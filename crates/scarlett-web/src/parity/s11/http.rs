@@ -19,6 +19,12 @@ impl HttpApi {
         scoped(Request::post(&format!("{}/api/observability/metrics/{operation}", self.root)), project_id)
     }
 
+    /// Contract FB15 roots. Project scoping and query limits are server duties;
+    /// this client must not send invented security fields the API ignores.
+    fn insights(&self, path: &str) -> String {
+        format!("{}/api/v1/insights{path}", self.root)
+    }
+
     pub fn metrics_port(self) -> MetricsPort {
         MetricsPort::new(Arc::new(self))
     }
@@ -31,26 +37,28 @@ impl HttpApi {
 impl InsightsApi for HttpApi {
     fn list_queries<'a>(&'a self, project_id: &'a str, limit: u32, offset: u32) -> PortFuture<'a, Result<SavedQueryPage, ApiError>> {
         Box::pin(async move {
-            let url = format!("{}/api/insights/queries?limit={limit}&offset={offset}", self.root);
+            let url = format!("{}?projectId={}&limit={limit}&offset={offset}", self.insights("/queries"), urlencode(project_id));
             send(scoped(Request::get(&url), project_id), None).await
         })
     }
 
     fn get_query<'a>(&'a self, project_id: &'a str, id: &'a str) -> PortFuture<'a, Result<SavedQuery, ApiError>> {
         Box::pin(async move {
-            let url = format!("{}/api/insights/queries/{}", self.root, urlencode(id));
+            let url = format!("{}?projectId={}", self.insights(&format!("/queries/{}", urlencode(id))), urlencode(project_id));
             send(scoped(Request::get(&url), project_id), None).await
         })
     }
 
     fn save_query<'a>(&'a self, project_id: &'a str, id: Option<&'a str>, request: SaveQueryRequest) -> PortFuture<'a, Result<SavedQuery, ApiError>> {
         Box::pin(async move {
+            let id = request.id.clone();
             let body = serde_json::to_value(request).map_err(|error| ApiError::permanent(error.to_string()))?;
-            let url = match id {
-                Some(id) => format!("{}/api/insights/queries/{}", self.root, urlencode(id)),
-                None => format!("{}/api/insights/queries", self.root),
+            let path = match id.as_deref() {
+                Some(id) => format!("/queries/{}", urlencode(id)),
+                None => "/queries".to_owned(),
             };
-            let builder = match id {
+            let url = format!("{}?projectId={}", self.insights(&path), urlencode(project_id));
+            let builder = match id.as_deref() {
                 Some(_) => Request::put(&url),
                 None => Request::post(&url),
             };
@@ -60,14 +68,14 @@ impl InsightsApi for HttpApi {
 
     fn delete_query<'a>(&'a self, project_id: &'a str, id: &'a str) -> PortFuture<'a, Result<(), ApiError>> {
         Box::pin(async move {
-            let url = format!("{}/api/insights/queries/{}", self.root, urlencode(id));
+            let url = format!("{}?projectId={}", self.insights(&format!("/queries/{}", urlencode(id))), urlencode(project_id));
             send_unit(scoped(Request::delete(&url), project_id)).await
         })
     }
 
     fn execute_query<'a>(&'a self, project_id: &'a str, sql: &'a str) -> PortFuture<'a, Result<QueryResult, ApiError>> {
         Box::pin(async move {
-            let url = format!("{}/api/insights/execute", self.root);
+            let url = self.insights("/execute");
             let body = serde_json::json!({ "sql": sql });
             send(scoped(Request::post(&url), project_id), Some(body)).await
         })
@@ -75,7 +83,7 @@ impl InsightsApi for HttpApi {
 
     fn list_history<'a>(&'a self, project_id: &'a str, limit: u32, offset: u32) -> PortFuture<'a, Result<HistoryPage, ApiError>> {
         Box::pin(async move {
-            let url = format!("{}/api/insights/history?limit={limit}&offset={offset}", self.root);
+            let url = format!("{}?projectId={}&limit={limit}&offset={offset}", self.insights("/history"), urlencode(project_id));
             send(scoped(Request::get(&url), project_id), None).await
         })
     }
@@ -115,6 +123,13 @@ impl MetricsApi for HttpApi {
     fn capabilities<'a>(&'a self, project_id: &'a str) -> PortFuture<'a, Result<StorageCapabilities, ApiError>> {
         Box::pin(async move {
             let url = format!("{}/api/observability/capabilities", self.root);
+            send(scoped(Request::get(&url), project_id), None).await
+        })
+    }
+
+    fn scores<'a>(&'a self, project_id: &'a str) -> PortFuture<'a, Result<ScorePage, ApiError>> {
+        Box::pin(async move {
+            let url = format!("{}/api/observability/scores", self.root);
             send(scoped(Request::get(&url), project_id), None).await
         })
     }

@@ -1,7 +1,13 @@
 use dioxus::prelude::*;
 
-use super::metrics_state::{AGENT_DURATION_METRIC, MetricsUrlState, Period, TOKEN_METRICS, WORKFLOW_DURATION_METRIC, format_count, latency_p95, token_cost, token_total};
-use super::ports::{AggregateRequest, Aggregation, ApiError, BreakdownRequest, BreakdownResponse, MetricsPort, PercentilesRequest, SortDirection, StorageCapabilities, TimeSeriesRequest, TimeSeriesResponse};
+use super::metrics_state::{
+    AGENT_DURATION_METRIC, MetricsUrlState, Period, TOKEN_METRICS, WORKFLOW_DURATION_METRIC, format_count, latency_p95, rehydrate,
+    storage_value, token_cost, token_total,
+};
+use super::ports::{
+    AggregateRequest, Aggregation, ApiError, BreakdownRequest, BreakdownResponse, MetricsPort, PercentilesRequest, ScorePage,
+    SortDirection, StorageCapabilities, TimeSeriesRequest, TimeSeriesResponse,
+};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DashboardSnapshot {
@@ -10,6 +16,7 @@ pub struct DashboardSnapshot {
     pub agent_latency: Option<f64>,
     pub workflow_latency: Option<f64>,
     pub breakdown: Option<BreakdownResponse>,
+    pub scores: Option<ScorePage>,
 }
 
 impl DashboardSnapshot {
@@ -36,39 +43,94 @@ pub fn reduce_capabilities(result: Result<StorageCapabilities, ApiError>) -> Res
     }
 }
 
+/// Route entry point: binds the real HTTP ports and mounts the dashboard.
+/// The spread query preserves repeated `filter*` params and router navigation.
 #[component]
-pub fn MetricsDashboard(project_id: String, api: MetricsPort, initial_query: String) -> Element {
-    let initial = MetricsUrlState::parse(&initial_query);
+pub fn MetricsScreen(project_id: String, query: String) -> Element {
+    let api = use_hook(|| super::http::HttpApi::new("").metrics_port());
+    rsx! {
+        MetricsDashboard { project_id, api, initial_query: query.clone(), route_query: query }
+    }
+}
+
+#[component]
+pub fn MetricsDashboard(project_id: String, api: MetricsPort, initial_query: String, route_query: String) -> Element {
+    // Storage gate first (Screen 4 §3): the URL wins, otherwise the filters saved
+    // by the previous visit are rehydrated exactly once on first mount.
+    let initial = use_hook(|| {
+        let parsed = MetricsUrlState::parse(&initial_query);
+        let key = parsed.storage_key(&project_id);
+        rehydrate(&parsed, stored_filters(&key).as_deref(), &project_id)
+    });
     let mut url = use_signal(|| initial.clone());
     let mut revision = use_signal(|| 0_u64);
-    let mut anchor = use_signal(|| 0_i64);
+    let mut anchor = use_signal(now_millis);
+    let mut applied_route = use_signal(|| route_query.clone());
+    let route_project_id = project_id.clone();
+    use_effect(use_reactive!(|route_query| {
+        if applied_route.peek() == &route_query {
+            return;
+        }
+        applied_route.set(route_query.clone());
+        let routed = MetricsUrlState::parse(&route_query);
+        url.set(rehydrate(&routed, None, &route_project_id));
+        anchor.set(now_millis());
+    }));
     let current = url();
     let query = current.to_query();
     let validation = current.validation().map(str::to_owned);
+    let persistence_project_id = project_id.clone();
+    let navigator = use_navigator();
+    use_effect(use_reactive!(|route_query| {
+        let state = url();
+        let key = state.storage_key(&persistence_project_id);
+        persist_filters(&key, &storage_value(&persistence_project_id, &state));
+        let query = state.to_query();
+        // Mount and back/forward already have the canonical URL: leave history alone.
+        if route_query == query {
+            return;
+        }
+        applied_route.set(query.clone());
+        let route = crate::routes::Route::ObserveMetrics {
+            project_id: persistence_project_id.clone(),
+            query,
+        };
+        if let Some(external) = navigator.replace(route) {
+            tracing::warn!(?external, "Expected local metrics route");
+        }
+    }));
+    let revision_value = revision();
+    let anchor_value = anchor();
     let capabilities_api = api.clone();
     let capabilities_project_id = project_id.clone();
-    let capabilities = use_resource(use_reactive!(|revision| {
+    let capabilities = use_resource(use_reactive!(|revision_value| {
         let api = capabilities_api.clone();
         let project_id = capabilities_project_id.clone();
         async move {
-            let _ = revision;
+            let _ = revision_value;
             api.0.capabilities(&project_id).await
         }
     }));
     let capability_snapshot = capabilities.read().clone();
-    let supported = capability_snapshot.as_ref().and_then(|result| result.as_ref().ok()).is_some_and(StorageCapabilities::supports_metrics);
+    // Plain values, not Signal/Memo identities: use_reactive reruns only when a
+    // dependency's value changes. This includes the asynchronously resolved gate.
+    let gate = capability_snapshot.clone();
     let data_api = api.clone();
     let data_project_id = project_id.clone();
-    let data = use_resource(use_reactive!(|revision, query| {
+    let data = use_resource(use_reactive!(|revision_value, query, gate, anchor_value| {
         let api = data_api.clone();
         let project_id = data_project_id.clone();
         let state = MetricsUrlState::parse(&query);
         async move {
-            let _ = revision;
+            let _ = revision_value;
+            let supported = gate
+                .as_ref()
+                .and_then(|result| result.as_ref().ok())
+                .is_some_and(StorageCapabilities::supports_metrics);
             if !supported || state.validation().is_some() {
                 return Ok(DashboardSnapshot::default());
             }
-            load_dashboard(&api, &project_id, &state, *anchor.peek()).await
+            load_dashboard(&api, &project_id, &state, anchor_value).await
         }
     }));
     rsx! {
@@ -178,12 +240,13 @@ async fn load_dashboard(api: &MetricsPort, project_id: &str, state: &MetricsUrlS
         limit: 20,
         order_direction: SortDirection::DESC,
     };
-    let (runs, tokens, agent, workflow, breakdown) = futures::join!(
+    let (runs, tokens, agent, workflow, breakdown, scores) = futures::join!(
         api.0.aggregate(project_id, runs),
         api.0.time_series(project_id, tokens),
         api.0.percentiles(project_id, agent),
         api.0.percentiles(project_id, workflow),
         api.0.breakdown(project_id, breakdown),
+        api.0.scores(project_id),
     );
     Ok(DashboardSnapshot {
         runs: Some(runs?.value.unwrap_or(0.0)),
@@ -191,6 +254,7 @@ async fn load_dashboard(api: &MetricsPort, project_id: &str, state: &MetricsUrlS
         agent_latency: latency_p95(&agent?),
         workflow_latency: latency_p95(&workflow?),
         breakdown: Some(breakdown?),
+        scores: Some(scores?),
     })
 }
 
@@ -206,6 +270,9 @@ fn DashboardCards(snapshot: DashboardSnapshot) -> Element {
             }
             article { class: "metric-card", h2 { "Agent latency p95" } p { "{format_latency(snapshot.agent_latency)}" } }
             article { class: "metric-card", h2 { "Workflow latency p95" } p { "{format_latency(snapshot.workflow_latency)}" } }
+            article { class: "metric-card", h2 { "Scores" },
+                p { "{format_average(snapshot.scores.as_ref().and_then(ScorePage::average))}" }
+            }
             article { class: "metric-card", h2 { "Breakdown" },
                 if snapshot.breakdown.as_ref().is_some_and(|breakdown| breakdown.groups.is_empty()) { p { "No data" } }
                 ul { for group in snapshot.breakdown.iter().flat_map(|breakdown| &breakdown.groups) {
@@ -219,6 +286,30 @@ fn DashboardCards(snapshot: DashboardSnapshot) -> Element {
 fn format_latency(value: Option<f64>) -> String {
     value.map_or_else(|| "No data".to_owned(), |value| format!("{} ms", format_count(value)))
 }
+
+fn format_average(value: Option<f64>) -> String {
+    value.map_or_else(|| "No data".to_owned(), |value| format!("{value:.2}"))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn stored_filters(key: &str) -> Option<String> {
+    web_sys::window()?.local_storage().ok().flatten()?.get_item(key).ok().flatten()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn stored_filters(_key: &str) -> Option<String> {
+    None
+}
+
+#[cfg(target_arch = "wasm32")]
+fn persist_filters(key: &str, value: &str) {
+    if let Some(storage) = web_sys::window().and_then(|window| window.local_storage().ok().flatten()) {
+        let _ = storage.set_item(key, value);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn persist_filters(_key: &str, _value: &str) {}
 
 #[component]
 fn MetricsSkeleton() -> Element {

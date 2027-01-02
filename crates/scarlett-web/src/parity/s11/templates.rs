@@ -1,5 +1,8 @@
 use dioxus::prelude::*;
 
+use super::editor::InsightsSidebar;
+use super::ports::InsightsPort;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct QueryTemplate {
     pub title: &'static str,
@@ -26,9 +29,11 @@ pub const TEMPLATES: [QueryTemplate; 3] = [
 ];
 
 #[component]
-pub fn NewInsight(project_id: String) -> Element {
+pub fn NewInsight(project_id: String, api: InsightsPort) -> Element {
     let mut prompt = use_signal(String::new);
     rsx! {
+        div { class: "insights-layout",
+        InsightsSidebar { project_id: project_id.clone(), api, revision: 0 }
         section { class: "new-insight", aria_labelledby: "new-insight-heading",
             h1 { id: "new-insight-heading", tabindex: -1, "New Query" }
             label { r#for: "insight-prompt", "Insight prompt" }
@@ -60,6 +65,7 @@ pub fn NewInsight(project_id: String) -> Element {
                 }
             }
             a { href: super::editor::insights_path(&project_id), "Write my own report with SQL" }
+        }
         }
     }
 }

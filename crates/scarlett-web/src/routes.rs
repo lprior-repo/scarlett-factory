@@ -100,6 +100,19 @@ pub(crate) enum Route {
     Fleet { project_id: String },
     #[route("/factories/:project_id/knowledge")]
     Knowledge { project_id: String },
+    #[route("/factories/:project_id/insights?:sql&:name&:query")]
+    Insights {
+        project_id: String,
+        sql: Option<String>,
+        name: Option<String>,
+        query: Option<String>,
+    },
+    #[route("/factories/:project_id/insights/new")]
+    InsightsNew { project_id: String },
+    #[route("/factories/:project_id/observe/metrics?:..query")]
+    ObserveMetrics { project_id: String, query: String },
+    #[route("/v2/factories/:project_id/insights")]
+    V2Insights { project_id: String },
     #[route("/factories/:project_id/metrics")]
     Metrics { project_id: String },
     #[route("/factories/:project_id/new")]

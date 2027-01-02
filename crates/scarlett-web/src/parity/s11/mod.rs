@@ -38,8 +38,8 @@ pub struct Registration {
 pub const SCREENS: &[ScreenMetadata] = &[
     ScreenMetadata { screen: Screen::InsightsEditor, title: "Insights", path: "/factories/:project_id/insights?:sql&:name&:query" },
     ScreenMetadata { screen: Screen::NewInsight, title: "New Query", path: "/factories/:project_id/insights/new" },
-    ScreenMetadata { screen: Screen::V2InsightsPlaceholder, title: "Insights", path: "/v2/factories/:project_id/metrics" },
-    ScreenMetadata { screen: Screen::Metrics, title: "Metrics", path: "/factories/:project_id/observe/metrics?:period&:dateFrom&:dateTo" },
+    ScreenMetadata { screen: Screen::V2InsightsPlaceholder, title: "Insights", path: "/v2/factories/:project_id/insights (hash-route parity: /v2/#/insights)" },
+    ScreenMetadata { screen: Screen::Metrics, title: "Metrics", path: "/factories/:project_id/observe/metrics?:..query" },
 ];
 
 pub const fn registration() -> Registration {

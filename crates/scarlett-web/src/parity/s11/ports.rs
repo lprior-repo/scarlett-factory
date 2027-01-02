@@ -7,34 +7,6 @@ use serde_json::Value;
 
 pub use super::http::HttpApi;
 
-pub struct UnconfiguredInsightsApi;
-
-impl InsightsApi for UnconfiguredInsightsApi {
-    fn list_queries<'a>(&'a self, _project_id: &'a str, _limit: u32, _offset: u32) -> PortFuture<'a, Result<SavedQueryPage, ApiError>> {
-        Box::pin(async { Err(ApiError::permanent("The insights queries endpoint is not configured yet")) })
-    }
-
-    fn get_query<'a>(&'a self, _project_id: &'a str, _id: &'a str) -> PortFuture<'a, Result<SavedQuery, ApiError>> {
-        Box::pin(async { Err(ApiError::permanent("The insights queries endpoint is not configured yet")) })
-    }
-
-    fn save_query<'a>(&'a self, _project_id: &'a str, _id: Option<&'a str>, _request: SaveQueryRequest) -> PortFuture<'a, Result<SavedQuery, ApiError>> {
-        Box::pin(async { Err(ApiError::permanent("The insights queries endpoint is not configured yet")) })
-    }
-
-    fn delete_query<'a>(&'a self, _project_id: &'a str, _id: &'a str) -> PortFuture<'a, Result<(), ApiError>> {
-        Box::pin(async { Err(ApiError::permanent("The insights queries endpoint is not configured yet")) })
-    }
-
-    fn execute_query<'a>(&'a self, _project_id: &'a str, _sql: &'a str) -> PortFuture<'a, Result<QueryResult, ApiError>> {
-        Box::pin(async { Err(ApiError::permanent("The insights execute endpoint is not configured yet")) })
-    }
-
-    fn list_history<'a>(&'a self, _project_id: &'a str, _limit: u32, _offset: u32) -> PortFuture<'a, Result<HistoryPage, ApiError>> {
-        Box::pin(async { Err(ApiError::permanent("The insights history endpoint is not configured yet")) })
-    }
-}
-
 pub type PortFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,6 +104,8 @@ pub struct SavedQuery {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SaveQueryRequest {
+    #[serde(skip)]
+    pub id: Option<String>,
     pub name: String,
     pub sql: String,
 }
@@ -202,12 +176,16 @@ impl InsightsPort {
         self.0.list_history(project_id, 50, 0).await
     }
 
-    pub async fn save(&self, project_id: &str, id: Option<&str>, request: SaveQueryRequest) -> Result<SavedQuery, ApiError> {
-        self.0.save_query(project_id, id, request).await
+    pub async fn save(&self, project_id: &str, request: SaveQueryRequest) -> Result<SavedQuery, ApiError> {
+        self.0.save_query(project_id, request.id.as_deref(), request).await
     }
 
     pub async fn execute(&self, project_id: &str, sql: &str) -> Result<QueryResult, ApiError> {
         self.0.execute_query(project_id, sql).await
+    }
+
+    pub async fn delete(&self, project_id: &str, id: &str) -> Result<(), ApiError> {
+        self.0.delete_query(project_id, id).await
     }
 }
 
@@ -353,7 +331,7 @@ pub struct BreakdownResponse {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct BreakdownGroup {
-    pub dimensions: std::collections::BTreeMap<String, Option<String>>,
+    pub dimensions: std::collections::BTreeMap<String, Value>,
     pub value: f64,
     #[serde(rename = "estimatedCost")]
     pub estimated_cost: Option<f64>,
@@ -379,7 +357,7 @@ pub struct MetricSeries {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct MetricPoint {
     pub timestamp: String,
-    pub value: f64,
+    pub value: Option<f64>,
     #[serde(rename = "estimatedCost")]
     pub estimated_cost: Option<f64>,
 }
@@ -400,7 +378,7 @@ pub struct PercentileSeries {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PercentilePoint {
     pub timestamp: String,
-    pub value: f64,
+    pub value: Option<f64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -417,8 +395,14 @@ pub struct CapabilityFlags {
 
 impl StorageCapabilities {
     pub fn supports_metrics(&self) -> bool {
+        let kind = self.observability_storage_type.as_ref().and_then(Value::as_str);
         let explicit = self.capabilities.as_ref().and_then(|flags| flags.metrics);
-        explicit.unwrap_or_else(|| self.observability_storage_type.as_ref().and_then(Value::as_str).is_some_and(|kind| {
+        if kind == Some("pg") {
+            // Scarlett's pg handlers are enabled by storage presence; its
+            // compatibility `metrics` flag remains false and is not a gate.
+            return true;
+        }
+        explicit.unwrap_or_else(|| kind.is_some_and(|kind| {
             matches!(kind, "ObservabilityStorageClickhouseVNext" | "ObservabilityStorageDuckDB" | "ObservabilityInMemory" | "ObservabilitySpanner" | "ObservabilityStoragePostgresVNext")
         }))
     }
@@ -428,8 +412,35 @@ impl StorageCapabilities {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Score {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub score: Option<f64>,
+    #[serde(default, rename = "dataType")]
+    pub data_type: Option<String>,
+}
+
+/// GET /api/observability/scores wraps rows in `scores` plus `pagination`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ScorePage {
+    #[serde(default)]
+    pub scores: Vec<Score>,
+}
+
+impl ScorePage {
+    pub fn average(&self) -> Option<f64> {
+        let values = self.scores.iter().filter_map(|score| score.score).collect::<Vec<_>>();
+        (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len() as f64)
+    }
+}
+
 pub trait MetricsApi: 'static {
     fn capabilities<'a>(&'a self, project_id: &'a str) -> PortFuture<'a, Result<StorageCapabilities, ApiError>>;
+    fn scores<'a>(&'a self, project_id: &'a str) -> PortFuture<'a, Result<ScorePage, ApiError>>;
     fn aggregate<'a>(&'a self, project_id: &'a str, request: AggregateRequest) -> PortFuture<'a, Result<AggregateResponse, ApiError>>;
     fn breakdown<'a>(&'a self, project_id: &'a str, request: BreakdownRequest) -> PortFuture<'a, Result<BreakdownResponse, ApiError>>;
     fn time_series<'a>(&'a self, project_id: &'a str, request: TimeSeriesRequest) -> PortFuture<'a, Result<TimeSeriesResponse, ApiError>>;
