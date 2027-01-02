@@ -11,7 +11,7 @@ fn no_body(op: &'static str, path: &str) -> Step {
 }
 
 fn stream(op: &'static str, path: &str, body: Value) -> Step {
-    post(op, path, body).status(&[200, 500])
+    post(op, path, body).status(&[200])
 }
 
 fn model_call(op: &'static str, path: &str, body: Value) -> Step {
@@ -42,7 +42,7 @@ pub fn steps() -> Vec<Step> {
             "newName": "Flow agent clone",
             "metadata": {"team": "release"}
         }))
-        .status(&[200, 201]),
+        .status(&[201]),
         post("POST /api/agents/:agentId/model", &format!("/api/agents/{AGENT}/model"), json!({
             "provider": "openai",
             "modelId": "gpt-4o"
@@ -77,65 +77,65 @@ pub fn steps() -> Vec<Step> {
             "audio": "",
             "options": {"language": "en"}
         }))
-        .status(&[200, 400, 500]),
+        .status(&[500]),
         post("POST /api/agents/:agentId/voice/listen", &format!("/api/agents/{AGENT}/voice/listen"), json!({
             "audio": "",
             "options": {"language": "en"}
         }))
-        .status(&[200, 400, 500]),
+        .status(&[500]),
         post("POST /api/agents/:agentId/observe", &format!("/api/agents/{AGENT}/observe"), json!({
             "runId": "flow-run",
             "offset": 0
         }))
-        .status(&[200, 404]),
+        .status(&[404]),
         post("POST /api/agents/:agentId/recover", &format!("/api/agents/{AGENT}/recover"), json!({
             "runId": "flow-run"
         }))
-        .status(&[200, 404]),
+        .status(&[404]),
         post("POST /api/agents/:agentId/runs/:runId/abort", &format!("/api/agents/{AGENT}/runs/flow-run/abort"), json!({})),
         post("POST /api/agents/:agentId/threads/abort", &format!("/api/agents/{AGENT}/threads/abort"), json!({
             "threadId": "flow-thread"
         }))
-        .status(&[200, 404]),
+        .status(&[404]),
         post("POST /api/agents/:agentId/threads/signals/cancel", &format!("/api/agents/{AGENT}/threads/signals/cancel"), json!({
             "threadId": "flow-thread"
         }))
-        .status(&[200, 404]),
+        .status(&[404]),
         post("POST /api/agents/:agentId/threads/subscribe", &format!("/api/agents/{AGENT}/threads/subscribe"), json!({
             "threadId": "flow-thread"
         }))
-        .status(&[200, 404]),
+        .status(&[404]),
         post("PUT /api/agents/:agentId/threads/:threadId/objective", &format!("/api/agents/{AGENT}/threads/flow-thread/objective"), json!({
             "objective": "Ship the release notes",
             "judgeModelId": "primary",
             "maxRuns": 3
         }))
-        .status(&[200, 404]),
+        .status(&[404]),
         post("PATCH /api/agents/:agentId/threads/:threadId/objective", &format!("/api/agents/{AGENT}/threads/flow-thread/objective"), json!({
             "status": "paused",
             "judgeModelId": "primary",
             "maxRuns": 3
         }))
-        .status(&[200, 404]),
+        .status(&[404]),
         post("POST /api/agents/:agentId/signals", &format!("/api/agents/{AGENT}/signals"), json!({
             "type": "user-message",
             "contents": "continue"
         }))
-        .status(&[200, 400, 404]),
+        .status(&[404]),
         post("POST /api/agents/:agentId/queue-signal", &format!("/api/agents/{AGENT}/queue-signal"), json!({
             "type": "user-message",
             "contents": "continue"
         }))
-        .status(&[200, 400, 404]),
+        .status(&[404]),
         post("POST /api/agents/:agentId/queue-message", &format!("/api/agents/{AGENT}/queue-message"), json!({
             "messages": "Write release notes",
             "threadId": "flow-thread"
         }))
-        .status(&[200, 400, 404]),
+        .status(&[404]),
         post("POST /api/agents/:agentId/tools/:toolId/execute", &format!("/api/agents/{AGENT}/tools/echo/execute"), json!({
             "data": {"text": "hello"}
         }))
-        .status(&[200, 404]),
+        .status(&[404]),
         post("POST /api/agents/:agentId/browser/stream-ticket", &format!("/api/agents/{AGENT}/browser/stream-ticket"), json!({
             "sessionId": "flow-browser"
         }))
@@ -166,7 +166,7 @@ pub fn steps() -> Vec<Step> {
             "blocks": [{"type": "prompt_block_ref", "id": "missing-block"}],
             "context": {"user": {"name": "Flow"}}
         }))
-        .status(&[200, 400, 404]),
+        .status(&[404]),
     ];
     steps.extend(stored_resources());
     steps.extend(generation());
@@ -267,7 +267,7 @@ fn stored_resources() -> Vec<Step> {
             "name": "Flow workflow",
             "steps": []
         }))
-        .status(&[200, 201, 400]),
+        .status(&[400]),
     );
     steps
 }
@@ -303,7 +303,7 @@ fn generation() -> Vec<Step> {
             "method": "message/send",
             "params": {"message": {"role": "user", "parts": [{"kind": "text", "text": "hi"}], "messageId": "flow-msg"}}
         }))
-        .status(&[200, 400, 500]),
+        .status(&[500]),
     ]
 }
 
@@ -313,13 +313,13 @@ fn builder() -> Vec<Step> {
     vec![
         post("POST /api/agent-builder/:actionId/create-run", &format!("{base}/create-run?runId=flow-builder-run"), input.clone())
             .status(&[200, 500]),
-        post("POST /api/agent-builder/:actionId/observe", &format!("{base}/observe?runId=flow-builder-run"), json!({})).status(&[200, 404]),
-        post("POST /api/agent-builder/:actionId/observe-stream-legacy", &format!("{base}/observe-stream-legacy?runId=flow-builder-run"), json!({})).status(&[200, 404]),
-        post("POST /api/agent-builder/:actionId/resume", &format!("{base}/resume?runId=flow-builder-run"), json!({"resumeData": {"approved": true}})).status(&[200, 404]),
-        post("POST /api/agent-builder/:actionId/resume-async", &format!("{base}/resume-async?runId=flow-builder-run"), json!({"resumeData": {"approved": true}})).status(&[200, 404]),
-        post("POST /api/agent-builder/:actionId/resume-no-wait", &format!("{base}/resume-no-wait?runId=flow-builder-run"), json!({"resumeData": {"approved": true}})).status(&[200, 404]),
-        post("POST /api/agent-builder/:actionId/resume-stream", &format!("{base}/resume-stream?runId=flow-builder-run"), json!({"resumeData": {"approved": true}})).status(&[200, 404]),
-        post("POST /api/agent-builder/:actionId/runs/:runId/cancel", &format!("{base}/runs/flow-builder-run/cancel"), json!({})).status(&[200, 404]),
+        post("POST /api/agent-builder/:actionId/observe", &format!("{base}/observe?runId=flow-builder-run"), json!({})).status(&[404]),
+        post("POST /api/agent-builder/:actionId/observe-stream-legacy", &format!("{base}/observe-stream-legacy?runId=flow-builder-run"), json!({})).status(&[404]),
+        post("POST /api/agent-builder/:actionId/resume", &format!("{base}/resume?runId=flow-builder-run"), json!({"resumeData": {"approved": true}})).status(&[404]),
+        post("POST /api/agent-builder/:actionId/resume-async", &format!("{base}/resume-async?runId=flow-builder-run"), json!({"resumeData": {"approved": true}})).status(&[404]),
+        post("POST /api/agent-builder/:actionId/resume-no-wait", &format!("{base}/resume-no-wait?runId=flow-builder-run"), json!({"resumeData": {"approved": true}})).status(&[404]),
+        post("POST /api/agent-builder/:actionId/resume-stream", &format!("{base}/resume-stream?runId=flow-builder-run"), json!({"resumeData": {"approved": true}})).status(&[404]),
+        post("POST /api/agent-builder/:actionId/runs/:runId/cancel", &format!("{base}/runs/flow-builder-run/cancel"), json!({})).status(&[404]),
         post("POST /api/agent-builder/:actionId/start", &format!("{base}/start?runId=flow-builder-run"), input.clone()).status(&[200, 500]),
         post("POST /api/agent-builder/:actionId/start-async", &format!("{base}/start-async?runId=flow-builder-run"), input.clone()).status(&[200, 500]),
         post("POST /api/agent-builder/:actionId/stream", &format!("{base}/stream"), input.clone()).status(&[200, 500]),

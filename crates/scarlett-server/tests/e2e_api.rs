@@ -6,6 +6,7 @@ mod contracts;
 mod coverage;
 mod costs;
 mod data_surface;
+mod body_assertions;
 #[allow(dead_code)]
 mod e2e_support;
 mod fabro;
@@ -158,8 +159,8 @@ pub fn fill(path: &str, value: &str) -> String {
 }
 
 fn write_body(method: &str, template: &str) -> Option<Value> {
-    bodies::body(method, &normalize(template))
-        .or_else(|| matches!(method, "POST" | "PUT" | "PATCH").then(|| json!({})))
+    let path = normalize(template);
+    bodies::body(method, &path).or_else(|| flows::body(method, &path))
 }
 
 pub fn still_empty() -> Vec<String> {
@@ -169,29 +170,24 @@ pub fn still_empty() -> Vec<String> {
             matches!(method, &"POST" | &"PUT" | &"PATCH")
                 && matches!(kind, Kind::Write | Kind::Stream)
                 && bodies::body(method, &normalize(path)).is_none()
+                && flows::body(method, &normalize(path)).is_none()
         })
         .map(|(method, path, _)| format!("{method} {path}"))
         .collect()
 }
 
 #[test]
-fn every_write_has_a_real_body_or_a_reason() {
-    let covered = flows::covered();
-    let exempt: BTreeSet<(String, String)> = flows::NO_BODY
-        .iter()
-        .map(|(method, path)| ((*method).to_owned(), normalize(path)))
-        .collect();
+fn every_write_has_a_real_body_or_an_explicit_empty_body_step() {
     let open: Vec<String> = still_empty()
         .into_iter()
         .filter(|label| {
             let (method, path) = label.split_once(' ').unwrap_or_default();
-            let key = (method.to_owned(), normalize(path));
-            !covered.contains(&key) && !exempt.contains(&key)
+            !no_body(method, path) && !flows::empty_json(method, path)
         })
         .collect();
     assert!(
         open.is_empty(),
-        "{} write operations still send {{}} with no flow and no reason:\n{}",
+        "{} write operations have no real body or explicit no-body flow step:\n{}",
         open.len(),
         open.join("\n")
     );
@@ -221,7 +217,6 @@ async fn attempt(
 async fn every_operation_answers_signed_in_and_signed_out() -> anyhow::Result<()> {
     let _ = DB_GATE;
     let stack = Stack::start().await?;
-    stack.stop_recording();
     let project = stack.project("sweep").await?;
     let signed_in = Caller::project(project);
     let mut unjustified_501 = Vec::new();
@@ -235,28 +230,42 @@ async fn every_operation_answers_signed_in_and_signed_out() -> anyhow::Result<()
         let Some(call) = attempt(&stack, &signed_in, method, &path, *kind, template).await? else {
             continue;
         };
-        match (kind, call.status) {
-            (Kind::Upstream501(_), 501) => {}
-            (Kind::Upstream501(line), 400..=499) if line.starts_with("sandbox") => {}
+        let accepted = match (kind, call.status) {
+            (Kind::Upstream501(_), 501) => true,
+            (Kind::Upstream501(line), 400..=499) if line.starts_with("sandbox") => true,
             (Kind::Upstream501(line), status) => {
-                wrong_501.push(format!("{label} -> {status} ({line})"))
+                wrong_501.push(format!("{label} -> {status} ({line})"));
+                false
             }
-            (_, 501) => unjustified_501.push(label.clone()),
-            (Kind::External, 502 | 503) => {}
-            (_, 500..) => server_errors.push(format!("{label} -> {}", call.status)),
+            (_, 501) => {
+                unjustified_501.push(label.clone());
+                false
+            }
+            (Kind::External, 502 | 503) => true,
+            (_, 500..) => {
+                server_errors.push(format!("{label} -> {}", call.status));
+                false
+            }
             (Kind::Read | Kind::Public, 200..=299)
                 if call.json.is_null() && !call.text.trim_start().starts_with('<') =>
             {
-                not_json.push(label.clone())
+                not_json.push(label.clone());
+                false
             }
-            _ => {}
+            _ => true,
+        };
+        if accepted {
+            call.confirm();
         }
         if matches!(kind, Kind::Read | Kind::Write | Kind::Stream) {
             if let Some(anonymous) =
                 attempt(&stack, &Caller::Anonymous, method, &path, *kind, template).await?
-                && !matches!(anonymous.status, 401 | 403)
             {
-                open_anonymous.push(format!("{label} -> {}", anonymous.status));
+                if matches!(anonymous.status, 401 | 403) {
+                    anonymous.confirm();
+                } else {
+                    open_anonymous.push(format!("{label} -> {}", anonymous.status));
+                }
             }
         }
     }

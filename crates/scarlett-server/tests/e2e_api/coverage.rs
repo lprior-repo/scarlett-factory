@@ -15,7 +15,7 @@ fn matches(called: &str, registered: &str) -> bool {
 
 fn recorded_calls() -> anyhow::Result<BTreeSet<(String, String)>> {
     let file = std::env::var_os("SCARLETT_E2E_CALLS_FILE").ok_or_else(|| {
-        anyhow::anyhow!("SCARLETT_E2E_CALLS_FILE must name the file the e2e run recorded its requests in")
+        anyhow::anyhow!("SCARLETT_E2E_CALLS_FILE must name the file the e2e run recorded its confirmed assertions in")
     })?;
     let text = fs::read_to_string(&file)
         .map_err(|error| anyhow::anyhow!("calls file {file:?} unreadable: {error}"))?;
@@ -28,7 +28,7 @@ fn recorded_calls() -> anyhow::Result<BTreeSet<(String, String)>> {
 
 #[test]
 #[ignore = "run last, after the whole e2e suite, with SCARLETT_E2E_CALLS_FILE naming the file that run recorded"]
-fn every_registered_operation_was_sent_during_the_e2e_run() -> anyhow::Result<()> {
+fn every_registered_operation_was_successfully_asserted_during_the_e2e_run() -> anyhow::Result<()> {
     let registered = registered_operations();
     let called = recorded_calls()?;
     anyhow::ensure!(called.len() > 100, "recorded calls: {}", called.len());
@@ -43,7 +43,7 @@ fn every_registered_operation_was_sent_during_the_e2e_run() -> anyhow::Result<()
         .collect();
     anyhow::ensure!(
         uncovered.is_empty(),
-        "{} of {} registered operations were never sent by an e2e test:\n{}",
+        "{} of {} registered operations were never successfully asserted by an e2e test:\n{}",
         uncovered.len(),
         registered.len(),
         uncovered

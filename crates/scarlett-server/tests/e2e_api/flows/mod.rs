@@ -13,13 +13,22 @@ use serde_json::Value;
 
 use crate::e2e_support::{Caller, Stack};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum BodyKind {
+    Json,
+    EmptyJson,
+    None,
+}
+
 pub struct Step {
     pub op: &'static str,
     pub path: String,
     pub body: Option<Value>,
+    pub body_kind: BodyKind,
     pub status: Vec<u16>,
     pub save: Vec<(&'static str, &'static str)>,
     pub has: Vec<(&'static str, Value)>,
+    pub text: Vec<(&'static str, String)>,
     pub read: Vec<(String, &'static str, Value)>,
     pub local: bool,
     pub headers: Vec<(&'static str, String)>,
@@ -30,14 +39,26 @@ impl Step {
         Self {
             op,
             path: path.to_owned(),
+            body_kind: match &body {
+                Some(body) if body.as_object().is_some_and(|body| body.is_empty()) => BodyKind::EmptyJson,
+                Some(_) => BodyKind::Json,
+                None => BodyKind::None,
+            },
             body,
             status: vec![200],
             save: Vec::new(),
             has: Vec::new(),
+            text: Vec::new(),
             read: Vec::new(),
             local: false,
             headers: Vec::new(),
         }
+    }
+
+    pub fn empty_json(mut self) -> Self {
+        self.body = Some(Value::Object(Default::default()));
+        self.body_kind = BodyKind::EmptyJson;
+        self
     }
 
     pub fn status(mut self, codes: &[u16]) -> Self {
@@ -52,6 +73,11 @@ impl Step {
 
     pub fn has(mut self, pointer: &'static str, value: Value) -> Self {
         self.has.push((pointer, value));
+        self
+    }
+
+    pub fn text(mut self, value: &str) -> Self {
+        self.text.push(("", value.to_owned()));
         self
     }
 
@@ -83,8 +109,6 @@ pub fn get(path: &str) -> Step {
     Step::new("GET", path, None)
 }
 
-pub const NO_BODY: &[(&str, &str)] = &[];
-
 fn all_steps() -> Vec<Step> {
     let mut all = boards::steps();
     all.extend(fabro_config::steps());
@@ -97,12 +121,35 @@ fn all_steps() -> Vec<Step> {
     all
 }
 
-pub fn covered() -> std::collections::BTreeSet<(String, String)> {
-    all_steps()
-        .iter()
-        .filter_map(|step| step.op.split_once(' '))
-        .map(|(method, path)| (method.to_owned(), crate::normalize(path)))
-        .collect()
+pub fn body(method: &str, path: &str) -> Option<Value> {
+    let path = crate::normalize(path);
+    all_steps().into_iter().find_map(|step| {
+        let (step_method, step_path) = step.op.split_once(' ')?;
+        if step_method != method || crate::normalize(step_path) != path {
+            return None;
+        }
+        step.body.filter(|_| step.body_kind == BodyKind::Json)
+    })
+}
+
+pub fn no_body(method: &str, path: &str) -> bool {
+    let path = crate::normalize(path);
+    all_steps().into_iter().any(|step| {
+        let Some((step_method, step_path)) = step.op.split_once(' ') else {
+            return false;
+        };
+        step_method == method && crate::normalize(step_path) == path && step.body_kind == BodyKind::None
+    })
+}
+
+pub fn empty_json(method: &str, path: &str) -> bool {
+    let path = crate::normalize(path);
+    all_steps().into_iter().any(|step| {
+        let Some((step_method, step_path)) = step.op.split_once(' ') else {
+            return false;
+        };
+        step_method == method && crate::normalize(step_path) == path && step.body_kind == BodyKind::EmptyJson
+    })
 }
 
 fn fill(text: &str, vars: &HashMap<String, String>) -> String {
@@ -123,11 +170,17 @@ pub async fn run(
     for step in steps {
         let who = if step.local { &local } else { member };
         let path = fill(&step.path, vars);
-        let body = step
-            .body
-            .as_ref()
-            .and_then(|body| serde_json::from_str::<Value>(&fill(&body.to_string(), vars)).ok());
         let label = format!("{} {path}", step.method());
+        let body = match step.body.as_ref() {
+            Some(body) => match serde_json::from_str::<Value>(&fill(&body.to_string(), vars)) {
+                Ok(body) => Some(body),
+                Err(error) => {
+                    failures.push(format!("{label}: invalid filled body: {error}"));
+                    continue;
+                }
+            },
+            None => None,
+        };
         let headers: Vec<(&str, String)> = step
             .headers
             .iter()
@@ -159,6 +212,7 @@ pub async fn run(
             ));
             continue;
         }
+        let mut valid = true;
         for (name, pointer) in &step.save {
             match call.json.pointer(pointer) {
                 Some(Value::String(text)) => {
@@ -167,28 +221,73 @@ pub async fn run(
                 Some(other) => {
                     vars.insert((*name).to_owned(), other.to_string());
                 }
-                None => failures.push(format!("{label}: no {pointer} in {}", call.text)),
+                None => {
+                    failures.push(format!("{label}: no {pointer} in {}", call.text));
+                    valid = false;
+                }
             }
         }
         for (pointer, want) in &step.has {
-            if call.json.pointer(pointer) != Some(want) {
+            let want = fill(&want.to_string(), vars);
+            let want = match serde_json::from_str(&want) {
+                Ok(want) => want,
+                Err(error) => {
+                    failures.push(format!("{label}: invalid filled {pointer} expectation: {error}"));
+                    valid = false;
+                    continue;
+                }
+            };
+            if call.json.pointer(pointer) != Some(&want) {
                 failures.push(format!(
                     "{label}: {pointer} is {} not {want}",
                     call.json.pointer(pointer).unwrap_or(&Value::Null)
                 ));
+                valid = false;
+            }
+        }
+        for (_, want) in &step.text {
+            if !call.text.contains(want) {
+                failures.push(format!(
+                    "{label}: response text does not contain {want:?}: {}",
+                    call.text
+                ));
+                valid = false;
             }
         }
         for (read_path, pointer, want) in &step.read {
             let read_path = fill(read_path, vars);
+            let want = fill(&want.to_string(), vars);
+            let want = match serde_json::from_str(&want) {
+                Ok(want) => want,
+                Err(error) => {
+                    failures.push(format!("{label}: invalid filled read expectation: {error}"));
+                    valid = false;
+                    continue;
+                }
+            };
             match stack.get(who, &read_path).await {
-                Ok(read) if read.json.pointer(pointer) == Some(want) => {}
-                Ok(read) => failures.push(format!(
-                    "{label}: read-back {read_path} {pointer} is {} not {want} ({})",
-                    read.json.pointer(pointer).unwrap_or(&Value::Null),
-                    read.text
-                )),
-                Err(error) => failures.push(format!("{label}: read-back {read_path}: {error}")),
+                Ok(read)
+                    if (200..300).contains(&read.status)
+                        && read.json.pointer(pointer) == Some(&want) =>
+                {
+                    read.confirm()
+                }
+                Ok(read) => {
+                    failures.push(format!(
+                        "{label}: read-back {read_path} {pointer} is {} not {want} ({})",
+                        read.json.pointer(pointer).unwrap_or(&Value::Null),
+                        read.text
+                    ));
+                    valid = false;
+                }
+                Err(error) => {
+                    failures.push(format!("{label}: read-back {read_path}: {error}"));
+                    valid = false;
+                }
             }
+        }
+        if valid {
+            call.confirm();
         }
     }
     failures
@@ -226,12 +325,17 @@ fn every_flow_step_pins_one_exact_status() {
     );
     let hiding: Vec<String> = all_steps()
         .iter()
-        .filter(|step| step.status == [404] && !step.path.contains("00000000-0000"))
+        .filter(|step| {
+            step.status == [404]
+                && step.has.is_empty()
+                && step.text.is_empty()
+                && !step.path.contains("00000000-0000")
+        })
         .map(|step| format!("{} {}", step.method(), step.path))
         .collect();
     assert!(
         hiding.is_empty(),
-        "{} flow steps expect 404 without naming a missing id:\n{}",
+        "{} flow steps expect 404 without an error response assertion:\n{}",
         hiding.len(),
         hiding.join("\n")
     );
