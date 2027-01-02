@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
 use super::factory_projects::is_uuid;
+use super::parity::ProjectScope;
 
 const LOCAL: &str = "local";
 
@@ -60,6 +61,9 @@ const SESSION_CREATE_SQL: &str = "SELECT s.org_id, s.user_id, s.visibility \
 
 const THREAD_SQL: &str = "SELECT \"resourceId\" AS resource_id FROM scarlett_threads WHERE id = $1";
 
+const THREAD_SCOPED_SQL: &str = "SELECT \"resourceId\" AS resource_id FROM scarlett_threads \
+    WHERE id = $1 AND org_id = $2 AND project_id = $3";
+
 const PROJECT_SQL: &str =
     "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE id = $2::uuid AND org_id = $1)";
 
@@ -81,10 +85,34 @@ async fn thread_row_on(
         .await
 }
 
+async fn thread_row_on_in(
+    connection: &mut PgConnection,
+    id: &str,
+    scope: Option<&ProjectScope>,
+) -> Result<Option<Thread>, sqlx::Error> {
+    let Some(scope) = scope else {
+        return thread_row_on(connection, id).await;
+    };
+    sqlx::query_as::<_, Thread>(THREAD_SCOPED_SQL)
+        .bind(id)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
+        .fetch_optional(&mut *connection)
+        .await
+}
+
 const OWN_THREAD_SQL: &str =
     r#"SELECT id FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2"#;
 
+const OWN_THREAD_SCOPED_SQL: &str = r#"SELECT id FROM scarlett_threads
+    WHERE id = $1 AND "resourceId" = $2 AND org_id = $3 AND project_id = $4"#;
+
 const LATEST_THREAD_SQL: &str = r#"SELECT id FROM scarlett_threads WHERE "resourceId" = $1
+    AND NOT COALESCE(metadata @> '{"forkedSubagent":true}'::jsonb, false)
+    ORDER BY "updatedAt" DESC, id DESC LIMIT 1"#;
+
+const LATEST_THREAD_SCOPED_SQL: &str = r#"SELECT id FROM scarlett_threads
+    WHERE "resourceId" = $1 AND org_id = $2 AND project_id = $3
     AND NOT COALESCE(metadata @> '{"forkedSubagent":true}'::jsonb, false)
     ORDER BY "updatedAt" DESC, id DESC LIMIT 1"#;
 
@@ -120,6 +148,57 @@ pub(super) async fn own_thread(
         .await
 }
 
+pub(super) async fn thread_row_in(
+    pool: &PgPool,
+    id: &str,
+    scope: &ProjectScope,
+) -> Result<Option<Thread>, sqlx::Error> {
+    sqlx::query_as::<_, Thread>(THREAD_SCOPED_SQL)
+        .bind(id)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
+        .fetch_optional(pool)
+        .await
+}
+
+pub(super) async fn own_thread_in(
+    pool: &PgPool,
+    id: &str,
+    resource: &str,
+    scope: &ProjectScope,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(OWN_THREAD_SCOPED_SQL)
+        .bind(id)
+        .bind(resource)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
+        .fetch_optional(pool)
+        .await
+}
+
+pub(super) async fn bound_thread_in(
+    pool: &PgPool,
+    session_id: &str,
+    resource: &str,
+    live_thread: Option<String>,
+    scope: &ProjectScope,
+) -> Result<Option<String>, sqlx::Error> {
+    if let Some(thread) = live_thread {
+        return Ok(Some(thread));
+    }
+    if let Some(thread) = own_thread_in(pool, session_id, resource, scope).await? {
+        return Ok(Some(thread));
+    }
+    let latest = sqlx::query_scalar::<_, Option<String>>(LATEST_THREAD_SCOPED_SQL)
+        .bind(resource)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
+        .fetch_optional(pool)
+        .await?
+        .flatten();
+    Ok(latest)
+}
+
 async fn session_row_on(
     connection: &mut PgConnection,
     session_id: &str,
@@ -153,10 +232,48 @@ pub(super) async fn guarded_session_resource_with_live_on(
         integrations,
         live_resource,
         false,
+        None,
     )
     .await
 }
 
+pub(super) async fn guarded_session_resource_with_live_in(
+    pool: &PgPool,
+    session_id: &str,
+    integrations: &[&str],
+    live_resource: Option<&str>,
+    scope: &ProjectScope,
+) -> Result<Option<String>, sqlx::Error> {
+    let mut connection = pool.acquire().await?;
+    guarded_session_resource_with_policy_on(
+        &mut connection,
+        session_id,
+        integrations,
+        live_resource,
+        false,
+        Some(scope),
+    )
+    .await
+}
+
+pub(super) async fn guarded_session_resource_with_live_strict_in(
+    pool: &PgPool,
+    session_id: &str,
+    integrations: &[&str],
+    live_resource: Option<&str>,
+    scope: &ProjectScope,
+) -> Result<Option<String>, sqlx::Error> {
+    let mut connection = pool.acquire().await?;
+    guarded_session_resource_with_policy_on(
+        &mut connection,
+        session_id,
+        integrations,
+        live_resource,
+        true,
+        Some(scope),
+    )
+    .await
+}
 pub(super) async fn guarded_session_resource_with_live_strict(
     pool: &PgPool,
     session_id: &str,
@@ -180,6 +297,7 @@ async fn guarded_session_resource_with_policy(
         integrations,
         live_resource,
         require_existing_session,
+        None,
     )
     .await
 }
@@ -190,15 +308,19 @@ async fn guarded_session_resource_with_policy_on(
     integrations: &[&str],
     live_resource: Option<&str>,
     require_existing_session: bool,
+    scope: Option<&ProjectScope>,
 ) -> Result<Option<String>, sqlx::Error> {
     let session = session_row_on(connection, session_id, integrations).await?;
-    if session.as_ref().is_some_and(|session| !can_view(session)) {
+    if session
+        .as_ref()
+        .is_some_and(|session| !can_view_in(session, scope))
+    {
         return Ok(None);
     }
     let (thread, resource) = match live_resource {
         Some(resource) => (None, resource.to_owned()),
         None => {
-            let thread = thread_row_on(connection, session_id).await?;
+            let thread = thread_row_on_in(connection, session_id, scope).await?;
             let resource = thread
                 .as_ref()
                 .and_then(|thread| thread.resource_id.clone())
@@ -212,16 +334,18 @@ async fn guarded_session_resource_with_policy_on(
     }
     if !resource.is_empty()
         && resource != session_id
-        && !reaches_resource_on(connection, &resource, integrations).await?
+        && !reaches_resource_on_in(connection, &resource, integrations, scope).await?
     {
         return Ok(None);
     }
     Ok(Some(resource))
 }
 
-fn can_view(session: &Session) -> bool {
-    session.org_id == LOCAL
-        && (session.visibility.as_deref() != Some("private") || session.user_id == LOCAL)
+fn can_view_in(session: &Session, scope: Option<&ProjectScope>) -> bool {
+    let org_visible = scope.map_or(session.org_id == LOCAL, |scope| {
+        session.org_id == scope.org_id()
+    });
+    org_visible && (session.visibility.as_deref() != Some("private") || session.user_id == LOCAL)
 }
 
 pub(super) async fn reaches_resource(
@@ -241,13 +365,74 @@ pub(super) async fn reaches_resource_for_create_on(
     resource: &str,
     integrations: &[&str],
 ) -> Result<bool, sqlx::Error> {
+    reaches_resource_for_create_on_in(connection, resource, integrations, None).await
+}
+
+pub(super) async fn reaches_resource_on(
+    connection: &mut PgConnection,
+    resource: &str,
+    integrations: &[&str],
+) -> Result<bool, sqlx::Error> {
+    reaches_resource_on_in(connection, resource, integrations, None).await
+}
+
+pub(super) async fn reaches_resource_in(
+    pool: &PgPool,
+    resource: &str,
+    integrations: &[&str],
+    scope: &ProjectScope,
+) -> Result<bool, sqlx::Error> {
+    if resource == LOCAL {
+        return Ok(true);
+    }
+    let mut connection = pool.acquire().await?;
+    reaches_resource_on_in(&mut connection, resource, integrations, Some(scope)).await
+}
+
+pub(super) async fn reaches_resource_for_create_in(
+    pool: &PgPool,
+    resource: &str,
+    integrations: &[&str],
+    scope: &ProjectScope,
+) -> Result<bool, sqlx::Error> {
+    let mut connection = pool.acquire().await?;
+    reaches_resource_for_create_on_in(&mut connection, resource, integrations, Some(scope)).await
+}
+
+async fn reaches_resource_on_in(
+    connection: &mut PgConnection,
+    resource: &str,
+    _integrations: &[&str],
+    scope: Option<&ProjectScope>,
+) -> Result<bool, sqlx::Error> {
+    if resource == LOCAL {
+        return Ok(true);
+    }
+    if !is_uuid(resource) {
+        return Ok(false);
+    }
+    let org_id = scope.map_or(LOCAL, ProjectScope::org_id);
+    sqlx::query_scalar::<_, bool>(PROJECT_SQL)
+        .bind(org_id)
+        .bind(resource)
+        .fetch_one(&mut *connection)
+        .await
+}
+
+async fn reaches_resource_for_create_on_in(
+    connection: &mut PgConnection,
+    resource: &str,
+    integrations: &[&str],
+    scope: Option<&ProjectScope>,
+) -> Result<bool, sqlx::Error> {
     if resource == LOCAL {
         return Ok(true);
     }
     if is_uuid(resource) {
+        let org_id = scope.map_or(LOCAL, ProjectScope::org_id);
         if sqlx::query_scalar::<_, String>(PROJECT_CREATE_SQL)
             .bind(resource)
-            .bind(LOCAL)
+            .bind(org_id)
             .fetch_optional(&mut *connection)
             .await?
             .is_some()
@@ -260,28 +445,10 @@ pub(super) async fn reaches_resource_for_create_on(
             .fetch_optional(&mut *connection)
             .await?;
         if let Some(session) = session {
-            return Ok(can_view(&session));
+            return Ok(can_view_in(&session, scope));
         }
     }
-    reaches_resource_on(connection, resource, integrations).await
-}
-
-pub(super) async fn reaches_resource_on(
-    connection: &mut PgConnection,
-    resource: &str,
-    _integrations: &[&str],
-) -> Result<bool, sqlx::Error> {
-    if resource == LOCAL {
-        return Ok(true);
-    }
-    if !is_uuid(resource) {
-        return Ok(false);
-    }
-    sqlx::query_scalar::<_, bool>(PROJECT_SQL)
-        .bind(LOCAL)
-        .bind(resource)
-        .fetch_one(&mut *connection)
-        .await
+    reaches_resource_on_in(connection, resource, integrations, scope).await
 }
 
 pub(super) fn canonical_content(raw: &str) -> Option<Value> {
