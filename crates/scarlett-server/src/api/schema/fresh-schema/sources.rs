@@ -1,3 +1,7 @@
+use super::StartupSchemaError;
+
+const EXPECTED_STATEMENTS: usize = 305;
+
 const SOURCE_FRAGMENTS: &[&str] = &[
     include_str!("../../../../../../migrations/whole-schema-scarlett.sql"),
     include_str!("../../../../../../migrations/whole-schema-boards.sql"),
@@ -18,6 +22,20 @@ pub(super) fn statements() -> Vec<&'static str> {
         .flat_map(|fragment| split_statements(fragment))
         .collect()
 }
+
+pub(super) fn validate(statements: &[&str]) -> Result<(), StartupSchemaError> {
+    if statements.len() != EXPECTED_STATEMENTS {
+        return Err(StartupSchemaError::InvalidComposition {
+            actual: statements.len(),
+            expected: EXPECTED_STATEMENTS,
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "sources-tests.rs"]
+mod tests;
 
 #[cfg(test)]
 pub(super) fn created_tables() -> Vec<String> {

@@ -1,6 +1,8 @@
 use serde::Serialize;
 use std::collections::BTreeMap;
 pub mod weekly;
+mod station_cycles;
+pub use station_cycles::StationCycle;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PhaseKind {
@@ -88,6 +90,8 @@ pub struct PhaseFlow {
     pub load: u32,
     pub dwell_ms: i64,
     pub flow_dwell_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cycle: Option<StationCycle>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BoardFlow {
@@ -387,6 +391,7 @@ fn board_flow(
 struct BoardTotals {
     dwell: Vec<i64>,
     flow_dwell: Vec<i64>,
+    station_cycles: Vec<Vec<i64>>,
     load: Vec<u32>,
     sitting: Vec<u32>,
     completed: u32,
@@ -402,6 +407,7 @@ impl BoardTotals {
         Self {
             dwell: vec![0i64; phase_count],
             flow_dwell: vec![0i64; phase_count],
+            station_cycles: vec![Vec::new(); phase_count],
             load: vec![0u32; phase_count],
             sitting: vec![0u32; phase_count],
             completed: 0,
@@ -425,6 +431,7 @@ fn card_flow(
 ) {
     let stays = resolve(card, window.until_ms);
     let kind_of = |i: usize| board.phases.get(i).map(|p| p.kind);
+    station_cycles::record(board, &stays, window, &mut totals.station_cycles);
     for s in &stays {
         if kind_of(s.phase) != Some(PhaseKind::Terminal)
             && let Some(d) = totals.dwell.get_mut(s.phase)
@@ -541,6 +548,8 @@ fn finish_board_flow(board: &Board, mut totals: BoardTotals) -> BoardFlow {
                 Some(dwell) => *dwell,
                 None => 0,
             },
+            cycle: totals.station_cycles.get_mut(i)
+                .and_then(|samples| station_cycles::summarize(samples)),
         })
         .collect();
     let mut constraint: Option<&PhaseFlow> = None;

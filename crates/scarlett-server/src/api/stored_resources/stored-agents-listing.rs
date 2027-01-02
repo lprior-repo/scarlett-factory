@@ -37,7 +37,7 @@ impl Listing {
         let public_only = reader.public_only();
         let listing = Self {
             status: reader.status().unwrap_or("published"),
-            page: reader.page(PAGE_SIZE),
+            page: reader.agent_page(PAGE_SIZE),
             order: reader.order(&["createdAt", "updatedAt"], "createdAt", false),
             filter: scope.author_filter(author.as_deref(), public_only),
             metadata: reader.metadata(),
@@ -117,7 +117,7 @@ async fn fetch(
         };
         let version: Option<Value> = row.try_get("version")?;
         merged(&mut agent, version.as_ref());
-        let favorited = listing.favorited_only || row.try_get("is_favorited")?;
+        let favorited = row.try_get("is_favorited")?;
         if let Some(record) = agent.as_object_mut() {
             record.insert("isFavorited".to_owned(), Value::Bool(favorited));
         }

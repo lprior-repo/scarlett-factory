@@ -247,18 +247,19 @@ pub(super) async fn search_result(
     }
     let mut results = Vec::new();
     for (rank, page_id) in hits {
+        let relevance = json!({"matchedTerms":rank.matched,"weightedScore":rank.score,"exactNamePhrase":rank.kind == HitKind::Page && rank.tier == 0});
         match rank.kind {
             HitKind::Page => {
                 let Some(page) = pages.get(&rank.id) else {
                     continue;
                 };
-                results.push(json!({"type":"page","page":labelled_page(pool,tenant,page).await?}));
+                results.push(json!({"type":"page","page":labelled_page(pool,tenant,page).await?,"source":{"type":"page","id":page.id},"relevance":relevance}));
             }
             HitKind::Note => {
                 let (Some(note), Some(page)) = (notes.get(&rank.id), pages.get(&page_id)) else {
                     continue;
                 };
-                results.push(json!({"type":"note","note":note.json,"page":labelled_page(pool,tenant,page).await?}));
+                results.push(json!({"type":"note","note":note.json,"page":labelled_page(pool,tenant,page).await?,"source":{"type":"note","id":note.id,"pageId":page.id},"relevance":relevance}));
             }
         }
     }

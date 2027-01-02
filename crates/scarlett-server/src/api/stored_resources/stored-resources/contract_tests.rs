@@ -52,6 +52,9 @@ async fn scoped_raw(
         .body(body.map_or_else(Body::empty, |body| Body::from(body.to_string())))?;
     request.extensions_mut().insert(principal);
     request.extensions_mut().insert(scope);
+    request.extensions_mut().insert(
+        super::super::contract::project::ProjectScope::new(org, project),
+    );
     let response =
         tokio::time::timeout(Duration::from_secs(30), router.clone().oneshot(request)).await??;
     let status = response.status();

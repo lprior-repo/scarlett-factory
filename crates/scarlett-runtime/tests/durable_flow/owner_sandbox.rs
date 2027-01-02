@@ -12,6 +12,9 @@ use sqlx::PgPool;
 use std::path::PathBuf;
 use uuid::Uuid;
 
+#[cfg(target_os = "linux")]
+mod report_restart;
+
 const PROJECT: &str = "isolated-build";
 const MACHINE: &str = "build-a";
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -68,6 +71,54 @@ async fn location(pool: &PgPool, run: Uuid) -> Result<PathBuf, sqlx::Error> {
             .fetch_one(pool)
             .await?;
     Ok(PathBuf::from(path))
+}
+
+#[tokio::test]
+#[ignore]
+async fn process_rejects_a_missing_workspace_without_recreating_it() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let tmp = tempfile::tempdir()?;
+    let (mut driver, _spaces, id) = setup(
+        pool,
+        tmp.path().join("workspaces"),
+        "nodes: {build: {run: 'printf should-not-run'}}",
+    )
+    .await?;
+     let workspace = location(pool, id).await?;
+     std::fs::remove_dir_all(&workspace)?;
+     drop(driver);
+     let shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE project_id=$1 AND run_id=$2")
+         .bind(PROJECT)
+         .bind(id)
+         .fetch_one(pool)
+         .await?;
+     super::expire(pool, shard).await?;
+     let mut driver = Owner::new(
+         pool.to_owned(),
+         "recovery-owner".into(),
+         "scheduler".into(),
+         StandardPolicy::default(),
+     );
+     assert!(driver.claim(shard).await?);
+     driver.tick().await?;
+     assert!(!workspace.exists());
+     let worker = Worker {
+        pool: pool.to_owned(),
+        machine: MACHINE.into(),
+        owner: "missing-workspace-worker".into(),
+        model: None,
+        judge: None,
+        publish: None,
+        remote: None,
+    };
+    assert!(worker.tick("sandbox").await?);
+    for _ in 0..4 {
+        driver.tick().await?;
+    }
+    assert_eq!(projects::status(pool, PROJECT, id).await?.as_deref(), Some("failed"));
+    assert!(!workspace.exists());
+    Ok(())
 }
 
 #[tokio::test]
@@ -194,6 +245,30 @@ async fn judge_work_requires_a_capable_machine_and_a_capable_worker() -> Test {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL and SCARLETT_FLOW_SANDBOX_TEST=yes"]
+async fn command_output_extends_step_and_run_inactivity() -> Test {
+    if std::env::var("SCARLETT_FLOW_SANDBOX_TEST").as_deref() != Ok("yes") {
+        return Err("SCARLETT_FLOW_SANDBOX_TEST=yes is required".into());
+    }
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let tmp = tempfile::tempdir()?;
+    let source = "stall_timeout: 2s\nnodes:\n  build:\n    run: |\n      for i in 1 2 3 4 5 6; do echo active; sleep 0.5; done\n    stall_timeout: 2s\n";
+    let (mut driver, _spaces, id) = setup(pool, tmp.path().to_owned(), source).await?;
+    let worker = Worker {
+        pool: pool.to_owned(), machine: MACHINE.into(), owner: "active-worker".into(),
+        model: None, judge: None, publish: None, remote: None,
+    };
+    assert!(worker.tick("sandbox").await?);
+    for _ in 0..8 { driver.tick().await?; }
+    assert_eq!(projects::status(pool, PROJECT, id).await?.as_deref(), Some("success"));
+    let report = owner::inspect(pool, PROJECT, id).await?;
+    assert_eq!(report["outcomes"][0]["output"]["stdout"], "active\nactive\nactive\nactive\nactive\nactive\n");
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
 #[ignore]
 async fn isolated_process_writes_only_inside_its_shared_workspace() -> Test {
     if std::env::var("SCARLETT_FLOW_SANDBOX_TEST").as_deref() != Ok("yes") {
@@ -239,7 +314,19 @@ nodes:
         projects::status(pool, PROJECT, id).await?.as_deref(),
         Some("success")
     );
-    assert!(spaces.tick().await?);
+     let report = owner::inspect(pool, PROJECT, id).await?;
+     assert_eq!(report["outcomes"][1]["output"]["stdout"], "ok");
+     let result: Option<Vec<u8>> = sqlx::query_scalar(
+         "SELECT result FROM flow.run WHERE project_id=$1 AND run_id=$2",
+     )
+     .bind(PROJECT)
+     .bind(id)
+     .fetch_one(pool)
+     .await?;
+     let result = result.ok_or("run has no result")?;
+     let result: serde_json::Value = serde_json::from_str(&super::unpack(&result))?;
+     assert_eq!(result["stdout"], "ok");
+     assert!(spaces.tick().await?);
     assert!(!workspace.exists());
     Ok(())
 }

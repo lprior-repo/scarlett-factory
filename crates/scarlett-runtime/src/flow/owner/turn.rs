@@ -33,7 +33,7 @@ struct Turn<'a, P> {
 }
 
 const MAX_TURN_ITERATIONS: usize = limits::MAX_LOG_RECORDS;
-const MAX_SAVE_TIMERS: usize = limits::MAX_RUNNING_STEPS;
+const MAX_SAVE_TIMERS: usize = 3 * limits::MAX_RUNNING_STEPS;
 
 pub(super) fn prepare(
     mut active: Active,
@@ -319,7 +319,7 @@ impl<P: Policy> Turn<'_, P> {
             self.capacity_known = true;
             self.view.capacity = limits::MAX_RUNNING_STEPS
                 .saturating_sub(running_steps(state))
-                .saturating_sub(self.save.timers.len());
+                .saturating_sub(self.save.timers.len().div_ceil(3));
         }
     }
 
@@ -349,7 +349,8 @@ impl<P: Policy> Turn<'_, P> {
         let running = started.saturating_add(active.state.pending_starts().len());
         let free = limits::MAX_RUNNING_STEPS.saturating_sub(running);
         let headroom = MAX_SAVE_TIMERS
-            .saturating_sub(self.save.timers.len().saturating_add(self.pending.len()));
+            .saturating_sub(self.save.timers.len()) / 3;
+        let headroom = headroom.saturating_sub(self.pending.len());
         self.view.capacity = free.min(headroom);
         active.readmit |= headroom < free;
         for command in waiting {
@@ -575,8 +576,11 @@ impl<P: Policy> Turn<'_, P> {
                     .map(|(_, _, _, outcome)| outcome),
             };
             let output = outcome.map_or(&Value::Null, |value| value.output.as_ref());
-            let result =
-                serde_json::to_string(output).map_err(|_| invalid("invalid run result"))?;
+            let result = if status == "cancelled" && self.save.fired.iter().any(|(_, _, kind)| kind == "run_stall") {
+                String::from(r#"{"reason":"run_inactivity_timeout"}"#)
+            } else {
+                serde_json::to_string(output).map_err(|_| invalid("invalid run result"))?
+            };
             self.save.finish = Some((status.to_owned(), result));
         }
         Ok(())

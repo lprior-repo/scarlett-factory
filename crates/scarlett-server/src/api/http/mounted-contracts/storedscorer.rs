@@ -3,6 +3,27 @@ use super::*;
 const SCORER_ID: &str = "mounted-stored-scorer";
 
 #[tokio::test]
+async fn stored_scorer_rejects_reserved_ids() -> TestResult<()> {
+    let fx = fixture().await?;
+    let router = stored_router(&fx).await?;
+    for body in [
+        json!({"id":"answer-similarity","name":"Custom","type":"llm-judge","instructions":"Score"}),
+        json!({"name":"Answer Similarity","type":"llm-judge","instructions":"Score"}),
+    ] {
+        let (status, response) = send(&router, Method::POST, "/api/stored/scorers", Some(body)).await?;
+        assert_eq!(status, StatusCode::CONFLICT, "{response}");
+    }
+    let (status, response) = send(&router, Method::POST, "/api/stored/scorers", Some(json!({
+        "id":"custom-similarity", "name":"Custom Similarity", "type":"llm-judge", "instructions":"Score"
+    }))).await?;
+    assert!(status.is_success(), "{status} {response}");
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM scarlett_scorer_definitions WHERE id = 'answer-similarity'")
+        .fetch_one(&fx.pool).await?;
+    assert_eq!(count, 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn stored_scorer_create_rolls_back_parent_when_initial_version_fails() -> TestResult<()> {
     let fx = fixture().await?;
     let router = stored_router(&fx).await?;

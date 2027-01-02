@@ -1,4 +1,4 @@
-use super::agentvoiceparity::{PROJECT, voice, voice_raw};
+use super::agentvoiceparity::{PROJECT, add_factory_key, voice, voice_raw};
 use super::*;
 use axum::{
     extract::State,
@@ -82,11 +82,13 @@ async fn configured_agent_and_web_audio_use_scoped_credentials_and_the_selected_
         server.abort();
         let requests = seen.lock().map_err(|e| e.to_string())?;
         assert_eq!(requests.len(), 5);
-        for request in requests.iter() {
-            assert_eq!(
-                request.authorization.as_deref(),
-                Some("Bearer synthetic-local-openai")
-            );
+        for (index, request) in requests.iter().enumerate() {
+            let credential = if index < 4 {
+                "Bearer synthetic-factory-openai"
+            } else {
+                "Bearer synthetic-local-openai"
+            };
+            assert_eq!(request.authorization.as_deref(), Some(credential));
         }
         for (n, expected) in ["nova", "onyx"].iter().enumerate() {
             let r = &requests[n * 2];
@@ -133,7 +135,9 @@ async fn configured_agent_and_web_audio_use_scoped_credentials_and_the_selected_
         return Ok(());
     }
     let fx = fixture().await?;
+    crate::units::web_voice::ensure_schema(&fx.pool).await?;
     sqlx::raw_sql(VOICE_FIXTURES).execute(&fx.pool).await?;
+    add_factory_key(&fx).await?;
     let router = router_for(&fx).await?;
     let (status, settings) = send(
         &router,

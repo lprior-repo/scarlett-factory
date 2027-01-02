@@ -6,7 +6,7 @@ const FIXTURE_JSON: &str = include_str!(concat!(
 ));
 
 async fn catalog() -> Result<(ReplayDb, tempfile::TempDir, Router), Box<dyn std::error::Error>> {
-    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let db = start_db().await;
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("provider-registry.json");
     tokio::fs::write(&path, FIXTURE_JSON).await?;
@@ -16,7 +16,7 @@ async fn catalog() -> Result<(ReplayDb, tempfile::TempDir, Router), Box<dyn std:
 
 #[tokio::test]
 async fn mounted_tool_provider_catalog_filters_raw_fixture_and_validates_indices() -> TestResult {
-    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let db = start_db().await;
     let mut registry: Value = serde_json::from_str(FIXTURE_JSON)?;
     let tools = json!({
         "data": [
@@ -299,7 +299,7 @@ async fn mounted_tool_provider_catalog_rejects_missing_toolkit_and_schema() -> T
 
 #[tokio::test]
 async fn mounted_tool_provider_catalog_rejects_rows_without_names() -> TestResult {
-    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let db = start_db().await;
     let mut registry: Value = serde_json::from_str(FIXTURE_JSON)?;
     registry["toolProviders"]["sample-tools"]["toolkits"]["data"][0]
         .as_object_mut()
@@ -334,7 +334,7 @@ async fn mounted_tool_provider_catalog_rejects_rows_without_names() -> TestResul
 #[tokio::test]
 async fn mounted_tool_provider_catalog_preserves_canonical_capabilities_and_normalizes_older_toolkit_id()
 -> TestResult {
-    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let db = start_db().await;
     let mut registry: Value = serde_json::from_str(FIXTURE_JSON)?;
     registry["toolProviders"]["sample-tools"]["toolkits"]["data"][0] =
         json!({"id":"legacy-sample","name":"Legacy sample"});

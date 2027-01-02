@@ -11,6 +11,26 @@ const PROJECT: &str = "project";
 const OTHER_PROJECT: &str = "other-project";
 
 #[test]
+fn selection_is_smallest_first_and_inclusive() {
+    let entry = |path: &str, size: u64| CaptureEntry {
+        run_id: Uuid::new_v4(),
+        stage_id: "stage".into(),
+        retry: 0,
+        relative_path: path.into(),
+        hash: BlobHash::of(&[1]),
+        size,
+        source: CaptureSource::Blob,
+    };
+    let picked = select_within_budget(
+        vec![entry("big", 10), entry("small", 3), entry("mid", 5), entry("huge", 100)],
+        10,
+        8,
+    );
+    let paths: Vec<_> = picked.iter().map(|e| e.relative_path.as_str()).collect();
+    assert_eq!(paths, vec!["small", "mid"]);
+}
+
+#[test]
 fn hashes_are_lowercase_and_case_insensitive() {
     let hash = BlobHash::of(b"hello");
     assert_eq!(
@@ -172,6 +192,63 @@ fn capture(run_id: Uuid, hash: &BlobHash) -> CaptureEntry {
         size: 5,
         source: CaptureSource::Blob,
     }
+}
+
+#[tokio::test]
+async fn restoring_missing_history_does_not_create_an_empty_object() {
+    let fixture = Fixture::new().await;
+    let store = BlobStore::new(fixture.pool.clone());
+    let run = Uuid::new_v4();
+    fixture.register(run).await;
+    let scope = fixture.scope(run);
+    let missing = HistoricalEntry { key: key(), size: 6 };
+    store.restore_historical(scope, &[missing]).await.unwrap();
+    assert_eq!(store.read_historical(scope, &key()).await.unwrap(), None);
+    assert!(store.list_historical(scope).await.unwrap().is_empty());
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn workspace_capture_reports_only_new_entries() {
+    let fixture = Fixture::new().await;
+    let store = BlobStore::new(fixture.pool.clone());
+    let run = Uuid::new_v4();
+    fixture.register(run).await;
+    let scope = fixture.scope(run);
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("result.txt"), b"first").unwrap();
+    let first = capture_workspace(&store, scope, "verify@1", 1, directory.path(), 100, 100).await.unwrap();
+    assert_eq!(first.len(), 1);
+    std::fs::write(directory.path().join("result.txt"), b"second").unwrap();
+    let second = capture_workspace(&store, scope, "verify@1", 1, directory.path(), 100, 100).await.unwrap();
+    assert!(second.is_empty());
+    assert_eq!(store.list_captures(scope).await.unwrap(), first);
+    assert_eq!(store.read(scope, &first[0].hash).await.unwrap().as_deref(), Some(b"first".as_slice()));
+    assert_eq!(store.read(scope, &BlobHash::of(b"second")).await.unwrap(), None);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn capture_size_matches_stored_content() {
+    let fixture = Fixture::new().await;
+    let store = BlobStore::new(fixture.pool.clone());
+    let run = Uuid::new_v4();
+    fixture.register(run).await;
+    let scope = fixture.scope(run);
+    let bytes = b"hello";
+    let mut entry = capture(run, &BlobHash::of(bytes));
+    entry.size = 999;
+    assert!(matches!(store.capture_bytes(scope, &entry, b"other").await, Err(BlobError::InvalidEntry)));
+    let mut foreign = entry.clone();
+    foreign.run_id = Uuid::new_v4();
+    assert!(matches!(store.capture_bytes(scope, &foreign, bytes).await, Err(BlobError::InvalidEntry)));
+    assert!(store.list_captures(scope).await.unwrap().is_empty());
+    assert!(store.capture_bytes(scope, &entry, bytes).await.unwrap());
+    let entries = store.list_captures(scope).await.unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].size, 5);
+    assert_eq!(store.read(scope, &entries[0].hash).await.unwrap().as_deref(), Some(bytes.as_slice()));
+    fixture.close().await;
 }
 
 #[tokio::test]

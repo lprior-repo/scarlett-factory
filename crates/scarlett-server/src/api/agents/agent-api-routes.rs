@@ -38,10 +38,6 @@ pub(super) fn router() -> Router<Original> {
             post(agent_lifecycle_routes::handle),
         )
         .route(
-            "/api/agents/{agent_id}/recover",
-            post(agent_lifecycle_routes::handle),
-        )
-        .route(
             "/api/agents/{agent_id}/network",
             any(agent_generate::network::handle),
         )
@@ -63,6 +59,10 @@ fn scoped_router() -> Router<Original> {
     Router::new()
         .route("/browser/{agent_id}/stream", get(browser::stream))
         .route(
+            "/api/agents/{agent_id}/recover",
+            post(agent_generate::approval::decide_native),
+        )
+        .route(
             "/api/agents/{agent_id}/browser/session",
             get(browser::session),
         )
@@ -75,6 +75,7 @@ fn scoped_router() -> Router<Original> {
             "/api/agents/{agent_id}/generate",
             any(agent_generate::handle),
         )
+        .route("/api/agents/{agent_id}/prepare", post(agent_generate::handle))
         .route(
             "/api/agents/{agent_id}/signals",
             post(agent_generate::handle),

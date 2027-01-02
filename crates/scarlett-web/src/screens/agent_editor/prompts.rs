@@ -28,6 +28,14 @@ use model::Direction;
 const CSS: &str = include_str!("prompts/prompts.css");
 
 #[component]
+pub(crate) fn SharedPromptList(project_id: String) -> Element {
+    rsx! {
+        style { {CSS} }
+        list::PromptList { project_id, direction: None }
+    }
+}
+
+#[component]
 pub(crate) fn Prompts(project_id: String, sort: Option<String>, dir: Option<String>) -> Element {
     let direction = Direction::from_address(sort.as_deref(), dir.as_deref());
     frame(

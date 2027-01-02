@@ -290,6 +290,8 @@ mod logs;
 mod mcp;
 #[path = "../memory/memory.rs"]
 mod memory;
+#[path = "../memory/memory-catalogue.rs"]
+mod memory_catalogue;
 #[path = "../observability/observability.rs"]
 mod observability;
 #[path = "../observability/observability-span-query.rs"]

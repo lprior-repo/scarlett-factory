@@ -13,6 +13,7 @@ pub(in super::super) struct ExperimentScore<'a> {
     pub attempt: i32,
     pub input: &'a Value,
     pub output: &'a Value,
+    pub reference: &'a Value,
 }
 
 pub(in super::super) struct ExperimentJudgment(Option<Vec<Outcome>>);
@@ -105,7 +106,7 @@ pub(in super::super) async fn resolve_experiment_judges(
             VersionSelection::ActiveOrPinned(pins),
         )
         .await?;
-        let Some(definition) = definition.filter(|d| d.model().is_some() && d.range().is_some())
+        let Some(definition) = definition.filter(|d| builtin::local(&d.id) || (d.model().is_some() && d.range().is_some()))
         else {
             return Ok(None);
         };
@@ -128,9 +129,7 @@ pub(in super::super) async fn judge_experiment(
     if run.output.is_null() {
         return ExperimentJudgment::failed();
     }
-    let Some(gateway) = &config.0 else {
-        return ExperimentJudgment::failed();
-    };
+    let gateway = config.0.as_deref();
     let Ok(_permit) = ADMISSION.acquire().await else {
         return ExperimentJudgment::failed();
     };
@@ -190,8 +189,14 @@ pub(in super::super) async fn judge_experiment(
         {
             continue;
         }
-        let result = match (definition.model(), definition.range(), &prompt) {
-            (Some(model), Some(range), Ok(prompt)) => {
+        if builtin::registered(reference) {
+            let result = builtin::score(&definition, gateway, run.input, run.output, run.reference).await;
+            outcomes.push(Outcome::Judged(definition, result));
+            count += 1;
+            continue;
+        }
+        let result = match (gateway, definition.model(), definition.range(), &prompt) {
+            (Some(gateway), Some(model), Some(range), Ok(prompt)) => {
                 evaluate(
                     gateway,
                     model,
@@ -216,7 +221,7 @@ pub(in super::super) async fn run_scorer_target(
     pool: &PgPool,
     config: &StoredJudgeConfig,
     scope: &StoredScope,
-    auth: &RequestAuth,
+    _auth: &RequestAuth,
     experiment_id: &str,
     dataset_id: &str,
     item_id: &str,
@@ -226,6 +231,15 @@ pub(in super::super) async fn run_scorer_target(
 ) -> Result<Value, String> {
     if !valid_reference(reference) || input.is_null() {
         return Err(SCORER_INPUT_HELP.to_owned());
+    }
+    if let Some(definition) = builtin::definition(&scope.org_id(), &scope.project_key(), reference, None) {
+        let _permit = ADMISSION.acquire().await.map_err(|_| SCORER_UNAVAILABLE.to_owned())?;
+        return match builtin::score(&definition, config.0.as_deref(), input, &input["output"], &input["groundTruth"]).await {
+            Ok((result, _)) => Ok(json!({"scorerId":reference,"scorerName":definition.name,
+                "score":result.score,"reason":result.reason,"datasetId":dataset_id})),
+            Err(builtin::NOT_SCORABLE) => Ok(json!({"scorerId":reference,"score":null,"status":"not_scorable"})),
+            Err(reason) => Err(reason.into()),
+        };
     }
     let Some(gateway) = &config.0 else {
         return Err(SCORER_UNAVAILABLE.to_owned());
@@ -259,7 +273,7 @@ pub(in super::super) async fn run_scorer_target(
         return Err(SCORER_UNSUPPORTED.to_owned());
     };
     let prompt =
-        scoring_prompt(input, &Value::Null).map_err(|_| SCORER_INPUT_HELP.to_owned())?;
+        scoring_prompt(input, &input["output"]).map_err(|_| SCORER_INPUT_HELP.to_owned())?;
     let sampling_key = format!("scorer-target:{experiment_id}:{item_id}:{attempt}");
     if !sampled(None, definition.default_sampling.as_ref(), &sampling_key) {
         return Ok(json!({"scorerId":definition.id,"scorerName":definition.name,"score":null,"reason":null,"sampled":false}));
@@ -269,7 +283,7 @@ pub(in super::super) async fn run_scorer_target(
         model,
         &definition.id,
         definition.instructions.trim(),
-        &auth.user_id,
+        &prompt,
         scope.org_id(),
         scope.project_key(),
         range,
@@ -325,6 +339,12 @@ impl ExperimentJudgment {
         let mut ids = Vec::new();
         let mut status = "completed";
         for outcome in outcomes {
+            if let Outcome::Judged(definition, Err(reason)) = &outcome
+                && *reason == builtin::NOT_SCORABLE {
+                scores.push(json!({"scorerId":definition.id,"scorerName":definition.name,
+                    "score":null,"status":"not_scorable","reason":reason,"error":null}));
+                continue;
+            }
             let (score, id) = persist_outcome(connection, run, job_id, outcome).await?;
             scores.push(score);
             match id {

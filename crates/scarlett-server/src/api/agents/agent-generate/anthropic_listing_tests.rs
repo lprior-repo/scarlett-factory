@@ -110,10 +110,10 @@ async fn child() -> TestResult {
     let addr = listener.local_addr()?;
     let server = tokio::spawn(async move { axum::serve(listener, app).await });
     let client = rig_reqwest::reqwest::Client::builder()
-        .default_headers(axum::http::HeaderMap::from_iter([(
-            axum::http::header::ORIGIN,
-            axum::http::HeaderValue::from_str(&format!("http://{addr}"))?,
-        )]))
+        .default_headers(axum::http::HeaderMap::from_iter([
+            (axum::http::header::ORIGIN, axum::http::HeaderValue::from_str(&format!("http://{addr}"))?),
+            (axum::http::HeaderName::from_static("x-scarlett-project"), axum::http::HeaderValue::from_static("00000000-0000-4000-8000-000000000001")),
+        ]))
         .no_proxy()
         .build()?;
     let url = format!("http://{addr}/api/agents/workflow-builder/stream");
@@ -300,10 +300,10 @@ async fn openai_child() -> TestResult {
     let addr = listener.local_addr()?;
     let server = tokio::spawn(async move { axum::serve(listener, app).await });
     let client = rig_reqwest::reqwest::Client::builder()
-        .default_headers(axum::http::HeaderMap::from_iter([(
-            axum::http::header::ORIGIN,
-            axum::http::HeaderValue::from_str(&format!("http://{addr}"))?,
-        )]))
+        .default_headers(axum::http::HeaderMap::from_iter([
+            (axum::http::header::ORIGIN, axum::http::HeaderValue::from_str(&format!("http://{addr}"))?),
+            (axum::http::HeaderName::from_static("x-scarlett-project"), axum::http::HeaderValue::from_static("00000000-0000-4000-8000-000000000001")),
+        ]))
         .no_proxy()
         .build()?;
     let response = timeout(WAIT, client.post(format!("http://{addr}/api/agents/workflow-builder/generate"))

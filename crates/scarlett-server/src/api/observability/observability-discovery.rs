@@ -81,16 +81,16 @@ pub(super) async fn read_metric(
     path: &str,
     query: Option<&str>,
 ) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, Value)>, String> {
-    let Some((client, scope)) = client else {
-        return Ok(super::observability_analytics::AdmissionReply::Complete((
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error": DOMAIN_UNAVAILABLE}),
-        )));
-    };
     let Some(route) = MetricRoute::from_path(path) else {
         return Ok(super::observability_analytics::AdmissionReply::Complete((
             StatusCode::NOT_FOUND,
             json!({"error": "Not found"}),
+        )));
+    };
+    let Some((client, scope)) = client else {
+        return Ok(super::observability_analytics::AdmissionReply::Complete((
+            StatusCode::NOT_IMPLEMENTED,
+            json!({"error": DOMAIN_UNAVAILABLE}),
         )));
     };
     let params = match validate_metric(route, query) {

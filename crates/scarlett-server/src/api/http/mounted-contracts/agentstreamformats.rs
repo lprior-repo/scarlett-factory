@@ -9,6 +9,9 @@ use axum::{
 };
 use std::sync::{Arc, Mutex};
 
+#[path = "agentstreamformats_memory_images.rs"]
+mod memory_images;
+
 const MODEL: &str = "openai/gpt-4o-mini";
 const ANSWER: &str = "legacy stream answer";
 const FAILED: &str = concat!(
@@ -210,17 +213,15 @@ async fn send_text(
     path: &str,
     body: Value,
 ) -> TestResult<(StatusCode, axum::http::HeaderMap, String)> {
-    let mut builder = Request::builder()
+    let request = Request::builder()
         .extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri(path)
         .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
-        .header(header::CONTENT_TYPE, "application/json");
-    if path.starts_with("/api/v1/") {
-        builder = builder.header("x-scarlett-project", super::V1_PROJECT);
-    }
-    let request = builder.body(Body::from(body.to_string()))?;
+        .header("x-scarlett-project", super::V1_PROJECT)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))?;
     let reply = router.clone().oneshot(request).await?;
     let (status, headers) = (reply.status(), reply.headers().clone());
     let bytes = to_bytes(reply.into_body(), 1024 * 1024).await?;
@@ -498,6 +499,34 @@ async fn direct_generation_creates_a_new_memory_thread() -> TestResult {
         .await?
     );
     server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn direct_generation_accepts_an_object_memory_thread_and_string_messages() -> TestResult {
+    let fx = fixture().await?;
+    let (base, requests, server) = provider().await?;
+    let router = routed(router_for(&fx).await?, base);
+    let mut body = execution_body();
+    body["memory"] = json!({"thread":{"id":"object-memory-thread"},"resource":"local"});
+    body["messages"] = json!(["first incoming turn", "second incoming turn"]);
+    let (status, reply) = send(
+        &router,
+        Method::POST,
+        "/api/agents/code-agent/generate",
+        Some(body),
+    )
+    .await?;
+    server.abort();
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert!(scarlett_runtime::pg::scarlett_memory::thread_exists(
+        &fx.pool, "object-memory-thread", "local",
+    ).await?);
+    let captured = requests.lock().expect("request capture lock");
+    let encoded = serde_json::to_string(captured.first().ok_or("no provider request")?)?;
+    let first = encoded.find("first incoming turn").ok_or("first turn lost")?;
+    let second = encoded.find("second incoming turn").ok_or("second turn lost")?;
+    assert!(first < second);
     Ok(())
 }
 

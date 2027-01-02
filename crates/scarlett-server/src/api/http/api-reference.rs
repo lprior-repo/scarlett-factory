@@ -71,6 +71,33 @@ fn render(document: &str) -> String {
         }
         html.push_str("</table>\n");
     }
+    html.push_str(concat!(
+        "<h2>Storage compatibility</h2>\n",
+        "<table><thead><tr><th scope=\"col\">Domain</th><th scope=\"col\">Backend</th>",
+        "<th scope=\"col\">Availability</th></tr></thead><tbody>\n",
+        "<tr><th scope=\"row\">Projects and stored agents</th><td>PostgreSQL</td><td>Required</td></tr>\n",
+        "<tr><th scope=\"row\">Durable workflows and timers</th><td>PostgreSQL</td><td>Required</td></tr>\n",
+        "<tr><th scope=\"row\">Conversation memory</th><td>PostgreSQL</td><td>Required</td></tr>\n",
+        "<tr><th scope=\"row\">Vector indexes</th><td>PostgreSQL with pgvector</td>",
+        "<td>Optional; configure SCARLETT_VECTOR_STORE_NAME and SCARLETT_VECTOR_SCHEMA</td></tr>\n",
+        "<tr><th scope=\"row\">Custom MCP event replay</th><td>In-process memory</td>",
+        "<td>Temporary; up to 1,000 events per project for 15 minutes, lost on restart</td></tr>\n",
+        "</tbody></table>\n",
+        "<p>SQLite and Turso are not supported server storage backends. Durable domains cannot select separate backends.</p>\n",
+    ));
+    html.push_str(concat!(
+        "<h2>Graph retrieval</h2>\n",
+        "<p>Upsert chunks with stable vector IDs and metadata containing documentId, text and linkedChunkIds (an array of neighboring chunk IDs). ",
+        "Query the same project and index with a queryVector, topK (1–32), and graph: {depth: 2, maxNeighbors: 4}. ",
+        "The response includes vector seeds and reachable chunks up to two hops, ranked by depth then seed similarity. ",
+        "Each result retains its metadata and includes graphDepth and seedId. Links to missing chunks are ignored; cycles are deduplicated.</p>\n",
+        "<p>For text reranking instead, supply rerank: {scorer: &quot;content-similarity&quot;, query: &quot;search text&quot;, candidates: 20}. ",
+        "Candidates must have metadata.text. Results are sorted by rerankScore and limited by topK. Graph expansion and reranking cannot be combined.</p>\n",
+        "<h2>Agent response cache</h2>\n",
+        "<p>For non-streaming agent generation, supply responseCache: {ttlSeconds: 60} to reuse successful tool-free responses for up to 3600 seconds. The cache is process-local and excludes memory, queued and resumed turns.</p>\n",
+        "<h2>Agent streaming</h2>\n",
+        "<p>Supply smoothStream: {chunkChars: 8, delayMs: 20} to segment text deltas by Unicode character count and pace their delivery.</p>\n",
+    ));
     html.push_str("</body>\n</html>\n");
     html
 }

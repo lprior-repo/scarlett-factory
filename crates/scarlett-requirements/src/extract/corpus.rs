@@ -5,10 +5,7 @@ use crate::text::{is_extension, strip_or_same};
 use std::path::{Path, PathBuf};
 
 const AGENT_API_DIR: &str = "workflows/_test-utils/src/domains";
-const RUN_API_PATHS: [&str; 7] = [
-    "lib/components/run-api-petri",
-    "lib/components/run-api-dot",
-    "lib/components/run-api-graphviz",
+const RUN_API_PATHS: [&str; 4] = [
     "lib/components/run-api-checkpoint",
     "lib/components/run-api-interview",
     "lib/components/run-api-workflow/src/operations",

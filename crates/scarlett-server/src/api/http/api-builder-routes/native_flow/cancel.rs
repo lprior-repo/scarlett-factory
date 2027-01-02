@@ -8,7 +8,7 @@ struct Cancellation {
     execution: i32,
 }
 
-fn cancel_scope(request: &Request, project: String, run: &str) -> Result<Scope, Response> {
+pub(super) fn cancel_scope(request: &Request, project: String, run: &str) -> Result<Scope, Response> {
     super::require_project_scope(request, &project)?;
     let headers = request.headers();
     let auth = request_auth::resolve_request_auth(request)

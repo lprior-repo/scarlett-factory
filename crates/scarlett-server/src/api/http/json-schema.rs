@@ -17,7 +17,21 @@ pub(super) fn matches_schema(value: &Value, schema: &Value) -> bool {
 pub(super) fn schema_issues(value: &Value, schema: &Value, root: &str) -> Vec<String> {
     let mut check = Check::new(schema);
     check.value(value, schema, &mut root.to_owned());
-    check.issues
+    check
+        .issues
+        .into_iter()
+        .map(|(field, message)| format!("{field}: {message}"))
+        .collect()
+}
+
+pub(super) fn request_context_issues(value: &Value, schema: &Value) -> Vec<Value> {
+    let mut check = Check::new(schema);
+    check.value(value, schema, &mut "requestContext".to_owned());
+    check
+        .issues
+        .into_iter()
+        .map(|(field, message)| serde_json::json!({"field":field,"message":message}))
+        .collect()
 }
 
 const SCHEMA_KEYWORDS: [&str; 13] = [
@@ -93,7 +107,7 @@ struct Check<'a> {
     /// References followed without moving to a child value; meeting one again
     /// means the schema refers to itself forever.
     following: Vec<&'a str>,
-    issues: Vec<String>,
+    issues: Vec<(String, String)>,
 }
 
 impl<'a> Check<'a> {
@@ -107,7 +121,7 @@ impl<'a> Check<'a> {
 
     fn fail(&mut self, path: &str, message: impl std::fmt::Display) {
         if self.issues.len() < MAX_ISSUES {
-            self.issues.push(format!("{path}: {message}"));
+            self.issues.push((path.to_owned(), message.to_string()));
         }
     }
 

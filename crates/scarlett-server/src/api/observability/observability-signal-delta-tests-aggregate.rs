@@ -99,7 +99,7 @@ async fn metric_aggregate_sheds_a_third_request_and_recovers_after_cancellation(
             .await;
     let _guard = ADMISSION_TEST.lock().await;
     let pool = sqlx::postgres::PgPoolOptions::new()
-        .max_connections(2)
+        .max_connections(3)
         .connect(&fx.url)
         .await?;
     let router = router_with_pool(&fx, pool.clone());

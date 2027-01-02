@@ -174,7 +174,7 @@ async fn settle_steps(
                    SELECT 1 FROM flow.timer t
                    WHERE (t.run_id, t.execution, t.firing, t.attempt) =
                          (s.run_id, s.execution, s.firing, s.attempt)
-                     AND t.kind IN ('timeout', 'cancel_grace') AND t.due_at <= statement_timestamp()
+                     AND t.kind IN ('timeout','cancel_grace','stall','run_stall') AND t.due_at <= statement_timestamp()
                )
              ORDER BY s.run_id, s.execution, s.firing, s.attempt
              LIMIT $3 FOR UPDATE OF s
@@ -190,7 +190,7 @@ async fn settle_steps(
                    SELECT 1 FROM flow.timer due
                    WHERE (due.run_id, due.execution, due.firing, due.attempt) =
                          (t.run_id, t.execution, t.firing, t.attempt)
-                     AND due.kind IN ('timeout', 'cancel_grace') AND due.due_at <= clock_timestamp()
+                     AND due.kind IN ('timeout','cancel_grace','stall','run_stall') AND due.due_at <= clock_timestamp()
                )
              RETURNING s.run_id, s.execution, s.firing, s.attempt,
                 CASE t.signal WHEN 'cancel' THEN 'cancelled' WHEN 'kill' THEN 'killed'
@@ -200,7 +200,7 @@ async fn settle_steps(
              DELETE FROM flow.timer t USING settled s
              WHERE (t.run_id, t.execution, t.firing, t.attempt) =
                    (s.run_id, s.execution, s.firing, s.attempt)
-               AND t.kind IN ('timeout', 'cancel_grace')
+               AND t.kind IN ('timeout','cancel_grace','stall','run_stall')
          )
          SELECT * FROM settled ORDER BY run_id, execution, firing, attempt",
     )

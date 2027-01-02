@@ -781,6 +781,10 @@ fn unique<'a>(values: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
 }
 
 #[cfg(test)]
+#[path = "files-stat-tests.rs"]
+mod stat_tests;
+
+#[cfg(test)]
 mod tests {
     use super::validate_sha;
 

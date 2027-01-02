@@ -941,6 +941,7 @@ pub(crate) async fn settle_call_in_inner(
     }
     crate::pg::cost_provider_calls::settle_provider_call_in(
         tx,
+        &ticket.identity,
         ticket_id,
         actual_microusd,
         reservation.status == ReservationStatus::Reserved,
@@ -997,7 +998,7 @@ pub async fn mark_unknown_in(
     .bind(reason)
     .execute(&mut **tx)
     .await?;
-    crate::pg::cost_provider_calls::mark_provider_call_unknown_in(tx, ticket_id).await?;
+    crate::pg::cost_provider_calls::mark_provider_call_unknown_in(tx, &ticket.identity, ticket_id).await?;
     read_ticket(tx, ticket_id, false)
         .await?
         .ok_or(FundingError::TicketConflict)

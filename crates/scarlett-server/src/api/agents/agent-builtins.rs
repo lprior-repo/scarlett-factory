@@ -263,6 +263,17 @@ fn builder_tools() -> Vec<Value> {
     ]
 }
 
+#[test]
+fn code_prompt_preserves_role_environment_and_current_date() {
+    let before = chrono::Utc::now().date_naive();
+    let agents = registry();
+    let after = chrono::Utc::now().date_naive();
+    let prompt = agents["agents"]["code-agent"]["instructions"].as_str().unwrap();
+    assert!(prompt.starts_with("You are Scarlett Code, an interactive CLI coding agent"));
+    assert!(prompt.contains("Working directory: (no workspace attached)"));
+    assert!([before, after].iter().any(|date| prompt.contains(&format!("Date: {date}"))));
+}
+
 pub(super) fn registry() -> Value {
     let mut agents = Map::new();
     let mut tools = Map::new();
@@ -323,6 +334,26 @@ pub(super) fn registry() -> Value {
             );
         }
     }
+    let (input, output) = super::document_tool::schema();
+    let id = super::document_tool::ID;
+    let document_tool = tool(
+        id,
+        "Split a UTF-8 plain-text or JSON document into bounded text chunks. JSON object keys and scalar values become searchable text. Chunk size counts UTF-16 code units.",
+        input,
+        &["content", "mediaType", "maxChunkChars"],
+        output,
+    );
+    tools.insert(id.to_owned(), document_tool.clone());
+    registry_tools.insert(id.to_owned(), document_tool);
+    let script_tool = tool(
+        super::script_tool::ID,
+        "Run bounded JavaScript with access to the document chunking tool.",
+        json!({"script":{"type":"string","maxLength":32768}}),
+        &["script"],
+        json!({"type":"object","properties":{"result":{}},"required":["result"]}),
+    );
+    tools.insert(super::script_tool::ID.to_owned(), script_tool.clone());
+    registry_tools.insert(super::script_tool::ID.to_owned(), script_tool);
     json!({
         "agents":agents, "agentDetails":agents, "partialAgents":agents,
         "tools":registry_tools, "toolDetails":tools,

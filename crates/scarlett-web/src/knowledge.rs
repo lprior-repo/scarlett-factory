@@ -523,6 +523,8 @@ fn TreeRow(
 ) -> Element {
     let open_id = page.id.clone();
     let browse = page.clone();
+    let open_label = format!("Open {}", page.title());
+    let browse_label = format!("Browse {}", page.title());
     let kind = if page.is_scope { "Scope" } else { "Page" };
     rsx! {
         li { class: "knowledge-row",
@@ -531,9 +533,9 @@ fn TreeRow(
             if let Some(children) = page.children_label() {
                 span { class: "muted", "{children}" }
             }
-            button { r#type: "button", onclick: move |_| selected.set(Some(open_id.clone())), "Open" }
+            button { r#type: "button", aria_label: "{open_label}", onclick: move |_| selected.set(Some(open_id.clone())), "Open" }
             if page.can_browse() {
-                button { r#type: "button", onclick: move |_| on_browse.call(browse.clone()), "Browse" }
+                button { r#type: "button", aria_label: "{browse_label}", onclick: move |_| on_browse.call(browse.clone()), "Browse" }
             }
         }
     }

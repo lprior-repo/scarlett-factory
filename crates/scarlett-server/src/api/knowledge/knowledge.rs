@@ -18,6 +18,8 @@ use reads::{graph, link_counts, page_links, page_view, resolve_page, tree};
 mod common;
 #[path = "knowledge/events.rs"]
 mod events;
+#[path = "knowledge/graph_access.rs"]
+mod graph_access;
 #[path = "knowledge/item_links.rs"]
 mod item_links;
 #[path = "knowledge/queries.rs"]
@@ -43,8 +45,8 @@ pub(crate) async fn handle(
         .trim_start_matches("/api/knowledge")
         .trim_matches('/');
     let params = query_params(request.uri());
-    let (org, project) = match super::contract::authorize_request(&storage.pool, &request).await {
-        Ok((_principal, scope)) => (scope.org_id().to_owned(), scope.project_id().to_string()),
+    let (principal, org, project) = match super::contract::authorize_request(&storage.pool, &request).await {
+        Ok((principal, scope)) => (principal, scope.org_id().to_owned(), scope.project_id().to_string()),
         Err(cause) => return cause.encode_agent_api(),
     };
     if path.is_empty() {
@@ -73,7 +75,7 @@ pub(crate) async fn handle(
     match segments.as_slice() {
         [_, "tree"] => tree(&storage.pool, &tenant, &params).await,
         [_, "link-counts"] => link_counts(&storage.pool, &tenant, &params).await,
-        [_, "graph"] => graph(&storage.pool, &tenant, &params).await,
+        [_, "graph"] => graph(&storage.pool, &tenant, &params, principal.user_id()).await,
         [_, "search"] => search(&storage.pool, &tenant, &params).await,
         [_, "activity"] => activity(&storage.pool, &tenant, &params).await,
         [_, "events"] => events(&storage.pool, tenant, &params).await,

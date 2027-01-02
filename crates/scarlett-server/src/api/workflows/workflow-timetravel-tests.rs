@@ -25,7 +25,7 @@ async fn mounted() -> TestResult<(ReplayDb, PgPool, Router)> {
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     sqlx::query(
-        "INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
+        "INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::text::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
     )
     .bind(PROJECT)
     .execute(&pool)
@@ -103,6 +103,24 @@ async fn detail(router: &Router, workflow: &str, run_id: &str) -> TestResult<Val
 }
 
 #[tokio::test]
+async fn completed_run_detail_and_step_results_disappear_after_deletion() -> TestResult {
+    let (_db, _pool, router) = mounted().await?;
+    let run_id = "run-completed-delete";
+    completed(&router, INPUT, run_id).await?;
+    let stored = detail(&router, INPUT, run_id).await?;
+    assert_eq!(stored["runId"], run_id);
+    assert_eq!(stored["status"], "success");
+    assert_eq!(stored["steps"][TASK]["status"], "success");
+    assert!(stored["steps"][TASK].get("output").is_some());
+    let path = format!("/api/workflows/{INPUT}/runs/{run_id}");
+    let (status, body) = request(&router, Method::DELETE, &path, None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = request(&router, Method::GET, &path, None).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn completed_run_time_travel_stream_emits_executed_steps() -> TestResult {
     let (_db, _pool, router) = mounted().await?;
     let run_id = "run-tt-stream";
@@ -135,7 +153,10 @@ async fn completed_run_time_travel_stream_emits_executed_steps() -> TestResult {
     assert_eq!(finish["type"], "workflow-finish");
     assert_eq!(finish["payload"]["workflowStatus"], "success");
     assert_eq!(finish["payload"]["finalWorkflowResult"]["stepNumber"], 37);
-    let after = detail(&router, OUTPUT, run_id).await?;
+    let fork = start["runId"].as_str().ok_or("missing replay ID")?;
+    assert_ne!(fork, run_id);
+    assert_eq!(detail(&router, OUTPUT, run_id).await?, before);
+    let after = detail(&router, OUTPUT, fork).await?;
     assert_eq!(after["result"], finish["payload"]["finalWorkflowResult"]);
     assert_eq!(after["steps"][CYBER], before["steps"][CYBER]);
     assert_eq!(
@@ -165,6 +186,7 @@ async fn running_run_time_travel_conflicts_on_both_routes() -> TestResult {
         assert_eq!(status, StatusCode::CONFLICT, "{body}");
         let body: Value = serde_json::from_str(&body)?;
         assert_eq!(body["code"], "WORKFLOW_TIME_TRAVEL_RUN_RUNNING");
+        assert_eq!(body["error"], "This workflow run is still running, cannot time travel");
     }
     assert_eq!(detail(&router, INPUT, run_id).await?, before);
     Ok(())
@@ -183,6 +205,8 @@ async fn unknown_or_nested_time_travel_step_leaves_checkpoint_intact() -> TestRe
         let (status, body) =
             post(&router, INPUT, run_id, "time-travel", json!({"step":step})).await?;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        let rejected = step.as_str().or_else(|| step[1].as_str()).ok_or("invalid fixture")?;
+        assert!(body.contains(rejected), "{body}");
     }
     assert_eq!(detail(&router, INPUT, run_id).await?, before);
     Ok(())
@@ -210,26 +234,53 @@ async fn consecutive_time_travel_replays_from_persisted_context() -> TestResult 
     let run_id = "run-tt-consecutive";
     completed(&router, INPUT, run_id).await?;
     distinguish_checkpoint_steps(&pool, run_id).await?;
+    let original = detail(&router, INPUT, run_id).await?;
     let (status, body) = post(&router, INPUT, run_id, "time-travel", json!({"step":TASK})).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     let ack: Value = serde_json::from_str(&body)?;
-    assert_eq!(ack, json!({"message":"Workflow run time travel started"}));
-    let before = detail(&router, INPUT, run_id).await?;
+    let fork = ack["runId"].as_str().ok_or("missing replay ID")?;
+    assert_ne!(fork, run_id);
+    let before = detail(&router, INPUT, fork).await?;
     assert_eq!(before["steps"][TASK]["output"]["stepNumber"], 37);
     assert_eq!(before["steps"][GOAL]["output"]["stepNumber"], 37);
-    distinguish_checkpoint_steps(&pool, run_id).await?;
     let first = detail(&router, INPUT, run_id).await?;
+    assert_eq!(first, original);
     assert_eq!(first["steps"][TASK]["output"]["stepNumber"], 91);
     assert_eq!(first["steps"][GOAL]["output"]["stepNumber"], 92);
     let (status, body) = post(&router, INPUT, run_id, "time-travel", json!({"step":GOAL})).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     let ack: Value = serde_json::from_str(&body)?;
-    assert_eq!(ack, json!({"message":"Workflow run time travel started"}));
-    let second = detail(&router, INPUT, run_id).await?;
+    let second = detail(&router, INPUT, ack["runId"].as_str().ok_or("missing replay ID")?).await?;
+    assert_eq!(detail(&router, INPUT, run_id).await?, first);
+    assert_eq!(detail(&router, INPUT, fork).await?, before);
     assert_eq!(second["status"], "success");
     assert_eq!(second["steps"][TASK], first["steps"][TASK]);
     assert_eq!(second["steps"][GOAL]["output"]["stepNumber"], 37);
     assert_eq!(second["result"]["stepNumber"], 37);
+    Ok(())
+}
+
+#[tokio::test]
+async fn input_override_executes_one_step_on_a_new_run_and_preserves_source() -> TestResult {
+    let (_db, _pool, router) = mounted().await?;
+    let id = "run-tt-input";
+    completed(&router, INPUT, id).await?;
+    let source = detail(&router, INPUT, id).await?;
+    let (status, body) = post(&router, INPUT, id, "time-travel-async", json!({
+        "step":TASK, "perStep":true,
+        "inputData":{"phase":"input","messages":[],"stepNumber":84},
+        "initialState":{"note":"fork"}, "requestContext":{"route":"review"}
+    })).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let fork: Value = serde_json::from_str(&body)?;
+    let fork_id = fork["runId"].as_str().ok_or("missing fork ID")?;
+    assert_ne!(fork_id, id);
+    assert_eq!(fork["stepExecutionPath"], json!([TASK]));
+    assert_eq!(fork["result"]["stepNumber"], 84);
+    let persisted = detail(&router, INPUT, fork_id).await?;
+    assert_eq!(persisted["steps"][TASK]["output"]["stepNumber"], 84);
+    assert!(persisted["steps"].get(GOAL).is_none());
+    assert_eq!(detail(&router, INPUT, id).await?, source);
     Ok(())
 }
 

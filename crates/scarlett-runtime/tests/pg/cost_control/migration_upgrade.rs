@@ -658,7 +658,7 @@ async fn upgrade_0462_retries_interrupted_install_without_double_authorization_o
 
         for _ in 0..2 {
             let mut tx = pool.begin().await?;
-            settle_provider_call_in(&mut tx, ticket, 25, true).await?;
+            settle_provider_call_in(&mut tx, &identity, ticket, 25, true).await?;
             tx.commit().await?;
         }
         let settled: Vec<(String, i64)> = sqlx::query_as(

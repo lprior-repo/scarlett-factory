@@ -16,15 +16,7 @@ pub fn split_repo_full_name(full_name: &str) -> Option<RepoParts<'_>> {
 }
 
 pub fn encode_path_segment(segment: &str) -> String {
-    let mut encoded = String::with_capacity(segment.len());
-    for byte in segment.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            encoded.push(char::from(byte));
-        } else {
-            encoded.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    encoded
+    percent_encoding::utf8_percent_encode(segment, crate::uri::PATH_SEGMENT).to_string()
 }
 
 pub fn collaborator_permission_path(parts: &RepoParts<'_>, username: &str) -> String {

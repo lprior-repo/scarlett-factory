@@ -113,8 +113,8 @@ async fn seed_cascade(pool: &PgPool) -> TestResult<()> {
     ] {
         sqlx::query(
             r#"INSERT INTO public.scarlett_scorers
-               (id,"runId","userId","organizationId","projectId","scorerId","entityId","traceId",entity,score,"createdAt")
-               VALUES ($1,'run',$2,$3,$4,'scorer','entity',$5,'{}',1.0,now())"#,
+               (id,"runId","userId","organizationId","projectId","scorerId","entityId","traceId",scorer,input,output,source,entity,score,"createdAt","updatedAt")
+               VALUES ($1,'run',$2,$3,$4,'scorer','entity',$5,'{}','{}','{}','local','{}',1.0,now(),now())"#,
         )
         .bind(id)
         .bind(user)
@@ -325,6 +325,7 @@ async fn delete_rejects_untrusted_oversized_and_invalid_input_without_mutating_s
     let valid = json!({"traceIds":["expire"]}).to_string();
     let spans_before = span_keys(&fx.pool).await?;
     let events_before = event_keys(&fx.pool).await?;
+    let scorers_before = scorer_keys(&fx.pool).await?;
 
     // When an unauthorized, too-large, invalid or empty request arrives.
     let denied = delete_request(&router, valid.clone(), Some("https://outside.example")).await?;
@@ -371,6 +372,7 @@ async fn delete_rejects_untrusted_oversized_and_invalid_input_without_mutating_s
     // Then all rows and their existing audit state are intact.
     assert_eq!(span_keys(&fx.pool).await?, spans_before);
     assert_eq!(event_keys(&fx.pool).await?, events_before);
+    assert_eq!(scorer_keys(&fx.pool).await?, scorers_before);
     assert_eq!(change_counts(&fx.pool).await?, (0, 4));
     Ok(())
 }
@@ -454,6 +456,7 @@ async fn delete_removes_only_the_requested_project() -> TestResult<()> {
 async fn delete_distinguishes_missing_and_malformed_json() -> TestResult<()> {
     let fx = fixture().await?;
     seed_cascade(&fx.pool).await?;
+    let scorers_before = scorer_keys(&fx.pool).await?;
     let router = router_for(&fx).await?;
     let absent = delete_with_type(
         &router,
@@ -484,6 +487,7 @@ async fn delete_distinguishes_missing_and_malformed_json() -> TestResult<()> {
     assert_eq!(change_counts(&fx.pool).await?, (0, 4));
     assert_eq!(span_keys(&fx.pool).await?.len(), 7);
     assert_eq!(event_keys(&fx.pool).await?.len(), 28);
+    assert_eq!(scorer_keys(&fx.pool).await?, scorers_before);
     Ok(())
 }
 
@@ -494,6 +498,7 @@ async fn delete_requires_an_existing_project_without_mutating_storage() -> TestR
     let router = router_for(&fx).await?;
     let spans_before = span_keys(&fx.pool).await?;
     let events_before = event_keys(&fx.pool).await?;
+    let scorers_before = scorer_keys(&fx.pool).await?;
     for (project, status, error) in [
         (
             None,
@@ -527,5 +532,6 @@ async fn delete_requires_an_existing_project_without_mutating_storage() -> TestR
     }
     assert_eq!(span_keys(&fx.pool).await?, spans_before);
     assert_eq!(event_keys(&fx.pool).await?, events_before);
+    assert_eq!(scorer_keys(&fx.pool).await?, scorers_before);
     Ok(())
 }

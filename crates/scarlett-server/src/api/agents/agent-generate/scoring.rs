@@ -34,7 +34,10 @@ impl<'a> Selection<'a> {
         let judges = input["scorers"]
             .as_object()
             .filter(|scorers| {
-                config.enabled() && !scorers.is_empty() && input["structuredOutput"].is_null()
+                !scorers.is_empty() && input["structuredOutput"].is_null()
+                    && (config.enabled() || scorers.values().any(|entry| {
+                        entry["scorer"].as_str().is_some_and(stored_judge_runtime::builtin::local)
+                    }))
             })
             .map(|scorers| (config, scorers));
         if judges.is_none() && !return_data {
@@ -79,6 +82,7 @@ impl<'a> Selection<'a> {
         let output = body["response"]["uiMessages"]
             .as_array()
             .map_or(&[][..], Vec::as_slice);
+        let mut skipped = Vec::new();
         if let (Some((config, scorers)), Some(project_id)) = (
             self.judges.filter(|_| can_judge),
             self.project_id.as_deref(),
@@ -98,12 +102,13 @@ impl<'a> Selection<'a> {
                 input: &input,
                 output,
             };
-            stored_judge_runtime::score_generate_output(pool, config, scorers, &run).await;
+            skipped = stored_judge_runtime::score_generate_output(pool, config, scorers, &run).await;
         }
         if self.return_data {
             let data = json!({"input": input, "output": output});
             body["scoringData"] = data;
         }
+        if !skipped.is_empty() { body["scorerOutcomes"] = Value::Array(skipped); }
     }
 }
 

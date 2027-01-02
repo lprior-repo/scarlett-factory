@@ -8,7 +8,6 @@ mod logs;
 pub mod model;
 mod settings;
 mod shell;
-mod source;
 pub mod stream;
 
 pub use artifacts::ArtifactsScreen;
@@ -17,7 +16,6 @@ pub use files::FilesScreen;
 pub use logs::LogsScreen;
 pub use settings::SettingsScreen;
 pub use shell::ScreenContext;
-pub use source::SourceScreen;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ScreenKind {
@@ -25,17 +23,15 @@ pub enum ScreenKind {
     Artifacts,
     Logs,
     Events,
-    Source,
     Settings,
 }
 
 impl ScreenKind {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 5] = [
         Self::Files,
         Self::Artifacts,
         Self::Logs,
         Self::Events,
-        Self::Source,
         Self::Settings,
     ];
 
@@ -45,7 +41,6 @@ impl ScreenKind {
             Self::Artifacts => "artifacts",
             Self::Logs => "logs",
             Self::Events => "events",
-            Self::Source => "source",
             Self::Settings => "settings",
         }
     }
@@ -56,7 +51,6 @@ impl ScreenKind {
             Self::Artifacts => "Artifacts",
             Self::Logs => "Run Logs",
             Self::Events => "Run Events",
-            Self::Source => "Workflow Source",
             Self::Settings => "Run Settings",
         }
     }
@@ -69,7 +63,7 @@ pub struct Registration {
     pub title: &'static str,
 }
 
-pub const REGISTRATIONS: [Registration; 6] = [
+pub const REGISTRATIONS: [Registration; 5] = [
     Registration {
         kind: ScreenKind::Files,
         path: "files",
@@ -91,11 +85,6 @@ pub const REGISTRATIONS: [Registration; 6] = [
         title: "Run Events",
     },
     Registration {
-        kind: ScreenKind::Source,
-        path: "source",
-        title: "Workflow Source",
-    },
-    Registration {
         kind: ScreenKind::Settings,
         path: "settings",
         title: "Run Settings",
@@ -115,7 +104,6 @@ pub fn render(kind: ScreenKind, context: ScreenContext) -> Element {
         ScreenKind::Artifacts => rsx! { ArtifactsScreen { context } },
         ScreenKind::Logs => rsx! { LogsScreen { context } },
         ScreenKind::Events => rsx! { EventsScreen { context } },
-        ScreenKind::Source => rsx! { SourceScreen { context } },
         ScreenKind::Settings => rsx! { SettingsScreen { context } },
     }
 }
@@ -125,7 +113,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_six_registrations_generate_navigation_paths_for_real_project_and_run_ids() {
+    fn all_five_registrations_generate_navigation_paths_for_real_project_and_run_ids() {
         let context = shell::ScreenContext::new(
             "factory one".to_owned(),
             "run/1".to_owned(),
@@ -143,7 +131,6 @@ mod tests {
                 "/dioxus/factories/factory%20one/runs/run%2F1/artifacts",
                 "/dioxus/factories/factory%20one/runs/run%2F1/logs",
                 "/dioxus/factories/factory%20one/runs/run%2F1/events",
-                "/dioxus/factories/factory%20one/runs/run%2F1/source",
                 "/dioxus/factories/factory%20one/runs/run%2F1/settings",
             ]
         );

@@ -238,7 +238,7 @@ async fn review_writer_root_appears_in_delta_poll() -> Result<(), Box<dyn Error>
 }
 
 #[tokio::test]
-async fn delta_hides_a_trace_when_its_latest_root_is_outside_either_owner_scope()
+async fn delta_selects_roots_within_the_organization_before_user_scope()
 -> Result<(), Box<dyn Error>> {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
@@ -253,10 +253,11 @@ async fn delta_hides_a_trace_when_its_latest_root_is_outside_either_owner_scope(
                ('wrong-user','new','Other user','agent_run',false,now(),now(),'local','peer',$1)"#)
         .bind(FIXTURE_PROJECT)
         .execute(&fx.pool).await?;
-    let result = get_delta(&router, &format!("mode=delta&after={after}&limit=1")).await?;
+    let result = get_delta(&router, &format!("mode=delta&after={after}&limit=10")).await?;
     let spans = result["spans"].as_array().ok_or("spans missing")?;
-    assert_eq!(spans.len(), 1);
-    assert_eq!(spans[0]["traceId"], "local");
+    let mut traces: Vec<_> = spans.iter().filter_map(|span| span["traceId"].as_str()).collect();
+    traces.sort_unstable();
+    assert_eq!(traces, ["local", "wrong-org"]);
     assert_eq!(result["delta"]["hasMore"], false);
     Ok(())
 }
@@ -592,6 +593,9 @@ async fn root_deletion_exposes_survivor_and_last_root_yields_no_item() -> Result
         .as_str()
         .ok_or("cursor missing")?
         .to_owned();
+    let after_survivor = get_delta(&router, &format!("mode=delta&after={survivor_cursor}")).await?;
+    assert_eq!(after_survivor["spans"], json!([]));
+    assert_eq!(after_survivor["delta"]["hasMore"], json!(false));
 
     sqlx::query(r#"DELETE FROM scarlett_ai_spans WHERE "traceId"='TDEL'"#)
         .execute(&fx.pool)

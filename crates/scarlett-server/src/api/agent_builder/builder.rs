@@ -25,7 +25,7 @@ use super::{
 };
 
 #[path = "builder/actions.rs"]
-mod actions;
+pub(super) mod actions;
 #[path = "builder/planning.rs"]
 pub(super) mod planning;
 #[path = "builder-run-list.rs"]
@@ -128,19 +128,18 @@ async fn locked_checkpoint(
         .map_err(|_| STORE_ERROR)?;
     let row = sqlx::query_as::<_, (Value, String, Option<String>, Option<String>, i32, String)>(
         r#"SELECT header, status, "resourceId", project_id, "lastSeq", "runToken"
-           FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2 FOR UPDATE"#,
+           FROM public.scarlett_workflow_runs
+           WHERE workflow_name = $1 AND run_id = $2 AND project_id = $3 FOR UPDATE"#,
     )
     .bind(workflow)
     .bind(id)
+    .bind(project_id)
     .fetch_optional(&mut **tx)
     .await
     .map_err(|_| STORE_ERROR)?;
     let Some((header, status, resource_id, stored_project_id, last_seq, run_token)) = row else {
         return Ok(None);
     };
-    if project_id.is_some_and(|project| stored_project_id.as_deref() != Some(project)) {
-        return Ok(None);
-    }
     let resource_mismatch = Failure(
         StatusCode::FORBIDDEN,
         "Access denied: workflow run belongs to a different resource",

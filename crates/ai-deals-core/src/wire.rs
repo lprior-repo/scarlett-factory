@@ -349,6 +349,12 @@ impl<'a> Body<'a> {
         self.shared_len
     }
 
+    pub fn has_provider_state_reference(&self) -> bool {
+        self.shared.iter().any(|field| {
+            matches!(field.key.as_ref(), "previous_response_id" | "conversation" | "conversation_id" | "thread_id")
+        })
+    }
+
     pub fn opening(&self) -> Option<SessionId> {
         let messages = self.shared.iter().rfind(|f| f.key == "messages")?;
         let raw = match &messages.raw {

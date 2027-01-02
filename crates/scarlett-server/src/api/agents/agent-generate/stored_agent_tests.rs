@@ -23,6 +23,8 @@ const PUBLIC_MODEL: &str = "gpt-4o";
 const KEY: &str = "stored-agent-fixture-key";
 const GENERATE: &str = "/api/agents/{id}/generate";
 const REQUEST_TOOL: &str = "Emit the fixture's unsolicited tool call.";
+const REQUEST_OTHER_TOOL: &str = "Emit the fixture's other tool call.";
+const REQUEST_BATCH: &str = "Emit both fixture tool calls.";
 const LIST_TOOL: &str = "list-available-agents";
 
 async fn fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn Error>> {
@@ -30,6 +32,9 @@ async fn fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn Error>> {
     let pool = storage.pool.clone();
     let router = crate::units::test_app(storage);
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    sqlx::query("INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1, 'local', 'local', 'Fixture', now(), now())")
+        .bind(crate::units::contract::agent_api::stored_scope::test_support::PROJECT)
+        .execute(&pool).await?;
     Ok((router, pool))
 }
 
@@ -57,7 +62,8 @@ async fn send_raw(
         .method(method)
         .uri(uri)
         .header("origin", "http://localhost")
-        .header(header::HOST, "localhost");
+        .header(header::HOST, "localhost")
+        .header("x-scarlett-project", crate::units::contract::agent_api::stored_scope::test_support::PROJECT.to_string());
     let request = if let Some(body) = body {
         builder
             .header(header::CONTENT_TYPE, "application/json")
@@ -114,6 +120,12 @@ async fn responses(
     Json(body): Json<Value>,
 ) -> Response {
     assert_eq!(headers["authorization"], format!("Bearer {KEY}"));
+    let batch = body["input"].as_array().is_some_and(|input| input.iter().any(|item|
+        item["role"] == "user" && item["content"].as_array().is_some_and(|parts|
+            parts.iter().any(|part| part["text"] == REQUEST_BATCH))));
+    let other_tool = body["input"].as_array().is_some_and(|input| input.iter().any(|item|
+        item["role"] == "user" && item["content"].as_array().is_some_and(|parts|
+            parts.iter().any(|part| part["text"] == REQUEST_OTHER_TOOL))));
     let emit_call = body["input"].as_array().is_some_and(|input| {
         !input
             .iter()
@@ -122,7 +134,7 @@ async fn responses(
                 item["role"] == "user"
                     && item["content"]
                         .as_array()
-                        .is_some_and(|parts| parts.iter().any(|part| part["text"] == REQUEST_TOOL))
+                        .is_some_and(|parts| parts.iter().any(|part| part["text"] == REQUEST_TOOL || part["text"] == REQUEST_OTHER_TOOL || part["text"] == REQUEST_BATCH))
             })
     });
     let stream = body["stream"] == true;
@@ -132,15 +144,29 @@ async fn responses(
         "output": [{"type":"message","id":"msg-stored-native","role":"assistant",
             "content":[{"type":"output_text","text":ANSWER}]}],
         "status": "completed",
-        "usage": {"input_tokens": 11, "output_tokens": 5, "total_tokens": 16}
+        "usage": {"input_tokens": 11, "output_tokens": 5, "total_tokens": 16,
+            "output_tokens_details":{"reasoning_tokens":3}}
     });
     if !emit_call {
+        if stream {
+            let frames = [
+                json!({"type":"response.output_text.delta","item_id":"msg-stored-native","output_index":0,"content_index":0,"delta":ANSWER}),
+                json!({"type":"response.completed","response":reply}),
+            ];
+            let sse = frames.iter().map(|frame| format!("data: {frame}\n\n")).collect::<String>();
+            return ([(header::CONTENT_TYPE, "text/event-stream")], sse).into_response();
+        }
         return Json(reply).into_response();
     }
     let call = json!({"type":"function_call","id":"fc_fixture","call_id":"call_fixture",
-        "name":LIST_TOOL,"arguments":"{}"});
+        "name":if other_tool { "list-available-tools" } else { LIST_TOOL },"arguments":"{}"});
     if !stream {
-        reply["output"] = json!([call]);
+        reply["output"] = if batch {
+            json!([call, {"type":"function_call","id":"fc_later","call_id":"call_later",
+                "name":"list-available-tools","arguments":"{}"}])
+        } else {
+            json!([call])
+        };
         return Json(reply).into_response();
     }
     reply["output"].as_array_mut().unwrap().push(call.clone());
@@ -175,6 +201,10 @@ async fn seed(pool: &PgPool) -> Result<(), sqlx::Error> {
         .bind(INSTRUCTIONS)
         .bind(json!({"provider": "openai", "name": MODEL}))
         .bind(json!({"provider": "openai", "name": PUBLIC_MODEL}))
+        .execute(pool).await?;
+    sqlx::query("UPDATE scarlett_agents SET org_id = 'local' WHERE id IN ('stored-native-agent', 'stored-draft-agent', 'stored-foreign-agent', 'stored-public-agent', 'stored-no-model-agent')")
+        .execute(pool).await?;
+    sqlx::query("UPDATE scarlett_agent_versions SET org_id = 'local' WHERE id IN ('ver-stored-native', 'ver-stored-draft', 'ver-stored-foreign', 'ver-stored-public', 'ver-stored-no-model')")
         .execute(pool).await?;
     Ok(())
 }
@@ -234,6 +264,29 @@ async fn published_local_stored_agent_config_reaches_the_generation_adapter()
     Ok(())
 }
 
+#[tokio::test]
+async fn response_cache_reuses_identical_turns_and_separates_prompts() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    seed(&pool).await?;
+    let model = Loopback::start().await?;
+    let router = model.router(router);
+    let option = json!({"responseCache":{"ttlSeconds":60}});
+    let (status, first) = generate(&router, "stored-native-agent", option.clone()).await?;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["text"], ANSWER);
+    let (status, second) = generate(&router, "stored-native-agent", option).await?;
+    assert_eq!(status, StatusCode::OK, "{second}");
+    assert_eq!(second["text"], ANSWER);
+    assert_ne!(first["runId"], second["runId"]);
+    assert_eq!(model.requests().len(), 1);
+    let (status, third) = generate(&router, "stored-native-agent", json!({"messages":"A different prompt", "responseCache":{"ttlSeconds":60}})).await?;
+    assert_eq!(status, StatusCode::OK, "{third}");
+    assert_eq!(model.requests().len(), 2);
+    let (status, _) = generate(&router, "stored-native-agent", json!({"responseCache":{"ttlSeconds":0}})).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    Ok(())
+}
 #[tokio::test]
 async fn stored_tool_choice_none_omits_tools_and_prevents_invocation() -> Result<(), Box<dyn Error>>
 {
@@ -430,6 +483,137 @@ async fn check_disabled_stream(router: &Router) -> Result<(), Box<dyn Error>> {
 }
 
 #[tokio::test]
+async fn stored_tool_definitions_reach_the_provider() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    seed(&pool).await?;
+    let schema = json!({"json":{"type":"object","properties":{}}});
+    sqlx::query("UPDATE scarlett_agent_versions SET tools=$1 WHERE id='ver-stored-native'")
+        .bind(json!({
+            "agents":{"id":LIST_TOOL,"description":"Find agents","inputSchema":schema.to_string()},
+            "tools":{"id":"list-available-tools","description":"Find tools","inputSchema":schema.to_string()}
+        }))
+        .execute(&pool).await?;
+    let provider = Loopback::start().await?;
+    let router = provider.router(router);
+    let (status, response) = generate(&router, "stored-native-agent", json!({"activeTools":[LIST_TOOL]})).await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    let requests = provider.requests();
+    let single = requests[0]["tools"].as_array().ok_or("missing single tool")?;
+    assert_eq!(single.len(), 1);
+    assert_eq!(single[0]["name"], LIST_TOOL);
+    assert_eq!(single[0]["description"], "Find agents");
+    let (status, response) = generate(&router, "stored-native-agent", json!({})).await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    let requests = provider.requests();
+    let tools = requests[1]["tools"].as_array().ok_or("missing tools")?;
+    assert_eq!(tools.len(), 2);
+    for (name, description) in [(LIST_TOOL, "Find agents"), ("list-available-tools", "Find tools")] {
+        let tool = tools.iter().find(|tool| tool["name"] == name).ok_or("missing tool")?;
+        assert_eq!(tool["description"], description);
+        assert_eq!(tool["parameters"]["type"], "object");
+        assert_eq!(tool["parameters"]["properties"], json!({}));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn stored_approval_options_suspend_and_resume_tool_execution() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    seed(&pool).await?;
+    let provider = Loopback::start().await?;
+    let router = provider.router(router);
+    for (per_tool, approved) in [(true, true), (false, false)] {
+        let tool = json!({"id":LIST_TOOL,"description":"List available agents.",
+            "inputSchema":json!({"json":{"type":"object","properties":{}}}).to_string(),
+            "requireApproval":per_tool});
+        sqlx::query(r#"UPDATE scarlett_agent_versions SET tools=$1, "defaultOptions"=$2 WHERE id='ver-stored-native'"#)
+            .bind(json!({(LIST_TOOL):tool}))
+            .bind(json!({"requireToolApproval":!per_tool}))
+            .execute(&pool).await?;
+        let (status, prepared) = send(&router, Method::POST,
+            "/api/agents/stored-native-agent/prepare", Some(json!({"messages":PROMPT}))).await?;
+        assert_eq!(status, StatusCode::OK, "{prepared}");
+        assert_eq!(prepared["workflowInput"]["toolsMetadata"][0]["requireApproval"], true);
+        if !per_tool {
+            assert_eq!(prepared["workflowInput"]["options"]["requireToolApproval"], true);
+        }
+        let run_id = format!("approval-{}", uuid::Uuid::new_v4());
+        let before = provider.requests().len();
+        let (status, suspended) = generate(&router, "stored-native-agent", json!({
+            "messages":REQUEST_TOOL,"runId":run_id
+        })).await?;
+        assert_eq!(status, StatusCode::OK, "{suspended}");
+        assert_eq!(suspended["finishReason"], "suspended");
+        assert_eq!(suspended["suspendPayload"]["requireToolApproval"]["toolName"], LIST_TOOL);
+        assert_eq!(suspended["suspendPayload"]["requireToolApproval"]["toolCallId"], "call_fixture");
+        assert_eq!(provider.requests().len(), before + 1);
+        let route = if approved { "approve-tool-call-generate" } else { "decline-tool-call-generate" };
+        let (status, result) = send(&router, Method::POST,
+            &format!("/api/agents/stored-native-agent/{route}"),
+            Some(json!({"runId":run_id,"toolCallId":"call_fixture"}))).await?;
+        assert_eq!(status, StatusCode::OK, "{result}");
+        assert_eq!(result["text"], ANSWER);
+        let requests = provider.requests();
+        assert_eq!(requests.len(), before + 2);
+        let initial_tool = &requests[before]["tools"][0];
+        assert_eq!(initial_tool["name"], LIST_TOOL);
+        assert_eq!(initial_tool["description"], "List available agents.");
+        assert_eq!(initial_tool["parameters"]["type"], "object");
+        assert_eq!(initial_tool["parameters"]["properties"], json!({}));
+        assert_eq!(requests[before + 1]["tools"][0], *initial_tool);
+        let output = requests[before + 1]["input"].as_array()
+            .and_then(|items| items.iter().find(|item| item["type"] == "function_call_output"))
+            .ok_or("missing continuation output")?;
+        let output: Value = serde_json::from_str(output["output"].as_str().ok_or("missing output")?)?;
+        if approved {
+            assert!(output["agents"].as_array().is_some_and(|agents| !agents.is_empty()));
+        } else {
+            assert_eq!(output["error"], "Tool call was not approved by the user");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn mixed_tool_approval_only_suspends_the_protected_tool() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    seed(&pool).await?;
+    let schema = json!({"json":{"type":"object","properties":{}}}).to_string();
+    sqlx::query("UPDATE scarlett_agent_versions SET tools=$1 WHERE id='ver-stored-native'")
+        .bind(json!({
+            "agents":{"id":LIST_TOOL,"description":"Find agents","inputSchema":schema,"requireApproval":true},
+            "tools":{"id":"list-available-tools","description":"Find tools","inputSchema":schema,"requireApproval":false}
+        })).execute(&pool).await?;
+    let provider = Loopback::start().await?;
+    let router = provider.router(router);
+    let (status, prepared) = send(&router, Method::POST,
+        "/api/agents/stored-native-agent/prepare", Some(json!({"messages":PROMPT}))).await?;
+    assert_eq!(status, StatusCode::OK, "{prepared}");
+    let metadata = prepared["workflowInput"]["toolsMetadata"].as_array().ok_or("missing metadata")?;
+    assert_eq!(metadata.iter().find(|tool| tool["name"] == LIST_TOOL).ok_or("missing protected tool")?["requireApproval"], true);
+    assert!(metadata.iter().find(|tool| tool["name"] == "list-available-tools").ok_or("missing unprotected tool")?.get("requireApproval").is_none());
+    let (status, result) = generate(&router, "stored-native-agent", json!({"messages":REQUEST_OTHER_TOOL})).await?;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["text"], ANSWER);
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    let output = requests[1]["input"].as_array().and_then(|items|
+        items.iter().find(|item| item["type"] == "function_call_output"))
+        .ok_or("missing unprotected tool result")?;
+    let result: Value = serde_json::from_str(output["output"].as_str().ok_or("missing output")?)?;
+    assert!(result["tools"].is_array(), "{result}");
+    let (status, result) = generate(&router, "stored-native-agent", json!({"messages":REQUEST_TOOL})).await?;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["finishReason"], "suspended");
+    assert_eq!(result["suspendPayload"]["requireToolApproval"]["toolName"], LIST_TOOL);
+    assert_eq!(provider.requests().len(), 3);
+    Ok(())
+}
+
+#[tokio::test]
 async fn draft_stored_agent_is_not_widened_to_generation() -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
@@ -549,6 +733,42 @@ async fn generation_rejects_an_unowned_private_agent_and_an_unresolved_active_ve
     Ok(())
 }
 #[tokio::test]
+async fn reasoning_model_stream_without_memory_returns_text_and_distinct_agent_run_ids() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    seed(&pool).await?;
+    sqlx::query(r#"UPDATE scarlett_agent_versions SET model = $1 WHERE id IN ('ver-stored-native','ver-stored-public')"#)
+        .bind(json!({"provider":"openai","name":"o4-mini"}))
+        .execute(&pool).await?;
+    let provider = Loopback::start().await?;
+    let router = provider.router(router);
+    let mut run_ids = Vec::new();
+    for agent in ["stored-native-agent", "stored-public-agent"] {
+        let response = send_raw(&router, Method::POST, &format!("/api/agents/{agent}/stream"),
+            Some(json!({"messages":PROMPT}))).await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = tokio::time::timeout(Duration::from_secs(5), axum::body::to_bytes(response.into_body(), 64 * 1024)).await??;
+        let events = std::str::from_utf8(&bytes)?.lines()
+            .filter_map(|line| line.strip_prefix("data: "))
+            .filter(|line| *line != "[DONE]")
+            .map(serde_json::from_str::<Value>).collect::<Result<Vec<_>, _>>()?;
+        let run_id = events.first().and_then(|event| event["runId"].as_str()).ok_or("missing run ID")?;
+        assert!(uuid::Uuid::parse_str(run_id).is_ok());
+        assert!(events.iter().all(|event| event["runId"] == run_id));
+        assert!(events.iter().any(|event| event["type"] == "text-delta" && event["payload"]["text"] == ANSWER), "{events:?}");
+        assert!(events.iter().any(|event| event["type"] == "finish" &&
+            event["payload"]["output"]["usage"]["reasoningTokens"] == 3), "{events:?}");
+        assert!(!events.iter().any(|event| event["type"] == "error"), "{events:?}");
+        run_ids.push(run_id.to_owned());
+    }
+    assert_ne!(run_ids[0], run_ids[1]);
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    assert!(requests.iter().all(|request| request["model"] == "o4-mini" && request["stream"] == true));
+    Ok(())
+}
+
+#[tokio::test]
 async fn published_agent_without_explicit_model_config_is_rejected() -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
@@ -565,3 +785,42 @@ async fn published_agent_without_explicit_model_config_is_rejected() -> Result<(
     assert!(model.requests().is_empty());
     Ok(())
 }
+
+#[path = "approval_batch_tests.rs"]
+mod approval_batch_tests;
+
+#[path = "stored_skill_tests.rs"]
+mod stored_skill_tests;
+#[path = "personal_data_tests.rs"]
+mod personal_data_tests;
+#[path = "stream_pacing_tests.rs"]
+mod stream_pacing_tests;
+#[path = "stored_input_tests.rs"]
+mod stored_input_tests;
+
+#[path = "stored_tool_selection_tests.rs"]
+mod stored_tool_selection_tests;
+
+#[path = "stored_context_tests.rs"]
+mod stored_context_tests;
+
+#[path = "optional_memory_tests.rs"]
+mod optional_memory_tests;
+
+#[path = "reasoning_memory_tests.rs"]
+mod reasoning_memory_tests;
+
+#[path = "preparation_corpus_tests.rs"]
+mod preparation_corpus_tests;
+
+#[path = "memory_options_tests.rs"]
+mod memory_options_tests;
+
+#[path = "model_options_tests.rs"]
+mod model_options_tests;
+
+#[path = "stream_admission_tests.rs"]
+mod stream_admission_tests;
+
+#[path = "prepared_conversation_tests.rs"]
+mod prepared_conversation_tests;

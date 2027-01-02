@@ -9,11 +9,12 @@ async fn mounted_agent_objective_lifecycle_scopes_mutations_and_rejects_invalid_
     let peer_thread_id = format!("mounted-agent-objective-peer-{}", uuid::Uuid::new_v4());
     for (id, resource_id) in [(&thread_id, "local"), (&peer_thread_id, "local")] {
         sqlx::query(
-            r#"INSERT INTO scarlett_threads (id, "resourceId", title, "createdAt", "updatedAt")
-               VALUES ($1, $2, 'objective contract fixture', now(), now())"#,
+            r#"INSERT INTO scarlett_threads (id, "resourceId", title, "createdAt", "updatedAt", org_id, project_id)
+               VALUES ($1, $2, 'objective contract fixture', now(), now(), 'local', $3::uuid)"#,
         )
         .bind(id)
         .bind(resource_id)
+        .bind(V1_PROJECT)
         .execute(&fx.pool)
         .await?;
     }
@@ -216,10 +217,11 @@ async fn repeating_an_objective_replaces_its_state() -> TestResult<()> {
     let router = router_for(&fx).await?;
     let thread_id = "mounted-agent-objective-repeat";
     sqlx::query(
-        r#"INSERT INTO scarlett_threads (id, "resourceId", title, "createdAt", "updatedAt")
-           VALUES ($1, 'local', 'objective repeat fixture', now(), now())"#,
+        r#"INSERT INTO scarlett_threads (id, "resourceId", title, "createdAt", "updatedAt", org_id, project_id)
+           VALUES ($1, 'local', 'objective repeat fixture', now(), now(), 'local', $2::uuid)"#,
     )
     .bind(thread_id)
+    .bind(V1_PROJECT)
     .execute(&fx.pool)
     .await?;
     let path = format!("/api/agents/code-agent/threads/{thread_id}/objective");

@@ -37,7 +37,7 @@ pub fn validate_graph(graph: &[Value]) -> Result<(), String> {
     let mut ids = HashSet::new();
     let mut leaves = 0usize;
     for (index, entry) in graph.iter().enumerate() {
-        validate_entry(entry, &format!("graph.{index}"), &mut ids, &mut leaves)?;
+        validate_entry(entry, &format!("graph.{index}"), &mut ids, &mut leaves, 0)?;
     }
     Ok(())
 }
@@ -47,7 +47,11 @@ fn validate_entry<'a>(
     path: &str,
     ids: &mut HashSet<&'a str>,
     leaves: &mut usize,
+    depth: usize,
 ) -> Result<(), String> {
+    if depth > 32 {
+        return Err(format!("{path} exceeds workflow nesting limit."));
+    }
     let object = entry
         .as_object()
         .ok_or_else(|| format!("{path} must be an object."))?;
@@ -59,7 +63,7 @@ fn validate_entry<'a>(
     reject_unknown(object, allowed, path)?;
     validate_id(object, kind, path, ids)?;
     count_leaf(kind, path, leaves)?;
-    validate_kind(object, kind, path, ids, leaves)
+    validate_kind(object, kind, path, ids, leaves, depth)
 }
 
 fn unsupported_kind(path: &str, kind: &str) -> String {
@@ -71,7 +75,14 @@ fn allowed_keys(kind: &str, path: &str) -> Result<&'static [&'static str], Strin
         "mapping" => Ok(&["type", "id", "mapConfig", "description", "metadata"]),
         "sleep" => Ok(&["type", "id", "duration"]),
         "sleepUntil" => Ok(&["type", "id", "date"]),
-        "parallel" => Ok(&["type", "id", "description", "metadata", "steps"]),
+        "parallel" | "sequence" => Ok(&["type", "id", "description", "metadata", "steps"]),
+        "conditional" | "branch" => Ok(&["type", "id", "description", "metadata", "steps", "predicates"]),
+        "foreach" => Ok(&["type", "id", "step", "opts", "description", "metadata"]),
+        "loop" => Ok(&["type", "id", "step", "loopType", "condition", "maxIterations", "description", "metadata"]),
+        "agent" => Ok(&["type", "id", "agentId", "inputSchema", "outputSchema", "description", "metadata"]),
+        "tool" => Ok(&["type", "id", "toolId", "inputSchema", "outputSchema", "description", "metadata"]),
+        "workflow" => Ok(&["type", "id", "workflowId", "inputSchema", "outputSchema", "description", "metadata"]),
+        "suspend" => Ok(&["type", "id", "resumeSchema", "suspendSchema", "resumeLabel", "payload", "description", "metadata"]),
         _ => Err(unsupported_kind(path, kind)),
     }
 }
@@ -83,7 +94,7 @@ fn validate_id<'a>(
     ids: &mut HashSet<&'a str>,
 ) -> Result<(), String> {
     let id_value = object.get("id");
-    if kind != "parallel" && id_value.is_none() {
+    if !matches!(kind, "parallel" | "sequence" | "conditional" | "branch" | "foreach" | "loop") && id_value.is_none() {
         return Err(format!("{path}.id must be a non-empty string."));
     }
     let Some(value) = id_value else {
@@ -101,7 +112,7 @@ fn validate_id<'a>(
 }
 
 fn count_leaf(kind: &str, path: &str, leaves: &mut usize) -> Result<(), String> {
-    if kind == "parallel" {
+    if matches!(kind, "parallel" | "sequence" | "conditional" | "branch" | "foreach" | "loop") {
         return Ok(());
     }
     if *leaves >= MAX_LEAVES {
@@ -119,6 +130,7 @@ fn validate_kind<'a>(
     path: &str,
     ids: &mut HashSet<&'a str>,
     leaves: &mut usize,
+    depth: usize,
 ) -> Result<(), String> {
     match kind {
         "mapping" => {
@@ -131,6 +143,7 @@ fn validate_kind<'a>(
             if !parsed.is_object() {
                 return Err(format!("{path}.mapConfig must be a JSON object."));
             }
+            validate_mapping_templates(&parsed, path)?;
         }
         "sleep" => {
             let duration = object
@@ -147,7 +160,43 @@ fn validate_kind<'a>(
             chrono::DateTime::parse_from_rfc3339(date)
                 .map_err(|_| format!("{path}.date must be an RFC3339 timestamp."))?;
         }
-        "parallel" => {
+        "agent" | "tool" | "workflow" => {
+            let field = format!("{kind}Id");
+            if !object.get(&field).and_then(Value::as_str).is_some_and(|id| !id.trim().is_empty()) {
+                return Err(format!("{path}.{field} must be a non-empty string."));
+            }
+        }
+        "suspend" => {
+            if object.get("suspendSchema").is_some_and(|schema| !schema.is_object())
+                || object.get("resumeLabel").is_some_and(|label| !label.is_string()) {
+                return Err(format!("{path} requires an object suspendSchema and string resumeLabel."));
+            }
+            if object.get("resumeSchema").is_some_and(|schema| !schema.is_object()) {
+                return Err(format!("{path}.resumeSchema must be an object."));
+            }
+        }
+        "foreach" | "loop" => {
+            if kind == "foreach" {
+                if let Some(opts) = object.get("opts") {
+                    let opts = opts.as_object().ok_or_else(|| format!("{path}.opts must be an object."))?;
+                    reject_unknown(opts, &["concurrency"], path)?;
+                    if opts.get("concurrency").is_some_and(|n| !matches!(n.as_u64(), Some(1..=64))) {
+                        return Err(format!("{path}.opts.concurrency must be between 1 and 64."));
+                    }
+                }
+            } else {
+                if !matches!(object.get("loopType").and_then(Value::as_str), Some("dowhile" | "dountil")) {
+                    return Err(format!("{path}.loopType must be dowhile or dountil."));
+                }
+                if object.get("maxIterations").is_some_and(|n| !matches!(n.as_u64(), Some(1..=1024))) {
+                    return Err(format!("{path}.maxIterations must be between 1 and 1024."));
+                }
+                validate_predicate(object.get("condition"), path)?;
+            }
+            let child = object.get("step").ok_or_else(|| format!("{path}.step is required."))?;
+            validate_entry(child, &format!("{path}.step"), ids, leaves, depth + 1)?;
+        }
+        "parallel" | "sequence" | "conditional" | "branch" => {
             let steps = object
                 .get("steps")
                 .and_then(Value::as_array)
@@ -155,16 +204,21 @@ fn validate_kind<'a>(
             if steps.is_empty() {
                 return Err(format!("{path}.steps must not be empty."));
             }
-            for (index, child) in steps.iter().enumerate() {
-                if !matches!(
-                    child.get("type").and_then(Value::as_str),
-                    Some("sleep" | "sleepUntil")
-                ) {
-                    return Err(format!(
-                        "{path}.steps.{index} must be a sleep or sleepUntil leaf."
-                    ));
+            if matches!(kind, "conditional" | "branch") {
+                let predicates = object.get("predicates").and_then(Value::as_array)
+                    .ok_or_else(|| format!("{path}.predicates must be an array."))?;
+                if predicates.len() != steps.len() {
+                    return Err(format!("{path} requires one predicate per branch."));
                 }
-                validate_entry(child, &format!("{path}.steps.{index}"), ids, leaves)?;
+                for predicate in predicates {
+                    validate_predicate(Some(predicate), path)?;
+                }
+            }
+            for (index, child) in steps.iter().enumerate() {
+                if kind == "parallel" && child.get("id").is_none() {
+                    return Err(format!("{path}.steps.{index}.id is required."));
+                }
+                validate_entry(child, &format!("{path}.steps.{index}"), ids, leaves, depth + 1)?;
             }
         }
         _ => return Err(unsupported_kind(path, kind)),
@@ -172,6 +226,38 @@ fn validate_kind<'a>(
     Ok(())
 }
 
+fn validate_mapping_templates(mapping: &Value, path: &str) -> Result<(), String> {
+    let Some(fields) = mapping.as_object() else {
+        return Ok(());
+    };
+    for (field, source) in fields {
+        if source.get("value").is_some() || source.get("path").is_some() || source.get("requestContextPath").is_some() {
+            continue;
+        }
+        if let Some(template) = source.get("template").and_then(Value::as_str) {
+            crate::contracts::workflow_mapping_template::validate_template(template)
+                .map_err(|error| format!("{path}.mapConfig.{field}: {error}"))?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_predicate(predicate: Option<&Value>, path: &str) -> Result<(), String> {
+    let Some(predicate) = predicate else {
+        return Err(format!("{path} requires a predicate."));
+    };
+    if predicate.is_boolean() {
+        return Ok(());
+    }
+    let valid = match predicate["op"].as_str() {
+        Some("truthy" | "falsy") => predicate.get("value").is_some(),
+        Some("eq" | "ne" | "lt" | "lte" | "gt" | "gte") => {
+            predicate.get("left").is_some() && predicate.get("right").is_some()
+        }
+        _ => false,
+    };
+    if valid { Ok(()) } else { Err(format!("{path} has an invalid predicate.")) }
+}
 fn reject_unknown(object: &Map<String, Value>, allowed: &[&str], path: &str) -> Result<(), String> {
     object
         .keys()
@@ -235,6 +321,46 @@ mod tests {
     use super::{MAX_LEAVES, admit, fingerprint};
     use serde_json::json;
 
+    #[test]
+    fn nesting_limit_is_independent_of_container_kind() {
+        for kind in ["foreach", "sequence"] {
+            let mut entry = json!({"type":"sleep", "id":"wait", "duration":1});
+            for _ in 0..32 {
+                entry = if kind == "foreach" { json!({"type":kind,"step":entry}) } else { json!({"type":kind,"steps":[entry]}) };
+            }
+            assert!(admit(&json!({"graph":[entry.clone()]})).is_ok());
+            let nested = if kind == "foreach" { json!({"type":kind,"step":entry}) } else { json!({"type":kind,"steps":[entry]}) };
+            assert!(admit(&json!({"graph":[nested]})).is_err());
+        }
+    }
+
+    #[test]
+    fn graph_admission_rejects_empty_and_unqualified_step_placeholders() {
+        for template in ["${}", "${stepResults}", "${stepResults.}"] {
+            let definition = json!({"graph":[{"id":"mapped","type":"mapping","mapConfig":serde_json::to_string(&json!({"value":{"template":template}})).expect("mapping JSON")}]});
+            let error = admit(&definition).expect_err("invalid placeholder must fail admission");
+            assert!(error.contains(template), "{error}");
+        }
+    }
+
+    #[test]
+    fn graph_admission_accepts_scalar_step_output_placeholder() {
+        let definition = json!({"graph":[
+            {"id":"first","type":"sleep","duration":1},
+            {"id":"mapped","type":"mapping","mapConfig":serde_json::to_string(&json!({"value":{"template":"${stepResults.first}"}})).expect("mapping JSON")}
+        ]});
+        assert!(admit(&definition).is_ok());
+    }
+
+    #[test]
+    fn graph_admission_rejects_unknown_template_namespace() {
+        let definition = json!({"graph":[{"id":"mapped","type":"mapping","mapConfig":serde_json::to_string(&json!({"value":{"template":"${unknown.value}"}})).expect("mapping JSON")}]});
+        let error = admit(&definition).expect_err("unknown namespace must fail admission");
+        assert!(error.contains("unknown namespace"), "{error}");
+        assert!(error.contains("unknown"), "{error}");
+        let valid = json!({"graph":[{"id":"mapped","type":"mapping","mapConfig":"{\"value\":{\"template\":\"${inputData.value}\"}}"}]});
+        assert!(admit(&valid).is_ok());
+    }
     #[test]
     fn marker_does_not_change_the_fingerprint_or_admission_rules() {
         let mut definition =

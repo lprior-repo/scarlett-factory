@@ -8,7 +8,6 @@ pub struct ScreenContext {
     pub run_id: String,
     pub query: std::collections::BTreeMap<String, String>,
     pub api: Api,
-    pub source_loader: Option<super::model::source::SourceLoader>,
 }
 
 impl ScreenContext {
@@ -18,13 +17,7 @@ impl ScreenContext {
             run_id,
             query: Default::default(),
             api,
-            source_loader: None,
         }
-    }
-
-    pub fn with_source_loader(mut self, loader: super::model::source::SourceLoader) -> Self {
-        self.source_loader = Some(loader);
-        self
     }
 
     pub fn first(&self, key: &str) -> Option<&str> {
@@ -84,7 +77,6 @@ pub fn Notice(message: String, error: bool, on_retry: Option<EventHandler<()>>) 
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EvidenceTab {
-    Source,
     Logs,
     Events,
     Artifacts,
@@ -94,7 +86,6 @@ pub enum EvidenceTab {
 impl EvidenceTab {
     pub fn suffix(self) -> &'static str {
         match self {
-            Self::Source => "source",
             Self::Logs => "logs",
             Self::Events => "events",
             Self::Artifacts => "artifacts",
@@ -104,7 +95,6 @@ impl EvidenceTab {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Source => "Graph Source",
             Self::Logs => "Run Logs",
             Self::Events => "Run Events",
             Self::Artifacts => "Artifacts",
@@ -113,8 +103,7 @@ impl EvidenceTab {
     }
 }
 
-pub const TABS: [EvidenceTab; 5] = [
-    EvidenceTab::Source,
+pub const TABS: [EvidenceTab; 4] = [
     EvidenceTab::Logs,
     EvidenceTab::Events,
     EvidenceTab::Artifacts,
@@ -259,7 +248,6 @@ pub fn evidence_route(context: &ScreenContext, tab: Option<EvidenceTab>) -> crat
             run_id,
             view: None,
         },
-        Some(EvidenceTab::Source) => crate::routes::Route::RunSource { project_id, run_id },
         Some(EvidenceTab::Settings) => crate::routes::Route::RunSettings {
             project_id,
             run_id,

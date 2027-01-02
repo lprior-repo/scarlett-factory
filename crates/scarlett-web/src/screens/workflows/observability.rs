@@ -255,7 +255,7 @@ fn ObservabilityTracesContent(filters: ObservabilityFilters) -> Element {
 }
 
 #[component]
-fn TraceResults(filters: ObservabilityFilters, on_page: EventHandler<u64>) -> Element {
+pub(crate) fn TraceResults(filters: ObservabilityFilters, on_page: EventHandler<u64>) -> Element {
     let project = workflow_project().0;
     let resource_filters = filters.clone();
     let resource_project = project.clone();
@@ -343,18 +343,18 @@ fn entity_route(project: &str, entity_type: &str, entity_id: &str) -> Route {
 pub(super) fn TracePagination(page: Pagination, on_page: EventHandler<u64>) -> Element {
     let page_label = format!(
         "Page {} of {}",
-        page.page + 1,
-        page.total.div_ceil(page.per_page.max(1))
+        page.page.saturating_add(1),
+        page.total.div_ceil(page.per_page.max(1)).max(1)
     );
     let previous = page.page.saturating_sub(1);
-    let next = page.page + 1;
+    let next = page.page.saturating_add(1);
     rsx! {
         nav { class: "workflows-pagination", aria_label: "Trace pages",
             if page.page > 0 {
                 button { r#type: "button", onclick: move |_| on_page.call(previous), "Previous" }
             }
             span { "{page_label}" }
-            if page.has_more {
+            if page.has_more && next > page.page {
                 button { r#type: "button", onclick: move |_| on_page.call(next), "Next" }
             }
         }
@@ -417,6 +417,32 @@ fn ObservabilityTraceContent(trace_id: String, filters: ObservabilityFilters) ->
 mod tests {
     use super::super::agent_api_model::traces_path;
     use super::*;
+
+    fn empty_pagination() -> Element {
+        rsx! { TracePagination { page: Pagination::default(), on_page: move |_| {} } }
+    }
+
+    #[test]
+    fn empty_trace_results_show_one_page() {
+        let mut dom = VirtualDom::new(empty_pagination);
+        dom.rebuild_in_place();
+        let html = dioxus_ssr::render(&dom);
+        assert!(html.contains("Page 1 of 1"), "{html}");
+        assert!(!html.contains("Next"), "{html}");
+    }
+
+    fn last_representable_pagination() -> Element {
+        rsx! { TracePagination { page: Pagination { page: u64::MAX, per_page: 1, total: u64::MAX, has_more: true }, on_page: move |_| {} } }
+    }
+
+    #[test]
+    fn maximum_page_does_not_offer_a_nonadvancing_next_button() {
+        let mut dom = VirtualDom::new(last_representable_pagination);
+        dom.rebuild_in_place();
+        let html = dioxus_ssr::render(&dom);
+        assert!(html.contains("Previous"), "{html}");
+        assert!(!html.contains("Next"), "{html}");
+    }
 
     #[test]
     fn filters_encode_values_and_retain_paging() {

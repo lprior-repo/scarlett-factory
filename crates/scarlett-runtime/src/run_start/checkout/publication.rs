@@ -210,6 +210,7 @@ pub(super) fn verify_receipt(
         && receipt.worker_id == binding.worker_id
         && receipt.author_id == binding.worker_id
         && receipt.author_id != receipt.reviewer_id
+        && receipt.reviewer_id == format!("ed25519:{}", blake3::hash(binding.public_key).to_hex())
         && receipt.base == binding.base
         && receipt.branch == binding.branch
         && receipt.repository == binding.repository
@@ -1729,7 +1730,7 @@ mod tests {
             "generation":binding.generation,
             "worker_id":binding.worker_id,
             "author_id":binding.worker_id,
-            "reviewer_id":"reviewer-b",
+            "reviewer_id":format!("ed25519:{}", blake3::hash(ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32]).expect("valid seed").public_key().as_ref()).to_hex()),
             "tree":binding.tree,
             "base":binding.base,
             "branch":binding.branch,
@@ -1745,6 +1746,17 @@ mod tests {
             "artifact_id":binding.artifact_id
         }))
         .expect("test receipt serializes")
+    }
+
+    #[test]
+    fn signed_receipt_rejects_another_reviewer_identity() {
+        let expected = binding();
+        let bytes = receipt(expected);
+        assert!(verify_signed_typed(&bytes, expected).is_ok());
+        let mut value: serde_json::Value = serde_json::from_slice(&bytes).expect("valid receipt");
+        value["reviewer_id"] = json!("another-reviewer");
+        let changed = serde_json::to_vec(&value).expect("valid JSON");
+        assert_eq!(verify_signed_typed(&changed, expected), Err(ReceiptRejection::Mismatch));
     }
 
     #[test]

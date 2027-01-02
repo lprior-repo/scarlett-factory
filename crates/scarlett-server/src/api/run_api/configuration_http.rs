@@ -404,3 +404,7 @@ async fn delete_environment(
         .await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
+
+#[cfg(test)]
+#[path = "configuration-http-tests.rs"]
+mod tests;

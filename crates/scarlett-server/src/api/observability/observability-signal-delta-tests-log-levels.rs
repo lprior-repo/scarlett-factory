@@ -124,8 +124,8 @@ async fn mounted_log_page_cursor_resumes_native_review_ingestion_without_scope_w
     assert_eq!(page.1["logs"][0]["message"], "Verification approved");
     assert_eq!(page.1["logs"][0]["serviceName"], "scarlett");
     assert_eq!(page.1["logs"][0]["entityId"], "verified-factory");
-    assert!(page.1["logs"][0].get("userId").is_none());
-    assert!(page.1["logs"][0].get("organizationId").is_none());
+    assert_eq!(page.1["logs"][0]["userId"], "local");
+    assert_eq!(page.1["logs"][0]["organizationId"], "local");
     let cursor = page.1["deltaCursor"]
         .as_str()
         .ok_or("page cursor missing")?;

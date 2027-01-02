@@ -79,6 +79,7 @@ async fn json_request(
         .uri(path)
         .header(header::HOST, "localhost")
         .header(header::ORIGIN, "http://localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header(header::CONTENT_TYPE, "application/json")
         .body(body.map_or_else(Body::empty, |body| Body::from(body.to_string())))?;
     let response = router.clone().oneshot(request).await?;
@@ -110,7 +111,9 @@ async fn discovered_custom_model_passes_controller_readiness_then_persists_infer
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
     crate::fresh_schema::reconcile_scarlett_tables(&storage.pool).await?;
     crate::units::custom_provider_readiness::ensure_schema(&storage.pool).await?;
+    sqlx::query("INSERT INTO projects (id,org_id,created_by,name,created_at,updated_at) VALUES ('00000000-0000-4000-8000-000000000001','local','local','Fixture',now(),now())").execute(&storage.pool).await?;
     ensure_thread(&storage.pool, "discovery-refusal-session", "local", "").await?;
+    sqlx::query("UPDATE scarlett_threads SET org_id='local', project_id='00000000-0000-4000-8000-000000000001' WHERE id='discovery-refusal-session'").execute(&storage.pool).await?;
     let (router, _runtime, _shutdown) = app_router(storage.clone(), provider_url.clone());
     let (status, check) = json_request(
         &router,

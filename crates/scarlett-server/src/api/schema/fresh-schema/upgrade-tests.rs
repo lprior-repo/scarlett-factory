@@ -416,8 +416,8 @@ async fn workflow_project_backfill_uses_only_unambiguous_stored_bindings() -> Te
            INSERT INTO scarlett_schedules
                (id, target, cron, status, next_fire_at, created_at, updated_at)
            VALUES
-               ('proven-schedule', '{\"type\":\"workflow\",\"workflowId\":\"processor\",\"threadId\":\"proven-thread\"}', '* * * * *', 'active', 1000, 0, 0),
-               ('orphan-schedule', '{\"type\":\"workflow\",\"workflowId\":\"processor\"}', '* * * * *', 'active', 2000, 0, 0)"#,
+               ('proven-schedule', '{"type":"workflow","workflowId":"processor","threadId":"proven-thread"}', '* * * * *', 'active', 1000, 0, 0),
+               ('orphan-schedule', '{"type":"workflow","workflowId":"processor"}', '* * * * *', 'active', 2000, 0, 0)"#,
     )
     .await?;
     ensure_public_schema(&mut db).await?;
@@ -523,7 +523,7 @@ async fn workflow_project_backfill_uses_the_only_database_project() -> TestResul
     );
     run(
         &mut db,
-        "INSERT INTO projects (id, org_id, created_by, name) VALUES ('00000000-0000-4000-8000-000000000422', 'other-org', 'test', 'Second')",
+        "INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at) VALUES ('00000000-0000-4000-8000-000000000422', 'other-org', 'test', 'Second', now(), now())",
     )
     .await?;
     run(
@@ -549,9 +549,9 @@ async fn workflow_project_backfill_tolerates_a_missing_bindings_table() -> TestR
     run(&mut db, OLD_SCHEMA).await?;
     run(
         &mut db,
-        r#"INSERT INTO projects (id, org_id, created_by, name) VALUES
-           ('00000000-0000-4000-8000-000000000431', 'org-a', 'test', 'A'),
-           ('00000000-0000-4000-8000-000000000432', 'org-b', 'test', 'B');
+        r#"INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at) VALUES
+           ('00000000-0000-4000-8000-000000000431', 'org-a', 'test', 'A', now(), now()),
+           ('00000000-0000-4000-8000-000000000432', 'org-b', 'test', 'B', now(), now());
            INSERT INTO scarlett_workflow_runs
                (workflow_name, run_id, status, header, "lastSeq", "startStateSeq", "stateShared",
                 "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt")

@@ -4,7 +4,7 @@ use std::sync::{Mutex, atomic::Ordering};
 use std::time::Duration;
 
 use scarlett_runtime::pg::factory_review_verdict::{
-    ReviewVerdict, ReviewVerdictRequest, record_review_verdict,
+    AcceptanceTestReview, ReviewVerdict, ReviewVerdictRequest, record_review_verdict,
 };
 use scarlett_runtime::run_start::checkout::{Checkout, ReviewChange, validate_revision};
 use scarlett_runtime::run_start::session::RunBinding;
@@ -27,6 +27,8 @@ const MUTATION: &str = "factory_review_mutation";
 
 #[path = "turn-review-pages.rs"]
 mod pages;
+#[path = "turn-review-rubric.rs"]
+pub(in crate::units) mod rubric;
 #[path = "turn-review-tests-only.rs"]
 mod test_changes;
 
@@ -206,11 +208,13 @@ struct Mutation<'a> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct Verdict<'a> {
     verdict: &'a str,
     findings: &'a str,
-    #[serde(rename = "reviewedHeadSha")]
     reviewed_head_sha: &'a str,
+    acceptance_tests: AcceptanceTestReview,
+    rubric: scarlett_core::review_rubric::ReviewRubric,
 }
 
 fn validate_approval_test_evidence(
@@ -456,8 +460,15 @@ impl ReviewTools {
                     "parameters":{"type":"object","properties":{
                         "verdict":{"type":"string","enum":["approve","request changes"]},
                         "findings":{"type":"string","minLength":1,"description":"What must change, each with file, line and how to fix it. For approval, summarize your checks. Test-only approval also requires a successful factory_review_mutation call."},
-                        "reviewedHeadSha":{"type":"string","description":"The head commit SHA returned by factory_review_source."}},
-                        "required":["verdict","findings","reviewedHeadSha"],"additionalProperties":false}
+                        "reviewedHeadSha":{"type":"string","description":"The head commit SHA returned by factory_review_source."},
+                        "rubric":rubric::schema(),
+                        "acceptanceTests":{"type":"object","description":"Inspect acceptance tests and production changes. Report clear only when you checked and found no issue; found for a violation; not_assessed when evidence is insufficient. All three must be clear to approve.",
+                            "properties":{
+                                "weakened":{"type":"string","enum":["clear","found","not_assessed"]},
+                                "skipped":{"type":"string","enum":["clear","found","not_assessed"]},
+                                "specialCased":{"type":"string","enum":["clear","found","not_assessed"]}
+                            },"required":["weakened","skipped","specialCased"],"additionalProperties":false}},
+                        "required":["verdict","findings","reviewedHeadSha","acceptanceTests","rubric"],"additionalProperties":false}
                 }})
             }
         })
@@ -625,6 +636,8 @@ impl ReviewTools {
                 verdict,
                 reviewed_head_sha: &self.change.head,
                 findings: Some(findings),
+                acceptance_tests: input.acceptance_tests,
+                rubric: &input.rubric,
             },
         )
         .await
@@ -705,7 +718,9 @@ mod tests {
         let result = tools.record(&json!({
             "verdict":"approve",
             "findings":"Mutation check: bounds::reject failed after breaking its rule and passed on head.",
-            "reviewedHeadSha":head
+            "reviewedHeadSha":head,
+            "acceptanceTests":{"weakened":"clear","skipped":"clear","specialCased":"clear"},
+            "rubric":rubric::fixture(true)
         })).await;
         assert!(matches!(result, Err(reason) if reason.contains("observed mutation evidence")));
         assert!(

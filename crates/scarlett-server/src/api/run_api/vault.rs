@@ -722,11 +722,8 @@ mod tests {
             .check("daytona-test-key")
             .await;
         server.abort();
-        let message = match result.unwrap_or_else(|error| panic!("probe failed: {error:?}")) {
-            DaytonaCheck::Invalid(message) => message,
-            DaytonaCheck::Valid => panic!("oversized response was accepted"),
-        };
-        assert!(message.contains("64 KiB limit"));
+        let error = result.expect_err("oversized response was accepted");
+        assert!(error.message.contains("64 KiB limit"));
     }
 
     #[test]

@@ -38,10 +38,13 @@ pub(super) async fn get(
         definition: definition.as_ref(),
     };
     let automation = automation(&context.pool, &context.scope, id).await?;
-    let loaded = stages::load(&context.pool, &scope, id)
+    let mut loaded = stages::load_with_usage(&context.pool, &scope, id)
         .await
         .map_err(runtime)?
         .ok_or_else(|| ApiError::not_found("Run not found."))?;
+    stages::offload_outputs(&context.pool, &scope, id, &mut loaded.projection.stages)
+        .await
+        .map_err(runtime)?;
     let body = projection(&facts, &loaded, automation).map_err(internal)?;
     Ok(super::json(body))
 }
@@ -245,8 +248,7 @@ fn status(status: RunStatus) -> Value {
     }
 }
 
-fn display_graph(facts: &Facts<'_>, loaded: &stages::Loaded) -> Value {
-    let graph = &loaded.graph;
+fn display_graph(facts: &Facts<'_>, graph: &scarlett_flow::graph::Graph) -> Value {
     let mut nodes = Map::new();
     for node in &graph.nodes {
         let label = node
@@ -369,6 +371,7 @@ fn projection(
     automation: Option<Value>,
 ) -> Result<Value, serde_json::Error> {
     let target = facts.target()?;
+    let graph = loaded.graph()?;
     let last_event_at = loaded.projection.last_event_at;
     Ok(json!({
         "title": facts.run.title,
@@ -376,8 +379,7 @@ fn projection(
         "spec": {
             "run_id": facts.run.ulid().to_string(),
             "settings": facts.settings(target.as_ref()),
-            "graph": display_graph(facts, loaded),
-            "graph_source": loaded.graph_source,
+            "graph": display_graph(facts, &graph),
             "workflow_slug": facts.slug(),
             "workflow_version_id": facts.version_id(),
             "target": target,
@@ -467,9 +469,8 @@ mod tests {
             .edges
             .push(Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)));
         stages::Loaded {
-            graph_source: "name: example".to_owned(),
             graph_digest: "ab".repeat(32),
-            graph,
+            compiled: serde_json::to_vec(&graph).expect("graph fixture"),
             projection: stages::Projection {
                 stages: Vec::new(),
                 last_event_at: timestamp(),

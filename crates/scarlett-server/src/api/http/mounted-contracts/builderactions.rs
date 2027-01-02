@@ -8,6 +8,52 @@ use axum::{
 use std::sync::{Arc, Mutex};
 use tokio::{net::TcpListener, sync::Notify};
 const BASE: &str = "/api/agent-builder/workflow-builder";
+
+#[tokio::test]
+async fn workflow_resume_routes_continue_only_the_owned_suspension_once() -> TestResult {
+    for route in ["resume", "resume-async", "resume-no-wait", "resume-stream"] {
+        let fx = fixture().await?;
+        let ctx = Context::new().await?;
+        let router = ctx.router(&fx).await?;
+        let id = "continue-plan";
+        let initial = stream(&router, "stream", id, start("simple wait")).await?;
+        assert_eq!(initial[2]["payload"]["status"], "suspended");
+        let path = format!("/api/workflows/workflow-builder/{route}?runId={id}");
+        let body = json!({"step":"task-approval","resumeData":{"approved":true}});
+        let other = "5aa00000-0000-4000-8000-000000000002";
+        seed_mcp_project(&fx, "local", other).await?;
+        let foreign = raw_project(&router, Method::POST, &path, Some(other), Some(body.clone())).await?;
+        assert_eq!(foreign.0, StatusCode::NOT_FOUND);
+        let wrong = json!({"step":"workflow-discovery","resumeData":{"approved":true}});
+        let (status, issue) = send(&router, Method::POST, &path, Some(wrong)).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(issue["error"], "Invalid resume step");
+        let resume = || raw(&router, Method::POST, &path, Some(body.clone()));
+        let (first, second) = tokio::join!(resume(), resume());
+        let (first, second) = (first?, second?);
+        let (accepted, refused) = if first.0 == StatusCode::OK { (first, second) } else { (second, first) };
+        assert_eq!(accepted.0, StatusCode::OK, "{route}: {:?}", accepted.2);
+        assert_eq!(refused.0, StatusCode::CONFLICT);
+        if route == "resume-stream" {
+            let events = frames(&accepted.2)?;
+            assert_eq!(events.last().ok_or("missing finish")?["type"], "workflow-finish");
+        } else {
+            let result: Value = serde_json::from_slice(&accepted.2)?;
+            match route {
+                "resume" => assert_eq!(result["message"], "Workflow run resumed"),
+                "resume-no-wait" => assert_eq!(result["runId"], id),
+                _ => assert_eq!(result["result"]["workflowId"], "approved-delay"),
+            }
+        }
+        stream(&router, "observe", id, json!({})).await?;
+        saved(&router).await?;
+        assert_eq!(resume().await?.0, StatusCode::CONFLICT);
+        let requests = ctx.requests.lock().map_err(|_| "provider log poisoned")?;
+        assert_eq!(requests.iter().filter(|request| request["input"].to_string()
+            .contains("Build the approved tasks as one complete native Scarlett workflow definition")).count(), 1);
+    }
+    Ok(())
+}
 #[derive(Default)]
 struct Gate {
     entered: Notify,

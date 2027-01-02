@@ -208,7 +208,7 @@ impl TargetCatalog for ProductionCatalog {
 
     async fn authorize(
         &self,
-        _scope: &ProjectScope,
+        scope: &ProjectScope,
         principal: &Principal,
         kind: TargetKind,
         id: &str,
@@ -226,18 +226,20 @@ impl TargetCatalog for ProductionCatalog {
         };
         let row = match kind {
             TargetKind::Workflow => sqlx::query(
-                "SELECT \"authorId\" AS author, NULL::text AS visibility FROM public.scarlett_workflow_definitions WHERE id = $1",
+                "SELECT \"authorId\" AS author, NULL::text AS visibility FROM public.scarlett_workflow_definitions WHERE id = $1 AND org_id = $2 AND project_id = $3",
             ),
             TargetKind::Agent => sqlx::query(
-                "SELECT \"authorId\" AS author, visibility FROM public.scarlett_agents WHERE id = $1",
+                "SELECT \"authorId\" AS author, visibility FROM public.scarlett_agents WHERE id = $1 AND org_id = $2 AND project_id = $3 AND status = 'published'",
             ),
         }
         .bind(id)
+        .bind(&scope.org)
+        .bind(scope.project)
         .fetch_optional(&self.pool)
         .await
         .map_err(|error| PortError::Internal(error.to_string()))?;
         let Some(row) = row else {
-            return Ok(principal.admin || principal.permits(&format!("{resource}:*")));
+            return Ok(false);
         };
         use sqlx::Row;
         let author: Option<String> = row
@@ -365,7 +367,7 @@ async fn fire_workflow(
         }
         Err(StartError::ScheduleCollision) => {
             let _ = tx.rollback().await;
-            existing_workflow_outcome(projects, &target.workflow_id, &fire.claim_id).await
+            existing_workflow_outcome(projects, &target.workflow_id, &fire.claim_id, schedule.project).await
         }
         Err(error) => {
             let _ = tx.rollback().await;
@@ -382,12 +384,14 @@ async fn existing_workflow_outcome(
     projects: &ProjectReads,
     workflow_id: &str,
     run_id: &str,
+    project: uuid::Uuid,
 ) -> Result<FireOutcome, PortError> {
     let status = sqlx::query_scalar::<_, String>(
-        "SELECT status FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2",
+        "SELECT status FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2 AND project_id=$3",
     )
     .bind(workflow_id)
     .bind(run_id)
+    .bind(project.to_string())
     .fetch_optional(&projects.pool)
     .await
     .map_err(|error| PortError::Internal(error.to_string()))?;
@@ -425,6 +429,24 @@ async fn fire_agent(
             outcome: TriggerOutcome::Failed,
             error: Some("Invalid scheduled agent ID".to_owned()),
         });
+    }
+    if !agent_is_registered(&target.agent_id) {
+        let available: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM public.scarlett_agents WHERE id=$1 AND org_id=$2 AND project_id=$3 AND status='published' AND (visibility='public' OR \"authorId\"='local' OR \"authorId\" IS NULL))",
+        )
+        .bind(&target.agent_id)
+        .bind(&scope.org)
+        .bind(scope.project)
+        .fetch_one(&projects.pool)
+        .await
+        .map_err(|error| PortError::Internal(error.to_string()))?;
+        if !available {
+            return Ok(FireOutcome {
+                run_id: None,
+                outcome: TriggerOutcome::Failed,
+                error: Some("Scheduled agent is no longer available to its owner".to_owned()),
+            });
+        }
     }
     let mut input = serde_json::json!({
         "messages": target.prompt,
@@ -476,23 +498,32 @@ async fn fire_agent(
         .await
         .map_err(|error| PortError::Internal(error.to_string()))?;
     let value: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    Ok(agent_result(&value, &fire.claim_id))
+}
+
+fn agent_result(value: &Value, claim_id: &str) -> FireOutcome {
     let has_reply = value
         .get("text")
         .and_then(Value::as_str)
         .is_some_and(|text| !text.is_empty());
     match value.get("runId").and_then(Value::as_str) {
-        Some(run_id) if run_id == fire.claim_id && has_reply => Ok(FireOutcome {
+        Some(run_id)
+            if run_id == claim_id && has_reply && value["finishReason"] != "error" => FireOutcome {
             run_id: Some(run_id.to_owned()),
             outcome: TriggerOutcome::Succeeded,
             error: None,
-        }),
-        _ => Ok(FireOutcome {
+        },
+        _ => FireOutcome {
             run_id: None,
             outcome: TriggerOutcome::Failed,
             error: Some("Scheduled agent generation returned no confirmed run".to_owned()),
-        }),
+        },
     }
 }
+
+#[cfg(test)]
+#[path = "schedules-project-result-tests.rs"]
+mod result_tests;
 
 // ---------------------------------------------------------------------------
 // IDs

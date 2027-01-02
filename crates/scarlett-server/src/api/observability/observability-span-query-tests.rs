@@ -557,7 +557,7 @@ async fn spans_query_rejects_invalid_contracts_with_422_and_401() -> Result<(), 
 
     let (status, body) = post(&router, base_body(), "example.com").await?;
     assert_eq!(status, axum::http::StatusCode::UNAUTHORIZED);
-    assert_eq!(body["error"], serde_json::json!("unauthorized"));
+    assert_eq!(body["error"], serde_json::json!("Authentication required."));
     Ok(())
 }
 
@@ -570,6 +570,7 @@ async fn spans_query_reports_501_when_columns_missing() -> Result<(), Box<dyn Er
         .uri("/api/observability/spans/query")
         .header("host", "localhost:4111")
         .header("origin", "http://localhost:4111")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header("content-type", "application/json")
         .body(Body::from(serde_json::to_vec(&base_body())?))?;
     let res = router.clone().oneshot(req).await?;

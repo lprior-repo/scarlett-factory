@@ -599,6 +599,27 @@ async fn stream_suppresses_snapshot_superseded_by_live_event() {
 }
 
 #[tokio::test]
+async fn unrelated_live_event_does_not_hide_snapshot() {
+    use futures_util::StreamExt;
+    let store = MemoryStore::default();
+    store.state.lock().unwrap().tasks.insert(
+        ("org".to_owned(), scope(1).project, "task".to_owned()),
+        suspended_task("task", scope(1).project, None),
+    );
+    let events = MemoryEvents::default();
+    let service = BackgroundTaskService::new(
+        Arc::new(store.clone()),
+        Arc::new(MemoryRunner::new(store, 50)),
+        Arc::new(events.clone()),
+    );
+    let stream = service.stream(&principal(), &scope(1), TaskStreamFilter::default()).await.unwrap();
+    tokio::pin!(stream);
+    events.publish(&scope(1), serde_json::json!({"type":"background-task-completed","payload":{"taskId":"other"}})).await.unwrap();
+    assert!(format!("{:?}", stream.next().await.unwrap().unwrap()).contains("background-task-completed"));
+    assert!(format!("{:?}", stream.next().await.unwrap().unwrap()).contains("background-task-suspended"));
+}
+
+#[tokio::test]
 async fn stream_resume_event_supersedes_suspended_snapshot() {
     use futures_util::StreamExt;
     let store = MemoryStore::default();

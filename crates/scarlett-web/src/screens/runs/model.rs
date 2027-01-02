@@ -315,6 +315,10 @@ impl RunEvent {
         }
     }
 
+    pub fn log_id(&self) -> Option<&str> {
+        self.item.get("log_id").and_then(Value::as_str)
+    }
+
     pub fn display_time(&self) -> String {
         chrono::DateTime::from_timestamp_millis(self.recorded_at).map_or_else(
             || self.recorded_at.to_string(),

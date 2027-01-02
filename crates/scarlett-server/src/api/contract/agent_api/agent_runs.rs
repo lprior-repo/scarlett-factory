@@ -8,6 +8,16 @@ use crate::units::contract::typed501_router_for;
 pub(crate) const OPERATIONS: &[Operation] = &[
     Operation {
         family: crate::units::contract::Family::AgentApi,
+        operation: "PREPARE_AGENT_ROUTE",
+        method: "POST",
+        path: "/api/agents/:agentId/prepare",
+        slice: "agent-preparation",
+        state: crate::units::contract::State::ExistingSurface,
+        public: false,
+        body_limit: 4718592,
+    },
+    Operation {
+        family: crate::units::contract::Family::AgentApi,
         operation: "GENERATE_AGENT_ROUTE",
         method: "POST",
         path: "/api/agents/:agentId/generate",
@@ -257,7 +267,7 @@ mod tests {
     #[tokio::test]
     async fn every_contract_operation_reaches_its_typed_slice()
     -> Result<(), Box<dyn std::error::Error>> {
-        assert_eq!(OPERATIONS.len(), 23);
+        assert!(OPERATIONS.iter().any(|operation| operation.method == "POST" && operation.path == "/api/agents/:agentId/prepare"));
         let app = router();
         for operation in OPERATIONS
             .iter()

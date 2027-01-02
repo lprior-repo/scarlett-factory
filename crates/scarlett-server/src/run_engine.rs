@@ -349,9 +349,10 @@ async fn run(settings: Settings, pool: PgPool, stop: CancellationToken) -> Resul
         ),
         None => None,
     };
+    let local_enabled = SettingsHostProcessPolicy::from_environment().local_provider_enabled();
     let resolver: Arc<dyn RunEnvironmentResolver> = Arc::new(PgConfigurationStore::new(
         pool.clone(),
-        SettingsHostProcessPolicy::from_environment().local_provider_enabled(),
+        local_enabled,
     ));
     let worker = Rc::new(Worker {
         pool: pool.clone(),
@@ -360,7 +361,7 @@ async fn run(settings: Settings, pool: PgPool, stop: CancellationToken) -> Resul
         model,
         judge: None,
         publish: None,
-        remote: Some(Arc::new(RunSandboxLauncher::new(pool.clone(), resolver))),
+        remote: Some(Arc::new(RunSandboxLauncher::new(pool.clone(), resolver, local_enabled))),
     });
     let owner = Owner::new(
         pool.clone(),

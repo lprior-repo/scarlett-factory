@@ -66,10 +66,19 @@ async fn server(
     home: &tempfile::TempDir,
     dist: Option<&std::path::Path>,
 ) -> anyhow::Result<(Server, reqwest::Client, String)> {
+    launch_binary(db, home, dist, std::path::Path::new(env!("CARGO_BIN_EXE_dev"))).await
+}
+
+async fn launch_binary(
+    db: &ReplayDb,
+    home: &tempfile::TempDir,
+    dist: Option<&std::path::Path>,
+    executable: &std::path::Path,
+) -> anyhow::Result<(Server, reqwest::Client, String)> {
     let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
     let output = std::fs::File::create(home.path().join("server.log"))?;
     let mut server = Server(
-        Command::new(env!("CARGO_BIN_EXE_dev"))
+        Command::new(executable)
             .current_dir(home.path())
             .env_clear()
             .env(
@@ -112,6 +121,40 @@ async fn server(
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     Ok((server, client, base))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires a staged release from scripts/install-service.sh --stage in SCARLETT_TEST_RELEASE"]
+async fn activated_release_serves_its_bundle_until_operator_overrides_it() -> anyhow::Result<()> {
+    let staged = std::path::PathBuf::from(std::env::var("SCARLETT_TEST_RELEASE")?);
+    let home = tempfile::tempdir()?;
+    let root = home.path().join(".local/lib/scarlett-native");
+    let release = root.join("release.12345678");
+    std::fs::create_dir_all(&root)?;
+    let config = home.path().join(".config/scarlett");
+    std::fs::create_dir_all(&config)?;
+    std::fs::write(config.join("native.env"), "SCARLETT_OFFLINE=true\n")?;
+    let copied = Command::new("cp").arg("-a").arg(staged.canonicalize()?).arg(&release).status()?;
+    anyhow::ensure!(copied.success(), "release copy failed");
+    let installer = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/install-service.sh");
+    let activated = Command::new("bash").arg(installer).arg("--activate").arg(&release)
+        .env("HOME", home.path()).status()?;
+    anyhow::ensure!(activated.success(), "release activation failed");
+    let executable = root.join("current/scarlett-native");
+    assert_eq!(executable.canonicalize()?, release.join("scarlett-native"));
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let custom = home.path().join("custom");
+    std::fs::create_dir(&custom)?;
+    std::fs::write(custom.join("index.html"), "<main>Operator bundle</main>")?;
+    for dist in [None, Some(custom.as_path())] {
+        let (process, client, base) = launch_binary(&db, &home, dist, &executable).await?;
+        let expected = std::fs::read(dist.map_or_else(|| release.join("ui"), std::path::Path::to_path_buf).join("index.html"))?;
+        let page = client.get(format!("{base}/dioxus/")).header("accept", "text/html").send().await?;
+        assert_eq!(page.status(), reqwest::StatusCode::OK);
+        assert_eq!(page.bytes().await?.as_ref(), expected.as_slice());
+        drop(process);
+    }
+    Ok(())
 }
 
 struct Runs {
@@ -357,7 +400,12 @@ async fn native_execution_reads_replay_history_and_reject_invalid_selection() ->
         )
         .await?;
     }
-    for suffix in ["", "/diagram"] {
+    for report in [&current, &prior] {
+        let execution = report["execution"].as_i64().ok_or_else(|| anyhow::anyhow!("missing execution"))?;
+        assert_eq!(execution_report(&client, &base, &format!("{path}/replay?execution={execution}")).await?,
+            json!({"execution": execution, "records": report["next_seq"], "finished": true, "status": "success"}));
+    }
+    for suffix in ["", "/diagram", "/replay"] {
         for query in [
             "execution=-1",
             "execution=no",
@@ -406,15 +454,11 @@ async fn native_execution_reads_replay_history_and_reject_invalid_selection() ->
     assert_eq!(damaged["execution"], 0);
     assert!(damaged.get("outcomes").is_none());
     assert!(damaged.get("timeline").is_none());
-    let rejected = request(&client, &base, &format!("{path}/diagram?execution=0")).await?;
-    assert_eq!(
-        rejected.status(),
-        reqwest::StatusCode::INTERNAL_SERVER_ERROR
-    );
-    assert_eq!(
-        rejected.json::<Value>().await?,
-        json!({"error": "Could not read flow run"})
-    );
+    for action in ["diagram", "replay"] {
+        let rejected = request(&client, &base, &format!("{path}/{action}?execution=0")).await?;
+        assert_eq!(rejected.status(), reqwest::StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(rejected.json::<Value>().await?, json!({"error": "Could not read flow run"}));
+    }
     assert_eq!(execution_report(&client, &base, &path).await?, current);
     execution_diagram(
         &client,

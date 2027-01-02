@@ -77,7 +77,8 @@ const ENTITY_TYPES: &[&str] = &[
 const PROJ_COLS: &str = "\"id\" AS id,\"scorerId\" AS scorer_id,\"traceId\" AS trace_id,\"spanId\" AS span_id,\"runId\" AS run_id,scorer,\"preprocessStepResult\" AS preprocess_step_result,\"extractStepResult\" AS extract_step_result,\"analyzeStepResult\" AS analyze_step_result,score,reason,metadata,\"preprocessPrompt\" AS preprocess_prompt,\"extractPrompt\" AS extract_prompt,\"generateScorePrompt\" AS generate_score_prompt,\"generateReasonPrompt\" AS generate_reason_prompt,\"analyzePrompt\" AS analyze_prompt,\"reasonPrompt\" AS reason_prompt,input,output,\"additionalContext\" AS additional_context,\"requestContext\" AS request_context,\"entityType\" AS entity_type,entity,\"entityId\" AS entity_id,source,\"resourceId\" AS resource_id,\"threadId\" AS thread_id,\"organizationId\" AS organization_id,\"projectId\" AS project_id,\"batchId\" AS batch_id,\"datasetId\" AS dataset_id,\"datasetItemId\" AS dataset_item_id,\"createdAt\" AS created_at,\"createdAtZ\" AS created_at_z,\"updatedAt\" AS updated_at,\"updatedAtZ\" AS updated_at_z";
 
 pub(super) fn scorer_is_registered(scorer_id: &str) -> bool {
-    serde_json::from_str::<Value>(SCORERS).is_ok_and(|registry| registry.get(scorer_id).is_some())
+    super::stored_judge_runtime::builtin::registered(scorer_id)
+        || serde_json::from_str::<Value>(SCORERS).is_ok_and(|registry| registry.get(scorer_id).is_some())
 }
 
 pub(super) async fn handle(

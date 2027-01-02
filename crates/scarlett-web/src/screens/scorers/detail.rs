@@ -52,7 +52,7 @@ fn poll_should_run(loading_more: bool, loaded: bool) -> bool {
 }
 
 fn next_page_number(current: usize, loaded: bool) -> usize {
-    if loaded { current + 1 } else { current }
+    if loaded { current.saturating_add(1) } else { current }
 }
 
 #[component]
@@ -138,7 +138,7 @@ fn ScorerDetailContent(
                     api::list_scores(&project_id, &scorer_id, 0, requested, kind.into()).await
                 }
             };
-            let next_generation = *generation.peek() + 1;
+            let next_generation = generation.peek().wrapping_add(1);
             generation.set(next_generation);
             loading_more.set(false);
             load_error.set(None);
@@ -485,6 +485,12 @@ fn ScorerDetailContent(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn loading_at_the_page_limit_does_not_wrap() {
+        assert_eq!(super::next_page_number(usize::MAX, true), usize::MAX);
+        assert_eq!(super::next_page_number(7, false), 7);
+        assert_eq!(super::next_page_number(7, true), 8);
+    }
     use super::super::models::{Pagination, ScorePage};
     use super::{
         ScoreRow, date_label, merge_score_page, next_page_number, poll_should_run,

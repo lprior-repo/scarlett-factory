@@ -85,13 +85,15 @@ async fn mounted_memory_production_router_resolves_loopback_principal() -> TestR
     .bind(uuid::Uuid::parse_str(project)?)
     .execute(&fx.pool)
     .await?;
-    let (status, body) = send(
+    let (status, _, bytes) = raw_project(
         &router,
         Method::GET,
         "/api/memory/threads/memory-loopback-thread?agentId=code-agent",
+        Some(project),
         None,
     )
     .await?;
+    let body: Value = serde_json::from_slice(&bytes)?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["id"], json!("memory-loopback-thread"));
     Ok(())

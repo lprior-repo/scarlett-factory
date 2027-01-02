@@ -182,7 +182,12 @@ impl InteractiveTools {
         })
     }
 
-    pub(super) async fn prepare(&self, name: &str, args: &Value) -> Option<InteractiveTool> {
+    pub(super) async fn prepare(
+        &self,
+        name: &str,
+        args: &Value,
+        contract: Option<(&str, &Value)>,
+    ) -> Option<InteractiveTool> {
         if !matches!(name, "ask_user" | "submit_plan" | "factory_write_plan") {
             return None;
         }
@@ -199,7 +204,7 @@ impl InteractiveTools {
             {
                 InteractiveTool::Suspend(args.clone())
             }
-            "submit_plan" => self.plan(args).await,
+            "submit_plan" => self.plan(args, contract).await,
             "factory_write_plan" => return None,
             _ => reject("The tool arguments are invalid."),
         })
@@ -251,8 +256,10 @@ impl InteractiveTools {
         json!({"isError":true,"content":"Could not write the Markdown plan. Use a single filename stem and nonempty content up to 1 MiB in a writable session workspace."})
     }
 
-    async fn plan(&self, args: &Value) -> InteractiveTool {
-        let decisions = match open_decisions::parse(&args["openDecisions"]) {
+    async fn plan(&self, args: &Value, contract: Option<(&str, &Value)>) -> InteractiveTool {
+        let decisions = match open_decisions::parse_submission(&args["openDecisions"])
+            .and_then(|decisions| open_decisions::pending_records(&decisions, contract))
+        {
             Ok(decisions) => decisions,
             Err(message) => return reject(&message),
         };
@@ -284,7 +291,7 @@ fn reject(message: &str) -> InteractiveTool {
 pub(super) fn plan_decisions(payload: &Value) -> Result<Vec<OpenDecision>, String> {
     match &payload["openDecisions"] {
         Value::Null => Ok(Vec::new()),
-        decisions => open_decisions::parse(decisions),
+        decisions => open_decisions::parse_pending(decisions),
     }
 }
 

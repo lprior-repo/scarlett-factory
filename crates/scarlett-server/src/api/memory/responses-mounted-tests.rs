@@ -18,6 +18,8 @@ use super::conversations::ConversationScope;
 const PROJECT: &str = "00000000-0000-4000-8000-000000000001";
 const PROJECT_B: &str = "00000000-0000-4000-8000-000000000002";
 
+#[path = "responses-context-schema-tests.rs"]
+mod context_schema_tests;
 #[path = "responses-lineage-tests.rs"]
 mod lineage;
 use lineage::{assert_wire_history, assert_wire_message, response_count};
@@ -1608,8 +1610,8 @@ async fn prompt_composition_and_validation_are_project_scoped() -> TestResult {
     .await?;
     sqlx::query(
         r#"INSERT INTO scarlett_prompt_block_versions
-           (id,"blockId","versionNumber",name,content,"createdAt","updatedAt")
-           VALUES ($1,$2,1,'Project block','Project {{city}}',now(),now())"#,
+           (id,"blockId","versionNumber",name,content,"createdAt")
+           VALUES ($1,$2,1,'Project block','Project {{city}}',now())"#,
     )
     .bind(version)
     .bind(block)

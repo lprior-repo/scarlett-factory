@@ -14,5 +14,6 @@ pub mod lease;
 pub mod operations;
 pub mod reconcile;
 pub mod request_context;
+pub mod review_rubric;
 pub mod verification;
 pub mod workflows;

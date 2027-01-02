@@ -24,7 +24,7 @@ const RESOLVE_SQL: &str = "WITH predecessors AS (
                    SELECT 1 FROM flow.timer t
                    WHERE t.run_id = s.run_id AND t.execution = s.execution
                      AND t.firing = s.firing AND t.attempt = s.attempt
-                     AND t.kind IN ('timeout', 'cancel_grace') AND t.due_at <= statement_timestamp()
+                     AND t.kind IN ('timeout','cancel_grace','stall','run_stall') AND t.due_at <= statement_timestamp()
                )
              ORDER BY s.created_at, s.run_id, s.execution, s.firing, s.attempt
              LIMIT $3 FOR UPDATE OF s
@@ -42,7 +42,7 @@ const RESOLVE_SQL: &str = "WITH predecessors AS (
                    SELECT 1 FROM flow.timer t
                    WHERE t.run_id = s.run_id AND t.execution = s.execution
                      AND t.firing = s.firing AND t.attempt = s.attempt
-                     AND t.kind IN ('timeout', 'cancel_grace') AND t.due_at <= statement_timestamp()
+                     AND t.kind IN ('timeout','cancel_grace','stall','run_stall') AND t.due_at <= statement_timestamp()
                )
                AND (s.repeat <> 'never' OR s.signal IS NOT NULL OR NOT EXISTS (
                    SELECT 1 FROM flow.effect_receipt e
@@ -70,14 +70,14 @@ const RESOLVE_SQL: &str = "WITH predecessors AS (
                    SELECT 1 FROM flow.timer t
                    WHERE t.run_id = s.run_id AND t.execution = s.execution
                      AND t.firing = s.firing AND t.attempt = s.attempt
-                     AND t.kind IN ('timeout', 'cancel_grace') AND t.due_at <= clock_timestamp()
+                     AND t.kind IN ('timeout','cancel_grace','stall','run_stall') AND t.due_at <= clock_timestamp()
                )
              RETURNING s.run_id, s.execution, s.firing, s.attempt, s.state, s.signal, s.repeat, s.claim_no
          ), cleared AS (
              DELETE FROM flow.timer t USING changed c
              WHERE c.state = 'done' AND t.run_id = c.run_id AND t.execution = c.execution
                AND t.firing = c.firing AND t.attempt = c.attempt
-               AND t.kind IN ('timeout', 'cancel_grace')
+               AND t.kind IN ('timeout','cancel_grace','stall','run_stall')
          )
          SELECT c.run_id, c.execution, c.firing, c.attempt, c.claim_no,
                 CASE WHEN c.state = 'queued' THEN NULL

@@ -116,8 +116,7 @@ async fn registered_workspace_search_tracks_current_nested_files_and_ignores_uns
 async fn mounted_workspace_index_replaces_searchable_content_without_writing_a_file() -> TestResult
 {
     let fixture = Fixture::for_owner_with_bm25("local", true).await?;
-    initialize_search_checkout(&fixture.checkout)?;
-    fixture.publish().await?;
+    publish_search_checkout(&fixture, SnapshotPolicy::Editable([7; 32]), None).await?;
     let key = fixture.binding.key();
     let path = "virtual/review.md";
     for content in ["originalreviewtext", "replacementreviewtext"] {
@@ -195,8 +194,7 @@ async fn mounted_workspace_index_replaces_searchable_content_without_writing_a_f
 #[tokio::test]
 async fn mounted_workspace_index_preserves_search_after_rejected_overflow() -> TestResult {
     let fixture = Fixture::for_owner_with_bm25("local", true).await?;
-    initialize_search_checkout(&fixture.checkout)?;
-    fixture.publish().await?;
+    publish_search_checkout(&fixture, SnapshotPolicy::Editable([7; 32]), None).await?;
     let key = fixture.binding.key();
     fs::write(fixture.checkout.join("physical.txt"), "physicalsearchtext")?;
     let (status, body) = fixture
@@ -229,8 +227,17 @@ async fn mounted_workspace_index_preserves_search_after_rejected_overflow() -> T
 }
 
 async fn publish_readonly_checkout(fixture: &Fixture, revision: &str) -> TestResult<String> {
+    publish_search_checkout(fixture, SnapshotPolicy::Pinned([7; 32]), Some(revision)).await
+}
+
+async fn publish_search_checkout(
+    fixture: &Fixture,
+    policy: SnapshotPolicy,
+    revision: Option<&str>,
+) -> TestResult<String> {
     let mut binding = fixture.binding.clone();
-    binding.pinned_revision = Some(revision.to_owned());
+    binding.pinned_revision = revision.map(str::to_owned);
+    fs::remove_dir_all(&fixture.checkout)?;
     let source = fixture._temp.path().join("readonly-source");
     fs::create_dir_all(&source)?;
     initialize_search_checkout(&source)?;
@@ -243,7 +250,7 @@ async fn publish_readonly_checkout(fixture: &Fixture, revision: &str) -> TestRes
             &["github"],
             fixture.live.id(),
             binding,
-            SnapshotPolicy::Pinned([7; 32]),
+            policy,
             move |target, _lock| copy_tree(&source, target).map_err(|error| error.to_string()),
         )
         .await?;

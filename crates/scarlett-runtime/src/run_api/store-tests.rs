@@ -90,6 +90,27 @@ async fn link_is_project_scoped_replaceable_and_unlink_preserves_creation() {
 }
 
 #[tokio::test]
+async fn creation_keeps_requester_across_replay_and_replaces_it_after_failure() {
+    let store = store().await;
+    let run = scope(&format!("requester-{}", Uuid::new_v4()), 27);
+    let RequestCreation::Accepted(first) = store.request_creation_with(&run, false, at(30), Some("alice"), || async {
+        Ok::<_, std::convert::Infallible>("model".to_owned())
+    }).await.unwrap() else { panic!("expected creation") };
+    let requester = || sqlx::query_scalar::<_, Option<String>>("SELECT requested_by FROM public.scarlett_api_run_pull_requests WHERE org_id=$1 AND project_id=$2 AND run_id=$3 AND state='creation'")
+        .bind(&run.org_id).bind(&run.project_id).bind(run.run_id).fetch_one(store.pool());
+    assert_eq!(requester().await.unwrap().as_deref(), Some("alice"));
+    assert!(matches!(store.request_creation_with(&run, false, at(31), Some("bob"), || async {
+        Ok::<_, std::convert::Infallible>("model".to_owned())
+    }).await.unwrap(), RequestCreation::Pending(_)));
+    assert_eq!(requester().await.unwrap().as_deref(), Some("alice"));
+    assert!(store.complete_creation(&run, &first.id, CreationOutcome::Failed("failed".into()), at(32)).await.unwrap());
+    assert!(matches!(store.request_creation_with(&run, false, at(33), Some("bob"), || async {
+        Ok::<_, std::convert::Infallible>("model".to_owned())
+    }).await.unwrap(), RequestCreation::Accepted(_)));
+    assert_eq!(requester().await.unwrap().as_deref(), Some("bob"));
+}
+
+#[tokio::test]
 async fn pending_request_replays_same_id_and_completion_is_stale_safe() {
     let store = store().await;
     let run = scope("project-replay", 2);

@@ -134,6 +134,8 @@ fn ulid_rejects_invalid() {
     assert!(RunId::parse("01HY000000000000000000000").is_err());
     assert!(RunId::parse("01HY00000000000000000000000").is_err());
     assert!(RunId::parse("ZZHY0000000000000000000000").is_err());
+    assert!(RunId::parse("80000000000000000000000000").is_err());
+    assert!(RunId::parse("7ZZZZZZZZZZZZZZZZZZZZZZZZZ").is_ok());
     for alias in ["I", "i", "L", "l", "O", "o"] {
         let candidate = format!("01HY00000000000000000000{alias}0");
         assert!(RunId::parse(&candidate).is_err(), "{candidate}");

@@ -119,7 +119,7 @@ async fn update_rows(
                    SELECT 1 FROM flow.timer due
                    WHERE due.run_id=s.run_id AND due.execution=s.execution
                      AND due.firing=s.firing AND due.attempt=s.attempt
-                     AND due.kind IN ('timeout','cancel_grace')
+                     AND due.kind IN ('timeout','cancel_grace','stall','run_stall')
                      AND due.due_at <= clock_timestamp()
                )
              RETURNING s.run_id,s.execution,s.firing,s.attempt
@@ -128,7 +128,7 @@ async fn update_rows(
              USING updated u
              WHERE t.run_id=u.run_id AND t.execution=u.execution
                AND t.firing=u.firing AND t.attempt=u.attempt
-               AND t.kind IN ('timeout','cancel_grace')
+               AND t.kind IN ('timeout','cancel_grace','stall','run_stall')
              RETURNING t.run_id
          )
          SELECT count(*) AS updated FROM updated"#,

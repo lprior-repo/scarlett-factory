@@ -156,7 +156,7 @@ impl Request<'_> {
                    SELECT 1 FROM flow.timer t
                    WHERE t.run_id = s.run_id AND t.execution = s.execution
                      AND t.firing = s.firing AND t.attempt = s.attempt
-                     AND t.kind IN ('timeout', 'cancel_grace')
+                     AND t.kind IN ('timeout','cancel_grace','stall','run_stall')
                      AND t.due_at <= clock_timestamp()
                )
                AND NOT EXISTS (
@@ -181,7 +181,7 @@ impl Request<'_> {
         let _deleted = sqlx::query(
             "DELETE FROM flow.timer
              WHERE run_id = $1 AND execution = $2 AND firing = $3 AND attempt = $4
-               AND kind IN ('timeout', 'cancel_grace')",
+               AND kind IN ('timeout','cancel_grace','stall','run_stall')",
         )
         .bind(key.run_id)
         .bind(key.execution)

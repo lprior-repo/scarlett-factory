@@ -4,6 +4,42 @@ use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL and SCARLETT_FLOW_SANDBOX_TEST=yes"]
+async fn nested_command_output_keeps_both_ancestors_alive() -> Result<(), Box<dyn std::error::Error>> {
+    use scarlett_runtime::flow::steps::{Worker, workspace::Workspaces};
+    if std::env::var("SCARLETT_FLOW_SANDBOX_TEST").as_deref() != Ok("yes") {
+        return Err("SCARLETT_FLOW_SANDBOX_TEST=yes is required".into());
+    }
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let leaf = "stall_timeout: 2s\nnodes:\n  task:\n    run: |\n      for i in 1 2 3 4 5 6; do echo alive; sleep 0.5; done\n    stall_timeout: 2s\n";
+    let mut source = leaf.to_owned();
+    for _ in 0..2 {
+        source = format!("stall_timeout: 2s\nnodes:\n  child:\n    step: workflow\n    stall_timeout: 2s\n    config:\n      workflow: |\n{}", source.lines().map(|line| format!("        {line}\n")).collect::<String>());
+    }
+    let project = format!("nested-activity-{}", Uuid::new_v4());
+    let run = owner::start_yaml(pool, &project, "root", &source, json!({})).await?;
+    let (mut driver, _) = driver(pool, run, "nested-activity-owner").await?;
+    let tmp = tempfile::tempdir()?;
+    let spaces = Workspaces::new(pool.clone(), "nested-machine".into(), "nested-spaces".into(), tmp.path().to_owned(), None).await?;
+    spaces.heartbeat().await?;
+    for _ in 0..24 {
+        driver.tick().await?;
+        spaces.tick().await?;
+    }
+    let worker = Worker { pool: pool.clone(), machine: "nested-machine".into(), owner: "nested-worker".into(), model: None, judge: None, publish: None, remote: None };
+    assert!(worker.tick("sandbox").await?);
+    for _ in 0..24 { driver.tick().await?; }
+    assert_eq!(projects::status(pool, &project, run).await?.as_deref(), Some("success"));
+    let states: Vec<String> = sqlx::query_scalar("SELECT status FROM flow.run WHERE project_id=$1 ORDER BY run_id")
+        .bind(&project).fetch_all(pool).await?;
+    assert_eq!(states, vec!["success", "success", "success"]);
+    Ok(())
+}
+
 fn nested_workflow(depth: usize, leaf: &str) -> String {
     let mut source = leaf.to_owned();
     for index in (0..depth).rev() {

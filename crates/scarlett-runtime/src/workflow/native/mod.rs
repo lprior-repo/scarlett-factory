@@ -44,10 +44,8 @@ impl Machine {
         };
         for (index, entry) in entries.iter().enumerate() {
             let mut node = Node::new(format!("operation-{index}"));
-            node.kind = entry["type"]
-                .as_str()
-                .ok_or("Missing operation type")?
-                .to_owned();
+            let kind = entry["type"].as_str().ok_or("Missing operation type")?;
+            node.kind = if kind == "workflow" { "stored-workflow" } else { kind }.to_owned();
             if index + 1 < entries.len() {
                 let id = EdgeId::new(index as u32);
                 let mut edge =
@@ -61,7 +59,8 @@ impl Machine {
         let checked = check_with_host_steps(graph, |node| {
             matches!(
                 node.kind.as_str(),
-                "mapping" | "sleep" | "sleepUntil" | "parallel"
+                "mapping" | "sleep" | "sleepUntil" | "parallel" | "sequence" | "conditional"
+                    | "branch" | "foreach" | "loop" | "agent" | "tool" | "stored-workflow" | "suspend"
             )
         })
         .map_err(|issues| format!("Invalid inline workflow: {issues:?}"))?;

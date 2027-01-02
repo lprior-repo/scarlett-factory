@@ -15,6 +15,18 @@ use crate::ports::{ScheduleFilter, TaskFilter, TaskStreamFilter, TriggerFilter};
 
 static READ_ADMISSION: Semaphore = Semaphore::const_new(2);
 
+#[derive(serde::Deserialize)]
+pub(super) struct TaskPath {
+    #[serde(rename = "backgroundTaskId")]
+    id: String,
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct SchedulePath {
+    #[serde(rename = "scheduleId")]
+    id: String,
+}
+
 pub(super) async fn admitted<T>(
     future: impl Future<Output = Result<T, PortError>>,
 ) -> Result<T, Response> {
@@ -133,7 +145,7 @@ pub(super) async fn list_tasks(State(state): State<HttpState>, request: Request)
 
 pub(super) async fn get_task(
     State(state): State<HttpState>,
-    Path(id): Path<String>,
+    Path(TaskPath { id }): Path<TaskPath>,
     request: Request,
 ) -> Response {
     let context = match state.context(&request).await {
@@ -159,7 +171,7 @@ pub(super) async fn get_task(
 
 pub(super) async fn resume_task(
     State(state): State<HttpState>,
-    Path(id): Path<String>,
+    Path(TaskPath { id }): Path<TaskPath>,
     request: Request,
 ) -> Response {
     let context = match state.context(&request).await {
@@ -255,7 +267,7 @@ pub(super) async fn list_schedules(State(state): State<HttpState>, request: Requ
 
 pub(super) async fn get_schedule(
     State(state): State<HttpState>,
-    Path(id): Path<String>,
+    Path(SchedulePath { id }): Path<SchedulePath>,
     request: Request,
 ) -> Response {
     let context = match state.context(&request).await {
@@ -298,7 +310,7 @@ pub(super) async fn create_schedule(State(state): State<HttpState>, request: Req
 
 pub(super) async fn update_schedule(
     State(state): State<HttpState>,
-    Path(id): Path<String>,
+    Path(SchedulePath { id }): Path<SchedulePath>,
     request: Request,
 ) -> Response {
     let context = match state.context(&request).await {
@@ -326,7 +338,7 @@ pub(super) async fn update_schedule(
 
 pub(super) async fn delete_schedule(
     State(state): State<HttpState>,
-    Path(id): Path<String>,
+    Path(SchedulePath { id }): Path<SchedulePath>,
     request: Request,
 ) -> Response {
     let context = match state.context(&request).await {
@@ -346,7 +358,7 @@ pub(super) async fn delete_schedule(
 
 pub(super) async fn pause_schedule(
     State(state): State<HttpState>,
-    Path(id): Path<String>,
+    Path(SchedulePath { id }): Path<SchedulePath>,
     request: Request,
 ) -> Response {
     schedule_action(state, id, request, ScheduleAction::Pause).await
@@ -354,7 +366,7 @@ pub(super) async fn pause_schedule(
 
 pub(super) async fn resume_schedule(
     State(state): State<HttpState>,
-    Path(id): Path<String>,
+    Path(SchedulePath { id }): Path<SchedulePath>,
     request: Request,
 ) -> Response {
     schedule_action(state, id, request, ScheduleAction::Resume).await
@@ -397,7 +409,7 @@ pub(super) async fn schedule_action(
 
 pub(super) async fn run_schedule(
     State(state): State<HttpState>,
-    Path(id): Path<String>,
+    Path(SchedulePath { id }): Path<SchedulePath>,
     request: Request,
 ) -> Response {
     let context = match state.context(&request).await {
@@ -413,7 +425,7 @@ pub(super) async fn run_schedule(
 
 pub(super) async fn list_triggers(
     State(state): State<HttpState>,
-    Path(id): Path<String>,
+    Path(SchedulePath { id }): Path<SchedulePath>,
     request: Request,
 ) -> Response {
     let context = match state.context(&request).await {

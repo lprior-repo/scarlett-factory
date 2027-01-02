@@ -323,24 +323,40 @@ fn wait_expired(seconds: u64, limit: u64) -> String {
     format!("No answer from the independent verifier within {seconds} seconds. {advice}")
 }
 
-fn answer_result(answer: io::Result<Option<VerificationAnswer>>) -> Result<bool, String> {
-    match answer {
-        Ok(None) => Ok(false),
-        Ok(Some(VerificationAnswer::Issued)) => Ok(true),
-        Ok(Some(VerificationAnswer::Rejected { code, detail })) => {
-            let detail: String = detail
-                .chars()
-                .filter(|character| !character.is_control())
-                .take(MAX_DETAIL_CHARS)
-                .collect();
-            Err(format!(
-                "{}: {}. The independent verifier rejected this candidate: {detail}",
-                code.as_str(),
-                code.safe_message()
-            ))
-        }
-        Err(_) => Err("The independent verifier returned an unreadable answer".into()),
+mod near_miss;
+
+#[derive(Debug, thiserror::Error)]
+pub enum VerificationFailure {
+    #[error("holdout_failed: The independent verifier rejected this candidate: {0}")]
+    Holdout(String),
+    #[error("{0}")]
+    Other(String),
+}
+
+impl From<String> for VerificationFailure {
+    fn from(message: String) -> Self {
+        Self::Other(message)
     }
+}
+
+impl From<&str> for VerificationFailure {
+    fn from(message: &str) -> Self {
+        Self::Other(message.to_owned())
+    }
+}
+
+fn rejected_answer(code: RejectionCode, detail: &str) -> VerificationFailure {
+    let detail: String = detail
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(MAX_DETAIL_CHARS)
+        .collect();
+    format!(
+        "{}: {}. The independent verifier rejected this candidate: {detail}",
+        code.as_str(),
+        code.safe_message()
+    )
+    .into()
 }
 
 fn verification_wait(
@@ -395,7 +411,7 @@ impl Checkout {
         passed: u64,
         turn_ends: tokio::time::Instant,
         mut active: F,
-    ) -> Result<(), String>
+    ) -> Result<(), VerificationFailure>
     where
         F: FnMut() -> Fut,
         Fut: Future<Output = bool>,
@@ -424,8 +440,22 @@ impl Checkout {
                 write_request(&root, &request)
                     .map_err(|_| "Could not submit the independent verification request")?;
             }
-            if answer_result(read_answer(&root, &request.request_id))? {
-                return Ok(());
+            match read_answer(&root, &request.request_id) {
+                Ok(None) => {}
+                Ok(Some(VerificationAnswer::Issued)) => return Ok(()),
+                Ok(Some(VerificationAnswer::Rejected {
+                    code: RejectionCode::HoldoutFailed,
+                    detail,
+                })) => {
+                    near_miss::record(self, &request, &detail, deadline).await?;
+                    return Err(VerificationFailure::Holdout(detail));
+                }
+                Ok(Some(VerificationAnswer::Rejected { code, detail })) => {
+                    return Err(rejected_answer(code, &detail));
+                }
+                Err(_) => {
+                    return Err("The independent verifier returned an unreadable answer".into());
+                }
             }
             if !active().await {
                 return Err(
@@ -433,11 +463,11 @@ impl Checkout {
                 );
             }
             if tokio::time::Instant::now() >= deadline {
-                return Err(wait_expired(seconds, limit));
+                return Err(wait_expired(seconds, limit).into());
             }
             tokio::time::sleep_until(deadline.min(tokio::time::Instant::now() + POLL)).await;
         }
-        Err(wait_expired(seconds, limit))
+        Err(wait_expired(seconds, limit).into())
     }
 }
 
@@ -506,9 +536,9 @@ impl VerifiedPackage {
             .map(|HoldoutFile { clause, file }| {
                 let (source, metadata) = read_regular(file, MAX_HOLDOUT_BYTES)
                     .map_err(|error| format!("holdout test {clause} is unavailable: {error}"))?;
-                if metadata.permissions().mode() & 0o022 != 0 {
+                if metadata.permissions().mode() & 0o077 != 0 {
                     return Err(format!(
-                        "holdout test {clause} must not be writable by group or others"
+                        "holdout test {clause} must be private to the verifier account"
                     ));
                 }
                 Ok(Holdout {
@@ -523,12 +553,7 @@ impl VerifiedPackage {
         let mut clauses = BTreeSet::new();
         let valid = self.holdouts.len() <= MAX_HOLDOUTS
             && self.holdouts.iter().all(|HoldoutFile { clause, file }| {
-                (1..=64).contains(&clause.len())
-                    && clause
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
-                    && file.is_absolute()
-                    && clauses.insert(clause)
+                near_miss::valid_clause(clause) && file.is_absolute() && clauses.insert(clause)
             });
         valid.then_some(()).ok_or_else(|| {
             format!(

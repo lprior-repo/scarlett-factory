@@ -33,7 +33,10 @@ pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>, accepts: fn(&Node)
             if node.max_firings == 0 {
                 errors.push(Issue::new("InvalidSettings", Some(id)));
             }
-            if node.timeout_ms == Some(0) {
+            if node.timeout_ms == Some(0)
+                || node.stall_ms.is_some_and(|ms| ms > 31_536_000_000)
+                || node.run_stall_ms.is_some_and(|ms| ms > 31_536_000_000)
+            {
                 errors.push(Issue::new("InvalidSettings", Some(id)));
             }
             if !valid_retry(&node.retry) {
@@ -72,7 +75,7 @@ fn valid_settings(node: &Node) -> bool {
             } else {
                 match node.kind.as_str() {
                     "process" => valid_process(settings),
-                    "model" => valid_required(settings, &["prompt", "input"], &["model", "system"]),
+                    "model" => valid_required(settings, &["prompt", "input"], &["model", "system", "stream"]),
                     "ask" => valid_required(settings, &["question"], &["prompt", "label"]),
                     "judge" => {
                         settings.len() == 1 && settings.get("commit").is_some_and(valid_commit)
@@ -112,6 +115,8 @@ fn valid_required(
             } else {
                 valid = false;
             }
+        } else if key == "stream" && optional.contains(&"stream") {
+            valid &= value.is_boolean();
         } else if optional.contains(&key.as_str()) {
             if !valid_string(value, false) {
                 valid = false;
@@ -143,7 +148,9 @@ fn valid_process(settings: &serde_json::Map<String, Value>) -> bool {
             "args" => {
                 if !value
                     .as_array()
-                    .is_some_and(|args| args.iter().all(Value::is_string))
+                    .is_some_and(|args| args.iter().all(|arg| {
+                        arg.as_str().is_some_and(|text| !text.contains('\0'))
+                    }))
                 {
                     valid = false;
                 }

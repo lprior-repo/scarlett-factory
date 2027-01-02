@@ -1,6 +1,63 @@
 use super::*;
 
 #[tokio::test]
+async fn graph_filters_hidden_scopes_edges_and_summaries() -> TestResult {
+    let fixture = fixture().await?;
+    for (key, config) in [
+        ("resource:$resourceId", json!({"access":[{"principal":"self","role":"owner"}]})),
+        ("area:$areaId", json!({"access":[{"principal":"resource:local","role":"viewer"}]})),
+        ("secret:$secretId", json!({"access":[{"principal":"self","role":"owner"}]})),
+    ] {
+        sqlx::query("INSERT INTO scarlett_knowledge_scope_declarations (org_id,project_id,instance_key,declaration_key,config) VALUES ('local',$1,'main',$2,$3)")
+            .bind(&fixture.project).bind(key).bind(config).execute(&fixture.pool).await?;
+    }
+    scope(&fixture, "visible", None, "Visible").await?;
+    scope(&fixture, "hidden", None, "Hidden").await?;
+    sqlx::query("UPDATE scarlett_knowledge_pages SET address=CASE id WHEN 'visible' THEN 'area:public' ELSE 'secret:private' END WHERE org_id='local' AND project_id=$1 AND instance_key='main' AND id IN ('visible','hidden')")
+        .bind(&fixture.project).execute(&fixture.pool).await?;
+    page(&fixture, "public-page", Some("visible"), "visible", "Public").await?;
+    page(&fixture, "private-page", Some("hidden"), "hidden", "Private").await?;
+    sqlx::query("INSERT INTO scarlett_knowledge_notes (org_id,project_id,instance_key,id,page_id,text,mentions) VALUES ('local',$1,'main','mention','public-page','link',ARRAY['private-page'])")
+        .bind(&fixture.project).execute(&fixture.pool).await?;
+    sqlx::query("INSERT INTO scarlett_knowledge_sequences (org_id,project_id,instance_key,page_id) VALUES ('local',$1,'main','public-page'),('local',$1,'main','private-page')")
+        .bind(&fixture.project).execute(&fixture.pool).await?;
+    sqlx::query("INSERT INTO scarlett_knowledge_sequence_items (org_id,project_id,instance_key,id,sequence_id,external_id) VALUES ('local',$1,'main','one','public-page','one'),('local',$1,'main','two','private-page','two')")
+        .bind(&fixture.project).execute(&fixture.pool).await?;
+    let (status, body) = request(&fixture, "/api/knowledge/main/graph").await?;
+    assert_eq!(status, 200, "{body}");
+    let pages = body["pages"].as_array().ok_or("missing pages")?;
+    let public = pages.iter().find(|p| p["id"] == "public-page").ok_or("missing public page")?;
+    assert_eq!(public["sequence"]["itemCount"], 1);
+    assert!(pages.iter().all(|p| p["id"] != "private-page" && p["id"] != "hidden"));
+    assert!(!body.to_string().contains("private-page"));
+    assert_eq!(body["outsideIds"], json!([]));
+    let (status, _) = request(&fixture, "/api/knowledge/main/graph?rootId=hidden").await?;
+    assert_eq!(status, 404);
+    Ok(())
+}
+
+#[tokio::test]
+async fn search_results_identify_source_and_matching_terms() -> TestResult {
+    let fixture = fixture().await?;
+    page(&fixture, "page-a", None, "scope-a", "retry charge").await?;
+    page(&fixture, "page-b", None, "scope-a", "Other").await?;
+    sqlx::query("INSERT INTO scarlett_knowledge_notes (org_id,project_id,instance_key,id,page_id,text) VALUES ('local',$1,'main','note-b','page-b','retry charge')")
+        .bind(&fixture.project).execute(&fixture.pool).await?;
+    let (status, body) = request(&fixture, "/api/knowledge/main/search?q=retry%20charge").await?;
+    assert_eq!(status, 200);
+    let results = body["results"].as_array().ok_or("missing results")?;
+    let page = results.iter().find(|result| result["type"] == "page").ok_or("missing page")?;
+    assert_eq!(page["source"], json!({"type":"page","id":"page-a"}));
+    assert_eq!(page["relevance"]["matchedTerms"], 2);
+    assert_eq!(page["relevance"]["exactNamePhrase"], true);
+    let note = results.iter().find(|result| result["type"] == "note").ok_or("missing note")?;
+    assert_eq!(note["source"], json!({"type":"note","id":"note-b","pageId":"page-b"}));
+    assert_eq!(note["relevance"]["matchedTerms"], 2);
+    assert_eq!(note["relevance"]["exactNamePhrase"], false);
+    Ok(())
+}
+
+#[tokio::test]
 async fn graph_cursor_preserves_walk_across_inserts_and_project_boundaries() -> TestResult {
     let mut fixture = fixture().await?;
     scope(&fixture, "root", None, "Root").await?;

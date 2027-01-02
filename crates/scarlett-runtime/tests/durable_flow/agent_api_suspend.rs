@@ -2,6 +2,9 @@
 use scarlett_runtime::flow::owner::{self, Resumed};
 use serde_json::json;
 
+#[path = "question_continuations.rs"]
+mod question_continuations;
+
 use super::agent_api_support::{
     PROJECT, Test, budget, drive, log_fingerprint, owner as driver, result, status,
 };
@@ -35,9 +38,15 @@ const PARALLEL: &str = r#"nodes:
   after_left:
     step: model
     config: {prompt: l, input: '${{ nodes.left.output }}'}
+    next: joined
   after_right:
     step: model
     config: {prompt: r, input: '${{ nodes.right.output }}'}
+    next: joined
+  joined:
+    step: noop
+    join: all
+    config: {left: '${{ nodes.after_left.output }}', right: '${{ nodes.after_right.output }}'}
 "#;
 
 #[tokio::test]
@@ -66,6 +75,55 @@ async fn suspend_then_resume_delivers_data_to_next_step() -> Test {
     assert!(owner::suspensions(pool, PROJECT, run).await?.is_empty());
     let same = owner::compare_run(pool, PROJECT, run, None, SERIAL).await?;
     assert_eq!(same["matched"], true);
+    Ok(())
+}
+
+#[tokio::test]
+async fn downstream_retry_preserves_resumed_data() -> Test {
+    use scarlett_flow::engine::{Outcome, Status};
+    use scarlett_runtime::flow::{steps::{Job, results}, store::steps};
+
+    let source = r#"nodes:
+  gate:
+    step: ask
+    config: {question: approve}
+    next: work
+  work:
+    step: model
+    config: {prompt: proceed, input: '${{ nodes.gate.output }}'}
+    retry: {attempts: 2, delay: 1ms, factor: 1}
+"#;
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    budget(pool).await?;
+    let run = owner::start_yaml(pool, PROJECT, "resume-retry", source, json!({})).await?;
+    let mut driver = driver(pool, run, "resume-retry-owner").await?;
+    assert!(drive(&mut driver, pool, run).await?.is_empty());
+    let waiting = owner::suspensions(pool, PROJECT, run).await?;
+    assert_eq!(waiting.len(), 1);
+    let data = json!({"approved": true, "values": [3, 7]});
+    assert_eq!(owner::resume(pool, PROJECT, waiting[0].key, data.clone()).await?, Resumed::Accepted);
+    let mut seen = Vec::new();
+    for _ in 0..200 {
+        driver.tick().await?;
+        while let Some(claim) = steps::claim(pool, "model", PROJECT, "resume-retry-worker", 30_000).await? {
+            let job: Job = serde_json::from_str(&claim.body)?;
+            seen.push(job.config["input"].clone());
+            let output = if seen.len() == 1 {
+                Outcome::new(Status::Failure, json!({"error": "temporary"}))
+            } else {
+                Outcome::new(Status::Success, job.config["input"].clone())
+            };
+            steps::complete(pool, &claim, &results::finish(claim.key, output)?).await?;
+        }
+        sqlx::query("UPDATE flow.timer SET due_at=clock_timestamp()-interval '1 second' WHERE run_id=$1 AND kind='retry' AND EXISTS (SELECT 1 FROM flow.run WHERE run_id=$1 AND project_id=$2)")
+            .bind(run).bind(PROJECT).execute(pool).await?;
+        if status(pool, run).await? != "running" { break; }
+    }
+    assert_eq!(seen, vec![data.clone(), data.clone()]);
+    assert_eq!(status(pool, run).await?, "success");
+    assert_eq!(result(pool, run).await?, data);
     Ok(())
 }
 
@@ -123,10 +181,13 @@ async fn parallel_suspensions_resume_one_at_a_time() -> Test {
     let rest = owner::suspensions(pool, PROJECT, run).await?;
     assert_eq!(rest.len(), 1);
     assert_eq!(rest[0].node, "right");
+    assert_eq!(rest[0].key, live[1].key);
 
-    assert_eq!(owner::resume_only(pool, PROJECT, run, json!("R")).await?, Resumed::Accepted);
+    assert_eq!(owner::resume(pool, PROJECT, rest[0].key, json!("R")).await?, Resumed::Accepted);
     assert_eq!(drive(&mut o, pool, run).await?, ["after_right"]);
     assert_eq!(status(pool, run).await?, "success");
+    assert!(owner::suspensions(pool, PROJECT, run).await?.is_empty());
+    assert_eq!(result(pool, run).await?, json!({"left":{"node":"after_left","saw":"L"},"right":{"node":"after_right","saw":"R"}}));
     assert_eq!(
         owner::resume_only(pool, PROJECT, run, json!(1)).await?,
         Resumed::Ended("success".into())

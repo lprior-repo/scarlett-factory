@@ -380,6 +380,7 @@ fn canonical_json(value: &Value) -> Value {
 
 pub(crate) fn host_matches(pattern: &str, host: &str) -> bool {
     let pattern = pattern.to_lowercase();
+    let host = host.to_lowercase();
     match pattern.strip_prefix('*') {
         Some(suffix) => host.ends_with(suffix) && host.len() > suffix.len(),
         None => host == pattern,

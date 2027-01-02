@@ -248,6 +248,12 @@ impl Catalogue {
         }
     }
 
+    pub(super) fn restricted_to(mut self, opened: &Self) -> Self {
+        self.groups.retain(|group| opened.groups.contains(group));
+        self.read_only |= opened.read_only;
+        self
+    }
+
     fn offered(&self) -> impl Iterator<Item = &'static Operation> + '_ {
         OPS.iter()
             .filter(|op| self.groups.contains(&op.group) && !(self.read_only && op.write))

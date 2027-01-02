@@ -115,8 +115,10 @@ async fn prompt(router: &Router, session: &str, message: &str) -> TestResult<(St
             Request::post(format!(
                 "/api/agent-controller/code/sessions/{session}/messages"
             ))
+            .extension(crate::connection_metadata::loopback())
             .header("host", "localhost")
             .header("origin", "http://localhost")
+            .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
             .header("content-type", "application/json")
             .body(Body::from(json!({ "message": message }).to_string()))?,
         )
@@ -145,7 +147,9 @@ async fn mounted_controller_charges_each_prompt_to_its_own_durable_budget() -> T
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
     crate::fresh_schema::reconcile_scarlett_tables(&storage.pool).await?;
     let session = "budgeted-controller-session";
+    sqlx::query("INSERT INTO projects (id,org_id,created_by,name,created_at,updated_at) VALUES ('00000000-0000-4000-8000-000000000001','local','local','Fixture',now(),now())").execute(&storage.pool).await?;
     ensure_thread(&storage.pool, session, RESOURCE, "").await?;
+    sqlx::query("UPDATE scarlett_threads SET org_id='local', project_id='00000000-0000-4000-8000-000000000001' WHERE id=$1").bind(session).execute(&storage.pool).await?;
     let (provider_url, provider_requests, server) = provider().await?;
 
     let (_stop, runtime) = runtime_for(&storage.pool, provider_url);

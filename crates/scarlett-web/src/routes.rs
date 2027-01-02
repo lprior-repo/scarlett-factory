@@ -3,6 +3,8 @@ use std::str::FromStr;
 
 use crate::new_session::{CardNewSession, NewSession, UserNewSession, WorkspaceNewSession};
 use crate::pages::*;
+use crate::playground::{AgentTab, ConversationTab};
+use crate::run_source::RunSource;
 use crate::screens::agent_editor::agents::{CreateAgent, EditAgent};
 use crate::screens::agent_editor::prompts::{CreatePrompt, EditPrompt, Prompts, PromptsWithoutProject};
 use crate::screens::{
@@ -326,6 +328,8 @@ pub(crate) enum Route {
         project_id: String,
         workflow_id: Option<String>,
     },
+    #[route("/factories/:project_id/chats")]
+    Chats { project_id: String },
     #[route("/factories/:project_id/chats/new")]
     ChatsNew { project_id: String },
     #[route("/factories/:project_id/chats/:chat_id")]
@@ -341,6 +345,8 @@ pub(crate) enum Route {
         run_id: String,
         query: String,
     },
+    #[route("/factories/:project_id/runs/:run_id/source")]
+    RunSource { project_id: String, run_id: String },
     #[route("/factories/:project_id/runs/:run_id/ask?:..query")]
     RunAskRunApi {
         project_id: String,
@@ -604,8 +610,6 @@ pub(crate) enum Route {
         run_id: String,
         view: Option<String>,
     },
-    #[route("/factories/:project_id/runs/:run_id/source")]
-    RunSource { project_id: String, run_id: String },
     #[route("/factories/:project_id/runs/:run_id/settings?:view")]
     RunSettings {
         project_id: String,
@@ -663,6 +667,10 @@ pub(crate) enum Route {
         sort: Option<String>,
         dir: Option<String>,
     },
+    #[route("/factories/:project_id/profile")]
+    Profile { project_id: String },
+    #[route("/factories/:project_id/profile/sessions")]
+    ProfileSessions { project_id: String },
     #[route("/factories/:project_id/settings")]
     SettingsIndex { project_id: String },
     #[route("/factories/:project_id/settings/board?:new&:board")]
@@ -847,6 +855,34 @@ pub(crate) enum Route {
         #[allow(non_snake_case)]
         returnTo: Option<String>,
     },
+    #[route("/signup?:returnTo", crate::playground::signup::Signup)]
+    Signup { returnTo: Option<String> },
+    #[route("/agents?:project", crate::playground::agents::PlaygroundAgents)]
+    PlaygroundAgents { project: Option<String> },
+    #[route("/agents/:agent_id?:project", crate::playground::agents::AgentIndex)]
+    AgentIndex { agent_id: String, project: Option<String> },
+    #[route("/agents/:agent_id/:tab?:project", crate::playground::agents::AgentPage)]
+    AgentPage { agent_id: String, tab: AgentTab, project: Option<String> },
+    #[route("/agents/:agent_id/:tab/:thread_id?:project", crate::playground::agents::AgentConversation)]
+    AgentConversation { agent_id: String, tab: ConversationTab, thread_id: String, project: Option<String> },
+    #[route("/shared?:project", crate::playground::shared::SharedResources)]
+    SharedResources { project: Option<String> },
+    #[route("/shared/instruction-blocks?:project", crate::playground::shared::SharedInstructions)]
+    SharedInstructions { project: Option<String> },
+    #[route("/shared/memory?:project", crate::playground::shared::SharedMemory)]
+    SharedMemory { project: Option<String> },
+    #[route("/logs?:project", crate::playground::telemetry::Logs)]
+    Logs { project: Option<String> },
+    #[route("/spans?:project", crate::playground::telemetry::Spans)]
+    Spans { project: Option<String> },
+    #[route("/workflows/:id/graph?:project", crate::playground::workflows::WorkflowGraph)]
+    WorkflowGraph { id: WorkflowSegment, project: Option<String> },
+    #[route("/workflows/:id/graph/:run_id?:project", crate::playground::workflows::WorkflowGraphRun)]
+    WorkflowGraphRun { id: WorkflowSegment, run_id: WorkflowSegment, project: Option<String> },
+    #[route("/workflows/:id/traces?:project", crate::playground::workflows::WorkflowTraces)]
+    WorkflowTraces { id: WorkflowSegment, project: Option<String> },
+    #[route("/workspaces/:workspace_id/skills/:skill_name?:project&:path", crate::playground::workspace_skill::WorkspaceSkill)]
+    WorkspaceSkill { workspace_id: String, skill_name: String, project: Option<String>, path: Option<String> },
     #[route("/stored-agents")]
     StoredAgents {},
     #[route("/threads/:thread_id?:sessionId")]
@@ -1527,10 +1563,6 @@ mod tests {
         assert!(matches!(
             route("/factories/f1/runs/r1/events?view=events"),
             Route::RunEvents { view: Some(view), .. } if view == "events"
-        ));
-        assert!(matches!(
-            route("/factories/f1/runs/r1/source"),
-            Route::RunSource { project_id, run_id } if project_id == "f1" && run_id == "r1"
         ));
         assert!(matches!(
             route("/factories/f1/runs/r1/settings?view=json"),

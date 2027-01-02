@@ -19,17 +19,23 @@ impl ToolPolicy {
         support: ToolSupport,
     ) -> Result<Self, &'static str> {
         let defaults = &config["defaultOptions"];
-        if defaults.as_object().is_some_and(|options| {
-            options.len() == 1 && options.get("toolChoice").and_then(Value::as_str) == Some("none")
-        }) {
-            return Ok(Self::Disabled);
-        }
-        let approvals = matches!(support, ToolSupport::NativeListings)
-            && defaults.as_object().is_some_and(|options| {
-                options.len() == 1 && defaults["requireToolApproval"].is_boolean()
-            });
-        if !absent(defaults) && !approvals {
+        let valid = defaults.as_object().is_some_and(|options| {
+            options.iter().all(|(key, value)| match key.as_str() {
+                "modelSettings" => value.as_object().is_some_and(|settings| {
+                    settings.iter().all(|(key, value)| {
+                        matches!(key.as_str(), "temperature" | "topP") && value.is_number()
+                    })
+                }),
+                "toolChoice" => value.as_str() == Some("none"),
+                "requireToolApproval" => matches!(support, ToolSupport::NativeListings) && value.is_boolean(),
+                _ => false,
+            })
+        });
+        if !absent(defaults) && !valid {
             return Err("defaultOptions");
+        }
+        if defaults["toolChoice"] == "none" {
+            return Ok(Self::Disabled);
         }
         let tools = &config["tools"];
         if !absent(tools)

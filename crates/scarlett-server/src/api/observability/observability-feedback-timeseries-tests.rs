@@ -60,7 +60,11 @@ impl Fixture {
         }
     }
 
-    async fn event(&self, id: &str, timestamp: &str, payload: Value) -> TestResult<()> {
+    async fn event(&self, id: &str, timestamp: &str, mut payload: Value) -> TestResult<()> {
+        if let Some(fields) = payload.as_object_mut() {
+            fields.entry("organizationId").or_insert_with(|| json!("local"));
+            fields.entry("userId").or_insert_with(|| json!("local"));
+        }
         sqlx::query("INSERT INTO scarlett_observability_events (kind,id,timestamp,payload,project_id) VALUES ('feedback',$1,$2::text::timestamptz,$3,$4)")
             .bind(id).bind(timestamp).bind(payload)
             .bind(crate::units::observability_store::FIXTURE_PROJECT)
@@ -360,7 +364,7 @@ async fn validation_precedes_storage_and_disabled_store_reports_pinned_501() -> 
     )
     .await?;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{result}");
-    assert_eq!(result, json!({"error":"unauthorized"}));
+    assert_eq!(result, json!({"error":"Authentication required."}));
     Ok(())
 }
 
@@ -961,7 +965,7 @@ async fn tenant_baseline_scope_excludes_non_local_rows() -> TestResult<()> {
         json!({"series":[{"name":"judge","points":[
             {"timestamp":"2026-02-10T10:00:00.000Z","value":1}
         ]}]}),
-        "only rows whose organizationId and userId default to local pass the baseline scope"
+        "only rows owned by the local user and organization pass the baseline scope"
     );
     Ok(())
 }

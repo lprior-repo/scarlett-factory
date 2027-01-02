@@ -98,6 +98,8 @@ fn pure_node(node: &Node) -> bool {
         && node.scope.get() == 0
         && node.max_firings == 1
         && node.timeout_ms.is_none()
+        && node.stall_ms.is_none()
+        && node.run_stall_ms.is_none()
         && node.retry == Retry::default()
         && node.splice == Permission::Deny
         && node.fanout.is_none()

@@ -1239,11 +1239,10 @@ impl ArtifactPin {
         if self.completed {
             return Ok(());
         }
-        if self.reader.is_none() {
+        let Some(reader) = self.reader.take() else {
             self.completed = true;
             return Ok(());
-        }
-        let reader = self.reader.take().expect("pin checked above");
+        };
         let result = ArtifactStore {
             root: self.root.clone(),
             remote: None,

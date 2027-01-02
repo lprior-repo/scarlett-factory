@@ -10,6 +10,7 @@ use super::Scope;
 const RESOLVE_SQL: &str = "
 SELECT
     r.context->'manifest_settings' AS manifest,
+    r.context->'args'->'dry_run' = 'true'::jsonb AS dry_run,
     (
         SELECT to_jsonb(e)
         FROM public.scarlett_environment_revisions e
@@ -45,6 +46,7 @@ WHERE r.run_id = $1
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunSettings {
+    pub dry_run: bool,
     pub referenced: bool,
     pub environment: Value,
     pub mcp_servers: Vec<Value>,
@@ -82,6 +84,8 @@ pub enum RunSettingsError {
     NotFound,
     #[error("run configuration reference is malformed; expected Scarlett YAML manifest settings")]
     Malformed,
+    #[error("dry run requires an authorized local environment")]
+    DryRunNotAllowed,
     #[error("run environment revision {revision} of `{id}` is no longer available")]
     MissingEnvironment { id: String, revision: String },
     #[error("run MCP server revision {revision} of `{id}` is no longer available")]
@@ -154,14 +158,20 @@ async fn resolve_inner(
             return Err(RunSettingsError::NotFound);
         }
         return Ok(RunSettings {
+            dry_run: false,
             referenced: false,
             environment: Value::Null,
             mcp_servers: Vec::new(),
         });
     };
+    let dry_run = row.try_get::<Option<bool>, _>("dry_run")? == Some(true);
     let manifest: Option<Value> = row.try_get("manifest")?;
+    if dry_run && manifest.as_ref().is_none_or(Value::is_null) {
+        return Err(RunSettingsError::DryRunNotAllowed);
+    }
     let Some(manifest) = manifest else {
         return Ok(RunSettings {
+            dry_run: false,
             referenced: false,
             environment: Value::Null,
             mcp_servers: Vec::new(),
@@ -169,6 +179,7 @@ async fn resolve_inner(
     };
     if manifest.is_null() {
         return Ok(RunSettings {
+            dry_run: false,
             referenced: false,
             environment: Value::Null,
             mcp_servers: Vec::new(),
@@ -222,7 +233,12 @@ async fn resolve_inner(
             });
         }
     }
+    if dry_run && (environment.get("provider").and_then(Value::as_str) != Some("local")
+        || environment.get("allow_local").and_then(Value::as_bool) != Some(true)) {
+        return Err(RunSettingsError::DryRunNotAllowed);
+    }
     Ok(RunSettings {
+        dry_run,
         referenced: true,
         environment,
         mcp_servers,

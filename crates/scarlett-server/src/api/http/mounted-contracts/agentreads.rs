@@ -85,14 +85,15 @@ struct Http {
 
 impl Http {
     async fn new(router: Router, port: u16) -> TestResult<Self> {
+        let router = router.layer(axum::Extension(crate::connection_metadata::loopback()));
         let (url, server) = serve(router, port).await?;
         Ok(Self {
             url: url.clone(),
             client: Client::builder()
-                .default_headers(axum::http::HeaderMap::from_iter([(
-                    axum::http::header::ORIGIN,
-                    axum::http::HeaderValue::from_str(&url)?,
-                )]))
+                .default_headers(axum::http::HeaderMap::from_iter([
+                    (axum::http::header::ORIGIN, axum::http::HeaderValue::from_str(&url)?),
+                    (units::contract::ProjectScope::HEADER, axum::http::HeaderValue::from_static(V1_PROJECT)),
+                ]))
                 .no_proxy()
                 .timeout(Duration::from_secs(7))
                 .build()?,
@@ -161,6 +162,10 @@ async fn connection() -> TestResult<(units::ProjectReads, Option<Fixture>, bool)
     if let Ok(url) = std::env::var("SCARLETT_AGENT_READS_TEST_DB") {
         let storage = storage(&url);
         crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+        sqlx::query("INSERT INTO projects (id,org_id,created_by,name,created_at,updated_at) VALUES ($1::uuid,'local','local','Fixture',now(),now()) ON CONFLICT (id) DO NOTHING")
+            .bind(V1_PROJECT)
+            .execute(&storage.pool)
+            .await?;
         return Ok((storage, None, true));
     }
     let fx = fixture().await?;
@@ -207,12 +212,11 @@ async fn mounted_stored_agent_detail_projects_resolved_public_fields() -> TestRe
     assert_eq!(response["hasBrowser"], false);
     assert!(response.get("id").is_none() && response.get("model").is_none());
 
-    crate::units::contract::agent_api::stored_scope::test_support::scope_raw_inserts(&pool).await?;
     sqlx::raw_sql(r#"
-        INSERT INTO scarlett_skills (id,status,"activeVersionId","authorId","createdAt","updatedAt")
-        VALUES ('reads-skill','published','reads-skill-v1','local',now(),now());
-        INSERT INTO scarlett_skill_versions (id,"skillId","versionNumber",name,description,instructions,license,tree,"createdAt")
-        VALUES ('reads-skill-v1','reads-skill',1,'reads-skill','Stored skill','Skill body','MIT','{"entries":{"SKILL.md":{}}}',now());
+        INSERT INTO scarlett_skills (id,status,"activeVersionId","authorId","createdAt","updatedAt",org_id,project_id)
+        VALUES ('reads-skill','published','reads-skill-v1','local',now(),now(),'local','00000000-0000-4000-8000-000000000001');
+        INSERT INTO scarlett_skill_versions (id,"skillId","versionNumber",name,description,instructions,license,tree,"createdAt",org_id,project_id)
+        VALUES ('reads-skill-v1','reads-skill',1,'reads-skill','Stored skill','Skill body','MIT','{"entries":{"SKILL.md":{}}}',now(),'local','00000000-0000-4000-8000-000000000001');
     "#).execute(&pool).await?;
     let configured = json!({
         "id":"reads-configured","name":"Configured","description":"A resolved agent",
@@ -1136,6 +1140,8 @@ async fn dropping_signal_request_during_commit_does_not_drop_turn() -> TestResul
     let request = Request::post(format!(
         "/api/agent-controller/code/sessions/{session}/steer"
     ))
+    .extension(crate::connection_metadata::loopback())
+    .header(units::contract::ProjectScope::HEADER, V1_PROJECT)
     .header("origin", "http://localhost")
     .header(header::HOST, "localhost")
     .header(header::CONTENT_TYPE, "application/json")

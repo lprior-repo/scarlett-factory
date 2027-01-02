@@ -124,7 +124,7 @@ async fn seed_run(
         WorkflowRunCheckpointRequest {
             workflow_name: workflow,
             run_id,
-            resource_id: Some("seed-resource"),
+            resource_id: Some(if workflow == BUILDER_ACTION { "local" } else { "seed-resource" }),
             project_id: Some(PROJECT),
             thread_id: None,
             header: &header,
@@ -715,6 +715,21 @@ async fn create_run_rejects_a_run_id_owned_by_another_project() -> Result<(), Bo
     .await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["error"], json!("Workflow run not found"));
+    let (status, body) = raw_request_in_project(
+        &router,
+        Method::POST,
+        &format!("/api/agent-builder/{TEMPLATE_ACTION}/runs/cross-project-run/cancel"),
+        true,
+        json!({}).to_string(),
+        OTHER_PROJECT,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"], json!("Workflow run not found"));
+    assert_eq!(
+        stored_status(&pool, TEMPLATE_WORKFLOW, "cross-project-run").await?,
+        Some("running".to_owned())
+    );
     Ok(())
 }
 

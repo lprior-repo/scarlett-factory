@@ -12,10 +12,12 @@ async fn stored_default_project_scopes_rest_without_a_header() -> TestResult {
         ),
         PROJECT,
     )?;
-    let (status, listing) = send(&router, Method::GET, "/api/mcp/v0/servers", None).await?;
+    let (status, _, bytes) = raw_project(&router, Method::GET, "/api/mcp/v0/servers", None, None).await?;
+    let listing: Value = serde_json::from_slice(&bytes)?;
     assert_eq!(status, StatusCode::OK, "{listing}");
     assert_eq!(listing["servers"][0]["id"], "scarlett");
-    let (status, tools) = send(&router, Method::GET, "/api/mcp/scarlett/tools", None).await?;
+    let (status, _, bytes) = raw_project(&router, Method::GET, "/api/mcp/scarlett/tools", None, None).await?;
+    let tools: Value = serde_json::from_slice(&bytes)?;
     assert_eq!(status, StatusCode::OK, "{tools}");
     Ok(())
 }
@@ -65,7 +67,7 @@ async fn configured_native_mcp_server_registry_tools_and_resources() -> TestResu
     assert_eq!(listing["servers"][0]["name"], "Scarlett");
     assert_eq!(
         listing["servers"][0]["transports"],
-        json!(["streamable-http"])
+        json!(["streamable-http", "sse"])
     );
 
     let (status, detail) = send(&router, Method::GET, "/api/mcp/v0/servers/scarlett", None).await?;
@@ -242,16 +244,6 @@ async fn registered_server_distinguishes_an_unknown_item_from_an_unknown_server(
             "tasks/key/input",
             json!({"inputResponses":{}}),
             "Task not found",
-        ),
-        (
-            "sse",
-            json!({}),
-            "Legacy SSE transport is unavailable for MCP v2 servers",
-        ),
-        (
-            "messages",
-            json!({}),
-            "Legacy SSE transport is unavailable for MCP v2 servers",
         ),
     ] {
         let (status, reply) = send(

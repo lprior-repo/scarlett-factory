@@ -215,6 +215,7 @@ fn ScorersListContent(
                     option { value: "all", "All sources" }
                     option { value: "code", "Code" }
                     option { value: "stored", "Stored" }
+                    option { value: "fs", "Filesystem" }
                 }
                 if has_filters {
                     button { r#type: "button", aria_label: "Clear filters", title: "Clear filters", onclick: move |_| clear_button(), "Clear filters" }

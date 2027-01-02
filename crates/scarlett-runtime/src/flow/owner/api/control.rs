@@ -147,7 +147,7 @@ async fn pending_questions(
            AND NOT EXISTS (
                SELECT 1 FROM flow.timer t WHERE t.run_id = s.run_id AND t.execution = s.execution
                  AND t.firing = s.firing AND t.attempt = s.attempt
-                 AND t.kind IN ('timeout', 'cancel_grace') AND t.due_at <= clock_timestamp()
+                 AND t.kind IN ('timeout','cancel_grace','stall','run_stall') AND t.due_at <= clock_timestamp()
            )
            AND NOT EXISTS (
                SELECT 1 FROM flow.inbox m WHERE m.run_id = s.run_id AND (

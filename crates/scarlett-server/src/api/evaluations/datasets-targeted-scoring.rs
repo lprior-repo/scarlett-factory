@@ -63,12 +63,12 @@ impl ScoringRuntime {
             self.settled.notify_waiters();
             return Ok(PumpOutcome::Settled);
         }
-        if !self.enabled() || *shutdown.borrow() || shutdown.has_changed().is_err() {
+        if *shutdown.borrow() || shutdown.has_changed().is_err() {
             return Ok(PumpOutcome::Idle(None));
         }
         let claim_id = Uuid::new_v4();
         let token = claim_id.to_string();
-        let Some(job) = database(claim(pool, &token)).await? else {
+        let Some(job) = database(claim(pool, &token, self.enabled())).await? else {
             return Ok(PumpOutcome::Idle(None));
         };
         let judged = tokio::select! {
@@ -217,6 +217,7 @@ fn fingerprint(spec: &Admission<'_>, result: &Value) -> sqlx::Result<String> {
             &result["id"],
             &result["input"],
             &result["output"],
+            &result["groundTruth"],
             &spec.judges.ids,
             &spec.judges.versions,
             spec.target_id,
@@ -334,6 +335,7 @@ struct Claimed {
     scorer_versions: Option<Json<BTreeMap<String, String>>>,
     input: Value,
     output: Option<Value>,
+    ground_truth: Option<Value>,
     expires_at: DateTime<Utc>,
 }
 
@@ -349,6 +351,7 @@ impl Claimed {
             target_id: &self.target_id,
             attempt: self.attempt,
             input: &self.input,
+            reference: self.ground_truth.as_ref().map_or(&Value::Null, |v| v),
             output: match &self.output {
                 Some(output) => output,
                 None => &Value::Null,
@@ -375,12 +378,13 @@ async fn expire_one(pool: &PgPool) -> sqlx::Result<bool> {
     Ok(expired == 1)
 }
 
-async fn claim(pool: &PgPool, token: &str) -> sqlx::Result<Option<Claimed>> {
+async fn claim(pool: &PgPool, token: &str, models: bool) -> sqlx::Result<Option<Claimed>> {
     let mut tx = begin(pool).await?;
     let job = sqlx::query_as(
         r#"WITH next AS (SELECT id FROM scarlett_experiment_scorer_jobs
              WHERE (status='pending' OR (status='running' AND "leaseUntil"<=statement_timestamp()))
                AND "createdAt">statement_timestamp()-make_interval(secs=>$2::integer)
+               AND ($4 OR "scorerIds" <@ $5::jsonb)
                AND EXISTS(SELECT 1 FROM scarlett_experiments e
                  WHERE e.id=scarlett_experiment_scorer_jobs."experimentId"
                    AND e."projectId"=scarlett_experiment_scorer_jobs."projectId"
@@ -394,12 +398,14 @@ async fn claim(pool: &PgPool, token: &str) -> sqlx::Result<Option<Claimed>> {
              j."datasetId" AS dataset_id,j."targetId" AS target_id,j."userId" AS user_id,
              j."organizationId" AS org_id,j."projectId" AS project_id,
              j."scorerIds" AS scorer_ids,j."scorerVersions" AS scorer_versions,
-             r.input,r.output,j."leaseUntil" AS expires_at
+             r.input,r.output,r."groundTruth" AS ground_truth,j."leaseUntil" AS expires_at
            FROM claimed j JOIN scarlett_experiment_results r ON r.id=j."resultId""#,
     )
     .bind(token)
     .bind(MAX_AGE_SECONDS)
     .bind(LEASE_SECONDS)
+    .bind(models)
+    .bind(Json(stored_judge_runtime::builtin::local_ids()))
     .fetch_optional(&mut *tx)
     .await?;
     tx.commit().await?;

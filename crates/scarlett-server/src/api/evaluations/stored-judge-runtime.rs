@@ -152,9 +152,7 @@ struct Definition {
 
 pub(super) struct TraceScorer {
     definition: Definition,
-    gateway: Arc<Gateway>,
-    model: String,
-    range: (f64, f64),
+    gateway: Option<Arc<Gateway>>,
 }
 
 pub(super) struct TraceScoreTarget {
@@ -194,7 +192,7 @@ impl Definition {
             .as_deref()
             .filter(|value| !value.trim().is_empty());
         json!({
-            "id": self.id, "name": name, "type": "agent", "hasJudge": true,
+            "id": self.id, "name": name, "type": "agent", "hasJudge": self.scorer_type == "llm-judge",
             "description": description.map_or_else(fallback, str::to_owned),
         })
     }
@@ -259,6 +257,10 @@ async fn resolve(
         VersionSelection::ActiveOrPinned(pins) => (pins, None),
         VersionSelection::Exact(version) => (None, Some(version)),
     };
+    if builtin::registered(reference) {
+        let pin = exact_version.or_else(|| pins.and_then(|p| p.get(reference)).and_then(Value::as_str));
+        return Ok(builtin::definition(org, project, reference, pin));
+    }
     let mut matches = sqlx::query_as::<_, Definition>(
         r#"SELECT d."organizationId" AS organization_id, d."projectId" AS project_id, d.id, v.id AS version_id, v.name, v.description, v.type AS scorer_type, v.model, v.instructions, v."scoreRange" AS score_range,
                   v."defaultSampling" AS default_sampling
@@ -309,6 +311,10 @@ pub(super) async fn resolve_trace_scorer(
 ) -> Result<TraceScorer, TraceScorerError> {
     let deadline = Instant::now() + TOTAL_BUDGET;
     let database = Database { pool, deadline };
+    if let Some(definition) = builtin::definition(scope.org_id(), scope.project_key(), reference, None) {
+        if !builtin::local(reference) && !config.enabled() { return Err(TraceScorerError::Unavailable); }
+        return Ok(TraceScorer { definition, gateway: config.0.clone() });
+    }
     let resolved = timeout_at(
         deadline,
         database.run(async |connection| {
@@ -345,21 +351,12 @@ pub(super) async fn resolve_trace_scorer(
     if definition.scorer_type != "llm-judge" {
         return Err(TraceScorerError::Unsupported);
     }
-    let model = definition
-        .model()
-        .ok_or(TraceScorerError::Unsupported)?
-        .to_owned();
-    let range = definition.range().ok_or(TraceScorerError::Unsupported)?;
+    definition.model().ok_or(TraceScorerError::Unsupported)?;
+    definition.range().ok_or(TraceScorerError::Unsupported)?;
     if definition.instructions.trim().is_empty() {
         return Err(TraceScorerError::Unsupported);
     }
-    let gateway = config.0.clone().ok_or(TraceScorerError::Unavailable)?;
-    Ok(TraceScorer {
-        definition,
-        gateway,
-        model,
-        range,
-    })
+    Ok(TraceScorer { definition, gateway: config.0.clone() })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -485,23 +482,18 @@ async fn score_one_trace_inner(
         .await
         .map_err(|_| "Trace lookup failed")?
         .ok_or("Trace or target span not found")?;
-    let prompt = scoring_prompt(&span.input, &span.output)
-        .map_err(|_| "Scoring prompt exceeds runtime limits")?;
-    let (judged, usage) = timeout_at(
-        deadline,
-        evaluate(
-            &scorer.gateway,
-            &scorer.model,
-            &scorer.definition.id,
-            scorer.definition.instructions.trim(),
-            &prompt,
-            &auth.org_id,
-            project_id,
-            scorer.range,
-        ),
-    )
-    .await
-    .map_err(|_| "Trace scoring deadline expired")??;
+    let definition = &scorer.definition;
+    let gateway = scorer.gateway.as_deref();
+    let (judged, usage) = timeout_at(deadline, async {
+        if builtin::registered(&definition.id) {
+            return builtin::score(definition, gateway, &span.input, &span.output, &span.input["groundTruth"]).await;
+        }
+        let prompt = scoring_prompt(&span.input, &span.output)
+            .map_err(|_| "Scoring prompt exceeds runtime limits")?;
+        evaluate(gateway.ok_or("judge unavailable")?, definition.model().ok_or("invalid model")?,
+            &definition.id, definition.instructions.trim(), &prompt, &auth.org_id,
+            project_id, definition.range().ok_or("invalid range")?).await
+    }).await.map_err(|_| "Trace scoring deadline expired")??;
     let id = Uuid::new_v4().to_string();
     let run_id = Uuid::new_v4().to_string();
     let database = Database { pool, deadline };
@@ -540,102 +532,16 @@ pub(super) struct CompletedRun<'a> {
     pub output: &'a [Value],
 }
 
-pub(super) async fn score_generate_output(
-    pool: &PgPool,
-    config: &StoredJudgeConfig,
-    scorers: &serde_json::Map<String, Value>,
-    run: &CompletedRun<'_>,
-) {
-    let Some(gateway) = &config.0 else {
-        return;
-    };
-    if scorers.len() > MAX_REFERENCES {
-        tracing::warn!("stored judges skipped: too many scorer references");
-        return;
-    }
-    let Ok(_permit) = ADMISSION.try_acquire() else {
-        tracing::warn!("stored judges skipped: evaluation capacity exhausted");
-        return;
-    };
-    let deadline = Instant::now() + TOTAL_BUDGET;
-    let database = Database { pool, deadline };
-    if timeout_at(deadline, score_requested(database, gateway, scorers, run))
-        .await
-        .is_err()
-    {
-        tracing::warn!("stored judge budget expired; an in-flight write may have committed");
-    }
-}
-
-async fn score_requested(
-    database: Database<'_>,
-    gateway: &Gateway,
-    scorers: &serde_json::Map<String, Value>,
-    run: &CompletedRun<'_>,
-) {
-    let sampling_key = run.trace_id.unwrap_or(run.run_id);
-    let mut seen = HashSet::new();
-    let mut payload: Option<String> = None;
-    for entry in scorers.values() {
-        let Some(reference) = scorer_reference(entry) else {
-            continue;
-        };
-        let definition = match database
-            .run(async |connection| {
-                resolve(
-                    connection,
-                    &run.auth.org_id,
-                    run.project_id,
-                    reference,
-                    VersionSelection::ActiveOrPinned(None),
-                )
-                .await
-            })
-            .await
-        {
-            Ok(Some(definition)) => definition,
-            Ok(None) => continue,
-            Err(error) => {
-                tracing::warn!(%error, "stored judge lookup failed");
-                break;
-            }
-        };
-        if !sampled(
-            entry.get("sampling"),
-            definition.default_sampling.as_ref(),
-            sampling_key,
-        ) {
-            continue;
-        }
-        let (Some(model), Some(range)) = (definition.model(), definition.range()) else {
-            tracing::warn!("stored judge skipped: unsupported model or score range");
-            continue;
-        };
-        if definition.instructions.trim().is_empty() {
-            continue;
-        }
-        if !seen.insert(definition.id.as_str().to_owned()) {
-            continue;
-        }
-        if payload.is_none() {
-            payload = scoring_prompt(run.input, run.output).ok();
-        }
-        let Some(user) = payload.as_deref() else {
-            tracing::warn!(
-                "stored judges skipped: cannot encode scoring input/output within prompt budget"
-            );
-            break;
-        };
-        score_one(database, gateway, run, &definition, model, range, user).await;
-        if seen.len() == MAX_JUDGES {
-            break;
-        }
-    }
-}
+#[path = "builtin-scorers.rs"]
+pub(super) mod builtin;
+#[path = "live-scoring.rs"]
+mod live;
+pub(super) use live::score_generate_output;
+#[cfg(test)]
+pub(in crate::units) use live::LIVE_BUDGET;
 
 fn scorer_reference(entry: &Value) -> Option<&str> {
-    if entry.get("filter").is_some_and(|filter| !filter.is_null()) {
-        tracing::debug!("stored judge skipped: scorer predicates are unsupported");
+    if entry.get("filter").is_some_and(|v| !v.is_null() && !v.as_object().is_some_and(|o| !o.is_empty())) {
         return None;
     }
     let reference = entry.get("scorer")?.as_str()?;
@@ -844,6 +750,15 @@ async fn evaluate(
     let content = choice["message"]["content"]
         .as_str()
         .ok_or("missing judge output")?;
+    let output = parse_judgment(content, (min, max))?;
+    let usage = reply
+        .get_mut("usage")
+        .filter(|usage| usage.is_object())
+        .map(Value::take);
+    Ok((output, usage))
+}
+
+fn parse_judgment(content: &str, (min, max): (f64, f64)) -> Result<JudgeOutput, &'static str> {
     let output: JudgeOutput = serde_json::from_str(content).map_err(|_| "invalid judge output")?;
     if !(min..=max).contains(&output.score)
         || output.reason.trim().is_empty()
@@ -851,11 +766,7 @@ async fn evaluate(
     {
         return Err("invalid judge score or reason");
     }
-    let usage = reply
-        .get_mut("usage")
-        .filter(|usage| usage.is_object())
-        .map(Value::take);
-    Ok((output, usage))
+    Ok(output)
 }
 
 async fn read_reply(mut response: reqwest::Response) -> Result<Value, &'static str> {
@@ -879,79 +790,7 @@ async fn read_reply(mut response: reqwest::Response) -> Result<Value, &'static s
     serde_json::from_slice(&bytes).map_err(|_| "invalid gateway reply")
 }
 
-async fn score_one(
-    database: Database<'_>,
-    gateway: &Gateway,
-    run: &CompletedRun<'_>,
-    definition: &Definition,
-    model: &str,
-    (min, max): (f64, f64),
-    user: &str,
-) {
-    let id = score_id(
-        run.auth,
-        run.project_id,
-        run.agent_id,
-        run.run_id,
-        &definition.id,
-    );
-    let exists = database
-        .run(async |connection| {
-            sqlx::query_scalar::<_, bool>(
-                r#"SELECT EXISTS(SELECT 1 FROM public.scarlett_scorers WHERE id = $1 AND "userId" = $2 AND "organizationId" = $3 AND "projectId" = $4)"#,
-            )
-            .bind(&id)
-            .bind(&run.auth.user_id)
-            .bind(&run.auth.org_id)
-            .bind(run.project_id)
-            .fetch_one(connection)
-            .await
-        })
-        .await;
-    match exists {
-        Ok(true) => return,
-        Ok(false) => (),
-        Err(error) => {
-            tracing::warn!(%error, score_id = id, "stored judge skipped: cannot check score identity");
-            return;
-        }
-    }
-    let (output, usage) = match evaluate(
-        gateway,
-        model,
-        &definition.id,
-        definition.instructions.trim(),
-        user,
-        &run.auth.org_id,
-        run.project_id,
-        (min, max),
-    )
-    .await
-    {
-        Ok(result) => result,
-        Err(reason) => {
-            tracing::warn!(reason, score_id = id, "stored judge evaluation failed");
-            return;
-        }
-    };
-    let result = ScoreWrite {
-        scorer_id: &definition.id,
-        metadata: definition.score_metadata(),
-        score: output.score,
-        reason: output.reason.trim(),
-        judge_usage: usage,
-    };
-    match database
-        .run(async |connection| persist(connection, &id, run, result).await)
-        .await
-    {
-        Ok(result) if result.rows_affected() == 1 => {
-            tracing::debug!(score_id = id, "stored judge score committed")
-        }
-        Ok(_) => tracing::debug!(score_id = id, "stored judge write did not insert a row"),
-        Err(error) => tracing::warn!(%error, score_id = id, "stored judge score not confirmed"),
-    }
-}
+
 
 fn score_id(
     auth: &RequestAuth,
@@ -979,60 +818,11 @@ fn score_id(
     Builder::from_custom_bytes(bytes).into_uuid().to_string()
 }
 
-struct ScoreWrite<'a> {
-    scorer_id: &'a str,
-    metadata: Value,
-    score: f64,
-    reason: &'a str,
-    judge_usage: Option<Value>,
-}
 
-async fn persist(
-    connection: &mut PgConnection,
-    id: &str,
-    run: &CompletedRun<'_>,
-    result: ScoreWrite<'_>,
-) -> Result<sqlx::postgres::PgQueryResult, sqlx::Error> {
-    let (resource, thread) = run.thread_scope.unzip();
-    let now = chrono::Utc::now();
-    let evidence = json!({"score": result.score, "reason": result.reason});
-    let mut metadata = serde_json::Map::new();
-    if let Some(usage) = result.judge_usage {
-        metadata.insert("judgeUsage".into(), usage);
-    }
-    if let Some(parent_span_id) = run.parent_span_id {
-        metadata.insert("parentSpanId".into(), json!(parent_span_id));
-    }
-    let metadata = (!metadata.is_empty()).then_some(Value::Object(metadata));
-    sqlx::query(
-        r#"INSERT INTO public.scarlett_scorers (id, "userId", "organizationId", "scorerId", "entityId", "entityType", "runId", scorer, score, reason, input, output, entity, source, "traceId", "resourceId", "threadId", "analyzeStepResult", metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ", "projectId")
-           VALUES ($1,$2,$3,$4,$5,'AGENT',$6,$7,$8,$9,$10,$11,$12,'LIVE',$13,$14,$15,$16,$17,$18,$18,$19,$19,$20)
-           ON CONFLICT (id) DO NOTHING"#,
-    )
-    .bind(id)
-    .bind(&run.auth.user_id)
-    .bind(&run.auth.org_id)
-    .bind(result.scorer_id)
-    .bind(run.agent_id)
-    .bind(run.run_id)
-    .bind(result.metadata)
-    .bind(result.score)
-    .bind(result.reason)
-    .bind(Json(run.input))
-    .bind(Json(run.output))
-    .bind(json!({"id": run.agent_id, "name": run.agent_name}))
-    .bind(run.trace_id)
-    .bind(resource)
-    .bind(thread)
-    .bind(evidence)
-    .bind(metadata)
-    .bind(now.naive_utc())
-    .bind(now)
-    .bind(run.project_id)
-    .execute(connection)
-    .await
-}
 
 #[cfg(test)]
 #[path = "stored-judge-runtime-tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "gateway-routing-tests.rs"]
+mod gateway_routing_tests;

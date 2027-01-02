@@ -181,7 +181,7 @@ async fn instructions_enhance_generates_structured_content_without_crossing_agen
         "/api/stored/agents",
         Some(json!({
             "id":"enhance-fallback","name":"Fallback","instructions":"Help",
-            "model":{"provider":"openai","name":"gpt-4.1"},
+            "model":{"provider":"anthropic","name":"claude-3-5-haiku"},
             "modelList":[
                 {"id":"off","provider":"openai","modelId":"gpt-4.1","enabled":false,"maxRetries":0},
                 {"id":"unconnected","provider":"anthropic","modelId":"claude-3-5-haiku","enabled":true,"maxRetries":0},

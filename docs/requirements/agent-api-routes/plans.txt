@@ -1,1 +1,1 @@
-agent-api-routes:GET /agents/:agentId/plans/file | pending | plans | packages/server/src/server/handlers/plans.ts:21 | MA01 READ_AGENT_PLAN_ROUTE | - | -
+agent-api-routes:GET /agents/:agentId/plans/file | pending | plans | packages/server/src/server/handlers/plans.ts:21 | MA01 READ_AGENT_PLAN_ROUTE | - | built, awaiting passing run: stored_agent_workspace_reference_is_limited_to_its_project (crates/scarlett-server/src/api/http/mounted-contracts/agentplans.rs:11)

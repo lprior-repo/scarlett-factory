@@ -34,12 +34,14 @@ use uuid::Uuid;
 mod graph;
 #[path = "definitions-manifest.rs"]
 mod manifest;
+#[path = "definitions-source.rs"]
+mod source;
 
-pub use graph::{dot_response, graph_dot, graph_svg, svg_response};
+pub use graph::{graph_svg, svg_response};
 pub use manifest::{
     ManifestGoal, ManifestTarget, ManifestWorkflow, PreflightCheck, PreflightCheckReport,
     PreflightDetail, PreflightResponse, PreflightSection, PreflightWorkflowSummary, RunManifest,
-    ValidateResponse, WorkflowDiagnostic, is_dot_source, manifest_graph_path, manifest_summary,
+    ValidateResponse, WorkflowDiagnostic, manifest_graph_path, manifest_summary,
     parse_manifest,
 };
 
@@ -672,33 +674,41 @@ async fn create_run(
     let version = versions::get_on(&mut transaction, &scope, intent.workflow_version_id)
         .await
         .map_err(version_error)?;
-    let defaults = state
-        .configuration
-        .resolve_run_defaults_for(
-            Scope::new(scope.org().to_owned(), scope.project()),
-            &mut transaction,
-            intent.environment_id.as_deref(),
-        )
-        .await
-        .map_err(configuration_error)?;
-    let environment = selected_environment(&defaults, intent.environment_id.as_deref())?;
-    intent.manifest_settings = Some(manifest_snapshot(&defaults, environment)?);
-    state
-        .configuration
-        .record_run_revisions(
-            Scope::new(scope.org().to_owned(), scope.project()),
-            &mut transaction,
-            environment,
-            &defaults.mcp_servers,
-        )
-        .await
-        .map_err(configuration_error)?;
-    intent.environment_id = Some(
-        intent
-            .environment_id
-            .clone()
-            .unwrap_or_else(|| "default".to_owned()),
-    );
+    if intent.args.dry_run == Some(true) {
+        if !state.configuration.local_enabled() {
+            return Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "local_execution_forbidden",
+                "Dry runs require local execution to be enabled.",
+            ));
+        }
+        intent.environment_id = Some("local".to_owned());
+    } else {
+        let defaults = state
+            .configuration
+            .resolve_run_defaults_for(
+                Scope::new(scope.org().to_owned(), scope.project()),
+                &mut transaction,
+                intent.environment_id.as_deref(),
+            )
+            .await
+            .map_err(configuration_error)?;
+        let environment = selected_environment(&defaults, intent.environment_id.as_deref())?;
+        intent.manifest_settings = Some(manifest_snapshot(&defaults, environment)?);
+        state
+            .configuration
+            .record_run_revisions(
+                Scope::new(scope.org().to_owned(), scope.project()),
+                &mut transaction,
+                environment,
+                &defaults.mcp_servers,
+            )
+            .await
+            .map_err(configuration_error)?;
+        if intent.environment_id.is_none() {
+            intent.environment_id = Some("default".to_owned());
+        }
+    }
     transaction.commit().await.map_err(|error| {
         ApiError::without_code(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -989,7 +999,7 @@ pub struct GraphParams {
     pub direction: Option<String>,
 }
 
-async fn run_graph_source(
+async fn load_run_graph(
     state: &AppState,
     parts: &Parts,
     id: &str,
@@ -1016,18 +1026,9 @@ async fn retrieve_run_graph(
     Path(id): Path<String>,
     Query(params): Query<GraphParams>,
 ) -> Result<Response, ApiError> {
-    let (name, graph) = run_graph_source(&state, &parts, &id).await?;
+    let (name, graph) = load_run_graph(&state, &parts, &id).await?;
     let direction = params.direction.as_deref().unwrap_or("LR");
     Ok(svg_response(graph_svg(graph.graph(), &name, direction)))
-}
-
-async fn retrieve_run_graph_source(
-    State(state): State<AppState>,
-    parts: Parts,
-    Path(id): Path<String>,
-) -> Result<Response, ApiError> {
-    let (name, graph) = run_graph_source(&state, &parts, &id).await?;
-    Ok(dot_response(graph_dot(graph.graph(), &name, "LR")))
 }
 
 pub fn router(state: AppState) -> Router {
@@ -1038,10 +1039,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/validate", post(validate_run_manifest))
         .route("/api/v1/graph/render", post(render_workflow_graph))
         .route("/api/v1/runs/{id}/graph", get(retrieve_run_graph))
-        .route(
-            "/api/v1/runs/{id}/graph/source",
-            get(retrieve_run_graph_source),
-        )
+        .route("/api/v1/runs/{id}/source", get(source::retrieve))
         .route("/api/v1/workflows", get(list_workflows))
         .route("/api/v1/workflows/{name}", get(retrieve_workflow))
         .route("/api/v1/workflows/{name}/runs", get(list_workflow_runs))

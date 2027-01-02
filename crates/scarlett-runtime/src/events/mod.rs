@@ -1,3 +1,4 @@
+pub mod projection;
 pub mod run;
 pub mod schema;
 

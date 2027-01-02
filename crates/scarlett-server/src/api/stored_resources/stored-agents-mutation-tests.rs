@@ -82,14 +82,19 @@ impl Mounted {
         );
         crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
         let pool = storage.pool.clone();
+        let project = "15000000-0000-4000-8000-000000000001";
+        sqlx::query(r#"INSERT INTO projects (id,org_id,created_by,name,created_at,updated_at) VALUES ($1::uuid,'local','local','Agent mutations',now(),now()) ON CONFLICT (id) DO NOTHING"#)
+            .bind(project)
+            .execute(&pool)
+            .await?;
         let router = crate::units::test_app(storage);
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let origin = format!("http://{}", listener.local_addr()?);
         let client = Client::builder()
-            .default_headers(axum::http::HeaderMap::from_iter([(
-                axum::http::header::ORIGIN,
-                axum::http::HeaderValue::from_str(&origin)?,
-            )]))
+            .default_headers(axum::http::HeaderMap::from_iter([
+                (axum::http::header::ORIGIN, axum::http::HeaderValue::from_str(&origin)?),
+                (axum::http::HeaderName::from_static("x-scarlett-project"), axum::http::HeaderValue::from_static("15000000-0000-4000-8000-000000000001")),
+            ]))
             .no_proxy()
             .timeout(Duration::from_secs(15))
             .build()?;

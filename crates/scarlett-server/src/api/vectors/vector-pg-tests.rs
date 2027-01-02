@@ -21,6 +21,10 @@ use crate::units::{
 };
 use scarlett_runtime::embed::semantic_index::{LocalEmbedderIdentity, SemanticIndexRequest};
 
+#[path = "chunk_retrieval_tests.rs"]
+mod chunk_retrieval_tests;
+#[path = "graph_query_tests.rs"]
+mod graph_query_tests;
 const REQUEST_LIMIT: Duration = Duration::from_secs(10);
 const STORE_NAME: &str = "factory-vectors";
 const PROJECT_A: &str = "a1000000-0000-4000-8000-000000000001";

@@ -95,8 +95,7 @@ pub(super) async fn item_links_result(
                  AND p.id=CASE WHEN side.incoming THEN l.source_page_id ELSE l.to_page_id END
              WHERE l.org_id=$1 AND l.project_id=$2 AND l.instance_key=$3
                  AND ((side.incoming AND l.to_page_id=$4 AND l.to_item_id=requested.item)
-                      OR (NOT side.incoming AND l.source_page_id=$4 AND l.source_item_id=requested.item
-                          AND (l.to_page_id=$4 AND l.to_item_id=requested.item) IS NOT TRUE))
+                      OR (NOT side.incoming AND l.source_page_id=$4 AND l.source_item_id=requested.item))
                  AND (requested.item IS DISTINCT FROM $6 OR side.incoming IS DISTINCT FROM $7
                       OR (p.id COLLATE \"C\",coalesce(CASE WHEN side.incoming THEN l.source_item_id ELSE l.to_item_id END,'') COLLATE \"C\")>($8,$9))
              GROUP BY p.id,CASE WHEN side.incoming THEN l.source_item_id ELSE l.to_item_id END

@@ -88,7 +88,7 @@ const PERFORMANCE_INDEXES: [(&str, &str); 8] = [
 pub enum StartupSchemaError {
     #[error("failed to inspect or initialize the public schema: {0}")]
     Database(#[from] sqlx::Error),
-    #[error("fresh schema composition has {actual} DDL statements; expected {expected}")]
+    #[error("fresh schema composition has {actual} statements; expected {expected}")]
     InvalidComposition { actual: usize, expected: usize },
     #[error(
         "the database upgrade gave up waiting for a lock and changed nothing; stop every other \
@@ -212,13 +212,7 @@ async fn initialize(
     }
 
     let statements = sources::statements();
-    if statements.len() != FRESH_SCHEMA_STATEMENT_COUNT {
-        return Err(StartupSchemaError::InvalidComposition {
-            actual: statements.len(),
-            expected: FRESH_SCHEMA_STATEMENT_COUNT,
-        });
-    }
-
+    sources::validate(&statements)?;
     let outcome = if expected.is_empty() || missing.len() == expected.len() {
         apply(&mut transaction, &statements).await?;
         StartupSchemaOutcome::Created { altered: 0 }
@@ -840,8 +834,6 @@ mod sources;
 
 use scarlett_runtime::pg::collection as pg_collection;
 use scarlett_runtime::pg::scarlett_schemas;
-
-pub const FRESH_SCHEMA_STATEMENT_COUNT: usize = 304;
 
 #[cfg(test)]
 #[path = "fresh-schema/tests.rs"]

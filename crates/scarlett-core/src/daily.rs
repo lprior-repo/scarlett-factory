@@ -2,6 +2,10 @@ pub use chrono::NaiveDate;
 use chrono::{DateTime, Days, NaiveTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+pub mod merge_flow;
+pub mod reviews;
+
 pub const SAMPLES: usize = 20;
 const LIMIT_FACTOR: f64 = 2.66;
 const REPORT_TIME: NaiveTime = match NaiveTime::from_hms_opt(8, 0, 0) {
@@ -138,6 +142,8 @@ pub struct DailyReport {
     pub earlier: Option<NaiveDate>,
     pub later: Option<NaiveDate>,
     pub goals: Vec<DailyGoal>,
+    #[serde(default)]
+    pub planning_budgets: Vec<DailyPlanningBudget>,
     pub published: Measure,
     pub runs_started: Measure,
     pub run_success_percent: Measure,
@@ -146,12 +152,41 @@ pub struct DailyReport {
     pub runs_with_tokens: u32,
     pub cost_usd: Measure,
     pub runs_with_cost: u32,
+    #[serde(default)]
+    pub card_costs: Vec<CardCost>,
     pub failures: Vec<Failure>,
+    #[serde(default)]
+    pub station_failures: Vec<StationFailure>,
     pub boards: Vec<DailyBoard>,
     #[serde(default)]
     pub weeks: Vec<Week>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekly_constraint: Option<reviews::ConstraintReview>,
+    #[serde(default)]
+    pub weekly_feedback: Vec<reviews::WeeklyFeedback>,
+    #[serde(default)]
+    pub weekly_improvements: Vec<reviews::WeeklyImprovement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monthly_goals: Option<reviews::MonthlyGoals>,
     #[serde(default)]
     pub review_replay: ReviewReplay,
+}
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyPlanningBudget {
+    pub objective_id: String,
+    pub title: String,
+    pub budget: crate::goals::PlanningBudget,
+}
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CardCost {
+    pub work_item_id: String,
+    pub recorded_usd: Option<f64>,
+    pub unpriced_runs: i64,
+    pub lifetime_usd: Option<f64>,
+    #[serde(default)]
+    pub lifetime_unpriced_runs: i64,
 }
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -178,9 +213,18 @@ pub struct Week {
     pub failures: Vec<Failure>,
 }
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StationFailure {
+    pub station: String,
+    pub class: String,
+    pub runs: i64,
+}
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Failure {
     pub class: Option<String>,
     pub runs: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub example_run_ids: Vec<String>,
 }
 #[cfg(test)]
 mod tests {

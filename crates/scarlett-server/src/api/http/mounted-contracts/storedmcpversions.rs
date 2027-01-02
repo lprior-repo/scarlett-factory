@@ -300,6 +300,7 @@ async fn mounted_mcp_patch_reads_latest_draft_after_acquiring_parent_lock() -> T
                 .uri(base)
                 .header("host", "localhost")
                 .header("origin", "http://localhost")
+                .header(super::super::observability_scope::PROJECT_HEADER, V1_PROJECT)
                 .header("content-type", "application/json")
                 .body(Body::from(json!({"name": "Patched name"}).to_string()))
                 .map_err(|error| error.to_string())?;
@@ -385,7 +386,7 @@ async fn mounted_stored_mcp_versions_reject_cross_origin_without_writing() -> Te
     let bytes = to_bytes(body, 1024 * 1024).await?;
     let denied: Value = serde_json::from_slice(&bytes)?;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{denied}");
-    assert_eq!(denied["error"], "unauthorized");
+    assert_eq!(denied["error"], "Authentication required.");
     let count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM scarlett_mcp_client_versions WHERE \"mcpClientId\"='origin-guard-mcp'",
     )

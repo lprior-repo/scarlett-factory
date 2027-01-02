@@ -260,7 +260,7 @@ async fn knowledge_sequence_paginates_and_validates_cursor() -> TestResult {
         ("m3", "2026-01-03T00:00:00Z"),
         ("m4", "2026-01-04T00:00:00Z"),
     ] {
-        sqlx::query("INSERT INTO scarlett_knowledge_sequence_items (org_id,project_id,instance_key,id,sequence_id,external_id,occurred_at) VALUES ('local',$1,'main',$2,'channel',$2,$3)")
+        sqlx::query("INSERT INTO scarlett_knowledge_sequence_items (org_id,project_id,instance_key,id,sequence_id,external_id,occurred_at) VALUES ('local',$1,'main',$2,'channel',$2,$3::timestamptz)")
             .bind(&fixture.project).bind(id).bind(at).execute(&fixture.pool).await?;
     }
     let (status, body) = request(

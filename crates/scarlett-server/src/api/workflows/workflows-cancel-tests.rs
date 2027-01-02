@@ -22,7 +22,7 @@ const OTHER_PROJECT: &str = "22222222-2222-2222-2222-222222222222";
 
 async fn seed_project(pool: &sqlx::PgPool, id: &str) -> Result<(), Box<dyn Error>> {
     sqlx::query(
-        "INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::uuid, 'org', 'test', $2) ON CONFLICT (id) DO NOTHING",
+        "INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::text::uuid, 'org', 'test', $2) ON CONFLICT (id) DO NOTHING",
     )
     .bind(id)
     .bind(id)
@@ -358,22 +358,35 @@ async fn cancel_older_run_requires_explicit_import() -> Result<(), Box<dyn Error
     let (db, router) = mounted_router().await?;
     let pool = sqlx::PgPool::connect(&db.url()).await?;
     let run_id = "unimported-cancel";
-    sqlx::query(r#"
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS public.scarlett_workflow_snapshot (
             workflow_name text NOT NULL, run_id text NOT NULL, snapshot jsonb NOT NULL,
             "resourceId" text,
             "createdAt" timestamp NOT NULL, "updatedAt" timestamp NOT NULL,
             PRIMARY KEY (workflow_name, run_id)
-        );
+        )
+    "#,
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query(r#"
         INSERT INTO public.scarlett_workflow_snapshot (workflow_name, run_id, snapshot, "resourceId", "createdAt", "updatedAt")
         VALUES ('code-agent-input-processor', 'unimported-cancel', '{"status":"suspended","context":{"input":{"phase":"input"}}}',
-            'legacy-cancel-owner', '2024-01-01', '2024-01-01');
+            'legacy-cancel-owner', '2024-01-01', '2024-01-01')
+    "#).execute(&pool).await?;
+    sqlx::query(
+        r#"
         INSERT INTO public.factory_run_bindings
             (id, org_id, factory_project_id, work_item_id, role, thread_id, resource_id,
              session_id, branch, status, created_at)
-        VALUES ('44444444-4444-4444-8444-444444444444', 'org', $1::uuid, 'legacy', 'legacy', '',
+        VALUES ('44444444-4444-4444-8444-444444444444', 'org', $1::text::uuid, 'legacy', 'legacy', '',
                 'legacy-cancel-owner', '', 'legacy', 'active', now())
-    "#).bind(PROJECT).execute(&pool).await?;
+    "#,
+    )
+    .bind(PROJECT)
+    .execute(&pool)
+    .await?;
     let path = format!("/api/workflows/{WORKFLOW}/runs/{run_id}/cancel");
     let (status, body) = request(&router, Method::POST, &path, None).await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -524,7 +537,7 @@ async fn cancel_owned_run_invalidates_the_owner_fence() -> Result<(), Box<dyn Er
             workflow_name: WORKFLOW,
             run_id: run,
             resource_id: None,
-            project_id: None,
+            project_id: Some(PROJECT),
             thread_id: None,
             header: &json!({"runId":run,"status":"running","timestamp":1}),
             steps: &Map::from_iter([("late".into(), json!({"owner":owner}))]),
@@ -540,7 +553,10 @@ async fn cancel_owned_run_invalidates_the_owner_fence() -> Result<(), Box<dyn Er
         },
     )
     .await;
-    assert!(stale_write.is_err());
+    assert!(matches!(
+        stale_write,
+        Err(scarlett_runtime::pg::workflow_run_checkpoints::WorkflowRunCheckpointError::Fence(_))
+    ));
     assert_eq!(
         stored_status(&pool, WORKFLOW, run).await?.as_deref(),
         Some("canceled")

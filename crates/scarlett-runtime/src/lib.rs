@@ -7,6 +7,26 @@ pub mod safe_git;
 pub mod session_runtime;
 pub mod workflow;
 
+pub mod uri {
+    use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, PercentEncode, utf8_percent_encode};
+
+    pub(crate) const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'_')
+        .remove(b'.')
+        .remove(b'~');
+    const JS_COMPONENT: &AsciiSet = &PATH_SEGMENT
+        .remove(b'!')
+        .remove(b'*')
+        .remove(b'\'')
+        .remove(b'(')
+        .remove(b')');
+
+    pub fn encode_uri_component(text: &str) -> PercentEncode<'_> {
+        utf8_percent_encode(text, JS_COMPONENT)
+    }
+}
+
 pub mod adapters;
 pub mod agents;
 pub mod artifacts;

@@ -102,6 +102,13 @@ async fn due_slot_rolls_back_on_interruption_and_is_not_replayed_after_commit()
     );
     assert_eq!(header["runId"], run_id);
     assert_eq!(header["scheduleTrigger"]["scheduleId"], "recurring");
+    let project: Option<String> = sqlx::query_scalar(
+        "SELECT project_id::text FROM public.scarlett_workflow_runs WHERE run_id=$1",
+    )
+    .bind(&run_id)
+    .fetch_one(&other)
+    .await?;
+    assert_eq!(project.as_deref(), Some(super::super::tests::PROJECT));
     let journal: Vec<(String, Option<String>, Option<serde_json::Value>)> = sqlx::query_as(
         "SELECT kind, step_id, payload FROM public.scarlett_workflow_run_entries WHERE run_id=$1 ORDER BY seq",
     )

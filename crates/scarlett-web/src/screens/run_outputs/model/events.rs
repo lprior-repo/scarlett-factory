@@ -173,7 +173,7 @@ mod tests {
         StreamItem {
             run_id: "run".into(),
             stream_seq: seq,
-            kind: "petri".into(),
+            kind: "workflow".into(),
             id: id.into(),
             recorded_at: seq * 1000,
             item: serde_json::json!({"record":{"body":{"event":event}},"subject":subject,"context":{"execution":1}}),
@@ -210,11 +210,11 @@ mod tests {
             .len(),
             1
         );
-        let petri = HashSet::from(["Petri".to_owned()]);
+        let workflow = HashSet::from(["Workflow".to_owned()]);
         let lifecycle = HashSet::from(["Lifecycle".to_owned()]);
-        let multiple = HashSet::from(["Petri".to_owned(), "Command".to_owned()]);
+        let multiple = HashSet::from(["Workflow".to_owned(), "Command".to_owned()]);
         assert_eq!(
-            filtered(&items, "", Some(&petri), None, EventOrder::OldestFirst).len(),
+            filtered(&items, "", Some(&workflow), None, EventOrder::OldestFirst).len(),
             3
         );
         assert_eq!(
@@ -237,12 +237,12 @@ mod tests {
             0
         );
         assert_eq!(view(&items[0]).stage_key.as_deref(), Some("1:2"));
-        assert_eq!(view(&items[0]).category, "Petri");
+        assert_eq!(view(&items[0]).category, "Workflow");
     }
 
     #[test]
     fn category_set_combines_transport_and_event_categories() {
-        let mut items = vec![item(1, "petri", "command.started", None)];
+        let mut items = vec![item(1, "workflow", "command.started", None)];
         let mut platform = item(2, "platform", "run.lifecycle", None);
         platform.kind = "platform".to_owned();
         items.push(platform);
@@ -254,13 +254,13 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["platform"]
         );
-        let selected = HashSet::from(["Petri".to_owned(), "Platform".to_owned()]);
+        let selected = HashSet::from(["Workflow".to_owned(), "Platform".to_owned()]);
         assert_eq!(
             filtered(&items, "", Some(&selected), None, EventOrder::OldestFirst)
                 .iter()
                 .map(|view| view.id.as_str())
                 .collect::<Vec<_>>(),
-            vec!["petri", "platform"]
+            vec!["workflow", "platform"]
         );
     }
 

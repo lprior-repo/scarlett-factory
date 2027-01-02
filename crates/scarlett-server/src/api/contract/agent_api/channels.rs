@@ -32,6 +32,7 @@ fn configured_routes(registry: Registry) -> Router {
         .route("/api/channels/platforms", get(platforms))
         .route("/api/channels/{platform}/installations", get(installations::list))
         .route("/api/channels/{platform}/connect", post(connect))
+        .route("/api/channels/{platform}/{agent_id}/messages", post(send_message))
         .route(
             "/api/channels/{platform}/{agent_id}/reconcile",
             post(installations::reconcile),
@@ -59,6 +60,18 @@ async fn connect(
     let agent = body.get("agentId").and_then(Value::as_str)
         .ok_or_else(|| invalid_connect(body.get("agentId"), "agentId"))?;
     channel?.connect(agent, &body["options"]).await
+}
+
+async fn send_message(
+    Path((platform, agent)): Path<(String, String)>,
+    Adapter(registry): Adapter<Registry>,
+    request: axum::extract::Request,
+) -> Result<Json<Value>, Response> {
+    use axum::extract::FromRequest;
+    let channel = Channel::resolve(&registry, &platform, request.extensions())?;
+    let Json(body) = Json::<Value>::from_request(request, &()).await
+        .map_err(|_| invalid_connect(None, "body"))?;
+    channel.send(&agent, &body).await
 }
 
 fn invalid_connect(value: Option<&Value>, field: &str) -> Response {
@@ -134,6 +147,16 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         state: State::ExistingSurface,
         public: false,
         body_limit: 4718592,
+    },
+    Operation {
+        family: crate::units::contract::Family::AgentApi,
+        operation: "SEND_CHANNEL_MESSAGE_ROUTE",
+        method: "POST",
+        path: "/api/channels/:platform/:agentId/messages",
+        slice: "CHANNEL",
+        state: State::ExistingSurface,
+        public: false,
+        body_limit: 65536,
     },
     Operation {
         family: crate::units::contract::Family::AgentApi,

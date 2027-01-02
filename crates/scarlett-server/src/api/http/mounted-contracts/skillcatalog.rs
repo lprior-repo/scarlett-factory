@@ -137,7 +137,7 @@ async fn mounted_skill_catalog_rejects_invalid_paging_before_upstream_fetch() ->
             "{path}"
         );
     }
-    assert_eq!(upstream_requests.lock().unwrap().len(), 5);
+    assert_eq!(upstream_requests.lock().unwrap().len(), 4);
     server.abort();
     Ok(())
 }

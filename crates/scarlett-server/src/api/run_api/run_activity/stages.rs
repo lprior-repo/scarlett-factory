@@ -13,7 +13,7 @@ pub(super) async fn list(
 ) -> Result<Response, ApiError> {
     let id = run_id(id)?;
     let scope = context.run_scope()?;
-    let loaded = stages::load(&context.pool, &scope, id)
+    let loaded = stages::load_with_usage(&context.pool, &scope, id)
         .await
         .map_err(runtime)?
         .ok_or_else(|| ApiError::not_found("Run not found."))?;
@@ -28,7 +28,7 @@ pub(super) async fn list(
             ),
             _ => None,
         };
-        json!({
+        let mut summary = json!({
             "id": stage.id,
             "name": stage.name,
             "handler": stage.handler,
@@ -38,7 +38,12 @@ pub(super) async fn list(
             "usage": stage.usage,
             "started_at": stage.started_at,
             "wall_time_ms": wall_time_ms,
-        })
+        });
+        if let Some(branch) = &stage.branch {
+            summary["parallel_group_id"] = json!(branch.group_id);
+            summary["parallel_branch_index"] = json!(branch.index);
+        }
+        summary
     }).collect::<Vec<_>>();
     Ok(json(json!({"data": data, "meta": {"has_more": false}})))
 }
@@ -51,41 +56,11 @@ pub(super) async fn context_window(
 ) -> Result<Response, ApiError> {
     let id = run_id(id)?;
     let scope = context.run_scope()?;
-    let loaded = stages::load(&context.pool, &scope, id)
+    let stage_id = crate::spa::percent_decode(stage_id)
+        .ok_or_else(|| ApiError::bad_request("Invalid stage ID."))?;
+    let window = stages::context_window(&context.pool, &scope, id, &stage_id)
         .await
         .map_err(runtime)?
-        .ok_or_else(|| ApiError::not_found("Run not found."))?;
-    let stage = loaded
-        .projection
-        .stages
-        .iter()
-        .find(|stage| stage.id == stage_id)
         .ok_or_else(|| ApiError::not_found("Stage not found."))?;
-    let (reason, message) = if stage.handler == "agent" {
-        (
-            "not_observed",
-            "No context-window snapshot has been observed for this stage.",
-        )
-    } else {
-        (
-            "not_agent_stage",
-            "Context-window data is only available for agent stages.",
-        )
-    };
-    Ok(json(json!({
-        "stage_id": stage.id,
-        "available": false,
-        "unavailable_reason": reason,
-        "provider": null,
-        "model": null,
-        "context_window_tokens": null,
-        "input_tokens": null,
-        "usage_percent": null,
-        "count_method": null,
-        "generated_at": null,
-        "event_seq": null,
-        "staleness": "unavailable",
-        "breakdown": [],
-        "warnings": [{"code": reason, "message": message}],
-    })))
+    Ok(json(window))
 }

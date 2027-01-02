@@ -133,6 +133,7 @@ pub fn TokenEntryScreen(
                 form { class: "install-form", onsubmit: move |event| { event.prevent_default(); on_submit.call(()); },
                     Field { label: "Install token",
                         super::super::ui::PasswordInput {
+                            id: "install_token",
                             name: "install_token",
                             value: manual_token,
                             aria_label: "Install token",

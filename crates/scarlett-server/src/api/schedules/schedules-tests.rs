@@ -17,7 +17,7 @@ pub(super) async fn mounted_router() -> Result<(ReplayDb, Router), Box<dyn std::
     let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
     sqlx::query(
-        "INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
+        "INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::uuid, 'local', 'local', $1) ON CONFLICT (id) DO NOTHING",
     )
     .bind(PROJECT)
     .execute(&storage.pool)
@@ -47,6 +47,28 @@ pub(super) async fn request(
     let status = response.status();
     let bytes = to_bytes(response.into_body(), 65_536).await?;
     Ok((status, serde_json::from_slice(&bytes)?))
+}
+
+#[tokio::test]
+async fn schedule_creation_rejects_foreign_and_missing_agents() -> Result<(), Box<dyn std::error::Error>> {
+    let (db, router) = mounted_router().await?;
+    let pool = sqlx::PgPool::connect(&db.url()).await?;
+    let foreign = uuid::Uuid::parse_str("22222222-2222-2222-2222-222222222222")?;
+    sqlx::query("INSERT INTO projects (id, org_id, created_by, name) VALUES ($1, 'local', 'local', 'foreign')")
+        .bind(foreign).execute(&pool).await?;
+    sqlx::query(r#"INSERT INTO public.scarlett_agents (id, status, "authorId", visibility, "createdAt", "updatedAt", org_id, project_id) VALUES ('scope-check-agent', 'published', 'local', 'private', now(), now(), 'local', $1)"#)
+        .bind(foreign).execute(&pool).await?;
+    let run_at = chrono::Utc::now().timestamp_millis() + 60_000;
+    for agent in ["scope-check-agent", "absent-agent"] {
+        let (status, body) = request(&router, axum::http::Method::POST, "/api/schedules", Some(json!({
+            "id":"scope-check", "agentId":agent, "prompt":"hello", "runAt":run_at
+        }))).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    }
+    let (status, body) = request(&router, axum::http::Method::GET, "/api/schedules", None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["schedules"], json!([]));
+    Ok(())
 }
 
 #[tokio::test]

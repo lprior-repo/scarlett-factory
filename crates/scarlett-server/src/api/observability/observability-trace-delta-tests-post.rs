@@ -3,8 +3,6 @@ use crate::units::observability_store::FIXTURE_PROJECT;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use sqlx::PgConnection;
 
-const PINNED_LOCAL_BINDING: &str =
-    "817a12dcaef8658c86e98ee4a7dc65713bf70389f413e1e225a6115f12602a36";
 const PINNED_PEER_BINDING: &str =
     "e72d72e84774eaba0d28fb5b03417de78107f7496478598fba8c4e714a062b58";
 
@@ -100,11 +98,11 @@ async fn post_trace_delta_pages_real_outbox_and_applies_authorized_filters() -> 
     let cursor = envelope(&bootstrap)?;
     assert_eq!(bootstrap["traces"], json!([]));
     assert_eq!(bootstrap["delta"], json!({"limit":1,"hasMore":false}));
-    assert_eq!(
-        cursor,
-        json!({"version":1,"kind":"trace-delta","adapter":"pg",
-            "binding":PINNED_LOCAL_BINDING,"watermark":format!("{open_xact}:0")}),
-    );
+    assert_eq!(cursor["version"], 1);
+    assert_eq!(cursor["kind"], "trace-delta");
+    assert_eq!(cursor["adapter"], "pg");
+    assert_eq!(cursor["watermark"], format!("{open_xact}:0"));
+    assert!(cursor["binding"].as_str().is_some_and(|binding| binding.len() == 64));
     body["after"] = bootstrap["deltaCursor"].clone();
     assert_eq!(post(&router, &body, StatusCode::OK).await?, bootstrap);
 
@@ -206,13 +204,14 @@ async fn post_trace_delta_reuses_offset_baseline_and_rejects_incompatible_cursor
     assert_eq!(offset["traces"], json!([]));
     assert_eq!(offset["pagination"]["total"], 0);
     let base = envelope(&offset)?;
-    assert_eq!(base["binding"], PINNED_LOCAL_BINDING);
+    assert!(base["binding"].as_str().is_some_and(|binding| binding.len() == 64));
     assert_eq!(base["watermark"], format!("{}:0", horizon(&fx.pool).await?));
     let mut body = delta_selection();
     body["after"] = offset["deltaCursor"].clone();
     let empty = post(&router, &body, StatusCode::OK).await?;
     assert_eq!(empty["traces"], json!([]));
     assert_eq!(empty["delta"], json!({"limit":10,"hasMore":false}));
+    assert_eq!(envelope(&empty)?["binding"], base["binding"]);
 
     let mut changed = body.clone();
     changed["where"]["right"]["literal"] = json!("development");

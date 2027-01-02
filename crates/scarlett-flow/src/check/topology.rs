@@ -1,17 +1,17 @@
 use petgraph::algo::has_path_connecting;
-use petgraph::graph::{DiGraph, NodeIndex};
+use petgraph::graph::{Graph as DirectedGraph, NodeIndex};
 
 use crate::graph::Graph;
 use crate::ids::{EdgeId, NodeId};
 
 use super::Issue;
 
-pub(super) fn network(graph: &Graph, include_back: bool) -> DiGraph<(), EdgeId> {
+pub(super) fn network(graph: &Graph, include_back: bool) -> DirectedGraph<(), EdgeId> {
     let node_total = graph.nodes.len();
     let edge_total = graph.edges.len();
     assert!(node_total <= graph.nodes.capacity());
     assert!(edge_total <= graph.edges.capacity());
-    let mut flow: DiGraph<(), EdgeId> = DiGraph::with_capacity(node_total, edge_total);
+    let mut flow: DirectedGraph<(), EdgeId> = DirectedGraph::with_capacity(node_total, edge_total);
     for node_offset in 0..node_total {
         assert!(node_offset < node_total);
         flow.add_node(());
@@ -111,7 +111,7 @@ fn inspect_entries(graph: &Graph, errors: &mut Vec<Issue>) {
     assert!(errors.len() <= initial_errors.saturating_add(graph.edges.len()));
 }
 
-fn inspect_back_edges(graph: &Graph, forward: &DiGraph<(), EdgeId>, errors: &mut Vec<Issue>) {
+fn inspect_back_edges(graph: &Graph, forward: &DirectedGraph<(), EdgeId>, errors: &mut Vec<Issue>) {
     let initial_errors = errors.len();
     assert!(initial_errors <= errors.capacity());
     assert!(forward.node_count() <= graph.nodes.len());
@@ -191,7 +191,7 @@ fn inspect_finish(graph: &Graph, errors: &mut Vec<Issue>) {
     assert!(errors.len() <= initial_errors.saturating_add(1));
 }
 
-fn node_index(graph: &DiGraph<(), EdgeId>, node: NodeId) -> Option<NodeIndex> {
+fn node_index(graph: &DirectedGraph<(), EdgeId>, node: NodeId) -> Option<NodeIndex> {
     let index = node.as_usize();
     if index < graph.node_count() {
         let result = NodeIndex::new(index);

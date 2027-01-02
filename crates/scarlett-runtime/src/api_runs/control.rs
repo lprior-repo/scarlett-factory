@@ -675,3 +675,7 @@ fn read_authorized(run: &Run, actor: &Actor) -> bool {
 #[cfg(test)]
 #[path = "control-tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "control-target-tests.rs"]
+mod target_tests;

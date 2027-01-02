@@ -59,6 +59,10 @@ pub(super) fn router() -> Router<Original> {
             any(datasets::handle),
         )
         .route(
+            "/api/datasets/{dataset_id}/start-experiment",
+            axum::routing::post(datasets::handle),
+        )
+        .route(
             "/api/datasets/{dataset_id}/experiments/{experiment_id}",
             any(datasets::handle),
         )

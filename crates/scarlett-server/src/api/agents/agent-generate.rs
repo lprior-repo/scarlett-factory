@@ -30,6 +30,14 @@ pub(super) mod enhance;
 mod idle;
 #[path = "agent-generate/memory.rs"]
 mod memory;
+#[path = "agent-generate/personal_data.rs"]
+mod personal_data;
+#[path = "agent-generate/thread_metadata.rs"]
+mod thread_metadata;
+#[path = "agent-generate/preparation.rs"]
+mod preparation;
+#[path = "agent-generate/model_settings.rs"]
+mod model_settings;
 #[path = "agent-generate/observer_commit.rs"]
 mod observer_commit;
 #[path = "agent-generate/observer_provider.rs"]
@@ -105,10 +113,16 @@ mod route;
 mod runner;
 #[path = "agent-generate/scoring.rs"]
 pub(super) mod scoring;
+#[path = "agent-generate/skill_context.rs"]
+mod skill_context;
 #[path = "agent-generate/stored.rs"]
 mod stored;
 #[path = "agent-generate/stream.rs"]
 mod stream;
+#[path = "agent-generate/stream_pacing.rs"]
+mod stream_pacing;
+#[path = "agent-generate/stream_batch.rs"]
+mod stream_batch;
 #[path = "agent-generate/stream_events.rs"]
 mod stream_events;
 #[path = "agent-generate/task_events.rs"]
@@ -132,6 +146,8 @@ use usage::js_numbers;
 
 #[path = "agent-generate/call_funding.rs"]
 pub(in crate::units) mod call_funding;
+#[path = "agent-generate/response_cache.rs"]
+mod response_cache;
 #[path = "agent-generate/response_text.rs"]
 mod response_text;
 pub(super) use response_text::{TextFormat, execute as execute_response_text};
@@ -158,7 +174,7 @@ impl AgentProvider {
     }
 }
 
-const BODY_LIMIT: usize = 4 * 1024 * 1024;
+const BODY_LIMIT: usize = 4_718_592;
 
 pub(super) const RESERVED_QUEUE_THREAD_ERROR: &str = "Thread is reserved for queued turns";
 
@@ -292,6 +308,7 @@ pub(super) async fn dispatch(
     if !matches!(
         action,
         "generate"
+            | "prepare"
             | "stream"
             | "stream-until-idle"
             | "signals"
@@ -489,6 +506,15 @@ pub(super) async fn dispatch(
         .get::<ToolPolicy>()
         .copied()
         .unwrap_or(tool_policy);
+    let mut input = input;
+    if personal_data::configured(&agent) {
+        if pending.is_some() || recovery.is_some() || resume.is_some() {
+            return invalid_request(&headers, "messages", "Personal data filtering is unavailable for queued or resumed runs");
+        }
+        if personal_data::apply(&agent, &mut input).is_err() {
+            return invalid_request(&headers, "messages", "Personal data filtering requires text-only messages");
+        }
+    }
     if memory::semantic_recall_requested(&agent["memory"])
         || input
             .get("memory")
@@ -500,6 +526,19 @@ pub(super) async fn dispatch(
         Ok(run_id) => run_id,
         Err(message) => return invalid_request(&headers, "runId", &message),
     };
+    if action == "prepare" {
+        return preparation::respond(
+            &input,
+            preparation::Agent {
+                id: agent_id,
+                config: &agent,
+                model: stored_model.as_deref(),
+                tool_policy,
+            },
+            &run_id,
+            &headers,
+        );
+    }
     let job = queue::Generation {
         storage,
         browser: browser::runtime(&parts.extensions, agent_id).cloned(),

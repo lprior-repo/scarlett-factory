@@ -78,9 +78,25 @@ CREATE TABLE IF NOT EXISTS projects (
     build_push_debounce_minutes integer DEFAULT 30 NOT NULL,
     self_review_enabled boolean DEFAULT false NOT NULL,
     environment_backfilled_at timestamp with time zone,
-    created_at timestamp with time zone NOT NULL,
-    updated_at timestamp with time zone NOT NULL
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
+DO $$ BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_attribute a
+        WHERE a.attrelid = 'projects'::regclass AND a.attname = 'created_at'
+          AND a.attnum > 0 AND NOT a.attisdropped AND NOT a.atthasdef
+    ) THEN
+        ALTER TABLE projects ALTER COLUMN created_at SET DEFAULT now();
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM pg_attribute a
+        WHERE a.attrelid = 'projects'::regclass AND a.attname = 'updated_at'
+          AND a.attnum > 0 AND NOT a.attisdropped AND NOT a.atthasdef
+    ) THEN
+        ALTER TABLE projects ALTER COLUMN updated_at SET DEFAULT now();
+    END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS factory_sandbox_env_revisions (
     id uuid NOT NULL,
@@ -158,9 +174,19 @@ END $$;
 
 DO $$ BEGIN
     IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint WHERE conname = 'factory_projects_pkey'
+        SELECT 1 FROM pg_constraint WHERE conrelid = 'projects'::regclass AND contype = 'p'
     ) THEN
         ALTER TABLE ONLY projects ADD CONSTRAINT factory_projects_pkey PRIMARY KEY (id);
+    ELSE
+        ALTER TABLE projects ALTER COLUMN id SET NOT NULL;
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_constraint c JOIN pg_attribute a
+              ON a.attrelid = c.conrelid AND a.attname = 'id'
+            WHERE c.conrelid = 'projects'::regclass AND c.contype IN ('p', 'u')
+              AND c.conkey = ARRAY[a.attnum]::smallint[] AND NOT c.condeferrable
+        ) THEN
+            ALTER TABLE projects ADD CONSTRAINT factory_projects_id_unique UNIQUE (id);
+        END IF;
     END IF;
 END $$;
 

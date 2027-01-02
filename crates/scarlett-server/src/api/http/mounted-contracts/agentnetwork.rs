@@ -1,6 +1,9 @@
 use super::*;
 use axum::{extract::State, response::IntoResponse};
 
+#[path = "agentnetwork_delegation_tests.rs"]
+mod delegation_tests;
+
 const NETWORK_PATH: &str = "/api/agents/{agent}/network";
 const NO_MEMORY: &str = "Memory is required for the agent network to function properly. Please configure memory for the agent.";
 
@@ -240,9 +243,9 @@ async fn network_validates_body_memory_and_method() -> TestResult {
 
     let (status, headers, body) =
         raw(&router, Method::GET, &path("workflow-builder"), None).await?;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(headers[header::CONTENT_TYPE], "text/plain; charset=UTF-8");
-    assert_eq!(body, "404 Not Found");
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    assert!(headers[header::ALLOW].to_str()?.contains("POST"));
+    assert!(body.is_empty());
     Ok(())
 }
 
@@ -284,16 +287,16 @@ async fn seed_network_root(pool: &sqlx::PgPool, agents: Value) -> TestResult {
     sqlx::query("INSERT INTO scarlett_agents (id,status,\"activeVersionId\",\"authorId\",visibility,\"createdAt\",\"updatedAt\",org_id,project_id) VALUES ($1,'published',$2,'local','private',now(),now(),$3,$4::uuid)")
         .bind(STORED_ROOT)
         .bind(format!("{STORED_ROOT}-v1"))
-        .bind(crate::units::contract::agent_api::stored_scope::test_support::ORG)
-        .bind(crate::units::contract::agent_api::stored_scope::test_support::PROJECT.to_string())
+        .bind("local")
+        .bind(V1_PROJECT)
         .execute(pool)
         .await?;
     sqlx::query("INSERT INTO scarlett_agent_versions (id,\"agentId\",\"versionNumber\",name,instructions,model,tools,agents,workflows,memory,\"createdAt\",org_id,project_id) VALUES ($1,$2,1,'Network root','Route the task','{\"provider\":\"openai\",\"name\":\"gpt-4o-mini\"}','{}',$3,'{}','{}',now(),$4,$5::uuid)")
         .bind(format!("{STORED_ROOT}-v1"))
         .bind(STORED_ROOT)
         .bind(agents)
-        .bind(crate::units::contract::agent_api::stored_scope::test_support::ORG)
-        .bind(crate::units::contract::agent_api::stored_scope::test_support::PROJECT.to_string())
+        .bind("local")
+        .bind(V1_PROJECT)
         .execute(pool)
         .await?;
     Ok(())
@@ -775,25 +778,50 @@ async fn network_rejects_unattached_primitive_before_dispatch() -> TestResult {
 #[tokio::test]
 async fn network_executes_attached_listing_child_and_workflow_in_order() -> TestResult {
     let fx = fixture().await?;
-    seed_network_root(&fx.pool, json!({"writer":{"id":"child"}})).await?;
+    seed_network_root(
+        &fx.pool,
+        json!({"writer":{"id":"child"},"reviewer":{"id":"reviewer-child"}}),
+    )
+    .await?;
     sqlx::query(r#"UPDATE scarlett_agent_versions SET tools=$1, workflows=$2 WHERE "agentId"=$3"#)
         .bind(json!({"catalog":{"id":"list-available-workflows"}}))
         .bind(json!({"render":{"id":"package"}}))
         .bind(STORED_ROOT)
         .execute(&fx.pool)
         .await?;
-    sqlx::query(r#"INSERT INTO scarlett_agents (id,status,"activeVersionId","authorId",visibility,"createdAt","updatedAt") VALUES ('child','published','child-v1','local','private',now(),now())"#).execute(&fx.pool).await?;
-    sqlx::query(r#"INSERT INTO scarlett_agent_versions (id,"agentId","versionNumber",name,instructions,model,"createdAt") VALUES ('child-v1','child',1,'Writer','Write a headline',$1,now())"#).bind(json!({"provider":"openai","name":"gpt-4o"})).execute(&fx.pool).await?;
+    sqlx::query(r#"INSERT INTO scarlett_agents (id,status,"activeVersionId","authorId",visibility,"createdAt","updatedAt",org_id,project_id) VALUES ('child','published','child-v1','local','private',now(),now(),'local',$1::uuid)"#).bind(V1_PROJECT).execute(&fx.pool).await?;
+    sqlx::query(r#"INSERT INTO scarlett_agent_versions (id,"agentId","versionNumber",name,instructions,model,"createdAt",org_id,project_id) VALUES ('child-v1','child',1,'Writer','Write a headline',$1,now(),'local',$2::uuid)"#).bind(json!({"provider":"openai","name":"gpt-4o"})).bind(V1_PROJECT).execute(&fx.pool).await?;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let base = format!("http://{}/v1", listener.local_addr()?);
-    let provider=Router::new().route("/v1/responses",axum::routing::post(|axum::Json(body):axum::Json<Value>|async move{
+    sqlx::query(
+        r#"INSERT INTO scarlett_agents
+           (id,status,"activeVersionId","authorId",visibility,"createdAt","updatedAt",org_id,project_id)
+           VALUES ('reviewer-child','published','reviewer-child-v1','local','private',now(),now(),$1,$2::uuid)"#,
+    )
+    .bind("local")
+    .bind(V1_PROJECT)
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO scarlett_agent_versions
+           (id,"agentId","versionNumber",name,instructions,model,"createdAt",org_id,project_id)
+           VALUES ('reviewer-child-v1','reviewer-child',1,'Reviewer','Review the headline',$1,now(),$2,$3::uuid)"#,
+    )
+    .bind(json!({"provider":"openai","name":"gpt-4o-revi"}))
+    .bind("local")
+    .bind(V1_PROJECT)
+    .execute(&fx.pool)
+    .await?;
+    let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let provider=Router::new().route("/v1/responses",axum::routing::post(|State(calls): State<std::sync::Arc<std::sync::Mutex<Vec<Value>>>>, axum::Json(body):axum::Json<Value>|async move{
+ if let Ok(mut calls) = calls.lock() { calls.push(body["model"].clone()); }
  let input=body["input"].to_string();
  let answer=if body["model"]=="gpt-4o"&&input.contains("Compose a title"){"Launch day".to_string()}
  else if input.contains("Launch day"){json!({"primitiveId":"render","primitiveType":"workflow","prompt":json!({"headline":"Launch day"}).to_string(),"selectionReason":"format"}).to_string()}
  else if input.contains("workflows") && input.contains("package") {json!({"primitiveId":"writer","primitiveType":"agent","prompt":"Compose a title","selectionReason":"write"}).to_string()}
  else {json!({"primitiveId":"catalog","primitiveType":"tool","prompt":"{}","selectionReason":"discover"}).to_string()};
  axum::Json(json!({"id":"resp-network","status":"completed","output":[{"type":"message","id":"answer","role":"assistant","content":[{"type":"output_text","text":answer}]}],"usage":{"input_tokens":3,"output_tokens":4,"total_tokens":7}}))
- }));
+ })).with_state(calls.clone());
     let server = tokio::spawn(async move {
         let _ = axum::serve(listener, provider).await;
     });
@@ -816,12 +844,17 @@ async fn network_executes_attached_listing_child_and_workflow_in_order() -> Test
     server.abort();
     let text = std::str::from_utf8(&body)?;
     assert_eq!(status, StatusCode::OK, "{text}");
-    let finish = text
-        .lines()
+    let events: Vec<Value> = text.lines()
         .filter_map(|line| line.strip_prefix("data: "))
-        .filter_map(|data| serde_json::from_str::<Value>(data).ok())
-        .find(|v| v["type"] == "finish")
-        .ok_or_else(|| format!("no finish: {text}"))?;
+        .filter(|data| *data != "[DONE]")
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()?;
+    let starts: Vec<_> = events.iter().filter(|event| event["type"] == "agent-execution-start").collect();
+    assert_eq!(starts.len(), 1);
+    assert_eq!(starts[0]["payload"]["primitiveType"], "agent");
+    assert_eq!(starts[0]["payload"]["primitiveId"], "writer");
+    assert_eq!(starts[0]["payload"]["prompt"], "Compose a title");
+    let finish = events.iter().find(|event| event["type"] == "finish").ok_or("missing finish")?;
     let steps = &finish["payload"]["steps"];
     assert_eq!(steps[0]["primitiveType"], "tool", "{text}");
     assert!(
@@ -829,7 +862,12 @@ async fn network_executes_attached_listing_child_and_workflow_in_order() -> Test
             .as_array()
             .is_some_and(|items| items.iter().any(|item| item["id"] == "package"))
     );
+    assert_eq!(steps[1]["primitiveId"], "writer");
     assert_eq!(steps[1]["result"]["text"], "Launch day");
+    assert_eq!(
+        calls.lock().map_err(|_| "provider request lock poisoned")?.as_slice(),
+        [json!("gpt-4o-mini"), json!("gpt-4o-mini"), json!("gpt-4o"), json!("gpt-4o-mini")],
+    );
     assert_eq!(steps[2]["result"]["result"]["title"], "News: Launch day");
     assert!(
         !scarlett_runtime::pg::scarlett_memory::thread_exists(&fx.pool, "newsletter", "owner")

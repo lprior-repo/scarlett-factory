@@ -501,12 +501,13 @@ impl OutcomeTool {
                 "phase":self.current,"tool":"submit_plan","at":at,
                 "bindingId":self.binding.id,"runId":self.run_id,"boardRevision":self.board_revision,
             });
-            let decisions = open_decisions::record(&self.card.metadata["openDecisions"], settled)
-                .map_err(|error| error.to_string())?;
-            let update = json!({"phaseExit":stamp,"planApprovedAt":at,"openDecisions":decisions});
+            let mut update = open_decisions::contract_update(&self.card.id, &self.card.metadata["openDecisions"], settled)?;
+            update["phaseExit"] = stamp;
+            update["planApprovedAt"] = Value::from(at);
             self.card.revision = self.persist(storage, claim, update.clone(), None).await?;
-            self.card.metadata["phaseExit"] = update["phaseExit"].clone();
-            self.card.metadata["openDecisions"] = decisions;
+            self.card.metadata["phaseExit"] = update["phaseExit"].take();
+            self.card.metadata["openDecisions"] = update["openDecisions"].take();
+            self.card.metadata["decisionClauses"] = update["decisionClauses"].take();
             feed.touch(&self.card.project);
         }
         Ok(())
@@ -519,14 +520,16 @@ impl OutcomeTool {
         claim: &OutcomeClaim,
         settled: &[SettledDecision],
     ) -> Result<(), String> {
-        let decisions = open_decisions::record(&self.card.metadata["openDecisions"], settled)
-            .map_err(|error| error.to_string())?;
-        self.card.revision = self
-            .persist(storage, claim, json!({"openDecisions":decisions}), None)
-            .await?;
-        self.card.metadata["openDecisions"] = decisions;
+        let mut update = open_decisions::contract_update(&self.card.id, &self.card.metadata["openDecisions"], settled)?;
+        self.card.revision = self.persist(storage, claim, update.clone(), None).await?;
+        self.card.metadata["openDecisions"] = update["openDecisions"].take();
+        self.card.metadata["decisionClauses"] = update["decisionClauses"].take();
         feed.touch(&self.card.project);
         Ok(())
+    }
+
+    pub(super) fn decision_contract(&self) -> (&str, &Value) {
+        (&self.card.id, &self.card.metadata["openDecisions"])
     }
 
     pub(super) fn card_id(&self) -> &str {
@@ -596,6 +599,8 @@ impl OutcomeTool {
                 "reviewedPullRequestNumber",
                 "reviewedAt",
                 "reviewFindings",
+                "reviewAcceptanceTests",
+                "reviewRubric",
             ] {
                 metadata.insert(key.to_owned(), Value::Null);
             }

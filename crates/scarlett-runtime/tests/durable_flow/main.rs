@@ -31,8 +31,10 @@ mod collision;
 mod contended;
 mod controls;
 mod crash_every_record;
+mod crash_points;
 mod cutover;
 mod deep_output;
+mod decision_model;
 #[path = "run_api_child.rs"]
 mod run_api_child;
 #[path = "run_api_gate.rs"]
@@ -55,6 +57,7 @@ mod metrics;
 mod model_signals;
 #[path = "agent_api_support.rs"]
 mod agent_api_support;
+mod execution_admission;
 #[path = "agent_api_abort.rs"]
 mod agent_api_abort;
 #[path = "agent_api_restart.rs"]
@@ -62,6 +65,7 @@ mod agent_api_restart;
 #[path = "agent_api_restart_shapes.rs"]
 mod agent_api_restart_shapes;
 mod owner_api_errors;
+mod step_diagnostics;
 #[path = "agent_api_fenced.rs"]
 mod agent_api_fenced;
 #[path = "agent_api_fenced_restart.rs"]
@@ -76,7 +80,9 @@ mod agent_api_parity;
 mod agent_api_suspend;
 #[path = "agent_api_suspend_scale.rs"]
 mod agent_api_suspend_scale;
+mod listed_behaviours_c;
 mod native_acceptance;
+mod listed_behaviours_b;
 mod mixed_budget;
 mod mixed_queues;
 mod mixed_shard;
@@ -117,6 +123,7 @@ mod owner_scope_successor;
 mod owner_shadow;
 mod owner_snapshot;
 mod owner_timing;
+mod owner_inactivity_wait;
 mod owner_timer_queue;
 mod owner_unstarted;
 mod owner_versions;
@@ -128,6 +135,7 @@ mod projects;
 mod queue_depth;
 mod reconcile;
 mod recovery;
+mod recovery_evidence;
 mod remote_ack;
 mod renew_fences;
 mod repeat;
@@ -149,6 +157,7 @@ mod takeover;
 mod throughput;
 mod timeout_race;
 mod timers;
+mod watchdog;
 mod typed_inputs;
 mod unapplied_gap;
 mod verified_change;

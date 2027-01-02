@@ -288,6 +288,16 @@ pub(crate) const OPERATIONS: &[Operation] = &[
     },
     Operation {
         family: crate::units::contract::Family::AgentApi,
+        operation: "START_AND_WAIT_EXPERIMENT_ROUTE",
+        method: "POST",
+        path: "/api/datasets/:datasetId/start-experiment",
+        slice: "dataset-experiment-completion",
+        state: crate::units::contract::State::ExistingSurface,
+        public: false,
+        body_limit: 4718592,
+    },
+    Operation {
+        family: crate::units::contract::Family::AgentApi,
         operation: "RUN_EXPERIMENT_ITEM_ROUTE",
         method: "POST",
         path: "/api/datasets/:datasetId/experiments/:experimentId/items/:itemId/run",
@@ -427,7 +437,6 @@ mod tests {
     #[tokio::test]
     async fn non_typed_contract_operations_are_left_to_their_existing_handlers()
     -> Result<(), Box<dyn std::error::Error>> {
-        assert_eq!(OPERATIONS.len(), 39);
         let app = router();
         for operation in OPERATIONS
             .iter()

@@ -8,6 +8,8 @@ use sqlx::{PgConnection, PgPool, Postgres, Row};
 use thiserror::Error;
 use uuid::Uuid;
 
+pub(super) mod prompt_files;
+
 pub const MAX_FILES: usize = 512;
 pub const MAX_DEPENDENCIES: usize = 512;
 pub const MAX_FILE_BYTES: usize = 512 * 1024;
@@ -47,15 +49,14 @@ pub enum VersionError {
     Invalid(String),
     #[error("workflow version is {0} canonical bytes; maximum is {MAX_VERSION_BYTES}")]
     TooLarge(usize),
-    #[error("invalid workflow YAML in `{path}` at line {line}, column {column}: {message}")]
+    #[error("invalid workflow YAML in `{path}`: {source}")]
     InvalidYaml {
         path: String,
-        message: String,
-        line: usize,
-        column: usize,
+        #[source]
+        source: scarlett_flow::yaml_guard::Error,
     },
-    #[error("DOT workflow source is not supported; use Scarlett YAML")]
-    DotUnsupported,
+    #[error("Workflow source must be Scarlett YAML")]
+    UnsupportedSource,
     #[error("workflow dependency `{0}` was not found")]
     DependencyNotFound(WorkflowVersionId),
     #[error("workflow dependency `{0}` is invalid")]
@@ -174,27 +175,21 @@ impl WorkflowVersion {
         for path in self.workflow_dependencies.keys() {
             validate_path(path)?;
         }
-        let Some(source) = self.files.get(&self.entrypoint) else {
-            return Err(VersionError::Invalid(format!(
-                "entrypoint `{}` is not present in workflow files",
-                self.entrypoint
-            )));
-        };
-        if is_dot(&self.entrypoint, source) {
-            return Err(VersionError::DotUnsupported);
-        }
-        scarlett_flow::yaml::load(source).map_err(|error| VersionError::InvalidYaml {
-            path: self.entrypoint.clone(),
-            message: error.message,
-            line: error.line,
-            column: error.column,
-        })?;
+        let source = self.execution_source()?;
+        load_workflow(&self.entrypoint, &source)?;
         let bytes =
             serde_json::to_vec(self).map_err(|error| VersionError::Invalid(error.to_string()))?;
         if bytes.len() > MAX_VERSION_BYTES {
             return Err(VersionError::TooLarge(bytes.len()));
         }
         Ok(bytes)
+    }
+
+    pub fn execution_source(&self) -> Result<String, VersionError> {
+        let source = self.files.get(&self.entrypoint).ok_or_else(|| {
+            VersionError::Invalid(format!("entrypoint `{}` is not present in workflow files", self.entrypoint))
+        })?;
+        prompt_files::freeze(&self.entrypoint, source.clone(), |path| Ok(self.files.get(path).cloned()))
     }
 
     #[must_use]
@@ -229,18 +224,24 @@ fn validate_path(path: &str) -> Result<(), VersionError> {
     Ok(())
 }
 
-fn is_dot(path: &str, source: &str) -> bool {
-    let extension_dot = path.rsplit_once('.').is_some_and(|(_, extension)| {
-        extension.eq_ignore_ascii_case("run_api")
-            || extension.eq_ignore_ascii_case("dot")
-            || extension.eq_ignore_ascii_case("gv")
-    });
-    let trimmed = source.trim_start();
-    extension_dot
-        || trimmed.starts_with("digraph ")
-        || trimmed.starts_with("graph ")
-        || trimmed.starts_with("strict digraph ")
-        || trimmed.starts_with("strict graph ")
+pub fn load_workflow(path: &str, source: &str) -> Result<scarlett_flow::CheckedGraph, VersionError> {
+    if !path.rsplit_once('.').is_some_and(|(_, extension)| {
+        extension.eq_ignore_ascii_case("yaml") || extension.eq_ignore_ascii_case("yml")
+    }) {
+        return Err(VersionError::UnsupportedSource);
+    }
+    scarlett_flow::yaml::load(source).map_err(|error| {
+        if scarlett_flow::yaml_guard::parse(source).is_ok_and(|document| {
+            !document.value.is_object()
+                || document.value.get("version").is_some_and(|version| version != "scarlett/v1")
+        }) {
+            return VersionError::UnsupportedSource;
+        }
+        VersionError::InvalidYaml {
+            path: path.to_owned(),
+            source: error,
+        }
+    })
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -579,18 +580,13 @@ mod tests {
         )
         .await
         .unwrap_err();
-        let VersionError::InvalidYaml {
-            line,
-            column,
-            message,
-            ..
-        } = error
-        else {
-            panic!("expected invalid YAML")
-        };
-        assert!(line >= 3);
-        assert!(column >= 1);
-        assert!(!message.is_empty());
+        let source = std::error::Error::source(&error)
+            .and_then(|source| source.downcast_ref::<scarlett_flow::yaml_guard::Error>())
+            .expect("workflow parser cause");
+        assert!(source.line >= 3);
+        assert!(source.column >= 1);
+        assert!(!source.message.is_empty());
+        assert!(error.to_string().contains(&source.to_string()));
     }
 
     #[tokio::test]

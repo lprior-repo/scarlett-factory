@@ -24,6 +24,8 @@ const MAX_SHOT_ENCODING: usize = 12 * 1024 * 1024;
 const DEFAULT_VIEWPORT: (u32, u32) = (1200, 900);
 static SHOT_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
+mod restart;
+
 pub struct Process(Child);
 
 impl Drop for Process {

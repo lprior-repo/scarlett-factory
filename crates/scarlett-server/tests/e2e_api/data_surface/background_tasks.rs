@@ -32,14 +32,8 @@ async fn insert_legacy_task(
 }
 
 fn scoped_id(project: Uuid, id: &str) -> String {
-    format!(
-        "schedules:{}:{}:{id}",
-        "local"
-            .as_bytes()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>(),
-        project.simple()
+    scarlett_schedules::postgres::physical_id(
+        &scarlett_schedules::ports::ProjectScope { org: "local".into(), project }, id,
     )
 }
 
@@ -216,7 +210,7 @@ async fn background_task_legacy_list_get_filters_and_stream() -> anyhow::Result<
             &json!({"resumeData":{"answer":"Paris"}}),
         )
         .await?;
-    expect(&resumed, 404, "legacy resume remains disabled")?;
+    expect(&resumed, 400, "resume requires a project")?;
     expect(
         &stack
             .get(&caller, "/api/background-tasks/surface-suspended")
@@ -232,21 +226,7 @@ async fn background_task_legacy_list_get_filters_and_stream() -> anyhow::Result<
         .timeout(std::time::Duration::from_millis(500))
         .send()
         .await?;
-    anyhow::ensure!(
-        response.status() == 200
-            && response
-                .headers()
-                .get("content-type")
-                .and_then(|value| value.to_str().ok())
-                == Some("text/event-stream"),
-        "stream did not answer as SSE: {:?}",
-        response.headers()
-    );
-    let stalled = response.bytes().await;
-    anyhow::ensure!(
-        stalled.as_ref().is_err_and(|error| error.is_timeout()),
-        "legacy stream must stay open: {stalled:?}"
-    );
+    anyhow::ensure!(response.status() == 400, "stream requires a project");
     Ok(())
 }
 

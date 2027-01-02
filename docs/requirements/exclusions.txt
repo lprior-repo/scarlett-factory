@@ -1,12 +1,4 @@
-ruling U-3 user 2027-01-01 Excluded from parity: the 8 RunApi Petri worker operations, AgentApi hosted-platform screens (Connections, signals/learning, hosted template catalogue), AgentApi enterprise pages and agent-builder/ee, and deprecated, vnext and legacy duplicate routes
-exclude U-3 run-api-api:GET /api/v1/runs/{id}/petri/blobs/{blobHash}
-exclude U-3 run-api-api:GET /api/v1/runs/{id}/petri/logs/{log}/records
-exclude U-3 run-api-api:GET /api/v1/runs/{id}/petri/platform-records
-exclude U-3 run-api-api:POST /api/v1/runs/{id}/petri/blobs
-exclude U-3 run-api-api:POST /api/v1/runs/{id}/petri/logs/{log}/records
-exclude U-3 run-api-api:POST /api/v1/runs/{id}/petri/open
-exclude U-3 run-api-api:POST /api/v1/runs/{id}/petri/platform-records
-exclude U-3 run-api-api:POST /api/v1/runs/{id}/petri/release
+ruling U-3 user 2027-01-01 Excluded: AgentApi hosted-platform screens (Connections, signals/learning, hosted template catalogue), AgentApi enterprise pages and agent-builder/ee, and deprecated, vnext and legacy duplicate routes
 exclude U-3 agent-api-playground:/agent-builder
 exclude U-3 agent-api-playground:/connections
 exclude U-3 agent-api-playground:/intelligence

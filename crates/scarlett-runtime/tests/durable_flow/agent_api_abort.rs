@@ -96,6 +96,71 @@ async fn suspended_run_can_be_cancelled_and_not_resumed() -> Test {
 }
 
 #[tokio::test]
+async fn cancelling_parallel_questions_rejects_late_answers() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    budget(pool).await?;
+    let source = "nodes:\n  start: {step: noop, parallel: [first, second]}\n  first: {step: ask, config: {question: first}}\n  second: {step: ask, config: {question: second}}\n";
+    let run = owner::start_yaml(pool, PROJECT, "parallel-questions", source, json!({})).await?;
+    let mut fleet = Fleet::new(pool, "parallel-owner");
+    assert!(fleet.drive(pool, run).await?.is_empty());
+    let live = owner::suspensions(pool, PROJECT, run).await?;
+    assert_eq!(live.len(), 2);
+    let mut names: Vec<_> = live.iter().map(|question| question.node.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["first", "second"]);
+    assert!(owner::cancel_execution(pool, PROJECT, run, 0).await?);
+    assert!(fleet.drive(pool, run).await?.is_empty());
+    assert_eq!(status(pool, run).await?, "cancelled");
+    assert!(owner::suspensions(pool, PROJECT, run).await?.is_empty());
+    for question in live {
+        let verdict = owner::resume(pool, PROJECT, question.key, json!("late")).await?;
+        assert!(matches!(verdict, Resumed::Ended(_) | Resumed::NotSuspended));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn invalid_process_settings_are_rejected_at_admission() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let invalid = "nodes: {build: {step: process, config: {command: 7}}}";
+    let valid = "nodes: {build: {step: process, config: {command: 'printf hello'}}}";
+    let invalid_arg = r#"nodes: {build: {step: process, config: {command: printf, args: ["bad\0arg"]}}}"#;
+    assert!(scarlett_flow::yaml::load(invalid_arg).is_err());
+    assert!(owner::definition(invalid_arg).is_err());
+    assert!(owner::preview(invalid_arg).is_err());
+    assert!(owner::begin_yaml(pool, PROJECT, "invalid-arg", invalid_arg, json!({}), None).await.is_err());
+    assert!(owner::start_yaml(pool, PROJECT, "invalid-arg-start", invalid_arg, json!({})).await.is_err());
+     assert!(scarlett_flow::yaml::load(invalid).is_err());
+     assert!(owner::definition(invalid).is_err());
+     assert!(owner::preview(invalid).is_err());
+     assert!(owner::preview_with_diagnostics(invalid).is_err());
+     assert!(owner::PreparedCalculation::prepare(invalid.to_owned()).is_err());
+     assert!(owner::begin_yaml(pool, PROJECT, "invalid-begin", invalid, json!({}), None).await.is_err());
+     assert!(owner::start_yaml_with_id(pool, PROJECT, "invalid-id", invalid, json!({}), None, None).await.is_err());
+     assert!(
+         owner::start_yaml(pool, PROJECT, "invalid-settings", invalid, json!({}))
+            .await
+            .is_err()
+    );
+     assert!(scarlett_flow::yaml::load(valid).is_ok());
+     assert!(owner::definition(valid).is_ok());
+     assert!(owner::preview(valid).is_ok());
+     assert!(owner::preview_with_diagnostics(valid).is_ok());
+     assert!(owner::begin_yaml(pool, PROJECT, "valid-begin", valid, json!({}), None).await.is_ok());
+     assert!(owner::start_yaml_with_id(pool, PROJECT, "valid-id", valid, json!({}), None, None).await.is_ok());
+     assert!(
+         owner::start_yaml(pool, PROJECT, "valid-settings", valid, json!({}))
+            .await
+            .is_ok()
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn unsupported_suspend_payload_field_is_rejected_at_admission() -> Test {
     let db = super::fixture().await?;
     let pool = &db.pool;

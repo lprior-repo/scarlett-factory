@@ -335,6 +335,7 @@ pub(super) async fn run() -> Result<(), Box<dyn Error>> {
         fleet_config.clone(),
         funding_policy,
     );
+    let trace_export = units::observability_store::trace_export::start(&pool, offline).await;
     let http_shutdown = stop.subscribe();
     let workers = Workers::new(stop.subscribe());
     let termination = run_engine.as_ref().map(run_engine::Engine::termination);
@@ -695,6 +696,7 @@ pub(super) async fn run() -> Result<(), Box<dyn Error>> {
         run_engine::drain(run_engine),
         units::background_tasks::drain(Duration::from_secs(10)),
     );
+    if let Some(worker) = trace_export { worker.shutdown().await; }
     // Turns call the router, so it stops after the workers.
     let router_result = match model_router {
         Some(router) => router.shutdown().await,

@@ -49,6 +49,23 @@ async fn seed_project(pool: &sqlx::PgPool) -> TestResult {
 }
 
 #[tokio::test]
+async fn dataset_and_workflow_catalogue_share_one_project_router() -> TestResult {
+    let fx = fixture().await?;
+    seed_project(&fx.pool).await?;
+    let router = router_for(&fx).await?;
+    let (status, created) = send(&router, Method::POST, "/api/datasets", Some(json!({"name":"Review inputs"}))).await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let path = format!("/api/datasets/{}", created["id"].as_str().ok_or("missing dataset id")?);
+    let (status, workflows) = send(&router, Method::GET, "/api/workflows", None).await?;
+    assert_eq!(status, StatusCode::OK, "{workflows}");
+    assert_eq!(workflows["code-agent-input-processor"]["name"], "code-agent-input-processor");
+    let (status, dataset) = send(&router, Method::GET, &path, None).await?;
+    assert_eq!(status, StatusCode::OK, "{dataset}");
+    assert_eq!(dataset["name"], "Review inputs");
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_dataset_create_get_and_patch_preserve_dataset_fields() -> TestResult {
     let fx = fixture().await?;
     seed_project(&fx.pool).await?;
@@ -233,11 +250,8 @@ async fn mounted_dataset_create_get_and_patch_preserve_dataset_fields() -> TestR
         let (status, after_rejection) = send(&router, Method::GET, &path, None).await?;
         assert_eq!(status, StatusCode::OK, "{after_rejection}");
         assert_eq!(after_rejection["id"], dataset_id);
-        assert_eq!(after_rejection["name"], "Renamed Mounted Dataset");
-        assert_eq!(
-            after_rejection["description"],
-            "created through the mounted route"
-        );
+        assert_eq!(after_rejection["name"], "Renamed again");
+        assert!(after_rejection.get("description").is_none());
         assert_eq!(
             after_rejection["metadata"],
             json!({"origin":"patched-route-test","revision":2})
@@ -264,11 +278,8 @@ async fn mounted_dataset_create_get_and_patch_preserve_dataset_fields() -> TestR
     let (status, after_rejected_body) = send(&router, Method::GET, &path, None).await?;
     assert_eq!(status, StatusCode::OK, "{after_rejected_body}");
     assert_eq!(after_rejected_body["id"], dataset_id);
-    assert_eq!(after_rejected_body["name"], "Renamed Mounted Dataset");
-    assert_eq!(
-        after_rejected_body["description"],
-        "created through the mounted route"
-    );
+    assert_eq!(after_rejected_body["name"], "Renamed again");
+    assert!(after_rejected_body.get("description").is_none());
     assert_eq!(
         after_rejected_body["metadata"],
         json!({"origin":"patched-route-test","revision":2})

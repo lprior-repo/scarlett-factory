@@ -935,7 +935,7 @@ async fn dataset_delete_tenancy_mismatch_is_noop() -> Result<(), Box<dyn Error>>
         "{}",
     )
     .await?;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     let datasets: i64 = sqlx::query_scalar("SELECT count(*) FROM scarlett_datasets WHERE id='ds'")
         .fetch_one(&pool)
         .await?;

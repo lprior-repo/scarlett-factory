@@ -27,7 +27,8 @@ async fn send(
         .method(method)
         .uri(path)
         .header("origin", "http://localhost")
-        .header(header::HOST, "localhost");
+        .header(header::HOST, "localhost")
+        .header("x-scarlett-project", super::test_support::PROJECT);
     let body = match body {
         Some(value) => {
             builder = builder.header(header::CONTENT_TYPE, "application/json");
@@ -429,7 +430,13 @@ async fn scorer_patch_replay_keeps_the_version_and_moves_the_parent_timestamp() 
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{metadata}");
-    let metadata_timestamp = metadata["updatedAt"].clone();
+    sqlx::query("UPDATE scarlett_scorer_definitions SET \"updatedAt\"=TIMESTAMP '2000-01-01 00:00:00',\"updatedAtZ\"=TIMESTAMPTZ '2000-01-01 00:00:00+00' WHERE id=$1")
+        .bind("version-replay-scorer")
+        .execute(&fixture.pool)
+        .await?;
+    let (status, before_replay) = send(&router, Method::GET, &item, None).await?;
+    assert_eq!(status, StatusCode::OK, "{before_replay}");
+    let metadata_timestamp = before_replay["updatedAt"].clone();
     let snapshots_before_replay = version_snapshots(&router, &format!("{item}/versions")).await?;
     assert_eq!(snapshots_before_replay, updated_snapshots);
     let (status, replayed_metadata) = send(
@@ -839,7 +846,7 @@ async fn scorer_delete_removes_its_versions_and_leaves_other_scorer_intact() -> 
 #[tokio::test]
 async fn encoded_scorer_and_version_segments_round_trip_exactly_once() -> TestResult {
     let fixture = fixture().await?;
-    let router = router_for(&fixture).await?;
+    let router = mounted(&fixture).await?;
     let id = "my-scorer space % ✓";
     let encoded_id = "my-scorer%20space%20%25%20%E2%9C%93";
     let item = format!("{SCORERS}/{encoded_id}");

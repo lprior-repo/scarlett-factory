@@ -99,6 +99,10 @@ async fn workspace_registry_installs_updates_and_protects_local_skills() -> Test
     assert_eq!(metadata_value["repo"], "tools");
     assert!(metadata_value.get("branch").is_none());
     assert!(metadata_value["installedAt"].is_string());
+    let mut stable_metadata = metadata_value;
+    stable_metadata["installedAt"] = json!("2000-01-01T00:00:00.000Z");
+    let installed_metadata = serde_json::to_vec_pretty(&stable_metadata)?;
+    fs::write(dir.join(".meta.json"), &installed_metadata)?;
     let install_replay = request(&router, Method::POST, &install, Some(input.clone())).await?;
     assert_eq!(
         install_replay,
@@ -126,7 +130,10 @@ async fn workspace_registry_installs_updates_and_protects_local_skills() -> Test
         request(&router, Method::GET, &detail, None).await?.1["instructions"],
         "Review revision 1."
     );
-    let metadata_after_update = fs::read(dir.join(".meta.json"))?;
+    let mut stable_metadata: Value = serde_json::from_slice(&fs::read(dir.join(".meta.json"))?)?;
+    stable_metadata["installedAt"] = json!("2000-01-01T00:00:00.000Z");
+    let metadata_after_update = serde_json::to_vec_pretty(&stable_metadata)?;
+    fs::write(dir.join(".meta.json"), &metadata_after_update)?;
     let replay = request(&router, Method::POST, &update, Some(target.clone())).await?;
     assert_eq!(
         replay,

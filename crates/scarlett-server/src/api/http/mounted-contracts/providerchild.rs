@@ -30,7 +30,8 @@ pub(super) async fn run_with_provider(base: &str, key: &str) -> TestResult {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         output.status.success() && stdout.contains("1 passed"),
-        "{stdout}\n{stderr}"
+        "provider child exited with {}\nstderr:\n{stderr}\nstdout:\n{stdout}",
+        output.status
     );
     eprint!("{stderr}");
     Ok(())

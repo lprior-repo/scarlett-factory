@@ -186,6 +186,10 @@ where
         self.inner.default_model()
     }
 
+    fn creation_requester(&self) -> Option<&str> {
+        self.inner.creation_requester()
+    }
+
     fn enqueue_pull_request_creation(
         &self,
         scope: &RunScope,

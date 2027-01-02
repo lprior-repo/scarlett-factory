@@ -102,10 +102,8 @@ fn accumulate_card<'a>(
             None => 0,
         };
         let idle = end.saturating_sub(start).saturating_sub(active);
-        if idle > 0 {
-            let entry = totals.entry((&board.key, &phase.key)).or_default();
-            *entry = entry.saturating_add(idle);
-        }
+        let entry = totals.entry((&board.key, &phase.key)).or_default();
+        *entry = entry.saturating_add(idle);
     }
     incomplete
 }

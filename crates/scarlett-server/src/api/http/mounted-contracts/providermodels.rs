@@ -211,7 +211,7 @@ async fn mounted_model_catalog_and_status_routes_expose_local_data() -> TestResu
 
     let (status, features) = send(&router, Method::GET, "/web/config/features", None).await?;
     assert_eq!(status, StatusCode::OK, "{features}");
-    assert_eq!(features["knowledge"], false);
+    assert_eq!(features["knowledge"], true);
     assert_eq!(features["mcp"], false);
 
     let (status, versions) = send(&router, Method::GET, "/web/config/versions", None).await?;
@@ -316,13 +316,15 @@ async fn mounted_session_model_selection_persists_the_selected_synthetic_model()
     .execute(&fx.pool)
     .await?;
 
-    let (status, started) = send(
+    let (status, _, started) = raw_project(
         &router,
         Method::POST,
         "/api/agent-controller/code/sessions",
+        Some(PROJECT),
         Some(json!({"sessionId":PROJECT,"resourceId":PROJECT,"threadId":THREAD})),
     )
     .await?;
+    let started: Value = serde_json::from_slice(&started)?;
     assert_eq!(status, StatusCode::OK, "{started}");
     assert_eq!(started["sessionId"], PROJECT);
     assert_eq!(started["threadId"], THREAD);
@@ -411,13 +413,15 @@ async fn mounted_session_model_selection_rejects_unsupported_chat_route_without_
     .bind(packs)
     .execute(&fx.pool)
     .await?;
-    let (status, started) = send(
+    let (status, _, started) = raw_project(
         &router,
         Method::POST,
         "/api/agent-controller/code/sessions",
+        Some(PROJECT),
         Some(json!({"sessionId":PROJECT,"resourceId":PROJECT,"threadId":THREAD})),
     )
     .await?;
+    let started: Value = serde_json::from_slice(&started)?;
     assert_eq!(status, StatusCode::OK, "{started}");
 
     let (status, configured) = send(
@@ -494,13 +498,15 @@ async fn mounted_session_model_selection_rejects_stale_pack_without_changing_thr
     .bind(packs)
     .execute(&fx.pool)
     .await?;
-    let (status, started) = send(
+    let (status, _, started) = raw_project(
         &router,
         Method::POST,
         "/api/agent-controller/code/sessions",
+        Some(PROJECT),
         Some(json!({"sessionId":PROJECT,"resourceId":PROJECT,"threadId":THREAD})),
     )
     .await?;
+    let started: Value = serde_json::from_slice(&started)?;
     assert_eq!(status, StatusCode::OK, "{started}");
 
     let initial: Value = sqlx::query_scalar(

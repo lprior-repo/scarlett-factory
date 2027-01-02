@@ -7,6 +7,8 @@ mod mcp_model;
 mod mcp_server;
 mod processors;
 mod tools;
+#[cfg(test)]
+mod page_tests;
 
 pub use api::StudioClient;
 pub use common::{Capabilities, Navigation, ScreenContext};

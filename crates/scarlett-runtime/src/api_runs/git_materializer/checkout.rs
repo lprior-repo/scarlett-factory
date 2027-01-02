@@ -1,4 +1,7 @@
 mod confined;
+mod host_workspace;
+
+pub(crate) use host_workspace::{checkpoint_local, initialize_empty};
 
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -29,24 +32,31 @@ pub(crate) async fn checkout_pinned(
 }
 
 fn validate_workspace(path: &Path) -> Result<PathBuf, MaterializeError> {
+    let path = validate_private_workspace(path)?;
+    if fs::read_dir(&path)
+        .map_err(|error| io_error("workspace read", error))?
+        .next()
+        .transpose()
+        .map_err(|error| io_error("workspace entry", error))?
+        .is_some()
+    {
+        return Err(destination("workspace must be an empty private canonical directory"));
+    }
+    Ok(path)
+}
+
+fn validate_private_workspace(path: &Path) -> Result<PathBuf, MaterializeError> {
     if !path.is_absolute() || path.parent().is_none() || path.components().count() > 64 {
         return Err(destination("workspace must be a bounded absolute path"));
     }
     let metadata =
         fs::symlink_metadata(path).map_err(|error| io_error("workspace metadata", error))?;
-    let empty = fs::read_dir(path)
-        .map_err(|error| io_error("workspace read", error))?
-        .next()
-        .is_none();
     if !metadata.is_dir()
         || metadata.permissions().mode() & 0o777 != 0o700
         || metadata.uid() != rustix::process::geteuid().as_raw()
         || fs::canonicalize(path).as_deref().ok() != Some(path)
-        || !empty
     {
-        return Err(destination(
-            "workspace must be an empty private canonical directory",
-        ));
+        return Err(destination("workspace must be a private canonical directory"));
     }
     Ok(path.to_owned())
 }
@@ -189,13 +199,24 @@ fn git_error(message: &str) -> MaterializeError {
     MaterializeError::Git(message.to_owned())
 }
 
-pub(crate) fn io_error(context: &str, error: impl std::fmt::Display) -> MaterializeError {
-    MaterializeError::Git(format!("{context}: {error}"))
+pub(crate) fn io_error(operation: &'static str, source: impl Into<std::io::Error>) -> MaterializeError {
+    MaterializeError::Io { operation, source: source.into() }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_workspace_reports_operation_and_io_cause() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let error = validate_workspace(&directory.path().join("missing")).unwrap_err();
+        let source = std::error::Error::source(&error)
+            .and_then(|source| source.downcast_ref::<std::io::Error>())
+            .expect("workspace I/O cause");
+        assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(error.to_string(), format!("Git operation failed: workspace metadata: {source}"));
+    }
 
     #[tokio::test]
     async fn confined_clone_verifies_the_pinned_commit() {
@@ -242,17 +263,28 @@ mod tests {
         let sha = String::from_utf8(output.stdout).expect("revision UTF-8");
         let sha = sha.trim();
         git(&["clone", "-q", "--bare", seed, mirror_text]);
-        let limits = Limits::new().expect("limits");
-        clone_mirror(&mirror, &workspace, &limits)
+        let pin = PinnedProvenance {
+            repository: "https://example.invalid/repository".to_owned(),
+            base_branch: "main".to_owned(),
+            base_commit: sha.to_owned(),
+            run_branch: "run-fixture".to_owned(),
+            workflow_source: None,
+        };
+        run_sequence(&mirror, &workspace, &pin)
             .await
-            .expect("confined clone");
-        verify_revision(&mirror, &workspace, &limits, "HEAD", sha)
-            .await
-            .expect("pinned revision");
+            .expect("pinned checkout");
         assert_eq!(
             fs::read(workspace.join("source.txt")).expect("checked out source"),
             b"pinned\n"
         );
+        let unavailable = root.path().join("unavailable");
+        fs::create_dir(&unavailable).expect("workspace");
+        let missing = PinnedProvenance {
+            base_commit: "0000000000000000000000000000000000000001".to_owned(),
+            ..pin
+        };
+        assert!(run_sequence(&mirror, &unavailable, &missing).await.is_err());
+        assert!(!unavailable.join("source.txt").exists());
     }
 
     #[test]

@@ -256,7 +256,7 @@ fn generic_resume_refuses_terminal_processor_runs() {
 }
 
 #[test]
-fn time_travel_distinguishes_invalid_step_from_unreached_step_and_rejects_overrides() {
+fn time_travel_distinguishes_invalid_step_from_unreached_step_and_rejects_iteration_overrides() {
     let input = json!({"phase":"outputStep"});
     let mut failed = seeded(ProcessorWorkflow::Output, "failed", input.clone(), &[CYBER]);
     let error = json!({"code":"PROCESSOR_MISSING_MESSAGE_LIST"});
@@ -285,7 +285,7 @@ fn time_travel_distinguishes_invalid_step_from_unreached_step_and_rejects_overri
         OUTPUT,
         true,
         &failed,
-        Some(&json!({"step":CYBER,"inputData":{"phase":"outputStep","messages":[]}})),
+        Some(&json!({"step":CYBER,"iterationCount":-1})),
         ReplayError::UnsupportedOptions,
     );
     failed

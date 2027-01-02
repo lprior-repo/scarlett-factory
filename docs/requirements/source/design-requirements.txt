@@ -504,15 +504,15 @@
 22.0.18 | 1239 | Retain the original deliverables A1 to A7: flow and event history, executable goals and per-merge measurements, budgeted routing, locked contracts and holdouts, the daily report and measured improvement.
 22.0.19 | 1239 | Every integrated change links to its hypothesis, parent comparison and verdict, including inconclusive results.
 22.0.20 | 1239 | At least one improvement has a measured keep-or-rollback decision; running more workers is not an exit criterion.
-22.1.1 | 1243 | Embed the engine and port the integration: never launch the RunApi server, shell out to its CLI or bring in its SQLite store.
-22.1.2 | 1245 | Pin the full Petri Git revision and lock transitive dependencies; check the clean locked build, toolchain, dependency cost and license notices before adoption.
-22.1.3 | 1249 | One Petri adapter registers only approved frontends, step kinds and executors and avoids the all-components distribution.
-22.1.4 | 1250 | Admission reads workflow.toml, the .run_api DOT graph and prompts, validates the entire bundle including children, and stores the exact admitted graphs and digests.
+22.1.1 | 1243 | Run one Scarlett-owned engine: never launch another engine's server, shell out to its CLI or bring in a second run store.
+22.1.2 | 1245 | Use maintained Rust libraries for general needs, lock their versions and check the clean locked build, toolchain, dependency cost and license notices before adding one.
+22.1.3 | 1249 | Register only approved step kinds and executors.
+22.1.4 | 1250 | Admission reads the Scarlett YAML and prompts, validates the entire bundle including children, and stores the exact admitted graphs and digests.
 22.1.5 | 1251 | Use the pure event-to-state-and-commands transition for deterministic comparison; never run a second scheduler that decides which node fires.
-22.1.6 | 1252 | Start and resume use the configured host entry points, derive the outcome from committed records and reattach the same controls and observers on resume.
-22.1.7 | 1253 | Implement the run store and logs over Scarlett's PostgreSQL transaction and ownership rules and test the store contract before exposing a live workflow.
+22.1.6 | 1252 | Derive the reported outcome from committed records and reattach the same controls and observers on resume.
+22.1.7 | 1253 | Keep the journal under Scarlett's PostgreSQL transaction and ownership rules and test the store contract before exposing a live workflow.
 22.1.8 | 1254 | Map permitted actions to the model router, constrained workers, operator questions and protected verifier; reject unknown actions, host hooks and unapproved scripts before execution.
-22.1.9 | 1256 | Keep Petri types behind the adapter; API, UI, ledger and scheduler consume engine-independent Scarlett records, and a replacement engine passes the same cases without changing them.
+22.1.9 | 1256 | Keep engine internals behind the runtime boundary; API, UI, ledger and scheduler consume engine-independent Scarlett records, and a replacement engine passes the same cases without changing them.
 22.2.1 | 1262 | Pin the verified-slice graph, manifest, prompts and inputs together and record expected decisions, limits, tree identities and verdicts for success and four failure cases.
 22.2.2 | 1262 | Replay recorded replies without a second model bill or remote push.
 22.2.3 | 1263 | Add a versioned workflow source discriminator beside existing preflight and keep stored Scarlett JSON definitions on their current path.
@@ -536,9 +536,9 @@
 22.2.21 | 1269 | Use additive storage changes and select the engine per workflow version at admission; shadow runs consume recorded inputs and cannot dispatch effects.
 22.2.22 | 1269 | Enable new starts for one approved workflow only after reference traces, fault cases, evidence checks and the Section 39 performance budgets pass.
 22.2.23 | 1269 | Stop new admissions on a mismatch, unexplained charge or recovery failure; route compatible requests to the incumbent and hold unsupported ones explicitly.
-22.2.24 | 1269 | Drain or recover existing runs on their pinned version; never reinterpret a Petri journal as a legacy checkpoint or reissue an uncertain write.
+22.2.24 | 1269 | Drain or recover existing runs on their pinned version; never reinterpret an engine journal as a legacy checkpoint or reissue an uncertain write.
 22.2.25 | 1269 | Retain the old reader and artifacts until recovery and rollback have both been demonstrated.
-22.2.26 | 1271 | Petri determines which graph actions are ready; Scarlett's scheduler decides where authorized actions run and how much they may spend.
+22.2.26 | 1271 | The workflow engine determines which graph actions are ready; Scarlett's scheduler decides where authorized actions run and how much they may spend.
 22.2.27 | 1271 | Prove that split with a single local worker and bounded queues, then repeat the loss, duplicate and stale-result cases across local machines and approved cloud workers.
 23.1 | 1279 | Vanity metrics: detection = scoreboard has no outcome column, or nobody reads it
 23.2 | 1280 | Local optimization: velocity rising while outcome change per bead falls

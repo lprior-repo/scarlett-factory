@@ -5,7 +5,7 @@ use sqlx::{Connection, PgConnection, PgPool};
 use std::str::FromStr;
 
 use super::{
-    FRESH_SCHEMA_STATEMENT_COUNT, PERFORMANCE_INDEX_LOCK, StartupSchemaOutcome,
+    PERFORMANCE_INDEX_LOCK, StartupSchemaOutcome,
     ensure_public_schema, sources,
 };
 use scarlett_runtime::api_runs::{Deletion, Scope, delete};
@@ -14,6 +14,8 @@ use uuid::Uuid;
 
 #[path = "workspace-timeout-tests.rs"]
 mod workspace_timeout_tests;
+#[path = "project-schema-tests.rs"]
+mod project_schema_tests;
 
 pub(crate) struct Lab {
     pub(crate) pool: PgPool,
@@ -127,10 +129,7 @@ pub(crate) async fn scratch_database(
     Ok((admin, options, name))
 }
 #[test]
-fn statement_count_and_tables_match_the_pinned_manifest() {
-    let statements = sources::statements();
-    assert_eq!(statements.len(), FRESH_SCHEMA_STATEMENT_COUNT);
-
+fn created_tables_match_the_pinned_manifest() {
     let mut actual = sources::created_tables();
     let mut expected: Vec<String> = include_str!("../../../../assets/original-tables.txt")
         .lines()
@@ -150,6 +149,7 @@ fn installed_tables(mut base: Vec<String>) -> Vec<String> {
     base.extend([
         "scarlett_protected_publication_effects".to_owned(),
         "scarlett_schema_upgrades".to_owned(),
+        "scarlett_project_classifiers".to_owned(),
         "factory_verification_rejections".to_owned(),
         "factory_work_item_attempt_archive".to_owned(),
         "factory_work_item_funding".to_owned(),
@@ -181,10 +181,6 @@ fn installed_tables(mut base: Vec<String>) -> Vec<String> {
         "scarlett_api_variables".to_owned(),
         "scarlett_api_environments".to_owned(),
         "scarlett_api_mcp_servers".to_owned(),
-        "scarlett_run_record_leases".to_owned(),
-        "scarlett_run_log_records".to_owned(),
-        "scarlett_run_platform_records".to_owned(),
-        "scarlett_run_record_blobs".to_owned(),
         "factory_publication_receipts".to_owned(),
         "scarlett_api_automations".to_owned(),
         "scarlett_api_automation_triggers".to_owned(),

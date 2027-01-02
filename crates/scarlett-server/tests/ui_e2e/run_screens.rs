@@ -1,8 +1,6 @@
 use crate::kit::{button, until, World};
 use crate::run_actions::{create_run, open};
 
-const SLOW_STEP: &str = "sleep 120";
-
 async fn show(world: &World, path: &str, expected: &[&str]) -> anyhow::Result<()> {
     world.goto(path).await?;
     world.settled().await?;
@@ -28,12 +26,6 @@ pub async fn run_screens_show_the_created_run(world: &World) -> anyhow::Result<(
     show(world, &format!("{base}/artifacts"), &["Artifacts"]).await?;
     show(world, &format!("{base}/logs"), &["Run Logs"]).await?;
     show(world, &format!("{base}/events"), &["Run Events"]).await?;
-    show(
-        world,
-        &format!("{base}/source"),
-        &["Graph Source", SLOW_STEP],
-    )
-    .await?;
     show(world, &format!("{base}/settings"), &["Run Settings"]).await?;
     let (status, events) = world
         .api(

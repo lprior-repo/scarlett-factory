@@ -130,6 +130,16 @@ impl QueryReader {
         }
     }
 
+    pub(crate) fn agent_page(&mut self, default_per_page: i64) -> Page {
+        let page = self.page(default_per_page);
+        if page.per_page == 0 {
+            self.issue("perPage", "Too small: expected number to be >=1");
+        } else if page.page.checked_mul(page.per_page).is_none() {
+            self.issue("page", "Page offset is too large");
+        }
+        page
+    }
+
     fn choice(
         &mut self,
         field: &str,

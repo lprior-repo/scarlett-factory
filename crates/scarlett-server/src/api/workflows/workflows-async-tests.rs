@@ -39,7 +39,7 @@ async fn mounted() -> TestResult<(ReplayDb, PgPool, Router)> {
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     for project in [PROJECT, OTHER_PROJECT] {
         sqlx::query(
-            "INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
+            "INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::text::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
         )
         .bind(project)
         .execute(&pool)
@@ -280,7 +280,9 @@ async fn start_async_returns_the_full_result_with_a_generated_run_id() -> TestRe
     let run_id = result["runId"].as_str().ok_or("missing runId")?;
     assert!(!run_id.is_empty());
     assert_eq!(result["steps"][TASK]["status"], "success");
-    assert_eq!(detail(&router, run_id).await?["status"], "success");
+    let persisted = detail(&router, run_id).await?;
+    assert_eq!(persisted["status"], "success");
+    assert_eq!(persisted["result"], result["result"]);
     assert_eq!(
         stored(&pool, run_id, PROJECT).await?["run"]["project_id"],
         json!(PROJECT)
@@ -397,10 +399,11 @@ async fn time_travel_async_returns_the_full_replayed_outcome() -> TestResult {
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{outcome}");
-    assert_eq!(outcome["runId"], run_id);
+    let fork = outcome["runId"].as_str().ok_or("missing replay ID")?;
+    assert_ne!(fork, run_id);
     assert_eq!(outcome["status"], "success");
     assert_eq!(outcome["result"], before["result"]);
-    let detail = detail(&router, run_id).await?;
+    let detail = detail(&router, fork).await?;
     assert_eq!(detail["status"], "success");
     assert_eq!(detail["result"], outcome["result"]);
     let unchanged = stored(&pool, run_id, PROJECT).await?;

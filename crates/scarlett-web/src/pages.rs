@@ -154,7 +154,7 @@ pub(crate) fn ParityRunPair(project_id: String, run_id: String, query: String) -
 }
 
 mod live_ask;
-mod live_chats;
+pub(crate) mod live_chats;
 mod live_home;
 mod live_start;
 
@@ -166,7 +166,7 @@ pub(crate) fn FactoryHomePage(project_id: String) -> Element {
 
 #[component]
 pub(crate) fn Start(project_id: String, workflow_id: Option<String>) -> Element {
-    let child = rsx! { live_start::Start { project_id: project_id.clone(), workflow_id } };
+    let child = rsx! { live_start::Start { key: "{project_id}:{workflow_id:?}", project_id: project_id.clone(), workflow_id } };
     rsx! { FactoryShell { project_id, active: "start".to_string(), board_context: false, child } }
 }
 
@@ -177,14 +177,20 @@ pub(crate) fn StartPrototype(project_id: String) -> Element {
 }
 
 #[component]
+pub(crate) fn Chats(project_id: String) -> Element {
+    let child = rsx! { live_chats::Chat { project_id: project_id.clone(), chat_id: None, entry: None } };
+    rsx! { FactoryShell { project_id, active: "chats".to_string(), board_context: false, child } }
+}
+
+#[component]
 pub(crate) fn ChatsNew(project_id: String) -> Element {
-    let child = rsx! { live_chats::Chat { project_id: project_id.clone(), chat_id: None } };
+    let child = rsx! { live_chats::Chat { project_id: project_id.clone(), chat_id: None, entry: None } };
     rsx! { FactoryShell { project_id, active: "chats".to_string(), board_context: false, child } }
 }
 
 #[component]
 pub(crate) fn ChatsDetail(project_id: String, chat_id: String) -> Element {
-    let child = rsx! { live_chats::Chat { project_id: project_id.clone(), chat_id: Some(chat_id) } };
+    let child = rsx! { live_chats::Chat { project_id: project_id.clone(), chat_id: Some(chat_id), entry: None } };
     rsx! { FactoryShell { project_id, active: "chats".to_string(), board_context: false, child } }
 }
 
@@ -439,13 +445,14 @@ pub(crate) fn Signin(#[allow(non_snake_case)] returnTo: Option<String>) -> Eleme
             Redirect { to: return_to_route(returnTo.as_deref()).unwrap_or(Route::Home {}) }
         },
         Some(Ok(settings::AccountState::AuthDisabled(_))) => rsx! {
-            Redirect { to: Route::Home {} }
+            Redirect { to: return_to_route(returnTo.as_deref()).unwrap_or(Route::Home {}) }
         },
         Some(Ok(settings::AccountState::SignedOut)) => rsx! {
-            main { class: "signin", "data-testid": "signin",
-                h1 { "Sign in to Scarlett" }
+            main { class: "signin", "data-testid": "signin", aria_labelledby: "signin-heading",
+                h1 { id: "signin-heading", "Sign in to Scarlett" }
                 p { "Use your GitHub account to sign in." }
                 a { href: "/auth/github/connect", rel: "noreferrer", "Sign in with GitHub" }
+                crate::playground::signup::SignupLink { return_to: returnTo }
             }
         },
         Some(Err(error)) => rsx! { { ui::problem_notice(error) } },
@@ -639,15 +646,9 @@ fn evidence_screen(
     query: &[(&str, Option<String>)],
 ) -> Element {
     let api = screens::run_outputs::client::Api::new(project_id.clone());
-    let run = api.run(run_id.clone());
-    let loader_run = run.clone();
-    let loader = screens::run_outputs::model::source::SourceLoader::new(move || {
-        let run = loader_run.clone();
-        async move { run.source().await }
-    });
     let run_id_for_key = run_id.clone();
     let mut context =
-        screens::run_outputs::ScreenContext::new(project_id, run_id, api).with_source_loader(loader);
+        screens::run_outputs::ScreenContext::new(project_id, run_id, api);
     context.query = query
         .iter()
         .filter_map(|(key, value)| {
@@ -700,11 +701,6 @@ pub(crate) fn RunEvents(project_id: String, run_id: String, view: Option<String>
         run_id,
         &[("view", view)],
     )
-}
-
-#[component]
-pub(crate) fn RunSource(project_id: String, run_id: String) -> Element {
-    evidence_screen(screens::run_outputs::ScreenKind::Source, project_id, run_id, &[])
 }
 
 #[component]
@@ -1311,6 +1307,16 @@ fn platform_page(project_id: String, kind: ScreenKind) -> Element {
         S9Page { key: "{project_id}/{kind:?}", project_id: project_id.clone(), kind }
     };
     rsx! { FactoryShell { project_id, active: "settings".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn Profile(project_id: String) -> Element {
+    rsx! { settings::ProfilePage { project_id, sessions: false } }
+}
+
+#[component]
+pub(crate) fn ProfileSessions(project_id: String) -> Element {
+    rsx! { settings::ProfilePage { project_id, sessions: true } }
 }
 
 #[component]

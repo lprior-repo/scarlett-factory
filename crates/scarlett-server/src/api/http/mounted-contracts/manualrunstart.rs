@@ -246,7 +246,8 @@ async fn assigned_gpu_survives_controller_restart_and_kickoff_replay() -> TestRe
             assert_eq!(status, StatusCode::ACCEPTED, "{result}");
             assert_eq!(result["prepared"]["replayed"], replayed);
             let reopened = integration_router(&fx, &["github"]);
-            let (status, state) = send(&reopened, Method::GET, &overview, None).await?;
+            let (status, _, bytes) = raw_project(&reopened, Method::GET, &overview, Some(PROJECT), None).await?;
+            let state: Value = serde_json::from_slice(&bytes)?;
             assert_eq!(status, StatusCode::OK, "{state}");
             assert_eq!(state["modelId"], assigned);
             let selection: Value = sqlx::query_scalar(

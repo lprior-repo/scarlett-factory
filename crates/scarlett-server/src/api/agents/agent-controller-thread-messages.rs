@@ -664,7 +664,8 @@ mod tests {
         let pool = storage.pool.clone();
         let session_id = "mtf-session";
         let thread_id = "mtf-thread";
-        let resource = session_id;
+        let resource = "local";
+        sqlx::query("INSERT INTO projects (id,org_id,created_by,name,created_at,updated_at) VALUES ('00000000-0000-4000-8000-000000000001','local','local','Fixture',now(),now())").execute(&pool).await?;
 
         sqlx::query(
             r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
@@ -716,6 +717,7 @@ mod tests {
             .await?;
         }
 
+        sqlx::query("UPDATE scarlett_threads SET org_id='local', project_id='00000000-0000-4000-8000-000000000001' WHERE id=$1").bind(thread_id).execute(&pool).await?;
         let router = crate::units::test_app(storage);
         let base = format!(
             "/api/agent-controller/code/sessions/{session_id}/threads/{thread_id}/messages"
@@ -730,6 +732,7 @@ mod tests {
                     .uri(uri)
                     .header("host", "localhost")
                     .header("origin", "http://localhost")
+                    .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
                     .body(axum::body::Body::empty())?;
                 let response = router.oneshot(request).await?;
                 let status = response.status();
@@ -824,6 +827,7 @@ mod tests {
         .bind(resource)
         .execute(&pool)
         .await?;
+        sqlx::query("UPDATE scarlett_threads SET org_id='local', project_id='00000000-0000-4000-8000-000000000001' WHERE id='mtf-meta-thread'").execute(&pool).await?;
         let meta_rows = [
             (
                 "n1",
@@ -908,6 +912,7 @@ mod tests {
                     .uri(uri)
                     .header("host", "localhost")
                     .header("origin", "http://localhost")
+                    .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
                     .body(axum::body::Body::empty())?;
                 let response = router.oneshot(request).await?;
                 let status = response.status();

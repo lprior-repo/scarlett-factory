@@ -71,7 +71,9 @@ mod tests {
         let mut read = String::new();
         let first = tools.source_page(&json!({}))?;
         assert!(tools.source_page(&json!({"offset":100000})).is_err());
-        let verdict = json!({"verdict":"approve","findings":"checked","reviewedHeadSha":"first"});
+        let verdict = json!({"verdict":"approve","findings":"checked","reviewedHeadSha":"first",
+            "acceptanceTests":{"weakened":"clear","skipped":"clear","specialCased":"clear"},
+            "rubric":super::super::rubric::fixture(true)});
         assert!(matches!(tools.record(&verdict).await,Err(e) if e.contains("entire diff")));
         let mut newer = review_tools("second");
         newer.offered.push(SOURCE.into());

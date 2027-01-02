@@ -149,8 +149,8 @@ pub(crate) static NAV: &[NavEntry] = &[
         Group::Work,
         "Chats",
         Some(Icon::Sessions),
-        |project_id| Route::ChatsNew { project_id },
-        |route| matches!(route, Route::ChatsNew { .. } | Route::ChatsDetail { .. }),
+        |project_id| Route::Chats { project_id },
+        |route| matches!(route, Route::Chats { .. } | Route::ChatsNew { .. } | Route::ChatsDetail { .. }),
     ),
     entry(
         Group::Work,

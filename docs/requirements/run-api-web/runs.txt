@@ -1,5 +1,5 @@
 run-api-web:runs | covered | runs | apps/run-api-web/app/router.tsx:125 | Runs | scarlett-server::ui_e2e$runs_list_empty_and_server_error_offer_retry | Server failure replaces the empty state and retry restores it.
-run-api-web:runs/:id | pending | runs | apps/run-api-web/app/router.tsx:126 | RunDetail | - | -
+run-api-web:runs/:id | pending | runs | apps/run-api-web/app/router.tsx:126 | RunDetail | - | built, needs test: Assert navigation opens the runs/:id equivalent and renders its data and controls.
 run-api-web:runs/:id#index | covered | runs | apps/run-api-web/app/router.tsx:128 | RunOverview | scarlett-server::ui_e2e$run_screens_show_the_created_run | Overview displays the created run ID.
 run-api-web:runs/:id/artifacts | covered | runs | apps/run-api-web/app/router.tsx:135 | RunArtifacts | scarlett-web::scarlett-web$parity::s5::model::artifacts::tests::artifacts_group_by_path_with_newest_first_versions_and_deltas | Artifact view groups captures by path, orders versions and computes size changes.
 run-api-web:runs/:id/children | covered | runs | apps/run-api-web/app/router.tsx:137 | RunChildren | scarlett-web::scarlett-web$parity::s4::list::tests::project_view_ignores_the_preview_phase_filter | Child run lists ignore the preview-only phase filter.

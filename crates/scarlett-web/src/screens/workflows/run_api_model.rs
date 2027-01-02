@@ -284,11 +284,6 @@ pub struct RunNamespace {
     pub environment: Option<RunEnvironment>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-pub struct DotGraph {
-    pub goal: Option<String>,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Input {
     pub name: String,
@@ -301,12 +296,11 @@ pub struct Definition {
     pub inputs: Vec<Input>,
 }
 
-pub fn definition(workflow: &Workflow, settings: WorkflowSettings, graph: DotGraph) -> Definition {
+pub fn definition(workflow: &Workflow, settings: WorkflowSettings) -> Definition {
     Definition {
         description: settings
             .workflow
             .description
-            .or(graph.goal)
             .unwrap_or_else(|| workflow.goal.clone()),
         inputs: settings
             .run
@@ -329,8 +323,7 @@ pub async fn load_definition(
         super::client::encode(&workflow.latest_run_id)
     ));
     let settings = get::<WorkflowSettings>(&format!("{base}/settings"), project).await?;
-    let graph = get::<DotGraph>(&format!("{base}/graph/source"), project).await?;
-    Ok(definition(workflow, settings, graph))
+    Ok(definition(workflow, settings))
 }
 
 fn js_string(value: &Value) -> String {
@@ -614,11 +607,8 @@ mod tests {
         let definition = definition(
             &workflows[0],
             settings,
-            DotGraph {
-                goal: Some("Graph goal".to_owned()),
-            },
         );
-        assert_eq!(definition.description, "Graph goal");
+        assert_eq!(definition.description, "Ship it");
         assert_eq!(
             definition
                 .inputs

@@ -71,6 +71,28 @@ async fn a_full_ring_reports_the_gap_and_pages_without_loss() -> TestResult {
     Ok(())
 }
 
+#[tokio::test]
+async fn future_cursor_does_not_replay_retained_events() -> TestResult {
+    let log = Arc::new(EventLog::new());
+    let scope = scope("p1")?;
+    log.emit(CUSTOM, &scope.project, json!({"n":1}))
+        .map_err(|error| format!("{error:?}"))?;
+    let cursor = log.cursor(99);
+    let page = poll(&log, &scope, &custom(Some(&cursor)), None)
+        .await
+        .map_err(|error| format!("{error:?}"))?;
+    assert_eq!(numbers(&page), Vec::<i64>::new());
+    assert_eq!(page["truncated"], true);
+    let resumed = page["cursor"].as_str().ok_or("cursor")?;
+    log.emit(CUSTOM, &scope.project, json!({"n":2}))
+        .map_err(|error| format!("{error:?}"))?;
+    let next = poll(&log, &scope, &custom(Some(resumed)), None)
+        .await
+        .map_err(|error| format!("{error:?}"))?;
+    assert_eq!(numbers(&next), [2]);
+    Ok(())
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_stream_replays_wakes_and_then_beats() -> TestResult {
     let log = Arc::new(EventLog::new());
@@ -103,6 +125,46 @@ async fn a_stream_replays_wakes_and_then_beats() -> TestResult {
         Some(json!({"type":"heartbeat","cursor":sent["cursor"]}))
     );
     assert!(quiet.elapsed() >= HEARTBEAT && quiet.elapsed() < HEARTBEAT * 2);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn expired_custom_events_are_skipped_before_replay_and_live_delivery() -> TestResult {
+    let log = Arc::new(EventLog::new());
+    let scope = scope("project")?;
+    let opened = poll(&log, &scope, &custom(None), None)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    let cursor = opened["cursor"].as_str().ok_or("missing cursor")?;
+    log.emit(CUSTOM, &scope.project, json!({"n":1}))
+        .map_err(|e| format!("{e:?}"))?;
+    tokio::time::advance(REPLAY_TTL - Duration::from_secs(1)).await;
+    let kept = log
+        .emit(CUSTOM, &scope.project, json!({"n":2}))
+        .map_err(|e| format!("{e:?}"))?;
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let polled = poll(&log, &scope, &custom(Some(cursor)), None)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(numbers(&polled), [2]);
+    assert_eq!(polled["truncated"], true);
+    let mut frames = Box::pin(
+        stream(&log, &scope, &custom(Some(cursor)))
+            .await
+            .map_err(|e| format!("{e:?}"))?,
+    );
+    let live = log
+        .emit(CUSTOM, &scope.project, json!({"n":3}))
+        .map_err(|e| format!("{e:?}"))?;
+    assert!(matches!(
+        frames.next().await,
+        Some(Frame::Active {
+            truncated: true,
+            ..
+        })
+    ));
+    assert_eq!(frames.next().await, Some(Frame::Event(kept)));
+    assert_eq!(frames.next().await, Some(Frame::Event(live)));
     Ok(())
 }
 

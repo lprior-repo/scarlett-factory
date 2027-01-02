@@ -2,7 +2,7 @@ use jiff::Timestamp;
 
 use crate::run_api::github::{CreatePullRequest, GithubClient, GithubError};
 use crate::run_api::pull_requests::{
-    github_repository_coordinates, pull_request_body, pull_request_title, validate_creation_inputs,
+    github_repository_coordinates, pull_request_title, validate_creation_inputs,
 };
 use crate::run_api::store::{
     CreationOutcome, PullRequestCreation, PullRequestCreationStatus, PullRequestLink,
@@ -68,7 +68,7 @@ where
         Some(existing) => existing,
         None => {
             let title = pull_request_title(&inputs);
-            let body = pull_request_body(&inputs);
+            let body = runs.description(&inputs, &creation.model).await?;
             match github
                 .create_pull_request(
                     &owner,

@@ -19,7 +19,9 @@ use scarlett_runtime::pg::factory_attempt_archive::{
 use scarlett_runtime::pg::work_item_funding::{
     AttemptIdentity as FundingAttemptIdentity, FundingError,
 };
-use scarlett_runtime::run_start::checkout::{MAX_COMMIT_MESSAGE_BYTES, check_commit_message};
+use scarlett_runtime::run_start::checkout::{
+    MAX_COMMIT_MESSAGE_BYTES, check_commit_message, exchange::VerificationFailure,
+};
 use scarlett_runtime::turn::FactoryError;
 use scarlett_runtime::turn::controller_turn::FailedRepairEvidence;
 use scarlett_runtime::turn::sandbox_tool_runner::{RUN_CARGO_CHECK, RUN_CARGO_TEST};
@@ -234,24 +236,6 @@ impl Repository {
         protected_target: Option<&str>,
         message: &str,
     ) -> Result<TrustedPublicationAuthorization, FactoryError> {
-        self.checkout
-            .await_independent_receipt(
-                tree,
-                self.checkout
-                    .publish_branch()
-                    .ok_or_else(|| FactoryError::new("Missing candidate branch"))?,
-                package,
-                passed,
-                self.turn_ends,
-                || async {
-                    matches!(
-                        tokio::time::timeout(ACTIVE_CHECK_TIMEOUT, self.writable()).await,
-                        Ok(Ok(true))
-                    )
-                },
-            )
-            .await
-            .map_err(FactoryError::new)?;
         let protected = if let Some(target) = protected_target {
             Some(
                 self.checkout
@@ -436,7 +420,8 @@ impl Repository {
         name: &str,
         args: &Value,
         result: &Result<Value, FactoryError>,
-    ) {
+    ) -> bool {
+        let repeated = repeated_failure(self.checked_tree.as_ref(), self.checkout.applied_tree(), name, args, result);
         if matches!(name, RUN_CARGO_TEST | RUN_CARGO_CHECK) {
             self.build_rejection = result
                 .as_ref()
@@ -460,6 +445,7 @@ impl Repository {
         {
             self.checked_tree = None;
         }
+        repeated
     }
 
     fn build_evidence_for_publish(
@@ -632,6 +618,32 @@ impl Repository {
             Ok(target) => target,
             Err(reason) => return Ok(refused(&reason)),
         };
+        match self
+            .checkout
+            .await_independent_receipt(
+                tree,
+                self.checkout
+                    .publish_branch()
+                    .ok_or_else(|| FactoryError::new("Missing candidate branch"))?,
+                package,
+                passed,
+                self.turn_ends,
+                || async {
+                    matches!(
+                        tokio::time::timeout(ACTIVE_CHECK_TIMEOUT, self.writable()).await,
+                        Ok(Ok(true))
+                    )
+                },
+            )
+            .await
+        {
+            Ok(()) => {}
+            Err(error @ VerificationFailure::Holdout(_)) => {
+                self.checked_tree = None;
+                return Ok(refused(&error));
+            }
+            Err(error) => return Err(FactoryError::new(error.to_string())),
+        }
         let authorization = self
             .authorize_publication(
                 tree,
@@ -753,6 +765,25 @@ impl CheckedTree {
             CheckedResult::Failed { .. } => None,
         }
     }
+}
+
+#[cfg(test)]
+#[path = "turn-repository-repetition-tests.rs"]
+mod repetition_tests;
+
+fn repeated_failure(
+    previous: Option<&CheckedTree>,
+    tree: Option<&str>,
+    name: &str,
+    args: &Value,
+    result: &Result<Value, FactoryError>,
+) -> bool {
+    let Some(previous) = previous else { return false };
+    if !matches!(previous.result, CheckedResult::Failed { .. }) {
+        return false;
+    }
+    tree.and_then(|tree| checked_tree(tree, name, args, result))
+        .as_ref() == Some(previous)
 }
 
 fn next_checked_tree(

@@ -18,6 +18,7 @@ pub use control::{
 pub use diagnostic::SourceDiagnostic;
 pub use hold::{
     Discarded, HoldChange, HoldReason, deny_api, discard, discard_api, hold, holds, release,
+    set_execution_paused,
 };
 pub use restart::{Restarted, Stop, restart};
 pub use signal::{
@@ -468,7 +469,7 @@ pub async fn answer(
     store::waits::answer(pool, project, key, &body).await
 }
 
-fn replay(checked: CheckedGraph, log: &[Record]) -> Result<State, sqlx::Error> {
+pub(super) fn replay(checked: CheckedGraph, log: &[Record]) -> Result<State, sqlx::Error> {
     if log.len() > limits::MAX_LOG_RECORDS {
         return Err(invalid("flow history exceeds limit"));
     }
@@ -540,17 +541,15 @@ fn check_first_record(log: &[Record], execution: i32) -> Result<(), sqlx::Error>
         let Some(Record::Host(event)) = log.first() else {
             return Err(invalid("invalid flow execution"));
         };
-        assert!(matches!(
-            event,
-            Event::Started { .. } | Event::StartedUnder { .. } | Event::StartedWithCounts { .. }
-        ));
         let execution_id = match event {
             Event::Started { execution, .. } | Event::StartedUnder { execution, .. } => *execution,
             Event::StartedWithCounts { execution, .. } => *execution,
             _ => return Err(invalid("invalid flow execution")),
         };
         let execution_u32 = integer::<u32>(execution)?;
-        assert!(execution_id == execution_u32);
+        if execution_id != execution_u32 {
+            return Err(invalid("invalid flow execution"));
+        }
     }
     Ok(())
 }
@@ -563,7 +562,7 @@ async fn collect_log(
     length: i64,
     bytes: i64,
 ) -> Result<Vec<Record>, sqlx::Error> {
-    let mut log = Vec::with_capacity(
+    let mut stored = Vec::with_capacity(
         usize::try_from(length).map_err(|_| invalid("invalid flow history bounds"))?,
     );
     let mut total = 0;
@@ -574,16 +573,11 @@ async fn collect_log(
         let frame = frame.ok_or_else(|| invalid("invalid flow history size"))?;
         total += frame.len();
         let records = codec::decode(&frame)?;
-        check_frame(seq, count, records.len(), log.len(), length)?;
-        log.extend(
-            records
-                .iter()
-                .map(wire::decode)
-                .collect::<Result<Vec<_>, _>>()?,
-        );
+        check_frame(seq, count, records.len(), stored.len(), length)?;
+        stored.extend(records);
     }
-    check_totals(log.len(), length, total, bytes)?;
-    Ok(log)
+    check_totals(stored.len(), length, total, bytes)?;
+    stored.iter().map(wire::decode).collect()
 }
 
 async fn past_totals(
@@ -666,10 +660,6 @@ pub(super) async fn read_log(
     }
     assert!(length >= 0);
     assert!(bytes >= 0);
-    let checked = scarlett_flow::check(
-        serde_json::from_slice(&graph).map_err(|_| invalid("invalid flow graph"))?,
-    )
-    .map_err(|_| invalid("invalid flow graph"))?;
     let mut frames = sqlx::query_as::<_, (i64, i32, Option<Vec<u8>>)>(
         "SELECT t.first_seq, t.count,
                 CASE WHEN sum(octet_length(t.body)) OVER (ORDER BY t.first_seq) <= $3 THEN t.body END
@@ -686,6 +676,10 @@ pub(super) async fn read_log(
     .fetch(pool);
     let log = collect_log(&mut frames, length, bytes).await?;
     check_first_record(&log, execution)?;
+    let checked = scarlett_flow::check(
+        serde_json::from_slice(&graph).map_err(|_| invalid("invalid flow graph"))?,
+    )
+    .map_err(|_| invalid("invalid flow graph"))?;
     Ok(Some(ExecutionLog {
         graph: checked,
         records: log,

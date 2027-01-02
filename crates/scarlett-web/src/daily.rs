@@ -1,3 +1,5 @@
+mod reviews;
+
 use dioxus::prelude::*;
 use scarlett_core::daily::{
     DailyBoard, DailyGoal, DailyReport, Measure, NaiveDate, SAMPLES, Signal,
@@ -38,13 +40,17 @@ impl Unit {
     }
 
     fn change(self, value: f64, previous: f64) -> String {
+        self.change_since(value, previous, "the day before")
+    }
+
+    fn change_since(self, value: f64, previous: f64, since: &str) -> String {
         let change = value - previous;
         let size = |change: f64| match self {
             Self::Percent => format!("{change:.1} points"),
             _ => self.show(change),
         };
         if change == 0.0 {
-            return "Same as the day before".to_owned();
+            return format!("Same as {since}");
         }
         let magnitude = size(change.abs());
         let magnitude = if magnitude == size(0.0) {
@@ -58,7 +64,7 @@ impl Unit {
             &magnitude
         };
         let sign = if change < 0.0 { "−" } else { "+" };
-        format!("{sign}{magnitude} since the day before")
+        format!("{sign}{magnitude} since {since}")
     }
 }
 
@@ -140,6 +146,16 @@ pub(super) fn DailyPanel(project_id: String) -> Element {
     }
 }
 
+fn card_cost_amount(usd: Option<f64>, unpriced_runs: i64) -> String {
+    match usd {
+        None => "Not recorded".into(),
+        Some(usd) if unpriced_runs > 0 => {
+            format!("{} recorded ({unpriced_runs} unpriced runs)", Unit::Dollars.show(usd))
+        }
+        Some(usd) => Unit::Dollars.show(usd),
+    }
+}
+
 #[component]
 fn Report(report: DailyReport) -> Element {
     let from = crate::dates::decision_time(&report.from.to_rfc3339());
@@ -164,6 +180,29 @@ fn Report(report: DailyReport) -> Element {
         p { class: "muted metrics-sample",
             "{report.runs_ended} runs ended; {report.runs_with_tokens} recorded tokens and {report.runs_with_cost} recorded a cost. Daily changes and unusual ranges use fully recorded totals only."
         }
+        if !report.planning_budgets.is_empty() {
+            h3 { "Current objective budgets" }
+            ul {
+                for item in &report.planning_budgets {
+                    li { key: "{item.objective_id}",
+                        "{item.title}: agents {item.budget.agent_micro_usd}, hosting {item.budget.hosting_micro_usd}, inference {item.budget.inference_micro_usd} micro USD"
+                    }
+                }
+            }
+        }
+        if !report.card_costs.is_empty() {
+            details {
+                summary { "Cost by card (up to 100 cards with runs ending that day)" }
+                ul {
+                    for cost in &report.card_costs {
+                        li { key: "{cost.work_item_id}",
+                            "{cost.work_item_id} · That day: {card_cost_amount(cost.recorded_usd, cost.unpriced_runs)}"
+                            " · Through that day: {card_cost_amount(cost.lifetime_usd, cost.lifetime_unpriced_runs)}"
+                        }
+                    }
+                }
+            }
+        }
         if !report.failures.is_empty() {
             h3 { "Failed runs" }
             ul {
@@ -172,9 +211,23 @@ fn Report(report: DailyReport) -> Element {
                 }
             }
         }
+        if !report.station_failures.is_empty() {
+            h3 { "Failures by station" }
+            ol {
+                for failure in &report.station_failures {
+                    li { "{failure.station} · {failure_name(Some(&failure.class))} · {failure.runs}" }
+                }
+            }
+        }
+        if !report.weekly_feedback.is_empty() {
+            {reviews::weekly_feedback(&report.weekly_feedback)}
+        }
         if !report.weeks.is_empty() {
             h3 { "Weekly review" }
             p { class: "muted", "Weeks start Monday at 08:00 server time. Waiting excludes recorded run time." }
+            if let Some(constraint) = &report.weekly_constraint {
+                {reviews::constraint(constraint)}
+            }
             for week in &report.weeks {
                 article { class: "flow-board",
                     h4 {
@@ -203,12 +256,25 @@ fn Report(report: DailyReport) -> Element {
                         h4 { "Failed runs by cause" }
                         ol {
                             for failure in &week.failures {
-                                li { "{failure_name(failure.class.as_deref())} · {failure.runs}" }
+                                li {
+                                    "{failure_name(failure.class.as_deref())} · {failure.runs}"
+                                    if !failure.example_run_ids.is_empty() {
+                                        ul {
+                                            aria_label: "Example run IDs",
+                                            for run_id in &failure.example_run_ids {
+                                                li { code { "{run_id}" } }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+        if let Some(monthly) = &report.monthly_goals {
+            {reviews::monthly_goals(monthly)}
         }
         if report.review_replay.cards > 0 {
             h3 { "Replay: skip the first review?" }

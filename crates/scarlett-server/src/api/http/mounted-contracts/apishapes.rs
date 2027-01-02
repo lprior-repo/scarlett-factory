@@ -38,6 +38,23 @@ async fn openapi_document_and_swagger_ui_are_served_by_the_production_router() -
     assert!(html.contains("<h2>Agents</h2>"), "{html}");
     assert!(html.contains("List all agents"), "{html}");
     assert!(html.contains("href=\"/api/openapi.json\""), "{html}");
+    assert!(html.contains("<h2>Storage compatibility</h2>"), "{html}");
+    assert!(html.contains("<h2>Graph retrieval</h2>"), "{html}");
+    for term in ["linkedChunkIds", "maxNeighbors", "graphDepth", "seedId", "rerankScore", "smoothStream"] {
+        assert!(html.contains(term), "missing {term} from API reference");
+    }
+    assert!(
+        html.contains("Conversation memory</th><td>PostgreSQL</td><td>Required"),
+        "{html}"
+    );
+    assert!(
+        html.contains("Vector indexes</th><td>PostgreSQL with pgvector</td><td>Optional"),
+        "{html}"
+    );
+    assert!(
+        html.contains("SQLite and Turso are not supported server storage backends"),
+        "{html}"
+    );
     assert!(!html.to_ascii_lowercase().contains("<script"), "{html}");
     Ok(())
 }

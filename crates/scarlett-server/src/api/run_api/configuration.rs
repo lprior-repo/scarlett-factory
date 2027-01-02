@@ -650,11 +650,34 @@ pub struct ImageSettings {
     pub dockerfile: Option<DockerfileSource>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
 pub enum DockerfileSource {
     Inline { value: String },
     Path { path: serde_json::Value },
+}
+
+impl<'de> Deserialize<'de> for DockerfileSource {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+        enum Tagged {
+            Inline { value: String },
+            Path { path: serde_json::Value },
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Input {
+            Legacy(String),
+            Tagged(Tagged),
+        }
+        Ok(match Input::deserialize(deserializer)? {
+            Input::Legacy(value) | Input::Tagged(Tagged::Inline { value }) => {
+                Self::Inline { value }
+            }
+            Input::Tagged(Tagged::Path { path }) => Self::Path { path },
+        })
+    }
 }
 
 impl DockerfileSource {

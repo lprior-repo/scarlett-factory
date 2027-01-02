@@ -31,6 +31,9 @@ pub(super) fn router() -> Router<Original> {
             get(native_flow::list).post(native_flow::start),
         )
         .route("/api/flow/{project}/runs/{run}", get(native_flow::inspect))
+        .route("/api/flow/{project}/runs/{run}/replay", get(native_flow::replay))
+        .route("/api/flow/{project}/runs/{run}/pause", post(native_flow::pause))
+        .route("/api/flow/{project}/runs/{run}/resume", post(native_flow::resume))
         .route(
             "/api/flow/{project}/runs/{run}/cancel",
             post(native_flow::cancel),

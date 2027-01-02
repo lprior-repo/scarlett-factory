@@ -187,7 +187,10 @@ fn obj() -> Value {
 }
 
 fn value(row: &sqlx::postgres::PgRow, column: &str) -> Value {
-    row.get::<Value, _>(column)
+    match row.get::<Option<Value>, _>(column) {
+        Some(value) => value,
+        None => Value::Null,
+    }
 }
 
 pub(super) fn strip(value: &mut Value, fields: &[&str]) {

@@ -4,6 +4,25 @@ $schema: 'https://moonrepo.dev/schemas/project.json'
 # inherited by every nested project. runInCI stays off so that `moon ci`
 # runs the same checks as before.
 tasks:
+  dependency-policy:
+    command: 'cargo run --locked -p scarlett-requirements -- dependencies'
+    inputs: ['/Cargo.toml', '/Cargo.lock', '/deny.toml', '/crates/**/Cargo.toml', '/crates/scarlett-requirements/src/**/*']
+    options: &quality
+      cache: false
+      runInCI: true
+  public-api-compatibility:
+    command: 'cargo run --locked -p scarlett-requirements -- public-api'
+    inputs: ['@group(rust)', '@group(dependencies)']
+    options: *quality
+  changed-mutation-score:
+    command: 'cargo run --locked -p scarlett-requirements -- mutation-score'
+    deps: ['~:test-properties']
+    inputs: ['@group(rust)', '@group(dependencies)']
+    options: *quality
+  test:
+    deps: ['~:test-properties']
+    options:
+      runInCI: false
   release-gate:
     command: 'bash scripts/release-gate.sh'
     options: &release

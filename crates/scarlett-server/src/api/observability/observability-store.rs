@@ -4,6 +4,9 @@ use serde_json::{Value, json};
 use sqlx::{Connection as _, PgPool};
 use uuid::Uuid;
 
+#[path = "trace-export.rs"]
+pub(crate) mod trace_export;
+
 #[path = "observability-changes-status.rs"]
 mod changes_status;
 

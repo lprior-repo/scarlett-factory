@@ -57,6 +57,25 @@ pub(in super::super) fn scope(extensions: &Extensions) -> &str {
     resource(extensions).unwrap_or(LOCAL_SCOPE)
 }
 
+pub(in super::super) fn validate_request_context(
+    schema: &Value,
+    body: Option<&Value>,
+    query: Option<&str>,
+) -> Result<(), Vec<Value>> {
+    if schema.is_null() {
+        return Ok(());
+    }
+    let context = Context::new(body, query).map_err(|error| {
+        vec![serde_json::json!({"field":"requestContext","message":error.to_string()})]
+    })?;
+    let issues = crate::units::json_schema::request_context_issues(&context.effective(body), schema);
+    if issues.is_empty() {
+        Ok(())
+    } else {
+        Err(issues)
+    }
+}
+
 pub(in super::super) async fn resolve(
     pool: &PgPool,
     instructions: &mut Value,

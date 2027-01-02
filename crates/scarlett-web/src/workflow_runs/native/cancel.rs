@@ -26,7 +26,7 @@ pub(super) fn cancellable_execution(report: &Value) -> Result<Option<i32>, &'sta
         .get("status")
         .and_then(Value::as_str)
         .ok_or(invalid)?;
-    if status != "running" {
+    if !matches!(status, "running" | "waiting-budget") {
         return Ok(None);
     }
     let execution = report

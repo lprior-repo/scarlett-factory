@@ -47,6 +47,38 @@ fn verify_failure_loops_back_until_verification_passes() -> TestResult {
 }
 
 #[test]
+fn later_loop_iteration_receives_a_fresh_retry_budget() -> TestResult {
+    let source = r#"name: retry-loop
+finish: done
+nodes:
+  work:
+    step: noop
+    join: any
+    budget: {max_firings: 5}
+    retry: {attempts: 2, delay: 10ms, factor: 1}
+    next: verify
+  verify:
+    run: ./verify.sh
+    budget: {max_firings: 5}
+    select:
+      - when: ${{ status == 'success' }}
+        to: done
+      - to: work
+        back: true
+  done: {step: noop, config: {finished: true}}
+"#;
+    let script = Script::new()
+        .node("work", vec![Reply::ok(json!(1)), Reply::ok(json!(2)), Reply::status(Status::Failure), Reply::ok(json!(3))])
+        .node("verify", vec![Reply::status(Status::Failure), Reply::status(Status::Failure), Reply::ok(json!("complete"))]);
+    let run = run(source, &script)?;
+    assert_eq!(run.run_status()?, RunStatus::Success);
+    assert_eq!(run.output("work")?, json!(3));
+    assert_eq!(run.output("done")?, json!({"finished": true}));
+    assert_eq!(run.last()?.starts, vec![("work".into(), 1), ("verify".into(), 1), ("work".into(), 1), ("verify".into(), 1), ("work".into(), 1), ("work".into(), 2), ("verify".into(), 1), ("done".into(), 1)]);
+    Ok(())
+}
+
+#[test]
 fn per_node_visit_limit_stops_a_stuck_cycle() -> TestResult {
     let script = Script::new().node("verify", vec![Reply::status(Status::Failure)]);
     let run = run(&fix_loop(3), &script)?;

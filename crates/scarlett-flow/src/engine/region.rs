@@ -298,6 +298,8 @@ fn clone_node(source: &Node, old: NodeId, start: NodeId, _new_id: NodeId, copy: 
         condition: source.condition.as_ref().map(String::from),
         max_firings: source.max_firings,
         timeout_ms: source.timeout_ms,
+        stall_ms: source.stall_ms,
+        run_stall_ms: source.run_stall_ms,
         retry: source.retry.to_owned(),
         groups: Vec::new(),
         fanout,

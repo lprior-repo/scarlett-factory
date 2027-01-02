@@ -88,7 +88,7 @@ impl Hosted {
                 "release_date":self.0.release_date,
                 "is_latest":true
             },
-            "transports":["streamable-http"],
+            "transports":["streamable-http","sse"],
             "events_capability":true
         });
         if !self.0.settings.read_only {
@@ -117,12 +117,12 @@ impl Hosted {
         super::transport(request, &self.0).await
     }
 
-    pub(in crate::units) fn no_sse(&self, headers: &HeaderMap) -> Response {
-        native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error":"Legacy SSE transport is unavailable for MCP v2 servers"}),
-            headers,
-        )
+    pub(in crate::units) async fn open_legacy_stream(&self, request: Request) -> Response {
+        super::legacy_sse::open(request, &self.0).await
+    }
+
+    pub(in crate::units) async fn submit_legacy_message(&self, request: Request) -> Response {
+        super::legacy_sse::submit(request, &self.0).await
     }
 
     fn tasks(&self, scope: Scope, catalogue: &Catalogue) -> Tasks {
@@ -175,6 +175,7 @@ impl Hosted {
                     status: value("status"),
                     surface: value("surface"),
                     principal_key: None,
+                    client_label: value("client"),
                     task_key: value("key"),
                 };
                 match tasks.list(filter).await {

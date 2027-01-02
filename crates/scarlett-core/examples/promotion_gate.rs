@@ -1,3 +1,5 @@
+#[path = "promotion_gate/comparison_evidence.rs"]
+mod comparison_evidence;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -840,6 +842,7 @@ fn compare_cohorts(baseline: &Value, shadow: &Value) -> Result<Value, String> {
     {
         return Err("cohort artifact identity missing or unexpected".to_owned());
     }
+    comparison_evidence::validate(baseline, shadow)?;
     if required_f64(baseline, "window_hours")? != required_f64(shadow, "window_hours")? {
         return Err("cohort observation windows differ".to_owned());
     }

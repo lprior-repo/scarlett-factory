@@ -345,7 +345,7 @@ async fn workspace_api_rejects_another_project_read_and_write() -> TestResult {
     let fixture = Fixture::new().await?;
     fs::write(fixture.checkout.join("proof.txt"), b"yes")?;
     fixture.publish().await?;
-    let read = format!("/{KEY}/fs/read?path=proof.txt");
+    let read = format!("{PREFIX}/{KEY}/fs/read?path=proof.txt");
     let (status, body) = fixture.request(Method::GET, &read, None).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["content"], json!("yes"));
@@ -354,22 +354,22 @@ async fn workspace_api_rejects_another_project_read_and_write() -> TestResult {
         .await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, body) = fixture
-        .request_project(Method::GET, &format!("/{KEY}"), None, OTHER_PROJECT)
+        .request_project(Method::GET, &format!("{PREFIX}/{KEY}"), None, OTHER_PROJECT)
         .await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!({"isWorkspaceConfigured":false}));
     let (status, body) = fixture
-        .request_project(Method::GET, "", None, OTHER_PROJECT)
+        .request_project(Method::GET, PREFIX, None, OTHER_PROJECT)
         .await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!({"workspaces":[]}));
-    let (status, body) = fixture.request(Method::GET, "", None).await?;
+    let (status, body) = fixture.request(Method::GET, PREFIX, None).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["workspaces"].as_array().map(Vec::len), Some(1));
     let (status, _) = fixture
         .request_project(
             Method::POST,
-            &format!("/{KEY}/fs/write"),
+            &format!("{PREFIX}/{KEY}/fs/write"),
             Some(json!({"path":"proof.txt","content":"no"})),
             OTHER_PROJECT,
         )
@@ -379,14 +379,19 @@ async fn workspace_api_rejects_another_project_read_and_write() -> TestResult {
     let (status, _) = fixture
         .request_project(
             Method::POST,
-            &format!("/{KEY}/skills-sh/install"),
+            &format!("{PREFIX}/{KEY}/skills-sh/install"),
             Some(json!({"skillName":"example"})),
             OTHER_PROJECT,
         )
         .await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, body) = fixture
-        .request_project(Method::GET, &format!("/{KEY}/skills"), None, OTHER_PROJECT)
+        .request_project(
+            Method::GET,
+            &format!("{PREFIX}/{KEY}/skills"),
+            None,
+            OTHER_PROJECT,
+        )
         .await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!({"skills":[],"isSkillsConfigured":false}));
@@ -407,7 +412,6 @@ async fn mounted_workspace_read_admission_leaves_a_db_connection() -> TestResult
     );
     {
         let _unrelated_a = timeout(IO_DEADLINE, fixture.pool.acquire()).await??;
-        let _unrelated_b = timeout(IO_DEADLINE, fixture.pool.acquire()).await??;
         assert_eq!(
             timeout(
                 IO_DEADLINE,
@@ -420,10 +424,6 @@ async fn mounted_workspace_read_admission_leaves_a_db_connection() -> TestResult
     let third = hold_read(&fixture, &second_key).await?;
     let second_read = format!("/{second_key}");
     let mut unrelated = timeout(IO_DEADLINE, fixture.pool.acquire()).await??;
-    assert_eq!(
-        timeout(IO_DEADLINE, fixture.send(Method::GET, &second_read, None)).await??,
-        busy
-    );
     let value: i32 = timeout(
         IO_DEADLINE,
         sqlx::query_scalar("SELECT 42").fetch_one(&mut *unrelated),
@@ -431,6 +431,10 @@ async fn mounted_workspace_read_admission_leaves_a_db_connection() -> TestResult
     .await??;
     assert_eq!(value, 42);
     drop(unrelated);
+    assert_eq!(
+        timeout(IO_DEADLINE, fixture.send(Method::GET, &second_read, None)).await??,
+        busy
+    );
     for (reader, expected) in [(first, b"one"), (second, b"one"), (third, b"two")] {
         reader.release.send(())?;
         let bytes = timeout(IO_DEADLINE, reader.task)

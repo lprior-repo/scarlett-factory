@@ -217,19 +217,28 @@ async fn stored_tasks(fx: &Fixture) -> TestResult<Option<Value>> {
     .await?)
 }
 
-async fn seed_older_task(fx: &Fixture) -> TestResult<Value> {
-    assert!(
-        scarlett_runtime::pg::scarlett_memory::ensure_thread(&fx.pool, THREAD, RESOURCE).await?
+async fn seed_thread(fx: &Fixture) -> TestResult {
+    let scope = scarlett_runtime::pg::memory_api::MemoryScope::new(
+        "local",
+        uuid::Uuid::parse_str(V1_PROJECT)?,
     );
+    assert!(scarlett_runtime::pg::memory_api::ensure_thread(&fx.pool, &scope, THREAD, RESOURCE).await?);
+    Ok(())
+}
+
+async fn seed_older_task(fx: &Fixture) -> TestResult<Value> {
+    seed_thread(fx).await?;
     let tasks = json!([{
         "id":"legacy-task","content":"Read old task","status":"pending","activeForm":"Reading old task"
     }]);
     sqlx::query(
         r#"INSERT INTO scarlett_thread_state
-        ("threadId", type, value, "createdAt", "updatedAt") VALUES ($1, 'task', $2, now(), now())"#,
+        ("threadId", type, value, "createdAt", "updatedAt", org_id, project_id)
+        VALUES ($1, 'task', $2, now(), now(), 'local', $3)"#,
     )
     .bind(THREAD)
     .bind(&tasks)
+    .bind(uuid::Uuid::parse_str(V1_PROJECT)?)
     .execute(&fx.pool)
     .await?;
     Ok(tasks)
@@ -238,7 +247,7 @@ async fn seed_older_task(fx: &Fixture) -> TestResult<Value> {
 #[tokio::test]
 async fn code_agent_generate_executes_task_write_and_persists_task_store() -> TestResult {
     let fx = fixture().await?;
-    assert!(scarlett_runtime::pg::scarlett_memory::ensure_thread(&fx.pool, THREAD, RESOURCE).await?);
+    seed_thread(&fx).await?;
     let (base, requests, _server) = mock_provider("task_write", WRITE).await?;
     let router = routed(router_for(&fx).await?, base);
     let (status, response) = send(
@@ -261,7 +270,7 @@ async fn code_agent_generate_executes_task_write_and_persists_task_store() -> Te
 #[tokio::test]
 async fn code_agent_stream_executes_task_write_and_persists_task_store() -> TestResult {
     let fx = fixture().await?;
-    assert!(scarlett_runtime::pg::scarlett_memory::ensure_thread(&fx.pool, THREAD, RESOURCE).await?);
+    seed_thread(&fx).await?;
     let (base, requests, _server) = mock_provider("task_write", WRITE).await?;
     let router = routed(router_for(&fx).await?, base);
     let (status, _, bytes) = raw(
@@ -672,6 +681,9 @@ async fn assert_saved_task_call(router: &Router, output: &Value) -> TestResult {
     );
     Ok(())
 }
+
+#[path = "agenttasktools_approval_inputs.rs"]
+mod approval_inputs;
 
 async fn suspend_task(router: &Router, path: &str, run: &str, mut body: Value) -> TestResult {
     body["runId"] = json!(run);

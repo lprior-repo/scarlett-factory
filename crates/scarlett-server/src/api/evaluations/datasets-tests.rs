@@ -535,7 +535,7 @@ async fn dataset_listing_clamps_page_size_and_preserves_invalid_query_errors()
 
     let (status, minimum) = list("perPage=0").await?;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(minimum["pagination"]["perPage"], false);
+    assert_eq!(minimum["pagination"]["perPage"], 0);
     assert_eq!(minimum["pagination"]["total"], 1);
     assert_eq!(minimum["pagination"]["hasMore"], true);
     assert_eq!(minimum["datasets"], json!([]));
@@ -1162,8 +1162,12 @@ async fn foreign_dataset_reads_and_patch_match_missing_and_preserve_data()
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["pagination"]["total"], json!(1));
-    assert_eq!(body["datasets"][0]["id"], json!("owned-ds"));
+    assert_eq!(body["pagination"]["total"], json!(2));
+    assert!(
+        body["datasets"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().all(|row| row["id"] != json!("foreign-ds")))
+    );
     for suffix in ["", "/results"] {
         let uri = format!("/api/datasets/owned-ds/experiments/foreign-exp{suffix}");
         let missing_uri = format!("/api/datasets/owned-ds/experiments/missing-exp{suffix}");

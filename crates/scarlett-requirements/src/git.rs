@@ -24,6 +24,10 @@ fn run(checkout: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
+pub fn comparison_base(checkout: &Path, branch: &str) -> Result<String> {
+    run(checkout, &["merge-base", branch, "HEAD"])
+}
+
 pub fn head(checkout: &Path) -> Result<String> {
     run(checkout, &["rev-parse", "HEAD"])
 }

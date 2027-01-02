@@ -78,6 +78,16 @@ impl Mounted {
         path: &str,
         body: Body,
     ) -> TestResult<(StatusCode, Value)> {
+        self.request_in_project(method, path, body, FIRST).await
+    }
+
+    async fn request_in_project(
+        &self,
+        method: Method,
+        path: &str,
+        body: Body,
+        project: &str,
+    ) -> TestResult<(StatusCode, Value)> {
         let response = self
             .app
             .clone()
@@ -88,6 +98,7 @@ impl Mounted {
                     .uri(path)
                     .header(header::HOST, "localhost")
                     .header(header::ORIGIN, "http://localhost")
+                    .header("x-scarlett-project", project)
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(body)?,
             )
@@ -103,14 +114,19 @@ impl Mounted {
         thread: &str,
         project: Option<Value>,
     ) -> TestResult<(StatusCode, Value)> {
+        let selected = match project.as_ref().and_then(Value::as_str) {
+            Some(SECOND) => SECOND,
+            _ => FIRST,
+        };
         let mut body = json!({"sessionId":session,"threadId":thread,"resourceId":"local"});
         if let Some(project) = project {
             body["factoryProjectId"] = project;
         }
-        self.request(
+        self.request_in_project(
             Method::POST,
             "/api/agent-controller/code/sessions",
             Body::from(body.to_string()),
+            selected,
         )
         .await
     }
@@ -170,7 +186,9 @@ impl Mounted {
 
     async fn project_rows(&self, project: &str) -> TestResult<Value> {
         let path = format!("/web/factory/projects/{project}/session-rows");
-        let (status, rows) = self.request(Method::GET, &path, Body::empty()).await?;
+        let (status, rows) = self
+            .request_in_project(Method::GET, &path, Body::empty(), project)
+            .await?;
         assert_eq!(status, StatusCode::OK, "{rows}");
         Ok(rows)
     }
@@ -193,10 +211,11 @@ async fn card_draft_requires_a_work_item_in_the_selected_project() -> TestResult
         let body = json!({"sessionId":"draft-card","threadId":"draft-card","resourceId":"local",
             "factoryProjectId":project,"factoryWorkItemId":card});
         let (status, response) = mounted
-            .request(
+            .request_in_project(
                 Method::POST,
                 "/api/agent-controller/code/sessions",
                 Body::from(body.to_string()),
+                project,
             )
             .await?;
         assert_eq!(status, expected, "{response}");

@@ -210,7 +210,7 @@ impl<'a> ProcessorCheckpoint<'a> {
             .ok_or(ReplayError::InvalidCheckpoint)?;
         let valid_end = match completion {
             ProcessorCompletion::Success => {
-                self.path_len == self.steps.len()
+                (self.path_len == self.steps.len() || self.snapshot["scarlettPerStep"] == true)
                     && finished_step(last_record, "success", "output")
                     && self.snapshot.get("result") == last_record.get("output")
                     && self.snapshot.get("error").is_none()
@@ -439,7 +439,7 @@ fn plan_processor<'a>(
     workflow: ProcessorWorkflow,
     state: RunState,
     snapshot: &'a Value,
-    body: Option<&Value>,
+    body: Option<&'a Value>,
 ) -> Result<ProcessorReplay<'a>, ReplayError> {
     let (checkpoint, start, reply) = match (route, state) {
         (ReplayRoute::Resume, RunState::Suspended) => {
@@ -456,12 +456,23 @@ fn plan_processor<'a>(
             (checkpoint, start, "Workflow run restarted")
         }
         (ReplayRoute::TimeTravel, RunState::ProcessorComplete(completion)) => {
-            let body = replay_options(body, &["step"])?;
+            let body = replay_options(body, &["step", "inputData", "requestContext", "initialState", "perStep"])?;
             let start = step_index(body.and_then(|body| body.get("step")), workflow.steps())?;
-            let checkpoint = ProcessorCheckpoint::read(workflow, snapshot)?;
+            let mut checkpoint = ProcessorCheckpoint::read(workflow, snapshot)?;
             checkpoint.terminal_path(completion)?;
             if start >= checkpoint.path_len {
                 return Err(ReplayError::StepNotInCheckpoint);
+            }
+            if let Some(options) = body {
+                if ["requestContext", "initialState"].iter().any(|key| {
+                    options.get(*key).is_some_and(|value| !value.is_object())
+                }) || options.get("perStep").is_some_and(|value| !value.is_boolean()) {
+                    return Err(ReplayError::UnsupportedOptions);
+                }
+                checkpoint.input = options.get("inputData").or(checkpoint.input);
+                if options.get("perStep").and_then(Value::as_bool) == Some(true) {
+                    checkpoint.steps = checkpoint.steps.get(..=start).ok_or(ReplayError::InvalidStep)?;
+                }
             }
             (checkpoint, start, "Workflow run time travel started")
         }

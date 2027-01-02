@@ -26,7 +26,7 @@ async fn seed_counted_run(
             workflow_name: workflow,
             run_id,
             resource_id: None,
-            project_id: Some("11111111-1111-1111-1111-111111111111"),
+            project_id: Some(V1_PROJECT),
             thread_id: None,
             header: &header,
             steps: &steps,

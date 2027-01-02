@@ -45,6 +45,17 @@ async fn mounted_saved_workflow_start_executes_persisted_mapping_and_journals_re
         )
         .await?;
         assert_eq!(status, StatusCode::OK, "{reply}");
+        if action == "create-run" {
+            let project: String = sqlx::query_scalar(
+                "SELECT project_id FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2 AND project_id = $3",
+            )
+            .bind("mounted-dynamic-run-workflow")
+            .bind("mounted-dynamic-run-1")
+            .bind(V1_PROJECT)
+            .fetch_one(&fx.pool)
+            .await?;
+            assert_eq!(project, V1_PROJECT);
+        }
     }
     let (status, detail) = send(
         &router,

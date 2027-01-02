@@ -8,6 +8,12 @@ mod common;
 mod list;
 #[path = "native_flow/preview.rs"]
 mod preview;
+#[path = "native_flow/pause.rs"]
+mod pause;
+pub(super) use pause::{pause, resume};
+#[path = "native_flow/replay.rs"]
+mod replay;
+pub(super) use replay::replay;
 #[path = "native_flow/start.rs"]
 mod start;
 

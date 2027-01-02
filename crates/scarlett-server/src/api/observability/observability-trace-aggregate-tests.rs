@@ -92,6 +92,8 @@ async fn having_filters_whole_groups_before_bucket_expansion() -> Result<()> {
         json!({"rows":[
         {"dimensions":{"environment":"keep"},"bucket":"2026-02-10T00:00:00.000Z","measures":{
             "errorCount":1,"errorRate":1,"duration.avg":100,"timeToFirstChunk.count":1,"timeToFirstChunk.avg":0}},
+        {"dimensions":{"environment":"keep"},"bucket":"2026-02-10T00:01:00.000Z","measures":{
+            "errorCount":1,"errorRate":1,"duration.avg":1,"timeToFirstChunk.count":0,"timeToFirstChunk.avg":null}},
         {"dimensions":{"environment":"keep"},"bucket":"2026-02-10T00:02:00.000Z","measures":{
             "errorCount":1,"errorRate":1,"duration.avg":300,"timeToFirstChunk.count":0,"timeToFirstChunk.avg":null}}
     ],"truncated":false})

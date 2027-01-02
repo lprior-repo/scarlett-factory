@@ -44,6 +44,20 @@ fn single_item_concurrency_runs_iterations_one_at_a_time_in_order() -> Res {
 }
 
 #[test]
+fn omitted_concurrency_runs_one_iteration_at_a_time() -> Res {
+    let source = plan(1, SUM_FINAL_THREE).replace(", max_parallel: 1", "");
+    let run = Plan::new(&source)
+        .input(json!([{"value": 1}, {"value": 22}, {"value": 333}]))
+        .order(Order::Reverse)
+        .run()?;
+    assert_eq!(run.status, RunStatus::Success);
+    assert_eq!(run.max_inflight, 1);
+    assert_eq!(run.order(), vec!["map#0", "map#1", "map#2", "final"]);
+    assert_eq!(run.result, Some(json!({"values": [{"value": 12}, {"value": 33}, {"value": 344}], "finalValue": 389})));
+    Ok(())
+}
+
+#[test]
 fn concurrency_three_runs_all_iterations_together() -> Res {
     let run = Plan::new(&plan(3, SUM_FINAL_THREE)).input(json!([{"value": 1}, {"value": 22}, {"value": 333}])).order(Order::Reverse).run()?;
     assert_eq!(run.max_inflight, 3);

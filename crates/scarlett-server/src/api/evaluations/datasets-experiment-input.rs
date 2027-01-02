@@ -49,6 +49,19 @@ pub(super) fn create_experiment_version(value: &Value) -> Result<Option<i32>, Ve
             None
         }
     };
+    if let Some(grouping) = value.get("grouping") {
+        if !grouping.is_object() {
+            issues.push(json!({"field":"grouping","message":"Expected an object"}));
+        } else {
+            for field in ["experimentSetId", "comparisonId", "variantId", "goalId"] {
+                if grouping.get(field).is_some_and(|item| {
+                    item.as_str().is_none_or(|text| text.trim().is_empty() || text.len() > 128)
+                }) {
+                    issues.push(json!({"field":format!("grouping.{field}"),"message":"Expected a non-empty string of at most 128 bytes"}));
+                }
+            }
+        }
+    }
     if let Some(trial) = value.pointer("/grouping/trialIndex")
         && trial
             .as_i64()

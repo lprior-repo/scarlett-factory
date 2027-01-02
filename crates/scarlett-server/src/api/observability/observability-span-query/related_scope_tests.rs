@@ -3,30 +3,26 @@ use serde_json::json;
 use std::error::Error;
 
 const EVENT_SCHEMA: &str = r#"
-    CREATE TABLE public.scarlett_score_events (
-        "traceId" text, "organizationId" text, "userId" text, "endedAt" timestamp,
-        project_id uuid
+    CREATE TABLE public.scarlett_observability_events (
+        kind text NOT NULL, id text NOT NULL, payload jsonb NOT NULL,
+        timestamp timestamptz NOT NULL DEFAULT now(), project_id uuid NOT NULL,
+        PRIMARY KEY (kind, id)
     );
-    CREATE TABLE public.scarlett_feedback_events (
-        "traceId" text, "organizationId" text, "userId" text, "endedAt" timestamp,
-        project_id uuid
-    );
-    INSERT INTO public.scarlett_score_events
-        ("traceId", "organizationId", "userId", "endedAt", project_id)
-    VALUES
-        ('qa:trace', 'local', 'local', NOW(), '00000000-0000-4000-8000-000000000001'),
-        ('qa:trace', 'peer', 'local', NOW(), '00000000-0000-4000-8000-000000000001'),
-        ('qa:trace', 'local', 'peer', NOW(), '00000000-0000-4000-8000-000000000001'),
-        ('qa:trace', NULL, 'local', NOW(), '00000000-0000-4000-8000-000000000001'),
-        ('qa:trace', 'local', NULL, NOW(), '00000000-0000-4000-8000-000000000001');
-    INSERT INTO public.scarlett_feedback_events
-        ("traceId", "organizationId", "userId", "endedAt", project_id)
-    VALUES
-        ('qa:trace', 'local', 'local', NOW(), '00000000-0000-4000-8000-000000000001'),
-        ('qa:trace', 'peer', 'local', NOW(), '00000000-0000-4000-8000-000000000001'),
-        ('qa:trace', 'local', 'peer', NOW(), '00000000-0000-4000-8000-000000000001'),
-        ('qa:trace', NULL, 'local', NOW(), '00000000-0000-4000-8000-000000000001'),
-        ('qa:trace', 'local', NULL, NOW(), '00000000-0000-4000-8000-000000000001');
+    INSERT INTO public.scarlett_observability_events (kind, id, payload, project_id)
+    SELECT kind, id, payload::jsonb, project_id::uuid FROM (VALUES
+        ('score', 'local', '{"traceId":"qa:trace","organizationId":"local","userId":"local"}', '00000000-0000-4000-8000-000000000001'),
+        ('feedback', 'local', '{"traceId":"qa:trace","organizationId":"local","userId":"local"}', '00000000-0000-4000-8000-000000000001'),
+        ('score', 'other-org', '{"traceId":"qa:trace","organizationId":"peer","userId":"local"}', '00000000-0000-4000-8000-000000000001'),
+        ('feedback', 'other-org', '{"traceId":"qa:trace","organizationId":"peer","userId":"local"}', '00000000-0000-4000-8000-000000000001'),
+        ('score', 'other-user', '{"traceId":"qa:trace","organizationId":"local","userId":"peer"}', '00000000-0000-4000-8000-000000000001'),
+        ('feedback', 'other-user', '{"traceId":"qa:trace","organizationId":"local","userId":"peer"}', '00000000-0000-4000-8000-000000000001'),
+        ('score', 'null-org', '{"traceId":"qa:trace","userId":"local"}', '00000000-0000-4000-8000-000000000001'),
+        ('feedback', 'null-org', '{"traceId":"qa:trace","userId":"local"}', '00000000-0000-4000-8000-000000000001'),
+        ('score', 'null-user', '{"traceId":"qa:trace","organizationId":"local"}', '00000000-0000-4000-8000-000000000001'),
+        ('feedback', 'null-user', '{"traceId":"qa:trace","organizationId":"local"}', '00000000-0000-4000-8000-000000000001'),
+        ('score', 'other-project', '{"traceId":"qa:trace","organizationId":"local","userId":"local","name":"foreign"}', '00000000-0000-4000-8000-000000000002'),
+        ('feedback', 'other-project', '{"traceId":"qa:trace","organizationId":"local","userId":"local","name":"foreign"}', '00000000-0000-4000-8000-000000000002')
+    ) AS events(kind, id, payload, project_id);
 "#;
 
 async fn assert_relation_matches(
@@ -79,10 +75,9 @@ async fn related_exists_is_scoped_by_organization_user_and_null_values()
             assert_relation_matches(&router, collection, "none", clause, true).await?;
         }
         for field in ["organizationId", "userId"] {
-            // SQL NULL is not a tenant match for a non-NULL outer scope.
             let clause = json!({"op":"notExists", "path":field});
-            assert_relation_matches(&router, collection, "some", clause.clone(), false).await?;
-            assert_relation_matches(&router, collection, "none", clause, true).await?;
+            assert_relation_matches(&router, collection, "some", clause.clone(), true).await?;
+            assert_relation_matches(&router, collection, "none", clause, false).await?;
         }
         assert_relation_matches(
             &router,
@@ -90,6 +85,14 @@ async fn related_exists_is_scoped_by_organization_user_and_null_values()
             "some",
             json!({"op":"eq", "left":{"path":"organizationId"}, "right":{"literal":"local"}}),
             true,
+        )
+        .await?;
+        assert_relation_matches(
+            &router,
+            collection,
+            "some",
+            json!({"op":"eq", "left":{"path":"name"}, "right":{"literal":"foreign"}}),
+            false,
         )
         .await?;
     }

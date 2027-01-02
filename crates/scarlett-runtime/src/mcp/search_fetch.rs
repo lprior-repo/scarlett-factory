@@ -3,6 +3,8 @@ use std::{error::Error, fmt, future::Future};
 use serde::{Serialize, ser::Error as _, ser::SerializeMap, ser::SerializeSeq, ser::Serializer};
 use serde_json::{Map, Number, Value, value::RawValue};
 
+use crate::uri::encode_uri_component;
+
 #[path = "../../../scarlett-server/src/api/board/card-search.rs"]
 mod card_search;
 
@@ -145,35 +147,6 @@ fn work_item_url(public_origin: &str, factory_project_id: &str, work_item_id: &s
         encode_uri_component(factory_project_id),
         encode_uri_component(work_item_id)
     )
-}
-
-fn encode_uri_component(value: &str) -> String {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut encoded = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        if matches!(
-            byte,
-            b'A'..=b'Z'
-                | b'a'..=b'z'
-                | b'0'..=b'9'
-                | b'-'
-                | b'_'
-                | b'.'
-                | b'!'
-                | b'~'
-                | b'*'
-                | b'\''
-                | b'('
-                | b')'
-        ) {
-            encoded.push(char::from(byte));
-        } else {
-            encoded.push('%');
-            encoded.push(char::from(HEX[usize::from(byte >> 4)]));
-            encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
-        }
-    }
-    encoded
 }
 
 fn js_string(value: Option<&Value>) -> String {

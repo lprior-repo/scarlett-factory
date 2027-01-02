@@ -155,6 +155,9 @@ fn app(fake: &Fake) -> Router {
     ControlApi::new(Arc::new(fake.clone()), Arc::new(Presenter))
         .router()
         .layer(axum::Extension(context(None)))
+        .layer(axum::middleware::from_fn(
+            crate::units::contract::request_id::layer,
+        ))
 }
 
 fn make(value: &str, status: Status) -> Run {
@@ -232,14 +235,14 @@ async fn terminal_cancel_returns_run_api_409_and_request_id() {
         body["errors"][0]["detail"],
         "Run is already terminal and cannot be cancelled."
     );
-    assert!(headers.contains_key("x-request-id"));
+    assert_eq!(body["request_id"], headers["x-request-id"].to_str().unwrap());
 }
 
 #[tokio::test]
 async fn live_cancel_is_accepted_and_unknown_run_is_404() {
     let fake = Fake::default();
     fake.seed(live(A));
-    let (status, _, _) = send(
+    let (status, body, _) = send(
         app(&fake),
         "POST",
         &format!("/api/v1/runs/{A}/cancel"),
@@ -247,6 +250,7 @@ async fn live_cancel_is_accepted_and_unknown_run_is_404() {
     )
     .await;
     assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(body["id"], A);
     let (status, body, _) = send(
         app(&fake),
         "POST",
@@ -264,6 +268,7 @@ async fn invalid_id_and_blank_steer_are_400() {
     let (status, body, _) = send(app(&fake), "POST", "/api/v1/runs/not-a-ulid/cancel", None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["errors"][0]["detail"], "Invalid run ID.");
+    assert_eq!(body["errors"][0]["status"], "400");
     fake.seed(make(A, Status::Submitted));
     let (status, body, _) = send(
         app(&fake),
@@ -290,6 +295,7 @@ async fn steer_of_submitted_run_is_coded_409() {
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(body["errors"][0]["detail"], "Run is not currently running.");
     assert_eq!(body["errors"][0]["code"], "run_not_steerable");
+    assert_eq!(body["errors"][0]["status"], "409");
 }
 
 #[tokio::test]
@@ -330,6 +336,7 @@ async fn questions_paginate_and_duplicate_answer_applies_once() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"].as_array().unwrap().len(), 1);
     assert_eq!(body["data"][0]["id"], "q-002");
     assert_eq!(body["meta"]["has_more"], false);
     let (status, _, _) = send(
@@ -397,6 +404,7 @@ async fn fork_returns_lineage_and_timeline_lists_entries() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["entries"][0]["node_name"], "build");
+    assert_eq!(body["entries"][0]["run_commit_sha"], "sha-1");
     assert_eq!(body["forked_from"], Value::Null);
 }
 
@@ -483,6 +491,7 @@ async fn rewind_archive_failure_returns_207_with_lineage_body() {
     assert_eq!(body["archived"], false);
     assert_eq!(body["archive_error"], "archive unavailable");
     assert!(body["new_run_id"].as_str().is_some());
+    assert_ne!(body["new_run_id"], body["source_run_id"]);
 }
 
 #[test]
@@ -505,7 +514,9 @@ async fn question_total_counts_every_pending_question() {
     ];
     fake.seed(run);
     let uri = format!("/api/v1/runs/{A}/questions?page[limit]=1");
-    let (_, body, _) = send(app(&fake), "GET", &uri, None).await;
+    let (status, body, _) = send(app(&fake), "GET", &uri, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"][0]["id"], "q-001");
     assert_eq!(body["meta"], json!({"has_more": true, "total": 3}));
 }
 
@@ -514,13 +525,14 @@ async fn request_ids_are_unique_random_uuids() {
     let fake = Fake::default();
     let mut seen = Vec::new();
     for _ in 0..2 {
-        let (_, body, headers) = send(
+        let (status, body, headers) = send(
             app(&fake),
             "POST",
             &format!("/api/v1/runs/{A}/cancel"),
             None,
         )
         .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
         let value = headers["x-request-id"].to_str().unwrap().to_owned();
         assert_eq!(body["request_id"], value);
         let id = uuid::Uuid::parse_str(&value).unwrap();
@@ -536,8 +548,12 @@ async fn blank_steer_with_interrupt_names_steer_and_precedes_lookup() {
     let fake = Fake::default();
     for body in [r#"{"text":" "}"#, r#"{"text":" ","interrupt":true}"#] {
         let uri = format!("/api/v1/runs/{A}/steer");
-        let (status, body, _) = send(app(&fake), "POST", &uri, Some(body)).await;
+        let (status, body, headers) = send(app(&fake), "POST", &uri, Some(body)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(body["errors"][0]["detail"], "Steer text must not be empty.");
+        assert_eq!(
+            body["request_id"],
+            headers["x-request-id"].to_str().unwrap()
+        );
     }
 }

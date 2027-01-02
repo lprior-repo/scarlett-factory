@@ -115,20 +115,21 @@ async fn fetch_targets(
                AND (l.state = 'queued' OR s.signal IS DISTINCT FROM l.signal)
              RETURNING s.run_id, s.execution, s.firing, s.attempt, s.state
          ), cleared AS (
-             DELETE FROM flow.timer t USING updated u
-             WHERE u.state = 'dropped'
-               AND t.run_id = u.run_id AND t.execution = u.execution
-               AND t.firing = u.firing AND t.attempt = u.attempt
+             DELETE FROM flow.timer t USING locked l
+             WHERE (l.state IN ('queued', 'dropped') OR t.stall_ms IS NOT NULL)
+               AND l.state <> 'done'
+               AND t.run_id = l.run_id AND t.execution = l.execution
+               AND t.firing = l.firing AND t.attempt = l.attempt
          )
          SELECT l.run_id, l.execution, l.firing, l.attempt,
                 CASE WHEN l.state = 'queued' AND l.run_id <> ALL($6::uuid[])
+                          AND NOT EXISTS (
+                              SELECT 1 FROM flow.inbox m
+                              WHERE m.run_id = l.run_id
+                                AND m.dedupe_key = concat('step:', l.execution, ':', l.firing, ':', l.attempt)
+                          )
                      THEN l.signal = 'kill' END
-         FROM locked l
-         WHERE l.state <> 'queued' OR NOT EXISTS (
-             SELECT 1 FROM flow.inbox m
-             WHERE m.run_id = l.run_id
-               AND m.dedupe_key = concat('step:', l.execution, ':', l.firing, ':', l.attempt)
-         )",
+         FROM locked l",
     )
     .bind(&columns.runs)
     .bind(&columns.executions)

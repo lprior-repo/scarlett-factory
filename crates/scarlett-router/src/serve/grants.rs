@@ -76,13 +76,22 @@ fn grant(hub: &Hub<Counted>) {
 }
 
 async fn request(shell: &Shell<Counted>) -> anyhow::Result<Response> {
-    let raw = br#"{"model":"auto","messages":[{"role":"user","content":"hi"}]}"#;
+    request_with(shell, br#"{"model":"auto","messages":[{"role":"user","content":"hi"}]}"#, Some("a"), true).await
+}
+
+async fn request_with(shell: &Shell<Counted>, raw: &[u8], sellers: Option<&str>, gateway: bool) -> anyhow::Result<Response> {
     let body = Request::parse(raw)?;
     let mut headers = HeaderMap::new();
     headers.insert(
         header::AUTHORIZATION,
         HeaderValue::from_static("Bearer test"),
     );
+    if let Some(sellers) = sellers {
+        headers.insert("x-scarlett-approved-sellers", HeaderValue::from_str(sellers)?);
+    }
+    if gateway {
+        headers.insert("x-scarlett-approved-gateway", HeaderValue::from_str(&shell.tuning.surplus)?);
+    }
     let active = shell.hub.drain.enter()?;
     Ok(execute(
         shell,
@@ -99,6 +108,28 @@ async fn request(shell: &Shell<Counted>) -> anyhow::Result<Response> {
         &mut ai_deals_core::receipt::Receipt::default(),
     )
     .await)
+}
+
+#[tokio::test(start_paused = true)]
+async fn cloud_disclosure_requires_destination_approval_and_no_remote_state() -> anyhow::Result<()> {
+    let normal = br#"{"model":"auto","messages":[{"role":"user","content":"hi"}]}"#;
+    let stateful = br#"{"model":"auto","messages":[{"role":"user","content":"hi"}],"previous_response_id":"remote"}"#;
+    for (raw, sellers, gateway, expected) in [
+        (normal.as_slice(), None, true, StatusCode::FORBIDDEN),
+        (normal.as_slice(), Some("other"), true, StatusCode::FORBIDDEN),
+        (normal.as_slice(), Some("a"), false, StatusCode::FORBIDDEN),
+        (stateful.as_slice(), Some("a"), true, StatusCode::FORBIDDEN),
+        (normal.as_slice(), Some("a"), true, StatusCode::OK),
+    ] {
+        let shell = fixture()?;
+        tokio::time::advance(Duration::from_secs(10)).await;
+        let mut response = std::pin::pin!(request_with(&shell, raw, sellers, gateway));
+        assert!(poll!(&mut response).is_pending());
+        grant(&shell.hub);
+        assert_eq!(response.await?.status(), expected);
+        assert_eq!(shell.hub.upstream.0.load(Ordering::Relaxed), u64::from(expected == StatusCode::OK));
+    }
+    Ok(())
 }
 
 #[tokio::test(start_paused = true)]

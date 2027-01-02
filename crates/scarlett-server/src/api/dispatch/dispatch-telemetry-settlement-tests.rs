@@ -479,6 +479,8 @@ async fn child_with_provider(mode: &str) -> TestResult {
                 "reservationMicrousd":2000000,"retryDelayMs":100}
         }]}))?,
     )?;
+    let stderr_path = root.path().join("child-stderr.log");
+    let stderr = std::fs::File::create(&stderr_path)?;
     let output = timeout(
         LIMIT + LIMIT,
         Command::new(std::env::current_exe()?)
@@ -509,16 +511,22 @@ async fn child_with_provider(mode: &str) -> TestResult {
             .env(MOVED_PARENT, moved)
             .env("SCARLETT_TURN_PROVIDER_KEY", "fixture-key")
             .env("SCARLETT_TURN_MODEL", "fixture-chat")
+            .stderr(stderr)
             .kill_on_drop(true)
             .output(),
     )
     .await
-    .map_err(|_| format!("{mode}: timed out waiting for child test"))??;
+    .map_err(|_| {
+        let stderr = std::fs::read_to_string(&stderr_path)
+            .unwrap_or_else(|error| format!("could not read child stderr: {error}"));
+        format!("{mode}: timed out waiting for child test\n{stderr}")
+    })??;
+    let stderr = std::fs::read_to_string(&stderr_path)?;
     assert!(
         output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
         "{mode}: {}\n{}",
         String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+        stderr
     );
     let hits = hits.lock().unwrap();
     assert_eq!(
@@ -1163,6 +1171,7 @@ async fn request(
         .uri(path)
         .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
+        .header("X-Scarlett-Project", PROJECT)
         .header(header::CONTENT_TYPE, "application/json")
         .body(body.map_or_else(Body::empty, |body| Body::from(body.to_string())))?;
     let response = timeout(LIMIT, app.clone().oneshot(req))

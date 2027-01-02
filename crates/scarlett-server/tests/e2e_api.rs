@@ -50,14 +50,15 @@ mod run_artifacts;
 #[path = "e2e_api/run_controls.rs"]
 mod run_controls;
 
-#[path = "e2e_api/run_petri.rs"]
-mod run_petri;
 
 #[path = "e2e_api/run_lineage.rs"]
 mod run_lineage;
 
 #[path = "e2e_api/run_models.rs"]
 mod run_models;
+
+#[path = "e2e_api/run_projection.rs"]
+mod run_projection;
 
 #[path = "e2e_api/run_reads.rs"]
 mod run_reads;

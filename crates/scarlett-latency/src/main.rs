@@ -14,6 +14,9 @@ mod http_ops;
 mod orchestrate;
 mod report;
 mod sampler;
+mod saved_baseline;
+#[cfg(test)]
+mod saved_baseline_tests;
 mod seed;
 mod server;
 mod stats;
@@ -29,7 +32,7 @@ use uuid::Uuid;
 
 use crate::cluster::{IDENTITY_ENV, IDENTITY_SETTING, URL_ENV};
 
-const USAGE: &str = "usage: scarlett-latency bench tmpfs|disk [--profile release|production|both] [--only OP] [--scale-percent N] [--limit-us N] [--limit OP=US] [--seed N]\n       scarlett-latency profile tmpfs|disk OPERATION [--profile release|production] [--scale-percent N]\nLAB_PORT names the port of the PostgreSQL cluster the tool starts and removes.";
+const USAGE: &str = "usage: scarlett-latency bench tmpfs|disk [--profile release|production|both] [--only OP] [--scale-percent N] [--limit-us N] [--limit OP=US] [--p50-limit OP=US] [--seed N] [--baseline FILE | --save-baseline FILE]\n       scarlett-latency profile tmpfs|disk OPERATION [--profile release|production] [--scale-percent N]\nLAB_PORT names the port of the PostgreSQL cluster the tool starts and removes.";
 
 const fn plan(name: &'static str, warmup: usize, samples: usize, gated: bool) -> Plan {
     Plan {
@@ -283,6 +286,12 @@ async fn report_run(config: &Config, profile: &str) -> Result<report::Verdict> {
             "this binary was built without release optimisation; use the bench subcommand",
         )));
     }
+    let baseline = match &config.baseline {
+        saved_baseline::BaselineMode::Compare(path) => {
+            Some(saved_baseline::SavedBaseline::open(path, config, profile)?)
+        }
+        saved_baseline::BaselineMode::Save(_) | saved_baseline::BaselineMode::None => None,
+    };
     durability::require(&durable::connect(&config.database_url).await?).await?;
     let label = format!("lat{}", Uuid::new_v4().simple());
     let load_before = report::MachineLoad::read()?;
@@ -301,7 +310,19 @@ async fn report_run(config: &Config, profile: &str) -> Result<report::Verdict> {
         busy_percent: report::busy_percent(cpu_before, report::cpu_counters()?)?,
         cpus: report::cpus()?,
     };
-    report::render(config, profile, &rows, &environment)
+    let mut verdict = report::render(config, profile, &rows, &environment)?;
+    let gated = rows.iter().filter(|row| row.plan.gated);
+    if let Some(baseline) = baseline {
+        for row in gated {
+            baseline.compare(row, &mut verdict.misses);
+        }
+    }
+    if let saved_baseline::BaselineMode::Save(path) = &config.baseline
+        && verdict.misses.is_empty()
+    {
+        saved_baseline::SavedBaseline::save(path, config, profile, &rows)?;
+    }
+    Ok(verdict)
 }
 
 fn split_profile(args: Vec<String>) -> Result<(String, Vec<String>)> {

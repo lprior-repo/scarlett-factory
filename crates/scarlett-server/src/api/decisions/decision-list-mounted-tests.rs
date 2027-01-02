@@ -70,6 +70,8 @@ async fn mounted_decisions_use_only_normalized_cards() -> Result<(), Box<dyn std
                     "/web/factory/projects/{PROJECT}/decisions?statuses=failed"
                 ))
                 .header("host", "localhost")
+                .header("origin", "http://localhost")
+                .header("x-scarlett-project", PROJECT)
                 .body(Body::empty())?,
         ),
     )
@@ -107,6 +109,8 @@ async fn mounted_decisions_use_only_normalized_cards() -> Result<(), Box<dyn std
                         "/web/factory/projects/{PROJECT}/decisions?decisionId=37000000-0000-4000-8000-000000000003&limit=1"
                     ))
                     .header("host", "localhost")
+                    .header("origin", "http://localhost")
+                    .header("x-scarlett-project", PROJECT)
                     .body(Body::empty())?,
             )
             .await?
@@ -132,6 +136,8 @@ async fn mounted_decisions_use_only_normalized_cards() -> Result<(), Box<dyn std
                         "/web/factory/projects/{PROJECT}/decisions?decisionId=37000000-0000-4000-8000-000000000003&limit=1"
                     ))
                     .header("host", "localhost")
+                    .header("origin", "http://localhost")
+                    .header("x-scarlett-project", PROJECT)
                     .body(Body::empty())?,
             )
             .await?
@@ -157,6 +163,8 @@ async fn mounted_decisions_use_only_normalized_cards() -> Result<(), Box<dyn std
                         "/web/factory/projects/{PROJECT}/decisions?decisionId=37000000-0000-4000-8000-000000000005&limit=1"
                     ))
                     .header("host", "localhost")
+                    .header("origin", "http://localhost")
+                    .header("x-scarlett-project", PROJECT)
                     .body(Body::empty())?,
             )
             .await?

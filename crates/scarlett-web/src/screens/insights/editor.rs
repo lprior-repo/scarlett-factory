@@ -396,8 +396,12 @@ pub fn EditorScreen(
 #[component]
 pub fn InsightsSidebar(project_id: String, api: InsightsPort, revision: u64) -> Element {
     let list_api = api.clone();
-    let sidebar = use_resource(use_reactive!(|revision, project_id| {
-        let _ = revision;
+    let mut retry = use_signal(|| 0_u64);
+    let retry_revision = retry();
+    let listed_project = project_id.clone();
+    let sidebar = use_resource(use_reactive!(|(revision, listed_project, retry_revision)| {
+        let _ = (revision, retry_revision);
+        let project_id = listed_project;
         let api = list_api.clone();
         async move { futures::join!(api.list(&project_id), api.history(&project_id)) }
     }));
@@ -415,7 +419,10 @@ pub fn InsightsSidebar(project_id: String, api: InsightsPort, revision: u64) -> 
                 match sidebar_state.as_ref() {
                     None => rsx! { p { role: "status", class: "insights-sidebar-skeleton", "Loading saved queries…" } },
                     Some((Err(error), _)) => rsx! {
-                        p { role: "alert", "Could not load saved queries: {error.message}" }
+                        div {
+                            p { role: "alert", "Could not load saved queries: {error.message}" }
+                            button { r#type: "button", onclick: move |_| retry += 1, "Retry saved queries" }
+                        }
                     },
                     Some((Ok(page), _)) if page.data.is_empty() => rsx! {
                         p { "No saved queries yet" }
@@ -442,7 +449,10 @@ pub fn InsightsSidebar(project_id: String, api: InsightsPort, revision: u64) -> 
             } else {
                 match sidebar_state.as_ref() {
                     None => rsx! { p { role: "status", class: "insights-sidebar-skeleton", "Loading history…" } },
-                    Some((_, Err(error))) => rsx! { p { role: "alert", "Could not load history: {error.message}" } },
+                    Some((_, Err(error))) => rsx! { div {
+                        p { role: "alert", "Could not load history: {error.message}" }
+                        button { r#type: "button", onclick: move |_| retry += 1, "Retry history" }
+                    } },
                     Some((_, Ok(page))) if page.data.is_empty() => rsx! { p { "No queries yet" } },
                     Some((_, Ok(page))) => rsx! {
                         ul { class: "insights-history",

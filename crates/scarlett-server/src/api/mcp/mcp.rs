@@ -504,8 +504,8 @@ pub(super) async fn handle(request: Request) -> Response {
     if let Some(server) = &hosted {
         match server.route(&request) {
             "mcp" => return server.transport(request).await,
-            "sse" => return server.no_sse(request.headers()),
-            "messages" if method == Method::POST => return server.no_sse(request.headers()),
+            "sse" => return server.open_legacy_stream(request).await,
+            "messages" if method == Method::POST => return server.submit_legacy_message(request).await,
             _ => {}
         }
     }

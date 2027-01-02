@@ -39,6 +39,9 @@ const PREFIX: &str = "/api/v1/responses";
 const ITEM_PREFIX: &str = "/api/v1/responses/";
 
 pub(super) async fn dispatch(request: Request, path: &str) -> Response {
+    if path == PREFIX && request.method() == Method::POST {
+        return create(request).await;
+    }
     let project_id = match super::conversations::resolve_project(
         request.headers(),
         request.extensions(),
@@ -46,9 +49,6 @@ pub(super) async fn dispatch(request: Request, path: &str) -> Response {
         Ok(project_id) => project_id,
         Err(response) => return response,
     };
-    if path == PREFIX && request.method() == Method::POST {
-        return create(request, project_id).await;
-    }
     let headers = request.headers();
     let Some(id) = path
         .strip_prefix(ITEM_PREFIX)
@@ -80,7 +80,7 @@ pub(super) async fn dispatch(request: Request, path: &str) -> Response {
     }
 }
 
-async fn create(request: Request, project_id: Uuid) -> Response {
+async fn create(request: Request) -> Response {
     let (parts, body) = request.into_parts();
     let project_scope = parts.extensions.get::<super::contract::ProjectScope>().cloned();
     let headers = &parts.headers;
@@ -97,6 +97,10 @@ async fn create(request: Request, project_id: Uuid) -> Response {
     };
     let input = match Create::parse(body_object, headers) {
         Ok(input) => input,
+        Err(response) => return response,
+    };
+    let project_id = match super::conversations::resolve_project(headers, &parts.extensions) {
+        Ok(project_id) => project_id,
         Err(response) => return response,
     };
     let Some(storage) = parts.extensions.get::<ProjectReads>() else {

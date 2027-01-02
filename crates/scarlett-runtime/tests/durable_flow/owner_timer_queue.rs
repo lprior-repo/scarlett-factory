@@ -334,6 +334,54 @@ async fn lease_takeover_fires_the_database_timer_exactly_once_inner() -> Test {
 
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn overdue_timer_fires_once_after_owners_restart() -> Test {
+    tokio::task::LocalSet::new().run_until(async {
+        let db = super::fixture().await?;
+        let pool = &db.pool;
+        owner::install(pool).await?;
+        let project = format!("overdue-restart-{}", Uuid::new_v4());
+        let run = start(pool, &project, "overdue").await?;
+        let first = spawn(pool, "overdue-first");
+        wait_timer_total(pool, &[run], 1).await?;
+        stop(first.0, first.1).await?;
+        sqlx::query("UPDATE flow.timer SET due_at=clock_timestamp()-interval '1 second' WHERE run_id=$1")
+            .bind(run).execute(pool).await?;
+        let second = spawn(pool, "overdue-second");
+        wait_status(pool, &project, run, "failed").await?;
+        assert_eq!(timeout_counts(pool, &[run]).await?.get(&run), Some(&1));
+        assert_eq!(timer_total(pool, &[run]).await?, 0);
+        stop(second.0, second.1).await?;
+        Ok::<(), Box<dyn std::error::Error>>(())
+    }).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn competing_owners_fire_one_due_timer() -> Test {
+    tokio::task::LocalSet::new().run_until(async {
+        let db = super::fixture().await?;
+        let pool = &db.pool;
+        owner::install(pool).await?;
+        let project = format!("timer-race-{}", Uuid::new_v4());
+        let run = start(pool, &project, "race").await?;
+        let seed = spawn(pool, "race-seed");
+        wait_timer_total(pool, &[run], 1).await?;
+        stop(seed.0, seed.1).await?;
+        sqlx::query("UPDATE flow.timer SET due_at=clock_timestamp()-interval '1 second' WHERE run_id=$1")
+            .bind(run).execute(pool).await?;
+        let first = spawn(pool, "race-first");
+        let second = spawn(pool, "race-second");
+        wait_status(pool, &project, run, "failed").await?;
+        stop(first.0, first.1).await?;
+        stop(second.0, second.1).await?;
+        assert_eq!(timeout_counts(pool, &[run]).await?.get(&run), Some(&1));
+        assert_eq!(timer_total(pool, &[run]).await?, 0);
+        Ok::<(), Box<dyn std::error::Error>>(())
+    }).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn cancellation_makes_pending_timer_hints_harmless() -> Test {
     tokio::task::LocalSet::new()
         .run_until(cancellation_makes_pending_timer_hints_harmless_inner())

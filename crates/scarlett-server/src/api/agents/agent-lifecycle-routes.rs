@@ -67,18 +67,7 @@ pub(super) async fn handle(
             None => return invalid("Last-Event-ID", "Expected a non-negative event index", headers),
         },
     };
-    let recover = parts.uri.path().ends_with("/recover");
-    if recover && run_id.is_empty() {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error":"Run id is required"}),
-            headers,
-        );
-    }
     let registered = agents::agent_is_registered(&agent_id);
-    if recover && registered {
-        return not_durable(headers);
-    }
     let Some(tenant) = parts.extensions.get::<crate::units::session_reads::ProjectScope>().map(|scope| {
         scarlett_runtime::pg::memory_api::MemoryScope::new(scope.org_id(), scope.project_id())
     }) else {
@@ -89,7 +78,6 @@ pub(super) async fn handle(
         );
     };
     match runtime::status(&storage.pool, &agent_id, &run_id, &auth.user_id, &tenant).await {
-        Ok(Some(_)) if recover => not_durable(headers),
         Ok(Some(_)) => {
             match approval::resume_uncertain(
                 &storage.pool,
@@ -124,11 +112,6 @@ pub(super) async fn handle(
                 }
             }
         }
-        Ok(None) if !registered && recover => native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error":format!("Agent with id {agent_id} not found")}),
-            headers,
-        ),
         Ok(None) if !registered => {
             let exists = sqlx::query_scalar::<_, bool>(
                 r#"SELECT EXISTS (SELECT 1 FROM scarlett_agents
@@ -190,14 +173,6 @@ fn invalid(field: &str, message: &str, headers: &HeaderMap) -> Response {
     native_json(
         StatusCode::BAD_REQUEST,
         json!({"error":"Invalid request body","issues":[{"field":field,"message":message}]}),
-        headers,
-    )
-}
-
-fn not_durable(headers: &HeaderMap) -> Response {
-    native_json(
-        StatusCode::BAD_REQUEST,
-        json!({"error":"Agent does not support recover. Only agents on a durable or evented execution engine can recover runs."}),
         headers,
     )
 }

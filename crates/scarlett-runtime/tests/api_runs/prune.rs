@@ -9,6 +9,9 @@ use sqlx::PgPool;
 use std::time::Duration;
 use uuid::Uuid;
 
+#[path = "prune/projection_deletion.rs"]
+mod projection_deletion;
+
 const FINISH: &str =
     "UPDATE flow.run SET status = 'success', finished_at = now() WHERE run_id = $1";
 

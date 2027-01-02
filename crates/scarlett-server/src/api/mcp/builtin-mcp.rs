@@ -19,6 +19,8 @@ pub(super) mod card;
 mod catalogue;
 #[path = "mcp-events.rs"]
 mod events;
+#[path = "mcp-legacy-sse.rs"]
+mod legacy_sse;
 #[path = "mcp-modern.rs"]
 mod modern;
 #[path = "mcp-project.rs"]
@@ -40,6 +42,7 @@ struct Protection {
     signature: hmac::Tag,
     metadata: Value,
     challenge: HeaderValue,
+    origin: String,
 }
 
 pub(crate) struct HostOptions {
@@ -120,6 +123,7 @@ impl Settings {
                     signature,
                     metadata,
                     challenge,
+                    origin,
                 })
             }
             None if issuer.is_some() => return None,
@@ -194,6 +198,7 @@ pub(super) struct Server {
     routes: Router,
     release_date: String,
     events: Arc<events::EventLog>,
+    legacy_sessions: Arc<legacy_sse::Sessions>,
 }
 
 pub(crate) fn mount(router: Router, settings: Option<Settings>) -> Router {
@@ -207,6 +212,7 @@ pub(crate) fn mount(router: Router, settings: Option<Settings>) -> Router {
                 routes,
                 release_date,
                 events: Arc::new(events::EventLog::new()),
+                legacy_sessions: Arc::default(),
             })))
         }
         None => router,
@@ -285,6 +291,14 @@ pub(super) async fn operator_principal(
     };
     if !operator_token_valid_headers(&headers, protection) {
         return Ok(None);
+    }
+    let mut origins = headers.get_all(header::ORIGIN).iter();
+    if let Some(origin) = origins.next() {
+        if origins.next().is_some()
+            || origin.to_str().ok() != Some(protection.origin.as_str())
+        {
+            return Err(ApiError::unauthorized());
+        }
     }
     let project_id = server.settings.operator_project;
     let org_id = match project_id {

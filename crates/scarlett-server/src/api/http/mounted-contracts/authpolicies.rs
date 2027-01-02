@@ -804,7 +804,7 @@ async fn mounted_sso_callback_measures_utf16_units() -> TestResult {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(
         body,
-        json!({"error": "\u{1F600}".repeat(32), "error_description": "\u{1F600}".repeat(128)})
+        json!({"error":"access_denied","error_description":"The identity provider rejected the sign-in request."})
     );
     Ok(())
 }

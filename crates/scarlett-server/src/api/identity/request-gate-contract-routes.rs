@@ -36,7 +36,15 @@
         methods: &["GET"],
     },
     Route {
+        path: "/web/factory/projects/{id}/goals/assessments",
+        methods: &["POST"],
+    },
+    Route {
         path: "/web/factory/projects/{id}/daily",
+        methods: &["GET"],
+    },
+    Route {
+        path: "/web/factory/projects/{id}/events",
         methods: &["GET"],
     },
     Route {

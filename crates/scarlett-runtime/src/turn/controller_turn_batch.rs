@@ -66,7 +66,7 @@ impl AsyncTurn<'_, '_, '_> {
                 return Ok(exit);
             }
             let (result, is_denied) = match self
-                .resolve_result(outcome, &mut batch, &call, &args, remaining)
+                .resolve_result(outcome, chat, &mut batch, &call, &args, remaining)
                 .await?
             {
                 ResolvedCall::Result(result, is_denied) => (result, is_denied),
@@ -376,6 +376,7 @@ impl AsyncTurn<'_, '_, '_> {
     async fn resolve_result(
         &mut self,
         outcome: CallOutcome,
+        chat: &[Value],
         batch: &mut ToolBatch,
         call: &CallAcc,
         args: &Value,
@@ -394,8 +395,18 @@ impl AsyncTurn<'_, '_, '_> {
             ApprovalDecision::Detached => Ok(ResolvedCall::Detached),
             ApprovalDecision::Approved => {
                 self.begin_effect().await?;
-                let result = self.run_tool(batch, call, args, remaining).await?;
-                Ok(ResolvedCall::Result(result, false))
+                match self.run_tool(batch, call, args, remaining).await? {
+                    InteractiveTool::Result(result) => Ok(ResolvedCall::Result(result, false)),
+                    InteractiveTool::Suspend(payload) => {
+                        let mut denied_reason = None;
+                        let result = self.suspend_interactive(chat, remaining, batch, call, args, payload, &mut denied_reason).await?;
+                        match (result, denied_reason) {
+                            (Some(value), _) => Ok(ResolvedCall::Result(value, false)),
+                            (None, Some(reason)) => Ok(ResolvedCall::Result(Value::String(reason.to_owned()), true)),
+                            (None, None) => Ok(ResolvedCall::Detached),
+                        }
+                    }
+                }
             }
         }
     }
@@ -406,11 +417,11 @@ impl AsyncTurn<'_, '_, '_> {
         call: &CallAcc,
         args: &Value,
         remaining: &RequestBudget,
-    ) -> Result<Value, ControllerRoundError> {
+    ) -> Result<InteractiveTool, ControllerRoundError> {
         match self
             .deps
             .tools
-            .run_in_round(&call.name, args, remaining.remaining_rounds)
+            .execute_in_round(&call.name, args, remaining.remaining_rounds)
             .await
         {
             Ok(result) => Ok(result),

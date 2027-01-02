@@ -131,6 +131,9 @@ fn spec_103_text_report_matches_the_layout() {
         "intake      resting      1  39m 20s     5m 0s",
         "execute     working      1  46m 30s     46m 30s",
         "done        terminal     0  0s          0s",
+        "station cycle triage: median 1m 0s (n=1)",
+        "station cycle planning: median 4m 0s (n=1)",
+        "station cycle execute: median 3m 20s (n=1)",
     ] {
         assert!(
             text.lines().any(|l| l.trim_end() == line),

@@ -1,9 +1,9 @@
-agent-api-playground:/workflows | pending | workflows | packages/playground/src/App.tsx:434 | - | - | -
-agent-api-playground:/workflows/:workflowId | pending | workflows | packages/playground/src/App.tsx:444 | - | - | -
-agent-api-playground:/workflows/schedules | pending | workflows | packages/playground/src/App.tsx:436 | - | - | -
-agent-api-playground:/workflows/schedules/:scheduleId | pending | workflows | packages/playground/src/App.tsx:440 | - | - | -
-agent-api-playground:graph | pending | workflows | packages/playground/src/App.tsx:455 | - | - | -
-agent-api-playground:graph/:runId | pending | workflows | packages/playground/src/App.tsx:457 | - | - | -
-agent-api-playground:index#9 | pending | workflows | packages/playground/src/App.tsx:452 | - | - | -
-agent-api-playground:schedules | pending | workflows | packages/playground/src/App.tsx:461 | - | - | -
-agent-api-playground:traces#2 | pending | workflows | packages/playground/src/App.tsx:460 | - | - | -
+agent-api-playground:/workflows | pending | workflows | packages/playground/src/App.tsx:434 | - | - | built, needs test: Assert navigation opens the /workflows equivalent and renders its data and controls.
+agent-api-playground:/workflows/:workflowId | pending | workflows | packages/playground/src/App.tsx:444 | - | - | built, needs test: Assert navigation opens the /workflows/:workflowId equivalent and renders its data and controls.
+agent-api-playground:/workflows/schedules | pending | workflows | packages/playground/src/App.tsx:436 | - | - | built, needs test: Assert navigation opens the /workflows/schedules equivalent and renders its data and controls.
+agent-api-playground:/workflows/schedules/:scheduleId | pending | workflows | packages/playground/src/App.tsx:440 | - | - | built, needs test: Assert navigation opens the /workflows/schedules/:scheduleId equivalent and renders its data and controls.
+agent-api-playground:graph | pending | workflows | packages/playground/src/App.tsx:455 | - | - | not built (quick look): Add a dedicated graph screen or route under the existing Scarlett shell.
+agent-api-playground:graph/:runId | pending | workflows | packages/playground/src/App.tsx:457 | - | - | not built (quick look): Add a dedicated graph/:runId screen or route under the existing Scarlett shell.
+agent-api-playground:index#9 | pending | workflows | packages/playground/src/App.tsx:452 | - | - | not built (quick look): Add a dedicated index#9 screen or route under the existing Scarlett shell.
+agent-api-playground:schedules | pending | workflows | packages/playground/src/App.tsx:461 | - | - | built, needs test: Assert navigation opens the schedules equivalent and renders its data and controls.
+agent-api-playground:traces#2 | pending | workflows | packages/playground/src/App.tsx:460 | - | - | not built (quick look): Add a dedicated traces#2 screen or route under the existing Scarlett shell.

@@ -73,16 +73,18 @@ impl ObservabilityScope {
 
     pub(super) fn event_predicate(&self, prefix: &str) -> String {
         format!(
-            "COALESCE({prefix}payload->>'organizationId','local')={} AND {prefix}project_id='{}'::uuid",
+            "{prefix}payload->>'organizationId'={} AND {prefix}payload->>'userId'={} AND {prefix}project_id='{}'::uuid",
             sql_string(&self.organization_id),
+            sql_string(&self.user_id),
             self.project_id
         )
     }
 
     pub(super) fn span_predicate(&self, prefix: &str) -> String {
         format!(
-            "COALESCE({prefix}\"organizationId\",'local')={} AND {prefix}project_id='{}'::uuid",
+            "{prefix}\"organizationId\"={} AND {prefix}\"userId\"={} AND {prefix}project_id='{}'::uuid",
             sql_string(&self.organization_id),
+            sql_string(&self.user_id),
             self.project_id
         )
     }

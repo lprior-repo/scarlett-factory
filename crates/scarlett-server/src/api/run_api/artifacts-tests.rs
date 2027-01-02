@@ -11,7 +11,6 @@ use tower::ServiceExt as _;
 use std::io;
 
 use async_trait::async_trait;
-use axum::Extension;
 use axum::body::Bytes;
 use uuid::Uuid;
 
@@ -347,8 +346,8 @@ impl Fixture {
             };
             let principal = ApiPrincipal::new(ORG, "user", vec![project.0], Some(project.0), kind);
             request = request
-                .extension(Extension(principal))
-                .extension(Extension(ProjectScope::new(ORG, project.0)));
+                .extension(principal)
+                .extension(ProjectScope::new(ORG, project.0));
         }
         self.app
             .clone()
@@ -990,6 +989,8 @@ async fn a_patch_cut_at_the_capture_budget_marks_the_last_file() {
     assert_eq!(body["data"][0]["truncation_reason"], "budget_exhausted");
     assert!(body["data"][0].get("unified_patch").is_none());
     assert_eq!(body["meta"]["truncated"], true);
+    assert_eq!(body["meta"]["source"], "final_patch");
+    assert_eq!(body["meta"]["total_changed"], 1);
 }
 
 #[tokio::test]
@@ -1061,7 +1062,7 @@ async fn pending_capture_and_gone_workspace_answer_not_available() {
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(body["errors"][0]["code"], "not_available");
     assert_eq!(
-        body["errors"][0]["message"],
+        body["errors"][0]["detail"],
         "Run base commit is not captured."
     );
     *fixture.ports.base.lock().unwrap() = Some(BaseCommit::Captured("a".repeat(40)));
@@ -1078,7 +1079,7 @@ async fn pending_capture_and_gone_workspace_answer_not_available() {
         assert_eq!(status, StatusCode::CONFLICT);
         assert_eq!(body["errors"][0]["code"], "not_available");
         assert_eq!(
-            body["errors"][0]["message"],
+            body["errors"][0]["detail"],
             "Run final diff is not captured yet."
         );
     }
@@ -1094,7 +1095,7 @@ async fn pending_capture_and_gone_workspace_answer_not_available() {
     let (status, body) = body_json(response).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(
-        body["errors"][0]["message"],
+        body["errors"][0]["detail"],
         "Run final diff is not available."
     );
 }

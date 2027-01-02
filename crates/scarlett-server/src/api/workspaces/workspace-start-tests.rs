@@ -291,7 +291,7 @@ async fn mounted_workspace_start_materializes_exact_pin_and_retires() -> TestRes
     );
     let discovered_workspace = &discovery["workspaces"][0];
     assert_eq!(discovered_workspace["id"], KEY);
-    assert_eq!(discovered_workspace["source"], "legacy");
+    assert_eq!(discovered_workspace["source"], "agent_api");
     assert!(discovered_workspace.get("agentId").is_none());
     let detail = format!("{PREFIX}/{KEY}");
     let (status, body) = request(&router, Method::GET, &detail, None).await?;

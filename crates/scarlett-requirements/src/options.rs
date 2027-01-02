@@ -4,6 +4,7 @@ use crate::extract::registry::REGISTRY_FILE;
 use std::path::PathBuf;
 
 const USAGE: &str = "scarlett-requirements generate|check|report|import-design|record
+  library-panics | public-api | dependencies | mutation-score | fuzz-pr | fuzz-nightly
   generate --run-api-src DIR --agent-api-src DIR [--registry FILE]
   check --run-api-src DIR --agent-api-src DIR --results FILE... [--registry FILE]
   report

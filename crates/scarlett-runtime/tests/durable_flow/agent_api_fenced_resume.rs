@@ -25,6 +25,30 @@ async fn resume_after_an_accepted_cancellation_is_refused() -> Test {
 }
 
 #[tokio::test]
+async fn cancelling_one_run_does_not_cancel_questions_in_another() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    budget(pool).await?;
+    let first = owner::start_yaml(pool, PROJECT, "first", ASK, json!({})).await?;
+    let mut first_owner = driver(pool, first, "first-owner").await?;
+    drive(&mut first_owner, pool, first).await?;
+    assert_eq!(owner::suspensions(pool, PROJECT, first).await?.len(), 1);
+    assert!(owner::cancel_execution(pool, PROJECT, first, 0).await?);
+    drive(&mut first_owner, pool, first).await?;
+    assert!(owner::suspensions(pool, PROJECT, first).await?.is_empty());
+
+    let second = owner::start_yaml(pool, PROJECT, "second", ASK, json!({})).await?;
+    drive(&mut first_owner, pool, second).await?;
+    let questions = owner::suspensions(pool, PROJECT, second).await?;
+    assert_eq!(questions.len(), 1);
+    assert_eq!(owner::resume(pool, PROJECT, questions[0].key, json!("yes")).await?, Resumed::Accepted);
+    drive(&mut first_owner, pool, second).await?;
+    assert_eq!(super::agent_api_support::status(pool, second).await?, "success");
+    Ok(())
+}
+
+#[tokio::test]
 async fn more_than_one_page_of_asks_is_listed_and_unbounded_waits_are_truncated() -> Test {
     let db = super::fixture().await?;
     let pool = &db.pool;

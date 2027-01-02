@@ -865,6 +865,10 @@ mod tests {
         drop(next);
         drop(body);
         timeout(TEST_TIMEOUT, dropped.notified()).await?;
+        block.store(false, Ordering::Relaxed);
+        let mut connection = timeout(TEST_TIMEOUT, observer_pool.acquire()).await??;
+        let value: i32 = sqlx::query_scalar("SELECT 1").fetch_one(&mut *connection).await?;
+        assert_eq!(value, 1);
         Ok(())
     }
 

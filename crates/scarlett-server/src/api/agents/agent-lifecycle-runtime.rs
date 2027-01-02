@@ -752,14 +752,14 @@ impl Cursor {
                       AND payload->>'index' IS NOT NULL AND (payload->>'index')::float8 >= $5::float8
                       AND EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot parent
                         WHERE parent.workflow_name=$1 AND parent.run_id=$2
-                          AND parent.snapshot->>'orgId'=$7 AND parent.snapshot->>'projectId'=$8)
+                          AND (parent.snapshot::jsonb)->>'orgId'=$7 AND (parent.snapshot::jsonb)->>'projectId'=$8)
                     UNION ALL
                     SELECT seq,payload,1,NULL::float8,seq FROM public.scarlett_workflow_run_entries
                     WHERE workflow_name=$1 AND run_id=$2 AND kind='agent-event'
                       AND payload->>'index' IS NULL AND ($6::int IS NULL OR seq > $6::int)
                       AND EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot parent
                         WHERE parent.workflow_name=$1 AND parent.run_id=$2
-                          AND parent.snapshot->>'orgId'=$7 AND parent.snapshot->>'projectId'=$8)
+                          AND (parent.snapshot::jsonb)->>'orgId'=$7 AND (parent.snapshot::jsonb)->>'projectId'=$8)
                     ORDER BY ordering,position,unnumbered_position LIMIT 64) page),'[]'::jsonb)
                 FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2
                     AND (snapshot::jsonb)->>'owner'=$3 AND (snapshot::jsonb)->>'agentId'=$4

@@ -74,6 +74,15 @@ fn quoted_delimiters_and_multiple_sources_compile_and_evaluate() -> Result<(), S
 }
 
 #[test]
+fn empty_template_and_missing_node_identifier_are_rejected_at_definition_time() {
+    for source in ["${{ }}", "${{ nodes. }}"] {
+        let mut graph = base_graph();
+        graph.nodes[0].config = Rc::new(json!({"value": source}));
+        assert_eq!(issue_code(graph), "InvalidExpression", "{source}");
+    }
+}
+
+#[test]
 fn malformed_expression_wrapper_is_rejected_in_node_settings() {
     let mut graph = base_graph();
     graph.nodes[0].config = Rc::new(json!({"value": "${{ params.value"}));

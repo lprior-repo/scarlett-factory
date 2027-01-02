@@ -61,15 +61,28 @@ pub(super) async fn handle(
     let query = request.uri().query().unwrap_or_default().to_owned();
     let method = request.method().clone();
     let headers = request.headers().clone();
-    if request
-        .extensions()
-        .get::<super::contract::ProjectScope>()
-        .is_some()
-    {
+    if let Some(scope) = request.extensions().get::<super::contract::ProjectScope>() {
+        let reads = task_reads.map_or_else(BackgroundTaskReads::default, |Extension(reads)| reads);
+        if method == Method::GET && path == "/api/background-tasks" {
+            return list_tasks(&projects.pool, reads, &query, &headers, scope).await;
+        }
+        if method == Method::GET && path.starts_with("/api/background-tasks/") && path != "/api/background-tasks/stream" {
+            return get_task(&projects.pool, reads, &path, &headers, scope).await;
+        }
         return schedules::handle(projects.clone(), request).await;
     }
-    if path == "/api/background-tasks/stream" {
-        return super::background_tasks_api::handle(request).await;
+    if path == "/api/background-tasks/stream"
+        || (method == Method::POST && path.starts_with("/api/background-tasks/") && path.ends_with("/resume"))
+    {
+        let mut request = request;
+        match super::contract::authorize_request(&projects.pool, &request).await {
+            Ok((principal, scope)) => {
+                request.extensions_mut().insert(principal);
+                request.extensions_mut().insert(scope);
+                return schedules::handle(projects, request).await;
+            }
+            Err(error) => return error.encode_agent_api(),
+        }
     }
     if !local_mutation_request(&request) {
         return native_json(
@@ -80,22 +93,9 @@ pub(super) async fn handle(
     }
     let schedules_changed = path.starts_with("/api/schedules")
         && matches!(method, Method::POST | Method::PATCH | Method::DELETE);
-    let task_reads = task_reads.map_or_else(BackgroundTaskReads::default, |Extension(reads)| reads);
     let caller = resolve_request_auth(&request).ok();
     let caller = caller.as_ref();
     let response = match (method, path.as_str()) {
-        (Method::GET, "/api/background-tasks") => {
-            list_tasks(&projects.pool, task_reads, &query, &headers).await
-        }
-        (Method::GET, task_path) if task_path.starts_with("/api/background-tasks/") => {
-            get_task(&projects.pool, task_reads, task_path, &headers).await
-        }
-        (Method::POST, task_path)
-            if task_path.starts_with("/api/background-tasks/")
-                && task_path.ends_with("/resume") =>
-        {
-            resume_task(request).await
-        }
         (Method::GET, "/api/schedules") => {
             list_schedules(&projects.pool, &query, &headers, caller).await
         }
@@ -131,43 +131,6 @@ fn query_values(query: &str) -> HashMap<String, String> {
     form_urlencoded::parse(query.as_bytes())
         .map(|(key, value)| (key.into_owned(), value.into_owned()))
         .collect()
-}
-
-async fn resume_task(request: axum::extract::Request) -> Response {
-    let headers = request.headers().clone();
-    let json_content_type = headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.starts_with("application/json"));
-    let body = to_bytes(request.into_body(), 1024 * 1024).await.ok();
-    let body = body
-        .filter(|_| json_content_type)
-        .and_then(|body| serde_json::from_slice::<Value>(&body).ok());
-    let Some(body) = body.filter(Value::is_object) else {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "error": "Invalid request body",
-                "issues": [{"field": "root", "message": "Invalid input: expected object, received undefined"}]
-            }),
-            &headers,
-        );
-    };
-    if body.get("resumeData").is_none() {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "error": "Invalid request body",
-                "issues": [{"field": "resumeData", "message": "Invalid input: expected nonoptional, received undefined"}]
-            }),
-            &headers,
-        );
-    }
-    native_json(
-        StatusCode::NOT_FOUND,
-        json!({"error": "Background task not found"}),
-        &headers,
-    )
 }
 
 #[cfg(test)]

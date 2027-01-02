@@ -15,6 +15,8 @@ use super::{ProjectReads, projects, native_json};
 
 #[path = "web-voice-agent.rs"]
 pub(super) mod agent;
+#[path = "agent-live-voice.rs"]
+pub(super) mod agent_live;
 #[path = "web-voice-provider.rs"]
 mod provider;
 #[path = "web-voice-quota.rs"]

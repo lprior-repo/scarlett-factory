@@ -926,7 +926,9 @@ async fn mounted_controller_refuses_reserved_resolved_thread()
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
     let session = "guarded-controller-session";
     let thread = "scarlett-queue:malformed-fixture";
+    sqlx::query("INSERT INTO projects (id,org_id,created_by,name,created_at,updated_at) VALUES ('00000000-0000-4000-8000-000000000001','local','local','Fixture',now(),now())").execute(&storage.pool).await?;
     ensure_thread(&storage.pool, thread, "local", "").await?;
+    sqlx::query("UPDATE scarlett_threads SET org_id='local', project_id='00000000-0000-4000-8000-000000000001' WHERE id=$1").bind(thread).execute(&storage.pool).await?;
     let (_stop, stopped) = tokio::sync::watch::channel(false);
     let runtime = crate::units::DispatchRuntime::new(storage.pool.clone(), stopped);
     runtime.registry.shard(session).lock().await.insert(
@@ -953,8 +955,10 @@ async fn mounted_controller_refuses_reserved_resolved_thread()
             Request::post(format!(
                 "/api/agent-controller/code/sessions/{session}/messages"
             ))
+            .extension(crate::connection_metadata::loopback())
             .header("host", "localhost")
             .header("origin", "http://localhost")
+            .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
             .header("content-type", "application/json")
             .body(Body::from(r#"{"message":"hello"}"#))?,
         )

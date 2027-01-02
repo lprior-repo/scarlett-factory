@@ -1,7 +1,7 @@
 use super::*;
 
-const OWN_PROJECT: &str = "0340e8400-e29b-41d4-a716-446655440001";
-const FOREIGN_PROJECT: &str = "0340e8400-e29b-41d4-a716-446655440002";
+const OWN_PROJECT: &str = "340e8400-e29b-41d4-a716-446655440001";
+const FOREIGN_PROJECT: &str = "340e8400-e29b-41d4-a716-446655440002";
 
 async fn project_router(fx: &Fixture) -> TestResult<Router> {
     sqlx::query(

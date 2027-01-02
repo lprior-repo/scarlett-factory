@@ -83,7 +83,6 @@ pub fn McpsScreen(context: ScreenContext) -> Element {
             let filtered = servers
                 .iter()
                 .filter(|server| matches(server, &query()))
-                .cloned()
                 .collect::<Vec<_>>();
             rsx! {
                 SearchInput { id: "mcp-server-search", label: "Search MCP servers", value: query(), onsearch: move |next: String| { query.set(next); selected.set(0); } }
@@ -92,7 +91,7 @@ pub fn McpsScreen(context: ScreenContext) -> Element {
                 else { RowKeyboard { selected: selected(), count: filtered.len(), onchange: move |index| selected.set(index),
                     table { thead { tr { th { "Name" } th { "URL" } th { "Agents" } th { "Tools" } th { "Workflows" } } }
                         tbody { for (index, server) in filtered.iter().enumerate() {
-                            ServerRow { server: server.clone(), index, selected, origin: context.origin.clone(), project_id: context.client.project_id().unwrap_or_default().to_owned() }
+                            ServerRow { server: (**server).clone(), index, selected, origin: context.origin.clone(), project_id: context.client.project_id().unwrap_or_default().to_owned() }
                         } }
                     }
                 } }

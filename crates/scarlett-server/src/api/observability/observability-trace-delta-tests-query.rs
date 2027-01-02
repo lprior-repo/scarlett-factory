@@ -159,6 +159,10 @@ async fn completed_trace_query_cannot_resume_a_different_normalized_selection() 
     let timestamp = "2026-02-10T11:00:00";
     seed(&fx, "root-1", "local-1", timestamp, true).await?;
     seed(&fx, "root-2", "local-2", timestamp, true).await?;
+    seed(&fx, "root-0-foreign", "foreign", timestamp, true).await?;
+    sqlx::query(r#"UPDATE scarlett_ai_spans SET project_id = '11111111-1111-1111-1111-111111111111'::uuid WHERE "traceId" = 'root-0-foreign'"#)
+        .execute(&fx.pool)
+        .await?;
     let router = router_for(&fx).await?;
     let mut request = selection();
     request["page"] = json!({"limit":1});

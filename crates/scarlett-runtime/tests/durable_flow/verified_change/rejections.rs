@@ -158,6 +158,25 @@ async fn moving_the_tree_after_review_fails_certification() -> Test {
 }
 
 #[tokio::test]
+async fn dirty_reviewed_tree_cannot_be_certified_even_at_the_original_commit() -> Test {
+    let db = crate::fixture().await?;
+    let source = variant("        to: certify\n", "        to: tamper\n").replacen(
+        "  certify:\n",
+        "  tamper:\n    step: process\n    config: {command: 'printf dirty > calc.sh'}\n    next: certify\n  certify:\n",
+        1,
+    );
+    let (rig, status, outcomes) = run(&db.pool, &source, Mode::Clean, vec![[review("alice", true), review("bob", true)]]).await?;
+    assert_eq!(status, "failed");
+    assert_eq!(find(&outcomes, "verify", 0).ok_or("verify")?["output"]["commit"], FIRST.commit);
+    assert_eq!(find(&outcomes, "tamper", 0).ok_or("tamper")?["status"], "success");
+    let certify = find(&outcomes, "certify", 0).ok_or("certify")?;
+    assert_eq!(certify["class"], "dirty_tree");
+    assert!(find(&outcomes, "report", 0).is_none());
+    assert_eq!(rig.steps_in("publish").await?, 0);
+    rig.assert_replays().await
+}
+
+#[tokio::test]
 async fn the_workflow_cannot_choose_the_verifier_policy() -> Test {
     let db = crate::fixture().await?;
     owner::install(&db.pool).await?;

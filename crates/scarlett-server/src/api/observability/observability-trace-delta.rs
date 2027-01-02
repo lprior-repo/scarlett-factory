@@ -170,11 +170,6 @@ pub(in crate::units) fn root_changes_ctes(scope: &super::ObservabilityScope) -> 
 candidates AS (
     SELECT DISTINCT c.trace_id
     FROM public.scarlett_span_changes c
-    JOIN public.scarlett_ai_spans candidate
-      ON candidate."traceId" = c.trace_id AND candidate."spanId" = c.span_id
-       AND candidate.project_id = c.project_id
-       AND c.organization_id = COALESCE(candidate."organizationId",'local')
-       AND candidate.project_id = '{project}'::uuid
     CROSS JOIN horizon h
     WHERE {tenant}
       AND c.xact_id < h.xid
@@ -263,7 +258,7 @@ page AS (
      AND COALESCE(s."organizationId",'local') = '{org}'
     WHERE {scope}
       AND ({fields}) @> $3::jsonb
-      AND ($4::text IS NULL OR CASE WHEN s.error IS NOT NULL THEN 'error' WHEN s."endedAt" IS NULL THEN 'running' ELSE 'success' END = $4)
+      AND ($4::text IS NULL OR CASE WHEN s.error IS NOT NULL AND s.error <> 'null'::jsonb THEN 'error' WHEN s."endedAt" IS NULL THEN 'running' ELSE 'success' END = $4)
       AND ($5::tstzrange IS NULL OR $5 @> (s."startedAt" AT TIME ZONE 'UTC'))
       AND ($6::tstzrange IS NULL OR $6 @> (s."endedAt" AT TIME ZONE 'UTC'))
     ORDER BY e.eff_xact ASC, e.eff_cursor ASC

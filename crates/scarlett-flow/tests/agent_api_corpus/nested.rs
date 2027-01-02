@@ -133,6 +133,28 @@ nodes:
 }
 
 #[test]
+fn nested_result_is_selected_and_transformed_by_parent_variables() -> Res {
+    let parent = r#"
+entry: nested
+finish: selected
+nodes:
+  nested: {step: workflow, config: {workflow: inner, input: {value: "${{ input.seed + 2 }}"}}, next: selected}
+  selected: {step: noop, config: {answer: "${{ nodes.nested.output.doubled + 1 }}"}}
+"#;
+    let child = r#"
+entry: double
+finish: double
+nodes:
+  double: {step: noop, config: {doubled: "${{ input.value * 2 }}", discarded: true}}
+"#;
+    let run = Plan::new(parent).input(json!({"seed": 5})).child("inner", child).run()?;
+    assert_eq!(run.status, RunStatus::Success);
+    assert_eq!(run.output("nested"), Some(&json!({"doubled": 14, "discarded": true})));
+    assert_eq!(run.result, Some(json!({"answer": 15})));
+    Ok(())
+}
+
+#[test]
 fn state_reaches_a_nested_workflow_only_through_explicit_input() -> Res {
     let parent = r#"
 entry: seed

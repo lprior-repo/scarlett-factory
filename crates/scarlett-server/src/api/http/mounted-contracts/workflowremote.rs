@@ -63,6 +63,7 @@ async fn a_remote_caller_cannot_execute_stored_mappings_or_bypass_the_journal() 
 #[tokio::test]
 async fn remote_step_rejects_mismatched_paths_missing_runs_and_forged_ownership() -> TestResult {
     let fx = fixture().await?;
+    scarlett_runtime::pg::workflow_schema::initialize_public_workflow_schema(&fx.pool).await?;
     let router = router_for(&fx).await?;
     let body = prepared(&router).await?;
     for (field, value) in [
@@ -105,6 +106,7 @@ async fn remote_step_rejects_mismatched_paths_missing_runs_and_forged_ownership(
 #[tokio::test]
 async fn remote_step_runs_the_registered_processor_from_its_checkpoint() -> TestResult {
     let fx = fixture().await?;
+    scarlett_runtime::pg::workflow_schema::initialize_public_workflow_schema(&fx.pool).await?;
     let router = router_for(&fx).await?;
     let root = "/api/workflows/code-agent-output-processor";
     let (status, created) = send(

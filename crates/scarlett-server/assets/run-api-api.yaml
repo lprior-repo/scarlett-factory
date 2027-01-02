@@ -1426,9 +1426,9 @@ paths:
       summary: Validate Workflow Manifest
       description: |
         Validates runtime readiness for a workflow manifest without creating
-        a run. The workflow is checked as a run would be admitted: Petri
+        a run. The workflow is checked as a run would be admitted: Scarlett
         compiles the bundle with the server's settings, run variables and
-        model catalog, and every diagnostic carries Petri's code as its
+        model catalog, and every diagnostic carries the validation code as its
         `rule` (`attractor.no_start`, `attractor.model.unknown`,
         `unsupported.template.unbound_input`), with RunApi's own
         `scarlett.model.no_ready_provider` when a model node has no provider
@@ -1448,7 +1448,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/PreflightResponse"
         "400":
-          description: Invalid manifest or workflow
+          description: Invalid manifest or workflow; YAML diagnostics include the workflow path, line, column and cause.
           headers:
             x-request-id:
               $ref: "#/components/headers/XRequestId"
@@ -1464,14 +1464,13 @@ paths:
       summary: Validate Workflow Manifest
       description: |
         Validates a workflow manifest without runtime readiness checks. The
-        workflow is checked as a run would be admitted: Petri compiles the
+        workflow is checked as a run would be admitted: Scarlett compiles the
         bundle with the server's settings, run variables and model catalog,
-        and every diagnostic carries Petri's code as its `rule`
+        and every diagnostic carries the validation code as its `rule`
         (`attractor.no_start`, `attractor.model.unknown`,
         `unsupported.template.unbound_input`), with RunApi's own
         `scarlett.model.no_ready_provider` when a model node has no provider
-        ready to run it. `workflow` describes the admitted graph, or the DOT
-        as written when Petri refused the workflow.
+        ready to run it. `workflow` describes the admitted graph.
       requestBody:
         required: true
         content:
@@ -1486,7 +1485,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ValidateResponse"
         "400":
-          description: Invalid manifest or workflow
+          description: Invalid manifest or workflow; YAML diagnostics include the workflow path, line, column and cause.
           headers:
             x-request-id:
               $ref: "#/components/headers/XRequestId"
@@ -1503,7 +1502,7 @@ paths:
       description: |
         Validates and renders a workflow manifest as SVG without creating a
         run. The manifest is checked as `POST /validate` checks it; a
-        workflow Petri refuses is not rendered.
+        workflow Scarlett refuses is not rendered.
       requestBody:
         required: true
         content:
@@ -1519,7 +1518,7 @@ paths:
                 type: string
                 format: binary
         "400":
-          description: Invalid manifest or workflow
+          description: Invalid manifest or workflow; YAML diagnostics include the workflow path, line, column and cause.
           headers:
             x-request-id:
               $ref: "#/components/headers/XRequestId"
@@ -1750,7 +1749,7 @@ paths:
         forwarded to the run's worker, and the worker's answer is this
         response: `202` with `outcome: delivered` (and the stage's label)
         once the worker delivered it, `409` with the refusal's code when
-        the worker or Petri refused it, and `202` with `outcome: pending`
+        the worker or the workflow engine refused it, and `202` with `outcome: pending`
         when the worker gave no answer within the wait (5 s). A refused
         control is also a `run.notice` record on the run's event stream
         under the same code (`steer_refused`, `no_live_turn`,
@@ -2088,7 +2087,7 @@ paths:
         control is forwarded to the run's worker, and the worker's answer is
         this response: `202` with `outcome: delivered` (and the stage's
         label) once the worker stopped the turn, `409` with the refusal's
-        code when the worker or Petri refused it (a stage with no model
+        code when the worker or the workflow engine refused it (a stage with no model
         turn in flight, such as an agent between turns or a human gate; a
         stage that is not running; no live agent stage, or several
         unnamed), and `202` with `outcome: pending` when the worker gave no
@@ -2557,7 +2556,7 @@ paths:
       summary: Get Run Timeline
       description: >
         Returns the run's checkpoints in the order they were recorded, each
-        at its Petri position with the commit it made and the stage it
+        at its workflow position with the commit it made and the stage it
         belongs to, and where the run was forked from when it is a fork.
       parameters:
         - $ref: "#/components/parameters/RunId"
@@ -2620,13 +2619,13 @@ paths:
       operationId: retrieveRunGraph
       tags: [Runs]
       summary: Render SVG
-      description: Renders the workflow graph as an SVG image using Graphviz.
+      description: Renders the workflow graph as an SVG image from the admitted workflow.
       parameters:
         - $ref: "#/components/parameters/RunId"
         - name: direction
           in: query
           required: false
-          description: Optional Graphviz rank direction override for the rendered graph.
+          description: Optional layout direction override for the rendered graph.
           schema:
             type: string
             enum:
@@ -2651,30 +2650,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
-  /api/v1/runs/{id}/graph/source:
-    get:
-      operationId: retrieveRunGraphSource
-      tags: [Runs]
-      summary: Retrieve Graphviz DOT source
-      description: Returns the raw Graphviz DOT source for the workflow graph (the contents of the workflow's `.run_api` file).
-      parameters:
-        - $ref: "#/components/parameters/RunId"
-      responses:
-        "200":
-          description: Graphviz DOT source
-          content:
-            text/vnd.graphviz:
-              schema:
-                type: string
-        "404":
-          description: Run not found
-          headers:
-            x-request-id:
-              $ref: "#/components/headers/XRequestId"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
 
   /api/v1/runs/{id}/state:
     get:
@@ -3031,7 +3006,7 @@ paths:
       summary: List Run Events
       description: |
         Returns one page of the run's stream (`PaginatedRunStreamList`):
-        one ordered delivery of Petri's own `RunEvent`s and RunApi's platform
+        one ordered delivery of workflow events and RunApi's platform
         records in the `RunStreamItem` envelope, in `stream_seq` order. The
         cursor is `after`: the last `stream_seq` the client saw, exclusive;
         the first page is `after=0`. A client that reconnects resumes from
@@ -3213,282 +3188,6 @@ paths:
                 format: binary
         "404":
           description: Run or blob not found
-          headers:
-            x-request-id:
-              $ref: "#/components/headers/XRequestId"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-
-  # ── Petri run store (worker) ──────────────────────────────────────────
-  #
-  # The Petri run store over HTTP: what a run's worker process uses to reach
-  # the run's Petri records in the server's database. Every endpoint is
-  # worker-scoped: the worker token's run must be the path's run. `id` is
-  # the Petri run key, which is the RunApi run id. Errors carry a
-  # machine-readable `code`; `petri_run_leased` carries the holding owner
-  # under `meta.owner`, and `petri_record_conflict` carries the refused
-  # position under `meta.log` and `meta.seq`.
-
-  /api/v1/runs/{id}/petri/open:
-    post:
-      operationId: openPetriRun
-      tags: [Run Internals]
-      summary: Open Petri Run
-      description: |
-        Opens the run in the Petri run store for the worker. `create` inserts
-        the run and takes its writer lease for `owner`; `write` takes the lease
-        of an existing run; `read` takes no lease. The lease is idempotent per
-        owner: a retry by the owner that holds it gets the same lease. Another
-        live owner is refused with `petri_run_leased`. The lease ends when the
-        worker releases it, when the server observes the worker exit, or by
-        operator release, never by timeout.
-      parameters:
-        - $ref: "#/components/parameters/RunId"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/PetriOpenRequest"
-      responses:
-        "200":
-          description: Run opened
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/PetriOpenResponse"
-        "404":
-          description: Run not in the store (`petri_run_not_found`)
-          headers:
-            x-request-id:
-              $ref: "#/components/headers/XRequestId"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "409":
-          description: |
-            The run exists (`petri_run_exists`, on `create`) or another live
-            owner holds its lease (`petri_run_leased`, with the holder under
-            `meta.owner`).
-          headers:
-            x-request-id:
-              $ref: "#/components/headers/XRequestId"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-
-  /api/v1/runs/{id}/petri/release:
-    post:
-      operationId: releasePetriRun
-      tags: [Run Internals]
-      summary: Release Petri Run
-      description: |
-        Ends the worker's writer lease on the run when `owner` still holds
-        it: what a worker sends when it drops its store handle. A lease that
-        already moved to another owner is left alone.
-      parameters:
-        - $ref: "#/components/parameters/RunId"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/PetriReleaseRequest"
-      responses:
-        "204":
-          description: Lease released, or not held by this owner
-
-  /api/v1/runs/{id}/petri/logs/{log}/records:
-    get:
-      operationId: listPetriRecords
-      tags: [Run Internals]
-      summary: List Petri Records
-      description: Every record of one log of the run, in `seq` order, unchanged.
-      parameters:
-        - $ref: "#/components/parameters/RunId"
-        - $ref: "#/components/parameters/PetriLog"
-      responses:
-        "200":
-          description: The log's records
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/PetriRecordList"
-        "404":
-          description: Run not in the store (`petri_run_not_found`)
-          headers:
-            x-request-id:
-              $ref: "#/components/headers/XRequestId"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-    post:
-      operationId: appendPetriRecords
-      tags: [Run Internals]
-      summary: Append Petri Records
-      description: |
-        Appends one batch of records to one log at the sequences they carry,
-        durably, in one transaction. A record equal to the one already stored
-        at its `seq` is accepted without a second append, so a batch whose
-        reply was lost is safe to resend. A different record at a taken `seq`,
-        or a `seq` past the log's end, is refused with `petri_record_conflict`
-        and the batch stores nothing.
-      parameters:
-        - $ref: "#/components/parameters/RunId"
-        - $ref: "#/components/parameters/PetriLog"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/PetriAppendRequest"
-      responses:
-        "204":
-          description: Records durable
-        "404":
-          description: Run not in the store (`petri_run_not_found`)
-          headers:
-            x-request-id:
-              $ref: "#/components/headers/XRequestId"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "409":
-          description: |
-            A record conflicts with the log (`petri_record_conflict`, with the
-            position under `meta.log` and `meta.seq`), or `owner` no longer
-            holds the run's lease (`petri_stale_owner`).
-          headers:
-            x-request-id:
-              $ref: "#/components/headers/XRequestId"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-
-  /api/v1/runs/{id}/petri/blobs:
-    post:
-      operationId: writePetriBlob
-      tags: [Run Internals]
-      summary: Write Petri Blob
-      description: |
-        Stores a blob by content for the run's owner and returns its SHA-256
-        digest, the same content address RunApi's blob store uses. Idempotent
-        by construction.
-      parameters:
-        - $ref: "#/components/parameters/RunId"
-        - $ref: "#/components/parameters/PetriOwner"
-      requestBody:
-        required: true
-        content:
-          application/octet-stream:
-            schema:
-              type: string
-              format: binary
-      responses:
-        "200":
-          description: Blob stored
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/WriteBlobResponse"
-        "404":
-          description: Run not in the store (`petri_run_not_found`)
-          headers:
-            x-request-id:
-              $ref: "#/components/headers/XRequestId"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "409":
-          description: "`owner` no longer holds the run's lease (`petri_stale_owner`)"
-          headers:
-            x-request-id:
-              $ref: "#/components/headers/XRequestId"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-
-  /api/v1/runs/{id}/petri/blobs/{blobHash}:
-    get:
-      operationId: readPetriBlob
-      tags: [Run Internals]
-      summary: Read Petri Blob
-      description: The blob with this digest, if the store holds one.
-      parameters:
-        - $ref: "#/components/parameters/RunId"
-        - $ref: "#/components/parameters/BlobHash"
-      responses:
-        "200":
-          description: Blob contents
-          content:
-            application/octet-stream:
-              schema:
-                type: string
-                format: binary
-        "404":
-          description: Run not in the store (`petri_run_not_found`) or no such blob (`petri_blob_not_found`)
-          headers:
-            x-request-id:
-              $ref: "#/components/headers/XRequestId"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-
-  /api/v1/runs/{id}/petri/platform-records:
-    get:
-      operationId: listPetriPlatformRecords
-      tags: [Run Internals]
-      summary: List Petri Platform Records
-      description: |
-        The run's platform records (RunApi's own facts about a Petri run: a
-        checkpoint commit, a pull request, a notification), in `seq` order,
-        optionally of one kind. What a run's worker reads to find an effect
-        it already performed before performing it again.
-      parameters:
-        - $ref: "#/components/parameters/RunId"
-        - $ref: "#/components/parameters/PetriPlatformRecordKind"
-      responses:
-        "200":
-          description: The run's platform records
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/PetriPlatformRecordList"
-    post:
-      operationId: appendPetriPlatformRecord
-      tags: [Run Internals]
-      summary: Append Petri Platform Record
-      description: |
-        Stores one platform record at the run's next `seq`, tied to the
-        Petri stage named by `execution` and `firing` when it belongs to one.
-        The record is the JSON of a RunApi platform record, tagged by `kind`.
-      parameters:
-        - $ref: "#/components/parameters/RunId"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/PetriPlatformRecordAppendRequest"
-      responses:
-        "200":
-          description: The record as stored
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/PetriPlatformRecord"
-        "400":
-          description: The record is not a platform record
           headers:
             x-request-id:
               $ref: "#/components/headers/XRequestId"
@@ -4645,7 +4344,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "422":
-          description: Automation target could not be materialized into a run
+          description: Automation target could not be materialized into a run; repository I/O errors identify the failing operation and cause.
           headers:
             x-request-id:
               $ref: "#/components/headers/XRequestId"
@@ -5943,6 +5642,157 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /api/v1/gateways:
+    parameters:
+      - name: x-scarlett-project
+        in: header
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: listGateways
+      tags: [Models]
+      summary: List model gateways and their project-scoped credential readiness
+      responses:
+        "200":
+          description: Gateway catalogue without credential values
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, providers, configured]
+                      properties:
+                        id: { type: string }
+                        providers: { type: array, items: { type: string } }
+                        configured: { type: boolean }
+        "404": { description: Project not found }
+
+  /api/v1/classifiers:
+    parameters:
+      - name: x-scarlett-project
+        in: header
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: listClassifiers
+      tags: [Models]
+      summary: List classifier definitions in the current project
+      responses:
+        "200": { description: Classifier definitions ordered by name in a data array }
+    post:
+      operationId: createClassifier
+      tags: [Models]
+      summary: Create a classifier definition in the current project
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, provider, model, instructions, labels]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 128 }
+                provider: { type: string, minLength: 1, maxLength: 128 }
+                model: { type: string, minLength: 1, maxLength: 256 }
+                instructions: { type: string, minLength: 1, maxLength: 4096 }
+                labels:
+                  type: array
+                  minItems: 2
+                  maxItems: 32
+                  uniqueItems: true
+                  items: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        "201": { description: Created classifier definition with its id }
+        "400": { description: Invalid classifier definition }
+        "409": { description: Classifier name is in use or project is at capacity }
+
+  /api/v1/classifiers/by-name/{name}:
+    parameters:
+      - name: x-scarlett-project
+        in: header
+        required: true
+        schema: { type: string, format: uuid }
+      - name: name
+        in: path
+        required: true
+        schema: { type: string, maxLength: 128 }
+    get:
+      operationId: getClassifier
+      tags: [Models]
+      summary: Read a classifier definition by name
+      responses:
+        "200": { description: Classifier definition }
+        "404": { description: Classifier not found in the current project }
+
+  /api/v1/classifiers/{id}:
+    parameters:
+      - name: x-scarlett-project
+        in: header
+        required: true
+        schema: { type: string, format: uuid }
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getClassifierById
+      tags: [Models]
+      summary: Read a classifier definition by id
+      responses:
+        "200": { description: Classifier definition }
+        "404": { description: Classifier not found in the current project }
+    delete:
+      operationId: deleteClassifier
+      tags: [Models]
+      summary: Delete a classifier definition
+      responses:
+        "204": { description: Classifier deleted }
+        "404": { description: Classifier not found in the current project }
+
+  /api/v1/classifiers/{id}/classify:
+    parameters:
+      - name: x-scarlett-project
+        in: header
+        required: true
+        schema: { type: string, format: uuid }
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: classify
+      tags: [Models]
+      summary: Classify text into one of the configured labels
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [input]
+              properties:
+                input: { type: string, minLength: 1, maxLength: 32768 }
+      responses:
+        "200":
+          description: Classification
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [classifier_id, label]
+                properties:
+                  classifier_id: { type: string, format: uuid }
+                  label: { type: string }
+        "404": { description: Classifier not found in the current project }
+        "502": { description: Model did not return a configured label }
+
   /api/v1/providers:
     get:
       operationId: listProviders
@@ -6161,7 +6011,7 @@ components:
       name: stageId
       in: path
       required: true
-      description: Identifier of a stage within a run's workflow graph, serialized as `node_id@visit`.
+      description: Stage identifier in `node_id@visit` form.
       schema:
         type: string
       example: code@2
@@ -6197,38 +6047,6 @@ components:
       schema:
         $ref: "#/components/schemas/BlobHash"
       example: 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
-
-    PetriLog:
-      name: log
-      in: path
-      required: true
-      description: >-
-        A Petri log of the run, as its id renders: `coordinator`, `resources`,
-        or `execution <n>` for execution `n`. The space is percent-encoded on
-        the wire.
-      schema:
-        type: string
-      example: execution 0
-
-    PetriOwner:
-      name: owner
-      in: query
-      required: true
-      description: The owner id the worker opened the run's writer lease with.
-      schema:
-        type: string
-      example: 18f3c2a9e1b4-42017-0-9f3a1c7e2b5d
-
-    PetriPlatformRecordKind:
-      name: kind
-      in: query
-      required: false
-      description: >-
-        Only the platform records of this kind, as its `kind` tag spells it
-        (`checkpoint`, `pull_request.created`, ...).
-      schema:
-        type: string
-      example: checkpoint
 
     ArtifactFilename:
       name: filename
@@ -6278,7 +6096,7 @@ components:
       in: query
       required: false
       description: |
-        Run stream cursor for a Petri run: the last `stream_seq` the client
+        Run stream cursor for a run: the last `stream_seq` the client
         saw, exclusive. `0` starts at the first item.
       schema:
         type: integer
@@ -9623,7 +9441,7 @@ components:
       type: string
       minLength: 1
       maxLength: 240
-      example: graphs/main.run_api
+      example: graphs/main.yaml
 
     WorkflowVersionId:
       description: >-
@@ -9989,7 +9807,7 @@ components:
         path:
           type: string
           description: Resolved path that keys into the workflows map.
-          example: .run_api/workflows/smoke/workflow.run_api
+          example: .run_api/workflows/smoke/workflow.yaml
 
     ManifestConfig:
       type: object
@@ -10137,7 +9955,7 @@ components:
     WorkflowDiagnostic:
       description: |
         One diagnostic about a workflow. `rule` is the stable code of the
-        check that raised it: Petri's codes (`attractor.*`, `unsupported.*`,
+        check that raised it: the validation codes (`attractor.*`, `unsupported.*`,
         `deprecated.*`, `info.*`, `run_api.hooks.*`) for the compile, and
         `scarlett.model.no_ready_provider` for RunApi's own provider check.
       type: object
@@ -10921,41 +10739,11 @@ components:
     RunStreamItemKind:
       description: Which item shape a run stream item carries.
       type: string
-      enum: [petri, platform]
+      enum: [workflow, platform]
 
     RunStreamItem:
       description: |
-        One item of a Petri run's stream: a Petri `RunEvent` or a RunApi
-        platform record in RunApi's envelope.
-
-        `stream_seq` is the durable per-run delivery sequence the projector
-        assigned when the item's record was committed: dense, strictly
-        increasing within the run, and the cursor for `after`. `id` is the
-        item's own identity, kept beside the cursor so a client deduplicates
-        by it: for a Petri event the `EventId` as `<log>/<seq>/<index>`
-        (`coordinator/3/0`, `execution 1/23/0`); for a platform record its
-        `seq`. Petri's `EventId` is per log and has no platform variant, so
-        it is never the cursor.
-
-        A `petri` item is a Petri `RunEvent` passed through unchanged:
-        `{id: {log, execution?, seq, index}, origin, recorded_at,
-        observed_at?, context: {invocation, execution, parent?}, subject?,
-        record?, derived?}`. Its vocabulary is Petri's public event contract
-        (`crates/core/execution/EVENTS.md` in the Petri repository), not
-        RunApi's: the recorded event's name is `record.body.event`
-        (`<subject>.<verb>`, e.g. `visit.started`, `step.finished`,
-        `run.finished`), a derived view event's is `derived.event`, and the
-        stage a subject names is `(context.execution, subject.firing)` with
-        `subject.node.name` and `subject.visit` as its display label. The
-        server reports the contract version it serves in
-        `PaginatedRunStreamList.event_contract_version`.
-
-        A `platform` item is a stored platform record: `{seq, recorded_at,
-        record: {kind, ...}, position?: {execution, firing}}`. `record.kind`
-        is one of `run.created`, `run.lifecycle`, `run.title`, `run.parent`,
-        `run.archived`, `run.unarchived`, `run.superseded`, `run.notice`,
-        `interview.answered`, `run.branch`, `git.identity`, `checkpoint`,
-        `pull_request.created`, `notification.sent`, `run.paired`.
+        One run event in delivery order. Use `stream_seq` as the cursor and `id` for deduplication.
       type: object
       required:
         - run_id
@@ -10985,14 +10773,17 @@ components:
         item:
           type: object
           additionalProperties: true
-          description: The Petri `RunEvent` or the stored platform record, unchanged.
+          description: The stored run event.
+          properties:
+            log_id:
+              type: string
+              pattern: '^execution (0|[1-9][0-9]{0,9})$'
+              description: Canonical execution log identifier for a native workflow record; absent for lifecycle events.
+              example: execution 0
 
     PaginatedRunStreamList:
       description: |
-        One page of a Petri run's stream, in `stream_seq` order.
-        `event_contract_version` is Petri's `EVENT_CONTRACT_VERSION` the
-        server was built against: the version of the event contract every
-        `petri` item follows.
+        One page of the run stream, in `stream_seq` order.
       type: object
       required:
         - data
@@ -11027,174 +10818,6 @@ components:
       properties:
         hash:
           $ref: "#/components/schemas/BlobHash"
-
-    PetriAccess:
-      description: >-
-        How a worker opens a Petri run. `create` inserts the run and takes its
-        writer lease, `write` takes the lease of an existing run, `read` takes
-        no lease.
-      type: string
-      enum:
-        - create
-        - write
-        - read
-
-    PetriOpenRequest:
-      description: An open of a Petri run for a worker.
-      type: object
-      required:
-        - access
-      properties:
-        access:
-          $ref: "#/components/schemas/PetriAccess"
-        owner:
-          type: string
-          nullable: true
-          description: >-
-            The owner id the writer lease is taken for. Required for `create`
-            and `write`, absent for `read`.
-          example: 18f3c2a9e1b4-42017-0-9f3a1c7e2b5d
-
-    PetriOpenResponse:
-      description: A Petri run opened for a worker.
-      type: object
-      required:
-        - locator
-      properties:
-        locator:
-          type: string
-          description: Where the run lives, for messages.
-          example: "RunApi database, run `01JNQVR7M0EJ5GKAT2SC4ERS1Z`"
-
-    PetriReleaseRequest:
-      description: A release of a Petri run's writer lease by its owner.
-      type: object
-      required:
-        - owner
-      properties:
-        owner:
-          type: string
-          description: The owner id that holds the lease.
-          example: 18f3c2a9e1b4-42017-0-9f3a1c7e2b5d
-
-    PetriRecord:
-      description: >-
-        One stored line of a Petri log: the record as JSON, with `seq` and
-        `recorded_at` lifted out of it so the store can key and index without
-        reading into the JSON. What the store hands back equals what it was
-        given as a JSON value.
-      type: object
-      required:
-        - seq
-        - recorded_at
-        - record
-      properties:
-        seq:
-          type: integer
-          format: uint64
-          description: The record's position in its log, from 0.
-          example: 7
-        recorded_at:
-          type: integer
-          format: uint64
-          description: Milliseconds since the Unix epoch when Petri appended the record.
-          example: 1758067200123
-        record:
-          type: object
-          additionalProperties: true
-          description: The record itself, stored and read back unchanged.
-
-    PetriAppendRequest:
-      description: One batch of records for one Petri log.
-      type: object
-      required:
-        - owner
-        - records
-      properties:
-        owner:
-          type: string
-          description: The owner id the worker holds the run's writer lease with.
-          example: 18f3c2a9e1b4-42017-0-9f3a1c7e2b5d
-        records:
-          type: array
-          items:
-            $ref: "#/components/schemas/PetriRecord"
-
-    PetriRecordList:
-      description: Every record of one Petri log, in `seq` order.
-      type: object
-      required:
-        - records
-      properties:
-        records:
-          type: array
-          items:
-            $ref: "#/components/schemas/PetriRecord"
-
-    PetriPlatformRecord:
-      description: >-
-        One of RunApi's platform records of a Petri run, as stored: the
-        record's JSON tagged by `kind`, its position in the run's platform
-        record sequence, and the Petri stage it belongs to when it belongs
-        to one.
-      type: object
-      required:
-        - seq
-        - recorded_at
-        - record
-      properties:
-        seq:
-          type: integer
-          format: uint64
-          description: The record's position in the run's platform records, from 1.
-          example: 4
-        recorded_at:
-          type: integer
-          format: uint64
-          description: Milliseconds since the Unix epoch when the record was stored.
-          example: 1758067200123
-        record:
-          type: object
-          additionalProperties: true
-          description: The platform record itself, tagged by `kind`.
-        execution:
-          type: integer
-          format: uint64
-          description: The Petri execution the record belongs to, with `firing`.
-        firing:
-          type: integer
-          format: uint64
-          description: The Petri firing the record belongs to, with `execution`.
-
-    PetriPlatformRecordAppendRequest:
-      description: One platform record to store for the run.
-      type: object
-      required:
-        - record
-      properties:
-        record:
-          type: object
-          additionalProperties: true
-          description: The platform record, tagged by `kind`.
-        execution:
-          type: integer
-          format: uint64
-          description: The Petri execution the record belongs to, with `firing`.
-        firing:
-          type: integer
-          format: uint64
-          description: The Petri firing the record belongs to, with `execution`.
-
-    PetriPlatformRecordList:
-      description: The run's platform records, in `seq` order.
-      type: object
-      required:
-        - records
-      properties:
-        records:
-          type: array
-          items:
-            $ref: "#/components/schemas/PetriPlatformRecord"
 
     CommandTermination:
       description: Terminal state for a command execution.
@@ -11702,11 +11325,9 @@ components:
         usage:
           $ref: "#/components/schemas/Usage"
           description: >-
-            The stage's usage: the session tree's tokens and cost, live and
-            once the stage ends. Every answer is priced once by lithos-llm
-            (the provider's reported cost, else the catalog's price for the
-            route) and summed; the cost is absent only when an answer had
-            neither.
+            Token counts and reported cost from completed model calls in this
+            visit, including retries. A missing route still contributes to the
+            total. Unknown counters are null and incomplete cost is omitted.
         model:
           oneOf:
             - $ref: "#/components/schemas/UsageModelRef"
@@ -11744,12 +11365,9 @@ components:
             $ref: "#/components/schemas/ModelUsage"
           default: []
           description: >-
-            The completed stage's `usage` split by model, as `stage.completed`
-            reported it: the root session's route and each subagent's own
-            model, a subagent whose model the catalog does not know priced at
-            the root's. Sums to `usage`. Empty while the stage runs and for
-            stages without a coding agent; the usage rollup then puts `usage`
-            under `model`.
+            Completed calls grouped by the recorded provider and model for
+            this stage visit. Calls without both identifiers contribute only
+            to the stage total. The list is empty for an unfinished stage.
         agent:
           oneOf:
             - $ref: "#/components/schemas/AgentSessionProjection"
@@ -12829,11 +12447,7 @@ components:
         graph:
           $ref: "#/components/schemas/RunGraph"
           description: |
-            The display graph: the workflow Petri admitted, reduced to what
-            the read side names. The DOT it was written in is `graph_source`.
-        graph_source:
-          type: ["string", "null"]
-          description: The entrypoint workflow's DOT as written.
+            The workflow stages and edges admitted for this run.
         workflow_slug:
           type: ["string", "null"]
         workflow_version_id:
@@ -12871,15 +12485,15 @@ components:
             - $ref: "#/components/schemas/ForkSourceRef"
             - type: "null"
         admission:
-          $ref: "#/components/schemas/PetriAdmission"
+          $ref: "#/components/schemas/WorkflowAdmission"
           description: |
-            What Petri admitted for the run at create time: the graphs it
+            What Scarlett admitted for the run at create time: the graphs it
             executes and resumes from.
 
     RunGraph:
       description: |
         The display graph of a run: the admitted workflow's name, goal,
-        stages and edges, read off the graph Petri admitted at create time.
+        stages and edges, read off the graph Scarlett admitted at create time.
         Lowering artifacts (the goal check, a synthetic fan-in) are left out;
         the stages are the nodes the workflow declares, including imported nodes.
       type: object
@@ -12887,7 +12501,7 @@ components:
       properties:
         name:
           type: string
-          description: The workflow's name, the DOT `digraph` name.
+          description: The workflow name.
         goal:
           type: string
           description: The run's goal as the run displays it; empty when the workflow has none.
@@ -12923,22 +12537,22 @@ components:
         to:
           type: string
 
-    PetriAdmission:
+    WorkflowAdmission:
       description: |
-        What Petri admitted for a run at create time: the lowered root graph
+        What Scarlett admitted for a run at create time: the lowered root graph
         and the pre-lowered child graphs, every one persisted in the blob
         store before the run exists.
       type: object
       required: [graph]
       properties:
         graph:
-          $ref: "#/components/schemas/PetriGraphRef"
+          $ref: "#/components/schemas/WorkflowGraphRef"
         children:
           type: array
           items:
-            $ref: "#/components/schemas/PetriGraphRef"
+            $ref: "#/components/schemas/WorkflowGraphRef"
 
-    PetriGraphRef:
+    WorkflowGraphRef:
       description: An admitted graph in the blob store, verified by digest on load.
       type: object
       required: [blob, digest]
@@ -13577,11 +13191,11 @@ components:
         execution:
           type: integer
           format: uint64
-          description: The Petri execution of the fork position.
+          description: The execution of the fork position.
         firing:
           type: integer
           format: uint64
-          description: The Petri firing of the fork position.
+          description: The firing of the fork position.
         rerun_last:
           type: boolean
           description: Whether the position's stage runs again in the new run.
@@ -13664,11 +13278,11 @@ components:
         execution:
           type: integer
           format: uint64
-          description: The Petri execution the checkpoint belongs to.
+          description: The execution the checkpoint belongs to.
         firing:
           type: integer
           format: uint64
-          description: The Petri firing the checkpoint belongs to.
+          description: The firing the checkpoint belongs to.
         attempt:
           type: integer
           format: uint32
@@ -13683,7 +13297,7 @@ components:
           format: uint32
         workspace:
           type: ["string", "null"]
-          description: The Petri workspace id the commit was made in.
+          description: The workspace id the commit was made in.
         run_commit_sha:
           type: ["string", "null"]
         diff_summary:
@@ -14413,7 +14027,7 @@ components:
     # ── Stage / Turn Schemas ─────────────────────────────────────────────
 
     StageId:
-      description: Canonical stage execution identifier in `node_id@visit` form.
+      description: Stage identifier in `node_id@visit` form.
       type: string
       example: verify@2
 

@@ -364,6 +364,7 @@ const BROWSER_READ_PATHS: &[&str] = &[
     "/web/factory/projects/{id}/health/thresholds",
     "/web/factory/projects/{id}/metrics",
     "/web/factory/projects/{id}/daily",
+    "/web/factory/projects/{id}/events",
     "/web/factory/projects/{id}/goals",
     "/web/verification",
 ];
@@ -519,7 +520,7 @@ fn native_flow_path(path: &str) -> bool {
     }
     match segments.next() {
         None => true,
-        Some("diagram") => segments.next().is_none(),
+        Some("diagram" | "replay") => segments.next().is_none(),
         Some(_) => false,
     }
 }
@@ -1017,11 +1018,15 @@ mod tests {
     fn install_routes_allow_same_origin_and_public_canonical_hosts() {
         let same_origin = local("PUT", "/install/server");
         assert!(response(&same_origin).is_none());
-        let public = request(
+        let mut public = request(
             "GET",
             "/install/github/app/redirect?state=nonce&code=code",
             "install.example.com",
             "https://install.example.com",
+        );
+        public.headers_mut().insert(
+            "x-forwarded-proto",
+            "https".parse().expect("valid header"),
         );
         assert!(response(&public).is_none());
     }
@@ -1148,7 +1153,12 @@ mod tests {
                 .status(),
             StatusCode::UNAUTHORIZED
         );
-        assert!(response(&rebound(Method::GET)).is_none());
+        assert_eq!(
+            response(&rebound(Method::GET))
+                .expect("remote loopback rebound GET must be rejected")
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
     }
 
     #[test]

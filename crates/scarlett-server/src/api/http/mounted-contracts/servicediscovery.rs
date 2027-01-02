@@ -12,7 +12,7 @@ async fn health_and_readiness_return_json_contracts() -> TestResult {
     assert_eq!(headers[header::CONTENT_TYPE], "application/json");
     assert_eq!(
         serde_json::from_slice::<Value>(&health)?,
-        json!({"success":true,"status":"ok","mode":"normal"})
+        json!({"success":true,"status":"ok","mode":"normal","run_engine":{"status":"running","error":null}})
     );
 
     assert_dispatcher_inactive(&router).await?;
@@ -94,7 +94,7 @@ async fn health_reflects_origin_in_cors_headers() -> TestResult {
     let body = to_bytes(response.into_body(), 1024).await?;
     assert_eq!(
         serde_json::from_slice::<Value>(&body)?,
-        json!({"success":true,"status":"ok","mode":"normal"})
+        json!({"success":true,"status":"ok","mode":"normal","run_engine":{"status":"running","error":null}})
     );
     Ok(())
 }
@@ -254,7 +254,13 @@ async fn local_auth_me_returns_local_user_identity() -> TestResult {
                 "name": "Local user",
                 "organizationId": "local"
             },
-            "provider": "local"
+            "provider": "local",
+            "builderAccess": {
+                "canWriteAgents": true,
+                "canWriteSkills": true,
+                "canUseFavorites": true,
+                "canReadInfrastructure": true
+            }
         })
     );
     Ok(())
@@ -263,7 +269,7 @@ async fn local_auth_me_returns_local_user_identity() -> TestResult {
 #[tokio::test]
 async fn missing_mcp_server_transport_suffix_returns_structured_not_found() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = mcp_authenticated(&fx, router_for(&fx).await?, MCP_TEST_PROJECT).await?;
 
     let (status, headers, body) =
         raw(&router, Method::GET, "/api/mcp/no-such-server/mcp", None).await?;

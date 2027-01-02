@@ -18,12 +18,38 @@ pub async fn compare_run(
     source: &str,
 ) -> Result<Value, Error> {
     assert!(!project.is_empty());
-    assert!(!source.is_empty());
     let candidate = api::definition(source)?;
     let history = api::read_log(pool, project, run, execution, false)
         .await?
         .ok_or(Error::RowNotFound)?;
     compare(history, candidate)
+}
+
+pub async fn replay_run(
+    pool: &PgPool,
+    project: &str,
+    run: Uuid,
+    execution: Option<i32>,
+) -> Result<Value, Error> {
+    let history = api::read_log(pool, project, run, execution, false)
+        .await?
+        .ok_or(Error::RowNotFound)?;
+    let records = history.records.len();
+    let state = api::replay(history.graph, &history.records)?;
+    let finished = state.finished();
+    let status = finished.then(|| state.status());
+    if let Some(recorded) = history.status.as_deref() {
+        let active = matches!(recorded, "running" | "waiting-budget");
+        if finished == active || (finished && json!(status) != recorded) {
+            return Err(invalid());
+        }
+    }
+    Ok(json!({
+        "execution": history.execution,
+        "records": records,
+        "finished": finished,
+        "status": status,
+    }))
 }
 
 fn effect<'a>(state: &'a State, command: &Command) -> Option<(&'a str, &'a str, Option<u64>)> {
@@ -103,12 +129,7 @@ fn replay_original(
     let Record::Host(event) = history.records.get(cursor).ok_or_else(invalid)? else {
         return Err(invalid());
     };
-    if cursor != 0
-        && matches!(
-            event,
-            scarlett_flow::Event::Started { .. } | scarlett_flow::Event::StartedWithCounts { .. }
-        )
-    {
+    if cursor != 0 && event.is_start() {
         return Err(invalid());
     }
     (original, expected) = apply(original, event.to_owned(), expected);
@@ -215,7 +236,7 @@ fn compare(history: api::ExecutionLog, candidate: CheckedGraph) -> Result<Value,
         )?;
         cursor = end;
     }
-    if original.record_count() != cursor || original.finished() == (status == Some("running")) {
+    if original.record_count() != cursor || original.finished() == matches!(status, Some("running" | "waiting-budget")) {
         return Err(invalid());
     }
     if let Some(status) = status

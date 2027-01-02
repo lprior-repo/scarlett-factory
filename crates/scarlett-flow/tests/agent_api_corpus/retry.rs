@@ -18,7 +18,13 @@ nodes:
 
 #[test]
 fn step_without_retry_config_runs_once_and_fails() -> Res {
-    let run = Plan::new(&retried(1))
+    let yaml = r#"
+entry: step1
+nodes:
+  step1: {step: noop, config: {result: "success"}, next: step2}
+  step2: {step: noop, config: {}}
+"#;
+    let run = Plan::new(yaml)
         .input(json!({}))
         .fault("step2", Fault::Always)
         .detail("step2", "Step failed", json!({}))
@@ -30,6 +36,31 @@ fn step_without_retry_config_runs_once_and_fails() -> Res {
     assert_eq!(run.count("step1"), 1);
     assert_eq!(run.count("step2"), 1);
     assert!(run.retry_delays.is_empty());
+    Ok(())
+}
+
+#[test]
+fn step_policy_overrides_workflow_retry_policy() -> Res {
+    let inherited = r#"
+retry: {attempts: 3, delay: 10ms, factor: 1, jitter: false}
+entry: step1
+nodes:
+  step1: {step: noop, config: {}}
+"#;
+    let overridden = r#"
+retry: {attempts: 3, delay: 10ms, factor: 1, jitter: false}
+entry: step1
+nodes:
+  step1: {step: noop, config: {}, retry: {attempts: 2, delay: 20ms, factor: 1, jitter: false}}
+"#;
+    let default_run = Plan::new(inherited).fault("step1", Fault::Always).run()?;
+    assert_eq!(default_run.status, RunStatus::Failed);
+    assert_eq!(default_run.count("step1"), 3);
+    assert_eq!(default_run.retry_delays, vec![10, 10]);
+    let override_run = Plan::new(overridden).fault("step1", Fault::Always).run()?;
+    assert_eq!(override_run.status, RunStatus::Failed);
+    assert_eq!(override_run.count("step1"), 2);
+    assert_eq!(override_run.retry_delays, vec![20]);
     Ok(())
 }
 

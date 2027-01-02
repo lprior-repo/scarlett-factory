@@ -8,8 +8,7 @@ use sqlx::postgres::PgRow;
 use std::sync::LazyLock;
 
 pub(super) const SPAN_TABLE: &str = "public.scarlett_ai_spans";
-const SCORE_TABLE: &str = "public.scarlett_score_events";
-const FEEDBACK_TABLE: &str = "public.scarlett_feedback_events";
+const EVENT_TABLE: &str = "public.scarlett_observability_events";
 
 pub(super) const IDENTITIES: [&str; 4] = ["organizationId", "resourceId", "traceId", "spanId"];
 
@@ -138,7 +137,17 @@ pub(in crate::units) fn compile_predicate(
     counter: &mut usize,
     scope: &ObservabilityScope,
 ) -> String {
-    let col = |field: &str| format!("{prefix}.\"{field}\"");
+    let col = |field: &str| {
+        if prefix != "event_rel" {
+            return format!("{prefix}.\"{field}\"");
+        }
+        let value = format!("{prefix}.payload->>'{field}'");
+        match field {
+            "startedAt" | "endedAt" => format!("CASE WHEN pg_input_is_valid({value}, 'timestamp with time zone') THEN ({value})::timestamptz END"),
+            "durationMs" | "timeToFirstChunkMs" | "timeToFirstTokenMs" => format!("CASE WHEN pg_input_is_valid({value}, 'double precision') THEN ({value})::float8 END"),
+            _ => format!("({value})"),
+        }
+    };
     let next_ph = |params: &mut Vec<Param>, counter: &mut usize, param: Param| -> String {
         params.push(param);
         *counter += 1;
@@ -243,21 +252,16 @@ pub(in crate::units) fn compile_predicate(
             quantifier,
             predicate,
         } => {
-            let table = match collection.as_str() {
-                "spans" => {
-                    format!("(SELECT *, \"source\" AS \"executionSource\" FROM {SPAN_TABLE})")
-                }
-                "scores" => SCORE_TABLE.to_owned(),
-                _ => FEEDBACK_TABLE.to_owned(),
+            let exists = if collection == "spans" {
+                let nested = compile_predicate(predicate, "rel", params, counter, scope);
+                let related_scope = scope.span_predicate("rel.");
+                format!("EXISTS (SELECT 1 FROM (SELECT *, \"source\" AS \"executionSource\" FROM {SPAN_TABLE}) rel WHERE rel.\"traceId\" = {prefix}.\"traceId\" AND {related_scope} AND rel.\"endedAt\" IS NOT NULL AND ({nested}))")
+            } else {
+                let nested = compile_predicate(predicate, "event_rel", params, counter, scope);
+                let related_scope = scope.event_predicate("event_rel.");
+                let kind = if collection == "scores" { "score" } else { "feedback" };
+                format!("EXISTS (SELECT 1 FROM {EVENT_TABLE} event_rel WHERE event_rel.kind = '{kind}' AND event_rel.payload->>'traceId' = {prefix}.\"traceId\" AND {related_scope} AND ({nested}))")
             };
-            let nested = compile_predicate(predicate, "rel", params, counter, scope);
-            let related_scope = match collection.as_str() {
-                "spans" => scope.span_predicate("rel."),
-                _ => scope.event_predicate("rel."),
-            };
-            let exists = format!(
-                "EXISTS (SELECT 1 FROM {table} rel WHERE rel.\"traceId\" = {prefix}.\"traceId\" AND {related_scope} AND rel.\"endedAt\" IS NOT NULL AND ({nested}))"
-            );
             if quantifier == "none" {
                 format!("NOT {exists}")
             } else {

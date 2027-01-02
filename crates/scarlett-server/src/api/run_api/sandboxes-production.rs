@@ -32,6 +32,9 @@ const CONTAINED: ResolveFlags = ResolveFlags::BENEATH
     .union(ResolveFlags::NO_SYMLINKS)
     .union(ResolveFlags::NO_XDEV)
     .union(ResolveFlags::NO_MAGICLINKS);
+const WORKSPACE_ANCHOR: ResolveFlags = ResolveFlags::BENEATH
+    .union(ResolveFlags::NO_SYMLINKS)
+    .union(ResolveFlags::NO_MAGICLINKS);
 
 #[derive(Clone)]
 pub struct DatabasePorts {
@@ -365,7 +368,7 @@ impl LocalSandbox {
         let system_root = fs::open("/", DIRECTORY, Mode::empty())
             .map_err(|_| PortError::Reconnect("local workspace is inaccessible".to_string()))?;
         let relative = path.strip_prefix("/").map_err(|_| PortError::PathEscape)?;
-        let root = fs::openat2(&system_root, relative, DIRECTORY, Mode::empty(), CONTAINED)
+        let root = fs::openat2(&system_root, relative, DIRECTORY, Mode::empty(), WORKSPACE_ANCHOR)
             .map_err(|_| PortError::Reconnect("local workspace is inaccessible".to_string()))?;
         let id = local_native_id(path.to_str().ok_or(PortError::PathEscape)?)?.to_string();
         Ok(Self { root, path, id })
@@ -692,7 +695,16 @@ mod tests {
     async fn local_files_round_trip_and_reject_symlinks() -> Result<(), Box<dyn std::error::Error>>
     {
         let directory = tempfile::tempdir()?;
-        let sandbox = LocalSandbox::new(directory.path().to_str().ok_or("path")?)?;
+        let workspace = directory.path().canonicalize()?;
+        let system_root = fs::open("/", DIRECTORY, Mode::empty())?;
+        fs::openat2(
+            &system_root,
+            workspace.strip_prefix("/")?,
+            DIRECTORY,
+            Mode::empty(),
+            WORKSPACE_ANCHOR,
+        )?;
+        let sandbox = LocalSandbox::new(workspace.to_str().ok_or("path")?)?;
         sandbox.upload("nested/note.txt", b"hello").await?;
         assert_eq!(sandbox.download("nested/note.txt").await?, b"hello");
         let entries = sandbox.list_dir(".", 2).await?;
@@ -721,7 +733,16 @@ mod tests {
     {
         let directory = tempfile::tempdir()?;
         let outside = tempfile::tempdir()?;
-        let sandbox = LocalSandbox::new(directory.path().to_str().ok_or("path")?)?;
+        let workspace = directory.path().canonicalize()?;
+        let system_root = fs::open("/", DIRECTORY, Mode::empty())?;
+        fs::openat2(
+            &system_root,
+            workspace.strip_prefix("/")?,
+            DIRECTORY,
+            Mode::empty(),
+            WORKSPACE_ANCHOR,
+        )?;
+        let sandbox = LocalSandbox::new(workspace.to_str().ok_or("path")?)?;
         fs::mkfifoat(&sandbox.root, "fifo", Mode::from_raw_mode(0o600))?;
         assert!(sandbox.download("fifo").await.is_err());
         let external = outside.path().join("secret");

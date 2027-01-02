@@ -43,6 +43,10 @@ async fn fixture() -> TestResult<Fixture> {
     }
     for (key, config) in [
         (
+            "org:$orgId",
+            json!({"access": [{"principal": "self", "role": "owner"}]}),
+        ),
+        (
             "team:$orgId:$teamId",
             json!({
                 "access": [{"principal": "self", "role": "editor"}],
@@ -102,7 +106,8 @@ async fn authorized_agent_binds_its_key_and_held_scopes() -> TestResult {
     assert_eq!(bound.run_scopes, vec!["team:local:eng"]);
     assert_eq!(bound.org_id, "local");
     assert_eq!(bound.project_id, fixture.project);
-    assert!(bound.scopes.get("team:$orgId:$teamId").is_some());
+    assert_eq!(bound.scopes["team:$orgId:$teamId"]["belongsTo"], "org:$orgId");
+    assert!(bound.scopes.get("org:$orgId").is_some());
     assert!(bound.scopes.get("policy:$orgId").is_some());
 
     let evaluator = knowledge_binding::evaluator(&bound)?;
@@ -311,6 +316,9 @@ async fn stored_fixture() -> TestResult<StoredFixture> {
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
     super::contract::agent_api::stored_scope::test_support::scope_raw_inserts(&storage.pool)
         .await?;
+    sqlx::query("INSERT INTO projects (id,org_id,created_by,name,created_at,updated_at) VALUES ('a1000000-0000-4000-8000-000000000011','local','local','knowledge binding',now(),now()) ON CONFLICT (id) DO NOTHING")
+        .execute(&storage.pool)
+        .await?;
     let router = crate::units::test_app(storage);
     Ok(StoredFixture { _db: db, router })
 }
@@ -326,7 +334,8 @@ async fn send(
         .method(method)
         .uri(path)
         .header(header::HOST, "localhost")
-        .header(header::ORIGIN, "http://localhost");
+        .header(header::ORIGIN, "http://localhost")
+        .header("x-scarlett-project", "a1000000-0000-4000-8000-000000000011");
     let body = match body {
         Some(value) => {
             builder = builder.header(header::CONTENT_TYPE, "application/json");

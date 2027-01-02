@@ -267,11 +267,8 @@ pub(super) async fn handle(
             Err((status, error)) => return native_json(status, error, headers),
         };
         let client = local.then_some((&storage.pool, &scope));
-        let Some(client) = client else {
-            return observability_unavailable(request.uri().query(), headers);
-        };
         return match super::observability_discovery::read_metric(
-            Some(client),
+            client,
             &path,
             request.uri().query(),
         )
@@ -405,6 +402,14 @@ pub(crate) fn capabilities_snapshot(request: &Request) -> Value {
         flags["scores"] = json!({"list": true, "aggregate": true, "breakdown": true, "timeseries": true, "percentiles": true});
         flags["feedback"] = json!(true);
         flags["feedbackReplacement"] = json!(true);
+        flags["traceQuery"] = json!(true);
+        flags["spanQuery"] = json!(true);
+        flags["spanQueryContextFields"] = json!(true);
+        flags["spanQueryDurationSort"] = json!(true);
+        flags["spanQueryModelFields"] = json!(true);
+        flags["spanQueryModelProviderSort"] = json!(true);
+        flags["spanQueryOutcomeFields"] = json!(true);
+        flags["spanAggregateModelDimensions"] = json!(true);
         flags["threadQuery"] = json!(true);
         flags["threadQueryRows"] = json!(true);
         flags["spanAggregate"] = json!(true);

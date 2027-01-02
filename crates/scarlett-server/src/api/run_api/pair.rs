@@ -78,7 +78,7 @@ async fn unsupported_inner(
     match authorize(request, state, id).await {
         Ok(_) => ApiError::with_code(
             axum::http::StatusCode::NOT_IMPLEMENTED,
-            "Pairing with a run's agent stage is not supported: the pair session ran through the legacy executor, which Petri replaced. Use an Ask Scarlett session on the run instead.",
+            "Pairing with a run's agent stage is not supported. Use an Ask Scarlett session on the run instead.",
             "pair_unsupported",
         ).into_response(),
         Err(response) => response,

@@ -291,7 +291,7 @@ async fn launch(
            AND p.status IN ('running','waiting-budget') AND s.queue='wait' AND s.state='queued' AND s.signal IS NULL
            AND s.claimed_by IS NULL AND s.claim_until IS NULL AND s.local_lease IS NULL
            AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id=s.run_id AND t.execution=s.execution
-                           AND t.firing=s.firing AND t.attempt=s.attempt AND t.kind IN ('timeout','cancel_grace')
+                           AND t.firing=s.firing AND t.attempt=s.attempt AND t.kind IN ('timeout','cancel_grace','stall','run_stall')
                            AND t.due_at<=clock_timestamp())
            AND NOT EXISTS (SELECT 1 FROM flow.inbox i WHERE i.run_id=p.run_id AND i.applied_at IS NULL
                            AND (i.dedupe_key LIKE 'external:control:%'
@@ -484,11 +484,8 @@ async fn resolve(
     row: &sqlx::postgres::PgRow,
 ) -> Result<Resolved, sqlx::Error> {
     if let Some(child) = row.try_get::<Option<Uuid>, _>("child")? {
-        return Ok(Resolved::Done(completed(
-            child,
-            row.try_get("status")?,
-            row.try_get("result")?,
-        )));
+        let status: &str = row.try_get("status")?;
+        return Ok(Resolved::Done(completed(child, status, row.try_get("result")?)));
     }
     match prepare(pool, project, key, job).await? {
         Ok(start) => Ok(Resolved::Launched(
@@ -519,7 +516,8 @@ async fn page(
                AND h.engine_version=$4 AND p.status IN ('running','waiting-budget')
                AND s.state='queued' AND s.queue='wait' AND s.signal IS NULL
                AND s.claimed_by IS NULL AND s.claim_until IS NULL AND s.local_lease IS NULL
-               AND (c.status IS DISTINCT FROM 'running' OR c.parent_run IS DISTINCT FROM p.run_id
+               AND (c.status IS NULL OR c.status NOT IN ('running','waiting-budget')
+                    OR c.parent_run IS DISTINCT FROM p.run_id
                     OR c.shard<>p.shard OR c.engine_version<>p.engine_version)
                AND (s.run_id,s.execution,s.firing,s.attempt)>($5,$6,$7,$8)
              ORDER BY s.run_id,s.execution,s.firing,s.attempt LIMIT $9",

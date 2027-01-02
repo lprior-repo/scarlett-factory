@@ -274,6 +274,16 @@ mod tests {
             ))
             .execute(&pool)
             .await?;
+            sqlx::raw_sql(include_str!(
+                "../../../../../../migrations/0430-agent-run-tools.sql"
+            ))
+            .execute(&pool)
+            .await?;
+            sqlx::raw_sql(include_str!(
+                "../../../../../../migrations/0440-agent-run-tools-scope.sql"
+            ))
+            .execute(&pool)
+            .await?;
             sqlx::query(
                 "CREATE TABLE projects (\
                  id uuid PRIMARY KEY, org_id text NOT NULL, created_by text NOT NULL, \

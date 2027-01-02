@@ -14,6 +14,7 @@ path = "src/main.rs"
 [dependencies]
 scarlett-scrub = { path = "../scarlett-scrub" }
 aes-gcm = "0.10.3"
+argon2 = "0.5"
 async-trait = "0.1"
 anyhow = "1"
 async_zip = { version = "0.0.18", features = ["tokio", "deflate"] }
@@ -45,8 +46,13 @@ ipnet = "2"
 jiff = { version = "1.1.1", features = ["serde"] }
 multer = "3"
 regex = "1"
+rquickjs = "=0.15.0"
 rig-core = { version = "=0.47.1", default-features = false }
 rig-reqwest = "=0.47.1"
+opentelemetry = { version = "=0.33.1", default-features = false, features = ["trace"] }
+opentelemetry_sdk = { version = "=0.33.1", default-features = false, features = ["trace"] }
+opentelemetry-otlp = { version = "=0.33.1", default-features = false, features = ["trace", "http-json", "reqwest-client", "reqwest-rustls"] }
+opentelemetry-http = { version = "=0.33.1", default-features = false, features = ["reqwest-rustls", "reqwest"] }
 ring = "0.17"
 rustix = { version = "1", features = ["fs", "process"] }
 ryu-js = "=1.0.4"
@@ -61,6 +67,7 @@ scarlett-schedules = { path = "../scarlett-schedules" }
 scarlett-router = { path = "../scarlett-router" }
 scarlett-runtime = { path = "../scarlett-runtime" }
 serde = { version = "1", features = ["derive"] }
+strsim = "0.11.1"
 serde_json = { version = "1", features = ["preserve_order", "raw_value", "float_roundtrip"] }
 sha2 = "0.10"
 sqlparser = { version = "=0.61.0", default-features = false, features = ["std"] }

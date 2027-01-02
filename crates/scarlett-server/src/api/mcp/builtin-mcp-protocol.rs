@@ -7,7 +7,7 @@ use axum::extract::Request;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
-const BODY_LIMIT: usize = 1_048_576;
+pub(super) const BODY_LIMIT: usize = 1_048_576;
 const BATCH_LIMIT: usize = 64;
 const LEGACY_REVISIONS: [&str; 5] = [
     "2025-11-25",
@@ -52,7 +52,8 @@ impl From<(i64, String)> for RpcError {
 pub(super) struct Context<'a> {
     pub(super) server: &'a Server,
     pub(super) catalogue: Catalogue,
-    pub(super) scope: Result<Scope, ScopeError>,
+    scope: Result<Scope, ScopeError>,
+    scope_verified: bool,
 }
 
 impl<'a> Context<'a> {
@@ -61,7 +62,12 @@ impl<'a> Context<'a> {
             server,
             catalogue: Catalogue::new(server, request),
             scope: Scope::requested(request),
+            scope_verified: false,
         }
+    }
+
+    pub(super) fn verified(server: &'a Server, catalogue: Catalogue, scope: Scope) -> Self {
+        Self { server, catalogue, scope: Ok(scope), scope_verified: true }
     }
 
     pub(super) async fn scope(&self) -> Result<Scope, RpcError> {
@@ -72,6 +78,7 @@ impl<'a> Context<'a> {
 
     pub(super) async fn optional_scope(&self) -> Result<Option<Scope>, RpcError> {
         match &self.scope {
+            Ok(scope) if self.scope_verified => Ok(Some(scope.clone())),
             Ok(scope) => scope
                 .clone()
                 .verify()
@@ -145,7 +152,7 @@ pub(super) async fn handle_post(request: Request, context: &Context<'_>) -> Resp
         }
         let mut replies = Vec::with_capacity(items.len());
         for item in items {
-            if let Some(reply) = dispatch_message(item, context).await {
+            if let Some(reply) = dispatch_message(item, context, &LEGACY_REVISIONS).await {
                 replies.push(reply);
             }
         }
@@ -158,13 +165,17 @@ pub(super) async fn handle_post(request: Request, context: &Context<'_>) -> Resp
     if let Some(response) = modern::respond(&headers, &value, context).await {
         return response;
     }
-    match dispatch_message(&value, context).await {
+    match dispatch_message(&value, context, &LEGACY_REVISIONS).await {
         Some(reply) => native_json(StatusCode::OK, reply, &headers),
         None => accepted(&headers),
     }
 }
 
-async fn dispatch_message(message: &Value, context: &Context<'_>) -> Option<Value> {
+pub(super) async fn dispatch_message(
+    message: &Value,
+    context: &Context<'_>,
+    revisions: &[&str],
+) -> Option<Value> {
     let Some(object) = message.as_object() else {
         return Some(invalid_request(Value::Null));
     };
@@ -188,7 +199,7 @@ async fn dispatch_message(message: &Value, context: &Context<'_>) -> Option<Valu
         Some(_) => return Some(invalid_request(id)),
     };
     let result = match method.unwrap_or_default() {
-        "initialize" => initialize(params).map_err(RpcError::from),
+        "initialize" => initialize(params, revisions).map_err(RpcError::from),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(context.catalogue.tools()),
         "tools/call" => match context.optional_scope().await {
@@ -205,17 +216,19 @@ async fn dispatch_message(message: &Value, context: &Context<'_>) -> Option<Valu
     })
 }
 
-fn initialize(params: Option<&serde_json::Map<String, Value>>) -> Result<Value, (i64, String)> {
+fn initialize(
+    params: Option<&serde_json::Map<String, Value>>,
+    revisions: &[&str],
+) -> Result<Value, (i64, String)> {
     let params = params.ok_or_else(|| (-32602, "Invalid params".to_owned()))?;
     let version = params
         .get("protocolVersion")
         .and_then(Value::as_str)
         .ok_or_else(|| (-32602, "Invalid params".to_owned()))?;
-    let [latest, ..] = LEGACY_REVISIONS;
-    let version = LEGACY_REVISIONS
-        .into_iter()
-        .find(|revision| *revision == version)
-        .unwrap_or(latest);
+    let Some((latest, _)) = revisions.split_first() else {
+        return Err((-32603, "No supported protocol revision".to_owned()));
+    };
+    let version = if revisions.contains(&version) { version } else { *latest };
     if !params.get("clientInfo").is_some_and(Value::is_object)
         || !params.get("capabilities").is_some_and(Value::is_object)
     {
@@ -241,7 +254,7 @@ fn accepts_json(headers: &HeaderMap) -> bool {
     })
 }
 
-fn json_content_type(headers: &HeaderMap) -> bool {
+pub(super) fn json_content_type(headers: &HeaderMap) -> bool {
     headers
         .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())

@@ -15,10 +15,12 @@ pub struct RunId(Ulid);
 
 impl RunId {
     pub fn parse(value: &str) -> Result<Self, ArtifactError> {
-        value
-            .parse()
-            .map(Self)
-            .map_err(|_| ArtifactError::bad_request("Invalid run ID."))
+        let invalid = || ArtifactError::bad_request("Invalid run ID.");
+        let id = value.parse::<Ulid>().map_err(|_| invalid())?;
+        if id.to_string() != value.to_ascii_uppercase() {
+            return Err(invalid());
+        }
+        Ok(Self(id))
     }
 
     pub fn uuid(self) -> Uuid {
@@ -44,17 +46,10 @@ pub struct StageId {
 
 impl StageId {
     pub fn parse(value: &str) -> Result<Self, ArtifactError> {
-        let (node_id, visit) = value
-            .rsplit_once('@')
-            .filter(|(node, visit)| !node.is_empty() && !visit.is_empty())
-            .ok_or_else(|| ArtifactError::bad_request("Invalid stage ID."))?;
-        let visit = visit
-            .parse::<u32>()
-            .ok()
-            .filter(|visit| *visit > 0)
+        let (node_id, visit) = scarlett_runtime::api_runs::stages::parse_stage_id(value)
             .ok_or_else(|| ArtifactError::bad_request("Invalid stage ID."))?;
         Ok(Self {
-            node_id: node_id.to_string(),
+            node_id: node_id.to_owned(),
             visit,
         })
     }
@@ -392,3 +387,6 @@ pub fn archive_name_allowed(name: &str) -> bool {
     let drive = bytes.first().is_some_and(u8::is_ascii_alphabetic) && bytes.get(1) == Some(&b':');
     !drive && !name.contains('\0') && validate_relative_path("filename", name).is_ok()
 }
+
+#[cfg(test)]
+mod stage_labels;

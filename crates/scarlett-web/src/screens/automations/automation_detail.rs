@@ -412,6 +412,10 @@ pub fn AutomationDetailScreen(project_id: String, id: String) -> Element {
     let run_state = run_results.state;
     let run_page = run_state.peek().data(&run_key).cloned();
     let run_error = run_state.peek().error(&run_key).cloned();
+    let repositories: std::collections::BTreeSet<String> = run_page.as_ref()
+        .into_iter().flat_map(|page| page.data.iter())
+        .map(|run| run.repository())
+        .filter(|repo| !repo.is_empty() && repo != "unknown").collect();
     let path = automations_path(&project_id);
     let detail_path = current
         .as_ref()
@@ -474,6 +478,9 @@ pub fn AutomationDetailScreen(project_id: String, id: String) -> Element {
                         label { r#for: "run-repo", "Repo" }
                         select { id: "run-repo", value: "{repo}", onchange: move |event| replace_query(repo_path.clone(), &repo_params, &[("repo", Some(event.value())), ("page", None)]),
                             option { value: "", selected: repo.is_empty(), "All repos" }
+                            for repository in repositories.iter() {
+                                option { value: "{repository}", selected: repo == repository.as_str(), "{repository}" }
+                            }
                         }
                         label { r#for: "run-created", "Time" }
                         select { id: "run-created", value: "{created}", onchange: move |event| replace_query(created_path.clone(), &created_params, &[("created", Some(event.value())), ("page", None)]),

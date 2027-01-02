@@ -82,6 +82,15 @@ async fn change(
     if !locked.running {
         return Ok(HoldChange::Ended);
     }
+    change_locked(tx, run, reason, place).await
+}
+
+async fn change_locked(
+    tx: &mut Transaction<'_, Postgres>,
+    run: Uuid,
+    reason: HoldReason,
+    place: bool,
+) -> Result<HoldChange, sqlx::Error> {
     let changed = if place {
         holds::place(tx, run, reason).await?
     } else {
@@ -92,6 +101,25 @@ async fn change(
     } else {
         HoldChange::Unchanged
     })
+}
+
+pub async fn set_execution_paused(
+    pool: &PgPool,
+    project: &str,
+    run: Uuid,
+    execution: i32,
+    paused: bool,
+) -> Result<HoldChange, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let Some(locked) = lock(&mut tx, project, run).await? else {
+        return Ok(HoldChange::Missing);
+    };
+    if !locked.running || locked.execution != execution {
+        return Ok(HoldChange::Ended);
+    }
+    let changed = change_locked(&mut tx, run, HoldReason::Paused, paused).await?;
+    tx.commit().await?;
+    Ok(changed)
 }
 
 pub async fn discard_api(

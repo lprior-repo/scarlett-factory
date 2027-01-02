@@ -235,14 +235,6 @@ impl Api {
         decode_text(response, "image/svg+xml")
     }
 
-    pub async fn graph_source(&self, project: &str, id: &str) -> Result<String, ApiError> {
-        let mut request =
-            RequestSpec::new(RequestMethod::Get, run_url(id, "/graph/source"), project);
-        request.accept = "text/vnd.graphviz".to_owned();
-        let response = self.send(request).await?;
-        decode_text(response, "text/vnd.graphviz")
-    }
-
     pub async fn stages(&self, project: &str, id: &str) -> Result<Page<Stage>, ApiError> {
         let mut offset = 0_u64;
         let mut data = Vec::new();

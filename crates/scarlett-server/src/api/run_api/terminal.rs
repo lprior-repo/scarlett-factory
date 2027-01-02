@@ -350,7 +350,7 @@ async fn admit(run: &str, parts: &mut Parts) -> Result<Response, Response> {
         }))
 }
 
-fn origin_allowed(headers: &HeaderMap) -> bool {
+pub(in crate::units) fn origin_allowed(headers: &HeaderMap) -> bool {
     let mut origins = headers.get_all(header::ORIGIN).iter();
     let Some(origin) = origins.next() else {
         return true;

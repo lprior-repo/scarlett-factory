@@ -3,10 +3,16 @@ use scarlett_runtime::turn::funded_http::CallFunding;
 use super::super::contract::ProjectScope;
 use super::AgentProvider;
 
-/// The budget tier a direct interactive agent call is admitted under. Fleet
-/// dispatches name their own role tier; an interactive generate or stream has
-/// no role, so it uses the standard tier rather than borrowing a fleet one.
-pub(super) const DIRECT_TIER: &str = "mid";
+fn direct_tier(provider: &str, model: &str) -> &'static str {
+    let model = model.rsplit('/').next().map_or(model, str::trim);
+    if provider.starts_with("local-") || provider.starts_with("glimmer-") {
+        "cheap"
+    } else if model.starts_with("gpt-6") && (model.contains("-sol") || model.contains("-astra")) {
+        "smart"
+    } else {
+        "mid"
+    }
+}
 
 /// Budget identity for one provider send.
 ///
@@ -22,7 +28,6 @@ pub(super) fn for_call(
     model: &str,
     agent_id: &str,
     run_id: &str,
-    tier: &str,
 ) -> Option<CallFunding> {
     let scope = scope?;
     let visible = model.split_once('/').map_or(model, |(_, id)| id).trim();
@@ -32,7 +37,7 @@ pub(super) fn for_call(
         scope.project_id(),
         agent_id,
         run_id,
-        tier,
+        direct_tier(provider.name(), model),
         provider.name(),
         visible,
     )
@@ -56,9 +61,22 @@ pub(in crate::units) fn for_provider(
         scope.project_id(),
         agent_id,
         run_id,
-        DIRECT_TIER,
+        direct_tier(provider, model),
         provider,
         model,
     )
     .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::direct_tier;
+
+    #[test]
+    fn direct_calls_use_the_model_budget_tier() {
+        assert_eq!(direct_tier("local-3090-llama", "muse"), "cheap");
+        assert_eq!(direct_tier("surplus", "openai/gpt-6-luna"), "mid");
+        assert_eq!(direct_tier("openai-codex", "gpt-6.2-sol"), "smart");
+        assert_eq!(direct_tier("topapi", "gpt-6.2-astra"), "smart");
+    }
 }

@@ -405,6 +405,10 @@ async fn detail_branch_and_trajectory_exclude_foreign_org_and_user_spans() -> Te
     )
     .await?;
 
+    let (status, foreign) = get_json(&router, &format!("{TRACE_DETAIL}/TSCO/spans/user-foreign")).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(foreign, json!({"error":"Span not found"}));
+
     let (_, detail) = get_json(&router, &format!("{TRACE_DETAIL}/TSCO")).await?;
     assert_eq!(
         span_ids(&detail, "spans"),

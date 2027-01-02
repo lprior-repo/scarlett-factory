@@ -380,6 +380,9 @@ async fn apply_updates(
     for (_, save) in batch {
         match &save.finish {
             Some((_, result)) => results.push(Some(super::codec::pack(result)?)),
+            None if save.fired.iter().any(|(_, _, kind)| kind == "run_stall") => {
+                results.push(Some(super::codec::pack(r#"{"reason":"run_inactivity_timeout"}"#)?));
+            }
             None => results.push(None),
         }
     }
@@ -397,7 +400,9 @@ async fn apply_updates(
                  next_seq = CASE WHEN i.restarting THEN 0 ELSE i.old_seq + i.record_count END,
                  log_bytes = CASE WHEN i.restarting THEN 0 ELSE i.log_bytes END,
                  status = COALESCE(i.status, r.status),
-                 result = CASE WHEN i.restarting THEN NULL ELSE COALESCE(i.result, r.result) END,
+                 result = CASE WHEN i.restarting THEN NULL
+                               WHEN i.status='cancelled' THEN COALESCE(r.result, i.result)
+                               ELSE COALESCE(i.result, r.result) END,
                  finished_at = CASE WHEN i.status IS NULL THEN r.finished_at ELSE clock_timestamp() END
              FROM input i
              WHERE r.run_id = i.run_id AND r.execution = i.execution

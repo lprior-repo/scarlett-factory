@@ -210,18 +210,7 @@ impl CostRows {
         match row {
             RowData::Goal(goal) => {
                 item.label(cx, ids!(title)).set_text(cx, &goal.title);
-                let detail = if goal.key_results.is_empty() {
-                    "No key results".to_owned()
-                } else {
-                    goal.key_results
-                        .iter()
-                        .map(|result| match result.current_percent {
-                            Some(current) => format!("{}: {current}% / {}%", result.id, result.target_percent),
-                            None => format!("{}: no value / {}%", result.id, result.target_percent),
-                        })
-                        .collect::<Vec<_>>()
-                        .join("; ")
-                };
+                let detail = crate::goal_labels::detail(goal);
                 item.label(cx, ids!(detail)).set_text(cx, &detail);
             }
             RowData::Daily(daily) => {

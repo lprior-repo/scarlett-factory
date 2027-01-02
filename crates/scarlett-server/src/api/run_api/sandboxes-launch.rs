@@ -20,17 +20,19 @@ pub(crate) struct RunSandboxLauncher {
     pool: PgPool,
     resolver: Arc<dyn RunEnvironmentResolver>,
     drivers: DriverProviders,
+    local_enabled: bool,
     trusted: Result<Option<Arc<TrustedWorkerLauncher>>, RemoteFailure>,
 }
 
 impl RunSandboxLauncher {
-    pub(crate) fn new(pool: PgPool, resolver: Arc<dyn RunEnvironmentResolver>) -> Self {
+    pub(crate) fn new(pool: PgPool, resolver: Arc<dyn RunEnvironmentResolver>, local_enabled: bool) -> Self {
         let trusted = TrustedWorkerLauncher::from_environment(pool.clone())
             .map(|launcher| launcher.map(Arc::new));
         Self {
             drivers: DriverProviders::new(pool.clone()),
             pool,
             resolver,
+            local_enabled,
             trusted,
         }
     }
@@ -53,6 +55,13 @@ impl RunSandboxLauncher {
         let project = Uuid::parse_str(&row.1).map_err(|_| RemoteFailure::RunEnded)?;
         Ok(ProjectScope::new(row.0, project))
     }
+}
+
+fn permit_dry_run(dry_run: bool, local_enabled: bool) -> Result<(), RemoteFailure> {
+    if dry_run && !local_enabled {
+        return Err(RemoteFailure::LocalForbidden);
+    }
+    Ok(())
 }
 
 fn placement(
@@ -91,18 +100,21 @@ fn ensure_failure(error: EnsureSandboxError) -> RemoteFailure {
     }
 }
 
-fn exec_spec(command: &RemoteCommand, working_directory: &str) -> ExecSpec {
+fn exec_spec(command: &RemoteCommand, working_directory: &str) -> Result<ExecSpec, RemoteFailure> {
+    if working_directory.is_empty() {
+        return Err(RemoteFailure::Permanent("sandbox working directory is empty"));
+    }
     let mut spec = ExecSpec::new(command.program.clone());
     spec.args = command.args.clone();
     spec.timeout = Some(command.deadline);
     spec.env = command.environment.clone();
+    let base = working_directory.trim_end_matches('/');
     spec.working_dir = Some(match &command.cwd {
-        Some(cwd) if cwd != "." => {
-            format!("{}/{cwd}", working_directory.trim_end_matches('/'))
-        }
-        _ => working_directory.to_owned(),
+        Some(cwd) if cwd != "." => format!("{base}/{cwd}"),
+        _ if base.is_empty() => "/".to_owned(),
+        _ => base.to_owned(),
     });
-    spec
+    Ok(spec)
 }
 
 fn exec_outcome(result: ExecResult, output_limit: usize) -> Result<RemoteOutcome, RemoteFailure> {
@@ -136,12 +148,12 @@ impl RunSandboxLauncher {
             .ensure_run_sandbox(scope, run_id, environment)
             .await
             .map_err(ensure_failure)?;
+        let spec = exec_spec(&command, &ensured.record.working_directory)?;
         let sandbox = self
             .drivers
             .attach(scope, &ensured.record)
             .await
             .map_err(|_| RemoteFailure::Retry)?;
-        let spec = exec_spec(&command, &ensured.record.working_directory);
         let controls = ExecControls {
             term: Some(command.cancel),
             kill: Some(command.kill),
@@ -182,10 +194,22 @@ impl RemoteLauncher for RunSandboxLauncher {
         Box<dyn std::future::Future<Output = Result<RemoteOutcome, RemoteFailure>> + Send + 'a>,
     > {
         Box::pin(async move {
-            if let Some(trusted) = self.trusted.as_ref().map_err(|error| *error)? {
+            let scope = self.scope(command.run_id).await?;
+            let dry_run: bool = sqlx::query_scalar(
+                "SELECT coalesce(context->'args'->'dry_run' = 'true'::jsonb, false)
+                 FROM public.scarlett_api_runs WHERE org=$1 AND project_id=$2 AND run_id=$3",
+            )
+            .bind(scope.org_id())
+            .bind(scope.project_id().to_string())
+            .bind(command.run_id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|_| RemoteFailure::Retry)?
+            .ok_or(RemoteFailure::RunEnded)?;
+            permit_dry_run(dry_run, self.local_enabled)?;
+            if !dry_run && let Some(trusted) = self.trusted.as_ref().map_err(|error| *error)? {
                 return trusted.launch(command).await;
             }
-            let scope = self.scope(command.run_id).await?;
             let environment = decide(
                 self.resolver
                     .resolve_run_environment(&scope, command.run_id)
@@ -224,7 +248,7 @@ mod tests {
 
     #[test]
     fn exec_spec_carries_environment_out_of_arguments() {
-        let spec = exec_spec(&command(), "/workspace/");
+        let spec = exec_spec(&command(), "/workspace/").unwrap();
         assert_eq!(spec.program, "/usr/bin/sh");
         assert_eq!(spec.args, ["-c", "echo hi"]);
         assert_eq!(spec.env.get("MY_VAR").map(String::as_str), Some("a b"));
@@ -237,8 +261,12 @@ mod tests {
                 ..command()
             },
             "/workspace/",
-        );
+        ).unwrap();
         assert_eq!(root.working_dir.as_deref(), Some("/workspace"));
+        let filesystem_root = exec_spec(&RemoteCommand { cwd: None, ..command() }, "/").unwrap();
+        assert_eq!(filesystem_root.working_dir.as_deref(), Some("/"));
+        assert!(matches!(exec_spec(&command(), ""), Err(RemoteFailure::Permanent(_))));
+        assert!(matches!(exec_spec(&RemoteCommand { cwd: None, ..command() }, ""), Err(RemoteFailure::Permanent(_))));
     }
 
     #[test]
@@ -276,6 +304,13 @@ mod tests {
             exec_outcome(flooded, 1024),
             Err(RemoteFailure::OutputLimit)
         ));
+    }
+
+    #[test]
+    fn dry_run_cannot_bypass_disabled_local_execution() {
+        assert_eq!(permit_dry_run(true, false), Err(RemoteFailure::LocalForbidden));
+        assert_eq!(permit_dry_run(true, true), Ok(()));
+        assert_eq!(permit_dry_run(false, false), Ok(()));
     }
 
     #[test]

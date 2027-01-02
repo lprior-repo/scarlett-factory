@@ -1,3 +1,6 @@
+mod alternatives;
+
+pub use alternatives::{AlternativeReplay, AlternativeReplayError, replay_alternative};
 pub use crate::engine::owed;
 use crate::engine::replay_input;
 use crate::{CheckedGraph, Out, Record, State, apply, start};
@@ -132,7 +135,15 @@ fn process_one(
     Ok((state, out, offset))
 }
 
-pub fn catch_up(mut state: State, tail: &[Record]) -> Result<State, ReplayMismatch> {
+pub fn catch_up(state: State, tail: &[Record]) -> Result<State, ReplayMismatch> {
+    observe_replay(state, tail, |_, _| {})
+}
+
+pub fn observe_replay(
+    mut state: State,
+    tail: &[Record],
+    mut before: impl FnMut(&State, &Record),
+) -> Result<State, ReplayMismatch> {
     let mut out = Out::default();
     let mut offset = 0usize;
     let count = tail.len();
@@ -140,6 +151,7 @@ pub fn catch_up(mut state: State, tail: &[Record]) -> Result<State, ReplayMismat
         let actual = tail
             .get(index)
             .ok_or(ReplayMismatch::InvalidRecord { index })?;
+        before(&state, actual);
         let (next_state, next_out, next_offset) = process_one(state, out, offset, index, actual)?;
         state = next_state;
         out = next_out;

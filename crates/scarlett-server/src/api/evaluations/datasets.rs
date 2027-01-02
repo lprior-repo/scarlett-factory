@@ -38,6 +38,8 @@ const ITEMS_IDENTITY_INDEX_DDL: &str = "CREATE INDEX IF NOT EXISTS scarlett_data
 const VERSIONS_DDL: &str = "CREATE TABLE IF NOT EXISTS scarlett_dataset_versions (id TEXT PRIMARY KEY, \"datasetId\" TEXT NOT NULL, version INTEGER NOT NULL, \"createdAt\" TIMESTAMPTZ NOT NULL, \"createdAtZ\" TIMESTAMP)";
 const EXPERIMENTS_DDL: &str = "CREATE TABLE IF NOT EXISTS scarlett_experiments (id TEXT PRIMARY KEY, name TEXT, description TEXT, metadata JSONB, provenance JSONB, \"runnerAttestation\" JSONB, \"experimentSetId\" TEXT, \"comparisonId\" TEXT, \"variantId\" TEXT, \"trialIndex\" INTEGER, \"datasetId\" TEXT, \"datasetVersion\" INTEGER, \"targetType\" TEXT, \"targetId\" TEXT, \"scorerIds\" JSONB, \"scorerVersions\" JSONB, status TEXT NOT NULL, \"totalItems\" INTEGER NOT NULL, \"succeededCount\" INTEGER NOT NULL, \"failedCount\" INTEGER NOT NULL, \"skippedCount\" INTEGER NOT NULL DEFAULT 0, \"startedAt\" TIMESTAMP, \"completedAt\" TIMESTAMP, \"startedAtZ\" TIMESTAMPTZ, \"completedAtZ\" TIMESTAMPTZ, \"agentVersion\" TEXT, \"organizationId\" TEXT, \"projectId\" TEXT, \"createdAt\" TIMESTAMP NOT NULL, \"createdAtZ\" TIMESTAMP, \"updatedAt\" TIMESTAMP NOT NULL, \"updatedAtZ\" TIMESTAMP)";
 const EVAL_INDEXES: &str = include_str!("../../../../../migrations/0280-experiment-indexes.sql");
+const EXPERIMENT_REQUEST_CONTEXT: &str =
+    include_str!("../../../../../migrations/0488-experiment-request-context.sql");
 const EXPERIMENT_RESULTS_DDL: &str = "CREATE TABLE IF NOT EXISTS scarlett_experiment_results (id TEXT PRIMARY KEY, \"experimentId\" TEXT NOT NULL, \"itemId\" TEXT NOT NULL, \"itemDatasetVersion\" INTEGER, input JSONB NOT NULL, output JSONB, \"groundTruth\" JSONB, metadata JSONB, error JSONB, \"startedAt\" TIMESTAMP NOT NULL, \"startedAtZ\" TIMESTAMP, \"completedAt\" TIMESTAMP NOT NULL, \"completedAtZ\" TIMESTAMP, \"retryCount\" INTEGER NOT NULL, attempt INTEGER, \"traceId\" TEXT, status TEXT, tags JSONB, comment TEXT, \"toolMockReport\" JSONB, \"organizationId\" TEXT, \"projectId\" TEXT, \"createdAt\" TIMESTAMP NOT NULL, \"createdAtZ\" TIMESTAMP)";
 
 pub(crate) async fn ensure_schema(
@@ -60,6 +62,9 @@ async fn install_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
     ] {
         sqlx::query(ddl).execute(&mut *transaction).await?;
     }
+    sqlx::raw_sql(EXPERIMENT_REQUEST_CONTEXT)
+        .execute(&mut *transaction)
+        .await?;
     sqlx::raw_sql(EVAL_INDEXES)
         .execute(&mut *transaction)
         .await?;
@@ -483,7 +488,10 @@ pub(super) async fn handle(
             .await
         }
         (Method::POST, [id, "experiments"]) => {
-            create_experiment(State(original), &storage, request, id, &scope).await
+            create_experiment(State(original), &storage, request, id, &scope, false).await
+        }
+        (Method::POST, [id, "start-experiment"]) => {
+            create_experiment(State(original), &storage, request, id, &scope, true).await
         }
         (Method::POST, [dataset_id, "experiments", experiment_id, "results"]) => {
             submit_result(&storage.pool, &scope, request, dataset_id, experiment_id).await

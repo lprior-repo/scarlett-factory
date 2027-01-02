@@ -4,25 +4,25 @@ use serde_json::{Value, json};
 
 use crate::api;
 
-pub(super) const AGENT_METADATA_KEY: &str = "scarlettChat";
-pub(super) const MAX_MESSAGES: usize = 200;
-pub(super) const MAX_HISTORY_CHARS: usize = 200_000;
+pub(crate) const AGENT_METADATA_KEY: &str = "scarlettChat";
+pub(crate) const MAX_MESSAGES: usize = 200;
+pub(crate) const MAX_HISTORY_CHARS: usize = 200_000;
 const MAX_CONTENT_JSON_BYTES: usize = 1024 * 1024;
 const MAX_CONTENT_DEPTH: usize = 4;
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Agent {
-    pub(super) id: String,
-    pub(super) name: String,
+pub(crate) struct Agent {
+    pub(crate) id: String,
+    pub(crate) name: String,
     #[serde(default)]
-    pub(super) description: String,
+    pub(crate) description: String,
     #[serde(default)]
-    pub(super) memory: Option<Value>,
+    pub(crate) memory: Option<Value>,
 }
 
 impl Agent {
-    pub(super) fn read_only(&self) -> bool {
+    pub(crate) fn read_only(&self) -> bool {
         let memory = self.memory.as_ref();
         memory
             .and_then(|memory| memory.get("readOnly"))
@@ -34,17 +34,17 @@ impl Agent {
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Thread {
-    pub(super) id: String,
-    pub(super) resource_id: String,
+pub(crate) struct Thread {
+    pub(crate) id: String,
+    pub(crate) resource_id: String,
     #[serde(default)]
-    pub(super) title: Option<String>,
+    pub(crate) title: Option<String>,
     #[serde(default)]
-    pub(super) metadata: Option<Value>,
+    pub(crate) metadata: Option<Value>,
 }
 
 impl Thread {
-    pub(super) fn agent_id(&self) -> Option<&str> {
+    pub(crate) fn agent_id(&self) -> Option<&str> {
         self.metadata
             .as_ref()?
             .get(AGENT_METADATA_KEY)?
@@ -53,7 +53,7 @@ impl Thread {
             .filter(|id| !id.is_empty())
     }
 
-    pub(super) fn title(&self) -> &str {
+    pub(crate) fn title(&self) -> &str {
         self.title
             .as_deref()
             .filter(|title| !title.is_empty())
@@ -63,16 +63,16 @@ impl Thread {
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Message {
-    pub(super) id: String,
-    pub(super) role: String,
-    pub(super) content: Value,
+pub(crate) struct Message {
+    pub(crate) id: String,
+    pub(crate) role: String,
+    pub(crate) content: Value,
     #[serde(default)]
-    pub(super) created_at: Option<String>,
+    pub(crate) created_at: Option<String>,
 }
 
 impl Message {
-    pub(super) fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         content_text(&self.content)
     }
 
@@ -99,12 +99,12 @@ struct SavedMessages {
 }
 
 #[derive(Debug, Deserialize)]
-pub(super) struct AbortResult {
-    pub(super) aborted: bool,
-    pub(super) reason: Option<String>,
+pub(crate) struct AbortResult {
+    pub(crate) aborted: bool,
+    pub(crate) reason: Option<String>,
 }
 
-pub(super) fn content_text(content: &Value) -> String {
+pub(crate) fn content_text(content: &Value) -> String {
     content_text_at(content, 0)
 }
 
@@ -138,11 +138,11 @@ fn parts_text(parts: &[Value]) -> String {
         .join("\n")
 }
 
-pub(super) fn stored_content(text: &str) -> Value {
+pub(crate) fn stored_content(text: &str) -> Value {
     json!({"format": 2, "parts": [{"type": "text", "text": text}]})
 }
 
-pub(super) fn agent_metadata(agent_id: &str) -> Value {
+pub(crate) fn agent_metadata(agent_id: &str) -> Value {
     json!({AGENT_METADATA_KEY: {"agentId": agent_id}})
 }
 
@@ -167,7 +167,7 @@ fn post(project: &str, url: &str) -> gloo_net::http::RequestBuilder {
         .header("x-scarlett-project", project)
 }
 
-pub(super) async fn agents(project: &str) -> Result<Vec<Agent>, String> {
+pub(crate) async fn agents(project: &str) -> Result<Vec<Agent>, String> {
     let mut entries = send::<std::collections::BTreeMap<String, Agent>>(get(
         project,
         "/api/agents?partial=true",
@@ -179,12 +179,12 @@ pub(super) async fn agents(project: &str) -> Result<Vec<Agent>, String> {
     Ok(entries)
 }
 
-pub(super) async fn agent(project: &str, agent_id: &str) -> Result<Agent, String> {
+pub(crate) async fn agent(project: &str, agent_id: &str) -> Result<Agent, String> {
     let url = format!("/api/agents/{}", api::encode(agent_id));
     send(get(project, &url)?).await
 }
 
-pub(super) async fn create_thread(
+pub(crate) async fn create_thread(
     project: &str,
     agent_id: &str,
     resource_id: &str,
@@ -203,12 +203,12 @@ pub(super) async fn create_thread(
     send(request).await
 }
 
-pub(super) async fn load_thread(project: &str, thread_id: &str) -> Result<Thread, String> {
+pub(crate) async fn load_thread(project: &str, thread_id: &str) -> Result<Thread, String> {
     let url = format!("/api/memory/threads/{}", api::encode(thread_id));
     send(get(project, &url)?).await
 }
 
-pub(super) async fn load_messages(
+pub(crate) async fn load_messages(
     project: &str,
     thread_id: &str,
     agent_id: &str,
@@ -225,7 +225,7 @@ pub(super) async fn load_messages(
     Ok(page.messages)
 }
 
-pub(super) async fn save_message(
+pub(crate) async fn save_message(
     project: &str,
     agent_id: &str,
     thread_id: &str,
@@ -251,7 +251,7 @@ pub(super) async fn save_message(
         .ok_or_else(|| "The server did not return the saved message.".to_owned())
 }
 
-pub(super) async fn abort(
+pub(crate) async fn abort(
     project: &str,
     agent_id: &str,
     thread_id: &str,
@@ -267,14 +267,14 @@ pub(super) async fn abort(
     send(request).await
 }
 
-pub(super) fn turn_body(messages: Vec<Value>, resource_id: &str, thread_id: &str) -> Value {
+pub(crate) fn turn_body(messages: Vec<Value>, resource_id: &str, thread_id: &str) -> Value {
     json!({
         "messages": messages,
         "memory": {"resource": resource_id, "thread": thread_id},
     })
 }
 
-pub(super) fn history(messages: &[Message], extra: Option<(&str, &str)>) -> Vec<Value> {
+pub(crate) fn history(messages: &[Message], extra: Option<(&str, &str)>) -> Vec<Value> {
     let mut total = 0usize;
     let mut wire = Vec::new();
     for message in messages.iter().rev().take(MAX_MESSAGES) {

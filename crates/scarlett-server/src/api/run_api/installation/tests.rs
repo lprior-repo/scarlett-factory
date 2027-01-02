@@ -275,7 +275,7 @@ async fn provider_probes_use_configured_upstreams_and_credentials() -> TestResul
     .await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["username"], "octocat");
-    let (status, _, _) = request(
+    let (status, _, body) = request(
         &app,
         Method::POST,
         "/install/sandbox/test",
@@ -284,6 +284,7 @@ async fn provider_probes_use_configured_upstreams_and_credentials() -> TestResul
     )
     .await?;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ok"], true);
     let (status, _, _) = request(&app, Method::POST, "/install/object-store/test", Some(json!({"provider": "s3", "bucket": "artifacts-test", "region": "us-east-1", "credential_mode": "access_key"})), true).await?;
     assert_eq!(status, StatusCode::OK);
     let root = tempfile::tempdir()?;

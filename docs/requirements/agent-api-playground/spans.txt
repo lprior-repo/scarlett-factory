@@ -1,1 +1,1 @@
-agent-api-playground:/spans | pending | spans | packages/playground/src/App.tsx:328 | - | - | -
+agent-api-playground:/spans | pending | spans | packages/playground/src/App.tsx:328 | - | - | not built (quick look): Add a dedicated /spans screen or route under the existing Scarlett shell.

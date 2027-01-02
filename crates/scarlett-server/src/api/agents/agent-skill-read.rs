@@ -59,9 +59,14 @@ pub(in crate::units) async fn get_agent_skill(
             .as_ref()
             .filter(|value| value.as_object().is_some_and(|map| !map.is_empty()))
         {
-            match versioned(&storage.pool, &scope, assignments, &identifier).await {
-                Ok(Some(skill)) => return native_json(StatusCode::OK, skill, headers),
-                Ok(None) => {}
+            let name = identifier.strip_suffix("/SKILL.md").map_or(identifier.as_str(), |name| name);
+            match versioned(&storage.pool, &scope, assignments, Some(name)).await {
+                Ok(skills) if !skills.is_empty() => {
+                    if let Some(skill) = skills.into_iter().next() {
+                        return native_json(StatusCode::OK, skill, headers);
+                    }
+                }
+                Ok(_) => {}
                 Err(_) => return failed(),
             }
         }
@@ -94,13 +99,12 @@ pub(in crate::units) async fn get_agent_skill(
     not_found(format!("Skill \"{identifier}\" not found"), &request)
 }
 
-async fn versioned(
+pub(in crate::units) async fn versioned(
     pool: &sqlx::PgPool,
     scope: &StoredScope,
     assignments: &Value,
-    identifier: &str,
-) -> Result<Option<Value>, sqlx::Error> {
-    let name = identifier.strip_suffix("/SKILL.md").unwrap_or(identifier);
+    name: Option<&str>,
+) -> Result<Vec<Value>, sqlx::Error> {
     sqlx::query_scalar::<_, Value>(
         r#"
         SELECT jsonb_strip_nulls(jsonb_build_object(
@@ -120,15 +124,17 @@ async fn versioned(
                 (SELECT newest.id FROM scarlett_skill_versions newest WHERE newest.org_id=s.org_id
                     AND newest.project_id=s.project_id AND newest."skillId"=s.id
                  ORDER BY newest."versionNumber" DESC LIMIT 1)) END)
-        WHERE v.name=$2 AND v.tree->'entries' ? 'SKILL.md'
+        WHERE ($2::text IS NULL OR v.name=$2) AND v.tree->'entries' ? 'SKILL.md'
             AND (s."authorId" IS NULL OR s."authorId"=$3 OR s.visibility='public')
-        ORDER BY s.id LIMIT 1"#,
+            AND s.status='published'
+        ORDER BY v.name,s.id LIMIT $6"#,
     )
     .bind(assignments)
     .bind(name)
     .bind(scope.user_id())
     .bind(scope.org_id())
     .bind(scope.project_key())
-    .fetch_optional(pool)
+    .bind(if name.is_some() { 1_i64 } else { 64_i64 })
+    .fetch_all(pool)
     .await
 }

@@ -1,3 +1,5 @@
+mod usage;
+
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
@@ -12,6 +14,15 @@ use uuid::Uuid;
 use super::{ApiRunError, Scope};
 use crate::flow::owner::wire;
 use crate::flow::store::{codec, types};
+
+mod branches;
+mod output;
+
+pub use branches::Branch;
+pub use output::offload_outputs;
+
+mod context;
+pub use context::context_window;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -34,11 +45,19 @@ pub struct Stage {
     pub status: StageState,
     pub node_id: String,
     pub visit: u32,
+    #[serde(skip)]
+    firing: u32,
+    #[serde(skip)]
+    attempt: u32,
     pub first_event_seq: u64,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
     pub outcome: Option<OutcomeView>,
     pub usage: Value,
+    pub branch: Option<Branch>,
+    pub output_bytes: Option<usize>,
+    #[serde(default)]
+    pub usage_by_model: Vec<Value>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -63,10 +82,15 @@ struct StageEvents {
 }
 
 pub struct Loaded {
-    pub graph_source: String,
     pub graph_digest: String,
-    pub graph: scarlett_flow::graph::Graph,
+    pub compiled: Vec<u8>,
     pub projection: Projection,
+}
+
+impl Loaded {
+    pub fn graph(&self) -> serde_json::Result<scarlett_flow::graph::Graph> {
+        serde_json::from_slice(&self.compiled)
+    }
 }
 
 fn invalid(message: impl Into<String>) -> ApiRunError {
@@ -86,9 +110,37 @@ pub async fn load(
     scope: &Scope,
     run_id: Uuid,
 ) -> Result<Option<Loaded>, ApiRunError> {
+    load_projection(pool, scope, run_id, false).await
+}
+
+pub async fn load_with_usage(
+    pool: &PgPool,
+    scope: &Scope,
+    run_id: Uuid,
+) -> Result<Option<Loaded>, ApiRunError> {
+    load_projection(pool, scope, run_id, true).await
+}
+
+async fn load_projection(
+    pool: &PgPool,
+    scope: &Scope,
+    run_id: Uuid,
+    with_usage: bool,
+) -> Result<Option<Loaded>, ApiRunError> {
     let mut tx = read_transaction(pool).await?;
+    let loaded = load_in(&mut tx, scope, run_id, with_usage).await?;
+    tx.commit().await?;
+    Ok(loaded.map(|(loaded, _)| loaded))
+}
+
+async fn load_in(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: &Scope,
+    run_id: Uuid,
+    with_usage: bool,
+) -> Result<Option<(Loaded, i32)>, ApiRunError> {
     let row = sqlx::query(
-        "SELECT f.execution, f.next_seq, f.log_bytes, f.graph_digest, g.source, g.body
+        "SELECT f.execution, f.next_seq, f.log_bytes, f.graph_digest, g.body
          FROM public.scarlett_api_runs m
          JOIN flow.run f ON f.run_id = m.run_id AND f.project_id = m.project_id
          JOIN flow.graph g ON g.digest = f.graph_digest
@@ -97,17 +149,15 @@ pub async fn load(
     .bind(scope.org())
     .bind(scope.project())
     .bind(run_id)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut **tx)
     .await?;
     let Some(row) = row else {
-        tx.rollback().await?;
         return Ok(None);
     };
     let execution: i32 = row.try_get("execution")?;
     let next_seq: i64 = row.try_get("next_seq")?;
     let log_bytes: i64 = row.try_get("log_bytes")?;
     let digest: Vec<u8> = row.try_get("graph_digest")?;
-    let graph_source: String = row.try_get("source")?;
     let compiled: Vec<u8> = row.try_get("body")?;
     if !(0..=100_000).contains(&next_seq)
         || !(0..=64 * 1024 * 1024).contains(&log_bytes)
@@ -122,7 +172,7 @@ pub async fn load(
     )
     .bind(run_id)
     .bind(execution)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await?;
     let mut stored = Vec::<types::Record>::new();
     let mut times = Vec::<DateTime<Utc>>::new();
@@ -154,46 +204,51 @@ pub async fn load(
     if expected != next_seq || bytes != log_bytes || stored.len() > 100_000 {
         return Err(invalid("run log bounds mismatch"));
     }
-    tx.commit().await?;
-    assemble(graph_source, &compiled, &stored, &times).map(Some)
+    let usage = if with_usage {
+        usage::load(tx, scope, run_id, execution).await?
+    } else {
+        BTreeMap::new()
+    };
+    assemble(compiled, &stored, &times, usage).map(|loaded| Some((loaded, execution)))
 }
 
 fn assemble(
-    graph_source: String,
-    compiled: &[u8],
+    compiled: Vec<u8>,
     stored: &[types::Record],
     times: &[DateTime<Utc>],
+    usage: BTreeMap<u32, usage::StageUsage>,
 ) -> Result<Loaded, ApiRunError> {
-    let graph = serde_json::from_slice::<scarlett_flow::graph::Graph>(compiled)
+    let graph = serde_json::from_slice::<scarlett_flow::graph::Graph>(&compiled)
         .map_err(|error| invalid(error.to_string()))?;
     let checked =
-        scarlett_flow::check(graph.clone()).map_err(|issues| invalid(format!("{issues:?}")))?;
+        scarlett_flow::check(graph).map_err(|issues| invalid(format!("{issues:?}")))?;
     if serde_json::to_vec(checked.graph()).map_err(|error| invalid(error.to_string()))? != compiled
     {
         return Err(invalid("run graph digest mismatch"));
     }
-    let projection = rebuild(checked, &graph, stored, times)?;
+    let projection = rebuild(checked, stored, times, usage)?;
     Ok(Loaded {
-        graph_source,
-        graph_digest: crate::api_runs::blobs::BlobHash::of(compiled).to_string(),
-        graph,
+        graph_digest: crate::api_runs::blobs::BlobHash::of(&compiled).to_string(),
+        compiled,
         projection,
     })
 }
 
 fn rebuild(
     checked: scarlett_flow::CheckedGraph,
-    graph: &scarlett_flow::graph::Graph,
     stored: &[types::Record],
     times: &[DateTime<Utc>],
+    usage: BTreeMap<u32, usage::StageUsage>,
 ) -> Result<Projection, ApiRunError> {
     let decoded = stored
         .iter()
         .map(wire::decode)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| invalid(error.to_string()))?;
-    let state =
-        scarlett_flow::replay(checked, &decoded).map_err(|error| invalid(error.to_string()))?;
+    let mut branches = branches::Branches::new(&decoded);
+    let state = scarlett_flow::replay::observe_replay(scarlett_flow::start(checked), &decoded, |state, record| {
+        branches.observe(state, record);
+    }).map_err(|error| invalid(error.to_string()))?;
     let timed = decoded
         .iter()
         .zip(times.iter().copied())
@@ -209,7 +264,7 @@ fn rebuild(
         })
         .collect::<Result<Vec<_>, ApiRunError>>()?;
     let last_event_at = times.last().copied().unwrap_or_else(Utc::now);
-    Ok(project(&state, graph, &timed, last_event_at))
+    Ok(project_with_usage(&state, &timed, last_event_at, usage, branches))
 }
 
 pub struct TimedRecord<'a> {
@@ -235,15 +290,21 @@ pub fn stage_id(node_id: &str, visit: u32) -> String {
 }
 
 pub fn parse_stage_id(value: &str) -> Option<(&str, u32)> {
-    if value.is_empty() || value.len() > 512 || value.chars().any(char::is_control) {
+    if value.len() > 512 || value.chars().any(char::is_control) {
         return None;
     }
     let (node, visit) = value.rsplit_once('@')?;
-    if node.is_empty() || visit.starts_with('+') || (visit.len() > 1 && visit.starts_with('0')) {
+    let visit = stage_number(visit).filter(|visit| *visit > 0)?;
+    (!node.is_empty()).then_some((node, visit))
+}
+
+fn stage_number(value: &str) -> Option<u32> {
+    if !value.bytes().all(|byte| byte.is_ascii_digit())
+        || (value.len() > 1 && value.starts_with('0'))
+    {
         return None;
     }
-    let visit = visit.parse::<u32>().ok().filter(|visit| *visit > 0)?;
-    Some((node, visit))
+    value.parse().ok()
 }
 
 pub fn terminal_state(status: Status) -> StageState {
@@ -329,13 +390,26 @@ fn stage_events(records: &[TimedRecord<'_>]) -> BTreeMap<u32, StageEvents> {
     result
 }
 
-pub fn project(
+fn project_with_usage(
     state: &State,
-    graph: &scarlett_flow::graph::Graph,
     records: &[TimedRecord<'_>],
     last_event_at: DateTime<Utc>,
+    mut usage: BTreeMap<u32, usage::StageUsage>,
+    mut branches: branches::Branches,
 ) -> Projection {
     let events = stage_events(records);
+    let graph = state.live().graph();
+    let mut parent: BTreeMap<u32, u32> = BTreeMap::new();
+    for firing in state.firing_snapshots() {
+        if let Some((from, _)) = state.firing_input_sources(firing.id).next() {
+            parent.insert(firing.id.get(), from.get());
+        }
+    }
+    let mut root_usage: BTreeMap<u32, usage::StageUsage> = BTreeMap::new();
+    for (firing, totals) in usage {
+        let root = usage_root(firing, &parent);
+        root_usage.entry(root).or_default().absorb(totals);
+    }
     let mut visits = BTreeMap::<u32, u32>::new();
     let mut stages = Vec::new();
     for firing in state.firing_snapshots() {
@@ -353,24 +427,53 @@ pub fn project(
                 finished_at: None,
             });
         let outcome = firing.outcome.as_ref().map(outcome_view);
+        let status = firing_state(&firing, &node.kind);
+        let terminal = !matches!(status, StageState::Pending | StageState::Running | StageState::Retrying);
+        let (usage, usage_by_model) = match root_usage.remove(&firing.id.get()) {
+            Some(totals) => totals.present(terminal),
+            None => (json!({"tokens": {}}), Vec::new()),
+        };
+        let id = stage_id(&node.name, visit);
+        let parallel = branches::is_parallel(graph, firing.node);
+        let branch = branches.record(firing.id, &id, parallel);
         stages.push(Stage {
-            id: stage_id(&node.name, visit),
+            id,
+            branch,
+            output_bytes: None,
             name: node.name.clone(),
-            handler: handler(&node.kind).to_owned(),
-            status: firing_state(&firing, &node.kind),
+            handler: if parallel && node.kind == "noop" {
+                "parallel"
+            } else {
+                handler(&node.kind)
+            }.to_owned(),
+            status,
             node_id: node.name.clone(),
             visit,
+            firing: firing.id.get(),
+            attempt: firing.attempt,
             first_event_seq: timing.first_seq,
             started_at: timing.started_at,
             finished_at: outcome.as_ref().and(timing.finished_at),
             outcome,
-            usage: json!({"tokens": {}}),
+            usage,
+            usage_by_model,
         });
     }
     Projection {
         stages,
         last_event_at,
     }
+}
+
+fn usage_root(firing: u32, parent: &BTreeMap<u32, u32>) -> u32 {
+    let mut root = firing;
+    for _ in 0..parent.len() {
+        match parent.get(&root) {
+            Some(&next) => root = next,
+            None => return root,
+        }
+    }
+    root
 }
 
 pub fn projection_json(stage: &Stage) -> Value {
@@ -386,9 +489,12 @@ pub fn projection_json(stage: &Stage) -> Value {
     json!({
         "first_event_seq": stage.first_event_seq,
         "usage": stage.usage,
+        "usage_by_model": stage.usage_by_model,
         "state": stage.status,
         "completion": completion,
         "output": output,
+        "output_bytes": stage.output_bytes,
+        "parallel_branch_id": stage.branch.as_ref().map(|branch| format!("{}:{}", branch.group_id, branch.index)),
         "started_at": stage.started_at,
     })
 }
@@ -421,11 +527,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn stage_ids_split_at_the_last_separator() {
+    fn usage_ancestry_terminates_for_cycles() {
+        let parents = BTreeMap::from([(1, 2), (2, 1), (3, 2)]);
+        assert_eq!(usage_root(3, &parents), 2);
+        assert_eq!(usage_root(9, &parents), 9);
+        assert_eq!(usage_root(3, &BTreeMap::from([(3, 2), (2, 1)])), 1);
+    }
+
+    #[test]
+    fn stage_ids_preserve_node_paths_and_visit() {
         assert_eq!(parse_stage_id("node@with@2"), Some(("node@with", 2)));
-        assert_eq!(parse_stage_id("node@0"), None);
-        assert_eq!(parse_stage_id("node@01"), None);
-        assert_eq!(parse_stage_id("node"), None);
+        for node in ["unit/e0", "unit/test/e2", "unit/east", "/e2"] {
+            assert_eq!(parse_stage_id(&stage_id(node, 1)), Some((node, 1)));
+        }
+        for invalid in ["node@0", "node@01", "node@+1", "node@bad", "node@", "node", "@1"] {
+            assert_eq!(parse_stage_id(invalid), None, "{invalid}");
+        }
     }
 
     #[test]

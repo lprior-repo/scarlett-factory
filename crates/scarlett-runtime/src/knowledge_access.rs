@@ -648,7 +648,7 @@ impl CompiledScopes {
             compiled
                 .declarations
                 .get_mut(&parent)
-                .expect("parent declaration")
+                .ok_or_else(|| error("Missing parent declaration"))?
                 .children
                 .push(key);
         }
@@ -684,7 +684,7 @@ impl CompiledScopes {
                             "Knowledge belongsTo \"{belongs_to}\" on \"{key}\" is not a declared scope type."
                         )));
                     }
-                    compiled.declarations.get_mut(key).expect("declaration").belongs_to = Some(pattern);
+                    compiled.declarations.get_mut(key).ok_or_else(|| error("Missing declaration"))?.belongs_to = Some(pattern);
                 }
             }
             let target_params = compiled.declarations[key].pattern.params.clone();
@@ -718,7 +718,7 @@ impl CompiledScopes {
                     object_field(&raw, "exclusive"),
                 )?
             };
-            let declaration = compiled.declarations.get_mut(key).expect("declaration");
+            let declaration = compiled.declarations.get_mut(key).ok_or_else(|| error("Missing declaration"))?;
             declaration.rules = rules;
             declaration.denials = inherited.into_iter().chain(denials).collect();
             declaration.exclusive = exclusive;
@@ -741,7 +741,7 @@ impl CompiledScopes {
                 true,
                 check_references,
             )?;
-            let entry = compiled.concrete.get_mut(address).expect("concrete entry");
+            let entry = compiled.concrete.get_mut(address).ok_or_else(|| error("Missing concrete entry"))?;
             entry.rules = rules;
             entry.denials = denials;
         }
@@ -750,12 +750,10 @@ impl CompiledScopes {
 
         for key in &declaration_order {
             let raw = raw_declarations.get(key).cloned().unwrap_or(Value::Null);
-            let is_child = compiled.declarations[key].child.is_some();
-            let (target_params, belongs_to) = if is_child {
-                let parent = compiled.declarations[key].child.as_ref().expect("child").0.clone();
+            let (target_params, belongs_to) = if let Some((parent, _)) = &compiled.declarations[key].child {
                 (
-                    compiled.declarations[&parent].pattern.params.clone(),
-                    compiled.declarations[&parent].belongs_to.clone(),
+                    compiled.declarations[parent].pattern.params.clone(),
+                    compiled.declarations[parent].belongs_to.clone(),
                 )
             } else {
                 (
@@ -775,11 +773,11 @@ impl CompiledScopes {
             compiled
                 .declarations
                 .get_mut(key)
-                .expect("declaration")
+                .ok_or_else(|| error("Missing declaration"))?
                 .item_type_access = item_types;
         }
         for (address, raw) in &concrete_entries {
-            let matched = compiled.match_address(address).expect("concrete match");
+            let matched = compiled.match_address(address).ok_or_else(|| error("Invalid concrete scope"))?;
             if matched.declaration == *address {
                 continue;
             }
@@ -807,7 +805,7 @@ impl CompiledScopes {
             compiled
                 .concrete
                 .get_mut(address)
-                .expect("concrete entry")
+                .ok_or_else(|| error("Missing concrete entry"))?
                 .item_type_access = added;
         }
 
@@ -1037,7 +1035,8 @@ impl CompiledScopes {
                         }
                         continue;
                     }
-                    let Some(params) = match_pattern(rule.principal.as_ref().expect("principal"), principal) else {
+                    let Some(pattern) = rule.principal.as_ref() else { continue };
+                    let Some(params) = match_pattern(pattern, principal) else {
                         continue;
                     };
                     if let Some(address) = source.address {
@@ -1045,7 +1044,7 @@ impl CompiledScopes {
                             continue;
                         };
                         if bind_pattern(
-                            rule.principal.as_ref().expect("principal"),
+                            pattern,
                             &matched.params,
                         )
                         .as_deref()
@@ -1293,16 +1292,13 @@ impl CompiledScopes {
                     RuleReach::SelfScope => (Some(address.to_owned()), "self"),
                     RuleReach::BelongsTo => (
                         match &parent_params {
-                            ParentParams::Bound(params) => bind_pattern(
-                                rule.principal.as_ref().expect("principal"),
-                                params,
-                            ),
+                            ParentParams::Bound(params) => rule.principal.as_ref().and_then(|pattern| bind_pattern(pattern, params)),
                             _ => None,
                         },
                         "belongsTo",
                     ),
                     RuleReach::Exact | RuleReach::Prefix => (
-                        bind_pattern(rule.principal.as_ref().expect("principal"), &matched.params),
+                        rule.principal.as_ref().and_then(|pattern| bind_pattern(pattern, &matched.params)),
                         "rule",
                     ),
                 };
@@ -1582,7 +1578,7 @@ impl CompiledScopes {
         }
 
         for (address, entry) in &self.concrete {
-            let matched = self.match_address(address).expect("concrete match");
+            let matched = self.match_address(address).ok_or_else(|| error("Invalid concrete scope"))?;
             let declaration = &self.declarations[&matched.declaration];
             let denials: Vec<AccessDenial> = if declaration.key == *address {
                 entry.denials.clone()
@@ -2579,6 +2575,10 @@ pub fn page_path_problem_with_limit(
 }
 
 pub fn agent_scopes() -> Value {
+    Value::Object(agent_scope_declarations())
+}
+
+fn agent_scope_declarations() -> Map<String, Value> {
     let mut declarations = Map::new();
     for (key, exclusive) in [
         ("agent:$agentId", Some(serde_json::json!({"by": "$agentId"}))),
@@ -2603,14 +2603,11 @@ pub fn agent_scopes() -> Value {
         }
         declarations.insert(key.to_owned(), Value::Object(declaration));
     }
-    Value::Object(declarations)
+    declarations
 }
 
 pub fn knowledge_persona_scopes() -> Value {
-    let mut scopes = agent_scopes()
-        .as_object()
-        .cloned()
-        .expect("agent_scopes returns an object");
+    let mut scopes = agent_scope_declarations();
     for (key, page, name, edit) in [
         ("agent:$agentId", "persona", "Persona", false),
         ("agent:persona:role:$role", "rules", "Role rules", true),

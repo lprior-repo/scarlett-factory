@@ -47,8 +47,23 @@ async fn assert_method_rejected(
 
 #[tokio::test]
 async fn extracted_vector_routes_serve_without_a_configured_store() -> Result<(), Box<dyn Error>> {
-    let app = router();
-    let response = send(&app, Method::GET, "/api/vectors").await?;
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
+    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    sqlx::query("INSERT INTO public.projects (id,org_id,created_by,name,created_at,updated_at) VALUES ($1::uuid,'local','local','Vector fixture',now(),now())")
+        .bind(PROJECT)
+        .execute(&storage.pool)
+        .await?;
+    let app = crate::units::test_app(storage);
+    let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
+        .method(Method::GET)
+        .uri("/api/vectors")
+        .header("origin", "http://localhost")
+        .header(header::HOST, "localhost")
+        .header("x-scarlett-project", PROJECT)
+        .body(Body::empty())?;
+    let response = app.oneshot(request).await?;
     assert_eq!(response.status(), StatusCode::OK);
     let body = axum::body::to_bytes(response.into_body(), 65_536).await?;
     let value: serde_json::Value = serde_json::from_slice(&body)?;

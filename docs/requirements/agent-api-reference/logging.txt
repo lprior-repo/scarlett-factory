@@ -1,1 +1,1 @@
-agent-api-reference:https://docs.example.com/reference/logging/pino-logger | pending | logging | docs/src/content/en/reference/sidebars.js:510 | PinoLogger | - | -
+agent-api-reference:https://docs.example.com/reference/logging/pino-logger | pending | logging | docs/src/content/en/reference/sidebars.js:510 | PinoLogger | - | built, needs test: Assert that the native structured logger emits expected fields at the requested level.

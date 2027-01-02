@@ -44,33 +44,18 @@ fn rejection(status: u16, error: &str, message: &str) -> Rejection {
     }
 }
 
-fn decode_hex(hex: &str) -> Option<Vec<u8>> {
-    if !hex.len().is_multiple_of(2) {
-        return None;
-    }
-    hex.as_bytes()
-        .chunks(2)
-        .map(|pair| {
-            let high = char::from(*pair.first()?).to_digit(16)?;
-            let low = char::from(*pair.get(1)?).to_digit(16)?;
-            match u8::try_from(high * 16 + low) {
-                Ok(byte) => Some(byte),
-                Err(_) => None,
-            }
-        })
-        .collect()
-}
-
 fn verify_signature(raw_body: &[u8], signature: &str, secret: &str) -> bool {
     let Some(signature_hex) = signature.strip_prefix("sha256=") else {
         return false;
     };
-    if signature_hex.len() != 64 || !signature_hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    verify_digest(raw_body, signature_hex, secret)
+}
+
+pub(crate) fn verify_digest(raw_body: &[u8], signature_hex: &str, secret: &str) -> bool {
+    let mut received = [0u8; 32];
+    if hex::decode_to_slice(signature_hex, &mut received).is_err() {
         return false;
     }
-    let Some(received) = decode_hex(signature_hex) else {
-        return false;
-    };
     let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(secret.as_bytes()) else {
         return false;
     };

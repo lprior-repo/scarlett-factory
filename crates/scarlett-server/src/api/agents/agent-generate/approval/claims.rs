@@ -162,6 +162,9 @@ pub(super) async fn claim_for(
         None
     }
     .ok_or(ClaimError::Conflict)?;
+    if state.calls[index]["executionUncertain"] == true {
+        return Err(ClaimError::ResumeUncertain);
+    }
     let saved = interrupted.as_ref().and_then(|calls| calls.get(index));
     let previous = saved.and_then(|call| call["approved"].as_bool());
     if let (Some(before), Some(after)) = (previous, approved)
@@ -173,9 +176,6 @@ pub(super) async fn claim_for(
     let call = &mut state.calls[index];
     if call["requiresApproval"] != true || !call["approved"].is_null() {
         return Err(ClaimError::Conflict);
-    }
-    if call["executionUncertain"] == true {
-        return Err(ClaimError::ResumeUncertain);
     }
     if !approved && call.get("executionResult").is_some() {
         return Err(ClaimError::Conflict);

@@ -290,22 +290,5 @@ async fn unknown_price_is_refused_without_writing_a_zero_reservation() -> TestRe
     .await
 }
 
-#[tokio::test]
-#[ignore = "requires a disposable local PostgreSQL database"]
-async fn call_count_budgets_count_calls_not_microusd() -> TestResult {
-    factory_schema::with_factory_pool("agentcallcount", |pool, _| async move {
-        schema(&pool).await?;
-        let project = id(1);
-        budget(&pool, 2, project, "mid", "calls", 2).await?;
-        for _ in 0..2 {
-            begin_agent_call(&pool, context(project), CallCost::Unknown, None).await?;
-        }
-        let refused = begin_agent_call(&pool, context(project), CallCost::Unknown, None).await;
-        assert!(matches!(
-            refused,
-            Err(FundingError::CostControl(CostError::LimitExceeded))
-        ));
-        Ok(())
-    })
-    .await
-}
+#[path = "cost_agent_calls/daily_limits.rs"]
+mod daily_limits;

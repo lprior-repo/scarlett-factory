@@ -6,7 +6,7 @@ The target is near **workflow capability parity** with both reference implementa
 Scarlett YAML and executed by Scarlett's existing checked DAG and durable owner.
 It is not source-language compatibility, a second scheduler, or a claim of parity
 with either project's entire product. All new implementation, adapters, test
-harnesses and automation are Rust. Do not add DOT, TypeScript, shell-script
+harnesses and automation are Rust. Do not add TypeScript, shell-script
 workflow execution, or a second authoring language to meet the comparison.
 
 This document records source observations from the current, already modified
@@ -16,12 +16,10 @@ Only explicitly reported results count as execution evidence; other test names
 identify coverage intent. Proposed acceptance names are marked **new**. Changes
 in concurrent work must be checked again before reusing the evidence.
 
-The historical design's [§22.1–22.2](superpowers/specs/2026-12-24-scarlett-factory-design.md#221-port-reference-workflows-through-petri)
-proposed embedded Petri, run API manifests and DOT. For this native-YAML target,
-retain its behavioral requirements (checked admission, pinned artifacts, one
+The design's [§22.1–22.2](superpowers/specs/2026-12-24-scarlett-factory-design.md#221-scarletts-durable-workflow-engine)
+describes this engine and its acceptance: checked admission, pinned artifacts, one
 transition authority, committed effects, recovery, independent verification and
-rollback), not its old implementation prescription. This document does not
-silently update that historical spec or authorize replacing active engines.
+rollback.
 
 Local reference evidence:
 

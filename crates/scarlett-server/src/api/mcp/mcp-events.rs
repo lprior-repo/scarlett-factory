@@ -17,6 +17,7 @@ use tokio::time::{Instant, sleep, sleep_until};
 use uuid::Uuid;
 
 const RING_CAPACITY: usize = 1000;
+const REPLAY_TTL: Duration = Duration::from_secs(15 * 60);
 const MAX_STREAMS: usize = 1024;
 const DEFAULT_MAX_EVENTS: usize = 100;
 pub(super) const MAX_EVENTS: u64 = 1000;
@@ -130,6 +131,7 @@ impl EventError {
 struct Entry {
     sequence: i64,
     at_ms: i64,
+    expires_at: Instant,
     occurrence: Value,
 }
 
@@ -149,10 +151,13 @@ impl Ring {
     }
 
     fn push(&mut self, at_ms: i64, occurrence: Value) {
+        let now = Instant::now();
+        self.expire(now);
         self.last += 1;
         self.entries.push_back(Entry {
             sequence: self.last,
             at_ms,
+            expires_at: now + REPLAY_TTL,
             occurrence,
         });
         if self.entries.len() > RING_CAPACITY {
@@ -161,7 +166,28 @@ impl Ring {
         self.wake.send_replace(self.last);
     }
 
-    fn read(&self, after: Option<i64>, limit: usize, floor_ms: Option<i64>) -> Page {
+    fn expire(&mut self, now: Instant) {
+        while self
+            .entries
+            .front()
+            .is_some_and(|entry| entry.expires_at <= now)
+        {
+            self.entries.pop_front();
+        }
+    }
+
+    fn resume(&mut self, after: Option<i64>, limit: usize, max_age_ms: Option<i64>) -> Page {
+        let floor = max_age_ms.map(|age| now_ms().saturating_sub(age));
+        if after.is_some_and(|position| position > self.last) {
+            let mut page = self.read(Some(self.last), limit, floor);
+            page.truncated = true;
+            return page;
+        }
+        self.read(after, limit, floor)
+    }
+
+    fn read(&mut self, after: Option<i64>, limit: usize, floor_ms: Option<i64>) -> Page {
+        self.expire(Instant::now());
         let oldest = self
             .entries
             .front()
@@ -186,6 +212,21 @@ impl Ring {
         }
         page
     }
+}
+
+#[test]
+fn lagging_event_reader_resumes_after_eviction_without_duplicates() {
+    let mut ring = Ring::new();
+    for sequence in 1..=RING_CAPACITY + 2 {
+        ring.push(100, json!(sequence));
+    }
+    let first = ring.read(Some(1), 2, None);
+    assert!(first.truncated && first.has_more);
+    assert_eq!(first.from, 2);
+    assert_eq!(first.events, [json!(3), json!(4)]);
+    let next = ring.read(Some(first.position), 1, None);
+    assert!(!next.truncated);
+    assert_eq!(next.events, [json!(5)]);
 }
 
 pub(super) struct EventLog {
@@ -368,9 +409,8 @@ impl Feed {
     ) -> Result<Page, EventError> {
         if self.kind.rows.is_none() {
             let after = self.log.sequence(cursor);
-            let floor = max_age_ms.map(|age| now_ms().saturating_sub(age));
             return Ok(self.log.ring(&self.scope.project, |ring| {
-                ring.read(after.filter(|after| *after <= ring.last), limit, floor)
+                ring.resume(after, limit, max_age_ms)
             }));
         }
         let after = decimal(cursor).ok_or_else(|| EventError::InvalidArguments {
@@ -623,6 +663,14 @@ impl Live {
     }
 }
 
+fn head_page(head: i64) -> Page {
+    Page {
+        from: head,
+        position: head,
+        ..Page::default()
+    }
+}
+
 pub(super) async fn stream(
     log: &Arc<EventLog>,
     scope: &Scope,
@@ -632,24 +680,25 @@ pub(super) async fn stream(
     let permit = Arc::clone(&log.streams)
         .try_acquire_owned()
         .map_err(|_| EventError::TooManyStreams)?;
-    let wake = feed
-        .kind
-        .rows
-        .is_none()
-        .then(|| log.ring(&scope.project, |ring| ring.wake.subscribe()));
-    let page = match subscription.cursor {
-        Some(cursor) => {
-            feed.resume(cursor, STREAM_BATCH, subscription.max_age_ms)
-                .await?
-        }
-        None => {
-            let head = feed.head().await?;
-            Page {
-                from: head,
-                position: head,
-                ..Page::default()
+    let (wake, page) = if feed.kind.rows.is_none() {
+        log.ring(&scope.project, |ring| {
+            let page = match subscription.cursor {
+                Some(cursor) => {
+                    ring.resume(log.sequence(cursor), STREAM_BATCH, subscription.max_age_ms)
+                }
+                None => head_page(ring.last),
+            };
+            (Some(ring.wake.subscribe()), page)
+        })
+    } else {
+        let page = match subscription.cursor {
+            Some(cursor) => {
+                feed.resume(cursor, STREAM_BATCH, subscription.max_age_ms)
+                    .await?
             }
-        }
+            None => head_page(feed.head().await?),
+        };
+        (None, page)
     };
     let mut live = Live {
         pending: VecDeque::from([Frame::Active {

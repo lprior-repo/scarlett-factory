@@ -333,6 +333,9 @@ async fn task_lists_filter_and_page_inside_one_project() -> TestResult {
         keys(&router, "limit=2&cursor=middle").await?,
         (vec!["oldest".to_owned()], Value::Null)
     );
+    let identity = mcp_identity(PROJECT)?;
+    let query = format!("client={identity}");
+    assert_eq!(keys(&router, &query).await?.0, ["newest", "middle", "oldest"]);
     for (query, expected) in [
         ("status=input_required", vec!["oldest"]),
         ("status=completed", vec!["middle"]),
@@ -340,7 +343,7 @@ async fn task_lists_filter_and_page_inside_one_project() -> TestResult {
         ("surface=another", vec![]),
         ("key=hidden", vec![]),
         ("cursor=hidden", vec![]),
-        ("client=someone-else", vec!["newest"]),
+        ("client=someone-else", vec![]),
         ("client=someone-else&status=working", vec![]),
     ] {
         assert_eq!(keys(&router, query).await?.0, expected, "{query}");

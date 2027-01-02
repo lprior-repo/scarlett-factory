@@ -30,7 +30,7 @@ fn router(url: &str) -> (PgPool, Router) {
 
 async fn seed_project(pool: &PgPool) -> TestResult {
     sqlx::query(
-        "INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
+        "INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::text::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
     )
     .bind(PROJECT)
     .execute(pool)
@@ -228,8 +228,9 @@ async fn observe_reads_committed_steps_and_finishes_after_rebuilding_router() ->
     );
     let detail = get(&fresh, &format!("{INPUT}/runs/{id}")).await?;
     assert_eq!(finish["payload"]["finalWorkflowResult"], detail["result"]);
-    sqlx::query("UPDATE public.scarlett_workflow_runs SET header = jsonb_set(header, '{result,observedFromStorage}', 'true'::jsonb) WHERE workflow_name = $1 AND run_id = $2")
-        .bind(workflow).bind(id).execute(&pool).await?;
+    let updated = sqlx::query("UPDATE public.scarlett_workflow_runs SET header = jsonb_set(header, '{result,observedFromStorage}', 'true'::jsonb) WHERE workflow_name = $1 AND run_id = $2 AND project_id = $3")
+        .bind(workflow).bind(id).bind(PROJECT).execute(&pool).await?;
+    assert_eq!(updated.rows_affected(), 1);
     let observed = request_bytes(
         &fresh,
         Method::POST,
@@ -395,6 +396,36 @@ async fn assert_no_workflow_run(pool: &PgPool, workflow: &str, run: &str) -> Tes
     .await?;
     assert_eq!(older_data, 0);
     assert_eq!(journal, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn input_processor_stream_returns_its_run_identifier() -> TestResult {
+    let (_db, _pool, mounted) = mounted().await?;
+    let id = "input-stream-identifier";
+    post(&mounted, &format!("{INPUT}/create-run?runId={id}"), json!({})).await?;
+    let bytes = request_bytes(&mounted, Method::POST, &format!("{INPUT}/stream?runId={id}"), Body::from(json!({"inputData":{"phase":"input","messages":[],"systemMessages":[]}}).to_string()), StatusCode::OK).await?;
+    let text = std::str::from_utf8(&bytes)?;
+    let events = text.lines().filter_map(|line| line.strip_prefix("data: "))
+        .filter_map(|data| serde_json::from_str::<Value>(data).ok()).collect::<Vec<_>>();
+    assert!(events.iter().any(|event| event["runId"] == id || event["payload"]["runId"] == id), "{text}");
+    let stored = get(&mounted, &format!("{INPUT}/runs/{id}")).await?;
+    assert_eq!(stored["runId"], id);
+    assert_eq!(stored["status"], "success");
+    Ok(())
+}
+
+#[tokio::test]
+async fn successful_run_detail_keeps_step_results_until_deleted() -> TestResult {
+    let (_db, _pool, mounted) = mounted().await?;
+    let id = "completed-then-deleted";
+    let started = create_and_start(&mounted, &format!("{OUTPUT}/start?runId={id}"), json!({"inputData":{"phase":"outputStep","messages":[],"systemMessages":[],"stepNumber":11}})).await?;
+    assert_eq!(started["status"], "success");
+    let detail = get(&mounted, &format!("{OUTPUT}/runs/{id}")).await?;
+    assert_eq!(detail["result"]["stepNumber"], 11);
+    assert_eq!(detail["steps"]["processor:factory-reply-credential"]["output"], detail["result"]);
+    request_bytes(&mounted, Method::DELETE, &format!("{OUTPUT}/runs/{id}"), Body::empty(), StatusCode::OK).await?;
+    request_bytes(&mounted, Method::GET, &format!("{OUTPUT}/runs/{id}"), Body::empty(), StatusCode::NOT_FOUND).await?;
     Ok(())
 }
 
@@ -705,9 +736,10 @@ async fn start_keeps_the_owner_and_creation_time_of_the_pending_run() -> TestRes
         r#"UPDATE public.scarlett_workflow_runs SET
         "createdAt" = '2024-05-01 02:03:04', "createdAtZ" = '2024-05-01 02:03:04Z',
         "updatedAt" = '2024-05-01 02:03:04', "updatedAtZ" = '2024-05-01 02:03:04Z'
-        WHERE workflow_name = 'code-agent-input-processor' AND run_id = $1"#,
+        WHERE workflow_name = 'code-agent-input-processor' AND run_id = $1 AND project_id = $2"#,
     )
     .bind(id)
+    .bind(PROJECT)
     .execute(&pool)
     .await?;
     let ack = post(

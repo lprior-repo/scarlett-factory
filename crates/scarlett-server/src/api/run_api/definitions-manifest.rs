@@ -199,20 +199,6 @@ pub struct PreflightDetail {
     pub warn: bool,
 }
 
-pub fn is_dot_source(path: &str, source: &str) -> bool {
-    let extension_dot = path.rsplit_once('.').is_some_and(|(_, extension)| {
-        extension.eq_ignore_ascii_case("run_api")
-            || extension.eq_ignore_ascii_case("dot")
-            || extension.eq_ignore_ascii_case("gv")
-    });
-    let trimmed = source.trim_start();
-    extension_dot
-        || trimmed.starts_with("digraph ")
-        || trimmed.starts_with("graph ")
-        || trimmed.starts_with("strict digraph ")
-        || trimmed.starts_with("strict graph ")
-}
-
 pub fn manifest_graph_path(manifest: &RunManifest) -> String {
     if std::path::Path::new(&manifest.target.path).is_absolute() {
         manifest.target.path.clone()
@@ -240,15 +226,15 @@ pub fn manifest_summary(
                 ),
             )
         })?;
-    if is_dot_source(&manifest.target.path, &workflow.source) {
-        return Err(ApiError::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "dot_source_unsupported",
-            "DOT workflow source is not supported; use Scarlett YAML",
-        ));
-    }
-    let graph = scarlett_flow::yaml::load(&workflow.source)
-        .map_err(|_| ApiError::without_code(StatusCode::BAD_REQUEST, "Validation failed"))?;
+    let graph = versions::load_workflow(&manifest.target.path, &workflow.source)
+        .map_err(|error| match error {
+            versions::VersionError::UnsupportedSource => ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "workflow_source_unsupported",
+                error.to_string(),
+            ),
+            error => ApiError::without_code(StatusCode::BAD_REQUEST, error.to_string()),
+        })?;
     let name = versions::workflow_name(&manifest.target.path, &workflow.source);
     let goal = manifest
         .goal

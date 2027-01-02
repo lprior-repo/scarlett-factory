@@ -348,6 +348,8 @@ async fn discovery_reads_through_the_project_indexes() -> TestResult {
     let request = Request::builder()
         .extension(crate::connection_metadata::loopback())
         .uri("/api/observability/discovery/tags")
+        .header("origin", "http://localhost")
+        .header(header::HOST, "localhost")
         .header(PROJECT_HEADER, PROJECT_A.to_string())
         .body(Body::empty())?;
     let scope = crate::units::observability_scope::resolve(lab.pool(), &request)

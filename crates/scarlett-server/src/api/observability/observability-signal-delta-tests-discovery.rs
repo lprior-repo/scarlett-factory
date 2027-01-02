@@ -24,8 +24,7 @@
 //!   exact same 200 page as the plain route; validation still precedes the
 //!   store gate (invalid limit + delta is 400, not 501).
 //! - Without the local storage gate the router declares null capabilities and
-//!   answers reads with the domain-unavailable body regardless of limit or
-//!   mode, mirroring getObservabilityStore firing after zod validation.
+//!   answers reads with the domain-unavailable body regardless of limit or mode.
 //! - Orphan payload shapes contribute nothing: nameless/empty/null names,
 //!   non-object labels, absent label keys, empty-string and null label values,
 //!   foreign org/user rows, wrong-kind rows, and out-of-window rows.
@@ -93,6 +92,10 @@ async fn discovery(
     };
     // Mounted fixtures are independent, but share the production admission gate.
     static TEST_ADMISSION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _saturation =
+        crate::units::observability_score_aggregate_tests::DELIBERATE_ADMISSION_SATURATION
+            .read()
+            .await;
     let _guard = TEST_ADMISSION.lock().await;
     get_json(router, &full).await
 }
@@ -674,8 +677,6 @@ async fn mounted_metric_discovery_unavailable_router_declares_null_capabilities_
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
     assert_eq!(body, json!({"error": DOMAIN_UNAVAILABLE}));
 
-    // A validated limit rides along on the unavailable domain: the store gate
-    // fires after zod validation and reports the domain, never a limit issue.
     let (status, body) = discovery(&router, NAMES_PATH, "limit=5").await?;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
     assert_eq!(body, json!({"error": DOMAIN_UNAVAILABLE}));
@@ -685,20 +686,15 @@ async fn mounted_metric_discovery_unavailable_router_declares_null_capabilities_
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
     assert_eq!(body, json!({"error": DOMAIN_UNAVAILABLE}));
 
-    // Label routes obey the same gate, but missing-param validation still
-    // fires before the availability gate.
     let (status, body) = discovery(&router, KEYS_PATH, "metricName=cpu").await?;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
     assert_eq!(body, json!({"error": DOMAIN_UNAVAILABLE}));
     let (status, body) = discovery(&router, VALUES_PATH, "").await?;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        body,
-        issues_body(vec![
-            issue("metricName", STRING_MISSING),
-            issue("labelKey", STRING_MISSING)
-        ])
-    );
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(body, json!({"error": DOMAIN_UNAVAILABLE}));
+    let (status, body) = discovery(&router, NAMES_PATH, "limit=0").await?;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(body, json!({"error": DOMAIN_UNAVAILABLE}));
     Ok(())
 }
 

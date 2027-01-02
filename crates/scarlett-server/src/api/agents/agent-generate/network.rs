@@ -782,7 +782,7 @@ impl Network {
         }
         self.event(
             &format!("{kind}-execution-start"),
-            json!({"primitiveId":id,"iteration":iteration}),
+            json!({"primitiveId":id,"primitiveType":kind,"prompt":decision["prompt"],"iteration":iteration}),
         );
         self.pending = Some(decision);
         Ok(())
@@ -876,7 +876,12 @@ impl Network {
         } else {
             self.execution_unresolved = false;
         }
-        let result = result?;
+        let result = match result {
+            Err((status, _)) if primitive["type"] == "agent" => {
+                json!({"error":format!("Delegated agent failed (HTTP {})", status.as_u16())})
+            }
+            other => other?,
+        };
         self.record(&decision, result).await
     }
     async fn record(&mut self, decision: &Value, result: Value) -> Result<(), Failure> {
@@ -926,8 +931,8 @@ impl Network {
                 if let Some(status) = self.input["versions"].get("defaultStatus") {
                     body["versions"]["defaultStatus"] = status.clone();
                 }
+                body["memory"] = routing::delegated_memory(&self.thread, &self.resource, id, self.read_only);
                 if id == "code-agent" {
-                    body["memory"] = json!({"thread":format!("{}:{}:{id}",self.run_id,self.results.len()),"resource":self.resource});
                     body["model"] = json!(self.model);
                     body["activeTools"] = json!([]);
                 }
@@ -936,7 +941,7 @@ impl Network {
                     .replace('+', "%20");
                 let mut request = invoke::request_with_body(
                     Method::POST,
-                    &format!("/api/agents/{encoded}/generate"),
+                    &format!("/api/agents/{encoded}/stream"),
                     body,
                     services.headers,
                 )
@@ -948,13 +953,14 @@ impl Network {
                     request,
                 )
                 .await;
-                let (status, value) = invoke::response_json(response).await.map_err(failure)?;
-                if !status.is_success() {
+                if !response.status().is_success() {
+                    let (status, value) = invoke::response_json(response).await.map_err(failure)?;
                     return Err((status, value));
                 }
-                let text = value["text"]
-                    .as_str()
-                    .ok_or_else(|| failure("Agent returned no text"))?;
+                let bytes = axum::body::to_bytes(response.into_body(), 4_194_304)
+                    .await
+                    .map_err(failure)?;
+                let text = routing::streamed_text(&bytes).map_err(failure)?;
                 Ok(json!({"text":text}))
             }
             Some("tool") => {

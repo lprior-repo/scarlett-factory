@@ -146,20 +146,21 @@ async fn sweep_sees_messages_committed_by_parent_lock_holder()
 -> Result<(), Box<dyn Error + Send + Sync>> {
     let fx = fixture().await?;
     seed_thread(&fx.pool, CONTROLLER_SESSION, "local").await?;
-    for (thread, path, expected) in [
+    for (thread, path, expected, lock_query) in [
         (
             RAW_THREAD,
             "/api/memory/threads/delete-race-raw?agentId=code-agent",
             json!({"result":"Thread deleted"}),
+            "%LOCK TABLE scarlett_threads%",
         ),
-        (CONTROLLER_THREAD, CONTROLLER_PATH, json!({"ok":true})),
+        (CONTROLLER_THREAD, CONTROLLER_PATH, json!({"ok":true}), "%DELETE FROM scarlett_threads%"),
     ] {
         seed_thread(&fx.pool, thread, "local").await?;
         let mut blocker = Blocker::new(&fx.blocker).await?;
         blocker.lock_thread(thread).await?;
         insert_message_on(&mut blocker.tx, MSG, thread, "local", "user", CONTENT, AT).await?;
         let task = request(&fx.router, Method::DELETE, path, Body::empty());
-        wait_blocked(&fx.observer, "%DELETE FROM scarlett_threads%", blocker.pid).await?;
+        wait_blocked(&fx.observer, lock_query, blocker.pid).await?;
         blocker.tx.commit().await?;
         assert_eq!(join_bounded(task).await?, (StatusCode::OK, expected));
         assert!(
@@ -219,7 +220,25 @@ async fn controller_delete_rechecks_scope_before_cleanup()
 }
 
 #[tokio::test]
-async fn missing_raw_parent_still_sweeps_its_orphan() -> Result<(), Box<dyn Error + Send + Sync>> {
+async fn concurrent_thread_creation_is_serialized_before_delete() -> Result<(), Box<dyn Error + Send + Sync>> {
+    let fx = fixture().await?;
+    let mut blocker = Blocker::new(&fx.blocker).await?;
+    sqlx::query(r#"INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","updatedAt","createdAtZ","updatedAtZ",org_id,project_id) VALUES ($1,'local','new','{}'::jsonb,NOW(),NOW(),NOW(),NOW(),$2,$3)"#)
+        .bind(RAW_THREAD)
+        .bind(super::ORG)
+        .bind(uuid::Uuid::parse_str(super::PROJECT)?)
+        .execute(&mut *blocker.tx).await?;
+    insert_message_on(&mut blocker.tx, MSG, RAW_THREAD, "local", "user", CONTENT, AT).await?;
+    let task = request(&fx.router, Method::DELETE, "/api/memory/threads/delete-race-raw?agentId=code-agent", Body::empty());
+    wait_blocked(&fx.observer, "%LOCK TABLE scarlett_threads%", blocker.pid).await?;
+    blocker.tx.commit().await?;
+    assert_eq!(join_bounded(task).await?.0, StatusCode::OK);
+    assert!(message_row(&fx.pool, MSG).await?.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn missing_raw_parent_preserves_its_orphan() -> Result<(), Box<dyn Error + Send + Sync>> {
     let fx = fixture().await?;
     seed_message(&fx.pool, MSG, RAW_THREAD, "local", "user", CONTENT, AT).await?;
     let (status, body) = join_bounded(request(
@@ -233,6 +252,6 @@ async fn missing_raw_parent_still_sweeps_its_orphan() -> Result<(), Box<dyn Erro
         (status, body),
         (StatusCode::NOT_FOUND, json!({"error":"Thread not found"}))
     );
-    assert!(message_row(&fx.pool, MSG).await?.is_none());
+    assert!(message_row(&fx.pool, MSG).await?.is_some());
     Ok(())
 }

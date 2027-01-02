@@ -46,14 +46,7 @@ async fn unavailable_store_refuses_mutations_without_touching_events_or_spans() 
         )
         .await?;
         assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{route}: {answer}");
-        if route == "traces/score" {
-            assert_eq!(
-                answer,
-                json!({"error":"Trace scoring is not supported by this storage configuration"})
-            );
-        } else {
-            assert_eq!(answer, domain, "{route}");
-        }
+        assert_eq!(answer, domain, "{route}");
     }
     let persisted: Value = sqlx::query_scalar(
         "SELECT jsonb_object_agg(id,payload) FROM scarlett_observability_events",

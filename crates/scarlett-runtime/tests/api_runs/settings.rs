@@ -69,6 +69,7 @@ fn manifest(environment: &str, environment_revision: &str, mcp: Value) -> Value 
 #[test]
 fn legacy_environment_rows_deny_local_execution() -> TestResult {
     let legacy = RunSettings {
+        dry_run: false,
         referenced: true,
         environment: json!({"provider": "local"}),
         mcp_servers: Vec::new(),
@@ -80,6 +81,31 @@ fn legacy_environment_rows_deny_local_execution() -> TestResult {
         ..legacy
     };
     assert!(allowed.allow_local()?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn dry_runs_require_authorized_environment_revisions() -> TestResult {
+    let pool = pool().await?;
+    sqlx::raw_sql(include_str!("../../../../migrations/0472-run-configuration-revisions.sql"))
+        .execute(&pool)
+        .await?;
+    let project = scope("dry-workspace")?;
+    let mut context = manifest("remote", "missing", json!([]));
+    context["args"] = json!({"dry_run":true});
+    let run = start_with_context(&pool, project.project(), context).await?;
+    assert!(matches!(resolve_scoped(&pool, &project, run).await, Err(RunSettingsError::MissingEnvironment { .. })));
+    insert_environment(&pool, project.project(), "remote", "missing", "present").await?;
+    assert!(matches!(resolve_scoped(&pool, &project, run).await, Err(RunSettingsError::DryRunNotAllowed)));
+    sqlx::raw_sql(include_str!("../../../../migrations/0491-run-environment-local-policy.sql"))
+        .execute(&pool).await?;
+    sqlx::query("UPDATE public.scarlett_environment_revisions SET provider = 'local', allow_local = true WHERE org_id = $1 AND project_id = $2 AND id = $3 AND revision = $4")
+        .bind("acme").bind(project.project()).bind("remote").bind("missing")
+        .execute(&pool).await?;
+    let settings = resolve_scoped(&pool, &project, run).await?;
+    assert!(settings.dry_run);
+    assert!(settings.allow_local()?);
+    assert_eq!(settings.environment_variables()?.get("MARKER").map(String::as_str), Some("present"));
     Ok(())
 }
 

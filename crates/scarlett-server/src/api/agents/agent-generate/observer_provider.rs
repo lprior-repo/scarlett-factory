@@ -90,6 +90,7 @@ fn build_request(
 ) -> Result<WireRequest, FactoryError> {
     let turn = Turn {
         role: "user",
+        metadata: None,
         parts: request
             .user_content
             .iter()

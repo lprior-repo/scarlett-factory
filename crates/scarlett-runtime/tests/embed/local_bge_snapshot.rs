@@ -80,6 +80,34 @@ fn cosine(a: &[f64], b: &[f64]) -> f64 {
 }
 
 #[test]
+fn batch_embeddings_match_individual_inputs_in_order() -> TestResult {
+    let model = LocalBge::load(
+        &path_or_home_default(
+            "SCARLETT_EMBED_MODEL_DIR",
+            ".cache/scarlett/fastembed-models/fast-bge-small-en-v1.5",
+        )?,
+        &required_native_library("SCARLETT_EMBED_ORT_DYLIB")?,
+    )?;
+    let texts = ["red apple", "ocean waves", "rust programming"];
+    let batch = model.embed(&texts)?;
+    assert_eq!(batch.len(), texts.len());
+    assert!(model.embed::<&str>(&[])?.is_empty());
+    let individual = texts
+        .iter()
+        .map(|text| model.embed(&[*text]).map(|mut result| result.remove(0)))
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_ne!(individual[0], individual[1]);
+    assert_ne!(individual[1], individual[2]);
+    for (batched, single) in batch.iter().zip(&individual) {
+        assert_eq!(batched.len(), single.len());
+        for (actual, expected) in batched.iter().zip(single) {
+            assert!((actual - expected).abs() < SNAPSHOT_TOLERANCE);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn local_bge_matches_recorded_snapshot() -> TestResult {
     let desc = descriptor()?;
     let model = LocalBge::load(
@@ -154,6 +182,7 @@ fn local_bge_matches_recorded_snapshot() -> TestResult {
     assert_eq!(corpus.len(), expected.len());
 
     let actual = model.embed(&corpus)?;
+    assert_eq!(actual.len(), corpus.len());
     let mut overall_max_abs = 0.0_f64;
     let mut worst_text = String::new();
     let mut min_cosine = f64::MAX;

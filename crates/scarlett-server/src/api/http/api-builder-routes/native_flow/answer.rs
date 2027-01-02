@@ -88,7 +88,11 @@ pub(in super::super) async fn answer(
     let response =
         match tokio::time::timeout(READ_TIMEOUT, enqueue(&storage.pool, &scope, answer)).await {
             Ok(Ok(true)) => native_json(StatusCode::ACCEPTED, json!({"queued": true}), headers),
-            Ok(Ok(false)) => failure(StatusCode::CONFLICT, "Cannot answer this step", headers),
+            Ok(Ok(false)) => failure(
+                StatusCode::CONFLICT,
+                "Question is not answerable. Refresh the run and retry if this question appears.",
+                headers,
+            ),
             Ok(Err(error)) => read_error(error, headers),
             Err(_) => failure(
                 StatusCode::SERVICE_UNAVAILABLE,

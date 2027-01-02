@@ -691,11 +691,31 @@ async fn replay_execution(
         .map_err(StartError::Replay)?;
     let now = Utc::now();
     let start = plan.next_step_index();
-    let prepared = plan.execute(now.timestamp_millis(), headers);
-    persist_replay(&mut tx, run, fence, &snapshot, &prepared.outcome, now).await?;
+    let mut prepared = plan.execute(now.timestamp_millis(), headers);
+    let destination = (route == "time-travel").then(|| uuid::Uuid::new_v4().to_string());
+    let mut target = run;
+    let mut snapshot = snapshot;
+    if let Some(id) = destination.as_deref() {
+        target.run_id = id;
+        snapshot["scarlettPerStep"] = json!(body.is_some_and(|body| body["perStep"] == true));
+        prepared.outcome["runId"] = json!(id);
+        prepared.wire = native_json(StatusCode::OK, json!({
+            "message":"Workflow run time travel started", "runId":id,
+        }), headers);
+        for (option, field) in [("initialState", "value"), ("requestContext", "requestContext")] {
+            if let Some(value) = body.and_then(|body| body.get(option)) {
+                snapshot[field] = value.clone();
+            }
+        }
+        let child = claim_execution(&mut tx, run.workflow_id, id, &owner_id).await?;
+        persist_replay(&mut tx, target, child, &snapshot, &prepared.outcome, now).await?;
+        release_workflow_checkpoint_in_tx(&mut tx, child).await?;
+    } else {
+        persist_replay(&mut tx, run, fence, &snapshot, &prepared.outcome, now).await?;
+    }
     release_workflow_checkpoint_in_tx(&mut tx, fence).await?;
     tx.commit().await?;
-    Ok(replay_reply(action, &run, start, prepared, headers))
+    Ok(replay_reply(action, &target, start, prepared, headers))
 }
 
 #[cfg(test)]
@@ -794,6 +814,9 @@ async fn persist_replay(
     now: DateTime<Utc>,
 ) -> Result<(), StartError> {
     let mut header = execution_header(result, snapshot.get("requestContext"), run.workflow, now);
+    if snapshot["scarlettPerStep"] == true {
+        header["scarlettPerStep"] = Value::Bool(true);
+    }
     if let Some(trigger) = snapshot.get("scheduleTrigger") {
         header["scheduleTrigger"] = trigger.clone();
     }
@@ -840,6 +863,10 @@ pub(super) async fn handle_replay(
     };
     match replay_execution(run, route, body.as_ref(), headers).await {
         Ok(response) => response,
+        Err(StartError::Replay(workflow_resume::ReplayError::InvalidStep)) => {
+            let step = body.as_ref().and_then(|body| body.get("step"));
+            error(StatusCode::BAD_REQUEST, &format!("Invalid workflow step: {}", step.map_or(&Value::Null, |step| step)), headers)
+        }
         Err(cause) => checkpoint_failure(cause, "Error executing workflow run", headers),
     }
 }

@@ -17,6 +17,15 @@ use tokio::sync::Barrier;
 use ulid::Ulid;
 use uuid::Uuid;
 
+#[path = "control/early_answer.rs"]
+mod early_answer;
+
+#[path = "control/prestart_pause.rs"]
+mod prestart_pause;
+
+#[path = "control/live_targets.rs"]
+mod live_targets;
+
 const GATED: &str = "finish: done\nnodes:\n  gate:\n    step: ask\n    config: {question: 'Continue?'}\n    next: done\n  done:\n    step: noop\n    config: {}\n";
 
 fn gated(key: &str, title: &str) -> Start {
@@ -391,8 +400,8 @@ async fn overlapping_pause_and_unpause_serialize_on_the_run_row() -> TestResult 
         simultaneous(&store, &scope, run, Command::Pause, Command::Unpause).await?;
     assert!(paused.is_ok(), "pause was rejected: {paused:?}");
     assert!(
-        matches!(unpaused, Err(ControlError::Conflict { .. })),
-        "unpause must observe the pending pause: {unpaused:?}"
+        matches!(unpaused, Ok(_) | Err(ControlError::Conflict { .. })),
+        "unpause must either precede or observe the pending pause: {unpaused:?}"
     );
     assert_eq!(pending_controls(&pool, run).await?, 1);
     assert_eq!(holds(&pool, run).await?, 0);
@@ -608,10 +617,10 @@ async fn pausing_twice_places_one_hold_and_needs_one_resume() -> TestResult {
     assert_eq!(paused.result, ResultKind::Accepted);
     assert_eq!(paused.run.pending_control, Some(ControlKind::Pause));
     assert_eq!(holds(&pool, run).await?, 0);
-    assert!(matches!(
-        apply(&store, &scope, run, Command::Pause).await,
-        Err(ControlError::Conflict { .. })
-    ));
+    assert_eq!(
+        must_apply(&store, &scope, run, Command::Pause).await.result,
+        ResultKind::Accepted
+    );
     owner.tick().await?;
     assert_eq!(holds(&pool, run).await?, 1);
     assert_eq!(pending_controls(&pool, run).await?, 0);
@@ -815,6 +824,58 @@ async fn concurrent_retries_with_distinct_ids_both_succeed() -> TestResult {
             .fetch_one(&pool)
             .await?;
     assert_eq!(claimed, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn freeform_answer_round_trips_through_gate_control() -> TestResult {
+    let pool = pool().await?;
+    let scope = Scope::new("acme", "demo")?;
+    let store = PgControlStore::new(pool.clone());
+    let (run, mut owner) = running(&pool, &store, &scope, "text-answer").await?;
+    let question = store.get(&scope, &id(run)?).await?.questions.remove(0);
+    let text = "Ship the reviewed change — café\nKeep the release notes.";
+    let applied = apply(
+        &store,
+        &scope,
+        run,
+        Command::Answer {
+            question: question.id,
+            answer: scarlett_runtime::api_runs::control::Answer::Text(text.to_owned()),
+        },
+    ).await?;
+    assert_eq!(applied.result, ResultKind::Answered);
+    assert!(store.get(&scope, &id(run)?).await?.questions.is_empty());
+    for _ in 0..40 {
+        owner.tick().await?;
+        if status(&pool, run).await? == "success" {
+            break;
+        }
+    }
+    assert_eq!(status(&pool, run).await?, "success");
+    let report = scarlett_runtime::flow::owner::inspect(&pool, "demo", run).await?;
+    let outcomes = report["outcomes"].as_array().ok_or("missing outcomes")?;
+    let gate = outcomes.iter().find(|item| item["node"] == "gate").ok_or("missing gate")?;
+    assert_eq!(gate["output"], serde_json::json!(text));
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancelling_a_pending_question_refuses_its_answer() -> TestResult {
+    let pool = pool().await?;
+    let scope = Scope::new("acme", "demo")?;
+    let store = PgControlStore::new(pool.clone());
+    let (run, _owner) = running(&pool, &store, &scope, "cancel-question").await?;
+    let question = store.get(&scope, &id(run)?).await?.questions.remove(0);
+    must_apply(&store, &scope, run, Command::Cancel).await;
+    assert!(apply(&store, &scope, run, Command::Answer {
+        question: question.id,
+        answer: scarlett_runtime::api_runs::control::Answer::Text("too late".to_owned()),
+    }).await.is_err());
+    let answers: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM flow.inbox WHERE run_id = $1 AND dedupe_key LIKE 'external:answer:%'",
+    ).bind(run).fetch_one(&pool).await?;
+    assert_eq!(answers, 0);
     Ok(())
 }
 

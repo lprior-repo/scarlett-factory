@@ -118,16 +118,18 @@ async fn create_project(storage: &ProjectReads, name: &str) -> TestResult<String
     let created = app
         .oneshot(
             axum::http::Request::post("/web/factory/projects")
+                .extension(crate::connection_metadata::loopback())
                 .header("host", "localhost")
                 .header("origin", "http://localhost")
                 .header("content-type", "application/json")
                 .body(axum::body::Body::from(json!({"name":name}).to_string()))?,
         )
         .await?;
+    let status = created.status();
     let created: Value = serde_json::from_slice(&to_bytes(created.into_body(), 65_536).await?)?;
     let project = created["project"]["id"]
         .as_str()
-        .ok_or("project id missing")?
+        .ok_or_else(|| format!("project id missing: HTTP {status}: {created}"))?
         .to_owned();
     Ok(project)
 }

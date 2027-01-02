@@ -86,26 +86,11 @@ pub fn build_authorize_url(client_id: &str, redirect_uri: &str, state: &str) -> 
         ("state", state),
         ("prompt", "consent"),
     ];
-    let query = pairs
-        .iter()
-        .map(|(k, v)| format!("{}={}", form_encode(k), form_encode(v)))
-        .collect::<Vec<_>>()
-        .join("&");
-    format!("{AUTHORIZE_URL}?{query}")
-}
-
-fn form_encode(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'*' | b'-' | b'.' | b'_' => {
-                out.push(char::from(byte));
-            }
-            b' ' => out.push('+'),
-            other => out.push_str(&format!("%{other:02X}")),
-        }
-    }
-    out
+    let url = format!("{AUTHORIZE_URL}?");
+    let start = url.len();
+    form_urlencoded::Serializer::for_suffix(url, start)
+        .extend_pairs(pairs)
+        .finish()
 }
 
 impl OAuthApp<'_> {

@@ -1,6 +1,7 @@
 use super::group::{self, CommitFailure, GroupResult};
 use super::observability::Counters;
 use super::types::{Lease, Save};
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use sqlx::PgPool;
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
@@ -107,12 +108,7 @@ async fn run(pool: PgPool, mut rx: mpsc::Receiver<Item>, counters: Arc<Counters>
 }
 
 fn counter_value(items: usize) -> u64 {
-    let value = match u64::try_from(items) {
-        Ok(v) => v,
-        Err(_) => panic!("items exceeds u64 range"),
-    };
-    assert_eq!(value > 0, items > 0);
-    value
+    u64::try_from(items).map_or(u64::MAX, std::convert::identity)
 }
 
 async fn flush(pool: &PgPool, pending: &mut Vec<Item>, counters: &Counters) {
@@ -198,15 +194,29 @@ async fn settle(
         }
     }
     assert!(pending.is_empty());
-    for (lease, acknowledged) in acknowledgements {
-        match tokio::time::timeout(ACK_TIMEOUT, acknowledged).await {
-            Ok(Ok(())) => {}
-            Ok(Err(_)) | Err(_) => deferred_expiry.push(lease),
-        }
-    }
     for lease in deferred_expiry {
         expire(pool, &lease).await;
     }
+    let mut waits = acknowledgement_waits(acknowledgements);
+    while let Some(lease) = waits.next().await {
+        if let Some(lease) = lease {
+            expire(pool, &lease).await;
+        }
+    }
+}
+
+fn acknowledgement_waits(
+    acknowledgements: Vec<(Lease, oneshot::Receiver<()>)>,
+) -> FuturesUnordered<impl Future<Output = Option<Lease>>> {
+    acknowledgements
+        .into_iter()
+        .map(|(lease, acknowledged)| async move {
+            match tokio::time::timeout(ACK_TIMEOUT, acknowledged).await {
+                Ok(Ok(())) => None,
+                Ok(Err(_)) | Err(_) => Some(lease),
+            }
+        })
+        .collect()
 }
 
 async fn expire(pool: &PgPool, lease: &Lease) {
@@ -218,4 +228,40 @@ async fn expire(pool: &PgPool, lease: &Lease) {
     .bind(&lease.owner)
     .execute(pool)
     .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use uuid::Uuid;
+
+    fn lease(shard: i16) -> Lease {
+        Lease {
+            shard,
+            run_id: Uuid::new_v4(),
+            execution: 0,
+            next_seq: 0,
+            lease_no: 1,
+            owner: "owner".into(),
+            digest: vec![],
+            version: 1,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn lost_acknowledgements_do_not_delay_other_fences() {
+        let (_held, first) = oneshot::channel();
+        let (lost, second) = oneshot::channel();
+        drop(lost);
+        let mut waits = acknowledgement_waits(vec![(lease(1), first), (lease(2), second)]);
+        let immediate = waits.next().await.flatten().expect("lost acknowledgement");
+        assert_eq!(immediate.shard, 2);
+        tokio::time::advance(ACK_TIMEOUT).await;
+        let timed_out = waits
+            .next()
+            .await
+            .flatten()
+            .expect("timed out acknowledgement");
+        assert_eq!(timed_out.shard, 1);
+    }
 }

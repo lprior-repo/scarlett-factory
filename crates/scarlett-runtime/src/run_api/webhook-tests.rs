@@ -7,8 +7,8 @@ use hmac::{Hmac, KeyInit, Mac};
 use sha2_modern::Sha256;
 
 use super::{
-    GithubWebhookPorts, GithubWebhookProject, MAX_WEBHOOK_BODY_BYTES, WebhookError, decode_hex,
-    receive, verify_signature,
+    GithubWebhookPorts, GithubWebhookProject, MAX_WEBHOOK_BODY_BYTES, WebhookError, receive,
+    verify_signature,
 };
 
 #[derive(Default)]
@@ -224,20 +224,22 @@ async fn rejects_missing_delivery_id() {
 
 #[test]
 fn hex_decoder_is_strict_lowercase_sha256() {
-    let valid = format!("00ff10{}", "00".repeat(29));
-    let mut expected = vec![0, 255, 16];
-    expected.resize(32, 0);
-    assert_eq!(decode_hex(&valid).as_deref(), Some(expected.as_slice()));
+    let valid = signature("secret", b"body");
+    assert!(verify_signature("secret", b"body", &valid));
+    let digest = valid.trim_start_matches("sha256=");
     for invalid in [
         "",
         "0",
         "GG",
-        "AA",
-        "000",
-        &"00".repeat(31),
-        &"00".repeat(33),
+        &digest[..63],
+        &digest[..62],
+        &format!("{digest}00"),
+        &digest.to_ascii_uppercase(),
     ] {
-        assert_eq!(decode_hex(invalid), None);
+        assert!(
+            !verify_signature("secret", b"body", &format!("sha256={invalid}")),
+            "{invalid}"
+        );
     }
 }
 

@@ -233,16 +233,16 @@ fn candidates(
     mode: SignalMode,
     text: Option<&str>,
 ) -> Result<Vec<Candidate>, ControlError> {
-    if targets.is_empty() {
-        return Err(coded_conflict(
-            "Run has no live model turn.",
-            "no_live_turn",
-        ));
-    }
     if stage.is_some_and(|stage| targets.iter().all(|target| target.node != stage)) {
         return Err(coded_conflict(
             "The selected stage is not live.",
             "no_such_stage",
+        ));
+    }
+    if targets.is_empty() {
+        return Err(coded_conflict(
+            "Run has no live model turn.",
+            "no_live_turn",
         ));
     }
     Ok(targets

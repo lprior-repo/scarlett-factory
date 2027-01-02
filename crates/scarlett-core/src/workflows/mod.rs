@@ -217,18 +217,29 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_entries_are_rejected_with_or_without_a_marker() {
+    fn stored_effects_are_admitted_with_or_without_a_marker() {
         for entry in [
             json!({"type":"agent","id":"worker","agentId":"worker"}),
             json!({"type":"tool","id":"run","toolId":"read"}),
             json!({"type":"workflow","id":"nested","workflowId":"child"}),
+        ] {
+            let mut config = definition("sample", json!([entry]));
+            assert_eq!(prepare(&config), Ok(vec![0]));
+            config["metadata"] = json!({"scarlettEngine":"scarlett-v1"});
+            assert_eq!(prepare(&config), Ok(vec![0]));
+        }
+    }
+
+    #[test]
+    fn malformed_controls_are_rejected_with_or_without_a_marker() {
+        for entry in [
             json!({"type":"classifier","id":"classify","classifierId":"score"}),
             json!({"type":"loop","loopType":"dowhile","step":{"type":"agent","id":"a","agentId":"worker"}}),
             json!({"type":"foreach","opts":{"concurrency":u64::MAX},"step":{"type":"agent","id":"a","agentId":"worker"}}),
         ] {
             let mut config = definition("sample", json!([entry]));
             let error = prepare(&config).unwrap_err();
-            assert!(error.contains("unsupported Scarlett entry type"));
+            assert!(error.contains("graph.0"));
             config["metadata"] = json!({"scarlettEngine":"scarlett-v1"});
             assert_eq!(prepare(&config), Err(error));
         }
@@ -248,8 +259,10 @@ mod tests {
             config["dependencies"][0]["metadata"] = metadata;
             config["dependencies"][0]["graph"] =
                 json!([{"type":"tool","id":"child-tool","toolId":"read"}]);
+            assert_eq!(prepare(&config), Ok(vec![0, 1]));
+            config["dependencies"][0]["graph"][0]["toolId"] = json!("");
             let error = prepare(&config).unwrap_err();
-            assert!(error.contains("dependencies") && error.contains("tool"));
+            assert!(error.contains("dependencies") && error.contains("toolId"));
         }
     }
 

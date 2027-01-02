@@ -92,7 +92,7 @@ pub async fn resolve_workos_mcp_caller<Ports: WorkosMcpCallerPorts>(
         statuses: &active_statuses,
     });
     let (user_result, memberships_result) =
-        join_concurrently(user_future, memberships_future).await;
+        futures_util::future::join(user_future, memberships_future).await;
 
     let memberships = memberships_result.map_err(WorkosMcpCallerError::Memberships)?;
     let user = match user_result {
@@ -130,40 +130,4 @@ fn profile_name(first_name: Option<String>, last_name: Option<String>) -> Option
         (None, Some(last)) => Some(last),
         (None, None) => None,
     }
-}
-
-async fn join_concurrently<FirstFuture: Future + Send, SecondFuture: Future + Send>(
-    first_future: FirstFuture,
-    second_future: SecondFuture,
-) -> (FirstFuture::Output, SecondFuture::Output)
-where
-    FirstFuture::Output: Send,
-    SecondFuture::Output: Send,
-{
-    let mut first_future = std::pin::pin!(first_future);
-    let mut second_future = std::pin::pin!(second_future);
-    let mut first_output = None;
-    let mut second_output = None;
-
-    std::future::poll_fn(|context| {
-        if first_output.is_none()
-            && let std::task::Poll::Ready(output) = first_future.as_mut().poll(context)
-        {
-            first_output = Some(output);
-        }
-        if second_output.is_none()
-            && let std::task::Poll::Ready(output) = second_future.as_mut().poll(context)
-        {
-            second_output = Some(output);
-        }
-        match (first_output.take(), second_output.take()) {
-            (Some(first), Some(second)) => std::task::Poll::Ready((first, second)),
-            (first, second) => {
-                first_output = first;
-                second_output = second;
-                std::task::Poll::Pending
-            }
-        }
-    })
-    .await
 }

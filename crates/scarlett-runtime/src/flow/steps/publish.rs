@@ -112,7 +112,7 @@ impl Publish {
                   AND NOT EXISTS (
                       SELECT 1 FROM flow.timer t
                       WHERE t.run_id=$1 AND t.execution=$2 AND t.firing=$3 AND t.attempt=$4
-                        AND t.kind IN ('timeout','cancel_grace') AND t.due_at <= clock_timestamp()
+                        AND t.kind IN ('timeout','cancel_grace','stall','run_stall') AND t.due_at <= clock_timestamp()
                   )
             )",
         )

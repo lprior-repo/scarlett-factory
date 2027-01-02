@@ -492,7 +492,8 @@ async fn resources_list_and_read_only_the_projects_own_artifacts() -> TestResult
         (Method::POST, read, Some(json!({"uri":uri(&text)}))),
     ] {
         let unscoped = mcp_authenticated(&fx, server(), PROJECT).await?;
-        let (status, refused) = send(&unscoped, method, path, body).await?;
+        let (status, _, bytes) = raw_project(&unscoped, method, path, None, body).await?;
+        let refused: Value = serde_json::from_slice(&bytes)?;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
         assert_eq!(refused["code"], "project_required");
     }

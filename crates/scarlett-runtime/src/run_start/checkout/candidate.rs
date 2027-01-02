@@ -218,6 +218,16 @@ impl FixedPaths {
             Some("is a Cargo manifest or lockfile")
         } else if name.starts_with("rust-toolchain") {
             Some("selects the toolchain")
+        } else if path.split('/').zip(path.split('/').skip(1)).any(
+            |(directory, child)| {
+                directory == "tests" && matches!(child, "acceptance" | "acceptance.rs")
+            },
+        ) {
+            Some("belongs to the trusted acceptance tests")
+        } else if path.split('/').zip(path.split('/').skip(1)).any(
+            |(directory, child)| directory == ".scarlett" && child == "contracts",
+        ) {
+            Some("belongs to the trusted acceptance contracts")
         } else if name == POLICY_FILE {
             Some("is the verification policy of the repository")
         } else if path
@@ -925,6 +935,8 @@ mod tests {
             "gen/src/lib.rs",
             "shared/src/lib.rs",
             "tools/gen/helper.rs",
+            "app/tests/acceptance/contract.rs",
+            "app/TESTS/ACCEPTANCE/fixtures/input.json",
         ] {
             let error = rules.check(&edit(path)).err().ok_or(path)?;
             assert!(
@@ -934,6 +946,7 @@ mod tests {
         }
         for path in [
             "app/src/build.rs",
+            "app/tests/regression.rs",
             "util/src/lib.rs",
             "helpers/src/lib.rs",
             "other/src/lib.rs",

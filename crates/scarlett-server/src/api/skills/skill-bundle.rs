@@ -926,7 +926,7 @@ mod tests {
                 "SKILL.md".to_owned(),
                 "---\nname : spaced\n---\nbody".to_owned(),
             )]),
-            (None, None, "body".to_owned())
+            (Some("spaced".to_owned()), None, "body".to_owned())
         );
         assert_eq!(
             registry_snapshot(&[(

@@ -34,7 +34,7 @@ async fn seed_run(
     started_at: i64,
 ) -> TestResult<String> {
     let run_id = format!("factory-kickoff:{pending}:{ordinal}");
-    sqlx::query("INSERT INTO factory_pending_starts (id,org_id,factory_project_id,binding_id,kickoff_key,message,status,attempts,claim_generation,available_at,created_at,updated_at,work_item_generation,attempt_ordinal) VALUES ($1::uuid,'local',$2,$3,$4,'message','sent',$5,1,now(),now(),now(),1,$5)")
+    sqlx::query("INSERT INTO factory_pending_starts (id,org_id,factory_project_id,binding_id,kickoff_key,message,status,attempts,claim_generation,available_at,created_at,updated_at,work_item_generation,attempt_ordinal,observed_parent) VALUES ($1::uuid,'local',$2,$3,$4,'message','sent',$5,1,now(),now(),now(),1,$5,repeat('a',40))")
         .bind(pending)
         .bind(project)
         .bind(binding)
@@ -185,7 +185,10 @@ async fn get(router: &Router, project: &str, suffix: &str) -> TestResult<(Status
         None,
     )
     .await?;
-    Ok((status, serde_json::from_slice(&bytes)?))
+    let body = serde_json::from_slice(&bytes).map_err(|error| {
+        format!("{suffix}: status {status}, invalid JSON response {bytes:?}: {error}")
+    })?;
+    Ok((status, body))
 }
 
 #[tokio::test]

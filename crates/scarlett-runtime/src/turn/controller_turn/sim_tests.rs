@@ -44,6 +44,7 @@ enum ToolKind {
     OffRole,
     /// `pick`: an interactive tool that suspends for the user's answer.
     Pick,
+    Deferred,
 }
 
 impl ToolKind {
@@ -57,6 +58,7 @@ impl ToolKind {
             Self::Gone => "gone",
             Self::OffRole => "offrole",
             Self::Pick => "pick",
+            Self::Deferred => "deferred",
         }
     }
 
@@ -336,6 +338,22 @@ impl AsyncToolRunner for SimTools {
                 return ToolPermission::Deny;
             }
             ToolKind::permission(name)
+        })
+    }
+
+    fn execute_in_round<'a>(
+        &'a mut self,
+        name: &'a str,
+        args: &'a Value,
+        remaining_rounds: usize,
+    ) -> TurnFuture<'a, Result<InteractiveTool, FactoryError>> {
+        Box::pin(async move {
+            if name == "deferred" {
+                self.record_run(name);
+                Ok(InteractiveTool::Suspend(json!({"question":"which?"})))
+            } else {
+                self.run_in_round(name, args, remaining_rounds).await.map(InteractiveTool::Result)
+            }
         })
     }
 
@@ -1018,7 +1036,8 @@ proptest! {
         cases: std::env::var("SCARLETT_SIM_CASES")
             .ok()
             .and_then(|cases| cases.parse().ok())
-            .unwrap_or(2048),
+            .unwrap_or(2048)
+            .max(1_000),
         failure_persistence: None,
         .. ProptestConfig::default()
     })]
@@ -2039,6 +2058,17 @@ fn resumed_approval_respects_a_permission_revoked_meanwhile() {
     assert_eq!(terminal(&run.result), Some(&TurnTerminalReason::Complete));
     assert!(run.log.runs.is_empty(), "a revoked tool never runs");
     assert_eq!(tool_end(&run.log, "call-1")["denied"], true);
+}
+
+#[test]
+fn execution_suspension_survives_checkpoint_and_resumes() {
+    let config = sim_config(3, false);
+    let (state, kind) = park(&config, one_call(ToolKind::Deferred));
+    assert!(matches!(kind, WaitKind::Interactive(_)));
+    let run = resume(state, kind, WaitAnswer::Interactive(json!("blue")), vec![text("done")], None, false);
+    assert_eq!(terminal(&run.result), Some(&TurnTerminalReason::Complete));
+    assert_eq!(run.log.runs.len(), 1);
+    assert_eq!(tool_end(&run.log, "call-1")["result"]["picked"], "blue");
 }
 
 #[test]

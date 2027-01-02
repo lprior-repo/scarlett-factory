@@ -118,7 +118,7 @@ async fn scoped_approval_rejects_unknown_foreign_and_repeated_decisions() -> Tes
 
 #[tokio::test]
 async fn restart_after_approval_resumes_once_without_a_second_decision() -> TestResult {
-    for route in ["resume-stream", "resume-stream-until-idle"] {
+    for route in ["resume-stream", "resume-stream-until-idle", "recover"] {
         let fx = fixture().await?;
         audit_task_writes(&fx).await?;
         let (base, requests, _server) = mock_provider("task_write", WRITE).await?;
@@ -140,6 +140,13 @@ async fn restart_after_approval_resumes_once_without_a_second_decision() -> Test
         let fresh = routed(router_for(&fx).await?, base);
         let path = format!("/api/agents/code-agent/{route}");
         let body = json!({"runId":RUN});
+        if route == "recover" {
+            let other = "5aa00000-0000-4000-8000-000000000001";
+            seed_mcp_project(&fx, "local", other).await?;
+            let (status, _, _) = raw_project(&fresh, Method::POST, &path, Some(other), Some(body.clone())).await?;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+            assert_eq!(writes(&fx).await?, 0);
+        }
         let (status, _, bytes) = raw(&fresh, Method::POST, &path, Some(body.clone())).await?;
         let text = std::str::from_utf8(&bytes)?;
         assert_eq!(status, StatusCode::OK, "{text}");

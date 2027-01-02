@@ -213,6 +213,7 @@ struct RawRoute {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RawEscalation {
+    #[serde(default = "default_escalation_attempts")]
     after_failures: u32,
     route: RawTierRoute,
     reason: String,
@@ -222,6 +223,7 @@ struct RawEscalation {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RawExploration {
+    #[serde(default = "default_exploration_percent")]
     percent: u8,
     route: RawTierRoute,
     reason: String,
@@ -238,6 +240,14 @@ struct RawTierRoute {
     #[serde(default, deserialize_with = "deserialize_effort")]
     effort: Option<String>,
     resources: RawResources,
+}
+
+fn default_escalation_attempts() -> u32 {
+    3
+}
+
+fn default_exploration_percent() -> u8 {
+    5
 }
 
 impl RawTierRoute {
@@ -857,8 +867,15 @@ mod tests {
         let temp = tempdir().expect("temporary root");
         let root = temp.path().join("workspace");
         fs::create_dir(&root).expect("workspace directory");
-        let parsed = load(temp.path(), &tiered(&root)).expect("tiered config");
+        let mut defaults = tiered(&root);
+        let tiers = &mut defaults["lanes"][0]["routes"][0];
+        for (tier, field) in [("escalation", "afterFailures"), ("exploration", "percent")] {
+            tiers[tier].as_object_mut().expect("tier").remove(field);
+        }
+        let parsed = load(temp.path(), &defaults).expect("tiered config");
         let route = parsed.route_for_role("p1", "work").expect("route");
+        let configured = load(temp.path(), &tiered(&root)).expect("explicit limits");
+        let explicit = configured.route_for_role("p1", "work").expect("route");
         let cards: Vec<String> = (0..2_000).map(|index| format!("card-{index}")).collect();
         let exploring: Vec<&String> = cards
             .iter()
@@ -866,6 +883,7 @@ mod tests {
             .collect();
         assert!((60..=140).contains(&exploring.len()), "{}", exploring.len());
         for card in &cards {
+            assert_eq!(route.choose(card, 0).0, explicit.choose(card, 0).0);
             assert_eq!(route.choose(card, 1).0, RouteTier::Base);
             assert_eq!(route.choose(card, 2).0, RouteTier::Base);
             assert_eq!(route.choose(card, 3).0, RouteTier::Escalated);

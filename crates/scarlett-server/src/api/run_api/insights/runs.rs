@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use scarlett_runtime::api_runs::usage::UsageTotals as Totals;
 use scarlett_runtime::api_runs::uuid_to_ulid;
 use scarlett_runtime::flow::steps::Job;
 use serde_json::{Value, json};
@@ -50,40 +51,6 @@ struct ReceiptRow {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Sum {
-    value: Option<i64>,
-    observed: bool,
-}
-
-impl Sum {
-    fn add(&mut self, value: Option<i64>) {
-        self.add_sum(Self {
-            value,
-            observed: true,
-        });
-    }
-
-    fn add_sum(&mut self, other: Self) {
-        if !other.observed {
-            return;
-        }
-        self.value = if !self.observed {
-            other.value
-        } else {
-            match (self.value, other.value) {
-                (Some(left), Some(right)) => Some(left.saturating_add(right)),
-                _ => None,
-            }
-        };
-        self.observed = true;
-    }
-
-    fn value(self) -> Option<i64> {
-        if self.observed { self.value } else { Some(0) }
-    }
-}
-
-#[derive(Clone, Copy, Default)]
 struct Known(i64);
 
 impl Known {
@@ -97,70 +64,6 @@ impl Known {
 
     fn value(self) -> i64 {
         self.0.max(0)
-    }
-}
-
-#[derive(Default)]
-struct Totals {
-    input: Sum,
-    output: Sum,
-    reasoning: Sum,
-    cached: Sum,
-    cache_write: Sum,
-    long_cache_write: Sum,
-    cost: Sum,
-}
-
-impl Totals {
-    fn add(&mut self, row: &ReceiptRow) {
-        if !row.has_receipt {
-            return;
-        }
-        self.input.add(row.input_tokens);
-        self.output.add(row.output_tokens);
-        self.reasoning.add(row.reasoning_tokens);
-        self.cached.add(row.cached_input_tokens);
-        self.cache_write.add(row.cache_write_tokens);
-        self.long_cache_write.add(row.long_cache_write_tokens);
-        let free = [
-            row.input_tokens,
-            row.output_tokens,
-            row.reasoning_tokens,
-            row.cached_input_tokens,
-            row.cache_write_tokens,
-        ]
-        .into_iter()
-        .all(|count| count == Some(0));
-        if row.cost_microusd.is_some() || !free {
-            self.cost.add(row.cost_microusd);
-        }
-    }
-
-    fn add_totals(&mut self, source: &Self) {
-        self.input.add_sum(source.input);
-        self.output.add_sum(source.output);
-        self.reasoning.add_sum(source.reasoning);
-        self.cached.add_sum(source.cached);
-        self.cache_write.add_sum(source.cache_write);
-        self.long_cache_write.add_sum(source.long_cache_write);
-        self.cost.add_sum(source.cost);
-    }
-
-    fn usage(&self) -> Value {
-        let mut usage = json!({"tokens": {
-            "input": self.input.value(),
-            "output": self.output.value(),
-            "reasoning": self.reasoning.value(),
-            "cache_read": self.cached.value(),
-            "cache_write": self.cache_write.value(),
-            "long_cache_write": self.long_cache_write.value()
-        }});
-        if self.cost.observed
-            && let Some(cost) = self.cost.value
-        {
-            usage["cost"] = json!({"usd_micros": cost, "source": "provider"});
-        }
-        usage
     }
 }
 
@@ -423,8 +326,21 @@ fn visit(row: ReceiptRow) -> Result<Visit, RunApiError> {
         "dropped" => "failed",
         _ => return Err(RunApiError::Internal("unknown step state".into())),
     };
-    let mut totals = Totals::default();
-    totals.add(&row);
+    let totals = if row.has_receipt {
+        Totals::receipt(
+            [
+                row.input_tokens,
+                row.output_tokens,
+                row.reasoning_tokens,
+                row.cached_input_tokens,
+                row.cache_write_tokens,
+                row.long_cache_write_tokens,
+            ],
+            row.cost_microusd,
+        )
+    } else {
+        Totals::default()
+    };
     Ok(Visit {
         node: job.node,
         model,

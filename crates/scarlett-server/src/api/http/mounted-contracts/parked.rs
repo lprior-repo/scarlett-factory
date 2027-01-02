@@ -5,6 +5,21 @@ use scarlett_runtime::turn::approval_park::{
 use scarlett_runtime::turn::controller_turn::{ApprovalDecision, AsyncApprovalGate};
 use std::sync::Arc;
 
+async fn send(
+    router: &Router,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+) -> TestResult<(StatusCode, Value)> {
+    let (status, _, bytes) = raw_project(router, method, path, Some(PROJECT), body).await?;
+    let value = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes)?
+    };
+    Ok((status, value))
+}
+
 struct Close(Arc<ApprovalHub>);
 impl Drop for Close {
     fn drop(&mut self) {

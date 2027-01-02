@@ -26,6 +26,16 @@ async fn mounted_discovery_scopes_sorts_and_filters_distinct_span_dimensions()
     )
     .execute(&fx.pool)
     .await?;
+    sqlx::query(
+        r#"INSERT INTO scarlett_ai_spans
+            ("traceId", "spanId", name, "spanType", "isEvent", "startedAt", "createdAt",
+             "entityType", "entityName", "serviceName", environment, tags, "organizationId", "userId", project_id)
+           VALUES ('disc-other-project', 'root', 'Discovery fixture', 'agent_run', false, now(), now(),
+                   'foreign-project', 'foreign-project', 'foreign-project', 'foreign-project',
+                   '["foreign-project"]'::jsonb, 'local', 'local', '11111111-1111-1111-1111-111111111111'::uuid)"#,
+    )
+    .execute(&fx.pool)
+    .await?;
     let router = router_for(&fx).await?;
     for (path, expected) in [
         (

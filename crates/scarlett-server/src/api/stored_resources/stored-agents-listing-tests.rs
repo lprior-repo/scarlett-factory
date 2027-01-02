@@ -190,7 +190,12 @@ async fn stored_agent_list_is_bounded_ordered_and_counts_only_eligible_agents()
     assert_eq!(second_page["agents"][0]["id"], "stored-list-099");
     assert_eq!(second_page["agents"][1]["id"], "stored-list-098");
 
-    for query in ["page=not-int", "perPage=0", "page=-1"] {
+    for query in [
+        "page=not-int",
+        "perPage=0",
+        "page=-1",
+        "page=9007199254740991&perPage=9007199254740991",
+    ] {
         bad_listing_query(&pool, query).await?;
     }
     Ok(())

@@ -9,6 +9,53 @@ use serde_json::{Value, json};
 
 pub(super) const PROJECT: &str = "11111111-1111-1111-1111-111111111111";
 
+#[tokio::test]
+async fn workflow_tool_consumes_previous_output_and_journals_success_and_failure() {
+    for (suffix, media_type, expected) in [
+        ("valid", "text/plain", Some(json!({"chunks":["The preserved passage."]}))),
+        ("invalid", "unsupported", None),
+    ] {
+        let id = format!("document-workflow-{suffix}");
+        let run_id = format!("document-run-{suffix}");
+        let input = json!({"content":"The preserved passage.","mediaType":media_type,"maxChunkChars":256});
+        let definition = workflow(&id, json!({}), json!([
+            {"id":"prepare","type":"mapping","mapConfig":serde_json::to_string(&json!({
+                "content":{"value":input["content"]},
+                "mediaType":{"value":input["mediaType"]},
+                "maxChunkChars":{"value":input["maxChunkChars"]}
+            })).expect("mapping")},
+            {"id":"chunk","type":"tool","toolId":"chunk-document"}
+        ]));
+        let (_db, storage, definition) = fixture(&id, definition, &run_id).await;
+        let mut headers = HeaderMap::new();
+        headers.insert("host", axum::http::HeaderValue::from_static("localhost"));
+        let extensions = axum::http::Extensions::new();
+        let services = Services { storage: &storage, extensions: &extensions, headers: &headers };
+        let result = start(&services, MountedRun {
+            pool: &storage.pool, workflow_id: &id, workflow: &definition,
+            run_id: &run_id, project_id: Some(PROJECT),
+        }, &json!({"inputData":{"content":"must be replaced"}}), false).await.expect("start");
+        assert_eq!(result["steps"]["chunk"]["input"], input);
+        let digest = scarlett_core::workflows::engine::fingerprint(&definition).expect("digest");
+        let records = journal::read(&storage.pool, journal::RunKey {
+            workflow: &id, run: &run_id, digest: &digest,
+        }).await.expect("journal");
+        let persisted = replay::inspect(&records).expect("replay");
+        match expected {
+            Some(output) => {
+                assert_eq!(result["status"], "success");
+                assert_eq!(result["result"], output);
+                assert_eq!(persisted["steps"]["chunk"]["output"], output);
+            }
+            None => {
+                assert_eq!(result["status"], "failed");
+                assert_eq!(persisted["status"], "failed");
+                assert!(result["steps"]["chunk"]["error"].to_string().contains("400"));
+            }
+        }
+    }
+}
+
 pub(super) fn workflow(id: &str, metadata: Value, graph: Value) -> Value {
     json!({
         "id": id,
@@ -64,6 +111,173 @@ pub(super) async fn fixture(
     .await
     .expect("prepared run");
     (db, storage, definition)
+}
+
+#[tokio::test]
+async fn foreach_branches_preserve_prior_results_and_merge_only_written_results() {
+    let id = "foreach-branch-results";
+    let run_id = "foreach-branch-results-run";
+    let definition = workflow(id, json!({}), json!([
+        {"id":"seed","type":"sleep","duration":0},
+        {"id":"items","type":"foreach","opts":{"concurrency":2},"step":{
+            "id":"choice","type":"conditional","predicates":[{"op":"ne","left":{"path":"inputData.n"},"right":{"value":4}},true],"steps":[
+                {"id":"written","type":"sleep","duration":0},
+                {"id":"other","type":"sleep","duration":0}
+            ]
+        }},
+        {"id":"read","type":"mapping","mapConfig":"{\"value\":{\"step\":\"written\",\"path\":\"n\"}}"}
+    ]));
+    let (_db, storage, definition) = fixture(id, definition, run_id).await;
+    let headers = HeaderMap::new();
+    let extensions = axum::http::Extensions::new();
+    let services = Services { storage: &storage, extensions: &extensions, headers: &headers };
+    let result = start(&services, MountedRun { pool: &storage.pool, workflow_id: id, workflow: &definition, run_id, project_id: Some(PROJECT) }, &json!({"inputData":[{"n":1},{"n":2},{"n":3},{"n":4}]}), false).await.expect("start");
+    assert_eq!(result["status"], "success");
+    assert_eq!(result["result"], json!({"value":3}));
+}
+
+#[tokio::test]
+async fn repeated_execution_preserves_resource_identity_for_filtered_run_reads() {
+    use scarlett_runtime::pg::workflow_summary_list::{PublicWorkflowRunFilter, list_public_v2_workflow_runs};
+    let id = "repeated-resource-identity";
+    let run_id = "repeated-resource-run";
+    let definition = workflow(id, json!({}), json!([
+        {"id":"items","type":"foreach","step":{"id":"copy","type":"mapping","mapConfig":"{\"name\":{\"template\":\"${inputData.name}\"}}"}}
+    ]));
+    let (_db, storage, definition) = fixture(id, definition, run_id).await;
+    let headers = HeaderMap::new();
+    let extensions = axum::http::Extensions::new();
+    let services = Services { storage: &storage, extensions: &extensions, headers: &headers };
+    let result = start(&services, MountedRun { pool:&storage.pool, workflow_id:id, workflow:&definition, run_id, project_id:Some(PROJECT) }, &json!({"inputData":[{"name":"first"},{"name":"second"}],"resourceId":"item-owner"}), false).await.expect("repeated execution");
+    assert_eq!(result["status"], "success");
+    assert_eq!(result["result"], json!([{"name":"first"},{"name":"second"}]));
+    for (resource, expected) in [("item-owner", 1), ("other-owner", 0)] {
+        let page = list_public_v2_workflow_runs(&storage.pool, PublicWorkflowRunFilter { workflow_name:id, project_id:PROJECT, from_ms:None, to_ms:None, resource_id:Some(resource), status:None, summary:false, pagination:None }).await.expect("resource-filtered runs");
+        assert_eq!(page.total, expected);
+        if expected == 1 {
+            assert_eq!(page.runs[0].run_id, run_id);
+            assert_eq!(page.runs[0].resource_id.as_deref(), Some("item-owner"));
+            assert_eq!(page.runs[0].snapshot["result"], result["result"]);
+        }
+    }
+}
+
+#[tokio::test]
+async fn suspended_run_keeps_its_identifier_when_resumed_with_a_result() {
+    let id = "suspension-identity";
+    let run_id = "suspension-identity-run";
+    let definition = workflow(id, json!({}), json!([
+        {"id":"approval","type":"suspend","payload":{"question":"approve?"}},
+        {"id":"answer","type":"mapping","mapConfig":"{\"approved\":{\"template\":\"${inputData.approved}\"}}"}
+    ]));
+    let (_db, storage, definition) = fixture(id, definition, run_id).await;
+    let headers = HeaderMap::new();
+    let extensions = axum::http::Extensions::new();
+    let services = Services { storage: &storage, extensions: &extensions, headers: &headers };
+    let result = start(&services, MountedRun { pool:&storage.pool, workflow_id:id, workflow:&definition, run_id, project_id:Some(PROJECT) }, &json!({"inputData":{}}), false).await.expect("suspend");
+    assert_eq!(result["status"], "suspended");
+    assert_eq!(result["runId"], run_id);
+    let scope = StoredScope::new("org", uuid::Uuid::parse_str(PROJECT).expect("project UUID"), "test");
+    let request = axum::http::Request::builder().body(axum::body::Body::from(json!({"step":"approval","resumeData":{"approved":true}}).to_string())).expect("resume request");
+    let response = timetravel::handle(&storage, &scope, id, Some(run_id), "resume-async", request, &headers).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), 1_048_576).await.expect("resume body");
+    let resumed: Value = serde_json::from_slice(&bytes).expect("resume JSON");
+    assert_eq!(resumed["runId"], run_id);
+    assert_eq!(resumed["status"], "success");
+    assert_eq!(resumed["result"], json!({"approved":"true"}));
+}
+
+#[tokio::test]
+async fn resumed_stream_excludes_retained_steps_and_preserves_call_identity() {
+    let id = "resume-stream-proof";
+    let run_id = "resume-stream-proof-run";
+    let definition = workflow(id, json!({}), json!([
+        {"id":"prefix","type":"mapping","mapConfig":"{\"value\":{\"value\":\"ready\"}}"},
+        {"id":"approval","type":"suspend","payload":{"question":"approve?"}},
+        {"id":"answer","type":"mapping","mapConfig":"{\"approved\":{\"template\":\"${inputData.approved}\"}}"}
+    ]));
+    let (_db, storage, definition) = fixture(id, definition, run_id).await;
+    let headers = HeaderMap::new();
+    let extensions = axum::http::Extensions::new();
+    let services = Services { storage: &storage, extensions: &extensions, headers: &headers };
+    let suspended = start(&services, MountedRun { pool: &storage.pool, workflow_id: id, workflow: &definition, run_id, project_id: Some(PROJECT) }, &json!({"inputData":{}}), false).await.expect("suspend");
+    assert_eq!(suspended["status"], "suspended");
+    let scope = StoredScope::new("org", uuid::Uuid::parse_str(PROJECT).expect("project"), "test");
+    let request = axum::http::Request::builder().body(axum::body::Body::from(json!({"step":"approval","resumeData":{"approved":true}}).to_string())).expect("request");
+    let response = timetravel::handle(&storage, &scope, id, Some(run_id), "resume-stream", request, &headers).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), 1_048_576).await.expect("stream body");
+    let text = std::str::from_utf8(&bytes).expect("utf8");
+    let events: Vec<Value> = text.split('\u{1e}').filter(|part| !part.is_empty()).map(|part| serde_json::from_str(part).expect("event")).collect();
+    let steps: Vec<&Value> = events.iter().filter(|event| event["type"] == "workflow-step-result").collect();
+    assert_eq!(steps.iter().map(|event| event["payload"]["id"].as_str().expect("id")).collect::<Vec<_>>(), vec!["approval", "answer"]);
+    for (index, event) in steps.iter().enumerate() {
+        let payload = &event["payload"];
+        let record = json!({"startedAt":payload["startedAt"],"endedAt":payload["endedAt"],"status":payload["status"],"output":payload["output"]});
+        let expected = workflow_stream::workflow_step_events(id, run_id, payload["id"].as_str().expect("step id"), &record, index + 1);
+        let expected: Value = serde_json::from_str(&expected[1]).expect("expected event");
+        assert_eq!(payload["stepCallId"], expected["payload"]["stepCallId"]);
+    }
+    assert_eq!(events.last().expect("finish")["payload"]["finalWorkflowResult"], json!({"approved":"true"}));
+}
+
+#[tokio::test]
+async fn native_start_composes_nested_mappings_and_orders_outputs_once() {
+    let id = "composed-native-mapping";
+    let definition = workflow(id, json!({}), json!([
+        {"type":"mapping","id":"first","mapConfig": "{\"value\":{\"value\":\"level1\"}}"},
+        {"type":"sequence","id":"nested","steps":[
+            {"type":"mapping","id":"second","mapConfig":"{\"value\":{\"template\":\"${inputData.value}-level2\"}}"},
+            {"type":"mapping","id":"third","mapConfig":"{\"value\":{\"template\":\"${inputData.value}-level3\"}}"}
+        ]}
+    ]));
+    for ordinal in 0..3 {
+        let run_id = format!("composed-run-{ordinal}");
+        let (_db, storage, definition) = fixture(id, definition.clone(), &run_id).await;
+        let headers = HeaderMap::new();
+        let extensions = axum::http::Extensions::new();
+        let services = Services { storage: &storage, extensions: &extensions, headers: &headers };
+        let result = start(&services, MountedRun { pool: &storage.pool, workflow_id:id, workflow:&definition, run_id:&run_id, project_id:Some(PROJECT) }, &json!({"inputData":{}}), false).await.expect("native start");
+        assert_eq!(result["status"], "success");
+        assert_eq!(result["result"], json!({"value":"level1-level2-level3"}));
+        assert_eq!(result["steps"]["first"]["output"], json!({"value":"level1"}));
+        assert_eq!(result["steps"]["second"]["output"], json!({"value":"level1-level2"}));
+        assert_eq!(result["steps"]["third"]["output"], result["result"]);
+        assert_eq!(result["stepExecutionPath"], json!(["first","nested","second","third"]));
+    }
+}
+
+#[tokio::test]
+#[ignore]
+async fn absolute_timer_completes_and_passes_input_to_the_next_step() {
+    let id = "absolute-timer-integration";
+    let run_id = "absolute-timer-run";
+    let graph = json!([
+        {"id":"wait","type":"sleepUntil","date":"2000-01-01T00:00:00Z"},
+        {"id":"consume","type":"mapping","mapConfig":"{\"seen\":{\"step\":\"wait\",\"path\":\"marker\"}}"}
+    ]);
+    let (_db, storage, definition) = fixture(
+        id,
+        workflow(id, json!({"scarlettEngine":"scarlett-v1"}), graph),
+        run_id,
+    ).await;
+    let headers = HeaderMap::new();
+    let extensions = axum::http::Extensions::new();
+    let services = Services { storage: &storage, extensions: &extensions, headers: &headers };
+    let run = MountedRun {
+        pool: &storage.pool,
+        workflow_id: id,
+        workflow: &definition,
+        run_id,
+        project_id: Some(PROJECT),
+    };
+    let result = start(&services, run, &json!({"inputData":{"marker":"kept"}}), false)
+        .await.expect("start absolute timer");
+    assert_eq!(result["status"], "success");
+    assert_eq!(result["steps"]["wait"]["output"], json!({"marker":"kept"}));
+    assert_eq!(result["result"], json!({"seen":"kept"}));
+    assert_eq!(result["stepExecutionPath"], json!(["wait", "consume"]));
 }
 
 #[tokio::test]
@@ -140,6 +354,73 @@ async fn native_start_writes_output_path_storage_and_replay() {
         replay::inspect(&records).expect("replay")["status"],
         "success"
     );
+    drop(db);
+}
+
+#[tokio::test]
+#[ignore]
+async fn native_start_preserves_request_context_across_steps_and_sleep() {
+    let id = "context-timer-integration";
+    let run_id = "context-timer-run";
+    let graph = json!([
+        {"id":"first","type":"mapping","mapConfig":"{\"context\":{\"requestContextPath\":\"tenant\"}}"},
+        {"id":"wait","type":"sleep","duration":0},
+        {"id":"second","type":"mapping","mapConfig":"{\"context\":{\"requestContextPath\":\"tenant\"},\"previous\":{\"step\":\"first\",\"path\":\"context\"}}"}
+    ]);
+    let (db, storage, definition) = fixture(
+        id,
+        workflow(id, json!({"scarlettEngine":"scarlett-v1"}), graph),
+        run_id,
+    ).await;
+    let run = MountedRun {
+        pool: &storage.pool, workflow_id: id, workflow: &definition,
+        run_id, project_id: Some(PROJECT),
+    };
+    let headers = HeaderMap::new();
+    let extensions = axum::http::Extensions::new();
+    let services = Services { storage: &storage, extensions: &extensions, headers: &headers };
+    let result = start(&services, run, &json!({"inputData":{},"requestContext":{"tenant":{"id":"acme","level":3}}}), false)
+        .await.expect("start");
+    let tenant = json!({"id":"acme","level":3});
+    assert_eq!(result["status"], "success");
+    assert_eq!(result["stepExecutionPath"], json!(["first", "wait", "second"]));
+    assert_eq!(result["steps"]["first"]["output"], json!({"context":tenant}));
+    assert_eq!(result["steps"]["wait"]["output"], json!({"context":tenant}));
+    assert_eq!(result["result"], json!({"context":tenant,"previous":tenant}));
+    drop(db);
+}
+
+#[tokio::test]
+#[ignore]
+async fn native_step_failure_retains_input_and_timestamps() {
+    let id = "mapping-failure-integration";
+    let run_id = "mapping-failure-run";
+    let graph = json!([
+        {"id":"first","type":"mapping","mapConfig":"{\"value\":{\"value\":\"original\"}}"},
+        {"id":"failure","type":"mapping","mapConfig":"{\"value\":{\"requestContextPath\":\"missing\"}}"},
+        {"id":"unreachable","type":"mapping","mapConfig":"{\"value\":{\"value\":\"wrong\"}}"}
+    ]);
+    let (db, storage, definition) = fixture(
+        id, workflow(id, json!({"scarlettEngine":"scarlett-v1"}), graph), run_id,
+    ).await;
+    let run = MountedRun {
+        pool: &storage.pool, workflow_id: id, workflow: &definition,
+        run_id, project_id: Some(PROJECT),
+    };
+    let headers = HeaderMap::new();
+    let extensions = axum::http::Extensions::new();
+    let services = Services { storage: &storage, extensions: &extensions, headers: &headers };
+    let result = start(&services, run, &json!({"inputData":{},"requestContext":{}}), false)
+        .await.expect("start");
+    assert_eq!(result["status"], "failed");
+    let failure = &result["steps"]["failure"];
+    assert_eq!(failure["status"], "failed");
+    assert_eq!(failure["input"], json!({"value":"original"}));
+    assert!(failure["error"]["message"].as_str().is_some_and(|message| message.contains("missing")));
+    let started = failure["startedAt"].as_i64().expect("started timestamp");
+    let ended = failure["endedAt"].as_i64().expect("ended timestamp");
+    assert!(ended >= started);
+    assert!(result["steps"].get("unreachable").is_none());
     drop(db);
 }
 

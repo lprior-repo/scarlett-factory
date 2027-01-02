@@ -521,6 +521,41 @@ mod tests {
     }
 
     #[test]
+    fn selected_session_workspace_controls_command_location() -> io::Result<()> {
+        use crate::workspace::local_sandbox::{LocalFactorySandbox, SandboxEnv};
+
+        let root = tempfile::tempdir()?;
+        let factory = LocalFactorySandbox::new(
+            root.path().to_string_lossy(),
+            SandboxEnv::PerSession(Box::new(|id| {
+                BTreeMap::from([("SESSION".to_owned(), id.to_owned())])
+            })),
+        );
+        for id in ["first", "second"] {
+            let spec = factory.create(id);
+            std::fs::create_dir_all(&spec.working_directory)?;
+            let result = execute(
+                None,
+                &spec,
+                "printf '%s' \"$SESSION\" > result.txt",
+                &[],
+                CommandOptions::default(),
+            )?;
+            assert!(result.success, "{}", result.stderr);
+        }
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("first/result.txt"))?,
+            "first"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("second/result.txt"))?,
+            "second"
+        );
+        assert!(!root.path().join("result.txt").exists());
+        Ok(())
+    }
+
+    #[test]
     fn reports_nonzero_exit_stderr_and_command_line() -> io::Result<()> {
         let result = execute(
             None,
@@ -658,6 +693,31 @@ mod tests {
         drop(held_stdout);
         wait_until_stopped(shell_pid, "dropped command's shell");
         wait_until_stopped(group_member_pid, "dropped command's group member");
+    }
+
+    #[test]
+    fn cancelling_one_command_preserves_the_other_sandbox_and_output() -> io::Result<()> {
+        let first = tempfile::tempdir()?;
+        let second = tempfile::tempdir()?;
+        let run = |directory: &std::path::Path, script: &str| {
+            spawn(
+                Some("/usr/bin:/bin"),
+                &spec(&directory.to_string_lossy(), 10_000),
+                script,
+                &[],
+                CommandOptions::default(),
+            )
+        };
+        let pending = run(first.path(), "exec sleep 30")?;
+        let completed = run(second.path(), "pwd -P")?;
+        let cancelled_pid = pending.pid();
+        assert_ne!(cancelled_pid, completed.pid());
+        drop(pending);
+        wait_until_stopped(cancelled_pid, "cancelled command");
+        let output = completed.wait()?;
+        assert!(output.success);
+        assert_eq!(std::path::Path::new(output.stdout.trim_end()), second.path().canonicalize()?);
+        Ok(())
     }
 
     #[test]

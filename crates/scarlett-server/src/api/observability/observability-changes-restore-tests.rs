@@ -26,6 +26,8 @@ const SPANS_SCHEMA: &str = r#"CREATE TABLE IF NOT EXISTS public.scarlett_ai_span
     "startedAt" timestamp without time zone NOT NULL,
     "createdAt" timestamp without time zone NOT NULL DEFAULT now(),
     "parentSpanId" text,
+    "organizationId" text,
+    project_id uuid,
     PRIMARY KEY ("traceId", "spanId")
 )"#;
 

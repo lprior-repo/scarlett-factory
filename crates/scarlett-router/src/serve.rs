@@ -305,6 +305,7 @@ struct FailureDetail {
 
 enum Outcome {
     Revoked,
+    DisclosureDenied,
     Committed(Committed),
     Uncertain(Cause, Option<Bill>),
     Failed(Cause, Option<FailureDetail>, Option<Bill>, Option<SellerId>),
@@ -386,8 +387,21 @@ async fn attempt<U: Upstream>(
 ) -> Outcome {
     let hub = &lease.hub;
     let id = lease.id;
-    let outbound = plan::outbound(dispatch, headers, tuning, body);
     let cloud = matches!(dispatch.attempt, Attempt::Cloud(_));
+    if let Attempt::Cloud(route) = &dispatch.attempt {
+        let approved = headers.get("x-scarlett-approved-sellers")
+            .and_then(|value| value.to_str().ok());
+        let gateway = headers.get("x-scarlett-approved-gateway")
+            .and_then(|value| value.to_str().ok());
+        let allowed = approved.is_some_and(|list| {
+            list.len() <= 4096 && !route.sellers.is_empty()
+                && route.ids().all(|seller| list.split(',').any(|item| item.trim() == seller.as_str()))
+        });
+        if gateway != Some(tuning.surplus.as_str()) || !allowed || body.has_provider_state_reference() {
+            return Outcome::DisclosureDenied;
+        }
+    }
+    let outbound = plan::outbound(dispatch, headers, tuning, body);
     if cloud && !hub.allow_start(id) {
         return Outcome::Revoked;
     }
@@ -1014,6 +1028,11 @@ async fn execute<U: Upstream>(
             continue;
         };
         match attempt(&lease, body, &dispatch, headers, &shell.tuning, receipt).await {
+            Outcome::DisclosureDenied => return error(
+                StatusCode::FORBIDDEN,
+                "disclosure_not_approved",
+                "model router: cloud disclosure requires approval for the gateway and every eligible seller, without provider state references",
+            ),
             Outcome::Revoked => shell.hub.with(|l| {
                 l.core.revoke_cloud(shell.hub.at(), id, &mut l.effects);
                 l.flush();

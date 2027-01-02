@@ -600,28 +600,7 @@ impl ModelsService {
         caller: &Caller,
         request: CreateCompletionRequest,
     ) -> Result<Response, ApiError> {
-        let ready = self.ready(caller).await.map_err(|error| {
-            ApiError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Failed to resolve LLM providers: {error}"),
-            )
-        })?;
-        let selected = self
-            .select_completion(
-                request.model.as_deref(),
-                request.provider.as_deref(),
-                &ready,
-            )
-            .map_err(ApiError::bad_request)?;
-        validate_completion(&request)?;
-        let completion = CompletionRequest {
-            caller: caller.clone(),
-            provider: selected.0,
-            model: selected.1,
-            document: serde_json::to_value(&request)
-                .map_err(|error| ApiError::bad_request(error.to_string()))?,
-            structured_schema: request.schema.clone(),
-        };
+        let completion = self.prepare_completion(caller, &request).await?;
         if request.stream && request.schema.is_none() {
             let events = self.llm.stream(completion).await.map_err(llm_api_error)?;
             return Ok(sse_response(events));
@@ -638,6 +617,44 @@ impl ModelsService {
             object.insert("output".to_owned(), output);
         }
         Ok(Json(body).into_response())
+    }
+
+    pub(super) async fn prepare_completion(
+        &self,
+        caller: &Caller,
+        request: &CreateCompletionRequest,
+    ) -> Result<CompletionRequest, ApiError> {
+        validate_completion(request)?;
+        let ready = self.ready(caller).await.map_err(|error| {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Failed to resolve LLM providers: {error}"),
+            )
+        })?;
+        let (provider, model) = self
+            .select_completion(request.model.as_deref(), request.provider.as_deref(), &ready)
+            .map_err(ApiError::bad_request)?;
+        Ok(CompletionRequest {
+            caller: caller.clone(),
+            provider,
+            model,
+            document: serde_json::to_value(request)
+                .map_err(|error| ApiError::bad_request(error.to_string()))?,
+            structured_schema: request.schema.clone(),
+        })
+    }
+
+    pub(super) async fn structured_output(
+        &self,
+        completion: CompletionRequest,
+    ) -> Result<Option<Value>, LlmFailure> {
+        Ok(self.llm.complete(completion).await?.output)
+    }
+
+    pub(super) async fn gateway_providers(&self, caller: &Caller) -> Result<BTreeSet<String>, ApiError> {
+        self.ready(caller).await.map_err(|_| ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR, "Gateway credentials unavailable"
+        ))
     }
 
     async fn configured(&self, caller: &Caller) -> Result<BTreeSet<String>, String> {
@@ -1491,7 +1508,22 @@ mod tests {
 
     use super::*;
 
+    mod classifier_model_tests;
+
     const KEY: &str = "**redacted**";
+
+    #[tokio::test(start_paused = true)]
+    async fn idle_completion_sends_ping_before_delayed_output() {
+        let events = stream::once(async {
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            Ok(json!({"text":"late output"}))
+        });
+        let mut body = sse_response(Box::pin(events)).into_body().into_data_stream();
+        let ping = body.next().await.unwrap().unwrap();
+        assert_eq!(ping.as_ref(), b"event: ping\ndata: {\"type\":\"ping\"}\n\n");
+        let output = body.next().await.unwrap().unwrap();
+        assert_eq!(output.as_ref(), b"event: stream_event\ndata: {\"text\":\"late output\"}\n\n");
+    }
 
     #[derive(Default)]
     struct FakeCredentials {

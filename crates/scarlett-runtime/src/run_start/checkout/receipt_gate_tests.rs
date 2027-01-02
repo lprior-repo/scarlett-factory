@@ -126,7 +126,7 @@ impl Fixture {
         let lease = self.checkout.publication_lease().ok_or("lease")?;
         Ok(json!({
             "task_id": lease.task_id, "worker_id": lease.worker_id, "author_id": lease.worker_id,
-            "reviewer_id": "fixture-verifier", "generation": lease.generation,
+            "reviewer_id": format!("ed25519:{}", blake3::hash(self.key.public_key().as_ref()).to_hex()), "generation": lease.generation,
             "tree": tree, "base": self.base, "branch": BRANCH, "approved": true, "formatted": true,
             "repository": self.checkout.remote_url(), "package": "fixture", "policy": "scarlett-cargo-v1",
             "toolchain": TOOLCHAIN, "artifact_id": artifact, "passed": 1, "failed": 0, "ignored": 0,

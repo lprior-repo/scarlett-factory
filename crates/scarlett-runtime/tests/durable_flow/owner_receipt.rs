@@ -10,6 +10,9 @@ use std::time::Duration;
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
+mod partial_report;
+mod publication_replay;
+
 const PROJECT: &str = "receipt-project";
 const MACHINE: &str = "receipt-machine";
 const PRICE: i64 = 73;
@@ -213,6 +216,10 @@ async fn recover_model(saved: bool) -> Test {
     let report = finished(pool, run, if saved { "success" } else { "failed" }).await?;
     if saved {
         assert_eq!(report["outcomes"][0]["output"], "saved completion");
+        let replay = owner::replay_run(pool, PROJECT, run, None).await?;
+        assert_eq!(replay, json!({"execution": 0, "records": report["next_seq"],
+            "finished": true, "status": "success"}));
+        step_state(pool, run, "done", 2).await?;
     } else {
         assert_eq!(report["outcomes"][0]["class"], "uncertain");
     }

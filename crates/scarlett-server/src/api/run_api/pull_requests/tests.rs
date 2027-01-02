@@ -1,9 +1,8 @@
 use super::*;
 use crate::fresh_schema::tests::Lab;
 use crate::units::agent_controller::test_support::storage_at;
-use crate::units::contract::{
-    ApiPrincipal, OPERATIONS, State as Surface, sample_path, typed501_router_for,
-};
+use crate::units::contract::{ApiPrincipal, OPERATIONS, sample_path};
+use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
 use axum::body::{Body, to_bytes};
 use axum::http::Request;
 use serde_json::{Value, json};
@@ -47,8 +46,7 @@ async fn call(
 }
 
 #[tokio::test]
-async fn mounted_pull_requests_rejects_bad_inputs_and_preserves_unserved_contracts()
--> Result<(), Error> {
+async fn mounted_pull_requests_reject_bad_inputs() -> Result<(), Error> {
     let app = crate::units::test_app(storage_at("postgres://127.0.0.1:1/probe"));
     let scope = ProjectScope::new("local", Uuid::new_v4());
     let operations: Vec<_> = OPERATIONS
@@ -57,7 +55,6 @@ async fn mounted_pull_requests_rejects_bad_inputs_and_preserves_unserved_contrac
         .copied()
         .collect();
     assert_eq!(operations.len(), 9);
-    let blocked = typed501_router_for(&operations);
     for op in &operations {
         let path = sample_path(op.path).replace("/github/value/", "/github/bad!/");
         if op.operation == "receiveGithubWebhook" {
@@ -73,18 +70,6 @@ async fn mounted_pull_requests_rejects_bad_inputs_and_preserves_unserved_contrac
                 )
                 .await?;
             assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-        } else if op.state == Surface::Typed501 {
-            let response = blocked
-                .clone()
-                .oneshot(
-                    Request::builder()
-                        .extension(crate::connection_metadata::loopback())
-                        .method(op.method)
-                        .uri(path)
-                        .body(Body::empty())?,
-                )
-                .await?;
-            assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
         } else {
             let (status, body) = call(
                 &app,
@@ -108,8 +93,8 @@ async fn mounted_pull_requests_rejects_bad_inputs_and_preserves_unserved_contrac
 
 #[tokio::test]
 #[ignore = "requires a disposable PostgreSQL database"]
-async fn mounted_pull_requests_scopes_links_creation_and_repository_access() -> Result<(), Error> {
-    let Some(lab) = Lab::open("fb09_links").await? else {
+async fn mounted_pull_requests_scope_writes_reconcile_lost_replies_and_apply_webhooks() -> Result<(), Error> {
+    let Some(lab) = Lab::open("run_pull_links").await? else {
         return Ok(());
     };
     let mut storage = storage_at("postgres://127.0.0.1:1/probe");
@@ -121,10 +106,14 @@ async fn mounted_pull_requests_scopes_links_creation_and_repository_access() -> 
             listener.local_addr()?,
         )?,
     ));
-    let upstream = Router::new().route(
-        "/repos/octo/repo",
-        get(|| async { Json(json!({"default_branch":"trunk","private":true})) }),
-    );
+    crate::units::router::ensure_github_project_schema(&lab.pool).await.map_err(|e| std::io::Error::other(e.to_string()))?;
+    let remote = Arc::new(Remote::default());
+    let upstream = Router::new()
+        .route("/repos/octo/repo", get(|| async { Json(json!({"default_branch":"trunk","private":true})) }))
+        .route("/repos/octo/repo/pulls",get(list).post(open))
+        .route("/repos/octo/repo/pulls/{number}",get(detail).patch(shut))
+        .route("/repos/octo/repo/pulls/{number}/merge",axum::routing::put(combine))
+        .with_state(remote.clone());
     let server = tokio::spawn(async move { axum::serve(listener, upstream).await });
     let app = crate::units::test_app(storage);
     let scope = ProjectScope::new("local", Uuid::new_v4());
@@ -211,20 +200,133 @@ async fn mounted_pull_requests_scopes_links_creation_and_repository_access() -> 
     assert_eq!(status, StatusCode::OK);
     assert_eq!(accessible["default_branch"], "trunk");
     assert_eq!(accessible["private"], true);
-    let (_, current) = call(&app, "GET", &path, scope.clone(), Value::Null).await?;
+    let (status, current) = call(&app, "GET", &path, scope.clone(), Value::Null).await?;
+    assert_eq!(status, StatusCode::OK);
     assert_eq!(current["data"]["link"], expected);
     assert_eq!(current["meta"]["details_unavailable_reason"], "not_found");
-    let (_, pending) = call(&app, "GET", &creation, scope.clone(), Value::Null).await?;
+    let (status, pending) = call(&app, "GET", &creation, scope.clone(), Value::Null).await?;
+    assert_eq!(status, StatusCode::OK);
     assert_eq!(pending["status"], "pending");
     assert_eq!(pending["id"], "request-4");
     assert_eq!(
         call(&app, "DELETE", &path, scope.clone(), Value::Null).await?,
         (StatusCode::OK, expected)
     );
-    assert_eq!(
-        call(&app, "GET", &path, scope, Value::Null).await?.1["errors"][0]["code"],
-        "no_stored_record"
-    );
+    assert_eq!(call(&app,"GET",&path,scope.clone(),Value::Null).await?.1["errors"][0]["code"], "no_stored_record");
+    let other = ProjectScope::new("local",Uuid::new_v4());
+    sqlx::query("INSERT INTO public.scarlett_api_run_pull_requests(org_id,project_id,run_id,state,status,creation_id,model,force,requested_at,updated_at) VALUES ('local',$1,$2,'creation','pending','other-request','test',false,now(),now())")
+        .bind(other.project_id().to_string()).bind(id).execute(&lab.pool).await?;
+    captured(&lab.pool,&project,id).await?;
+    let preserved: i64 = sqlx::query_scalar("SELECT count(*) FROM public.scarlett_api_run_pull_requests WHERE org_id='local' AND project_id=$1 AND run_id=$2 AND state='creation'")
+        .bind(other.project_id().to_string()).bind(id).fetch_one(&lab.pool).await?;
+    assert_eq!(preserved, 1);
+    sqlx::query("INSERT INTO public.scarlett_api_run_pull_requests(org_id,project_id,run_id,state,status,creation_id,model,force,requested_at,updated_at,requested_by) VALUES ('local',$1,$2,'creation','pending','another-user-request','run-diff',false,now(),now(),'another-user')")
+        .bind(&project).bind(id).execute(&lab.pool).await?;
+    let (status, _) = call(&app,"POST",&path,scope.clone(),json!({"force":false})).await?;
+    assert_eq!(status,StatusCode::FORBIDDEN);
+    let (status, pending) = call(&app,"GET",&creation,scope.clone(),Value::Null).await?;
+    assert_eq!(status,StatusCode::OK);
+    assert_eq!(pending["status"],"pending");
+    assert_eq!(pending["id"],"another-user-request");
+    assert_eq!(remote.posts.load(Ordering::SeqCst),0);
+    captured(&lab.pool,&project,id).await?;
+    let merge = format!("{path}/merge");
+    let close = format!("{path}/close");
+    for target in [&path,&merge,&close] {
+        assert_eq!(call(&app,"POST",target,other.clone(),json!({"force":false,"method":"merge"})).await?.0,StatusCode::NOT_FOUND);
+    }
+    let (status,accepted) = call(&app,"POST",&path,scope.clone(),json!({"force":false})).await?;
+    assert_eq!(status,StatusCode::ACCEPTED,"{accepted}");
+    assert_eq!(accepted["status"],"pending");
+    let saved = tokio::time::timeout(std::time::Duration::from_secs(5),async {
+        loop {
+            let (_,record) = call(&app,"GET",&creation,scope.clone(),Value::Null).await?;
+            if record["status"] != "pending" { break Ok::<_,Error>(record); }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }).await??;
+    assert_eq!(saved["id"],accepted["id"]);
+    assert_eq!(saved["pull_request"]["number"],7,"{saved}");
+    assert_eq!(call(&app,"POST",&path,scope.clone(),json!({"force":true})).await?.0,StatusCode::CONFLICT);
+    assert_eq!(remote.posts.load(Ordering::SeqCst),1);
+    let method = json!({"method":"squash"});
+    for _ in 0..2 {
+        let (status,result) = call(&app,"POST",&merge,scope.clone(),method.clone()).await?;
+        assert_eq!(status,StatusCode::OK,"{result}");
+        assert_eq!(result["method"],"squash");
+        assert_eq!(result["number"],7);
+    }
+    assert_eq!(remote.merges.load(Ordering::SeqCst),1);
+    for (slug,number,expected) in [("another/private",7,StatusCode::FORBIDDEN),("octo/repo",8,StatusCode::BAD_GATEWAY),("octo/repo",9,StatusCode::OK)] {
+        let link = json!({"html_url":format!("https://github.com/{slug}/pull/{number}")});
+        assert_eq!(call(&app,"PUT",&path,scope.clone(),link).await?.0,StatusCode::OK);
+        let (status,response) = call(&app,"POST",&close,scope.clone(),Value::Null).await?;
+        assert_eq!(status,expected,"{response}");
+        if status==StatusCode::OK { assert_eq!(response["number"],9); }
+    }
+    assert_eq!(call(&app,"POST",&close,scope.clone(),Value::Null).await?.0,StatusCode::OK);
+    assert_eq!(remote.closes.load(Ordering::SeqCst),2);
+    assert_eq!(call(&app,"GET",&path,scope.clone(),Value::Null).await?.1["data"]["details"]["state"],"open");
+    for (delivery,state,date) in [("closed","closed","2026-03-02"),("closed","open","2026-03-03"),("late","open","2026-03-01")] {
+        let body = json!({"installation":{"id":7101},"repository":{"id":9901},"pull_request":{"number":9,"state":state,"updated_at":format!("{date}T00:00:00Z")}}).to_string();
+        let signature = hex::encode(ring::hmac::sign(&key,body.as_bytes()).as_ref());
+        let response = app.clone().oneshot(Request::builder().method("POST").uri("/api/v1/webhooks/github")
+            .extension(crate::connection_metadata::loopback())
+            .header("x-hub-signature-256",format!("sha256={signature}")).header("x-github-delivery",delivery).body(Body::from(body))?).await?;
+        assert_eq!(response.status(),StatusCode::OK);
+    }
+    assert_eq!(call(&app,"GET",&path,scope,Value::Null).await?.1["data"]["details"]["state"],"closed");
     server.abort();
     lab.finish().await
+}
+
+#[derive(Default)]
+struct Remote {
+    posts: AtomicUsize,
+    merges: AtomicUsize,
+    closes: AtomicUsize,
+}
+
+async fn list(State(remote): State<Arc<Remote>>) -> Json<Value> {
+    if remote.posts.load(Ordering::SeqCst)==0 { return Json(json!([])); }
+    Json(json!([{"number":7,"html_url":"https://github.com/octo/repo/pull/7","state":"open",
+        "head":{"ref":"work","sha":"abcd1234","repo":{"full_name":"octo/repo"}},"base":{"ref":"trunk"}}]))
+}
+
+async fn open(State(remote): State<Arc<Remote>>, headers: axum::http::HeaderMap, Json(body): Json<Value>) -> StatusCode {
+    if headers.get("authorization").and_then(|v|v.to_str().ok()) != Some("Bearer fixture-token") || body["head"]!="work" || body["base"]!="trunk" || body["title"]!="links" {
+        return StatusCode::FORBIDDEN;
+    }
+    remote.posts.fetch_add(1,Ordering::SeqCst);
+    StatusCode::BAD_GATEWAY
+}
+
+async fn detail(State(remote): State<Arc<Remote>>,Path(number): Path<u64>) -> Response {
+    if number==4 { return StatusCode::NOT_FOUND.into_response(); }
+    let merged = number==7 && remote.merges.load(Ordering::SeqCst)>0;
+    Json(json!({"title":"links","state":if merged {"closed"} else {"open"},"merged":merged,"draft":false,
+        "user":{"login":"octo"},"head":{"ref":"work"},"base":{"ref":"trunk"},"additions":1,"deletions":0,
+        "changed_files":1,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"})).into_response()
+}
+
+async fn combine(State(remote): State<Arc<Remote>>,Path(number): Path<u64>,Json(body): Json<Value>) -> StatusCode {
+    if number!=7 || body["merge_method"]!="squash" { return StatusCode::FORBIDDEN; }
+    remote.merges.fetch_add(1,Ordering::SeqCst);
+    StatusCode::BAD_GATEWAY
+}
+
+async fn shut(State(remote): State<Arc<Remote>>,Path(number): Path<u64>,Json(body): Json<Value>) -> Response {
+    remote.closes.fetch_add(1,Ordering::SeqCst);
+    if number!=9 || body["state"]!="closed" { return StatusCode::FORBIDDEN.into_response(); }
+    Json(json!({"state":"closed"})).into_response()
+}
+
+async fn captured(pool: &PgPool, project: &str, id: Uuid) -> Result<(),Error> {
+    sqlx::query("DELETE FROM public.scarlett_api_run_pull_requests WHERE org_id='local' AND project_id=$1 AND run_id=$2 AND state='creation'").bind(project).bind(id).execute(pool).await?;
+    sqlx::query("UPDATE flow.run SET status='success',finished_at=now() WHERE project_id=$1 AND run_id=$2").bind(project).bind(id).execute(pool).await?;
+    sqlx::query("INSERT INTO public.scarlett_api_run_lineage(org_id,project_id,run_id,repository,base_branch,base_commit,run_branch) VALUES('local',$1,$2,'https://github.com/octo/repo.git','trunk','1234abcd','work')").bind(project).bind(id).execute(pool).await?;
+    sqlx::query("INSERT INTO public.scarlett_api_blobs(hash,content,size) VALUES(repeat('a',64),'diff',4)").execute(pool).await?;
+    sqlx::query("INSERT INTO public.scarlett_api_blob_owners(org,project_id,run_id,hash) VALUES('local',$1,$2,repeat('a',64))").bind(project).bind(id).execute(pool).await?;
+    sqlx::query("INSERT INTO public.scarlett_api_run_changes(org,project_id,run_id,final_state,final_sha,final_diff_hash,concluded_at) VALUES('local',$1,$2,'captured','abcd1234',repeat('a',64),now())").bind(project).bind(id).execute(pool).await?;
+    Ok(())
 }

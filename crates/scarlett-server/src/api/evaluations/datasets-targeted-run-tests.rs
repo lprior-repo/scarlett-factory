@@ -449,7 +449,7 @@ async fn targeted_run_rejects_bad_requests_and_records_processor_failure() -> Te
             Some("https://foreign.invalid")
         )
         .await?,
-        (StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"}))
+        (StatusCode::UNAUTHORIZED, json!({"error":"Authentication required."}))
     );
     sqlx::query("INSERT INTO scarlett_datasets(id,name,version,\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES('other','other',0,'local',$1,now(),now())")
         .bind(FOREIGN_PROJECT_ID)

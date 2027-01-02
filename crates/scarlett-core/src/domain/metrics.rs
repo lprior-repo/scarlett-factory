@@ -51,6 +51,7 @@ pub struct StageEntry<'a> {
 pub struct CardInput<'a, B> {
     pub board: B,
     pub created_at_ms: i64,
+    pub requested_at_ms: i64,
     pub has_factory_run: bool,
     pub source: Option<(&'a str, &'a str)>,
     pub stage_history: &'a [StageEntry<'a>],
@@ -171,7 +172,22 @@ where
     }
     let w = window;
     let runs: Vec<&CardInput<'a, B>> = cards.iter().filter(|c| c.has_factory_run).collect();
-    let (by_day, mut lead_times) = day_buckets(&runs, w, &outcome_of);
+    let by_day = day_buckets(&runs, w, &outcome_of);
+    let mut lead_times = Vec::new();
+    for card in cards {
+        let first_delivery = card
+            .stage_history
+            .iter()
+            .filter(|entry| {
+                entry.entered_at_ms >= card.requested_at_ms
+                    && outcome_of(&card.board, entry.stage) == PhaseOutcome::Completed
+            })
+            .map(|entry| entry.entered_at_ms)
+            .min();
+        if let Some(delivered_at) = first_delivery.filter(|&time| in_window(time, w)) {
+            lead_times.push(delivered_at.saturating_sub(card.requested_at_ms));
+        }
+    }
     let throughput = by_day
         .into_iter()
         .map(|(day, count)| {
@@ -216,7 +232,7 @@ fn day_buckets<'a, B, F>(
     runs: &[&CardInput<'a, B>],
     w: Window,
     outcome_of: &F,
-) -> (BTreeMap<i64, u64>, Vec<i64>)
+) -> BTreeMap<i64, u64>
 where
     F: Fn(&B, &str) -> PhaseOutcome,
 {
@@ -233,7 +249,6 @@ where
         by_day.insert(day, 0);
         day += DAY_MS;
     }
-    let mut lead_times: Vec<i64> = Vec::new();
     for card in runs {
         for e in card.stage_history {
             if !in_window(e.entered_at_ms, w)
@@ -242,10 +257,9 @@ where
                 continue;
             }
             *by_day.entry(utc_day_start(e.entered_at_ms)).or_default() += 1;
-            lead_times.push(e.entered_at_ms.saturating_sub(card.created_at_ms).max(0));
         }
     }
-    (by_day, lead_times)
+    by_day
 }
 
 fn lead_time_summary(lead_times: &mut [i64]) -> LeadTime {
@@ -394,6 +408,44 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn lead_time_counts_first_delivery_once_even_after_reentry() {
+        let history = [
+            StageEntry {
+                stage: "done",
+                entered_at_ms: 150,
+                exited_at_ms: Some(160),
+                exited_by: None,
+            },
+            StageEntry {
+                stage: "done",
+                entered_at_ms: 100,
+                exited_at_ms: Some(110),
+                exited_by: None,
+            },
+        ];
+        let card = CardInput {
+            board: (),
+            created_at_ms: 0,
+            requested_at_ms: 20,
+            has_factory_run: false,
+            source: None,
+            stage_history: &history,
+            current_stages: &[],
+        };
+        let outcome = |_: &(), stage: &str| {
+            if stage == "done" {
+                PhaseOutcome::Completed
+            } else {
+                PhaseOutcome::Pipeline
+            }
+        };
+        let metrics = compute_factory_metrics(&[card], Window { start_ms: 0, end_ms: 200 }, outcome).unwrap();
+        assert_eq!(metrics.to_json()["leadTime"], json!({"samples": 1, "medianMs": 80, "p90Ms": 80}));
+        let later = compute_factory_metrics(&[card], Window { start_ms: 120, end_ms: 200 }, outcome).unwrap();
+        assert_eq!(later.to_json()["leadTime"], json!({"samples": 0, "medianMs": null, "p90Ms": null}));
+    }
+
+    #[test]
     fn stage_coverage_counts_each_reentry_without_counting_a_card_twice() {
         let history = [
             StageEntry {
@@ -419,6 +471,7 @@ mod tests {
         let card = CardInput {
             board: (),
             created_at_ms: 10,
+            requested_at_ms: 10,
             has_factory_run: true,
             source: Some(("tracker", "issue")),
             stage_history: &history,
@@ -489,6 +542,7 @@ mod tests {
         let card = CardInput {
             board: (),
             created_at_ms: 10,
+            requested_at_ms: 10,
             has_factory_run: true,
             source: None,
             stage_history: &history,

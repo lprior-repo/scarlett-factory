@@ -104,8 +104,8 @@ pub fn steps() -> Vec<Step> {
         post("POST /api/agents/:agentId/recover", &format!("/api/agents/{AGENT}/recover"), json!({
             "runId": "flow-run"
         }))
-        .status(&[400])
-        .has("/error", json!("Agent does not support recover. Only agents on a durable or evented execution engine can recover runs.")),
+        .status(&[404])
+        .has("/error", json!("No suspended run")),
         post("POST /api/agents/:agentId/runs/:runId/abort", &format!("/api/agents/{AGENT}/runs/flow-run/abort"), json!({}))
             .status(&[404])
             .has("/error", json!("Run not found")),

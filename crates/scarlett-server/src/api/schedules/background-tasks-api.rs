@@ -1,20 +1,16 @@
 #![forbid(unsafe_code)]
 
-use std::{convert::Infallible, io, time::Duration};
+use std::{io, time::Duration};
 
 use axum::{
-    body::Body,
-    extract::Request,
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    http::{HeaderMap, StatusCode},
     response::Response,
 };
-use futures_util::stream;
 use scarlett_runtime::js_date::{parse_js_date, to_iso_string};
 use serde::Serialize;
 use serde_json::{json, value::RawValue};
 use sqlx::{Connection, PgConnection, PgPool, Postgres, QueryBuilder};
 use tokio::{sync::Semaphore, time::timeout};
-use tokio_util::bytes::Bytes;
 
 use super::{
     factory_hono_query, factory_js_text::js_number, native_json, native_raw_json,
@@ -39,31 +35,6 @@ impl BackgroundTaskReads {
             _ => Self::Unconfigured,
         }
     }
-}
-
-pub(super) async fn handle(request: Request) -> Response {
-    let body = Body::from_stream(stream::pending::<Result<Bytes, Infallible>>());
-    let mut response = Response::new(body);
-    *response.status_mut() = StatusCode::OK;
-    response.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("text/event-stream"),
-    );
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-    response
-        .headers_mut()
-        .insert(header::CONNECTION, HeaderValue::from_static("keep-alive"));
-    response
-        .headers_mut()
-        .insert("x-accel-buffering", HeaderValue::from_static("no"));
-    response.headers_mut().insert(
-        header::TRANSFER_ENCODING,
-        HeaderValue::from_static("chunked"),
-    );
-    super::health::add_cors(request.headers(), response.headers_mut());
-    response
 }
 
 const FILTER_KEYS: &[&str] = &[
@@ -322,25 +293,15 @@ impl Filters {
         }
     }
 
-    fn push_where<'a>(&'a self, query: &mut QueryBuilder<'a, Postgres>) {
-        if self.exact.is_empty() && self.from.is_none() && self.to.is_none() {
-            return;
-        }
-        query.push(" WHERE ");
-        let mut conditions = query.separated(" AND ");
+    fn push_where<'a>(&'a self, query: &mut QueryBuilder<'a, Postgres>, scope: &'a super::contract::ProjectScope) {
+        query.push(" WHERE org_id = ").push_bind(scope.org_id()).push(" AND project_id = ").push_bind(scope.project_id());
         for (column, value) in &self.exact {
-            conditions
-                .push(*column)
-                .push_unseparated(" = ")
-                .push_bind_unseparated(value);
+            query.push(" AND ").push(*column).push(" = ").push_bind(value);
         }
         for (value, op) in [(self.from, " >= "), (self.to, " < ")] {
             if let Some(value) = value {
-                conditions
-                    .push(self.date_column.sql())
-                    .push_unseparated(op)
-                    .push_bind_unseparated(to_iso_string(value))
-                    .push_unseparated("::text::timestamp");
+                query.push(" AND ").push(self.date_column.sql()).push(op)
+                    .push_bind(to_iso_string(value)).push("::text::timestamp");
             }
         }
     }
@@ -548,8 +509,9 @@ enum ReadError {
 }
 
 enum Selection<'a> {
-    Task(&'a str),
+    Task { id: &'a str, physical_id: &'a str, scope: &'a super::contract::ProjectScope },
     Page {
+        scope: &'a super::contract::ProjectScope,
         filters: &'a Filters,
         offset: i64,
         limit: i64,
@@ -564,16 +526,22 @@ impl Selection<'_> {
         project: impl FnOnce(&mut QueryBuilder<'a, Postgres>),
     ) {
         match self {
-            Self::Task(id) => {
+            Self::Task { id, physical_id, scope } => {
                 query.push("SELECT ");
                 project(query);
                 query
                     .push(" FROM ")
                     .push(TABLE)
-                    .push(" WHERE id = ")
-                    .push_bind(*id);
+                    .push(" WHERE org_id = ").push_bind(scope.org_id())
+                    .push(" AND project_id = ").push_bind(scope.project_id())
+                    .push(" AND id = COALESCE((SELECT id FROM ").push(TABLE)
+                    .push(" WHERE org_id = ").push_bind(scope.org_id())
+                    .push(" AND project_id = ").push_bind(scope.project_id())
+                    .push(" AND id = ").push_bind(*physical_id)
+                    .push("), ").push_bind(*id).push(")");
             }
             Self::Page {
+                scope,
                 filters,
                 offset,
                 limit,
@@ -584,7 +552,7 @@ impl Selection<'_> {
                     .push(filters.order_column.sql())
                     .push(" AS sort_key FROM ")
                     .push(TABLE);
-                filters.push_where(query);
+                filters.push_where(query, scope);
                 query
                     .push(" ORDER BY sort_key")
                     .push(direction)
@@ -727,11 +695,12 @@ async fn bounded_tasks(
 async fn read_list(
     connection: &mut PgConnection,
     filters: &Filters,
+    scope: &super::contract::ProjectScope,
 ) -> Result<TaskList, ReadError> {
     let mut tx = snapshot(connection).await?;
     let mut count = QueryBuilder::new("SELECT COUNT(*) FROM ");
     count.push(TABLE);
-    filters.push_where(&mut count);
+    filters.push_where(&mut count, scope);
     let total = count
         .build_query_scalar::<i64>()
         .fetch_one(&mut *tx)
@@ -747,6 +716,7 @@ async fn read_list(
             bounded_tasks(
                 &mut tx,
                 Selection::Page {
+                    scope,
                     filters,
                     offset,
                     limit,
@@ -757,17 +727,26 @@ async fn read_list(
         _ => Err(ReadError::BudgetExceeded),
     };
     tx.rollback().await?;
-    Ok(TaskList {
-        tasks: tasks?,
-        total,
-    })
+    let mut tasks = tasks?;
+    let prefix = scarlett_schedules::postgres::physical_id(&scarlett_schedules::ProjectScope { org: scope.org_id().to_owned(), project: scope.project_id() }, "");
+    for task in &mut tasks {
+        if let Some(id) = task.id.strip_prefix(&prefix) {
+            task.id = id.to_owned();
+        }
+    }
+    Ok(TaskList { tasks, total })
 }
 
-async fn read_task(connection: &mut PgConnection, id: &str) -> Result<Option<Task>, ReadError> {
+async fn read_task(connection: &mut PgConnection, id: &str, scope: &super::contract::ProjectScope) -> Result<Option<Task>, ReadError> {
     let mut tx = snapshot(connection).await?;
-    let tasks = bounded_tasks(&mut tx, Selection::Task(id)).await;
+    let physical_id = scarlett_schedules::postgres::physical_id(&scarlett_schedules::ProjectScope { org: scope.org_id().to_owned(), project: scope.project_id() }, id);
+    let tasks = bounded_tasks(&mut tx, Selection::Task { id, physical_id: &physical_id, scope }).await;
     tx.rollback().await?;
-    Ok(tasks?.pop())
+    let mut task = tasks?.pop();
+    if let Some(task) = &mut task {
+        task.id = id.to_owned();
+    }
+    Ok(task)
 }
 
 #[derive(Default)]
@@ -843,6 +822,7 @@ pub(super) async fn list_tasks(
     reads: BackgroundTaskReads,
     query: &str,
     headers: &HeaderMap,
+    scope: &super::contract::ProjectScope,
 ) -> Response {
     let filters = match Filters::parse(query) {
         Ok(filters) => filters,
@@ -859,7 +839,7 @@ pub(super) async fn list_tasks(
         BackgroundTaskReads::Enabled => {
             admitted_read(
                 pool,
-                async |connection| read_list(connection, &filters).await,
+                async |connection| read_list(connection, &filters, scope).await,
                 |list| json_response(&list, headers),
             )
             .await
@@ -876,6 +856,7 @@ pub(super) async fn get_task(
     reads: BackgroundTaskReads,
     path: &str,
     headers: &HeaderMap,
+    scope: &super::contract::ProjectScope,
 ) -> Response {
     let (BackgroundTaskReads::Enabled, Some(segment)) =
         (reads, path.strip_prefix("/api/background-tasks/"))
@@ -885,7 +866,7 @@ pub(super) async fn get_task(
     let id = super::decode_uri_component(segment);
     let response = admitted_read(
         pool,
-        async |connection| read_task(connection, &id).await,
+        async |connection| read_task(connection, &id, scope).await,
         |task| match task {
             Some(task) => json_response(&task, headers),
             None => Ok(not_found(headers)),

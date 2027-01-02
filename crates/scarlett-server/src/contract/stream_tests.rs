@@ -70,6 +70,11 @@ fn run_api_failure_reasons_and_record_items() {
     assert!(std::str::from_utf8(&item).unwrap().contains(
         "\"record\":{\"kind\":\"flow.record\",\"execution\":0,\"seq\":4,\"origin\":\"engine\",\"body\":{\"k\":1}}"
     ));
+    let page = run_api_page(&[record(5), lifecycle(6, RunStatus::Succeeded)], false, None)
+        .expect("event page");
+    assert!(String::from_utf8_lossy(&item).contains("\"log_id\":\"execution 0\""));
+    assert_eq!(page["data"][0]["item"]["log_id"], "execution 0");
+    assert!(page["data"][1]["item"].get("log_id").is_none());
 }
 
 #[test]

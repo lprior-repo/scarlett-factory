@@ -324,6 +324,41 @@ async fn mounted_memory_branch_errors_match_upstream_messages() -> TestResult {
 }
 
 #[tokio::test]
+async fn thread_subscription_returns_only_the_selected_history() -> TestResult {
+    use futures_util::StreamExt as _;
+    let fx = fixture().await?;
+    let router = memory_router(&fx).await?;
+    for (thread, message) in [("selected", "visible"), ("neighbor", "private")] {
+        seed_thread_with_metadata(&fx.pool, thread, "local", json!({})).await?;
+        seed_point(&fx.pool, message, thread, "local").await?;
+    }
+    let request = Request::builder()
+        .extension(crate::connection_metadata::loopback())
+        .extension(crate::units::contract::ProjectScope::new(
+            MEMORY_TEST_ORG,
+            uuid::Uuid::parse_str(MEMORY_TEST_PROJECT)?,
+        ))
+        .method(Method::POST)
+        .uri("/api/agents/code-agent/threads/subscribe")
+        .header(header::HOST, "localhost")
+        .header(header::ORIGIN, "http://localhost")
+        .header("x-scarlett-project", MEMORY_TEST_PROJECT)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({"threadId":"selected","resourceId":"local","withInitialHistory":true}).to_string()))?;
+    let response = router.oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut stream = response.into_body().into_data_stream();
+    let frame = timeout(Duration::from_secs(3), stream.next()).await?.ok_or("missing history")??;
+    let data = std::str::from_utf8(&frame)?.lines().find_map(|line| line.strip_prefix("data: ")).ok_or("missing event")?;
+    let event: Value = serde_json::from_str(data)?;
+    assert_eq!(event["type"], "thread-history");
+    let messages = event["payload"]["messages"].as_array().ok_or("missing messages")?;
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["id"], "visible");
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_memory_network_aliases_serve_native_routes() -> TestResult {
     let fx = fixture().await?;
     let router = memory_router(&fx).await?;

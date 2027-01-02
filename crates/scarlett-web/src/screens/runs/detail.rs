@@ -286,10 +286,7 @@ pub fn GraphScreen(project: String, api: Api, run_id: String) -> Element {
                     selected_direction.as_str(),
                 )
                 .await?;
-            let dot = request_api
-                .graph_source(&request_project, &request_run_id)
-                .await?;
-            Ok::<_, ApiError>((stages, svg, dot))
+            Ok::<_, ApiError>((stages, svg))
         }
     }));
     let mut scale = use_signal(|| 100u16);
@@ -317,8 +314,8 @@ pub fn GraphScreen(project: String, api: Api, run_id: String) -> Element {
             match &*loaded {
                 None => rsx! { Loading { label: "Loading workflow graph…" } },
                 Some(Err(error)) => rsx! { Failure { title: "Couldn't render workflow graph", message: error.to_string(), on_retry: move |_| revision += 1 } },
-                Some(Ok((page, svg, dot))) => rsx! {
-                    ExportLinks { dot: dot.clone(), svg: svg.clone() }
+                Some(Ok((page, svg))) => rsx! {
+                    ExportLinks { svg: svg.clone() }
                     if svg.trim().is_empty() {
                         Empty { title: "No workflow graph", description: "This run doesn't have a renderable graph yet." }
                     } else {
@@ -338,9 +335,8 @@ pub fn GraphScreen(project: String, api: Api, run_id: String) -> Element {
 }
 
 #[component]
-fn ExportLinks(dot: String, svg: String) -> Element {
+fn ExportLinks(svg: String) -> Element {
     rsx! {
-        a { href: "data:text/vnd.graphviz;charset=utf-8,{data_url(&dot)}", download: "workflow.dot", "Download DOT" }
         a { href: "data:image/svg+xml;charset=utf-8,{data_url(&svg)}", download: "workflow.svg", "Download SVG" }
     }
 }
@@ -352,7 +348,6 @@ pub fn StageSidebar(project: String, run_id: String, stages: Vec<Stage>) -> Elem
         aside { class: "runs-stage-sidebar", aria_label: "Stages",
             h2 { "Stages" }
             nav { aria_label: "Workflow links",
-                a { href: super::common::legacy_run_path(&project, &run_id, "/source"), "Graph Source" }
                 a { href: super::common::legacy_run_path(&project, &run_id, "/logs"), "Run Logs" }
                 a { href: super::common::legacy_run_path(&project, &run_id, "/events"), "Run Events" }
                 a { href: super::common::legacy_run_path(&project, &run_id, "/artifacts"), "Artifacts" }
@@ -421,7 +416,11 @@ pub fn StagesScreen(
                             Ok(selected) => rsx! {
                                 StageSidebar { project: project.clone(), run_id: run_id.clone(), stages: stages.data.clone() }
                                 if let Some(stage) = selected {
-                                    StageActivity { project: project.clone(), api: api.clone(), run_id: run_id.clone(), stage: stage.clone(), questions: questions.clone(), preview }
+                                    StageActivity {
+                                        project: project.clone(), api: api.clone(), run_id: run_id.clone(),
+                                        stage: stage.clone(), questions: questions.clone(), preview,
+                                        child_stages: stages.data.iter().filter(|child| child.parallel_group_id.as_deref() == Some(stage.id.as_str())).cloned().collect::<Vec<_>>(),
+                                    }
                                 }
                             },
                         }
@@ -440,9 +439,11 @@ pub fn StageActivity(
     stage: Stage,
     questions: Page<super::model::Question>,
     preview: bool,
+    #[props(default)] child_stages: Vec<Stage>,
 ) -> Element {
     let mut revision = use_signal(|| 0u64);
     let mut tab = use_signal(|| stage.primary_tab().to_owned());
+    let base = format!("{}/stages", run_path(&project, &run_id));
     let request_api = api.clone();
     let request_project = project.clone();
     let request_run_id = run_id.clone();
@@ -500,6 +501,19 @@ pub fn StageActivity(
             }
             if tab() == "Events" || tab() == "Debug" {
                 StageEvents { events: events.read().clone(), on_retry: move |_| revision += 1 }
+            } else if tab() == "Children" {
+                if child_stages.is_empty() {
+                    p { "No child stages yet" }
+                } else {
+                    ol { aria_label: "Child stages",
+                        for child in child_stages {
+                            li { key: "{child.id}",
+                                a { href: format!("{base}/{}", super::client::encode(&child.id)), "{child.label()}" }
+                                span { class: "runs-status", "{super::graph::stage_status(&child.status)}" }
+                            }
+                        }
+                    }
+                }
             } else if stage.handler == "human" || preview && !questions.data.is_empty() {
                 Questions { project: project.clone(), api: api.clone(), run_id: run_id.clone(), questions, on_answered: move |_| revision += 1 }
             } else if stage.handler == "command" || tab() == "Logs" {
@@ -545,6 +559,9 @@ pub fn StageEvents(
                         for event in page.data {
                             li { key: "{event.stream_seq}",
                                 time { "{event.display_time()}" }
+                                if let Some(log_id) = event.log_id() {
+                                    span { "{log_id}" }
+                                }
                                 span { "{event.summary()}" }
                             }
                         }
@@ -665,7 +682,7 @@ mod tests {
             "{html}"
         );
         assert!(
-            html.contains("/dioxus/factories/project/runs/run%401/source"),
+            html.contains("/dioxus/factories/project/runs/run%401/logs"),
             "{html}"
         );
     }

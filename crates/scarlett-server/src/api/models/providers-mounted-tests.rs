@@ -16,6 +16,32 @@ use super::super::{
 };
 use super::ProviderRegistryConfig;
 
+pub(super) const PROJECT_ID: &str = "00000000-0000-4000-8000-000000000001";
+
+pub(super) async fn start_db() -> ReplayDb {
+    let db = ReplayDb::start(ToolPaths::from_path().expect("find PostgreSQL tooling"))
+        .await
+        .expect("start isolated PostgreSQL");
+    let storage = storage_at(&db.url());
+    crate::fresh_schema::ensure_public_schema(
+        &mut *storage
+            .pool
+            .acquire()
+            .await
+            .expect("acquire schema connection"),
+    )
+    .await
+    .expect("install public schema");
+    sqlx::query(
+        "INSERT INTO public.projects (id,org_id,created_by,name,created_at,updated_at) VALUES ($1::uuid,'local','local','Fixture',now(),now()) ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(PROJECT_ID)
+    .execute(&storage.pool)
+    .await
+    .expect("insert fixture project");
+    db
+}
+
 fn mounted(url: &str, config: ProviderRegistryConfig) -> Router {
     let storage = storage_at(url);
     let runtime = DispatchRuntime::new(storage.pool.clone(), watch::channel(false).1);
@@ -36,6 +62,7 @@ async fn get(router: &Router, path: &str) -> (StatusCode, Value) {
         .uri(path)
         .header("origin", "http://localhost")
         .header("host", "localhost")
+        .header("x-scarlett-project", PROJECT_ID)
         .body(Body::empty())
         .expect("valid fixture request");
     let response = router
@@ -68,6 +95,7 @@ async fn send_json(
                 .uri(path)
                 .header("origin", "http://localhost")
                 .header("host", "localhost")
+                .header("x-scarlett-project", PROJECT_ID)
                 .header("content-type", "application/json")
                 .body(Body::from(
                     serde_json::to_vec(&body).expect("serialize provider body"),
@@ -89,6 +117,7 @@ async fn delete(router: &Router, path: &str) -> axum::response::Response {
                 .uri(path)
                 .header("origin", "http://localhost")
                 .header("host", "localhost")
+                .header("x-scarlett-project", PROJECT_ID)
                 .body(Body::empty())
                 .expect("valid disconnect request"),
         )
@@ -165,9 +194,7 @@ async fn mounted_provider_registry_lists_only_enabled_providers() {
     .await
     .expect("write isolated provider fixture");
 
-    let db = ReplayDb::start(ToolPaths::from_path().expect("find PostgreSQL tooling"))
-        .await
-        .expect("start isolated PostgreSQL");
+    let db = start_db().await;
     let url = db.url();
     let unconfigured = mounted(&url, ProviderRegistryConfig::default());
     let (status, body) = get(&unconfigured, "/api/tool-providers").await;
@@ -201,6 +228,12 @@ async fn mounted_provider_registry_lists_only_enabled_providers() {
     assert_eq!(body["providers"].as_array().map(Vec::len), Some(1));
     assert_eq!(body["providers"][0]["id"], "sample-processor");
 
+    let (status, body) = get(&router, "/api/processor-providers/sample-processor").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["id"], "sample-processor");
+    assert_eq!(body["configSchema"], fixture["processorProviders"]["sample-processor"]["configSchema"]);
+    assert_eq!(body["availablePhases"], fixture["processorProviders"]["sample-processor"]["availablePhases"]);
+
     let (status, body) = get(&router, "/api/processor-providers/disabled-processor").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body, json!({"error":"Provider not found"}));
@@ -208,9 +241,7 @@ async fn mounted_provider_registry_lists_only_enabled_providers() {
 
 #[tokio::test]
 async fn mounted_tool_provider_list_unconfigured_is_empty_but_configured_but_failing_errors() {
-    let db = ReplayDb::start(ToolPaths::from_path().expect("find PostgreSQL tooling"))
-        .await
-        .expect("start isolated PostgreSQL");
+    let db = start_db().await;
     let url = db.url();
     let unconfigured = mounted(&url, ProviderRegistryConfig::default());
     let (status, body) = get(&unconfigured, "/api/tool-providers").await;
@@ -254,9 +285,7 @@ async fn mounted_configured_provider_status_and_updates_require_native_authoriza
     .await
     .expect("write configured provider fixture");
 
-    let db = ReplayDb::start(ToolPaths::from_path().expect("find PostgreSQL tooling"))
-        .await
-        .expect("start isolated PostgreSQL");
+    let db = start_db().await;
     let url = db.url();
     let storage = storage_at(&url);
     crate::fresh_schema::ensure_public_schema(
@@ -654,9 +683,7 @@ async fn mounted_authorize_rejects_unknown_top_level_keys_before_dispatch() {
     .await
     .expect("write configured provider fixture");
 
-    let db = ReplayDb::start(ToolPaths::from_path().expect("find PostgreSQL tooling"))
-        .await
-        .expect("start isolated PostgreSQL");
+    let db = start_db().await;
     let router = mounted(&db.url(), ProviderRegistryConfig::new(Some(registry_path)));
 
     let (status, body) = send_json(
@@ -712,9 +739,7 @@ async fn mounted_connection_status_rejects_unknown_top_level_and_nested_item_key
     .await
     .expect("write configured provider fixture");
 
-    let db = ReplayDb::start(ToolPaths::from_path().expect("find PostgreSQL tooling"))
-        .await
-        .expect("start isolated PostgreSQL");
+    let db = start_db().await;
     let url = db.url();
     let storage = storage_at(&url);
     crate::fresh_schema::ensure_public_schema(
@@ -777,9 +802,7 @@ async fn mounted_connection_status_rejects_unknown_top_level_and_nested_item_key
 
 #[tokio::test]
 async fn mounted_disconnect_deletes_only_the_callers_own_connection_row() {
-    let db = ReplayDb::start(ToolPaths::from_path().expect("find PostgreSQL tooling"))
-        .await
-        .expect("start isolated PostgreSQL");
+    let db = start_db().await;
     let url = db.url();
     let storage = storage_at(&url);
     crate::fresh_schema::ensure_public_schema(
@@ -814,6 +837,7 @@ async fn mounted_disconnect_deletes_only_the_callers_own_connection_row() {
                         .uri(uri)
                         .header("origin", "http://localhost")
                         .header("host", "localhost")
+                        .header("x-scarlett-project", PROJECT_ID)
                         .body(Body::empty())
                         .expect("valid disconnect request"),
                 )
@@ -881,9 +905,7 @@ async fn mounted_disconnect_deletes_only_the_callers_own_connection_row() {
 
 #[tokio::test]
 async fn mounted_disconnect_honors_resolved_agent_pins_and_force() {
-    let db = ReplayDb::start(ToolPaths::from_path().expect("find PostgreSQL tooling"))
-        .await
-        .expect("start isolated PostgreSQL");
+    let db = start_db().await;
     let url = db.url();
     let storage = storage_at(&url);
     crate::fresh_schema::ensure_public_schema(

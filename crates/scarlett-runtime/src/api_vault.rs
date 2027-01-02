@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use sqlx::{PgPool, Postgres, Row, Transaction};
 
+#[path = "api_vault/run_secrets.rs"]
+pub mod run_secrets;
+
 const NONCE_BYTES: usize = 12;
 const MAX_SCOPE_BYTES: usize = 256;
 const TAG_BYTES: usize = 16;
@@ -416,6 +419,23 @@ impl VaultStore {
         })
         .transpose()
         .map(|value| value.flatten())
+    }
+
+    async fn token_value(&self, scope: &VaultScope, name: &str) -> Result<Option<String>, VaultError> {
+        let row = sqlx::query(
+            "SELECT value_enc FROM public.scarlett_api_secrets \
+             WHERE org_id = $1 AND project_id = $2 AND name = $3 AND secret_type = 'token'",
+        )
+        .bind(&scope.org_id)
+        .bind(&scope.project_id)
+        .bind(name)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(|row| {
+            let encrypted: String = row.try_get("value_enc")?;
+            self.decrypt(scope, name, &encrypted)
+        })
+        .transpose()
     }
 
     pub async fn list_variables(&self, scope: &VaultScope) -> Result<Vec<Variable>, VaultError> {

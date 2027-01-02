@@ -218,19 +218,10 @@ pub struct State {
 }
 
 impl State {
-    fn canonical_json(&self) -> Vec<u8> {
-        let Ok(bytes) = serde_json::to_vec(self) else {
-            panic!("state serialization failed");
-        };
-        bytes
-    }
-
-    pub fn hash(&self) -> [u8; 32] {
-        let canonical = self.canonical_json();
+    pub fn hash(&self) -> Result<[u8; 32], Error> {
         let mut hasher = Sha256::new();
-        hasher.update(&canonical);
-        let digest = hasher.finalize();
-        digest.into()
+        serde_json::to_writer(&mut hasher, self).map_err(Error::Serialize)?;
+        Ok(hasher.finalize().into())
     }
 }
 
@@ -440,13 +431,13 @@ impl StateMachine {
         Ok(effects)
     }
 
-    pub fn snapshot(&self) -> Snapshot {
-        let checksum = self.state.hash();
-        Snapshot {
+    pub fn snapshot(&self) -> Result<Snapshot, Error> {
+        let checksum = self.state.hash()?;
+        Ok(Snapshot {
             id: self.id,
             state: self.state.clone(),
             checksum,
-        }
+        })
     }
 
     pub fn restore(snapshot: &Snapshot) -> Result<Self, Error> {
@@ -473,13 +464,12 @@ impl Snapshot {
     }
 
     pub fn deserialize(bytes: &[u8]) -> Result<Self, Error> {
-        assert!(!bytes.is_empty());
         let snapshot: Self = serde_json::from_slice(bytes).map_err(Error::Deserialize)?;
         Ok(snapshot)
     }
 
     pub fn verify(&self) -> Result<(), Error> {
-        let computed = self.state.hash();
+        let computed = self.state.hash()?;
         if computed == self.checksum {
             Ok(())
         } else {

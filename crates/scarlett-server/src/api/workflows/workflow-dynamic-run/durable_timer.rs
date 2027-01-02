@@ -46,7 +46,7 @@ pub(super) fn wake_at(
             let at = chrono::DateTime::parse_from_rfc3339(date)
                 .map_err(|_| "sleepUntil requires an ISO date".to_owned())?
                 .with_timezone(&Utc);
-            let wake = at.timestamp_millis();
+            let wake = at.timestamp_millis().saturating_add(i64::from(at.timestamp_subsec_nanos() % 1_000_000 != 0));
             if wake <= now_ms {
                 Ok(None)
             } else {
@@ -162,6 +162,13 @@ mod tests {
             None
         );
     }
+    #[test]
+    fn absolute_wake_never_precedes_a_fractional_millisecond_deadline() {
+        let entry = json!({"type":"sleepUntil", "date":"1970-01-01T00:00:01.000001Z"});
+        assert_eq!(super::wake_at(&entry, 0, 1_000).unwrap(), Some(1_001));
+        assert_eq!(super::wake_at(&entry, 0, 1_001).unwrap(), None);
+    }
+
     #[test]
     fn expired_and_partial_relative_sleeps_are_reanchored() {
         let entry = json!({"type":"sleep", "id":"s", "duration":1000.5});

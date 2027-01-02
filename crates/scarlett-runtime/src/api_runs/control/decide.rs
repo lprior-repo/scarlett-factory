@@ -165,7 +165,7 @@ fn pause(run: &Run) -> Result<Applied, ControlError> {
         Status::Running if run.channel == ControlChannel::None => {
             return Err(conflict("Run worker is not available."));
         }
-        Status::Running | Status::Blocked => {}
+        Status::Submitted | Status::Runnable | Status::Running | Status::Blocked => {}
         _ => return Err(conflict("Run is not pausable.")),
     }
     ensure_pending_control(run)?;
@@ -365,7 +365,9 @@ fn fork_like(
     let entry = resolve_target(&run.timeline, target)?;
     let checkpoint_sha = entry
         .run_commit_sha
-        .clone()
+        .as_ref()
+        .filter(|sha| !sha.trim().is_empty())
+        .cloned()
         .ok_or_else(|| ControlError::Invalid {
             detail: format!(
                 "checkpoint @{} has no git_commit_sha; cannot fork",
@@ -380,11 +382,7 @@ fn fork_like(
         .timeline
         .entries
         .iter()
-        .take(
-            usize::try_from(entry.ordinal).map_err(|_| ControlError::Invalid {
-                detail: "checkpoint ordinal is too large".to_owned(),
-            })?,
-        )
+        .take_while(|candidate| candidate.ordinal <= entry.ordinal)
         .cloned()
         .collect();
     inserted.timeline.forked_from = Some(ForkOrigin {
@@ -401,18 +399,11 @@ fn fork_like(
         execution: entry.execution,
         firing: entry.firing,
         rerun_last: false,
-        archived: rewind.then_some(true),
+        archived: None,
         archive_error: None,
     };
-    let mut source = run.clone();
-    if rewind {
-        source.revision = source.revision.saturating_add(1);
-        source.archived = true;
-        source.superseded_by = Some(new_id.clone());
-        source.channel = ControlChannel::None;
-    }
     Ok(Applied {
-        run: source,
+        run: run.clone(),
         inserted: Some(inserted),
         result: ResultKind::Lineage(lineage),
     })

@@ -697,7 +697,6 @@ async fn a_preview_uses_prompt_blocks_of_its_project_by_id() -> TestResult {
         ("shared", Some(PROJECT), "Secret text"),
         ("Shared block", Some(PROJECT), ""),
         ("shared", Some(OTHER_PROJECT), ""),
-        ("shared", None, ""),
     ] {
         let body = json!({"blocks":[{"type":"prompt_block_ref","id":reference}]}).to_string();
         assert_eq!(
@@ -706,6 +705,11 @@ async fn a_preview_uses_prompt_blocks_of_its_project_by_id() -> TestResult {
             "{reference} {project:?}"
         );
     }
+    let body = json!({"blocks":[{"type":"prompt_block_ref","id":"shared"}]}).to_string();
+    assert_eq!(
+        raw(&bare, Method::POST, PREVIEW, None, body).await?,
+        (StatusCode::BAD_REQUEST, json!({"error":"Select a project with X-Scarlett-Project.","code":"project_required"}))
+    );
     Ok(())
 }
 
@@ -742,7 +746,7 @@ async fn trace_scoring_finds_scorers_of_its_project_only() -> TestResult {
         json!({"error":"Trace scorer runtime is unavailable"}),
     );
     for (project, expected) in [
-        (None, missing.clone()),
+        (None, (StatusCode::BAD_REQUEST, json!({"error":"Select a project with X-Scarlett-Project.","code":"project_required"}))),
         (Some(OTHER_PROJECT), missing),
         (Some(PROJECT), found),
     ] {

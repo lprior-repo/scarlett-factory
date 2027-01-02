@@ -94,6 +94,41 @@ async fn gitlab_notification_delivery_is_not_replayed_after_completion()
 }
 
 #[tokio::test]
+async fn incoming_webhook_delivers_matching_signal_to_its_subscribed_thread()
+-> Result<(), Box<dyn std::error::Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    seed(&storage.pool).await?;
+    dispatch(&storage, &event("matching-delivery")).await?;
+    let signal: (String, String, String, String, String, i64) = sqlx::query_as(
+        r#"SELECT n."threadId", n."resourceId", n.source, n.kind,
+                  n.metadata->>'deliveryId', count(m.id)
+           FROM scarlett_notifications n
+           JOIN scarlett_messages m ON m.id=n."deliveredSignalId"
+             AND m.thread_id=n."threadId" AND m.role='signal'
+           WHERE n."threadId"='replay-thread' AND n."resourceId"='replay-thread'
+             AND n."sourceId"='matching-delivery'
+           GROUP BY n."threadId", n."resourceId", n.source, n.kind, n.metadata"#,
+    )
+    .fetch_one(&storage.pool)
+    .await?;
+    assert_eq!(signal, (
+        "replay-thread".to_owned(),
+        "replay-thread".to_owned(),
+        "gitlab".to_owned(),
+        "pull-request-synchronize".to_owned(),
+        "matching-delivery".to_owned(),
+        1,
+    ));
+    let mut unrelated = event("unsubscribed-delivery");
+    unrelated.payload["object_attributes"]["iid"] = json!(8);
+    dispatch(&storage, &unrelated).await?;
+    assert_eq!(delivered(&storage.pool).await?, ["matching-delivery"]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn concurrent_gitlab_duplicate_delivery_is_claimed_once()
 -> Result<(), Box<dyn std::error::Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;

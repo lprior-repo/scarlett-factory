@@ -26,6 +26,7 @@ pub(super) async fn list(
 async fn load(pool: &PgPool, scope: &StoredScope) -> Result<Map<String, Value>, sqlx::Error> {
     let mut scorers = serde_json::from_str::<Map<String, Value>>(SCORERS)
         .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
+    super::super::stored_judge_runtime::builtin::register(&mut scorers);
     let mut definitions = scorers.clone();
     let stored = sqlx::query_as::<_, (String, String, Option<String>, String, String)>(
         r#"SELECT d.id,v.name,v.description,v.instructions,
@@ -54,7 +55,7 @@ async fn load(pool: &PgPool, scope: &StoredScope) -> Result<Map<String, Value>, 
             "agentIds":[],"agentNames":[],"workflowIds":[],
             "isRegistered":false,"source":"stored"
         });
-        definitions.insert(id, entry);
+        definitions.entry(id).or_insert(entry);
     }
     for agent in editor_agents_in(pool, Some(scope), "published").await? {
         let (Some(id), Some(attached)) = (agent["id"].as_str(), agent["scorers"].as_object())

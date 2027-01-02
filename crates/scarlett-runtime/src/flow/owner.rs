@@ -33,7 +33,7 @@ mod visualization;
 pub(crate) mod wire;
 
 pub use api::*;
-pub use comparison::compare_run;
+pub use comparison::{compare_run, replay_run};
 pub use policy::*;
 pub use receipt_schema::{post_receipt_migrations, upgrade_receipts};
 pub use report::{inspect, inspect_execution};

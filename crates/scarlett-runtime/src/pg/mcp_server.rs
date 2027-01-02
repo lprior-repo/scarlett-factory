@@ -113,6 +113,7 @@ pub struct TaskFilter<'a> {
     pub status: Option<&'a str>,
     pub surface: Option<&'a str>,
     pub principal_key: Option<&'a str>,
+    pub client_label: Option<&'a str>,
     pub task_key: Option<&'a str>,
 }
 
@@ -170,8 +171,9 @@ pub struct StoredTask {
 const TASKS: &str = r#"
     SELECT task.task_key, task.surface, task.workflow_name, task.run_id, task.principal_key,
         task.client_label, task.created_at, state.status,
-        CASE WHEN state.status <> 'failed' OR run.status IN ('failed', 'tripwire', 'bailed') THEN NULL
+        CASE WHEN state.status <> 'failed' THEN NULL
              WHEN task.start_error IS NOT NULL THEN task.start_error
+             WHEN run.status IN ('failed', 'tripwire', 'bailed') THEN NULL
              WHEN run.run_id IS NULL THEN 'The workflow run behind this task no longer exists'
              ELSE 'Task expired' END AS failure,
         to_char(task.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created,
@@ -198,6 +200,7 @@ const TASKS: &str = r#"
       AND ($5::text IS NULL OR task.surface = $5)
       AND ($6::text IS NULL OR task.principal_key = $6)
       AND ($7::text IS NULL OR task.task_key = $7)
+      AND ($10::text IS NULL OR task.client_label = $10)
       AND ($8::text IS NULL OR (task.created_at, task.task_key) < (
           SELECT seen.created_at, seen.task_key FROM public.scarlett_mcp_tasks seen
           WHERE seen.task_key = $8 AND seen.org_id = $1 AND seen.project_id = $2
@@ -222,6 +225,7 @@ pub async fn list_tasks(
         .bind(filter.task_key)
         .bind(filter.cursor)
         .bind(filter.limit)
+        .bind(filter.client_label)
         .try_map(|row: PgRow| {
             Ok(StoredTask {
                 task_key: row.try_get("task_key")?,

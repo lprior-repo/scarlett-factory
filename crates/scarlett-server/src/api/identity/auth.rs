@@ -9,6 +9,14 @@ use serde_json::json;
 
 use super::{ProjectReads, local_mutation_request, native_json};
 
+#[path = "browser-login.rs"]
+mod login;
+#[path = "browser-sso.rs"]
+mod sso;
+#[cfg(test)]
+#[path = "browser-login-tests.rs"]
+mod login_tests;
+
 #[path = "../http/system-identity.rs"]
 pub(super) mod ma19_system;
 
@@ -305,6 +313,13 @@ fn validate_credentials_body(
 }
 
 pub(super) async fn capabilities(request: Request) -> Response {
+    let credentials = login::policy(request.extensions());
+    let sso = sso::Provider::configured(request.extensions()).is_some();
+    if credentials.enabled || sso {
+        return native_json(StatusCode::OK, json!({"enabled":true,"login":{
+            "credentials":credentials.enabled,"signUp":credentials.signup,"sso":sso
+        }}), request.headers());
+    }
     native_json(
         StatusCode::OK,
         json!({"enabled": false, "login": null}),
@@ -313,6 +328,12 @@ pub(super) async fn capabilities(request: Request) -> Response {
 }
 
 pub(super) async fn current_user(request: Request) -> Response {
+    if let Some(principal) = request.extensions().get::<crate::units::contract::ApiPrincipal>()
+        && matches!(principal.kind(), crate::units::contract::PrincipalKind::Session { .. })
+    {
+        return native_json(StatusCode::OK, json!({"id":principal.user_id(),
+            "organizationId":principal.org_id(),"projectIds":principal.projects()}), request.headers());
+    }
     native_json(StatusCode::OK, serde_json::Value::Null, request.headers())
 }
 pub(super) async fn local_capabilities(request: Request) -> Response {
@@ -489,7 +510,8 @@ pub(super) async fn unconfigured_auth(request: Request) -> Response {
 
     let path = request.uri().path().to_owned();
     let method = request.method().clone();
-    let gated = path == "/api/auth/permission-patterns" || path.starts_with("/api/auth/roles/");
+    let gated = path == "/api/auth/permission-patterns" || (path.starts_with("/api/auth/roles/")
+        && !login::has_account(&request));
     if gated && !local_mutation_request(&request) {
         return native_json(
             StatusCode::UNAUTHORIZED,
@@ -523,12 +545,10 @@ pub(super) async fn unconfigured_auth(request: Request) -> Response {
             );
         }
         (Method::GET, "/api/auth/sso/callback") => return callback(request).await,
-        (Method::GET, "/api/auth/sso/login") => return sso_login(request).await,
-        (Method::POST, "/api/auth/logout") => return session_logout(request).await,
-        (Method::POST, "/api/auth/refresh") => return session_refresh(request).await,
-        (Method::GET, _) if role_permissions_path(&path) => {
-            return role_permissions(request).await;
-        }
+        (Method::GET, "/api/auth/sso/login") => return sso::start(request).await,
+        (Method::POST, "/api/auth/logout") => return login::session(request, false).await,
+        (Method::POST, "/api/auth/refresh") => return login::session(request, true).await,
+        (Method::GET, _) if role_permissions_path(&path) => return login::permissions(request).await,
         (Method::POST, "/api/auth/credentials/sign-in") => false,
         (Method::POST, "/api/auth/credentials/sign-up") => true,
         _ => return scarlett_method_not_allowed(&request),
@@ -545,11 +565,7 @@ pub(super) async fn unconfigured_auth(request: Request) -> Response {
     if let Err(response) = validate_credentials_body(&parts.headers, value.as_ref(), sign_up) {
         return response;
     }
-    native_json(
-        StatusCode::NOT_FOUND,
-        json!({"error": "Credentials authentication not configured"}),
-        &parts.headers,
-    )
+    login::credentials(parts, value, sign_up).await
 }
 
 struct QueryParams<'a>(Vec<(Cow<'a, str>, Cow<'a, str>)>);
@@ -578,8 +594,7 @@ impl<'a> QueryParams<'a> {
 
 struct CallbackQuery<'a> {
     state: Option<&'a str>,
-    error: Option<&'a str>,
-    error_description: Option<&'a str>,
+    code: Option<&'a str>,
 }
 
 fn utf16_len(value: &str) -> usize {
@@ -635,11 +650,7 @@ fn callback_query<'a>(
         }));
     }
     if issues.is_empty() {
-        Ok(CallbackQuery {
-            state,
-            error,
-            error_description,
-        })
+        Ok(CallbackQuery { state, code })
     } else {
         Err(issues)
     }
@@ -653,22 +664,21 @@ fn invalid_query(issues: &[serde_json::Value], headers: &axum::http::HeaderMap) 
     )
 }
 
-fn callback(request: Request) -> Response {
+async fn callback(request: Request) -> Response {
     let origin = super::public_origin::trusted_origin(request.headers());
     let params = QueryParams::parse(request.uri().query());
     let query = match callback_query(&params) {
         Ok(query) => query,
         Err(issues) => return invalid_query(&issues, request.headers()),
     };
-    if let Some(error) = query.error {
-        let description = query
-            .error_description
-            .unwrap_or("The identity provider rejected the sign-in request.");
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error": error, "error_description": description}),
-            request.headers(),
-        );
+    if let Some(provider) = sso::Provider::configured(request.extensions()) {
+        return sso::complete(request.headers(), request.extensions(), provider, query.state, query.code).await;
+    }
+    if query.code.is_none() {
+        return native_json(StatusCode::BAD_REQUEST, json!({
+            "error":"access_denied",
+            "error_description":"The identity provider rejected the sign-in request."
+        }), request.headers());
     }
     let redirect = query
         .state
@@ -677,8 +687,8 @@ fn callback(request: Request) -> Response {
         .map_or_else(|| "/".to_owned(), |decoded| decoded.into_owned());
     let own_absolute_url = url::Url::parse(&redirect).is_ok_and(|url| {
         matches!(url.scheme(), "http" | "https")
-            && (Some(url.origin().ascii_serialization()) == origin
-                || matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))
+            && Some(url.origin().ascii_serialization()) == origin
+            && url.username().is_empty() && url.password().is_none()
     });
     let redirect_target = if own_absolute_url {
         redirect

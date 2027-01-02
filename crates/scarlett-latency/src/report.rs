@@ -220,6 +220,16 @@ fn judge(
             config.storage
         ));
     }
+    if let Some(limit) = config.median_limits.get(name)
+        && measured.summary.p50 >= limit.saturating_mul(1_000)
+    {
+        let p50 = micros(measured.summary.p50);
+        misses.push(format!(
+            "{name} [{profile} {}] p50 {p50} us reaches the {limit} us limit",
+            config.storage
+        ));
+        text.push_str(" [p50 limit missed]");
+    }
     if DURABLE.contains(&name) && (base.fdatasync.is_none() || base.pg_commit.is_none()) {
         text.push_str(" [baseline not measured]");
         misses.push(format!(
@@ -443,6 +453,35 @@ mod tests {
             verdict(vec![MILLISECOND - 1; 100], vec![1_000; 100])?.exit_code(),
             0
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_configured_median_limit_can_fail_with_a_passing_tail_limit() -> Result<()> {
+        let args = [
+            "--sync-dir",
+            "/x",
+            "--storage",
+            "disk",
+            "--only",
+            "engine_step",
+            "--p50-limit",
+            "engine_step=2",
+        ]
+        .into_iter()
+        .map(String::from);
+        let config = parse(args, Some("postgres://localhost/latency".into()))?;
+        for (sample, expected) in [(1_999, 0), (2_000, 1)] {
+            let rows = [measured("engine_step", true, vec![sample; 100])?];
+            let result = render(&config, "release", &rows, &environment())?;
+            assert_eq!(result.exit_code(), expected);
+            if expected == 1 {
+                assert_eq!(
+                    result.misses,
+                    ["engine_step [release disk] p50 2.000 us reaches the 2 us limit"]
+                );
+            }
+        }
         Ok(())
     }
 

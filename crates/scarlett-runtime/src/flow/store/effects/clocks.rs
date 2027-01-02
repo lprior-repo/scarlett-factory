@@ -37,7 +37,7 @@ struct NewSteps {
 }
 
 fn is_control(kind: &str) -> bool {
-    kind == "timeout" || kind == "cancel_grace"
+    matches!(kind, "timeout" | "cancel_grace" | "stall" | "run_stall")
 }
 
 fn fired_total(batch: &[(&Lease, &Save)]) -> usize {
@@ -205,6 +205,7 @@ async fn delete_due(
              WHERE t.run_id=e.run_id AND t.execution=e.execution
                AND t.firing=e.firing AND t.attempt=e.attempt AND t.kind=e.kind
                AND t.due_at <= statement_timestamp()
+               AND (t.stall_ms IS NULL OR NOT EXISTS (SELECT 1 FROM flow.hold h WHERE h.run_id=t.run_id))
              RETURNING t.run_id
          )
          SELECT (SELECT count(*) FROM expected) AS expected,
@@ -240,10 +241,10 @@ async fn delete_opposite(
         "DELETE FROM flow.timer t
          USING unnest($1::uuid[],$2::int[],$3::bigint[],$4::int[],$5::text[])
            AS e(run_id,execution,firing,attempt,kind)
-         WHERE e.kind IN ('timeout','cancel_grace')
+         WHERE e.kind <> 'retry'
            AND t.run_id=e.run_id AND t.execution=e.execution
            AND t.firing=e.firing AND t.attempt=e.attempt
-           AND t.kind IN ('timeout','cancel_grace') AND t.kind <> e.kind",
+           AND t.kind <> 'retry' AND t.kind <> e.kind",
     )
     .bind(&fired.runs)
     .bind(&fired.executions)
@@ -260,7 +261,7 @@ async fn delete_opposite(
         Ok(limit) => limit,
         Err(_) => i64::MAX,
     };
-    assert!(affected <= limit);
+    assert!(affected <= limit * 3);
     Ok(())
 }
 
@@ -388,9 +389,12 @@ async fn insert_timers(
     assert!(steps.runs.len() == steps.executions.len());
     assert!(steps.runs.len() == steps.firings.len() && steps.runs.len() == steps.attempts.len());
     sqlx::query(
-        "INSERT INTO flow.timer (run_id,execution,firing,attempt,kind,shard,due_at)\
+        "INSERT INTO flow.timer (run_id,execution,firing,attempt,kind,shard,stall_ms,due_at)\
          SELECT e.run_id,e.execution,e.firing,e.attempt,e.kind,r.shard,\
-                statement_timestamp() + (e.delay_ms::double precision * interval '1 millisecond')\
+                CASE WHEN e.kind IN ('stall','run_stall') THEN e.delay_ms END,\
+                CASE WHEN e.kind IN ('stall','run_stall') AND flow.activity_waiting(e.run_id,e.execution,e.firing,e.attempt,e.kind)
+                     THEN 'infinity'::timestamptz
+                     ELSE statement_timestamp() + (e.delay_ms::double precision * interval '1 millisecond') END\
          FROM unnest($1::uuid[],$2::int[],$3::bigint[],$4::int[],$5::text[],$6::bigint[])
             AS e(run_id,execution,firing,attempt,kind,delay_ms)
          JOIN flow.run r ON r.run_id=e.run_id
@@ -416,7 +420,7 @@ async fn insert_timers(
     .bind(&steps.attempts)
     .execute(&mut **tx)
     .await?;
-    assert!(timers.runs.len() <= MAX_BATCH * MAX_ACTIVE);
+    assert!(timers.runs.len() <= 3 * MAX_BATCH * MAX_ACTIVE);
     Ok(())
 }
 

@@ -205,13 +205,6 @@ impl ProjectRun {
         nullable(self.text(self.with_query("logs", &[]), "text/plain").await)
     }
 
-    pub async fn source(&self) -> Result<Option<String>, ApiError> {
-        nullable(
-            self.text(self.with_query("graph/source", &[]), "text/yaml")
-                .await,
-        )
-    }
-
     pub async fn events(&self, after: u64) -> Result<StreamPage, ApiError> {
         self.json(self.with_query(
             "events",
@@ -534,10 +527,6 @@ mod tests {
         assert_eq!(run.with_query("logs", &[]), "/api/v1/runs/run%2F1/logs");
         assert_eq!(run.attach_url(42), "/api/v1/runs/run%2F1/attach?after=42");
         assert_eq!(
-            run.with_query("graph/source", &[]),
-            "/api/v1/runs/run%2F1/graph/source"
-        );
-        assert_eq!(
             run.stage_artifact_download("stage/1", "a b.txt", 2),
             "/api/v1/runs/run%2F1/stages/stage%2F1/artifacts/download?filename=a%20b.txt&retry=2"
         );
@@ -570,7 +559,7 @@ mod tests {
     #[test]
     fn stream_items_require_the_wire_envelope() {
         let item: StreamItem = serde_json::from_value(serde_json::json!({
-            "run_id":"run","stream_seq":1,"kind":"petri","id":"event","recorded_at":1000,"item":{}
+            "run_id":"run","stream_seq":1,"kind":"workflow","id":"event","recorded_at":1000,"item":{}
         }))
         .unwrap();
         assert_eq!(item.recorded_at, 1000);

@@ -326,7 +326,7 @@ async fn validation_precedes_storage_and_disabled_store_reports_pinned_501() -> 
     )
     .await?;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{result}");
-    assert_eq!(result, json!({"error":"unauthorized"}));
+    assert_eq!(result, json!({"error":"Authentication required."}));
     Ok(())
 }
 

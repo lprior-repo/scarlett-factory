@@ -74,11 +74,18 @@ async fn freezes_exact_source_and_isolates_projects() {
     let stored = super::super::versions::create(&pool, &first, &version)
         .await
         .unwrap();
+    let mut request = intent(stored.id);
+    request.target = RunTarget::Git {
+        repo: "example/service".to_owned(),
+        branch: "main".to_owned(),
+        tag: None,
+        sha: Some("a".repeat(40)),
+    };
     let definition = freeze(
         &pool,
         &first,
         Ulid(ulid::Ulid::new()),
-        &intent(stored.id),
+        &request,
         &stored,
         "Explicit server title".to_owned(),
         principal(),
@@ -112,6 +119,11 @@ async fn freezes_exact_source_and_isolates_projects() {
     assert_eq!(native.title, "Explicit server title");
     assert!(native.workflow.is_some());
     assert_eq!(native.settings["workflow_slug"], "test-workflow");
+    assert_eq!(native.settings["title"], "Explicit server title");
+    assert_eq!(native.settings["target"]["kind"], "git");
+    assert_eq!(native.settings["target"]["repo"], "example/service");
+    assert_eq!(native.settings["target"]["branch"], "main");
+    assert_eq!(native.settings["target"]["sha"], "a".repeat(40));
     assert_eq!(
         native.settings["workflow_version_id"],
         serde_json::Value::String(stored.id.to_string())
@@ -119,7 +131,7 @@ async fn freezes_exact_source_and_isolates_projects() {
     let context = native.context.clone().unwrap();
     assert_eq!(context["goal"], "Ship the workflow");
     assert_eq!(context["environment_id"], "default");
-    assert_eq!(context["target"]["kind"], "none");
+    assert_eq!(context["target"]["kind"], "git");
     let frozen = crate::api_runs::source(&pool, &run_scope, native.id)
         .await
         .unwrap();
@@ -527,6 +539,18 @@ fn prepares_graph_counts_and_default_environment() {
     assert_eq!(prepared.environment_id, "default");
     assert_eq!(prepared.goal, "Ship the workflow");
     assert_eq!(prepared.source, YAML);
+    let mut without_goal = intent(version.id);
+    without_goal.goal = None;
+    let no_goal = prepare(
+        Ulid(ulid::Ulid::new()),
+        &without_goal,
+        &version,
+        "Untitled".to_owned(),
+    ).unwrap();
+    let start = super::super::definitions_pg::start_of(&no_goal, &without_goal);
+    assert_eq!(start.context["goal"], "");
+    let start = super::super::definitions_pg::start_of(&prepared, &without_goal);
+    assert_eq!(start.context["goal"], "Ship the workflow");
     let mut self_parent = intent(version.id);
     self_parent.parent_id = Some(prepared.run_id);
     assert!(matches!(

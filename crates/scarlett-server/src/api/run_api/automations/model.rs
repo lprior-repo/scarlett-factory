@@ -525,7 +525,7 @@ mod tests {
         );
         assert_eq!(
             revision(&value).unwrap_or_else(|error| panic!("revision: {error}")),
-            "bc26bacc9ed091f4f171c8fdaf45cd319549a50b4291a5c93205028094abf385"
+            "590037a612f08955a94afec37630549ce68db15d27dcad2f7c0656f002022554"
         );
     }
 

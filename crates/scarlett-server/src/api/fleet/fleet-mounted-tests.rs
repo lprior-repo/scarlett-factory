@@ -8,6 +8,7 @@ use tower::ServiceExt;
 use crate::units::{DispatchRuntime, Original, router};
 
 const PATH: &str = "/api/factory/fleet/status";
+const PROJECT: &str = "a1000000-0000-4000-8000-000000000001";
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -18,6 +19,10 @@ async fn mounted(
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let mut storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    sqlx::query("INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Fleet test', now(), now())")
+        .bind(PROJECT)
+        .execute(&storage.pool)
+        .await?;
     let mut config_root = None;
     if configured {
         let policy = FleetPolicy::new(400, 99, ResourceBudget::UNLIMITED)?;
@@ -92,6 +97,7 @@ async fn send(
         .extension(crate::connection_metadata::loopback())
         .uri(PATH)
         .header(header::HOST, host)
+        .header("X-Scarlett-Project", PROJECT)
         .header(header::ACCEPT, "application/json");
     if let Some(origin) = origin {
         builder = builder.header(header::ORIGIN, origin);

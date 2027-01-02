@@ -106,7 +106,9 @@ impl Fixture {
             let captured = captured.clone();
             let reply = reply.clone();
             async move {
-                assert!(captured.try_send(Upload::read(request).await).is_ok());
+                if is_multipart(&request) {
+                    assert!(captured.try_send(Upload::read(request).await).is_ok());
+                }
                 reply()
             }
         });
@@ -118,6 +120,14 @@ impl Fixture {
             _server: server,
         }
     }
+}
+
+fn is_multipart(request: &Request) -> bool {
+    request
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("multipart/form-data"))
 }
 
 fn client() -> reqwest::Client {

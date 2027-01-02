@@ -4,6 +4,7 @@ use rig_reqwest::reqwest;
 use std::time::Duration;
 
 use scarlett_core::contracts::provider_error::{ProviderFailureKind, classify_provider_error};
+use scarlett_runtime::uri::encode_uri_component;
 use serde_json::{Value, json};
 
 #[path = "web-voice-provider-multipart.rs"]
@@ -425,16 +426,4 @@ pub(super) async fn mint(client: &reqwest::Client, api_key: &str, model: &str) -
 
 pub(super) fn realtime_url(model: &str) -> String {
     format!("{REALTIME_URL}?model={}", encode_uri_component(model))
-}
-
-fn encode_uri_component(raw: &str) -> String {
-    let mut encoded = String::with_capacity(raw.len());
-    for byte in raw.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
-            encoded.push(char::from(byte));
-        } else {
-            encoded.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    encoded
 }

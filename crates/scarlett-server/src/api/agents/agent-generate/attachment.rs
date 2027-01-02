@@ -21,20 +21,32 @@ impl<'a> Attachment<'a> {
         let field = |key: &str| part[key].as_str().filter(|s| !s.is_empty());
         let older_data = !image && field("mediaType").is_none() && field("mimeType").is_some();
         let mime = if image {
-            field("mediaType").unwrap_or("image/jpeg")
+            field("mediaType")
+                .or_else(|| field("mimeType"))
+                .or_else(|| image_data_uri_mime(part))
+                .or_else(|| raw_image_mime(part))
+                .map_or_else(|| "image/jpeg", |mime| mime)
         } else {
             field("mediaType")
                 .or_else(|| field("mimeType"))
+                .or_else(|| image_data_uri_mime(part))
                 .unwrap_or("application/octet-stream")
         };
         let name = if image { None } else { field("filename") };
         let data = match part.get("data").or_else(|| part.get("image")) {
             None if older_data => Cow::Borrowed(""),
-            None => Cow::Borrowed(
-                part["url"]
-                    .as_str()
-                    .ok_or("Invalid AIV5 data part in getDataStringFromAIV5DataPart")?,
-            ),
+            None => {
+                let url = part.get("url")
+                    .ok_or("Invalid AIV5 data part in getDataStringFromAIV5DataPart")?;
+                if url.is_object() {
+                    inline_data(url, mime, older_data)?
+                } else {
+                    let url = url.as_str()
+                        .ok_or("Invalid AIV5 data part in getDataStringFromAIV5DataPart")?;
+                    if image { normalize_data(url, mime) } else { Cow::Borrowed(url) }
+                }
+            }
+            Some(data) if image && data.as_str() == Some("") => Cow::Borrowed(""),
             Some(data) => inline_data(data, mime, older_data)?,
         };
         Ok(Self {
@@ -66,12 +78,23 @@ impl<'a> Attachment<'a> {
         !self.external() && !self.mime.starts_with("image/") && self.mime != "application/pdf"
     }
 
+    pub(super) fn image_url(&self) -> Option<&str> {
+        let scheme = self.data.split_once(':')?.0;
+        if !self.mime.starts_with("image/")
+            || !(scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+        {
+            return None;
+        }
+        let url = url::Url::parse(&self.data).ok()?;
+        matches!(url.scheme(), "http" | "https").then_some(self.data.as_ref())
+    }
+
     pub fn chat_image_url(&self) -> Option<Value> {
         if !self.mime.starts_with("image/") {
             return None;
         }
-        let url = if self.external() {
-            self.data.as_ref()
+        let url = if let Some(url) = self.image_url() {
+            url
         } else {
             let (metadata, payload) = self.data.strip_prefix("data:")?.split_once(',')?;
             if metadata.split(';').next()? != self.mime {
@@ -88,6 +111,14 @@ impl<'a> Attachment<'a> {
         let AgentProvider::Native(kind) = provider else {
             return Ok(None);
         };
+        if let Some(url) = self.image_url() {
+            return Ok(Some(UserContent::Image(Image {
+                data: DocumentSourceKind::Url(url.to_owned()),
+                media_type: None,
+                detail: None,
+                native: None,
+            })));
+        }
         let data = self
             .data
             .strip_prefix("data:")
@@ -133,6 +164,40 @@ impl<'a> Attachment<'a> {
     }
 }
 
+fn image_data_uri_mime(part: &Value) -> Option<&str> {
+    let data = part
+        .get("data")
+        .or_else(|| part.get("image"))
+        .or_else(|| part.get("url"))?;
+    let data = match data.get("type").and_then(Value::as_str) {
+        Some("data") => data.get("data")?,
+        Some("url") => data.get("url")?,
+        _ => data,
+    };
+    let (metadata, _) = data.as_str()?.strip_prefix("data:")?.split_once(',')?;
+    let (mime, encoding) = metadata.rsplit_once(';')?;
+    (encoding == "base64" && mime.starts_with("image/")).then_some(mime)
+}
+
+fn raw_image_mime(part: &Value) -> Option<&'static str> {
+    let value = part.get("data").or_else(|| part.get("image")).or_else(|| part.get("url"))?;
+    let value = match value.get("type").and_then(Value::as_str) {
+        Some("data") => value.get("data")?,
+        Some("url") => value.get("url")?,
+        _ => value,
+    };
+    let data = value.as_str()?;
+    let prefix = data.get(..16)?;
+    let bytes = STANDARD.decode(prefix).ok()?;
+    match ImageMediaType::sniff(&bytes)? {
+        ImageMediaType::PNG => Some("image/png"),
+        ImageMediaType::JPEG => Some("image/jpeg"),
+        ImageMediaType::GIF => Some("image/gif"),
+        ImageMediaType::WEBP => Some("image/webp"),
+        _ => None,
+    }
+}
+
 fn inline_data<'a>(value: &'a Value, mime: &str, older_data: bool) -> Result<Cow<'a, str>, String> {
     let data = match value["type"].as_str() {
         Some("text") if value["text"].is_string() => {
@@ -161,7 +226,8 @@ fn inline_data<'a>(value: &'a Value, mime: &str, older_data: bool) -> Result<Cow
 }
 
 fn normalize_data<'a>(data: &'a str, mime: &str) -> Cow<'a, str> {
-    if data.starts_with("file-")
+    if data.is_empty()
+        || data.starts_with("file-")
         || !data
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b.is_ascii_whitespace() || b"+/-_=".contains(&b))

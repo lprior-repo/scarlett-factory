@@ -1,8 +1,14 @@
+mod assessment;
+mod improvement_decisions;
+pub use improvement_decisions::record_improvement_decision;
+mod candidates;
+pub use assessment::record_assessment;
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
 use scarlett_core::goals::{
-    CardPublishes, GoalReport, GoalsError, GoalsFile, GoalsReport, KeyResultReport,
+    CardPublishes, GoalReport, GoalRuns, GoalsError, GoalsFile, GoalsReport, ImprovementReview,
+    KeyResultReport, Metric, PlanningTargets,
 };
 use sqlx::PgPool;
 use tokio::io::AsyncReadExt;
@@ -22,6 +28,8 @@ pub enum GoalReadError {
     Store(#[from] sqlx::Error),
     #[error("goal progress returned an impossible count")]
     Count,
+    #[error("invalid goal assessment")]
+    InvalidAssessment,
 }
 
 /// Audit rows and run events both name a card by its board item id. A publish
@@ -80,6 +88,31 @@ pub async fn card_publishes(
     })
 }
 
+async fn finished_runs(
+    pool: &PgPool,
+    org_id: &str,
+    project_id: &str,
+    since: DateTime<Utc>,
+    until: Option<DateTime<Utc>>,
+) -> Result<GoalRuns, GoalReadError> {
+    let (finished, successful): (i64, i64) = sqlx::query_as(
+        "SELECT count(*), count(*) FILTER (WHERE outcome = 'complete') FROM scarlett.event \
+         WHERE org_id = $1 AND factory_project_id = $2 AND kind = 'run_end' \
+           AND at >= $3 AND at < COALESCE($4, CURRENT_TIMESTAMP)",
+    )
+    .bind(org_id)
+    .bind(project_id)
+    .bind(since)
+    .bind(until)
+    .fetch_one(pool)
+    .await?;
+    let count = |value| u64::try_from(value).map_err(|_| GoalReadError::Count);
+    Ok(GoalRuns {
+        finished: count(finished)?,
+        successful: count(successful)?,
+    })
+}
+
 pub(crate) async fn load(path: &Path) -> Result<GoalsFile, GoalReadError> {
     let file = tokio::fs::File::open(path).await?;
     let mut bytes = Vec::new();
@@ -90,6 +123,13 @@ pub(crate) async fn load(path: &Path) -> Result<GoalsFile, GoalReadError> {
         return Err(GoalReadError::TooLarge);
     }
     Ok(GoalsFile::parse(&bytes)?)
+}
+
+pub async fn variant_allowed(path: &Path, project_id: &str, goal_id: &str) -> Result<bool, GoalReadError> {
+    let goals = load(path).await?;
+    Ok(goals.for_project(project_id).any(|goal| {
+        goal.id == goal_id && (goal.uncertain || goal.domain == scarlett_types::Domain::Incubation)
+    }))
 }
 
 /// Reads the file on every call, so an edited goal shows without a restart.
@@ -111,23 +151,78 @@ pub(crate) async fn measure(
 ) -> Result<GoalsReport, GoalReadError> {
     let mut goals = Vec::new();
     for objective in file.for_project(project_id) {
-        let cards = card_publishes(pool, org_id, project_id, objective.since, until).await?;
-        let mut key_results = Vec::with_capacity(objective.key_results.len());
-        for result in &objective.key_results {
-            key_results.push(KeyResultReport {
-                id: result.id.clone(),
-                metric: result.metric,
-                target_percent: result.target_percent,
-                current_percent: cards.unaided_percent(),
-                cards,
-            });
-        }
+        let key_results = measure_results(pool, objective, org_id, project_id, until).await?;
+        let improvement = objective.improvement.as_ref().map(|metrics| {
+            ImprovementReview::from_results(metrics, &key_results)
+        });
+        let planning = PlanningTargets::for_domain(objective.domain);
+        let candidate_plan = match (until, objective.planning_capacity) {
+            (None, Some(capacity)) => Some(candidates::candidate_plan(
+                pool, objective, org_id, project_id, planning, capacity,
+            ).await?),
+            _ => None,
+        };
         goals.push(GoalReport {
+            domain: objective.domain,
+            rust_quality: Some(scarlett_core::goals::RustQualityGoals::for_domain(objective.domain)),
+            uncertain: objective.uncertain,
+            planning,
+            candidate_plan,
+            planning_inputs: objective.planning_inputs.clone(),
             id: objective.id.clone(),
             title: objective.title.clone(),
             since: objective.since,
             key_results,
+            improvement,
         });
     }
     Ok(GoalsReport { goals })
+}
+
+async fn measure_results(
+    pool: &PgPool,
+    objective: &scarlett_core::goals::Objective,
+    org_id: &str,
+    project_id: &str,
+    until: Option<DateTime<Utc>>,
+) -> Result<Vec<KeyResultReport>, GoalReadError> {
+    let mut cards = None;
+    let mut runs = None;
+    let mut reports = Vec::with_capacity(objective.key_results.len());
+    for result in &objective.key_results {
+        let mut assessment = None;
+        let (card_sample, run_sample) = match result.metric {
+            Metric::CardsPublishedUnaided => {
+                if cards.is_none() {
+                    cards = Some(card_publishes(pool, org_id, project_id, objective.since, until).await?);
+                }
+                (cards, None)
+            }
+            Metric::RunSuccess => {
+                if runs.is_none() {
+                    runs = Some(finished_runs(pool, org_id, project_id, objective.since, until).await?);
+                }
+                (None, runs)
+            }
+            Metric::HumanJudgment => {
+                if until.is_some() {
+                    continue;
+                }
+                assessment = assessment::assessment(pool, org_id, project_id, objective, &result.id).await?;
+                (None, None)
+            }
+        };
+        reports.push(KeyResultReport {
+            id: result.id.clone(),
+            metric: result.metric,
+            target_percent: result.target_percent,
+            assessment,
+            current_percent: card_sample.and_then(CardPublishes::unaided_percent)
+                .or_else(|| run_sample.and_then(GoalRuns::success_percent)),
+            cards: card_sample,
+            runs: run_sample,
+            leads_to: result.leads_to.clone(),
+        });
+    }
+    Ok(reports)
 }

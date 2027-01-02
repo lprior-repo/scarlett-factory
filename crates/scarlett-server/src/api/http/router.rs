@@ -1082,7 +1082,6 @@ pub(super) fn router_with_provider_registry(
         .merge(super::run_api::sandbox_operations::production_router(projects.pool.clone()))
         .merge(super::run_api::pull_requests::router(projects.pool.clone()))
         .merge(super::run_api::automations::router(projects.pool.clone()))
-        .merge(super::run_api::run_journal::router(projects.pool.clone()))
         .merge(vault.with_state(()))
         .merge(crate::vault::production(&projects.pool).with_state(()))
         .merge(Router::new().nest(

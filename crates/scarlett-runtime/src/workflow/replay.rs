@@ -3,7 +3,15 @@ use serde_json::{Map, Value, json};
 use super::native::Machine;
 
 pub fn inspect(records: &[Value]) -> Result<Value, String> {
-    restore(records).map(|(_, summary)| summary)
+    let (_, mut summary) = restore(records)?;
+    let mut steps = Map::new();
+    for event in records {
+        if event["type"] == "progress" && let (Some(key), Some(step)) = (event["key"].as_str(), event.get("step")) {
+            steps.insert(key.to_owned(), step.clone());
+        }
+    }
+    if !steps.is_empty() { summary["steps"] = Value::Object(steps); }
+    Ok(summary)
 }
 
 pub fn restore(records: &[Value]) -> Result<(Machine, Value), String> {
@@ -53,6 +61,23 @@ pub fn restore(records: &[Value]) -> Result<(Machine, Value), String> {
                     ));
                 }
                 started = Some(index);
+            }
+            "progress" => {
+                let position = index(event)?;
+                let instance = string(event, "instancePath")?;
+                if started != Some(position) || instance.split('/').next() != Some(position.to_string().as_str())
+                    || instance.split('/').any(|part| part.parse::<usize>().is_err())
+                    || record["startedAtMs"].as_i64().is_none()
+                {
+                    return Err("invalid progress for active operation".into());
+                }
+                if let Some(step) = event.get("step") {
+                    string(event, "id")?;
+                    string(event, "key")?;
+                    if step["status"] != "success" || step["instancePath"] != instance || step.get("output").is_none() {
+                        return Err("invalid stored step outcome".into());
+                    }
+                }
             }
             "completed" => {
                 let started_index = started

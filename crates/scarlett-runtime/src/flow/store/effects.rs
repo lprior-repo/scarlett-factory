@@ -55,7 +55,7 @@ fn validate_timer(timer: &super::types::Timer) -> Result<(), sqlx::Error> {
     if timer.delay_ms < 0 || timer.delay_ms > MAX_DELAY_MS {
         return Err(invalid("invalid timer"));
     }
-    if !matches!(timer.kind.as_str(), "retry" | "timeout" | "cancel_grace") {
+    if !matches!(timer.kind.as_str(), "retry" | "timeout" | "cancel_grace" | "stall" | "run_stall") {
         return Err(invalid("invalid timer"));
     }
     Ok(())
@@ -101,7 +101,7 @@ fn has_duplicate_step(steps: &[super::types::QueuedStep]) -> bool {
 }
 
 fn has_duplicate_timer(timers: &[super::types::Timer]) -> bool {
-    assert!(timers.len() <= MAX_ACTIVE);
+    assert!(timers.len() <= 3 * MAX_ACTIVE);
     for (index, timer) in timers.iter().enumerate() {
         for other in timers.iter().skip(index + 1) {
             if other.firing == timer.firing
@@ -118,7 +118,7 @@ fn has_duplicate_timer(timers: &[super::types::Timer]) -> bool {
 fn validate_save(save: &Save) -> Result<(), sqlx::Error> {
     let lengths = [
         save.steps.len(),
-        save.timers.len(),
+        save.timers.len().div_ceil(3),
         save.scopes.len(),
         save.signals.len(),
         save.completed.len(),

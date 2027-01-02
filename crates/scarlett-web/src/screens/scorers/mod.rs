@@ -5,6 +5,9 @@ pub mod editor;
 pub mod list;
 pub mod models;
 
+#[cfg(test)]
+mod page_tests;
+
 pub const LIST_PATH_FORMAT: &str = "/factories/{project_id}/scorers";
 pub const DETAIL_PATH_FORMAT: &str = "/factories/{project_id}/scorers/{scorer_id}";
 pub const CREATE_PATH_FORMAT: &str = "/factories/{project_id}/scorers/new";

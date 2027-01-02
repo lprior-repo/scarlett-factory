@@ -22,32 +22,33 @@ async fn configured_fixture(directory: &tempfile::TempDir) -> ProviderRegistryCo
 async fn mounted_processor_provider_detail_comes_from_the_configured_registry() {
     let directory = tempfile::tempdir().expect("create provider fixture directory");
     let config = configured_fixture(&directory).await;
-    let db = ReplayDb::start(ToolPaths::from_path().expect("find PostgreSQL tooling"))
-        .await
-        .expect("start isolated PostgreSQL");
+    let db = start_db().await;
     let router = mounted(&db.url(), config);
 
-    let (status, body) = get(&router, "/api/processor-providers/sample-processor").await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(
-        body,
-        json!({
-            "id":"sample-processor",
-            "name":"Sample processor",
-            "description":"Fixture provider",
-            "availablePhases":["inputStep"],
-            "configSchema":{"type":"object","properties":{}}
-        })
-    );
+    for path in [
+        "/api/processor-providers/sample-processor",
+        "/api/processor-providers/sample%2Dprocessor",
+    ] {
+        let (status, body) = get(&router, path).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            body,
+            json!({
+                "id":"sample-processor",
+                "name":"Sample processor",
+                "description":"Fixture provider",
+                "availablePhases":["inputStep"],
+                "configSchema":{"type":"object","properties":{}}
+            })
+        );
+    }
 }
 
 #[tokio::test]
 async fn mounted_tool_provider_usage_lists_only_resolved_agent_pins_in_requested_toolkit() {
     let directory = tempfile::tempdir().expect("create provider fixture directory");
     let config = configured_fixture(&directory).await;
-    let db = ReplayDb::start(ToolPaths::from_path().expect("find PostgreSQL tooling"))
-        .await
-        .expect("start isolated PostgreSQL");
+    let db = start_db().await;
     let url = db.url();
     let storage = storage_at(&url);
     crate::fresh_schema::ensure_public_schema(

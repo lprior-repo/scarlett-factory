@@ -33,10 +33,10 @@ pub fn steps() -> Vec<Step> {
         post(
             "POST /api/v1/validate",
             "/api/v1/validate",
-            manifest("digraph { a -> b }"),
+            manifest("not a workflow"),
         )
         .status(&[422])
-        .has("/errors/0/code", json!("dot_source_unsupported")),
+        .has("/errors/0/code", json!("workflow_source_unsupported")),
         post(
             "POST /api/v1/preflight",
             "/api/v1/preflight",

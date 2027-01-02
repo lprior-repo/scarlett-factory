@@ -9,7 +9,7 @@ type Checked<T = ()> = Result<T, Box<dyn Error>>;
 const WORKS: &str = "demo::demo$works";
 const API_ROWS: &str = "docs/requirements/run-api-api/runs.txt";
 
-const RUN_API_FILES: [(&str, &str); 12] = [
+const RUN_API_FILES: [(&str, &str); 9] = [
     (
         "docs/public/api-reference/run-api-api.yaml",
         "paths:\n  /a:\n    get:\n      operationId: getA\n      tags: [Runs]\n  /b:\n    get:\n      operationId: getB\n      tags: [Runs]\n",
@@ -22,12 +22,9 @@ const RUN_API_FILES: [(&str, &str); 12] = [
     ),
     ("apps/run-api-web-v2/src/app.tsx", "\n"),
     (
-        "lib/components/run-api-petri/src/lib.rs",
+        "lib/components/run-api-checkpoint/src/lib.rs",
         "#[test]\nfn fires() {}\n",
     ),
-    ("lib/components/run-api-dot/src/lib.rs", "\n"),
-    ("lib/components/run-api-graphviz/src/lib.rs", "\n"),
-    ("lib/components/run-api-checkpoint/src/lib.rs", "\n"),
     ("lib/components/run-api-interview/src/lib.rs", "\n"),
     ("lib/components/run-api-workflow/src/operations/a.rs", "\n"),
     ("lib/components/run-api-workflow/src/error.rs", "\n"),
@@ -79,7 +76,7 @@ const REPO_FILES: [(&str, &str); 7] = [
     ),
     (
         "docs/workflow-corpus-run-api.md",
-        "## Rows\n| `lib/components/run-api-petri/src/lib.rs:2` | fires | engine | pending | pending |\n",
+        "## Rows\n| `lib/components/run-api-checkpoint/src/lib.rs:2` | fires | engine | pending | pending |\n",
     ),
     (
         "crates/demo/src/lib.rs",

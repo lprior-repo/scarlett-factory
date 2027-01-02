@@ -269,6 +269,8 @@ const QUERY_FIELDS: &[(&str, Want, bool)] = &[
     ("topK", Want::Num, true),
     ("filter", Want::Record, true),
     ("includeVector", Want::Bool, true),
+    ("graph", Want::Record, true),
+    ("rerank", Want::Record, true),
 ];
 
 impl BodyRoute {

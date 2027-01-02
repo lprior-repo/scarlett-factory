@@ -342,19 +342,34 @@ fn json_type_names_cover_all_shapes() {
 }
 
 #[tokio::test]
+async fn span_scope_excludes_missing_owners() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = fixture().await?;
+    let scope = ObservabilityScope::new(
+        &super::super::contract::ProjectScope::new("local", crate::units::observability_store::FIXTURE_PROJECT),
+        "local",
+    );
+    let query = format!(r#"SELECT count(*) FROM (VALUES
+        ('local'::text,'local'::text,$1::uuid),
+        (NULL::text,'local'::text,$1::uuid),
+        ('local'::text,NULL::text,$1::uuid)) s("organizationId","userId",project_id)
+        WHERE {}"#, scope.span_predicate("s."));
+    let visible: i64 = sqlx::query_scalar(&query)
+        .bind(crate::units::observability_store::FIXTURE_PROJECT)
+        .fetch_one(&fixture.pool).await?;
+    assert_eq!(visible, 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn local_baseline_visible_and_foreign_excluded() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = fixture().await?;
     let (status, body) = read_timed(&fixture.pool, "/api/observability/metrics", "").await?;
     assert_eq!(status, StatusCode::OK);
-    // Explicit-local, orphan, and null-owner rows are all admitted; the
-    // foreign tenant row is not. DESC timestamp snapshot is exact.
-    assert_eq!(total_of(&body), 4);
+    assert_eq!(total_of(&body), 2);
     assert_eq!(
         ids_of(&body, "metrics"),
         vec![
             "ev-local-target".to_owned(),
-            "ev-local-null-org".to_owned(),
-            "ev-local-orphan".to_owned(),
             "ev-local-explicit".to_owned(),
         ]
     );
@@ -363,15 +378,12 @@ async fn local_baseline_visible_and_foreign_excluded() -> Result<(), Box<dyn std
 }
 
 #[tokio::test]
-async fn orphan_scope_row_visible_by_default_and_scoped_out()
+async fn orphan_scope_row_is_excluded_by_default()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = fixture().await?;
-    // Verification orphan rows (no organizationId/userId) coalesce to local
-    // and remain visible without an explicit scope.
     let (_, default_body) = read_timed(&fixture.pool, "/api/observability/metrics", "").await?;
-    assert!(ids_of(&default_body, "metrics").contains(&"ev-local-orphan".to_owned()));
-    // Explicit userId scope intersects fail-closed: orphan and null-owner rows
-    // drop out because their payload fields are null.
+    assert!(!ids_of(&default_body, "metrics").contains(&"ev-local-orphan".to_owned()));
+    assert!(!ids_of(&default_body, "metrics").contains(&"ev-local-null-org".to_owned()));
     let (status, scoped) =
         read_timed(&fixture.pool, "/api/observability/metrics", "userId=local").await?;
     assert_eq!(status, StatusCode::OK);
@@ -453,10 +465,10 @@ async fn scalar_name_filter_matches_native_contract() -> Result<(), Box<dyn std:
         "name=%5B%22smoke-local%22%2C%22smoke-orphan%22%5D",
     )
     .await?;
-    assert_eq!(total_of(&multi), 2);
+    assert_eq!(total_of(&multi), 1);
     assert_eq!(
         ids_of(&multi, "metrics"),
-        vec!["ev-local-orphan".to_owned(), "ev-local-explicit".to_owned()]
+        vec!["ev-local-explicit".to_owned()]
     );
     // Empty array rejects precisely with the pinned router body.
     let (status, invalid) =
@@ -506,10 +518,10 @@ async fn tags_containment_matches_and_misses() -> Result<(), Box<dyn std::error:
         "tags=%5B%22alpha%22%5D",
     )
     .await?;
-    assert_eq!(total_of(&alpha), 2);
+    assert_eq!(total_of(&alpha), 1);
     assert_eq!(
         ids_of(&alpha, "metrics"),
-        vec!["ev-local-orphan".to_owned(), "ev-local-explicit".to_owned()]
+        vec!["ev-local-explicit".to_owned()]
     );
     let (_, gamma) = read_timed(
         &fixture.pool,
@@ -541,11 +553,11 @@ async fn direction_and_page_snapshot_is_exact() -> Result<(), Box<dyn std::error
         "direction=ASC&perPage=2&page=0",
     )
     .await?;
-    assert_eq!(total_of(&asc_first), 4);
-    assert!(has_more_of(&asc_first));
+    assert_eq!(total_of(&asc_first), 2);
+    assert!(!has_more_of(&asc_first));
     assert_eq!(
         ids_of(&asc_first, "metrics"),
-        vec!["ev-local-explicit".to_owned(), "ev-local-orphan".to_owned()]
+        vec!["ev-local-explicit".to_owned(), "ev-local-target".to_owned()]
     );
     let (_, asc_second) = read_timed(
         &fixture.pool,
@@ -553,11 +565,11 @@ async fn direction_and_page_snapshot_is_exact() -> Result<(), Box<dyn std::error
         "direction=ASC&perPage=2&page=1",
     )
     .await?;
-    assert_eq!(total_of(&asc_second), 4);
+    assert_eq!(total_of(&asc_second), 2);
     assert!(!has_more_of(&asc_second));
     assert_eq!(
         ids_of(&asc_second, "metrics"),
-        vec!["ev-local-null-org".to_owned(), "ev-local-target".to_owned()]
+        Vec::<String>::new()
     );
     let (_, desc_first) = read_timed(
         &fixture.pool,
@@ -567,7 +579,7 @@ async fn direction_and_page_snapshot_is_exact() -> Result<(), Box<dyn std::error
     .await?;
     assert_eq!(
         ids_of(&desc_first, "metrics"),
-        vec!["ev-local-target".to_owned(), "ev-local-null-org".to_owned()]
+        vec!["ev-local-target".to_owned(), "ev-local-explicit".to_owned()]
     );
     Ok(())
 }
@@ -582,7 +594,7 @@ async fn detail_route_scope_and_missing_ids() -> Result<(), Box<dyn std::error::
     )
     .await?;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(local["record"]["name"], json!("smoke-orphan"));
+    assert_eq!(local["record"], Value::Null);
     let (_, foreign) =
         read_timed(&fixture.pool, "/api/observability/metrics/ev-foreign", "").await?;
     assert_eq!(foreign["record"], Value::Null);

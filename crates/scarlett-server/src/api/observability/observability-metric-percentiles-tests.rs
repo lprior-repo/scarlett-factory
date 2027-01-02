@@ -304,7 +304,7 @@ async fn body_validation_runs_before_storage_and_disabling_does_not_fake_success
     )
     .await?;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{result}");
-    assert_eq!(result, json!({"error":"unauthorized"}));
+    assert_eq!(result, json!({"error":"Authentication required."}));
     Ok(())
 }
 

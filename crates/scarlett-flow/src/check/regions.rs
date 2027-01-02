@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use petgraph::algo::has_path_connecting;
-use petgraph::graph::{DiGraph, NodeIndex};
+use petgraph::graph::{Graph as DirectedGraph, NodeIndex};
 
 use super::Issue;
 use crate::graph::Graph;
@@ -11,7 +11,7 @@ struct RegionData {
     reached: BTreeSet<usize>,
     interior: BTreeSet<usize>,
     local: BTreeMap<usize, NodeIndex>,
-    graph: DiGraph<(), ()>,
+    graph: DirectedGraph<(), ()>,
     start: NodeId,
     until: NodeId,
 }
@@ -168,7 +168,7 @@ fn build_region(
         })
         .collect();
     let mut local = BTreeMap::new();
-    let mut region = DiGraph::<(), ()>::new();
+    let mut region = DirectedGraph::<(), ()>::new();
     for &id in reached.iter() {
         let index = region.add_node(());
         local.insert(id, index);
@@ -193,7 +193,7 @@ fn build_region(
 }
 
 fn reverse_reachability(
-    region: &DiGraph<(), ()>,
+    region: &DirectedGraph<(), ()>,
     local_until: NodeIndex,
 ) -> Option<BTreeSet<usize>> {
     let Some(limit) = region

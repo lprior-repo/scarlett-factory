@@ -7,7 +7,7 @@ use super::stream::{self, EventBuffer, StreamStatus};
 
 pub const CATEGORIES: [&str; 7] = [
     "System",
-    "Petri",
+    "Workflow",
     "Platform",
     "Agent",
     "Command",

@@ -23,10 +23,7 @@ pub(in super::super) async fn run_experiment_item(
 ) -> Response {
     let headers = request.headers().clone();
     let scoring = request.extensions().get::<ScoringRuntime>().cloned();
-    let auth = scoring
-        .as_ref()
-        .filter(|runtime| runtime.enabled())
-        .map(|_| RequestAuth {
+    let auth = scoring.as_ref().map(|_| RequestAuth {
             user_id: scope.user_id().to_string(),
             org_id: scope.org_id().to_string(),
             project_id: Some(scope.project_id()),
@@ -49,6 +46,8 @@ pub(in super::super) async fn run_experiment_item(
         Ok(Err(rejection)) => return rejected(&headers, key, rejection),
         Err(error) => return storage_error(&headers, error),
     };
+    let auth = auth.filter(|_| scoring.as_ref().is_some_and(ScoringRuntime::enabled)
+        || capture.scorer_ids().is_some_and(crate::units::stored_judge_runtime::builtin::local_only));
     if let Err((status, message)) = admit(&capture, agent_model, auth.as_ref()) {
         return failure(&headers, status, message);
     }

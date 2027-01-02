@@ -50,10 +50,12 @@ enum Question {
 
 async fn question(
     tx: &mut Transaction<'_, Postgres>,
+    project: &str,
     key: StepKey,
 ) -> Result<Option<Question>, sqlx::Error> {
     let step = sqlx::query_as::<_, (Vec<u8>, bool)>(
         "SELECT s.body, s.state = 'done' FROM flow.step s
+         JOIN flow.run r ON r.run_id = s.run_id AND r.project_id = $6
          WHERE s.run_id = $1 AND s.execution = $2 AND s.firing = $3 AND s.attempt = $4
            AND s.queue = 'wait' AND s.state IN ('queued', 'done') AND s.signal IS NULL
            AND NOT EXISTS (SELECT 1 FROM flow.step newer
@@ -68,6 +70,7 @@ async fn question(
     .bind(key.firing)
     .bind(key.attempt)
     .bind(format!("external:cancel:{}", key.execution))
+    .bind(project)
     .fetch_optional(&mut **tx)
     .await?;
     let Some((bytes, done)) = step else {
@@ -132,7 +135,7 @@ pub async fn answer_execution_in(
         return Ok(false);
     }
     let body = encode_answer(project, key, value)?;
-    match question(tx, key).await? {
+    match question(tx, project, key).await? {
         Some(Question::Answered) => store::waits::matches_answer(tx, key, &body).await,
         Some(Question::Pending) if matches!(status.as_str(), "running" | "waiting-budget") => {
             store::waits::answer_locked(tx, project, key, &body).await

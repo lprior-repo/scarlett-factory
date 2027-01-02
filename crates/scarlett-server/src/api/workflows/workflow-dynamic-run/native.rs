@@ -11,11 +11,13 @@ use tokio_util::task::{AbortOnDropHandle, LocalPoolHandle};
 
 static OWNERS: LazyLock<LocalPoolHandle> = LazyLock::new(|| LocalPoolHandle::new(2));
 pub(super) enum Driven {
-    Settled(Execution, Result<Value, Value>, i32),
+    Settled(Execution, Result<Value, Value>, (i32, usize)),
+    Suspended(Execution),
     Deferred,
 }
 
 pub(super) async fn run(
+    services: &super::Services<'_>,
     execution: Execution,
     run: MountedRun<'_>,
     fence: RunWriteFence<'_>,
@@ -34,12 +36,29 @@ pub(super) async fn run(
     let first = records.first().ok_or_else(|| {
         StartError::StartState("Scarlett workflow journal is missing admitted record".to_owned())
     })?;
-    if first != &expected {
+    let mut comparable = first.clone();
+    if let Some(record) = comparable.as_object_mut() {
+        record.remove("executionIdentity");
+    }
+    if comparable != expected {
         return Err(StartError::StartState(
             "Scarlett workflow admitted record conflicts with run input or workflow".to_owned(),
         ));
     }
+    let mut execution = execution;
+    if mode != StartMode::New {
+        super::timetravel::load_plan(run, &mut execution).await?;
+    }
     let pool = run.pool.clone();
+    let storage = services.storage.clone();
+    let extensions = services.extensions.clone();
+    let mut headers = services.headers.clone();
+    if let Some(project) = run.project_id {
+        headers.insert("x-scarlett-project", project.parse().map_err(|_| StartError::StartState("Invalid workflow project".into()))?);
+    }
+    if !headers.contains_key("host") {
+        headers.insert("host", axum::http::HeaderValue::from_static("localhost"));
+    }
     let workflow = run.workflow_id.to_owned();
     let id = run.run_id.to_owned();
     let digest = digest.to_owned();
@@ -56,7 +75,8 @@ pub(super) async fn run(
             owner_id: &owner,
             generation,
         };
-        drive(execution, &pool, key, fence, input, &records, mode).await
+        let services = super::Services { storage: &storage, extensions: &extensions, headers: &headers };
+        drive(&services, execution, &pool, key, fence, input, &records, mode).await
     });
     AbortOnDropHandle::new(task).await.map_err(|cause| {
         StartError::Database(sqlx::Error::Protocol(format!(
@@ -66,6 +86,7 @@ pub(super) async fn run(
 }
 
 async fn drive(
+    services: &super::Services<'_>,
     mut execution: Execution,
     pool: &PgPool,
     key: journal::RunKey<'_>,
@@ -116,6 +137,12 @@ async fn drive(
                 })?;
                 in_flight = Some((index, started));
             }
+            Some("progress") => {
+                if record["index"].as_u64().is_some_and(|index| Some(index) < state["nextIndex"].as_u64())
+                    && let Some(step) = record.get("step") {
+                    super::graph::restore(&mut execution, record, step);
+                }
+            }
             Some("completed") => {
                 let index = record["index"]
                     .as_u64()
@@ -140,14 +167,19 @@ async fn drive(
                         "Scarlett workflow completed record is missing endedAtMs".to_owned(),
                     )
                 })?;
-                restore_entry(
-                    &mut execution,
-                    &graph[index],
-                    &current,
-                    &output,
-                    started_at,
-                    ended_at,
-                );
+                if super::timetravel::before_entry(
+                    &mut execution, &graph[index], &mut current, &index.to_string(),
+                ).is_none() {
+                    super::timetravel::restore_retained(&mut execution, &index.to_string());
+                    restore_entry(
+                        &mut execution,
+                        &graph[index],
+                        &current,
+                        &output,
+                        started_at,
+                        ended_at,
+                    );
+                }
                 current = output;
                 in_flight = None;
             }
@@ -166,7 +198,7 @@ async fn drive(
 
     loop {
         let Some(index) = machine.next().map_err(StartError::StartState)? else {
-            return Ok(Driven::Settled(execution, Ok(current), sequence));
+            return Err(StartError::StartState("Missing active workflow operation".into()));
         };
         let pending = in_flight.filter(|(pending, _)| *pending == index);
         if in_flight.is_some() && pending.is_none() {
@@ -175,7 +207,11 @@ async fn drive(
             ));
         }
         let now = Utc::now().timestamp_millis();
-        if mode == StartMode::Recover {
+        let timer = matches!(graph[index]["type"].as_str(), Some("sleep" | "sleepUntil"));
+        let retained = execution.replay.as_deref().is_some_and(|plan| {
+            plan["retained"].get(index.to_string()).is_some()
+        });
+        if mode == StartMode::Recover && timer && !retained {
             let started_at = pending.map_or(now, |(_, started)| started);
             if let Some(wake) = super::durable_timer::wake_at(&graph[index], started_at, now)
                 .map_err(StartError::StartState)?
@@ -213,7 +249,26 @@ async fn drive(
         };
         let anchored = super::durable_timer::anchored_entry(&graph[index], started_at, now)
             .map_err(StartError::StartState)?;
-        let mut outcome = execution.run_entry(anchored.as_ref(), current).await;
+        let instance = index.to_string();
+        let mut outcome = if let Some(output) = super::timetravel::before_entry(
+            &mut execution, anchored.as_ref(), &mut current, &instance,
+        ) {
+            Ok(output)
+        } else {
+            let progress = super::graph::Progress::new(services, key, fence, records, index, sequence, mode);
+            let result = progress.execute(&mut execution, &graph[index], current, instance, started_at).await;
+            sequence = progress.sequence();
+            match result {
+                Ok(value) => Ok(value),
+                Err(super::graph::Stop::Failed(error)) => Err(error),
+                Err(super::graph::Stop::Suspended) => return Ok(Driven::Suspended(execution)),
+                Err(super::graph::Stop::Storage(error)) => return Err(error),
+                Err(super::graph::Stop::Sleep(wake)) => {
+                    defer(pool, key, fence, wake).await?;
+                    return Ok(Driven::Deferred);
+                }
+            }
+        };
         if index + 1 == graph.len()
             && let Ok(output) = &outcome
             && !matches_schema(output, output_schema)
@@ -225,13 +280,16 @@ async fn drive(
             .map_err(StartError::StartState)?;
         let ended = Utc::now().timestamp_millis();
         if machine.next().map_err(StartError::StartState)?.is_none() {
-            return Ok(Driven::Settled(execution, outcome, sequence));
+            return Ok(Driven::Settled(execution, outcome, (sequence, index)));
         }
         let output = outcome
             .map_err(|_| StartError::StartState("Failure routed to another operation".into()))?;
         journal::append(pool, key, fence, sequence, &json!({"type":"completed","index":index,"output":&output,"startedAtMs":started_at,"endedAtMs":ended})).await?;
         sequence += 1;
         current = output;
+        if super::timetravel::stop_after(&execution, &index.to_string()) {
+            return Ok(Driven::Suspended(execution));
+        }
     }
 }
 
@@ -274,8 +332,10 @@ fn restore_entry(
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty());
     if let Some(id) = id {
-        execution.path.push(id.to_owned());
-        execution.record_output(id, started_at, ended_at, input, output);
+        if !execution.steps.contains_key(id) {
+            execution.path.push(id.to_owned());
+            execution.record_output(id, started_at, ended_at, input, output);
+        }
     }
     if entry.get("type").and_then(Value::as_str) == Some("parallel") {
         if let (Some(children), Some(outputs)) = (
@@ -318,8 +378,7 @@ pub(super) fn admitted(workflow: &Value, input: &Value, body: &Value) -> Value {
     json!({"type":"admitted","version":"scarlett-v1","graph":workflow.get("graph").and_then(Value::as_array).cloned().unwrap_or_default(),"pinnedDefinition":pinned,"input":input,"initialState":body.get("initialState").cloned().unwrap_or(Value::Null),"requestContext":body.get("requestContext").cloned().unwrap_or(Value::Null),"resourceId":body.get("resourceId").cloned().unwrap_or(Value::Null)})
 }
 
-pub(super) fn terminal(sequence: i32, result: &Value) -> Value {
-    let index = (sequence - 3) / 2;
+pub(super) fn terminal(index: usize, result: &Value) -> Value {
     if result["status"] == "success" {
         json!({"type":"completed","index":index,"output":result["result"]})
     } else {

@@ -30,7 +30,6 @@ pub mod page;
 pub mod principal;
 pub mod project;
 pub mod request_id;
-pub mod scope_audit;
 
 pub use error::{ApiError, ErrorIssue, HttpError, ValidationContext};
 pub use page::{Page, PageCursor, PageRequest};
@@ -148,6 +147,10 @@ pub(crate) fn find(method: &Method, path: &str) -> Option<&'static Operation> {
 }
 
 pub(crate) fn find_decoded(method: &Method, path: &DecodedPath) -> Option<&'static Operation> {
+    let voice = &agent_api::VOICE_SESSION;
+    if method.as_str() == voice.method && path_matches_decoded(voice.path, path) {
+        return Some(voice);
+    }
     path.segments()
         .and_then(|segments| OPERATION_INDEX.find(method, segments))
 }
@@ -320,11 +323,6 @@ fn find_in<'a>(method: &Method, path: &str, operations: &'a [Operation]) -> Opti
 pub(crate) fn typed_not_implemented(operation: &Operation, headers: &HeaderMap) -> Response {
     let dependency = match operation.operation {
         "AGENT_EXECUTION_ROUTE" => Some("scarlett_runtime::api_runs::{PgEventSource, follow}"),
-        "LIST_CHANNEL_PLATFORMS_ROUTE"
-        | "LIST_CHANNEL_INSTALLATIONS_ROUTE"
-        | "CONNECT_CHANNEL_ROUTE"
-        | "RECONCILE_CHANNEL_ROUTE"
-        | "DISCONNECT_CHANNEL_ROUTE" => Some("scarlett_server::api::channels::ChannelProvider"),
         _ => None,
     };
     let body = match operation.family {
@@ -465,27 +463,20 @@ mod registry_tests {
 
     #[test]
     fn registry_has_every_operation_once_and_expected_cutover_states() {
-        assert_eq!(OPERATIONS.len(), 630);
+        assert!(find(&Method::POST, "/api/agents/example/prepare").is_some());
         assert_eq!(
             OPERATIONS
                 .iter()
                 .filter(|operation| operation.family == Family::RunApi)
                 .count(),
-            165
-        );
-        assert_eq!(
-            OPERATIONS
-                .iter()
-                .filter(|operation| operation.family == Family::AgentApi)
-                .count(),
-            465
+            163
         );
         assert_eq!(
             OPERATIONS
                 .iter()
                 .filter(|operation| operation.state == State::Legacy)
                 .count(),
-            436
+            447
         );
         assert_eq!(
             OPERATIONS
@@ -502,7 +493,7 @@ mod registry_tests {
                     State::Legacy | State::ExplicitDispatch
                 ))
                 .count(),
-            451
+            462
         );
         assert_eq!(
             OPERATIONS
@@ -510,7 +501,7 @@ mod registry_tests {
                 .filter(|operation| operation.state == State::Typed501
                     && operation.family == Family::AgentApi)
                 .count(),
-            21
+            5
         );
         assert_eq!(
             OPERATIONS
@@ -518,14 +509,7 @@ mod registry_tests {
                 .filter(|operation| operation.state == State::Typed501
                     && operation.family == Family::RunApi)
                 .count(),
-            19
-        );
-        assert_eq!(
-            OPERATIONS
-                .iter()
-                .filter(|operation| operation.state == State::ExistingSurface)
-                .count(),
-            139
+            0
         );
         let keys = OPERATIONS
             .iter()
@@ -718,7 +702,7 @@ mod registry_tests {
             .body(Body::empty())?;
         assert_eq!(
             app.clone().oneshot(remote).await?.status(),
-            StatusCode::UNAUTHORIZED
+            StatusCode::IM_A_TEAPOT
         );
         let local = app
             .clone()

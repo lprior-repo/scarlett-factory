@@ -49,12 +49,16 @@ pub(in crate::units) use scarlett_runtime::pg::workflow_history_import::NATIVE_A
 const MAX_SNAPSHOT_BYTES: usize = 4 * 1024 * 1024;
 const DENIED: &str = "Tool call was not approved by the user";
 
-pub(super) fn needs_approval(config: &Value, name: &str) -> bool {
+pub(super) fn global_approval(config: &Value) -> bool {
     config.get("requireToolApproval").and_then(Value::as_bool) == Some(true)
         || config
             .pointer("/defaultOptions/requireToolApproval")
             .and_then(Value::as_bool)
             == Some(true)
+}
+
+pub(super) fn needs_approval(config: &Value, name: &str) -> bool {
+    global_approval(config)
         || config
             .get("approvalTools")
             .and_then(Value::as_array)
@@ -109,9 +113,19 @@ impl Cursor {
                 json!({"type":"tool-call-approval","runId":self.run_id,"from":"AGENT","payload":call}),
             );
         }
+        let mut payload = json!({"finishReason":"suspended","suspendPayload":{"requireToolApproval":self.pending().next()}});
+        let memory = &self.input["memory"];
+        let thread = memory.pointer("/thread/id").and_then(Value::as_str)
+            .or_else(|| memory.get("thread").and_then(Value::as_str));
+        let resource = memory.get("resource").and_then(Value::as_str);
+        if let (Some(thread), Some(resource)) = (thread, resource) {
+            payload["threadId"] = json!(thread);
+            payload["resourceId"] = json!(resource);
+            payload["response"] = json!({"threadId":thread,"resourceId":resource});
+        }
         super::stream::event(
             &mut out,
-            json!({"type":"finish","runId":self.run_id,"from":"AGENT","payload":{"finishReason":"suspended","suspendPayload":{"requireToolApproval":self.pending().next()}}}),
+            json!({"type":"finish","runId":self.run_id,"from":"AGENT","payload":payload}),
         );
         out.push_str("data: [DONE]\n\n");
         out
@@ -169,10 +183,16 @@ impl Gate {
                 saved[key] = v.clone();
             }
         }
-        if saved["memory"].is_object()
-            && super::memory::read_only_requested(&input["memory"], &agent["memory"])
-        {
-            saved["memory"]["readOnly"] = Value::Bool(true);
+        saved["requestContext"] = super::preparation::snapshot_context(input.get("requestContext"));
+        if saved["memory"].is_object() {
+            let read_only = super::memory::read_only_requested(&input["memory"], &agent["memory"]);
+            saved["memory"]["readOnly"] = Value::Bool(read_only);
+            if saved["memory"]["options"].is_object() {
+                saved["memory"]["options"]["readOnly"] = Value::Bool(read_only);
+            }
+            if saved["memory"].pointer("/config/options").is_some_and(Value::is_object) {
+                saved["memory"]["config"]["options"]["readOnly"] = Value::Bool(read_only);
+            }
         }
         let decisions = resume.map_or_else(Vec::new, |state| {
             state
@@ -427,6 +447,19 @@ impl Gate {
         for call in &mut calls {
             call["requiresApproval"] =
                 json!(self.protected.iter().any(|name| call["toolName"] == *name));
+            if round == self.round
+                && let Some(decision) = self.decisions.iter().find(|decision| {
+                    decision["id"] == call["toolCallId"] && decision["name"] == call["toolName"]
+                })
+            {
+                if call["requiresApproval"] == true {
+                    call["approved"] = decision["approved"].clone();
+                    call["reason"] = decision["reason"].clone();
+                }
+                if let Some(result) = decision.get("executionResult") {
+                    call["executionResult"] = result.clone();
+                }
+            }
         }
         let is_stream = stream.is_some();
         let (text, positions) = stream.unwrap_or_default();
@@ -532,11 +565,12 @@ pub(in crate::units) async fn decide_native(
     };
     let acknowledge = action == "send-tool-approval";
     let resume = matches!(action, "resume-stream" | "resume-stream-until-idle");
-    let stream = (!acknowledge).then_some(!action.ends_with("-generate"));
+    let recover = action == "recover";
+    let stream = (!acknowledge && !recover).then_some(!action.ends_with("-generate"));
     let fixed = match action {
         "approve-tool-call" | "approve-tool-call-generate" => Some(true),
         "decline-tool-call" | "decline-tool-call-generate" => Some(false),
-        _ if acknowledge || resume => None,
+        _ if acknowledge || resume || recover => None,
         _ => return super::plain_not_found(request.headers()),
     };
     let (parts, body) = request.into_parts();
@@ -586,6 +620,9 @@ pub(in crate::units) async fn decide_native(
     if resume && !input["resumeData"]["toolCallId"].is_null() && input.get("toolCallId").is_none() {
         input["toolCallId"] = input["resumeData"]["toolCallId"].take();
     }
+    if recover {
+        input = json!({"runId":input["runId"].take()});
+    }
     let decision = if resume {
         input.pointer("/resumeData/approved").or_else(|| input.get("approved"))
     } else {
@@ -594,7 +631,7 @@ pub(in crate::units) async fn decide_native(
     let approved = fixed.or_else(|| decision.and_then(Value::as_bool));
     let required: &[&str] = if acknowledge {
         &["resourceId", "threadId", "toolCallId"]
-    } else if resume {
+    } else if resume || recover {
         &["runId"]
     } else {
         &["runId", "toolCallId"]

@@ -1,1 +1,1 @@
-run-api-api:GET /api/v1/repos/github/{owner}/{name} | pending | repos | docs/public/api-reference/run-api-api.yaml:5854 | FB09 getGithubRepo | - | -
+run-api-api:GET /api/v1/repos/github/{owner}/{name} | pending | repos | docs/public/api-reference/run-api-api.yaml:5854 | FB09 getGithubRepo | - | built, needs test: Assert the mounted GET route returns the documented successful response and data.

@@ -165,7 +165,6 @@ impl RepoStartHooks {
         let clone = self.git(
             &[
                 "clone",
-                "--depth=1",
                 "--single-branch",
                 "--branch",
                 &self.plan.default_branch,
@@ -204,11 +203,13 @@ impl RepoStartHooks {
             return Ok(());
         }
         let auth = self.auth_env()?;
-        self.git_ok(
-            &["fetch", "origin", &self.plan.base_branch],
-            Some(&auth),
-            "fetch base branch",
-        )?;
+        let shallow = self.git_ok(&["rev-parse", "--is-shallow-repository"], None, "check repository history")?;
+        let args = if shallow == "true" {
+            vec!["fetch", "--unshallow", "origin", self.plan.base_branch.as_str()]
+        } else {
+            vec!["fetch", "origin", self.plan.base_branch.as_str()]
+        };
+        self.git_ok(&args, Some(&auth), "fetch base branch")?;
         self.git_ok(
             &["checkout", "-b", &self.plan.branch, "FETCH_HEAD"],
             None,
@@ -343,7 +344,7 @@ mod tests {
                 &rewrite,
                 format!(
                     "[url \"{}\"]\n\tinsteadOf = https://github.example.invalid/acme/app\n",
-                    origin.display()
+                    format_args!("file://{}", origin.display())
                 ),
             )?;
 
@@ -407,6 +408,26 @@ mod tests {
             "session/one"
         );
         assert_eq!(read_head(&workdir)?, "base\n");
+        let base = git(&fixture.root.path().join("origin.git"), &["rev-parse", "refs/heads/base"])?;
+        assert_eq!(git(&workdir, &["rev-parse", "HEAD"])?.stdout, base.stdout);
+        assert_eq!(git(&workdir, &["rev-list", "--count", "HEAD"])?.stdout, b"2\n");
+        git(&workdir, &["commit", "--allow-empty", "-qm", "checkpoint"])?;
+        assert_eq!(git(&workdir, &["rev-parse", "HEAD^1"])?.stdout, base.stdout);
+        Ok(())
+    }
+
+    #[test]
+    fn existing_shallow_checkout_fetches_base_history() -> TestResult {
+        let fixture = Fixture::new()?;
+        let (mut hooks, workdir) = fixture.hooks("session/shallow", None);
+        let origin = format!("file://{}", fixture.root.path().join("origin.git").display());
+        let workdir_arg = workdir.to_str().ok_or_else(|| io::Error::other("workdir path is not UTF-8"))?;
+        git(fixture.root.path(), &["clone", "--depth=1", "--branch", "main", &origin, workdir_arg])?;
+        git(&workdir, &["remote", "set-url", "origin", &fixture.clone_url])?;
+
+        start(&mut hooks).map_err(io::Error::other)?;
+
+        assert_eq!(git(&workdir, &["rev-list", "--count", "HEAD"])?.stdout, b"2\n");
         Ok(())
     }
 

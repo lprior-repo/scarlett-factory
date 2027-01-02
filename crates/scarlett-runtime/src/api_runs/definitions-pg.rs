@@ -65,6 +65,8 @@ fn settings_of(definition: &PreparedDefinition) -> Value {
         "graph_name": definition.graph_name,
         "node_count": definition.node_count,
         "edge_count": definition.edge_count,
+        "title": definition.title,
+        "target": definition.target,
     })
 }
 

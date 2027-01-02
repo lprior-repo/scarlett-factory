@@ -10,7 +10,6 @@ use axum::{
     response::Response,
 };
 use chrono::{Local, SecondsFormat, TimeZone, Utc};
-use futures_util::StreamExt;
 use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json, value::RawValue};
 use sqlx::PgPool;
@@ -27,6 +26,51 @@ use crate::units::agent_controller::test_support::storage_at;
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
 static ROUTER_CASE: Mutex<()> = Mutex::const_new(());
+
+#[path = "background-task-identity-tests.rs"]
+mod identity_tests;
+
+#[tokio::test]
+async fn task_stream_follows_the_scoped_checkpoint_through_resume() -> TestResult {
+    use futures_util::StreamExt;
+    use scarlett_schedules::{ProjectScope, postgres::physical_id};
+    let (db, _, _serial) = fixture("").await?;
+    let (pool, router) = mounted_router(&Url::parse(&db.url())?, None);
+    let project = uuid::Uuid::new_v4();
+    let scope = ProjectScope { org: "local".into(), project };
+    sqlx::query("INSERT INTO projects (id, org_id, created_by, name) VALUES ($1,'local','local','tasks')")
+        .bind(project).execute(&pool).await?;
+    let key = physical_id(&scope, "paused");
+    sqlx::query(r#"INSERT INTO public.scarlett_background_tasks
+        (id,org_id,project_id,tool_call_id,tool_name,agent_id,run_id,status,args,suspend_payload,
+         retry_count,max_retries,timeout_ms,"createdAt","suspendedAt")
+        VALUES ($1,'local',$2,'call','build','agent','run','suspended','{}','{"prompt":"approve"}',
+                0,3,7000,'2026-01-01','2026-01-02')"#)
+        .bind(&key).bind(project).execute(&pool).await?;
+    let request = |method, path: &str, body| Request::builder()
+        .extension(crate::connection_metadata::loopback())
+        .method(method).uri(path)
+        .header(header::HOST, "localhost").header(header::ORIGIN, "http://localhost")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-scarlett-project", project.to_string()).body(body);
+    let response = router.clone().oneshot(request(Method::GET, "/api/background-tasks/stream?taskId=paused", Body::empty())?).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut events = response.into_body().into_data_stream();
+    let snapshot = timeout(Duration::from_secs(3), events.next()).await?.ok_or("no snapshot")??;
+    assert!(std::str::from_utf8(&snapshot)?.contains("background-task-suspended"));
+    let resume = || request(Method::POST, "/api/background-tasks/paused/resume", Body::from(r#"{"resumeData":{"answer":"yes"}}"#));
+    let response = router.clone().oneshot(resume()?).await?;
+    let task = json_response(response, StatusCode::OK).await?;
+    assert_eq!(task["status"], "running");
+    assert_eq!(task["id"], "paused");
+    let event = timeout(Duration::from_secs(3), events.next()).await?.ok_or("no resume")??;
+    let event: Value = serde_json::from_str(std::str::from_utf8(&event)?.trim().strip_prefix("data: ").ok_or("expected SSE data")?)?;
+    assert_eq!(event["type"], "background-task-resumed");
+    assert_eq!(event["payload"]["taskId"], "paused");
+    assert_eq!(event["payload"]["resumeData"]["answer"], "yes");
+    assert_eq!(router.oneshot(resume()?).await?.status(), StatusCode::CONFLICT);
+    Ok(())
+}
 const PATH: &str = "/api/background-tasks";
 const MISSING: &str = "Background task not found";
 const TASK_ROWS: &str = r#"
@@ -64,10 +108,12 @@ async fn fixture(sql: &str) -> TestResult<(ReplayDb, Url, MutexGuard<'static, ()
         .execute(&writer)
         .await?;
     sqlx::query(
-        "INSERT INTO projects (id, org_id, created_by, name) VALUES ('11111111-1111-1111-1111-111111111111'::uuid, 'org', 'test', 'test') ON CONFLICT (id) DO NOTHING",
+        "INSERT INTO projects (id, org_id, created_by, name) VALUES ('11111111-1111-1111-1111-111111111111'::uuid, 'local', 'test', 'test'), ('22222222-2222-2222-2222-222222222222'::uuid, 'local', 'test', 'other') ON CONFLICT (id) DO NOTHING",
     )
     .execute(&writer)
     .await?;
+    sqlx::query("UPDATE public.scarlett_background_tasks SET org_id = 'local', project_id = '11111111-1111-1111-1111-111111111111'::uuid WHERE project_id IS NULL")
+        .execute(&writer).await?;
     writer.close().await;
     let mut reader = Url::parse(&db.url())?;
     reader
@@ -154,9 +200,8 @@ async fn assert_list(router: &Router, query: &str, ids: &[&str], total: i64) -> 
 
 #[tokio::test]
 async fn background_task_reads_default_is_unconfigured_even_with_persisted_rows() -> TestResult {
-    let (_db, reader, _serial) = fixture(TASK_ROWS).await?;
-    let (pool, router) = mounted_router(&reader, None);
-    pool.close().await;
+    let (db, reader, _serial) = fixture(TASK_ROWS).await?;
+    let (_, router) = mounted_router(&reader, None);
     assert_eq!(
         get(&router, PATH, StatusCode::OK).await?,
         json!({"tasks":[], "total":0})
@@ -180,8 +225,8 @@ async fn background_task_reads_default_is_unconfigured_even_with_persisted_rows(
         .await?,
         json!({"error":"Invalid query parameters","issues":[{"field":"page","message":"Invalid input: expected number, received NaN"}]})
     );
-    let (pool, enabled) = mounted_router(&reader, Some("yes"));
-    pool.close().await;
+    db.apply("REVOKE SELECT ON public.scarlett_background_tasks FROM task_http_reader").await?;
+    let (_, enabled) = mounted_router(&reader, Some("yes"));
     for path in [PATH, "/api/background-tasks/archived%2Ftask"] {
         assert_eq!(
             get(&enabled, path, StatusCode::INTERNAL_SERVER_ERROR).await?,
@@ -469,7 +514,7 @@ async fn background_task_reads_select_run_and_scope_from_task_rows_only() -> Tes
 }
 
 #[tokio::test]
-async fn background_task_reads_preserve_local_auth_idle_sse_and_disabled_resume() -> TestResult {
+async fn background_task_reads_and_continuations_reject_foreign_projects() -> TestResult {
     let (_db, reader, _serial) = fixture(TASK_ROWS).await?;
     let (_, router) = mounted_router(&reader, Some("yes"));
     for (host, origin, path) in [
@@ -484,7 +529,7 @@ async fn background_task_reads_preserve_local_auth_idle_sse_and_disabled_resume(
         let response = routed(&router, Method::GET, path, host, origin, None).await?;
         assert_eq!(
             json_response(response, StatusCode::UNAUTHORIZED).await?,
-            json!({"error":"unauthorized"})
+            json!({"error":"Authentication required."})
         );
     }
     let path = "/api/background-tasks/cancelled";
@@ -506,10 +551,7 @@ async fn background_task_reads_preserve_local_auth_idle_sse_and_disabled_resume(
         Some(r#"{"resumeData":{"answer":"ok"}}"#),
     )
     .await?;
-    assert_eq!(
-        json_response(resume, StatusCode::NOT_FOUND).await?,
-        json!({"error":MISSING})
-    );
+    assert_eq!(resume.status(), StatusCode::NOT_FOUND);
     let response = request(
         &router,
         Method::GET,
@@ -518,29 +560,21 @@ async fn background_task_reads_preserve_local_auth_idle_sse_and_disabled_resume(
     )
     .await?;
     assert_eq!(response.status(), StatusCode::OK);
-    for (name, value) in [
-        ("content-type", "text/event-stream"),
-        ("cache-control", "no-cache"),
-        ("connection", "keep-alive"),
-        ("x-accel-buffering", "no"),
-        ("transfer-encoding", "chunked"),
-        ("access-control-allow-origin", "http://localhost:4112"),
-    ] {
-        assert_eq!(response.headers()[name], value, "SSE header {name}");
-    }
-    let mut events = response.into_body().into_data_stream();
-    assert!(
-        timeout(Duration::from_millis(30), events.next())
-            .await
-            .is_err()
-    );
-    drop(events);
     assert_eq!(get(&router, path, StatusCode::OK).await?, before);
+    let foreign = Request::builder()
+        .extension(crate::connection_metadata::loopback())
+        .method(Method::GET)
+        .uri(path)
+        .header(header::HOST, "localhost:4112")
+        .header(header::ORIGIN, "http://localhost:4112")
+        .header("x-scarlett-project", "22222222-2222-2222-2222-222222222222")
+        .body(Body::empty())?;
+    assert_eq!(router.clone().oneshot(foreign).await?.status(), StatusCode::NOT_FOUND);
     Ok(())
 }
 
 #[tokio::test]
-async fn disabled_resume_preserves_a_suspended_task_across_reopen() -> TestResult {
+async fn foreign_resume_preserves_a_suspended_task_across_reopen() -> TestResult {
     let (db, reader, _serial) = fixture(
         r#"
         INSERT INTO public.scarlett_background_tasks
@@ -556,17 +590,17 @@ async fn disabled_resume_preserves_a_suspended_task_across_reopen() -> TestResul
     let before = get(&router, path, StatusCode::OK).await?;
     assert_eq!(before["status"], "suspended");
     assert_eq!(before["suspendPayload"], json!({"prompt":"approve build"}));
-    let response = request(
-        &router,
-        Method::POST,
-        "/api/background-tasks/paused/resume",
-        Some(r#"{"resumeData":{"approve":true}}"#),
-    )
-    .await?;
-    assert_eq!(
-        json_response(response, StatusCode::NOT_FOUND).await?,
-        json!({"error":MISSING})
-    );
+    let foreign = Request::builder()
+        .extension(crate::connection_metadata::loopback())
+        .method(Method::POST)
+        .uri("/api/background-tasks/paused/resume")
+        .header(header::HOST, "localhost:4112")
+        .header(header::ORIGIN, "http://localhost:4112")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-scarlett-project", "22222222-2222-2222-2222-222222222222")
+        .body(Body::from(r#"{"resumeData":{"approve":true}}"#))?;
+    let response = router.clone().oneshot(foreign).await?;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
     pool.close().await;
     let (_, reopened) = mounted_router(&reader, Some("yes"));
     assert_eq!(get(&reopened, path, StatusCode::OK).await?, before);

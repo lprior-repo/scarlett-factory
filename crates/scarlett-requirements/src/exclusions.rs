@@ -96,7 +96,7 @@ mod tests {
 
     #[test]
     fn only_user_rulings_approve_a_row() {
-        let text = "ruling U-3 user 2027-01-01 no petri\nruling O-1 orchestrator 2027-01-01 later\nexclude U-3 run-api-api:GET /a b\nexclude O-1 run-api-api:GET /c\n";
+        let text = "ruling U-3 user 2027-01-01 excluded worker routes\nruling O-1 orchestrator 2027-01-01 later\nexclude U-3 run-api-api:GET /a b\nexclude O-1 run-api-api:GET /c\n";
         let parsed = parse(text);
         let ruling = |row: &str| {
             parsed

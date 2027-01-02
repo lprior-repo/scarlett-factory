@@ -1,1 +1,1 @@
-agent-api-reference:https://docs.example.com/reference/manual-install | pending | manual-install | docs/src/content/en/reference/sidebars.js:13 | Manual Install | - | -
+agent-api-reference:https://docs.example.com/reference/manual-install | pending | manual-install | docs/src/content/en/reference/sidebars.js:13 | Manual Install | - | built, needs test: Assert a clean staged installation serves the installed UI from its activated release.

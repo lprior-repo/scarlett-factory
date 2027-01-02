@@ -295,6 +295,23 @@ impl super::ArtifactStore {
         self.pin_scoped(digest, access)?.finish()
     }
 
+    pub fn put_evidence_excerpt(
+        &self,
+        access: &AuthorizedAccess,
+        evidence: &str,
+        excerpt_limit: usize,
+    ) -> io::Result<(String, String)> {
+        if excerpt_limit > 4096 {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "evidence excerpt limit exceeds 4096 bytes"));
+        }
+        let digest = self.put_scoped(access, evidence.as_bytes())?;
+        let end = evidence.char_indices().map(|(index, _)| index)
+            .take_while(|index| *index <= excerpt_limit)
+            .last().map_or(0, |index| index);
+        let end = if evidence.len() <= excerpt_limit { evidence.len() } else { end };
+        Ok((digest, evidence[..end].to_owned()))
+    }
+
     pub fn pin_scoped(
         &self,
         digest: &str,
@@ -551,6 +568,22 @@ mod tests {
     use super::{ArtifactAccessScope, AuthorizedAccess, TrustedCallerScope};
     use ring::signature::KeyPair;
     use std::io;
+
+    #[test]
+    fn evidence_excerpt_preserves_full_content_and_scope() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let store = super::super::ArtifactStore::initialize_with_trusted_caller_authority(
+            directory.path(), &public_key()?,
+        )?;
+        let owner = store.authorize_signed_binding(&scope_binding("tenant-a", "repository-1")?)?;
+        let other = store.authorize_signed_binding(&scope_binding("tenant-b", "repository-1")?)?;
+        let (reference, excerpt) = store.put_evidence_excerpt(&owner, "abé and evidence", 3)?;
+        assert_eq!(excerpt, "ab");
+        assert_eq!(store.get_scoped(&reference, &owner)?, "abé and evidence".as_bytes());
+        assert_eq!(store.get_scoped(&reference, &other).err().map(|e| e.kind()), Some(io::ErrorKind::PermissionDenied));
+        assert!(store.put_evidence_excerpt(&owner, "evidence", 4097).is_err());
+        Ok(())
+    }
 
     #[test]
     fn scoped_artifact_reads_require_prior_grant() -> io::Result<()> {

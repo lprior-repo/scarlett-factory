@@ -46,6 +46,10 @@ pub(super) use tool_calls::{
 
 #[path = "agent-builtins.rs"]
 mod builtins;
+#[path = "agent-document-tool.rs"]
+mod document_tool;
+#[path = "agent-script-tool.rs"]
+mod script_tool;
 #[path = "agent-serialized-read.rs"]
 mod serialized_read;
 const AGENT_BODY_LIMIT: usize = 4_718_592;
@@ -600,7 +604,11 @@ fn validate_agent_body_value(payload: &Value, older_data: bool) -> Vec<Value> {
     };
     [
         validate_messages(body),
-        execution_type_issues(body, &[("context", "array", Value::is_array)]),
+        body.get("context")
+            .filter(|value| !(value.is_string() || value.is_array()))
+            .map(|_| execution_union_issue("context"))
+            .into_iter()
+            .collect(),
         validate_memory(body),
         execution_type_issues(
             body,
@@ -671,7 +679,7 @@ async fn parse_agent_execution_request_with_limit(
     Ok((request, payload))
 }
 
-fn validate_agent_execution_value(
+pub(super) fn validate_agent_execution_value(
     payload: &Value,
     older_data: bool,
     headers: &HeaderMap,
@@ -912,7 +920,7 @@ pub(super) async fn enhance_instructions(
 }
 
 #[path = "agent-skill-read.rs"]
-mod skill_read;
+pub(super) mod skill_read;
 pub(super) use skill_read::get_agent_skill;
 
 #[path = "agent-plan-file.rs"]

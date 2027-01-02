@@ -73,6 +73,8 @@ pub fn NewExperimentForm(
             .unwrap_or_default()
             .join(", ")
     });
+    let mut variant_id = use_signal(String::new);
+    let mut goal_id = use_signal(String::new);
     let active = initial
         .as_ref()
         .is_some_and(|experiment| !experiment.settled());
@@ -82,6 +84,7 @@ pub fn NewExperimentForm(
         && !dataset.read().is_empty()
         && !name.read().trim().is_empty()
         && !target_id.read().trim().is_empty()
+        && (variant_id.read().trim().is_empty() || !goal_id.read().trim().is_empty())
         && !*pending.read();
     rsx! {
         form {
@@ -119,7 +122,13 @@ pub fn NewExperimentForm(
                     agent_version: agent_version.read().trim().to_owned(),
                     scorer_ids: scorer_ids.read().split(',').map(str::trim).filter(|id| !id.is_empty()).map(str::to_owned).collect(),
                 };
-                let body = draft.body();
+                let mut body = draft.body();
+                if !variant_id.read().trim().is_empty() {
+                    body["grouping"] = serde_json::json!({
+                        "variantId": variant_id.read().trim(),
+                        "goalId": goal_id.read().trim(),
+                    });
+                }
                 let dataset = dataset.read().clone();
                 let project_id = context.project_id.clone();
                 pending.set(true);
@@ -162,6 +171,12 @@ pub fn NewExperimentForm(
                         "{dataset}"
                     }
                 }
+            }
+            label { r#for: "experiment-variant", "Variant ID (optional)" }
+            input { id: "experiment-variant", value: variant_id.read().clone(), oninput: move |event| variant_id.set(event.value()) }
+            if !variant_id.read().trim().is_empty() {
+                label { r#for: "experiment-goal", "Goal ID" }
+                input { id: "experiment-goal", required: true, value: goal_id.read().clone(), oninput: move |event| goal_id.set(event.value()) }
             }
             label { r#for: "experiment-name", "Experiment name" }
             input { id: "experiment-name", required: true, value: name.read().clone(), oninput: move |event| name.set(event.value()) }

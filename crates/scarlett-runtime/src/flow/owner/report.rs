@@ -8,7 +8,9 @@ use sqlx::{
 };
 use uuid::Uuid;
 
+mod descendants;
 mod questions;
+mod tools;
 
 use super::{ENGINE_VERSION, wire};
 use crate::flow::{
@@ -35,6 +37,17 @@ pub async fn inspect(pool: &PgPool, project: &str, run: Uuid) -> Result<Value, s
 }
 
 pub async fn inspect_execution(
+    pool: &PgPool,
+    project: &str,
+    run: Uuid,
+    requested: Option<i32>,
+) -> Result<Value, sqlx::Error> {
+    let mut report = inspect_single(pool, project, run, requested).await?;
+    descendants::attach(pool, project, run, &mut report).await?;
+    Ok(report)
+}
+
+async fn inspect_single(
     pool: &PgPool,
     project: &str,
     run: Uuid,
@@ -71,6 +84,16 @@ pub async fn inspect_execution(
         set_field(&mut report, "history_error", json!("unsupported_version"));
         return Ok(report);
     }
+    let paused: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM flow.hold h JOIN flow.run r USING (run_id)
+         WHERE r.project_id = $1 AND r.run_id = $2 AND r.execution = $3 AND h.reason = 'paused')",
+    )
+    .bind(project)
+    .bind(run)
+    .bind(execution)
+    .fetch_one(&mut *tx)
+    .await?;
+    set_field(&mut report, "paused", json!(paused));
     let frames = fetch_frames(&mut tx, project, run, execution, bytes).await?;
     let pending = if execution == current && matches!(status, "running" | "waiting-budget") {
         questions::pending(&mut tx, project, run, execution).await?
@@ -339,6 +362,7 @@ fn projection(
     let questions = questions::project(state.live().graph(), &commands, pending);
     let (active, never_ran) = activity(&state, &log, commands)?;
     let outcomes = outcome_values(&state)?;
+    let failures = failure_values(&state, &log)?;
     let mut report = json!({"errors": state.errors()});
     assert!(report.is_object());
     assert!(report["errors"].is_array());
@@ -347,7 +371,29 @@ fn projection(
     set_field(&mut report, "never_ran", Value::Array(never_ran));
     set_field(&mut report, "timeline", Value::Array(timeline));
     set_field(&mut report, "outcomes", Value::Array(outcomes));
+    set_field(&mut report, "step_failures", Value::Array(failures));
     Ok(report)
+}
+
+fn failure_values(state: &State, log: &[Record]) -> Result<Vec<Value>, sqlx::Error> {
+    let mut failures = Vec::new();
+    for record in log {
+        let Record::Host(Event::Finished { firing, attempt, outcome }) = record else { continue };
+        let node = state.firing_node(*firing).ok_or_else(invalid)?;
+        let path = node_name(state.live().graph(), node)?;
+        if !outcome.status.failed() { continue; }
+        let code = match outcome.class.as_deref().filter(|text| results::safe(&json!(text))) {
+            Some(code) => code,
+            None => "step_failed",
+        };
+        let message = match outcome.message.as_deref().filter(|text| results::safe(&json!(text))) {
+            Some(message) => message,
+            None => "Step failed",
+        };
+        let path = if results::safe(&json!(path)) { path } else { "step" };
+        failures.push(json!({"code": code, "path": path, "message": message, "firing": firing.get(), "attempt": attempt}));
+    }
+    Ok(failures)
 }
 
 fn decode_frames(
@@ -400,6 +446,29 @@ fn outcome_values(state: &State) -> Result<Vec<Value>, sqlx::Error> {
     for (node, generation, attempts, outcome) in state.completions() {
         let name = node_name(state.live().graph(), node)?;
         let mut value = json!({"node": name, "generation": generation, "attempts": attempts, "status": status_value(outcome.status)?});
+        if outcome.status.failed() {
+            let code = match outcome.class.as_deref() {
+                Some(class) if results::safe(&json!(class)) => class,
+                _ => "step_failed",
+            };
+            let message = match outcome.message.as_deref() {
+                Some(message) if results::safe(&json!(message)) => message,
+                _ => "Step failed",
+            };
+            set_field(&mut value, "error", json!({"code": code, "path": name, "message": message}));
+            if let Some(errors) = outcome.output.get("child_errors").and_then(Value::as_array).filter(|_| outcome.class.as_deref() == Some("child_failed")) {
+                let nested: Vec<Value> = errors.iter().filter_map(|error| {
+                    let path = error.get("path")?.as_str()?;
+                    let code = error.get("code")?.as_str()?;
+                    let message = error.get("message")?.as_str()?;
+                    let diagnostic = json!({"code": code, "path": format!("{name}.{path}"), "message": message});
+                    results::safe(&diagnostic).then_some(diagnostic)
+                }).collect();
+                if !nested.is_empty() {
+                    set_field(&mut value, "child_errors", Value::Array(nested));
+                }
+            }
+        }
         if results::safe(&outcome.output) {
             set_field(&mut value, "output", (*outcome.output).clone());
         }
@@ -408,6 +477,16 @@ fn outcome_values(state: &State) -> Result<Vec<Value>, sqlx::Error> {
             if results::safe(&class_value) {
                 set_field(&mut value, "class", class_value);
             }
+        }
+        if let Some(original) = &outcome.original {
+            let mut summary = json!({"status": status_value(original.status)?});
+            if let Some(class) = &original.class {
+                let class = Value::String(class.clone());
+                if results::safe(&class) {
+                    set_field(&mut summary, "class", class);
+                }
+            }
+            set_field(&mut value, "original", summary);
         }
         outcomes.push(value);
     }
@@ -451,8 +530,14 @@ fn event_summary(event: &Event, seq: usize) -> Value {
             json!({"seq":seq, "kind":"step_started", "firing":firing.get(), "attempt":attempt})
         }
         Event::Progress {
-            firing, attempt, ..
-        } => json!({"seq":seq, "kind":"progress", "firing":firing.get(), "attempt":attempt}),
+            firing, attempt, value,
+        } => {
+            let mut summary = json!({"seq":seq, "kind":"progress", "firing":firing.get(), "attempt":attempt});
+            if let Some(offered) = tools::offered(value) {
+                set_field(&mut summary, "offered_tools", Value::Array(offered));
+            }
+            summary
+        }
         Event::Finished {
             firing,
             attempt,

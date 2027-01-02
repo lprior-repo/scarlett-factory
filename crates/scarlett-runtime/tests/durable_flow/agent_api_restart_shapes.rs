@@ -15,6 +15,23 @@ const PARALLEL: &str = r#"nodes:
     config: {prompt: triple, input: '${{ params.n }}'}
 "#;
 
+const NESTED_ITERATIONS: &str = r#"entry: outer
+finish: sink
+nodes:
+  outer:
+    step: noop
+    for_each: {items: "${{ params.items }}", parallel: true, until: sink}
+    next: inner
+  inner:
+    step: model
+    config: {prompt: item, input: "${{ item }}"}
+    for_each: {items: "${{ item }}", parallel: true, until: sink}
+    next: sink
+  sink:
+    step: noop
+    join: all
+"#;
+
 const SUSPEND_AFTER_RESTART: &str = r#"nodes:
   prompt:
     step: model
@@ -80,6 +97,175 @@ async fn restart_requeues_every_parallel_step_once() -> Test {
     ran.sort();
     assert_eq!(ran, ["double", "triple"]);
     assert_eq!(status(pool, run).await?, "success");
+    Ok(())
+}
+
+#[tokio::test]
+async fn restart_preserves_completed_parallel_branch() -> Test {
+    use scarlett_flow::engine::{Outcome, Status};
+    use scarlett_runtime::flow::{steps::{Job, results}, store::steps};
+
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    budget(pool).await?;
+    let run = owner::start_yaml(pool, PROJECT, "partial", PARALLEL, json!({"params": {"n": 5}})).await?;
+    let mut first = Fleet::new(pool, "partial-first");
+    let mut held = None;
+    let mut completed = None;
+    for _ in 0..40 {
+        first.tick(pool).await?;
+        while let Some(claim) = steps::claim(pool, "model", "agent_api", "partial-worker", 30_000).await? {
+            let job: Job = serde_json::from_str(&claim.body)?;
+            if job.node == "double" {
+                let outcome = Outcome::new(Status::Success, json!({"node": "double", "saw": 5}));
+                assert!(steps::complete(pool, &claim, &results::finish(claim.key, outcome)?).await?);
+                completed = Some(claim.key);
+            } else {
+                assert_eq!(job.node, "triple");
+                held = Some(claim.key);
+            }
+        }
+        if completed.is_some() && held.is_some() {
+            break;
+        }
+    }
+    let completed = completed.ok_or("completed branch was not claimed")?;
+    let held = held.ok_or("unfinished branch was not claimed")?;
+    for _ in 0..4 {
+        first.tick(pool).await?;
+    }
+    drop(first);
+    lapse(pool).await?;
+    assert_eq!(owner::restart(pool, PROJECT, run).await?, Restarted::Resumed { requeued: vec![held], failed: vec![] });
+    let mut second = Fleet::new(pool, "partial-second");
+    assert_eq!(second.drive(pool, run).await?, ["triple"]);
+    assert_eq!(status(pool, run).await?, "success");
+    let report = owner::inspect(pool, PROJECT, run).await?;
+    let outcomes = report["outcomes"].as_array().ok_or("missing outcomes")?;
+    assert_eq!(outcomes.iter().filter(|outcome| outcome["node"] == "double").count(), 1);
+    assert_eq!(outcomes.iter().filter(|outcome| outcome["node"] == "triple").count(), 1);
+    let claim_no: i32 = sqlx::query_scalar("SELECT claim_no FROM flow.step WHERE run_id = $1 AND execution = $2 AND firing = $3 AND attempt = $4")
+        .bind(completed.run_id).bind(completed.execution).bind(completed.firing).bind(completed.attempt)
+        .fetch_one(pool).await?;
+    assert_eq!(claim_no, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn restart_keeps_completed_nested_iterations() -> Test {
+    use scarlett_flow::engine::{Outcome, Status};
+    use scarlett_runtime::flow::{steps::{Job, results}, store::steps};
+
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    budget(pool).await?;
+    let run = owner::start_yaml(pool, PROJECT, "nested-partial", NESTED_ITERATIONS, json!({"params": {"items": [[1, 2], [3, 4]]}})).await?;
+    let mut first = Fleet::new(pool, "nested-first");
+    let mut held = None;
+    let mut completed = Vec::new();
+    for _ in 0..100 {
+        first.tick(pool).await?;
+        while let Some(claim) = steps::claim(pool, "model", PROJECT, "nested-worker", 30_000).await? {
+            let job: Job = serde_json::from_str(&claim.body)?;
+            if held.is_none() {
+                held = Some(claim.key);
+            } else {
+                let outcome = Outcome::new(Status::Success, job.config["input"].clone());
+                assert!(steps::complete(pool, &claim, &results::finish(claim.key, outcome)?).await?);
+                completed.push(claim.key);
+            }
+        }
+        if held.is_some() && completed.len() == 3 {
+            break;
+        }
+    }
+    let held = held.ok_or("unfinished iteration was not claimed")?;
+    assert_eq!(completed.len(), 3);
+    for _ in 0..4 {
+        first.tick(pool).await?;
+    }
+    drop(first);
+    lapse(pool).await?;
+    assert_eq!(owner::restart(pool, PROJECT, run).await?, Restarted::Resumed { requeued: vec![held], failed: vec![] });
+    let mut second = Fleet::new(pool, "nested-second");
+    assert_eq!(second.drive(pool, run).await?.len(), 1);
+    assert_eq!(status(pool, run).await?, "success");
+    for key in completed {
+        let claims: i32 = sqlx::query_scalar("SELECT claim_no FROM flow.step WHERE run_id = $1 AND execution = $2 AND firing = $3 AND attempt = $4")
+            .bind(key.run_id).bind(key.execution).bind(key.firing).bind(key.attempt)
+            .fetch_one(pool).await?;
+        assert_eq!(claims, 1);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn restart_preserves_completed_iterations_inside_loop() -> Test {
+    use scarlett_flow::engine::{Outcome, Status};
+    use scarlett_runtime::flow::{steps::{Job, results}, store::steps};
+
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    budget(pool).await?;
+    let source = r#"entry: head
+finish: done
+nodes:
+  head: {step: noop, join: any, budget: {max_firings: 2}, next: each}
+  each:
+    step: model
+    config: {prompt: item, input: '${{ item }}'}
+    budget: {max_firings: 2}
+    for_each: {items: '${{ params.items }}', parallel: true, until: gather}
+    next: gather
+  gather:
+    step: noop
+    join: all
+    budget: {max_firings: 2}
+    select:
+      - when: ${{ generation < 1 }}
+        to: head
+        back: true
+      - to: done
+  done: {step: noop}
+"#;
+    let run = owner::start_yaml(pool, PROJECT, "loop-restart", source, json!({"params":{"items":[1,2]}})).await?;
+    let mut first = Fleet::new(pool, "loop-first");
+    let mut held = None;
+    let mut completed = None;
+    for _ in 0..100 {
+        first.tick(pool).await?;
+        while let Some(claim) = steps::claim(pool, "model", PROJECT, "loop-worker", 30_000).await? {
+            let job: Job = serde_json::from_str(&claim.body)?;
+            if completed.is_none() {
+                let outcome = Outcome::new(Status::Success, job.config["input"].clone());
+                assert!(steps::complete(pool, &claim, &results::finish(claim.key, outcome)?).await?);
+                completed = Some(claim.key);
+            } else {
+                held = Some(claim.key);
+            }
+        }
+        if completed.is_some() && held.is_some() {
+            break;
+        }
+    }
+    let completed = completed.ok_or("completed iteration was not claimed")?;
+    let held = held.ok_or("unfinished iteration was not claimed")?;
+    for _ in 0..4 {
+        first.tick(pool).await?;
+    }
+    drop(first);
+    lapse(pool).await?;
+    assert_eq!(owner::restart(pool, PROJECT, run).await?, Restarted::Resumed { requeued: vec![held], failed: vec![] });
+    let mut second = Fleet::new(pool, "loop-second");
+    assert_eq!(second.drive(pool, run).await?.len(), 3);
+    assert_eq!(status(pool, run).await?, "success");
+    let claims: i32 = sqlx::query_scalar("SELECT claim_no FROM flow.step WHERE run_id = $1 AND execution = $2 AND firing = $3 AND attempt = $4")
+        .bind(completed.run_id).bind(completed.execution).bind(completed.firing).bind(completed.attempt)
+        .fetch_one(pool).await?;
+    assert_eq!(claims, 1);
     Ok(())
 }
 

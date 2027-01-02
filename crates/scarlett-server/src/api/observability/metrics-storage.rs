@@ -96,6 +96,7 @@ struct SourceRow {
 #[derive(Debug)]
 struct StoredCard {
     created_at_ms: i64,
+    requested_at_ms: i64,
     board: Option<usize>,
     has_factory_run: bool,
     source: Option<(String, String)>,
@@ -170,16 +171,23 @@ pub(super) async fn load_overview_inputs(
 
         let sessions: Value = row.try_get("sessions")?;
         let has_factory_run = has_factory_run(&id, &sessions)?;
-        let (stages, stage_history) = if has_factory_run {
-            let stages: Value = row.try_get("stages")?;
-            let history: Value = row.try_get("stage_history")?;
-            (stage_names(&id, &stages)?, stage_history(&id, &history)?)
+        let stages: Value = row.try_get("stages")?;
+        let history: Value = row.try_get("stage_history")?;
+        let stages = if !has_factory_run && stages.is_null() {
+            Vec::new()
         } else {
-            (Vec::new(), Vec::new())
+            stage_names(&id, &stages)?
+        };
+        let stage_history = if !has_factory_run && history.is_null() {
+            Vec::new()
+        } else {
+            stage_history(&id, &history)?
         };
         let created_at: DateTime<Utc> = row.try_get("created_at")?;
+        let requested_at: DateTime<Utc> = row.try_get("requested_at")?;
         cards.push(StoredCard {
             created_at_ms: created_at.timestamp_millis(),
+            requested_at_ms: requested_at.timestamp_millis(),
             board: board_index,
             has_factory_run,
             source: primary.map(|s| (s.integration_id.clone(), s.source_type.clone())),
@@ -219,6 +227,7 @@ impl OverviewInputs {
             .map(|(card, (history, held))| CardInput {
                 board: card.board,
                 created_at_ms: card.created_at_ms,
+                requested_at_ms: card.requested_at_ms,
                 has_factory_run: card.has_factory_run,
                 source: card
                     .source
@@ -252,11 +261,12 @@ impl SplitWindow {
 }
 
 const CARDS_SQL: &str = "SELECT b.id::text AS id, b.work_item_id, b.board, b.stages, \
-     b.stage_history, b.sessions, b.created_at, \
+     b.stage_history, b.sessions, b.created_at, w.created_at AS requested_at, \
      w.id IS NOT NULL AS has_work, \
      EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.id = b.id) AS tombstoned \
      FROM factory_board_items b \
      LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id \
+        AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id \
      WHERE b.org_id = $1 AND b.factory_project_id = $2 \
      ORDER BY b.created_at DESC, b.id DESC";
 

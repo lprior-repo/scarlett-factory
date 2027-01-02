@@ -17,7 +17,8 @@ where
         .method(method)
         .uri(path)
         .header(header::HOST, "localhost")
-        .header(header::ORIGIN, "http://localhost");
+        .header(header::ORIGIN, "http://localhost")
+        .header(super::super::observability_scope::PROJECT_HEADER, V1_PROJECT);
     let body = match body {
         Some(value) => {
             builder = builder.header(header::CONTENT_TYPE, "application/json");

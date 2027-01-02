@@ -448,15 +448,31 @@ pub(super) fn timer(key: StepKey, kind: String, ready: &mut Ready) -> Result<(),
     }
     assert!(firing.get() != 0);
     assert!(execution < MAX_EXECUTIONS);
+    if matches!(kind.as_str(), "stall" | "run_stall")
+        && ready.events.iter().any(|event| matches!(event, Event::Cancel(Target::Root) | Event::Kill(Target::Root)))
+        && !ready.fired.iter().any(|(_, _, kind)| kind == "run_stall")
+    {
+        return Ok(());
+    }
     let event = match kind.as_str() {
         "retry" => Event::Elapsed { firing, attempt },
-        "timeout" | "cancel_grace" => {
+        "timeout" | "cancel_grace" | "stall" | "run_stall" => {
             if ready.fired.iter().any(|(id, n, previous)| {
                 *id == key.firing && *n == key.attempt && previous != "retry"
             }) {
                 return Ok(());
             }
-            if kind == "timeout" {
+            if kind == "run_stall" {
+                if !ready.events.iter().any(|event| matches!(event, Event::Cancel(Target::Root) | Event::Kill(Target::Root))) {
+                    ready.events.push(Event::Kill(Target::Root));
+                }
+                finished(firing, attempt, Status::Cancelled, "run_inactivity_timeout")
+            } else if kind == "stall" {
+                let mut outcome = steps::failure("step_inactivity_timeout");
+                outcome.status = Status::TimedOut;
+                outcome.output = std::rc::Rc::new(serde_json::json!({"reason":"step_inactivity_timeout"}));
+                Event::Finished { firing, attempt, outcome }
+            } else if kind == "timeout" {
                 finished(firing, attempt, Status::TimedOut, "timeout")
             } else {
                 finished(firing, attempt, Status::Cancelled, "killed")
@@ -606,6 +622,18 @@ mod tests {
         assert_eq!(external_rejection("step:0:9:1", 0), None);
         assert_eq!(external_rejection("internal:x", 0), None);
         assert_eq!(external_rejection("start", 0), None);
+    }
+
+    #[test]
+    fn explicit_cancellation_wins_over_a_simultaneous_stall() -> Result<(), Error> {
+        let key = StepKey { run_id: Uuid::nil(), execution: 0, firing: 1, attempt: 1 };
+        let mut ready = Ready::default();
+        ready.events.push(Event::Cancel(Target::Root));
+        timer(key, "run_stall".into(), &mut ready)?;
+        timer(key, "stall".into(), &mut ready)?;
+        assert!(matches!(ready.events.as_slice(), [Event::Cancel(Target::Root)]));
+        assert!(ready.fired.is_empty());
+        Ok(())
     }
 
     #[test]

@@ -2,12 +2,16 @@ use super::*;
 use sqlx::types::Json;
 use std::sync::Arc;
 
+#[path = "datasets-experiment-await.rs"]
+pub(super) mod completion;
 #[path = "datasets-experiment-input.rs"]
 pub(super) mod input;
 #[path = "datasets-experiment-reads.rs"]
 mod reads;
 #[path = "datasets-experiment-writes.rs"]
 mod writes;
+#[path = "datasets-experiment-variants.rs"]
+mod variants;
 pub(super) use reads::*;
 pub(super) use writes::*;
 
@@ -26,6 +30,7 @@ async fn explicit_id_result_echo(
     experiment_id: &str,
     target_type: Option<&str>,
     headers: &HeaderMap,
+    scope: &StoredScope,
 ) -> Result<Value, Response> {
     let echo = sqlx::query_as::<_, (i64, Option<Value>)>(
         r#"WITH bounded AS MATERIALIZED (
@@ -33,9 +38,11 @@ async fn explicit_id_result_echo(
                 || jsonb_build_object('attempt',COALESCE(r.attempt,0),'targetType',$2::text)
                 || COALESCE((SELECT jsonb_build_object('scores', j.scores)
                     FROM scarlett_experiment_scorer_jobs j WHERE j."resultId"=r.id
-                    AND j."experimentId"=r."experimentId" AND j.scores IS NOT NULL), '{}'::jsonb) AS body,
+                    AND j."experimentId"=r."experimentId" AND j."organizationId"=$5
+                    AND j."projectId"=$6 AND j.scores IS NOT NULL), '{}'::jsonb) AS body,
                 r."startedAt" AS started_at, r.id AS id
             FROM scarlett_experiment_results r WHERE r."experimentId"=$1
+              AND r."organizationId"=$5 AND r."projectId"=$6
             ORDER BY r."startedAt",r.id LIMIT $3
         ), summary AS (
             SELECT count(*) AS rows, coalesce(sum(octet_length(body::text)::bigint),0) AS bytes
@@ -49,6 +56,8 @@ async fn explicit_id_result_echo(
     .bind(target_type)
     .bind(SETTLED_RESULT_ECHO_ROW_LIMIT + 1)
     .bind(BODY_LIMIT as i64)
+    .bind(scope.org_id())
+    .bind(scope.project_key())
     .fetch_one(pool)
     .await;
     let (rows, results) = echo.map_err(|_| {
@@ -80,15 +89,14 @@ pub(super) async fn create_experiment(
     request: Request,
     dataset_id: &str,
     scope: &StoredScope,
+    wait_for_completion: bool,
 ) -> Response {
     let pool = &storage.pool;
     let headers = request.headers().clone();
     let project_scope = request.extensions().get::<super::contract::ProjectScope>().cloned();
     let selections = request.extensions().get::<Arc<Selections>>().cloned();
-    let scoring_enabled = request
-        .extensions()
-        .get::<ScoringRuntime>()
-        .is_some_and(ScoringRuntime::enabled);
+    let scoring_runtime = request.extensions().get::<ScoringRuntime>().cloned();
+    let scoring_enabled = scoring_runtime.as_ref().is_some_and(ScoringRuntime::enabled);
     let bytes = match axum::body::to_bytes(request.into_body(), BODY_LIMIT).await {
         Ok(bytes) => bytes,
         Err(_) => {
@@ -102,7 +110,7 @@ pub(super) async fn create_experiment(
     if bytes.is_empty() {
         return empty_body_error(&headers);
     }
-    let value = match input::decode_json(&bytes) {
+    let mut value = match input::decode_json(&bytes) {
         Some(value) => value,
         None => {
             return native_json(
@@ -122,6 +130,9 @@ pub(super) async fn create_experiment(
             );
         }
     };
+    if let Err(response) = variants::admit(&mut value, scope.project_key(), &headers).await {
+        return response;
+    }
     let start_requested = value.get("start").and_then(Value::as_bool) != Some(false);
     if value
         .get("scorerVersions")
@@ -135,8 +146,25 @@ pub(super) async fn create_experiment(
     }
     let target_type = value.get("targetType").and_then(Value::as_str);
     let target_id = value.get("targetId").and_then(Value::as_str);
-    let dataset = sqlx::query_scalar::<_, i32>("SELECT version FROM scarlett_datasets WHERE id=$1")
+    let managed_start = start_requested && matches!(target_type, Some("agent" | "workflow"));
+    let _waiter = if wait_for_completion {
+        if !managed_start {
+            return native_json(StatusCode::BAD_REQUEST,
+                json!({"error":"Starting and waiting requires an agent or workflow target and cannot be create-only"}), &headers);
+        }
+        match completion::WAITERS.try_acquire() {
+            Ok(permit) => Some(permit),
+            Err(_) => return native_json(StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error":"Too many callers are waiting for experiments"}), &headers),
+        }
+    } else {
+        None
+    };
+    let dataset = sqlx::query_scalar::<_, i32>(r#"SELECT version FROM scarlett_datasets
+        WHERE id=$1 AND "organizationId"=$2 AND "projectId"=$3"#)
         .bind(dataset_id)
+        .bind(scope.org_id())
+        .bind(scope.project_key())
         .fetch_optional(pool)
         .await;
     let current_version = match dataset {
@@ -166,12 +194,16 @@ pub(super) async fn create_experiment(
         );
     }
     let version = requested_version.unwrap_or(current_version);
-    if start_requested {
+    if start_requested && !wait_for_completion {
         let item_count = match sqlx::query_scalar::<_, i64>(
-            "SELECT count(*) FROM scarlett_dataset_items WHERE \"datasetId\"=$1 AND \"datasetVersion\"<=$2 AND (\"validTo\" IS NULL OR \"validTo\">$2) AND NOT \"isDeleted\"",
+            r#"SELECT count(*) FROM scarlett_dataset_items i JOIN scarlett_datasets d ON d.id=i."datasetId"
+                WHERE d.id=$1 AND d."organizationId"=$3 AND d."projectId"=$4
+                  AND i."datasetVersion"<=$2 AND (i."validTo" IS NULL OR i."validTo">$2) AND NOT i."isDeleted""#,
         )
         .bind(dataset_id)
         .bind(version)
+        .bind(scope.org_id())
+        .bind(scope.project_key())
         .fetch_one(pool)
         .await
         {
@@ -227,7 +259,7 @@ pub(super) async fn create_experiment(
                 );
             }
         };
-        match super::lock_dataset(&mut transaction, dataset_id).await {
+        match super::lock_dataset_scoped(&mut transaction, dataset_id, scope).await {
             Ok(true) => {}
             Ok(false) => {
                 return native_json(
@@ -295,21 +327,32 @@ pub(super) async fn create_experiment(
                 && existing_target_type.as_deref() == target_type
                 && existing_target_id.as_deref() == target_id =>
             {
-                let managed = match sqlx::query_scalar::<_, bool>(r#"SELECT EXISTS(SELECT 1 FROM scarlett_dataset_run_jobs WHERE "experimentId"=$1)"#)
-                    .bind(id).fetch_one(pool).await {
+                let managed = match sqlx::query_scalar::<_, bool>(r#"SELECT EXISTS(
+                    SELECT 1 FROM scarlett_dataset_run_jobs j JOIN scarlett_experiments e ON e.id=j."experimentId"
+                    WHERE e.id=$1 AND e."datasetId"=$2 AND e."organizationId"=$3 AND e."projectId"=$4)"#)
+                    .bind(id).bind(dataset_id).bind(scope.org_id()).bind(scope.project_key())
+                    .fetch_one(pool).await {
                     Ok(managed) => managed,
                     Err(_) => return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error creating experiment"}), &headers),
                 };
+                if wait_for_completion {
+                    return if managed {
+                        completion::await_completion(pool, scope, &headers, dataset_id, id).await
+                    } else {
+                        native_json(StatusCode::CONFLICT,
+                            json!({"error":"Existing experiment is not a managed run"}), &headers)
+                    };
+                }
                 let (status, started_at) = if existing_status == "pending" && !managed && !matches!(target_type, Some("agent" | "workflow")) {
                     let update = async {
                         let mut transaction = pool.begin().await?;
-                        if !super::lock_dataset(&mut transaction, dataset_id).await? {
+                        if !super::lock_dataset_scoped(&mut transaction, dataset_id, scope).await? {
                             transaction.rollback().await?;
                             return Ok::<_, sqlx::Error>(None);
                         }
                         let started_at = sqlx::query_scalar::<_, String>(
-                            "UPDATE scarlett_experiments SET status='running',\"startedAt\"=statement_timestamp() AT TIME ZONE 'UTC',\"startedAtZ\"=statement_timestamp() AT TIME ZONE 'UTC',\"updatedAt\"=statement_timestamp() AT TIME ZONE 'UTC',\"updatedAtZ\"=statement_timestamp() AT TIME ZONE 'UTC' WHERE id=$1 AND \"datasetId\"=$2 AND status='pending' RETURNING to_char(\"startedAt\",'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')",
-                        ).bind(id).bind(dataset_id).fetch_optional(&mut *transaction).await?;
+                            "UPDATE scarlett_experiments SET status='running',\"startedAt\"=statement_timestamp() AT TIME ZONE 'UTC',\"startedAtZ\"=statement_timestamp() AT TIME ZONE 'UTC',\"updatedAt\"=statement_timestamp() AT TIME ZONE 'UTC',\"updatedAtZ\"=statement_timestamp() AT TIME ZONE 'UTC' WHERE id=$1 AND \"datasetId\"=$2 AND \"organizationId\"=$3 AND \"projectId\"=$4 AND status='pending' RETURNING to_char(\"startedAt\",'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')",
+                        ).bind(id).bind(dataset_id).bind(scope.org_id()).bind(scope.project_key()).fetch_optional(&mut *transaction).await?;
                         transaction.commit().await?;
                         Ok(started_at)
                     }.await;
@@ -358,6 +401,7 @@ pub(super) async fn create_experiment(
                             id,
                             existing_target_type.as_deref(),
                             &headers,
+                            scope,
                         )
                         .await
                         {
@@ -374,6 +418,7 @@ pub(super) async fn create_experiment(
                         id,
                         existing_target_type.as_deref(),
                         &headers,
+                        scope,
                     )
                     .await
                     {
@@ -417,7 +462,7 @@ pub(super) async fn create_experiment(
             }
         }
     }
-    if start_requested && matches!(target_type, Some("agent" | "workflow")) {
+    if managed_start {
         let agent = match (target_type, target_id) {
             (Some("agent"), Some(id)) => {
                 match super::managed::AgentRun::admit(
@@ -445,7 +490,8 @@ pub(super) async fn create_experiment(
             &headers,
             requested_version,
             agent,
-            scoring_enabled,
+            scoring_runtime.as_ref(),
+            wait_for_completion,
         )
         .await;
     }

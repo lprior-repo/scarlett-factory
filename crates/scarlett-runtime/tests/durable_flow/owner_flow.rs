@@ -9,6 +9,7 @@ use uuid::Uuid;
 mod answer;
 mod answer_deadline;
 mod cancel_execution;
+mod committed_reports;
 mod structured_choice;
 
 const PROJECT: &str = "owner-flow";

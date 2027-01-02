@@ -11,7 +11,7 @@ use tokio::sync::{Notify, watch};
 use tower::ServiceExt;
 
 const ALIASES: [&str; 1] = [""];
-const ORG: &str = "memory-mounted-org";
+const ORG: &str = "local";
 const PROJECT: &str = "11111111-1111-1111-1111-111111111111";
 const OTHER_ORG: &str = "memory-other-org";
 const OTHER_PROJECT: &str = "22222222-2222-2222-2222-222222222222";
@@ -65,6 +65,11 @@ async fn fixture() -> Result<Fixture, Box<dyn Error + Send + Sync>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    sqlx::query("INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::uuid, $2, 'local', 'Memory fixture') ON CONFLICT (id) DO NOTHING")
+        .bind(PROJECT)
+        .bind(ORG)
+        .execute(&storage.pool)
+        .await?;
     let (stop, stopped) = watch::channel(false);
     let runtime = crate::units::DispatchRuntime::new(storage.pool.clone(), stopped);
     let router = crate::units::router(
@@ -111,12 +116,19 @@ fn request(router: &Router, method: Method, path: &str, body: Body) -> RequestTa
     let router = router.clone();
     let path = path.to_owned();
     RequestTask(tokio::spawn(async move {
+        let project = uuid::Uuid::parse_str(PROJECT)?;
         let request = axum::http::Request::builder()
             .extension(crate::connection_metadata::loopback())
+            .extension(crate::units::contract::principal::ApiPrincipal::local(
+                vec![project],
+                Some(project),
+            ))
+            .extension(crate::units::contract::project::ProjectScope::new(ORG, project))
             .method(method)
             .uri(path)
             .header("host", "localhost")
             .header("origin", "http://localhost")
+            .header("x-scarlett-project", PROJECT)
             .header("content-type", "application/json")
             .body(body)?;
         let response = router.oneshot(request).await?;
@@ -292,11 +304,21 @@ fn delete_path(alias: &str) -> String {
 }
 
 #[tokio::test]
-async fn delete_does_not_sweep_another_projects_orphans() -> Result<(), Box<dyn Error + Send + Sync>>
+async fn deleting_missing_thread_preserves_orphans_in_all_projects() -> Result<(), Box<dyn Error + Send + Sync>>
 {
     let fx = fixture().await?;
+    seed_message(
+        &fx.pool,
+        "own-orphan",
+        "missing-parent",
+        "local",
+        "user",
+        r#""remove""#,
+        "2025-01-01T00:00:00Z",
+    )
+    .await?;
     sqlx::query(r#"INSERT INTO scarlett_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId", org_id, project_id) VALUES ('other-orphan', 'missing-parent', '"keep"', 'user', 'v2', NOW(), NOW(), 'local', $1, $2)"#)
-        .bind(OTHER_ORG)
+        .bind(ORG)
         .bind(uuid::Uuid::parse_str(OTHER_PROJECT).unwrap())
         .execute(&fx.pool)
         .await?;
@@ -308,6 +330,7 @@ async fn delete_does_not_sweep_another_projects_orphans() -> Result<(), Box<dyn 
     ))
     .await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(message_row(&fx.pool, "own-orphan").await?.is_some());
     assert!(message_row(&fx.pool, "other-orphan").await?.is_some());
     Ok(())
 }

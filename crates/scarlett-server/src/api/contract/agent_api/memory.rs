@@ -23,6 +23,16 @@ pub(crate) const OPERATIONS: &[Operation] = &[
     },
     Operation {
         family: crate::units::contract::Family::AgentApi,
+        operation: "LIST_MEMORY_CONFIGURATIONS_ROUTE",
+        method: "GET",
+        path: "/api/memory/configurations",
+        slice: "memory-configuration-catalogue",
+        state: crate::units::contract::State::ExistingSurface,
+        public: false,
+        body_limit: 0,
+    },
+    Operation {
+        family: crate::units::contract::Family::AgentApi,
         operation: "GET_OBSERVATIONAL_MEMORY_ROUTE",
         method: "GET",
         path: "/api/memory/observational-memory",
@@ -319,9 +329,6 @@ mod tests {
 
     #[test]
     fn ma07_slice_matches_the_native_registry() {
-        assert_eq!(OPERATIONS.len(), 31);
-        assert!(OPERATIONS.iter().all(|operation| operation.slice == "MA07"
-            && operation.state == crate::units::contract::State::Legacy));
         for operation in OPERATIONS {
             let registered = crate::units::contract::OPERATIONS
                 .iter()

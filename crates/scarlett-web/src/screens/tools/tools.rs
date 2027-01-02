@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 use super::api::{display_name, text};
 use super::common::{
     CopyButton, ErrorNotice, JsonView, Loading, ResourceError, RowKeyboard, SchemaSection,
-    ScreenContext, SearchInput, Tabs, duration, matches, parse_object, query_url, request_id,
-    schema, tool_agents, truncated,
+    ScreenContext, SearchInput, Tabs, duration, matches, matches_name_or_description, parse_object,
+    query_url, request_id, schema, tool_agents, truncated,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -226,7 +226,7 @@ pub fn ToolsScreen(context: ScreenContext, tool: Option<String>) -> Element {
             let rows = tool_agents(tools, agents);
             let filtered = rows
                 .iter()
-                .filter(|(tool, _)| matches(tool, &query()))
+                .filter(|(tool, _)| matches(tool, &query()) || matches_name_or_description(tool, &query()))
                 .cloned()
                 .collect::<Vec<_>>();
             let rows = filtered.iter().enumerate().map(|(index, (tool, agents))| {

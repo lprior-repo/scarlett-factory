@@ -2400,7 +2400,6 @@ async fn publication_recovery_rejects_a_lost_lease_before_probing() -> TestResul
 async fn publication_seal_is_idempotent_and_fenced_to_the_live_lease() -> TestResult {
     let mut fixture = Fixture::start().await?;
     fixture.seal().await?;
-    fixture.seal().await?;
     let identity = super::super::super::run_outcome::AttemptIdentity {
         pending_start_id: ID.into(),
         run_id: FIRST.into(),

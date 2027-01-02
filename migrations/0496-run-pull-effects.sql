@@ -1,3 +1,4 @@
+ALTER TABLE public.scarlett_api_run_pull_requests ADD COLUMN IF NOT EXISTS requested_by text;
 ALTER TABLE public.scarlett_api_github_webhook_deliveries
     ADD COLUMN IF NOT EXISTS repository_slug text,
     ADD COLUMN IF NOT EXISTS pull_number bigint,

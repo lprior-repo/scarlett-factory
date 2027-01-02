@@ -9,6 +9,8 @@ mod parity_events;
 mod parity_tasks;
 #[path = "mcpregistry.rs"]
 mod registry;
+#[path = "mcplegacysse.rs"]
+mod legacy_sse;
 
 const TOKEN: &str = "example-local-test-token-1234567890";
 const META: &str = "/.well-known/oauth-protected-resource";

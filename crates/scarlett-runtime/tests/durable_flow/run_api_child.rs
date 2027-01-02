@@ -223,6 +223,13 @@ async fn child_gate_answer_after_parent_takeover_completes_the_parent() -> Resul
     let kids = children(pool, run).await?;
     assert_eq!(kids.len(), 1);
     let child = kids[0].0;
+    assert_eq!(kids[0].1, "running");
+    let suspended = owner::suspensions(pool, &project, child).await?;
+    assert_eq!(suspended.len(), 1);
+    assert_eq!(suspended[0].node, "approve");
+    assert_eq!(suspended[0].key.run_id, child);
+    assert_eq!(suspended[0].payload, json!({"question":"Ship it?"}));
+    assert_eq!(projects::status(pool, &project, run).await?.as_deref(), Some("running"));
     super::expire(pool, shard).await?;
     let (mut second, _) = driver(pool, run, "run-api-child-b").await?;
     let key = StepKey {

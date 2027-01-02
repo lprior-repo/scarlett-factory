@@ -144,6 +144,14 @@ impl Writer {
             }
             None => self.bool(false),
         }
+        if let Some(limit) = node.stall_ms {
+            self.field(b"step_stall");
+            self.u64(limit);
+        }
+        if let Some(limit) = node.run_stall_ms {
+            self.field(b"run_stall");
+            self.u64(limit);
+        }
         self.retry(&node.retry);
         self.groups(&node.groups);
         match &node.fanout {

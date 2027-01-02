@@ -225,6 +225,11 @@ pub trait RunFacade: Send + Sync + 'static {
         force: bool,
     ) -> impl Future<Output = Result<RunPullRequestInputs, CreateValidationError>> + Send;
     fn default_model(&self) -> impl Future<Output = Result<String, RunFacadeError>> + Send;
+    fn creation_requester(&self) -> Option<&str> { None }
+    fn description(&self, inputs: &RunPullRequestInputs, _model: &str)
+        -> impl Future<Output = Result<String, StoreError>> + Send {
+        async move { Ok(super::pull_requests::pull_request_body(inputs)) }
+    }
     fn enqueue_pull_request_creation(
         &self,
         scope: &RunScope,
@@ -285,6 +290,9 @@ impl PullRequestStore {
         ))
         .execute(&mut *transaction)
         .await?;
+        sqlx::query("ALTER TABLE public.scarlett_api_run_pull_requests ADD COLUMN IF NOT EXISTS requested_by text")
+            .execute(&mut *transaction)
+            .await?;
         sqlx::raw_sql(include_str!(
             "../../../../migrations/0476-fb09-run-pull-request-merges.sql"
         ))
@@ -388,7 +396,7 @@ impl PullRequestStore {
         force: bool,
         now: Timestamp,
     ) -> Result<RequestCreation, StoreError> {
-        self.request_creation_with(scope, force, now, || async {
+        self.request_creation_with(scope, force, now, None, || async {
             Ok::<_, std::convert::Infallible>(model.to_owned())
         })
         .await
@@ -403,6 +411,7 @@ impl PullRequestStore {
         scope: &RunScope,
         force: bool,
         now: Timestamp,
+        requester: Option<&str>,
         prepare: F,
     ) -> Result<RequestCreation, RequestCreationError<E>>
     where
@@ -425,11 +434,11 @@ impl PullRequestStore {
         let id = new_creation_id(now);
         sqlx::query(
             "INSERT INTO scarlett_api_run_pull_requests \
-             (org_id,project_id,run_id,state,status,creation_id,model,force,requested_at,updated_at) \
-             VALUES ($1,$2,$3,'creation','pending',$4,$5,$6,to_timestamp($7/1000.0),to_timestamp($7/1000.0)) \
+             (org_id,project_id,run_id,state,status,creation_id,model,force,requested_at,updated_at,requested_by) \
+             VALUES ($1,$2,$3,'creation','pending',$4,$5,$6,to_timestamp($7/1000.0),to_timestamp($7/1000.0),$8) \
              ON CONFLICT (org_id,project_id,run_id,state) DO UPDATE SET \
              status='pending',creation_id=EXCLUDED.creation_id,model=EXCLUDED.model,\
-             force=EXCLUDED.force,requested_at=EXCLUDED.requested_at,updated_at=EXCLUDED.updated_at,\
+             force=EXCLUDED.force,requested_at=EXCLUDED.requested_at,updated_at=EXCLUDED.updated_at,requested_by=EXCLUDED.requested_by,\
              owner=NULL,repo=NULL,number=NULL,html_url=NULL,error=NULL",
         )
         .bind(&scope.org_id)
@@ -439,6 +448,7 @@ impl PullRequestStore {
         .bind(&model)
         .bind(force)
         .bind(now.as_millisecond())
+        .bind(requester)
         .execute(&mut *transaction)
         .await?;
         transaction.commit().await?;
@@ -473,12 +483,10 @@ impl PullRequestStore {
         match outcome {
             CreationOutcome::Succeeded(link) => {
                 sqlx::query(
-                    "INSERT INTO scarlett_api_run_pull_requests \
-                     (org_id,project_id,run_id,state,status,owner,repo,number,html_url,updated_at) \
-                     VALUES ($1,$2,$3,'link','linked',$4,$5,$6,$7,to_timestamp($8/1000.0)) \
-                     ON CONFLICT (org_id,project_id,run_id,state) DO UPDATE SET \
-                     owner=EXCLUDED.owner,repo=EXCLUDED.repo,number=EXCLUDED.number,\
-                     html_url=EXCLUDED.html_url,updated_at=EXCLUDED.updated_at",
+                    "INSERT INTO scarlett_api_run_pull_requests
+                     (org_id,project_id,run_id,state,status,owner,repo,number,html_url,updated_at)
+                     VALUES ($1,$2,$3,'link','linked',$4,$5,$6,$7,to_timestamp($8/1000.0))
+                     ON CONFLICT (org_id,project_id,run_id,state) DO NOTHING",
                 )
                 .bind(&scope.org_id)
                 .bind(&scope.project_id)

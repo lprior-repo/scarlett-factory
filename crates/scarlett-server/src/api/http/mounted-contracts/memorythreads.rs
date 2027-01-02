@@ -285,6 +285,7 @@ async fn memory_thread_detail_and_patch_enforce_resource_ownership() -> TestResu
                 ))
                 .header("host", "localhost")
                 .header("origin", "http://localhost")
+                .header("x-scarlett-project", V1_PROJECT)
                 .header("content-type", "application/json")
                 .body(Body::from(
                     json!({"title":"Race patch","resourceId":"local"}).to_string(),

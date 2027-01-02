@@ -21,6 +21,7 @@ form_urlencoded = "1"
 futures = "0.3"
 futures-executor = "0.3.34"
 futures-util = { version = "0.3.34", features = ["std"] }
+hex = "0.4.3"
 hmac = "0.13"
 http = "1.6.0"
 iana-time-zone = "0.1"
@@ -33,6 +34,7 @@ indexmap = "2"
 log = "0.4"
 ort = { version = "=2.0.0-rc.9", default-features = false, features = ["load-dynamic"] }
 ort-sys = { version = "=2.0.0-rc.9", default-features = false }
+percent-encoding = "2.3.2"
 pty-process = { version = "0.5.4", features = ["async"] }
 regex = "=1.13.2"
 reqwest = { version = "=0.13.5", default-features = false, features = ["brotli", "deflate", "gzip", "rustls", "stream", "zstd"] }
@@ -47,6 +49,7 @@ scarlett-core = { path = "../scarlett-core" }
 scarlett-durable = { path = "../scarlett-durable" }
 scarlett-flow = { path = "../scarlett-flow" }
 scarlett-scrub = { path = "../scarlett-scrub" }
+scarlett-types = { path = "../scarlett-types" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision", "float_roundtrip", "preserve_order", "raw_value"] }
 sha1 = "0.10"
@@ -72,7 +75,6 @@ bytes = "1"
 dagrs = { version = "=0.9.0", default-features = false }
 futures-executor = "0.3"
 proptest = "1"
-scarlett-types = { path = "../scarlett-types" }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 saphyr = "=0.0.6"
 sha2 = "0.10"

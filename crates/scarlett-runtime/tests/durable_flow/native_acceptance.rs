@@ -29,6 +29,8 @@ use tokio::{
 };
 use uuid::Uuid;
 
+mod prompt_files;
+
 type Test<T = ()> = Result<T, Box<dyn std::error::Error>>;
 type Driver = Owner<StandardPolicy>;
 
@@ -134,7 +136,12 @@ async fn respond(stream: &mut tokio::net::TcpStream, posts: &AtomicUsize) -> Tes
         .ok_or("missing user prompt")?
         .to_owned();
     let number = posts.fetch_add(1, Ordering::SeqCst) + 1;
-    let reply = json!({"choices": [{"message": {"content": format!("echo: {prompt}")}}]}).to_string();
+    let content = if prompt == "structured response" {
+        json!({"items": [1, {"ok": true}]}).to_string()
+    } else {
+        format!("echo: {prompt}")
+    };
+    let reply = json!({"choices": [{"message": {"content": content}}]}).to_string();
     let response = format!(
         "HTTP/1.1 200 OK\r\nX-Request-Id: req-{number}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
         reply.len()
@@ -491,6 +498,71 @@ async fn native_lost_ack_does_not_duplicate_accepted_effect() -> Test {
     before_dispatch().await?;
     after_dispatch_before_ack().await?;
     after_commit_before_projection().await
+}
+
+#[tokio::test]
+async fn model_answer_reaches_the_following_native_node() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling) VALUES ($1, $2)")
+        .bind(PROJECT)
+        .bind(PRICE)
+        .execute(pool)
+        .await?;
+    let provider = FakeModel::start().await?;
+    let graph = "nodes:\n  summarize: {step: model, config: {prompt: 'Summarize this input'}, next: consume}\n  consume: {step: noop, config: {answer: '${{ nodes.summarize.output }}'}}\n";
+    let run = owner::start_yaml(pool, PROJECT, "model-downstream", graph, json!({})).await?;
+    let mut owner = driver(pool, run, "model-downstream-owner").await?;
+    let worker = provider.worker(pool, "model-downstream-worker")?;
+    for _ in 0..16 {
+        owner.tick().await?;
+        worker.tick("model").await?;
+        if owner::inspect(pool, PROJECT, run).await?["status"] == "success" {
+            break;
+        }
+    }
+    let report = owner::inspect(pool, PROJECT, run).await?;
+    assert_eq!(report["status"], "success");
+    let consumed = report["outcomes"].as_array().ok_or("missing outcomes")?
+        .iter().find(|outcome| outcome["node"] == "consume")
+        .ok_or("following node did not execute")?;
+    assert_eq!(consumed["output"], json!({"answer": ANSWER}));
+    assert_eq!(provider.posts(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn structured_model_output_survives_owner_takeover() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling) VALUES ($1, $2)")
+        .bind(PROJECT)
+        .bind(PRICE)
+        .execute(pool)
+        .await?;
+    let provider = FakeModel::start().await?;
+    let graph = "nodes:\n  produce: {step: model, config: {prompt: 'structured response', output_format: json}, next: confirm}\n  confirm: {step: ask, config: {question: 'Continue?'}}\n";
+    let run = owner::start_yaml(pool, PROJECT, "structured-model", graph, json!({})).await?;
+    let mut first = driver(pool, run, "structured-first").await?;
+    let worker = provider.worker(pool, "structured-worker")?;
+    for _ in 0..16 {
+        first.tick().await?;
+        worker.tick("model").await?;
+        let report = owner::inspect(pool, PROJECT, run).await?;
+        if report["outcomes"].as_array().is_some_and(|outcomes| !outcomes.is_empty()) {
+            break;
+        }
+    }
+    let before = owner::inspect(pool, PROJECT, run).await?;
+    assert_eq!(before["outcomes"][0]["output"], json!({"items": [1, {"ok": true}]}));
+    let mut second = takeover(pool, run, first, "structured-second").await?;
+    second.tick().await?;
+    let after = owner::inspect(pool, PROJECT, run).await?;
+    assert_eq!(after["outcomes"][0]["output"], before["outcomes"][0]["output"]);
+    assert_eq!(provider.posts(), 1);
+    Ok(())
 }
 
 async fn before_dispatch() -> Test {

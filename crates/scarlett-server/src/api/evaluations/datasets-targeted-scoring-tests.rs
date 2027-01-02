@@ -113,14 +113,10 @@ impl Drop for Worker {
 }
 
 async fn project_fixture(db: &ReplayDb) -> TestResult<(Router, PgPool)> {
-    use crate::units::stored_resources::test_support::{PROJECT, mount};
+    use crate::units::stored_resources::test_support::mount;
 
     let (router, pool) = mounted_fixture(db, true).await?;
     let router = mount(&pool, router).await?;
-    sqlx::query(r#"UPDATE scarlett_datasets SET "projectId"=$1 WHERE id='ds'"#)
-        .bind(PROJECT)
-        .execute(&pool)
-        .await?;
     Ok((router, pool))
 }
 
@@ -205,8 +201,61 @@ async fn managed_workflow_scores_are_durable_and_visible_in_results() -> TestRes
     Ok(())
 }
 
+#[tokio::test]
+async fn builtin_experiment_scores_ground_truth_without_a_gateway() -> TestResult {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let runtime = ScoringRuntime::new(StoredJudgeConfig::default());
+    let (router, pool) = project_fixture(&db).await?;
+    let router = router.layer(Extension(runtime.clone()));
+    let item = add(&router, json!({
+        "input":{"phase":"outputStep","messages":[],"text":"雪月"},"groundTruth":"雪日"
+    })).await?;
+    ok(&router, Method::POST, "/api/datasets/ds/experiments", json!({
+        "id":"targeted","start":false,"targetType":"workflow","targetId":TARGET,
+        "scorerIds":["textual-difference","keyword-coverage"]
+    })).await?;
+    let worker = Worker::start(&pool, runtime);
+    let (status, body) = post_item(&router, &item, 1).await?;
+    worker.stop().await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["scores"][0]["score"], 0.5);
+    assert_eq!(body["scores"][1]["status"], "not_scorable");
+    assert!(body["scores"][1]["score"].is_null());
+    let rows: Vec<(String, f64)> = sqlx::query_as(r#"SELECT "scorerId",score FROM scarlett_scorers"#)
+        .fetch_all(&pool).await?;
+    assert_eq!(rows, [("textual-difference".to_owned(), 0.5)]);
+    Ok(())
+}
+
 fn post_item(router: &Router, item: &str, attempt: i32) -> JoinHandle<(StatusCode, Value)> {
     post_at(router, item_run(item), attempt)
+}
+
+#[tokio::test]
+async fn catalogue_judge_sends_the_rubric_and_scores_the_experiment() -> TestResult {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let mut gateway = Gateway::start().await?;
+    let runtime = ScoringRuntime::new(gateway.config.clone());
+    let (router, pool) = project_fixture(&db).await?;
+    let router = router.layer(Extension(runtime.clone()));
+    let item = add(&router, json!({"input":{"phase":"outputStep","messages":[],
+        "question":"Which season?","text":"Summer, and a digression."}})).await?;
+    ok(&router, Method::POST, "/api/datasets/ds/experiments", json!({
+        "id":"targeted","start":false,"targetType":"workflow","targetId":TARGET,
+        "scorerIds":["answer-relevancy"]
+    })).await?;
+    let worker = Worker::start(&pool, runtime);
+    let pending = post_item(&router, &item, 1);
+    let call = gateway.next().await?;
+    assert!(call.request["messages"][0]["content"].as_str().is_some_and(|s| s.contains("penalize digressions")));
+    assert!(call.request["messages"][1]["content"].as_str().is_some_and(|s| s.contains("Which season?")));
+    answer(call, 0.5);
+    let (status, body) = pending.await?;
+    worker.stop().await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["scores"][0]["score"], 0.5);
+    assert_eq!(body["scores"][0]["reason"], REASON);
+    Ok(())
 }
 
 fn post_at(router: &Router, path: String, attempt: i32) -> JoinHandle<(StatusCode, Value)> {
@@ -439,20 +488,23 @@ async fn targeted_scoring_fallback_republish_uses_admitted_versions_and_rescores
     let worker = Worker::start(&pool, runtime);
     let mut old_results = Vec::new();
     for request in [dataset_run, revision_run] {
-        old_results.push(assert_judged(&mut gateway, request, MODEL, 0.31).await?);
+        old_results.push(assert_judged(&mut gateway, request, MODEL, INSTRUCTIONS, 0.31).await?);
     }
     for ((path, attempt), old) in [(dataset_path, 1), (revision_path, 2)]
         .into_iter()
         .zip(old_results)
     {
         let retry = post_at(&router, path, attempt);
-        let new = assert_judged(&mut gateway, retry, new_model, 0.74).await?;
+        let new = assert_judged(&mut gateway, retry, new_model, "Use the republished rubric.", 0.74).await?;
         assert_eq!(old["id"], new["id"]);
         assert_eq!(old["output"], new["output"]);
     }
     expect_admitted_pins(&pool, &new_version).await?;
     assert_eq!(effects(&pool).await?, (2, 2, 0, 0));
-    let scores: Vec<f64> = sqlx::query_scalar("SELECT score FROM scarlett_scorers")
+    let scores: Vec<f64> = sqlx::query_scalar("SELECT score FROM scarlett_scorers WHERE \"organizationId\" = $1 AND \"projectId\" = $2 AND \"scorerId\" = $3")
+        .bind("local")
+        .bind(PROJECT_ID)
+        .bind(JUDGE)
         .fetch_all(&pool)
         .await?;
     assert_eq!(scores, [0.74, 0.74]);
@@ -464,10 +516,14 @@ async fn assert_judged(
     gateway: &mut Gateway,
     request: JoinHandle<(StatusCode, Value)>,
     model: &str,
+    rubric: &str,
     score: f64,
 ) -> TestResult<Value> {
     let call = gateway.next().await?;
     assert_eq!(call.request["model"], model);
+    assert!(call.request["messages"].as_array().is_some_and(|messages| {
+        messages.iter().any(|message| message["content"].as_str().is_some_and(|text| text.contains(rubric)))
+    }));
     answer(call, score);
     let (status, body) = timeout(LIMIT, request).await??;
     assert_eq!(status, StatusCode::OK);
@@ -607,8 +663,9 @@ async fn targeted_scoring_survives_disconnect_and_reclaims_after_worker_death() 
     let mut socket = tokio::net::TcpStream::connect(address).await?;
     let body = r#"{"attempt":4}"#;
     let wire = format!(
-        "POST {} HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        "POST {} HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nX-Scarlett-Project: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
         item_run(&item),
+        PROJECT_ID,
         body.len()
     );
     socket.write_all(wire.as_bytes()).await?;

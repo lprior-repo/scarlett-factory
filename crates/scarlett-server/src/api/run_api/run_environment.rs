@@ -266,9 +266,9 @@ fn resolution_failure(error: RunSettingsError) -> EnvironmentResolutionError {
             EnvironmentResolutionError::NotFound
         }
         RunSettingsError::Database(_) => EnvironmentResolutionError::Unavailable,
-        RunSettingsError::Malformed | RunSettingsError::MissingMcpServer { .. } => {
-            EnvironmentResolutionError::Invalid
-        }
+        RunSettingsError::Malformed
+        | RunSettingsError::MissingMcpServer { .. }
+        | RunSettingsError::DryRunNotAllowed => EnvironmentResolutionError::Invalid,
     }
 }
 

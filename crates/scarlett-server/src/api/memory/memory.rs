@@ -970,7 +970,7 @@ fn reserved_metadata_key<'a>(supplied: &'a Value, stored: Option<&Value>) -> Opt
     })
 }
 
-fn prepared_metadata(
+pub(super) fn prepared_metadata(
     supplied: Option<&Value>,
     stored: Option<&Value>,
 ) -> Result<Option<Value>, String> {

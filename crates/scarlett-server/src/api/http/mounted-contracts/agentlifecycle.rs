@@ -7,6 +7,7 @@ async fn raw_bytes(router: &Router, path: &str, body: Vec<u8>) -> TestResult<(St
         .uri(path)
         .header(header::HOST, "localhost")
         .header(header::ORIGIN, "http://localhost")
+        .header("x-scarlett-project", V1_PROJECT)
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body))?;
     let response = timeout(Duration::from_secs(30), router.clone().oneshot(request)).await??;
@@ -116,12 +117,8 @@ async fn assert_recovery_unavailable(router: &Router) -> TestResult {
         Some(json!({"runId":"replay"})),
     )
     .await?;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(
-        body["error"]
-            .as_str()
-            .is_some_and(|s| s.contains("durable"))
-    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"], "No suspended run");
     Ok(())
 }
 
@@ -173,6 +170,7 @@ async fn disconnected_generation_can_be_observed_live_and_replayed_by_offset() -
             .uri(path)
             .header("origin", "http://localhost")
             .header(header::HOST, "localhost")
+            .header("x-scarlett-project", V1_PROJECT)
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(input.to_string()))
     };
@@ -215,6 +213,21 @@ async fn disconnected_generation_can_be_observed_live_and_replayed_by_offset() -
         .await?
         .ok_or("No replay before EOF")??;
     assert_eq!(events(&observed)?, prefix);
+    assert!(
+        prefix.len() > 1,
+        "expected committed events after the cursor"
+    );
+    let mut resumed_request = post(observe, json!({"runId":"replay"}))?;
+    resumed_request
+        .headers_mut()
+        .insert("last-event-id", axum::http::HeaderValue::from_static("0"));
+    let resumed_response = fresh.clone().oneshot(resumed_request).await?;
+    assert_eq!(resumed_response.status(), StatusCode::OK);
+    let mut resumed = resumed_response.into_body().into_data_stream();
+    let replayed = timeout(Duration::from_secs(2), resumed.next())
+        .await?
+        .ok_or("No resumed replay before EOF")??;
+    assert_eq!(events(&replayed)?, prefix[1..]);
     assert_recovery_unavailable(&fresh).await?;
     release.notify_one();
     let tail = timeout(Duration::from_secs(5), async {
@@ -225,7 +238,16 @@ async fn disconnected_generation_can_be_observed_live_and_replayed_by_offset() -
         Ok::<_, Box<dyn std::error::Error>>(values)
     })
     .await??;
+    let resumed_tail = timeout(Duration::from_secs(5), async {
+        let mut values = Vec::new();
+        while let Some(chunk) = resumed.next().await {
+            values.extend(events(&chunk?)?);
+        }
+        Ok::<_, Box<dyn std::error::Error>>(values)
+    })
+    .await??;
     server.abort();
+    assert_eq!(resumed_tail, tail);
     assert_eq!(tail[0]["payload"]["text"], "suffix");
     assert_eq!(tail.last().ok_or("No terminal frame")?["type"], "finish");
     let (status, _, bytes) = raw(

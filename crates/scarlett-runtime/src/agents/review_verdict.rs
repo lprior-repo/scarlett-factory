@@ -4,37 +4,33 @@ use regex::Regex;
 
 use crate::agents::js_text::{JS_WS_CLASS, js_trim};
 
-fn compile(pattern: &str) -> Regex {
-    #[expect(
-        clippy::expect_used,
-        reason = "constant patterns, exercised by unit tests"
-    )]
-    Regex::new(pattern).expect("constant pattern compiles")
+fn compile(pattern: &str) -> Option<Regex> {
+    Regex::new(pattern).ok()
 }
 
-static ACTOR_ATTRIBUTION_LINE: LazyLock<Regex> = LazyLock::new(|| {
+static ACTOR_ATTRIBUTION_LINE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     let ws = JS_WS_CLASS;
     compile(&format!(r"^>[{ws}]*Opened by[{ws}]+[^{ws}]+$"))
 });
 
-static VERDICT_EVENT: LazyLock<Regex> =
+static VERDICT_EVENT: LazyLock<Option<Regex>> =
     LazyLock::new(|| compile(r"^verdict: ?(approve|request changes|changes requested)(?-u:\b)"));
 
-static REVIEWED_HEAD_LINE: LazyLock<Regex> = LazyLock::new(|| {
+static REVIEWED_HEAD_LINE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     let ws = JS_WS_CLASS;
     compile(&format!(
         r"(?im)^[{ws}*_>-]*reviewed head[*_]*:[*_]*[{ws}]*([^\n]*)"
     ))
 });
 
-static FULL_SHA: LazyLock<Regex> = LazyLock::new(|| {
+static FULL_SHA: LazyLock<Option<Regex>> = LazyLock::new(|| {
     let ws = JS_WS_CLASS;
     compile(&format!(
         r"(?i)^`?([0-9a-f]{{40}}|[0-9a-f]{{64}})`?(?:[{ws}]|$)"
     ))
 });
 
-static MARKDOWN_NOISE: LazyLock<Regex> = LazyLock::new(|| {
+static MARKDOWN_NOISE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     let ws = JS_WS_CLASS;
     compile(&format!(r"[*_`#>{ws}]+"))
 });
@@ -47,13 +43,13 @@ pub fn normalized_verdict_line(body: Option<&str>) -> Option<String> {
         .collect();
     let first = if lines
         .first()
-        .is_some_and(|line| ACTOR_ATTRIBUTION_LINE.is_match(line))
+        .is_some_and(|line| ACTOR_ATTRIBUTION_LINE.as_ref().is_some_and(|regex| regex.is_match(line)))
     {
         lines.get(1)
     } else {
         lines.first()
     }?;
-    let collapsed = MARKDOWN_NOISE.replace_all(first, " ");
+    let collapsed = MARKDOWN_NOISE.as_ref()?.replace_all(first, " ");
     Some(js_trim(&collapsed).to_lowercase())
 }
 
@@ -69,7 +65,7 @@ pub fn requests_changes_verdict(body: Option<&str>) -> bool {
 
 pub fn verdict_event_mismatch(event: &str, body: Option<&str>) -> Option<String> {
     let normalized = normalized_verdict_line(body).unwrap_or_default();
-    let caps = VERDICT_EVENT.captures(&normalized)?;
+    let caps = VERDICT_EVENT.as_ref()?.captures(&normalized)?;
     let verdict = if &caps[1] == "approve" {
         "approve"
     } else {
@@ -111,9 +107,12 @@ pub fn reviewed_head_from_body(body: Option<&str>) -> ReviewedHead {
         None => "",
     };
     let mut shas: Vec<Option<String>> = Vec::new();
-    for caps in REVIEWED_HEAD_LINE.captures_iter(text) {
+    let (Some(reviewed_head), Some(full_sha)) = (REVIEWED_HEAD_LINE.as_ref(), FULL_SHA.as_ref()) else {
+        return ReviewedHead::Malformed;
+    };
+    for caps in reviewed_head.captures_iter(text) {
         let candidate = js_trim(&caps[1]);
-        let sha = FULL_SHA.captures(candidate).map(|c| c[1].to_lowercase());
+        let sha = full_sha.captures(candidate).map(|c| c[1].to_lowercase());
         if !shas.contains(&sha) {
             shas.push(sha);
         }

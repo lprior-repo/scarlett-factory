@@ -228,7 +228,7 @@ pub(super) async fn prepare(
         .iter()
         .map(history_message)
         .collect::<Result<Vec<_>, _>>()?;
-    messages.extend(run.input_rows(now).map(|(input, at, content)| OmMessage {
+    messages.extend(run.input_rows(now).filter(|(input, _, _)| input.remember).map(|(input, at, content)| OmMessage {
         id: input.id.clone(),
         role: input.role.clone(),
         message_type: None,

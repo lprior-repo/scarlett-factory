@@ -181,6 +181,17 @@ async fn owned_page_stream_binds_ticket_relays_input_and_closes_all_viewers() ->
     assert_eq!(status, StatusCode::OK, "{result}");
     assert_eq!(result["url"], url);
     get_frame(&mut first).await?;
+    let (status, snapshot) = send(
+        &router,
+        Method::POST,
+        "/api/agents/code-agent/tools/browser_snapshot/execute",
+        Some(json!({"data":{},"requestContext":{"threadId":"one"}})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{snapshot}");
+    assert!(snapshot["nodes"].as_array().is_some_and(|nodes| nodes.iter().any(|node| {
+        node["role"]["value"] == "link" && node["name"]["value"] == "Click the test link"
+    })), "{snapshot}");
     for (id, expected) in [("one", true), ("two", false)] {
         let (_, probe) = send(
             &router,

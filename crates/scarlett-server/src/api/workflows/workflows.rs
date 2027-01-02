@@ -720,6 +720,19 @@ pub(super) async fn handle(
     if !local_auth_host(&request) || !catalog_routes::local_origin(headers) {
         return error(StatusCode::UNAUTHORIZED, "unauthorized", headers);
     }
+    if request.method() == Method::POST
+        && let [id, route @ ("resume" | "resume-async" | "resume-no-wait" | "resume-stream")] = segments.as_slice()
+        && run_detail::decode_segment(id) == "workflow-builder"
+    {
+        let (parts, body) = request.into_parts();
+        let Ok(bytes) = to_bytes(body, 4_718_592).await else {
+            return error(StatusCode::PAYLOAD_TOO_LARGE, "Request body too large", headers);
+        };
+        return super::builder::actions::handle(
+            storage, Request::from_parts(parts, axum::body::Body::empty()),
+            &bytes, "workflow-builder", route,
+        ).await;
+    }
     let mut workflows = workflow_map();
     if path.is_none() {
         return error(StatusCode::NOT_FOUND, "Not Found", headers);
@@ -862,12 +875,15 @@ pub(super) async fn handle(
                     Ok(scope) => scope,
                     Err(response) => return response,
                 };
-                definition = match dynamic::lookup(&storage, &scope, workflow_id, headers).await {
-                    Ok(saved) => saved,
-                    Err(response) => return response,
-                };
+                if reserved_workflow_id(workflow_id) {
+                    return error(StatusCode::NOT_FOUND, "Workflow not found", headers);
+                }
                 match (request.method(), segments.as_slice()) {
                     (&Method::POST, [_, route @ ("start" | "start-async" | "stream" | "stream-legacy")]) => {
+                        definition = match dynamic::lookup(&storage, &scope, workflow_id, headers).await {
+                            Ok(saved) => saved,
+                            Err(response) => return response,
+                        };
                         return dynamic::handle(
                             &storage,
                             &scope,
@@ -879,6 +895,11 @@ pub(super) async fn handle(
                             headers,
                         )
                         .await;
+                    }
+                    (&Method::POST, [_, route @ ("time-travel" | "time-travel-stream" | "time-travel-async" | "resume" | "resume-stream" | "resume-async" | "resume-no-wait")]) => {
+                        return dynamic::timetravel::handle(
+                            &storage, &scope, workflow_id, params.run_id.as_deref(), route, request, headers,
+                        ).await;
                     }
                     (&Method::POST, [_, route @ ("restart" | "restart-async")]) => {
                         return dynamic::restart::handle(
@@ -903,7 +924,13 @@ pub(super) async fn handle(
                     )
                     | (&Method::POST, [_, "runs", _, "steps", "execute"])
                     | (&Method::POST, [_, "runs", _, "cancel"])
-                    | (&Method::DELETE, [_, "runs", _]) => &definition,
+                    | (&Method::DELETE, [_, "runs", _]) => {
+                        definition = match dynamic::lookup(&storage, &scope, workflow_id, headers).await {
+                            Ok(saved) => saved,
+                            Err(response) => return response,
+                        };
+                        &definition
+                    },
                     _ => return plain_not_found(headers),
                 }
             };
@@ -1256,6 +1283,24 @@ mod processor_tests {
     use serde_json::json;
 
     use super::processor_output;
+
+    #[test]
+    fn failed_processor_run_retains_input_and_failure_timestamps() {
+        let input = json!({"phase":"input","messages":[],"messageList":{}});
+        let body = super::processor_run("code-agent-input-processor", "failed-input", Some(input.clone()));
+        assert_eq!(body["status"], "failed");
+        assert_eq!(body["input"], input);
+        assert_eq!(body["error"]["message"], "checkedMessageList.makeMessageSourceChecker is not a function");
+        let path = body["stepExecutionPath"].as_array().expect("executed path");
+        assert_eq!(path.len(), 1);
+        let step = &body["steps"][path[0].as_str().expect("step identifier")];
+        assert_eq!(step["status"], "failed");
+        assert_eq!(step["error"], body["error"]);
+        let started = step["startedAt"].as_i64().expect("failure start time");
+        let ended = step["endedAt"].as_i64().expect("failure end time");
+        assert!(started > 0);
+        assert!(ended >= started);
+    }
 
     #[test]
     fn supplied_invalid_message_list_keeps_original_failure() {

@@ -24,3 +24,4 @@ pub(crate) mod speech;
 pub(crate) mod stored_query;
 pub(crate) mod stored_scope;
 mod voice;
+pub(crate) use voice::session::{OPERATION as VOICE_SESSION, origin_refusal as voice_origin_refusal};

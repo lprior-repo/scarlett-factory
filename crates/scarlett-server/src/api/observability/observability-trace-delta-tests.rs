@@ -47,6 +47,7 @@ async fn request(router: &Router, method: Method, path: &str) -> Result<Response
         .uri(path)
         .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .body(Body::empty())?;
     Ok(timeout(REQUEST_LIMIT, router.clone().oneshot(request)).await??)
 }
@@ -116,8 +117,8 @@ async fn insert_root(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"INSERT INTO scarlett_ai_spans
-             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId")
-           VALUES ($1,$2,'Delta fixture','agent_run',false,$3::text::timestamp,$4::text::timestamp,$3::text::timestamp,$5)"#,
+             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId",project_id)
+           VALUES ($1,$2,'Delta fixture','agent_run',false,$3::text::timestamp,$4::text::timestamp,$3::text::timestamp,$5,'00000000-0000-4000-8000-000000000001'::uuid)"#,
     )
     .bind(trace_id)
     .bind(span_id)
@@ -140,10 +141,10 @@ async fn insert_root_with_stored_tags(
     sqlx::query(
         r#"INSERT INTO scarlett_ai_spans
              ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt",
-              "parentSpanId","resourceId","tags","metadata")
+              "parentSpanId","resourceId","tags","metadata",project_id)
            VALUES ($1,$2,'Tags fixture','agent_run',false,
               '2026-01-01 10:00:00'::timestamp,'2026-01-01 10:00:05'::timestamp,
-              '2026-01-01 10:00:00'::timestamp,NULL,$3,$4,$5)"#,
+              '2026-01-01 10:00:00'::timestamp,NULL,$3,$4,$5,'00000000-0000-4000-8000-000000000001'::uuid)"#,
     )
     .bind(trace_id)
     .bind(span_id)
@@ -280,9 +281,9 @@ async fn insert_root_rich(
     sqlx::query(
         r#"INSERT INTO scarlett_ai_spans
              ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt",
-              "parentSpanId","input","output","metadata","tags","error")
+              "parentSpanId","input","output","metadata","tags","error",project_id)
            VALUES ($1,$2,'Delta fixture','agent_run',false,$3::text::timestamp,$3::text::timestamp,$3::text::timestamp,
-              NULL,$4,$5,$6,$7,$8)"#,
+              NULL,$4,$5,$6,$7,$8,'00000000-0000-4000-8000-000000000001'::uuid)"#,
     )
     .bind(trace_id)
     .bind(span_id)
@@ -312,9 +313,9 @@ async fn insert_root_rich_tx(
     sqlx::query(
         r#"INSERT INTO scarlett_ai_spans
              ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt",
-              "parentSpanId","input","output","metadata","tags","error")
+              "parentSpanId","input","output","metadata","tags","error",project_id)
            VALUES ($1,$2,'Delta fixture','agent_run',false,$3::text::timestamp,$3::text::timestamp,$3::text::timestamp,
-              NULL,$4,$5,$6,$7,$8)"#,
+              NULL,$4,$5,$6,$7,$8,'00000000-0000-4000-8000-000000000001'::uuid)"#,
     )
     .bind(trace_id)
     .bind(span_id)
@@ -338,8 +339,8 @@ async fn insert_child(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"INSERT INTO scarlett_ai_spans
-             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId")
-           VALUES ($1,$2,'Delta child','tool_call',false,$3::text::timestamp,$3::text::timestamp,$3::text::timestamp,$4)"#,
+             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId",project_id)
+           VALUES ($1,$2,'Delta child','tool_call',false,$3::text::timestamp,$3::text::timestamp,$3::text::timestamp,$4,'00000000-0000-4000-8000-000000000001'::uuid)"#,
     )
     .bind(trace_id)
     .bind(span_id)
@@ -517,10 +518,10 @@ async fn delta_limit_one_pages_by_cursor_id_durable_across_fresh_router()
     let mut tx = fx.pool.begin().await?;
     sqlx::query(
         r#"INSERT INTO scarlett_ai_spans
-             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId")
+             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId",project_id)
            VALUES
-             ('T1','s1','Delta fixture','agent_run',false,'2026-01-01 10:00:00'::timestamp,'2026-01-01 10:00:05'::timestamp,'2026-01-01 10:00:00'::timestamp,NULL),
-             ('T2','s2','Delta fixture','agent_run',false,'2026-01-01 11:00:00'::timestamp,'2026-01-01 11:00:05'::timestamp,'2026-01-01 11:00:00'::timestamp,NULL)"#,
+             ('T1','s1','Delta fixture','agent_run',false,'2026-01-01 10:00:00'::timestamp,'2026-01-01 10:00:05'::timestamp,'2026-01-01 10:00:00'::timestamp,NULL,'00000000-0000-4000-8000-000000000001'::uuid),
+             ('T2','s2','Delta fixture','agent_run',false,'2026-01-01 11:00:00'::timestamp,'2026-01-01 11:00:05'::timestamp,'2026-01-01 11:00:00'::timestamp,NULL,'00000000-0000-4000-8000-000000000001'::uuid)"#,
     )
     .execute(&mut *tx)
     .await?;
@@ -579,8 +580,8 @@ async fn delta_holds_committed_change_until_open_transaction_commits() -> Result
     let mut tx_a = conn_a.begin().await?;
     sqlx::query(
         r#"INSERT INTO scarlett_ai_spans
-             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId")
-           VALUES ('TA','sa','Delta fixture','agent_run',false,'2026-01-01 10:00:00'::timestamp,'2026-01-01 10:00:05'::timestamp,'2026-01-01 10:00:00'::timestamp,NULL)"#,
+             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId",project_id)
+           VALUES ('TA','sa','Delta fixture','agent_run',false,'2026-01-01 10:00:00'::timestamp,'2026-01-01 10:00:05'::timestamp,'2026-01-01 10:00:00'::timestamp,NULL,'00000000-0000-4000-8000-000000000001'::uuid)"#,
     )
     .execute(&mut *tx_a)
     .await?;
@@ -589,8 +590,8 @@ async fn delta_holds_committed_change_until_open_transaction_commits() -> Result
     let conn_b = PgPool::connect_lazy(&fx.url)?;
     sqlx::query(
         r#"INSERT INTO scarlett_ai_spans
-             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId")
-           VALUES ('TB','sb','Delta fixture','agent_run',false,'2026-01-01 12:00:00'::timestamp,'2026-01-01 12:00:05'::timestamp,'2026-01-01 12:00:00'::timestamp,NULL)"#,
+             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId",project_id)
+           VALUES ('TB','sb','Delta fixture','agent_run',false,'2026-01-01 12:00:00'::timestamp,'2026-01-01 12:00:05'::timestamp,'2026-01-01 12:00:00'::timestamp,NULL,'00000000-0000-4000-8000-000000000001'::uuid)"#,
     )
     .execute(&conn_b)
     .await?;
@@ -641,8 +642,8 @@ async fn delta_rollback_hides_open_transaction_root_and_keeps_committed_one()
     let mut tx_c = conn_c.begin().await?;
     sqlx::query(
         r#"INSERT INTO scarlett_ai_spans
-             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId")
-           VALUES ('TC','sc','Delta fixture','agent_run',false,'2026-01-01 09:00:00'::timestamp,'2026-01-01 09:00:05'::timestamp,'2026-01-01 09:00:00'::timestamp,NULL)"#,
+             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId",project_id)
+           VALUES ('TC','sc','Delta fixture','agent_run',false,'2026-01-01 09:00:00'::timestamp,'2026-01-01 09:00:05'::timestamp,'2026-01-01 09:00:00'::timestamp,NULL,'00000000-0000-4000-8000-000000000001'::uuid)"#,
     )
     .execute(&mut *tx_c)
     .await?;
@@ -650,8 +651,8 @@ async fn delta_rollback_hides_open_transaction_root_and_keeps_committed_one()
     let conn_d = PgPool::connect_lazy(&fx.url)?;
     sqlx::query(
         r#"INSERT INTO scarlett_ai_spans
-             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId")
-           VALUES ('TD','sd','Delta fixture','agent_run',false,'2026-01-01 13:00:00'::timestamp,'2026-01-01 13:00:05'::timestamp,'2026-01-01 13:00:00'::timestamp,NULL)"#,
+             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId",project_id)
+           VALUES ('TD','sd','Delta fixture','agent_run',false,'2026-01-01 13:00:00'::timestamp,'2026-01-01 13:00:05'::timestamp,'2026-01-01 13:00:00'::timestamp,NULL,'00000000-0000-4000-8000-000000000001'::uuid)"#,
     )
     .execute(&conn_d)
     .await?;
@@ -687,6 +688,10 @@ async fn delta_rollback_hides_open_transaction_root_and_keeps_committed_one()
 async fn trace_list_status_treats_json_null_error_as_absent() -> Result<(), Box<dyn Error>> {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
+    let baseline = get_delta(&router, "mode=delta").await?["deltaCursor"]
+        .as_str()
+        .ok_or("baseline missing")?
+        .to_owned();
 
     insert_root(
         &fx.pool,
@@ -726,6 +731,12 @@ async fn trace_list_status_treats_json_null_error_as_absent() -> Result<(), Box<
     assert_eq!(error_spans.len(), 1);
     assert_eq!(error_spans[0]["traceId"], json!("object-error"));
     assert_eq!(error_spans[0]["status"], json!("error"));
+    let success_delta = get_delta(&router, &format!("mode=delta&after={baseline}&status=success")).await?;
+    assert_eq!(success_delta["spans"].as_array().map(Vec::len), Some(1));
+    assert_eq!(success_delta["spans"][0]["traceId"], json!("json-null-error"));
+    let error_delta = get_delta(&router, &format!("mode=delta&after={baseline}&status=error")).await?;
+    assert_eq!(error_delta["spans"].as_array().map(Vec::len), Some(1));
+    assert_eq!(error_delta["spans"][0]["traceId"], json!("object-error"));
     Ok(())
 }
 
@@ -920,10 +931,10 @@ async fn insert_span_of_type(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"INSERT INTO scarlett_ai_spans
-             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId")
+             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId",project_id)
            VALUES ($1,$2,'Branch fixture',$3,false,
               '2026-01-01 10:00:00'::timestamp,'2026-01-01 10:00:05'::timestamp,
-              '2026-01-01 10:00:00'::timestamp,NULL)"#,
+              '2026-01-01 10:00:00'::timestamp,NULL,'00000000-0000-4000-8000-000000000001'::uuid)"#,
     )
     .bind(trace_id)
     .bind(span_id)

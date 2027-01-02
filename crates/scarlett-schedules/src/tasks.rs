@@ -136,6 +136,8 @@ impl BackgroundTaskService {
         let stream = async_stream::stream! {
             let mut live = live;
             let mut snapshot = snapshot.into_iter();
+            let snapshot_ids: std::collections::HashSet<String> = snapshot.as_slice().iter()
+                .filter_map(task_event_id).map(str::to_owned).collect();
             let mut superseded = std::collections::HashSet::new();
             let mut snapshot_pending = true;
             loop {
@@ -145,7 +147,8 @@ impl BackgroundTaskService {
                         match event {
                             Some(Ok(event)) => {
                                 if snapshot_pending && event.get("type").and_then(Value::as_str) != Some("background-task-output") {
-                                    if let Some(id) = task_event_id(&event) {
+                                    if let Some(id) = task_event_id(&event)
+                                        && snapshot_ids.contains(id) {
                                         superseded.insert(id.to_owned());
                                     }
                                 }

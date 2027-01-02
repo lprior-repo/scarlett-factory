@@ -81,7 +81,7 @@ pub(super) async fn list(
     headers: &HeaderMap,
 ) -> Response {
     let mut reader = QueryReader::new(query);
-    let page = reader.page(20);
+    let page = reader.agent_page(20);
     let order = reader.order(&["versionNumber", "createdAt"], "versionNumber", true);
     if let Err(refused) = reader.finish(headers) {
         return *refused;

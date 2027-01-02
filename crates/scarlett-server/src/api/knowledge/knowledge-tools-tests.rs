@@ -1,7 +1,7 @@
 use super::agent_knowledge_context::verified_run;
 use super::knowledge_binding;
 use super::factory_knowledge_tools;
-use axum::{Extension, Router, body::Body, http::Request as AxumRequest};
+use axum::{Router, body::Body, http::Request as AxumRequest};
 use http_body_util::BodyExt;
 use replay_db_rs::{ReplayDb, ToolPaths};
 use scarlett_runtime::pg::memory_api::MemoryScope;
@@ -31,14 +31,12 @@ async fn fixture() -> TestResult<Fixture> {
             .bind(id).execute(&pool).await?;
         sqlx::query("INSERT INTO scarlett_knowledge_instances (org_id,project_id,knowledge_key,id) VALUES ('local',$1,'main',$2)")
             .bind(id.to_string()).bind(format!("instance-{id}")).execute(&pool).await?;
+        sqlx::query("INSERT INTO scarlett_knowledge_scope_declarations (org_id,project_id,instance_key,declaration_key,config) VALUES ('local',$1,'main','org:$orgId', $2)")
+            .bind(id.to_string()).bind(json!({"access": [{"principal": "self", "role": "owner"}]})).execute(&pool).await?;
         sqlx::query("INSERT INTO scarlett_knowledge_scope_declarations (org_id,project_id,instance_key,declaration_key,config) VALUES ('local',$1,'main','team:$orgId:$teamId', $2)")
             .bind(id.to_string()).bind(json!({"access": [{"principal": "self", "role": "editor"}], "belongsTo": "org:$orgId"})).execute(&pool).await?;
     }
-    let router = Router::<super::Original>::new()
-        .route("/api/knowledge", axum::routing::any(super::knowledge::handle))
-        .route("/api/knowledge/{*path}", axum::routing::any(super::knowledge::handle))
-        .layer(Extension(super::agent_controller::test_support::storage_at(&db.url())))
-        .with_state(super::Original::Disabled);
+    let router = super::test_app(super::agent_controller::test_support::storage_at(&db.url()));
     Ok(Fixture { _db: db, pool, project, other_project, router })
 }
 
@@ -85,6 +83,9 @@ async fn conflicting_edits_second_loses() -> TestResult {
     let second = factory_knowledge_tools::execute(&fx.pool, &ctx, "knowledge_page", &json!({"op":"write","page":id,"body":"v3","expectedVersion":1})).await;
     assert!(second.is_err());
     assert!(second.unwrap_err().0.contains("version conflict"));
+    let (status, body) = get(&fx, &format!("/api/knowledge/main/pages/{id}")).await?;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["page"]["body"], "v2");
     Ok(())
 }
 
@@ -163,20 +164,20 @@ async fn sequence_append_places_by_timeline_and_position() -> TestResult {
     let timeline = factory_knowledge_tools::execute(&fx.pool, &ctx, "knowledge_page", &json!({"op":"write","scope":"team:local:eng","name":"T","sequence":{"orderBy":"timeline"}})).await?;
     let tid = timeline["page"]["id"].as_str().ok_or("missing id")?.to_owned();
     factory_knowledge_tools::execute(&fx.pool, &ctx, "knowledge_sequence", &json!({"op":"append","sequence":tid,"title":"later","occurredAt":"2027-01-02T00:00:00Z","position":"zzz"})).await?;
-    let first: Option<String> = sqlx::query_scalar("SELECT position FROM scarlett_knowledge_sequence_items WHERE sequence_id=$1 ORDER BY occurred_at ASC LIMIT 1").bind(&tid).fetch_optional(&fx.pool).await?;
+    let first: Option<String> = sqlx::query_scalar("SELECT position FROM scarlett_knowledge_sequence_items WHERE org_id='local' AND project_id=$1 AND sequence_id=$2 ORDER BY occurred_at ASC LIMIT 1").bind(fx.project.to_string()).bind(&tid).fetch_one(&fx.pool).await?;
     assert_eq!(first, None);
     let placed = factory_knowledge_tools::execute(&fx.pool, &ctx, "knowledge_sequence", &json!({"op":"append","sequence":tid,"title":"earlier","occurredAt":"2027-01-01T00:00:00Z"})).await?;
     let pid = placed["item"]["id"].as_str().ok_or("missing item")?.to_owned();
-    let pos: Option<String> = sqlx::query_scalar("SELECT position FROM scarlett_knowledge_sequence_items WHERE id=$1").bind(&pid).fetch_optional(&fx.pool).await?;
+    let pos: Option<String> = sqlx::query_scalar("SELECT position FROM scarlett_knowledge_sequence_items WHERE org_id='local' AND project_id=$1 AND id=$2").bind(fx.project.to_string()).bind(&pid).fetch_one(&fx.pool).await?;
     assert_eq!(pos, None);
-    let ordered: Vec<String> = sqlx::query_scalar("SELECT external_id FROM scarlett_knowledge_sequence_items WHERE sequence_id=$1 ORDER BY occurred_at ASC").bind(&tid).fetch_all(&fx.pool).await?;
-    assert_eq!(ordered.len(), 2);
+    let ordered: Vec<String> = sqlx::query_scalar("SELECT title FROM scarlett_knowledge_sequence_items WHERE org_id='local' AND project_id=$1 AND sequence_id=$2 ORDER BY occurred_at ASC").bind(fx.project.to_string()).bind(&tid).fetch_all(&fx.pool).await?;
+    assert_eq!(ordered, ["earlier", "later"]);
     let pos_seq = factory_knowledge_tools::execute(&fx.pool, &ctx, "knowledge_page", &json!({"op":"write","scope":"team:local:eng","name":"P","sequence":{"orderBy":"position"}})).await?;
     let sid = pos_seq["page"]["id"].as_str().ok_or("missing id")?.to_owned();
     factory_knowledge_tools::execute(&fx.pool, &ctx, "knowledge_sequence", &json!({"op":"append","sequence":sid,"title":"first","position":"10"})).await?;
     let second = factory_knowledge_tools::execute(&fx.pool, &ctx, "knowledge_sequence", &json!({"op":"append","sequence":sid,"title":"second"})).await?;
     let sid2 = second["item"]["id"].as_str().ok_or("missing item")?.to_owned();
-    let second_pos: String = sqlx::query_scalar("SELECT position FROM scarlett_knowledge_sequence_items WHERE id=$1").bind(&sid2).fetch_one(&fx.pool).await?;
+    let second_pos: String = sqlx::query_scalar("SELECT position FROM scarlett_knowledge_sequence_items WHERE org_id='local' AND project_id=$1 AND id=$2").bind(fx.project.to_string()).bind(&sid2).fetch_one(&fx.pool).await?;
     assert!(second_pos.as_str() > "10", "appended position {second_pos} must follow 10");
     Ok(())
 }
@@ -190,7 +191,8 @@ async fn viewer_cannot_write_page() -> TestResult {
     let viewer = bound_viewer(&fx, fx.project).await?;
     let denied = factory_knowledge_tools::execute(&fx.pool, &viewer, "knowledge_page", &json!({"op":"write","page":id,"body":"hijacked","expectedVersion":1})).await;
     assert!(denied.is_err(), "viewer write must fail: {denied:?}");
-    let (_, body) = get(&fx, &format!("/api/knowledge/main/pages/{id}")).await?;
+    let (status, body) = get(&fx, &format!("/api/knowledge/main/pages/{id}")).await?;
+    assert_eq!(status, 200, "{body}");
     assert_eq!(body["page"]["body"], "orig");
     Ok(())
 }

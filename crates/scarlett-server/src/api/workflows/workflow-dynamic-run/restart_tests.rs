@@ -7,13 +7,22 @@ use scarlett_runtime::{
 use serde_json::json;
 
 #[tokio::test]
-#[ignore]
 async fn pinned_running_run_restarts_from_journal() {
+    restart_with_timer(json!({"id":"wait","type":"sleep","duration":3600000})).await;
+}
+
+#[tokio::test]
+async fn absolute_deadline_preserves_the_previous_output_after_restart() {
+    let deadline = chrono::Utc::now() - chrono::Duration::minutes(30);
+    restart_with_timer(json!({"id":"wait","type":"sleepUntil","date":deadline.to_rfc3339()})).await;
+}
+
+async fn restart_with_timer(timer: Value) {
     let id = "restart-integration";
     let run_id = "restart-run";
     let graph = json!([
         {"id":"prefix","type":"mapping","mapConfig":"{\"value\":{\"value\":\"sentinel\"}}"},
-        {"id":"wait","type":"sleep","duration":3600000}
+        timer
     ]);
     let (db, storage, definition) = super::native_tests::fixture(
         id,
@@ -33,7 +42,7 @@ async fn pinned_running_run_restarts_from_journal() {
     let elapsed = chrono::Utc::now().timestamp_millis() - 7_200_000;
     let completed_at = elapsed + 1_000;
     with_workflow_run_lease(&storage.pool, WorkflowLeaseRequest { run_id, owner_id: &owner, lease_ttl_ms: Some(30_000.0), force: true, back_off: false }, async |fence| {
-        journal::append(&storage.pool, journal::RunKey { workflow:id, run:run_id, digest:&digest }, fence, 1, &native::admitted(&definition, &json!({}), &json!({}))).await.expect("admitted");
+        journal::append(&storage.pool, journal::RunKey { workflow:id, run:run_id, digest:&digest }, fence, 1, &native::admitted(&definition, &json!({}), &json!({"inputData":{}}))).await.expect("admitted");
         journal::append(&storage.pool, journal::RunKey { workflow:id, run:run_id, digest:&digest }, fence, 2, &json!({"type":"started","index":0,"startedAtMs":elapsed})).await.expect("started prefix");
         journal::append(&storage.pool, journal::RunKey { workflow:id, run:run_id, digest:&digest }, fence, 3, &json!({"type":"completed","index":0,"output":{"value":"sentinel"},"startedAtMs":elapsed,"endedAtMs":completed_at})).await.expect("completed prefix");
         journal::append(&storage.pool, journal::RunKey { workflow:id, run:run_id, digest:&digest }, fence, 4, &json!({"type":"started","index":1,"startedAtMs":elapsed})).await.expect("started timer");
@@ -72,6 +81,8 @@ async fn pinned_running_run_restarts_from_journal() {
         json!({"value":"sentinel"})
     );
     assert_eq!(result["stepExecutionPath"], json!(["prefix", "wait"]));
+    assert_eq!(result["steps"]["wait"]["input"], json!({"value":"sentinel"}));
+    assert_eq!(result["steps"]["wait"]["output"], json!({"value":"sentinel"}));
     let digest = scarlett_core::workflows::engine::fingerprint(&definition).expect("fingerprint");
     let records = journal::read(
         &storage.pool,

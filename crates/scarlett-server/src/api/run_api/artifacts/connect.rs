@@ -294,7 +294,8 @@ impl PgRuns {
                 .map(|stage| stage.id.clone())
                 .collect();
             let boundary_nodes: Vec<String> = loaded
-                .graph
+                .graph()
+                .map_err(database_error)?
                 .nodes
                 .iter()
                 .filter(|node| matches!(node.kind.as_str(), "noop" | "publish"))

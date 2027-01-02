@@ -1,0 +1,223 @@
+use super::*;
+use scarlett_runtime::pg::{
+    workflow_owner_leases::{claim_run_ownership, release_run_ownership},
+    workflow_snapshot_compat::read_v2_workflow_run_detail,
+};
+
+fn effect() -> Value {
+    json!({"type":"tool","id":"receipt","toolId":"not-available-after-restart"})
+}
+
+async fn restart(entry: Value, input: Value, repeated: bool, outputs: &[Value], expected: Value) {
+    restart_with_count(entry, input, repeated, outputs, expected, outputs.len() * 2).await;
+}
+
+async fn restart_with_count(entry: Value, input: Value, repeated: bool, outputs: &[Value], expected: Value, event_count: usize) {
+    let id = "stored-composite";
+    let run = "stored-composite-run";
+    let definition = native_tests::workflow(id, json!({}), json!([entry, {"type":"sleep","id":"finish","duration":0}]));
+    let (_db, storage, workflow) = native_tests::fixture(id, definition, run).await;
+    let digest = engine::fingerprint(&workflow).expect("fingerprint");
+    let key = journal::RunKey { workflow: id, run, digest: &digest };
+    let owner = claim_run_ownership(&storage.pool, run, "initial-owner", 60000, false, None)
+        .await.expect("ownership").record.expect("owner");
+    let fence = RunWriteFence { run_id: run, owner_id: &owner.owner_id, generation: owner.generation };
+    let pending = json!({"runId":run,"status":"running","steps":{},"stepExecutionPath":[],"input":input});
+    let mut header = execution_header(&pending, None, &workflow, chrono::Utc::now());
+    header["scarlettEngine"] = json!("scarlett-v1");
+    header["scarlettDigest"] = json!(&digest);
+    sqlx::query("UPDATE public.scarlett_workflow_runs SET status='running',header=$3 WHERE workflow_name=$1 AND run_id=$2 AND project_id=$4")
+        .bind(id).bind(run).bind(header).bind(native_tests::PROJECT).execute(&storage.pool).await.expect("running");
+    let admission = native::admitted(&workflow, &input, &json!({"inputData":input}));
+    journal::append(&storage.pool, key, fence, 1, &admission).await.expect("admitted");
+    journal::append(&storage.pool, key, fence, 2, &json!({"type":"started","index":0,"startedAtMs":1})).await.expect("started");
+    for (iteration, output) in outputs.iter().enumerate() {
+        let path = format!("0/{iteration}");
+        let name = if repeated { format!("receipt@{path}") } else { "receipt".to_owned() };
+        let mut event = json!({"type":"progress","index":0,"instancePath":path,"id":"receipt","key":name,"startedAtMs":1});
+        let sequence = 3 + 2 * iteration as i32;
+        journal::append(&storage.pool, key, fence, sequence, &event).await.expect("claimed effect");
+        event["step"] = json!({"status":"success","input":input,"output":output,"startedAt":1,"endedAt":2,"instancePath":path});
+        journal::append(&storage.pool, key, fence, sequence + 1, &event).await.expect("effect receipt");
+    }
+    release_run_ownership(&storage.pool, run, owner.generation, &owner.owner_id).await.expect("release");
+    recovery::recover_one(&storage, id, run).await.expect("recover");
+    let detail = read_v2_workflow_run_detail(&storage.pool, id, run).await.expect("read run").expect("stored run");
+    assert_eq!(detail.snapshot["status"], "success");
+    assert_eq!(detail.snapshot["result"], expected);
+    let records = journal::read(&storage.pool, key).await.expect("stored events");
+    assert_eq!(records.iter().filter(|event| event["id"] == "receipt").count(), event_count);
+    assert_eq!(scarlett_runtime::workflow::replay::inspect(&records).expect("replay")["result"], expected);
+}
+
+#[tokio::test]
+async fn sequence_restarts_after_committed_tool() {
+    restart(json!({"type":"sequence","steps":[effect(),{"type":"sleep","id":"next","duration":0}]}), json!({}), false, &[json!(7)], json!(7)).await;
+}
+
+#[tokio::test]
+async fn parallel_restarts_only_unfinished_branches() {
+    restart(json!({"type":"parallel","steps":[effect(),{"type":"sleep","id":"other","duration":0}]}), json!(4), false, &[json!(7)], json!({"receipt":7,"other":4})).await;
+}
+
+#[tokio::test]
+async fn conditional_restarts_with_selected_branch_receipt() {
+    restart(json!({"type":"conditional","steps":[effect(),{"type":"sleep","id":"other","duration":0}],"predicates":[true,false]}), json!(4), false, &[json!(7)], json!(7)).await;
+}
+
+#[tokio::test]
+async fn foreach_restarts_with_distinct_ordered_item_receipts() {
+    restart(json!({"type":"foreach","step":effect(),"opts":{"concurrency":2}}), json!([1,2]), true, &[json!(7),json!(3)], json!([7,3])).await;
+}
+
+#[tokio::test]
+async fn foreach_restarts_remaining_items_after_receipt() {
+    let step = json!({"type":"mapping","id":"receipt","mapConfig":"{\"value\":{\"value\":3}}"});
+    restart_with_count(json!({"type":"foreach","step":step,"opts":{"concurrency":2}}), json!([1,2]), true, &[json!({"value":7})], json!([{"value":7},{"value":3}]), 3).await;
+}
+
+#[tokio::test]
+async fn loop_continues_after_completed_iteration() {
+    let step = json!({"type":"mapping","id":"receipt","mapConfig":"{\"again\":{\"value\":false}}"});
+    restart_with_count(json!({"type":"loop","loopType":"dowhile","step":step,"condition":{"op":"truthy","value":{"path":"again"}}}), json!({}), true, &[json!({"again":true})], json!({"again":false}), 3).await;
+}
+
+#[tokio::test]
+async fn loop_recovers_interrupted_parallel_iteration_with_current_results() {
+    let id = "loop-interrupted-parallel";
+    let run = "loop-interrupted-parallel-run";
+    let definition = native_tests::workflow(id, json!({}), json!([
+        {"type":"loop","loopType":"dowhile","maxIterations":2,
+         "condition":{"op":"truthy","value":{"path":"again"}},
+         "step":{"type":"sequence","steps":[
+             {"type":"parallel","id":"branches","steps":[effect(),{"type":"sleep","id":"other","duration":0}]},
+             {"type":"mapping","id":"decision","mapConfig":"{\"again\":{\"step\":\"receipt\",\"path\":\"again\"}}"}
+         ]}},
+        {"type":"sleep","id":"finish","duration":0}
+    ]));
+    let (_db, storage, workflow) = native_tests::fixture(id, definition, run).await;
+    let digest = engine::fingerprint(&workflow).expect("fingerprint");
+    let key = journal::RunKey { workflow: id, run, digest: &digest };
+    let owner = claim_run_ownership(&storage.pool, run, "original-owner", 60000, false, None)
+        .await.expect("ownership").record.expect("owner");
+    let fence = RunWriteFence { run_id: run, owner_id: &owner.owner_id, generation: owner.generation };
+    let input = json!({});
+    let mut header = execution_header(&json!({"runId":run,"status":"running","steps":{},"stepExecutionPath":[],"input":input}), None, &workflow, chrono::Utc::now());
+    header["scarlettEngine"] = json!("scarlett-v1");
+    header["scarlettDigest"] = json!(&digest);
+    sqlx::query("UPDATE public.scarlett_workflow_runs SET status='running',header=$3 WHERE workflow_name=$1 AND run_id=$2 AND project_id=$4")
+        .bind(id).bind(run).bind(header).bind(native_tests::PROJECT).execute(&storage.pool).await.expect("running");
+    journal::append(&storage.pool, key, fence, 1, &native::admitted(&workflow, &input, &json!({"inputData":input}))).await.expect("admitted");
+    journal::append(&storage.pool, key, fence, 2, &json!({"type":"started","index":0,"startedAtMs":1})).await.expect("started");
+    for (seq, path, step_id, output) in [
+        (3, "0/0/0/0", "receipt", json!({"again":true})),
+        (4, "0/0/0/1", "other", json!({})),
+        (5, "0/0/1", "decision", json!({"again":true})),
+        (6, "0/1/0/0", "receipt", json!({"again":false})),
+    ] {
+        let event = json!({"type":"progress","index":0,"instancePath":path,"id":step_id,
+            "key":format!("{step_id}@{path}"),"startedAtMs":1,
+            "step":{"status":"success","input":{},"output":output,"startedAt":1,"endedAt":2,"instancePath":path}});
+        journal::append(&storage.pool, key, fence, seq, &event).await.expect("receipt");
+    }
+    release_run_ownership(&storage.pool, run, owner.generation, &owner.owner_id).await.expect("release");
+    recovery::recover_one(&storage, id, run).await.expect("takeover");
+    let detail = read_v2_workflow_run_detail(&storage.pool, id, run).await.expect("detail").expect("run");
+    assert_eq!(detail.snapshot["status"], "success");
+    assert_eq!(detail.snapshot["result"], json!({"again":false}));
+    let records = journal::read(&storage.pool, key).await.expect("journal");
+    assert_eq!(records.iter().filter(|event| event["id"] == "receipt").count(), 2);
+    assert_eq!(records.iter().find(|event| event["instancePath"] == "0/1/1").expect("second decision")["step"]["output"], json!({"again":false}));
+}
+
+#[tokio::test]
+async fn do_while_restarts_from_completed_iterations() {
+    restart(json!({"type":"loop","loopType":"dowhile","step":effect(),"condition":{"op":"truthy","value":{"path":"again"}}}), json!({}), true, &[json!({"again":true}),json!({"again":false})], json!({"again":false})).await;
+}
+
+#[tokio::test]
+async fn do_until_restarts_from_completed_iterations() {
+    restart(json!({"type":"loop","loopType":"dountil","step":effect(),"condition":{"op":"truthy","value":{"path":"done"}}}), json!({}), true, &[json!({"done":false}),json!({"done":true})], json!({"done":true})).await;
+}
+
+#[tokio::test]
+async fn takeover_skips_retained_timer_in_fork() {
+    let id = "replay-timer-takeover";
+    let source = "timer-source";
+    let fork = "timer-fork";
+    let definition = native_tests::workflow(id, json!({}), json!([
+        {"id":"wait","type":"sleep","duration":3600000},
+        {"id":"finish","type":"sleep","duration":0}
+    ]));
+    let (_db, storage, workflow) = native_tests::fixture(id, definition, source).await;
+    crate::units::workflows::persist_prepared_run(MountedRun { pool:&storage.pool, workflow_id:id, workflow:&workflow, run_id:fork, project_id:Some(native_tests::PROJECT) }, None).await.expect("prepare fork");
+    let digest = engine::fingerprint(&workflow).expect("fingerprint");
+    let key = journal::RunKey { workflow:id, run:fork, digest:&digest };
+    let owner = claim_run_ownership(&storage.pool, fork, "first-owner", 60000, false, None).await.expect("claim").record.expect("owner");
+    let fence = RunWriteFence { run_id:fork, owner_id:&owner.owner_id, generation:owner.generation };
+    let retained = json!({"status":"success","input":7,"output":7,"startedAt":1,"endedAt":2,"instancePath":"0"});
+    let plan = json!({"source":source,"target":"1","retained":{"0":{"key":"wait","id":"wait","record":retained}},"order":["0"]});
+    let mut header = execution_header(&json!({"runId":fork,"status":"running","steps":{},"stepExecutionPath":[],"input":7}), None, &workflow, chrono::Utc::now());
+    header["scarlettEngine"] = json!("scarlett-v1");
+    header["scarlettDigest"] = json!(&digest);
+    header["scarlettReplay"] = plan;
+    sqlx::query("UPDATE public.scarlett_workflow_runs SET status='running',header=$3 WHERE workflow_name=$1 AND run_id=$2 AND project_id=$4").bind(id).bind(fork).bind(header).bind(native_tests::PROJECT).execute(&storage.pool).await.expect("running fork");
+    journal::append(&storage.pool, key, fence, 1, &native::admitted(&workflow, &json!(7), &json!({"inputData":7}))).await.expect("admission");
+    release_run_ownership(&storage.pool, fork, owner.generation, &owner.owner_id).await.expect("release");
+    let original = read_v2_workflow_run_detail(&storage.pool, id, source).await.expect("read source");
+    recovery::recover_one(&storage, id, fork).await.expect("takeover");
+    let resumed = read_v2_workflow_run_detail(&storage.pool, id, fork).await.expect("read fork").expect("fork");
+    assert_eq!(resumed.snapshot["status"], "success");
+    assert_eq!(resumed.snapshot["result"], 7);
+    assert_eq!(resumed.snapshot["steps"]["wait"], retained);
+    let unchanged = read_v2_workflow_run_detail(&storage.pool, id, source).await.expect("read source");
+    assert_eq!(unchanged.map(|detail| detail.snapshot), original.map(|detail| detail.snapshot));
+}
+
+#[tokio::test]
+async fn takeover_preserves_retained_steps_in_completed_nested_composite() {
+    let id = "replay-composite-takeover";
+    let source = "replay-source";
+    let fork = "replay-fork";
+    let definition = native_tests::workflow(id, json!({}), json!([
+        {"id":"outer","type":"sequence","steps":[
+            {"id":"pair","type":"parallel","steps":[
+                {"id":"left","type":"sleep","duration":0},
+                {"id":"right","type":"sleep","duration":0}
+            ]}
+        ]},
+        {"id":"finish","type":"sleep","duration":0}
+    ]));
+    let (_db, storage, workflow) = native_tests::fixture(id, definition, source).await;
+    let headers = axum::http::HeaderMap::new();
+    let extensions = axum::http::Extensions::new();
+    let services = Services { storage: &storage, extensions: &extensions, headers: &headers };
+    let original = start(&services, MountedRun { pool:&storage.pool, workflow_id:id, workflow:&workflow, run_id:source, project_id:Some(native_tests::PROJECT) }, &json!({"inputData":7}), false).await.expect("source");
+    crate::units::workflows::persist_prepared_run(MountedRun { pool:&storage.pool, workflow_id:id, workflow:&workflow, run_id:fork, project_id:Some(native_tests::PROJECT) }, None).await.expect("prepare fork");
+    let digest = engine::fingerprint(&workflow).expect("fingerprint");
+    let key = journal::RunKey { workflow:id, run:fork, digest:&digest };
+    let owner = claim_run_ownership(&storage.pool, fork, "first-owner", 60000, false, None).await.expect("claim").record.expect("owner");
+    let fence = RunWriteFence { run_id:fork, owner_id:&owner.owner_id, generation:owner.generation };
+    let retained = original["steps"]["left"].clone();
+    let plan = json!({"source":source,"target":"0/0/1","input":9,"retained":{"0/0/0":{"key":"left","id":"left","record":retained}},"order":["0/0/0"]});
+    let mut header = execution_header(&json!({"runId":fork,"status":"running","steps":{},"stepExecutionPath":[],"input":7}), None, &workflow, chrono::Utc::now());
+    header["scarlettEngine"] = json!("scarlett-v1");
+    header["scarlettDigest"] = json!(&digest);
+    header["scarlettReplay"] = plan;
+    sqlx::query("UPDATE public.scarlett_workflow_runs SET status='running',header=$3 WHERE workflow_name=$1 AND run_id=$2 AND project_id=$4").bind(id).bind(fork).bind(header).bind(native_tests::PROJECT).execute(&storage.pool).await.expect("running fork");
+    journal::append(&storage.pool, key, fence, 1, &native::admitted(&workflow, &json!(7), &json!({"inputData":7}))).await.expect("admission");
+    journal::append(&storage.pool, key, fence, 2, &json!({"type":"started","index":0,"startedAtMs":1})).await.expect("started");
+    for (seq, path, name, output) in [(3, "0/0/1", "right", json!(9)), (4, "0/0", "pair", json!({"left":7,"right":9}))] {
+        journal::append(&storage.pool, key, fence, seq, &json!({"type":"progress","index":0,"instancePath":path,"id":name,"key":name,"startedAtMs":1,"step":{"status":"success","input":7,"output":output,"startedAt":1,"endedAt":2,"instancePath":path}})).await.expect("progress");
+    }
+    release_run_ownership(&storage.pool, fork, owner.generation, &owner.owner_id).await.expect("release");
+    recovery::recover_one(&storage, id, fork).await.expect("takeover");
+    let resumed = read_v2_workflow_run_detail(&storage.pool, id, fork).await.expect("read fork").expect("fork");
+    assert_eq!(resumed.snapshot["status"], "success");
+    assert_eq!(resumed.snapshot["result"], json!({"left":7,"right":9}));
+    assert_eq!(resumed.snapshot["steps"]["left"], original["steps"]["left"]);
+    assert_eq!(resumed.snapshot["steps"]["right"]["output"], 9);
+    let unchanged = read_v2_workflow_run_detail(&storage.pool, id, source).await.expect("read source").expect("source");
+    assert_eq!(unchanged.snapshot["steps"], original["steps"]);
+    assert_eq!(unchanged.snapshot["result"], original["result"]);
+}

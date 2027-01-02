@@ -189,29 +189,6 @@ fn worker_dispatch_is_an_allowlist_of_own_run_operations() {
     for (method, path) in [
         (Method::GET, format!("/api/v1/runs/{run_a}")),
         (Method::GET, format!("/api/logs/{run_a}")),
-        (Method::POST, format!("/api/v1/runs/{run_a}/petri/open")),
-        (Method::POST, format!("/api/v1/runs/{run_a}/petri/release")),
-        (
-            Method::GET,
-            format!("/api/v1/runs/{run_a}/petri/logs/log/records"),
-        ),
-        (
-            Method::POST,
-            format!("/api/v1/runs/{run_a}/petri/logs/log/records"),
-        ),
-        (Method::POST, format!("/api/v1/runs/{run_a}/petri/blobs")),
-        (
-            Method::GET,
-            format!("/api/v1/runs/{run_a}/petri/blobs/hash"),
-        ),
-        (
-            Method::GET,
-            format!("/api/v1/runs/{run_a}/petri/platform-records"),
-        ),
-        (
-            Method::POST,
-            format!("/api/v1/runs/{run_a}/petri/platform-records"),
-        ),
         (Method::POST, format!("/api/v1/runs/{run_a}/blobs")),
         (Method::GET, format!("/api/v1/runs/{run_a}/blobs/hash")),
         (
@@ -240,7 +217,6 @@ fn worker_dispatch_is_an_allowlist_of_own_run_operations() {
     for (method, path) in [
         (Method::GET, format!("/api/v1/runs/{run_b}")),
         (Method::GET, format!("/api/logs/{run_b}")),
-        (Method::POST, format!("/api/v1/runs/{run_b}/petri/open")),
         (Method::PATCH, format!("/api/v1/runs/{run_a}")),
         (Method::DELETE, format!("/api/v1/runs/{run_a}")),
         (Method::POST, format!("/api/v1/runs/{run_a}/approve")),
@@ -253,6 +229,7 @@ fn worker_dispatch_is_an_allowlist_of_own_run_operations() {
         (Method::GET, format!("/api/v1/runs/{run_a}/ssh")),
         (Method::GET, format!("/api/v1/runs/{run_a}/sandbox")),
         (Method::GET, "/api/v1/runs".to_owned()),
+        (Method::POST, format!("/api/agent-controller/code/sessions/{run_a}/thread")),
         (Method::GET, "/api/v1/settings".to_owned()),
         (Method::GET, "/api/v1/secrets".to_owned()),
     ] {
@@ -294,12 +271,12 @@ fn worker_dispatch_refuses_non_canonical_paths() {
         format!("/api/V1/runs/{run_a}"),
         format!("/api/v1/Runs/{run_a}"),
         format!("/api/v1/runs/{run_a}%2F"),
-        format!("/api/v1/runs/{run_a}%2fpetri%2Fopen"),
-        format!("/api/v1/runs/{run_a}/petri%2Fopen"),
-        format!("/api/v1/runs/{run_a}/petri//open"),
-        format!("/api/v1/runs/{run_a}/petri/%6Fpen"),
-        format!("/api/v1/runs/{run_a}/petri/%ZZ"),
-        format!("/api/v1/runs/{run_a}/petri/open/"),
+        format!("/api/v1/runs/{run_a}%2fblobs%2Fhash"),
+        format!("/api/v1/runs/{run_a}/blobs%2Fhash"),
+        format!("/api/v1/runs/{run_a}/blobs//hash"),
+        format!("/api/v1/runs/{run_a}/blobs/%68ash"),
+        format!("/api/v1/runs/{run_a}/blobs/%ZZ"),
+        format!("/api/v1/runs/{run_a}/blobs/hash/"),
         format!("/api/v1/runs/not-a-run"),
         format!("/api/v1/runs/{run_a}/runs/{run_a}"),
         format!("/api/v1/runs"),
@@ -383,6 +360,7 @@ fn run_tools_worker_may_only_create_and_start_runs() {
         (Method::GET, format!("/api/v1/runs/{other}/sandbox")),
         (Method::POST, format!("/api/v1/runs/{other}/start/")),
         (Method::POST, format!("/api/v1/runs/{other}/%73tart")),
+        (Method::POST, format!("/api/v1/runs/{other}/%2fstart")),
         (Method::POST, format!("/api/v1/runs/not-a-run/start")),
         (Method::GET, format!("/api/v1/runs/{other}/start")),
     ] {

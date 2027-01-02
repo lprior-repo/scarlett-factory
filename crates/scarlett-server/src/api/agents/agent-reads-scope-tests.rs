@@ -120,15 +120,18 @@ async fn project_header_hides_threads_and_runs_owned_by_another_project()
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body, json!({"error": "Access denied: thread not found"}));
 
-    let (_, body) =
+    let (status, body) =
         get_json_as(&router, "/api/agents/code-agent/suspended-runs", PROJECT_B).await?;
-    let ids: Vec<&str> = body["runs"]
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let mut ids: Vec<&str> = body["runs"]
         .as_array()
         .ok_or("runs array missing")?
         .iter()
         .map(|run| run["runId"].as_str().ok_or("runId missing"))
         .collect::<Result<_, _>>()?;
-    assert!(ids.is_empty(), "foreign runs leaked: {ids:?}");
+    ids.sort_unstable();
+    assert_eq!(ids, vec!["approval-b", "run-b"]);
+    assert_eq!(body["total"], json!(2));
 
     let (status, body) = get_json(&router, "/api/agents/code-agent/suspended-runs").await?;
     assert_eq!(status, StatusCode::OK, "{body}");

@@ -334,6 +334,20 @@ impl RateLimiter {
         })
     }
 
+    pub fn allow_bounded(&mut self, key: String, now: Instant, capacity: usize) -> bool {
+        if !self.buckets.contains_key(&key) && self.buckets.len() >= capacity {
+            let (burst, refill, window) = (self.burst, self.refill, self.window);
+            self.buckets.retain(|_, bucket| {
+                Self::refill_bucket(burst, refill, window, bucket, now);
+                bucket.tokens < burst
+            });
+            if self.buckets.len() >= capacity {
+                return false;
+            }
+        }
+        self.allow(key, now)
+    }
+
     pub fn allow(&mut self, concurrency_key: impl Into<String>, now: Instant) -> bool {
         assert!(self.burst > 0);
         assert!(self.refill > 0);
@@ -535,6 +549,16 @@ mod tests {
             controller.complete(99),
             Err(ConcurrencyError::UnknownRun(99))
         );
+    }
+
+    #[test]
+    fn bounded_rate_limiter_keeps_active_limits_and_reclaims_full_buckets() {
+        let now = Instant::now();
+        let mut limiter = RateLimiter::new(1, 1, Duration::from_secs(1)).unwrap();
+        assert!(limiter.allow_bounded("a".into(), now, 1));
+        assert!(!limiter.allow_bounded("b".into(), now, 1));
+        assert!(!limiter.allow_bounded("a".into(), now, 1));
+        assert!(limiter.allow_bounded("b".into(), now + Duration::from_secs(1), 1));
     }
 
     #[test]

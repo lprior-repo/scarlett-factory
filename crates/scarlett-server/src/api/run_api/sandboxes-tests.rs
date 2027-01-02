@@ -920,7 +920,15 @@ async fn project_isolation_foreign_run_returns_404() {
         .body(Body::empty())
         .expect("request");
     let (mut parts, body) = request.into_parts();
-    parts.extensions.insert(user_principal());
+    parts.extensions.insert(Principal::new(
+        "local",
+        "user",
+        vec![test_project_id()],
+        Some(test_project_id()),
+        crate::units::contract::PrincipalKind::Session {
+            credential_id: uuid::Uuid::from_u128(3),
+        },
+    ));
     parts
         .extensions
         .insert(ProjectScope::new("local", uuid::Uuid::from_u128(2)));
@@ -934,6 +942,6 @@ async fn project_isolation_foreign_run_returns_404() {
         .expect("body")
         .to_bytes();
     let json: serde_json::Value = serde_json::from_slice(&body).expect("json");
-    assert_eq!(json["errors"][0]["detail"], "Project not found.");
+    assert_eq!(json["errors"][0]["detail"], "Run not found.");
 }
 include!("sandboxes-tests-access.rs");

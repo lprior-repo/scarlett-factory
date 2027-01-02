@@ -92,6 +92,7 @@ pub async fn reserve_provider_call_in(
 
 pub async fn settle_provider_call_in(
     tx: &mut Transaction<'_, Postgres>,
+    identity: &AttemptIdentity,
     ticket_id: &str,
     actual_microusd: i64,
     attempt_active: bool,
@@ -102,11 +103,16 @@ pub async fn settle_provider_call_in(
     if !installed(tx).await? {
         return Ok(());
     }
+    let project = Uuid::parse_str(&identity.factory_project_id).map_err(|_| CostError::InvalidInput)?;
+    settle_call_count_in(tx, &identity.org_id, project, ticket_id).await?;
     let rows = sqlx::query_as::<_, (Uuid, i64)>(
         "SELECT c.id,c.cap FROM factory_cost_calls c JOIN factory_cost_budgets b ON b.id=c.budget_id \
-         WHERE c.external_reference=$1 AND c.state IN ('reserved','expired') AND b.unit='microUsd' FOR UPDATE OF c",
+         WHERE c.external_reference=$1 AND c.org_id=$2 AND c.project_id=$3 \
+         AND c.state IN ('reserved','expired') AND b.unit='microUsd' FOR UPDATE OF c",
     )
     .bind(ticket_id)
+    .bind(&identity.org_id)
+    .bind(project)
     .fetch_all(&mut **tx)
     .await?;
     for (id, cap) in rows {
@@ -114,21 +120,26 @@ pub async fn settle_provider_call_in(
         if attempt_active && refund > 0 {
             sqlx::query(
                 "UPDATE factory_cost_attempt_grants g SET remaining=g.remaining+$2 \
-                 FROM factory_cost_calls c WHERE c.id=$1 AND g.budget_id=c.budget_id \
+                 FROM factory_cost_calls c WHERE c.id=$1 AND c.org_id=$3 AND c.project_id=$4 \
+                   AND g.budget_id=c.budget_id \
                    AND g.pending_start_id=c.pending_start_id AND g.work_item_generation=c.work_item_generation \
                    AND g.attempt_ordinal=c.attempt_ordinal AND g.period_from<=c.requested_at AND g.period_to>c.requested_at",
             )
             .bind(id)
             .bind(refund)
+            .bind(&identity.org_id)
+            .bind(project)
             .execute(&mut **tx)
             .await?;
         }
         sqlx::query(
             "UPDATE factory_cost_calls SET state='settled',actual=$2,actual_at=clock_timestamp(),settled_at=clock_timestamp() \
-             WHERE id=$1 AND state IN ('reserved','expired')",
+             WHERE id=$1 AND org_id=$3 AND project_id=$4 AND state IN ('reserved','expired')",
         )
         .bind(id)
         .bind(actual_microusd)
+        .bind(&identity.org_id)
+        .bind(project)
         .execute(&mut **tx)
         .await?;
     }
@@ -137,6 +148,7 @@ pub async fn settle_provider_call_in(
 
 pub async fn mark_provider_call_unknown_in(
     tx: &mut Transaction<'_, Postgres>,
+    identity: &AttemptIdentity,
     ticket_id: &str,
 ) -> Result<(), CostError> {
     if !valid_text(ticket_id, 256) {
@@ -145,11 +157,36 @@ pub async fn mark_provider_call_unknown_in(
     if !installed(tx).await? {
         return Ok(());
     }
+    let project = Uuid::parse_str(&identity.factory_project_id).map_err(|_| CostError::InvalidInput)?;
+    settle_call_count_in(tx, &identity.org_id, project, ticket_id).await?;
     sqlx::query(
         "UPDATE factory_cost_calls SET state='expired',actual_at=clock_timestamp() \
-         WHERE external_reference=$1 AND state='reserved'",
+         WHERE external_reference=$1 AND org_id=$2 AND project_id=$3 AND state='reserved'",
     )
     .bind(ticket_id)
+    .bind(&identity.org_id)
+    .bind(project)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+async fn settle_call_count_in(
+    tx: &mut Transaction<'_, Postgres>,
+    org: &str,
+    project: Uuid,
+    ticket_id: &str,
+) -> Result<(), CostError> {
+    sqlx::query(
+        "UPDATE factory_cost_calls c SET state='settled',actual=1, \
+         actual_at=clock_timestamp(),settled_at=clock_timestamp() \
+         FROM factory_cost_budgets b WHERE c.budget_id=b.id AND c.org_id=b.org_id \
+         AND c.project_id=b.project_id AND c.external_reference=$1 \
+         AND c.org_id=$2 AND c.project_id=$3 AND c.state IN ('reserved','expired') AND b.unit='calls'",
+    )
+    .bind(ticket_id)
+    .bind(org)
+    .bind(project)
     .execute(&mut **tx)
     .await?;
     Ok(())

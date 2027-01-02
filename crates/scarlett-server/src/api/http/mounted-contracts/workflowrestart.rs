@@ -220,6 +220,20 @@ async fn stored_restart_replays_only_the_unfinished_suffix() -> TestResult {
 
     create(&router, "mounted-restart-async").await?;
     seed_active(&fx, "mounted-restart-async", &admitted, &digest).await?;
+    let (status, deleted) = send(
+        &router,
+        Method::DELETE,
+        "/api/stored/workflows/mounted-stored-restart",
+        None,
+    ).await?;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    let (status, rejected) = send(
+        &router,
+        Method::POST,
+        &format!("{BASE}/start-async?runId=mounted-new-after-delete"),
+        Some(json!({"inputData":{}})),
+    ).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{rejected}");
     let (status, replayed) = send(
         &router,
         Method::POST,

@@ -757,13 +757,8 @@ async fn provider_read(
                 return error(StatusCode::NOT_FOUND, "Not found", headers);
             };
             let (raw_id, route) = rest.split_once('/').unwrap_or((rest, ""));
-            let decoded_id;
-            let id = if key == "toolProviders" {
-                decoded_id = super::hono_decode_component(raw_id);
-                decoded_id.as_ref()
-            } else {
-                raw_id
-            };
+            let decoded_id = super::hono_decode_component(raw_id);
+            let id = decoded_id.as_ref();
             let Some(provider) = providers.get(id) else {
                 return error(StatusCode::NOT_FOUND, "Provider not found", headers);
             };
@@ -1216,7 +1211,6 @@ mod configured_registry_tests {
         body::{Body, to_bytes},
         http::{Method, Request},
     };
-    use replay_db_rs::{ReplayDb, ToolPaths};
     use std::sync::Arc;
     use tower::ServiceExt;
 
@@ -1242,6 +1236,7 @@ mod configured_registry_tests {
             .method(Method::GET)
             .uri(path)
             .header("host", "localhost")
+            .header("x-scarlett-project", super::mounted_tests::PROJECT_ID)
             .header("origin", origin.unwrap_or("http://localhost"));
         let response = router
             .oneshot(builder.body(Body::empty()).unwrap())
@@ -1280,9 +1275,7 @@ mod configured_registry_tests {
             ));
         }
 
-        let db = ReplayDb::start(ToolPaths::from_path().expect("find PostgreSQL tooling"))
-            .await
-            .expect("start isolated PostgreSQL");
+        let db = super::mounted_tests::start_db().await;
         let url = db.url();
         let fixture_dir = tempfile::tempdir().expect("create provider registry directory");
         let registry_path = fixture_dir.path().join("provider-registry.json");

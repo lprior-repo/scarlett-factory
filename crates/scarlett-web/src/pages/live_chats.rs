@@ -1,5 +1,7 @@
-mod client;
+pub(crate) mod client;
 mod stream;
+#[cfg(test)]
+mod tests;
 
 const CSS: &str = include_str!("live_chats.css");
 
@@ -9,7 +11,7 @@ use serde_json::json;
 use client::{Agent, Message, Thread};
 use stream::StreamUpdate;
 
-use crate::routes::Route;
+use crate::{playground::{AgentTab, ConversationTab}, routes::Route};
 
 const MAX_PROMPT_CHARS: usize = 32_000;
 const MAX_TITLE_CHARS: usize = 120;
@@ -31,18 +33,17 @@ enum Load {
     Detail(Loaded),
 }
 
-async fn load(project: String, chat_id: Option<String>) -> Result<Load, String> {
+async fn load(project: String, chat_id: Option<String>, entry: Option<AgentEntry>) -> Result<Load, String> {
     let Some(chat_id) = chat_id else {
-        return Ok(Load::New {
-            resource_id: project.clone(),
-            agents: client::agents(&project).await?,
-        });
+        let agents = match &entry {
+            Some(entry) => vec![client::agent(&project, &entry.agent_id).await?],
+            None => client::agents(&project).await?,
+        };
+        return Ok(Load::New { resource_id: project, agents });
     };
     let thread = client::load_thread(&project, &chat_id).await?;
     let resource_id = thread.resource_id.clone();
-    let agent_id = thread.agent_id().ok_or_else(|| {
-        "This memory thread is not a live chat, so its agent cannot be determined safely.".to_owned()
-    })?;
+    let agent_id = conversation_agent(&thread, entry.as_ref())?;
     let agent = client::agent(&project, agent_id).await?;
     let messages = client::load_messages(&project, &chat_id, agent_id).await?;
     Ok(Load::Detail(Loaded {
@@ -53,17 +54,60 @@ async fn load(project: String, chat_id: Option<String>) -> Result<Load, String> 
     }))
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct AgentEntry {
+    pub(crate) agent_id: String,
+    pub(crate) tab: ConversationTab,
+}
+
+impl AgentEntry {
+    fn new_route(&self, project_id: String) -> Route {
+        Route::AgentPage {
+            agent_id: self.agent_id.clone(),
+            tab: match self.tab {
+                ConversationTab::Session => AgentTab::Session,
+                ConversationTab::Chat => AgentTab::Chat,
+                ConversationTab::Threads => AgentTab::Threads,
+            },
+            project: Some(project_id),
+        }
+    }
+
+    fn thread_route(&self, project_id: String, thread_id: String) -> Route {
+        Route::AgentConversation {
+            agent_id: self.agent_id.clone(),
+            tab: self.tab,
+            thread_id,
+            project: Some(project_id),
+        }
+    }
+}
+
+fn conversation_agent<'a>(thread: &'a Thread, entry: Option<&AgentEntry>) -> Result<&'a str, String> {
+    match (thread.agent_id(), entry) {
+        (Some(id), None) => Ok(id),
+        (Some(id), Some(entry)) if entry.agent_id == id => Ok(id),
+        (_, Some(_)) => Err("This conversation does not belong to the selected agent.".into()),
+        (None, None) => Err("This memory thread is not a live chat.".into()),
+    }
+}
+
 #[component]
-pub(super) fn Chat(project_id: String, chat_id: Option<String>) -> Element {
+pub(crate) fn Chat(project_id: String, chat_id: Option<String>, entry: Option<AgentEntry>) -> Element {
     let mut revision = use_signal(|| 0_u64);
     let request_project = project_id.clone();
     let request_chat = chat_id.clone();
+    let request_entry = entry.clone();
     let request_revision = revision();
-    let loaded = use_resource(use_reactive!(|(request_project, request_chat, request_revision)| {
+    let loaded = use_resource(use_reactive!(|(request_project, request_chat, request_entry, request_revision)| {
         let _ = request_revision;
-        async move { load(request_project, request_chat).await }
+        async move { load(request_project, request_chat, request_entry).await }
     }));
     let snapshot = loaded.read();
+    let new_route = entry.as_ref().map_or_else(
+        || Route::ChatsNew { project_id: project_id.clone() },
+        |entry| entry.new_route(project_id.clone()),
+    );
 
     rsx! {
         style { {CSS} }
@@ -82,16 +126,20 @@ pub(super) fn Chat(project_id: String, chat_id: Option<String>) -> Element {
                 },
                 Some(Ok(Load::New { resource_id, agents })) => rsx! {
                     NewChat {
+                        key: "{project_id}",
                         project_id: project_id.clone(),
                         resource_id: resource_id.clone(),
                         agents: agents.clone(),
+                        entry: entry.clone(),
+                        on_retry: move |_| revision += 1,
                     }
                 },
                 Some(Ok(Load::Detail(loaded))) => rsx! {
                     Conversation {
-                        key: "{loaded.thread.id}",
+                        key: "{project_id}/{loaded.thread.id}",
                         project_id: project_id.clone(),
                         loaded: loaded.clone(),
+                        new_route: new_route.clone(),
                     }
                 },
             }
@@ -100,7 +148,7 @@ pub(super) fn Chat(project_id: String, chat_id: Option<String>) -> Element {
 }
 
 #[component]
-fn NewChat(project_id: String, resource_id: String, agents: Vec<Agent>) -> Element {
+fn NewChat(project_id: String, resource_id: String, agents: Vec<Agent>, entry: Option<AgentEntry>, on_retry: EventHandler<()>) -> Element {
     let mut selected = use_signal(String::new);
     let mut title = use_signal(String::new);
     let mut busy = use_signal(|| false);
@@ -116,13 +164,23 @@ fn NewChat(project_id: String, resource_id: String, agents: Vec<Agent>) -> Eleme
         .find(|agent| agent.id == selected_id)
         .map(|agent| agent.description.clone());
     let submit_agents = agents.clone();
+    let selected_agent = entry.as_ref().and_then(|entry| agents.iter().find(|agent| agent.id == entry.agent_id));
+    let title_label = match entry.as_ref().map(|entry| entry.tab) {
+        Some(ConversationTab::Session) => "New session",
+        _ => "New chat",
+    };
 
     rsx! {
         div { class: "live-chat-new",
-            h1 { "New chat" }
-            p { "Choose an agent for one persistent conversation." }
+            h1 { "{title_label}" }
+            if let Some(agent) = selected_agent {
+                p { "Start a persistent conversation with {agent.name}." }
+            } else {
+                p { "Choose an agent for one persistent conversation." }
+            }
             if agents.is_empty() {
                 p { role: "alert", "No agents are available in this project." }
+                button { r#type: "button", onclick: move |_| on_retry.call(()), "Refresh agents" }
             } else {
                 form {
                     onsubmit: move |event: FormEvent| {
@@ -147,6 +205,7 @@ fn NewChat(project_id: String, resource_id: String, agents: Vec<Agent>) -> Eleme
                         let project = project_id.clone();
                         let resource = resource_id.clone();
                         let agent_id = submitted_agent_id;
+                        let entry = entry.clone();
                         busy.set(true);
                         error.set(None);
                         spawn(async move {
@@ -159,10 +218,11 @@ fn NewChat(project_id: String, resource_id: String, agents: Vec<Agent>) -> Eleme
                             };
                             match result {
                                 Ok(thread) => {
-                                    let _ = navigator.push(Route::ChatsDetail {
-                                        project_id: project,
-                                        chat_id: thread.id,
-                                    });
+                                    let target = match entry {
+                                        Some(entry) => entry.thread_route(project, thread.id),
+                                        None => Route::ChatsDetail { project_id: project, chat_id: thread.id },
+                                    };
+                                    let _ = navigator.push(target);
                                 }
                                 Err(message) => {
                                     busy.set(false);
@@ -194,7 +254,7 @@ fn NewChat(project_id: String, resource_id: String, agents: Vec<Agent>) -> Eleme
                     if let Some(message) = error() {
                         p { role: "alert", "{message}" }
                     }
-                    button { r#type: "submit", disabled: busy(), "Create chat" }
+                    button { r#type: "submit", disabled: busy(), if title_label == "New session" { "Create session" } else { "Create chat" } }
                 }
             }
         }
@@ -241,7 +301,7 @@ impl ConversationState {
 }
 
 #[component]
-fn Conversation(project_id: String, loaded: Loaded) -> Element {
+fn Conversation(project_id: String, loaded: Loaded, new_route: Route) -> Element {
     let state = ConversationState {
         messages: use_signal(|| loaded.messages.clone()),
         pending_user: use_signal(|| None),
@@ -269,7 +329,7 @@ fn Conversation(project_id: String, loaded: Loaded) -> Element {
                 if loaded.agent.read_only() {
                     p { role: "status", "Read-only memory: turns are not saved or included in later history." }
                 }
-                Link { to: Route::ChatsNew { project_id: project_id.clone() }, "New chat" }
+                Link { to: new_route, "New conversation" }
                 button {
                     r#type: "button",
                     onclick: move |_| {
@@ -282,8 +342,8 @@ fn Conversation(project_id: String, loaded: Loaded) -> Element {
                     "Reload"
                 }
             }
-            div { class: "live-chat-transcript", aria_live: "polite",
-                if messages.is_empty() && state.pending_user.peek().is_none() {
+            div { class: "live-chat-transcript", aria_label: "Conversation messages", aria_live: "polite",
+                if messages.is_empty() && state.pending_user.read().is_none() {
                     p { "No messages yet. Describe what changed, what is blocked, or what needs input." }
                 }
                 for message in messages.iter() {
@@ -292,20 +352,20 @@ fn Conversation(project_id: String, loaded: Loaded) -> Element {
                         p { style: "white-space: pre-wrap", "{message.text()}" }
                     }
                 }
-                if let Some(message) = state.pending_user.peek().as_ref() {
+                if let Some(message) = state.pending_user.read().as_ref() {
                     article { key: "{message.id}", class: "live-chat-message",
                         h2 { "You" }
                         p { style: "white-space: pre-wrap", "{message.text()}" }
                     }
                 }
-                if let Some(reply) = state.reply.peek().as_ref() {
+                if let Some(reply) = state.reply.read().as_ref() {
                     article { class: "live-chat-message",
                         h2 { "{loaded.agent.name}" }
                         p { style: "white-space: pre-wrap", "{reply}" }
                     }
                 }
             }
-            if let Some(message) = state.error.peek().as_ref() {
+            if let Some(message) = state.error.read().as_ref() {
                 p { role: "alert", "{message}" }
             }
             form {
@@ -352,7 +412,7 @@ fn Conversation(project_id: String, loaded: Loaded) -> Element {
                 }
                 button {
                     r#type: "submit",
-                    disabled: *state.busy.read() || state.draft.peek().trim().is_empty(),
+                    disabled: *state.busy.read() || state.draft.read().trim().is_empty(),
                     if *state.busy.read() { "Sending…" } else { "Send" }
                 }
                 if *state.busy.read() {

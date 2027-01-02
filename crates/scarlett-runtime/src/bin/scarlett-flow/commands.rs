@@ -32,6 +32,20 @@ type Result<T, E = &'static str> = std::result::Result<T, E>;
 #[derive(Subcommand)]
 pub(crate) enum Command {
     Install,
+    #[command(about = "Save a workflow recovery observation and its replay identity")]
+    CaptureRecovery {
+        #[command(flatten)]
+        target: Run,
+        #[arg(long)]
+        identity: PathBuf,
+    },
+    #[command(about = "Compare a saved recovery observation before accepting a recovery claim")]
+    VerifyRecovery {
+        #[command(flatten)]
+        target: Run,
+        #[arg(long)]
+        identity: PathBuf,
+    },
     #[command(
         about = "Refuse new starts on a provisioned version after its last live run has finished"
     )]
@@ -275,6 +289,20 @@ pub(crate) struct Control {
 
 pub(crate) async fn execute(command: Command) -> Result<Value> {
     match command {
+        Command::CaptureRecovery { target, identity } => {
+            let identity = recovery_identity(&identity).await?;
+            scarlett_runtime::flow::store::recovery_evidence::capture(
+                &connect().await?, &target.project, target.run, &identity,
+            ).await.map_err(failed)?;
+            Ok(json!({"captured": true}))
+        }
+        Command::VerifyRecovery { target, identity } => {
+            let identity = recovery_identity(&identity).await?;
+            scarlett_runtime::flow::store::recovery_evidence::verify(
+                &connect().await?, &target.project, target.run, &identity,
+            ).await.map_err(|_| "recovery evidence missing or divergent")?;
+            Ok(json!({"accepted": true, "scope": "persisted workflow state and receipts"}))
+        }
         Command::Shadow { yaml, records } => {
             let source = read(&yaml, limits::MAX_WORKFLOW_BYTES).await?;
             let text = read(&records, limits::MAX_LOG_BYTES).await?;
@@ -590,6 +618,11 @@ async fn read(path: &Path, limit: usize) -> Result<String> {
         return Err("input exceeds limit");
     }
     Ok(text)
+}
+
+async fn recovery_identity(path: &Path) -> Result<scarlett_runtime::flow::store::recovery_evidence::Identity> {
+    let text = read(path, 256 * 1024).await?;
+    serde_json::from_str(&text).map_err(|_| "invalid recovery identity")
 }
 
 async fn read_value(path: &Path) -> Result<Value> {

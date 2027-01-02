@@ -44,15 +44,7 @@ pub(super) fn active_tool_definitions(
         }
         let mut schema: Value = serde_json::from_str(tool.get("inputSchema")?.as_str()?).ok()?;
         let mut parameters = schema.get_mut("json")?.take();
-        if super::task_wire::task_name(id).is_none()
-            && crate::units::browser::tool_name(id).is_none()
-            && id != "save-workflow"
-            && !(parameters["type"] == "object"
-                && parameters["properties"]
-                    .as_object()
-                    .is_some_and(|p| p.is_empty())
-                && parameters.get("required").is_none())
-        {
+        if parameters.get("type").and_then(Value::as_str) != Some("object") {
             return None;
         }
         parameters["$schema"] = json!("http://json-schema.org/draft-07/schema#");
@@ -220,6 +212,7 @@ impl Part<'_> {
 pub(super) struct Turn<'a> {
     pub(super) role: &'a str,
     pub(super) parts: Vec<Part<'a>>,
+    pub(super) metadata: Option<&'a Value>,
 }
 
 impl<'a> Turn<'a> {
@@ -227,7 +220,19 @@ impl<'a> Turn<'a> {
         Turn {
             role,
             parts: vec![Part::Text(Cow::Borrowed(text))],
+            metadata: None,
         }
+    }
+
+    pub(super) fn has_images(&self) -> bool {
+        self.role == "user"
+            && self.parts.iter().any(|part| {
+                matches!(part, Part::File(file) if file.mime.starts_with("image/"))
+            })
+    }
+
+    pub(super) fn has_files(&self) -> bool {
+        self.visible_parts().any(|part| matches!(part, Part::File(_)))
     }
 
     fn visible_parts(&self) -> impl Iterator<Item = &Part<'a>> {
@@ -262,11 +267,29 @@ pub(super) enum Turns<'a> {
 }
 
 pub(super) fn parse_turns(input: &Value) -> Turns<'_> {
-    match input.get("messages") {
+    let mut turns = match input.get("context") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::String(text)) if text.is_empty() => Vec::new(),
+        Some(Value::String(text)) => vec![Turn::from_text("user", text)],
+        Some(Value::Array(messages)) if messages.is_empty() => Vec::new(),
+        Some(Value::Array(messages)) => match parse_message_array(messages) {
+            Turns::Native(turns) => turns,
+            other => return other,
+        },
+        _ => return Turns::Invalid,
+    };
+    let messages = match input.get("messages") {
         Some(Value::String(text)) if text.is_empty() => Turns::EmptyMessages,
         Some(Value::String(text)) => Turns::Native(vec![Turn::from_text("user", text)]),
         Some(Value::Array(messages)) => parse_message_array(messages),
         _ => Turns::Invalid,
+    };
+    match messages {
+        Turns::Native(messages) => {
+            turns.extend(messages);
+            Turns::Native(turns)
+        }
+        other => other,
     }
 }
 
@@ -276,7 +299,7 @@ pub(super) fn parse_message_array(messages: &[Value]) -> Turns<'_> {
     }
     if messages
         .iter()
-        .any(|message| message.get("role").and_then(Value::as_str).is_none())
+        .any(|message| !message.is_string() && message.get("role").and_then(Value::as_str).is_none())
     {
         return Turns::Invalid;
     }
@@ -285,14 +308,21 @@ pub(super) fn parse_message_array(messages: &[Value]) -> Turns<'_> {
     }
     let mut turns = Vec::with_capacity(messages.len());
     for message in messages {
+        if let Some(text) = message.as_str() {
+            turns.push(Turn::from_text("user", text));
+            continue;
+        }
         let raw_role = message["role"].as_str().unwrap_or_default();
         let role = match raw_role {
             "system" | "user" | "assistant" => raw_role,
             "tool" => "assistant",
             _ => return Turns::Failed(format!("Unsupported role: {raw_role}")),
         };
-        match parse_content(&message["content"], role) {
-            Ok(parts) => turns.push(Turn { role, parts }),
+        let Some(content) = message.get("content").or_else(|| message.get("parts")) else {
+            return Turns::Invalid;
+        };
+        match parse_content(content, role) {
+            Ok(parts) => turns.push(Turn { role, parts, metadata: message.get("metadata") }),
             Err(stop) => return stop,
         }
     }
@@ -327,9 +357,10 @@ fn parse_part_array<'a>(parts: &'a [Value], role: &str) -> Result<Vec<Part<'a>>,
                     }
                     continue;
                 }
-                native.push(Part::File(
-                    Attachment::parse(part, kind == "image").map_err(Turns::Failed)?,
-                ));
+                let file = Attachment::parse(part, kind == "image").map_err(Turns::Failed)?;
+                if kind != "image" || !file.data.is_empty() {
+                    native.push(Part::File(file));
+                }
             }
             _ => continue,
         }
@@ -687,6 +718,11 @@ pub(super) fn instructions<'a>(
                 .or_else(|| item.get("experimental_providerMetadata"))
                 .unwrap_or(&item["content"]["providerMetadata"]);
             kept.push(Instruction { text, options });
+        }
+    }
+    for text in agent["resolvedSkillInstructions"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        if !kept.iter().any(|prior| prior.text == text) {
+            kept.push(Instruction { text: Cow::Borrowed(text), options: &Value::Null });
         }
     }
     Ok(kept)
@@ -1129,6 +1165,15 @@ fn speaker(role: &str) -> Speaker {
 }
 
 pub(super) fn stored_message(turn: &Turn<'_>, created_at: i64) -> Value {
+    json!({
+        "id":uuid::Uuid::new_v4().to_string(),
+        "role":turn.role,
+        "createdAt":created_at,
+        "content":stored_message_content(turn, created_at)
+    })
+}
+
+pub(super) fn stored_message_content(turn: &Turn<'_>, created_at: i64) -> Value {
     let mut attachments = Vec::new();
     let mut unavailable = Vec::new();
     let parts: Vec<Value> = turn
@@ -1138,7 +1183,7 @@ pub(super) fn stored_message(turn: &Turn<'_>, created_at: i64) -> Value {
                 json!({"type":"text","text":&**text,"createdAt":created_at})
             }
             Part::File(file) => {
-                if file.external() && turn.role == "user" {
+                if file.external() && file.image_url().is_none() && turn.role == "user" {
                     unavailable.push(&file.data);
                 }
                 if !file.older_data {
@@ -1157,18 +1202,24 @@ pub(super) fn stored_message(turn: &Turn<'_>, created_at: i64) -> Value {
     {
         content["content"] = json!(turn.text());
     }
+    if let Some(metadata) = turn.metadata {
+        content["metadata"] = metadata.clone();
+    }
     if !unavailable.is_empty() {
-        content["metadata"] = json!({"scarlett":{"unavailableAttachments":unavailable}});
+        if turn.metadata.is_none() || turn.metadata.is_some_and(Value::is_object) {
+            let mut metadata = scarlett_runtime::settings::js::spread(content.get("metadata"));
+            let mut scarlett = scarlett_runtime::settings::js::spread(metadata.get("scarlett"));
+            scarlett.insert("unavailableAttachments".into(), json!(unavailable));
+            metadata.insert("scarlett".into(), Value::Object(scarlett));
+            content["metadata"] = Value::Object(metadata);
+        } else {
+            content["scarlett"] = json!({"unavailableAttachments": unavailable});
+        }
     }
     if !attachments.is_empty() {
         content["experimental_attachments"] = Value::Array(attachments);
     }
-    json!({
-        "id":uuid::Uuid::new_v4().to_string(),
-        "role":turn.role,
-        "createdAt":created_at,
-        "content":content
-    })
+    content
 }
 
 pub(super) fn turn_messages(turns: &[Turn<'_>], created_at: i64) -> Vec<Value> {
@@ -1187,7 +1238,11 @@ pub(super) fn turn_messages(turns: &[Turn<'_>], created_at: i64) -> Vec<Value> {
                     })),
                 })
                 .collect();
-            json!({"role":turn.role,"content":content})
+            let mut message = json!({"role":turn.role,"content":content});
+            if let Some(metadata) = turn.metadata {
+                message["metadata"] = metadata.clone();
+            }
+            message
         })
         .collect()
 }

@@ -216,7 +216,8 @@ fn identifiers_and_revisions_reject_foreign_grammar_with_literal_errors() {
             .to_string(),
         "invalid environment id: environment id \"Bad_Id\" must match [a-z0-9][a-z0-9-]{0,62}"
     );
-    assert!(ConfigurationId::new(ConfigurationKind::McpServer, "a-").is_err());
+    assert!(ConfigurationId::new(ConfigurationKind::McpServer, "-a").is_err());
+    assert!(ConfigurationId::new(ConfigurationKind::McpServer, "a-").is_ok());
     assert!(ConfigurationRevision::from_str(&"a".repeat(64)).is_ok());
     assert!(ConfigurationRevision::from_str(&"A".repeat(64)).is_err());
 }

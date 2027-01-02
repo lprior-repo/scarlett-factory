@@ -339,7 +339,8 @@ pub(super) async fn create_experiment(
     headers: &HeaderMap,
     requested_version: Option<i32>,
     agent: Option<AgentRun>,
-    scoring_enabled: bool,
+    scoring_runtime: Option<&targeted_scoring::ScoringRuntime>,
+    wait_for_completion: bool,
 ) -> Response {
     let target_type = request_value["targetType"].as_str().unwrap_or_default();
     let target_id = request_value["targetId"].as_str().unwrap_or_default();
@@ -468,6 +469,14 @@ pub(super) async fn create_experiment(
                 headers,
             );
         }
+        if wait_for_completion && items.len().saturating_add(page.items.len()) > 512 {
+            transaction.rollback().await.ok();
+            return native_json(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                json!({"error":"Awaited experiment exceeds the 512 result limit"}),
+                headers,
+            );
+        }
         if items.try_reserve(page.items.len()).is_err() {
             transaction.rollback().await.ok();
             return native_json(
@@ -493,7 +502,8 @@ pub(super) async fn create_experiment(
                 .or(item.scorer_ids.as_ref().filter(|ids| !ids.is_null()))
                 .or(dataset_scorers.as_ref());
             let plan = if let Some(ids) = references.filter(|ids| has_scorers(Some(ids))) {
-                if !scoring_enabled {
+                if !scoring_runtime.is_some_and(|runtime| runtime.enabled()
+                    || crate::units::stored_judge_runtime::builtin::local_only(ids)) {
                     return native_json(StatusCode::NOT_IMPLEMENTED,
                         json!({"error":"Native targeted experiment scoring is not supported"}), headers);
                 }
@@ -624,6 +634,14 @@ pub(super) async fn create_experiment(
             json!({"error":"Error creating experiment"}),
             headers,
         );
+    }
+    if wait_for_completion {
+        drop(items);
+        drop(plans);
+        return super::experiments::completion::await_completion(
+            pool, scope, headers, dataset_id, &experiment_id,
+        )
+        .await;
     }
     native_json(
         StatusCode::OK,

@@ -59,7 +59,11 @@ pub(super) fn is_registered_decoded(method: &Method, path: &DecodedPath) -> bool
                 "/api/flow/:project/runs",
                 "/api/flow/:project/runs/:run",
                 "/api/flow/:project/runs/:run/diagram",
+                "/api/flow/:project/runs/:run/replay",
                 "/web/factory/projects/:id/source-control-catalog",
+                "/web/factory/projects/:id/costs/summary",
+                "/web/factory/projects/:id/costs/models",
+                "/web/factory/projects/:id/costs/runs",
             ])))
         || (method == Method::POST
             && (raw == "/web/verification/review"
@@ -68,6 +72,9 @@ pub(super) fn is_registered_decoded(method: &Method, path: &DecodedPath) -> bool
                     "/api/flow/:project/runs",
                     "/api/flow/:project/runs/:run/cancel",
                     "/api/flow/:project/runs/:run/answer",
+                    "/api/flow/:project/runs/:run/pause",
+                    "/api/flow/:project/runs/:run/resume",
+                    "/web/factory/projects/:id/goals/assessments",
                     "/web/user-sessions/:id/title",
                     "/api/agents/:agentId/network/approval",
                     "/api/agents/:agentId/approve-network-tool-call",
@@ -447,11 +454,11 @@ mod tests {
 
     #[test]
     fn route_matching_rejects_malformed_escapes_and_preserves_encoded_separators() {
-        assert!(path_matches("/api/items/{id}", "/api/items/a%2Fb"));
-        assert!(!path_matches("/api/items/{id}/graph", "/api/items/a%2Fb"));
-        assert!(!path_matches("/api/items/{id}", "/api/items/a%zz"));
-        assert!(!path_matches("/api/items/{id}", "/api/items/a%"));
-        assert!(!path_matches("/api/items/{id}", "/api/items/a%0"));
+        assert!(path_matches("/api/items/:id", "/api/items/a%2Fb"));
+        assert!(!path_matches("/api/items/:id/graph", "/api/items/a%2Fb"));
+        assert!(!path_matches("/api/items/:id", "/api/items/a%zz"));
+        assert!(!path_matches("/api/items/:id", "/api/items/a%"));
+        assert!(!path_matches("/api/items/:id", "/api/items/a%0"));
         assert!(is_registered(&Method::GET, "/api/auth/nope"));
         assert!(!is_registered(&Method::GET, "/api/auth/nope%zz"));
     }

@@ -7,6 +7,23 @@ use serde_json::{Value, json};
 use ulid::Ulid;
 
 #[tokio::test]
+async fn creation_pins_source_and_compiled_graph_with_start_message() -> TestResult {
+    let pool = pool().await?;
+    let scope = scope("demo")?;
+    let body = request("pinned-creation", "Pinned creation");
+    let expected_source = body.source.clone();
+    let created = start(&pool, &scope, body).await?;
+    let (source, compiled, messages): (String, Vec<u8>, i64) = sqlx::query_as(
+        "SELECT g.source, g.body, (SELECT count(*) FROM flow.inbox i WHERE i.run_id = r.run_id AND i.dedupe_key = 'start') FROM flow.run r JOIN flow.graph g ON g.digest = r.graph_digest WHERE r.run_id = $1 AND r.project_id = $2",
+    ).bind(created.id).bind("demo").fetch_one(&pool).await?;
+    assert_eq!(source, expected_source);
+    let expected_graph = scarlett_runtime::flow::owner::definition(&expected_source)?;
+    assert_eq!(compiled, serde_json::to_vec(expected_graph.graph())?);
+    assert_eq!(messages, 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn applying_migrations_twice_keeps_rows() -> TestResult {
     let pool = pool().await?;
     let scope = scope("demo")?;

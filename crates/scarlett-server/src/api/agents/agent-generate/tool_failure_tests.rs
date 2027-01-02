@@ -16,6 +16,12 @@ fn builder() -> super::BuilderStore {
     }
 }
 
+#[tokio::test]
+async fn classifier_listing_requires_project_scope() {
+    let error = builder().call("list-available-classifiers", &json!({})).await;
+    assert_eq!(error, Err(json!({"error":"project scope required"}).to_string()));
+}
+
 fn call(name: &str) -> Value {
     json!({"output":[{"type":"function_call","id":"fc_1","call_id":"call_1","name":name,"arguments":"{}"}]})
 }

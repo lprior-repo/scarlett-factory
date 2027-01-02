@@ -100,6 +100,21 @@ nodes:
 }
 
 #[test]
+fn custom_step_identifier_maps_a_complete_scalar_result() -> Res {
+    let yaml = r#"
+entry: custom_step
+finish: mapped
+nodes:
+  custom_step: {step: noop, config: "${{ 41 }}", next: mapped}
+  mapped: {step: noop, config: {whole: "${{ nodes.custom_step.output }}", incremented: "${{ nodes.custom_step.output + 1 }}"}}
+"#;
+    let run = Plan::new(yaml).input(json!({})).run()?;
+    assert_eq!(run.status, RunStatus::Success);
+    assert_eq!(run.result, Some(json!({"whole": 41, "incremented": 42})));
+    Ok(())
+}
+
+#[test]
 fn template_namespaces_and_edges() -> Res {
     let yaml = r#"
 entry: a

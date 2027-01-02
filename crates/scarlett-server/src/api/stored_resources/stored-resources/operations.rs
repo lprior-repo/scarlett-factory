@@ -142,6 +142,9 @@ impl Call<'_> {
         if id.is_empty() {
             return Err(Problem::Underivable(self.kind));
         }
+        if self.kind == Kind::Scorer && crate::units::stored_judge_runtime::builtin::registered(&id) {
+            return Err(Problem::Duplicate(self.kind, id));
+        }
         let author = config.remove("authorId");
         let metadata = self.stamped(take_record(&mut config, "metadata"));
         let mut transaction = self.pool.begin().await?;
@@ -213,22 +216,25 @@ impl Call<'_> {
             .await?
             .ok_or_else(|| Problem::MissingResource(self.kind, id.to_owned()))?;
         let metadata = metadata.and_then(|changes| {
-            let mut merged = match parent.metadata {
-                Some(Value::Object(current)) => current,
+            let mut merged = match parent.metadata.as_ref() {
+                Some(Value::Object(current)) => current.clone(),
                 _ => Map::new(),
             };
             merged.extend(changes);
             self.stamped(Some(merged))
+                .filter(|value| Some(value) != parent.metadata.as_ref())
         });
-        store::touch_parent(
-            &mut transaction,
-            self.kind,
-            &self.scope,
-            id,
-            author.as_ref().and_then(Value::as_str),
-            metadata.as_ref(),
-        )
-        .await?;
+        if !patch.is_empty() || author.is_some() || metadata.is_some() {
+            store::touch_parent(
+                &mut transaction,
+                self.kind,
+                &self.scope,
+                id,
+                author.as_ref().and_then(Value::as_str),
+                metadata.as_ref(),
+            )
+            .await?;
+        }
         if !patch.is_empty() {
             let latest =
                 store::latest_version(&mut transaction, self.kind, &self.scope, id).await?;
@@ -268,22 +274,12 @@ impl Call<'_> {
         let body = body::read(request).await?;
         let message = validate::change_message(body.as_ref()).map_err(Problem::Body)?;
         let mut transaction = self.pool.begin().await?;
-        let parent = self.lock(&mut transaction, id).await?;
+        self.lock(&mut transaction, id).await?;
         let latest = store::latest_version(&mut transaction, self.kind, &self.scope, id).await?;
-        let config = match parent.active.as_deref() {
-            Some(active) => {
-                match store::get_version(&mut transaction, self.kind, &self.scope, id, active).await
-                {
-                    Ok(version) => version.config(self.kind.snapshot_fields()),
-                    Err(Problem::MissingVersion(_) | Problem::ForeignVersion(..)) => Map::new(),
-                    Err(problem) => return Err(problem),
-                }
-            }
-            None => latest
-                .as_ref()
-                .map(|version| version.config(self.kind.snapshot_fields()))
-                .unwrap_or_default(),
-        };
+        let config = latest
+            .as_ref()
+            .map(|version| version.config(self.kind.snapshot_fields()))
+            .unwrap_or_default();
         let created = self
             .append_snapshot(
                 &mut transaction,

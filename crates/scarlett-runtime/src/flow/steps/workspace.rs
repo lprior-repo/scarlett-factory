@@ -173,7 +173,7 @@ impl Workspaces {
             match self.await_checkout(&claim, &path, scope, pin).await? {
                 CheckoutOutcome::Accepted => {}
                 CheckoutOutcome::Rejected => {
-                    return self.reject_pinned_checkout(&claim, &path).await;
+                    return self.reject_workspace(&claim, &path).await;
                 }
                 CheckoutOutcome::Yield => return Ok(false),
             }
@@ -181,7 +181,7 @@ impl Workspaces {
         if capture::capture_base(&self.pool, claim.run_id, &path).await?
             == capture::BaseCaptureOutcome::PinnedCheckoutRejected
         {
-            return self.reject_pinned_checkout(&claim, &path).await;
+            return self.reject_workspace(&claim, &path).await;
         }
         workspaces::complete(&self.pool, &claim, path.to_str()).await
     }
@@ -215,7 +215,7 @@ impl Workspaces {
         workspaces::complete(&self.pool, claim, None).await
     }
 
-    async fn reject_pinned_checkout(&self, claim: &ScopeClaim, path: &Path) -> Result<bool, Error> {
+    async fn reject_workspace(&self, claim: &ScopeClaim, path: &Path) -> Result<bool, Error> {
         assert!(path.is_absolute());
         assert!(claim.state == "acquiring");
         if !remove(path)? {
@@ -276,18 +276,30 @@ impl Workspaces {
         assert!(path.is_absolute());
         assert!(!claim.machine.is_empty());
         let source = if empty { None } else { self.source.clone() };
-        let mut creation = tokio::task::spawn_blocking(move || {
-            let result = create(&path, source.as_deref());
-            (guard, path, result)
+        let mut creation = crate::background::spawn(async move {
+            let (path, result) = tokio::task::spawn_blocking(move || {
+                let result = create(&path, source.as_deref());
+                (path, result)
+            })
+            .await
+            .map_err(|_| Error::Protocol("workspace creation interrupted".into()))?;
+            let result = if result.is_ok() && !empty {
+                git_materializer::initialize_empty(&path)
+                    .await
+                    .map_err(|_| io::Error::other("workspace initialization failed"))
+            } else {
+                result
+            };
+            Ok::<_, Error>((guard, path, result))
         });
         let mut renewed = true;
         let (_guard, path, result) = loop {
             tokio::select! {
-                made = &mut creation => break made.map_err(|_| Error::Protocol("workspace creation interrupted".into()))?,
+                made = &mut creation => break made.map_err(|_| Error::Protocol("workspace creation interrupted".into()))??,
                 _ = tokio::time::sleep(Duration::from_secs(10)) => {
                     if machines::heartbeat(&self.pool, &self.machine).await? || !workspaces::renew(&self.pool, claim, TTL_MS).await? {
                         renewed = false;
-                        break creation.await.map_err(|_| Error::Protocol("workspace creation interrupted".into()))?;
+                        break creation.await.map_err(|_| Error::Protocol("workspace creation interrupted".into()))??;
                     }
                 }
             }

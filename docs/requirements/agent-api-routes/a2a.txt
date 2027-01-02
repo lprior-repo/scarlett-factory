@@ -1,2 +1,2 @@
-agent-api-routes:GET /.well-known/:agentId/agent-card.json | pending | a2a | packages/server/src/server/handlers/a2a.ts:2670 | MA21 GET_AGENT_CARD_ROUTE | - | -
-agent-api-routes:POST /a2a/:agentId | pending | a2a | packages/server/src/server/handlers/a2a.ts:2738 | MA21 AGENT_EXECUTION_ROUTE | - | -
+agent-api-routes:GET /.well-known/:agentId/agent-card.json | pending | a2a | packages/server/src/server/handlers/a2a.ts:2670 | MA21 GET_AGENT_CARD_ROUTE | - | built, awaiting passing run: crates/scarlett-server/src/api/contract/agent_api/agent_card.rs:355 mounted_card_enforces_loopback_project_and_remote_credentials
+agent-api-routes:POST /a2a/:agentId | pending | a2a | packages/server/src/server/handlers/a2a.ts:2738 | MA21 AGENT_EXECUTION_ROUTE | - | built, awaiting passing run: crates/scarlett-server/src/api/contract/agent_api/a2a/cancel_tests.rs:157 canceling_a_running_task_aborts_its_scoped_run

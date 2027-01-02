@@ -206,6 +206,18 @@ fn step_output_past_the_json_depth_limit_is_a_recorded_error_not_a_panic() -> Te
 }
 
 #[test]
+fn historical_replay_accepts_recorded_decisions_and_rejects_invalid_alternatives() -> TestResult<()> {
+    let (checked, driven) = deep_case("${{ nodes.a.output }}", 1, true);
+    let replayed = scarlett_flow::replay::replay_alternative(checked.clone(), &driven.log, |_| None)
+        .map_err(|error| error.to_string())?;
+    assert_eq!(replayed.state.snapshot().map_err(|error| format!("{error:?}"))?, driven.state.snapshot().map_err(|error| format!("{error:?}"))?);
+    assert!(replayed.commands.iter().any(|command| matches!(command, Command::Start { firing, .. } if *firing == FiringId::new(2))));
+    let rejected = scarlett_flow::replay::replay_alternative(checked, &driven.log, |_| Some(vec![Choice { group: 0, edge: Some(EdgeId::new(999)), draw: None, reason: None, blocked: false }]));
+    assert!(matches!(rejected, Err(scarlett_flow::replay::AlternativeReplayError::Diverged { .. })));
+    Ok(())
+}
+
+#[test]
 fn step_output_one_below_the_json_depth_limit_renders_in_full() -> TestResult<()> {
     for (expression, levels) in [("${{ nodes.a }}", 62), ("${{ nodes.a.output }}", 63)] {
         let (checked, driven) = deep_case(expression, levels, true);

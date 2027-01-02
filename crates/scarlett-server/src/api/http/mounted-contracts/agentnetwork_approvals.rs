@@ -39,6 +39,45 @@ async fn seed_suspended_network_approval(pool: &sqlx::PgPool, run_id: &str) -> T
 }
 
 #[tokio::test]
+async fn declining_a_network_call_finishes_the_selected_run_without_dispatch() -> TestResult {
+    let fx = fixture().await?;
+    crate::boot::initialize(&fx.pool).await.map_err(std::io::Error::other)?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}/v1", listener.local_addr()?);
+    let provider = Router::new()
+        .route("/v1/responses", axum::routing::post(route_network_provider))
+        .with_state(NetworkProviderState {
+            captured: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            output_text: r#"{"primitiveId":"file_stat","primitiveType":"tool","prompt":"{}","selectionReason":"inspect file"}"#,
+        });
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, provider).await;
+    });
+    let router = router_for(&fx).await?.layer(axum::Extension(
+        crate::units::agent_generate::ProviderEndpointOverride { base, key: "fixture".into() },
+    ));
+    let run = "network-file-review";
+    let (status, _, bytes) = raw(&router, Method::POST, &path("code-agent"), Some(json!({
+        "messages":"Inspect the file", "model":"gpt-4o-mini", "runId":run, "maxSteps":1,
+        "requireToolApproval":true, "memory":{"thread":run,"resource":"local"}
+    }))).await?;
+    server.abort();
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&bytes));
+    assert!(std::str::from_utf8(&bytes)?.contains("tool-call-approval"));
+    let (status, _, bytes) = raw(&router, Method::POST, "/api/agents/code-agent/decline-network-tool-call",
+        Some(json!({"runId":run,"threadId":run,"resourceId":"local","reason":"Keep the file private"}))).await?;
+    let stream = std::str::from_utf8(&bytes)?;
+    assert_eq!(status, StatusCode::OK, "{stream}");
+    assert!(!stream.contains("tool-execution-start"), "{stream}");
+    let finish = stream.lines().filter_map(|line| line.strip_prefix("data: "))
+        .filter_map(|data| serde_json::from_str::<Value>(data).ok())
+        .find(|event| event["type"] == "finish").ok_or("missing finish")?;
+    assert_eq!(finish["runId"], run);
+    assert_eq!(finish["payload"]["steps"][0]["result"], json!({"approved":false,"error":"Keep the file private"}));
+    Ok(())
+}
+
+#[tokio::test]
 async fn foreign_project_cannot_claim_or_change_network_approval() -> TestResult {
     let fx = fixture().await?;
     let run_id = "network-foreign-project-approval";

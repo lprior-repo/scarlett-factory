@@ -368,6 +368,23 @@ fn string_field(
     }
 }
 
+fn prompt_field(
+    fields: &Map<String, Value>,
+    required: bool,
+    issues: &mut Vec<Value>,
+) -> Option<String> {
+    let prompt = string_field(fields, "prompt", required, issues)?;
+    if prompt.len() > 16 * 1024 {
+        issues.push(issue(
+            "prompt",
+            "Expected a prompt of at most 16384 UTF-8 bytes",
+        ));
+    } else if prompt.trim().is_empty() {
+        issues.push(issue("prompt", "Expected a nonempty prompt"));
+    }
+    Some(prompt)
+}
+
 fn epoch_field(
     fields: &Map<String, Value>,
     name: &str,
@@ -639,7 +656,7 @@ fn create_body(fields: Map<String, Value>) -> Result<CreateSchedule, Response> {
                 "Too small: expected string to have >=1 characters",
             ));
         }
-        let prompt = string_field(&fields, "prompt", true, &mut issues).unwrap_or_default();
+        let prompt = prompt_field(&fields, true, &mut issues).unwrap_or_default();
         Target::Agent(AgentTarget {
             agent_id,
             prompt,
@@ -727,7 +744,7 @@ fn update_body(fields: Map<String, Value>) -> Result<UpdateSchedule, Response> {
     };
     let metadata = value_field(&fields, "metadata", &mut issues);
     let target = TargetUpdate {
-        prompt: string_field(&fields, "prompt", false, &mut issues),
+        prompt: prompt_field(&fields, false, &mut issues),
         name: fields
             .get("name")
             .map(|_| string_field(&fields, "name", false, &mut issues)),

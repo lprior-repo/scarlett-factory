@@ -1,1 +1,1 @@
-agent-api-reference:https://docs.example.com/reference/build-with-ai | pending | build-with-ai | docs/src/content/en/reference/sidebars.js:12 | Build with AI | - | -
+agent-api-reference:https://docs.example.com/reference/build-with-ai | pending | build-with-ai | docs/src/content/en/reference/sidebars.js:12 | Build with AI | - | built, awaiting passing run: crates/scarlett-server/src/api/http/mounted-contracts/builderactions.rs:857 configured_editor_stream_and_async_planning_use_provider

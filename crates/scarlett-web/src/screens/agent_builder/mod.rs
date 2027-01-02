@@ -11,6 +11,8 @@ mod infrastructure;
 mod model;
 mod skills;
 mod templates;
+#[cfg(test)]
+mod page_tests;
 
 pub use agents::{agents_list, builder_root, create_agent, edit_agent, view_agent};
 pub use api::{BuilderClient, ClientError, HttpTransport, RequestSpec, StreamEvent, Transport};

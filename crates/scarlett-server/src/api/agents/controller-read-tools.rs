@@ -701,8 +701,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn owning_run_accepts_only_the_session_run() {
+    #[tokio::test]
+    async fn owning_run_accepts_only_the_session_run() {
         let tools = tools();
         for requested in [
             tools.run_key.clone(),

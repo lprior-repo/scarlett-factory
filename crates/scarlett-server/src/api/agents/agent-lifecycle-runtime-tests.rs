@@ -150,6 +150,30 @@ async fn seed_event(pool: &PgPool, run_id: &str) -> TestResult {
 }
 
 #[tokio::test]
+async fn observing_a_finished_run_streams_committed_events_without_creating_a_run() -> TestResult {
+    let (_db, pool) = fixture().await?;
+    create_schema(&pool, "jsonb").await?;
+    seed_run(&pool, "jsonb", "observed", "finished").await?;
+    seed_event(&pool, "observed").await?;
+    let response = super::observe(
+        &pool, &tenant(), "observed".to_owned(), OWNER, AGENT, 0.25, &HeaderMap::new(),
+    );
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[axum::http::header::CONTENT_TYPE], "text/event-stream");
+    let body = axum::body::to_bytes(response.into_body(), 16_384).await?;
+    let body = std::str::from_utf8(&body)?;
+    let events: Vec<Value> = body.split("\n\n").filter(|frame| !frame.is_empty())
+        .map(|frame| serde_json::from_str(frame.trim_start_matches("data: ")))
+        .collect::<Result<_, _>>()?;
+    assert_eq!(events.iter().map(|event| &event["type"]).collect::<Vec<_>>(),
+        vec![&json!("second"), &json!("abort")]);
+    let runs: i64 = sqlx::query_scalar("SELECT count(*) FROM public.scarlett_workflow_snapshot")
+        .fetch_one(&pool).await?;
+    assert_eq!(runs, 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn replay_accepts_negative_and_fractional_event_indices() -> TestResult {
     let (_db, pool) = fixture().await?;
     create_schema(&pool, "jsonb").await?;
@@ -635,6 +659,18 @@ async fn scoped_journals_isolate_identical_threads_across_projects() -> TestResu
         ]
     );
     drop(first);
+    let third = Journal::open(
+        false,
+        &pool,
+        AGENT,
+        "second-run-contender",
+        OWNER,
+        Some(("local", "shared-thread")),
+        &second_tenant,
+        &Default::default(),
+    )
+    .await;
+    assert_eq!(third.err().map(|response| response.status()), Some(axum::http::StatusCode::CONFLICT));
     drop(second);
     let mut released = false;
     for _ in 0..50 {
@@ -661,10 +697,7 @@ async fn scoped_journals_isolate_identical_threads_across_projects() -> TestResu
         &Default::default(),
     )
     .await;
-    assert_eq!(
-        third.err().map(|response| response.status()),
-        Some(axum::http::StatusCode::CONFLICT)
-    );
+    assert!(third.is_ok());
     Ok(())
 }
 

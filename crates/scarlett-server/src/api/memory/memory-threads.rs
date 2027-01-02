@@ -201,7 +201,7 @@ async fn create_thread_tx(
     }
     let existing = lock_create_thread(&mut transaction, scope, thread_id).await?;
     let Some(row) = existing else {
-        let foreign = sqlx::query_scalar::<_, i64>("SELECT 1 FROM scarlett_threads WHERE id=$1")
+        let foreign = sqlx::query_scalar::<_, i32>("SELECT 1 FROM scarlett_threads WHERE id=$1")
             .bind(thread_id)
             .fetch_optional(&mut *transaction)
             .await
@@ -340,6 +340,10 @@ pub(super) async fn delete_thread(
     let result = async {
         let mut transaction = pool
             .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+            .await
+            .map_err(|_| ThreadMutationError::Storage)?;
+        sqlx::query("LOCK TABLE scarlett_threads IN EXCLUSIVE MODE")
+            .execute(&mut *transaction)
             .await
             .map_err(|_| ThreadMutationError::Storage)?;
         let thread = sqlx::query_scalar::<_, String>(
@@ -705,7 +709,7 @@ pub(super) async fn clone_thread(
             return Ok::<Option<Value>, CloneThreadError>(None);
         };
         if supplied_new_id.is_some() {
-            let destination = sqlx::query_scalar::<_, i64>(
+            let destination = sqlx::query_scalar::<_, i32>(
                 "SELECT 1 FROM scarlett_threads WHERE id=$1 AND org_id=$2 AND project_id=$3",
             )
             .bind(&new_id)
@@ -892,7 +896,7 @@ async fn classify_clone_destination(
     scope: &MemoryScope,
     new_id: &str,
 ) -> Result<CloneThreadError, CloneThreadError> {
-    let visible = sqlx::query_scalar::<_, i64>(
+    let visible = sqlx::query_scalar::<_, i32>(
         "SELECT 1 FROM scarlett_threads WHERE id=$1 AND org_id=$2 AND project_id=$3",
     )
     .bind(new_id)
@@ -904,7 +908,7 @@ async fn classify_clone_destination(
     if visible.is_some() {
         return Ok(CloneThreadError::DestinationExists);
     }
-    let foreign = sqlx::query_scalar::<_, i64>("SELECT 1 FROM scarlett_threads WHERE id=$1")
+    let foreign = sqlx::query_scalar::<_, i32>("SELECT 1 FROM scarlett_threads WHERE id=$1")
         .bind(new_id)
         .fetch_optional(&mut **transaction)
         .await

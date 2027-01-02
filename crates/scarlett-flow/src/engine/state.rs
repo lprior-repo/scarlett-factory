@@ -2,7 +2,7 @@
 
 use super::protocol::{ErrorKind, Record, RunStatus};
 use crate::check::CheckedGraph;
-use crate::graph::{LiveGraph, NodeId, ScopeId};
+use crate::graph::{EdgeId, LiveGraph, NodeId, ScopeId};
 use crate::ids::FiringId;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -449,6 +449,17 @@ impl State {
             started: firing.started,
             outcome: firing.outcome.clone(),
         })
+    }
+
+    pub fn firing_node(&self, id: FiringId) -> Option<NodeId> {
+        self.firing(id).map(|firing| firing.node)
+    }
+
+    pub fn firing_input_sources(&self, id: FiringId) -> impl Iterator<Item = (FiringId, EdgeId)> + '_ {
+        self.firing(id)
+            .into_iter()
+            .flat_map(|firing| firing.inputs.iter())
+            .map(|token| (token.from, token.edge))
     }
 
     pub(super) fn firing(&self, id: FiringId) -> Option<&Firing> {

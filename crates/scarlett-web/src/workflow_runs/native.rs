@@ -7,6 +7,7 @@ use crate::{api, shell::ErrorNotice};
 
 mod answer;
 mod cancel;
+mod pause;
 pub(crate) mod picker;
 mod preview;
 mod start;
@@ -194,6 +195,11 @@ fn NativeRun(target: RunTarget) -> Element {
                 match cancellable_execution(value) {
                     Ok(Some(current)) if selected.is_none_or(|id| id == current) => rsx! {
                         CancelRun { key: "{current}-{loaded_revision}", target: target.clone(), execution: current }
+                        if let Some(paused) = value.get("paused").and_then(Value::as_bool) {
+                            pause::PauseRun { target: target.clone(), execution: current, paused, on_changed: move |_| {
+                                if let Some(next) = revision().checked_add(1) { revision.set(next); }
+                            } }
+                        }
                         {answer::questions(value, &target, current, *loaded_revision)}
                     },
                     Ok(Some(_)) => rsx! { ErrorNotice { message: "Execution selection changed. Refresh the run.".to_owned() } },
@@ -286,6 +292,12 @@ fn report_contents(report: &Rc<Value>, revision: u64) -> Element {
             dd { "{field(report, \"execution\")}" }
             dt { "Current execution" }
             dd { "{field(report, \"current_execution\")}" }
+            if matches!(report.get("status").and_then(Value::as_str), Some("running" | "waiting-budget")) {
+                if let Some(paused) = report.get("paused").and_then(Value::as_bool) {
+                    dt { "Dispatch" }
+                    dd { if paused { "Paused" } else { "Enabled" } }
+                }
+            }
         }
         if report.get("execution") != report.get("current_execution") {
             p { "Viewing a historical execution. Current run status and total cost describe the run now, not this attempt." }

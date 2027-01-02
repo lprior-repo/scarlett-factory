@@ -1,10 +1,10 @@
 agent-api-routes:GET /auth/capabilities | covered | auth | packages/server/src/server/handlers/auth.ts:237 | MA19 GET_AUTH_CAPABILITIES_ROUTE | scarlett-server::dev$units::mounted_contracts::authsurface::mounted_auth_capabilities_and_current_user_report_disabled_auth_truthfully | Reports disabled auth and null login
 agent-api-routes:GET /auth/me | covered | auth | packages/server/src/server/handlers/auth.ts:325 | MA19 GET_CURRENT_USER_ROUTE | scarlett-server::dev$units::mounted_contracts::authsurface::mounted_auth_capabilities_and_current_user_report_disabled_auth_truthfully | Returns null without a session
-agent-api-routes:GET /auth/permission-patterns | pending | auth | packages/server/src/server/handlers/auth.ts:847 | MA19 GET_PERMISSION_PATTERNS_ROUTE | - | -
-agent-api-routes:GET /auth/roles/:roleId/permissions | pending | auth | packages/server/src/server/handlers/auth.ts:807 | MA19 GET_ROLE_PERMISSIONS_ROUTE | - | -
-agent-api-routes:GET /auth/sso/callback | pending | auth | packages/server/src/server/handlers/auth.ts:452 | MA19 GET_SSO_CALLBACK_ROUTE | - | -
-agent-api-routes:GET /auth/sso/login | pending | auth | packages/server/src/server/handlers/auth.ts:392 | MA19 GET_SSO_LOGIN_ROUTE | - | -
-agent-api-routes:POST /auth/credentials/sign-in | pending | auth | packages/server/src/server/handlers/auth.ts:687 | MA19 POST_CREDENTIALS_SIGN_IN_ROUTE | - | -
-agent-api-routes:POST /auth/credentials/sign-up | pending | auth | packages/server/src/server/handlers/auth.ts:744 | MA19 POST_CREDENTIALS_SIGN_UP_ROUTE | - | -
-agent-api-routes:POST /auth/logout | pending | auth | packages/server/src/server/handlers/auth.ts:555 | MA19 POST_LOGOUT_ROUTE | - | -
-agent-api-routes:POST /auth/refresh | pending | auth | packages/server/src/server/handlers/auth.ts:627 | MA19 POST_REFRESH_ROUTE | - | -
+agent-api-routes:GET /auth/permission-patterns | pending | auth | packages/server/src/server/handlers/auth.ts:847 | MA19 GET_PERMISSION_PATTERNS_ROUTE | - | built, awaiting passing run: crates/scarlett-server/src/api/http/mounted-contracts/authpolicies.rs:182 mounted_permission_patterns_and_role_permissions_follow_auth_contracts
+agent-api-routes:GET /auth/roles/:roleId/permissions | pending | auth | packages/server/src/server/handlers/auth.ts:807 | MA19 GET_ROLE_PERMISSIONS_ROUTE | - | not built: Implement authorized role permission lookup.
+agent-api-routes:GET /auth/sso/callback | pending | auth | packages/server/src/server/handlers/auth.ts:452 | MA19 GET_SSO_CALLBACK_ROUTE | - | not built: Implement identity-provider callback and session creation.
+agent-api-routes:GET /auth/sso/login | pending | auth | packages/server/src/server/handlers/auth.ts:392 | MA19 GET_SSO_LOGIN_ROUTE | - | not built: Start the configured identity-provider authorization flow.
+agent-api-routes:POST /auth/credentials/sign-in | pending | auth | packages/server/src/server/handlers/auth.ts:687 | MA19 POST_CREDENTIALS_SIGN_IN_ROUTE | - | not built: Wire sign-in to the configured identity backend.
+agent-api-routes:POST /auth/credentials/sign-up | pending | auth | packages/server/src/server/handlers/auth.ts:744 | MA19 POST_CREDENTIALS_SIGN_UP_ROUTE | - | not built: Wire registration to a configured identity backend.
+agent-api-routes:POST /auth/logout | pending | auth | packages/server/src/server/handlers/auth.ts:555 | MA19 POST_LOGOUT_ROUTE | - | not built: Implement authenticated session invalidation.
+agent-api-routes:POST /auth/refresh | pending | auth | packages/server/src/server/handlers/auth.ts:627 | MA19 POST_REFRESH_ROUTE | - | not built: Implement refresh for an owned session.

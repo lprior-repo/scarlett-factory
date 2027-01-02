@@ -17,6 +17,7 @@ use super::remote::{RemoteFailure, RemoteLauncher, RemoteOutcome};
 use super::{Job, Repeat, Signals, StepInput, StepKind, failure, remote, results};
 use crate::sandbox::bwrap;
 
+mod frozen_tree;
 mod verdict;
 
 const ROOT: &str = "/workspace";
@@ -88,6 +89,16 @@ impl Process {
         signals: Signals,
         environment: &BTreeMap<String, String>,
     ) -> Outcome {
+        self.run_with_checkpoint(input, signals, environment, false).await
+    }
+
+    pub(super) async fn run_with_checkpoint(
+        &self,
+        input: StepInput,
+        signals: Signals,
+        environment: &BTreeMap<String, String>,
+        checkpoint: bool,
+    ) -> Outcome {
         if let Some(launcher) = &self.launcher {
             match launch(launcher, &input, &signals, environment).await {
                 Ok(output) => return remote_outcome(output),
@@ -95,7 +106,7 @@ impl Process {
                 Err(error) => return failure(error.class()),
             }
         }
-        outcome(process(&input.job, &signals, environment).await)
+        outcome(process(&input.job, &signals, environment, checkpoint).await)
     }
 }
 
@@ -254,13 +265,15 @@ async fn process(
     job: &Job,
     signals: &Signals,
     environment: &BTreeMap<String, String>,
+    checkpoint: bool,
 ) -> StepResult<Output> {
-    let workspace = lock_workspace(
-        workspace_path(job)?,
-        FlockOperation::NonBlockingLockShared,
-        signals,
-    )
-    .await?;
+    let path = workspace_path(job)?;
+    let lock = if checkpoint {
+        FlockOperation::NonBlockingLockExclusive
+    } else {
+        FlockOperation::NonBlockingLockShared
+    };
+    let workspace = lock_workspace(path, lock, signals).await?;
     let cwd = match job.config.get("cwd") {
         Some(value) => sandbox_cwd(&workspace, text(value)?)?,
         None => PathBuf::from(ROOT),
@@ -268,7 +281,18 @@ async fn process(
     let variables = process_environment(&job.config, environment)?;
     let mut child = command(&workspace, &cwd, None, &variables)?;
     process_args(&mut child, &job.config)?;
-    execute(child, signals, MAX_PAYLOAD_BYTES, PROCESS_DEADLINE).await
+    let output = execute(child, signals, MAX_PAYLOAD_BYTES, PROCESS_DEADLINE).await?;
+    if checkpoint && output.status.success() {
+        tokio::select! {
+            biased;
+            () = signals.kill.cancelled() => return Err("killed"),
+            () = signals.cancel.cancelled() => return Err("cancelled"),
+            result = crate::api_runs::git_materializer::checkpoint_local(path) => {
+                result.map_err(|_| "checkpoint_failed")?;
+            }
+        }
+    }
+    Ok(output)
 }
 
 fn exact_commit(config: &Value) -> StepResult<&str> {
@@ -324,8 +348,8 @@ async fn judge(service: &Judge, job: &Job, signals: &Signals) -> StepResult<Outc
     let commit = exact_commit(&job.config)?;
     let path = workspace_path(job)?;
     let workspace = lock_workspace(path, FlockOperation::NonBlockingLockExclusive, signals).await?;
+    frozen_tree::check(&workspace, commit, signals).await?;
     let run = service.tools.prepare(path)?;
-    check_head(&workspace, commit, signals).await?;
     let mut child = command(&workspace, Path::new(ROOT), Some(&run), &BTreeMap::new())?;
     child.args([
         "/titania-check",
@@ -343,7 +367,7 @@ async fn judge(service: &Judge, job: &Job, signals: &Signals) -> StepResult<Outc
     run.cleanup().await?;
     let output = output?;
     assert!(verdict::MAX_REPORT_BYTES > 0);
-    check_head(&workspace, commit, signals).await?;
+    frozen_tree::check(&workspace, commit, signals).await?;
     verdict::project(&service.base, commit, &output)
 }
 
@@ -393,12 +417,16 @@ async fn capture(child: &mut Child, limit: usize) -> StepResult<Output> {
         if out_done && err_done {
             return captured_output(child, stdout, stderr).await;
         }
+        let before = stdout.len().saturating_add(stderr.len());
         tokio::select! {
             n = out.read_buf(&mut stdout), if !out_done => out_done = n.map_err(|_| "sandbox_execution")? == 0,
             n = err.read_buf(&mut stderr), if !err_done => err_done = n.map_err(|_| "sandbox_execution")? == 0,
         }
         if stdout.len().saturating_add(stderr.len()) > limit {
             return Err("output_limit");
+        }
+        if stdout.len().saturating_add(stderr.len()) > before {
+            super::worker::output();
         }
         assert!(stdout.len() <= limit);
         assert!(stderr.len() <= limit);
@@ -489,6 +517,25 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn dry_workspace_checkpoints_the_successful_process_output() -> Result<(), Box<dyn Error>> {
+        bwrap::ensure_isolated_root().map_err(std::io::Error::other)?;
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir()?;
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;
+        crate::api_runs::git_materializer::initialize_empty(root.path()).await?;
+        let step = job(root.path(), json!({"command":"printf 'checkpoint contents' > result.txt"}));
+        let output = process(&step, &Signals::default(), &BTreeMap::new(), true).await?;
+        assert!(output.status.success());
+        let content = std::process::Command::new("git")
+            .current_dir(root.path())
+            .args(["show", "HEAD:result.txt"])
+            .output()?;
+        assert!(content.status.success());
+        assert_eq!(content.stdout, b"checkpoint contents");
+        Ok(())
+    }
+
     #[test]
     fn rejects_revisions_and_graph_judge_commands() {
         for commit in [
@@ -576,7 +623,7 @@ mod tests {
             }),
         );
         let signals = Signals::default();
-        let output = process(&init, &signals, &BTreeMap::new()).await?;
+        let output = process(&init, &signals, &BTreeMap::new(), false).await?;
         assert!(output.status.success());
         let head = std::str::from_utf8(&output.stdout)?.trim_end();
         let workspace = File::open(root.path())?;
@@ -623,7 +670,7 @@ mod tests {
         );
         let result = tokio::time::timeout(
             Duration::from_secs(5),
-            process(&flood, &Signals::default(), &BTreeMap::new()),
+            process(&flood, &Signals::default(), &BTreeMap::new(), false),
         )
         .await?;
         assert!(matches!(result, Err("output_limit")));
@@ -647,7 +694,7 @@ mod tests {
         );
         let running =
             tokio::spawn(
-                async move { process(&step, &Signals::default(), &BTreeMap::new()).await },
+                async move { process(&step, &Signals::default(), &BTreeMap::new(), false).await },
             );
         let mut observed_sandbox = false;
         let mut leaked = false;
@@ -716,7 +763,7 @@ mod tests {
         );
         let signals = Signals::default();
         assert!(
-            process(&step, &signals, &BTreeMap::new())
+            process(&step, &signals, &BTreeMap::new(), false)
                 .await?
                 .status
                 .success()
@@ -725,7 +772,7 @@ mod tests {
             root.path(),
             json!({"command":"test -z \"$MY_VAR\" && cat sub/out"}),
         );
-        let output = process(&next, &signals, &BTreeMap::new()).await?;
+        let output = process(&next, &signals, &BTreeMap::new(), false).await?;
         assert!(output.status.success());
         assert_eq!(output.stdout, b"a b:$(false)");
         Ok(())

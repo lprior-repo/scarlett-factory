@@ -565,6 +565,10 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "GET",
+        path: "/api/memory/configurations",
+    },
+    Route {
+        method: "GET",
         path: "/api/memory/observational-memory",
     },
     Route {
@@ -1157,6 +1161,10 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "GET",
+        path: "/web/factory/projects/:id/events",
+    },
+    Route {
+        method: "GET",
         path: "/web/factory/projects/:id/environment",
     },
     Route {
@@ -1725,6 +1733,10 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "POST",
+        path: "/api/datasets/:datasetId/start-experiment",
+    },
+    Route {
+        method: "POST",
         path: "/api/datasets/:datasetId/experiments/:experimentId/cancel",
     },
     Route {
@@ -2102,6 +2114,18 @@ const ROUTES: &[Route] = &[
     Route {
         method: "POST",
         path: "/api/workflows/:workflowId/resume",
+    },
+    Route {
+        method: "POST",
+        path: "/api/workflows/:workflowId/resume-async",
+    },
+    Route {
+        method: "POST",
+        path: "/api/workflows/:workflowId/resume-no-wait",
+    },
+    Route {
+        method: "POST",
+        path: "/api/workflows/:workflowId/resume-stream",
     },
     Route {
         method: "POST",

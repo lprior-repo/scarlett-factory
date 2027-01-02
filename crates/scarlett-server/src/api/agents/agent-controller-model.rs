@@ -231,8 +231,8 @@ mod tests {
             VALUES ('ad100000-0000-4000-8000-000000000005','local','selector-user','openai/owner-default','medium',
                     '[{{"id":"owner-pack","name":"Owner pack","models":[{{"modelId":"openai/owner-default","thinkingLevel":"medium"}}]}}]'::jsonb,
                     'owner-pack',now());
-            INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
-            VALUES ('selector-owner-thread','{PROJECT}','','{{"factorySessionId":"selector-owner-session","currentModelId":"openai/owner-default","factoryModelSelection":{{"kind":"pack","packId":"owner-pack"}}}}',now(),now());
+            INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","updatedAt",org_id,project_id)
+            VALUES ('selector-owner-thread','{PROJECT}','','{{"factorySessionId":"selector-owner-session","currentModelId":"openai/owner-default","factoryModelSelection":{{"kind":"pack","packId":"owner-pack"}}}}',now(),now(),'local','{PROJECT}');
             "#
         )).execute(&storage.pool).await?;
         for (table, id, owner, key, header_value) in [
@@ -291,6 +291,8 @@ mod tests {
         )));
         let response = app.clone().oneshot(
             Request::post("/api/agent-controller/code/sessions")
+                .extension(crate::connection_metadata::loopback())
+                .header("x-scarlett-project", PROJECT)
                 .header(header::HOST, "localhost")
                 .header(header::ORIGIN, "http://localhost")
                 .header(header::CONTENT_TYPE, "application/json")
@@ -302,7 +304,9 @@ mod tests {
             .clone()
             .oneshot(
                 Request::post("/api/agent-controller/code/sessions/selector-owner-session/model")
-                    .header(header::HOST, "localhost")
+                    .extension(crate::connection_metadata::loopback())
+                .header("x-scarlett-project", PROJECT)
+                .header(header::HOST, "localhost")
                     .header(header::ORIGIN, "http://localhost")
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(r#"{"modelId":"legacy-bare-model"}"#))?,
@@ -325,7 +329,9 @@ mod tests {
             .clone()
             .oneshot(
                 Request::post("/api/agent-controller/code/sessions/selector-owner-session/model")
-                    .header(header::HOST, "localhost")
+                    .extension(crate::connection_metadata::loopback())
+                .header("x-scarlett-project", PROJECT)
+                .header(header::HOST, "localhost")
                     .header(header::ORIGIN, "http://localhost")
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(r#"{"modelId":"opencode/o4-mini"}"#))?,
@@ -354,7 +360,9 @@ mod tests {
             .clone()
             .oneshot(
                 Request::post("/api/agent-controller/code/sessions/selector-owner-session/model")
-                    .header(header::HOST, "localhost")
+                    .extension(crate::connection_metadata::loopback())
+                .header("x-scarlett-project", PROJECT)
+                .header(header::HOST, "localhost")
                     .header(header::ORIGIN, "http://localhost")
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(r#"{"modelId":"turn-oracle-provider/alpha"}"#))?,
@@ -371,6 +379,8 @@ mod tests {
 
         let response = app.clone().oneshot(
             Request::put("/web/config/session-model")
+                .extension(crate::connection_metadata::loopback())
+                .header("x-scarlett-project", PROJECT)
                 .header(header::HOST, "localhost")
                 .header(header::ORIGIN, "http://localhost")
                 .header(header::CONTENT_TYPE, "application/json")
@@ -399,7 +409,9 @@ mod tests {
             .clone()
             .oneshot(
                 Request::post("/api/agent-controller/code/sessions")
-                    .header(header::HOST, "localhost")
+                    .extension(crate::connection_metadata::loopback())
+                .header("x-scarlett-project", PROJECT)
+                .header(header::HOST, "localhost")
                     .header(header::ORIGIN, "http://localhost")
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(
@@ -419,6 +431,8 @@ mod tests {
                 Request::post(
                     "/api/agent-controller/code/sessions/selector-owner-session/messages",
                 )
+                .extension(crate::connection_metadata::loopback())
+                .header("x-scarlett-project", PROJECT)
                 .header(header::HOST, "localhost")
                 .header(header::ORIGIN, "http://localhost")
                 .header(header::CONTENT_TYPE, "application/json")
@@ -444,6 +458,8 @@ mod tests {
                 Request::post(
                     "/api/agent-controller/code/sessions/selector-owner-session/messages",
                 )
+                .extension(crate::connection_metadata::loopback())
+                .header("x-scarlett-project", PROJECT)
                 .header(header::HOST, "localhost")
                 .header(header::ORIGIN, "http://localhost")
                 .header(header::CONTENT_TYPE, "application/json")
@@ -491,7 +507,9 @@ mod tests {
             .clone()
             .oneshot(
                 Request::post("/api/agent-controller/code/sessions/selector-owner-session/model")
-                    .header(header::HOST, "localhost")
+                    .extension(crate::connection_metadata::loopback())
+                .header("x-scarlett-project", PROJECT)
+                .header(header::HOST, "localhost")
                     .header(header::ORIGIN, "http://localhost")
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(r#"{"modelId":"no-such-provider/gamma"}"#))?,
@@ -525,7 +543,9 @@ mod tests {
             .clone()
             .oneshot(
                 Request::post("/api/agent-controller/code/sessions/selector-owner-session/model")
-                    .header(header::HOST, "localhost")
+                    .extension(crate::connection_metadata::loopback())
+                .header("x-scarlett-project", PROJECT)
+                .header(header::HOST, "localhost")
                     .header(header::ORIGIN, "http://localhost")
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(

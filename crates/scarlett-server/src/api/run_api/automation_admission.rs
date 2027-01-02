@@ -27,6 +27,7 @@ use crate::units::contract::{ApiError, ProjectScope};
 pub struct CreateRunRequest {
     pub trigger_id: Option<String>,
     pub goal: Option<String>,
+    pub goal_file: Option<String>,
     pub title: Option<String>,
     pub inputs: BTreeMap<String, Value>,
 }
@@ -104,6 +105,18 @@ pub async fn create_run(
         .source
         .package(&packaging.commit, &automation.workflow)
         .map_err(ApiError::from)?;
+    let goal = match (request.goal, request.goal_file) {
+        (Some(_), Some(_)) => return Err(ApiError::bad_request("choose either goal or goal_file".to_owned())),
+        (Some(goal), None) => Some(goal),
+        (None, Some(path)) => Some(packaging.source.goal_file(&packaging.commit, &path)?),
+        (None, None) => {
+            let entry = version.files.get(&version.entrypoint)
+                .ok_or_else(|| ApiError::bad_request("missing workflow entrypoint".to_owned()))?;
+            let document = scarlett_flow::yaml_guard::parse(entry)
+                .map_err(|error| ApiError::bad_request(error.to_string()))?;
+            document.value.get("goal").and_then(Value::as_str).map(str::to_owned)
+        }
+    };
     let stored = versions::create(&state.pool, &version_scope, &version)
         .await
         .map_err(|error| ApiError::from(MaterializeError::from(error)))?;
@@ -123,7 +136,7 @@ pub async fn create_run(
         manifest_settings: None,
         parent_id: None,
         title: request.title,
-        goal: request.goal,
+        goal,
     };
     let prepared = definitions::prepare_run(intent, &stored)
         .map_err(|error| ApiError::from(MaterializeError::from(error)))?;

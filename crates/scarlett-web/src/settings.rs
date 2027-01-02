@@ -15,6 +15,7 @@ mod environment_build_history;
 mod factory_details;
 mod memory;
 mod repository_inventory;
+mod profile_sessions;
 mod sandbox_envs;
 mod skills;
 pub(super) mod verification;
@@ -580,6 +581,19 @@ fn SettingsShell(project_id: String, current: Option<Section>, children: Element
                 }
             }
             main { class: "settings-body", {children} }
+        }
+    }
+}
+
+#[component]
+pub(super) fn ProfilePage(project_id: String, sessions: bool) -> Element {
+    rsx! {
+        SettingsShell { project_id: project_id.clone(), current: None,
+            nav { aria_label: "Profile sections",
+                Link { to: Route::Profile { project_id: project_id.clone() }, "Overview" }
+                Link { to: Route::ProfileSessions { project_id }, "Sessions" }
+            }
+            if sessions { profile_sessions::Sessions {} } else { AccountSettings {} }
         }
     }
 }

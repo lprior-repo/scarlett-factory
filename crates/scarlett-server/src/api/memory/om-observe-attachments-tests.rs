@@ -129,8 +129,13 @@ impl Fixture {
             .uri(path)
             .header(header::HOST, host)
             .header(header::ORIGIN, origin)
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(body.to_owned()))?;
+            .header(header::CONTENT_TYPE, "application/json");
+        let request = if path == "/api/agent-controller/code/sessions" {
+            request.header("x-scarlett-project", FACTORY)
+        } else {
+            request
+        };
+        let request = request.body(Body::from(body.to_owned()))?;
         let response = self.router.clone().oneshot(request).await?;
         let status = response.status();
         let bytes = to_bytes(response.into_body(), 65_536).await?;
@@ -266,7 +271,7 @@ async fn mime_list_round_trips_and_survives_a_threshold_save() -> TestResult {
         vec![row("local", Some(patterns.clone()), Some(34_678))],
     );
 
-    let mut thresholded = offline(patterns.clone(), BUILD_EFFECTIVE, 37_001);
+    let mut thresholded = offline(patterns.clone(), BUILD_EFFECTIVE, 37_000);
     thresholded["reflectionThreshold"] = json!(40000);
     fixture
         .write_at(
@@ -279,9 +284,9 @@ async fn mime_list_round_trips_and_survives_a_threshold_save() -> TestResult {
     assert_eq!(
         fixture.rows().await?,
         vec![Row {
-            observation_threshold: Some(37_001),
+            observation_threshold: Some(37_000),
             reflection_threshold: Some(40_000),
-            ..row("local", Some(patterns), Some(37_001))
+            ..row("local", Some(patterns), Some(37_000))
         }],
     );
     Ok(())

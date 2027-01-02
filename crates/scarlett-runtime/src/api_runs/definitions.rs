@@ -592,16 +592,7 @@ pub fn version_source(version: &StoredVersion) -> Result<String, DefinitionError
     let workflow: super::versions::WorkflowVersion =
         serde_json::from_slice(&version.canonical_bytes)
             .map_err(|error| DefinitionError::UnusableVersion(version.id, error.to_string()))?;
-    workflow
-        .files
-        .get(&version.entrypoint)
-        .cloned()
-        .ok_or_else(|| {
-            DefinitionError::UnusableVersion(
-                version.id,
-                "entrypoint is not present in workflow files".to_owned(),
-            )
-        })
+    workflow.execution_source().map_err(|error| DefinitionError::UnusableVersion(version.id, error.to_string()))
 }
 
 pub fn prepare(

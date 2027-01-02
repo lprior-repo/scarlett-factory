@@ -273,14 +273,10 @@ async fn stored_agent_version_errors_preserve_versions_and_activation() -> TestR
         None,
     )
     .await?;
-    assert_eq!(status, StatusCode::OK, "{duplicate_query}");
-    assert_eq!(duplicate_query["fromVersion"]["id"], active_id);
-    assert_eq!(duplicate_query["toVersion"]["id"], active_id);
-    assert!(
-        duplicate_query["diffs"]
-            .as_array()
-            .is_some_and(Vec::is_empty)
-    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{duplicate_query}");
+    assert_eq!(duplicate_query["error"], "Invalid query parameters");
+    assert_eq!(duplicate_query["issues"][0]["field"], "from");
+    assert_eq!(duplicate_query["issues"][1]["field"], "to");
 
     let (status, invalid_empty_from) = send(
         &router,

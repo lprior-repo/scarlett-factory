@@ -2,10 +2,12 @@ mod check;
 mod error;
 mod exclusions;
 mod extract;
+mod fuzz;
 mod git;
 mod ledger;
 mod manifest;
 mod options;
+mod quality;
 mod record;
 mod report;
 mod results;
@@ -148,6 +150,12 @@ fn import_design(options: &Options) -> Result<()> {
 fn run(args: &[String]) -> Result<bool> {
     let options = options::parse(args)?;
     match options.command.as_str() {
+        "library-panics" => quality::library_panics(&options.repo),
+        "public-api" => quality::public_api(&options.repo),
+        "dependencies" => quality::dependencies(&options.repo),
+        "mutation-score" => quality::mutation_score(&options.repo),
+        "fuzz-pr" => fuzz::run(&options.repo, fuzz::Campaign::PullRequest),
+        "fuzz-nightly" => fuzz::run(&options.repo, fuzz::Campaign::Nightly),
         "generate" => generate(&options).map(|()| true),
         "check" => run_check(&options),
         "report" => {

@@ -1,5 +1,5 @@
-run-api-api:DELETE /api/v1/auth/sessions/{id} | pending | auth | docs/public/api-reference/run-api-api.yaml:731 | FB01 deleteAuthSession | - | -
-run-api-api:GET /api/v1/auth/config | pending | auth | docs/public/api-reference/run-api-api.yaml:670 | FB01 getAuthConfig | - | -
-run-api-api:GET /api/v1/auth/me | pending | auth | docs/public/api-reference/run-api-api.yaml:685 | FB01 getAuthMe | - | -
-run-api-api:GET /api/v1/auth/sessions | pending | auth | docs/public/api-reference/run-api-api.yaml:708 | FB01 listAuthSessions | - | -
-run-api-api:POST /auth/login/dev-token | pending | auth | docs/public/api-reference/run-api-api.yaml:774 | FB01 loginDevToken | - | -
+run-api-api:DELETE /api/v1/auth/sessions/{id} | pending | auth | docs/public/api-reference/run-api-api.yaml:731 | FB01 deleteAuthSession | - | built, needs test: Assert the mounted DELETE route returns the documented successful response and data.
+run-api-api:GET /api/v1/auth/config | pending | auth | docs/public/api-reference/run-api-api.yaml:670 | FB01 getAuthConfig | - | built, needs test: Assert the mounted GET route returns the documented successful response and data.
+run-api-api:GET /api/v1/auth/me | pending | auth | docs/public/api-reference/run-api-api.yaml:685 | FB01 getAuthMe | - | built, needs test: Assert the mounted GET route returns the documented successful response and data.
+run-api-api:GET /api/v1/auth/sessions | pending | auth | docs/public/api-reference/run-api-api.yaml:708 | FB01 listAuthSessions | - | built, needs test: Assert the mounted GET route returns the documented successful response and data.
+run-api-api:POST /auth/login/dev-token | pending | auth | docs/public/api-reference/run-api-api.yaml:774 | FB01 loginDevToken | - | built, needs test: Assert the mounted POST route returns the documented successful response and data.

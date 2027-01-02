@@ -4,6 +4,84 @@ info:
   version: 1.0.0
   description: Scarlett Factory native server API
 paths:
+  /web/factory/projects/{id}/goals:
+    get:
+      summary: Read project goals and mandatory Rust quality targets by domain
+      parameters:
+      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Project objectives with measured results and domain targets
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [goals]
+                properties:
+                  goals:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, domain, keyResults, rustQuality]
+                      properties:
+                        id: {type: string}
+                        domain: {type: string, enum: [incubation, transformation, core, platform]}
+                        keyResults: {type: array, items: {type: object}}
+                        rustQuality:
+                          type: object
+                          required: [domain, keyResults]
+                          properties:
+                            domain: {type: string, enum: [incubation, transformation, core, platform]}
+                            keyResults:
+                              type: array
+                              minItems: 1
+                              items:
+                                type: object
+                                required: [metric, target]
+                                properties:
+                                  metric: {type: string}
+                                  target: {type: string}
+        '404': {description: Project not found}
+  /web/factory/projects/{id}/goals/assessments:
+    post:
+      summary: Record an advisory owner judgment
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: X-Scarlett-Project
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [objectiveId, keyResultId, judgment]
+              additionalProperties: false
+              properties:
+                objectiveId: {type: string, maxLength: 256}
+                keyResultId: {type: string, maxLength: 256}
+                judgment: {type: string, enum: [meets_expectation, needs_work]}
+      responses:
+        '200':
+          description: Latest judgment recorded by the human project owner
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [judgment, assessor, assessedAt]
+                properties:
+                  judgment: {type: string, enum: [meets_expectation, needs_work]}
+                  assessor: {type: string}
+                  assessedAt: {type: string, format: date-time}
+        '400': {description: Invalid request}
+        '401': {description: Authentication required}
+        '403': {description: Project owner required}
+        '404': {description: Project or advisory key result not found}
   /agents:
     get:
       summary: List all agents

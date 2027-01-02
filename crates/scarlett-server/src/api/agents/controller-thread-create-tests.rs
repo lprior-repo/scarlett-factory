@@ -167,11 +167,13 @@ async fn oversized_thread_create_is_rejected_before_handler_mutates_storage() {
         crate::units::Original::Disabled,
         runtime,
     );
+    sqlx::query("INSERT INTO projects (id,org_id,created_by,name,created_at,updated_at) VALUES ('00000000-0000-4000-8000-000000000001','local','local','Fixture',now(),now())").execute(&storage.pool).await.expect("seed project");
     let session_id = "oversized-thread-create-session";
     let start = axum::http::Request::builder().extension(crate::connection_metadata::loopback())
         .method(Method::POST)
         .uri("/api/agent-controller/code/sessions")
         .header("origin", "http://localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header(axum::http::header::HOST, "localhost")
         .header(CONTENT_TYPE, "application/json")
         .body(axum::body::Body::from(format!(
@@ -198,6 +200,7 @@ async fn oversized_thread_create_is_rejected_before_handler_mutates_storage() {
             "/api/agent-controller/code/sessions/{session_id}/threads"
         ))
         .header("origin", "http://localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header(axum::http::header::HOST, "localhost")
         .header(CONTENT_TYPE, "application/json")
         .body(axum::body::Body::from(vec![b' '; 4_718_593]))

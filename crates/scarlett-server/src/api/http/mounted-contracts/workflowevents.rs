@@ -16,6 +16,7 @@ const STEP_IDS: [&str; 9] = [
 #[tokio::test]
 async fn push_workflow_start_executes_and_persists_registered_processor() -> TestResult {
     let fx = fixture().await?;
+    scarlett_runtime::pg::workflow_schema::initialize_public_workflow_schema(&fx.pool).await?;
     let router = router_for(&fx).await?;
     let (status, prepared) = send(
         &router,
@@ -112,6 +113,7 @@ async fn push_workflow_start_executes_and_persists_registered_processor() -> Tes
 #[tokio::test]
 async fn push_event_rejects_a_live_run_owner() -> TestResult {
     let fx = fixture().await?;
+    scarlett_runtime::pg::workflow_schema::initialize_public_workflow_schema(&fx.pool).await?;
     let router = router_for(&fx).await?;
     let run_id = "mounted-push-owned-run";
     let (status, prepared) = send(
@@ -188,6 +190,7 @@ async fn push_event_rejects_invalid_timestamp_without_creating_run() -> TestResu
 #[tokio::test]
 async fn push_event_end_persists_results_and_rejects_unsupported_events() -> TestResult {
     let fx = fixture().await?;
+    scarlett_runtime::pg::workflow_schema::initialize_public_workflow_schema(&fx.pool).await?;
     let router = router_for(&fx).await?;
     for run in [
         "mounted-push-end",
@@ -304,6 +307,7 @@ async fn push_event_end_persists_results_and_rejects_unsupported_events() -> Tes
 #[tokio::test]
 async fn broker_events_preserve_scope_and_cannot_replace_terminal_results() -> TestResult {
     let fx = fixture().await?;
+    scarlett_runtime::pg::workflow_schema::initialize_public_workflow_schema(&fx.pool).await?;
     let router = router_for(&fx).await?;
     for (run, kind, expected) in [
         ("push-cancel", "workflow.cancel", "canceled"),

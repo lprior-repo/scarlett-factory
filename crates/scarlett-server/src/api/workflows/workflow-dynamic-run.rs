@@ -36,11 +36,32 @@ mod native;
 #[cfg(test)]
 #[path = "workflow-dynamic-run/native_tests.rs"]
 mod native_tests;
+#[cfg(test)]
+#[path = "workflow-dynamic-run/agent_step_tests.rs"]
+mod agent_step_tests;
+#[cfg(test)]
+#[path = "workflow-dynamic-run/agent_tool_flow_tests.rs"]
+mod agent_tool_flow_tests;
+#[cfg(test)]
+#[path = "workflow-dynamic-run/step_schema_tests.rs"]
+mod step_schema_tests;
+#[cfg(test)]
+#[path = "workflow-dynamic-run/persistence_tests.rs"]
+mod persistence_tests;
 #[path = "workflow-dynamic-run/recovery.rs"]
 pub(in crate::units) mod recovery;
 #[cfg(test)]
 #[path = "workflow-dynamic-run/recovery_tests.rs"]
 mod recovery_tests;
+#[cfg(test)]
+#[path = "workflow-dynamic-run/composite_tests.rs"]
+mod composite_tests;
+#[cfg(test)]
+#[path = "workflow-dynamic-run/step_recovery_tests.rs"]
+mod step_recovery_tests;
+#[cfg(test)]
+#[path = "workflow-dynamic-run/effect_recovery_tests.rs"]
+mod effect_recovery_tests;
 #[path = "workflow-dynamic-run/remote.rs"]
 pub(in crate::units::workflows) mod remote;
 #[path = "workflow-dynamic-run/restart.rs"]
@@ -48,6 +69,8 @@ pub(in crate::units::workflows) mod restart;
 #[cfg(test)]
 #[path = "workflow-dynamic-run/restart_tests.rs"]
 mod restart_tests;
+#[path = "workflow-timetravel.rs"]
+pub(in crate::units::workflows) mod timetravel;
 
 pub(super) const RECOVERY_EXECUTION_LIMIT: Duration = Duration::from_secs(15);
 
@@ -62,9 +85,13 @@ enum StartMode {
     New,
     Existing,
     Recover,
+    Fork,
+    Resume,
 }
 
+#[derive(Clone)]
 struct Execution {
+    replay: Option<std::sync::Arc<Value>>,
     init_data: Value,
     state: Value,
     request_context: Value,
@@ -103,12 +130,13 @@ impl Execution {
 }
 
 async fn checkpoint(
+    services: &Services<'_>,
     run: MountedRun<'_>,
     fence: RunWriteFence<'_>,
     body: &Value,
     result: &Value,
     digest: &str,
-    terminal_seq: Option<i32>,
+    terminal_seq: Option<(i32, usize)>,
     mode: StartMode,
 ) -> Result<bool, StartError> {
     let mut tx = begin_execution(run.pool).await?;
@@ -119,6 +147,13 @@ async fn checkpoint(
     match run_admission(&mut *tx, run.workflow_id, run.run_id, run.project_id, true).await? {
         None if (mode == StartMode::Recover) || existing || !starting => return Ok(false),
         Some((_, false)) => return Err(StartError::ForeignRun),
+        Some((status, true)) if starting && mode == StartMode::Resume => {
+            timetravel::claim_resume(&mut tx, run, body, &status).await?;
+            tx.commit().await?;
+            return Ok(true);
+        }
+        None if mode == StartMode::Resume => return Ok(false),
+        Some(_) if starting && mode == StartMode::Fork => return Err(StartError::OwnedRun),
         Some((status, true))
             if (existing || mode == StartMode::Recover) && starting && status == "running" =>
         {
@@ -143,13 +178,16 @@ async fn checkpoint(
         run: run.run_id,
         digest,
     };
-    if let Some(seq) = terminal_seq {
-        let record = native::terminal(seq, result);
+    if let Some((seq, index)) = terminal_seq {
+        let record = native::terminal(index, result);
         journal::append_tx(&mut tx, key, fence, seq, &record).await?;
     }
     let mut header = execution_header(result, body.get("requestContext"), run.workflow, Utc::now());
     header["scarlettEngine"] = json!("scarlett-v1");
     header["scarlettDigest"] = json!(digest);
+    if starting && mode == StartMode::Fork {
+        header["scarlettReplay"] = body["scarlettReplay"].clone();
+    }
     checkpoint_execution(
         &mut tx,
         run.workflow_id,
@@ -162,7 +200,10 @@ async fn checkpoint(
     )
     .await?;
     if starting {
-        let record = native::admitted(run.workflow, &result["input"], body);
+        let mut record = native::admitted(run.workflow, &result["input"], body);
+        if let Some(identity) = recovery::admission_identity(services, run.project_id) {
+            record["executionIdentity"] = identity;
+        }
         journal::append_tx(&mut tx, key, fence, 1, &record).await?;
     }
     tx.commit().await?;
@@ -192,6 +233,7 @@ async fn claim_waiting(
 }
 
 async fn execute(
+    services: &Services<'_>,
     run: MountedRun<'_>,
     body: &Value,
     admission_body: &Value,
@@ -201,10 +243,11 @@ async fn execute(
     mode: StartMode,
 ) -> Result<Option<Value>, StartError> {
     let mut result = json!({"runId":run.run_id,"status":"running","steps":{},"stepExecutionPath":[],"input":input});
-    if !checkpoint(run, fence, body, &result, digest, None, mode).await? {
+    if !checkpoint(services, run, fence, body, &result, digest, None, mode).await? {
         return Ok(None);
     }
     let execution = Execution {
+        replay: None,
         init_data: input.clone(),
         state: body
             .get("initialState")
@@ -219,17 +262,25 @@ async fn execute(
         path: Vec::new(),
     };
     let (execution, outcome, terminal_seq) = match native::run(
-        execution, run, fence, digest, input, admission_body, mode,
+        services, execution, run, fence, digest, input, admission_body, mode,
     )
     .await?
     {
         native::Driven::Settled(execution, outcome, terminal_seq) => {
             (execution, outcome, terminal_seq)
         }
+        native::Driven::Suspended(execution) => {
+            return timetravel::suspend(run, fence, body, digest, execution).await.map(Some);
+        }
         native::Driven::Deferred => return Err(StartError::RecoveryDeferred),
     };
     result["steps"] = Value::Object(execution.steps);
-    result["stepExecutionPath"] = json!(execution.path);
+    let mut path = execution.path;
+    if execution.replay.is_some() {
+        let mut seen = std::collections::HashSet::new();
+        path.retain(|key| seen.insert(key.clone()));
+    }
+    result["stepExecutionPath"] = json!(path);
     result["input"] = execution.init_data;
     match outcome {
         Ok(output) => {
@@ -241,7 +292,16 @@ async fn execute(
             result["error"] = error;
         }
     }
-    if !checkpoint(run, fence, body, &result, digest, Some(terminal_seq), mode).await? {
+    let mut restored;
+    let body = if execution.replay.is_some() && mode == StartMode::Recover {
+        restored = body.clone();
+        restored["requestContext"] = execution.request_context;
+        restored["initialState"] = execution.state;
+        &restored
+    } else {
+        body
+    };
+    if !checkpoint(services, run, fence, body, &result, digest, Some(terminal_seq), mode).await? {
         return Ok(None);
     }
     Ok(Some(result))
@@ -327,7 +387,7 @@ async fn start_mode(
     let deadline = (mode == StartMode::Recover)
         .then(|| tokio::time::Instant::now() + RECOVERY_EXECUTION_LIMIT);
     let lease_result = with_cancelable_workflow_run_lease(run.pool, lease, async |fence| {
-        let execution = execute(run, body, admission_body, fence, &digest, input, mode);
+        let execution = execute(services, run, body, admission_body, fence, &digest, input, mode);
         match deadline {
             Some(deadline) => match tokio::time::timeout_at(deadline, execution).await {
                 Ok(result) => result,
@@ -477,9 +537,18 @@ pub(in crate::units) fn run_new<'a>(
     workflow_id: &'a str,
     body: &'a Value,
 ) -> BoxFuture<'a, Result<Value, Response>> {
+    run_with_id(services, scope, workflow_id, body, uuid::Uuid::new_v4().to_string())
+}
+
+fn run_with_id<'a>(
+    services: &'a Services<'_>,
+    scope: &'a StoredScope,
+    workflow_id: &'a str,
+    body: &'a Value,
+    run_id: String,
+) -> BoxFuture<'a, Result<Value, Response>> {
     Box::pin(async move {
         let workflow = lookup(services.storage, scope, workflow_id, services.headers).await?;
-        let run_id = uuid::Uuid::new_v4().to_string();
         let project_id = scope.project_key().to_owned();
         let run = MountedRun {
             pool: &services.storage.pool,
@@ -529,7 +598,8 @@ pub(in crate::units::workflows) async fn handle(
             );
         }
     };
-    let extensions = request.extensions().clone();
+    let mut extensions = request.extensions().clone();
+    extensions.insert(scope.clone());
     let body = match workflow_execution_body(request, headers, !streaming).await {
         Ok(body) => body,
         Err(response) => return response,

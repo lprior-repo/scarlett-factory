@@ -31,20 +31,8 @@ pub fn session_url(
     let origin = ui_origin(origin)?;
     Some(format!(
         "{origin}/factories/{}/workspaces/{}/threads/{}",
-        encode_uri_component(factory_project_id),
-        encode_uri_component(session_id),
-        encode_uri_component(thread_id),
+        crate::uri::encode_uri_component(factory_project_id),
+        crate::uri::encode_uri_component(session_id),
+        crate::uri::encode_uri_component(thread_id),
     ))
-}
-
-pub fn encode_uri_component(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
-            out.push(char::from(byte));
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
 }

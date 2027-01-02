@@ -12,6 +12,11 @@ use tower::ServiceExt;
 use super::configuration::{EnvironmentStore, McpServerStore};
 use super::*;
 
+#[path = "workflow-read-tests.rs"]
+mod workflow_reads;
+#[path = "definitions-source-tests.rs"]
+mod source_tests;
+
 fn test_principal() -> Principal {
     Principal::user(
         "https://issuer.example".to_owned(),
@@ -153,6 +158,12 @@ async fn db_pool() -> PgPool {
     .unwrap();
     sqlx::raw_sql(include_str!(
         "../../../../../migrations/0472-run-configuration-revisions.sql"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::raw_sql(include_str!(
+        "../../../../../migrations/0491-run-environment-local-policy.sql"
     ))
     .execute(&pool)
     .await
@@ -396,17 +407,17 @@ async fn valid_json_with_wrong_shape_is_unprocessable() {
 }
 
 #[tokio::test]
-async fn dot_source_is_refused_with_typed_error() {
+async fn workflow_source_is_refused_with_typed_error() {
     let (status, _, bytes) = send(
         app(lazy_pool()),
         "POST",
         "/api/v1/validate",
-        Some(manifest("digraph { a -> b }")),
+        Some(manifest("not a workflow")),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let body: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(body["errors"][0]["code"], "dot_source_unsupported");
+    assert_eq!(body["errors"][0]["code"], "workflow_source_unsupported");
 }
 
 #[tokio::test]
@@ -420,7 +431,13 @@ async fn invalid_yaml_is_validation_failure() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let body: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(body["errors"][0]["detail"], "Validation failed");
+    let detail = body["errors"][0]["detail"].as_str().unwrap();
+    assert!(detail.contains("workflow.yaml"));
+    assert!(detail.contains("line "));
+    assert!(detail.contains("column "));
+    assert_eq!(detail, scarlett_runtime::api_runs::versions::load_workflow(
+        "workflow.yaml", "nodes: [not valid"
+    ).err().unwrap().to_string());
 }
 
 #[tokio::test]
@@ -486,65 +503,33 @@ async fn render_returns_svg_content_type() {
 }
 
 #[tokio::test]
-async fn graph_source_rejects_malformed_run_id() {
-    let (status, _, bytes) = send(
-        app(lazy_pool()),
-        "GET",
-        "/api/v1/runs/not-a-run/graph/source",
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    let body: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(body["errors"][0]["detail"], "Invalid run ID.");
-}
-
-#[tokio::test]
-async fn db_run_graph_source_returns_compiled_dot() {
+async fn db_run_graph_returns_saved_workflow_image() {
     let pool = db_pool().await;
-    let scope = test_authority().scope();
-    seed_environment(&pool, &scope, "default", "marker").await;
-    let stored = create_version(&pool).await;
-    let state = AppState {
-        configuration: Arc::new(PgConfigurationStore::new(pool.clone(), false)),
-        pool: pool.clone(),
-        runs: Arc::new(PgRunDefinitions::new(pool.clone())),
-        authority: Arc::new(FakeAuthority),
-    };
+    let (app, scope) = isolated_app(pool.clone());
+    seed_environment(&pool, &scope, "default", "graph-test").await;
+    let version = create_version_in(&pool, &scope).await;
     let (status, _, bytes) = send(
-        router(state),
+        app.clone(),
         "POST",
         "/api/v1/runs",
-        Some(serde_json::to_value(run_intent(stored.id, None)).unwrap()),
+        Some(serde_json::to_value(run_intent(version.id, None)).unwrap()),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
     let created: Value = serde_json::from_slice(&bytes).unwrap();
+    let id = created["id"].as_str().unwrap();
     let (status, headers, bytes) = send(
-        router(AppState {
-            configuration: Arc::new(PgConfigurationStore::new(pool.clone(), false)),
-            pool,
-            runs: Arc::new(FakeRuns::new()),
-            authority: Arc::new(FakeAuthority),
-        }),
+        app,
         "GET",
-        &format!(
-            "/api/v1/runs/{}/graph/source",
-            created["id"].as_str().unwrap()
-        ),
+        &format!("/api/v1/runs/{id}/graph?direction=TB"),
         None,
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        headers.get(header::CONTENT_TYPE).unwrap(),
-        "text/vnd.graphviz; charset=utf-8"
-    );
-    let dot = String::from_utf8(bytes.to_vec()).unwrap();
-    assert!(dot.starts_with("digraph \"example\" {"));
-    assert!(dot.contains("rankdir=LR;"));
-    assert!(dot.contains("\"start\" [label=\"start\"];"));
-    assert!(!dot.contains("version: scarlett/v1"));
+    assert_eq!(headers.get(header::CONTENT_TYPE).unwrap(), "image/svg+xml");
+    let image = std::str::from_utf8(&bytes).unwrap();
+    assert!(image.starts_with("<svg"));
+    assert!(image.contains("start"));
 }
 
 #[tokio::test]

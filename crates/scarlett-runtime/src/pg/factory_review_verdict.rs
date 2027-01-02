@@ -5,10 +5,15 @@ use scarlett_core::board_engine::factory_contract::{
 use scarlett_core::board_engine::pull_requests::{
     PullRequestItem, pull_request_source_number, working_pull_request,
 };
+use scarlett_core::review_rubric::ReviewRubric;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Row, types::Json};
 use thiserror::Error;
+
+#[path = "acceptance_test_review.rs"]
+mod acceptance;
+pub use acceptance::{AcceptanceTestCheck, AcceptanceTestReview};
 
 const TOOL: &str = "factory_record_review_verdict";
 const MAX_FINDINGS_UTF16: usize = 20_000;
@@ -41,6 +46,8 @@ pub struct ReviewVerdictRequest<'a> {
     pub verdict: ReviewVerdict,
     pub reviewed_head_sha: &'a str,
     pub findings: Option<&'a str>,
+    pub acceptance_tests: AcceptanceTestReview,
+    pub rubric: &'a ReviewRubric,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -50,6 +57,8 @@ pub struct RecordedReviewVerdict {
     pub verdict: String,
     pub reviewed_head_sha: String,
     pub reviewed_at: String,
+    pub acceptance_tests: AcceptanceTestReview,
+    pub rubric: ReviewRubric,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub self_review_rounds: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -82,6 +91,10 @@ pub enum ReviewVerdictError {
     InvalidHeadSha,
     #[error("findings must contain non-whitespace text.")]
     InvalidFindings,
+    #[error("Approval requires clear checks for weakened, skipped, and special-cased tests.")]
+    AcceptanceTestsNotClear,
+    #[error("Approval requires a yes on every review question.")]
+    RubricNotApproved,
     #[error(
         "reviewedHeadSha {provided} is not the current head of this pull request. Review and record the verdict on {current}."
     )]
@@ -122,6 +135,12 @@ pub async fn record_review_verdict(
     request: ReviewVerdictRequest<'_>,
 ) -> Result<RecordedReviewVerdict, ReviewVerdictError> {
     let head_sha = normalized_head_sha(request.reviewed_head_sha)?;
+    if request.verdict == ReviewVerdict::Approve && !request.acceptance_tests.permits_approval() {
+        return Err(ReviewVerdictError::AcceptanceTestsNotClear);
+    }
+    if request.verdict == ReviewVerdict::Approve && !request.rubric.permits_approval() {
+        return Err(ReviewVerdictError::RubricNotApproved);
+    }
     if request
         .findings
         .is_some_and(|findings| findings.trim().is_empty())
@@ -356,6 +375,8 @@ async fn record_pull_request_review(
         verdict: request.verdict.as_str().to_owned(),
         reviewed_head_sha: head_sha.to_owned(),
         reviewed_at: recorded_at,
+        acceptance_tests: request.acceptance_tests,
+        rubric: request.rubric.clone(),
         self_review_rounds: None,
         note: None,
         card_revision: card.revision.saturating_add(1),
@@ -419,6 +440,11 @@ fn pull_request_review_metadata(
     metadata.insert("reviewedHeadSha".into(), context.head_sha.into());
     metadata.insert("reviewedAt".into(), recorded_at.into());
     metadata.insert("reviewFindings".into(), findings.into());
+    metadata.insert("reviewRubric".into(), json!(context.request.rubric));
+    metadata.insert(
+        "reviewAcceptanceTests".into(),
+        json!(context.request.acceptance_tests),
+    );
     metadata.remove("reviewCommentPosted");
     if let Some(number) = reviewed_number {
         metadata.insert("reviewedPullRequestNumber".into(), json!(number));
@@ -456,6 +482,8 @@ async fn record_self_review(
         verdict: request.verdict.as_str().to_owned(),
         reviewed_head_sha: head_sha.to_owned(),
         reviewed_at: recorded_at,
+        acceptance_tests: request.acceptance_tests,
+        rubric: request.rubric.clone(),
         self_review_rounds: Some(rounds),
         note: (request.verdict == ReviewVerdict::RequestChanges)
             .then(|| format!("Factory moves the card to {to} once this run ends.")),
@@ -504,6 +532,11 @@ fn self_review_metadata(
     metadata.insert("selfReviewVerdict".into(), request.verdict.as_str().into());
     metadata.insert("selfReviewedHeadSha".into(), context.head_sha.into());
     metadata.insert("selfReviewedAt".into(), recorded_at.into());
+    metadata.insert("selfReviewRubric".into(), json!(request.rubric));
+    metadata.insert(
+        "selfReviewAcceptanceTests".into(),
+        json!(request.acceptance_tests),
+    );
     metadata.insert(
         "selfReviewFindings".into(),
         findings.map_or(Value::Null, Value::from),
@@ -626,7 +659,9 @@ fn parent_verdict_metadata(
     let mut metadata = json!({
         "reviewVerdict": request.verdict.as_str(),
         "reviewedHeadSha": head_sha,
-        "reviewedAt": recorded_at
+        "reviewedAt": recorded_at,
+        "reviewAcceptanceTests": request.acceptance_tests,
+        "reviewRubric": request.rubric
     });
     if let (Some(number), Some(metadata)) = (reviewed_number, metadata.as_object_mut()) {
         metadata.insert("reviewedPullRequestNumber".into(), json!(number));

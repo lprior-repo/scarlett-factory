@@ -45,6 +45,22 @@ impl<'a> Context<'a> {
         })
     }
 
+    pub(super) fn effective(self, body: Option<&'a Value>) -> Cow<'a, Value> {
+        match (body, self.query) {
+            (Some(body), None) => Cow::Borrowed(body),
+            (None, Some(query)) => Cow::Owned(Value::Object(query)),
+            (None, None) => Cow::Owned(Value::Object(Map::new())),
+            (Some(_), Some(mut query)) => {
+                for (key, value) in self.body.into_iter().flatten() {
+                    if !query.contains_key(key) {
+                        query.insert(key.clone(), value.clone());
+                    }
+                }
+                Cow::Owned(Value::Object(query))
+            }
+        }
+    }
+
     fn fact(&self, key: &str) -> Option<&Value> {
         if key.starts_with("scarlett__") || matches!(key, "organizationId" | "user" | "__proto__") {
             return None;

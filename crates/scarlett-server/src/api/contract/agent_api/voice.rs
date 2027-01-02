@@ -29,8 +29,12 @@ const MULTIPART_OVERHEAD: usize = 65_536;
 pub(crate) const LISTEN_BODY_LIMIT: usize = MAX_TRANSCRIBE_AUDIO_BYTES + MULTIPART_OVERHEAD;
 const PROJECT_HEADER: &str = "x-scarlett-project";
 
+#[path = "voice-session.rs"]
+pub(super) mod session;
+
 pub(crate) fn router() -> Router<Original> {
     Router::new()
+        .route(session::OPERATION.path, any(session::upgrade))
         .route("/api/agents/{agent_id}/voice/listener", any(get_listener))
         .route("/api/agents/{agent_id}/voice/speakers", any(get_speakers))
         .route("/api/agents/{agent_id}/speakers", any(get_speakers))
@@ -154,9 +158,10 @@ async fn authorize_with_auth(
 ) -> Result<VoiceScope, Response> {
     let scope = project_scope(storage, &headers, &auth).await?;
     let found = agent_is_registered(agent_id)
-        || stored_agent_visible(storage, agent_id, &scope.stored)
+        || stored_agent(storage, agent_id, &scope.stored)
             .await
-            .map_err(|_| internal_error(&headers))?;
+            .map_err(|_| internal_error(&headers))?
+            .is_some();
     found
         .then_some(scope)
         .ok_or_else(|| agent_not_found(agent_id, &headers))
@@ -200,11 +205,11 @@ async fn project_scope(
     Ok(VoiceScope { voice, stored })
 }
 
-async fn stored_agent_visible(
+async fn stored_agent(
     storage: &ProjectReads,
     id: &str,
     scope: &StoredScope,
-) -> Result<bool, sqlx::Error> {
+) -> Result<Option<Value>, sqlx::Error> {
     let agent = stored_agents::get_resolved_in(
         &storage.pool,
         Some(scope),
@@ -212,7 +217,7 @@ async fn stored_agent_visible(
         "published",
     )
     .await?;
-    Ok(agent.is_some_and(|agent| {
+    Ok(agent.filter(|agent| {
         agent["status"] == "published"
             && agent_generate::visible(
                 agent["authorId"].as_str(),

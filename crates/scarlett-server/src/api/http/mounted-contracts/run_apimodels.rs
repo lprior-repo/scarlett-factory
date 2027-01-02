@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "classifier_contracts.rs"]
+mod classifier_contracts;
+
 /// Seeds a project owned by the local identity. `model_scope` is the raw
 /// `projects.model_scope` column value (`user`, `factory`, `hybrid`).
 async fn seed_project(fx: &Fixture, model_scope: &str) -> TestResult<String> {
@@ -81,7 +84,8 @@ async fn models_routes_require_a_known_project() -> TestResult {
     let router = catalog_router(&fx);
 
     // No project header: rejected before any catalog work.
-    let (status, body) = send(&router, Method::GET, "/api/v1/models", None).await?;
+    let (status, _, body) = raw_project(&router, Method::GET, "/api/v1/models", None, None).await?;
+    let body: Value = serde_json::from_slice(&body)?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(body["error"].as_str().is_some(), "{body}");
 

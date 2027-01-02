@@ -477,7 +477,14 @@ async fn prior_execution_is_project_scoped_and_replayed_separately() -> Result<(
     assert_eq!(current["status"], "success", "{current}");
     assert_eq!(current["execution"], 1);
     assert_eq!(current["outcomes"][0]["node"], "second");
+    sqlx::query("INSERT INTO flow.hold (run_id, reason, since) VALUES ($1, 'paused', now())")
+        .bind(run)
+        .execute(pool)
+        .await?;
+    let paused = owner::inspect(pool, "restart-history", run).await?;
+    assert_eq!(paused["paused"], true);
     let prior = owner::inspect_execution(pool, "restart-history", run, Some(0)).await?;
+    assert_eq!(prior["paused"], false);
     assert_eq!(prior["current_execution"], 1);
     assert_eq!(prior["execution"], 0);
     assert_eq!(prior["outcomes"][0]["node"], "first");

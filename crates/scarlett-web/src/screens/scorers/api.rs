@@ -69,6 +69,10 @@ async fn send(request: Request) -> Result<Response, ClientError> {
 }
 
 async fn get<T: DeserializeOwned>(url: &str, project_id: Option<&str>) -> Result<T, ClientError> {
+    #[cfg(test)]
+    if let Some(value) = super::page_tests::response(url, project_id) {
+        return serde_json::from_value(value).map_err(|error| ClientError::Decode(error.to_string()));
+    }
     let mut request = Request::get(url).header("accept", "application/json");
     if let Some(project_id) = project_id {
         request = request.header("X-Scarlett-Project", project_id);

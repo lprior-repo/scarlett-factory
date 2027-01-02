@@ -12,6 +12,9 @@ use super::*;
 use crate::fresh_schema::tests::Lab;
 use crate::units::contract::{Family, State};
 
+#[path = "http_tests.rs"]
+mod http_tests;
+
 fn replacement(environment_id: &str) -> AutomationReplace {
     serde_json::from_value(json!({
         "name": "Nightly",

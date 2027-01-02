@@ -249,7 +249,7 @@ async fn settle_agent_call_in(
     let at = to_db(at)?;
     for (id, unit, state, actual) in &rows {
         let value = if unit.as_deref() == Some("calls") {
-            actual_microusd.map(|_| 1)
+            Some(1)
         } else {
             actual_microusd
         };

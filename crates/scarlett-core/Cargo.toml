@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+scarlett-types = { path = "../scarlett-types" }
 base64 = "0.22"
 indexmap = "2"
 petgraph = { version = "=0.8.3", default-features = false, features = ["std"] }

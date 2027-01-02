@@ -193,7 +193,7 @@ mod tests {
         let item = RunStreamItem {
             run_id: "run".into(),
             stream_seq: 1,
-            kind: "petri".into(),
+            kind: "workflow".into(),
             id: "id".into(),
             recorded_at: 1,
             item: json!({"record":{"body":{"event":"run.started"}}}),

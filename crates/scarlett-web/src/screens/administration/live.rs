@@ -19,7 +19,7 @@ impl RunStreamItem {
     pub fn from_payload(payload: &Value) -> Option<Self> {
         let item = serde_json::from_value(payload.clone()).ok()?;
         let item: Self = item;
-        (item.kind == "petri" || item.kind == "platform").then_some(item)
+        (item.kind == "workflow" || item.kind == "platform").then_some(item)
     }
 
     pub fn key(&self) -> String {
@@ -62,7 +62,7 @@ impl RunStreamItem {
         if self.kind == "platform" {
             DebugCategory::Platform
         } else {
-            DebugCategory::Petri
+            DebugCategory::Workflow
         }
     }
 
@@ -101,7 +101,7 @@ pub enum DebugCategory {
     Lifecycle,
     Human,
     System,
-    Petri,
+    Workflow,
     Platform,
 }
 
@@ -112,7 +112,7 @@ impl DebugCategory {
         Self::Lifecycle,
         Self::Human,
         Self::System,
-        Self::Petri,
+        Self::Workflow,
         Self::Platform,
     ];
 
@@ -123,7 +123,7 @@ impl DebugCategory {
             Self::Lifecycle => "Lifecycle",
             Self::Human => "Human",
             Self::System => "System",
-            Self::Petri => "Petri",
+            Self::Workflow => "Workflow",
             Self::Platform => "Platform",
         }
     }
@@ -171,7 +171,7 @@ mod tests {
         RunStreamItem {
             run_id: run.into(),
             stream_seq: seq,
-            kind: "petri".into(),
+            kind: "workflow".into(),
             id: format!("coordinator/{seq}/0"),
             recorded_at: seq * 1000,
             item: json!({"record": {"body": {"event": "run.finished", "value": "done"}}}),
@@ -235,7 +235,7 @@ mod tests {
         assert_eq!(platform.category(), DebugCategory::Platform);
         assert!(platform.matches_category(DebugCategory::Platform));
         assert!(!platform.matches_category(DebugCategory::Lifecycle));
-        assert!(item("run", 2).matches_category(DebugCategory::Petri));
+        assert!(item("run", 2).matches_category(DebugCategory::Workflow));
         assert!(item("run", 2).matches_category(DebugCategory::Lifecycle));
         assert_eq!(DebugCategory::ALL.len(), 7);
         assert_eq!(DebugCategory::Lifecycle.label(), "Lifecycle");

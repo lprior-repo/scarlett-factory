@@ -22,10 +22,11 @@ pub async fn delays(
         "SELECT GREATEST(0.0, CEIL(EXTRACT(EPOCH FROM (t.due_at - statement_timestamp())) * 1000.0))::bigint
          FROM flow.timer t
          JOIN flow.run r ON r.run_id = t.run_id
-         WHERE r.shard = t.shard
+         WHERE r.shard = t.shard AND isfinite(t.due_at)
            AND r.execution = t.execution
            AND r.shard = $1
            AND r.status IN ('running','waiting-budget')
+           AND (t.stall_ms IS NULL OR (r.status = 'running' AND NOT EXISTS (SELECT 1 FROM flow.hold h WHERE h.run_id = r.run_id)))
          ORDER BY t.due_at, t.run_id, t.execution, t.firing, t.attempt, t.kind
          LIMIT $2",
     )
@@ -60,10 +61,11 @@ pub async fn due(
         "SELECT t.run_id, t.execution, t.firing, t.attempt, t.kind
          FROM flow.timer t
          JOIN flow.run r ON r.run_id = t.run_id
-         WHERE r.shard = t.shard
+         WHERE r.shard = t.shard AND isfinite(t.due_at)
            AND r.execution = t.execution
            AND r.shard = $1
            AND r.status IN ('running','waiting-budget')
+           AND (t.stall_ms IS NULL OR (r.status = 'running' AND NOT EXISTS (SELECT 1 FROM flow.hold h WHERE h.run_id = r.run_id)))
            AND t.due_at <= statement_timestamp()
            AND NOT (t.kind = 'timeout' AND EXISTS (
                SELECT 1 FROM flow.hold h JOIN flow.step s ON s.run_id = h.run_id

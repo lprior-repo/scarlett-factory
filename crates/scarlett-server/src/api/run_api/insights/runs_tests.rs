@@ -197,7 +197,7 @@ async fn usage_sums_retries_without_replay_duplicates_and_hides_foreign_projects
             1,
             attempt,
             Some("embedded"),
-            Some("model-a"),
+            Some(if attempt == 0 { "model-a" } else { "model-b" }),
             Some((8, 5, 3, 0, 0, 2)),
             Some("2026-12-01T00:00:00Z"),
             Some(2 + i32::from(attempt)),
@@ -255,6 +255,13 @@ async fn usage_sums_retries_without_replay_duplicates_and_hides_foreign_projects
         })
     );
     assert_eq!(usage["totals"]["usage"]["cost"]["usd_micros"], 20);
+    let by_model = usage["by_model"].as_array().unwrap();
+    assert_eq!(by_model.len(), 2);
+    for (row, model) in by_model.iter().zip(["model-a", "model-b"]) {
+        assert_eq!(row["model"]["model_id"], model);
+        assert_eq!(row["usage"]["tokens"]["input"], 8);
+        assert_eq!(row["usage"]["cost"]["usd_micros"], 10);
+    }
     assert_eq!(usage["stages"].as_array().unwrap().len(), 2);
     assert_eq!(usage["stages"][1]["stage"]["id"], "propose");
     assert_eq!(usage["stages"][1]["timing"]["wall_time_ms"], 5000);

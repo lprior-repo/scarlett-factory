@@ -4,6 +4,8 @@ mod layout;
 mod summary;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod route_tests;
 
 pub use credentials::{GithubScreen, LlmScreen};
 pub use forms::{ObjectStoreScreen, SandboxScreen, ServerScreen};

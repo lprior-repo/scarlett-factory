@@ -15,6 +15,69 @@ const SESSION_ID: &str = "project-signal-session";
 const THREAD_ID: &str = "project-signal-thread";
 
 #[tokio::test]
+async fn project_event_feed_preserves_attribution_and_scope() -> TestResult {
+    let fx = fixture().await?;
+    let router = integration_router(&fx, &["github"]);
+    scarlett_runtime::events::ensure_schema(&fx.pool).await?;
+    seed_project_signals(&fx.pool).await?;
+    sqlx::query("INSERT INTO scarlett.event (idem_key, kind, at, org_id, factory_project_id, work_item_id, run_id, role, attempt, model, detail) VALUES ('event-feed-start', 'run_start', now(), 'local', $1, 'item', 'event-feed-run', 'build', 1, 'model-a', '{\"tier\":\"fast\",\"lane\":\"feature\"}')")
+        .bind(PROJECT).execute(&fx.pool).await?;
+    sqlx::query("INSERT INTO scarlett.event (idem_key, kind, at, org_id, factory_project_id, work_item_id, run_id, role, attempt, outcome, failure_class, tokens, cost_usd, detail) VALUES ('event-feed-end', 'run_end', now(), 'local', $1, 'item', 'event-feed-run', 'build', 1, 'error', 'wrong_route', 42, 1.25, '{\"gpuCost\":0.5,\"reason\":\"capacity\"}')")
+        .bind(PROJECT).execute(&fx.pool).await?;
+    sqlx::query("INSERT INTO scarlett.event (idem_key, kind, at, org_id, factory_project_id, work_item_id, run_id, role, attempt, detail) VALUES ('event-feed-other', 'run_start', now(), 'local', $1, 'other', 'other-run', 'build', 1, '{}')")
+        .bind(OTHER_PROJECT).execute(&fx.pool).await?;
+    let uri = format!("/web/factory/projects/{PROJECT}/events");
+    let (status, body) = send(&router, Method::GET, &uri, None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let events = body["events"].as_array().unwrap();
+    let end = events.iter().find(|event| event["kind"] == "run_end").unwrap();
+    assert_eq!(end["workItemId"], "item");
+    assert_eq!(end["station"], "build");
+    assert_eq!(end["tier"], "fast");
+    assert_eq!(end["lane"], "feature");
+    assert_eq!(end["model"], "model-a");
+    assert_eq!(end["failureCause"], "wrong_route");
+    assert_eq!(end["tokens"], 42);
+    assert_eq!(end["costUsd"], 1.25);
+    assert_eq!(end["gpuCost"], 0.5);
+    assert_eq!(end["detail"]["reason"], "capacity");
+    assert!(!events.iter().any(|event| event["workItemId"] == "other"));
+    let id = end["id"].as_i64().unwrap();
+    let (status, next) = send(&router, Method::GET, &format!("{uri}?after={id}"), None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(next["events"].as_array().unwrap().is_empty());
+    let (status, _) = send(&router, Method::GET, &format!("/web/factory/projects/{FOREIGN_PROJECT}/events"), None).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+#[tokio::test]
+async fn metrics_accept_missing_human_card_stages_and_history() -> TestResult {
+    let fx = fixture().await?;
+    let router = integration_router(&fx, &["github"]);
+    scarlett_runtime::events::ensure_schema(&fx.pool).await?;
+    seed_project_signals(&fx.pool).await?;
+    let uri = format!("/web/factory/projects/{PROJECT}/metrics?from=2026-01-01&to=2026-01-31");
+    sqlx::query("UPDATE factory_board_items SET stages = 'null'::jsonb WHERE org_id = 'local' AND factory_project_id = $1 AND id = 'f7100000-0000-4000-8000-000000000096'::uuid")
+        .bind(PROJECT)
+        .execute(&fx.pool)
+        .await?;
+    let (status, metrics) = send(&router, Method::GET, &uri, None).await?;
+    assert_eq!(status, StatusCode::OK, "{metrics}");
+    assert_eq!(metrics["metrics"]["leadTime"], json!({"samples": 2, "medianMs": 172_800_000, "p90Ms": 432_000_000}));
+
+    sqlx::query("UPDATE factory_board_items SET stage_history = 'null'::jsonb WHERE org_id = 'local' AND factory_project_id = $1 AND id = 'f7100000-0000-4000-8000-000000000096'::uuid")
+        .bind(PROJECT)
+        .execute(&fx.pool)
+        .await?;
+    let (status, metrics) = send(&router, Method::GET, &uri, None).await?;
+    assert_eq!(status, StatusCode::OK, "{metrics}");
+    assert_eq!(metrics["metrics"]["leadTime"], json!({"samples": 1, "medianMs": 432_000_000, "p90Ms": 432_000_000}));
+    assert_eq!(metrics["metrics"]["wipTotal"], 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn project_signal_routes_return_scoped_seeded_data() -> TestResult {
     let fx = fixture().await?;
     let router = integration_router(&fx, &["github"]);
@@ -53,7 +116,10 @@ async fn project_signal_routes_return_scoped_seeded_data() -> TestResult {
             .unwrap()["count"],
         1
     );
-    assert_eq!(metrics["metrics"]["leadTime"]["samples"], 1);
+    assert_eq!(
+        metrics["metrics"]["leadTime"],
+        json!({"samples": 2, "medianMs": 172_800_000, "p90Ms": 432_000_000})
+    );
     assert_eq!(metrics["metrics"]["wipTotal"], 1);
     assert_eq!(
         metrics["metrics"]["sourceMix"],
@@ -83,6 +149,13 @@ async fn project_signal_routes_return_scoped_seeded_data() -> TestResult {
         assert_eq!(status, expected, "{query}: {daily}");
         if query.ends_with("01-07") {
             assert_eq!(daily["date"], "2026-01-07");
+            assert_eq!(daily["weeklyConstraint"]["board"], "work");
+            assert_eq!(daily["weeklyConstraint"]["phase"], "planning");
+            assert!(
+                daily["weeklyConstraint"]["weeks"][0]["waitMs"]
+                    .as_i64()
+                    .is_some_and(|wait| wait > 0)
+            );
         }
     }
     let uri = format!("/web/factory/projects/{FOREIGN_PROJECT}/daily");
@@ -308,6 +381,10 @@ async fn seed_project_signals(pool: &sqlx::PgPool) -> TestResult {
         .bind(PROJECT)
         .execute(pool)
         .await?;
+    sqlx::query("INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at) VALUES ('f7100000-0000-4000-8000-000000000097', 'local', $1, 'Human work', '2026-01-01T00:00:00Z', '2026-01-03T00:00:00Z')")
+        .bind(PROJECT)
+        .execute(pool)
+        .await?;
     sqlx::query("INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at) VALUES ('f7100000-0000-4000-8000-000000000099', 'local', $1, 'Unrelated metrics card', '2026-01-01T00:00:00Z', '2026-01-07T00:00:00Z')")
         .bind(OTHER_PROJECT)
         .execute(pool)
@@ -340,11 +417,15 @@ async fn seed_project_signals(pool: &sqlx::PgPool) -> TestResult {
         .bind(PROJECT)
         .execute(pool)
         .await?;
+    sqlx::query("INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages, stage_history, sessions, created_by, created_at, updated_at) VALUES ('f7100000-0000-4000-8000-000000000096', 'local', $1, 'f7100000-0000-4000-8000-000000000097', 'work', '[\"done\"]'::jsonb, '[{\"stage\":\"done\",\"enteredAt\":\"2026-01-03T00:00:00.000Z\",\"by\":\"local\"}]'::jsonb, '{}'::jsonb, 'local', '2026-01-01T00:00:00Z', '2026-01-03T00:00:00Z')")
+        .bind(PROJECT)
+        .execute(pool)
+        .await?;
     sqlx::query("INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages, stage_history, sessions, created_by, created_at, updated_at) VALUES ('f7100000-0000-4000-8000-000000000098', 'local', $1, 'f7100000-0000-4000-8000-000000000099', 'work', '[\"done\"]'::jsonb, '[{\"stage\":\"done\",\"enteredAt\":\"2026-01-07T00:00:00.000Z\",\"by\":\"local\"}]'::jsonb, '{}'::jsonb, 'local', '2026-01-01T00:00:00Z', '2026-01-07T00:00:00Z')")
         .bind(OTHER_PROJECT)
         .execute(pool)
         .await?;
-    sqlx::query("INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages, stage_history, sessions, created_by, created_at, updated_at) VALUES ($1::uuid, 'local', $2, $3::uuid, 'work', '[\"planning\"]'::jsonb, '[{\"stage\":\"planning\",\"enteredAt\":\"2026-01-01T00:00:00.000Z\",\"exitedAt\":\"2026-01-06T00:00:00.000Z\",\"exitedBy\":\"local\"},{\"stage\":\"done\",\"enteredAt\":\"2026-01-06T00:00:00.000Z\",\"by\":\"local\"}]'::jsonb, $4::jsonb, 'local', '2026-01-01T00:00:00Z', '2026-01-06T00:00:00Z')")
+    sqlx::query("INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages, stage_history, sessions, created_by, created_at, updated_at) VALUES ($1::uuid, 'local', $2, $3::uuid, 'work', '[\"planning\"]'::jsonb, '[{\"stage\":\"planning\",\"enteredAt\":\"2026-01-03T00:00:00.000Z\",\"exitedAt\":\"2026-01-06T00:00:00.000Z\",\"exitedBy\":\"local\"},{\"stage\":\"done\",\"enteredAt\":\"2026-01-06T00:00:00.000Z\",\"by\":\"local\"}]'::jsonb, $4::jsonb, 'local', '2026-01-03T00:00:00Z', '2026-01-06T00:00:00Z')")
         .bind(BOARD_ITEM)
         .bind(PROJECT)
         .bind(WORK_ITEM)

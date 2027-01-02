@@ -38,21 +38,24 @@ struct MountState {
 /// HTTP LLM port, with project authentication applied to every route.
 pub fn router(storage: ProjectReads) -> Router<Original> {
     let storage = Arc::new(storage);
-    let catalog = registry_catalog();
-    let service = ModelsService::new(
-        Arc::clone(&catalog),
-        Arc::new(StorageCredentials::new(
-            Arc::clone(&storage),
-            Arc::clone(&catalog),
-        )),
-        Arc::new(HttpLlm::new(Arc::clone(&storage), catalog)),
-    );
-    models::router(service)
+    let models = service(Arc::clone(&storage));
+    models::router(models.clone())
+        .merge(super::classifiers::router(storage.pool.clone(), models.clone()))
+        .merge(super::model_gateways::router(models))
         .layer(axum::middleware::from_fn_with_state(
             MountState { storage },
             project_caller,
         ))
         .with_state::<Original>(())
+}
+
+pub(super) fn service(storage: Arc<ProjectReads>) -> ModelsService {
+    let catalog = registry_catalog();
+    ModelsService::new(
+        Arc::clone(&catalog),
+        Arc::new(StorageCredentials::new(Arc::clone(&storage), Arc::clone(&catalog))),
+        Arc::new(HttpLlm::new(storage, catalog)),
+    )
 }
 
 async fn project_caller(

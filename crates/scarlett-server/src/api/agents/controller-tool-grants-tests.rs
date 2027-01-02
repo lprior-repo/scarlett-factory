@@ -26,6 +26,7 @@ async fn saved_grant_survives_reload_and_deny_or_revoke_changes_the_next_call() 
     crate::fresh_schema::reconcile_scarlett_tables(&storage.pool).await?;
     tool_grants::ensure_schema(&storage.pool).await?;
     ensure_thread(&storage.pool, THREAD, RESOURCE, REPOSITORY).await?;
+    sqlx::query(r#"UPDATE scarlett_threads SET metadata = metadata || '{"permissionRules":{"categories":{"edit":"ask"}}}'::jsonb WHERE id = $1 AND "resourceId" = $2"#).bind(THREAD).bind(RESOURCE).execute(&storage.pool).await?;
     let hub = Arc::new(ApprovalHub::default());
     let policies = Scoped {
         pool: storage.pool.clone(),

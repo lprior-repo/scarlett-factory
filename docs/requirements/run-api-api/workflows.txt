@@ -1,3 +1,3 @@
-run-api-api:GET /api/v1/workflows | pending | workflows | docs/public/api-reference/run-api-api.yaml:5188 | FB03 listWorkflows | - | -
-run-api-api:GET /api/v1/workflows/{name} | pending | workflows | docs/public/api-reference/run-api-api.yaml:5214 | FB03 retrieveWorkflow | - | -
-run-api-api:GET /api/v1/workflows/{name}/runs | pending | workflows | docs/public/api-reference/run-api-api.yaml:5253 | FB03 listWorkflowRuns | - | -
+run-api-api:GET /api/v1/workflows | pending | workflows | docs/public/api-reference/run-api-api.yaml:5188 | FB03 listWorkflows | - | built, needs test: Assert the mounted GET route returns the documented successful response and data.
+run-api-api:GET /api/v1/workflows/{name} | pending | workflows | docs/public/api-reference/run-api-api.yaml:5214 | FB03 retrieveWorkflow | - | built, needs test: Assert the mounted GET route returns the documented successful response and data.
+run-api-api:GET /api/v1/workflows/{name}/runs | pending | workflows | docs/public/api-reference/run-api-api.yaml:5253 | FB03 listWorkflowRuns | - | built, needs test: Assert the mounted GET route returns the documented successful response and data.

@@ -34,7 +34,7 @@ use crate::units::agent_controller::test_support::storage_at;
 use crate::units::contract::{
     ApiPrincipal, CredentialKind, CredentialStore, NewCredential, PrincipalKind,
 };
-use crate::units::{DispatchRuntime, Original, contract, gate};
+use crate::units::{DispatchRuntime, Original, contract};
 
 type TestResult = Result<(), Box<dyn Error>>;
 type Client = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -197,7 +197,6 @@ impl Server {
             .layer(from_fn(|req, next| async move {
                 contract::dispatch(req, next).await
             }))
-            .layer(from_fn(gate::handle))
             .layer(Extension(Access(runs.clone())))
             .layer(Extension(terminals.clone()));
         let app = tower::ServiceBuilder::new()
@@ -392,9 +391,10 @@ async fn typing_runs_in_the_run_directory_and_resize_reaches_the_shell() -> Test
         Some(&HeaderValue::from_static("scarlett.v1"))
     );
     assert_eq!(next_text(&mut client).await?, r#"{"type":"ready"}"#);
-    type_line(&mut client, "echo \"<$((6 * 7))|$PWD>\"; stty size\n").await?;
+    type_line(&mut client, "echo \"<$((6 * 7))|$PWD>\"\n").await?;
     let expected = format!("<42|{}>", server.directory.path().canonicalize()?.display());
     read_until(&mut client, &expected).await?;
+    type_line(&mut client, "stty size\n").await?;
     read_until(&mut client, "32 120").await?;
     control(&mut client, r#"{"type":"resize","cols":91,"rows":27}"#).await?;
     type_line(&mut client, "stty size\n").await?;
@@ -419,8 +419,6 @@ async fn a_foreign_origin_is_refused_before_project_and_run_are_looked_up() -> T
             }]})
         );
     }
-    let (status, _) = server.refusal(&RUN.to_string(), None, OFFER).await?;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert!(server.runs.take_calls().is_empty());
     Ok(())
 }
@@ -442,6 +440,9 @@ async fn project_then_run_are_checked_before_the_upgrade() -> TestResult {
         assert_eq!(actual, status, "{run} {offer}: {body}");
         assert_eq!(server.runs.take_calls(), calls);
     }
+    let mut client = server.open().await?;
+    type_line(&mut client, "echo terminal-authorized\n").await?;
+    read_until(&mut client, "terminal-authorized").await?;
     Ok(())
 }
 
@@ -464,6 +465,9 @@ async fn sandboxes_without_a_terminal_answer_with_an_error_frame() -> TestResult
         );
         assert!(matches!(next_frame(&mut client).await?, Message::Close(_)));
     }
+    let mut client = server.open().await?;
+    type_line(&mut client, "echo terminal-available\n").await?;
+    read_until(&mut client, "terminal-available").await?;
     Ok(())
 }
 
@@ -514,6 +518,7 @@ async fn leaving_the_shell_sends_its_last_output_then_closed() -> TestResult {
     assert!(output.contains("last-5"), "{output:?}");
     assert_eq!(text, r#"{"type":"closed"}"#);
     assert!(pids.iter().all(|pid| !running(*pid)));
+    assert!(matches!(next_frame(&mut client).await?, Message::Close(_)));
     Ok(())
 }
 
@@ -578,10 +583,16 @@ async fn open_terminals_are_limited_and_closing_one_frees_its_place() -> TestRes
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     clients.pop();
     let deadline = Instant::now() + WAIT;
-    while server.connect(RUN).await.is_err() {
-        assert!(Instant::now() < deadline, "the place was not freed");
-        sleep(Duration::from_millis(20)).await;
-    }
+    let mut replacement = loop {
+        match server.connect(RUN).await {
+            Ok(client) => break client,
+            Err(_) => {
+                assert!(Instant::now() < deadline, "the place was not freed");
+                sleep(Duration::from_millis(20)).await;
+            }
+        }
+    };
+    assert_eq!(next_text(&mut replacement).await?, r#"{"type":"ready"}"#);
     Ok(())
 }
 
@@ -589,10 +600,13 @@ async fn open_terminals_are_limited_and_closing_one_frees_its_place() -> TestRes
 async fn stopping_the_server_ends_every_terminal() -> TestResult {
     let mut server = Server::start().await?;
     let mut client = server.open().await?;
+    let mut second = server.open().await?;
     let pids = server.shell_with_job(&mut client).await?;
     server.stop.send_replace(true);
     assert_eq!(next_text(&mut client).await?, r#"{"type":"closed"}"#);
+    assert_eq!(next_text(&mut second).await?, r#"{"type":"closed"}"#);
     drop(client);
+    drop(second);
     timeout(WAIT, &mut server.task).await???;
     server.terminals.drain().await?;
     assert!(pids.iter().all(|pid| !running(*pid)));
@@ -812,7 +826,17 @@ async fn preflight_authorizes_without_upgrading_or_opening_a_shell() -> TestResu
     let directory = tempfile::tempdir()?;
     let path = directory.path().to_string_lossy().into_owned();
     let runs = Arc::new(Runs {
-        directories: HashMap::from([((PROJECT, RUN), path)]),
+        directories: HashMap::from([
+            ((PROJECT, RUN), path),
+            (
+                (PROJECT, BROKEN_RUN),
+                directory
+                    .path()
+                    .join("missing")
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+        ]),
         calls: Mutex::default(),
         revoked: Mutex::default(),
     });
@@ -963,22 +987,25 @@ async fn the_mounted_server_routes_the_terminal_path() -> TestResult {
     .layer(Extension(Terminals::new(stopped, None)));
     for (origin, status, detail) in [
         (
-            "http://evil.example",
+            Some("http://evil.example"),
             StatusCode::FORBIDDEN,
             "WebSocket origin is not allowed.",
         ),
         (
-            "http://localhost",
+            Some("http://localhost"),
             StatusCode::UNAUTHORIZED,
             "Authentication required.",
         ),
+        (None, StatusCode::UNAUTHORIZED, "Authentication required."),
     ] {
-        let request = axum::http::Request::builder()
+        let mut request = axum::http::Request::builder()
             .extension(crate::connection_metadata::loopback())
             .uri(format!("/api/v1/runs/{RUN}/terminal"))
-            .header(header::HOST, "localhost")
-            .header(header::ORIGIN, origin)
-            .body(axum::body::Body::empty())?;
+            .header(header::HOST, "localhost");
+        if let Some(origin) = origin {
+            request = request.header(header::ORIGIN, origin);
+        }
+        let request = request.body(axum::body::Body::empty())?;
         let response = app.clone().oneshot(request).await?;
         assert_eq!(response.status(), status);
         let body = axum::body::to_bytes(response.into_body(), 4096).await?;

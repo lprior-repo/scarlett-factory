@@ -33,6 +33,7 @@ async fn completed_output_run(router: &Router, run_id: &str) -> TestResult<Value
 #[tokio::test]
 async fn mounted_workflow_time_travel_routes_replay_and_persist_processor_output() -> TestResult {
     let fx = fixture().await?;
+    scarlett_runtime::pg::workflow_schema::initialize_public_workflow_schema(&fx.pool).await?;
     let router = router_for(&fx).await?;
 
     let run_id = "history-mounted-ack";

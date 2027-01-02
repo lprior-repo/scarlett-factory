@@ -144,6 +144,19 @@ pub trait AsyncToolRunner: Send {
         self.run(name, args)
     }
 
+    fn execute_in_round<'a>(
+        &'a mut self,
+        name: &'a str,
+        args: &'a Value,
+        remaining_rounds: usize,
+    ) -> TurnFuture<'a, Result<InteractiveTool, FactoryError>> {
+        Box::pin(async move {
+            self.run_in_round(name, args, remaining_rounds)
+                .await
+                .map(InteractiveTool::Result)
+        })
+    }
+
     fn take_failed_repair(&mut self) -> Option<FailedRepairEvidence> {
         None
     }

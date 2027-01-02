@@ -88,6 +88,8 @@ struct PreparedStart {
     firing: FiringId,
     attempt: u32,
     timeout: Option<u64>,
+    stall: Option<u64>,
+    run_stall: Option<u64>,
     key: StepKey,
     queue: String,
     machine: String,
@@ -145,6 +147,8 @@ fn prepare_start(active: &Active, command: Command) -> Result<PreparedStart, Err
         firing,
         attempt,
         timeout: step.timeout_ms,
+        stall: step.stall_ms,
+        run_stall: step.run_stall_ms,
         key,
         queue: queue.to_owned(),
         machine: machine.to_owned(),
@@ -360,6 +364,16 @@ impl<P: Policy> Turn<'_, P> {
                 "timeout",
                 timeout,
             )?);
+        }
+        let step_stall = if prepared.queue != "wait" || prepared.job.kind == "workflow" {
+            prepared.stall
+        } else {
+            None
+        };
+        for (kind, limit) in [("stall", step_stall), ("run_stall", prepared.run_stall)] {
+            if let Some(ms) = limit.filter(|ms| *ms != 0) {
+                self.save.timers.push(timer(prepared.firing, prepared.attempt, kind, ms)?);
+            }
         }
         self.save.steps.push(QueuedStep {
             firing: prepared.key.firing,

@@ -2,6 +2,9 @@ use dioxus::prelude::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+#[cfg(test)]
+mod tests;
+
 use super::super::routes::Route;
 use crate::api;
 use crate::screens::runs::client::{
@@ -310,7 +313,7 @@ fn WorkflowList(
                                     "live-start-workflow"
                                 },
                                 aria_current: (selected.as_deref() == Some(workflow.slug.as_str()))
-                                    .then_some("true"),
+                                    .then_some("page"),
                                 "{workflow.name}"
                             }
                             span { class: "live-start-workflow-file", "{workflow.filename}" }

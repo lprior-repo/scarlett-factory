@@ -52,12 +52,23 @@ pub(super) async fn run_git(
     args: &[&str],
 ) -> Result<Vec<u8>, MaterializeError> {
     let workspace_file = open_workspace(workspace)?;
-    let mut command = confined_git(mirror, workspace_file, &limits.resources);
+    let mut command = confined_git(Some(mirror), workspace_file, &limits.resources);
     command.args(args);
     run_bounded(&mut command).await
 }
 
-fn confined_git(mirror: &Path, workspace: File, limits: &ResourceLimits) -> Command {
+pub(super) async fn run_workspace_git(
+    workspace: &Path,
+    limits: &Limits,
+    args: &[&str],
+) -> Result<Vec<u8>, MaterializeError> {
+    let workspace = open_workspace(workspace)?;
+    let mut command = confined_git(None, workspace, &limits.resources);
+    command.args(args);
+    run_bounded(&mut command).await
+}
+
+fn confined_git(mirror: Option<&Path>, workspace: File, limits: &ResourceLimits) -> Command {
     let mut command = Command::new(BWRAP);
     command
         .kill_on_drop(true)
@@ -95,7 +106,10 @@ fn confined_git(mirror: &Path, workspace: File, limits: &ResourceLimits) -> Comm
     for (target, link) in merged_usr_symlinks() {
         command.arg("--symlink").arg(target).arg(link);
     }
-    command.arg("--ro-bind").arg(mirror).arg("/mirror").args([
+    if let Some(mirror) = mirror {
+        command.arg("--ro-bind").arg(mirror).arg("/mirror");
+    }
+    command.args([
         "--bind-fd",
         "0",
         "/workspace",

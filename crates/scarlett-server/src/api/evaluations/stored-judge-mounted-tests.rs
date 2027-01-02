@@ -7,12 +7,13 @@ use axum::routing::post;
 use axum::{Extension, Json, Router};
 use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use tokio::task::JoinHandle;
 
+use super::LOCAL_PROJECT_ID as PROJECT;
 use super::{LOCAL_PROJECT_ID, OTHER_PROJECT_ID, fixture, score_body, send, send_for_project};
 use crate::units::agent_generate::ProviderEndpointOverride;
-use crate::units::stored_resources::test_support::PROJECT;
 use crate::units::stored_judge_runtime::StoredJudgeConfig;
 
 const GENERATE: &str = "/api/agents/workflow-builder/generate";
@@ -28,6 +29,7 @@ const PARENT_SPAN: &str = "abcdef0123456789";
 const NO_AGENT_TERMINAL: &str = "Omit the final Responses status.";
 const NO_JUDGE_TERMINAL: &str = "Omit the judge finish reason.";
 const OUT_OF_RANGE_JUDGE: &str = "Return a score outside the configured scale.";
+const SLOW_JUDGE: &str = "Delay the judge response for deadline coverage.";
 
 #[derive(Default)]
 struct Requests {
@@ -148,12 +150,16 @@ async fn judge(
     );
     let prompt = body["messages"][1]["content"].as_str().unwrap();
     let omit_terminal = prompt.contains(NO_JUDGE_TERMINAL);
+    let slow = prompt.contains(SLOW_JUDGE);
     let score = if prompt.contains(OUT_OF_RANGE_JUDGE) {
         0.25
     } else {
         0.73
     };
     capture.lock().unwrap().judge.push(body);
+    if slow {
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    }
     let mut choice = json!({"message":{"content":json!({"score":score,"reason":"Faithful final answer."}).to_string()}});
     if !omit_terminal {
         choice["finish_reason"] = json!("stop");
@@ -271,6 +277,33 @@ async fn read_run_for_project(
 }
 
 #[tokio::test]
+async fn scoring_deadline_preserves_completed_and_uncertain_outcomes() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    publish_judge(&router, &pool).await?;
+    let model = Loopback::start().await?;
+    let router = model.generation_only(router).layer(Extension(StoredJudgeConfig::gateway(
+        &model.base, "fixture-judge-key",
+    )?));
+    let mut post = request("deadline-outcomes", json!({
+        "a-local":{"scorer":"answer-similarity"},
+        "b-judge":{"scorer":JUDGE,"sampling":{"type":"none"}}
+    }));
+    post["messages"] = json!(SLOW_JUDGE);
+    let (status, body) = crate::units::stored_judge_runtime::LIVE_BUDGET.scope(
+        std::time::Duration::from_secs(1),
+        send(&router, Method::POST, GENERATE, Some(post)),
+    ).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["scorerOutcomes"][0]["scorerId"], "answer-similarity");
+    assert_eq!(body["scorerOutcomes"][0]["status"], "not_scorable");
+    assert_eq!(body["scorerOutcomes"][1]["scorerId"], JUDGE);
+    assert_eq!(body["scorerOutcomes"][1]["reason"], "score evaluation outcome unknown");
+    assert_eq!(model.judge_calls(), 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_generate_scores_only_the_completed_run_and_reads_the_durable_row()
 -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
@@ -380,6 +413,30 @@ async fn mounted_generate_scores_only_the_completed_run_and_reads_the_durable_ro
     assert_persistence_only_and_failed_write(&on, &pool, &model).await?;
     assert_terminal_and_run_id(&on, &pool, &model).await?;
     assert_lock_timeout(&on, &pool, &model).await?;
+    assert_claim_contention(&on, &pool, &model).await?;
+    let run = "live-keywords";
+    let post = request(run, json!({
+        "coverage":{"scorer":"keyword-coverage","keywords":["workflow", "missingword"]},
+        "similarity":{"scorer":"answer-similarity"}
+    }));
+    let (status, body) = send(&off, Method::POST, GENERATE, Some(post)).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["scorerOutcomes"][0]["status"], "not_scorable");
+    let scores = read_run(&off, run).await?;
+    assert_eq!(scores[0]["scorerId"], "keyword-coverage");
+    assert_eq!(scores[0]["score"], 0.5);
+    let run = "live-large-input";
+    let mut post = request(run, json!({
+        "a-judge":{"scorer":JUDGE_NAME,"sampling":{"type":"none"}},
+        "b-local":{"scorer":"keyword-coverage","keywords":["workflow", "missingword"]}
+    }));
+    post["messages"] = json!("x".repeat(70_000));
+    let (status, body) = send(&on, Method::POST, GENERATE, Some(post)).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let scores = read_run(&on, run).await?;
+    assert_eq!(scores.as_array().unwrap().len(), 1, "{scores}");
+    assert_eq!(scores[0]["scorerId"], "keyword-coverage");
+    assert_eq!(scores[0]["score"], 0.5);
     Ok(())
 }
 
@@ -434,6 +491,8 @@ async fn assert_skips(on: &Router, off: &Router, model: &Loopback) -> Result<(),
         })
     );
     let (status, registry) = send(on, Method::GET, "/api/scores/scorers", None).await?;
+    assert_eq!(registry["answer-relevancy"]["isRegistered"], true);
+    assert_eq!(registry["answer-similarity"]["scorer"]["config"]["hasJudge"], false);
     assert_eq!(status, StatusCode::OK);
     let stored = registry
         .as_object()
@@ -456,6 +515,36 @@ async fn assert_skips(on: &Router, off: &Router, model: &Loopback) -> Result<(),
     ] {
         assert!(registry.get(id).is_none(), "{registry}");
     }
+    Ok(())
+}
+
+async fn assert_claim_contention(
+    on: &Router,
+    pool: &PgPool,
+    model: &Loopback,
+) -> Result<(), Box<dyn Error>> {
+    let run = "judge-claim-contention";
+    let mut hash = Sha256::new();
+    for field in ["stored-agent-judge-v2", "local", "local", PROJECT, "workflow-builder", run, JUDGE] {
+        hash.update((field.len() as u64).to_be_bytes());
+        hash.update(field.as_bytes());
+    }
+    let digest = hash.finalize();
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    let id = uuid::Builder::from_custom_bytes(bytes).into_uuid();
+    let mut lock = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("live-score:{id}"))
+        .execute(&mut *lock).await?;
+    let calls = model.judge_calls();
+    let (status, body) = send(on, Method::POST, GENERATE, Some(request(run, live_override()))).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["scorerOutcomes"][0]["status"], "failed");
+    assert_eq!(body["scorerOutcomes"][0]["reason"], "score evaluation in progress");
+    assert_eq!(model.judge_calls(), calls);
+    assert_eq!(read_run(on, run).await?, json!([]));
+    lock.rollback().await?;
     Ok(())
 }
 
@@ -483,6 +572,9 @@ async fn assert_persistence_only_and_failed_write(
     assert_eq!(body["text"], ANSWER);
     assert!(body["scoringData"]["output"].is_array());
     assert!(body.get("scorerData").is_none());
+    assert_eq!(body["scorerOutcomes"][0]["scorerId"], JUDGE);
+    assert_eq!(body["scorerOutcomes"][0]["status"], "failed");
+    assert_eq!(body["scorerOutcomes"][0]["reason"], "score persistence failed");
     assert_eq!(
         model.judge_calls(),
         2,

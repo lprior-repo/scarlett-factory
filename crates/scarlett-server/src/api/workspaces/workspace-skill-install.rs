@@ -345,9 +345,10 @@ fn apply(
             Err(error) => return Err(error),
         }
     };
-    if bundle.files.len() > MAX_SKILL_FILES
-        || !bundle.files.iter().any(|(file, _)| file == "SKILL.md")
-    {
+    if bundle.files.len() > MAX_SKILL_FILES {
+        return Err(FsError::Limit);
+    }
+    if !bundle.files.iter().any(|(file, _)| file == "SKILL.md") {
         return Err(FsError::Unsafe);
     }
     let bundle_file_count = bundle.files.len();
@@ -400,8 +401,12 @@ fn apply(
         if let Some(fields) = comparison.as_object_mut() {
             fields.remove("installedAt");
         }
+        let mut requested = meta.clone();
+        if let Some(fields) = requested.as_object_mut() {
+            fields.remove("installedAt");
+        }
         if files_match
-            && comparison == meta
+            && comparison == requested
             && (updating
                 || (existing_files.len() == bundle_paths.len()
                     && existing_files

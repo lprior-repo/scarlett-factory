@@ -237,13 +237,17 @@ pub async fn project_runs(
     org: &str,
     project: &str,
 ) -> Result<Vec<ProjectRun>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
     let stored = sqlx::query(&format!(
         "{PROJECT_RUNS_SQL}, ({SIZE_SQL})::bigint AS size_bytes {PROJECT_RUNS_FROM}"
     ))
     .bind(org)
     .bind(project)
     .bind(None::<Uuid>)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
     let submitted = sqlx::query(
         "SELECT m.run_id, m.workflow, m.labels, \
@@ -253,13 +257,15 @@ pub async fn project_runs(
     )
     .bind(org)
     .bind(project)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
-    stored
+    let runs = stored
         .iter()
         .map(ProjectRun::from_row)
         .chain(submitted.iter().map(ProjectRun::submitted))
-        .collect()
+        .collect();
+    tx.commit().await?;
+    runs
 }
 
 pub async fn project_run_counts(

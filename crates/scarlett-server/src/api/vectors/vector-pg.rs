@@ -10,6 +10,10 @@ use sqlx::{Connection, PgConnection, PgPool, Postgres, Transaction, pool::PoolCo
 
 #[path = "vector-pg-filter.rs"]
 mod filter;
+#[path = "vector-graph.rs"]
+mod graph;
+#[path = "vector-reranking.rs"]
+mod reranking;
 use filter::{FilterBind, FilterPlan, build_filter_query, translate_filter};
 
 const MAX_RESULT_BYTES: usize = 2 * 1024 * 1024;
@@ -1060,8 +1064,17 @@ impl VectorPgStore {
         semantic: Option<(SemanticIndexRequest<'_>, LocalEmbedderIdentity<'_>)>,
     ) -> Result<String, VectorPgError> {
         let name = self.index_name(index_name(body)?)?;
-        let input = QueryInput::parse(body, &self.config)?;
-        within_budget(async {
+        let mut input = QueryInput::parse(body, &self.config)?;
+        let top_k = input.top_k;
+        let graph = graph::Expansion::parse(body, top_k)?;
+        let reranking = reranking::Reranking::parse(body, top_k, self.config.max_top_k)?;
+        if graph.is_some() && reranking.is_some() {
+            return Err(VectorPgError::new(400, "Graph expansion and candidate reranking cannot be combined"));
+        }
+        if let Some(options) = &reranking {
+            input.top_k = options.candidates();
+        }
+        let response = within_budget(async {
             let mut conn = Checkout::start(&self.pool).await?;
             let mut tx = conn.begin().await?;
             let state = self.require_index(&mut tx, &name, LockMode::Read).await?;
@@ -1083,12 +1096,16 @@ impl VectorPgStore {
                     ),
                 ));
             }
-            let response = self.run_query(&mut tx, &name, state.metric, input).await?;
+            let response = self.run_query(&mut tx, &name, state.metric, input, graph.as_ref()).await?;
             tx.commit().await?;
             conn.committed = true;
             Ok(response)
         })
-        .await
+        .await?;
+        match reranking {
+            Some(options) => options.apply(&response, top_k),
+            None => Ok(response),
+        }
     }
 
     async fn run_query(
@@ -1097,9 +1114,10 @@ impl VectorPgStore {
         name: &IndexName<'_>,
         metric: Metric,
         input: QueryInput,
+        graph: Option<&graph::Expansion>,
     ) -> Result<String, VectorPgError> {
         let ty = qualified(&self.extension, "vector");
-        let sql = input.sql(&name.table, &self.extension, &ty, metric);
+        let sql = input.sql(&name.table, &self.extension, &ty, metric, graph);
         let mut query = sqlx::query_scalar::<_, Option<String>>(&sql)
             .bind(SCORE_FLOOR)
             .bind(input.top_k);
@@ -1467,7 +1485,7 @@ impl QueryInput {
         })
     }
 
-    fn sql(&self, table: &str, extension: &str, ty: &str, metric: Metric) -> String {
+    fn sql(&self, table: &str, extension: &str, ty: &str, metric: Metric, graph: Option<&graph::Expansion>) -> String {
         let ns = self.filter.values.len() + 1;
         let vector = ns + 1;
         let metadata_cap = ns + 2;
@@ -1488,11 +1506,15 @@ impl QueryInput {
         } else {
             ""
         };
-        format!("WITH ranked AS MATERIALIZED (
+        let (seed_name, expansion, provenance, order) = match graph {
+            Some(graph) => ("seeds", graph.ctes(table, ns, &condition), ", 'graphDepth', r.depth, 'seedId', r.seed", "r.depth, r.score DESC, r.vector_id"),
+            None => ("ranked", String::new(), "", "r.score DESC, r.vector_id"),
+        };
+        format!("WITH RECURSIVE {seed_name} AS MATERIALIZED (
             SELECT vector_id, score FROM (SELECT vector_id, {score} AS score FROM ONLY {table}
               WHERE namespace = ${ns}{condition}) s
             WHERE score > $1 ORDER BY score DESC, vector_id LIMIT $2
-        ), sizes AS (
+        ), {expansion} sizes AS (
             SELECT octet_length(convert_to(v.metadata::text, 'UTF8')) AS metadata_bytes,
                    octet_length(convert_to(to_json(r.vector_id)::text, 'UTF8')) + {RESULT_ITEM_OVERHEAD_BYTES} {embedding_bytes} AS other_bytes
             FROM ranked r JOIN ONLY {table} v ON v.namespace = ${ns} AND v.vector_id = r.vector_id
@@ -1504,7 +1526,7 @@ impl QueryInput {
             SELECT CASE WHEN fits THEN '[' || COALESCE((
                 SELECT string_agg(json_build_object('id', r.vector_id,
                     'score', CASE WHEN r.score < 'Infinity'::float8 AND r.score > '-Infinity'::float8 THEN r.score END,
-                    'metadata', v.metadata{embedding})::text, ',' ORDER BY r.score DESC, r.vector_id)
+                    'metadata', v.metadata{embedding}{provenance})::text, ',' ORDER BY {order})
                 FROM ranked r JOIN ONLY {table} v ON v.namespace = ${ns} AND v.vector_id = r.vector_id
             ), '') || ']' END AS body FROM budget
         ) SELECT CASE WHEN octet_length(convert_to(body, 'UTF8')) <= ${response_cap} THEN body END FROM response")

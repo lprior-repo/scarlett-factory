@@ -272,8 +272,9 @@ async fn recorded_events_page_by_cursor_across_a_restart_within_one_project() ->
     let unscoped = mcp_authenticated(&fx, unscoped, PROJECT).await?;
     for action in ["poll", "stream"] {
         let path = format!("{EVENTS}/scarlett.run/{action}");
-        let (status, refused) =
-            send(&unscoped, Method::POST, &path, Some(scoped(json!({})))).await?;
+        let (status, _, bytes) =
+            raw_project(&unscoped, Method::POST, &path, None, Some(scoped(json!({})))).await?;
+        let refused: Value = serde_json::from_slice(&bytes)?;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
         assert_eq!(refused["code"], "project_required", "{path}");
     }
@@ -333,7 +334,8 @@ async fn emitted_events_reach_their_project_and_recorded_kinds_refuse_them() -> 
         json!({"error":"This event is fed by a poll source and cannot be emitted"})
     );
     let unscoped = mcp_authenticated(&fx, server, PROJECT).await?;
-    let (status, refused) = send(&unscoped, Method::POST, &emit, Some(json!({"data":{}}))).await?;
+    let (status, _, bytes) = raw_project(&unscoped, Method::POST, &emit, None, Some(json!({"data":{}}))).await?;
+    let refused: Value = serde_json::from_slice(&bytes)?;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(refused["code"], "project_required");
     Ok(())

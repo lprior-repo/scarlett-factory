@@ -152,7 +152,11 @@ fn projected_status(snapshot: &owner::ControlSnapshot) -> Result<Status, Control
             reason: Some("terminated".to_owned()),
         },
         "running" | "waiting-budget" if snapshot.holds.contains(&HoldReason::Paused) => {
-            let prior = if snapshot.status == "waiting-budget" {
+            let prior = if snapshot.holds.contains(&HoldReason::Submitted) {
+                Status::Submitted
+            } else if snapshot.execution == 0 && snapshot.next_seq == 0 {
+                Status::Runnable
+            } else if snapshot.status == "waiting-budget" {
                 Status::WaitingBudget
             } else if snapshot.questions.is_empty() {
                 Status::Running
@@ -357,6 +361,9 @@ async fn cancel(
 ) -> Result<Applied, ControlError> {
     let run = get_in(tx, scope, id).await?;
     unarchived(&run)?;
+    if matches!(&run.status, Status::Failed { reason: Some(reason) } if reason == "cancelled") {
+        return Ok(completed(run));
+    }
     if run.status.is_terminal() {
         return Err(conflict("Run is already terminal and cannot be cancelled."));
     }
@@ -490,7 +497,19 @@ async fn answer_question(
         .questions
         .iter()
         .find(|question| &question.id == question_id)
-        .ok_or_else(|| conflict("Question no longer exists or was already answered."))?;
+        .ok_or_else(|| {
+            if matches!(
+                &run.status,
+                Status::Runnable | Status::Starting | Status::Running | Status::Blocked | Status::WaitingBudget
+            ) {
+                coded_conflict(
+                    "Question is not pending. Refresh the run and retry if this question appears.",
+                    "question_not_pending",
+                )
+            } else {
+                conflict("Question no longer exists or was already answered.")
+            }
+        })?;
     let Answer::Text(text) = answer else {
         return Err(ControlError::Invalid {
             detail: "Flow ask steps accept only nonempty text answers.".to_owned(),
@@ -639,10 +658,18 @@ impl ControlStore for PgControlStore {
                     Command::Pause => {
                         let run = get_in(&mut tx, scope, id).await?;
                         unarchived(&run)?;
+                        if run.pending_control == Some(ControlKind::Pause) {
+                            return Ok(Applied { run, inserted: None, result: ResultKind::Accepted });
+                        }
                         if run.pending_control.is_some() {
                             return Err(conflict("Run control request is already pending."));
                         }
                         match run.status {
+                            Status::Paused { .. } => Ok(completed(run)),
+                            Status::Submitted | Status::Runnable => {
+                                hold_result(owner::hold(&mut tx, scope.project(), decode_id(id)?, HoldReason::Paused).await.map_err(store_error)?)?;
+                                Ok(completed(get_in(&mut tx, scope, id).await?))
+                            }
                             Status::Running if run.channel == ControlChannel::None => {
                                 return Err(conflict("Run worker is not available."));
                             }
@@ -659,11 +686,18 @@ impl ControlStore for PgControlStore {
                     Command::Unpause => {
                         let run = get_in(&mut tx, scope, id).await?;
                         unarchived(&run)?;
+                        if run.pending_control == Some(ControlKind::Unpause) {
+                            return Ok(Applied { run, inserted: None, result: ResultKind::Accepted });
+                        }
                         if run.pending_control.is_some() {
                             return Err(conflict("Run control request is already pending."));
                         }
-                        if !matches!(run.status, Status::Paused { .. }) {
+                        let Status::Paused { prior } = &run.status else {
                             return Err(conflict("Run is not paused."));
+                        };
+                        if matches!(prior.as_ref(), Status::Submitted | Status::Runnable) {
+                            hold_result(owner::release(&mut tx, scope.project(), decode_id(id)?, HoldReason::Paused).await.map_err(store_error)?)?;
+                            return Ok(completed(get_in(&mut tx, scope, id).await?));
                         }
                         request_pending(&mut tx, scope, id, "unpause").await?;
                         let mut applied = completed(get_in(&mut tx, scope, id).await?);

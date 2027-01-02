@@ -220,7 +220,8 @@ impl Loopback {
 
     pub(super) async fn next_request(&mut self) -> TestResult<Value> {
         tokio::time::timeout(WAIT, self.request_rx.recv())
-            .await?
+            .await
+            .map_err(|_| std::io::Error::other("timed out waiting for loopback provider request"))?
             .ok_or_else(|| std::io::Error::other("loopback provider request channel closed").into())
     }
 
@@ -343,10 +344,11 @@ async fn responses(
         "usage":{"input_tokens":8,"output_tokens":3,"total_tokens":11}
     });
     if streaming {
+        let delta = json!({"type":"response.output_text.delta","item_id":format!("queue-message-{index}"),"output_index":0,"content_index":0,"delta":format!("loopback response {index}")});
         let event = json!({"type":"response.completed","response":response});
         (
             [(header::CONTENT_TYPE, "text/event-stream")],
-            format!("data: {event}\n\n"),
+            format!("data: {delta}\n\ndata: {event}\n\n"),
         )
             .into_response()
     } else {
@@ -369,6 +371,95 @@ fn contains_provider_text(request: &Value, text: &str) -> bool {
                 .is_some_and(|content| content.contains(text))
         })
     })
+}
+
+#[tokio::test]
+async fn sending_a_message_starts_the_addressed_idle_thread() -> TestResult {
+    let fixture = fixture().await?;
+    let thread = "direct-idle-message";
+    seed_thread(&fixture, thread, RESOURCE).await?;
+    let mut provider = Loopback::start(false).await?;
+    let router = provider.router(fixture.router.clone());
+    use futures_util::StreamExt as _;
+    let subscription = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
+        .method(Method::POST)
+        .uri("/api/agents/code-agent/threads/subscribe")
+        .header(header::HOST, "localhost")
+        .header(header::ORIGIN, "http://localhost")
+        .header("x-scarlett-project", PROJECT.to_string())
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({"threadId":thread,"resourceId":RESOURCE}).to_string()))?;
+    let response = router.clone().oneshot(subscription).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut stream = response.into_body().into_data_stream();
+    let message = "Describe the current branch";
+    let (status, response) = send(
+        &router,
+        "/api/agents/code-agent/send-message",
+        json!({"threadId":thread,"resourceId":RESOURCE,"message":message,"ifIdle":idle_options()}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    let request = provider.next_request().await?;
+    assert!(contains_provider_text(&request, message), "{request}");
+    assert_eq!(request["model"], MODEL_NAME);
+    let run = response["runId"].as_str().ok_or("missing run")?;
+    let frame = tokio::time::timeout(WAIT, stream.next()).await?.ok_or("missing event")??;
+    let data = std::str::from_utf8(&frame)?.lines().find_map(|line| line.strip_prefix("data: ")).ok_or("missing frame")?;
+    let event: Value = serde_json::from_str(data)?;
+    assert_eq!(event["runId"], run);
+    Ok(())
+}
+#[tokio::test]
+async fn thread_subscription_excludes_other_thread_frames() -> TestResult {
+    use futures_util::StreamExt as _;
+
+    let fixture = fixture().await?;
+    let selected = "subscription-selected";
+    let other = "subscription-other";
+    seed_thread(&fixture, selected, RESOURCE).await?;
+    seed_thread(&fixture, other, RESOURCE).await?;
+    let mut provider = Loopback::start(false).await?;
+    let router = provider.router(fixture.router.clone());
+    let request = axum::http::Request::builder()
+        .extension(crate::connection_metadata::loopback())
+        .method(Method::POST)
+        .uri("/api/agents/code-agent/threads/subscribe")
+        .header(header::HOST, "localhost")
+        .header(header::ORIGIN, "http://localhost")
+        .header("x-scarlett-project", PROJECT.to_string())
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({"threadId":selected,"resourceId":RESOURCE}).to_string()))?;
+    let response = router.clone().oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut stream = response.into_body().into_data_stream();
+    let (status, foreign) = send(&router, "/api/agents/code-agent/send-message",
+        json!({"threadId":other,"resourceId":RESOURCE,"message":"other thread message","ifIdle":idle_options()})).await?;
+    assert_eq!(status, StatusCode::OK, "{foreign}");
+    provider.next_request().await?;
+    let (status, own) = send(&router, "/api/agents/code-agent/send-message",
+        json!({"threadId":selected,"resourceId":RESOURCE,"message":"selected thread message","ifIdle":idle_options()})).await?;
+    assert_eq!(status, StatusCode::OK, "{own}");
+    provider.next_request().await?;
+    let other_run = foreign["runId"].as_str().ok_or("missing other run")?;
+    let own_run = own["runId"].as_str().ok_or("missing selected run")?;
+    assert_ne!(own_run, other_run);
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let frame = stream.next().await.ok_or("subscription ended")??;
+            for line in std::str::from_utf8(&frame)?.lines() {
+                if let Some(data) = line.strip_prefix("data: ") {
+                    let event: Value = serde_json::from_str(data)?;
+                    assert_ne!(event["runId"].as_str(), Some(other_run), "{event}");
+                    if event["runId"].as_str() == Some(own_run) && event["type"] == "finish" {
+                        return Ok::<(), Box<dyn Error + Send + Sync>>(());
+                    }
+                }
+            }
+        }
+    }).await??;
+    Ok(())
 }
 
 #[tokio::test]
@@ -566,7 +657,8 @@ async fn mounted_queue_rejects_foreign_thread_resource_and_invalid_target() -> T
         }),
     )
     .await?;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["error"], "Session not found");
     assert!(provider.requests().is_empty());
 
     let (status, body) = send(
@@ -633,9 +725,11 @@ async fn mounted_queue_recovery_redispatches_expired_work() -> TestResult {
         .to_owned();
 
     let (org_id, project_id, stored_status): (String, Uuid, String) = sqlx::query_as(
-        "SELECT org_id,project_id,status FROM public.scarlett_agent_queue WHERE run_id=$1",
+        "SELECT org_id,project_id,status FROM public.scarlett_agent_queue WHERE run_id=$1 AND org_id=$2 AND project_id=$3",
     )
     .bind(&durable_run)
+    .bind(ORG)
+    .bind(PROJECT)
     .fetch_one(&fixture.pool)
     .await?;
     assert_eq!(org_id, ORG);

@@ -537,12 +537,18 @@ mod tests {
             std::fs::remove_dir_all(reader_root.path().join(directory).join(&digest[..2]))
                 .expect("remove cached artifact");
         }
-        assert_eq!(
-            reader
-                .get_scoped(&digest, &access)
-                .expect("granted remote read"),
-            content.to_vec()
-        );
+        for _ in 0..4 {
+            assert_eq!(
+                reader
+                    .get_scoped(&digest, &access)
+                    .expect("granted remote read"),
+                content.to_vec()
+            );
+            for directory in ["objects", "indexes"] {
+                std::fs::remove_dir_all(reader_root.path().join(directory).join(&digest[..2]))
+                    .expect("remove cached artifact");
+            }
+        }
 
         let foreign = test_access(&reader, "other-owner", "repo-1");
         assert_eq!(

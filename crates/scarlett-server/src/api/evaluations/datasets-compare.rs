@@ -251,9 +251,12 @@ impl Side {
     ) -> Result<Self, sqlx::Error> {
         let rows = sqlx::query_as::<_, (String, Value, Option<Value>, Option<Value>)>(
             r#"SELECT "itemId",input,"groundTruth",output FROM scarlett_experiment_results
-               WHERE "experimentId"=$1 ORDER BY "startedAt" ASC,id ASC"#,
+               WHERE "experimentId"=$1 AND "organizationId"=$2 AND "projectId"=$3
+               ORDER BY "startedAt" ASC,id ASC"#,
         )
         .bind(experiment_id)
+        .bind(scope.org_id())
+        .bind(scope.project_key())
         .fetch_all(&mut *connection)
         .await?;
         let mut results = HashMap::with_capacity(rows.len());

@@ -139,7 +139,7 @@ pub fn validate_frame(value: &serde_json::Value) -> bool {
             .is_some()
         && matches!(
             value.get("kind").and_then(serde_json::Value::as_str),
-            Some("petri" | "platform")
+            Some("workflow" | "platform")
         )
 }
 
@@ -305,7 +305,7 @@ fn js_error(error: wasm_bindgen::JsValue) -> ApiError {
 }
 
 pub fn event_name(item: &StreamItem) -> String {
-    if item.kind == "petri" {
+    if item.kind == "workflow" {
         nested_string(&item.item, &["record", "body", "event"])
             .or_else(|| nested_string(&item.item, &["derived", "event"]))
             .unwrap_or_else(|| item.kind.clone())
@@ -315,7 +315,7 @@ pub fn event_name(item: &StreamItem) -> String {
 }
 
 pub fn stage_label(item: &StreamItem) -> Option<String> {
-    if item.kind != "petri" {
+    if item.kind != "workflow" {
         return None;
     }
     let node = nested(&item.item, &["subject", "node"])?;
@@ -339,7 +339,7 @@ pub fn stage_label(item: &StreamItem) -> Option<String> {
 }
 
 pub fn stage_key(item: &StreamItem) -> Option<String> {
-    if item.kind != "petri" {
+    if item.kind != "workflow" {
         return None;
     }
     let firing = nested(&item.item, &["subject", "firing"])?.as_u64()?;
@@ -351,7 +351,7 @@ pub fn category(item: &StreamItem) -> &'static str {
     if item.kind == "platform" {
         "Platform"
     } else {
-        "Petri"
+        "Workflow"
     }
 }
 
@@ -535,15 +535,15 @@ mod tests {
         let error = ApiError::transport("Event stream has a sequence gap; reload the snapshot.");
         let mut buffer = EventBuffer::default();
         assert!(matches!(
-            buffer.append(item(8, "old", "petri", serde_json::json!({}))),
+            buffer.append(item(8, "old", "workflow", serde_json::json!({}))),
             Append::Added(_)
         ));
         buffer.clear();
-        buffer.append(item(1, "old", "petri", serde_json::json!({})));
+        buffer.append(item(1, "old", "workflow", serde_json::json!({})));
         for sequence in 2..=8 {
             let id = format!("old-{sequence}");
             assert!(matches!(
-                buffer.append(item(sequence, &id, "petri", serde_json::json!({}))),
+                buffer.append(item(sequence, &id, "workflow", serde_json::json!({}))),
                 Append::Added(_)
             ));
         }
@@ -551,12 +551,12 @@ mod tests {
         assert_eq!(buffer.cursor(), 0);
         assert!(buffer.items().is_empty());
         assert!(matches!(
-            buffer.append(item(2, "new", "petri", serde_json::json!({}))),
+            buffer.append(item(2, "new", "workflow", serde_json::json!({}))),
             Append::Added(_)
         ));
         assert_eq!(buffer.cursor(), 2);
         buffer.clear();
-        buffer.append(item(1, "new", "petri", serde_json::json!({})));
+        buffer.append(item(1, "new", "workflow", serde_json::json!({})));
         assert_eq!(
             recovery(&mut buffer, &ApiError::transport("offline")),
             Recovery::Resume(1)
@@ -568,38 +568,38 @@ mod tests {
     fn buffer_deduplicates_and_detects_gaps() {
         let mut buffer = EventBuffer::default();
         assert_eq!(
-            buffer.append(item(1, "a", "petri", serde_json::json!({}))),
+            buffer.append(item(1, "a", "workflow", serde_json::json!({}))),
             Append::Added(1)
         );
         assert_eq!(
-            buffer.append(item(1, "a", "petri", serde_json::json!({}))),
+            buffer.append(item(1, "a", "workflow", serde_json::json!({}))),
             Append::Duplicate
         );
         assert_eq!(
-            buffer.append(item(3, "c", "petri", serde_json::json!({}))),
+            buffer.append(item(3, "c", "workflow", serde_json::json!({}))),
             Append::Gap
         );
         assert_eq!(buffer.cursor(), 1);
         assert_eq!(
-            buffer.append(item(2, "b", "petri", serde_json::json!({}))),
+            buffer.append(item(2, "b", "workflow", serde_json::json!({}))),
             Append::Added(2)
         );
     }
 
     #[test]
-    fn event_mapping_uses_petri_body_platform_kind_and_stage_visit() {
-        let petri = item(
+    fn event_mapping_uses_workflow_body_platform_kind_and_stage_visit() {
+        let workflow = item(
             1,
             "a",
-            "petri",
+            "workflow",
             serde_json::json!({
                 "record":{"body":{"event":"visit.started"}},
                 "subject":{"visit":2,"node":{"name":"build","meta":{}}}
             }),
         );
-        assert_eq!(event_name(&petri), "visit.started");
-        assert_eq!(stage_label(&petri).as_deref(), Some("build@2"));
-        assert_eq!(category(&petri), "Petri");
+        assert_eq!(event_name(&workflow), "visit.started");
+        assert_eq!(stage_label(&workflow).as_deref(), Some("build@2"));
+        assert_eq!(category(&workflow), "Workflow");
         assert_eq!(event_category(Some("visit.started")), "Lifecycle");
         assert_eq!(event_category(Some("agent.started")), "Agent");
         let platform = item(
@@ -615,7 +615,7 @@ mod tests {
         let keyed = item(
             3,
             "c",
-            "petri",
+            "workflow",
             serde_json::json!({
                 "record":{"body":{"event":"visit.started"}},
                 "subject":{"visit":2,"firing":7,"node":{"name":"build","meta":{}}},
@@ -623,7 +623,7 @@ mod tests {
             }),
         );
         assert_eq!(stage_key(&keyed).as_deref(), Some("3:7"));
-        assert_eq!(stage_key(&petri), None);
+        assert_eq!(stage_key(&workflow), None);
         assert_eq!(stage_key(&platform), None);
     }
 
@@ -631,7 +631,7 @@ mod tests {
     fn parses_multiline_sse_and_preserves_partial_frames() {
         let mut pending = "data: {\"stream_seq\":1,".to_owned();
         assert!(split_frames(&mut pending).unwrap().is_empty());
-        pending.push_str("\"kind\":\"petri\",\"id\":\"a\"}\n\ndata: ignored\n\nrest");
+        pending.push_str("\"kind\":\"workflow\",\"id\":\"a\"}\n\ndata: ignored\n\nrest");
         let frames = split_frames(&mut pending).unwrap();
         assert_eq!(frames.len(), 2);
         assert_eq!(pending, "rest");

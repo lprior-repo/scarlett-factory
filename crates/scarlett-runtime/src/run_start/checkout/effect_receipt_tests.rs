@@ -453,7 +453,7 @@ fn candidate(root: &Path, pool: &PgPool, run: Uuid) -> TestResult<Checkout> {
         .put_scoped(&checkout.artifact_access, patch.as_bytes())?;
     let receipt = serde_json::to_vec(&json!({
         "task_id": run.to_string(), "worker_id": "candidate-worker",
-        "author_id": "candidate-worker", "reviewer_id": "fixture-verifier", "generation": 2,
+        "author_id": "candidate-worker", "reviewer_id": format!("ed25519:{}", blake3::hash(signer()?.public_key().as_ref()).to_hex()), "generation": 2,
         "tree": tree, "base": base, "branch": BRANCH, "approved": true, "formatted": true,
         "repository": checkout.remote_url(), "package": "fixture", "policy": "scarlett-cargo-v1",
         "toolchain": TOOLCHAIN, "artifact_id": artifact, "passed": 1, "failed": 0, "ignored": 0,
@@ -469,7 +469,7 @@ fn candidate(root: &Path, pool: &PgPool, run: Uuid) -> TestResult<Checkout> {
     Ok(checkout)
 }
 
-async fn publish(root: &Path, pool: PgPool, run: Uuid) -> TestResult {
+async fn publish(root: &Path, pool: PgPool, run: Uuid, scheduled: bool) -> TestResult {
     let (execution, firing, attempt) =
         sqlx::query_as("SELECT execution, firing, attempt FROM flow.step WHERE run_id=$1")
             .bind(run)
@@ -501,9 +501,25 @@ async fn publish(root: &Path, pool: PgPool, run: Uuid) -> TestResult {
         publish: Some(publish),
         remote: None,
     };
+    if scheduled {
+        return Ok(worker.run(std::num::NonZeroU8::MIN).await?);
+    }
     let done = worker.tick("publish").await?;
     std::future::pending::<()>().await;
     Err(format!("publish step returned {done}").into())
+}
+
+async fn broken_diff(root: &Path, pool: PgPool, run: Uuid) -> TestResult {
+    let mut checkout = candidate(root, &pool, run)?;
+    checkout.observed_parent = "1".repeat(40);
+    let tree = checkout.applied_tree().ok_or("tree")?;
+    let repository = checkout.remote_url().ok_or("remote")?;
+    let result = checkout.publish(
+        tree, BRANCH, "fixture", 1, "Apply verified changes", repository, None,
+        || async { true }, |_| async { panic!("an unreadable diff must not seal a push") },
+    ).await;
+    assert!(matches!(result, Err(PublishError::PushFailed)), "{result:?}");
+    Ok(())
 }
 
 async fn serve(pool: PgPool, run: Uuid) -> TestResult {
@@ -540,7 +556,9 @@ async fn process() -> TestResult {
         .connect_with(options(&std::env::var(DATABASE)?)?.application_name(CHILD))
         .await?;
     match mode.as_str() {
-        "publish" => publish(&root, pool, run).await,
+        "publish" => publish(&root, pool, run, false).await,
+        "publish-scheduled" => publish(&root, pool, run, true).await,
+        "broken-diff" => broken_diff(&root, pool, run).await,
         "restart" => {
             let verdict = owner::restart(&pool, PROJECT, run).await?;
             Ok(fs::write(root.join("verdict"), format!("{verdict:?}"))?)
@@ -566,6 +584,41 @@ async fn killed(kill: Kill, route: Route) -> TestResult<(Fixture, String)> {
     .await?;
     assert_eq!((claims, messages), (1, 1), "{kill:?} {route:?}");
     Ok((fixture, verdict))
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL"]
+async fn unreadable_candidate_diff_never_seals_or_pushes() -> TestResult {
+    let fixture = Fixture::new(Kill::AfterInbox).await?;
+    fixture.child("broken-diff").await?;
+    assert!(fixture.published()?.is_none());
+    assert_eq!(fixture.remote.pushes.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL"]
+async fn required_publish_keeps_the_run_open_until_delivery_is_confirmed() -> TestResult {
+    let fixture = Fixture::new(Kill::AfterCommit).await?;
+    let mut child = fixture.spawn("publish-scheduled")?;
+    let observed = async {
+        fixture.until(&mut child, None).await?;
+        assert!(fixture.published()?.is_some());
+        assert_eq!(fixture.report().await?["status"], "running");
+        assert!(!fixture.truth("SELECT EXISTS (SELECT 1 FROM flow.inbox
+            WHERE run_id=$1 AND dedupe_key LIKE 'step:%')").await?);
+        Ok::<_, Box<dyn Error>>(())
+    }.await;
+    fixture.remote.release.store(true, Ordering::SeqCst);
+    if child.try_wait()?.is_none() {
+        child.kill()?;
+    }
+    child.wait()?;
+    observed?;
+    fixture.lapse().await?;
+    fixture.child("serve").await?;
+    assert_eq!(fixture.report().await?["status"], "success");
+    Ok(())
 }
 
 async fn published_once(kill: Kill) -> TestResult {

@@ -155,7 +155,7 @@ pub async fn run_screens_show_the_runs_own_content(world: &World) -> anyhow::Res
     let kind = first["kind"]
         .as_str()
         .ok_or_else(|| anyhow::anyhow!("event without a kind: {first}"))?;
-    let name = if kind == "petri" {
+    let name = if kind == "workflow" {
         first["item"]["record"]["body"]["event"].as_str()
     } else {
         first["item"]["record"]["kind"].as_str()

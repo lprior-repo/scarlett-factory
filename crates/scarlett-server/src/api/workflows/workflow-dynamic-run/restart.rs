@@ -14,9 +14,9 @@ use scarlett_runtime::pg::workflow_snapshot_compat::{
 };
 use serde_json::{Map, Value, json};
 
-struct StoredRun {
-    status: String,
-    header: Value,
+pub(super) struct StoredRun {
+    pub(super) status: String,
+    pub(super) header: Value,
     admission: Option<Value>,
     digest: Option<String>,
 }
@@ -94,6 +94,12 @@ async fn restart(
         return Err(inactive(headers));
     }
     let (workflow, admission_body) = pinned(workflow_id, &stored, headers)?;
+    let mut extensions = services.extensions.clone();
+    if let Some(identity) = stored.admission.as_ref().and_then(|value| value.get("executionIdentity")) {
+        super::recovery::restore_identity(services.storage, identity, scope.project_key(), &mut extensions)
+            .await.map_err(|_| error(StatusCode::FORBIDDEN, "Workflow identity is no longer authorized", headers))?;
+    }
+    let services = Services { storage: services.storage, extensions: &extensions, headers };
     let mut body = admission_body.clone();
     merge_request_context(&mut body, options);
     let run = MountedRun {
@@ -103,7 +109,7 @@ async fn restart(
         run_id,
         project_id: Some(scope.project_key()),
     };
-    recover_with_admission(services, run, &body, &admission_body).await
+    recover_with_admission(&services, run, &body, &admission_body).await
 }
 
 fn without_live_request_keys(context: &Map<String, Value>) -> Map<String, Value> {
@@ -140,7 +146,7 @@ fn inactive(headers: &HeaderMap) -> Response {
     )
 }
 
-fn merge_request_context(body: &mut Value, options: &Value) {
+pub(super) fn merge_request_context(body: &mut Value, options: &Value) {
     let stored = body
         .get("requestContext")
         .and_then(Value::as_object)
@@ -227,7 +233,7 @@ fn workflow_result(run_id: &str, snapshot: Value) -> Value {
     Value::Object(result)
 }
 
-async fn load(
+pub(super) async fn load(
     storage: &ProjectReads,
     scope: &StoredScope,
     workflow_id: &str,
@@ -269,7 +275,7 @@ async fn load(
     })
 }
 
-fn pinned(
+pub(super) fn pinned(
     workflow_id: &str,
     stored: &StoredRun,
     headers: &HeaderMap,

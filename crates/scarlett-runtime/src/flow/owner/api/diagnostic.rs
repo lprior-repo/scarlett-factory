@@ -6,7 +6,7 @@ use std::fmt;
 /// time; it never echoes input, unknown keys, node names or raw parser
 /// messages. The only dynamic data is the 1-based source location, which
 /// is useful for browser rendering and carries no input content.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct SourceDiagnostic {
     reason: &'static str,
     location: Option<(usize, usize)>,
@@ -24,6 +24,8 @@ impl SourceDiagnostic {
         let reason = match message {
             "nodes must be a mapping" => "nodes must be a mapping",
             "invalid node count" => "invalid node count",
+            "invalid stall_timeout duration" => "invalid stall_timeout duration",
+            "goal must be a nonblank string" => "goal must be a nonblank string",
             "expected named node mapping" => "expected named node mapping",
             "unknown node" => "unknown node reference",
             "name must be a nonblank string" => "name must be a nonblank string",

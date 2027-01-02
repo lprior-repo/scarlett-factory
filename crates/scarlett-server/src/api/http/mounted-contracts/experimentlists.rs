@@ -337,8 +337,8 @@ async fn mounted_experiment_reads_summary_and_global_delete_cover_seeded_state()
         None,
     )
     .await?;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(mismatch, json!({"success":true}));
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(mismatch, json!({"error":"Experiment not found"}));
     let still_present: i64 =
         sqlx::query_scalar("SELECT count(*) FROM scarlett_experiments WHERE id='exp-delete'")
             .fetch_one(&fx.pool)

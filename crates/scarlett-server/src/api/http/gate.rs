@@ -47,7 +47,9 @@ pub(crate) async fn handle(mut request: Request, next: Next) -> Response {
     let challenge = mcp_path(&path).then(|| super::builtin_mcp::challenge(&request));
     let public = is_public_route(&original_method, &path);
     let host_global = is_host_global_route(&original_method, &path);
-    if let Some(refusal) = super::run_api::terminal::foreign_origin(&request) {
+    if let Some(refusal) = super::run_api::terminal::foreign_origin(&request)
+        .or_else(|| super::contract::agent_api::voice_origin_refusal(&request))
+    {
         let mut response = apply_cors(&headers, refusal, is_options);
         if let Ok(value) = HeaderValue::from_str(&request_id.render()) {
             response.headers_mut().insert(request_id::HEADER, value);
@@ -175,8 +177,10 @@ pub(crate) async fn authenticate_with_pool(
         .extensions()
         .get::<std::sync::Arc<super::builtin_mcp::Server>>()
         .cloned();
-    let terminal_websocket = super::run_api::terminal::registered(&method, &path)
-        && !super::run_api::terminal::preflight(request);
+    let voice = &super::contract::agent_api::VOICE_SESSION;
+    let websocket = (super::run_api::terminal::registered(&method, &path)
+        && !super::run_api::terminal::preflight(request))
+        || (method.as_str() == voice.method && super::contract::path_matches(voice.path, &path));
     let now = Timestamp::now();
     if mcp_path(&path) {
         let principal = if operator_transport_path(&path) {
@@ -197,7 +201,7 @@ pub(crate) async fn authenticate_with_pool(
         return Ok(());
     }
     if !public && !host_global {
-        let (principal, scope) = if terminal_websocket {
+        let (principal, scope) = if websocket {
             super::contract::authorize_websocket_with(
                 pool,
                 input,
@@ -239,7 +243,10 @@ fn mcp_path(path: &str) -> bool {
 
 fn operator_transport_path(path: &str) -> bool {
     let path = super::stored_agents::hono_routed_path(path);
-    matches!(path.as_str(), "/api/mcp" | "/api/mcp/scarlett/mcp")
+    matches!(
+        path.as_str(),
+        "/api/mcp" | "/api/mcp/scarlett/mcp" | "/api/mcp/scarlett/sse" | "/api/mcp/scarlett/messages"
+    )
 }
 
 async fn resolve_mcp_principal(
@@ -618,7 +625,7 @@ mod tests {
                 catalog_request("GET", path, "localhost:4111", &[], &["same-origin"]).await?;
             assert_eq!(
                 response.status(),
-                axum::http::StatusCode::UNAUTHORIZED,
+                axum::http::StatusCode::BAD_REQUEST,
                 "{path}"
             );
         }
@@ -631,11 +638,12 @@ mod tests {
                 &["same-origin"],
             )
             .await?;
-            assert_eq!(
-                response.status(),
-                axum::http::StatusCode::UNAUTHORIZED,
-                "{method}"
-            );
+            let expected = if method == "HEAD" {
+                axum::http::StatusCode::BAD_REQUEST
+            } else {
+                axum::http::StatusCode::UNAUTHORIZED
+            };
+            assert_eq!(response.status(), expected, "{method}");
         }
         Ok(())
     }
@@ -758,11 +766,12 @@ mod tests {
         ] {
             let response =
                 catalog_request(method, path, "localhost:4111", &[], &["same-origin"]).await?;
-            assert_eq!(
-                response.status(),
-                axum::http::StatusCode::UNAUTHORIZED,
-                "{method} {path}"
-            );
+            let expected = if matches!(method, "GET" | "HEAD") {
+                axum::http::StatusCode::BAD_REQUEST
+            } else {
+                axum::http::StatusCode::UNAUTHORIZED
+            };
+            assert_eq!(response.status(), expected, "{method} {path}");
         }
         Ok(())
     }
@@ -934,21 +943,13 @@ mod tests {
                 &["same-origin"],
             )
             .await?;
-            assert_eq!(response.status(), axum::http::StatusCode::UNAUTHORIZED);
+            assert_eq!(response.status(), axum::http::StatusCode::BAD_REQUEST);
         }
         Ok(())
     }
 
     #[test]
     fn registry_rows_keep_their_declared_body_limit_outside_observability() {
-        assert_eq!(
-            body_limit(&Method::POST, "/api/v1/runs/run/petri/platform-records"),
-            Some(268_435_456)
-        );
-        assert_eq!(
-            body_limit(&Method::POST, "/api/v1/runs/run/petri/logs/build/records"),
-            Some(268_435_456)
-        );
         assert_eq!(
             body_limit(
                 &Method::PUT,

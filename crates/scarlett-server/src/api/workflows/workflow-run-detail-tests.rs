@@ -31,13 +31,13 @@ async fn mounted() -> TestResult<(ReplayDb, PgPool, Router)> {
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     sqlx::query(
-        "INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
+        "INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::text::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
     )
     .bind(PROJECT)
     .execute(&pool)
     .await?;
     sqlx::query(
-        "INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
+        "INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::text::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
     )
     .bind(OTHER_PROJECT)
     .execute(&pool)
@@ -417,9 +417,9 @@ async fn older_source(pool: &PgPool) -> TestResult {
 async fn seed_older(pool: &PgPool, workflow: &str, run: &str, stamp: &str) -> TestResult {
     sqlx::query(
         r#"
-        INSERT INTO public.scarlett_workflow_snapshot (workflow_name, run_id, "resourceId", project_id, snapshot,
+        INSERT INTO public.scarlett_workflow_snapshot (workflow_name, run_id, "resourceId", snapshot,
             "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
-        VALUES ($1, $2, 'legacy-owner', $5, $3, $4::text::timestamp,
+        VALUES ($1, $2, 'legacy-owner', $3, $4::text::timestamp,
             '2035-01-02', '2035-01-01T00:00:00Z', '2035-01-02T00:00:00Z')
     "#,
     )
@@ -434,7 +434,6 @@ async fn seed_older(pool: &PgPool, workflow: &str, run: &str, stamp: &str) -> Te
         }
     }))
     .bind(stamp)
-    .bind(PROJECT)
     .execute(pool)
     .await?;
     sqlx::query(
@@ -442,7 +441,7 @@ async fn seed_older(pool: &PgPool, workflow: &str, run: &str, stamp: &str) -> Te
         INSERT INTO public.factory_run_bindings
             (id, org_id, factory_project_id, work_item_id, role, thread_id, resource_id,
              session_id, branch, status, created_at)
-        VALUES (md5($1 || ':' || $2)::uuid, 'org', $3::uuid, 'legacy', 'legacy', '',
+        VALUES (md5($1 || ':' || $2)::uuid, 'org', $3, 'legacy', 'legacy', '',
                 'legacy-owner', '', 'legacy', 'active', now())
         ON CONFLICT (id) DO NOTHING
         "#,

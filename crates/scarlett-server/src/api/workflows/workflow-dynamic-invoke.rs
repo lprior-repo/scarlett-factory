@@ -46,11 +46,8 @@ pub(super) fn invoke_agent<'a>(
                 ));
             }
         };
-        // An agent run id is used once, and a loop, foreach or rerun repeats the same step.
-        body["runId"] = json!(format!(
-            "{workflow_id}:{run_id}:{step_id}:{}",
-            uuid::Uuid::new_v4()
-        ));
+        let invocation_id = json!([workflow_id, run_id, step_id]).to_string();
+        body["runId"] = json!(invocation_id);
         body["requestContext"] = request_context.clone();
         if agent_id == "code-agent" {
             let resource = request_context
@@ -58,7 +55,7 @@ pub(super) fn invoke_agent<'a>(
                 .and_then(Value::as_str)
                 .filter(|v| !v.is_empty())
                 .unwrap_or(crate::units::request_auth::LOCAL_USER_ID);
-            body["memory"] = json!({"thread":uuid::Uuid::new_v4().to_string(),"resource":resource});
+            body["memory"] = json!({"thread":invocation_id,"resource":resource});
         }
         if let Some(model) = request_context
             .pointer("/controller/session/modelId")
@@ -95,6 +92,9 @@ pub(super) fn invoke_agent<'a>(
                     .and_then(Value::as_str)
                     .map_or_else(|| value.to_string(), str::to_owned),
             });
+        }
+        if value["finishReason"] == "suspended" || value["finishReason"] == "error" {
+            return Err(InvokeError::Request("native agent did not complete".to_owned()));
         }
         let text = value.get("text").and_then(Value::as_str).ok_or_else(|| {
             InvokeError::Request("native agent response has no text output".to_owned())

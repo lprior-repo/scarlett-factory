@@ -44,7 +44,7 @@ async fn mounted() -> TestResult<(ReplayDb, PgPool, Router)> {
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
     sqlx::query(
-        "INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
+        "INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::text::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
     )
     .bind(PROJECT)
     .execute(&pool)
@@ -76,10 +76,11 @@ async fn post(router: &Router, path: &str) -> TestResult<Value> {
 
 async fn stored_header(pool: &PgPool, run_id: &str) -> TestResult<Value> {
     Ok(sqlx::query_scalar::<_, Json<Value>>(
-        "SELECT header FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
+        "SELECT header FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2 AND project_id = $3",
     )
     .bind(WORKFLOW)
     .bind(run_id)
+    .bind(PROJECT)
     .fetch_one(pool)
     .await?
     .0)

@@ -121,55 +121,6 @@ pub fn graph_svg(graph: &scarlett_flow::graph::Graph, name: &str, direction: &st
     svg
 }
 
-fn quote_dot(text: &str) -> String {
-    format!(
-        "\"{}\"",
-        text.replace('\\', "\\\\")
-            .replace('"', "\\\"")
-            .replace('\n', "\\n")
-            .replace('\r', "\\r")
-    )
-}
-
-pub fn graph_dot(graph: &scarlett_flow::graph::Graph, name: &str, direction: &str) -> String {
-    let direction = normalized_direction(direction);
-    let mut dot = format!(
-        "digraph {} {{\n  rankdir={direction};\n  node [shape=box];\n",
-        quote_dot(name)
-    );
-    for node in &graph.nodes {
-        dot.push_str(&format!(
-            "  {} [label={}];\n",
-            quote_dot(&node.name),
-            quote_dot(&node.name)
-        ));
-    }
-    for edge in &graph.edges {
-        let (Some(from), Some(to)) = (
-            graph.nodes.get(edge.from.as_usize()),
-            graph.nodes.get(edge.to.as_usize()),
-        ) else {
-            continue;
-        };
-        dot.push_str(&format!(
-            "  {} -> {};\n",
-            quote_dot(&from.name),
-            quote_dot(&to.name)
-        ));
-    }
-    dot.push_str("}\n");
-    dot
-}
-
-pub fn dot_response(dot: String) -> Response {
-    (
-        StatusCode::OK,
-        [(header::CONTENT_TYPE, "text/vnd.graphviz; charset=utf-8")],
-        Body::from(dot),
-    )
-        .into_response()
-}
-
 pub fn svg_response(svg: String) -> Response {
     (
         StatusCode::OK,
@@ -189,28 +140,6 @@ mod tests {
             .expect("valid test graph")
             .graph()
             .clone()
-    }
-
-    #[test]
-    fn dot_escapes_names_and_serializes_edges() {
-        let graph = graph();
-        let dot = graph_dot(&graph, "graph \"one\"", "sideways");
-        assert!(dot.contains("digraph \"graph \\\"one\\\"\""));
-        assert!(dot.contains("rankdir=LR;"));
-        assert!(dot.contains("\"first\" -> \"second\";"));
-    }
-
-    #[tokio::test]
-    async fn dot_response_uses_graphviz_media_type() {
-        let response = dot_response("digraph run {}".to_owned());
-        assert_eq!(
-            response.headers().get(header::CONTENT_TYPE).unwrap(),
-            "text/vnd.graphviz; charset=utf-8"
-        );
-        let bytes = axum::body::to_bytes(response.into_body(), 1024)
-            .await
-            .expect("DOT response body");
-        assert_eq!(bytes.as_ref(), b"digraph run {}");
     }
 
     #[test]

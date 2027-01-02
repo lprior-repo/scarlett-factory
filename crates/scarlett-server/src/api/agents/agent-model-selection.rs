@@ -240,6 +240,31 @@ impl Selections {
         project(current(&map, scope, id, agent), agent);
         Ok(())
     }
+    pub(in crate::units) async fn generation_config(
+        state: Option<&Self>,
+        scope: &StoredScope,
+        id: &str,
+        agent: &mut Value,
+        pinned: bool,
+    ) -> Result<Option<String>, sqlx::Error> {
+        let map = match state {
+            Some(state) if !pinned => Some(state.map().await?.read().await),
+            _ => None,
+        };
+        let selection = map.as_ref().and_then(|map| current(map, scope, id, agent));
+        let model = effective(selection, agent).map(|(provider, id)| format!("{provider}/{id}"));
+        if let Some(selection) = selection {
+            if selection.model.is_some() {
+                if let Some(fields) = agent.as_object_mut() {
+                    fields.shift_remove("modelList");
+                }
+            } else if let Some(list) = &selection.list {
+                agent["modelList"] = list.clone();
+            }
+        }
+        Ok(model)
+    }
+
     pub(in crate::units) async fn generation(
         state: Option<&Self>,
         scope: Option<&StoredScope>,

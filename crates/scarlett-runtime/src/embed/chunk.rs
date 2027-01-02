@@ -49,8 +49,19 @@ fn split_js_whitespace(units: &[u16]) -> Vec<&[u16]> {
 }
 
 pub fn chunk_message_text(units: &[u16], max_chars: usize) -> Vec<Vec<u16>> {
+    match bounded_chunks(units, max_chars, usize::MAX) {
+        Some(chunks) => chunks,
+        None => Vec::new(),
+    }
+}
+
+pub(super) fn bounded_chunks(
+    units: &[u16],
+    max_chars: usize,
+    limit: usize,
+) -> Option<Vec<Vec<u16>>> {
     if max_chars == 0 {
-        return Vec::new();
+        return Some(Vec::new());
     }
     let mut chunks: Vec<Vec<u16>> = Vec::new();
     let mut current: Vec<u16> = Vec::new();
@@ -58,6 +69,9 @@ pub fn chunk_message_text(units: &[u16], max_chars: usize) -> Vec<Vec<u16>> {
     for word in split_js_whitespace(units) {
         if word.len() > max_chars {
             if !current.is_empty() {
+                if chunks.len() == limit {
+                    return None;
+                }
                 chunks.push(std::mem::take(&mut current));
             }
             let mut start = 0;
@@ -73,6 +87,9 @@ pub fn chunk_message_text(units: &[u16], max_chars: usize) -> Vec<Vec<u16>> {
                         end -= 1;
                     }
                 }
+                if chunks.len() == limit {
+                    return None;
+                }
                 chunks.push(word[start..end].to_vec());
                 start = end;
             }
@@ -81,6 +98,9 @@ pub fn chunk_message_text(units: &[u16], max_chars: usize) -> Vec<Vec<u16>> {
         let separator = usize::from(!current.is_empty());
         if current.len() + separator + word.len() > max_chars {
             if !current.is_empty() {
+                if chunks.len() == limit {
+                    return None;
+                }
                 chunks.push(std::mem::take(&mut current));
             }
             current = word.to_vec();
@@ -92,9 +112,12 @@ pub fn chunk_message_text(units: &[u16], max_chars: usize) -> Vec<Vec<u16>> {
         }
     }
     if !current.is_empty() {
+        if chunks.len() == limit {
+            return None;
+        }
         chunks.push(current);
     }
-    chunks
+    Some(chunks)
 }
 
 pub fn resolve_max_chunk_chars(

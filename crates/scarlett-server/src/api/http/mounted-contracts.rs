@@ -201,7 +201,14 @@ async fn raw(
     path: &str,
     body: Option<Value>,
 ) -> TestResult<(StatusCode, HeaderMap, Bytes)> {
-    raw_project(router, method, path, None, body).await
+    let project = if path.starts_with("/api/vector/") {
+        Some("a1000000-0000-4000-8000-000000000001")
+    } else if path.starts_with("/api/") {
+        Some(V1_PROJECT)
+    } else {
+        None
+    };
+    raw_project(router, method, path, project, body).await
 }
 
 async fn raw_project(
@@ -224,10 +231,6 @@ async fn raw_project(
         .header(header::ORIGIN, format!("http://{host}"));
     if let Some(project) = project {
         builder = builder.header(super::observability_scope::PROJECT_HEADER, project);
-    } else if path.starts_with("/api/vector/") {
-        builder = builder.header("x-scarlett-project", "a1000000-0000-4000-8000-000000000001");
-    } else if path.starts_with("/api/") {
-        builder = builder.header("x-scarlett-project", V1_PROJECT);
     }
     let body = match body {
         Some(value) => {
@@ -288,6 +291,8 @@ mod agenttasktools;
 mod agentvoice;
 #[path = "../contract/agent_api/voice-tests.rs"]
 mod agentvoiceparity;
+#[path = "mounted-contracts/agent-live-voice.rs"]
+mod agent_live_voice;
 #[path = "mounted-contracts/agentworkflowmanagement.rs"]
 mod agentworkflowmanagement;
 #[path = "mounted-contracts/apidiscovery.rs"]
@@ -314,6 +319,8 @@ mod controllersettings;
 mod controllerthreads;
 #[path = "mounted-contracts/directinbox.rs"]
 mod directinbox;
+#[path = "mounted-contracts/documentchunking.rs"]
+mod documentchunking;
 #[path = "mounted-contracts/editorregistries.rs"]
 mod editorregistries;
 #[path = "mounted-contracts/editorsettings.rs"]
@@ -334,6 +341,8 @@ mod mcpevents;
 mod mcptasks;
 #[path = "mounted-contracts/mcptools.rs"]
 mod mcptools;
+#[path = "mounted-contracts/memory_catalogue.rs"]
+mod memory_catalogue;
 #[path = "mounted-contracts/memory_contract.rs"]
 mod memory_contract;
 #[path = "mounted-contracts/memoryclone.rs"]

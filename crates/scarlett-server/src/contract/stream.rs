@@ -6,7 +6,8 @@ use axum::http::{HeaderValue, header};
 use axum::response::Response;
 use futures_util::stream;
 use scarlett_runtime::api_runs::{
-    FailureReason, FollowEnd, Following, ItemBody, RunStatus, StreamItem, uuid_to_ulid,
+    FailureReason, FollowEnd, Following, ItemBody, RunStatus, StreamItem, run_logs::LogId,
+    uuid_to_ulid,
 };
 use scarlett_scrub::Redactor;
 use serde_json::{Value, json};
@@ -76,17 +77,23 @@ pub fn run_api_item(item: &StreamItem) -> Value {
             "body": body,
         }),
     };
+    let mut entry = json!({
+        "seq": item.seq,
+        "recorded_at": millis(item),
+        "record": record,
+    });
+    if let ItemBody::Record { execution, .. } = &item.body
+        && let Ok(number) = u32::try_from(*execution)
+    {
+        entry["log_id"] = json!(LogId::Execution(number).to_string());
+    }
     json!({
         "run_id": run_text(item),
         "stream_seq": item.seq,
         "kind": "platform",
         "id": item.seq.to_string(),
         "recorded_at": millis(item),
-        "item": {
-            "seq": item.seq,
-            "recorded_at": millis(item),
-            "record": record,
-        },
+        "item": entry,
     })
 }
 

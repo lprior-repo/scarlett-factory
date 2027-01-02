@@ -187,6 +187,14 @@ fn agents(config: &Value) -> Map<String, Value> {
         .collect()
 }
 
+#[test]
+fn workflow_descriptors_include_only_the_assigned_processor() {
+    let descriptors = workflows(&json!({"review":{"id":"code-agent-input-processor"}}));
+    assert_eq!(descriptors.len(), 1);
+    assert_eq!(descriptors["review"]["name"], "code-agent-input-processor");
+    assert!(descriptors["review"]["steps"].as_object().is_some_and(|steps| !steps.is_empty()));
+}
+
 fn workflows(config: &Value) -> Map<String, Value> {
     let catalog = crate::units::workflows::workflow_map();
     assigned(config)

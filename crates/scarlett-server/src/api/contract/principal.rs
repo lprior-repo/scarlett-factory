@@ -529,6 +529,35 @@ impl CredentialStore {
         .map_err(CredentialError::Store)
     }
 
+    pub async fn rotate_session(
+        &self,
+        credential_id: Uuid,
+        org_id: &str,
+        user_id: &str,
+        token: &str,
+        now: Timestamp,
+        expires_at: Timestamp,
+    ) -> Result<bool, CredentialError> {
+        let result = sqlx::query(
+            "WITH previous AS (UPDATE scarlett_api_credentials SET revoked_at = $4 \
+             WHERE id = $1 AND org_id = $2 AND user_id = $3 AND kind = 'session' \
+             AND revoked_at IS NULL AND expires_at > $4 RETURNING org_id, user_id, project_ids, default_project_id) \
+             INSERT INTO scarlett_api_credentials \
+             (id, token_hash, kind, org_id, user_id, project_ids, default_project_id, run_id, sandbox_inventory, run_tools, expires_at, created_at) \
+             SELECT $5, $6, 'session', org_id, user_id, project_ids, default_project_id, NULL, false, false, $7, $4 FROM previous",
+        )
+        .bind(credential_id)
+        .bind(org_id)
+        .bind(user_id)
+        .bind(PgTimestamp(now))
+        .bind(Uuid::new_v4())
+        .bind(hash_token(token).as_slice())
+        .bind(PgTimestamp(expires_at))
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() == 1)
+    }
+
     pub async fn revoke_session(
         &self,
         credential_id: Uuid,
@@ -739,9 +768,6 @@ fn worker_operation_allowed(
     let write = method == Method::POST;
     match rest {
         [] => read,
-        ["petri", "open" | "release" | "blobs"] => write,
-        ["petri", "platform-records"] | ["petri", "logs", _, "records"] => read || write,
-        ["petri", "blobs", _] => read,
         ["blobs"] => write,
         ["blobs", _] => read,
         ["artifacts", "content", _] => method == Method::PUT,
@@ -758,6 +784,9 @@ fn worker_path_segments(path: &str) -> Option<Vec<String>> {
     path[1..]
         .split('/')
         .map(|segment| {
+            if encodes_unreserved_character(segment) {
+                return None;
+            }
             let decoded = crate::spa::percent_decode(segment)?;
             if decoded.is_empty() || decoded.contains('/') {
                 return None;
@@ -765,6 +794,17 @@ fn worker_path_segments(path: &str) -> Option<Vec<String>> {
             Some(decoded.into_owned())
         })
         .collect()
+}
+
+fn encodes_unreserved_character(segment: &str) -> bool {
+    segment.split('%').skip(1).any(|encoded| {
+        encoded
+            .get(..2)
+            .and_then(|digits| u8::from_str_radix(digits, 16).ok())
+            .is_some_and(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~')
+            })
+    })
 }
 
 fn parse_run_id(value: &str) -> Option<Uuid> {

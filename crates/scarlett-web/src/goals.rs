@@ -1,14 +1,19 @@
 use dioxus::prelude::*;
-use scarlett_core::goals::{GoalReport, GoalsReport, KeyResultReport, Metric};
+mod assessment;
+mod candidates;
+use assessment::OwnerAssessment;
+use scarlett_core::goals::{GoalReport, GoalsReport, KeyResultReport, Metric, NonRegression};
 
 use crate::{
     api::{self, PROJECTS, encode},
     shell::ErrorNotice,
 };
 
-fn metric_label(metric: Metric) -> &'static str {
+pub(super) fn metric_label(metric: Metric) -> &'static str {
     match metric {
         Metric::CardsPublishedUnaided => "Cards published without manual help",
+        Metric::RunSuccess => "Successful finished runs",
+        Metric::HumanJudgment => "Owner judgment",
     }
 }
 
@@ -20,8 +25,8 @@ pub(super) fn percent(value: f64) -> String {
 
 fn progress(result: &KeyResultReport) -> &'static str {
     match result.current_percent {
-        None => "Waiting for the first card to start",
-        Some(current) if current >= result.target_percent => "Target met",
+        None => "Waiting for measurements",
+        Some(current) if result.target_percent.is_some_and(|target| current >= target) => "Target met",
         Some(_) => "Below target",
     }
 }
@@ -47,7 +52,7 @@ pub(super) fn GoalsPanel(project_id: String) -> Element {
                 },
                 Some(Ok(report)) => rsx! {
                     for goal in report.goals.iter() {
-                        Goal { key: "{goal.id}", goal: goal.clone() }
+                        Goal { key: "{project_id}:{goal.id}", goal: goal.clone(), project_id: project_id.clone(), refresh: move |_| goals.restart() }
                     }
                 },
             }
@@ -56,27 +61,84 @@ pub(super) fn GoalsPanel(project_id: String) -> Element {
 }
 
 #[component]
-fn Goal(goal: GoalReport) -> Element {
+fn Goal(goal: GoalReport, project_id: String, refresh: EventHandler<()>) -> Element {
     let since = crate::dates::decision_time(&goal.since.to_rfc3339());
+    let targets = goal.planning;
+    let cycle = targets.cycle.label();
+    let domain = goal.domain.to_string();
     rsx! {
         article { aria_label: "{goal.title}",
             h3 { "{goal.title}" }
+            p { "Goal ID: {goal.id}" }
+            if goal.uncertain {
+                p { "Uncertain goal" }
+            }
+            if let Some(quality) = &goal.rust_quality {
+                details {
+                    summary { "Rust quality targets · {domain}" }
+                    ul {
+                        for result in &quality.key_results {
+                            li { key: "{result.metric}", strong { "{result.metric}: " } "{result.target}" }
+                        }
+                    }
+                }
+            }
+            p { "{domain} · {cycle} planning · {targets.planned_share_min_percent}–{targets.planned_share_max_percent}% planned" }
+            p { "Target mix: {targets.feature_percent}% features, {targets.defect_percent}% defects, {targets.risk_percent}% risk, {targets.debt_percent}% debt" }
+            if let Some(inputs) = &goal.planning_inputs {
+                p { "Strategy: {inputs.strategy}" }
+                p { "Budget (micro USD): agents {inputs.budget.agent_micro_usd}, hosting {inputs.budget.hosting_micro_usd}, inference {inputs.budget.inference_micro_usd}" }
+            }
+            if let Some(plan) = &goal.candidate_plan {
+                {candidates::selection(plan, &project_id)}
+            }
+            if let Some(review) = &goal.improvement {
+                p { strong { "Improvement objective" } " · Targets {metric_label(review.loop_metric)}" }
+                p {
+                    "Counterweight: {metric_label(review.counterweight)} must stay at or above {percent(review.baseline_percent)}. "
+                    {match review.non_regression {
+                        NonRegression::Unmeasured => "Not measured yet",
+                        NonRegression::Maintained => "Baseline maintained",
+                        NonRegression::Regressed => "Below baseline",
+                    }}
+                }
+            }
             for result in goal.key_results.iter() {
                 div { key: "{result.id}",
+                    if result.metric == Metric::HumanJudgment {
+                        OwnerAssessment { project_id: project_id.clone(), objective_id: goal.id.clone(), result: result.clone(), refresh }
+                    } else {
                     p { class: "muted", "{metric_label(result.metric)} · {progress(result)}" }
+                    if let Some(parent) = &result.leads_to {
+                        p { class: "muted", "Leading indicator for {parent}" }
+                    }
                     dl { class: "metrics-tiles",
                         div { dt { "Now" } dd { class: if result.current_percent.is_none() { "unmeasured" },
                             {result.current_percent.map_or_else(|| "Not measured".to_owned(), percent)}
                         } }
-                        div { dt { "Target" } dd { {percent(result.target_percent)} } }
-                        div { dt { "Cards started" } dd { "{result.cards.started}" } }
-                        div { dt { "Published" } dd { "{result.cards.published}" } }
-                        div { dt { "Without manual help" } dd { "{result.cards.unaided}" } }
+                        if let Some(target) = result.target_percent {
+                            div { dt { "Target" } dd { {percent(target)} } }
+                        }
+                        if let Some(cards) = result.cards {
+                            div { dt { "Cards started" } dd { "{cards.started}" } }
+                            div { dt { "Published" } dd { "{cards.published}" } }
+                            div { dt { "Without manual help" } dd { "{cards.unaided}" } }
+                        }
+                        if let Some(runs) = result.runs {
+                            div { dt { "Finished runs" } dd { "{runs.finished}" } }
+                            div { dt { "Successful runs" } dd { "{runs.successful}" } }
+                        }
+                    }
                     }
                 }
             }
-            p { class: "muted metrics-sample",
-                "Counts cards first started since {since}. Only a publish whose run has a recorded run end counts, whatever that end's outcome; a run with no recorded run end counts as a failure. A card counts as helped if someone approved, retried, moved or edited it between its first run and its publish. Chat messages are not detected."
+            if goal.key_results.iter().any(|result| result.cards.is_some()) {
+                p { class: "muted metrics-sample",
+                    "Counts cards first started since {since}. Only a publish whose run has a recorded run end counts, whatever that end's outcome; a run with no recorded run end counts as a failure. A card counts as helped if someone approved, retried, moved or edited it between its first run and its publish. Chat messages are not detected."
+                }
+            }
+            if goal.key_results.iter().any(|result| result.runs.is_some()) {
+                p { class: "muted metrics-sample", "Run success is the share of all runs with a recorded end since {since} that completed successfully." }
             }
         }
     }

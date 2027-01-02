@@ -23,6 +23,9 @@ use super::{
     insert_agent_call, lease_again, now_dt, schema, schema_with_agent_calls, seed_project, start,
 };
 
+#[path = "approvals/owner.rs"]
+mod owner;
+
 async fn consume_once(
     pool: &PgPool,
     identity: &AttemptIdentity,

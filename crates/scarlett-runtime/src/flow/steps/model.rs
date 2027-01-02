@@ -1,5 +1,6 @@
 use super::{Repeat, Signals, StepInput, StepKind, failure, results};
 pub mod session;
+mod streaming;
 use session::Provider;
 use crate::flow::store::types::StepKey;
 use reqwest::{Client, Response, header, redirect, retry};
@@ -104,6 +105,7 @@ struct Config<'a> {
     stream: Option<bool>,
     live_edit: Option<bool>,
     background_turns: Option<bool>,
+    output_format: Option<&'a str>,
 }
 
 /// Validated model configuration. Session turns carry an owned input because
@@ -121,6 +123,9 @@ fn prepare(config: &Value) -> Result<Prepared<'_>, &'static str> {
     }
     let config = Config::deserialize(config).map_err(|_| "model_config")?;
     let model = config.model.unwrap_or("auto");
+    if !matches!(config.output_format, None | Some("text") | Some("json")) {
+        return Err("model_config");
+    }
     if model.trim().is_empty() {
         return Err("model_config");
     }
@@ -177,7 +182,7 @@ fn prepare(config: &Value) -> Result<Prepared<'_>, &'static str> {
     })
 }
 
-fn chat_body(model: &str, messages: Vec<session::ReplayMessage>) -> Result<Vec<u8>, &'static str> {
+fn chat_body(model: &str, messages: Vec<session::ReplayMessage>, stream: bool) -> Result<Vec<u8>, &'static str> {
     let messages = messages
         .into_iter()
         .map(|message| Message {
@@ -185,14 +190,14 @@ fn chat_body(model: &str, messages: Vec<session::ReplayMessage>) -> Result<Vec<u
             content: Cow::Owned(message.content),
         })
         .collect();
-    body_for(model, messages)
+    body_for(model, messages, stream)
 }
 
-fn body_for(model: &str, messages: Vec<Message<'_>>) -> Result<Vec<u8>, &'static str> {
+fn body_for(model: &str, messages: Vec<Message<'_>>, stream: bool) -> Result<Vec<u8>, &'static str> {
     let body = serde_json::to_vec(&Chat {
         model,
         messages,
-        stream: false,
+        stream,
     })
     .map_err(|_| "model_config")?;
     if body.is_empty() {
@@ -271,6 +276,19 @@ impl Receipt {
     }
 }
 
+async fn read_completion_body(response: Response) -> Result<Value, &'static str> {
+    let event_stream = response.status().is_success()
+        && response.headers().get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(';').next())
+            .is_some_and(|value| value.trim().eq_ignore_ascii_case("text/event-stream"));
+    if event_stream {
+        streaming::read(response).await
+    } else {
+        read_body(response).await
+    }
+}
+
 async fn read_body(mut response: Response) -> Result<Value, &'static str> {
     let limit = u64::try_from(MAX_PAYLOAD_BYTES).unwrap_or(u64::MAX);
     if response.content_length().is_some_and(|n| n > limit) {
@@ -280,6 +298,9 @@ async fn read_body(mut response: Response) -> Result<Value, &'static str> {
     while let Some(chunk) = response.chunk().await.map_err(|_| UNCERTAIN)? {
         if chunk.len() > MAX_PAYLOAD_BYTES - body.len() {
             return Err("output_limit");
+        }
+        if !chunk.is_empty() {
+            super::worker::output();
         }
         body.extend_from_slice(&chunk);
     }
@@ -343,11 +364,23 @@ fn encode(
     result: Result<String, &'static str>,
     credential: Option<&str>,
 ) -> Result<Vec<u8>, &'static str> {
+    encode_output(result, credential, false)
+}
+
+fn encode_output(
+    result: Result<String, &'static str>,
+    credential: Option<&str>,
+    structured: bool,
+) -> Result<Vec<u8>, &'static str> {
     if credential.is_some_and(str::is_empty) {
         return Err("model_config");
     }
     let outcome = match result {
         Ok(text) if credential.is_some_and(|key| text.contains(key)) => failure("secret_result"),
+        Ok(text) if structured => match serde_json::from_str(&text) {
+            Ok(value) => Outcome::new(Status::Success, value),
+            Err(_) => failure("model_output_json"),
+        },
         Ok(text) => Outcome::new(Status::Success, Value::String(text)),
         Err(UNCERTAIN) => return Err(UNCERTAIN),
         Err(class) => failure(class),
@@ -357,6 +390,18 @@ fn encode(
         return Err(UNCERTAIN);
     }
     Ok(serialized)
+}
+
+fn session_result(bytes: &[u8], structured: bool) -> Result<(session::TurnEnd, Option<String>), &'static str> {
+    let outcome: Outcome = serde_json::from_slice(bytes).map_err(|_| UNCERTAIN)?;
+    if outcome.status != Status::Success {
+        return Ok((session::TurnEnd::Failed, None));
+    }
+    let text = match (structured, outcome.output.as_str()) {
+        (false, Some(text)) => text.to_owned(),
+        _ => serde_json::to_string(&outcome.output).map_err(|_| UNCERTAIN)?,
+    };
+    Ok((session::TurnEnd::Succeeded, Some(text)))
 }
 
 impl Model {
@@ -565,7 +610,7 @@ impl Model {
                 let finished_at = chrono::Utc::now();
                 self.save(
                     input,
-                    encode(Ok(text), self.loopback_credential())?,
+                    encode_output(Ok(text), self.loopback_credential(), input.job.config["output_format"] == "json")?,
                     usage.model.as_deref(),
                     Some(&usage),
                     None,
@@ -584,18 +629,7 @@ impl Model {
         if !session::session_enabled(&input.job.config)? {
             return Ok(());
         }
-        // Extract owned, Send data and drop the decoded outcome in a lexical
-        // block: `Outcome` holds Rc<JsonValue> and must not live across the
-        // turn-close await.
-        let (end, output) = {
-            let outcome: Outcome = serde_json::from_slice(bytes).map_err(|_| UNCERTAIN)?;
-            if outcome.status == Status::Success {
-                let text = outcome.output.as_str().ok_or(UNCERTAIN)?.to_owned();
-                (session::TurnEnd::Succeeded, Some(text))
-            } else {
-                (session::TurnEnd::Failed, None)
-            }
-        };
+        let (end, output) = session_result(bytes, input.job.config["output_format"] == "json")?;
         if !session::finish_turn(&self.pool, input.key, input.claim_no, end, output.as_deref(), None)
             .await
             .map_err(|_| UNCERTAIN)?
@@ -652,7 +686,7 @@ impl Model {
             }
         }
         let status = response.status();
-        let body = read_body(response)
+        let body = read_completion_body(response)
             .await
             .map_err(|error| (error, Usage::default()))?;
         let usage = response_usage(&body);
@@ -681,7 +715,7 @@ impl Model {
         .map_err(|_| UNCERTAIN)?;
         let messages = session::replay_messages(prepared.system, &turn.history, &turn.input)
             .map_err(|_| "model_config")?;
-        let body = chat_body(prepared.model, messages)?;
+        let body = chat_body(prepared.model, messages, input.job.config["stream"] == true)?;
         let started_at = chrono::Utc::now();
         if !self
             .update(
@@ -703,21 +737,10 @@ impl Model {
             .await;
         let (encoded, end, output, usage) = match result {
             Ok((text, usage)) => {
-                let encoded = encode(Ok(text.clone()), self.loopback_credential())?;
-                // Decode in a lexical block and keep only owned Send data for
-                // the subsequent awaits; `Outcome` holds Rc<JsonValue>.
-                let succeeded = {
-                    let outcome: Outcome =
-                        serde_json::from_slice(&encoded).map_err(|_| UNCERTAIN)?;
-                    outcome.status == Status::Success
-                };
-                if succeeded {
-                    (encoded, session::TurnEnd::Succeeded, Some(text), usage)
-                } else {
-                    // Secret screening can turn a completion into a failure
-                    // outcome; its text must never enter replayed history.
-                    (encoded, session::TurnEnd::Failed, None, usage)
-                }
+                let structured = input.job.config["output_format"] == "json";
+                let encoded = encode_output(Ok(text), self.loopback_credential(), structured)?;
+                let (end, output) = session_result(&encoded, structured)?;
+                (encoded, end, output, usage)
             }
             Err((UNCERTAIN, _)) => return Err(UNCERTAIN),
             Err((class, usage)) => (
@@ -771,7 +794,7 @@ impl Model {
             return self.execute_session(&input, prepared).await;
         }
         let model = prepared.model;
-        let body = body_for(model, prepared.messages.ok_or("model_config")?)?;
+        let body = body_for(model, prepared.messages.ok_or("model_config")?, input.job.config["stream"] == true)?;
         let started_at = chrono::Utc::now();
         if !self
             .update(
@@ -800,7 +823,7 @@ impl Model {
             model: usage.model.or_else(|| Some(model.to_owned())),
             ..usage
         };
-        let encoded = encode(result, self.loopback_credential())?;
+        let encoded = encode_output(result, self.loopback_credential(), input.job.config["output_format"] == "json")?;
         if encoded.is_empty() {
             return Err(UNCERTAIN);
         }
@@ -866,260 +889,4 @@ impl StepKind for Model {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn only_embedded_router_bases_are_allowed() -> Result<(), Error> {
-        for url in [
-            "http://example.org/v1",
-            "http://127.0.0.1.example.org/v1",
-            "http://127.0.0.1@192.0.2.1/v1",
-            "http://user:password@127.0.0.1/v1",
-            "http://[::]/v1",
-            "http://127.0.0.1:0/v1",
-            "file:///v1",
-            "http://127.0.0.1/v1?next=other",
-            "http://127.0.0.1/v1#other",
-            "http://127.0.0.1/other",
-        ] {
-            assert!(endpoint(url).is_err());
-        }
-        assert_eq!(
-            endpoint("http://127.0.0.1:8888")?,
-            "http://127.0.0.1:8888/v1"
-        );
-        assert_eq!(endpoint("http://[::1]/v1/")?, "http://[::1]/v1");
-        Ok(())
-    }
-
-    #[test]
-    fn pending_receipts_never_authorize_a_second_completion() -> Result<(), &'static str> {
-        let pending = Receipt {
-            request_id: None,
-            outcome: None,
-        };
-        assert!(matches!(pending.recover(), Err(UNCERTAIN)));
-        let known = Receipt {
-            request_id: Some("req-1".into()),
-            outcome: None,
-        };
-        assert!(matches!(known.recover(), Ok(Recovery::Lookup(id)) if id == "req-1"));
-        let saved = Receipt {
-            request_id: Some("req-1".into()),
-            outcome: Some(encode(Ok("answer".into()), Some("synthetic-key"))?),
-        };
-        let Recovery::Saved(bytes) = saved.recover()? else {
-            return Err("expected saved result");
-        };
-        let outcome: Outcome = serde_json::from_slice(&bytes).map_err(|_| "invalid outcome")?;
-        assert_eq!(outcome.status, Status::Success);
-        assert_eq!(*outcome.output, "answer");
-        Ok(())
-    }
-
-    #[test]
-    fn only_matching_completion_content_recovers_a_result() {
-        let detail = |id: &str| {
-            json!({
-                "request_id": id,
-                "response": {"choices": [{"message": {"content": "answer"}}]}
-            })
-        };
-        assert_eq!(
-            completion(detail("req-1"), Some("req-1"))
-                .map(|(text, _)| text)
-                .as_deref(),
-            Ok("answer")
-        );
-        assert_eq!(completion(detail("req-2"), Some("req-1")), Err(UNCERTAIN));
-        let settled =
-            json!({"request_id":"req-1","settlement_group":"settled","buyer_cost_micro":7});
-        assert_eq!(completion(settled, Some("req-1")), Err(UNCERTAIN));
-    }
-
-    #[test]
-    fn invalid_provider_replies_return_errors_instead_of_panicking() {
-        for body in [Value::Null, json!([]), json!("bad"), json!(42)] {
-            assert_eq!(completion(body.clone(), None), Err("model_response"));
-            assert_eq!(completion(body, Some("req-1")), Err(UNCERTAIN));
-        }
-        for body in [
-            json!({"choices": []}),
-            json!({"choices": [{"message": {"content": ""}}]}),
-            json!({"choices": [{"message": {"content": null}}]}),
-        ] {
-            assert_eq!(completion(body.clone(), None), Err("model_response"));
-            assert_eq!(completion(body, Some("req-1")), Err(UNCERTAIN));
-        }
-        assert!(prepare(&json!([])).is_err());
-    }
-
-    #[test]
-    fn unsupported_capabilities_are_rejected_before_dispatch() {
-        for field in ["stream", "live_edit", "background_turns"] {
-            let config = json!({"prompt": "question", field: true});
-            assert!(matches!(prepare(&config), Err("model_capability")));
-        }
-        let config = json!({
-            "session": true,
-            "system": "rules",
-            "prompt": "first",
-            "input": "second"
-        });
-        let session = prepare(&config);
-        let Ok(session) = session else {
-            panic!("session config must be accepted");
-        };
-        assert!(session.messages.is_none());
-        assert_eq!(session.input, "first\n\nsecond");
-        assert!(prepare(&json!({"session": true})).is_err());
-    }
-
-    #[test]
-    fn one_shot_body_owns_no_leaked_or_session_messages() {
-        let body = body_for(
-            "auto",
-            vec![Message {
-                role: "user",
-                content: Cow::Borrowed("question"),
-            }],
-        )
-        .unwrap();
-        let value: Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(value["messages"][0]["content"], "question");
-        assert_eq!(value["stream"], false);
-        assert!(chat_body(
-            "auto",
-            vec![session::ReplayMessage {
-                role: "user",
-                content: "owned".into(),
-            }]
-        )
-        .is_ok());
-    }
-
-    #[test]
-    fn response_usage_preserves_reported_counts_and_cost() {
-        let usage = response_usage(&json!({
-            "model": "reported-model",
-            "usage": {
-                "prompt_tokens": 23,
-                "completion_tokens": 7,
-                "prompt_tokens_details": {"cached_tokens": 5, "cache_write_tokens": 7, "long_cache_write_tokens": 2},
-                "completion_tokens_details": {"reasoning_tokens": 2},
-                "buyer_cost_micro": 0
-            }
-        }));
-        assert_eq!(usage.model.as_deref(), Some("reported-model"));
-        assert_eq!(usage.input_tokens, Some(11));
-        assert_eq!(usage.output_tokens, Some(5));
-        assert_eq!(usage.cached_input_tokens, Some(5));
-        assert_eq!(usage.cache_write_tokens, Some(7));
-        assert_eq!(usage.long_cache_write_tokens, Some(2));
-        assert_eq!(usage.reasoning_tokens, Some(2));
-        assert_eq!(usage.cost_microusd, Some(0));
-        let missing = response_usage(&json!({"choices": []}));
-        assert_eq!(missing.input_tokens, None);
-        assert_eq!(missing.cost_microusd, None);
-    }
-
-    #[tokio::test]
-    async fn cancellation_saves_a_stable_finish_time() -> Result<(), Box<dyn std::error::Error>> {
-        let options: sqlx::postgres::PgConnectOptions =
-            std::env::var("SCARLETT_PG_TEST_URL")?.parse()?;
-        let admin = sqlx::postgres::PgPoolOptions::new()
-            .max_connections(1)
-            .connect_with(options.clone())
-            .await?;
-        let name = format!("fb15_{}", uuid::Uuid::new_v4().simple());
-        sqlx::query(&format!("CREATE DATABASE {name}"))
-            .execute(&admin)
-            .await?;
-        let pool = sqlx::postgres::PgPoolOptions::new()
-            .max_connections(2)
-            .connect_with(options.database(&name))
-            .await?;
-        crate::flow::owner::install(&pool).await?;
-        let key = StepKey {
-            run_id: uuid::Uuid::new_v4(),
-            execution: 0,
-            firing: 1,
-            attempt: 0,
-        };
-        sqlx::query(
-            "WITH fixture_shard AS (
-                 INSERT INTO flow.shard (shard, slot, engine_version) VALUES (900, 0, 990)
-                 RETURNING shard
-             ), fixture_graph AS (
-                 INSERT INTO flow.graph (digest, source, body)
-                 VALUES (decode(repeat('ab', 32), 'hex'), 'source', 'body') RETURNING digest
-             ), fixture_run AS (
-                 INSERT INTO flow.run (run_id, shard, project_id, start_key, graph_digest, engine_version)
-                 SELECT $1, 900, 'project', $1::text, digest, 990 FROM fixture_graph, fixture_shard
-                 RETURNING run_id
-             ), fixture_step AS (
-                 INSERT INTO flow.step (run_id, execution, firing, attempt, shard, queue, repeat, body, state, claim_no)
-                 SELECT $1, 0, 1, 0, 900, 'model', 'check_first', 'body', 'running', 7 FROM fixture_run
-                 RETURNING run_id
-             )
-             INSERT INTO flow.model_receipt (run_id, execution, firing, attempt, started_at)
-             SELECT $1, 0, 1, 0, clock_timestamp() FROM fixture_step",
-        )
-        .bind(key.run_id)
-        .execute(&pool)
-        .await?;
-        let model = Model::new("http://127.0.0.1:8888/v1", "local".into(), pool.clone())?;
-        model.cancel(key, 7).await?;
-        let first: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
-            "SELECT finished_at FROM flow.model_receipt
-             WHERE run_id=$1 AND execution=0 AND firing=1 AND attempt=0",
-        )
-        .bind(key.run_id)
-        .fetch_one(&pool)
-        .await?;
-        model.cancel(key, 7).await?;
-        let second: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
-            "SELECT finished_at FROM flow.model_receipt
-             WHERE run_id=$1 AND execution=0 AND firing=1 AND attempt=0",
-        )
-        .bind(key.run_id)
-        .fetch_one(&pool)
-        .await?;
-        assert_eq!(first, second);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn local_marker_allows_benign_text_and_ids() -> Result<(), Box<dyn std::error::Error>> {
-        let pool = PgPool::connect_lazy_with(Default::default());
-        let base = "http://127.0.0.1:8888/v1";
-        let model = Model::new(base, "local".into(), pool.clone())?;
-        assert!(model.valid_id("local-1"));
-        assert!(!model.valid_id("sk-synthetic"));
-        let bytes = encode(Ok("use localhost".into()), model.loopback_credential())?;
-        let outcome: Outcome = serde_json::from_slice(&bytes)?;
-        assert_eq!(outcome.status, Status::Success);
-        assert_eq!(*outcome.output, "use localhost");
-
-        let bytes = encode(Ok("Bearer synthetic".into()), model.loopback_credential())?;
-        let outcome: Outcome = serde_json::from_slice(&bytes)?;
-        assert_eq!(outcome.class.as_deref(), Some("secret_result"));
-        assert!(outcome.output.is_null());
-        assert!(Model::new("http://127.0.0.1.example.org/v1", "local".into(), pool).is_err());
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn echoed_bearer_is_not_saved() -> Result<(), Box<dyn std::error::Error>> {
-        let pool = PgPool::connect_lazy_with(Default::default());
-        let model = Model::new("http://127.0.0.1:8888/v1", "local-key".into(), pool)?;
-        assert!(!model.valid_id("req-local-key"));
-        let bytes = encode(Ok("echo local-key".into()), model.loopback_credential())?;
-        let outcome: Outcome = serde_json::from_slice(&bytes)?;
-        assert_eq!(outcome.class.as_deref(), Some("secret_result"));
-        assert!(outcome.output.is_null());
-        Ok(())
-    }
-}
+mod tests;

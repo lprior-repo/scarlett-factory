@@ -487,8 +487,8 @@ pub(super) async fn page_links_result(
     Ok(body)
 }
 
-pub(super) async fn graph(pool: &PgPool, tenant: &Tenant, params: &Params) -> Response {
-    match graph_result(pool, tenant, params).await {
+pub(super) async fn graph(pool: &PgPool, tenant: &Tenant, params: &Params, user: &str) -> Response {
+    match graph_result(pool, tenant, params, user).await {
         Ok(body) => json_response(StatusCode::OK, body),
         Err(response) => response,
     }
@@ -541,6 +541,7 @@ async fn pages_by_address(
 
 #[derive(serde::Deserialize, serde::Serialize)]
 struct GraphCursor {
+    user: String,
     org: String,
     project: String,
     instance: String,
@@ -555,6 +556,7 @@ async fn graph_page(
     root: Option<&str>,
     after: Option<&GraphCursor>,
     maximum: usize,
+    allowed: &[String],
 ) -> DbResult<Vec<sqlx::postgres::PgRow>> {
     sqlx::query(
         "WITH RECURSIVE walk AS (
@@ -562,7 +564,7 @@ async fn graph_page(
                    ARRAY[position,id] AS path, ARRAY[id] AS ancestors
             FROM scarlett_knowledge_pages
             WHERE org_id=$1 AND project_id=$2 AND instance_key=$3
-              AND deleted_at IS NULL AND merged_into IS NULL
+              AND deleted_at IS NULL AND merged_into IS NULL AND scope_id=ANY($8)
               AND (($4::text IS NULL AND is_scope AND parent_id IS NULL) OR id=$4)
             UNION ALL
             SELECT c.id, c.parent_id, c.is_scope, p.depth+1,
@@ -570,7 +572,7 @@ async fn graph_page(
                    p.ancestors || c.id
             FROM walk p JOIN scarlett_knowledge_pages c ON c.parent_id=p.id
             WHERE c.org_id=$1 AND c.project_id=$2 AND c.instance_key=$3
-              AND c.deleted_at IS NULL AND c.merged_into IS NULL
+              AND c.deleted_at IS NULL AND c.merged_into IS NULL AND c.scope_id=ANY($8)
               AND (NOT c.is_scope OR p.is_scope) AND c.id<>ALL(p.ancestors)
         ) SELECT id,parent_id,depth,path FROM walk
           WHERE $5::integer IS NULL OR (depth,path)>($5,$6::text[])
@@ -578,7 +580,7 @@ async fn graph_page(
     )
     .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(root)
     .bind(after.map(|key| key.depth)).bind(after.map(|key| key.path.as_slice()))
-    .bind(sql_index(maximum + 1)?)
+    .bind(sql_index(maximum + 1)?).bind(allowed)
     .fetch_all(pool).await
     .map_err(|cause| internal("Error reading Knowledge graph", cause))
 }
@@ -599,7 +601,9 @@ pub(super) async fn graph_result(
     pool: &PgPool,
     tenant: &Tenant,
     params: &Params,
+    user: &str,
 ) -> DbResult<Value> {
+    let allowed = super::graph_access::readable_scopes(pool, tenant, user).await?;
     let root = id_param(params, "rootId")?;
     let maximum = match first(params, "maxPages") {
         None if first(params, "limit").is_some() => limit(params, "limit", 100)?,
@@ -615,24 +619,27 @@ pub(super) async fn graph_result(
     };
     let after = cursor::<GraphCursor>(params, "cursor")?;
     if first(params, "cursor").is_some() && after.as_ref().is_none_or(|key| {
-        key.org != tenant.org || key.project != tenant.project || key.instance != tenant.key
+        key.user != user || key.org != tenant.org || key.project != tenant.project || key.instance != tenant.key
             || key.root.as_deref() != root || key.depth < 0
             || key.path.len() != 2 + 3 * key.depth as usize
     }) {
         return Err(bad_query("cursor", "Invalid cursor"));
     }
     if let Some(root) = root {
-        if page_by_id(pool, tenant, root).await?.is_none() {
+        let visible: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND id=$4 AND scope_id=ANY($5) AND deleted_at IS NULL AND merged_into IS NULL)")
+            .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(root).bind(&allowed)
+            .fetch_one(pool).await.map_err(|cause| internal("Error reading Knowledge graph", cause))?;
+        if !visible {
             return Err(error(StatusCode::NOT_FOUND, "Knowledge page not found"));
         }
     }
-    let mut rows = graph_page(pool, tenant, root, after.as_ref(), maximum).await?;
+    let mut rows = graph_page(pool, tenant, root, after.as_ref(), maximum, &allowed).await?;
     let mut truncated = rows.len() > maximum;
     rows.truncate(maximum);
     let next = if truncated {
         rows.last().map(|row| -> DbResult<String> {
             let key = GraphCursor {
-                org: tenant.org.clone(), project: tenant.project.clone(),
+                user: user.to_owned(), org: tenant.org.clone(), project: tenant.project.clone(),
                 instance: tenant.key.clone(), root: root.map(str::to_owned),
                 depth: row.try_get("depth").map_err(|cause| internal("Invalid graph depth", cause))?,
                 path: row.try_get("path").map_err(|cause| internal("Invalid graph path", cause))?,
@@ -695,7 +702,7 @@ pub(super) async fn graph_result(
             }
         }
     }
-    let existing = pages_by_ids(pool, tenant, &outside_wanted).await?;
+    let existing = super::graph_access::readable_pages(pool, tenant, &outside_wanted, &allowed).await?;
     let mut included = walked.clone();
     let mut outside = Vec::new();
     for id in outside_wanted {
@@ -709,8 +716,8 @@ pub(super) async fn graph_result(
         outside.push(id.clone());
         included.push(id);
     }
-    let pages = pages_by_ids(pool, tenant, &included).await?;
-    let included_set: HashSet<String> = included.iter().cloned().collect();
+    let pages = super::graph_access::readable_pages(pool, tenant, &included, &allowed).await?;
+    let included_set: HashSet<String> = included.iter().filter(|id| pages.contains_key(*id)).cloned().collect();
     for ((source, target), count) in mention_counts {
         if included_set.contains(&source) && included_set.contains(&target) {
             edges.push(json!({"source":source,"target":target,"kind":"mention","count":count}));
@@ -739,12 +746,7 @@ pub(super) async fn graph_result(
         .filter(|id| pinned_ids.contains(*id))
         .cloned()
         .collect::<Vec<_>>();
-    let (grants, denials) = scope_access(pool, tenant, &pages, &included).await?;
-    let mut body = json!({"pages":page_values,"outsideIds":outside,"edges":edges,"pinnedIds":pinned,"truncated":truncated,"grants":grants,"nextCursor":next});
-    if !denials.is_empty() {
-        body["denials"] = json!(denials);
-    }
-    Ok(body)
+    Ok(json!({"pages":page_values,"outsideIds":outside,"edges":edges,"pinnedIds":pinned,"truncated":truncated,"grants":[],"nextCursor":next}))
 }
 
 pub(super) fn bind_principal(principal: &str, params: &HashMap<String, String>) -> String {

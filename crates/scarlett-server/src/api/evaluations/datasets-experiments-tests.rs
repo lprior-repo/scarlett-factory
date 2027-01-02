@@ -65,6 +65,16 @@ async fn dataset_and_experiment_reads_do_not_perform_schema_ddl() -> Result<(), 
     .await?;
     assert_eq!(base_tables, 0);
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    let projects: i64 = sqlx::query_scalar("SELECT count(*) FROM public.projects WHERE id IN ($1::uuid, $2::uuid)")
+        .bind(PROJECT_ID)
+        .bind(FOREIGN_PROJECT_ID)
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(projects, 2);
+    let primary_keys: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_constraint WHERE conrelid = 'public.projects'::regclass AND contype = 'p'")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(primary_keys, 1);
     for path in paths.iter().copied() {
         let (status, body) = path_request(&router, Method::GET, path, Value::Null).await?;
         assert_eq!(status, StatusCode::OK, "{path}: {body}");
@@ -1280,12 +1290,14 @@ async fn delete_experiment_trace_cascade_isolated_by_project() -> Result<(), Box
 
 #[path = "datasets-experiments-results-tests.rs"]
 mod results_tests;
+#[path = "datasets-experiments-scope-race-tests.rs"]
+mod scope_race_tests;
 
 #[tokio::test]
 async fn dataset_experiment_compare_enforces_bounds_distinctness_and_dataset_scope()
 -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let (router, pool) = fixture(&db).await?;
+    let (router, pool) = mounted_fixture(&db, true).await?;
     seed_dataset(&pool, "ds2").await?;
 
     let experiment_ids = (0..11)

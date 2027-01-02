@@ -114,7 +114,7 @@ async fn creation(
             StatusCode::NOT_FOUND, "No explicit pull request creation was requested for this run.", "no_pull_request_creation",
         ))?;
         if principal.require_user().is_ok() {
-            writes::recover(projects,scope,run,&creation).await;
+            writes::recover(projects,scope,run,&creation,principal.user_id()).await?;
         }
         Ok(Json(creation))
     }.await)

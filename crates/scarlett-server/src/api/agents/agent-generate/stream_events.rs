@@ -9,7 +9,13 @@ pub(super) fn message_split(turns: &[Turn<'_>]) -> Value {
     let messages: Vec<Value> = turns
         .iter()
         .filter(|turn| turn.role != "system")
-        .map(|turn| json!({"role":turn.role,"content":[{"type":"text","text":turn.text(),"providerOptions":{"scarlett":{"createdAt":timestamp}}}]}))
+        .map(|turn| {
+            let mut message = json!({"role":turn.role,"content":[{"type":"text","text":turn.text(),"providerOptions":{"scarlett":{"createdAt":timestamp}}}]});
+            if let Some(metadata) = turn.metadata {
+                message["metadata"] = metadata.clone();
+            }
+            message
+        })
         .collect();
     json!({"all":messages,"user":messages,"nonUser":[]})
 }

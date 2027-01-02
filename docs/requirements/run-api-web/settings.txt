@@ -1,4 +1,4 @@
-run-api-web:settings | pending | settings | apps/run-api-web/app/router.tsx:148 | Settings | - | -
+run-api-web:settings | pending | settings | apps/run-api-web/app/router.tsx:148 | Settings | - | built, needs test: Assert navigation opens the settings equivalent and renders its data and controls.
 run-api-web:settings#index | covered | settings | apps/run-api-web/app/router.tsx:150 | SettingsIndex | scarlett-server::ui_e2e$platform_sections_switch_without_a_panic | Follows platform section links and verifies returning restores the index cards.
 run-api-web:settings/environments | covered | settings | apps/run-api-web/app/router.tsx:155 | SettingsEnvironments | scarlett-server::ui_e2e$environment_create_edit_and_delete | Confirmed deletion removes the new environment but preserves the seeded one.
 run-api-web:settings/environments/:id/edit | covered | settings | apps/run-api-web/app/router.tsx:157 | SettingsEnvironmentsEdit | scarlett-server::ui_e2e$environment_create_edit_and_delete | One update changes the image and persists through reload.

@@ -10,14 +10,25 @@ pub struct Project {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct KeyResult {
     pub id: String,
-    pub target_percent: f64,
+    pub target_percent: Option<f64>,
+    pub assessment: Option<GoalAssessment>,
     pub current_percent: Option<f64>,
+    pub leads_to: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GoalAssessment {
+    pub judgment: String,
+    pub assessor: String,
+    pub assessed_at: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Goal {
     pub id: String,
     pub title: String,
+    pub rust_quality: Option<RustQuality>,
     pub key_results: Vec<KeyResult>,
 }
 
@@ -104,6 +115,19 @@ struct ProjectDto {
     name: String,
 }
 
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RustQuality {
+    pub domain: String,
+    pub key_results: Vec<QualityTarget>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct QualityTarget {
+    pub metric: String,
+    pub target: String,
+}
+
 #[derive(Deserialize)]
 struct GoalsDto {
     goals: Vec<GoalDto>,
@@ -114,6 +138,7 @@ struct GoalsDto {
 struct GoalDto {
     id: String,
     title: String,
+    rust_quality: Option<RustQuality>,
     key_results: Vec<KeyResultDto>,
 }
 
@@ -121,8 +146,10 @@ struct GoalDto {
 #[serde(rename_all = "camelCase")]
 struct KeyResultDto {
     id: String,
-    target_percent: f64,
+    target_percent: Option<f64>,
+    assessment: Option<GoalAssessment>,
     current_percent: Option<f64>,
+    leads_to: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -259,13 +286,16 @@ pub fn decode_goals(bytes: &[u8]) -> Result<Vec<Goal>, String> {
         .map(|goal| Goal {
             id: goal.id,
             title: goal.title,
+            rust_quality: goal.rust_quality,
             key_results: goal
                 .key_results
                 .into_iter()
                 .map(|result| KeyResult {
                     id: result.id,
                     target_percent: result.target_percent,
+                    assessment: result.assessment,
                     current_percent: result.current_percent,
+                    leads_to: result.leads_to,
                 })
                 .collect(),
         })
@@ -360,11 +390,13 @@ mod tests {
     #[test]
     fn goals_decode_nested_key_results() {
         let goals = decode_goals(
-            br#"{"goals":[{"id":"g1","title":"Publish","since":"now","keyResults":[{"id":"k1","metric":"cards_published_unaided","targetPercent":80.0,"currentPercent":null,"cards":{"started":0,"published":0,"unaided":0}}]}]}"#,
+            br#"{"goals":[{"id":"g1","title":"Publish","since":"now","keyResults":[{"id":"k1","metric":"cards_published_unaided","targetPercent":80.0,"currentPercent":null,"cards":{"started":0,"published":0,"unaided":0}},{"id":"r1","metric":"run_success","targetPercent":90.0,"currentPercent":50.0,"leadsTo":"k1"}]}]}"#,
         )
         .unwrap();
         assert_eq!(goals[0].title, "Publish");
         assert_eq!(goals[0].key_results[0].current_percent, None);
+        assert_eq!(goals[0].key_results[1].current_percent, Some(50.0));
+        assert_eq!(goals[0].key_results[1].leads_to.as_deref(), Some("k1"));
     }
 
     #[test]

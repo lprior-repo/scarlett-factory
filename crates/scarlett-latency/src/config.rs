@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::error::{BenchError, Result};
+use crate::saved_baseline::BaselineMode;
 
 pub const DEFAULT_LIMIT_US: u64 = 1_000;
 pub const DEFAULT_SEED: u64 = 20_270_101;
@@ -51,7 +52,9 @@ pub struct Config {
     pub scale_percent: usize,
     pub default_limit_us: u64,
     pub limits: BTreeMap<String, u64>,
+    pub median_limits: BTreeMap<String, u64>,
     pub only: Option<String>,
+    pub baseline: BaselineMode,
 }
 
 impl Config {
@@ -80,7 +83,7 @@ impl Config {
     }
 
     pub fn has_own_limit(&self, name: &str) -> bool {
-        self.limits.contains_key(name)
+        self.limits.contains_key(name) || self.median_limits.contains_key(name)
     }
 
     pub fn warmup(&self, count: usize) -> usize {
@@ -134,7 +137,9 @@ struct Builder {
     scale_percent: usize,
     default_limit_us: u64,
     limits: BTreeMap<String, u64>,
+    median_limits: BTreeMap<String, u64>,
     only: Option<String>,
+    baseline: BaselineMode,
 }
 
 impl Builder {
@@ -148,7 +153,18 @@ impl Builder {
             "--scale-percent" => self.scale_percent = number(flag, &value)?,
             "--limit-us" => self.default_limit_us = number(flag, &value)?,
             "--only" => self.only = Some(operation(&value)?),
-            "--limit" => self.add_limit(flag, &value)?,
+            "--save-baseline" | "--baseline" => {
+                if !matches!(self.baseline, BaselineMode::None) {
+                    return Err(usage("choose one saved baseline mode"));
+                }
+                let path = PathBuf::from(value);
+                self.baseline = if flag == "--baseline" {
+                    BaselineMode::Compare(path)
+                } else {
+                    BaselineMode::Save(path)
+                };
+            }
+            "--limit" | "--p50-limit" => self.add_limit(flag, &value)?,
             other => return Err(BenchError::Usage(format!("unknown flag {other}"))),
         }
         Ok(())
@@ -158,7 +174,12 @@ impl Builder {
         let (name, micros) = value
             .split_once('=')
             .ok_or_else(|| usage("--limit needs name=microseconds"))?;
-        self.limits.insert(operation(name)?, number(flag, micros)?);
+        let limits = if flag == "--p50-limit" {
+            &mut self.median_limits
+        } else {
+            &mut self.limits
+        };
+        limits.insert(operation(name)?, number(flag, micros)?);
         Ok(())
     }
 
@@ -185,7 +206,9 @@ impl Builder {
             scale_percent: self.scale_percent,
             default_limit_us: self.default_limit_us,
             limits: self.limits,
+            median_limits: self.median_limits,
             only: self.only,
+            baseline: self.baseline,
         })
     }
 }
@@ -200,7 +223,9 @@ pub fn parse(args: impl Iterator<Item = String>, database_url: Option<String>) -
         scale_percent: 100,
         default_limit_us: DEFAULT_LIMIT_US,
         limits: BTreeMap::new(),
+        median_limits: BTreeMap::new(),
         only: None,
+        baseline: BaselineMode::None,
     };
     let mut args = args;
     while let Some(flag) = args.next() {

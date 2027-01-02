@@ -95,6 +95,16 @@ fn parse_bench(args: &[String]) -> Result<Bench> {
             _ => forward.extend([String::from(flag.as_str()), String::from(value.as_str())]),
         }
     }
+    if profiles.len() != 1
+        && forward.chunks_exact(2).any(|pair| {
+            matches!(
+                pair.first().map(String::as_str),
+                Some("--baseline" | "--save-baseline")
+            )
+        })
+    {
+        return Err(usage("a saved baseline requires a single --profile"));
+    }
     Ok(Bench {
         storage,
         profiles,

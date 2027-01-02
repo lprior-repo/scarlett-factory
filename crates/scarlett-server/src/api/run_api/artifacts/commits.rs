@@ -232,32 +232,45 @@ fn split_message(message: &str) -> (String, Option<String>) {
 }
 
 fn trailers(message: &str) -> BTreeMap<String, String> {
-    let mut trailers = BTreeMap::new();
-    for line in message.lines().rev() {
-        let line = line.trim();
-        if line.is_empty() {
-            if trailers.is_empty() {
-                continue;
-            }
-            break;
-        }
-        let Some((key, value)) = line.split_once(": ") else {
-            break;
-        };
-        if !key
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    let Some((_, block)) = message.trim_end().rsplit_once("\n\n") else {
+        return BTreeMap::new();
+    };
+    let mut found = BTreeMap::new();
+    for line in block.lines().rev() {
+        let Some((key, value)) = line.split_once(':') else { break; };
+        if key.is_empty()
+            || !key.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
         {
             break;
         }
-        trailers.insert(key.to_owned(), value.to_owned());
+        found.entry(key.to_owned()).or_insert_with(|| value.trim().to_owned());
     }
-    trailers
+    found
 }
 
 #[cfg(test)]
 mod tests {
     use super::trailers;
+
+    #[test]
+    fn terminal_trailers_require_a_separate_paragraph() {
+        assert!(trailers("").is_empty());
+        assert!(trailers("Checkpoint: subject").is_empty());
+        let found = trailers("Subject\n\nPlain prose\nCheckpoint: saved");
+        assert_eq!(found.get("Checkpoint").map(String::as_str), Some("saved"));
+        let found = trailers("Subject\n\nCheckpoint: old\nReviewed-by: Reviewer\nCheckpoint: new\n");
+        assert_eq!(found.get("Checkpoint").map(String::as_str), Some("new"));
+        assert_eq!(found.get("Reviewed-by").map(String::as_str), Some("Reviewer"));
+        let found = trailers("Subject\n\nCheckpoint: only\n");
+        assert_eq!(found.get("Checkpoint").map(String::as_str), Some("only"));
+    }
+
+    #[test]
+    fn missing_checkpoint_trailer_is_absent() {
+        let found = trailers("Commit\n\nSigned-off-by: A B <a@b>\n");
+        assert_eq!(found.get("Signed-off-by").map(String::as_str), Some("A B <a@b>"));
+        assert_eq!(found.get("Checkpoint"), None);
+    }
 
     #[test]
     fn trailers_stop_at_the_paragraph_and_ignore_prose() {

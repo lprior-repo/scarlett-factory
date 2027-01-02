@@ -334,6 +334,56 @@ async fn insert_branch_conflicts_after_five_id_collisions()
 }
 
 #[tokio::test]
+async fn network_alias_deletes_only_requested_messages() -> Result<(), Box<dyn Error + Send + Sync>> {
+    let fx = fixture().await?;
+    seed_thread(&fx.pool, "message-thread", "r1").await?;
+    seed_message(&fx.pool, "remove-one", "message-thread", "r1", "2026-01-01T00:00:00Z").await?;
+    seed_message(&fx.pool, "keep-one", "message-thread", "r1", "2026-01-01T00:01:00Z").await?;
+    seed_message(&fx.pool, "remove-two", "message-thread", "r1", "2026-01-01T00:02:00Z").await?;
+    let (status, body) = request(&fx.router, Method::POST, "/api/memory/network/messages/delete?agentId=code-agent", json!({"messageIds":["remove-one", "remove-two"]})).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let remaining: Vec<String> = sqlx::query_scalar("SELECT id FROM scarlett_messages WHERE thread_id = $1 AND org_id = $2 AND project_id = $3 ORDER BY id")
+        .bind("message-thread").bind(ORG).bind(uuid::Uuid::parse_str(PROJECT)?)
+        .fetch_all(&fx.pool).await?;
+    assert_eq!(remaining, vec!["keep-one"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn network_alias_deletes_only_the_selected_thread() -> Result<(), Box<dyn Error + Send + Sync>> {
+    let fx = fixture().await?;
+    seed_thread(&fx.pool, "selected", "r1").await?;
+    seed_thread(&fx.pool, "neighbor", "r1").await?;
+    let (status, body) = request(&fx.router, Method::DELETE, "/api/memory/network/threads/selected?agentId=code-agent", json!({})).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _) = request(&fx.router, Method::GET, "/api/memory/threads/selected?agentId=code-agent", json!({})).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body) = request(&fx.router, Method::GET, "/api/memory/threads/neighbor?agentId=code-agent", json!({})).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn network_alias_saves_messages_in_submission_order() -> Result<(), Box<dyn Error + Send + Sync>> {
+    let fx = fixture().await?;
+    seed_thread(&fx.pool, "ordered-thread", "r1").await?;
+    let messages = json!([
+        {"id":"z-first", "threadId":"ordered-thread", "resourceId":"r1", "role":"user", "content":"first"},
+        {"id":"a-second", "threadId":"ordered-thread", "resourceId":"r1", "role":"assistant", "content":"second"}
+    ]);
+    let (status, body) = request(&fx.router, Method::POST,
+        "/api/memory/network/save-messages?agentId=code-agent", json!({"messages":messages})).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = request(&fx.router, Method::GET,
+        "/api/memory/network/threads/ordered-thread/messages?agentId=code-agent", json!({})).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let messages = body["messages"].as_array().ok_or("missing messages")?;
+    let ids: Vec<_> = messages.iter().filter_map(|message| message["id"].as_str()).collect();
+    assert_eq!(ids, ["z-first", "a-second"]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn network_alias_threads_list() -> Result<(), Box<dyn Error + Send + Sync>> {
     let fx = fixture().await?;
     let router = &fx.router;

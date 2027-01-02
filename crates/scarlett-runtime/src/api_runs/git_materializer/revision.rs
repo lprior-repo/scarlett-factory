@@ -131,6 +131,25 @@ impl GitSource {
         Err(MaterializeError::RevisionNotFound(revision.to_owned()))
     }
 
+    pub fn goal_file(&self, commit: &str, path: &str) -> Result<String, MaterializeError> {
+        validate_sha(commit)?;
+        validate_relative_path(path)?;
+        if path.chars().any(char::is_control) {
+            return Err(invalid("goal file", path));
+        }
+        let object = format!("{commit}:{path}");
+        let kind = self.git(&["cat-file", "-t", &object], MAX_REF_OUTPUT)?;
+        if !kind.status.success() || kind.stdout.trim_ascii() != b"blob" {
+            return Err(MaterializeError::Workflow("goal file is not a readable blob".into()));
+        }
+        let output = self.git(&["show", "--no-textconv", &object], 64 * 1024)?;
+        if !output.status.success() {
+            return Err(MaterializeError::Workflow("cannot read pinned goal file".into()));
+        }
+        String::from_utf8(output.stdout)
+            .map_err(|_| MaterializeError::Workflow("goal file must be UTF-8".into()))
+    }
+
     pub fn package(
         &self,
         commit: &str,
@@ -159,12 +178,29 @@ impl GitSource {
             ))
         })?;
         let mut files = BTreeMap::new();
+        versions::prompt_files::freeze(&entrypoint, source.clone(), |path| {
+            if !paths.iter().any(|candidate| candidate == path) {
+                return Ok(None);
+            }
+            let object = format!("{commit}:{path}");
+            let output = self.git(&["show", "--no-textconv", &object], versions::MAX_FILE_BYTES)
+                .map_err(|_| versions::VersionError::Invalid("cannot read pinned prompt file".into()))?;
+            if !output.status.success() {
+                return Err(versions::VersionError::Invalid("cannot read pinned prompt file".into()));
+            }
+            let text = String::from_utf8(output.stdout)
+                .map_err(|_| versions::VersionError::Invalid("prompt file must be UTF-8".into()))?;
+            files.insert(path.to_owned(), text.clone());
+            Ok(Some(text))
+        })?;
         files.insert(entrypoint.clone(), source);
-        Ok(WorkflowVersion {
+        let version = WorkflowVersion {
             entrypoint,
             files,
             workflow_dependencies: BTreeMap::new(),
-        })
+        };
+        version.validate()?;
+        Ok(version)
     }
 
     fn git(&self, args: &[&str], limit: usize) -> Result<GitOutput, MaterializeError> {
@@ -291,7 +327,7 @@ fn run_git(
     }
     let mut child = command
         .spawn()
-        .map_err(|error| MaterializeError::Git(error.to_string()))?;
+        .map_err(|error| super::checkout::io_error("git start", error))?;
     let stdout = child
         .stdout
         .take()
@@ -316,7 +352,7 @@ fn run_git(
             }
             Err(error) => {
                 let _ = child.kill();
-                return Err(MaterializeError::Git(error.to_string()));
+                return Err(super::checkout::io_error("git wait", error));
             }
         }
     };
@@ -343,7 +379,7 @@ fn join_reader(
     reader
         .join()
         .map_err(|_| MaterializeError::Git("git output reader failed".to_owned()))?
-        .map_err(|error| MaterializeError::Git(error.to_string()))
+        .map_err(|error| super::checkout::io_error("git output read", error))
 }
 
 fn read_bounded<R: Read>(mut reader: R, limit: usize) -> std::io::Result<Vec<u8>> {
@@ -460,6 +496,43 @@ mod tests {
     use base64::Engine;
 
     use super::*;
+
+    #[test]
+    fn goal_file_reads_only_the_pinned_blob_and_rejects_unsafe_paths() -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let git = |args: &[&str]| -> Result<Vec<u8>, MaterializeError> {
+            let output = run_git(Some(root.path()), args, None, MAX_REF_OUTPUT, GIT_TIMEOUT)?;
+            if !output.status.success() {
+                return Err(git_failure("fixture", &output.stderr));
+            }
+            Ok(output.stdout)
+        };
+        git(&["init", "-q"])?;
+        let commit = |text: &str| -> Result<String, Box<dyn std::error::Error>> {
+            std::fs::write(root.path().join("goal.txt"), text)?;
+            git(&["add", "goal.txt"])?;
+            git(&["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "goal"])?;
+            Ok(parse_sha(&git(&["rev-parse", "HEAD"])?)?)
+        };
+        let first = commit("original")?;
+        let latest = commit("updated")?;
+        let mirror = TrustedMirror::new(
+            super::super::AuthorizedRepository {
+                link_id: "fixture".into(), slug: "team/repo".into(), clone_url: None,
+                default_branch: "main".into(),
+            },
+            Some(root.path().to_owned()), None, None, "https://example.org/team/repo.git".into(),
+        )?;
+        let source = GitSource::open(mirror)?;
+        assert_eq!(source.goal_file(&first, "goal.txt")?, "original");
+        assert_eq!(source.goal_file(&latest, "goal.txt")?, "updated");
+        assert!(source.goal_file("HEAD", "goal.txt").is_err());
+        assert!(source.goal_file(&first, "../goal.txt").is_err());
+        assert!(source.goal_file(&first, "/goal.txt").is_err());
+        let oversized = commit(&"x".repeat(65537))?;
+        assert!(source.goal_file(&oversized, "goal.txt").is_err());
+        Ok(())
+    }
 
     fn paths(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_owned()).collect()

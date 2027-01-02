@@ -8,6 +8,9 @@ use uuid::Uuid;
 
 use super::Scope;
 
+mod identity;
+pub use identity::{InvalidLogId, LogId};
+
 pub const MAX_LOG_BYTES: usize = 16 * 1024 * 1024;
 const CHUNK_BYTES: usize = 1024 * 1024;
 const QUEUE_BATCHES: usize = 64;

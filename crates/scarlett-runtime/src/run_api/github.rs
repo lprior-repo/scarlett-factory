@@ -275,6 +275,12 @@ impl GithubClient for ReqwestGithubClient {
     ) -> impl Future<Output = Result<(), GithubError>> + Send {
         async move {
             self.check_target(owner, repo, Some(number))?;
+            if let Some(effect) = &self.effect {
+                let closed = sqlx::query_scalar::<_, bool>("SELECT completed FROM public.scarlett_session_pull_receipts WHERE identity_key=$1")
+                    .bind(&effect.key).fetch_optional(&effect.pool).await
+                    .map_err(|_| GithubError::Unavailable("Cannot read close receipt".into()))?;
+                if closed == Some(true) { return Ok(()); }
+            }
             let response = self.mutate(with_json(
                 self.request(Method::PATCH, Self::pull_request_path(owner, repo, number)),
                 serde_json::json!({ "state": "closed" }),
@@ -282,6 +288,11 @@ impl GithubClient for ReqwestGithubClient {
             .await?;
             if decode::<serde_json::Value>(response).await?["state"] != "closed" {
                 return Err(GithubError::InvalidResponse("Close not confirmed".into()));
+            }
+            if let Some(effect) = &self.effect {
+                sqlx::query("UPDATE public.scarlett_session_pull_receipts SET completed=true,result=$2 WHERE identity_key=$1")
+                    .bind(&effect.key).bind(serde_json::json!({"number":number,"state":"closed"})).execute(&effect.pool).await
+                    .map_err(|_| GithubError::Unavailable("Cannot record close receipt".into()))?;
             }
             Ok(())
         }
@@ -448,8 +459,7 @@ async fn send(request: RequestBuilder) -> Result<Response, GithubError> {
     if status.is_success() {
         return Ok(response);
     }
-    let body = read_bounded(response).await?;
-    Err(status_error(status, &String::from_utf8_lossy(&body)))
+    Err(status_error(status))
 }
 
 async fn read_bounded(mut response: Response) -> Result<Vec<u8>, GithubError> {
@@ -471,15 +481,15 @@ fn transport_error(error: reqwest::Error) -> GithubError {
     }
 }
 
-fn status_error(status: StatusCode, body: &str) -> GithubError {
+fn status_error(status: StatusCode) -> GithubError {
     match status {
         StatusCode::NOT_FOUND => GithubError::NotFound,
         StatusCode::FORBIDDEN => GithubError::Forbidden,
         StatusCode::UNAUTHORIZED => GithubError::Unauthorized,
         _ if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS => {
-            GithubError::Unavailable(format!("Unexpected status {status}: {body}"))
+            GithubError::Unavailable(format!("Unexpected status {status}"))
         }
-        _ => GithubError::Http(format!("Unexpected status {status}: {body}")),
+        _ => GithubError::Http(format!("Unexpected status {status}")),
     }
 }
 

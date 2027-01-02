@@ -6,6 +6,9 @@ pub mod supervisor;
 pub(crate) mod vendor;
 pub(crate) mod vendor_fetch;
 
+#[cfg(test)]
+mod candidate_isolation_tests;
+
 use std::path::PathBuf;
 use std::sync::{Arc, atomic::AtomicBool};
 use std::time::Duration;

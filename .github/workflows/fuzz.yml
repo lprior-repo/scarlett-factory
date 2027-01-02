@@ -1,0 +1,26 @@
+name: Fuzz
+
+on:
+  pull_request:
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo install cargo-fuzz --version 0.13.1 --locked
+      - name: Pull request campaign
+        if: github.event_name == 'pull_request'
+        run: cargo run --locked -p scarlett-requirements -- fuzz-pr
+      - name: Nightly campaign
+        if: github.event_name != 'pull_request'
+        run: cargo run --locked -p scarlett-requirements -- fuzz-nightly

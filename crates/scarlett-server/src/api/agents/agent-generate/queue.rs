@@ -26,6 +26,9 @@ use scarlett_runtime::pg::memory_api::MemoryScope;
 mod queue_store;
 #[path = "signal_route.rs"]
 mod signal_route;
+#[cfg(test)]
+#[path = "queue_admission_tests.rs"]
+mod admission_tests;
 use signal_route::Routing;
 
 static WORK: Semaphore = Semaphore::const_new(64);
@@ -231,25 +234,26 @@ pub(super) async fn direct_in(
 ) -> Result<ThreadRunGuard, Response> {
     let memory = &input["memory"];
     let instance = runs::storage_instance_id(storage);
-    match (memory["resource"].as_str(), memory["thread"].as_str()) {
+    let thread = memory["thread"].as_str().or_else(|| memory["thread"]["id"].as_str());
+    match (memory["resource"].as_str(), thread) {
         (Some(resource), Some(thread)) if !resource.is_empty() && !thread.is_empty() => {
-            match scarlett_runtime::pg::memory_api::get_thread_resource_in(
+            if scarlett_runtime::pg::memory_api::get_thread_resource_in(
                 &mut **tx, scope, thread, resource,
             )
             .await
+            .is_err()
             {
-                Ok(None) => return Err(memory::storage_failure(headers)),
-                Ok(Some(_)) => runs::begin_thread_run_scoped(
-                    instance,
-                    (scope.org_id(), scope.project_id()),
-                    agent,
-                    Some(resource),
-                    thread,
-                    run_id,
-                    model,
-                ),
-                Err(_) => return Err(memory::storage_failure(headers)),
+                return Err(memory::storage_failure(headers));
             }
+            runs::begin_thread_run_scoped(
+                instance,
+                (scope.org_id(), scope.project_id()),
+                agent,
+                Some(resource),
+                thread,
+                run_id,
+                model,
+            )
         }
         _ => runs::begin_standalone_run_scoped(
             instance,
@@ -622,6 +626,11 @@ pub(super) struct RecoveryDispatch {
     pub endpoint_override: Option<axum::extract::Extension<super::ProviderEndpointOverride>>,
 }
 
+fn recovered_agent_path(agent_id: &str) -> String {
+    let encoded: String = url::form_urlencoded::byte_serialize(agent_id.as_bytes()).collect();
+    format!("/api/agents/{encoded}/generate")
+}
+
 async fn dispatch_recovered(
     storage: &ProjectReads,
     work: &queue_store::Work,
@@ -643,7 +652,7 @@ async fn dispatch_recovered(
             &HeaderMap::new(),
         );
     }
-    let mut request = match Request::post(format!("/api/agents/{}/generate", work.agent_id))
+    let mut request = match Request::post(recovered_agent_path(&work.agent_id))
         .header(header::HOST, "localhost")
         .header(header::ORIGIN, "http://localhost")
         .header(

@@ -565,7 +565,7 @@ async fn workspace_skills_path_query_rejects_escape() -> TestResult {
     let (status, response) = fixture
         .send(
             Method::GET,
-            &format!("{KEY}/skills/demo?path=../secret"),
+            &format!("/{KEY}/skills/demo?path=../secret"),
             None,
         )
         .await?;
@@ -580,7 +580,7 @@ async fn workspace_skills_directory_where_file_expected_is_missing() -> TestResu
     let skill_dir = fixture.checkout.join(".agents/skills/dir-skill");
     fs::create_dir_all(skill_dir.join("SKILL.md"))?;
     let (status, response) = fixture
-        .send(Method::GET, &format!("{KEY}/skills/dir-skill"), None)
+        .send(Method::GET, &format!("/{KEY}/skills/dir-skill"), None)
         .await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{response}");
     Ok(())
@@ -590,8 +590,13 @@ async fn workspace_skills_directory_where_file_expected_is_missing() -> TestResu
 async fn workspace_skills_other_tenant_is_not_found() -> TestResult {
     let fixture = Fixture::for_owner("other").await?;
     fixture.publish().await?;
-    let (status, response) = fixture.send(Method::GET, &format!("{KEY}"), None).await?;
-    assert_eq!(status, StatusCode::OK, "{response}");
-    assert_eq!(response, json!({"isWorkspaceConfigured": false}));
+    let skill = fixture.checkout.join(".agents/skills/private");
+    fs::create_dir_all(&skill)?;
+    fs::write(skill.join("SKILL.md"), "---\nname: private\n---\nsecret")?;
+    let (status, response) = fixture
+        .send(Method::GET, &format!("/{KEY}/skills/private"), None)
+        .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{response}");
+    assert!(!response.to_string().contains("secret"));
     Ok(())
 }

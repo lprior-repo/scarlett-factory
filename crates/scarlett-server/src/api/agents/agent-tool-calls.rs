@@ -47,7 +47,7 @@ pub(in crate::units) async fn execute_tool(
     }
     let scope = if matches!(
         tool_id.as_str(),
-        "save-workflow" | "list-available-workflows"
+        "save-workflow" | "list-available-workflows" | "list-available-classifiers"
     ) {
         match StoredScope::resolve_for(&request, &storage.pool).await {
             Ok(scope) => Some(scope),
@@ -135,6 +135,14 @@ async fn dispatch_tool(
     agent_id: Option<&str>,
     scope: Option<&StoredScope>,
 ) -> Response {
+    if tool_id == super::document_tool::ID {
+        let (status, body) = super::document_tool::execute(data);
+        return native_json(status, body, headers);
+    }
+    if tool_id == super::script_tool::ID {
+        let (status, body) = super::script_tool::execute(data).await;
+        return native_json(status, body, headers);
+    }
     if tool_id == "notification-inbox" {
         return direct_inbox::execute(storage, auth, agent_id, data, headers).await;
     }
@@ -199,6 +207,13 @@ async fn builder_call(
                 StatusCode::FORBIDDEN,
                 json!({"error":"project scope required"}),
             ),
+        },
+        "list-available-classifiers" => match scope {
+            Some(scope) => match crate::units::run_api::classifiers::list(pool, scope.org_id(), scope.project_id()).await {
+                Ok(classifiers) => (StatusCode::OK, json!({"classifiers": classifiers})),
+                Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, json!({"error": "Classifier storage unavailable"})),
+            },
+            None => (StatusCode::FORBIDDEN, json!({"error":"project scope required"})),
         },
         _ => match tool_listing(name) {
             Some(value) => (StatusCode::OK, value),
@@ -364,6 +379,10 @@ impl scarlett_runtime::turn::responses_tool_loop::Resolver for BuilderResolver<'
                 .map_err(|error| error.0),
             ));
         }
+        if name == super::script_tool::ID {
+            let (status, body) = super::script_tool::execute(&args).await;
+            return Ok(Some(if status.is_success() { Ok(body) } else { Err(body.to_string()) }));
+        }
         if builder_name(name).is_none() && browser::tool_name(name).is_none() {
             return Err(scarlett_runtime::turn::FactoryError::new(
                 "No handler for this registered tool",
@@ -392,7 +411,7 @@ impl BuilderStore {
 fn tool_listing(tool_id: &str) -> Option<Value> {
     match tool_id {
         "list-available-agents" => Some(json!({"agents":available_agents()})),
-        "list-available-classifiers" => Some(json!({"classifiers":[]})),
+
         "list-available-tools" => {
             let tools = registry()["tools"].as_object()?.values().map(|tool| {
                 let schema: Value = serde_json::from_str(tool["inputSchema"].as_str()?).ok()?;

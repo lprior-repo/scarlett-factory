@@ -17,6 +17,56 @@ const MAX_RECOVERY_FAILURES: i64 = 3;
 const RECOVERY_AT: &str = "scarlettRecoveryAt";
 const RECOVERY_FAILURES: &str = "scarlettRecoveryFailures";
 
+pub(super) fn admission_identity(services: &Services<'_>, project: Option<&str>) -> Option<Value> {
+    use crate::units::contract::principal::{ApiPrincipal, PrincipalKind};
+    let scope = super::StoredScope::of(services.extensions)?;
+    if Some(scope.project_key()) != project { return None; }
+    let derived;
+    let principal = match services.extensions.get::<ApiPrincipal>() {
+        Some(principal) => principal,
+        None => {
+            let mut request = crate::units::workflow_dynamic_invoke::request_with_body(
+                axum::http::Method::POST, "/api/workflows/run", json!({}), services.headers,
+            ).ok()?;
+            *request.extensions_mut() = services.extensions.clone();
+            let auth = crate::units::request_auth::resolve_request_auth(&request).ok()?;
+            if auth.org_id != "local" || auth.user_id != "local" { return None; }
+            derived = ApiPrincipal::local(vec![scope.project_id()], Some(scope.project_id()));
+            &derived
+        }
+    };
+    if principal.org_id() != scope.org_id() || principal.user_id() != scope.user_id()
+        || !principal.allows_project(scope.project_id()) { return None; }
+    let kind = match principal.kind() {
+        PrincipalKind::Local => "local",
+        PrincipalKind::Operator => "operator",
+        PrincipalKind::Session { .. } | PrincipalKind::Token { .. } | PrincipalKind::Worker { .. } => "credential",
+    };
+    Some(json!({"kind":kind,"org":scope.org_id(),"user":scope.user_id(),"credential":principal.credential_id()}))
+}
+
+pub(super) async fn restore_identity(storage: &ProjectReads, identity: &Value, project: &str, extensions: &mut Extensions) -> Result<(), String> {
+    use crate::units::contract::principal::{ApiPrincipal, CredentialStore};
+    let org = identity["org"].as_str().filter(|v| !v.is_empty()).ok_or("invalid workflow identity")?;
+    let user = identity["user"].as_str().filter(|v| !v.is_empty()).ok_or("invalid workflow identity")?;
+    let project = uuid::Uuid::parse_str(project).map_err(|_| "invalid workflow project")?;
+    let principal = match identity["kind"].as_str() {
+        Some("local") if org == "local" && user == "local" => ApiPrincipal::local(vec![project], Some(project)),
+        Some("operator") if user == "operator" => ApiPrincipal::operator(Some(project), org.to_owned()),
+        Some("credential") => {
+            let id = identity["credential"].as_str().and_then(|v| uuid::Uuid::parse_str(v).ok()).ok_or("invalid workflow credential")?;
+            CredentialStore::new(storage.pool.clone()).reauthorize(id, jiff::Timestamp::now()).await.map_err(|_| "workflow credential is no longer authorized")?
+        }
+        _ => return Err("invalid workflow identity".to_owned()),
+    };
+    if principal.org_id() != org || principal.user_id() != user || !principal.allows_project(project) {
+        return Err("workflow identity is no longer authorized for project".to_owned());
+    }
+    extensions.insert(super::StoredScope::new(org, project, user));
+    extensions.insert(principal);
+    Ok(())
+}
+
 pub(crate) async fn supervise(storage: ProjectReads, mut stop: tokio::sync::watch::Receiver<bool>) {
     let mut workers = JoinSet::new();
     let mut cursor = None;
@@ -233,7 +283,10 @@ pub(super) async fn attempt(
         }
     }
     let headers = HeaderMap::new();
-    let extensions = Extensions::new();
+    let mut extensions = Extensions::new();
+    if let Some(identity) = admission.get("executionIdentity") {
+        restore_identity(storage, identity, &project_id, &mut extensions).await?;
+    }
     let services = Services {
         storage,
         extensions: &extensions,

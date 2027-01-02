@@ -21,6 +21,7 @@ pub mod stages;
 mod status;
 mod store;
 mod timing;
+pub mod usage;
 pub mod versions;
 
 use chrono::{DateTime, Utc};

@@ -11,6 +11,8 @@ mod actions;
 mod automation_flow;
 #[path = "ui_e2e/boards_cards.rs"]
 mod boards_cards;
+#[path = "ui_e2e/catalog_navigation.rs"]
+mod catalog_navigation;
 #[path = "ui_e2e/cms_agents.rs"]
 mod cms_agents;
 #[path = "ui_e2e/data_checks.rs"]
@@ -37,6 +39,10 @@ mod native_runs;
 mod prompts;
 #[path = "ui_e2e/regressions.rs"]
 mod regressions;
+#[path = "ui_e2e/profile_chats.rs"]
+mod profile_chats;
+#[path = "ui_e2e/web_screens.rs"]
+mod web_screens;
 #[path = "ui_e2e/route_table.rs"]
 mod route_table;
 #[path = "ui_e2e/routes.rs"]
@@ -196,6 +202,32 @@ browser_case!(
     datasets_create_edit_items_and_delete_item,
     data_eval::datasets_crud
 );
+browser_case!(
+    tools_catalog_navigation,
+    catalog_navigation::tools_catalog_navigation
+);
+browser_case!(
+    thread_catalog_navigation,
+    catalog_navigation::thread_catalog_navigation
+);
+browser_case!(
+    schedules_catalog_navigation,
+    catalog_navigation::schedules_catalog_navigation
+);
+browser_case!(
+    trace_catalog_navigation,
+    catalog_navigation::trace_catalog_navigation
+);
+browser_case!(chats_index_loads_agents, profile_chats::chats_index);
+browser_case!(profile_opens_account, profile_chats::profile);
+browser_case!(profile_overview_loads_account, profile_chats::overview);
+browser_case!(profile_sessions_loads_sessions, profile_chats::sessions);
+browser_case!(ask_loads_project_runs, profile_chats::ask);
+browser_case!(automation_detail_loaded, web_screens::automation_detail);
+browser_case!(chat_detail_loaded, web_screens::chat_detail);
+browser_case!(new_chat_loaded, web_screens::new_chat);
+browser_case!(insights_retry_loaded, web_screens::insights);
+browser_case!(signin_return_destination, web_screens::signin);
 browser_case!(experiments_rename_and_delete, data_eval::experiments_crud);
 browser_case!(review_queue_and_result_review, data_eval::review_queue);
 browser_case!(scorers_create_edit_and_publish, data_eval::scorers_crud);
@@ -441,8 +473,8 @@ browser_case!(
 );
 browser_case!(model_scope_is_saved, settings_skills::model_scope_is_saved);
 browser_case!(
-    dot_workflow_is_refused,
-    run_actions::dot_workflow_is_refused
+    unsupported_workflow_version_is_refused,
+    run_actions::unsupported_workflow_version_is_refused
 );
 browser_case!(
     install_wizard_runs_to_completion,

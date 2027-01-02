@@ -1,5 +1,10 @@
 use super::*;
 
+#[test]
+fn empty_snapshot_is_a_decode_error() {
+    assert!(matches!(Snapshot::deserialize(&[]), Err(Error::Deserialize(_))));
+}
+
 fn machine(id: u64) -> StateMachine {
     StateMachine::new(StateMachineId::new(1, id))
 }
@@ -111,7 +116,7 @@ fn replay_is_deterministic() {
 fn snapshot_restore_continues_deterministically() {
     let mut m = machine(1);
     m.apply(set("a", b"1")).unwrap();
-    let snap = m.snapshot();
+    let snap = m.snapshot().unwrap();
     let mut restored = StateMachine::restore(&snap).unwrap();
     restored.apply(set("b", b"2")).unwrap();
 
@@ -127,7 +132,7 @@ fn snapshot_restore_continues_deterministically() {
 fn snapshot_serialize_roundtrip() {
     let mut m = machine(1);
     m.apply(set("k", b"v")).unwrap();
-    let snap = m.snapshot();
+    let snap = m.snapshot().unwrap();
     let bytes = snap.serialize().unwrap();
     let restored = Snapshot::deserialize(&bytes).unwrap();
     assert_eq!(restored, snap);
@@ -138,7 +143,7 @@ fn snapshot_serialize_roundtrip() {
 fn snapshot_checksum_detects_tampering() {
     let mut m = machine(1);
     m.apply(set("k", b"v")).unwrap();
-    let mut snap = m.snapshot();
+    let mut snap = m.snapshot().unwrap();
     snap.state.state_table.insert(
         StateKey("evil".into()),
         Bytes::from_slice(b"x"),
@@ -154,7 +159,7 @@ fn replay_from_snapshot_equals_replay_from_genesis() {
 
     let mut prefix = StateMachine::new(StateMachineId::new(1, 1));
     prefix.apply(entries[0].clone()).unwrap();
-    let snap = prefix.snapshot();
+    let snap = prefix.snapshot().unwrap();
     let (from_snapshot, effects_snapshot) =
         Replay::replay_from_snapshot(&snap, &entries[1..]).unwrap();
 

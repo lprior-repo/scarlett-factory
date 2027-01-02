@@ -47,6 +47,24 @@ async fn production_router_creates_and_reads_normalized_workflow_schedule() -> T
     .await?;
     assert_eq!(status, StatusCode::OK, "{retained}");
     assert_eq!(retained["inputData"], created["inputData"]);
+    let (status, paused) = send(
+        &router,
+        Method::POST,
+        "/api/schedules/schedule_route-evidence-schedule/pause",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{paused}");
+    assert_eq!(paused["status"], "paused");
+    let (status, resumed) = send(
+        &router,
+        Method::POST,
+        "/api/schedules/schedule_route-evidence-schedule/resume",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{resumed}");
+    assert_eq!(resumed["status"], "active");
     Ok(())
 }
 

@@ -122,6 +122,38 @@ pub(super) fn memory_ids(input: &Value, run_id: &str, owner: &str) -> (String, S
     )
 }
 
+pub(super) fn delegated_memory(thread: &str, resource: &str, agent: &str, read_only: bool) -> Value {
+    json!({"thread":format!("{thread}-{}",uuid::Uuid::new_v4()),"resource":format!("{resource}-{agent}"),"readOnly":read_only})
+}
+
+pub(super) fn streamed_text(bytes: &[u8]) -> Result<String, &'static str> {
+    let frames = std::str::from_utf8(bytes).map_err(|_| "Invalid delegated stream")?;
+    let mut text = String::new();
+    let mut finished = false;
+    for line in frames.lines().filter_map(|line| line.strip_prefix("data: ")) {
+        if line == "[DONE]" {
+            continue;
+        }
+        let event: Value = serde_json::from_str(line).map_err(|_| "Invalid delegated stream")?;
+        match event["type"].as_str() {
+            Some("text-delta") => {
+                let delta = event["payload"]["text"].as_str().ok_or("Invalid delegated text")?;
+                text.push_str(delta);
+            }
+            Some("error") | Some("abort") => return Err("Delegated stream failed"),
+            Some("finish") if event["payload"]["finishReason"] == "suspended" => {
+                return Err("Delegated stream suspended");
+            }
+            Some("finish") => finished = true,
+            _ => {}
+        }
+    }
+    if !finished {
+        return Err("Delegated stream did not finish");
+    }
+    Ok(text)
+}
+
 pub(super) fn message_text(message: &Value) -> Option<String> {
     if let Some(text) = message.as_str() {
         return Some(text.to_owned());

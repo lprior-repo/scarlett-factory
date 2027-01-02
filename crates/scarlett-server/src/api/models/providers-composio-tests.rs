@@ -86,13 +86,8 @@ impl Drop for Fixture {
 
 impl Fixture {
     async fn start() -> Self {
-        let db = ReplayDb::start(ToolPaths::from_path().unwrap())
-            .await
-            .unwrap();
+        let db = start_db().await;
         let pool = storage_at(&db.url()).pool;
-        crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await.unwrap())
-            .await
-            .unwrap();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("registry.json");
         let toolkits = [

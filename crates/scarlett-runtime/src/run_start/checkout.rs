@@ -21,6 +21,7 @@ use sqlx::{PgExecutor, PgPool};
 use tempfile::TempDir;
 
 pub mod candidate;
+pub mod commit_message;
 pub mod exchange;
 pub mod lookup;
 pub mod patch_format;
@@ -1393,6 +1394,16 @@ impl Checkout {
                 "staged tree changed after verification".into(),
             ));
         }
+        publication::run_bounded(
+            git.command(None)
+                .map_err(publication::PublishError::GitStart)?,
+            &[
+                "diff", "--shortstat", "--no-ext-diff", "--no-textconv",
+                "--no-renames", &self.observed_parent, tree, "--",
+            ],
+            &mut active,
+        )
+        .await?;
         let remote = Some((&self.mapping, remote_url));
         let mut remote_parent = self.observed_parent.clone();
         if protected_authorization.is_none() {

@@ -19,13 +19,14 @@ const RESUME_TOKEN_KEY: &str = "_scarlett_resume_token";
 fn physical_prefix(org: &str, project: uuid::Uuid) -> String {
     let mut org_hex = String::with_capacity(org.len() * 2);
     for byte in org.as_bytes() {
-        use std::fmt::Write as _;
-        write!(org_hex, "{byte:02x}").expect("writing to a string cannot fail");
+        const DIGITS: &[u8; 16] = b"0123456789abcdef";
+        org_hex.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        org_hex.push(char::from(DIGITS[usize::from(byte & 15)]));
     }
     format!("ma18:{org_hex}:{}:", project.simple())
 }
 
-pub(crate) fn physical_id(scope: &ProjectScope, id: &str) -> String {
+pub fn physical_id(scope: &ProjectScope, id: &str) -> String {
     format!("{}{id}", physical_prefix(&scope.org, scope.project))
 }
 

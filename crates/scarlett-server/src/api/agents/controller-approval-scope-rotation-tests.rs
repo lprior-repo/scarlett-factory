@@ -416,10 +416,10 @@ async fn refused_plan_exit(
     .bind(PROJECT)
     .execute(pool)
     .await?;
-    let submission = |impact: &str| {
+    let submission = |id: &str, question: &str| {
         json!({"path":".artifacts/plans/rotation.md","openDecisions":[
-            {"id":"size","kind":"unspecified","question":"Reject or stream large input?",
-                "default":"reject it","impact":impact}]})
+            {"id":id,"kind":"unspecified","question":question,"default":"reject it",
+                "consequences":{"observableBehavior":true,"publicApi":false,"budget":false,"costlyToReverse":false}}]})
     };
     let Some(InteractiveTool::Result(missing)) = tools
         .interactive(
@@ -432,11 +432,14 @@ async fn refused_plan_exit(
     };
     assert_eq!(missing["isError"], true);
     let Some(InteractiveTool::Suspend(payload)) = tools
-        .interactive("submit_plan", &submission("consequential"))
+        .interactive("submit_plan", &submission("size", "Reject or stream large input?"))
         .await
     else {
         return Err("a consequential decision did not wait for the owner".into());
     };
+    assert_eq!(payload["openDecisions"][0]["workItemId"], CARD);
+    assert_eq!(payload["openDecisions"][0]["clauseId"], "decision-size");
+    assert_eq!(payload["openDecisions"][0]["status"], "needs_owner");
     let unknown = tools
         .resume_interactive(
             "submit_plan",
@@ -445,11 +448,13 @@ async fn refused_plan_exit(
         )
         .await?;
     assert_eq!(unknown["isError"], true);
+    assert!(unknown["content"].as_str().is_some_and(|text| text.contains("no open decision")));
     let recorded = || {
         sqlx::query_scalar::<_, Option<Value>>(
-            "SELECT metadata->'openDecisions' FROM factory_board_items WHERE id=$1::uuid",
+            "SELECT metadata->'openDecisions' FROM factory_board_items WHERE id=$1::uuid AND factory_project_id=$2",
         )
         .bind(CARD)
+        .bind(PROJECT)
         .fetch_one(pool)
     };
     assert_eq!(recorded().await?, None);
@@ -473,28 +478,46 @@ async fn refused_plan_exit(
     assert_eq!(sent_back["settledDecisions"][0]["answer"], "split it");
     let kept = recorded().await?.ok_or("the owner's answer was lost")?;
     assert_eq!(kept[0]["answer"], "split it");
-    let exit: Option<Value> = sqlx::query_scalar(
-        "SELECT metadata->'phaseExit' FROM factory_board_items WHERE id=$1::uuid",
+    let clauses: Value = sqlx::query_scalar(
+        "SELECT metadata->'decisionClauses' FROM factory_board_items WHERE id=$1::uuid AND factory_project_id=$2",
     )
     .bind(CARD)
+    .bind(PROJECT)
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(kept[0]["workItemId"], CARD);
+    assert_eq!(clauses[0]["id"], kept[0]["clauseId"]);
+    assert_eq!(clauses[0]["requirement"], "split it");
+    let exit: Option<Value> = sqlx::query_scalar(
+        "SELECT metadata->'phaseExit' FROM factory_board_items WHERE id=$1::uuid AND factory_project_id=$2",
+    )
+    .bind(CARD)
+    .bind(PROJECT)
     .fetch_one(pool)
     .await?;
     assert_eq!(exit, None);
-    let accepted = tools
-        .resume_interactive(
-            "submit_plan",
-            payload,
-            json!({"action":"approved","answers":{"size":"stream it"}}),
-        )
-        .await?;
-    assert_eq!(accepted["planApproved"], true);
-    assert_eq!(accepted["settledDecisions"][0]["answer"], "stream it");
+    let Some(InteractiveTool::Result(repeated)) = tools
+        .interactive("submit_plan", &submission("different-id", "  reject or stream\nlarge input?"))
+        .await
+    else {
+        return Err("a recorded question asked again under a new id".into());
+    };
+    assert_eq!(repeated["isError"], true);
+    assert!(repeated["content"].as_str().is_some_and(|text| text.contains("recorded decision clause")));
+    assert_eq!(recorded().await?, Some(kept));
     let Some(InteractiveTool::Result(automatic)) = tools
         .interactive(
             "submit_plan",
             &json!({"path":".artifacts/plans/rotation.md","openDecisions":[
                 {"id":"name","kind":"assumption","question":"Which helper name?",
-                    "default":"parse_input","impact":"harmless"}]}),
+                    "default":"parse_input","consequences":{"observableBehavior":false,
+                        "publicApi":false,"budget":false,"costlyToReverse":false}},
+                {"id":"verify","kind":"unverified","question":"Which fact needs verification?",
+                    "default":"check the result","consequences":{"observableBehavior":false,
+                        "publicApi":false,"budget":false,"costlyToReverse":false}},
+                {"id":"conflict","kind":"conflict","question":"Which interpretation takes precedence?",
+                    "default":"use the documented rule","consequences":{"observableBehavior":false,
+                        "publicApi":false,"budget":false,"costlyToReverse":false}}]}),
         )
         .await
     else {
@@ -502,11 +525,15 @@ async fn refused_plan_exit(
     };
     assert_eq!(automatic["planApproved"], true);
     let decisions = recorded().await?.ok_or("decisions were not recorded")?;
-    assert_eq!(decisions[0]["answer"], "stream it");
+    assert_eq!(decisions[0]["answer"], "split it");
     assert_eq!(decisions[0]["status"], "answered");
     assert_eq!(decisions[1]["answer"], "parse_input");
     assert_eq!(decisions[1]["status"], "defaulted");
-    assert_eq!(decisions.as_array().map(Vec::len), Some(2));
+    assert_eq!(decisions[2]["kind"], "unverified");
+    assert_eq!(decisions[2]["answer"], "check the result");
+    assert_eq!(decisions[3]["kind"], "conflict");
+    assert_eq!(decisions[3]["answer"], "use the documented rule");
+    assert_eq!(decisions.as_array().map(Vec::len), Some(4));
     assert!(matches!(
         run_outcome::finish(&storage, &feed, &binding, &run_id).await,
         Ok(Finished::Accepted)

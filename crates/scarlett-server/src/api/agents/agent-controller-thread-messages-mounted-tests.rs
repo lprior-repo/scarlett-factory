@@ -15,10 +15,11 @@ async fn mounted_history_pages_persisted_messages_and_hides_other_resources()
     let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    sqlx::query("INSERT INTO projects (id,org_id,created_by,name,created_at,updated_at) VALUES ('00000000-0000-4000-8000-000000000001','local','local','Fixture',now(),now())").execute(&pool).await?;
 
     for (thread_id, resource_id) in [
-        ("history-session-a", "history-session-a"),
-        ("history-thread-a", "history-session-a"),
+        ("history-session-a", "local"),
+        ("history-thread-a", "local"),
         ("history-session-b", "history-session-b"),
         ("history-thread-b", "history-session-b"),
     ] {
@@ -38,21 +39,21 @@ async fn mounted_history_pages_persisted_messages_and_hides_other_resources()
             "user",
             r#"{"format":2,"parts":[{"type":"text","text":"oldest"}]}"#,
             "2026-02-01T00:00:01Z",
-            "history-session-a",
+            "local",
         ),
         (
             "history-a-2",
             "assistant",
             r#"{"format":2,"parts":[{"type":"text","text":"middle"}]}"#,
             "2026-02-01T00:00:02Z",
-            "history-session-a",
+            "local",
         ),
         (
             "history-a-3",
             "assistant",
             r#"{"format":2,"parts":[{"type":"text","text":"newest"}]}"#,
             "2026-02-01T00:00:03Z",
-            "history-session-a",
+            "local",
         ),
         (
             "history-a-private",
@@ -79,6 +80,7 @@ async fn mounted_history_pages_persisted_messages_and_hides_other_resources()
         .execute(&pool)
         .await?;
 
+    sqlx::query("UPDATE scarlett_threads SET org_id='local', project_id='00000000-0000-4000-8000-000000000001'").execute(&pool).await?;
     let router = crate::units::test_app(storage);
     let read = |path: &'static str| {
         let router = router.clone();
@@ -89,6 +91,7 @@ async fn mounted_history_pages_persisted_messages_and_hides_other_resources()
                 .uri(path)
                 .header(header::HOST, "localhost")
                 .header(header::ORIGIN, "http://localhost")
+                .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
                 .body(Body::empty())?;
             let response = router.oneshot(request).await?;
             let status = response.status();
@@ -121,7 +124,7 @@ async fn mounted_history_pages_persisted_messages_and_hides_other_resources()
             "content":{"format":2,"parts":[{"type":"text","text":"newest"}]},
             "createdAt":"2026-02-01T00:00:03.000Z",
             "threadId":"history-thread-a",
-            "resourceId":"history-session-a",
+            "resourceId":"local",
             "type":"text"
         })
     );

@@ -20,7 +20,9 @@ use super::completion::{invalid_request, provider_headers};
 use super::openai::output_text_item;
 use super::provider::openai_responses_wire;
 use super::received_type;
-use super::request::{Turn, provider_request};
+use super::request::{Turn, provider_request, stored_message_content};
+#[path = "memory_images.rs"]
+mod images;
 use super::task_wire::TaskText;
 use super::text_completion::{anthropic_provider_metadata, anthropic_text, anthropic_warnings};
 use super::tokenx;
@@ -59,7 +61,6 @@ pub(super) struct Call<'a> {
 
 pub(super) enum Memory {
     Stored { run: Box<Run>, wire: WireRequest },
-    Ephemeral { thread: String, resource: String },
 }
 
 pub(super) struct Run {
@@ -109,7 +110,10 @@ impl Run {
                 id: Uuid::new_v4().to_string(),
                 role: "assistant".into(),
                 text: assistant.to_owned(),
+                media: None,
+                metadata: None,
                 signal: None,
+                remember: true,
             });
         }
         for item in pending {
@@ -117,7 +121,10 @@ impl Run {
                 id: item.signal["id"].as_str().unwrap_or_default().to_owned(),
                 role: "user".into(),
                 text: item.text,
+                media: None,
+                metadata: None,
                 signal: Some(item.signal),
+                remember: true,
             });
         }
     }
@@ -133,7 +140,10 @@ struct InputMessage {
     id: String,
     role: String,
     text: String,
+    media: Option<Value>,
+    metadata: Option<Value>,
     signal: Option<Value>,
+    remember: bool,
 }
 
 struct TaskStep {
@@ -159,15 +169,17 @@ pub(super) fn semantic_recall_requested(memory: &Value) -> bool {
 }
 
 pub(super) fn read_only_requested(request: &Value, config: &Value) -> bool {
+    read_only_option(request, config) == Some(true)
+}
+
+pub(super) fn read_only_option(request: &Value, config: &Value) -> Option<bool> {
     fn configured(memory: &Value) -> Option<&Value> {
         memory
             .get("readOnly")
             .or_else(|| memory.pointer("/config/options/readOnly"))
             .or_else(|| memory.pointer("/options/readOnly"))
     }
-    configured(request)
-        .or_else(|| configured(config))
-        .is_some_and(|value| value == true)
+    configured(request).or_else(|| configured(config)).and_then(Value::as_bool)
 }
 
 pub(super) fn semantic_recall_error(headers: &HeaderMap) -> Response {
@@ -230,15 +242,7 @@ pub(super) async fn prepare(
         Some(_) => return Err(invalid_request(headers, "memory.thread", "Invalid input")),
     };
     let single_user_turn = matches!(turns, [turn] if turn.role == "user");
-    if !call.read_only
-        && call.agent_id != "code-agent"
-        && (call.stream || (matches!(call.provider, WireKind::Anthropic) && single_user_turn))
-    {
-        return Ok(Some(Memory::Ephemeral {
-            thread: thread.to_owned(),
-            resource: resource.to_owned(),
-        }));
-    }
+    let metadata = super::thread_metadata::for_request(&input["memory"]["thread"], headers)?;
     let Ok(stored_thread) =
         scarlett_runtime::pg::memory_api::get_thread_resource(pool, scope, thread, resource).await
     else {
@@ -301,7 +305,7 @@ pub(super) async fn prepare(
         return Err(storage_failure(headers));
     }
     if !exists && !call.read_only {
-        match scarlett_runtime::pg::memory_api::ensure_thread(pool, scope, thread, resource).await {
+        match super::thread_metadata::ensure(pool, scope, thread, resource, metadata).await {
             Ok(true) => {}
             Ok(false) => {
                 return Err(native_json(
@@ -358,7 +362,10 @@ pub(super) async fn prepare(
                         .map_or_else(|| Uuid::new_v4().to_string(), |input| input.id.clone()),
                     role: turn.role.to_owned(),
                     text: turn.text().into_owned(),
+                    media: turn.has_files().then(|| stored_message_content(turn, 0)),
+                    metadata: turn.metadata.cloned(),
                     signal: None,
+                    remember: turn.metadata.and_then(|metadata| metadata.get("remember")) != Some(&Value::Bool(false)),
                 })
                 .collect(),
             history,
@@ -469,7 +476,7 @@ fn memory_wire(
     match call.provider {
         WireKind::OpenAi => {
             let mut body = json!({
-                "input": openai_input(&instructions, history, turns, active)?,
+                "input": openai_input(call.model_id, &instructions, history, turns, active)?,
                 "model": call.model_id,
             });
             if call.stream {
@@ -500,7 +507,7 @@ fn memory_wire(
                 last_static["cache_control"] = json!({"type": "ephemeral"});
             }
             if active || !history.is_empty() {
-                let mut messages = anthropic_history(history)?;
+                let mut messages = anthropic_history(call.model_id, history)?;
                 if active {
                     messages.insert(
                         0,
@@ -530,7 +537,7 @@ fn memory_wire(
     }
 }
 
-fn anthropic_history(history: &[Value]) -> Option<Vec<Value>> {
+fn anthropic_history(model_id: &str, history: &[Value]) -> Option<Vec<Value>> {
     let mut messages: Vec<Value> = Vec::new();
     for message in history {
         let content = &message["content"];
@@ -579,6 +586,10 @@ fn anthropic_history(history: &[Value]) -> Option<Vec<Value>> {
                     );
                 }
             }
+        } else if role == "user"
+            && let Some(items) = images::history(WireKind::Anthropic, model_id, content)
+        {
+            messages.extend(items);
         } else if matches!(role, "user" | "assistant") {
             messages.push(json!({"role":role,"content":[{"type":"text","text":stored_message_text(content)?}]}));
         } else {
@@ -589,6 +600,7 @@ fn anthropic_history(history: &[Value]) -> Option<Vec<Value>> {
 }
 
 fn openai_input(
+    model_id: &str,
     instructions: &[&str],
     history: &[Value],
     turns: &[Turn<'_>],
@@ -604,7 +616,10 @@ fn openai_input(
     for message in history {
         let content = &message["content"];
         match message["role"].as_str()? {
-            "user" => input.push(openai_user(&stored_message_text(content)?)),
+            "user" => match images::history(WireKind::OpenAi, model_id, content) {
+                Some(items) => input.extend(items),
+                None => input.push(openai_user(&stored_message_text(content)?)),
+            },
             "signal" => {
                 let signal = signal_value(content)?;
                 let text =
@@ -638,6 +653,10 @@ fn openai_input(
         }
     }
     for turn in turns {
+        if turn.has_images() {
+            input.extend(images::provider_items(WireKind::OpenAi, model_id, turn)?);
+            continue;
+        }
         let text = turn.text();
         input.push(match turn.role {
             "user" => openai_user(&text),
@@ -758,11 +777,14 @@ impl Run {
     ) -> impl Iterator<Item = (&InputMessage, DateTime<Utc>, Value)> {
         self.inputs.iter().enumerate().map(move |(index, input)| {
             let at = started_at + chrono::Duration::milliseconds(index as i64);
-            (
-                input,
-                at,
-                self.input_content(&input.text, at.timestamp_millis()),
-            )
+            let mut content = match &input.media {
+                Some(content) => images::with_timestamp(content.clone(), at.timestamp_millis()),
+                None => self.input_content(&input.text, at.timestamp_millis()),
+            };
+            if input.media.is_none() && let Some(metadata) = &input.metadata {
+                content["metadata"] = metadata.clone();
+            }
+            (input, at, content)
         })
     }
 
@@ -899,7 +921,7 @@ impl Run {
 
     fn trailing_assistant(&self, user_at: DateTime<Utc>) -> Option<(&str, i64)> {
         let input = self.inputs.last()?;
-        (input.role == "assistant").then(|| {
+        (input.role == "assistant" && input.remember).then(|| {
             let index = self.inputs.len() - 1;
             let (ms, _) = stamp(user_at + chrono::Duration::milliseconds(index as i64));
             (input.text.as_str(), ms)
@@ -919,7 +941,7 @@ impl Run {
             && self
                 .inputs
                 .last()
-                .is_some_and(|input| input.role == "assistant");
+                .is_some_and(|input| input.role == "assistant" && input.remember);
         let plain = self.inputs.len() - usize::from(merge);
         let mut rows = Vec::with_capacity(
             plain + usize::from(!self.task_steps.is_empty()) + self.task_steps.len() + 1,
@@ -939,7 +961,7 @@ impl Run {
             .take(plain)
             .skip(self.observed_inputs)
         {
-            if input
+            if !input.remember || input
                 .signal
                 .as_ref()
                 .is_some_and(|signal| signal["transient"] == true)
@@ -1306,7 +1328,7 @@ impl StreamTurn {
     ) -> Result<Self, observer::Error> {
         let started_at = Utc::now();
         let message_id = run.message_id();
-        let observation = if run.read_only {
+        let observation = if run.read_only || call.agent_id != "code-agent" {
             None
         } else {
             Some(observer::prepare(pool, &mut run, started_at, http, wire, claim).await?)
@@ -1490,8 +1512,10 @@ impl StreamFinish<'_> {
 
     pub(super) fn response(self, metadata: &Value) -> Value {
         let mut response = metadata.clone();
-        if let Some(metadata) = response.as_object_mut() {
-            metadata.shift_remove("providerMetadata");
+        if let Some(fields) = response.as_object_mut() {
+            fields.shift_remove("providerMetadata");
+            fields.insert("threadId".into(), json!(self.run.thread));
+            fields.insert("resourceId".into(), json!(self.run.resource));
         }
         let mut messages = Vec::new();
         let mut ui_messages = Vec::new();
@@ -1614,29 +1638,41 @@ fn projected_messages(role: &str, content: &Value) -> Vec<Value> {
     }
     if messages.is_empty() {
         messages.push(stream_message(role, content));
+    } else if let Some(metadata) = content.get("metadata") {
+        for message in &mut messages {
+            if message["role"] == role {
+                message["metadata"] = metadata.clone();
+            }
+        }
     }
     messages
 }
 
 fn stream_message(role: &str, content: &Value) -> Value {
-    let parts = content["parts"]
-        .as_array()
-        .map_or_else(Vec::new, |parts| text_parts(parts));
-    json!({"role":role,"content":parts})
+    let parts = content["parts"].as_array().map_or_else(Vec::new, |parts| {
+        parts
+            .iter()
+            .filter_map(|part| images::stream_part(part).or_else(|| text_part(part)))
+            .collect()
+    });
+    let mut message = json!({"role":role,"content":parts});
+    if let Some(metadata) = content.get("metadata") {
+        message["metadata"] = metadata.clone();
+    }
+    message
 }
 
 fn text_parts(parts: &[Value]) -> Vec<Value> {
-    parts
-        .iter()
-        .filter_map(|part| {
-            let text = part.get("text")?.as_str()?;
-            let mut options = part["providerMetadata"].clone();
-            if let Some(timestamp) = part.get("createdAt") {
-                options["scarlett"]["createdAt"] = timestamp.clone();
-            }
-            Some(json!({"type":"text","text":text,"providerOptions":options}))
-        })
-        .collect()
+    parts.iter().filter_map(text_part).collect()
+}
+
+fn text_part(part: &Value) -> Option<Value> {
+    let text = part.get("text")?.as_str()?;
+    let mut options = part["providerMetadata"].clone();
+    if let Some(timestamp) = part.get("createdAt") {
+        options["scarlett"]["createdAt"] = timestamp.clone();
+    }
+    Some(json!({"type":"text","text":text,"providerOptions":options}))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1744,7 +1780,7 @@ pub(super) async fn complete(
     }))
 }
 
-pub(super) fn attach_ids(mut body: Value, thread: &str, resource: &str) -> Value {
+fn attach_ids(mut body: Value, thread: &str, resource: &str) -> Value {
     let ids = |value: &mut Value| {
         value["resourceId"] = json!(resource);
         value["threadId"] = json!(thread);
@@ -2020,7 +2056,7 @@ mod ordered_tool_tests {
                 .collect::<Vec<_>>(),
             ["text", "tool-invocation", "text", "tool-invocation", "text"]
         );
-        let history = anthropic_history(&[json!({"role":"assistant","content":stored})]).unwrap();
+        let history = anthropic_history("claude-test", &[json!({"role":"assistant","content":stored})]).unwrap();
         assert_eq!(
             history[0]["content"],
             json!([
@@ -2066,7 +2102,7 @@ mod ordered_tool_tests {
             "output-error"
         );
         stored["parts"][0]["toolInvocation"]["state"] = json!("result");
-        let history = anthropic_history(&[json!({"role":"assistant","content":stored})]).unwrap();
+        let history = anthropic_history("claude-test", &[json!({"role":"assistant","content":stored})]).unwrap();
         assert_eq!(
             history[1]["content"][0],
             json!({"type":"tool_result","tool_use_id":"toolu_failed",
@@ -2078,6 +2114,7 @@ mod ordered_tool_tests {
             json!({"type":"error-text","value":"task storage unavailable"})
         );
         let openai = openai_input(
+            "gpt-4o-mini",
             &[],
             &[json!({"role":"assistant","content":stored})],
             &[],
@@ -2116,7 +2153,7 @@ mod ordered_tool_tests {
             created_at: 42,
         });
         let saved = run.tool_content().unwrap().content;
-        let history = anthropic_history(&[json!({"role":"assistant","content":saved})]).unwrap();
+        let history = anthropic_history("claude-test", &[json!({"role":"assistant","content":saved})]).unwrap();
         assert_eq!(
             history[0]["content"],
             json!([
@@ -2227,7 +2264,7 @@ mod ordered_tool_tests {
         let pool = sqlx::PgPool::connect(&database.url()).await?;
         let after = super::last_messages(&pool, &scope, "thread", "resource").await?;
         assert_eq!(after, before);
-        let history = anthropic_history(&after).ok_or("stored history did not reconstruct")?;
+        let history = anthropic_history("claude-test", &after).ok_or("stored history did not reconstruct")?;
         assert_eq!(
             history[0]["content"],
             json!([
@@ -2241,7 +2278,7 @@ mod ordered_tool_tests {
         assert_eq!(history[1]["content"][0]["tool_use_id"], "toolu_a");
         assert_eq!(history[1]["content"][1]["tool_use_id"], "toolu_b");
         let responses =
-            super::openai_input(&[], &after, &[], false).ok_or("OpenAI history failed")?;
+            super::openai_input("gpt-4o-mini", &[], &after, &[], false).ok_or("OpenAI history failed")?;
         assert_eq!(
             responses
                 .iter()

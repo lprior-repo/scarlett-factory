@@ -19,14 +19,7 @@ async fn stored_agent_workspace_reference_is_limited_to_its_project() -> TestRes
         "---\nname: demo-skill\ndescription: Project A skill\n---\n\nProject A instructions.\n",
     )?;
     fx.publish().await?;
-    let other = "7b000000-0000-4000-8000-000000000007";
-    sqlx::query(
-        "INSERT INTO projects (id,org_id,created_by,name,created_at,updated_at) \
-         VALUES ($1::uuid,'local','local','Project B',now(),now())",
-    )
-    .bind(other)
-    .execute(&fx.pool)
-    .await?;
+    let other = OTHER_PROJECT;
     let (status, created) = fx
         .request(
             Method::POST,

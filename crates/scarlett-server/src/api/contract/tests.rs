@@ -1012,6 +1012,11 @@ async fn full_router_enforces_credentials_projects_and_worker_confinement()
     ))
     .execute(&pool)
     .await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../../migrations/0440-agent-run-tools-scope.sql"
+    ))
+    .execute(&pool)
+    .await?;
     sqlx::query(
         "CREATE TABLE projects (\
          id uuid PRIMARY KEY, org_id text NOT NULL, created_by text NOT NULL, \
@@ -1268,6 +1273,11 @@ async fn production_gate_scopes_stored_routes_to_credential_projects() -> Result
         )
         .await?;
     crate::units::stored_agents::ensure_schema(&fixture.pool).await?;
+    for table in ["scarlett_agents", "scarlett_agent_versions", "scarlett_favorites"] {
+        sqlx::query(&format!("ALTER TABLE {table} ADD COLUMN org_id TEXT, ADD COLUMN project_id UUID"))
+            .execute(&fixture.pool)
+            .await?;
+    }
     let mut storage =
         crate::units::agent_controller::test_support::storage_at(&std::env::var("DATABASE_URL")?);
     storage.pool = fixture.pool.clone();
@@ -1378,14 +1388,17 @@ async fn authenticate_inventory(
     token: &str,
     project: Uuid,
 ) -> Result<Request, super::error::ApiError> {
-    let mut request = Request::builder()
+    let mut builder = Request::builder()
         .extension(crate::connection_metadata::loopback())
         .method(method)
         .uri(path)
-        .header(header::AUTHORIZATION, format!("Bearer {token}"))
-        .header(ProjectScope::HEADER, project.to_string())
-        .body(Body::empty())
-        .expect("valid authentication request");
+        .header(ProjectScope::HEADER, project.to_string());
+    builder = if token == "session" {
+        builder.header(header::COOKIE, format!("scarlett_session={token}"))
+    } else {
+        builder.header(header::AUTHORIZATION, format!("Bearer {token}"))
+    };
+    let mut request = builder.body(Body::empty()).expect("valid authentication request");
     let method = request.method().clone();
     crate::units::gate::authenticate_with_pool(
         &mut request,

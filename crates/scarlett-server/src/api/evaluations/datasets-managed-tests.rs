@@ -3,6 +3,9 @@ use super::*;
 use std::{error::Error, sync::Arc, time::Duration};
 use tokio::{sync::watch, task::JoinHandle, time::timeout};
 
+#[path = "datasets-experiment-await-tests.rs"]
+mod completion;
+
 const EXPERIMENT_PATH: &str = "/api/datasets/ds/experiments/managed";
 const TARGET_ID: &str = "code-agent-output-processor";
 

@@ -46,13 +46,19 @@ async fn production_router_resolves_only_an_existing_project_in_the_callers_org(
 
     let (status, body) = send_with_project(&router, Method::GET, "/api/agents", None, None).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert_eq!(body, json!({"error":PROJECT_REQUIRED}));
+    assert_eq!(
+        body,
+        json!({"error":PROJECT_REQUIRED,"code":"project_required"})
+    );
 
     for project in [uuid::Uuid::nil(), foreign_project] {
         let (status, body) =
             send_with_project(&router, Method::GET, "/api/agents", None, Some(project)).await?;
         assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-        assert_eq!(body, json!({"error":"Project not found"}));
+        assert_eq!(
+            body,
+            json!({"error":"Project not found.","code":"project_not_found"})
+        );
     }
 
     let mut request = Request::builder()
@@ -195,6 +201,34 @@ async fn create(router: &Router, id: &str, name: &str, auto_publish: bool) -> Te
     .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     Ok(body)
+}
+
+#[tokio::test]
+async fn stored_agent_detail_lists_only_its_attached_workflow() -> TestResult {
+    let fx = fixture().await?;
+    let router = router(&fx);
+    let (status, created) = send(
+        &router,
+        Method::POST,
+        "/api/stored/agents",
+        Some(json!({
+            "id":"workflow-reader",
+            "name":"Workflow reader",
+            "instructions":"Review the input",
+            "model":{"provider":"openai","name":"gpt-4o-mini"},
+            "workflows":{"review":{"id":"code-agent-input-processor"}},
+            "autoPublish":true
+        })),
+    ).await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let (status, detail) = send(&router, Method::GET, "/api/agents/workflow-reader", None).await?;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    let workflows = detail["workflows"].as_object().ok_or("workflow descriptors missing")?;
+    assert_eq!(workflows.len(), 1, "{detail}");
+    assert_eq!(workflows["review"]["name"], "code-agent-input-processor");
+    assert!(workflows["review"]["steps"].as_object().is_some_and(|steps| !steps.is_empty()));
+    assert!(!workflows.contains_key("code-agent-output-processor"));
+    Ok(())
 }
 
 #[tokio::test]

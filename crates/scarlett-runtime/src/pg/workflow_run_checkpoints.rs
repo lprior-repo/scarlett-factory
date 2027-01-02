@@ -177,7 +177,7 @@ async fn upsert_run(
          (workflow_name, run_id, \"resourceId\", \"project_id\", \"threadId\", status, header, \"lastSeq\", \
           \"startStateSeq\", \"stateShared\", \"stateSeq\", \"statePatchCount\", \"statePatchBytes\", \
           \"stateBytes\", \"runToken\", \"createdAt\", \"updatedAt\", \"createdAtZ\", \"updatedAtZ\") \
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, false, \
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, false, \
          CASE WHEN $9::boolean IS NULL THEN 0 ELSE $8 END, $11, $12, \
          CASE WHEN $9::boolean THEN $10 ELSE NULL END, gen_random_uuid()::text, \
          statement_timestamp(), statement_timestamp(), statement_timestamp(), statement_timestamp()) \

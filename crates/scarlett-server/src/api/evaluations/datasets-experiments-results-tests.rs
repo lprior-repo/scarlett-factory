@@ -16,8 +16,8 @@ async fn experiment_start_admits_validations_without_claiming_execution()
             json!({"start":true,"targetType":"workflow","targetId":WORKFLOW_TARGET,"scorerIds":["missing-scorer"]}),
         ).await?,
         (
-            StatusCode::BAD_REQUEST,
-            json!({"error":"Experiment scorers not found: missing-scorer"}),
+            StatusCode::NOT_IMPLEMENTED,
+            json!({"error":"Native targeted experiment scoring is not supported"}),
         )
     );
     assert_eq!(
@@ -29,8 +29,8 @@ async fn experiment_start_admits_validations_without_claiming_execution()
         )
         .await?,
         (
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error":"native_route_unavailable"})
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Item start-item has unsupported input for target workflow"})
         )
     );
     let persisted: (i64, i64) = sqlx::query_as(
@@ -61,6 +61,21 @@ async fn experiment_version_and_trial_never_wrap_or_silently_default() -> Result
             json!({"start":false,"grouping":{"trialIndex":4294967296_i64}}),
             "grouping.trialIndex",
             "Expected a non-negative 32-bit integer",
+        ),
+        (
+            json!({"start":false,"grouping":"invalid"}),
+            "grouping",
+            "Expected an object",
+        ),
+        (
+            json!({"start":false,"grouping":{"comparisonId":42}}),
+            "grouping.comparisonId",
+            "Expected a non-empty string of at most 128 bytes",
+        ),
+        (
+            json!({"start":false,"grouping":{"variantId":" "}}),
+            "grouping.variantId",
+            "Expected a non-empty string of at most 128 bytes",
         ),
         (
             json!({"start":false,"agentModel":"gpt-4"}),
@@ -1110,7 +1125,7 @@ async fn experiment_explicit_id_echo_row_bound() -> Result<(), Box<dyn Error>> {
             "2026-01-05 10:00:00",
             "2026-01-05 10:01:00",
             0,
-            None,
+            Some(index),
         )
         .await?;
     }

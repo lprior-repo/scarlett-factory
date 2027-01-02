@@ -176,6 +176,28 @@ async fn run_suspends_again_after_resume_and_releases_after_completion() -> Test
 }
 
 #[tokio::test]
+async fn textual_gate_answers_reach_the_following_step() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    budget(pool).await?;
+    let run = owner::start_yaml(pool, PROJECT, "k", TWICE, json!({})).await?;
+    let mut fleet = Fleet::new(pool, "o1");
+    assert!(fleet.drive(pool, run).await?.is_empty());
+    let first = owner::suspensions(pool, PROJECT, run).await?;
+    assert_eq!(first.len(), 1);
+    assert!(owner::answer_execution(pool, PROJECT, first[0].key, json!("yes")).await?);
+    assert!(fleet.drive(pool, run).await?.is_empty());
+    let second = owner::suspensions(pool, PROJECT, run).await?;
+    assert_eq!(second.len(), 1);
+    assert!(owner::answer_execution(pool, PROJECT, second[0].key, json!("selected option")).await?);
+    assert_eq!(fleet.drive(pool, run).await?, ["combine"]);
+    assert_eq!(status(pool, run).await?, "success");
+    assert_eq!(result(pool, run).await?, json!({"node": "combine", "saw": "yes-selected option"}));
+    Ok(())
+}
+
+#[tokio::test]
 async fn consecutive_parallel_groups_pass_merged_outputs_forward() -> Test {
     let db = super::fixture().await?;
     let pool = &db.pool;

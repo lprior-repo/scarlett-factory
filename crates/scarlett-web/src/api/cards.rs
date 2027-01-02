@@ -69,6 +69,7 @@ pub(crate) struct CardMetadata {
     pub reviewed_head_sha: Option<String>,
     pub review_verdict: Option<String>,
     pub review_findings: Option<String>,
+    pub review_rubric: Option<scarlett_core::review_rubric::ReviewRubric>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]

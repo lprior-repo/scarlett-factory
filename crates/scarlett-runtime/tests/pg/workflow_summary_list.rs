@@ -42,6 +42,34 @@ const PUBLIC_FIXTURE: &str = r#"
            ('flow', 'a', 2, 'state', NULL, '{"persisted":true}');
 "#;
 
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL"]
+async fn repeated_run_writes_preserve_resource_identifier_and_list_filter() -> TestResult {
+    use scarlett_runtime::pg::workflow_run_checkpoints::{WorkflowRunCheckpointRequest, write_workflow_run_checkpoint};
+    let pool = support::pool().await?;
+    initialize_public_workflow_schema(&pool).await?;
+    let workflow = format!("resource-writes-{}", uuid::Uuid::new_v4());
+    for resource in ["loop-owner", "other-owner"] {
+        for iteration in 0..3 {
+            let header = json!({"status":"success","iteration":iteration});
+            let steps = serde_json::Map::from_iter([("iteration".to_owned(), json!({"status":"success","output":iteration}))]);
+            write_workflow_run_checkpoint(&pool, WorkflowRunCheckpointRequest {
+                workflow_name:&workflow, run_id:resource, resource_id:Some(resource), project_id:Some(PUBLIC_PROJECT), thread_id:None,
+                header:&header, steps:&steps, state:None, state_base:None, state_patch:None, expected_status:None, fence:None,
+            }).await?;
+            let page = list_public_v2_workflow_runs(&pool, PublicWorkflowRunFilter {
+                workflow_name:&workflow, project_id:PUBLIC_PROJECT, from_ms:None, to_ms:None, resource_id:Some(resource), status:None, summary:false, pagination:None,
+            }).await?;
+            assert_eq!(page.total, 1);
+            assert_eq!(page.runs[0].run_id, resource);
+            assert_eq!(page.runs[0].resource_id.as_deref(), Some(resource));
+            assert_eq!(page.runs[0].snapshot["iteration"], iteration);
+            assert_eq!(page.runs[0].snapshot["context"]["iteration"]["output"], iteration);
+        }
+    }
+    Ok(())
+}
+
 async fn public_fixture(pool: &PgPool) -> TestResult {
     initialize_public_workflow_schema(pool).await?;
     sqlx::raw_sql(PUBLIC_FIXTURE).execute(pool).await?;

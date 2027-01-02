@@ -139,6 +139,9 @@ fn board_block(board: &BoardFlow) -> String {
             duration(p.flow_dwell_ms)
         ));
     }
+    for (phase, cycle) in board.phases.iter().filter_map(|phase| phase.cycle.map(|cycle| (phase, cycle))) {
+        out.push_str(&format!("station cycle {}: median {} (n={})\n", phase.key, duration(cycle.median_ms), cycle.samples));
+    }
     assert!(out.ends_with('\n'));
     assert!(!out.is_empty());
     out

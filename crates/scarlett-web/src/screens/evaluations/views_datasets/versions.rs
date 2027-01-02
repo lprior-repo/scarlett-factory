@@ -298,6 +298,18 @@ async fn load_version_items(
     api::all_items(project_id, dataset, Some(version)).await
 }
 
+fn comparison_selection(other: Option<i64>, slot: usize, value: &str) -> String {
+    let next = positive(Some(value));
+    let ids = if slot == 0 { [next, other] } else { [other, next] };
+    ids.iter().flatten().map(i64::to_string).collect::<Vec<_>>().join(",")
+}
+
+#[test]
+fn selecting_second_version_preserves_first_version() {
+    assert_eq!(comparison_selection(Some(3), 1, "2"), "3,2");
+    assert_eq!(comparison_selection(Some(2), 0, "4"), "4,2");
+}
+
 #[component]
 fn VersionSelect(
     id: String,
@@ -313,9 +325,7 @@ fn VersionSelect(
     rsx! {
         label { r#for: "{id}", "{label}" }
         select { id: "{id}", aria_label: "{label}", onchange: move |event| {
-            let mut ids = [selected, other];
-            ids[slot] = positive(Some(&event.value()));
-            let value = ids.iter().flatten().map(i64::to_string).collect::<Vec<_>>().join(",");
+            let value = comparison_selection(other, slot, &event.value());
             let path = path.clone();
             let ctx = ctx.clone();
             navigator.replace(with_query(&path, &ctx, &[("ids", Some(&value))]));

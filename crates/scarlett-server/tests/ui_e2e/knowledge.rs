@@ -1,4 +1,4 @@
-use crate::kit::{button, World};
+use crate::kit::{World, button};
 
 pub async fn knowledge_tree_page_search_and_activity(world: &World) -> anyhow::Result<()> {
     let project = world.project.to_string();
@@ -15,9 +15,11 @@ pub async fn knowledge_tree_page_search_and_activity(world: &World) -> anyhow::R
     world.settled().await?;
     world.find("//*[@data-testid='factory-knowledge']").await?;
     world.wait_text("Support").await?;
-    world.click(&button("Support")).await?;
+    world
+        .click("//button[@aria-label='Browse Support']")
+        .await?;
     world.wait_text("Refunds").await?;
-    world.click(&button("Refunds")).await?;
+    world.click("//button[@aria-label='Open Refunds']").await?;
     world.wait_text("Refund policy body").await?;
     world.wait_text("Refund search text").await?;
 
@@ -25,8 +27,12 @@ pub async fn knowledge_tree_page_search_and_activity(world: &World) -> anyhow::R
         .fill("//*[@id='knowledge-search']", "Refund search")
         .await?;
     world.click(&button("Search")).await?;
-    world.wait_text("Open").await?;
-    world.click(&button("Open")).await?;
+    world
+        .find("//ul[contains(@class,'knowledge-hits')]//li[contains(.,'Refund search text')]")
+        .await?;
+    world
+        .click("//ul[contains(@class,'knowledge-hits')]//li[contains(.,'Refund search text')]//button[normalize-space(.)='Open']")
+        .await?;
     world.wait_text("Refund policy body").await?;
 
     world

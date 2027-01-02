@@ -70,6 +70,12 @@ pub(super) async fn resolve(
     let tool_policy = ToolPolicy::resolve(&config, ToolSupport::TextOnly)
         .map_err(|field| unsupported(headers, field))?;
     let model = check_config(&config, input.model).map_err(|field| unsupported(headers, field))?;
+    compose::validate_request_context(
+        &config["requestContextSchema"],
+        input.request_context,
+        query,
+    )
+    .map_err(|issues| crate::units::stored_agents::invalid_issues(issues, headers))?;
     compose::resolve(
         pool,
         &mut config["instructions"],
@@ -104,7 +110,6 @@ fn check_config(config: &Value, model_override: Option<&str>) -> Result<String, 
         "inputProcessors",
         "outputProcessors",
         "scorers",
-        "requestContextSchema",
         "mcpClients",
         "workspace",
         "skills",
@@ -117,6 +122,9 @@ fn check_config(config: &Value, model_override: Option<&str>) -> Result<String, 
         {
             return Err(field);
         }
+    }
+    if !config["requestContextSchema"].is_null() && !config["requestContextSchema"].is_object() {
+        return Err("requestContextSchema");
     }
     if !matches!(config["instructions"], Value::String(_) | Value::Array(_)) {
         return Err("configured instructions");

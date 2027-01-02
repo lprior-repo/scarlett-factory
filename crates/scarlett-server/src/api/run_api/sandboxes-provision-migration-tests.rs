@@ -11,6 +11,7 @@ const PROVISIONING: &str =
 
 struct Fixture {
     pool: PgPool,
+    project_id: Uuid,
 }
 
 impl Fixture {
@@ -46,7 +47,10 @@ impl Fixture {
             .execute(&pool)
             .await
             .expect("create schema");
-        Some(Self { pool })
+        Some(Self {
+            pool,
+            project_id: Uuid::new_v4(),
+        })
     }
 
     async fn execute(&self, sql: &str) {
@@ -64,7 +68,7 @@ impl Fixture {
         )
         .bind(provider)
         .bind(native_id)
-        .bind(Uuid::new_v4())
+        .bind(self.project_id)
         .bind(run_id)
         .execute(&self.pool)
         .await

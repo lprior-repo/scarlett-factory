@@ -47,7 +47,8 @@ impl Bridge {
             std::thread::Builder::new()
                 .name("scarlett-s3-bridge".to_owned())
                 .spawn(move || {
-                    let runtime = match tokio::runtime::Builder::new_current_thread()
+                    let runtime = match tokio::runtime::Builder::new_multi_thread()
+                        .worker_threads(1)
                         .enable_all()
                         .build()
                     {

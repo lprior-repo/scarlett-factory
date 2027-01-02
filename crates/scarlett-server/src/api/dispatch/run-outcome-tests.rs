@@ -609,7 +609,8 @@ async fn a_verdict_sends_the_card_back_to_be_rebuilt_until_a_person_must_decide(
     use crate::units::agent_controller::test_support::storage_at;
     use crate::units::turn_review::RecordedVerdict;
     use scarlett_runtime::pg::factory_review_verdict::{
-        ReviewVerdict, ReviewVerdictRequest, record_review_verdict,
+        AcceptanceTestCheck::{Clear, Found, NotAssessed}, AcceptanceTestReview, ReviewVerdict,
+        ReviewVerdictError, ReviewVerdictRequest, record_review_verdict,
     };
 
     const PROJECT: &str = "0e392c0e-b9e6-44c1-aa91-98ca2e8cde90";
@@ -716,27 +717,64 @@ async fn a_verdict_sends_the_card_back_to_be_rebuilt_until_a_person_must_decide(
         let mut tool = prepare(&storage, &binding, &run)
             .await?
             .ok_or("the review run cannot move its card")?;
-        let recorded = record_review_verdict(
-            pool,
-            ReviewVerdictRequest {
-                org_id: LOCAL,
-                factory_project_id: PROJECT,
-                work_item_id: &card,
-                binding_id: &bound,
-                thread_id: &card,
-                resource_id: PROJECT,
-                session_id: &card,
-                tool_call_id: None,
-                verdict: if approved {
-                    ReviewVerdict::Approve
-                } else {
-                    ReviewVerdict::RequestChanges
-                },
-                reviewed_head_sha: HEAD,
-                findings: None,
+        let rubric = serde_json::from_value(crate::units::turn_review::rubric::fixture(approved))?;
+        let request = ReviewVerdictRequest {
+            org_id: LOCAL,
+            factory_project_id: PROJECT,
+            work_item_id: &card,
+            binding_id: &bound,
+            thread_id: &card,
+            resource_id: PROJECT,
+            session_id: &card,
+            tool_call_id: None,
+            verdict: if approved {
+                ReviewVerdict::Approve
+            } else {
+                ReviewVerdict::RequestChanges
             },
-        )
-        .await?;
+            reviewed_head_sha: HEAD,
+            findings: None,
+            rubric: &rubric,
+            acceptance_tests: AcceptanceTestReview {
+                weakened: if approved { Clear } else { Found },
+                skipped: Clear,
+                special_cased: Clear,
+            },
+        };
+        if approved {
+            for (weakened, skipped, special_cased) in [
+                (Found, Clear, Clear),
+                (Clear, Found, Clear),
+                (Clear, NotAssessed, Clear),
+                (Clear, Clear, Found),
+            ] {
+                let acceptance_tests = AcceptanceTestReview {
+                    weakened,
+                    skipped,
+                    special_cased,
+                };
+                let refused = record_review_verdict(
+                    pool,
+                    ReviewVerdictRequest { acceptance_tests, ..request },
+                )
+                .await;
+                assert!(matches!(refused, Err(ReviewVerdictError::AcceptanceTestsNotClear)));
+            }
+        }
+        if approved {
+            let rejected =
+                serde_json::from_value(crate::units::turn_review::rubric::fixture(false))?;
+            let refusal = record_review_verdict(
+                pool,
+                ReviewVerdictRequest {
+                    rubric: &rejected,
+                    ..request
+                },
+            )
+            .await;
+            assert!(matches!(refusal, Err(ReviewVerdictError::RubricNotApproved)));
+        }
+        let recorded = record_review_verdict(pool, request).await?;
         tool.settle_review(
             &storage,
             &feed,
@@ -759,7 +797,17 @@ async fn a_verdict_sends_the_card_back_to_be_rebuilt_until_a_person_must_decide(
                 .await?;
         assert_eq!(stages, json!([stage]), "pull request {number}");
         assert_eq!(metadata["reviewRounds"], rounds);
+        assert_eq!(metadata["reviewRubric"]["exact_scope"]["yes"], approved);
+        assert_eq!(
+            metadata["reviewRubric"]["exact_scope"]["reason"],
+            "Compared the limit with the contract."
+        );
         assert_eq!(metadata["reviewFindings"], "src/lib.rs:4 is missing");
+        let weakened = if approved { "clear" } else { "found" };
+        assert_eq!(
+            metadata["reviewAcceptanceTests"],
+            json!({"weakened":weakened,"skipped":"clear","specialCased":"clear"})
+        );
     }
     Ok(())
 }
@@ -1017,7 +1065,9 @@ async fn a_new_pull_request_clears_the_verdict_of_the_one_it_replaces() -> Resul
             "openPullRequestNumber":11,"pullRequestHeadSha":OLD,
             "reviewVerdict":"request changes","reviewedHeadSha":OLD,
             "reviewedPullRequestNumber":11,"reviewedAt":"2000-01-01T00:00:00.000Z",
-            "reviewFindings":"src/lib.rs:4 is missing","reviewRounds":1
+            "reviewFindings":"src/lib.rs:4 is missing","reviewRounds":1,
+            "reviewAcceptanceTests":{"weakened":"found","skipped":"clear","specialCased":"clear"},
+            "reviewRubric":crate::units::turn_review::rubric::fixture(false)
         }))
         .bind(CARD)
         .execute(pool)
@@ -1062,6 +1112,8 @@ async fn a_new_pull_request_clears_the_verdict_of_the_one_it_replaces() -> Resul
     assert_eq!(metadata["reviewedPullRequestNumber"], Value::Null);
     assert_eq!(metadata["reviewedAt"], Value::Null);
     assert_eq!(metadata["reviewFindings"], Value::Null);
+    assert_eq!(metadata["reviewAcceptanceTests"], Value::Null);
+    assert_eq!(metadata["reviewRubric"], Value::Null);
     assert_eq!(metadata["reviewRounds"], 1);
     Ok(())
 }

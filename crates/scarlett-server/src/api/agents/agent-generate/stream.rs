@@ -88,6 +88,7 @@ struct Projection {
     provider: AgentProvider,
     started: bool,
     text_id: Option<String>,
+    emitted_text: bool,
     step_started: bool,
     attachment_retry: bool,
     status: Option<Value>,
@@ -175,6 +176,7 @@ impl Projection {
             return;
         }
         if let Some(id) = self.text_id.as_deref() {
+            self.emitted_text = true;
             event(
                 out,
                 json!({"type":"text-delta","runId":self.run_id,"from":"AGENT","payload":{"id":id,"text":text}}),
@@ -275,7 +277,10 @@ impl Projection {
         }
         finish["stopCause"] = json!(cause);
         if let Some(memory) = memory {
-            finish["response"] = memory.response(&finish["metadata"]);
+            let response = memory.response(&finish["metadata"]);
+            finish["threadId"] = response["threadId"].clone();
+            finish["resourceId"] = response["resourceId"].clone();
+            finish["response"] = response;
         }
         event(
             out,
@@ -301,7 +306,7 @@ pub(super) fn event(out: &mut String, data: Value) {
     event_ref(out, &data);
 }
 
-fn event_ref(out: &mut String, data: &Value) {
+pub(super) fn event_ref(out: &mut String, data: &Value) {
     out.push_str("data: ");
     write_js_value(data, out);
     out.push_str("\n\n");
@@ -700,7 +705,7 @@ impl Relay {
                 }
                 None => match &mut self.decoder {
                     ProviderDecoder::Chat(state) => state.finish(),
-                    _ => invalid(),
+                    _ => ControlFlow::Break(End::Failure(StreamFailure::Transport)),
                 },
                 Some(Err(error)) => {
                     tracing::warn!(%error, "native model provider stream read failed");
@@ -804,6 +809,13 @@ impl Relay {
                 self.projection.failure(out, StreamFailure::Storage),
                 Delivery::Failed,
             ),
+            ControlFlow::Break(End::Failure(StreamFailure::Transport)) => {
+                if self.schedule_transport_retry() {
+                    (Ok(out), Delivery::More)
+                } else {
+                    self.fail_provider(out, StreamFailure::Transport).await
+                }
+            }
             ControlFlow::Break(End::Failure(error)) => self.fail_provider(out, error).await,
         }
     }
@@ -849,6 +861,23 @@ impl Relay {
         ) && is_json(&reply.headers);
         self.projection.step_started = false;
         Ok(())
+    }
+
+    fn schedule_transport_retry(&mut self) -> bool {
+        if self.projection.started
+            || self.memory.as_ref().is_some_and(StreamTurn::has_recorded_tools)
+        {
+            return false;
+        }
+        let Some(retry) = self.retry.as_mut().filter(|retry| retry.remaining > 0) else {
+            return false;
+        };
+        if let Some(tasks) = &mut self.projection.tasks {
+            tasks.clear_pending();
+        }
+        retry.remaining -= 1;
+        retry.pending = true;
+        true
     }
 
     fn schedule_retry(&mut self, failure: Option<&FailedEvent>) -> bool {
@@ -993,6 +1022,7 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
             provider,
             started: false,
             text_id: None,
+            emitted_text: false,
             step_started: false,
             attachment_retry: provider == AgentProvider::Native(WireKind::OpenAi)
                 && turns.iter().any(Turn::retries_attachment),
@@ -1059,7 +1089,7 @@ async fn drain_relay<T>(
     }
 }
 
-pub(super) async fn relay(input: RelayInput<'_>) -> Response {
+pub(super) async fn relay(input: RelayInput<'_>, pacing: Option<super::stream_pacing::Pacing>, batching: Option<super::stream_batch::StreamBatch>) -> Response {
     let headers = input.headers;
     let relay = start_relay(input);
     let chunks = stream::unfold(
@@ -1086,13 +1116,17 @@ pub(super) async fn relay(input: RelayInput<'_>) -> Response {
     let (tx, rx) = tokio::sync::mpsc::channel(8);
     scarlett_runtime::background::spawn(drain_relay(chunks, tx, std::time::Duration::from_secs(300)));
     let remaining = stream::unfold(rx, |mut rx| async move { Some((rx.recv().await?, rx)) });
-    let body = Body::from_stream(stream::once(future::ready(Ok(first))).chain(remaining).map(
-        |chunk| {
-            chunk
-                .map(Bytes::from)
-                .map_err(|error| std::io::Error::other(error.message()))
-        },
-    ));
+    let chunks = stream::once(future::ready(Ok(first))).chain(remaining).map(|chunk| {
+        chunk.map_err(|error| std::io::Error::other(error.message()))
+    });
+    let chunks: std::pin::Pin<Box<dyn futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Send>> = match pacing {
+        Some(pacing) => Box::pin(pacing.apply(chunks)),
+        None => Box::pin(chunks.map(|chunk| chunk.map(Bytes::from))),
+    };
+    let body = match batching {
+        Some(batching) => Body::from_stream(batching.apply(chunks)),
+        None => Body::from_stream(chunks),
+    };
     let mut downstream = native_raw_json(StatusCode::OK, body, headers);
     downstream.headers_mut().insert(
         header::CONTENT_TYPE,

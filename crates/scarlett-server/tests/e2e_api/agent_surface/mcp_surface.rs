@@ -441,22 +441,13 @@ async fn mcp_transport_serves_json_rpc_and_discovery_with_a_token() -> anyhow::R
     let get_sse = stack
         .send(&local, "GET", "/api/mcp/scarlett/sse", None, "application/json", &auth)
         .await?;
-    expect(&get_sse, 404, "legacy sse get")?;
-    anyhow::ensure!(
-        get_sse.json["error"] == "Legacy SSE transport is unavailable for MCP v2 servers",
-        "unexpected legacy sse get body: {}",
-        get_sse.text
-    );
+    expect(&get_sse, 400, "legacy SSE requires a project")?;
+    anyhow::ensure!(get_sse.json["code"] == "project_required", "{}", get_sse.text);
 
     let post_sse = stack
         .send(&local, "POST", "/api/mcp/scarlett/sse", None, "application/json", &auth)
         .await?;
-    expect(&post_sse, 404, "legacy sse post")?;
-    anyhow::ensure!(
-        post_sse.json["error"] == "Legacy SSE transport is unavailable for MCP v2 servers",
-        "unexpected legacy sse post body: {}",
-        post_sse.text
-    );
+    expect(&post_sse, 405, "legacy SSE only allows a GET stream")?;
 
     let messages = stack
         .send(
@@ -468,12 +459,7 @@ async fn mcp_transport_serves_json_rpc_and_discovery_with_a_token() -> anyhow::R
             &auth,
         )
         .await?;
-    expect(&messages, 404, "legacy messages post")?;
-    anyhow::ensure!(
-        messages.json["error"] == "Legacy SSE transport is unavailable for MCP v2 servers",
-        "unexpected legacy messages body: {}",
-        messages.text
-    );
+    expect(&messages, 400, "legacy messages require a session")?;
     Ok(())
 }
 
@@ -506,7 +492,7 @@ async fn mcp_rest_reads_require_project_scope_and_return_catalogue_data() -> any
             && servers.json["next"].is_null()
             && servers.json["servers"][0]["id"] == "scarlett"
             && servers.json["servers"][0]["name"] == "Scarlett"
-            && servers.json["servers"][0]["transports"] == json!(["streamable-http"]),
+            && servers.json["servers"][0]["transports"] == json!(["streamable-http", "sse"]),
         "unexpected server list: {}",
         servers.text
     );

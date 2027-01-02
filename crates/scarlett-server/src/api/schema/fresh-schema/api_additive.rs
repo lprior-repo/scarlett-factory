@@ -11,6 +11,10 @@ pub const ADDITIVE_MIGRATIONS: &[&str] = &[
     include_str!("../../../../../../migrations/0487-ma16-vault-grants.sql"),
     include_str!("../../../../../../migrations/0452-a2a-tasks.sql"),
     include_str!("../../../../../../migrations/0488-experiment-request-context.sql"),
+    include_str!("../../../../../../migrations/0511-goal-assessments.sql"),
+    include_str!("../../../../../../migrations/0512-verification-holdout-misses.sql"),
+    include_str!("../../../../../../migrations/0513-goal-assessment-history.sql"),
+    include_str!("../../../../../../migrations/0515-improvement-decisions.sql"),
 ];
 use sqlx::{Postgres, Transaction};
 
@@ -43,7 +47,7 @@ pub async fn install(transaction: &mut Transaction<'_, Postgres>) -> Result<i64,
         include_str!("../../../../../../migrations/0461-session-turn-leases.sql"),
         include_str!("../../../../../../migrations/0462-cost-dispatch-approval.sql"),
         include_str!("../../../../../../migrations/0463-agent-call-costs.sql"),
-        include_str!("../../../../../../migrations/0466-fb17-petri.sql"),
+        include_str!("../../../../../../migrations/0466-retire-worker-records.sql"),
         include_str!("../../../../../../migrations/0471-flow-step-attempt-times.sql"),
         include_str!("../../../../../../migrations/0472-run-configuration-revisions.sql"),
         include_str!("../../../../../../migrations/0478-wf-lifecycle.sql"),

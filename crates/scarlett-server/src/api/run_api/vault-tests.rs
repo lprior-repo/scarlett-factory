@@ -23,6 +23,76 @@ use crate::units::contract::request_id;
 use crate::units::gate;
 use scarlett_runtime::api_vault::{VaultScope, VaultStore};
 
+#[tokio::test]
+async fn resolved_vault_token_updates_shared_masker() -> Result<(), Box<dyn Error>> {
+    use scarlett_runtime::api_vault::{SecretType, run_secrets::RunSecrets};
+    let Some(fixture) = Fixture::open("run_secret_mask").await? else {
+        return Ok(());
+    };
+    let store = VaultStore::from_config_key(fixture.pool.clone(), KEY)?;
+    let scope = VaultScope::new("org", fixture.project.to_string())?;
+    store.set_secret(&scope, "TOKEN", "quiet-value-42", SecretType::Token, None).await?;
+    let resolver = RunSecrets::new(store, scope);
+    let masker = resolver.masker();
+    assert_eq!(masker.mask("value quiet-value-42")?, "value quiet-value-42");
+    assert_eq!(resolver.resolve("TOKEN").await?, "quiet-value-42");
+    assert_eq!(masker.mask("value quiet-value-42")?, "value ***");
+    fixture.finish().await
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes"]
+async fn run_secrets_reject_non_tokens_and_unknown_names() -> Result<(), Box<dyn Error>> {
+    use scarlett_runtime::api_vault::{SecretType, run_secrets::{RunSecrets, SecretError}};
+    let Some(fixture) = Fixture::open("run_secret_unknown").await? else { return Ok(()); };
+    let store = VaultStore::from_config_key(fixture.pool.clone(), KEY)?;
+    let scope = VaultScope::new("org", fixture.project.to_string())?;
+    let oauth = r#"{"tokens":{"access_token":"x","expires_at":"2027-01-01T00:00:00Z"},"config":{"auth_url":"https://example.com","token_url":"https://example.com","client_id":"x","scopes":[],"use_pkce":false}}"#;
+    store.set_secret(&scope, "OAUTH", oauth, SecretType::Oauth, None).await?;
+    let resolver = RunSecrets::new(store, scope);
+    for name in ["OAUTH", "MISSING"] {
+        assert!(matches!(resolver.resolve(name).await, Err(SecretError::Unknown(found)) if found == name));
+    }
+    fixture.finish().await
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes"]
+async fn dynamic_secrets_are_masked_and_reject_duplicate_names() -> Result<(), Box<dyn Error>> {
+    use scarlett_runtime::api_vault::{SecretType, run_secrets::{RunSecrets, SecretError}};
+    let Some(fixture) = Fixture::open("run_secret_dynamic").await? else { return Ok(()); };
+    let store = VaultStore::from_config_key(fixture.pool.clone(), KEY)?;
+    let scope = VaultScope::new("org", fixture.project.to_string())?;
+    store.set_secret(&scope, "STORED", "stored-value", SecretType::Token, None).await?;
+    let resolver = RunSecrets::new(store, scope);
+    let masker = resolver.masker();
+    resolver.register("DYNAMIC", "dynamic-value").await?;
+    assert_eq!(masker.mask("dynamic-value")?, "***");
+    assert_eq!(resolver.resolve("DYNAMIC").await?, "dynamic-value");
+    assert!(matches!(resolver.register("DYNAMIC", "other").await, Err(SecretError::Duplicate(_))));
+    assert!(matches!(resolver.register("STORED", "other").await, Err(SecretError::Duplicate(_))));
+    fixture.finish().await
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes"]
+async fn cloned_run_secrets_share_resolution_and_masking() -> Result<(), Box<dyn Error>> {
+    use scarlett_runtime::api_vault::{SecretType, run_secrets::RunSecrets};
+    let Some(fixture) = Fixture::open("run_secret_shared").await? else { return Ok(()); };
+    let store = VaultStore::from_config_key(fixture.pool.clone(), KEY)?;
+    let scope = VaultScope::new("org", fixture.project.to_string())?;
+    store.set_secret(&scope, "TOKEN", "shared-value", SecretType::Token, None).await?;
+    let resolver = RunSecrets::new(store, scope);
+    let shared = resolver.clone();
+    let masker = resolver.masker();
+    assert_eq!(shared.resolve("TOKEN").await?, "shared-value");
+    assert_eq!(masker.mask("shared-value")?, "***");
+    shared.register("NEW_TOKEN", "new-value").await?;
+    assert_eq!(resolver.resolve("NEW_TOKEN").await?, "new-value");
+    assert_eq!(masker.mask("new-value")?, "***");
+    fixture.finish().await
+}
+
 const BODY_LIMIT: usize = 4_718_592;
 const KEY: &str = "configuration_operations-test-encryption-key";
 
@@ -54,6 +124,11 @@ impl Fixture {
         .await?;
         sqlx::raw_sql(include_str!(
             "../../../../../migrations/0430-agent-run-tools.sql"
+        ))
+        .execute(&pool)
+        .await?;
+        sqlx::raw_sql(include_str!(
+            "../../../../../migrations/0440-agent-run-tools-scope.sql"
         ))
         .execute(&pool)
         .await?;

@@ -59,7 +59,7 @@ async fn restart_replays_only_the_unfinished_suffix_and_persists_success() -> Te
             workflow_name: WORKFLOW,
             run_id,
             resource_id: None,
-            project_id: Some("11111111-1111-1111-1111-111111111111"),
+            project_id: Some(V1_PROJECT),
             thread_id: None,
             header: &header,
             steps: &steps,

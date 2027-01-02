@@ -11,7 +11,7 @@ use super::super::stored_agents::{
 use super::super::contract::agent_api::stored_scope::StoredScope;
 use super::{empty_container, plain_memory, valid_model_id};
 
-const UNSUPPORTED_FIELDS: [&str; 13] = [
+const UNSUPPORTED_FIELDS: [&str; 11] = [
     "workflows",
     "agents",
     "integrationTools",
@@ -19,10 +19,8 @@ const UNSUPPORTED_FIELDS: [&str; 13] = [
     "inputProcessors",
     "outputProcessors",
     "scorers",
-    "requestContextSchema",
     "mcpClients",
     "workspace",
-    "skills",
     "durable",
     "browser",
 ];
@@ -39,6 +37,7 @@ pub(super) enum StoredAgentError {
     Unsupported(&'static str),
     SemanticRecall,
     Prompt(compose::Error),
+    RequestContext(Vec<Value>),
 }
 
 pub(super) fn error_response(
@@ -56,6 +55,9 @@ pub(super) fn error_response(
         }
         StoredAgentError::SemanticRecall => return super::memory::semantic_recall_error(headers),
         StoredAgentError::Prompt(source) => json!({"error":source.to_string()}),
+        StoredAgentError::RequestContext(issues) => {
+            json!({"error":format!("Invalid request context for agent {agent_id:?}"),"issues":issues})
+        }
     };
     super::super::native_json(
         match error {
@@ -64,7 +66,9 @@ pub(super) fn error_response(
             StoredAgentError::Unsupported(_) | StoredAgentError::SemanticRecall => {
                 StatusCode::NOT_IMPLEMENTED
             }
-            StoredAgentError::Prompt(_) => StatusCode::BAD_REQUEST,
+            StoredAgentError::Prompt(_) | StoredAgentError::RequestContext(_) => {
+                StatusCode::BAD_REQUEST
+            }
         },
         body,
         headers,
@@ -73,6 +77,7 @@ pub(super) fn error_response(
 
 pub(super) struct Options<'a> {
     scope: &'a StoredScope,
+    input: &'a Value,
     network: bool,
     model: Option<&'a str>,
     versions: Option<&'a Value>,
@@ -92,6 +97,7 @@ impl<'a> Options<'a> {
     ) -> Self {
         Self {
             scope,
+            input,
             network: action == "network",
             model: input.get("model").and_then(Value::as_str),
             versions: input.get("versions"),
@@ -99,7 +105,7 @@ impl<'a> Options<'a> {
                 .extensions
                 .get::<std::sync::Arc<Selections>>()
                 .map(AsRef::as_ref),
-            compose: matches!(action, "generate" | "network"),
+            compose: matches!(action, "generate" | "network" | "prepare" | "stream" | "stream-until-idle"),
             resource: compose::scope(&parts.extensions),
             request_context: input.get("requestContext"),
             query: parts.uri.query(),
@@ -114,7 +120,9 @@ pub(super) async fn resolve(
     options: Options<'_>,
 ) -> Result<StoredAgent, StoredAgentError> {
     let selector = options.versions.and_then(|v| v["agents"].get(agent_id));
-    let version = selector.and_then(|s| s["versionId"].as_str());
+    let version = selector.and_then(|s| s["versionId"].as_str()).or_else(|| {
+        options.request_context.and_then(|context| context["agentVersionId"].as_str())
+    });
     let status = selector
         .and_then(|s| s["status"].as_str())
         .or_else(|| options.versions.and_then(|v| v["defaultStatus"].as_str()));
@@ -167,10 +175,16 @@ pub(super) async fn resolve(
     if super::memory::semantic_recall_requested(&config["memory"]) {
         return Err(StoredAgentError::SemanticRecall);
     }
+    compose::validate_request_context(
+        &config["requestContextSchema"],
+        options.request_context,
+        options.query,
+    )
+    .map_err(StoredAgentError::RequestContext)?;
     let tool_policy = ToolPolicy::resolve(&config, ToolSupport::NativeListings)
         .map_err(StoredAgentError::Unsupported)?;
     check_config(&config, options.compose, options.network)?;
-    let model = Selections::generation(options.selections, Some(scope), agent_id, &config, pinned)
+    let model = Selections::generation_config(options.selections, scope, agent_id, &mut config, pinned)
         .await
         .map_err(|error| {
             tracing::error!(%error, "stored agent model selection read failed");
@@ -206,6 +220,10 @@ pub(super) async fn resolve(
                 source => StoredAgentError::Prompt(source),
             })?;
     }
+    let skills = super::skill_context::resolve(pool, scope, &config, options.input).await?;
+    if !skills.is_empty() {
+        config["resolvedSkillInstructions"] = json!(skills);
+    }
     Ok(StoredAgent {
         config,
         model,
@@ -232,6 +250,12 @@ fn check_config(
         }
         if !matches!(config.get(field), None | Some(Value::Null))
             && !empty_container(&config[field])
+            && !(field == "inputProcessors"
+                && ((config[field].as_object().is_some_and(|object| object.len() == 1)
+                    && config[field]["steps"].as_array().is_some_and(Vec::is_empty))
+                    || super::skill_context::search_limit(config).is_some()
+                    || super::skill_context::configured_skills(config)
+                    || super::personal_data::configured(config)))
             && !(matches!(field, "browser" | "durable") && config[field] == false)
         {
             return Err(StoredAgentError::Unsupported(field));

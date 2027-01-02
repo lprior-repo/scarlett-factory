@@ -255,15 +255,7 @@ impl Transport for GraphTransport {
     ) -> client::BoxFuture<'a, Result<ResponseSpec, ApiError>> {
         Box::pin(async move {
             self.0.borrow_mut().push(request.clone());
-            if request.url.ends_with("/graph/source") {
-                Ok(ResponseSpec::text(
-                    200,
-                    "text/vnd.graphviz",
-                    "digraph run {}",
-                ))
-            } else {
-                Ok(ResponseSpec::text(200, "image/svg+xml", "<svg></svg>"))
-            }
+            Ok(ResponseSpec::text(200, "image/svg+xml", "<svg></svg>"))
         })
     }
 }
@@ -276,15 +268,9 @@ async fn graph_requests_use_documented_direction_and_content_types() {
         api.graph_svg("proj", "run", "TB").await.unwrap(),
         "<svg></svg>"
     );
-    assert_eq!(
-        api.graph_source("proj", "run").await.unwrap(),
-        "digraph run {}"
-    );
     let requests = recorded.borrow();
     assert!(requests[0].url.ends_with("/graph?direction=TB"));
     assert_eq!(requests[0].header("accept"), Some("image/svg+xml"));
-    assert!(requests[1].url.ends_with("/graph/source"));
-    assert_eq!(requests[1].header("accept"), Some("text/vnd.graphviz"));
     assert!(
         requests
             .iter()

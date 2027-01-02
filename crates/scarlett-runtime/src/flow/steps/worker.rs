@@ -20,6 +20,10 @@ use crate::flow::store::{
     types::{StepClaim, StepKey},
 };
 
+mod activity;
+
+pub(super) use activity::output;
+
 const CLAIM_MS: i64 = 30_000;
 const RENEW_MS: u64 = 10_000;
 const RENEW: Duration = Duration::from_millis(RENEW_MS);
@@ -44,8 +48,8 @@ pub struct Worker {
 impl Worker {
     pub async fn run(&self, jobs: NonZeroU8) -> Result<(), sqlx::Error> {
         assert!(jobs.get() >= 1);
-        let queues = ["local_lease", "sandbox", "judge", "model"];
-        assert!(queues.len() == 4);
+        let queues = ["local_lease", "sandbox", "judge", "model", "publish"];
+        assert!(queues.len() == 5);
         assert!(queues.len() > 0);
         let claims = stream::unfold(0, |mut next| async move {
             loop {
@@ -134,11 +138,13 @@ impl Worker {
         assert!(CLAIM_MS > 0);
         assert!(Duration::from_secs(2) > Duration::ZERO);
         let signals = Signals::default();
-        let work = self.execute(&claim, requested_queue, signals.clone());
+        let output = Arc::new(tokio::sync::Notify::new());
+        let work = activity::OUTPUT.scope(output.clone(), self.execute(&claim, requested_queue, signals.clone()));
         tokio::pin!(work);
         let stopped = tokio::select! {
             biased;
             result = self.maintain(&claim, &signals) => Err(result),
+            result = activity::watch(&self.pool, &claim, &output) => Err(result),
             outcome = &mut work => Ok(outcome),
             () = expire(deadline) => Err(Ok(false)),
         };
@@ -359,7 +365,7 @@ impl Worker {
                 Ok(settings) => match settings.environment_variables() {
                     Ok(environment) => {
                         Process::new(self.remote.clone())
-                            .run_with_environment(input, signals, &environment)
+                            .run_with_checkpoint(input, signals, &environment, settings.dry_run)
                             .await
                     }
                     Err(_) => failure("run_configuration_missing"),

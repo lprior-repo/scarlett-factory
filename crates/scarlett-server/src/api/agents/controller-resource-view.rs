@@ -247,7 +247,8 @@ mod tests {
             .method(method)
             .uri(path)
             .header("origin", "http://localhost")
-            .header(header::HOST, "localhost");
+            .header(header::HOST, "localhost")
+            .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001");
         let body = match body {
             Some(value) => {
                 request = request.header(header::CONTENT_TYPE, "application/json");

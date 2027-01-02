@@ -35,7 +35,13 @@ async fn mounted_local_user_is_explicit_and_logout_refresh_do_not_claim_success(
             "authenticated":true,
             "telemetryEnabled":false,
             "user":{"userId":"local","name":"Local user","organizationId":"local"},
-            "provider":"local"
+            "provider":"local",
+            "builderAccess":{
+                "canWriteAgents":true,
+                "canWriteSkills":true,
+                "canUseFavorites":true,
+                "canReadInfrastructure":true
+            }
         })
     );
 
@@ -79,6 +85,7 @@ async fn mounted_logout_refresh_and_unknown_routes_do_not_read_json_bodies() -> 
             .uri(path)
             .header(header::HOST, "localhost")
             .header(header::ORIGIN, "http://localhost")
+            .header("x-scarlett-project", V1_PROJECT)
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from("{"))?;
         let response = timeout(Duration::from_secs(30), router.clone().oneshot(request))

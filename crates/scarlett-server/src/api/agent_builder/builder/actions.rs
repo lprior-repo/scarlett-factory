@@ -798,7 +798,7 @@ async fn observe(
         },
     ))
 }
-pub(super) async fn handle(
+pub(in crate::units) async fn handle(
     storage: ProjectReads,
     request: Request,
     bytes: &[u8],

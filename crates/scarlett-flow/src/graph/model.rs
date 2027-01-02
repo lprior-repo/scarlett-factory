@@ -75,6 +75,10 @@ pub struct Node {
     pub budget_explicit: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stall_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_stall_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "is_default")]
     pub retry: Retry,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -129,6 +133,8 @@ impl Node {
             max_firings: 1,
             budget_explicit: false,
             timeout_ms: None,
+            stall_ms: None,
+            run_stall_ms: None,
             retry: Retry::default(),
             groups: Vec::new(),
             fanout: None,

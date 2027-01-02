@@ -15,7 +15,6 @@ const RUN_FOREIGN: &str = "01JNQVR7M0EJ5GKAT2SC4ERS22";
 struct FakeStore {
     runs: Arc<Mutex<BTreeMap<(String, String, String), Run>>>,
     answers: Arc<AtomicUsize>,
-    archive_error: Arc<Mutex<Option<String>>>,
 }
 
 #[tokio::test]
@@ -53,10 +52,6 @@ impl FakeStore {
             .ok_or(ControlError::NotFound)
     }
 
-    fn fail_archive(&self, detail: &str) {
-        *self.archive_error.lock().unwrap() = Some(detail.to_owned());
-    }
-
     fn apply_sync(
         &self,
         scope: &Scope,
@@ -73,26 +68,6 @@ impl FakeStore {
         );
         let run = runs.get(&key).cloned().ok_or(ControlError::NotFound)?;
         let applied = transition(&run, actor, &command, expected_revision)?;
-        let rewinding = matches!(command, Command::Rewind { .. });
-        let archive_error = if rewinding {
-            self.archive_error.lock().unwrap().take()
-        } else {
-            None
-        };
-        if let Some(detail) = archive_error {
-            if let Some(inserted) = &applied.inserted {
-                let inserted_key = (
-                    scope.org().to_owned(),
-                    scope.project().to_owned(),
-                    inserted.id.to_string(),
-                );
-                if runs.contains_key(&inserted_key) {
-                    return Err(ControlError::Store("run id already exists".to_owned()));
-                }
-                runs.insert(inserted_key, inserted.clone());
-            }
-            return Err(ControlError::ArchiveFailed { applied, detail });
-        }
         if let Some(inserted) = &applied.inserted {
             let inserted_key = (
                 scope.org().to_owned(),
@@ -164,6 +139,20 @@ fn live(value: &str) -> Run {
         live_turn: true,
     };
     run
+}
+
+#[test]
+fn independently_constructed_interview_options_compare_equal() {
+    let option = || InterviewOption {
+        key: "approve".to_owned(),
+        label: "Approve change".to_owned(),
+        description: Some("Publish the reviewed change".to_owned()),
+        preview: Some("Changed files".to_owned()),
+    };
+    assert_eq!(option(), option());
+    let mut different = option();
+    different.key = "reject".to_owned();
+    assert_ne!(option(), different);
 }
 
 fn question(kind: QuestionType) -> Question {
@@ -635,7 +624,7 @@ async fn retry_copies_terminal_source_without_changing_it() {
 }
 
 #[tokio::test]
-async fn fork_preserves_source_and_rewind_supersedes_it() {
+async fn fork_and_rewind_preserve_source() {
     let store = FakeStore::default();
     store.seed(&scope(), checkpoints(RUN_A, Status::Running));
     let forked = apply(
@@ -671,6 +660,7 @@ async fn fork_preserves_source_and_rewind_supersedes_it() {
     assert_eq!(lineage.archived, None);
 
     store.seed(&scope(), checkpoints(RUN_C, Status::Succeeded));
+    let before = store.get_sync(&scope(), &id(RUN_C)).unwrap();
     let rewound = apply(
         &store,
         &id(RUN_C),
@@ -681,47 +671,13 @@ async fn fork_preserves_source_and_rewind_supersedes_it() {
     )
     .await
     .unwrap();
-    assert!(rewound.run.archived);
-    assert_eq!(rewound.run.superseded_by, Some(id(RUN_FOREIGN)));
+    assert_eq!(rewound.run, before);
+    assert_eq!(store.get_sync(&scope(), &id(RUN_C)).unwrap(), before);
+    assert!(rewound.inserted.is_some());
     let ResultKind::Lineage(lineage) = rewound.result else {
         panic!("expected lineage")
     };
-    assert_eq!(lineage.archived, Some(true));
-    let error = apply(
-        &store,
-        &id(RUN_C),
-        Command::Fork {
-            new_id: id(RUN_B),
-            target: None,
-        },
-    )
-    .await
-    .unwrap_err();
-    assert!(detail(&error).contains("is archived"));
-}
-
-#[tokio::test]
-async fn rewind_archive_failure_keeps_new_run_and_reports_partial_success() {
-    let store = FakeStore::default();
-    store.seed(&scope(), checkpoints(RUN_A, Status::Succeeded));
-    store.fail_archive("archive unavailable");
-    let error = apply(
-        &store,
-        &id(RUN_A),
-        Command::Rewind {
-            new_id: id(RUN_B),
-            target: None,
-        },
-    )
-    .await
-    .unwrap_err();
-    let ControlError::ArchiveFailed { applied, detail } = error else {
-        panic!("expected archive failure")
-    };
-    assert_eq!(detail, "archive unavailable");
-    assert!(applied.inserted.is_some());
-    assert!(!store.get_sync(&scope(), &id(RUN_A)).unwrap().archived);
-    assert!(store.get_sync(&scope(), &id(RUN_B)).is_ok());
+    assert_eq!(lineage.archived, None);
 }
 
 #[tokio::test]

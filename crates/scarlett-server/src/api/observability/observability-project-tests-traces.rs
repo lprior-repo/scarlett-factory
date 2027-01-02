@@ -397,7 +397,7 @@ async fn trace_delta_poll_never_reports_another_projects_spans() -> TestResult {
         .await?;
     let rows = polled["spans"].as_array().ok_or("delta spans array")?;
     assert_eq!(rows.len(), 1, "{polled}");
-    assert_eq!(rows[0]["item"]["traceId"], "trace-a");
-    assert_eq!(rows[0]["item"]["spanId"], "root-a");
+    assert_eq!(rows[0]["traceId"], "trace-a");
+    assert_eq!(rows[0]["spanId"], "root-a");
     Ok(())
 }

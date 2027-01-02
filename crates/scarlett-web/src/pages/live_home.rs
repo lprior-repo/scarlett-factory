@@ -1,5 +1,8 @@
 use dioxus::prelude::*;
 
+#[cfg(test)]
+mod tests;
+
 use crate::{
     screens::runs::{
         client::Api as RunsApi,
@@ -129,7 +132,7 @@ fn RecentRun(
             if needs_approval {
                 span { class: "factory-home-run-approval", "Approval needed" }
             }
-            div { role: "group", aria_label: "Run actions",
+            div { role: "group", aria_label: "Actions for {title}",
                 if can_retry {
                     RunActionButton {
                         project_id: project_id.clone(),

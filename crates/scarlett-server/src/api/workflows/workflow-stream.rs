@@ -150,6 +150,7 @@ fn replay_events(
     run: &Value,
     older_data: bool,
     start_index: usize,
+    retained: Option<&Map<String, Value>>,
 ) -> Vec<String> {
     let mut events = vec![if older_data {
         older_start(run_id)
@@ -157,6 +158,9 @@ fn replay_events(
         workflow_start(workflow_id, run_id)
     }];
     for (index, (id, record)) in executed_steps(run).enumerate() {
+        if retained.is_some_and(|steps| steps.contains_key(id)) {
+            continue;
+        }
         if older_data {
             events.extend(older_step_events(workflow_id, run_id, id, record, index));
         } else if index >= start_index {
@@ -226,7 +230,7 @@ pub(super) fn events(
     run: &Value,
     older_data: bool,
 ) -> Vec<String> {
-    replay_events(workflow_id, run_id, run, older_data, 0)
+    replay_events(workflow_id, run_id, run, older_data, 0, None)
 }
 
 pub(super) fn respond_suffix(
@@ -236,7 +240,18 @@ pub(super) fn respond_suffix(
     start_index: usize,
     headers: &HeaderMap,
 ) -> Response {
-    let events = replay_events(workflow_id, run_id, run, false, start_index);
+    let events = replay_events(workflow_id, run_id, run, false, start_index, None);
+    respond(Body::from(frame(&events)), headers)
+}
+
+pub(super) fn respond_replayed(
+    workflow_id: &str,
+    run_id: &str,
+    run: &Value,
+    retained: &Map<String, Value>,
+    headers: &HeaderMap,
+) -> Response {
+    let events = replay_events(workflow_id, run_id, run, false, 0, Some(retained));
     respond(Body::from(frame(&events)), headers)
 }
 
@@ -262,4 +277,81 @@ pub(super) fn respond_observed(
     let events = events(workflow_id, run_id, run, older_data);
     let suffix = &events[offset.min(events.len())..];
     respond(Body::from(frame(suffix)), headers)
+}
+
+#[cfg(test)]
+mod listed_behaviour_tests {
+    use super::*;
+
+    fn completed_parallel_run() -> Value {
+        json!({
+            "status":"success", "result":{"total":7},
+            "stepExecutionPath":["left","right","join"],
+            "steps":{
+                "left":{"status":"success","startedAt":10,"endedAt":20,"output":{"n":3}},
+                "right":{"status":"success","startedAt":11,"endedAt":21,"output":{"n":4}},
+                "join":{"status":"success","startedAt":22,"endedAt":23,"output":{"total":7}}
+            }
+        })
+    }
+
+    #[test]
+    fn current_stream_orders_both_branches_join_and_lifecycle_payloads() {
+        let encoded = events("flow", "run", &completed_parallel_run(), false);
+        let decoded: Vec<Value> = encoded.iter().map(|event| serde_json::from_str(event).expect("event JSON")).collect();
+        let types: Vec<&str> = decoded.iter().map(|event| event["type"].as_str().expect("type")).collect();
+        assert_eq!(types, ["workflow-start", "workflow-step-start", "workflow-step-result", "workflow-step-start", "workflow-step-result", "workflow-step-start", "workflow-step-result", "workflow-finish"]);
+        assert_eq!(decoded[0], json!({"type":"workflow-start","runId":"run","from":"WORKFLOW","payload":{"workflowId":"flow"}}));
+        for (index, (node, start, end, output)) in [
+            ("left",10,20,json!({"n":3})),
+            ("right",11,21,json!({"n":4})),
+            ("join",22,23,json!({"total":7})),
+        ].into_iter().enumerate() {
+            let started = &decoded[1 + index * 2];
+            let finished = &decoded[2 + index * 2];
+            let call = started["payload"]["stepCallId"].as_str().expect("call ID");
+            assert!(uuid::Uuid::parse_str(call).is_ok());
+            assert_eq!(started, &json!({"type":"workflow-step-start","runId":"run","from":"WORKFLOW","payload":{"id":node,"stepName":node,"stepCallId":call,"startedAt":start,"status":"running"}}));
+            assert_eq!(finished, &json!({"type":"workflow-step-result","runId":"run","from":"WORKFLOW","payload":{"id":node,"stepName":node,"stepCallId":call,"startedAt":start,"endedAt":end,"status":"success","output":output}}));
+        }
+        assert_eq!(decoded[7], json!({"type":"workflow-finish","runId":"run","from":"WORKFLOW","payload":{"workflowStatus":"success","metadata":{},"output":{"usage":{}},"finalWorkflowResult":{"total":7}}}));
+    }
+
+    #[test]
+    fn suspended_and_resumed_streams_keep_the_response_run_id() {
+        let mut suspended = completed_parallel_run();
+        suspended["status"] = json!("suspended");
+        suspended["stepExecutionPath"] = json!(["left"]);
+        let before: Vec<Value> = events("flow", "same-run", &suspended, false)
+            .iter().map(|event| serde_json::from_str(event).expect("event JSON")).collect();
+        assert_eq!(before.len(), 3);
+        assert!(before.iter().all(|event| event["runId"] == "same-run"));
+        assert!(before.iter().all(|event| event["type"] != "workflow-finish"));
+        let resumed: Vec<Value> = events("flow", "same-run", &completed_parallel_run(), false)
+            .iter().map(|event| serde_json::from_str(event).expect("event JSON")).collect();
+        assert!(resumed.iter().all(|event| event["runId"] == "same-run"));
+        assert_eq!(resumed.last().expect("terminal event")["payload"]["workflowStatus"], "success");
+    }
+
+    #[test]
+    fn legacy_stream_orders_branch_results_and_finish_payloads() {
+        let encoded = events("flow", "run", &completed_parallel_run(), true);
+        let decoded: Vec<Value> = encoded.iter().map(|event| serde_json::from_str(event).expect("event JSON")).collect();
+        let types: Vec<&str> = decoded.iter().map(|event| event["type"].as_str().expect("type")).collect();
+        assert_eq!(types, ["start","step-start","step-result","step-finish","step-start","step-result","step-finish","step-start","step-result","step-finish","finish"]);
+        assert_eq!(decoded[0], json!({"type":"start","payload":{"runId":"run"}}));
+        for (index, node) in ["left", "right", "join"].into_iter().enumerate() {
+            let start = &decoded[1 + index * 3]["payload"];
+            let result = &decoded[2 + index * 3]["payload"];
+            let finish = &decoded[3 + index * 3]["payload"];
+            assert_eq!(start["id"], node);
+            assert_eq!(start["status"], "running");
+            assert_eq!(start["request"], json!({}));
+            assert_eq!(result["status"], "success");
+            assert_eq!(result["output"], completed_parallel_run()["steps"][node]["output"]);
+            assert_eq!(finish, &json!({"id":node,"stepCallId":start["stepCallId"],"metadata":{}}));
+            assert_eq!(result["stepCallId"], start["stepCallId"]);
+        }
+        assert_eq!(decoded[10], json!({"type":"finish","payload":{"runId":"run"}}));
+    }
 }

@@ -244,17 +244,20 @@ impl TrustedWorkerLauncher {
             .header("content-length", body.len().to_string())
             .body(Full::new(Bytes::from(body)))
             .map_err(|_| RemoteFailure::Permanent("worker request build failed"))?;
-        let response = tokio::time::timeout(deadline, sender.send_request(req))
+        let until = tokio::time::Instant::now() + deadline;
+        let response = tokio::time::timeout_at(until, sender.send_request(req))
             .await
             .map_err(|_| RemoteFailure::TimedOut)?
             .map_err(|_| RemoteFailure::Retry)?;
         if response.status() != StatusCode::OK {
             return Err(RemoteFailure::Retry);
         }
-        let bytes = http_body_util::BodyExt::collect(response.into_body())
-            .await
-            .map_err(|_| RemoteFailure::Retry)?
-            .to_bytes();
+        let bytes = tokio::time::timeout_at(
+            until,
+            collect_worker_response(response.into_body(), request.output_limit),
+        )
+        .await
+        .map_err(|_| RemoteFailure::TimedOut)??;
         let parsed: ExecResponse = serde_json::from_slice(&bytes)
             .map_err(|_| RemoteFailure::Retry)?;
         let stdout = decode_base64(&parsed.stdout)
@@ -270,6 +273,23 @@ impl TrustedWorkerLauncher {
             exit_code: parsed.exit_code,
         })
     }
+}
+
+async fn collect_worker_response<B>(
+    body: B,
+    output_limit: usize,
+) -> Result<hyper::body::Bytes, RemoteFailure>
+where
+    B: hyper::body::Body<Data = hyper::body::Bytes>,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    use http_body_util::BodyExt;
+    let limit = output_limit.saturating_mul(8).saturating_add(4096);
+    http_body_util::Limited::new(body, limit)
+        .collect()
+        .await
+        .map(|body| body.to_bytes())
+        .map_err(|_| RemoteFailure::OutputLimit)
 }
 
 impl RemoteLauncher for TrustedWorkerLauncher {
@@ -358,6 +378,17 @@ mod tests {
         let ep = parse_endpoint("http://worker.example").unwrap();
         assert_eq!(ep.port, 80);
         assert_eq!(ep.base_path, "");
+    }
+
+    #[tokio::test]
+    async fn worker_response_collection_enforces_encoded_size_limit() {
+        use http_body_util::Full;
+        use hyper::body::Bytes;
+
+        let accepted = collect_worker_response(Full::new(Bytes::from_static(b"response")), 1).await;
+        assert_eq!(accepted.ok().as_deref(), Some(b"response".as_slice()));
+        let oversized = collect_worker_response(Full::new(Bytes::from(vec![b'x'; 4105])), 1).await;
+        assert_eq!(oversized.err(), Some(RemoteFailure::OutputLimit));
     }
 
     #[test]

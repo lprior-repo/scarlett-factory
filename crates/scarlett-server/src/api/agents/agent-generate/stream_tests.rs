@@ -137,9 +137,97 @@ async fn test_relay(
             journal: None,
             builder: None,
             run_id: "run-1",
-        }),
+        }, None, None),
     )
     .await
+}
+
+#[tokio::test]
+async fn interrupted_stream_retries_before_output_without_repeating_visible_text() -> TestResult {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    for partial in [false, true] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let count = calls.clone();
+        let app = Router::new().route("/v1/fixture", post(move || {
+            let count = count.clone();
+            async move {
+                let n = count.fetch_add(1, Ordering::SeqCst);
+                let body = if n == 0 {
+                    if partial { OPENAI_DELTA } else { ": heartbeat\n\n" }
+                } else {
+                    concat!(
+                        "data: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"delta\":\"hello\"}\n\n",
+                        "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"output\":[{\"id\":\"msg_1\",\"content\":[{\"type\":\"output_text\",\"text\":\"hello\"}]}]}}\n\n"
+                    )
+                };
+                ([(header::CONTENT_TYPE, "text/event-stream")], body)
+            }
+        }));
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let server = tokio::spawn(async move { let _ = axum::serve(listener, app).await; });
+        let http = RigHttp::new(format!("http://{address}/v1"))?;
+        let wire = WireRequest { path: "/fixture".into(), headers: Default::default(), body: json!({"stream":true}) };
+        let upstream = http.send_stream(&wire).await?;
+        let response = relay(RelayInput {
+            provider: AgentProvider::Native(WireKind::OpenAi), upstream: Some(upstream),
+            approval: None, resume: None, agent_id: "agent", model_id: "model", turns: &[],
+            headers: &HeaderMap::new(), retry: Some((http, wire)), memory: None,
+            subscription: None, journal: None, builder: None, run_id: "run-1",
+        }, None, None).await;
+        let bytes = timeout(WAIT, to_bytes(response.into_body(), 64 * 1024)).await??;
+        let result = events(&bytes)?;
+        if partial {
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            assert!(result.iter().any(|event| event["type"] == "error"));
+        } else {
+            assert_eq!(calls.load(Ordering::SeqCst), 2);
+            assert!(result.iter().any(|event| event["type"] == "finish"));
+            assert_eq!(result.iter().filter(|event| event["type"] == "text-delta").count(), 1);
+        }
+        server.abort();
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn interrupted_tool_input_is_not_replayed() -> TestResult {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let app = Router::new().route("/v1/fixture", post(move || {
+        let count = count.clone();
+        async move {
+            count.fetch_add(1, Ordering::SeqCst);
+            ([(header::CONTENT_TYPE, "text/event-stream")], concat!(
+                "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"content\":[],\"usage\":{\"input_tokens\":2}}}\n\n",
+                "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"call_1\",\"name\":\"save-workflow\",\"input\":{}}}\n\n"
+            ))
+        }
+    }));
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let server = tokio::spawn(async move { let _ = axum::serve(listener, app).await; });
+    let http = RigHttp::new(format!("http://{address}/v1"))?;
+    let wire = WireRequest {
+        path: "/fixture".into(),
+        headers: Default::default(),
+        body: json!({"stream":true,"tools":[{"name":"save-workflow"}]}),
+    };
+    let upstream = http.send_stream(&wire).await?;
+    let response = relay(RelayInput {
+        provider: AgentProvider::Native(WireKind::Anthropic), upstream: Some(upstream),
+        approval: None, resume: None, agent_id: "agent", model_id: "model", turns: &[],
+        headers: &HeaderMap::new(), retry: Some((http, wire)), memory: None,
+        subscription: None, journal: None, builder: None, run_id: "run-1",
+    }, None, None).await;
+    let bytes = timeout(WAIT, to_bytes(response.into_body(), 64 * 1024)).await??;
+    let result = events(&bytes)?;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(result.iter().filter(|event| event["type"] == "tool-call-input-streaming-start").count(), 1);
+    assert!(result.iter().any(|event| event["type"] == "error"));
+    server.abort();
+    Ok(())
 }
 
 async fn stream_message_ids(
@@ -475,10 +563,10 @@ async fn reserved_child() -> TestResult {
     let addr = listener.local_addr()?;
     let server = tokio::spawn(async move { axum::serve(listener, app).await });
     let client = rig_reqwest::reqwest::Client::builder()
-        .default_headers(axum::http::HeaderMap::from_iter([(
-            axum::http::header::ORIGIN,
-            axum::http::HeaderValue::from_str(&format!("http://{addr}"))?,
-        )]))
+        .default_headers(axum::http::HeaderMap::from_iter([
+            (axum::http::header::ORIGIN, axum::http::HeaderValue::from_str(&format!("http://{addr}"))?),
+            (axum::http::HeaderName::from_static("x-scarlett-project"), axum::http::HeaderValue::from_static("00000000-0000-4000-8000-000000000001")),
+        ]))
         .no_proxy()
         .build()?;
     let base = format!("http://{addr}");

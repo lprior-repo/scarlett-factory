@@ -60,6 +60,13 @@ struct Phase {
     load: u32,
     dwell_ms: u64,
     flow_dwell_ms: u64,
+    cycle: Option<StationCycle>,
+}
+
+#[derive(Deserialize)]
+struct StationCycle {
+    median_ms: u64,
+    samples: usize,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -169,6 +176,7 @@ fn read_export(text: &str) -> Result<Export, &'static str> {
             if !valid_label(&phase.key)
                 || !phases.insert(phase.key.as_str())
                 || phase.flow_dwell_ms > phase.dwell_ms
+                || phase.cycle.as_ref().is_some_and(|cycle| phase.kind != Kind::Working || cycle.samples == 0)
                 || (phase.kind == Kind::Terminal && (phase.load != 0 || phase.dwell_ms != 0))
             {
                 return Err("The report contains an invalid, inconsistent, or repeated phase.");
@@ -407,13 +415,14 @@ fn render_board(board: &Board) -> Element {
                 p { class: "muted", "No phases recorded." }
             } else {
                 table { class: "overview-table",
-                    caption { "Load and dwell by phase" }
+                    caption { "Load and dwell by phase; station cycles count handoffs directly between working phases" }
                     thead { tr {
                         th { scope: "col", "Phase" }
                         th { scope: "col", "Type" }
                         th { scope: "col", "Open at cutoff" }
                         th { scope: "col", "Dwell" }
                         th { scope: "col", "Dwell during flow" }
+                        th { scope: "col", "Median station cycle" }
                     } }
                     tbody {
                         for phase in &board.phases {
@@ -423,6 +432,13 @@ fn render_board(board: &Board) -> Element {
                                 td { "{phase.load}" }
                                 td { {duration(phase.dwell_ms)} }
                                 td { {duration(phase.flow_dwell_ms)} }
+                                td {
+                                    if let Some(cycle) = &phase.cycle {
+                                        "{duration(cycle.median_ms)} ({cycle.samples} handoffs)"
+                                    } else {
+                                        "Not measured"
+                                    }
+                                }
                             }
                         }
                     }

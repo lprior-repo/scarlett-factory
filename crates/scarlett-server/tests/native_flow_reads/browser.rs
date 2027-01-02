@@ -7,6 +7,8 @@ pub mod ui_support;
 
 #[path = "browser/structured.rs"]
 mod structured;
+#[path = "browser/pause.rs"]
+mod pause;
 
 #[path = "browser/harness.rs"]
 mod harness;

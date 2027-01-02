@@ -14,6 +14,39 @@ use serde_json::json;
 
 use super::{ProjectReads, native_json};
 
+#[path = "goals-route/assessment.rs"]
+pub(super) mod assessment;
+
+#[derive(Deserialize)]
+pub(super) struct EventQuery {
+    after: Option<i64>,
+}
+
+pub(super) async fn events(
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<String>, PathRejection>,
+    query: Result<Query<EventQuery>, QueryRejection>,
+    request: Request,
+) -> Response {
+    const UNAVAILABLE: &str = "events_unavailable";
+    let headers = request.headers();
+    let Ok(Query(query)) = query else {
+        return native_json(StatusCode::BAD_REQUEST, json!({"error": "invalid_cursor"}), headers);
+    };
+    let after = query.after.unwrap_or(0);
+    if after < 0 {
+        return native_json(StatusCode::BAD_REQUEST, json!({"error": "invalid_cursor"}), headers);
+    }
+    let id = match known_project(&storage, path, UNAVAILABLE, headers).await {
+        Ok(id) => id,
+        Err(response) => return response,
+    };
+    match scarlett_runtime::events::projection::list(&storage.pool, "local", &id, after).await {
+        Ok(events) => native_json(StatusCode::OK, json!({"events": events}), headers),
+        Err(error) => unavailable(UNAVAILABLE, &id, &error, headers),
+    }
+}
+
 #[derive(Deserialize)]
 pub(super) struct DailyQuery {
     date: Option<NaiveDate>,

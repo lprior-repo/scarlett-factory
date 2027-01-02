@@ -3,7 +3,6 @@ use serde_json::json;
 use crate::kit::{button, until, World};
 
 const SOURCE: &str = "version: scarlett/v1\nname: e2e-slow\nwhen:\n  manual: {}\nsteps:\n  - id: seed\n    set:\n      output: answer\n      value: \"1\"\n  - id: slow\n    needs: [seed]\n    run: sleep 120\n  - id: done\n    needs: [slow]\n    finish:\n      result: answer\n";
-const DOT: &str = "digraph e2e { start [shape=Mdiamond]; exit [shape=Msquare]; start -> exit }";
 
 fn titled(title: &str) -> String {
     format!("//h1[normalize-space(.)='{title}']")
@@ -104,20 +103,20 @@ pub async fn run_title_archive_and_delete(world: &World) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub async fn dot_workflow_is_refused(world: &World) -> anyhow::Result<()> {
+pub async fn unsupported_workflow_version_is_refused(world: &World) -> anyhow::Result<()> {
     let body = json!({
         "version": 1,
         "cwd": "/work",
-        "target": {"path": "e2e.run_api"},
-        "workflows": {"e2e.run_api": {"source": DOT, "files": {}}}
+        "target": {"path": "e2e.yaml"},
+        "workflows": {"e2e.yaml": {"source": SOURCE.replace("scarlett/v1", "scarlett/v0"), "files": {}}}
     });
     let (status, reply) = world
-        .api("POST", Some(world.project), "/api/v1/runs", Some(&body))
+        .api("POST", Some(world.project), "/api/v1/validate", Some(&body))
         .await?;
-    anyhow::ensure!(status == 422, "DOT must answer 422, got {status}: {reply}");
+    anyhow::ensure!(status == 422, "unsupported workflow version must answer 422, got {status}: {reply}");
     anyhow::ensure!(
-        reply.to_string().contains("dot_source_unsupported"),
-        "the refusal must name dot_source_unsupported: {reply}"
+        reply.to_string().contains("Workflow source must be Scarlett YAML"),
+        "the refusal must name Workflow source must be Scarlett YAML: {reply}"
     );
     Ok(())
 }

@@ -38,6 +38,7 @@ pub(super) fn parse(
                 node.budget_explicit = true;
                 parse_budget(value, &mut node)?;
             }
+            "stall_timeout" => node.stall_ms = Some(duration(value, key)?),
             "retry" => node.retry = parse_retry(value)?,
             "run_on_cancel" => node.run_on_cancel = boolean(value, key)?,
             "tolerates_failure" => node.tolerates_failure = boolean(value, key)?,
@@ -157,6 +158,10 @@ fn validate_settings(kind: &str, settings: &Map<String, Value>) -> Result<(), St
 }
 
 fn validate_special_setting(kind: &str, key: &str, value: &Value) -> Result<bool, String> {
+    if kind == "model" && key == "stream" {
+        boolean(value, key)?;
+        return Ok(true);
+    }
     if kind == "workflow" && (key == "context" || key == "input") {
         return Ok(true);
     }
@@ -278,7 +283,7 @@ fn parse_budget(value: &Value, node: &mut Node) -> Result<(), String> {
     Ok(())
 }
 
-fn parse_retry(value: &Value) -> Result<Retry, String> {
+pub(super) fn parse_retry(value: &Value) -> Result<Retry, String> {
     let fields = object(value, "retry")?;
     if fields.contains_key("delay") && fields.contains_key("initial") {
         return Err("retry.delay and retry.initial cannot both be set".to_owned());
@@ -388,7 +393,7 @@ fn positive_u32(value: &Value, field: &str) -> Result<u32, String> {
     Ok(number)
 }
 
-fn duration(value: &Value, field: &str) -> Result<u64, String> {
+pub(super) fn duration(value: &Value, field: &str) -> Result<u64, String> {
     const MAX_MS: u64 = 365 * 86_400_000;
     let invalid = || format!("invalid {field} duration");
     if let Some(millis) = value.as_u64() {

@@ -460,7 +460,8 @@ mod tests {
     fn replacement_requires_fields_and_complete_host_coverage() {
         let old = stored("old", "Acme", &["api.acme.test"], "fields");
         assert!(replaceable(&hosts(&["*.acme.test"]), &old));
-        assert!(!replaceable(&hosts(&["api.acme.test"]), &old));
+        let wild_old = stored("old", "Acme", &["*.acme.test"], "fields");
+        assert!(!replaceable(&hosts(&["api.acme.test"]), &wild_old));
         let static_old = stored("old", "Acme", &["api.acme.test"], "static");
         assert!(!replaceable(&hosts(&["*.acme.test"]), &static_old));
     }
@@ -478,7 +479,7 @@ mod tests {
             ["old", "wild"]
         );
         let same_id = new_grant("old", &["api.acme.test"]);
-        assert!(clashes(&same_id.hosts, &same_id, &active).is_empty());
+        assert!(clashes(&same_id.hosts, &same_id, &active[..1]).is_empty());
     }
 
     #[test]

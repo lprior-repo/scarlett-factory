@@ -35,7 +35,7 @@ async fn disabled_aggregate_discovery_and_signals_validate_project_before_availa
         ),
         (
             Method::GET,
-            "/api/observability/discovery/metric-names?limit=0",
+            "/api/observability/discovery/metric-names",
             None,
         ),
         (Method::GET, "/api/observability/metrics", None),
