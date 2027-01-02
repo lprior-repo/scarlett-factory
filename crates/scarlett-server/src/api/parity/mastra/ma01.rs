@@ -213,3 +213,38 @@ pub(crate) fn router() -> Router<Original> {
 fn scoped_router(router: Router<Original>) -> Router<Original> {
     router.route_layer(from_fn(super::stored_scope::StoredScope::resolve))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::{
+        Router,
+        body::Body,
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt as _;
+
+    use super::OPERATIONS;
+    use crate::units::parity::{sample_path, typed501_router_for};
+
+    #[tokio::test]
+    async fn implemented_operations_remain_on_their_existing_handlers()
+    -> Result<(), Box<dyn std::error::Error>> {
+        assert_eq!(OPERATIONS.len(), 14);
+        let app: Router = typed501_router_for(OPERATIONS);
+        for operation in OPERATIONS {
+            let request = Request::builder()
+                .method(operation.method)
+                .uri(sample_path(operation.path))
+                .body(Body::empty())?;
+            let response = app.clone().oneshot(request).await?;
+            assert_eq!(
+                response.status(),
+                StatusCode::NOT_FOUND,
+                "{} {}",
+                operation.method,
+                operation.path
+            );
+        }
+        Ok(())
+    }
+}

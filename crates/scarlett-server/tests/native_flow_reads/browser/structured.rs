@@ -1,5 +1,5 @@
 use super::*;
-use anyhow::Context as _;
+use ui_support::ELEMENT;
 use std::collections::BTreeMap;
 
 #[path = "cdp.rs"]
@@ -159,7 +159,7 @@ fn assert_report(report: &Value, project: Uuid, run: Uuid) -> anyhow::Result<()>
 }
 
 async fn timeline_page(
-    browser: &Browser<'_>,
+    browser: &Support,
     frames: &[Value],
     end: usize,
     total: usize,
@@ -174,22 +174,18 @@ async fn timeline_page(
         ("button#native-timeline-newer", end < total),
     ] {
         let id = browser.find(selector).await?;
-        let actual = browser
-            .command(Method::GET, &format!("/element/{id}/enabled"), Value::Null)
-            .await?;
+        let actual = browser.enabled(&id).await?;
         assert_eq!(actual, enabled, "{selector} at {range}");
     }
     let id = browser.find("pre#native-timeline-json").await?;
-    let text = browser
-        .command(Method::GET, &format!("/element/{id}/text"), Value::Null)
-        .await?;
+    let text = browser.text(&id).await?;
     let visible: Vec<Value> =
-        serde_json::from_str(text.as_str().context("missing timeline JSON")?)?;
+        serde_json::from_str(&text)?;
     assert_eq!(visible, frames, "{range}");
     Ok(())
 }
 
-async fn timeline_navigation(browser: &Browser<'_>, report: &Value) -> anyhow::Result<()> {
+async fn timeline_navigation(browser: &Support, report: &Value) -> anyhow::Result<()> {
     let frames = report["timeline"].as_array().context("missing timeline")?;
     let pages: Vec<_> = frames.rchunks(10).collect();
     anyhow::ensure!(pages.len() > 1, "fixture must exercise older frames");
@@ -210,7 +206,7 @@ async fn timeline_navigation(browser: &Browser<'_>, report: &Value) -> anyhow::R
 }
 
 async fn selected_run(
-    browser: &Browser<'_>,
+    browser: &Support,
     base: &str,
     project: Uuid,
     run: Uuid,
@@ -233,10 +229,8 @@ async fn selected_run(
     let result = format!("{SECTION} > section:first-of-type pre");
     browser.visible_text(&result, "42").await?;
     let id = browser.find(&result).await?;
-    let text = browser
-        .command(Method::GET, &format!("/element/{id}/text"), Value::Null)
-        .await?;
-    assert_eq!(text.as_str().map(str::trim), Some("42"));
+    let text = browser.text(&id).await?;
+    assert_eq!(text.trim(), "42");
     cdp::capture(browser, "selected-run", &result, "Native workflow run")
         .await
         .context("selected run: DevTools screenshot")?;
@@ -261,7 +255,7 @@ async fn selected_run(
     .context("selected run: locate and switch diagram tab")
 }
 
-async fn graph_nodes(browser: &Browser<'_>) -> anyhow::Result<BTreeMap<String, String>> {
+async fn graph_nodes(browser: &Support) -> anyhow::Result<BTreeMap<String, String>> {
     let vertices = browser
         .command(
             Method::POST,
@@ -278,25 +272,15 @@ async fn graph_nodes(browser: &Browser<'_>) -> anyhow::Result<BTreeMap<String, S
         let id = vertex[ELEMENT]
             .as_str()
             .ok_or_else(|| anyhow::anyhow!("missing vertex id"))?;
-        let href = browser
-            .command(
-                Method::GET,
-                &format!("/element/{id}/attribute/href"),
-                Value::Null,
-            )
-            .await?;
+        let href = browser.element_attribute(&id, "href").await?;
         let href = href
             .as_str()
             .ok_or_else(|| anyhow::anyhow!("missing vertex href"))?;
         let selector = format!("svg a.vertex[href='{href}'] text");
         let label = browser.find(&selector).await?;
-        let text = browser
-            .command(Method::GET, &format!("/element/{label}/text"), Value::Null)
-            .await?;
-        let name = text
-            .as_str()
-            .ok_or_else(|| anyhow::anyhow!("missing node label"))?;
-        browser.visible_text(&selector, name).await?;
+        let text = browser.text(&label).await?;
+        let name = text;
+        browser.visible_text(&selector, &name).await?;
         anyhow::ensure!(
             nodes.insert(name.to_owned(), href.to_owned()).is_none(),
             "duplicate graph label"
@@ -310,7 +294,7 @@ async fn graph_nodes(browser: &Browser<'_>) -> anyhow::Result<BTreeMap<String, S
 }
 
 async fn graph_edges(
-    browser: &Browser<'_>,
+    browser: &Support,
     nodes: &BTreeMap<String, String>,
 ) -> anyhow::Result<()> {
     let edges = browser
@@ -342,21 +326,9 @@ async fn graph_edges(
                 "svg path.edge[data-from='{from}'][data-to='{to}']"
             ))
             .await?;
-        let visible = browser
-            .command(
-                Method::GET,
-                &format!("/element/{id}/displayed"),
-                Value::Null,
-            )
-            .await?;
+        let visible = browser.visible(&id).await?;
         assert_eq!(visible, true);
-        let geometry = browser
-            .command(
-                Method::GET,
-                &format!("/element/{id}/attribute/d"),
-                Value::Null,
-            )
-            .await?;
+        let geometry = browser.element_attribute(&id, "d").await?;
         assert!(
             geometry
                 .as_str()
@@ -367,7 +339,7 @@ async fn graph_edges(
 }
 
 async fn combine_output(
-    browser: &Browser<'_>,
+    browser: &Support,
     nodes: &BTreeMap<String, String>,
 ) -> anyhow::Result<()> {
     let anchor = nodes
@@ -404,9 +376,7 @@ async fn combine_output(
         .context("diagram: observe expanded combine output")?;
     let id = browser.find(&output).await?;
     assert_eq!(
-        browser
-            .command(Method::GET, &format!("/element/{id}/text"), Value::Null)
-            .await?,
+        browser.text(&id).await?,
         "42"
     );
     Ok(())
@@ -415,19 +385,14 @@ async fn combine_output(
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires generated SCARLETT_DIOXUS_UI_DIST, chromedriver, sandboxed Chrome and PostgreSQL tools"]
 async fn structured_yaml_owner_http_ui_and_svg_replay() -> anyhow::Result<()> {
-    let dist =
-        std::path::PathBuf::from(std::env::var("SCARLETT_DIOXUS_UI_DIST")?).canonicalize()?;
-    anyhow::ensure!(
-        dist.join("index.html").is_file(),
-        "UI dist has no index.html"
-    );
-    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let home = tempfile::tempdir()?;
-    let (server, client, base) = server(&db, &home, Some(&dist)).await?;
-    let pool = PgPool::connect(&db.url()).await?;
+    let browser = ui_support::Support::start().await?;
+    browser.allow_failed_request_with_status("/api/flow/", 422);
+    let client = browser.client();
+    let base = browser.base().to_owned();
+    let db_url = browser.database_url().to_owned();
+    let pool = PgPool::connect(&db_url).await?;
     let (project, run) = completed_run(&pool).await?;
     let before = committed(&pool, run).await?;
-    let browser = Browser::open(&client).await?;
     let result = async {
         let path = format!("/api/flow/{project}/runs/{run}");
         let report = execution_report(&client, &base, &path).await?;
@@ -463,10 +428,8 @@ async fn structured_yaml_owner_http_ui_and_svg_replay() -> anyhow::Result<()> {
         anyhow::Ok(())
     }
     .await;
-    let closed = browser.command(Method::DELETE, "", Value::Null).await;
-    drop(browser);
+    let closed = browser.finish(result.is_err()).await;
     pool.close().await;
-    drop(server);
     result?;
     closed?;
     Ok(())
@@ -475,18 +438,12 @@ async fn structured_yaml_owner_http_ui_and_svg_replay() -> anyhow::Result<()> {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires generated SCARLETT_DIOXUS_UI_DIST, chromedriver, sandboxed Chrome and PostgreSQL tools"]
 async fn timeline_pagination_browser() -> anyhow::Result<()> {
-    let dist =
-        std::path::PathBuf::from(std::env::var("SCARLETT_DIOXUS_UI_DIST")?).canonicalize()?;
-    anyhow::ensure!(
-        dist.join("index.html").is_file(),
-        "UI dist has no index.html"
-    );
-    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let home = tempfile::tempdir()?;
-    let (server, client, base) = server(&db, &home, Some(&dist)).await?;
-    let pool = PgPool::connect(&db.url()).await?;
+    let browser = ui_support::Support::start().await?;
+    let client = browser.client();
+    let base = browser.base().to_owned();
+    let db_url = browser.database_url().to_owned();
+    let pool = PgPool::connect(&db_url).await?;
     let (project, run) = completed_run_with_source(&pool, LONG_SOURCE, "long-timeline").await?;
-    let browser = Browser::open(&client).await?;
     let path = format!("/api/flow/{project}/runs/{run}");
     let report = execution_report(&client, &base, &path).await?;
     anyhow::ensure!(
@@ -508,5 +465,6 @@ async fn timeline_pagination_browser() -> anyhow::Result<()> {
         .await?;
     timeline_navigation(&browser, &report).await?;
     browser.assert_no_browser_exceptions().await?;
+    browser.finish(false).await?;
     Ok(())
 }

@@ -20,11 +20,14 @@ async fn production_router_resolves_only_an_existing_project_in_the_callers_org(
     let fx = fixture().await?;
     let router = production_router(&fx);
     let local_project = uuid::Uuid::from_u128(11);
+    let foreign_project = uuid::Uuid::from_u128(12);
     sqlx::query(
         "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) \
-         VALUES ($1, 'local', 'local', 'MA01 production fixture', now(), now())",
+         VALUES ($1, 'local', 'local', 'MA01 production fixture', now(), now()), \
+         ($2, 'foreign', 'foreign', 'MA01 foreign fixture', now(), now())",
     )
     .bind(local_project)
+    .bind(foreign_project)
     .execute(&fx.pool)
     .await?;
     let (status, body) = send_with_project(
@@ -42,7 +45,7 @@ async fn production_router_resolves_only_an_existing_project_in_the_callers_org(
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body, json!({"error":PROJECT_REQUIRED}));
 
-    for project in [uuid::Uuid::nil(), test_support::PROJECT] {
+    for project in [uuid::Uuid::nil(), foreign_project] {
         let (status, body) =
             send_with_project(&router, Method::GET, "/api/agents", None, Some(project)).await?;
         assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
