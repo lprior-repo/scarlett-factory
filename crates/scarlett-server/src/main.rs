@@ -637,6 +637,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     boot::initialize(&ddl)
         .await
         .map_err(std::io::Error::other)?;
+    units::recover_start_leases(&pool).await;
     let mcp_configuration = units::mcp_metadata::discover();
     let fleet_config = scarlett_runtime::fleet_config::FleetConfig::load_from_env()?.map(Arc::new);
     units::observability_store::ensure_schema(&ddl).await?;
@@ -952,6 +953,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         projects.clone(),
         stop.subscribe(),
     ));
+    let lease_recovery = tokio::spawn(units::run_lease_recovery(
+        projects.clone(),
+        stop.subscribe(),
+    ));
     let dispatcher = tokio::spawn(runtime.clone().run(
         projects.clone(),
         feed.clone(),
@@ -1018,6 +1023,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         schedule_result,
         schedules_ma18_result,
         workflow_recovery_result,
+        lease_recovery_result,
         experiment_scoring_result,
         managed_dataset_result,
         custom_provider_result,
@@ -1039,6 +1045,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         drain_dispatch_worker(
             "workflow recovery",
             Some(workflow_recovery),
+            Duration::from_secs(5)
+        ),
+        drain_dispatch_worker(
+            "lease recovery",
+            Some(lease_recovery),
             Duration::from_secs(5)
         ),
         drain_dispatch_worker(
@@ -1070,6 +1081,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     schedule_result?;
     schedules_ma18_result?;
     workflow_recovery_result?;
+    lease_recovery_result?;
     experiment_scoring_result?;
     managed_dataset_result?;
     custom_provider_result??;

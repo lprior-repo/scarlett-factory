@@ -371,7 +371,7 @@ mod observability_trace_field_discovery;
 #[path = "factory-observability-trace-query.rs"]
 mod observability_trace_query;
 #[path = "factory-observability-trace-score.rs"]
-mod observability_trace_score;
+pub(crate) mod observability_trace_score;
 #[path = "factory-observability-traces.rs"]
 mod observability_traces;
 #[cfg(test)]
@@ -386,6 +386,67 @@ pub(crate) async fn run_workflow_recovery(
     stop: tokio::sync::watch::Receiver<bool>,
 ) {
     factory_scarlett_api_workflows::dynamic::recovery::supervise(storage, stop).await
+}
+
+const LEASE_RECOVERY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
+
+pub(crate) async fn recover_start_leases(pool: &sqlx::PgPool) -> (u64, u64) {
+    let tasks = match scarlett_runtime::pg::mcp_server::recover_expired(
+        pool,
+        crate::server_process::owner_id(),
+    )
+    .await
+    {
+        Ok(failed) => {
+            if failed > 0 {
+                eprintln!(
+                    "MCP task recovery failed {failed} accepted task(s) whose start lease expired"
+                );
+            }
+            failed
+        }
+        Err(error) => {
+            eprintln!("MCP task recovery failed: {error}");
+            0
+        }
+    };
+    let scores = match observability_trace_score::recover_interrupted(pool).await {
+        Ok(failed) => {
+            if failed > 0 {
+                eprintln!(
+                    "trace score recovery failed {failed} accepted job(s) whose lease expired"
+                );
+            }
+            failed
+        }
+        Err(error) => {
+            eprintln!("trace score recovery failed: {error}");
+            0
+        }
+    };
+    (tasks, scores)
+}
+
+pub(crate) async fn run_lease_recovery(
+    storage: ProjectReads,
+    stop: tokio::sync::watch::Receiver<bool>,
+) {
+    let mut stop = stop;
+    let mut tick = tokio::time::interval(LEASE_RECOVERY_INTERVAL);
+    loop {
+        tokio::select! {
+            changed = stop.changed() => {
+                if changed.is_err() || *stop.borrow() {
+                    return;
+                }
+            }
+            _ = tick.tick() => {}
+        }
+        if *stop.borrow() {
+            return;
+        }
+        recover_start_leases(&storage.pool).await;
+    }
 }
 #[path = "factory-scarlett-api-scores.rs"]
 mod factory_scarlett_api_scores;
