@@ -754,7 +754,7 @@ async fn reserve_call_number_in(
         .ok_or(FundingError::AttemptAllowanceExceeded)?
     };
     let ticket_id = Uuid::new_v4().to_string();
-    crate::pg::cost_control::reserve_provider_call_in(
+    crate::pg::cost_provider_calls::reserve_provider_call_in(
         tx,
         &ticket_id,
         identity,
@@ -843,7 +843,7 @@ pub async fn settle_call_in_for_attempt(
     settle_call_in_inner(tx, ticket_id, actual_microusd, Some(identity)).await
 }
 
-async fn settle_call_in_inner(
+pub(crate) async fn settle_call_in_inner(
     tx: &mut Transaction<'_, Postgres>,
     ticket_id: &str,
     actual_microusd: i64,
@@ -938,7 +938,7 @@ async fn settle_call_in_inner(
     if updated != 1 {
         return Err(FundingError::SettlementConflict);
     }
-    crate::pg::cost_control::settle_provider_call_in(
+    crate::pg::cost_provider_calls::settle_provider_call_in(
         tx,
         ticket_id,
         actual_microusd,
@@ -996,7 +996,7 @@ pub async fn mark_unknown_in(
     .bind(reason)
     .execute(&mut **tx)
     .await?;
-    crate::pg::cost_control::mark_provider_call_unknown_in(tx, ticket_id).await?;
+    crate::pg::cost_provider_calls::mark_provider_call_unknown_in(tx, ticket_id).await?;
     read_ticket(tx, ticket_id, false)
         .await?
         .ok_or(FundingError::TicketConflict)
@@ -1113,7 +1113,7 @@ pub async fn end_attempts_in(
         .bind(row.try_get::<i64, _>("attempt_ordinal")?)
         .execute(&mut **tx)
         .await?;
-        crate::pg::cost_control::release_attempt_grant_in(
+        crate::pg::cost_provider_calls::release_attempt_grant_in(
             tx,
             pending_start_id,
             row.try_get::<i64, _>("work_item_generation")?,
@@ -1121,7 +1121,10 @@ pub async fn end_attempts_in(
             row.try_get::<i64, _>("remaining_microusd")?,
         )
         .await
-        .map_err(FundingError::from)?;
+        .map_err(|error| match error {
+            crate::pg::cost_control::CostError::Database(error) => error,
+            error => sqlx::Error::Protocol(error.to_string().into()),
+        })?;
         let returned = sqlx::query(
             "UPDATE factory_work_item_funding SET reserved_microusd = reserved_microusd - $4, \
              updated_at = clock_timestamp() WHERE org_id = $1 AND factory_project_id = $2 \
@@ -1349,7 +1352,7 @@ pub async fn release_retry_in(
             return Err(FundingError::MissingPolicy);
         }
     }
-    crate::pg::cost_control::release_attempt_grant_in(
+    crate::pg::cost_provider_calls::release_attempt_grant_in(
         tx,
         &identity.pending_start_id,
         identity.work_item_generation,
@@ -1472,7 +1475,7 @@ async fn read_ticket_by_call(
     row.map(ticket_from_row).transpose().map_err(Into::into)
 }
 
-async fn read_ticket(
+pub(crate) async fn read_ticket(
     tx: &mut Transaction<'_, Postgres>,
     ticket_id: &str,
     lock: bool,
@@ -1515,7 +1518,7 @@ fn reservation_from_row(row: sqlx::postgres::PgRow) -> Result<RetryReservation, 
     })
 }
 
-fn ticket_from_row(row: sqlx::postgres::PgRow) -> Result<CallTicket, sqlx::Error> {
+pub(crate) fn ticket_from_row(row: sqlx::postgres::PgRow) -> Result<CallTicket, sqlx::Error> {
     let status: String = row.try_get("status")?;
     Ok(CallTicket {
         ticket_id: row.try_get("ticket_id")?,

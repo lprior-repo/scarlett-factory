@@ -51,6 +51,8 @@ mod factory_api_agent_builder_routes;
 mod factory_api_provider_routes;
 #[path = "factory-github-repos.rs"]
 mod factory_github_repos;
+#[path = "factory-cost-routes.rs"]
+mod factory_cost_routes;
 #[path = "factory-model-config-routes.rs"]
 mod factory_model_config_routes;
 #[path = "factory-telemetry-activity.rs"]

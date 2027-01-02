@@ -2415,6 +2415,50 @@ const ROUTES: &[Route] = &[
         method: "PUT",
         path: "/web/voice/settings",
     },
+    Route {
+        method: "DELETE",
+        path: "/web/factory/projects/:id/cost-budgets/:budgetId",
+    },
+    Route {
+        method: "GET",
+        path: "/web/factory/projects/:id/cost-approvals",
+    },
+    Route {
+        method: "GET",
+        path: "/web/factory/projects/:id/cost-budgets",
+    },
+    Route {
+        method: "GET",
+        path: "/web/factory/projects/:id/cost-routing",
+    },
+    Route {
+        method: "GET",
+        path: "/web/factory/projects/:id/routing-recommendations",
+    },
+    Route {
+        method: "POST",
+        path: "/web/factory/projects/:id/cost-approvals/:approvalId/approve",
+    },
+    Route {
+        method: "POST",
+        path: "/web/factory/projects/:id/cost-approvals/:approvalId/dismiss",
+    },
+    Route {
+        method: "POST",
+        path: "/web/factory/projects/:id/cost-budgets",
+    },
+    Route {
+        method: "POST",
+        path: "/web/factory/projects/:id/routing-recommendations/:recommendationId/approve",
+    },
+    Route {
+        method: "POST",
+        path: "/web/factory/projects/:id/routing-recommendations/:recommendationId/dismiss",
+    },
+    Route {
+        method: "PUT",
+        path: "/web/factory/projects/:id/cost-budgets/:budgetId",
+    },
 ];
 const GITLAB_ROUTES: &[Route] = &[
     Route {
