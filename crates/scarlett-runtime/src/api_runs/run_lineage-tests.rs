@@ -190,10 +190,17 @@ async fn identical_base_retry_is_idempotent() {
     let fixture = Fixture::new().await;
     let run_id = Uuid::new_v4();
     fixture.add_run(run_id).await;
-    fixture.record_verified_base(run_id, "b1").await;
-    fixture.record_verified_base(run_id, "b1").await;
+    fixture
+        .record_verified_base(run_id, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        .await;
+    fixture
+        .record_verified_base(run_id, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        .await;
     let stored = row(&fixture.pool, run_id).await;
-    assert_eq!(stored.base_commit, "b1");
+    assert_eq!(
+        stored.base_commit,
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    );
     assert_eq!(stored.repository, "https://github.com/owner/repo");
     fixture.close().await;
 }
@@ -203,17 +210,28 @@ async fn conflicting_base_is_rejected_without_changes() {
     let fixture = Fixture::new().await;
     let run_id = Uuid::new_v4();
     fixture.add_run(run_id).await;
-    fixture.record_verified_base(run_id, "b1").await;
+    fixture
+        .record_verified_base(run_id, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        .await;
 
     let mut transaction = fixture.pool.begin().await.unwrap();
-    let error = record_base(&mut transaction, ORG, PROJECT, run_id, &base("b2"))
-        .await
-        .unwrap_err();
+    let error = record_base(
+        &mut transaction,
+        ORG,
+        PROJECT,
+        run_id,
+        &base("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+    )
+    .await
+    .unwrap_err();
     assert!(matches!(error, LineageError::ConflictingBase { run_id: id } if id == run_id));
     transaction.rollback().await.unwrap();
 
     let stored = row(&fixture.pool, run_id).await;
-    assert_eq!(stored.base_commit, "b1");
+    assert_eq!(
+        stored.base_commit,
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    );
     fixture.close().await;
 }
 
@@ -241,11 +259,18 @@ async fn concurrent_conflicting_bases_have_exactly_one_winner() {
             }
         }
     };
-    let (first_won, second_won) = tokio::join!(attempt("b1"), attempt("b2"));
+    let (first_won, second_won) = tokio::join!(
+        attempt("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+        attempt("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+    );
     assert_ne!(first_won, second_won);
 
     let stored = row(&fixture.pool, run_id).await;
-    let expected = if first_won { "b1" } else { "b2" };
+    let expected = if first_won {
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    } else {
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    };
     assert_eq!(stored.base_commit, expected);
     fixture.close().await;
 }
@@ -255,9 +280,15 @@ async fn base_for_missing_run_is_rejected() {
     let fixture = Fixture::new().await;
     let run_id = Uuid::new_v4();
     let mut transaction = fixture.pool.begin().await.unwrap();
-    let error = record_base(&mut transaction, ORG, PROJECT, run_id, &base("b1"))
-        .await
-        .unwrap_err();
+    let error = record_base(
+        &mut transaction,
+        ORG,
+        PROJECT,
+        run_id,
+        &base("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+    )
+    .await
+    .unwrap_err();
     assert!(matches!(error, LineageError::RunNotFound { run_id: id, .. } if id == run_id));
     transaction.rollback().await.unwrap();
     fixture.close().await;
@@ -269,9 +300,15 @@ async fn foreign_scoped_base_is_rejected() {
     let run_id = Uuid::new_v4();
     fixture.add_run(run_id).await;
     let mut transaction = fixture.pool.begin().await.unwrap();
-    let error = record_base(&mut transaction, "other-org", PROJECT, run_id, &base("b1"))
-        .await
-        .unwrap_err();
+    let error = record_base(
+        &mut transaction,
+        "other-org",
+        PROJECT,
+        run_id,
+        &base("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+    )
+    .await
+    .unwrap_err();
     assert!(matches!(error, LineageError::RunNotFound { .. }));
     transaction.rollback().await.unwrap();
     fixture.close().await;
@@ -288,7 +325,9 @@ async fn projection_requires_verified_base_and_captured_final() {
         .unwrap();
     assert!(absent.is_none());
 
-    fixture.record_verified_base(run_id, "b1").await;
+    fixture
+        .record_verified_base(run_id, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        .await;
     let pending = pull_request_lineage(&fixture.pool, ORG, PROJECT, run_id)
         .await
         .unwrap();
@@ -301,7 +340,9 @@ async fn projection_reads_scoped_metadata_and_owned_diff() {
     let fixture = Fixture::new().await;
     let run_id = Uuid::new_v4();
     fixture.add_run(run_id).await;
-    fixture.record_verified_base(run_id, "b1").await;
+    fixture
+        .record_verified_base(run_id, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        .await;
     let hash = "a".repeat(64);
     let diff = b"diff --git a/f b/f\n".to_vec();
     fixture.capture_final(run_id, &hash, &diff).await;
@@ -318,7 +359,7 @@ async fn projection_reads_scoped_metadata_and_owned_diff() {
         final_truncated,
         concluded_at,
     } = projected;
-    assert_eq!(lineage, base("b1"));
+    assert_eq!(lineage, base("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
     assert_eq!(final_sha, "f".repeat(40));
     assert_eq!(projected_diff, diff);
     assert_eq!(final_state, "captured");
@@ -337,7 +378,9 @@ async fn projection_ignores_final_without_owned_diff_blob() {
     let fixture = Fixture::new().await;
     let run_id = Uuid::new_v4();
     fixture.add_run(run_id).await;
-    fixture.record_verified_base(run_id, "b1").await;
+    fixture
+        .record_verified_base(run_id, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        .await;
     let hash = "c".repeat(64);
     sqlx::query("INSERT INTO public.scarlett_api_blobs (hash,content,size) VALUES ($1,$2,0)")
         .bind(&hash)
