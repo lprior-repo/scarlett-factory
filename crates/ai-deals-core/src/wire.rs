@@ -722,6 +722,18 @@ pub struct Tail {
 }
 
 impl Tail {
+    pub fn new() -> Self {
+        Self {
+            line: Vec::new(),
+            discarding: false,
+            done: false,
+            pending_done: false,
+            failed: false,
+            completed: false,
+            last_usage: None,
+        }
+    }
+
     pub fn reset(&mut self) {
         self.line.clear();
         self.discarding = false;
