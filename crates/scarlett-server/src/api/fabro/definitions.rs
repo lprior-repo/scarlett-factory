@@ -451,6 +451,12 @@ fn definition_error(error: DefinitionError) -> ApiError {
             "workflow_not_found",
             format!("Workflow `{name}` not found."),
         ),
+        DefinitionError::ParentNotFound(_) => {
+            ApiError::without_code(StatusCode::NOT_FOUND, "Parent run not found.")
+        }
+        DefinitionError::InvalidParent(detail) => {
+            ApiError::without_code(StatusCode::BAD_REQUEST, detail)
+        }
         DefinitionError::InvalidTitle => ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "run_intent_invalid",
