@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use scarlett_runtime::flow::store::{
-    budget, group, inbox, runs, shard, turn,
+    budget, delete, group, inbox, runs, shard, turn,
     types::{Lease, QueuedStep, Record, Repeat, Save, ShardLease},
 };
 use sqlx::{PgPool, Row};
@@ -59,6 +59,47 @@ fn save_for(message: i64, reserve: i64) -> Save {
     }
 }
 
+fn model_save(message: i64, reserve: i64, finish: bool) -> Save {
+    let mut save = save_for(message, reserve);
+    save.steps[0].queue = "model".into();
+    save.reservations = vec![(1, 0, reserve)];
+    if finish {
+        save.applied.clear();
+        save.finish = Some(("cancelled".into(), "{}".into()));
+    }
+    save
+}
+
+async fn settle_model(pool: &PgPool, project: &str, charge: Option<i64>) -> Result<(i64, i64), sqlx::Error> {
+    sqlx::query("INSERT INTO flow.budget (project_id,ceiling) VALUES ($1,100)")
+        .bind(project)
+        .execute(pool)
+        .await?;
+    let run = start(pool, project, "model").await?;
+    let shard_lease = owner(pool, project).await?;
+    let lease = view(pool, &shard_lease, run).await?;
+    assert!(turn::save(pool, &lease, &model_save(message(pool, &shard_lease, run).await?, 40, false)).await?);
+    if let Some(charge) = charge {
+        sqlx::query("INSERT INTO flow.model_receipt (run_id,execution,firing,attempt,cost_microusd) VALUES ($1,0,1,0,NULLIF($2::bigint,-1))")
+            .bind(run)
+            .bind(charge)
+            .execute(pool)
+            .await?;
+    }
+    let lease = view(pool, &shard_lease, run).await?;
+    assert!(turn::save(pool, &lease, &model_save(0, 0, true)).await?);
+    let balance = sqlx::query_as("SELECT reserved,spent FROM flow.budget WHERE project_id=$1")
+        .bind(project)
+        .fetch_one(pool)
+        .await?;
+    assert_eq!(delete::remove_run(pool, project, run, false).await?, delete::Removal::Removed);
+    assert_eq!(sqlx::query_as::<_, (i64, i64)>("SELECT reserved,spent FROM flow.budget WHERE project_id=$1")
+        .bind(project)
+        .fetch_one(pool)
+        .await?, balance);
+    Ok(balance)
+}
+
 async fn count(pool: &PgPool, table: &str, run_id: Uuid) -> Result<i64, sqlx::Error> {
     let row = sqlx::query(&format!(
         "SELECT count(*) AS n FROM flow.{table} WHERE run_id = $1"
@@ -67,6 +108,27 @@ async fn count(pool: &PgPool, table: &str, run_id: Uuid) -> Result<i64, sqlx::Er
     .fetch_one(pool)
     .await?;
     row.try_get("n")
+}
+
+#[tokio::test]
+#[ignore]
+async fn cancel_before_model_request_releases_the_whole_reservation() -> Result<(), sqlx::Error> {
+    assert_eq!(settle_model(&super::fixture().await?.pool, "settle-unsent", None).await?, (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn known_model_charge_refunds_the_unused_reservation() -> Result<(), sqlx::Error> {
+    assert_eq!(settle_model(&super::fixture().await?.pool, "settle-actual", Some(13)).await?, (0, 13));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn uncertain_model_charge_keeps_the_full_reservation() -> Result<(), sqlx::Error> {
+    assert_eq!(settle_model(&super::fixture().await?.pool, "settle-uncertain", Some(-1)).await?, (0, 40));
+    Ok(())
 }
 
 #[tokio::test]

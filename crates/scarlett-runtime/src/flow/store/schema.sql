@@ -99,6 +99,9 @@ CREATE TABLE IF NOT EXISTS flow.record (
 ALTER TABLE flow.record
     ADD COLUMN IF NOT EXISTS reserved_microusd bigint NOT NULL DEFAULT 0 CHECK (reserved_microusd >= 0);
 
+ALTER TABLE flow.record
+    ADD COLUMN IF NOT EXISTS settled_microusd bigint CHECK (settled_microusd >= 0);
+
 CREATE INDEX IF NOT EXISTS record_cost ON flow.record (run_id) WHERE reserved_microusd > 0;
 
 CREATE TABLE IF NOT EXISTS flow.snapshot (
@@ -150,6 +153,12 @@ CREATE TABLE IF NOT EXISTS flow.step (
     CONSTRAINT step_run_shard_fk FOREIGN KEY (run_id, shard) REFERENCES flow.run (run_id, shard) ON DELETE CASCADE,
     CHECK (local_lease IS NULL OR claim_until IS NULL)
 ) WITH (fillfactor = 70);
+
+ALTER TABLE flow.step
+    ADD COLUMN IF NOT EXISTS reserved_microusd bigint NOT NULL DEFAULT 0 CHECK (reserved_microusd >= 0);
+
+ALTER TABLE flow.step
+    ADD COLUMN IF NOT EXISTS record_seq bigint;
 
 CREATE INDEX IF NOT EXISTS step_queued ON flow.step (queue, machine, created_at, run_id, execution, firing, attempt)
     WHERE state = 'queued';

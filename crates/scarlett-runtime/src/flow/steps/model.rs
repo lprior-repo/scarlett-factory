@@ -287,6 +287,15 @@ async fn read_body(mut response: Response) -> Result<Value, &'static str> {
     serde_json::from_slice(&body).map_err(|_| "model_response")
 }
 
+fn detail_charge(detail: &Value) -> Option<i64> {
+    let charge = nonnegative(detail, "/buyer_cost_micro");
+    match detail.get("settlement_group").and_then(Value::as_str) {
+        Some("settled") => charge,
+        Some("not_charged") if charge.is_none_or(|charge| charge == 0) => Some(0),
+        _ => None,
+    }
+}
+
 fn completion(mut body: Value, request_id: Option<&str>) -> Result<(String, Usage), &'static str> {
     assert!(body.is_object(), "completion payload must be a JSON object");
     let invalid = if request_id.is_some() {
@@ -297,6 +306,7 @@ fn completion(mut body: Value, request_id: Option<&str>) -> Result<(String, Usag
     if body.get("error").is_some_and(|e| !e.is_null()) {
         return Err(invalid);
     }
+    let settled = request_id.and_then(|_| detail_charge(&body));
     let response = if let Some(id) = request_id {
         if body.get("request_id").and_then(Value::as_str) != Some(id) {
             return Err(UNCERTAIN);
@@ -314,7 +324,8 @@ fn completion(mut body: Value, request_id: Option<&str>) -> Result<(String, Usag
     if response.get("error").is_some_and(|e| !e.is_null()) {
         return Err(invalid);
     }
-    let usage = response_usage(response);
+    let mut usage = response_usage(response);
+    usage.cost_microusd = settled.or(usage.cost_microusd);
     match response
         .pointer_mut("/choices/0/message/content")
         .map(Value::take)

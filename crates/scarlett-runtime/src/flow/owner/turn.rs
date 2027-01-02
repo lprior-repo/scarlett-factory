@@ -240,6 +240,11 @@ impl<'a, P: Policy> Drive<'a, P> {
         for step in &self.turn.save.steps {
             if let Some(cost) = self.turn.reservations.get(&(step.firing, step.attempt)) {
                 self.turn.save.reserve += cost;
+                self.turn.save.reservations.push((
+                    step.firing,
+                    step.attempt,
+                    *cost,
+                ));
             }
         }
         snapshot_if_due(&mut active, &mut self.turn.save)?;
