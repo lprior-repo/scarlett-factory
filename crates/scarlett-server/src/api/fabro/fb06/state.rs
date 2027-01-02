@@ -7,8 +7,8 @@ use scarlett_runtime::api_runs::versions;
 use scarlett_runtime::api_runs::{self, Run, RunStatus, stages};
 use serde_json::{Map, Value, json};
 
-use super::{Context, internal, run_id, runtime};
-use crate::api::parity::ApiError;
+use super::{Context, database, internal, run_id, runtime};
+use crate::api::parity::{ApiError, ProjectScope};
 
 pub(super) async fn get(
     _request: &Request,
@@ -24,10 +24,8 @@ pub(super) async fn get(
         .await
         .map_err(runtime)?
         .ok_or_else(|| ApiError::not_found("Run not found."))?;
-    let definition_scope = versions::ProjectScope::new(
-        context.scope.org_id(),
-        context.scope.project_id(),
-    );
+    let definition_scope =
+        versions::ProjectScope::new(context.scope.org_id(), context.scope.project_id());
     let definition = match definitions::get(
         &context.pool,
         &definition_scope,
@@ -43,7 +41,8 @@ pub(super) async fn get(
         run: &run,
         definition: definition.as_ref(),
     };
-    let body = projection(&facts, &loaded).map_err(internal)?;
+    let automation = automation(&context.pool, &context.scope, id).await?;
+    let body = projection(&facts, &loaded, automation).map_err(internal)?;
     Ok(super::json(body))
 }
 
@@ -72,12 +71,7 @@ impl Facts<'_> {
     }
 
     fn arg_bool(&self, key: &str) -> Option<bool> {
-        self.run
-            .context
-            .as_ref()?
-            .get("args")?
-            .get(key)?
-            .as_bool()
+        self.run.context.as_ref()?.get("args")?.get(key)?.as_bool()
     }
 
     fn name(&self) -> String {
@@ -105,9 +99,9 @@ impl Facts<'_> {
             .filter(|goal| !goal.is_empty())
             .or_else(|| {
                 let goal = self.run.context.as_ref()?.get("goal")?;
-                goal.as_str().map(str::to_owned).or_else(|| {
-                    goal.get("value")?.as_str().map(str::to_owned)
-                })
+                goal.as_str()
+                    .map(str::to_owned)
+                    .or_else(|| goal.get("value")?.as_str().map(str::to_owned))
             })
             .unwrap_or_default()
     }
@@ -304,9 +298,74 @@ fn admission(loaded: &stages::Loaded) -> Value {
     })
 }
 
+#[derive(sqlx::FromRow)]
+struct AutomationRow {
+    automation_id: String,
+    automation_name: String,
+    trigger_id: String,
+    workflow_source_json: Option<Value>,
+    workflow_source_resolved_sha: Option<String>,
+}
+
+impl AutomationRow {
+    fn projection(self) -> Value {
+        let source = resolved_source(
+            self.workflow_source_json.as_ref(),
+            self.workflow_source_resolved_sha.as_deref(),
+        );
+        json!({
+            "id": self.automation_id,
+            "name": self.automation_name,
+            "trigger_id": self.trigger_id,
+            "workflow_source": source,
+        })
+    }
+}
+
+fn resolved_source(source: Option<&Value>, resolved_sha: Option<&str>) -> Value {
+    let Some(sha) = resolved_sha else {
+        return Value::Null;
+    };
+    let Some(source) = source.and_then(Value::as_object) else {
+        return Value::Null;
+    };
+    if !source.get("repo").is_some_and(Value::is_string)
+        || !source.get("branch").is_some_and(Value::is_string)
+    {
+        return Value::Null;
+    }
+    let mut source = source.clone();
+    source.insert("resolved_sha".to_owned(), Value::String(sha.to_owned()));
+    Value::Object(source)
+}
+
+async fn automation<'e, E>(
+    executor: E,
+    scope: &ProjectScope,
+    run: uuid::Uuid,
+) -> Result<Option<Value>, ApiError>
+where
+    E: sqlx::PgExecutor<'e>,
+{
+    let row = sqlx::query_as::<_, AutomationRow>(
+        "SELECT automation_id, automation_name, trigger_id, \
+                workflow_source_json, workflow_source_resolved_sha \
+         FROM public.scarlett_api_automation_runs \
+         WHERE org = $1 AND project = $2 AND run_id = $3",
+    )
+    .bind(scope.org_id())
+    .bind(scope.project_id().to_string())
+    .bind(run)
+    .fetch_optional(executor)
+    .await
+    .map_err(database)?;
+    Ok(row.map(AutomationRow::projection))
+}
+
 fn projection(
     facts: &Facts<'_>,
     loaded: &stages::Loaded,
+    automation: Option<Value>,
 ) -> Result<Value, serde_json::Error> {
     let target = facts.target()?;
     let last_event_at = loaded.projection.last_event_at;
@@ -321,7 +380,7 @@ fn projection(
             "workflow_slug": facts.slug(),
             "workflow_version_id": facts.version_id(),
             "target": target,
-            "automation": null,
+            "automation": automation,
             "source_directory": null,
             "labels": facts.run.labels,
             "provenance": {"server": null, "client": null, "subject": subject(facts)?},
@@ -358,11 +417,10 @@ mod tests {
     use chrono::{DateTime, Utc};
     use scarlett_flow::graph::{Edge, Graph, Node};
     use scarlett_flow::ids::{EdgeId, NodeId};
-    use scarlett_runtime::api_runs::definitions::{
-        Principal, RunTarget, SystemActorKind, Ulid,
-    };
+    use scarlett_runtime::api_runs::definitions::{Principal, RunTarget, SystemActorKind, Ulid};
     use scarlett_runtime::api_runs::versions::WorkflowVersionId;
     use scarlett_runtime::api_runs::{FailureReason, Scope};
+    use uuid::Uuid;
 
     use super::*;
 
@@ -455,7 +513,8 @@ mod tests {
             run: &run,
             definition: Some(&definition),
         };
-        let body = projection(&facts, &loaded()).unwrap_or(Value::Null);
+        let body = projection(&facts, &loaded(), None).unwrap_or(Value::Null);
+        assert!(body["spec"]["automation"].is_null());
         assert_eq!(
             body["spec"]["workflow_version_id"],
             json!(definition.workflow_version_id.to_string())
@@ -470,15 +529,21 @@ mod tests {
             body["spec"]["settings"]["run"]["inputs"]["region"],
             json!("eu")
         );
-        assert!(body["spec"]["settings"]["workflow"].get("description").is_some());
+        assert!(
+            body["spec"]["settings"]["workflow"]
+                .get("description")
+                .is_some()
+        );
         assert_eq!(
             body["spec"]["provenance"]["subject"],
             json!({"kind": "system", "system_kind": "engine"})
         );
-        assert_eq!(body["spec"]["admission"]["graph"]["blob"], json!("ab".repeat(32)));
         assert_eq!(
-            body["status_updated_at"],
-            body["last_event_at"],
+            body["spec"]["admission"]["graph"]["blob"],
+            json!("ab".repeat(32))
+        );
+        assert_eq!(
+            body["status_updated_at"], body["last_event_at"],
             "status timestamp must come from the event log"
         );
         for key in [
@@ -506,12 +571,210 @@ mod tests {
             run: &run,
             definition: None,
         };
-        let body = projection(&facts, &loaded()).unwrap_or(Value::Null);
+        let body = projection(&facts, &loaded(), None).unwrap_or(Value::Null);
         assert!(body["spec"]["workflow_version_id"].is_null());
+        assert!(body["spec"]["automation"].is_null());
         assert!(body["spec"]["target"].is_null());
         assert_eq!(
             body["spec"]["settings"]["run"]["environment"]["id"],
             json!("default")
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn automation_lookup_is_scoped_to_org_project_and_run()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let Some(lab) = crate::fresh_schema::tests::Lab::open("fb06_automation_scope").await?
+        else {
+            return Ok(());
+        };
+        let mut tx = lab.pool.begin().await?;
+        let project = Uuid::new_v4();
+        let other_project = Uuid::new_v4();
+        let missing_project = Uuid::new_v4();
+        let run = Uuid::new_v4();
+        let other_project_run = Uuid::new_v4();
+        let other_org_run = Uuid::new_v4();
+        let ordinary_run = Uuid::new_v4();
+        for (org, project, run, automation_id) in [
+            ("fb06-org", project, run, "auto-a"),
+            ("fb06-org", other_project, other_project_run, "auto-b"),
+            ("fb06-other-org", project, other_org_run, "auto-c"),
+        ] {
+            seed_run(&mut tx, org, project, run).await?;
+            sqlx::query(
+                "INSERT INTO public.scarlett_api_automation_runs \
+                 (org, project, automation_id, run_id, trigger_id, automation_name, \
+                  workflow_source_json, workflow_source_resolved_sha) \
+                 VALUES ($1, $2, $3, $4, 'trigger-1', 'Nightly', \
+                         '{\"repo\":\"acme/app\",\"branch\":\"main\"}'::jsonb, $5)",
+            )
+            .bind(org)
+            .bind(project.to_string())
+            .bind(automation_id)
+            .bind(run)
+            .bind("0123456789abcdef0123456789abcdef01234567")
+            .execute(&mut *tx)
+            .await?;
+        }
+        seed_run(&mut tx, "fb06-org", project, ordinary_run).await?;
+        let body = automation(&mut *tx, &ProjectScope::new("fb06-org", project), run)
+            .await?
+            .expect("matching automation row");
+        assert_eq!(body["id"], json!("auto-a"));
+        assert_eq!(body["name"], json!("Nightly"));
+        assert_eq!(
+            body["workflow_source"]["resolved_sha"],
+            json!("0123456789abcdef0123456789abcdef01234567")
+        );
+        let body = automation(
+            &mut *tx,
+            &ProjectScope::new("fb06-org", other_project),
+            other_project_run,
+        )
+        .await?
+        .expect("project row must not be shared");
+        assert_eq!(body["id"], json!("auto-b"));
+        let body = automation(
+            &mut *tx,
+            &ProjectScope::new("fb06-other-org", project),
+            other_org_run,
+        )
+        .await?
+        .expect("org row must not be shared");
+        assert_eq!(body["id"], json!("auto-c"));
+        let absent = automation(
+            &mut *tx,
+            &ProjectScope::new("fb06-org", project),
+            ordinary_run,
+        )
+        .await?;
+        assert!(absent.is_none());
+        let absent = automation(
+            &mut *tx,
+            &ProjectScope::new("fb06-org", missing_project),
+            run,
+        )
+        .await?;
+        assert!(absent.is_none());
+        let absent = automation(
+            &mut *tx,
+            &ProjectScope::new("fb06-org", project),
+            other_project_run,
+        )
+        .await?;
+        assert!(absent.is_none());
+        tx.rollback().await?;
+        lab.finish().await?;
+        Ok(())
+    }
+
+    async fn seed_run(
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        org: &str,
+        project: Uuid,
+        run: Uuid,
+    ) -> Result<(), sqlx::Error> {
+        let digest = [run.as_bytes(), run.as_bytes()].concat();
+        let project = project.to_string();
+        sqlx::query("INSERT INTO flow.graph (digest, source, body) VALUES ($1, 'test', $2)")
+            .bind(&digest)
+            .bind(b"graph".as_slice())
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO flow.run \
+             (run_id, shard, project_id, start_key, graph_digest, engine_version) \
+             VALUES ($1, 0, $2, $3, $4, 1)",
+        )
+        .bind(run)
+        .bind(&project)
+        .bind(run.to_string())
+        .bind(&digest)
+        .execute(&mut **tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO public.scarlett_api_runs \
+             (org, project_id, run_id, request_digest, title) \
+             VALUES ($1, $2, $3, $4, 'automation scope')",
+        )
+        .bind(org)
+        .bind(project)
+        .bind(run)
+        .bind(&digest)
+        .execute(&mut **tx)
+        .await?;
+        Ok(())
+    }
+
+    fn automation_row(body: AutomationRow) -> Value {
+        body.projection()
+    }
+
+    fn automation_row_with(source: Option<Value>, resolved_sha: Option<&str>) -> AutomationRow {
+        AutomationRow {
+            automation_id: "auto-1".to_owned(),
+            automation_name: "Nightly".to_owned(),
+            trigger_id: "trigger-1".to_owned(),
+            workflow_source_json: source,
+            workflow_source_resolved_sha: resolved_sha.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn automation_projection_includes_requested_and_resolved_source() {
+        let body = automation_row(automation_row_with(
+            Some(json!({"repo": "acme/app", "branch": "main", "tag": null, "sha": null})),
+            Some("0123456789abcdef0123456789abcdef01234567"),
+        ));
+        assert_eq!(body["id"], json!("auto-1"));
+        assert_eq!(body["name"], json!("Nightly"));
+        assert_eq!(body["trigger_id"], json!("trigger-1"));
+        assert_eq!(body["workflow_source"]["repo"], json!("acme/app"));
+        assert_eq!(body["workflow_source"]["branch"], json!("main"));
+        assert_eq!(
+            body["workflow_source"]["resolved_sha"],
+            json!("0123456789abcdef0123456789abcdef01234567")
+        );
+    }
+
+    #[test]
+    fn automation_projection_without_resolved_source_stays_null() {
+        let body = automation_row(automation_row_with(
+            None,
+            Some("0123456789abcdef0123456789abcdef01234567"),
+        ));
+        assert!(body["workflow_source"].is_null());
+        let body = automation_row(automation_row_with(
+            Some(json!({"repo": "acme/app", "branch": "main"})),
+            None,
+        ));
+        assert!(body["workflow_source"].is_null());
+        let body = automation_row(automation_row_with(
+            Some(json!({"repo": "acme/app"})),
+            Some("0123456789abcdef0123456789abcdef01234567"),
+        ));
+        assert!(body["workflow_source"].is_null());
+    }
+
+    #[test]
+    fn projection_keeps_automation_metadata_for_automation_runs() {
+        let run = run();
+        let facts = Facts {
+            run: &run,
+            definition: None,
+        };
+        let automation = automation_row_with(
+            Some(json!({"repo": "acme/app", "branch": "main"})),
+            Some("0123456789abcdef0123456789abcdef01234567"),
+        )
+        .projection();
+        let body = projection(&facts, &loaded(), Some(automation)).unwrap_or(Value::Null);
+        assert_eq!(body["spec"]["automation"]["id"], json!("auto-1"));
+        assert_eq!(
+            body["spec"]["automation"]["workflow_source"]["resolved_sha"],
+            json!("0123456789abcdef0123456789abcdef01234567")
         );
     }
 

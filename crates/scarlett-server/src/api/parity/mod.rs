@@ -355,7 +355,7 @@ mod registry_tests {
                 .iter()
                 .filter(|operation| operation.state == State::ExplicitDispatch)
                 .count(),
-            15
+            22
         );
         assert_eq!(
             OPERATIONS
@@ -365,7 +365,7 @@ mod registry_tests {
                     State::Legacy | State::ExplicitDispatch
                 ))
                 .count(),
-409
+            416
         );
         assert_eq!(
             OPERATIONS
@@ -381,7 +381,7 @@ mod registry_tests {
                 .filter(|operation| operation.state == State::Typed501
                     && operation.family == Family::Fabro)
                 .count(),
-90
+            83
         );
         assert_eq!(
             OPERATIONS
@@ -467,6 +467,33 @@ mod registry_tests {
             .oneshot(local_request(Method::GET, "/api/v1/runs"))
             .await?;
         assert_eq!(fabro.status(), StatusCode::IM_A_TEAPOT);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn fb06_rows_enter_native_dispatch_instead_of_returning_typed_501()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let app = fallback_router().layer(axum::middleware::from_fn(dispatch));
+        let operations = OPERATIONS
+            .iter()
+            .filter(|operation| operation.slice == "FB06")
+            .collect::<Vec<_>>();
+        assert_eq!(operations.len(), 8);
+        for operation in operations {
+            assert_eq!(operation.state, State::ExplicitDispatch);
+            let mut request = local_request(Method::GET, &sample_path(operation.path));
+            request
+                .extensions_mut()
+                .insert(super::ApiPrincipal::local(Vec::new(), None));
+            let response = app.clone().oneshot(request).await?;
+            assert_eq!(
+                response.status(),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "{} {} did not reach the FB06 storage check",
+                operation.method,
+                operation.path
+            );
+        }
         Ok(())
     }
 

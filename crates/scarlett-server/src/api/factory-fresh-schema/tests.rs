@@ -136,6 +136,9 @@ fn installed_tables(mut base: Vec<String>) -> Vec<String> {
         "scarlett_api_variables".to_owned(),
         "scarlett_api_environments".to_owned(),
         "scarlett_api_mcp_servers".to_owned(),
+        "scarlett_api_automations".to_owned(),
+        "scarlett_api_automation_triggers".to_owned(),
+        "scarlett_api_automation_runs".to_owned(),
     ]);
     base.sort_unstable();
     base
@@ -1080,7 +1083,8 @@ async fn generated_composite_tables_accept_rows_sharing_one_key_component()
 
 #[tokio::test]
 #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
-async fn fresh_schema_installs_flow_and_api_runs_and_upgrades_cleanly() -> Result<(), Box<dyn Error>> {
+async fn fresh_schema_installs_flow_and_api_runs_and_upgrades_cleanly() -> Result<(), Box<dyn Error>>
+{
     let Some(lab) = Lab::open("flow_api_runs").await? else {
         return Ok(());
     };

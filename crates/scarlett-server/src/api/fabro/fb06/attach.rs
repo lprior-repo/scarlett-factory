@@ -2,8 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use axum::body::{Body, Bytes};
@@ -26,9 +25,10 @@ const RUN_BATCH: usize = 32;
 const EVENT_BATCH: usize = 256;
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
 const REFRESH_INTERVAL: Duration = Duration::from_secs(2);
+const EMPTY_GRACE: Duration = Duration::from_secs(30);
 
-static HUBS: LazyLock<Mutex<HashMap<(String, String), Arc<Hub>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+static HUBS: LazyLock<AsyncMutex<HashMap<(String, String), Arc<Hub>>>> =
+    LazyLock::new(|| AsyncMutex::new(HashMap::new()));
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Close {
@@ -180,6 +180,7 @@ struct Subscription {
     grants: Grants,
     filter: Filter,
     positions: HashMap<Uuid, u64>,
+    completed: HashSet<Uuid>,
     sender: mpsc::Sender<Arc<StreamItem>>,
     closed: oneshot::Sender<Close>,
 }
@@ -196,13 +197,30 @@ struct HubState {
     subscribers: HashMap<u64, Subscription>,
     scan_after: Option<Uuid>,
     refreshed_at: tokio::time::Instant,
+    empty_since: Option<tokio::time::Instant>,
+    reader: Option<u64>,
+    generation: u64,
+}
+
+impl HubState {
+    fn new() -> Self {
+        Self {
+            next_subscriber: 0,
+            subscribers: HashMap::new(),
+            scan_after: None,
+            refreshed_at: tokio::time::Instant::now(),
+            empty_since: None,
+            reader: None,
+            generation: 0,
+        }
+    }
 }
 
 struct Hub {
     pool: sqlx::PgPool,
     org: String,
     state: AsyncMutex<HubState>,
-    started: AtomicBool,
+    empty_grace: Duration,
 }
 
 struct Client {
@@ -240,22 +258,20 @@ pub(super) async fn global(request: &Request, pool: &sqlx::PgPool) -> Result<Res
     } else {
         None
     };
-    let hub = shared_hub(pool.clone(), principal.org_id());
-    hub.start();
-    let (sender, receiver) = mpsc::channel(SUBSCRIBER_BUFFER);
-    let (closed, close_receiver) = oneshot::channel();
-    let id = hub
-        .subscribe(
+    let hub = shared_hub(pool.clone(), principal.org_id()).await;
+    let prepared = hub
+        .prepare(
             grants,
             Filter {
                 granted: Vec::new(),
                 project,
                 runs: run_filter(request)?,
             },
-            sender,
-            closed,
         )
         .await?;
+    let (sender, receiver) = mpsc::channel(SUBSCRIBER_BUFFER);
+    let (closed, close_receiver) = oneshot::channel();
+    let (hub, id) = hub.attach(prepared, sender, closed).await;
     Ok(response(
         Client {
             hub,
@@ -267,7 +283,7 @@ pub(super) async fn global(request: &Request, pool: &sqlx::PgPool) -> Result<Res
     ))
 }
 
-fn shared_hub(pool: sqlx::PgPool, org: &str) -> Arc<Hub> {
+fn hub_key(pool: &sqlx::PgPool, org: &str) -> (String, String) {
     let options = pool.connect_options();
     let database = format!(
         "{}:{}/{}",
@@ -275,38 +291,58 @@ fn shared_hub(pool: sqlx::PgPool, org: &str) -> Arc<Hub> {
         options.get_port(),
         options.get_database().unwrap_or("")
     );
-    let mut hubs = HUBS.lock().unwrap_or_else(|error| error.into_inner());
-    Arc::clone(hubs.entry((org.to_owned(), database)).or_insert_with(|| {
+    (org.to_owned(), database)
+}
+
+async fn shared_hub(pool: sqlx::PgPool, org: &str) -> Arc<Hub> {
+    let key = hub_key(&pool, org);
+    let mut hubs = HUBS.lock().await;
+    Arc::clone(hubs.entry(key).or_insert_with(|| {
         Arc::new(Hub {
             pool,
             org: org.to_owned(),
-            state: AsyncMutex::new(HubState {
-                next_subscriber: 0,
-                subscribers: HashMap::new(),
-                scan_after: None,
-                refreshed_at: tokio::time::Instant::now(),
-            }),
-            started: AtomicBool::new(false),
+            state: AsyncMutex::new(HubState::new()),
+            empty_grace: EMPTY_GRACE,
         })
     }))
 }
 
+struct Prepared {
+    grants: Grants,
+    filter: Filter,
+    positions: HashMap<Uuid, u64>,
+    completed: HashSet<Uuid>,
+}
+
+fn start_reader(state: &mut HubState) -> Option<u64> {
+    if state.reader.is_some() {
+        return None;
+    }
+    state.generation = state.generation.saturating_add(1);
+    state.reader = Some(state.generation);
+    Some(state.generation)
+}
+
+fn spawn_reader(hub: &Arc<Hub>, generation: u64) {
+    let hub = Arc::clone(hub);
+    tokio::spawn(async move { hub.read(generation).await });
+}
+
 impl Hub {
-    fn start(self: &Arc<Self>) {
-        if self.started.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        let hub = Arc::clone(self);
-        tokio::spawn(async move { hub.read().await });
+    fn key(&self) -> (String, String) {
+        hub_key(&self.pool, &self.org)
     }
 
-    async fn subscribe(
-        &self,
-        grants: Grants,
-        mut filter: Filter,
-        sender: mpsc::Sender<Arc<StreamItem>>,
-        closed: oneshot::Sender<Close>,
-    ) -> Result<u64, ApiError> {
+    #[cfg(test)]
+    async fn ensure_reader(self: &Arc<Self>) {
+        let _hubs = HUBS.lock().await;
+        let generation = start_reader(&mut self.state.lock().await);
+        if let Some(generation) = generation {
+            spawn_reader(self, generation);
+        }
+    }
+
+    async fn prepare(&self, grants: Grants, mut filter: Filter) -> Result<Prepared, ApiError> {
         filter.granted = current_projects(&self.pool, &self.org, &grants)
             .await
             .map_err(database)?;
@@ -314,35 +350,67 @@ impl Hub {
         if projects.is_empty() && (filter.project.is_some() || filter.runs.is_some()) {
             return Err(ApiError::not_found("Project not found."));
         }
-        let positions = if projects.is_empty() {
-            HashMap::new()
+        let (positions, completed) = if projects.is_empty() {
+            (HashMap::new(), HashSet::new())
         } else {
             if let Some(runs) = &filter.runs {
                 validate_runs(&self.pool, &self.org, &projects, runs).await?;
             }
-            head_cursors(&self.pool, &self.org, &projects, filter.runs.as_ref()).await?
+            let heads =
+                head_cursors(&self.pool, &self.org, &projects, filter.runs.as_ref()).await?;
+            seed_cursors(heads)
         };
-        let mut state = self.state.lock().await;
-        state.next_subscriber = state.next_subscriber.saturating_add(1);
-        let id = state.next_subscriber;
-        state.subscribers.insert(
-            id,
-            Subscription {
-                grants,
-                filter,
-                positions,
-                sender,
-                closed,
-            },
-        );
-        Ok(id)
+        Ok(Prepared {
+            grants,
+            filter,
+            positions,
+            completed,
+        })
     }
 
-    async fn read(self: Arc<Self>) {
+    async fn attach(
+        self: &Arc<Self>,
+        prepared: Prepared,
+        sender: mpsc::Sender<Arc<StreamItem>>,
+        closed: oneshot::Sender<Close>,
+    ) -> (Arc<Hub>, u64) {
+        let mut hubs = HUBS.lock().await;
+        let hub = Arc::clone(hubs.entry(self.key()).or_insert_with(|| Arc::clone(self)));
+        let (id, generation) = {
+            let mut state = hub.state.lock().await;
+            state.next_subscriber = state.next_subscriber.saturating_add(1);
+            let id = state.next_subscriber;
+            state.subscribers.insert(
+                id,
+                Subscription {
+                    grants: prepared.grants,
+                    filter: prepared.filter,
+                    positions: prepared.positions,
+                    completed: prepared.completed,
+                    sender,
+                    closed,
+                },
+            );
+            (id, start_reader(&mut state))
+        };
+        drop(hubs);
+        if let Some(generation) = generation {
+            spawn_reader(&hub, generation);
+        }
+        (hub, id)
+    }
+
+    async fn read(self: Arc<Self>, generation: u64) {
         loop {
-            if self.state.lock().await.subscribers.is_empty() {
-                tokio::time::sleep(POLL_INTERVAL).await;
-                continue;
+            match self.reader_state(generation).await {
+                Reader::Active => {}
+                Reader::Stale => return,
+                Reader::Drained => {
+                    if self.drain(generation).await {
+                        continue;
+                    }
+                    return;
+                }
             }
             if self.refresh_due().await {
                 if self.refresh().await.is_err() {
@@ -353,6 +421,46 @@ impl Hub {
             let _ = self.poll().await;
             tokio::time::sleep(POLL_INTERVAL).await;
         }
+    }
+
+    async fn reader_state(&self, generation: u64) -> Reader {
+        let mut state = self.state.lock().await;
+        if state.reader != Some(generation) {
+            return Reader::Stale;
+        }
+        if !state.subscribers.is_empty() {
+            state.empty_since = None;
+            return Reader::Active;
+        }
+        let since = *state
+            .empty_since
+            .get_or_insert_with(tokio::time::Instant::now);
+        if since.elapsed() < self.empty_grace {
+            return Reader::Active;
+        }
+        Reader::Drained
+    }
+
+    async fn drain(self: &Arc<Self>, generation: u64) -> bool {
+        let mut hubs = HUBS.lock().await;
+        let mut state = self.state.lock().await;
+        if state.reader != Some(generation) {
+            return false;
+        }
+        if !state.subscribers.is_empty() {
+            return true;
+        }
+        if state
+            .empty_since
+            .is_none_or(|since| since.elapsed() < self.empty_grace)
+        {
+            return true;
+        }
+        state.reader = None;
+        state.empty_since = None;
+        state.scan_after = None;
+        hubs.retain(|_, stored| !Arc::ptr_eq(stored, self));
+        false
     }
 
     async fn refresh_due(&self) -> bool {
@@ -425,7 +533,7 @@ impl Hub {
                 after = Some(row.run);
                 let position = {
                     let mut state = self.state.lock().await;
-                    prepare_run(&mut state, row.project, row.run, row.head)
+                    prepare_run(&mut state, row.project, row.run, row.head, row.terminal)
                 };
                 let Some(position) = position else {
                     continue;
@@ -460,10 +568,11 @@ impl Hub {
     ) -> Result<Vec<RunRow>, sqlx::Error> {
         use sqlx::Row;
         let rows = sqlx::query(
-            "SELECT m.run_id, m.project_id, \
+            "SELECT m.run_id, m.project_id, f.status AS status, \
              COALESCE((SELECT MAX(rs.first_stream_seq + rs.count - 1) \
                        FROM flow.run_stream rs WHERE rs.run_id = m.run_id), 0)::bigint AS head \
              FROM public.scarlett_api_runs m \
+             LEFT JOIN flow.run f ON f.run_id = m.run_id AND f.project_id = m.project_id \
              WHERE m.org = $1 AND m.project_id = ANY($2) \
                AND ($3::uuid IS NULL OR m.run_id > $3) \
              ORDER BY m.run_id LIMIT $4",
@@ -483,10 +592,12 @@ impl Hub {
                 let head: i64 = row.try_get("head")?;
                 let head = u64::try_from(head)
                     .map_err(|_| sqlx::Error::Protocol("invalid event stream head".into()))?;
+                let status: Option<String> = row.try_get("status")?;
                 Ok(RunRow {
                     run: row.try_get("run_id")?,
                     project,
                     head,
+                    terminal: status.as_deref() != Some("running"),
                 })
             })
             .collect()
@@ -546,20 +657,46 @@ enum ReadRun {
     Failed,
 }
 
+enum Reader {
+    Active,
+    Stale,
+    Drained,
+}
+
 struct RunRow {
     run: Uuid,
     project: Uuid,
     head: u64,
+    terminal: bool,
 }
 
-fn prepare_run(state: &mut HubState, project: Uuid, run: Uuid, head: u64) -> Option<u64> {
+fn prepare_run(
+    state: &mut HubState,
+    project: Uuid,
+    run: Uuid,
+    head: u64,
+    terminal: bool,
+) -> Option<u64> {
     let mut after = None;
     for subscription in state.subscribers.values_mut() {
         if !subscription.filter.allows(project, run) {
             continue;
         }
-        let position = *subscription.positions.entry(run).or_insert(0);
+        let position = match subscription.positions.get(&run).copied() {
+            Some(position) => position,
+            None => {
+                if subscription.completed.contains(&run) {
+                    continue;
+                }
+                subscription.positions.insert(run, 0);
+                0
+            }
+        };
         if position >= head {
+            if terminal {
+                subscription.positions.remove(&run);
+                subscription.completed.insert(run);
+            }
             continue;
         }
         after = Some(after.map_or(position, |current: u64| current.min(position)));
@@ -577,7 +714,9 @@ fn publish(state: &mut HubState, project: Uuid, items: Vec<StreamItem>) {
             if slow.contains(id) || !subscription.filter.allows(project, run) {
                 continue;
             }
-            let position = subscription.positions.entry(run).or_insert(0);
+            let Some(position) = subscription.positions.get_mut(&run) else {
+                continue;
+            };
             if seq <= *position {
                 continue;
             }
@@ -679,16 +818,18 @@ async fn head_cursors(
     org: &str,
     projects: &[Uuid],
     runs: Option<&HashSet<Uuid>>,
-) -> Result<HashMap<Uuid, u64>, ApiError> {
+) -> Result<Vec<(Uuid, u64, bool)>, ApiError> {
     use sqlx::Row;
     let ids = runs.map(|runs| runs.iter().copied().collect::<Vec<_>>());
     let rows = sqlx::query(
-        "SELECT m.run_id, COALESCE(MAX(rs.first_stream_seq + rs.count - 1), 0)::bigint AS head \
+        "SELECT m.run_id, f.status AS status, \
+         COALESCE(MAX(rs.first_stream_seq + rs.count - 1), 0)::bigint AS head \
          FROM public.scarlett_api_runs m \
+         LEFT JOIN flow.run f ON f.run_id = m.run_id AND f.project_id = m.project_id \
          LEFT JOIN flow.run_stream rs ON rs.run_id = m.run_id \
          WHERE m.org = $1 AND m.project_id = ANY($2) \
            AND ($3::uuid[] IS NULL OR m.run_id = ANY($3::uuid[])) \
-         GROUP BY m.run_id",
+         GROUP BY m.run_id, f.status",
     )
     .bind(org)
     .bind(project_texts(projects))
@@ -696,14 +837,28 @@ async fn head_cursors(
     .fetch_all(pool)
     .await
     .map_err(database)?;
-    let mut result = HashMap::new();
+    let mut result = Vec::with_capacity(rows.len());
     for row in rows {
         let run: Uuid = row.try_get("run_id").map_err(database)?;
         let head: i64 = row.try_get("head").map_err(database)?;
         let head = u64::try_from(head).map_err(|_| internal("invalid event stream head"))?;
-        result.insert(run, head);
+        let status: Option<String> = row.try_get("status").map_err(database)?;
+        result.push((run, head, status.as_deref() != Some("running")));
     }
     Ok(result)
+}
+
+fn seed_cursors(heads: Vec<(Uuid, u64, bool)>) -> (HashMap<Uuid, u64>, HashSet<Uuid>) {
+    let mut positions = HashMap::new();
+    let mut completed = HashSet::new();
+    for (run, head, terminal) in heads {
+        if terminal {
+            completed.insert(run);
+        } else {
+            positions.insert(run, head);
+        }
+    }
+    (positions, completed)
 }
 
 fn response(client: Client, redactor: Option<scarlett_scrub::Redactor>) -> Response {
@@ -822,270 +977,5 @@ fn run_filter(request: &Request) -> Result<Option<HashSet<Uuid>>, ApiError> {
 }
 
 #[cfg(test)]
-mod tests {
-    use chrono::Utc;
-    use scarlett_runtime::api_runs::ItemBody;
-
-    use super::*;
-
-    fn subscription(
-        granted: Vec<Uuid>,
-        project: Option<Uuid>,
-        runs: Option<HashSet<Uuid>>,
-        positions: HashMap<Uuid, u64>,
-        capacity: usize,
-    ) -> (
-        Subscription,
-        mpsc::Receiver<Arc<StreamItem>>,
-        oneshot::Receiver<Close>,
-    ) {
-        let (sender, receiver) = mpsc::channel(capacity);
-        let (closed, close_receiver) = oneshot::channel();
-        (
-            Subscription {
-                grants: Grants {
-                    access: Access::Local,
-                    user: "test".into(),
-                    projects: granted.clone(),
-                },
-                filter: Filter {
-                    granted,
-                    project,
-                    runs,
-                },
-                positions,
-                sender,
-                closed,
-            },
-            receiver,
-            close_receiver,
-        )
-    }
-
-    fn item(run: Uuid, seq: u64) -> StreamItem {
-        StreamItem {
-            run,
-            seq,
-            recorded_at: Utc::now(),
-            body: ItemBody::Record {
-                execution: 0,
-                seq,
-                origin: "test".into(),
-                body: serde_json::json!({"seq": seq}),
-            },
-        }
-    }
-
-    #[test]
-    fn filter_limits_projects_and_runs() {
-        let project = Uuid::new_v4();
-        let other_project = Uuid::new_v4();
-        let run = Uuid::new_v4();
-        let other_run = Uuid::new_v4();
-        let filter = Filter {
-            granted: vec![project, other_project],
-            project: Some(project),
-            runs: Some(HashSet::from([run])),
-        };
-        assert_eq!(filter.projects(), vec![project]);
-        assert!(filter.allows(project, run));
-        assert!(!filter.allows(project, other_run));
-        assert!(!filter.allows(other_project, run));
-        let foreign = Filter {
-            granted: vec![other_project],
-            project: Some(project),
-            runs: None,
-        };
-        assert!(foreign.projects().is_empty());
-        assert!(!foreign.allows(project, run));
-    }
-
-    #[test]
-    fn run_created_after_subscribing_is_replayed_from_the_first_event() {
-        let project = Uuid::new_v4();
-        let run = Uuid::new_v4();
-        let (subscriber, mut receiver, _closed) =
-            subscription(vec![project], None, None, HashMap::new(), 8);
-        let mut state = HubState {
-            next_subscriber: 1,
-            subscribers: HashMap::from([(1, subscriber)]),
-            scan_after: None,
-            refreshed_at: tokio::time::Instant::now(),
-        };
-        assert_eq!(prepare_run(&mut state, project, run, 5), Some(0));
-        publish(
-            &mut state,
-            project,
-            vec![
-                item(run, 1),
-                item(run, 2),
-                item(run, 3),
-                item(run, 4),
-                item(run, 5),
-            ],
-        );
-        let seqs = (0..5)
-            .map(|_| receiver.try_recv().expect("replayed event").seq)
-            .collect::<Vec<_>>();
-        assert_eq!(seqs, vec![1, 2, 3, 4, 5]);
-        assert_eq!(state.subscribers[&1].positions[&run], 5);
-    }
-
-    #[test]
-    fn subscriber_seeded_at_the_head_only_receives_new_events() {
-        let project = Uuid::new_v4();
-        let run = Uuid::new_v4();
-        let (subscriber, mut receiver, _closed) =
-            subscription(vec![project], None, None, HashMap::from([(run, 2)]), 8);
-        let mut state = HubState {
-            next_subscriber: 1,
-            subscribers: HashMap::from([(1, subscriber)]),
-            scan_after: None,
-            refreshed_at: tokio::time::Instant::now(),
-        };
-        assert_eq!(prepare_run(&mut state, project, run, 5), Some(2));
-        publish(
-            &mut state,
-            project,
-            vec![item(run, 3), item(run, 4), item(run, 5)],
-        );
-        let seqs = (0..3)
-            .map(|_| receiver.try_recv().expect("live event").seq)
-            .collect::<Vec<_>>();
-        assert_eq!(seqs, vec![3, 4, 5]);
-    }
-
-    #[test]
-    fn prepare_run_does_not_cross_project_or_run_filters() {
-        let project = Uuid::new_v4();
-        let other_project = Uuid::new_v4();
-        let run = Uuid::new_v4();
-        let other_run = Uuid::new_v4();
-        let (subscription, _rx, _closed) = subscription(
-            vec![project],
-            None,
-            Some(HashSet::from([run])),
-            HashMap::new(),
-            1,
-        );
-        let mut state = HubState {
-            next_subscriber: 1,
-            subscribers: HashMap::from([(1, subscription)]),
-            scan_after: None,
-            refreshed_at: tokio::time::Instant::now(),
-        };
-        assert_eq!(prepare_run(&mut state, other_project, run, 9), None);
-        assert_eq!(prepare_run(&mut state, project, other_run, 9), None);
-        assert!(state.subscribers[&1].positions.is_empty());
-    }
-
-    #[tokio::test]
-    async fn slow_subscriber_is_removed_with_resume_cursor() {
-        let project = Uuid::new_v4();
-        let run = Uuid::new_v4();
-        let (subscription, mut receiver, closed) =
-            subscription(vec![project], None, None, HashMap::new(), 1);
-        let mut state = HubState {
-            next_subscriber: 1,
-            subscribers: HashMap::from([(1, subscription)]),
-            scan_after: None,
-            refreshed_at: tokio::time::Instant::now(),
-        };
-        prepare_run(&mut state, project, run, 2);
-        publish(&mut state, project, vec![item(run, 1)]);
-        publish(&mut state, project, vec![item(run, 2)]);
-        assert!(state.subscribers.is_empty());
-        assert!(matches!(closed.await, Ok(Close::Slow)));
-        assert_eq!(receiver.try_recv().expect("buffered event").seq, 1);
-        assert!(receiver.try_recv().is_err());
-        let body = error_bytes(Close::Slow, &HashMap::from([(run, 1)]));
-        let body = String::from_utf8(body.to_vec()).expect("UTF-8 error frame");
-        assert!(body.contains(&api_runs::uuid_to_ulid(run).to_string()));
-        assert!(body.contains(":1"));
-        assert!(body.contains("\"retryable\":true"));
-    }
-
-    #[tokio::test]
-    async fn slow_subscriber_receives_nothing_after_the_dropped_event() {
-        let project = Uuid::new_v4();
-        let run = Uuid::new_v4();
-        let (subscription, mut receiver, closed) =
-            subscription(vec![project], None, None, HashMap::new(), 1);
-        let mut state = HubState {
-            next_subscriber: 1,
-            subscribers: HashMap::from([(1, subscription)]),
-            scan_after: None,
-            refreshed_at: tokio::time::Instant::now(),
-        };
-        prepare_run(&mut state, project, run, 4);
-        publish(
-            &mut state,
-            project,
-            vec![item(run, 1), item(run, 2), item(run, 3), item(run, 4)],
-        );
-        assert!(matches!(closed.await, Ok(Close::Slow)));
-        let seqs = std::iter::from_fn(|| receiver.try_recv().ok())
-            .map(|item| item.seq)
-            .collect::<Vec<_>>();
-        assert_eq!(seqs, vec![1]);
-        let resume = HashMap::from([(run, 1)]);
-        let body = String::from_utf8(error_bytes(Close::Slow, &resume).to_vec())
-            .expect("UTF-8 error frame");
-        assert!(body.contains("\"retryable\":true"));
-    }
-
-    #[tokio::test]
-    async fn buffered_frames_are_delivered_before_the_closing_error() {
-        use http_body_util::BodyExt;
-
-        let run = Uuid::new_v4();
-        let (sender, receiver) = mpsc::channel(4);
-        let (closed, close_receiver) = oneshot::channel();
-        let hub = Arc::new(Hub {
-            pool: sqlx::PgPoolOptions::new()
-                .connect_lazy("postgres://localhost/scarlett")
-                .unwrap(),
-            org: "test".to_owned(),
-            state: AsyncMutex::new(HubState {
-                next_subscriber: 1,
-                subscribers: HashMap::new(),
-                scan_after: None,
-                refreshed_at: tokio::time::Instant::now(),
-            }),
-            started: AtomicBool::new(false),
-        });
-        sender
-            .try_send(Arc::new(item(run, 1)))
-            .expect("buffered item");
-        sender
-            .try_send(Arc::new(item(run, 2)))
-            .expect("buffered item");
-        closed.send(Close::Slow).expect("close signal");
-        drop(sender);
-        let response = response(
-            Client {
-                hub,
-                id: 1,
-                receiver,
-                closed: close_receiver,
-            },
-            None,
-        );
-        let bytes = response
-            .into_body()
-            .collect()
-            .await
-            .expect("collect stream")
-            .to_bytes();
-        let text = String::from_utf8(bytes.to_vec()).expect("UTF-8 stream");
-        let frames = text
-            .split("\n\n")
-            .filter(|frame| !frame.is_empty())
-            .collect::<Vec<_>>();
-        assert_eq!(frames.len(), 3, "{text}");
-        assert!(frames[0].contains("\"stream_seq\":1"), "{text}");
-        assert!(frames[1].contains("\"stream_seq\":2"), "{text}");
-        assert!(frames[2].contains("\"retryable\":true"), "{text}");
-        assert!(frames[2].contains(":2"), "{text}");
-    }
-}
+#[path = "attach-tests.rs"]
+mod tests;
