@@ -60,6 +60,7 @@ pub(crate) struct Settings {
     read_only: bool,
     dev_only: bool,
     host: HostOptions,
+    operator_project: Option<uuid::Uuid>,
 }
 
 fn flag(value: &str) -> bool {
@@ -126,12 +127,26 @@ impl Settings {
             read_only,
             dev_only,
             host: HostOptions::default(),
+            operator_project: None,
         })
     }
 
     pub(crate) fn hosted_with(mut self, host: HostOptions) -> Self {
         self.host = host;
         self
+    }
+    pub(crate) fn with_operator_project(mut self, id: Option<&str>) -> Option<Self> {
+        self.operator_project = match id {
+            None => None,
+            Some(value) => match uuid::Uuid::parse_str(value) {
+                Ok(project) => Some(project),
+                Err(_) => {
+                    tracing::error!("SCARLETT_MCP_PROJECT_ID is not a valid UUID");
+                    return None;
+                }
+            },
+        };
+        Some(self)
     }
 }
 
@@ -155,6 +170,11 @@ pub(crate) fn discover(port: u16) -> Option<Settings> {
         launch_environment::var("SCARLETT_BUILTIN_MCP_READ_ONLY").is_some_and(|value| flag(&value)),
         setting.is_none(),
     )
+    .and_then(|settings| {
+        settings.with_operator_project(
+            launch_environment::var("SCARLETT_MCP_PROJECT_ID").as_deref(),
+        )
+    })
     .map(|settings| {
         settings.hosted_with(HostOptions {
             test_emit: registry::dev_emit(),

@@ -44,6 +44,7 @@ impl ResolveInput {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PrincipalKind {
     Local,
+    Operator,
     Session { credential_id: Uuid },
     Token { credential_id: Uuid },
     Worker { credential_id: Uuid, run_id: Uuid },
@@ -84,6 +85,16 @@ impl ApiPrincipal {
         self
     }
 
+    pub fn operator(project_id: Uuid, org_id: String) -> Self {
+        Self::new(
+            org_id,
+            "operator",
+            vec![project_id],
+            Some(project_id),
+            PrincipalKind::Operator,
+        )
+    }
+
     pub fn local(projects: Vec<Uuid>, default_project_id: Option<Uuid>) -> Self {
         Self::new(
             "local",
@@ -120,9 +131,10 @@ impl ApiPrincipal {
 
     pub fn require_user(&self) -> Result<(), ApiError> {
         match self.kind {
-            PrincipalKind::Local | PrincipalKind::Session { .. } | PrincipalKind::Token { .. } => {
-                Ok(())
-            }
+            PrincipalKind::Local
+            | PrincipalKind::Operator
+            | PrincipalKind::Session { .. }
+            | PrincipalKind::Token { .. } => Ok(()),
             PrincipalKind::Worker { .. } => Err(ApiError::forbidden()),
         }
     }
@@ -133,9 +145,10 @@ impl ApiPrincipal {
 
     pub fn require_sandbox_inventory(&self) -> Result<(), ApiError> {
         match self.kind {
-            PrincipalKind::Local | PrincipalKind::Session { .. } | PrincipalKind::Token { .. } => {
-                Ok(())
-            }
+            PrincipalKind::Local
+            | PrincipalKind::Operator
+            | PrincipalKind::Session { .. }
+            | PrincipalKind::Token { .. } => Ok(()),
             PrincipalKind::Worker { .. } if self.sandbox_inventory => Ok(()),
             PrincipalKind::Worker { .. } => Err(ApiError::forbidden()),
         }
