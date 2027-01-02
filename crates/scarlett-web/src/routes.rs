@@ -100,6 +100,13 @@ pub(crate) enum Route {
     Fleet { project_id: String },
     #[route("/factories/:project_id/knowledge")]
     Knowledge { project_id: String },
+    #[route("/knowledge?:instance&:page&:item&:view")]
+    KnowledgeExplorer {
+        instance: Option<String>,
+        page: Option<String>,
+        item: Option<String>,
+        view: Option<String>,
+    },
     #[route("/factories/:project_id/metrics")]
     Metrics { project_id: String },
     #[route("/factories/:project_id/new")]
@@ -327,6 +334,19 @@ mod tests {
 
     #[test]
     fn shipped_client_addresses_reach_their_pages_not_the_not_found_page() {
+        assert!(matches!(
+            route("/knowledge"),
+            Route::KnowledgeExplorer { .. }
+        ));
+        assert!(matches!(
+            route("/knowledge?instance=main&page=p1&item=i1&view=page"),
+            Route::KnowledgeExplorer {
+                instance: Some(instance),
+                page: Some(page),
+                item: Some(item),
+                view: Some(view),
+            } if instance == "main" && page == "p1" && item == "i1" && view == "page"
+        ));
         assert!(matches!(
             route("/factories/f1/cards/abc"),
             Route::Card { work_item_id, .. } if work_item_id == "abc"

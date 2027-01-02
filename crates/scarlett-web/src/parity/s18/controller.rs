@@ -171,9 +171,9 @@ impl SequenceState {
 #[derive(Clone, Debug, Default)]
 pub struct TimelineState {
     pub page_id: Option<String>,
-    pub cursor: Option<String>,
     pub items: Remote<KnowledgeSequenceResponse>,
     pub links: Remote<KnowledgeItemLinks>,
+    pub loaded_cursors: BTreeSet<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -742,7 +742,26 @@ impl Controller {
                 }
             }
             WorkResult::Page(result) => {
+                let Work::Page { request, .. } = &ticketed.work else {
+                    return false;
+                };
+                let previous = self.page.data.take();
                 self.page.finish(result);
+                if request.note_cursor.is_none()
+                    && let (Some(current), Some(previous)) =
+                        (self.page.data.as_mut(), previous.as_ref())
+                    && previous.page.id == current.page.id
+                {
+                    let first_count = current.notes.len();
+                    let loaded_count = previous
+                        .notes
+                        .len()
+                        .saturating_sub(first_count)
+                        .min(previous.notes.len());
+                    let appended = previous.notes.split_at(first_count.min(previous.notes.len())).1;
+                    current.notes.extend_from_slice(&appended[appended.len() - loaded_count..]);
+                    current.notes_next_cursor = previous.notes_next_cursor.clone();
+                }
                 if let Some(view) = &self.page.data {
                     let canonical = view.page.id.clone();
                     if self.url.page.as_deref() != Some(canonical.as_str()) {
@@ -809,11 +828,17 @@ impl Controller {
                             } else {
                                 self.timeline.items.data = Some(next);
                             }
+                            if let Work::TimelineItems { request, .. } = &ticketed.work
+                                && let Some(cursor) = request.cursor.as_ref()
+                            {
+                                self.timeline.loaded_cursors.insert(cursor.clone());
+                            }
                             self.timeline.items.error = None;
                         }
                         Err(error) => self.timeline.items.error = Some(error),
                     }
                 } else {
+                    self.timeline.loaded_cursors.clear();
                     self.timeline.items.finish(result);
                 }
             }
@@ -1442,7 +1467,106 @@ pub fn live_message(controller: &mut Controller, key: &str, event: &str) {
 }
 
 pub fn refresh_work(controller: &Controller) -> Vec<Work> {
-    navigation_work(controller)
+    let Some(key) = controller.selected_instance().map(str::to_owned) else {
+        return Vec::new();
+    };
+    let mut work = navigation_work(controller);
+    for parent_id in &controller.tree.expanded {
+        let level = controller.tree.levels.get(&Some(parent_id.clone()));
+        if level.is_some_and(|level| !level.loading) {
+            work.push(Work::Tree {
+                key: key.clone(),
+                parent_id: Some(parent_id.clone()),
+                cursor: None,
+                request: TreeRequest {
+                    parent_id: Some(parent_id.clone()),
+                    ..TreeRequest::default()
+                },
+            });
+        }
+    }
+    let Some(page_id) = controller.url.page.clone() else {
+        return work;
+    };
+    if controller
+        .sequence
+        .pages
+        .first()
+        .is_some_and(|page| page.data.is_some() && !page.loading)
+    {
+        if let Some(request) = sequence_request(&controller.filters, None, true) {
+            work.push(Work::Sequence {
+                key: key.clone(),
+                page_id: page_id.clone(),
+                index: 0,
+                request,
+            });
+        }
+    }
+    if controller.sequence.focused.data.is_some()
+        && !controller.sequence.focused.loading
+        && let Some(item_id) = controller.url.item.clone()
+    {
+        work.push(Work::FocusedItem {
+            key: key.clone(),
+            page_id: page_id.clone(),
+            item_id,
+        });
+    }
+    if controller.timeline.page_id.as_deref() == Some(page_id.as_str())
+        && controller.timeline.items.data.is_some()
+        && !controller.timeline.items.loading
+    {
+        work.push(Work::TimelineItems {
+            key: key.clone(),
+            page_id: page_id.clone(),
+            request: timeline_request(None),
+            append: false,
+        });
+    }
+    if controller.activity.data.is_some() && !controller.activity.loading {
+        work.push(Work::Activity {
+            key: key.clone(),
+            request: ActivityRequest {
+                page_id: Some(page_id.clone()),
+                ..ActivityRequest::default()
+            },
+        });
+    }
+    if controller.page_links.data.is_some() && !controller.page_links.loading {
+        work.push(Work::PageLinks {
+            key: key.clone(),
+            page_id: page_id.clone(),
+        });
+    }
+    for (reference, page) in &controller.linked_pages {
+        if page.data.is_some() && !page.loading {
+            work.push(Work::LinkedPage {
+                key: key.clone(),
+                reference: reference.clone(),
+                request: PageRequest::default(),
+            });
+        }
+    }
+    if controller.show_link_counts
+        && controller.graph.data.is_some()
+        && controller.link_counts.data.is_some()
+        && !controller.link_counts.loading
+    {
+        work.push(Work::LinkCounts {
+            key,
+            batches: link_count_batches(
+                &controller
+                    .graph
+                    .data
+                    .iter()
+                    .flat_map(|graph| graph.pages.iter())
+                    .map(|page| &page.id)
+                    .collect::<Vec<_>>(),
+            ),
+        });
+    }
+    work
 }
 
 pub fn live_error(controller: &mut Controller, error: ClientError) {

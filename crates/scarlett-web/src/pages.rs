@@ -9,7 +9,7 @@ use crate::{
     routes::{Route, config_route, return_to_route, skills_route},
     rule_decisions, schedules, sessions, settings,
     shell::{ErrorNotice, FactoryShell, Redirect},
-    stored_agents, ui,
+    parity, stored_agents, ui,
 };
 
 #[component]
@@ -298,6 +298,47 @@ pub(crate) fn Knowledge(project_id: String) -> Element {
         Availability::Loading => rsx! { p { role: "status", "Loading Factory features…" } },
     };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn KnowledgeExplorer(
+    instance: Option<String>,
+    page: Option<String>,
+    item: Option<String>,
+    view: Option<String>,
+) -> Element {
+    let projects = use_resource(api::projects);
+    match &*projects.read() {
+        Some(Ok(list)) => {
+            let Some(project) = list.first() else {
+                return rsx! { Redirect { to: Route::Onboarding {} } };
+            };
+            let query = [
+                ("instance", instance),
+                ("page", page),
+                ("item", item),
+                ("view", view),
+            ]
+            .into_iter()
+            .filter_map(|(key, value)| {
+                value
+                    .filter(|value| !value.is_empty())
+                    .map(|value| format!("{key}={}", api::encode(&value)))
+            })
+            .collect::<Vec<_>>()
+            .join("&");
+            rsx! {
+                parity::s18::screen::KnowledgeScreen {
+                    key: "{project.id}",
+                    project_id: project.id.clone(),
+                    organization: project.name.clone(),
+                    initial_query: query,
+                }
+            }
+        }
+        Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+        None => rsx! { p { role: "status", "Loading factories…" } },
+    }
 }
 
 #[component]

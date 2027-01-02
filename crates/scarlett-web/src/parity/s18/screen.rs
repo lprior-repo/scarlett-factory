@@ -193,40 +193,30 @@ impl Dispatch {
         self.send_all(work);
     }
 
-    fn connect(mut self, project: String, organization: String) {
-        {
-            let mut state = self.state.write();
-            state.project = project.clone();
-            state.organization = organization.clone();
-        }
-        self.client.set(Rc::new(HttpKnowledgeClient::new(
-            "/api/knowledge",
-            project,
-            organization,
-        )));
-        { let next = self.stream_generation.peek().wrapping_add(1); self.stream_generation.set(next); }
-        { let next = self.poll_generation.peek().wrapping_add(1); self.poll_generation.set(next); }
-        self.changed();
-        self.send(Work::Instances);
-    }
 }
 
 #[component]
-pub fn KnowledgeScreen(initial_query: String) -> Element {
+pub fn KnowledgeScreen(project_id: String, organization: String, initial_query: String) -> Element {
     let mut state = use_signal(|| {
         let mut controller = Controller::default();
+        controller.project = project_id.clone();
+        controller.organization = organization.clone();
         controller.url = ExplorerUrl::parse(&initial_query);
         controller
     });
-    let mut client = use_signal(|| Rc::new(HttpKnowledgeClient::default()));
+    let client = use_signal(|| {
+        Rc::new(HttpKnowledgeClient::new(
+            "/api/knowledge",
+            project_id,
+            organization,
+        ))
+    });
     let mut revision = use_signal(|| 0_u64);
     let mut search_input = use_signal(String::new);
     let mut search_generation = use_signal(|| 0_u64);
     let mut stream_generation = use_signal(|| 0_u64);
     let mut poll_generation = use_signal(|| 0_u64);
     let mut visible = use_signal(is_visible);
-    let mut project_input = use_signal(String::new);
-    let mut organization_input = use_signal(String::new);
     let dispatch = Dispatch {
         state,
         client,
@@ -394,28 +384,6 @@ pub fn KnowledgeScreen(initial_query: String) -> Element {
             }
         }
     });
-
-    let configured = !state.read().project.is_empty() && !state.read().organization.is_empty();
-    if !configured {
-        return rsx! {
-            section { class: "knowledge-screen",
-                h1 { "Knowledge" }
-                form {
-                    onsubmit: move |event| {
-                        event.prevent_default();
-                        dispatch.connect(project_input.peek().clone(), organization_input.peek().clone());
-                    },
-                    label { "Project"
-                        input { r#type: "text", required: true, value: "{project_input}", oninput: move |event| project_input.set(event.value()) }
-                    }
-                    label { "Organization"
-                        input { r#type: "text", required: true, value: "{organization_input}", oninput: move |event| organization_input.set(event.value()) }
-                    }
-                    button { r#type: "submit", "Connect" }
-                }
-            }
-        };
-    }
 
     let snapshot = state.with(|controller| controller.clone());
     knowledge_body(&snapshot, dispatch)
