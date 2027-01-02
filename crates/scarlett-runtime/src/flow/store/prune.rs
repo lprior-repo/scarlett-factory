@@ -319,29 +319,36 @@ pub async fn prune_runs(
     project: &str,
     runs: &[Uuid],
 ) -> Result<Vec<PrunedRun>, sqlx::Error> {
-    let mut attempt = 0;
-    loop {
-        let mut tx = pool.begin().await?;
+    for _ in 0..DEADLOCK_RETRIES {
+        match prune_once(pool, org, project, runs).await? {
+            Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("40P01") => {}
+            result => return result,
+        }
+    }
+    prune_once(pool, org, project, runs).await?
+}
+
+async fn prune_once(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+    runs: &[Uuid],
+) -> Result<Result<Vec<PrunedRun>, sqlx::Error>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let result = async {
         let mut pruned = Vec::with_capacity(runs.len());
-        let result = async {
-            for run in runs {
-                pruned.push(prune_in_tx(&mut tx, org, project, *run).await?);
-            }
-            Ok::<(), sqlx::Error>(())
+        for run in runs {
+            pruned.push(prune_in_tx(&mut tx, org, project, *run).await?);
         }
-        .await;
-        match result {
-            Ok(()) => {
-                tx.commit().await?;
-                return Ok(pruned);
-            }
-            Err(sqlx::Error::Database(error))
-                if error.code().as_deref() == Some("40P01") && attempt < DEADLOCK_RETRIES =>
-            {
-                attempt += 1;
-            }
-            Err(error) => return Err(error),
+        Ok::<Vec<PrunedRun>, sqlx::Error>(pruned)
+    }
+    .await;
+    match result {
+        Ok(pruned) => {
+            tx.commit().await?;
+            Ok(Ok(pruned))
         }
+        Err(error) => Ok(Err(error)),
     }
 }
 
