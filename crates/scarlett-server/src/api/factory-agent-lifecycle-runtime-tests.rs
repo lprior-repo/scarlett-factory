@@ -148,6 +148,92 @@ async fn replay_accepts_negative_and_fractional_event_indices() -> TestResult {
     Ok(())
 }
 
+fn cursor(pool: &PgPool, run_id: &str) -> Cursor {
+    Cursor {
+        pool: pool.clone(),
+        run_id: run_id.to_owned(),
+        owner: OWNER.to_owned(),
+        agent_id: AGENT.to_owned(),
+        offset: 0.0,
+        unnumbered_seq: None,
+        idle: Instant::now() + Duration::from_secs(1),
+        truncation_reported: false,
+        closed: false,
+    }
+}
+
+async fn seed_events(pool: &PgPool, run_id: &str, events: &[Value]) -> TestResult {
+    for (seq, event) in events.iter().enumerate() {
+        sqlx::query(
+            r#"INSERT INTO public.scarlett_workflow_run_entries
+            (workflow_name,run_id,seq,kind,payload) VALUES ($1,$2,$3,'agent-event',$4)"#,
+        )
+        .bind(WORKFLOW)
+        .bind(run_id)
+        .bind(i32::try_from(seq)?)
+        .bind(sqlx::types::Json(event))
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn replay_continues_past_suspension_and_error_frames() -> TestResult {
+    let (_db, pool) = fixture().await?;
+    create_schema(&pool, "jsonb").await?;
+    seed_run(&pool, "jsonb", "resumed", "running").await?;
+    seed_events(
+        &pool,
+        "resumed",
+        &[
+            json!({"type":"finish","index":0,"payload":{"finishReason":"suspended"}}),
+            json!({"type":"error","index":1,"payload":{"error":"retryable"}}),
+            json!({"type":"finish","index":2,"payload":{"finishReason":"stop"}}),
+            json!({"type":"after","index":3}),
+        ],
+    )
+    .await?;
+    let mut resumed = cursor(&pool, "resumed");
+    let chunk = resumed.next().await?.ok_or("missing resumed events")?;
+    assert!(chunk.contains("suspended"));
+    assert!(chunk.contains("retryable"));
+    assert!(chunk.contains("stop"));
+    assert!(!chunk.contains("after"));
+    assert!(resumed.closed);
+
+    seed_run(&pool, "jsonb", "suspended", "suspended").await?;
+    seed_events(
+        &pool,
+        "suspended",
+        &[
+            json!({"type":"tool-call-approval","index":0}),
+            json!({"type":"finish","index":1,"payload":{"finishReason":"suspended"}}),
+        ],
+    )
+    .await?;
+    let mut suspended = cursor(&pool, "suspended");
+    let chunk = suspended.next().await?.ok_or("missing suspended events")?;
+    assert!(chunk.contains("tool-call-approval"));
+    assert!(chunk.contains("suspended"));
+    assert!(suspended.closed);
+    assert_eq!(suspended.next().await?, None);
+
+    seed_run(&pool, "jsonb", "failed", "failed").await?;
+    seed_events(
+        &pool,
+        "failed",
+        &[json!({"type":"error","index":0,"payload":{"error":"failed"}})],
+    )
+    .await?;
+    let mut failed = cursor(&pool, "failed");
+    let chunk = failed.next().await?.ok_or("missing failed event")?;
+    assert!(chunk.contains("failed"));
+    assert!(failed.closed);
+    assert_eq!(failed.next().await?, None);
+    Ok(())
+}
+
 #[tokio::test]
 async fn overflow_persists_prefix_and_replay_reports_failure() -> TestResult {
     let (_db, pool) = fixture().await?;

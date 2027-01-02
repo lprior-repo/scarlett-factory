@@ -535,7 +535,9 @@ impl Drop for Journal {
         let epoch = self.epoch;
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             runtime.spawn(async move {
-                if let Err(error) = close_run(&pool, &run_id, &owner, &agent_id, epoch, "aborted").await {
+                if let Err(error) =
+                    close_run(&pool, &run_id, &owner, &agent_id, epoch, "aborted").await
+                {
                     tracing::warn!(%error,"Could not close dropped stream journal");
                 }
             });
@@ -569,6 +571,22 @@ struct Cursor {
     idle: Instant,
     truncation_reported: bool,
     closed: bool,
+}
+
+fn terminal_event(row: &Value, status: &str) -> bool {
+    let event = &row["event"];
+    match event.get("type").and_then(Value::as_str) {
+        Some("abort") => true,
+        Some("finish") => {
+            event
+                .pointer("/payload/finishReason")
+                .and_then(Value::as_str)
+                != Some("suspended")
+                || status == "suspended"
+        }
+        Some("error") => status == "failed",
+        _ => false,
+    }
 }
 
 impl Cursor {
@@ -605,12 +623,7 @@ impl Cursor {
                 return Err(sqlx::Error::RowNotFound);
             };
             if let Some(events) = events.as_array().filter(|events| !events.is_empty()) {
-                let terminal = events.iter().position(|row| {
-                    matches!(
-                        row["event"].get("type").and_then(Value::as_str),
-                        Some("finish" | "error" | "abort")
-                    )
-                });
+                let terminal = events.iter().position(|row| terminal_event(row, &status));
                 let events = terminal.map_or(events.as_slice(), |index| &events[..=index]);
                 let mut output = String::new();
                 self.offset = events
@@ -639,11 +652,11 @@ impl Cursor {
                 encode(&mut output, &event);
                 return Ok(Some(output));
             }
-            if status != "running" || Instant::now() >= self.idle {
-                return Ok(None);
-            }
             if self.offset < f64::from(count) {
                 return Err(sqlx::Error::RowNotFound);
+            }
+            if !matches!(status.as_str(), "running" | "resuming") || Instant::now() >= self.idle {
+                return Ok(None);
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
