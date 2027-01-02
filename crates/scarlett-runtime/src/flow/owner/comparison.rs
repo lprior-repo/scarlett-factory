@@ -185,7 +185,7 @@ fn compare(history: api::ExecutionLog, candidate: CheckedGraph) -> Result<Value,
         return Err(invalid());
     }
     let execution = history.execution;
-    let status = history.status.clone();
+    let status = history.status.as_deref();
     let mut original = start(history.graph);
     let mut expected = Out::default();
     let mut trial = Trial {
@@ -215,9 +215,7 @@ fn compare(history: api::ExecutionLog, candidate: CheckedGraph) -> Result<Value,
         )?;
         cursor = end;
     }
-    if original.record_count() != cursor
-        || original.finished() == (status.as_deref() == Some("running"))
-    {
+    if original.record_count() != cursor || original.finished() == (status == Some("running")) {
         return Err(invalid());
     }
     if let Some(status) = status

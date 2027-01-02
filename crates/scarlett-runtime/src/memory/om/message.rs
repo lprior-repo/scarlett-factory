@@ -71,7 +71,12 @@ pub fn count_message(message: &OmMessage) -> Result<i64, OmError> {
         overhead += extra_messages * TOKENS_PER_MESSAGE;
     }
     let total = js_round(payload as f64 + overhead);
-    i64::try_from(total).map_err(|_| OmError::InvalidField("message token count"))
+    Ok(match i64::try_from(total) {
+        Ok(value) => value,
+        Err(_) if total.is_nan() => 0,
+        Err(_) if total.is_sign_negative() => i64::MIN,
+        Err(_) => i64::MAX,
+    })
 }
 
 pub fn count_messages<M: Borrow<OmMessage>>(messages: &[M]) -> Result<i64, OmError> {
